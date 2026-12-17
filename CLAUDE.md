@@ -18,7 +18,12 @@ movement tech/glitches, drop/luck rules, and why tech gets harder above 60 FPS (
   (vanilla saves), or `vanilla_backup/`.
 - Never commit game data or anything derived from it: `game/`, `user_data/`, `assets/`, `generated/*/`, `*.dat/.txrc/.xex`,
   the exe, `music/` (copyrighted MP3s), catalog JSON dumps. `.gitignore` enforces this; check `git status` before every commit.
-- Always launch tests isolated (`launch_modded.bat --no-update`, or `mod_workspace/tools/re/smoke_test.ps1`).
+- **Stable vs sandbox.** `game/` + `user_data/` is the *stable* install the user plays with friends. All test builds go
+  into the *sandbox* (`sandbox/game`, `sandbox/user_data`, `sandbox/music`), a full isolated copy with its own saves that
+  never auto-updates. `build_mod.py` defaults to the sandbox and refuses stable without `--allow-stable`; only
+  `publish_release.py` (promote) and `installs.bat restore` write stable.
+- **Restore points** (`restore_points/`, local only): every mod file + exe + saves/settings of an install. Created
+  automatically before any promote/restore and after every publish. `installs.bat list|snapshot|restore|fetch`.
 
 ## Layout
 | Path | What |
@@ -27,7 +32,9 @@ movement tech/glitches, drop/luck rules, and why tech gets harder above 60 FPS (
 | `mod_workspace/patchers/` | `difficulty.py` (4-tier stage files), `drops.py`, `gear.py` (52 custom gear), `characters.py`, `charlotte.py`, `ssd_editor.py` |
 | `mod_workspace/tools/` | `hod_inspector.py` (table/stage parser), `txrc_tool.py` (text), `gen_loot_catalog.py` (→ `data/hrmod/loot_catalog.tsv`), `verify_mod.py` |
 | `mod_workspace/tools/re/` | `ppcgrep.py` (grep recompiled PPC C++, find enclosing `sub_XXXXXXXX`, dump a function), `img.py` (guest memory dump reader), `build_exe.ps1`, `smoke_test.ps1` |
-| `mod_workspace/publish_release.py` / `publish_update.bat` | build + verify + upload GitHub release `v<mod_version>` |
+| `mod_workspace/hod_paths.py` | stable/sandbox path resolution (`HOD_TARGET`) used by every tool |
+| `mod_workspace/installs.py` / `installs.bat` | sandbox create/sync-save/launch, restore points (snapshot/list/restore/fetch), promote, updater pin/unpin, `status --verify` |
+| `mod_workspace/publish_release.py` / `publish_update.bat` | gate (sandbox holds this version and was launched) → promote sandbox→stable → package → verify → GitHub release at the source commit → restore point; `--rollback vX` for friends |
 | `mod_workspace/mod_config.json` | mod version, changelog, drop weights, feature toggles |
 | `mod_workspace/recomp_build/pkg/src/` | HarmonyRecomp source (upstream `Wrexxial/HarmonyRecomp` tag `v0.6.0`, commit `2d977c2`) + mod changes |
 | `mod_workspace/recomp_build/{toolchain,msvc}` | portable LLVM/CMake/Ninja + MSVC headers/libs (untracked) |
@@ -46,15 +53,17 @@ movement tech/glitches, drop/luck rules, and why tech gets harder above 60 FPS (
 
 ## Build & test
 ```powershell
-# incremental exe build (≈20 s after first configure)
-powershell -File mod_workspace\tools\re\build_exe.ps1
-# output: mod_workspace\recomp_build\pkg\src\out\build\win-amd64-release\harmonyrecomp.exe
-powershell -File mod_workspace\tools\re\smoke_test.ps1 -Seconds 12   # isolated launch, greps [mod]/[extras]/errors
-python mod_workspace\build_mod.py --build --package                   # data patch + zip (copies exe into game/)
-python mod_workspace\tools\verify_mod.py
+powershell -File mod_workspace\tools\re\build_exe.ps1          # incremental exe build (≈20 s)
+python mod_workspace\build_mod.py --build --exe                 # data + compiled exe -> SANDBOX (default target)
+python mod_workspace\tools\verify_mod.py --target sandbox
+powershell -File mod_workspace\tools\re\smoke_test.ps1 -Seconds 12   # throwaway launch, greps [mod]/[extras]/errors
+launch_sandbox.bat                                              # real play-test, sandbox saves/settings
+installs.bat status --verify                                    # both installs, hashes, updater pin
+publish_update.bat                                              # ship: only works for a launched sandbox build
 ```
+The data build is deterministic: rebuilding v3.0.0 reproduces sync hash `974EB7ECC122` exactly.
 A smoke test only proves startup. In-game behavior needs real play (computer-use screenshots of the running game, or the user).
-Logs: `game/logs/harmonyrecomp_NNN.log` (line 4 must show `User data: E:\Games\HoD_Modded\user_data`).
+Logs: `<install>/game/logs/harmonyrecomp_NNN.log` (line 4 shows which `User data:` root is in use).
 
 ## Status (as of 2026-12-17)
 - Live release **v3.0.0** (pack hash `974EB7ECC122`). v3 features were built from static analysis and passed only 9-second

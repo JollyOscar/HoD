@@ -33,3 +33,7 @@ __pycache__/
 /mod_workspace/recomp_build/pkg/*
 !/mod_workspace/recomp_build/pkg/src/
 /mod_workspace/re_dump/
+
+# Local-only installs and backups
+/sandbox/
+/restore_points/

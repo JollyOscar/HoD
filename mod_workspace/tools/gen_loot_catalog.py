@@ -37,8 +37,10 @@ from patchers.ssd_editor import SsdFile  # noqa: E402
 from txrc_tool import TxrcFile  # noqa: E402
 from hod_inspector import MAGIC_TO_ITEM_TYPE, parse_item_table  # noqa: E402
 
-GAME_BASE = MOD_ROOT / "game" / "assets" / "data"
-USER_DLC = MOD_ROOT / "user_data" / "0000000000000000" / "58410A7A" / "00000002"
+import hod_paths  # noqa: E402  (HOD_TARGET picks stable or sandbox)
+
+GAME_BASE = hod_paths.game_base()
+USER_DLC = hod_paths.user_dlc()
 OUT_PATH = GAME_BASE / "hrmod" / "loot_catalog.tsv"
 CATALOG_VERSION = 2
 

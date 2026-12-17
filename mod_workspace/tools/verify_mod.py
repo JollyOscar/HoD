@@ -58,8 +58,13 @@ from txrc_tool import TxrcFile
 
 VB_BASE = MOD_ROOT / "vanilla_backup" / "base_data"
 VB_DLC = MOD_ROOT / "vanilla_backup" / "dlc_data"
-GAME_BASE = MOD_ROOT / "game" / "assets" / "data"
-USER_DLC = MOD_ROOT / "user_data" / "0000000000000000" / "58410A7A" / "00000002"
+import hod_paths  # noqa: E402
+
+if "--target" in sys.argv:  # verify_mod.py [--target stable|sandbox]; default follows HOD_TARGET (stable)
+    hod_paths.set_target(sys.argv[sys.argv.index("--target") + 1])
+TARGET = hod_paths.current_target()
+GAME_BASE = hod_paths.game_base()
+USER_DLC = hod_paths.user_dlc()
 DIST_DIR = MOD_ROOT / "dist"
 
 
@@ -470,10 +475,14 @@ def verify_zip():
 
 
 if __name__ == "__main__":
+    print(f"=== Verifying {TARGET} install ({hod_paths.install_root()}) ===")
     verify_tables_and_txrc()
     verify_charlotte()
     verify_characters()
     verify_stages()
     verify_enemies()
-    verify_zip()
+    if TARGET == "stable":
+        verify_zip()  # dist/ is always packaged from stable
+    else:
+        print("[SKIP] dist/ package checks (packages are only built from stable)")
     print("\nALL AUTOMATED CHECKS PASSED!")

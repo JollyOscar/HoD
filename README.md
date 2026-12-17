@@ -22,3 +22,11 @@ This repo now holds the full mod source. **No game code or data is included**: y
 - Root scripts — `launch_modded.bat`, `update_mod.ps1` (auto-updater), `sync_save_from_vanilla.bat`.
 
 See `CLAUDE.md` for the build/test workflow and `MODDING_CONTEXT.md` for the reverse-engineered file formats.
+
+### Safe testing: sandbox & restore points
+- `launch_modded.bat` = **stable** (what you play with friends; auto-updates from the latest release).
+- `launch_sandbox.bat` = **sandbox**: a separate copy with its own saves for test builds; never auto-updates.
+- `installs.bat list` / `installs.bat restore <name-or-tag>`: roll stable (or the sandbox) back to any restore point.
+  Every publish makes one, and `installs.bat fetch v2.9.1` turns any old GitHub release into one.
+- `publish_update.bat` only ships a build that's installed in the sandbox and has been launched there.
+- `publish_update.bat --rollback v2.9.1`: emergency rollback for friends (their updater moves back on next launch).

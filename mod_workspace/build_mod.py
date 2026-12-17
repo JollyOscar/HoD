@@ -16,13 +16,18 @@ tier (or host's live P2P tier in co-op) and tracks natural unlocks:
 Golden Safety Rules:
   - NEVER mutates vanilla_backup/, E:\\Games\\HoD, or OneDrive\\Documents\\harmonyrecomp.
   - Always reads pristine inputs from vanilla_backup/ (idempotent builds; zero double-patching).
-  - Writes patched base files into game/assets/data/
-  - Writes patched DLC files into user_data/0000000000000000/58410A7A/00000002/
+  - Writes patched base files into <target>/game/assets/data/
+  - Writes patched DLC files into <target>/user_data/0000000000000000/58410A7A/00000002/
+
+Targets (see hod_paths.py):
+  - sandbox (default): sandbox/game + sandbox/user_data. Every test build goes here.
+  - stable: game/ + user_data/ (what you play with friends). Only publish_release.py writes it
+    (it passes --target stable --allow-stable).
 
 Usage:
-  python mod_workspace/build_mod.py --build
-  python mod_workspace/build_mod.py --build --package
-  python mod_workspace/build_mod.py --reset
+  python mod_workspace/build_mod.py --build --exe            # data + freshly compiled exe -> sandbox
+  python mod_workspace/build_mod.py --reset                  # sandbox back to vanilla data
+  python mod_workspace/build_mod.py --target stable --allow-stable --build --exe --package
 """
 
 from __future__ import annotations
@@ -48,14 +53,29 @@ from patchers.difficulty import DIFFICULTY_PRESETS, patch_stage_difficulty
 from patchers.drops import STAGE_CHAPTER, patch_enemy_params, patch_stage_drops
 from patchers.gear import CUSTOM_GUARDS, CUSTOM_WEAPONS, apply_custom_gear_tables, wire_custom_gear_drops
 from patchers.ssd_editor import SsdFile
+import hod_paths
 
 VANILLA_ROOT = MOD_ROOT / "vanilla_backup"
 VANILLA_BASE = VANILLA_ROOT / "base_data"
 VANILLA_DLC = VANILLA_ROOT / "dlc_data"
-GAME_DIR = MOD_ROOT / "game"
-GAME_BASE = GAME_DIR / "assets" / "data"
-USER_DLC = MOD_ROOT / "user_data" / "0000000000000000" / "58410A7A" / "00000002"
+# Bound to the active install target by bind_target() (module globals, read at call time).
+TARGET = hod_paths.current_target()
+GAME_DIR = hod_paths.game_dir()
+GAME_BASE = hod_paths.game_base()
+USER_DLC = hod_paths.user_dlc()
 DIST_DIR = MOD_ROOT / "dist"
+BUILT_EXE_DIR = WORKSPACE / "recomp_build" / "pkg" / "src" / "out" / "build" / "win-amd64-release"
+EXE_ARC = "game_bin/harmonyrecomp.exe"
+
+
+def bind_target(name: str) -> None:
+    """Point every path in this module (and tools imported later) at one install."""
+    global TARGET, GAME_DIR, GAME_BASE, USER_DLC
+    hod_paths.set_target(name)
+    TARGET = name
+    GAME_DIR = hod_paths.game_dir(name)
+    GAME_BASE = hod_paths.game_base(name)
+    USER_DLC = hod_paths.user_dlc(name)
 CONFIG_PATH = WORKSPACE / "mod_config.json"
 REPORT_PATH = WORKSPACE / "specs" / "mod_build_report.json"
 UPDATER_PS1_PATH = WORKSPACE / "updater" / "update_mod.ps1"
@@ -791,7 +811,31 @@ def package_mod(
     update_ps1_text = UPDATER_PS1_PATH.read_text(encoding="utf-8") if UPDATER_PS1_PATH.exists() else ""
     update_bat_text = _render_update_bat()
 
-    # Collect modified AND brand-new files in GAME_BASE and USER_DLC
+    pack_files = collect_pack_files(include_exe)
+    manifest = make_manifest(pack_files, report, cfg)
+    manifest_json = json.dumps(manifest, indent=2)
+    pack_hash_short = manifest["pack_hash_short"]
+    has_exe = manifest["includes_exe"]
+    exe_path = GAME_DIR / "harmonyrecomp.exe"
+
+    # 1. Full one-time installer pack: dist/HoD_ModPack.zip
+    with zipfile.ZipFile(out_zip, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+        for cur_path, arc, _ in pack_files:
+            zf.write(cur_path, arc)
+        zf.writestr("manifest_sha256.json", manifest_json)
+        zf.writestr("install_mod.bat", _render_install_bat(pack_hash_short, has_exe))
+        zf.writestr("uninstall_mod.bat", _render_uninstall_bat())
+        zf.writestr("P2P_SETUP_GUIDE.md", _render_p2p_guide(pack_hash_short, report))
+        if update_ps1_text:
+            zf.writestr("update_mod.ps1", update_ps1_text)
+        zf.writestr("update_mod.bat", update_bat_text)
+        zf.writestr("updater_config.json", updater_config_json)
+
+    return _write_update_feed(pack_files, manifest_json, report, out_zip, update_ps1_text)
+
+
+def collect_pack_files(include_exe: bool = True) -> List[Tuple[Path, str, str]]:
+    """Every file the mod changes or adds in the bound target, as (path, archive key, sha256)."""
     pack_files: List[Tuple[Path, str, str]] = []
 
     for cur in sorted(GAME_BASE.rglob("*")):
@@ -827,67 +871,75 @@ def package_mod(
                 arc = (Path("dlc_data") / rel).as_posix()
                 pack_files.append((cur, arc, _sha256_bytes(cur_b)))
 
-    has_exe = False
-    built_exe = WORKSPACE / "recomp_build" / "pkg" / "src" / "out" / "build" / "win-amd64-release" / "harmonyrecomp.exe"
     exe_path = GAME_DIR / "harmonyrecomp.exe"
-    if built_exe.exists():
-        # Prefer freshly compiled exe; try syncing it into game/harmonyrecomp.exe if not locked by a running session.
-        try:
-            if not exe_path.exists() or built_exe.stat().st_mtime > exe_path.stat().st_mtime:
-                shutil.copy2(built_exe, exe_path)
-                print(f"Synced newly compiled harmonyrecomp.exe -> {exe_path}")
-        except PermissionError:
-            print(f"[NOTE] {exe_path.name} is currently open; packaging freshly compiled binary from {built_exe.name}")
-            exe_path = built_exe
-    exe_sha256 = ""
     if include_exe and exe_path.exists():
-        exe_b = exe_path.read_bytes()
-        exe_sha256 = _sha256_bytes(exe_b)
-        pack_files.append((exe_path, "game_bin/harmonyrecomp.exe", exe_sha256))
-        has_exe = True
+        pack_files.append((exe_path, EXE_ARC, _sha256_bytes(exe_path.read_bytes())))
+    return pack_files
 
-    # Deterministic combined sync hash across all packaged files (+ data-only hash)
+
+def make_manifest(pack_files: List[Tuple[Path, str, str]], report: dict, cfg: dict) -> dict:
+    """Deterministic manifest: combined sync hash over all packaged files (+ data-only hash)."""
     hasher = hashlib.sha256()
     data_hasher = hashlib.sha256()
     files_manifest: Dict[str, str] = {}
+    exe_sha256 = ""
     for _, arc, h in sorted(pack_files, key=lambda x: x[1]):
         files_manifest[arc] = h
         hasher.update(f"{arc}:{h}\n".encode("utf-8"))
-        if arc != "game_bin/harmonyrecomp.exe":
+        if arc == EXE_ARC:
+            exe_sha256 = h
+        else:
             data_hasher.update(f"{arc}:{h}\n".encode("utf-8"))
     pack_hash = hasher.hexdigest()
-    pack_hash_short = pack_hash[:12].upper()
-    data_hash_short = data_hasher.hexdigest()[:12].upper()
-
     patch_notes = [str(x).strip() for x in cfg.get("changelog", []) if str(x).strip()]
-    manifest = {
-        "mod_name": report.get("mod_name", "HoD Custom Expansion Mod"),
-        "mod_version": report.get("mod_version", "2.4.4"),
+    return {
+        "mod_name": report.get("mod_name", cfg.get("mod_name", "HoD Custom Expansion Mod")),
+        "mod_version": report.get("mod_version", cfg.get("mod_version", "0.0.0")),
         "mode": "unified_4_tier",
         "tiers": ["Normal", "Hard", "Hard+", "Legend"],
-        "includes_exe": has_exe,
+        "includes_exe": bool(exe_sha256),
         "pack_hash": pack_hash,
-        "pack_hash_short": pack_hash_short,
-        "data_hash_short": data_hash_short,
+        "pack_hash_short": pack_hash[:12].upper(),
+        "data_hash_short": data_hasher.hexdigest()[:12].upper(),
         "exe_sha256": exe_sha256,
         "file_count": len(files_manifest),
         "patch_notes": patch_notes,
         "files": files_manifest,
     }
-    manifest_json = json.dumps(manifest, indent=2)
 
-    # 1. Full one-time installer pack: dist/HoD_ModPack.zip
-    with zipfile.ZipFile(out_zip, "w", compression=zipfile.ZIP_DEFLATED) as zf:
-        for cur_path, arc, _ in pack_files:
-            zf.write(cur_path, arc)
-        zf.writestr("manifest_sha256.json", manifest_json)
-        zf.writestr("install_mod.bat", _render_install_bat(pack_hash_short, has_exe))
-        zf.writestr("uninstall_mod.bat", _render_uninstall_bat())
-        zf.writestr("P2P_SETUP_GUIDE.md", _render_p2p_guide(pack_hash_short, report))
-        if update_ps1_text:
-            zf.writestr("update_mod.ps1", update_ps1_text)
-        zf.writestr("update_mod.bat", update_bat_text)
-        zf.writestr("updater_config.json", updater_config_json)
+
+def install_built_exe() -> str:
+    """Copy the freshly compiled harmonyrecomp.exe (+ .map for crash reports) into the bound target."""
+    built = BUILT_EXE_DIR / "harmonyrecomp.exe"
+    if not built.exists():
+        raise SystemExit(f"[ERROR] No compiled exe at {built}. Build it first (mod_workspace/tools/re/build_exe.ps1).")
+    dst = GAME_DIR / "harmonyrecomp.exe"
+    try:
+        shutil.copy2(built, dst)
+        mp = BUILT_EXE_DIR / "harmonyrecomp.map"
+        if mp.exists():
+            shutil.copy2(mp, GAME_DIR / "harmonyrecomp.map")
+    except PermissionError:
+        raise SystemExit(f"[ERROR] {dst} is in use. Close the {TARGET} game first.")
+    sha = _sha256_bytes(dst.read_bytes())
+    print(f"Installed compiled exe -> {dst} (sha256 {sha[:12]})")
+    return sha
+
+
+def write_installed_manifest(report: dict, cfg: dict) -> dict:
+    """Record exactly what is installed in the bound target (<install root>/installed_manifest.json)."""
+    manifest = make_manifest(collect_pack_files(True), report, cfg)
+    out = hod_paths.install_root(TARGET) / "installed_manifest.json"
+    out.write_text(json.dumps(manifest, indent=2), encoding="utf-8")
+    print(f"[{TARGET}] installed_manifest.json -> v{manifest['mod_version']} "
+          f"(Sync Hash {manifest['pack_hash_short']}, {manifest['file_count']} files)")
+    return manifest
+
+
+def _write_update_feed(pack_files, manifest_json: str, report: dict, out_zip: Path, update_ps1_text: str) -> Path:
+    pack_hash_short = json.loads(manifest_json)["pack_hash_short"]
+    has_exe = any(arc == EXE_ARC for _, arc, _ in pack_files)
+    exe_path = next((p for p, arc, _ in pack_files if arc == EXE_ARC), None)
 
     # 2. Cloud Delta Update Feed: dist/update_feed/
     if UPDATE_FEED_DIR.exists():
@@ -936,26 +988,46 @@ def package_mod(
 def main() -> None:
     cfg = load_config()
     ap = argparse.ArgumentParser(description="Build & package Unified 4-Tier HarmonyRecomp Expansion Mod")
-    ap.add_argument("--reset", action="store_true", help="Restore game/ and user_data/ back to pristine vanilla")
+    ap.add_argument("--target", choices=hod_paths.TARGETS, default="sandbox",
+                    help="Install to build into (default: sandbox). stable needs --allow-stable.")
+    ap.add_argument("--allow-stable", action="store_true",
+                    help="Permit writing the stable install (publish_release.py passes this)")
+    ap.add_argument("--reset", action="store_true", help="Restore the target's data back to pristine vanilla")
     ap.add_argument("--build", action="store_true", help="Build unified 4-tier mod data from vanilla_backup/")
-    ap.add_argument("--package", action="store_true", help="Package unified mod + exe into dist/HoD_ModPack.zip")
+    ap.add_argument("--exe", action="store_true", help="Install the freshly compiled harmonyrecomp.exe into the target")
+    ap.add_argument("--package", action="store_true", help="Package unified mod + exe into dist/HoD_ModPack.zip (stable only)")
     ap.add_argument("--no-exe", action="store_true", help="Omit harmonyrecomp.exe when packaging (data-only zip)")
     args = ap.parse_args()
 
+    if not any((args.reset, args.build, args.exe, args.package)):
+        ap.print_help()
+        return
+    if args.target == "stable" and not args.allow_stable:
+        raise SystemExit(
+            "[ERROR] Refusing to write the stable install. Test builds go to the sandbox (the default).\n"
+            "        Stable is only written by publish_release.py, or by 'installs.bat restore'."
+        )
+    if args.package and args.target != "stable":
+        raise SystemExit("[ERROR] --package only packages the stable install (dist/ is what friends download).")
+    bind_target(args.target)
+    hod_paths.require_install(args.target)
+    print(f"=== Target: {args.target} ({hod_paths.install_root(args.target)}) ===")
+
     if args.reset:
         reset_to_vanilla()
+        write_installed_manifest({}, cfg)
         return
 
     report = {}
     if args.build:
         report = build_mod(cfg)
+    if args.exe:
+        install_built_exe()
+    if not report and REPORT_PATH.exists():
+        report = json.loads(REPORT_PATH.read_text(encoding="utf-8"))
+    write_installed_manifest(report, cfg)
     if args.package:
-        if not report and REPORT_PATH.exists():
-            report = json.loads(REPORT_PATH.read_text(encoding="utf-8"))
         package_mod(report, cfg=cfg, include_exe=not args.no_exe)
-
-    if not any((args.reset, args.build, args.package)):
-        ap.print_help()
 
 
 if __name__ == "__main__":
