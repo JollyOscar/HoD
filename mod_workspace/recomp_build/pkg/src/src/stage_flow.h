@@ -1,0 +1,69 @@
+// harmonyrecomp - Stage Flow Control (Mid-Stage Restart, Return to Lobby, Post-Boss Quick Farm)
+//
+// Coordinates clean, room-preserving stage transitions for both Solo and Online/LAN Co-op:
+//   1. Mid-Stage Restart Current Stage (Host / Solo): cleanly aborts CSceneGame (reason = 0,
+//      Native Packet Type 7 in Co-op), preserves the online room via XSessionEnd, auto-readies
+//      every player in the lobby, and relaunches the exact same chapter & difficulty.
+//   2. Mid-Stage Return Everyone to Lobby (Host / Solo): cleanly brings the entire party back
+//      to Co-op Lobby (or Solo Chapter Select) without closing the room or disconnecting peers,
+//      optionally running native Auto-Save so mid-stage pickups (gold/souls/chests) are kept.
+//   3. Post-Boss Quick Farm (Host / Solo): after clearing a boss, offers a 1-press Replay option
+//      (F5, controller [Y], or F6 > Expansion) that strictly runs HoD's full native Auto-Save
+//      first so 100% of boss chest loot, gold, souls, mastery XP, and clear flags are saved to
+//      disk before automatically relaunching everyone into the exact same chapter.
+
+#pragma once
+
+#include <cstdint>
+#include <filesystem>
+
+namespace rex::ui {
+class ImGuiDrawer;
+class WindowedAppContext;
+}  // namespace rex::ui
+
+namespace harmony::stage_flow {
+
+// Initialize persisted preferences (<user_data>/stage_flow.toml).
+void Init(const std::filesystem::path& user_data_root);
+
+// Bind virtual UDP port 47661 for Co-op stage control sync (call after netplay::Startup()).
+void StartNetSync();
+
+// Initialize / shut down the unintrusive floating Post-Boss Quick Farm & transition HUD.
+void InitUi(rex::ui::ImGuiDrawer* drawer, rex::ui::WindowedAppContext* app_context);
+void Shutdown();
+
+// User-facing actions (safe to call from UI thread or keybinds).
+bool RequestMidStageRestart();
+bool RequestReturnToLobby();
+bool RequestPostBossQuickFarm();
+// v3 Boss Rush: auto-saves (if on Results), advances chapter in Lobby/Solo Prep to next_chapter
+// (1..11) + difficulty is_hard, auto-readies Co-op peers, and launches the next boss chapter.
+bool RequestAdvanceToChapter(int next_chapter, bool is_hard);
+void CancelPendingTransition();
+
+// Live screen & stage telemetry for v3 Extras (Loot Viewer, Loadouts, Boss Rush).
+bool IsInStage();
+bool IsInMenusOrLobby();
+bool IsOnResultsScreen();
+int CurrentStageState();
+int CurrentStageChapter();
+bool CurrentStageIsHard();
+bool CurrentStageIsSolo();
+
+// Hotkey handler for F5: triggers Post-Boss Quick Farm ONLY when on the Post-Boss Results screen.
+void QuickFarmHotkey();
+
+// Persisted preferences.
+bool SavePickupsOnReturn();
+void SetSavePickupsOnReturn(bool enabled);
+bool ShowPostBossPrompt();
+void SetShowPostBossPrompt(bool enabled);
+bool AllowControllerYQuickFarm();
+void SetAllowControllerYQuickFarm(bool enabled);
+
+// Draw the "Stage Control & Quick Farm" section inside F6 > Expansion.
+void DrawMenuSection();
+
+}  // namespace harmony::stage_flow

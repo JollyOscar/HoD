@@ -1,0 +1,35 @@
+# ---- Never commit game data, saves, binaries or personal files ----
+/game/
+/user_data/
+/vanilla_backup/
+/dist/
+/music/
+/installed_manifest.json
+*.dat
+*.def
+*.txrc
+*.xex
+*.xexp
+*.exe
+*.dll
+*.map
+*.zip
+*.log
+*.mp3
+*.ogg
+*.flac
+*.wav
+__pycache__/
+*.pyc
+
+# ---- mod_workspace: track tooling only ----
+/mod_workspace/_smoke*/
+/mod_workspace/specs/vanilla_catalog*.json
+/mod_workspace/specs/mod_build_report.json
+
+# recomp_build: only the modded HarmonyRecomp source tree is tracked
+/mod_workspace/recomp_build/*
+!/mod_workspace/recomp_build/pkg/
+/mod_workspace/recomp_build/pkg/*
+!/mod_workspace/recomp_build/pkg/src/
+/mod_workspace/re_dump/

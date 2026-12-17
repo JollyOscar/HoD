@@ -1,0 +1,85 @@
+// harmonyrecomp - Expansion v3.0.0 Extras
+//
+// Implements all 6 squad-selected Expansion v3 systems:
+//   #1  In-Game Drop Table Viewer + Live Co-op Loot Feed (P2P synced)
+//   #3  Per-Character Loadout Presets (SaveManager 15-slot + slot 14 count, TOML persisted)
+//   #5  Custom Character Color Palettes (NtReadFile .COL live patching + P2P synced)
+//   #7  Yoko Dive Kick & Underdog Character Kit Pass (in mod_tiers.cpp, host-synced)
+//   #9  Skeleton Self-Revive / Death Rework (kill counter + timer + bonus Water of Life)
+//   #13 11-Boss Rush Gauntlet & Boss Practice Warp (P2P synced party warp & chapter chain)
+
+#pragma once
+
+#include <cstdint>
+#include <filesystem>
+
+struct PPCContext;
+
+namespace rex::ui {
+class ImGuiDrawer;
+class WindowedAppContext;
+}  // namespace rex::ui
+
+namespace harmony::extras {
+
+// Loads persisted v3 preferences (<user_data_root>/mod_extras.toml), loadout presets
+// (<user_data_root>/mod_loadouts.toml), and the build-time loot catalog
+// (<game_data_root>/data/hrmod/loot_catalog.tsv).
+void Init(const std::filesystem::path& user_data_root,
+          const std::filesystem::path& game_data_root);
+void LogStatus();
+
+// Starts the v3 P2P virtual UDP sideband channel (port 47662: Loot Feed, Palettes, Boss Warp/Rush).
+void StartNetSync();
+
+// Initializes non-interactive floating HUD overlays (Live Loot Feed, Skeleton Revive, Boss Rush).
+void InitUi(rex::ui::ImGuiDrawer* drawer, rex::ui::WindowedAppContext* app_context);
+void Shutdown();
+
+// Optional developer aid: when HRMOD_DUMP_IMAGE=<dir> is set, dumps guest memory image.
+void MaybeStartImageDump();
+
+// ---- Hooks forwarded from mod_tiers.cpp / jukebox.cpp / stage_flow.cpp ---------
+
+// Called from HookNtReadFile whenever a playable character .COL file (char_id 1..11) is read.
+// Patches pal[0..7] in-place for local player & any synced co-op peers before GPU upload.
+void OnPlayerColRead(int char_id, uint64_t file_offset, uint8_t* buf, uint32_t bytes_read);
+
+// Called from sub_82459050 when the local player receives an in-stage item drop (lr == 0x8246112C)
+// or absorbs a spell/glyph (lr == 0x8244BA5C).
+void OnLocalItemObtained(uint32_t global_item_id, uint32_t count, bool is_absorb);
+
+// Called from sub_82446AD8 on the game thread every frame for the local active player.
+// Drives Skeleton Self-Revive, Bonus Water of Life, and Boss Practice Warp / Boss Rush auto-warp.
+void OnLocalPlayerTick(PPCContext& ctx, uint8_t* base, uint32_t game_player, uint32_t player_dll,
+                       float dt);
+
+// Called every frame from sub_825994D0 (UpdateBGM) in BOTH menus and stages.
+// Drives queued Loadout Preset validation (sub_82224DD0), Boss Rush chapter timer/splits,
+// and periodic P2P palette/rush heartbeats.
+void OnMainLoopTick(PPCContext& ctx, uint8_t* base);
+
+// Called by stage_flow when a new stage begins or ends so transient per-stage counters reset.
+void OnStageLifecycleEvent(int event_type, int chapter, bool is_hard, int end_reason);
+
+// ---- Modular F6 Menu Tabs ------------------------------------------------------
+
+class LootTab {
+ public:
+  void Draw();
+};
+
+class BuildsTab {
+ public:
+  void Draw();
+};
+
+class BossRushTab {
+ public:
+  void Draw();
+};
+
+// Quick hotkey actions
+void WarpToBossHotkey();
+
+}  // namespace harmony::extras

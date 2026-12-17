@@ -1,0 +1,614 @@
+#!/usr/bin/env python3
+"""
+Custom +1 / +2 Expansion Gear & TXRC Text Patcher for HarmonyRecomp.
+
+Appends:
+  - 20 new Weapons (IDs 145..164) into package16_Char_Fuma (weaponset_dlc16.dat + textres16_*.txrc)
+  - 29 new Guards/Accessories (IDs 250..278) into package07_Ch11_LegendOfFuma (guardset_dlc07.dat + textres07_*.txrc)
+  - Distributes all 49 new endgame items across Chapters 1-11 Hard/Legend Boss & Purple chests.
+
+Safe against HarmonyRecomp/CVHD SaveData limits (500 weapon slots 0..499, 1000 guard slots 0..999).
+All 6 language TXRCs (en, ja, de, es, fr, it) are updated in lockstep so no locale hits an OOB string index.
+"""
+
+from __future__ import annotations
+
+import struct
+import sys
+from pathlib import Path
+from typing import Dict, List, Tuple
+
+TOOLS_DIR = Path(__file__).resolve().parents[1] / "tools"
+if str(TOOLS_DIR) not in sys.path:
+    sys.path.insert(0, str(TOOLS_DIR))
+
+from txrc_tool import TxrcFile
+from .ssd_editor import ChestDrop, SsdFile
+
+
+DLC03_HASH = "8DB70085912C5829AC27A086CB48D8B39E2744FA58"  # Ch9
+DLC02_HASH = "9CF520072EB8FA1F1BFFAE7F2C4CC375043CDA9658"  # Ch8
+DLC04_HASH = "B7ED140B15B0633AF9A9CDC03BA3FCDCAE40188D58"  # Ch10
+DLC07_HASH = "E939382FFF0128B6E9FBA68C8F1BDB186EA8ABA758"  # Ch11 (GURD host: 245..249 -> 245..275)
+DLC15_HASH = "2DFBA40020122B64483033DAAF9ABDCA3D88E1CB58"  # Simon
+DLC16_HASH = "4409D8560E8F59DEDB448006A29C59A848CD5EE358"  # Fuma (WEPN host: 144 -> 144..164)
+
+LANGS = ("en", "ja", "de", "es", "fr", "it")
+
+
+# ---------------------------------------------------------------------------
+# 20 New Weapons (IDs 145..164)
+# min_tier: 0 = Hard+, wait -> 0 = Hard (Tier 1), 1 = Hard+ (Tier 2), 2 = Legend (Tier 3)
+# ---------------------------------------------------------------------------
+CUSTOM_WEAPONS: List[dict] = [
+    # --- Category 1: Endgame +1 Upgrades of Iconic Base-Game Favorites ---
+    {
+        "id": 145, "base_id": 0, "min_tier": 1, "name": "Death Scythe +1",
+        "desc": "Reforged scythe of Death that\nreaps even immortal souls.",
+        "atk": 98, "atk2": 98, "stats": {"str": 5, "int": 5, "lck": 3, "def": 16},
+        "origin_tag": 405, "drops": [("stage00_07_set_hard", "boss", 35)],
+    },
+    {
+        "id": 146, "base_id": 72, "min_tier": 0, "name": "Nebula +1",
+        "desc": "Homing chain-blade honed to\nhunt foes across the darkness.",
+        "atk": 66, "atk2": 66, "stats": {"str": 4, "lck": 4},
+        "origin_tag": 403, "drops": [("stage00_02_set_hard", "boss", 35)],
+    },
+    {
+        "id": 147, "base_id": 60, "min_tier": 0, "name": "Mjollnjr +1",
+        "desc": "Storm-forged hammer crackling\nwith relentless thunderbolts.",
+        "atk": 42, "atk2": 42, "stats": {"str": 3, "int": 4},
+        "origin_tag": 401, "drops": [("stage00_00_set_hard", "boss", 40)],
+    },
+    {
+        "id": 148, "base_id": 124, "min_tier": 0, "name": "Gungner +1",
+        "desc": "Awakened thunderbolt spear that\npierces all defenses.",
+        "atk": 42, "atk2": 42, "stats": {"str": 4, "int": 4},
+        "origin_tag": 404, "drops": [("stage00_05_set_hard", "boss", 40)],
+    },
+    {
+        "id": 149, "base_id": 19, "min_tier": 0, "name": "Badelaire +1",
+        "desc": "Curved heirloom blade tempered\nby countless hours of battle.",
+        "atk": 44, "atk2": 82, "stats": {"str": 4, "int": 4},
+        "origin_tag": 407, "drops": [("stage00_04_set_hard", "boss", 35)],
+    },
+    {
+        "id": 150, "base_id": 120, "min_tier": 0, "name": "Heaven's Sword +1",
+        "desc": "Ascended angelic blade that\nslices back through the air.",
+        "atk": 48, "atk2": 48, "stats": {"str": 4, "mnd": 4},
+        "origin_tag": 403, "drops": [("stage00_02_set_hard", "boss", 35)],
+    },
+    {
+        "id": 151, "base_id": 115, "min_tier": 0, "name": "Estoc +1",
+        "desc": "Masterwork piercing sword with\nblinding thrust precision.",
+        "atk": 58, "atk2": 58, "stats": {"str": 4, "con": 3},
+        "origin_tag": 402, "drops": [("stage00_01_set_hard", "boss", 40)],
+    },
+    {
+        "id": 152, "base_id": 68, "min_tier": 1, "name": "RPG +1",
+        "desc": "Overcharged anti-armor launcher\npacked with heavy warheads.",
+        "atk": 58, "atk2": 58, "stats": {"str": 5},
+        "origin_tag": 405, "drops": [("stage00_07_set_hard", "boss", 35)],
+    },
+    {
+        "id": 153, "base_id": 34, "min_tier": 0, "name": "Vorpal Blade +1",
+        "desc": "Razor-keen blade that carves\nfurther with each swift stride.",
+        "atk": 20, "atk2": 20, "stats": {"str": 3, "lck": 2},
+        "origin_tag": 402, "drops": [("stage00_01_set_hard", "boss", 40)],
+    },
+    {
+        "id": 154, "base_id": 52, "min_tier": 0, "name": "Fist of Tulkas +1",
+        "desc": "Legendary war gauntlets imbued\nwith unyielding fury.",
+        "atk": 58, "atk2": 58, "stats": {"str": 6, "con": 4, "def": 8},
+        "origin_tag": 404, "drops": [("stage00_05_set_hard", "boss", 40)],
+    },
+
+    # --- Category 4 (Weapons): Shanoa Endgame +1 Weapon Glyphs (Hard+ Tier 2) ---
+    {
+        "id": 155, "base_id": 133, "min_tier": 1, "name": "Lapiste +1",
+        "desc": "Empowered glyph summoning titanic\nfists of crushing stone.",
+        "atk": 10, "atk2": 75, "stats": {"int": 5, "mnd": 4},
+        "origin_tag": 406, "drops": [("stage00_08_set_hard", "boss", 35)],
+    },
+    {
+        "id": 156, "base_id": 134, "min_tier": 1, "name": "Pneuma +1",
+        "desc": "Empowered glyph unleashing\nrazor-sharp tempest squalls.",
+        "atk": 6, "atk2": 34, "stats": {"int": 5, "mnd": 4},
+        "origin_tag": 408, "drops": [("stage00_03_set_hard", "boss", 35)],
+    },
+    {
+        "id": 157, "base_id": 137, "min_tier": 1, "name": "Dextro Custos +1",
+        "desc": "Awakened Cerberus right-arm glyph\nburning with ancient power.",
+        "atk": 14, "atk2": 74, "stats": {"int": 6, "mnd": 4},
+        "origin_tag": 410, "drops": [("stage00_10_set_hard", "boss", 32)],
+    },
+    {
+        "id": 158, "base_id": 138, "min_tier": 1, "name": "Sinestro Custos +1",
+        "desc": "Awakened Cerberus left-arm glyph\nburning with ancient power.",
+        "atk": 14, "atk2": 74, "stats": {"int": 6, "mnd": 4},
+        "origin_tag": 410, "drops": [("stage00_10_set_hard", "boss", 32)],
+    },
+
+    # --- Category 2: Legend-Tier +2 Upgrades of Konami's +1 Weapons (Legend Tier 3) ---
+    {
+        "id": 159, "base_id": 139, "min_tier": 2, "name": "Valmanway +2",
+        "desc": "Ascended gale-blade that rends\nfoes in an unseen storm.",
+        "atk": 20, "atk2": 20, "stats": {"str": 3, "lck": 3},
+        "origin_tag": 410, "drops": [("stage00_10_set_hard", "boss", 32)],
+    },
+    {
+        "id": 160, "base_id": 140, "min_tier": 2, "name": "Claimh Solais +2",
+        "desc": "Radiant sovereign greatsword\nblazing with pure holy light.",
+        "atk": 98, "atk2": 98, "stats": {"str": 9, "int": 9},
+        "origin_tag": 410, "drops": [("stage00_10_set_hard", "boss", 32)],
+    },
+    {
+        "id": 161, "base_id": 141, "min_tier": 2, "name": "Yasutsuna +2",
+        "desc": "Peerless Doujikiri katana forged\nto sever demons in a flash.",
+        "atk": 48, "atk2": 48, "stats": {"str": 4, "lck": 4},
+        "origin_tag": 411, "drops": [("stage00_11_set_hard", "boss", 32)],
+    },
+    {
+        "id": 162, "base_id": 142, "min_tier": 2, "name": "Muramasa +2",
+        "desc": "Blood-drunk cursed katana of\nterrifying legend.",
+        "atk": 84, "atk2": 84, "stats": {"str": 5, "int": 5},
+        "origin_tag": 411, "drops": [("stage00_11_set_hard", "boss", 32)],
+    },
+    {
+        "id": 163, "base_id": 135, "min_tier": 2, "name": "Alucard Sword +2",
+        "desc": "Heirloom sword awakened to the\nfull might of Dracula's son.",
+        "atk": 74, "atk2": 74, "stats": {"str": 5, "int": 4},
+        "origin_tag": 409, "drops": [("stage00_09_set_hard", "boss", 34)],
+    },
+    {
+        "id": 164, "base_id": 136, "min_tier": 2, "name": "Kaiser Knuckle +2",
+        "desc": "Imperial war fists capable of\nshattering castle ramparts.",
+        "atk": 58, "atk2": 58, "stats": {"str": 6, "con": 4, "def": 5},
+        "origin_tag": 409, "drops": [("stage00_09_set_hard", "boss", 34)],
+    },
+]
+
+
+# ---------------------------------------------------------------------------
+# 32 New Armor, Boots, Cloaks & Accessories (IDs 250..281)
+# Covering ALL 11 characters (Soma, Alucard, Whip Users, Charlotte/Casters, Shanoa, Fuma)
+# ---------------------------------------------------------------------------
+CUSTOM_GUARDS: List[dict] = [
+    # --- Category 3: Upgraded +1 Endgame Accessories, Boots & Armors ---
+    {
+        "id": 250, "base_id": 103, "min_tier": 2, "name": "Miser Ring +1",
+        "desc": "Gilded ring that amplifies attack\nwith gold and empowers its bearer.",
+        "stats": {"str": 4, "int": 4, "lck": 5, "def": 3},
+        "origin_tag": 407, "drops": [("stage00_04_set_hard", "boss", 34)],
+    },
+    {
+        "id": 251, "base_id": 80, "min_tier": 2, "name": "Chaos Ring +1",
+        "desc": "Abyssal ring that rapidly restores\nMP and bolsters arcane might.",
+        "effect_val": 3, "stats": {"int": 5, "mnd": 5, "mp": 20, "def": 3},
+        "origin_tag": 403, "drops": [("stage00_02_set_hard", "boss", 36)],
+    },
+    {
+        "id": 252, "base_id": 237, "min_tier": 2, "name": "Sonic Boots +1",
+        "desc": "Mythic boots that grant blazing\nspeed and heightened reflexes.",
+        "effect_val": 68, "stats": {"str": 5, "int": 5, "lck": 5, "hp": 15, "mp": 15, "def": 11},
+        "origin_tag": 409, "drops": [("stage00_09_set_hard", "boss", 34)],
+    },
+    {
+        "id": 253, "base_id": 1, "min_tier": 1, "name": "Winged Boots +1",
+        "desc": "Enchanted winged boots granting\nswift stride and battle poise.",
+        "effect_val": 58, "stats": {"str": 3, "int": 3, "con": 3, "def": 8},
+        "origin_tag": 406, "drops": [("stage00_08_set_hard", "boss", 32), ("stage00_03_set_hard", "boss", 32)],
+    },
+    {
+        "id": 254, "base_id": 164, "min_tier": 1, "name": "Berserker Mail +1",
+        "desc": "Tempered battle plate granting\nimmense power with reduced peril.",
+        "res": {10: -30, 11: -30, 12: -30, 13: -30, 14: -30, 15: -30, 16: -30, 17: -30},
+        "stats": {"str": 16, "int": 6, "con": -10, "mnd": -10, "hp": -10, "def": 8},
+        "origin_tag": 405, "drops": [("stage00_07_set_hard", "boss", 32)],
+    },
+    {
+        "id": 255, "base_id": 134, "min_tier": 1, "name": "Dracula's Tunic +1",
+        "desc": "Sovereign dark lord's vestments\nwoven with vampire majesty.",
+        "stats": {"str": 10, "int": 10, "con": 10, "mnd": 10, "lck": 6, "hp": 26, "mp": 26, "def": 34},
+        "origin_tag": 406, "drops": [("stage00_08_set_hard", "boss", 32)],
+    },
+    {
+        "id": 256, "base_id": 133, "min_tier": 1, "name": "Death's Robe +1",
+        "desc": "Reaper's shroud infused with\nvast reserves of dark mana.",
+        "stats": {"str": 8, "int": 8, "con": 8, "mnd": 8, "lck": 8, "mp": 66, "def": 34},
+        "origin_tag": 405, "drops": [("stage00_07_set_hard", "boss", 32)],
+    },
+    {
+        "id": 257, "base_id": 168, "min_tier": 1, "name": "Robe Decollete +1",
+        "desc": "Exquisite enchanted gown with\naccelerated MP recovery.",
+        "effect_val": 3, "stats": {"str": 8, "int": 10, "con": 12, "mnd": 12, "hp": 35, "mp": 35, "def": 33},
+        "origin_tag": 407, "drops": [("stage00_04_set_hard", "boss", 35)],
+    },
+    {
+        "id": 258, "base_id": 35, "min_tier": 1, "name": "Royal Crown +1",
+        "desc": "Sovereign diadem bestowing keen\nintellect and regal protection.",
+        "stats": {"str": 4, "int": 10, "con": 4, "mnd": 10, "lck": 10, "hp": 28, "mp": 28, "def": 16},
+        "origin_tag": 407, "drops": [("stage00_04_set_hard", "boss", 35)],
+    },
+
+    # --- Category 4: Non-Soma/Alucard Character Endgame +1 Gear ---
+    {
+        "id": 259, "base_id": 204, "min_tier": 1, "name": "Minerva Mail +1",
+        "desc": "Sacred Ecclesia plate forged to\namplify glyph resonance.",
+        "stats": {"str": 9, "int": 9, "con": 6, "mnd": 18, "hp": 30, "mp": 30, "def": 34},
+        "origin_tag": 406, "drops": [("stage00_08_set_hard", "boss", 32)],
+    },
+    {
+        "id": 260, "base_id": 203, "min_tier": 1, "name": "Simon's Plate +1",
+        "desc": "Battle-tested Belmont armor\nblessed for vampire hunters.",
+        "stats": {"str": 11, "int": 5, "con": 6, "mnd": 9, "hp": 45, "def": 36},
+        "origin_tag": 406, "drops": [("stage00_08_set_hard", "boss", 32)],
+    },
+    {
+        "id": 261, "base_id": 231, "min_tier": 1, "name": "Simon's Cloak +1",
+        "desc": "Heroic hunter's cloak granting\nstalwart vigor and strength.",
+        "stats": {"str": 7, "int": 4, "con": 4, "mnd": 6, "hp": 75, "def": 14},
+        "origin_tag": 408, "drops": [("stage00_03_set_hard", "boss", 35)],
+    },
+    {
+        "id": 262, "base_id": 245, "min_tier": 2, "name": "Fuma's Armor +1",
+        "desc": "Masterwork Getsu clan armor\nbrimming with spiritual energy.",
+        "effect_val": 4, "stats": {"str": 13, "int": 13, "con": 5, "mp": 45, "def": 34},
+        "origin_tag": 411, "drops": [("stage00_11_set_hard", "boss", 32)],
+    },
+    {
+        "id": 263, "base_id": 246, "min_tier": 2, "name": "Fuma's Helm +1",
+        "desc": "Masterwork Getsu clan helm that\nrapidly channels spiritual power.",
+        "effect_val": 3, "stats": {"str": 10, "int": 10, "mp": 45, "def": 16},
+        "origin_tag": 411, "drops": [("stage00_11_set_hard", "boss", 32)],
+    },
+    {
+        "id": 264, "base_id": 247, "min_tier": 2, "name": "Fuma's Greaves +1",
+        "desc": "Masterwork Getsu clan greaves\ngranting wind-swift footing.",
+        "effect_val": 60, "stats": {"str": 8, "int": 8, "mp": 22, "def": 14},
+        "origin_tag": 411, "drops": [("stage00_11_set_hard", "boss", 32)],
+    },
+    {
+        "id": 265, "base_id": 240, "min_tier": 2, "name": "Retro Armor +1",
+        "desc": "8-bit legend's battle armor\nforged anew for Legend hunts.",
+        "effect_val": 12, "stats": {"str": 13, "int": 7, "con": 6, "lck": 8, "hp": 45, "mp": 40, "def": 38},
+        "origin_tag": 410, "drops": [("stage00_10_set_hard", "boss", 32)],
+    },
+    {
+        "id": 266, "base_id": 241, "min_tier": 2, "name": "Retro Helm +1",
+        "desc": "8-bit legend's helm empowered\nwith timeless hunter grit.",
+        "effect_val": 6, "stats": {"str": 10, "int": 5, "con": 4, "lck": 8, "hp": 20, "mp": 20, "def": 16},
+        "origin_tag": 410, "drops": [("stage00_10_set_hard", "boss", 32)],
+    },
+    {
+        "id": 267, "base_id": 242, "min_tier": 2, "name": "Retro Boots +1",
+        "desc": "8-bit legend's boots infused\nwith swift stride and power.",
+        "effect_val": 55, "stats": {"str": 8, "int": 4, "lck": 6, "hp": 18, "mp": 18, "def": 14},
+        "origin_tag": 410, "drops": [("stage00_10_set_hard", "boss", 32)],
+    },
+    {
+        "id": 268, "base_id": 243, "min_tier": 2, "name": "Retro Cloak +1",
+        "desc": "8-bit legend's cloak billowing\nwith classic vampire-slaying vigor.",
+        "effect_val": 5, "stats": {"str": 7, "int": 4, "con": 4, "lck": 5, "hp": 22, "mp": 22, "def": 12},
+        "origin_tag": 410, "drops": [("stage00_10_set_hard", "boss", 32)],
+    },
+    {
+        "id": 269, "base_id": 249, "min_tier": 2, "name": "Bishamon Raiment +1",
+        "desc": "Divine war-god's cloak surging\nwith boundless MP recovery.",
+        "effect_val": 4, "stats": {"str": 5, "int": 8, "mnd": 6, "lck": 8, "mp": 25, "def": 10},
+        "origin_tag": 411, "drops": [("stage00_11_set_hard", "boss", 32)],
+    },
+    {
+        "id": 270, "base_id": 248, "min_tier": 1, "name": "Ebisu Raiment +1",
+        "desc": "Blessed fortune cloak greatly\nboosting rare drop luck and stats.",
+        "stats": {"str": 4, "int": 4, "lck": 15, "def": 10},
+        "origin_tag": 411, "drops": [("stage00_11_set_hard", "purple", 15), ("stage00_03_set_hard", "boss", 32)],
+    },
+    {
+        "id": 271, "base_id": 83, "min_tier": 0, "name": "Megingiord +1",
+        "desc": "Girdle of giants bestowing\nformidable physical might.",
+        "stats": {"str": 9, "con": 4, "def": 6},
+        "origin_tag": 401, "drops": [("stage00_00_set_hard", "boss", 40), ("stage00_05_set_hard", "boss", 35)],
+    },
+    {
+        "id": 272, "base_id": 234, "min_tier": 1, "name": "Artemisian Ring +1",
+        "desc": "Moonlit silver ring magnifying\nspellcraft and nocturnal might.",
+        "effect_val": 8, "stats": {"int": 6, "mnd": 5, "def": 4},
+        "origin_tag": 408, "drops": [("stage00_03_set_hard", "boss", 35)],
+    },
+    {
+        "id": 273, "base_id": 235, "min_tier": 1, "name": "Apollonian Ring +1",
+        "desc": "Sunlit golden ring magnifying\nvalor and daytime might.",
+        "effect_val": 8, "stats": {"str": 6, "con": 5, "def": 4},
+        "origin_tag": 408, "drops": [("stage00_03_set_hard", "boss", 35)],
+    },
+    {
+        "id": 274, "base_id": 104, "min_tier": 0, "name": "Thief Ring +1",
+        "desc": "Master rogue's signet granting\nexceptional luck and treasure.",
+        "stats": {"str": 3, "int": 3, "lck": 20, "def": 3},
+        "origin_tag": 402, "drops": [("stage00_01_set_hard", "boss", 40)],
+    },
+    {
+        "id": 275, "base_id": 0, "min_tier": 1, "name": "Artemis Shoes +1",
+        "desc": "Goddess-blessed boots granting\nwinged speed and arcane mastery.",
+        "effect_id": 1, "effect_val": 55,
+        "stats": {"int": 10, "con": 6, "mnd": 7, "lck": 9, "mp": 20, "def": 14},
+        "origin_tag": 409, "drops": [("stage00_09_set_hard", "boss", 35)],
+    },
+
+    # --- Category 5: Charlotte & Arcane Caster Endgame +1 Gear ---
+    {
+        "id": 276, "base_id": 105, "min_tier": 2, "name": "Astral Ring +1",
+        "desc": "Reforged astral band that casts\nwith HP and bolsters arcane power.",
+        "effect_id": 15, "effect_val": 30,
+        "stats": {"int": 8, "mnd": 8, "hp": 45, "def": 6},
+        "origin_tag": 407, "drops": [("stage00_04_set_hard", "boss", 34), ("stage00_07_set_hard", "boss", 30)],
+    },
+    {
+        "id": 277, "base_id": 50, "min_tier": 1, "name": "Witch's Hat +1",
+        "desc": "Enchanted hat of the dark sisterhood\nthat hastens MP recovery.",
+        "effect_id": 6, "effect_val": 2,
+        "stats": {"int": 13, "mnd": 11, "con": 4, "lck": 6, "mp": 35, "def": 15},
+        "origin_tag": 404, "drops": [("stage00_05_set_hard", "boss", 36), ("stage00_09_set_hard", "boss", 34)],
+    },
+    {
+        "id": 278, "base_id": 108, "min_tier": 0, "name": "Sage Ring +1",
+        "desc": "Blessed sage's band that accelerates\nMP recovery and sharpens spells.",
+        "effect_id": 6, "effect_val": 2,
+        "stats": {"int": 5, "mnd": 4, "mp": 15, "def": 3},
+        "origin_tag": 403, "drops": [("stage00_02_set_hard", "boss", 35), ("stage00_05_set_hard", "boss", 35)],
+    },
+
+    # --- Category 6: Soma, Alucard & Mastery-XP Character QoL +1 Gear ---
+    {
+        "id": 279, "base_id": 82, "min_tier": 1, "name": "Soul Eater Ring +1",
+        "desc": "Empowered soul-harvesting band\nboosting soul drops and combat might.",
+        "effect_id": 10, "effect_val": 1,
+        "stats": {"str": 5, "int": 5, "lck": 10, "def": 3},
+        "origin_tag": 404, "drops": [("stage00_05_set_hard", "boss", 34), ("stage00_03_set_hard", "boss", 32)],
+    },
+    {
+        "id": 280, "base_id": 207, "min_tier": 1, "name": "Alucard Mail +1",
+        "desc": "Reforged heirloom armor worthy of\nDracula's son in Legend hunts.",
+        "stats": {"str": 9, "int": 9, "con": 6, "mnd": 14, "hp": 30, "mp": 30, "def": 34},
+        "origin_tag": 406, "drops": [("stage00_08_set_hard", "boss", 32), ("stage00_09_set_hard", "boss", 34)],
+    },
+    {
+        "id": 281, "base_id": 102, "min_tier": 0, "name": "Master Ring +1",
+        "desc": "Grandmaster's signet accelerating\nskill mastery with honed stats.",
+        "effect_id": 12, "effect_val": 1,
+        "stats": {"str": 4, "int": 4, "mnd": 4, "def": 3},
+        "origin_tag": 401, "drops": [("stage00_00_set_hard", "boss", 38), ("stage00_02_set_hard", "boss", 35)],
+    },
+]
+
+
+def _load_all_weapon_records(vb_root: Path) -> Dict[int, bytes]:
+    recs: Dict[int, bytes] = {}
+    paths = [vb_root / "base_data" / "player" / "weaponset.dat"] + sorted(
+        (vb_root / "dlc_data").rglob("weaponset_dlc*.dat")
+    )
+    for p in paths:
+        d = p.read_bytes()
+        magic, ver, cnt, sid, _ = struct.unpack(">4s4I", d[:20])
+        assert magic == b"WEPN"
+        for i in range(cnt):
+            recs[sid + i] = d[20 + i * 150 : 20 + (i + 1) * 150]
+    return recs
+
+
+def _load_all_guard_records(vb_root: Path) -> Dict[int, bytes]:
+    recs: Dict[int, bytes] = {}
+    paths = [vb_root / "base_data" / "player" / "guardset.dat"] + sorted(
+        (vb_root / "dlc_data").rglob("guardset_dlc*.dat")
+    )
+    for p in paths:
+        d = p.read_bytes()
+        magic, ver, cnt, sid, _ = struct.unpack(">4s4I", d[:20])
+        assert magic == b"GURD"
+        for i in range(cnt):
+            recs[sid + i] = d[20 + i * 78 : 20 + (i + 1) * 78]
+    return recs
+
+
+def _build_weapon_record(base_rec: bytes, spec: dict, tx_idx: int) -> bytes:
+    rec = bytearray(base_rec)
+    assert len(rec) == 150
+    # Origin tag (u16[0]), DLC flag (u16[1] = 1)
+    struct.pack_into(">HH", rec, 0, spec["origin_tag"], 1)
+    # Bonus stats i16[7..12]: str, int, con, mnd, lck, def
+    stat_offsets = {"str": 14, "int": 16, "con": 18, "mnd": 20, "lck": 22, "def": 24}
+    for k, val in spec.get("stats", {}).items():
+        struct.pack_into(">h", rec, stat_offsets[k], int(val))
+    # ATK / ATK2 (u16[14..15] -> byte 28..32)
+    struct.pack_into(">HH", rec, 28, int(spec["atk"]), int(spec["atk2"]))
+    # Mark boss-only pool flags in low byte of u16[20] (matches Konami Yasutsuna -> Yasutsuna+1)
+    u20 = struct.unpack_from(">H", rec, 40)[0]
+    struct.pack_into(">H", rec, 40, (u20 & 0xFF00) | 0x00FF)
+    # Shop price = 0 (boss-exclusive drop)
+    struct.pack_into(">I", rec, 48, 0)
+    # TXRC Cat 0 name_id & Cat 1 desc_id
+    struct.pack_into(">II", rec, 56, tx_idx, tx_idx)
+    # Rarity = 5 stars (u16[72] -> byte 144), DLC sort_order = 0 (u16[74] -> byte 148)
+    struct.pack_into(">H", rec, 144, 5)
+    struct.pack_into(">H", rec, 148, 0)
+    return bytes(rec)
+
+
+def _build_guard_record(base_rec: bytes, spec: dict, tx_idx: int) -> bytes:
+    rec = bytearray(base_rec)
+    assert len(rec) == 78
+    # TXRC Cat 2 name_id & Cat 3 desc_id
+    struct.pack_into(">II", rec, 0, tx_idx, tx_idx)
+    # Origin tag (u16[4] -> byte 8)
+    struct.pack_into(">H", rec, 8, spec["origin_tag"])
+    # Optional effect_id (u16[7] -> byte 14) & effect_val (i16[22] -> byte 44)
+    if "effect_id" in spec:
+        struct.pack_into(">H", rec, 14, int(spec["effect_id"]))
+    if "effect_val" in spec:
+        struct.pack_into(">h", rec, 44, int(spec["effect_val"]))
+    # Optional resistance overrides (i16[10..20] -> byte 20..42)
+    for idx_u16, val in spec.get("res", {}).items():
+        struct.pack_into(">h", rec, int(idx_u16) * 2, int(val))
+    # Stat overrides i16[23..30]: str, int, con, mnd, lck, hp, mp, def
+    stat_offsets = {"str": 46, "int": 48, "con": 50, "mnd": 52, "lck": 54, "hp": 56, "mp": 58, "def": 60}
+    for k, val in spec.get("stats", {}).items():
+        struct.pack_into(">h", rec, stat_offsets[k], int(val))
+    # Shop price = 0, rarity = 5 stars (byte 72), DLC sort_order = 0 (byte 76)
+    struct.pack_into(">I", rec, 66, 0)
+    struct.pack_into(">H", rec, 72, 5)
+    struct.pack_into(">H", rec, 76, 0)
+    return bytes(rec)
+
+
+def apply_custom_gear_tables(vb_root: Path, user_dlc_root: Path, cfg: dict) -> dict:
+    """
+    Append all custom weapons (145..164) to DLC16 and custom guards (250..278) to DLC07,
+    and update all 6 language TXRC files in both DLCs.
+    """
+    if not cfg.get("custom_gear", {}).get("enabled", True):
+        return {"enabled": False, "weapons_added": 0, "guards_added": 0}
+
+    all_weps = _load_all_weapon_records(vb_root)
+    all_grds = _load_all_guard_records(vb_root)
+
+    # --- 1. Append Weapons to package16_Char_Fuma (weaponset_dlc16.dat + textres16_*.txrc) ---
+    w16_src = vb_root / "dlc_data" / DLC16_HASH / "data" / "item" / "weaponset_dlc16.dat"
+    w16_dst = user_dlc_root / DLC16_HASH / "data" / "item" / "weaponset_dlc16.dat"
+    w16_buf = bytearray(w16_src.read_bytes())
+    magic, ver, w_cnt, w_sid, w_res = struct.unpack(">4s4I", w16_buf[:20])
+    assert magic == b"WEPN" and w_sid + w_cnt == 145, f"Unexpected DLC16 weapon range: {w_sid}+{w_cnt}"
+
+    tx16_by_lang: Dict[str, TxrcFile] = {}
+    for lang in LANGS:
+        tx_p = vb_root / "dlc_data" / DLC16_HASH / "data" / "text" / f"textres16_{lang}.txrc"
+        tx16_by_lang[lang] = TxrcFile.load(tx_p)
+
+    for idx_offset, spec in enumerate(CUSTOM_WEAPONS):
+        expected_id = 145 + idx_offset
+        assert spec["id"] == expected_id, f"Weapon ID mismatch: {spec['id']} != {expected_id}"
+        tx_indices = set()
+        for lang, tx in tx16_by_lang.items():
+            tx_indices.add(tx.append_pair(0, 1, spec["name"], spec["desc"]))
+        assert len(tx_indices) == 1, f"DLC16 TXRC index mismatch across languages: {tx_indices}"
+        tx_idx = tx_indices.pop()
+        rec = _build_weapon_record(all_weps[spec["base_id"]], spec, tx_idx)
+        w16_buf += rec
+
+    struct.pack_into(">I", w16_buf, 8, w_cnt + len(CUSTOM_WEAPONS))
+    w16_dst.parent.mkdir(parents=True, exist_ok=True)
+    w16_dst.write_bytes(w16_buf)
+    for lang, tx in tx16_by_lang.items():
+        out_tx = user_dlc_root / DLC16_HASH / "data" / "text" / f"textres16_{lang}.txrc"
+        out_tx.parent.mkdir(parents=True, exist_ok=True)
+        tx.save(out_tx)
+
+    # --- 2. Append Guards to package07_Ch11_LegendOfFuma (guardset_dlc07.dat + textres07_*.txrc) ---
+    g07_src = vb_root / "dlc_data" / DLC07_HASH / "data" / "item" / "guardset_dlc07.dat"
+    g07_dst = user_dlc_root / DLC07_HASH / "data" / "item" / "guardset_dlc07.dat"
+    g07_buf = bytearray(g07_src.read_bytes())
+    magic, ver, g_cnt, g_sid, g_res = struct.unpack(">4s4I", g07_buf[:20])
+    assert magic == b"GURD" and g_sid + g_cnt == 250, f"Unexpected DLC07 guard range: {g_sid}+{g_cnt}"
+
+    tx07_by_lang: Dict[str, TxrcFile] = {}
+    for lang in LANGS:
+        tx_p = vb_root / "dlc_data" / DLC07_HASH / "data" / "text" / f"textres07_{lang}.txrc"
+        tx07_by_lang[lang] = TxrcFile.load(tx_p)
+
+    for idx_offset, spec in enumerate(CUSTOM_GUARDS):
+        expected_id = 250 + idx_offset
+        assert spec["id"] == expected_id, f"Guard ID mismatch: {spec['id']} != {expected_id}"
+        tx_indices = set()
+        for lang, tx in tx07_by_lang.items():
+            tx_indices.add(tx.append_pair(2, 3, spec["name"], spec["desc"]))
+        assert len(tx_indices) == 1, f"DLC07 TXRC index mismatch across languages: {tx_indices}"
+        tx_idx = tx_indices.pop()
+        rec = _build_guard_record(all_grds[spec["base_id"]], spec, tx_idx)
+        g07_buf += rec
+
+    struct.pack_into(">I", g07_buf, 8, g_cnt + len(CUSTOM_GUARDS))
+    g07_dst.parent.mkdir(parents=True, exist_ok=True)
+    g07_dst.write_bytes(g07_buf)
+    for lang, tx in tx07_by_lang.items():
+        out_tx = user_dlc_root / DLC07_HASH / "data" / "text" / f"textres07_{lang}.txrc"
+        out_tx.parent.mkdir(parents=True, exist_ok=True)
+        tx.save(out_tx)
+
+    return {
+        "enabled": True,
+        "weapons_added": len(CUSTOM_WEAPONS),
+        "weapon_id_range": f"145..{144 + len(CUSTOM_WEAPONS)}",
+        "guards_added": len(CUSTOM_GUARDS),
+        "guard_id_range": f"250..{249 + len(CUSTOM_GUARDS)}",
+    }
+
+
+def wire_custom_gear_drops(ssd: SsdFile, stage_stem: str, cfg: dict, tier_level: int = 2) -> int:
+    """
+    Inject custom +1/+2 gear drops assigned to `stage_stem` into its Boss / Purple chests
+    filtered by `min_tier <= tier_level`:
+      tier_level 0 = Hard   (Tier 1 starter +1 gear)
+      tier_level 1 = Hard+  (Tier 1 + Tier 2 mid-endgame +1 gear & Shanoa glyphs)
+      tier_level 2 = Legend (Tier 1 + Tier 2 + Tier 3 ultimate +2 weapons & mythic +1 sets)
+    """
+    if not cfg.get("custom_gear", {}).get("enabled", True):
+        return 0
+    from .drops import classify_chest
+
+    weight_scale = float(cfg.get("custom_gear", {}).get("drop_weight_scale", 1.0))
+    # Slight upward reward lift for stepping up to Hard+ / Legend
+    tier_bonus = {0: 1.0, 1: 1.08, 2: 1.15}.get(tier_level, 1.0)
+    boss_additions: List[ChestDrop] = []
+    purple_additions: List[ChestDrop] = []
+
+    for spec in CUSTOM_WEAPONS:
+        if spec.get("min_tier", 0) > tier_level:
+            continue
+        for st, kind, w in spec["drops"]:
+            if st == stage_stem:
+                nw = max(10, int(round(w * weight_scale * tier_bonus)))
+                (boss_additions if kind == "boss" else purple_additions).append(ChestDrop(3, spec["id"], nw))
+
+    for spec in CUSTOM_GUARDS:
+        if spec.get("min_tier", 0) > tier_level:
+            continue
+        for st, kind, w in spec["drops"]:
+            if st == stage_stem:
+                nw = max(10, int(round(w * weight_scale * tier_bonus)))
+                (boss_additions if kind == "boss" else purple_additions).append(ChestDrop(4, spec["id"], nw))
+
+    added = 0
+    boss_c = ssd.boss_chest(stage_stem)
+
+    if boss_additions and boss_c is not None:
+        drops = boss_c.get_chest_drops()
+        existing = {(d.item_type, d.item_id) for d in drops}
+        for nd in boss_additions:
+            if (nd.item_type, nd.item_id) not in existing:
+                drops.append(nd)
+                added += 1
+        # Enforce safe <= 920 total weight budget (preserving >= 8% generic fallback pool)
+        tot = sum(d.weight for d in drops)
+        if tot > 920:
+            scale = 920 / tot
+            for d in drops:
+                d.weight = max(10, int(round(d.weight * scale)))
+        boss_c.set_chest_drops(drops)
+
+    if purple_additions:
+        for c in ssd.chests():
+            if classify_chest(stage_stem, c, boss_c) == "purple":
+                drops = c.get_chest_drops()
+                existing = {(d.item_type, d.item_id) for d in drops}
+                for nd in purple_additions:
+                    if (nd.item_type, nd.item_id) not in existing:
+                        drops.append(ChestDrop(nd.item_type, nd.item_id, nd.weight))
+                        added += 1
+                tot = sum(d.weight for d in drops)
+                if tot > 440:
+                    scale = 440 / tot
+                    for d in drops:
+                        d.weight = max(5, int(round(d.weight * scale)))
+                c.set_chest_drops(drops)
+
+    return added

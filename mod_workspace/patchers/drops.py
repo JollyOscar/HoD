@@ -1,0 +1,577 @@
+#!/usr/bin/env python3
+"""
+Lessened Grind Drop & Soul Rate Patcher (Chapters 1-11 Normal & Hard + EnemyParam*.dat).
+
+Tuned for "Moderate QOL" by default (all parameters overrideable via mod_config.json):
+  - Hard Boss 5* chases: ~2.5%-5.5% (5x-10x vanilla 0.5%-1.0% drops)
+  - Hard Boss Souls    : 15%-18% (up from 4%-10%)
+  - Normal Boss drops  : Boosted Boss Souls (14%-16%) & character gear/glyphs/subweapons
+  - Purple/Green/Blue  : Boosted rare weights + curated chapter-themed chase drops
+  - EnemyParam*.dat    : Mob souls 5%-10% (up from 0.5%-2.5%), rare mob equipment 5% (up from 1%-2%)
+"""
+
+from __future__ import annotations
+
+import struct
+from typing import Dict, List, Tuple
+
+from .ssd_editor import ChestDrop, GimmickRecord, SsdFile
+
+
+# Canonical stage keys mapped from filename stem
+STAGE_CHAPTER = {
+    "stage00_00_set": (1, False),
+    "stage00_00_set_hard": (1, True),
+    "stage00_01_set": (2, False),
+    "stage00_01_set_hard": (2, True),
+    "stage00_02_set": (3, False),
+    "stage00_02_set_hard": (3, True),
+    "stage00_05_set": (4, False),
+    "stage00_05_set_hard": (4, True),
+    "stage00_07_set": (5, False),
+    "stage00_07_set_hard": (5, True),
+    "stage00_08_set": (6, False),
+    "stage00_08_set_hard": (6, True),
+    "stage00_04_set": (7, False),
+    "stage00_04_set_hard": (7, True),
+    "stage00_03_set": (8, False),
+    "stage00_03_set_hard": (8, True),
+    "stage00_09_set": (9, False),
+    "stage00_09_set_hard": (9, True),
+    "stage00_10_set": (10, False),
+    "stage00_10_set_hard": (10, True),
+    "stage00_11_set": (11, False),
+    "stage00_11_set_hard": (11, True),
+}
+
+# Verified (item_type, item_id) constants from TU2 sub_823C98B0 / 0x821D4878:
+#   1=Gold, 3=WEPN, 4=GURD, 5=SWPN, 6=SOUL, 7=DKMG, 8=LERN, 9=GLYP, 12=MART, 13=USEI
+IT_HIGH_POTION = (13, 0)
+IT_SUPER_POTION = (13, 34)
+IT_MANA_PRISM = (13, 37)
+
+IT_WINGED_BOOTS = (4, 1)
+IT_MERCURY_BOOTS = (4, 7)
+IT_COMBO_BOOTS = (4, 29)
+IT_ROYAL_CROWN = (4, 35)
+IT_SAMURAI_HELM = (4, 43)
+IT_SAMURAI_PLATE = (4, 177)
+IT_SAMURAI_LEGS = (4, 5)
+IT_SIMON_BANDANNA = (4, 70)
+IT_SIMON_SANDALS = (4, 27)
+IT_SIMON_PLATE = (4, 203)
+IT_SIMON_CLOAK = (4, 231)
+IT_CHAOS_RING = (4, 80)
+IT_MEGINGIORD = (4, 83)
+IT_GOLD_RING = (4, 101)
+IT_MISER_RING = (4, 103)
+IT_THIEF_RING = (4, 104)
+IT_DEATH_ROBE = (4, 133)
+IT_DRACULA_TUNIC = (4, 134)
+IT_BERSERKER_MAIL = (4, 164)
+IT_FEATHER_GEAR = (4, 165)
+IT_HEALING_MAIL = (4, 166)
+IT_IMPERVIOUS_MAIL = (4, 167)
+IT_ROBE_DECOLLETE = (4, 168)
+IT_ANCIENT_ARMOR = (4, 169)
+IT_SPIKED_MAIL = (4, 188)
+IT_MINERVA_MAIL = (4, 204)
+IT_IMPERVIOUS_HELM = (4, 232)
+IT_SLIDE_BOOTS = (4, 233)
+IT_ARTEMISIAN_RING = (4, 234)
+IT_APOLLONIAN_RING = (4, 235)
+IT_FOOLS_TABLET = (4, 236)
+IT_SONIC_BOOTS = (4, 237)
+IT_DAIKOKU_RAIMENT = (4, 238)
+IT_BENTEN_RAIMENT = (4, 239)
+IT_RETRO_ARMOR = (4, 240)
+IT_RETRO_HELM = (4, 241)
+IT_RETRO_BOOTS = (4, 242)
+IT_RETRO_CLOAK = (4, 243)
+IT_FEATHER_BOOTS = (4, 244)
+IT_FUMA_ARMOR = (4, 245)
+IT_FUMA_HELM = (4, 246)
+IT_FUMA_GREAVES = (4, 247)
+IT_EBISU_RAIMENT = (4, 248)
+IT_BISHAMON_RAIMENT = (4, 249)
+
+IT_DEATH_SCYTHE = (3, 0)
+IT_MURAMASA = (3, 6)
+IT_YASUTSUNA = (3, 7)
+IT_ALUCARD_SWORD = (3, 16)
+IT_VALMANWAY = (3, 17)
+IT_BADELAIRE = (3, 19)
+IT_MJOLLNJR = (3, 60)
+IT_NEBULA = (3, 72)
+IT_CLAIMH_SOLAIS = (3, 78)
+IT_GUNGNER = (3, 124)
+IT_LAPISTE = (3, 133)
+IT_PNEUMA = (3, 134)
+IT_DEXTRO_CUSTOS = (3, 137)
+IT_SINESTRO_CUSTOS = (3, 138)
+
+# Charlotte-only Learning Spells (item_type = 8; natively filtered to Charlotte 0x0040 via sub_823C98B0!)
+IT_LERN_NIGHTMARE = (8, 0)
+IT_LERN_HEAL = (8, 2)
+IT_LERN_SUMMON_SKEL = (8, 3)
+IT_LERN_ACIDIC_BUBBLES = (8, 5)
+IT_LERN_PIERCING_BEAM = (8, 6)
+IT_LERN_ICE_NEEDLE = (8, 7)
+IT_LERN_SPLASH_NEEDLE = (8, 9)
+IT_LERN_DEMONSEED = (8, 10)
+IT_LERN_FLAME_SHOT = (8, 11)
+IT_LERN_ICE_FANG = (8, 12)
+IT_LERN_THUNDERBOLT = (8, 13)
+IT_LERN_POISON_SPORES = (8, 15)
+IT_LERN_DEATHSCYTHE = (8, 16)
+IT_LERN_DELTA_SPARK = (8, 17)
+IT_LERN_HELLFIRE = (8, 18)
+IT_LERN_DARK_INFERNO = (8, 19)
+IT_LERN_ENERGY_FLOW = (8, 20)
+IT_LERN_GHOST_CHASER = (8, 21)
+IT_LERN_SICKLE_MOON = (8, 22)
+IT_LERN_R_FIREBALL = (8, 23)
+IT_LERN_R_SUMMON_SKEL = (8, 24)
+IT_LERN_R_DEATHSCYTHE = (8, 25)
+
+# Alucard-only Dark Magic (item_type = 7; natively filtered to Alucard 0x0002 via sub_823C98B0!)
+IT_DKMG_DARK_META = (7, 0)
+IT_DKMG_SUMMON_SPIRIT = (7, 1)
+IT_DKMG_HELLFIRE = (7, 2)
+IT_DKMG_TETRA_SPIRIT = (7, 3)
+IT_DKMG_SOUL_STEAL = (7, 4)
+
+# Whip-user Subweapons (item_type = 5; natively filtered by SWPN equip_mask via sub_823C98B0!)
+IT_SWPN_RICOCHET = (5, 4)
+IT_SWPN_BIBLE = (5, 5)
+IT_SWPN_BOOMERANG = (5, 6)
+IT_SWPN_SHURIKEN = (5, 7)
+IT_SWPN_KUNAI = (5, 8)
+IT_SWPN_AIRPLANE = (5, 9)
+IT_SWPN_WRECKING = (5, 10)
+IT_SWPN_GRENADE = (5, 11)
+IT_SWPN_JAVELIN = (5, 12)
+IT_SWPN_R_BOOMERANG = (5, 13)
+IT_SWPN_R_FIREBOMB = (5, 14)
+IT_SWPN_R_AXE = (5, 15)
+IT_SWPN_R_DAGGER = (5, 16)
+
+# Shanoa-only DLC Glyphs (item_type = 9; natively filtered to Shanoa 0x0020 via sub_823C98B0!)
+IT_GLYP_GLOBUS = (9, 5)
+IT_GLYP_ACERBATUS = (9, 6)
+IT_GLYP_LUMINATIO = (9, 7)
+
+# Martial Arts (item_type = 12; natively filtered by MART equip_mask to Jon/Jul/Ric/Maria!)
+IT_MART_UPPERCUT = (12, 0)
+IT_MART_TACKLE = (12, 1)
+IT_MART_GUARDIAN = (12, 3)
+IT_MART_DANGER_KNEE = (12, 4)
+IT_MART_SONIC_STRIKE = (12, 5)
+IT_MART_SOMERSAULT = (12, 6)
+IT_MART_OMNIA_VANITAS = (12, 7)
+IT_MART_FORWARD_ROLL = (12, 8)
+IT_MART_SLIDING_KICK = (12, 9)
+
+# Character-exclusive rare spell/scroll/glyph drops injected into Boss chests
+# (all natively filtered to eligible characters by sub_823C98B0 — zero cross-character dilution!)
+BOSS_CHARLOTTE_SPELLS: Dict[Tuple[int, bool], List[Tuple[Tuple[int, int], int]]] = {
+    (1, False): [(IT_DKMG_SUMMON_SPIRIT, 40)],
+    (2, False): [(IT_LERN_HEAL, 45), (IT_DKMG_DARK_META, 40)],
+    (2, True):  [(IT_LERN_HEAL, 40)],
+    (3, False): [(IT_LERN_FLAME_SHOT, 45), (IT_DKMG_HELLFIRE, 40)],
+    (3, True):  [(IT_LERN_FLAME_SHOT, 40), (IT_DKMG_HELLFIRE, 35)],
+    (4, False): [(IT_LERN_HEAL, 45), (IT_LERN_NIGHTMARE, 40), (IT_DKMG_TETRA_SPIRIT, 45)],
+    (4, True):  [(IT_LERN_HEAL, 35), (IT_LERN_NIGHTMARE, 35), (IT_DKMG_TETRA_SPIRIT, 38)],
+    (5, False): [(IT_LERN_DEATHSCYTHE, 50), (IT_DKMG_SOUL_STEAL, 45)],
+    (5, True):  [(IT_LERN_DEATHSCYTHE, 40), (IT_DKMG_SOUL_STEAL, 38)],
+    (6, False): [(IT_LERN_HELLFIRE, 45), (IT_LERN_DARK_INFERNO, 45)],
+    (6, True):  [(IT_LERN_HELLFIRE, 35), (IT_LERN_DARK_INFERNO, 35)],
+    (7, False): [(IT_LERN_DELTA_SPARK, 50), (IT_DKMG_TETRA_SPIRIT, 40)],
+    (7, True):  [(IT_LERN_DELTA_SPARK, 40), (IT_DKMG_TETRA_SPIRIT, 35)],
+    (8, False): [(IT_LERN_GHOST_CHASER, 45), (IT_LERN_SICKLE_MOON, 40), (IT_GLYP_GLOBUS, 60)],
+    (8, True):  [(IT_LERN_GHOST_CHASER, 35), (IT_LERN_SICKLE_MOON, 35), (IT_GLYP_GLOBUS, 60)],
+    (9, False): [(IT_LERN_NIGHTMARE, 45), (IT_LERN_POISON_SPORES, 40), (IT_GLYP_ACERBATUS, 60)],
+    (9, True):  [(IT_LERN_NIGHTMARE, 35), (IT_LERN_DARK_INFERNO, 35), (IT_GLYP_ACERBATUS, 60)],
+    (10, False): [(IT_LERN_R_DEATHSCYTHE, 50), (IT_SWPN_R_AXE, 40), (IT_SWPN_R_DAGGER, 40)],
+    (10, True):  [(IT_LERN_R_DEATHSCYTHE, 38), (IT_SWPN_R_AXE, 35), (IT_SWPN_R_DAGGER, 35)],
+    (11, False): [(IT_LERN_DEATHSCYTHE, 45), (IT_GLYP_LUMINATIO, 60), (IT_DKMG_SOUL_STEAL, 40)],
+    (11, True):  [(IT_LERN_DEATHSCYTHE, 35), (IT_LERN_HELLFIRE, 35), (IT_GLYP_LUMINATIO, 60)],
+}
+
+
+# Curated Purple chest injections per (chapter, is_hard): list of ((type, id), weight)
+PURPLE_EXTRAS: Dict[Tuple[int, bool], List[Tuple[Tuple[int, int], int]]] = {
+    # Normal Purple Chests (smooth character leveling, support gear & character-filtered skills)
+    (1, False): [(IT_MERCURY_BOOTS, 25), (IT_GOLD_RING, 25), (IT_LERN_SUMMON_SKEL, 35), (IT_LERN_ACIDIC_BUBBLES, 35), (IT_SWPN_AIRPLANE, 30), (IT_DKMG_SUMMON_SPIRIT, 30)],
+    (2, False): [(IT_THIEF_RING, 25), (IT_MERCURY_BOOTS, 25), (IT_LERN_HEAL, 40), (IT_LERN_THUNDERBOLT, 30), (IT_SWPN_BOOMERANG, 30), (IT_MART_GUARDIAN, 30), (IT_MART_DANGER_KNEE, 28)],
+    (3, False): [(IT_LAPISTE, 30), (IT_MEGINGIORD, 25), (IT_LERN_ICE_NEEDLE, 35), (IT_LERN_FLAME_SHOT, 30), (IT_SWPN_WRECKING, 30), (IT_MART_SOMERSAULT, 28), (IT_MART_FORWARD_ROLL, 28)],
+    (4, False): [(IT_PNEUMA, 30), (IT_GOLD_RING, 25), (IT_LERN_HEAL, 35), (IT_LERN_ICE_FANG, 35), (IT_SWPN_KUNAI, 30), (IT_MART_UPPERCUT, 30), (IT_MART_TACKLE, 30)],
+    (5, False): [(IT_LAPISTE, 25), (IT_PNEUMA, 25), (IT_THIEF_RING, 20), (IT_LERN_PIERCING_BEAM, 35), (IT_LERN_SPLASH_NEEDLE, 30), (IT_SWPN_SHURIKEN, 30), (IT_MART_OMNIA_VANITAS, 30)],
+    (6, False): [(IT_MEGINGIORD, 25), (IT_MERCURY_BOOTS, 25), (IT_LERN_NIGHTMARE, 35), (IT_LERN_FLAME_SHOT, 30), (IT_SWPN_BIBLE, 30), (IT_MART_SONIC_STRIKE, 30), (IT_DKMG_HELLFIRE, 30)],
+    (7, False): [(IT_MERCURY_BOOTS, 30), (IT_THIEF_RING, 25), (IT_LERN_HEAL, 35), (IT_LERN_ENERGY_FLOW, 35), (IT_SWPN_GRENADE, 30), (IT_DKMG_TETRA_SPIRIT, 30), (IT_MART_OMNIA_VANITAS, 28)],
+    (8, False): [(IT_SLIDE_BOOTS, 30), (IT_ARTEMISIAN_RING, 20), (IT_APOLLONIAN_RING, 20), (IT_LERN_DEMONSEED, 35), (IT_SWPN_JAVELIN, 32), (IT_GLYP_GLOBUS, 35), (IT_MART_GUARDIAN, 28)],
+    (9, False): [(IT_DAIKOKU_RAIMENT, 30), (IT_BENTEN_RAIMENT, 30), (IT_FOOLS_TABLET, 25), (IT_LERN_POISON_SPORES, 30), (IT_GLYP_ACERBATUS, 35), (IT_DKMG_SOUL_STEAL, 30), (IT_MART_SLIDING_KICK, 28)],
+    (10, False): [(IT_RETRO_CLOAK, 30), (IT_DEXTRO_CUSTOS, 25), (IT_SINESTRO_CUSTOS, 25), (IT_LERN_R_FIREBALL, 35), (IT_LERN_R_SUMMON_SKEL, 35), (IT_SWPN_R_BOOMERANG, 30), (IT_SWPN_R_FIREBOMB, 30)],
+    (11, False): [(IT_EBISU_RAIMENT, 35), (IT_YASUTSUNA, 25), (IT_LERN_DEATHSCYTHE, 30), (IT_GLYP_LUMINATIO, 35), (IT_DKMG_SOUL_STEAL, 30), (IT_SWPN_RICOCHET, 30)],
+
+    # Hard Purple Chests (chapter chase gear at 1.5%-2.5% + character-filtered rare skills/scrolls)
+    (1, True): [(IT_MJOLLNJR, 20), (IT_COMBO_BOOTS, 20), (IT_SPIKED_MAIL, 20), (IT_LERN_PIERCING_BEAM, 30), (IT_LERN_ACIDIC_BUBBLES, 30), (IT_SWPN_AIRPLANE, 25), (IT_DKMG_SUMMON_SPIRIT, 25)],
+    (2, True): [(IT_MURAMASA, 20), (IT_THIEF_RING, 25), (IT_HEALING_MAIL, 20), (IT_LERN_HEAL, 35), (IT_LERN_THUNDERBOLT, 30), (IT_SWPN_BOOMERANG, 25), (IT_MART_GUARDIAN, 25)],
+    (3, True): [(IT_CHAOS_RING, 18), (IT_NEBULA, 20), (IT_LERN_ICE_NEEDLE, 30), (IT_LERN_FLAME_SHOT, 30), (IT_SWPN_WRECKING, 25), (IT_DKMG_HELLFIRE, 25)],
+    (4, True): [(IT_ALUCARD_SWORD, 20), (IT_GUNGNER, 20), (IT_FEATHER_GEAR, 20), (IT_LERN_HEAL, 35), (IT_LERN_ICE_FANG, 30), (IT_SWPN_KUNAI, 25), (IT_MART_UPPERCUT, 25), (IT_MART_TACKLE, 25)],
+    (5, True): [(IT_DEATH_SCYTHE, 20), (IT_BERSERKER_MAIL, 18), (IT_DEATH_ROBE, 20), (IT_LERN_PIERCING_BEAM, 30), (IT_LERN_DEATHSCYTHE, 25), (IT_SWPN_SHURIKEN, 25), (IT_MART_OMNIA_VANITAS, 25)],
+    (6, True): [(IT_VALMANWAY, 15), (IT_CLAIMH_SOLAIS, 15), (IT_WINGED_BOOTS, 18), (IT_DRACULA_TUNIC, 18), (IT_MINERVA_MAIL, 18), (IT_SIMON_PLATE, 18), (IT_LERN_HELLFIRE, 25), (IT_LERN_DARK_INFERNO, 25), (IT_DKMG_HELLFIRE, 25), (IT_MART_SONIC_STRIKE, 25)],
+    (7, True): [(IT_MISER_RING, 15), (IT_WINGED_BOOTS, 20), (IT_ROYAL_CROWN, 20), (IT_ROBE_DECOLLETE, 20), (IT_BADELAIRE, 20), (IT_LERN_DELTA_SPARK, 28), (IT_LERN_ENERGY_FLOW, 28), (IT_DKMG_TETRA_SPIRIT, 28), (IT_SWPN_GRENADE, 25)],
+    (8, True): [(IT_WINGED_BOOTS, 18), (IT_SIMON_CLOAK, 22), (IT_IMPERVIOUS_HELM, 25), (IT_SLIDE_BOOTS, 25), (IT_LERN_DEMONSEED, 30), (IT_LERN_GHOST_CHASER, 30), (IT_SWPN_JAVELIN, 28), (IT_GLYP_GLOBUS, 35)],
+    (9, True): [(IT_SONIC_BOOTS, 15), (IT_DAIKOKU_RAIMENT, 25), (IT_BENTEN_RAIMENT, 25), (IT_FOOLS_TABLET, 20), (IT_LERN_NIGHTMARE, 30), (IT_LERN_POISON_SPORES, 25), (IT_GLYP_ACERBATUS, 35), (IT_DKMG_SOUL_STEAL, 28)],
+    (10, True): [(IT_RETRO_CLOAK, 25), (IT_RETRO_ARMOR, 15), (IT_RETRO_HELM, 15), (IT_RETRO_BOOTS, 15), (IT_FEATHER_BOOTS, 18), (IT_LERN_R_FIREBALL, 28), (IT_LERN_R_SUMMON_SKEL, 28), (IT_LERN_R_DEATHSCYTHE, 24), (IT_SWPN_R_AXE, 25), (IT_SWPN_R_DAGGER, 25)],
+    (11, True): [(IT_EBISU_RAIMENT, 25), (IT_BISHAMON_RAIMENT, 50), (IT_LERN_DEATHSCYTHE, 25), (IT_LERN_HELLFIRE, 25), (IT_GLYP_LUMINATIO, 35), (IT_DKMG_SOUL_STEAL, 28)],
+}
+
+# Curated Green chest injections per (chapter, is_hard) (keeps >=75% vanilla pool!)
+GREEN_EXTRAS: Dict[Tuple[int, bool], List[Tuple[Tuple[int, int], int]]] = {
+    (1, False): [(IT_HIGH_POTION, 40), (IT_GOLD_RING, 20)],
+    (2, False): [(IT_HIGH_POTION, 40), (IT_THIEF_RING, 20)],
+    (3, False): [(IT_SUPER_POTION, 35), (IT_MEGINGIORD, 20)],
+    (4, False): [(IT_SUPER_POTION, 35), (IT_SIMON_BANDANNA, 20), (IT_SIMON_SANDALS, 20)],
+    (5, False): [(IT_SUPER_POTION, 35), (IT_SAMURAI_HELM, 20), (IT_SAMURAI_LEGS, 20)],
+    (6, False): [(IT_SUPER_POTION, 35), (IT_SAMURAI_PLATE, 20), (IT_MERCURY_BOOTS, 20)],
+    (7, False): [(IT_SUPER_POTION, 35), (IT_MANA_PRISM, 35), (IT_THIEF_RING, 20)],
+    (8, False): [(IT_ARTEMISIAN_RING, 25), (IT_APOLLONIAN_RING, 25), (IT_IMPERVIOUS_HELM, 25)],
+    (9, False): [(IT_FOOLS_TABLET, 25), (IT_BENTEN_RAIMENT, 25), (IT_DAIKOKU_RAIMENT, 25)],
+    (10, False): [(IT_RETRO_CLOAK, 20), (IT_SUPER_POTION, 35), (IT_MANA_PRISM, 35)],
+    (11, False): [(IT_EBISU_RAIMENT, 25), (IT_SUPER_POTION, 35), (IT_MANA_PRISM, 35)],
+
+    (1, True): [(IT_MEGINGIORD, 25), (IT_THIEF_RING, 25), (IT_SUPER_POTION, 40)],
+    (2, True): [(IT_THIEF_RING, 25), (IT_SIMON_BANDANNA, 25), (IT_SIMON_SANDALS, 25)],
+    (3, True): [(IT_CHAOS_RING, 12), (IT_MEGINGIORD, 25), (IT_SAMURAI_HELM, 25)],
+    (4, True): [(IT_SAMURAI_PLATE, 25), (IT_SAMURAI_LEGS, 25), (IT_FEATHER_GEAR, 15)],
+    (5, True): [(IT_ANCIENT_ARMOR, 18), (IT_MEGINGIORD, 25), (IT_MANA_PRISM, 40)],
+    (6, True): [(IT_WINGED_BOOTS, 12), (IT_IMPERVIOUS_MAIL, 15), (IT_MINERVA_MAIL, 15), (IT_SIMON_PLATE, 15)],
+    (7, True): [(IT_MISER_RING, 10), (IT_WINGED_BOOTS, 15), (IT_ROYAL_CROWN, 15), (IT_ROBE_DECOLLETE, 15)],
+    (8, True): [(IT_IMPERVIOUS_HELM, 25), (IT_SLIDE_BOOTS, 25), (IT_ARTEMISIAN_RING, 25), (IT_APOLLONIAN_RING, 25)],
+    (9, True): [(IT_DAIKOKU_RAIMENT, 25), (IT_BENTEN_RAIMENT, 25), (IT_FOOLS_TABLET, 25), (IT_SONIC_BOOTS, 10)],
+    (10, True): [(IT_RETRO_CLOAK, 25), (IT_FEATHER_BOOTS, 15), (IT_DEXTRO_CUSTOS, 20), (IT_SINESTRO_CUSTOS, 20)],
+    (11, True): [(IT_EBISU_RAIMENT, 30), (IT_BISHAMON_RAIMENT, 30), (IT_FUMA_ARMOR, 10), (IT_FUMA_HELM, 10), (IT_FUMA_GREAVES, 10)],
+}
+
+# Curated Blue chest injections (co-op/bonus chests)
+BLUE_EXTRAS: Dict[bool, List[Tuple[Tuple[int, int], int]]] = {
+    False: [(IT_HIGH_POTION, 50), (IT_SUPER_POTION, 40), (IT_MANA_PRISM, 40), (IT_GOLD_RING, 25), (IT_MERCURY_BOOTS, 20)],
+    True: [(IT_SUPER_POTION, 50), (IT_MANA_PRISM, 50), (IT_THIEF_RING, 25), (IT_MEGINGIORD, 25), (IT_CHAOS_RING, 15), (IT_WINGED_BOOTS, 15)],
+}
+
+
+def classify_chest(stage_stem: str, chest: GimmickRecord, boss_chest: GimmickRecord | None) -> str:
+    if chest is boss_chest:
+        return "boss"
+    _, _, pa, pb = chest.get_chest_header()
+    if pa == -1 and pb == -1:
+        return "gold"
+    if pa in (31, 32, 33, 34):
+        return "blue"
+    ch_info = STAGE_CHAPTER.get(stage_stem)
+    if ch_info is None:
+        return "brown"
+    chapter, is_hard = ch_info
+    if is_hard:
+        # Hard mode: Purple chests have pb >= 200 AND (pa == 0 OR explicit drops OR ch1-6 pb in 201..206)
+        if chapter <= 6:
+            if pb >= 200:
+                return "purple"
+            if pb >= 100:
+                return "green"
+            return "brown"
+        if chapter == 7:
+            if pa == 0 and pb == 206:
+                return "purple"
+            if pb >= 200:
+                return "green"
+            return "brown"
+        if chapter in (8, 9):
+            if pa == 0 and pb >= 200:
+                return "purple"
+            if pb >= 100:
+                return "green"
+            return "brown"
+        if chapter in (10, 11):
+            if pa == 0 and pb >= 200:
+                return "purple"
+            if pa == 1 and pb >= 200:
+                return "green"
+            return "brown"
+    else:
+        # Normal mode
+        if chapter <= 6:
+            if pb >= 100 and len(chest.get_chest_drops()) > 0:
+                return "purple"
+            if pb >= 100:
+                return "green"
+            return "brown"
+        if chapter == 7:
+            if pb == 107:
+                return "purple"
+            if pb >= 100:
+                return "green"
+            return "brown"
+        if chapter == 8:
+            if pb == 108:
+                return "purple"
+            if pb >= 100:
+                return "green"
+            return "brown"
+        if chapter == 9:
+            if pb == 109:
+                return "purple"
+            if pb >= 100:
+                return "green"
+            return "brown"
+        if chapter == 10:
+            if pb in (105, 106):
+                return "purple"
+            if pb >= 100:
+                return "green"
+            return "brown"
+        if chapter == 11:
+            if pb == 105:
+                return "purple"
+            if pb >= 100:
+                return "green"
+            return "brown"
+    return "brown"
+
+
+def _upsert_drops(drops: List[ChestDrop], additions: List[Tuple[Tuple[int, int], int]], max_total: int) -> List[ChestDrop]:
+    by_key: Dict[Tuple[int, int], ChestDrop] = {}
+    ordered: List[ChestDrop] = []
+    for d in drops:
+        k = (d.item_type, d.item_id)
+        if k in by_key:
+            # Keep duplicate entry separate if vanilla intentionally duplicated (e.g. Ch1 Axe)
+            ordered.append(d)
+        else:
+            by_key[k] = d
+            ordered.append(d)
+
+    for (itype, iid), w in additions:
+        k = (itype, iid)
+        if k in by_key:
+            by_key[k].weight = max(by_key[k].weight, w)
+        else:
+            nd = ChestDrop(itype, iid, w)
+            by_key[k] = nd
+            ordered.append(nd)
+
+    total = sum(d.weight for d in ordered)
+    if total > max_total and total > 0:
+        scale = max_total / total
+        for d in ordered:
+            d.weight = max(5, int(round(d.weight * scale)))
+    return ordered
+
+
+def _boost_boss_drop_weight(d: ChestDrop, is_hard: bool, drop_cfg: dict) -> int:
+    """Apply Moderate QOL scaling to an existing Boss Chest drop."""
+    w = d.weight
+    t = d.item_type
+    scale = float(drop_cfg.get("chase_scale", 1.0))
+
+    # Boss Souls (type 6)
+    if t == 6:
+        target = int(drop_cfg.get("hard_boss_soul_weight", 160) if is_hard else drop_cfg.get("normal_boss_soul_weight", 145))
+        return max(w, target)
+
+    # Glyphs (type 9: Globus, Acerbatus, Luminatio)
+    if t == 9:
+        return max(w, int(round((80 if is_hard else 75) * scale)))
+
+    # Weapons (3) and Guards/Armor (4)
+    if t in (3, 4):
+        if is_hard:
+            if w <= 5:
+                base = 35   # 0.5% -> 3.5% (7x)
+            elif w <= 8:
+                base = 40   # 0.8% -> 4.0% (5x)
+            elif w <= 10:
+                base = 45   # 1.0% -> 4.5% (4.5x)
+            elif w <= 20:
+                base = 50   # 2.0% -> 5.0% (2.5x)
+            elif w <= 30:
+                base = 55   # 3.0% -> 5.5%
+            else:
+                base = min(70, int(round(w * 1.4)))
+            return max(w, int(round(base * scale)))
+        else:
+            if w <= 20:
+                base = 50   # e.g. Retro Cloak 1.5% -> 5%, Ebisu 2% -> 5%
+            elif w <= 40:
+                base = 65   # e.g. Daikoku 4% -> 6.5%
+            else:
+                base = min(80, int(round(w * 1.4)))
+            return max(w, int(round(base * scale)))
+
+    # Consumables / Subweapons / Dark Magic / Martial Arts: gently trim bloat on Hard so chases + new gear fit comfortably
+    if is_hard and t in (5, 7, 12, 13) and w >= 80:
+        return int(round(w * 0.6))
+    return w
+
+
+def patch_stage_drops(ssd: SsdFile, stage_stem: str, cfg: dict) -> dict:
+    """Patch Boss, Purple, Green, and Blue chest drop tables on one SSD* stage."""
+    ch_info = STAGE_CHAPTER.get(stage_stem)
+    if ch_info is None:
+        return {"skipped": True}
+    chapter, is_hard = ch_info
+    drop_cfg = cfg.get("drops", {})
+    if not is_hard and not drop_cfg.get("boost_normal_mode", True):
+        return {"skipped": True, "reason": "normal_disabled"}
+
+    boss_c = ssd.boss_chest(stage_stem)
+    counts = {"boss": 0, "purple": 0, "green": 0, "blue": 0}
+
+    for chest in ssd.chests():
+        kind = classify_chest(stage_stem, chest, boss_c)
+        drops = chest.get_chest_drops()
+
+        if kind == "boss":
+            # Deduplicate Ch1 Hard's accidental duplicate Axe (7, 1) while preserving total subweapon chance
+            seen_keys = set()
+            deduped: List[ChestDrop] = []
+            for d in drops:
+                k = (d.item_type, d.item_id)
+                if k in seen_keys and d.item_type == 7:
+                    continue
+                seen_keys.add(k)
+                deduped.append(ChestDrop(d.item_type, d.item_id, _boost_boss_drop_weight(d, is_hard, drop_cfg)))
+
+            # Inject Charlotte-only (item_type=8) rare/boss spell drops for this chapter
+            for (itype, iid), w in BOSS_CHARLOTTE_SPELLS.get((chapter, is_hard), []):
+                if (itype, iid) not in seen_keys:
+                    seen_keys.add((itype, iid))
+                    deduped.append(ChestDrop(itype, iid, w))
+
+            # Reserve ~220 weight headroom on Hard Boss chests so Phase 5 (+1/+2 gear) can append cleanly!
+            max_w = 680 if is_hard else 880
+            tot = sum(d.weight for d in deduped)
+            if tot > max_w:
+                # Trim non-chase filler first (type 5 food, 7 subweapon, 12 martial art, 13 record)
+                filler_sum = sum(d.weight for d in deduped if d.item_type in (5, 7, 12, 13))
+                excess = tot - max_w
+                if filler_sum > 0:
+                    f_scale = max(0.35, (filler_sum - excess) / filler_sum)
+                    for d in deduped:
+                        if d.item_type in (5, 7, 12, 13):
+                            d.weight = max(15, int(round(d.weight * f_scale)))
+                tot = sum(d.weight for d in deduped)
+                if tot > max_w:
+                    s = max_w / tot
+                    for d in deduped:
+                        d.weight = max(15, int(round(d.weight * s)))
+
+            chest.set_chest_drops(deduped)
+            counts["boss"] += 1
+
+        elif kind == "purple":
+            boosted: List[ChestDrop] = []
+            for d in drops:
+                nw = d.weight
+                if d.item_type in (3, 4):
+                    if nw <= 5:
+                        nw = 20   # e.g. Ch11 mini-boss Fuma 0.3% -> 2.0%
+                    elif nw <= 15:
+                        nw = 35   # e.g. Ch10 Custos 1.0% -> 3.5%
+                    elif nw <= 35:
+                        nw = 55   # e.g. Bishamon 3.0% -> 5.5%
+                elif d.item_type == 9:
+                    nw = max(nw, 40 if nw <= 15 else 55)  # Acerbatus 1%->4%, Globus 3%->5.5%
+                boosted.append(ChestDrop(d.item_type, d.item_id, nw))
+
+            extras = PURPLE_EXTRAS.get((chapter, is_hard), [])
+            boosted = _upsert_drops(boosted, extras, max_total=380 if is_hard else 320)
+            chest.set_chest_drops(boosted)
+            counts["purple"] += 1
+
+        elif kind == "green":
+            extras = GREEN_EXTRAS.get((chapter, is_hard), [])
+            if extras:
+                updated = _upsert_drops(drops, extras, max_total=240)
+                chest.set_chest_drops(updated)
+                counts["green"] += 1
+
+        elif kind == "blue":
+            updated: List[ChestDrop] = []
+            for d in drops:
+                if d.item_type == 1 and d.weight >= 200:
+                    updated.append(ChestDrop(d.item_type, d.item_id, 50))
+                else:
+                    updated.append(d)
+            extras = BLUE_EXTRAS[is_hard]
+            updated = _upsert_drops(updated, extras, max_total=250)
+            chest.set_chest_drops(updated)
+            counts["blue"] += 1
+
+    return counts
+
+
+def patch_enemy_params(raw_bytes: bytes, cfg: dict) -> Tuple[bytes, dict]:
+    """
+    Boost mob soul drop rates (u16[22]) and enemy item drop rates (u16[35], u16[36]) in EnemyParam*.dat.
+    Never sets soul rate > 0 on bosses (vanilla rate == 0) so boss souls continue dropping via boss chests.
+    """
+    assert raw_bytes[:4] == b"ENEM"
+    ver, count = struct.unpack(">II", raw_bytes[4:12])
+    assert 12 + count * 96 == len(raw_bytes)
+    buf = bytearray(raw_bytes)
+
+    ecfg = cfg.get("enemy_drops", {})
+    soul_rare = int(ecfg.get("soul_rare", 60))       # vanilla <= 10 (0.5%-1.0%) -> 6.0%
+    soul_std = int(ecfg.get("soul_standard", 80))    # vanilla 11..25 (2.0%-2.5%) -> 8.0%
+    soul_high = int(ecfg.get("soul_high", 90))       # vanilla 26..40 (3.0%-4.0%) -> 9.0%
+    soul_top = int(ecfg.get("soul_top", 100))        # vanilla > 40 (5.0%) -> 10.0%
+    item_rare = int(ecfg.get("item_rare", 50))       # vanilla <= 20 (1.0%-2.0%) -> 5.0%
+
+    souls_patched = 0
+    items_patched = 0
+
+    for i in range(count):
+        off = 12 + i * 96
+        u16s = list(struct.unpack(">48H", buf[off : off + 96]))
+        d1_type, d2_type, soul_type = u16s[14], u16s[16], u16s[18]
+        s_rate, d1_rate, d2_rate = u16s[22], u16s[35], u16s[36]
+
+        # Mob soul drop rate (u16[22])
+        if soul_type == 6 and s_rate > 0:
+            if s_rate <= 10:
+                new_sr = soul_rare
+            elif s_rate <= 25:
+                new_sr = soul_std
+            elif s_rate <= 40:
+                new_sr = soul_high
+            else:
+                new_sr = max(s_rate, soul_top)
+            u16s[22] = new_sr
+            souls_patched += 1
+
+        # Item Drop 1 rate (u16[35])
+        if d1_type > 0 and d1_rate > 0:
+            if d1_rate <= 20:
+                u16s[35] = item_rare
+            elif d1_rate <= 50:
+                u16s[35] = min(100, d1_rate * 2)
+            else:
+                u16s[35] = min(150, int(round(d1_rate * 1.5)))
+            items_patched += 1
+
+        # Item Drop 2 rate (u16[36])
+        if d2_type > 0 and d2_rate > 0:
+            if d2_rate <= 20:
+                u16s[36] = item_rare
+            elif d2_rate <= 50:
+                u16s[36] = min(100, d2_rate * 2)
+            else:
+                u16s[36] = min(150, int(round(d2_rate * 1.5)))
+            items_patched += 1
+
+        buf[off : off + 96] = struct.pack(">48H", *u16s)
+
+    return bytes(buf), {"souls_patched": souls_patched, "items_patched": items_patched}

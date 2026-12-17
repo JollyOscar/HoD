@@ -1,0 +1,246 @@
+// harmonyrecomp - Unified 4-Tier Difficulty Progression & Expansion Manager
+//
+// Provides natural progression across Normal -> Hard -> Hard+ -> Legend inside
+// a single HarmonyRecomp build:
+//   - Intercepts Hard stage file opens (*_set_hard.dat) and transparently
+//     redirects to *_set_hard.dat (Hard), *_set_hardplus.dat (Hard+), or
+//     *_set_legend.dat (Legend) without restarting.
+//   - Tracks natural unlocks in <user_data>/mod_progress.toml and reads
+//     existing Hard Ch6 clears directly from savedata.dat.
+//   - Syncs automatically to the host's active tier & QoL sliders during P2P
+//     co-op so guests always load matching stage files & rules with zero desyncs.
+
+#pragma once
+
+#include <cstdint>
+#include <filesystem>
+#include <functional>
+#include <optional>
+#include <string>
+#include <vector>
+
+#include <rex/ui/imgui_dialog.h>
+
+namespace rex::ui {
+class WindowedAppContext;
+}  // namespace rex::ui
+
+namespace harmony::mod_tiers {
+
+enum class HardTier : uint8_t {
+  kHard = 0,
+  kHardPlus = 1,
+  kLegend = 2,
+};
+
+constexpr uint32_t kPropertyModTier = 0x54494552u;  // 'TIER' (stripped before guest sees properties)
+
+struct ModSettings {
+  HardTier tier = HardTier::kHard;
+
+  // Progression & Economy (Host-synced)
+  int mastery_exp_mult = 7;              // 1..10x (default 7x)
+  int gold_mult = 2;                     // 1..10x in-stage gold drops (default 2x)
+  int bonus_luck = 0;                    // 0..50 global LCK bonus (default +0)
+
+  // Spell, Glyph & Soul Farming (Host-synced)
+  int charlotte_absorb_mult = 5;         // 1..10x (default 5x, matches Shanoa)
+  bool charlotte_absorb_guaranteed = false;
+  int charlotte_absorb_copies = 1;       // 1..9 copies per absorb (default +1)
+  int shanoa_absorb_mult = 2;            // 1..5x on top of vanilla 5x (default 2x)
+  bool shanoa_absorb_guaranteed = false;
+  int soma_soul_bonus = 0;               // 0..3 virtual Soul Eater Ring stacks (default +0)
+
+  // Combat & Mobility QoL (Host-synced)
+  int bonus_mp_regen = 1;                // 0..5 virtual MP regen tiers (default +1 = Sage Ring)
+  int bonus_move_speed = 0;              // 0..35% move speed bonus, capped at 85 total (default +0%)
+  bool charlotte_dive_kick = true;       // Enable Charlotte's Down+Jump dive kick after double jump
+  bool yoko_dive_kick = true;            // v3: Enable Yoko's Down+Jump dive kick after double jump
+  int underdog_speed = 10;               // v3: 0..30% extra move speed for Yoko, Simon & Getsu Fuma
+  bool shanoa_glyph_fluidity = true;     // v3: Shanoa +2 MP recovery & -35% glyph MP cost
+  bool jonathan_mastery_boost = true;    // v3: Jonathan extra 2x subweapon mastery XP boost
+  bool infinite_mana = false;            // Host-synced Infinite MP for all 11 characters (default OFF)
+  bool god_mode = false;                 // Host-synced Invincibility + status/crush immunity (default OFF)
+
+  // Skeleton Self-Revive / Death Rework (v3, Host-synced)
+  int skeleton_revive_mode = 1;          // 0=Off (Vanilla), 1=Kill X Enemies, 2=Auto Timer, 3=Kill X or Timer
+  int skeleton_revive_kills = 5;         // 1..20 kills as Skeleton to self-revive (default 5)
+  int skeleton_revive_seconds = 45;      // 10..180 seconds auto-revive timer (default 45s)
+  int bonus_water_of_life = 0;           // 0..3 extra Water of Life charges per stage (default 0)
+
+  // Tech & Glitch Consistency (Host-synced)
+  int chest_dupe_mode = 1;               // 0=Off (Vanilla), 1=Classic (200ms), 2=Generous (350ms), 3=Always Share
+  int boss_chest_sync_mode = 1;          // 0=Off (Vanilla 1 drop), 1=Classic (250ms), 2=Generous (400ms)
+  int tech_fps_mode = 1;                 // 0=Off (Vanilla), 1=Classic 60 FPS Feel, 2=30 FPS Glitch Feel
+};
+
+// Initialize persistence from <user_data_root>/mod_progress.toml and scan
+// existing savedata.dat for prior Chapter 6 Hard clears.
+void Init(const std::filesystem::path& user_data_root);
+void LogStatus();
+
+// Human-readable names for UI, logs, and HUD.
+const char* TierName(HardTier tier);
+const char* TierTag(HardTier tier);
+
+// Local player's selected tier & QoL settings (clamped to unlocked unless Free Play is on).
+HardTier LocalTier();
+ModSettings LocalSettings();
+// Callback-friendly 16-byte wire payload for netplay::lobby ('TIER' v6 property).
+// v6 adds flag 0x20 (Yoko Dive Kick) and byte [15] (Underdog Kit speed %); older
+// clients ignore the extra byte/flag, newer clients treat a v5 host as both OFF.
+std::vector<uint8_t> EncodeLocalModSettings();
+
+// Effective settings actually used in-game (Host override in co-op, otherwise local).
+HardTier EffectiveTier();
+ModSettings EffectiveSettings();
+
+// Unlock queries & controls.
+bool IsHardUnlockedInSave();
+bool IsHardPlusUnlocked();
+bool IsLegendUnlocked();
+bool IsTierSelectable(HardTier tier);
+bool FreePlayUnlockAll();
+void SetFreePlayUnlockAll(bool enabled);
+void SetSelectedTier(HardTier tier);
+
+// Local QoL slider controls (broadcast to guests when hosting; persisted in mod_progress.toml).
+int MasteryExpMultiplier();
+void SetMasteryExpMultiplier(int mult);
+int GoldMultiplier();
+void SetGoldMultiplier(int mult);
+int BonusLuck();
+void SetBonusLuck(int luck);
+
+int CharlotteAbsorbMultiplier();
+void SetCharlotteAbsorbMultiplier(int mult);
+bool CharlotteAbsorbGuaranteed();
+void SetCharlotteAbsorbGuaranteed(bool guaranteed);
+int CharlotteAbsorbCopies();
+void SetCharlotteAbsorbCopies(int copies);
+
+int ShanoaAbsorbMultiplier();
+void SetShanoaAbsorbMultiplier(int mult);
+bool ShanoaAbsorbGuaranteed();
+void SetShanoaAbsorbGuaranteed(bool guaranteed);
+
+int SomaSoulBonus();
+void SetSomaSoulBonus(int stacks);
+
+int BonusMpRegen();
+void SetBonusMpRegen(int tiers);
+int BonusMoveSpeed();
+void SetBonusMoveSpeed(int speed_pct);
+bool CharlotteDiveKick();
+void SetCharlotteDiveKick(bool enabled);
+bool YokoDiveKick();
+void SetYokoDiveKick(bool enabled);
+int UnderdogSpeed();
+void SetUnderdogSpeed(int speed_pct);
+bool ShanoaGlyphFluidity();
+void SetShanoaGlyphFluidity(bool enabled);
+bool JonathanMasteryBoost();
+void SetJonathanMasteryBoost(bool enabled);
+int SkeletonReviveMode();
+void SetSkeletonReviveMode(int mode);
+int SkeletonReviveKills();
+void SetSkeletonReviveKills(int kills);
+int SkeletonReviveSeconds();
+void SetSkeletonReviveSeconds(int seconds);
+int BonusWaterOfLife();
+void SetBonusWaterOfLife(int charges);
+bool InfiniteMana();
+void SetInfiniteMana(bool enabled);
+bool GodMode();
+void SetGodMode(bool enabled);
+
+int ChestDupeMode();
+void SetChestDupeMode(int mode);
+int BossChestSyncMode();
+void SetBossChestSyncMode(int mode);
+int TechFpsMode();
+void SetTechFpsMode(int mode);
+
+void ResetQolDefaults();
+
+// Effective runtime QoL values (use host settings when guest in co-op).
+int EffectiveMasteryExpMultiplier();
+int EffectiveGoldMultiplier();
+int EffectiveBonusLuck();
+int EffectiveCharlotteAbsorbMultiplier();
+bool EffectiveCharlotteAbsorbGuaranteed();
+int EffectiveCharlotteAbsorbCopies();
+int EffectiveShanoaAbsorbMultiplier();
+bool EffectiveShanoaAbsorbGuaranteed();
+int EffectiveSomaSoulBonus();
+int EffectiveBonusMpRegen();
+int EffectiveBonusMoveSpeed();
+bool EffectiveCharlotteDiveKick();
+bool EffectiveYokoDiveKick();
+int EffectiveUnderdogSpeed();
+bool EffectiveShanoaGlyphFluidity();
+bool EffectiveJonathanMasteryBoost();
+int EffectiveSkeletonReviveMode();
+int EffectiveSkeletonReviveKills();
+int EffectiveSkeletonReviveSeconds();
+int EffectiveBonusWaterOfLife();
+bool EffectiveInfiniteMana();
+bool EffectiveGodMode();
+int EffectiveChestDupeMode();
+int EffectiveBossChestSyncMode();
+int EffectiveTechFpsMode();
+
+// HUD Tier Badge visibility preference (persisted in mod_progress.toml).
+bool ShowTierHud();
+void SetShowTierHud(bool show);
+
+// Unintrusive bottom-right "What's New" patch notes card (auto-shown once after an update,
+// toggleable/dismissible anytime with F9 or from F6 > Expansion; never steals input).
+void InitPatchNotesUi(rex::ui::ImGuiDrawer* drawer, rex::ui::WindowedAppContext* app_context);
+void ShutdownPatchNotesUi();
+void MaybeShowStartupPatchNotes();
+void TogglePatchNotes();
+
+// P2P co-op host override (applied when joining a host, cleared when leaving).
+bool DecodeModSettings(const std::vector<uint8_t>& payload, ModSettings* out);
+void SetHostOverride(const ModSettings& settings, std::string host_name);
+void ClearHostOverride();
+std::optional<HardTier> HostOverrideTier();
+std::optional<ModSettings> HostOverrideSettings();
+std::string HostOverrideHostName();
+
+// Progress summary counts for F6 > Expansion tab.
+int HardPlusClearedCount();
+int LegendClearedCount();
+uint32_t HardPlusClearedMask();
+uint32_t LegendClearedMask();
+
+// Currently loaded chapter (1..11, or 0 if none loaded yet) and in-game Hard flag.
+int ActiveChapter();
+bool InGameIsHard();
+
+// Clears transient in-stage Blue Chest dupe / Boss Chest sync pointer maps between runs.
+void ClearTransientChestState();
+
+// Compact non-interactive HUD badge (top-right corner) showing active tier.
+class TierHudDialog final : public rex::ui::ImGuiDialog {
+ public:
+  explicit TierHudDialog(rex::ui::ImGuiDrawer* drawer);
+  bool WantsMouse() const override { return false; }
+
+ protected:
+  void OnDraw(ImGuiIO& io) override;
+};
+
+// "Expansion" tab inside the F6 Settings menu.
+class ModTierTab {
+ public:
+  using ToggleHud = std::function<void(bool)>;
+  explicit ModTierTab(ToggleHud toggle_hud = {});
+  void Draw();
+
+ private:
+  ToggleHud toggle_hud_;
+};
+
+}  // namespace harmony::mod_tiers

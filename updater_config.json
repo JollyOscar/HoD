@@ -1,0 +1,5 @@
+﻿{
+  "feed_url": "https://github.com/JollyOscar/HoD/releases/latest/download",
+  "auto_check_on_launch": true,
+  "timeout_seconds": 5
+}

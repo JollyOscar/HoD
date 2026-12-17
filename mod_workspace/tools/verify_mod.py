@@ -1,0 +1,479 @@
+#!/usr/bin/env python3
+"""
+End-to-End Automated Verification Suite for Castlevania: Harmony of Despair
+Unified 4-Tier Expansion Mod (Normal -> Hard -> Hard+ -> Legend).
+
+Validates:
+  - WEPN (145..164), GURD (250..275), and all 12 DLC TXRCs + pristine base textres_en.txrc ("Hard")
+  - All 44 stage files (11 Normal, 11 Hard, 11 Hard+, 11 Legend) round-trip & weight caps
+  - Normal-mode stats & placements 100% vanilla
+  - Tiered gear gating: Hard gets Tier 0, Hard+ gets Tier 0..1, Legend gets all 46 (+1/+2) items
+  - All 124 Legend enemy promotions are 100% stage-native
+  - All 6 EnemyParam*.dat soul/item boosts (bosses untouched)
+  - dist/HoD_ModPack.zip manifest SHA-256 verification (including game_bin/harmonyrecomp.exe)
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import struct
+import sys
+import zipfile
+from pathlib import Path
+
+MOD_ROOT = Path(__file__).resolve().parents[2]
+WORKSPACE = MOD_ROOT / "mod_workspace"
+sys.path.insert(0, str(WORKSPACE))
+sys.path.insert(0, str(WORKSPACE / "tools"))
+
+from patchers.characters import (
+    BASE_WEAPON_TLC,
+    DARK_MAGIC_TUNING,
+    DLC15_WEAPON_TLC,
+    DLC16_WEAPON_TLC,
+    MARIA_BEAST_TUNING,
+    MARTIAL_ART_TUNING,
+    SHANOA_GLYPH_TUNING,
+    SOMA_SOUL_TUNING,
+    SUBWEAPON_TUNING,
+    WEAPON_STAT_OFFSETS,
+    YOKO_SPIRIT_TUNING,
+)
+from patchers.charlotte import BOOK_OF_BINDING_ID, BOOK_OF_BINDING_PATCH, CHARLOTTE_SPELL_TUNING
+from patchers.drops import STAGE_CHAPTER
+from patchers.gear import (
+    CUSTOM_GUARDS,
+    CUSTOM_WEAPONS,
+    DLC02_HASH,
+    DLC03_HASH,
+    DLC04_HASH,
+    DLC07_HASH,
+    DLC15_HASH,
+    DLC16_HASH,
+    LANGS,
+)
+from patchers.ssd_editor import SsdFile
+from txrc_tool import TxrcFile
+
+VB_BASE = MOD_ROOT / "vanilla_backup" / "base_data"
+VB_DLC = MOD_ROOT / "vanilla_backup" / "dlc_data"
+GAME_BASE = MOD_ROOT / "game" / "assets" / "data"
+USER_DLC = MOD_ROOT / "user_data" / "0000000000000000" / "58410A7A" / "00000002"
+DIST_DIR = MOD_ROOT / "dist"
+
+
+def verify_tables_and_txrc():
+    # 1. Verify WEPN DLC16 + 6-language TXRCs
+    w16 = (USER_DLC / DLC16_HASH / "data" / "item" / "weaponset_dlc16.dat").read_bytes()
+    magic, ver, cnt, sid, res = struct.unpack(">4s4I", w16[:20])
+    assert magic == b"WEPN" and sid == 144 and cnt == 1 + len(CUSTOM_WEAPONS)
+    assert len(w16) == 20 + cnt * 150
+    for lang in LANGS:
+        tx = TxrcFile.load(USER_DLC / DLC16_HASH / "data" / "text" / f"textres16_{lang}.txrc")
+        assert len(tx.categories[0]) == cnt and len(tx.categories[1]) == cnt
+        for i, spec in enumerate(CUSTOM_WEAPONS):
+            rec = w16[20 + (i + 1) * 150 : 20 + (i + 2) * 150]
+            nid, did = struct.unpack(">II", rec[56:64])
+            atk, atk2 = struct.unpack(">HH", rec[28:32])
+            price = struct.unpack(">I", rec[48:52])[0]
+            rar = struct.unpack(">H", rec[144:146])[0]
+            assert nid == did == i + 1
+            assert tx.get(0, nid) == spec["name"]
+            assert tx.get(1, did) == spec["desc"]
+            assert atk == spec["atk"] and atk2 == spec["atk2"]
+            assert price == 0 and rar == 5
+
+    # 2. Verify GURD DLC07 + 6-language TXRCs
+    g07 = (USER_DLC / DLC07_HASH / "data" / "item" / "guardset_dlc07.dat").read_bytes()
+    magic, ver, cnt, sid, res = struct.unpack(">4s4I", g07[:20])
+    assert magic == b"GURD" and sid == 245 and cnt == 5 + len(CUSTOM_GUARDS)
+    assert len(g07) == 20 + cnt * 78
+    for lang in LANGS:
+        tx = TxrcFile.load(USER_DLC / DLC07_HASH / "data" / "text" / f"textres07_{lang}.txrc")
+        assert len(tx.categories[2]) == cnt and len(tx.categories[3]) == cnt
+        for i, spec in enumerate(CUSTOM_GUARDS):
+            rec = g07[20 + (i + 5) * 78 : 20 + (i + 6) * 78]
+            nid, did = struct.unpack(">II", rec[0:8])
+            price = struct.unpack(">I", rec[66:70])[0]
+            rar = struct.unpack(">H", rec[72:74])[0]
+            assert nid == did == i + 5
+            assert tx.get(2, nid) == spec["name"]
+            assert tx.get(3, did) == spec["desc"]
+            assert price == 0 and rar == 5
+
+    # 3. Verify Base textres_en.txrc keeps pristine "Hard" label (dynamic HUD shows active tier)
+    tx_base = TxrcFile.load(GAME_BASE / "text" / "textres_en.txrc")
+    assert tx_base.get(16, 103) == "Hard", f"Expected pristine 'Hard' UI label, got {tx_base.get(16, 103)!r}"
+    print(
+        f"[PASS] WEPN (145..{144 + len(CUSTOM_WEAPONS)}), GURD (250..{249 + len(CUSTOM_GUARDS)}), "
+        "12 DLC TXRCs, and pristine base textres_en.txrc verified."
+    )
+
+
+def verify_charlotte():
+    # 1. Verify Book of Binding (weaponset.dat ID 122)
+    w_base = (GAME_BASE / "player" / "weaponset.dat").read_bytes()
+    magic, ver, cnt, sid, _ = struct.unpack(">4s4I", w_base[:20])
+    assert magic == b"WEPN" and sid == 0 and len(w_base) == 20 + cnt * 150
+    off = 20 + BOOK_OF_BINDING_ID * 150
+    atk1, atk2 = struct.unpack_from(">HH", w_base, off + 28)
+    bonus_int = struct.unpack_from(">h", w_base, off + 16)[0]
+    bonus_mnd = struct.unpack_from(">h", w_base, off + 20)[0]
+    assert (atk1, atk2) == (BOOK_OF_BINDING_PATCH["atk1"], BOOK_OF_BINDING_PATCH["atk2"])
+    assert bonus_int == BOOK_OF_BINDING_PATCH["int"] and bonus_mnd == BOOK_OF_BINDING_PATCH["mnd"]
+
+    # 2. Verify all 26 LERN spells across base learningset.dat + DLC04 learningset_dlc04.dat
+    checked = 0
+    for lp in (
+        GAME_BASE / "player" / "learningset.dat",
+        USER_DLC / DLC04_HASH / "data" / "item" / "learningset_dlc04.dat",
+    ):
+        raw = lp.read_bytes()
+        m, v, c, s, _ = struct.unpack(">4s4I", raw[:20])
+        assert m == b"LERN" and len(raw) == 20 + c * 58
+        for i in range(c):
+            sp_id = s + i
+            name, _, (exp_a1, exp_a2, exp_mp) = CHARLOTTE_SPELL_TUNING[sp_id]
+            ro = 20 + i * 58
+            a1, a2 = struct.unpack_from(">hh", raw, ro + 28)
+            mp = struct.unpack_from(">h", raw, ro + 36)[0]
+            assert (a1, a2, mp) == (exp_a1, exp_a2, exp_mp), f"LERN[{sp_id}] {name} mismatch"
+            checked += 1
+    assert checked == 26
+    print(
+        f"[PASS] Charlotte Book of Binding ({atk1}->{atk2} ATK, +{bonus_int} INT/+{bonus_mnd} MND) "
+        f"and all {checked} LERN spells verified."
+    )
+
+
+def verify_characters():
+    # 1. Verify fixed weapons & Alucard Shield (base + DLC15 + DLC16)
+    def check_wepn(path: Path, patches: dict):
+        raw = path.read_bytes()
+        m, v, cnt, sid, _ = struct.unpack(">4s4I", raw[:20])
+        assert m == b"WEPN" and len(raw) == 20 + cnt * 150
+        for wid, spec in patches.items():
+            idx = wid - sid
+            assert 0 <= idx < cnt
+            off = 20 + idx * 150
+            a1, a2 = struct.unpack_from(">HH", raw, off + 28)
+            assert (a1, a2) == (spec["atk1"], spec["atk2"]), f"WEPN[{wid}] ATK mismatch: {(a1, a2)}"
+            for sk, sv in spec.get("stats", {}).items():
+                actual = struct.unpack_from(">h", raw, off + WEAPON_STAT_OFFSETS[sk])[0]
+                assert actual == sv, f"WEPN[{wid}] {sk} mismatch: {actual} != {sv}"
+        return len(patches)
+
+    n_weps = 0
+    n_weps += check_wepn(GAME_BASE / "player" / "weaponset.dat", BASE_WEAPON_TLC)
+    n_weps += check_wepn(USER_DLC / DLC15_HASH / "data" / "item" / "weaponset_dlc15.dat", DLC15_WEAPON_TLC)
+    n_weps += check_wepn(USER_DLC / DLC16_HASH / "data" / "item" / "weaponset_dlc16.dat", DLC16_WEAPON_TLC)
+
+    # 2. Verify skill tables (DKMG, SPRT, BST4, GLYP, SWPN, SOUL)
+    def check_table(paths, magic_exp, rec_size, a1_off, a2_off, mp_off, tuning):
+        seen = 0
+        for p in paths:
+            raw = p.read_bytes()
+            m, v, cnt, sid, _ = struct.unpack(">4s4I", raw[:20])
+            assert m == magic_exp and len(raw) == 20 + cnt * rec_size
+            for i in range(cnt):
+                rid = sid + i
+                if rid not in tuning:
+                    continue
+                name, _, (ea1, ea2, emp) = tuning[rid]
+                off = 20 + i * rec_size
+                a1 = struct.unpack_from(">h", raw, off + a1_off)[0]
+                a2 = struct.unpack_from(">h", raw, off + a2_off)[0]
+                mp = struct.unpack_from(">h", raw, off + mp_off)[0]
+                assert (a1, a2, mp) == (ea1, ea2, emp), f"{magic_exp.decode()}[{rid}] {name} mismatch"
+                seen += 1
+        assert seen == len(tuning), f"{magic_exp.decode()}: verified {seen} != {len(tuning)}"
+        return seen
+
+    n_dk = check_table([GAME_BASE / "player" / "darkmagicset.dat"], b"DKMG", 62, 28, 30, 36, DARK_MAGIC_TUNING)
+    n_sp = check_table([GAME_BASE / "player" / "spiritset.dat"], b"SPRT", 62, 28, 30, 36, YOKO_SPIRIT_TUNING)
+    n_b4 = check_table([GAME_BASE / "player" / "beast4set.dat"], b"BST4", 62, 28, 30, 36, MARIA_BEAST_TUNING)
+    n_gl = check_table(
+        [
+            GAME_BASE / "player" / "glyphset.dat",
+            USER_DLC / DLC02_HASH / "data" / "item" / "glyphset_dlc02.dat",
+            USER_DLC / DLC03_HASH / "data" / "item" / "glyphset_dlc03.dat",
+            USER_DLC / DLC07_HASH / "data" / "item" / "glyphset_dlc07.dat",
+        ],
+        b"GLYP", 62, 28, 30, 36, SHANOA_GLYPH_TUNING,
+    )
+    n_sw = check_table(
+        [
+            GAME_BASE / "player" / "subweaponset.dat",
+            USER_DLC / DLC02_HASH / "data" / "item" / "subweaponset_dlc02.dat",
+            USER_DLC / DLC04_HASH / "data" / "item" / "subweaponset_dlc04.dat",
+            USER_DLC / DLC16_HASH / "data" / "item" / "subweaponset_dlc16.dat",
+        ],
+        b"SWPN", 70, 10, 12, 16, SUBWEAPON_TUNING,
+    )
+    n_so = check_table([GAME_BASE / "player" / "soulset.dat"], b"SOUL", 60, 34, 36, 42, SOMA_SOUL_TUNING)
+
+    # 3. Verify Martial Arts (MART 60B)
+    raw_ma = (GAME_BASE / "player" / "martialartsset.dat").read_bytes()
+    m, v, cnt, sid, _ = struct.unpack(">4s4I", raw_ma[:20])
+    assert m == b"MART" and len(raw_ma) == 20 + cnt * 60
+    n_ma = 0
+    for i in range(cnt):
+        rid = sid + i
+        if rid not in MARTIAL_ART_TUNING:
+            continue
+        name, _, (epct, emp) = MARTIAL_ART_TUNING[rid]
+        off = 20 + i * 60
+        pct = struct.unpack_from(">h", raw_ma, off + 28)[0]
+        mp = struct.unpack_from(">h", raw_ma, off + 34)[0]
+        assert (pct, mp) == (epct, emp), f"MART[{rid}] {name} mismatch"
+        n_ma += 1
+    assert n_ma == len(MARTIAL_ART_TUNING)
+
+    print(
+        f"[PASS] All-Character TLC verified: {n_weps} weapons/shield, {n_dk} DKMG, {n_sp} SPRT, "
+        f"{n_b4} BST4, {n_gl} GLYP, {n_sw} SWPN, {n_ma} MART, {n_so} SOUL."
+    )
+
+
+def verify_stages():
+    wep_tier = {w["id"]: w["min_tier"] for w in CUSTOM_WEAPONS}
+    grd_tier = {g["id"]: g["min_tier"] for g in CUSTOM_GUARDS}
+
+    seen_by_tier = {0: set(), 1: set(), 2: set()}
+    promoted_by_tier = {0: 0, 1: 0, 2: 0}
+
+    sources = []
+    for p in sorted((VB_BASE / "stage").glob("stage00_*_set*.dat")):
+        sources.append((p, GAME_BASE / p.relative_to(VB_BASE)))
+    for p in sorted(VB_DLC.rglob("stage00_*_set*.dat")):
+        sources.append((p, USER_DLC / p.relative_to(VB_DLC)))
+
+    assert len(sources) == 22
+    total_checked = 0
+
+    for vb_p, dst_p in sources:
+        stem = vb_p.stem
+        ch, is_hard = STAGE_CHAPTER[stem]
+        vb_ssd = SsdFile.load(vb_p)
+
+        if not is_hard:
+            cur_ssd = SsdFile.load(dst_p)
+            assert cur_ssd.to_bytes() == dst_p.read_bytes(), f"Round-trip mismatch on {dst_p.name}"
+            assert cur_ssd.multipliers == vb_ssd.multipliers, f"Normal multipliers changed on {stem}!"
+            assert cur_ssd.enemies == vb_ssd.enemies, f"Normal enemies changed on {stem}!"
+            bc = cur_ssd.boss_chest(stem)
+            assert bc is not None
+            for c in cur_ssd.chests():
+                drops = c.get_chest_drops()
+                tot = sum(d.weight for d in drops)
+                assert tot <= 1000
+                if c is bc:
+                    assert tot <= 950
+                for d in drops:
+                    assert not (d.item_type == 3 and d.item_id >= 145), f"Custom weapon leaked into Normal {stem}"
+                    assert not (d.item_type == 4 and d.item_id >= 250), f"Custom guard leaked into Normal {stem}"
+                    if d.item_type == 5:
+                        assert 0 <= d.item_id <= 19, f"Out-of-range SWPN {d.item_id} in Normal {stem}"
+                    elif d.item_type == 7:
+                        assert 0 <= d.item_id <= 4, f"Out-of-range DKMG {d.item_id} in Normal {stem}"
+                    elif d.item_type == 8:
+                        assert 0 <= d.item_id <= 25, f"Out-of-range LERN {d.item_id} in Normal {stem}"
+                    elif d.item_type == 9:
+                        assert 0 <= d.item_id <= 7, f"Out-of-range GLYP {d.item_id} in Normal {stem}"
+                    elif d.item_type == 12:
+                        assert 0 <= d.item_id <= 10, f"Out-of-range MART {d.item_id} in Normal {stem}"
+                    elif d.item_type == 13:
+                        assert 0 <= d.item_id <= 63, f"Out-of-range USEI {d.item_id} in Normal {stem}"
+            total_checked += 1
+        else:
+            prefix = stem[: -len("_set_hard")]
+            native_pool = {e.codename for e in vb_ssd.enemies}
+            tier_specs = [
+                (0, f"{prefix}_set_hard.dat"),
+                (1, f"{prefix}_set_hardplus.dat"),
+                (2, f"{prefix}_set_legend.dat"),
+            ]
+            mults_mob_hp = []
+            mults_mob_atk = []
+            mults_boss_hp = []
+            for t_lvl, fname in tier_specs:
+                cur_p = dst_p.parent / fname
+                assert cur_p.exists(), f"Missing tier stage file: {cur_p}"
+                cur_ssd = SsdFile.load(cur_p)
+                assert cur_ssd.to_bytes() == cur_p.read_bytes(), f"Round-trip mismatch on {fname}"
+                mults_mob_hp.append(cur_ssd.multipliers[0])
+                mults_mob_atk.append(cur_ssd.multipliers[1])
+                mults_boss_hp.append(cur_ssd.multipliers[3])
+
+                assert len(cur_ssd.enemies) == len(vb_ssd.enemies)
+                for e_old, e_new in zip(vb_ssd.enemies, cur_ssd.enemies):
+                    assert e_new.codename in native_pool, f"Non-native enemy {e_new.codename} in {fname}!"
+                    if e_new.codename != e_old.codename:
+                        promoted_by_tier[t_lvl] += 1
+
+                if t_lvl == 0:
+                    assert cur_ssd.multipliers == vb_ssd.multipliers, f"Hard (Tier 0) multipliers modified on {fname}"
+
+                bc = cur_ssd.boss_chest(stem)
+                assert bc is not None
+                for c in cur_ssd.chests():
+                    drops = c.get_chest_drops()
+                    tot = sum(d.weight for d in drops)
+                    assert tot <= 1000, f"Chest weight > 1000 on {fname}: {tot}"
+                    if c is bc:
+                        assert tot <= 950, f"Boss chest weight > 950 on {fname}: {tot}"
+                    for d in drops:
+                        if d.item_type == 3 and d.item_id >= 145:
+                            assert d.item_id <= 164
+                            assert wep_tier[d.item_id] <= t_lvl, (
+                                f"Weapon {d.item_id} (min_tier={wep_tier[d.item_id]}) leaked into tier {t_lvl} ({fname})"
+                            )
+                            seen_by_tier[t_lvl].add(("W", d.item_id))
+                        elif d.item_type == 4 and d.item_id >= 250:
+                            assert d.item_id <= 249 + len(CUSTOM_GUARDS)
+                            assert grd_tier[d.item_id] <= t_lvl, (
+                                f"Guard {d.item_id} (min_tier={grd_tier[d.item_id]}) leaked into tier {t_lvl} ({fname})"
+                            )
+                            seen_by_tier[t_lvl].add(("G", d.item_id))
+                        elif d.item_type == 5:
+                            assert 0 <= d.item_id <= 19, f"Out-of-range SWPN {d.item_id} in {fname}"
+                        elif d.item_type == 7:
+                            assert 0 <= d.item_id <= 4, f"Out-of-range DKMG {d.item_id} in {fname}"
+                        elif d.item_type == 8:
+                            assert 0 <= d.item_id <= 25, f"Out-of-range Charlotte LERN spell {d.item_id} in {fname}"
+                        elif d.item_type == 9:
+                            assert 0 <= d.item_id <= 7, f"Out-of-range GLYP {d.item_id} in {fname}"
+                        elif d.item_type == 12:
+                            assert 0 <= d.item_id <= 10, f"Out-of-range MART {d.item_id} in {fname}"
+                        elif d.item_type == 13:
+                            assert 0 <= d.item_id <= 63, f"Out-of-range USEI {d.item_id} in {fname}"
+                total_checked += 1
+
+            assert mults_mob_hp[0] < mults_mob_hp[1] < mults_mob_hp[2], (
+                f"Mob HP scaling not strictly increasing across tiers on Ch{ch}: {mults_mob_hp}"
+            )
+            assert mults_mob_atk[0] < mults_mob_atk[1] < mults_mob_atk[2], (
+                f"Mob ATK scaling not strictly increasing across tiers on Ch{ch}: {mults_mob_atk}"
+            )
+            assert mults_boss_hp[0] < mults_boss_hp[1] < mults_boss_hp[2], (
+                f"Boss HP scaling not strictly increasing across tiers on Ch{ch}: {mults_boss_hp}"
+            )
+
+    assert total_checked == 44
+    exp_t0 = {("W", w["id"]) for w in CUSTOM_WEAPONS if w["min_tier"] == 0} | {
+        ("G", g["id"]) for g in CUSTOM_GUARDS if g["min_tier"] == 0
+    }
+    exp_t1 = {("W", w["id"]) for w in CUSTOM_WEAPONS if w["min_tier"] <= 1} | {
+        ("G", g["id"]) for g in CUSTOM_GUARDS if g["min_tier"] <= 1
+    }
+    exp_t2 = {("W", w["id"]) for w in CUSTOM_WEAPONS} | {("G", g["id"]) for g in CUSTOM_GUARDS}
+    assert seen_by_tier[0] == exp_t0, f"Tier 0 mismatch: {seen_by_tier[0] ^ exp_t0}"
+    assert seen_by_tier[1] == exp_t1, f"Tier 1 mismatch: {seen_by_tier[1] ^ exp_t1}"
+    assert seen_by_tier[2] == exp_t2, f"Tier 2 mismatch: {seen_by_tier[2] ^ exp_t2}"
+    assert promoted_by_tier[0] == 0 and promoted_by_tier[1] == 0 and promoted_by_tier[2] == 124
+    print(
+        f"[PASS] All 44 stage files verified: Normal vanilla, Hard ({len(exp_t0)} custom), "
+        f"Hard+ ({len(exp_t1)} custom), Legend ({len(exp_t2)} custom + 124 stage-native elite remixes)."
+    )
+
+
+def verify_enemies():
+    pairs = [(VB_BASE / "enemy" / "EnemyParam.dat", GAME_BASE / "enemy" / "EnemyParam.dat")]
+    for p in sorted(VB_DLC.rglob("EnemyParam*.dat")):
+        pairs.append((p, USER_DLC / p.relative_to(VB_DLC)))
+
+    assert len(pairs) == 6
+    mob_souls = 0
+    for vb_p, cur_p in pairs:
+        vb = vb_p.read_bytes()
+        cur = cur_p.read_bytes()
+        assert len(vb) == len(cur)
+        cnt = struct.unpack(">I", vb[8:12])[0]
+        for i in range(cnt):
+            off = 12 + i * 96
+            u_old = struct.unpack(">48H", vb[off : off + 96])
+            u_new = struct.unpack(">48H", cur[off : off + 96])
+            if u_old[22] == 0:
+                assert u_new[22] == 0, f"Boss soul rate changed in {vb_p.name}[{i}]"
+            elif u_old[18] == 6:
+                assert 50 <= u_new[22] <= 120, f"Unexpected mob soul rate {u_new[22]} in {vb_p.name}[{i}]"
+                mob_souls += 1
+    print(f"[PASS] All 6 EnemyParam tables verified: {mob_souls} mob soul rates boosted (5%-10%), bosses preserved.")
+
+
+def verify_zip():
+    zp = DIST_DIR / "HoD_ModPack.zip"
+    assert zp.exists(), f"Missing {zp}"
+    with zipfile.ZipFile(zp, "r") as zf:
+        names = set(zf.namelist())
+        for req in (
+            "manifest_sha256.json",
+            "install_mod.bat",
+            "uninstall_mod.bat",
+            "P2P_SETUP_GUIDE.md",
+            "update_mod.ps1",
+            "update_mod.bat",
+            "updater_config.json",
+            "game_bin/harmonyrecomp.exe",
+            "base_data/hrmod/loot_catalog.tsv",
+            "base_data/player/weaponset.dat",
+            "base_data/player/learningset.dat",
+            "base_data/player/darkmagicset.dat",
+            "base_data/player/spiritset.dat",
+            "base_data/player/beast4set.dat",
+            "base_data/player/glyphset.dat",
+            "base_data/player/subweaponset.dat",
+            "base_data/player/martialartsset.dat",
+            "base_data/player/soulset.dat",
+            f"dlc_data/{DLC04_HASH}/data/item/learningset_dlc04.dat",
+            f"dlc_data/{DLC15_HASH}/data/item/weaponset_dlc15.dat",
+            f"dlc_data/{DLC16_HASH}/data/item/weaponset_dlc16.dat",
+            f"dlc_data/{DLC16_HASH}/data/item/subweaponset_dlc16.dat",
+        ):
+            assert req in names, f"{zp.name} missing {req}"
+        manifest = json.loads(zf.read("manifest_sha256.json").decode("utf-8"))
+        assert manifest["mode"] == "unified_4_tier" and manifest["includes_exe"] is True
+        for arc, exp_hash in manifest["files"].items():
+            assert arc in names, f"{zp.name} missing payload {arc}"
+            actual = hashlib.sha256(zf.read(arc)).hexdigest()
+            assert actual == exp_hash, f"{zp.name} hash mismatch on {arc}"
+        print(
+            f"[PASS] {zp.name}: {manifest['file_count']} files (incl. harmonyrecomp.exe + updater), "
+            f"Sync Hash={manifest['pack_hash_short']} ({zp.stat().st_size:,} B)"
+        )
+
+    # Verify dist/update_feed/ delta feed integrity
+    feed_dir = DIST_DIR / "update_feed"
+    assert (feed_dir / "manifest_sha256.json").exists(), "Missing update_feed/manifest_sha256.json"
+    assert (feed_dir / "HoD_DataPatch.zip").exists(), "Missing update_feed/HoD_DataPatch.zip"
+    assert (feed_dir / "harmonyrecomp.exe").exists(), "Missing update_feed/harmonyrecomp.exe"
+    assert (feed_dir / "HOW_TO_PUBLISH.md").exists(), "Missing update_feed/HOW_TO_PUBLISH.md"
+    feed_man = json.loads((feed_dir / "manifest_sha256.json").read_text(encoding="utf-8"))
+    assert feed_man["pack_hash"] == manifest["pack_hash"], "update_feed manifest hash mismatch!"
+    assert hashlib.sha256((feed_dir / "harmonyrecomp.exe").read_bytes()).hexdigest() == feed_man["exe_sha256"]
+    with zipfile.ZipFile(feed_dir / "HoD_DataPatch.zip", "r") as dzf:
+        dnames = set(dzf.namelist())
+        assert "game_bin/harmonyrecomp.exe" not in dnames, "HoD_DataPatch.zip should NOT contain exe!"
+        assert "update_mod.ps1" in dnames and "manifest_sha256.json" in dnames
+        for arc, exp_hash in feed_man["files"].items():
+            if arc == "game_bin/harmonyrecomp.exe":
+                continue
+            assert arc in dnames, f"HoD_DataPatch.zip missing {arc}"
+            assert hashlib.sha256(dzf.read(arc)).hexdigest() == exp_hash
+            mirrored = feed_dir / "files" / Path(*arc.split("/"))
+            assert mirrored.exists() and hashlib.sha256(mirrored.read_bytes()).hexdigest() == exp_hash
+    print(
+        f"[PASS] dist/update_feed/ verified: HoD_DataPatch.zip ({(feed_dir / 'HoD_DataPatch.zip').stat().st_size:,} B), "
+        f"standalone exe, and {feed_man['file_count']} mirrored delta files."
+    )
+
+
+if __name__ == "__main__":
+    verify_tables_and_txrc()
+    verify_charlotte()
+    verify_characters()
+    verify_stages()
+    verify_enemies()
+    verify_zip()
+    print("\nALL AUTOMATED CHECKS PASSED!")

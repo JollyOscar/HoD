@@ -1,0 +1,2799 @@
+// harmonyrecomp - Expansion v3.0.0 Extras
+//
+// Subsystems implemented here:
+//   #1  In-Game Drop Table Viewer + Live Co-op Loot Feed (P2P port 47662)
+//   #3  Per-Character Loadout Presets (SaveManager 15-slot + slot 14 count, TOML persisted)
+//   #5  Custom Character Color Palettes (NtReadFile .COL live patching + P2P port 47662)
+//   #9  Skeleton Self-Revive / Death Rework (sub_82223E70 kill hook + timer + Bonus Water of Life)
+//   #13 11-Boss Rush Gauntlet & Boss Practice Warp (verified 11-boss coords + stage_flow chaining)
+
+#include "mod_extras.h"
+
+#include <algorithm>
+#include <array>
+#include <atomic>
+#include <cctype>
+#include <chrono>
+#include <cmath>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <deque>
+#include <fstream>
+#include <mutex>
+#include <sstream>
+#include <string>
+#include <string_view>
+#include <thread>
+#include <unordered_map>
+#include <vector>
+
+#if defined(_WIN32)
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#endif
+
+#include <imgui.h>
+#include <toml++/toml.hpp>
+
+#include <rex/hook.h>
+#include <rex/logging.h>
+#include <rex/memory/utils.h>
+#include <rex/system/kernel_state.h>
+#include <rex/ui/imgui_dialog.h>
+#include <rex/ui/windowed_app_context.h>
+
+#include "mod_tiers.h"
+#include "netplay/netplay.h"
+#include "netplay/online.h"
+#include "netplay/sessions.h"
+#include "notice.h"
+#include "stage_flow.h"
+
+// Native TU2 2.04 guest functions used by Loadouts (#3), Loot Feed (#1), and Skeleton Revive (#9).
+extern "C" REX_FUNC(__imp__sub_82223E70);  // AddEnemyKillCount(delta)
+extern "C" REX_FUNC(__imp__sub_82224DD0);  // ValidateCharacterLoadout(save_buf, char_id)
+extern "C" REX_FUNC(__imp__sub_8244ECE0);  // SetSkeletonState(game_player, is_skeleton)
+extern "C" REX_FUNC(__imp__sub_8244E608);  // ReviveFromSkeletonEffect(game_player)
+extern "C" REX_FUNC(__imp__sub_8244E268);  // ModifyHP(game_player, f1=delta_hp)
+
+namespace harmony::extras {
+namespace {
+
+using Clock = std::chrono::steady_clock;
+
+// ---- TU2 2.04 Verified Guest Addresses & Constants -----------------------------
+constexpr uint32_t kSaveManagerAddr = 0x82933588u;
+constexpr uint32_t kSaveBufOff = 4120u;
+constexpr uint32_t kSaveInvCountOff = 5120u;        // SaveManager + 5120 + gid -> high nibble = count (0..9)
+constexpr uint32_t kSaveEquipBaseOff = 4160u;       // SaveManager + 4160 + (cid-1)*60 + slot*4 (u32 BE)
+constexpr uint32_t kSaveSlot14QtyOff = 17104u;      // SaveManager + 17104 + (cid-1) (u8)
+constexpr uint32_t kSaveCharIdOff = 4033u;          // SaveManager + 4033 (u8, 1..11)
+constexpr uint32_t kSaveColorSlotOff = 4034u;       // SaveManager + 4034 (u8, 0..7)
+constexpr uint32_t kSaveCharColorBaseOff = 17120u;  // SaveManager + 17120 + char_id (u8, 0..7)
+constexpr uint32_t kItemBoundsTableAddr = 0x821D4878u;
+
+// Verified TU2 item category lower bounds (fallback before guest memory is active).
+constexpr std::array<uint32_t, 17> kFallbackBounds = {
+    0u,    1u,    41u,   51u,   551u,  1551u, 1651u, 1851u, 1861u,
+    2061u, 2161u, 2211u, 2221u, 2321u, 7321u, 8321u, 8331u,
+};
+
+constexpr int kCharCount = 11;
+constexpr const char* kCharNames[kCharCount + 1] = {
+    "Unknown",
+    "Soma Cruz",        // 1
+    "Alucard",          // 2
+    "Jonathan Morris",  // 3
+    "Julius Belmont",   // 4
+    "Richter Belmont",  // 5
+    "Shanoa",           // 6
+    "Charlotte Aulin",  // 7
+    "Yoko Belnades",    // 8
+    "Maria Renard",     // 9
+    "Simon Belmont",    // 10
+    "Getsu Fuma",       // 11
+};
+
+constexpr const char* kSlotLabels[15] = {
+    "Weapon 1 (R)", "Weapon 2 (L)", "Head",       "Body",        "Legs",
+    "Back",         "Accessory 1",  "Accessory 2","Skill 1 (B)", "Skill 2 (Up+B)",
+    "Skill 3 (RB)", "Skill 4",      "Personal 1", "Personal 2",  "Consumable",
+};
+
+constexpr const char* kChapterNames[12] = {
+    "Unknown",
+    "Ch. 1 - Gergoth",
+    "Ch. 2 - Puppet Master",
+    "Ch. 3 - Menace",
+    "Ch. 4 - Brauner",
+    "Ch. 5 - Death",
+    "Ch. 6 - Dracula",
+    "Ch. 7 - Astarte",
+    "Ch. 8 - Legion",
+    "Ch. 9 - Beelzebub",
+    "Ch. 10 - R. The Count",
+    "Ch. 11 - Ryukotsuki",
+};
+
+constexpr const char* kTierModeNames[4] = {"Normal", "Hard", "Hard+", "Legend"};
+
+// Verified Boss Door / Arena Entry world coordinates for all 11 chapters
+// (derived directly from stage00_XX_set.dat boss placements, +bossDoor, and footSwitch records).
+struct BossWarpTarget {
+  const char* boss_name;
+  float x;
+  float y;
+  float alt_x;  // Optional alternate spot (e.g., Ch11 outside sealed door vs inside throne room)
+  float alt_y;
+  const char* note;
+};
+
+constexpr BossWarpTarget kBossWarps[12] = {
+    {"Unknown", 0.0f, 0.0f, 0.0f, 0.0f, ""},
+    {"Gergoth", 6240.0f, 352.0f, 6240.0f, 352.0f, "Top tower floor beside Gergoth"},
+    {"Puppet Master", 4280.0f, 1140.0f, 4280.0f, 1140.0f, "Left edge of Puppet Master arena"},
+    {"Menace", 4064.0f, 2120.0f, 4064.0f, 2120.0f, "Lower entrance of Menace chamber"},
+    {"Brauner", 7060.0f, 592.0f, 7060.0f, 592.0f, "Left entrance of Brauner's studio"},
+    {"Death", 4620.0f, 560.0f, 3760.0f, 588.0f, "Right boss door to Death's chamber"},
+    {"Dracula", 1248.0f, 480.0f, 1020.0f, 480.0f, "Throne room switch right outside Dracula's door"},
+    {"Astarte", 6220.0f, 560.0f, 5960.0f, 608.0f, "Right boss door outside Astarte's chamber"},
+    {"Legion", 2220.0f, 2110.0f, 1980.0f, 2220.0f, "Boss door outside Legion's chamber"},
+    {"Beelzebub", 5760.0f, 752.0f, 7600.0f, 1008.0f, "Left switch right outside Beelzebub's door"},
+    {"R. The Count", 1456.0f, 544.0f, 1180.0f, 544.0f, "Switch right outside R. The Count's door"},
+    {"Ryukotsuki", 7620.0f, 752.0f, 7260.0f, 700.0f, "Inside Ryukotsuki arena (bypasses 3 sub-bosses)"},
+};
+
+// ---- Virtual UDP Sideband Protocol (Port 47662) --------------------------------
+constexpr uint16_t kExtrasNetPort = 47662u;
+constexpr uint32_t kExtrasMagic = 0x48525833u;  // 'HRX3'
+constexpr uint8_t kExtrasWireVer = 1u;
+
+enum ExtrasPktType : uint8_t {
+  kPktLootPull = 1,
+  kPktPaletteSync = 2,
+  kPktBossWarp = 3,
+  kPktBossRushState = 4,
+  kPktSkeletonReviveToast = 5,
+};
+
+#pragma pack(push, 1)
+struct LootPullPacket {
+  uint32_t magic;
+  uint8_t version;
+  uint8_t type;
+  uint8_t rarity;
+  uint8_t flags;  // bit 0 = is_absorb
+  uint32_t global_item_id;
+  uint8_t new_count;
+  uint8_t chapter;
+  uint16_t reserved;
+  char player_name[28];
+};
+
+struct PaletteSyncPacket {
+  uint32_t magic;
+  uint8_t version;
+  uint8_t type;
+  uint8_t char_id;
+  uint8_t color_slot;
+  uint8_t theme_id;
+  uint8_t preserve_skin;
+  int16_t hue_deg;         // -180..+180
+  uint16_t sat_pct;        // 0..200
+  uint16_t bri_pct;        // 30..180
+  uint8_t tint_r;          // 0..255
+  uint8_t tint_g;          // 0..255
+  uint8_t tint_b;          // 0..255
+  uint8_t tint_pct;        // 0..100
+  char player_name[28];
+};
+
+struct BossWarpPacket {
+  uint32_t magic;
+  uint8_t version;
+  uint8_t type;
+  uint8_t chapter;
+  uint8_t reserved;
+  uint32_t seq_id;
+  float x;
+  float y;
+  char host_name[28];
+};
+
+struct BossRushStatePacket {
+  uint32_t magic;
+  uint8_t version;
+  uint8_t type;
+  uint8_t active;
+  uint8_t current_ch;
+  uint8_t start_ch;
+  uint8_t end_ch;
+  uint8_t tier_mode;  // 0=Normal, 1=Hard, 2=Hard+, 3=Legend
+  uint8_t finished;
+  uint16_t deaths;
+  uint16_t reserved;
+  uint32_t total_elapsed_ms;
+  uint32_t split_elapsed_ms;
+  uint32_t completed_splits_ms[11];
+};
+
+struct SkeletonReviveToastPacket {
+  uint32_t magic;
+  uint8_t version;
+  uint8_t type;
+  uint8_t reason;  // 1=kills, 2=timer
+  uint8_t value;
+  char player_name[28];
+};
+#pragma pack(pop)
+
+// ---- Helpers -------------------------------------------------------------------
+
+std::string PathToUtf8Safe(const std::filesystem::path& p) {
+  try {
+    auto u8 = p.generic_u8string();
+    return std::string(reinterpret_cast<const char*>(u8.data()), u8.size());
+  } catch (...) {
+    return {};
+  }
+}
+
+std::string ToLowerStr(std::string_view sv) {
+  std::string out(sv);
+  std::transform(out.begin(), out.end(), out.begin(),
+                 [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+  return out;
+}
+
+float LoadGuestFloat(const uint8_t* ptr) {
+  const uint32_t bits = rex::memory::load_and_swap<uint32_t>(ptr);
+  float val = 0.0f;
+  std::memcpy(&val, &bits, sizeof(float));
+  return val;
+}
+
+void StoreGuestFloat(uint8_t* ptr, float val) {
+  uint32_t bits = 0u;
+  std::memcpy(&bits, &val, sizeof(float));
+  rex::memory::store_and_swap<uint32_t>(ptr, bits);
+}
+
+std::array<uint32_t, 17> ReadCategoryBounds() {
+  if (auto* mem = REX_KERNEL_MEMORY()) {
+    if (const auto* p = mem->TranslateVirtual<const uint8_t*>(kItemBoundsTableAddr)) {
+      std::array<uint32_t, 17> out{};
+      for (size_t i = 0; i < 17; ++i) {
+        out[i] = rex::memory::load_and_swap<uint32_t>(p + i * 4u);
+      }
+      if (out[1] == 1u && out[3] == 51u && out[16] >= 8000u) {
+        return out;
+      }
+    }
+  }
+  return kFallbackBounds;
+}
+
+uint32_t ToGlobalItemId(int item_type, int local_id) {
+  if (item_type < 0 || item_type >= 16 || local_id < 0) return 0u;
+  const auto b = ReadCategoryBounds();
+  const uint32_t gid = b[static_cast<size_t>(item_type)] + static_cast<uint32_t>(local_id);
+  return (gid < b[static_cast<size_t>(item_type + 1)]) ? gid : 0u;
+}
+
+std::pair<int, int> FromGlobalItemId(uint32_t gid) {
+  if (gid == 0u) return {0, 0};
+  const auto b = ReadCategoryBounds();
+  for (int c = 0; c < 16; ++c) {
+    if (gid < b[static_cast<size_t>(c + 1)]) {
+      return {c, static_cast<int>(gid - b[static_cast<size_t>(c)])};
+    }
+  }
+  return {0, 0};
+}
+
+int ReadOwnedCountByGid(uint32_t gid) {
+  if (gid == 0u || gid >= 8331u) return 0;
+  auto* mem = REX_KERNEL_MEMORY();
+  if (!mem) return -1;
+  const auto* p = mem->TranslateVirtual<const uint8_t*>(kSaveManagerAddr + kSaveInvCountOff + gid);
+  if (!p) return -1;
+  return static_cast<int>((*p) >> 4);
+}
+
+int ReadActiveCharId() {
+  auto* mem = REX_KERNEL_MEMORY();
+  if (!mem) return 0;
+  const auto* p = mem->TranslateVirtual<const uint8_t*>(kSaveManagerAddr + kSaveCharIdOff);
+  if (!p) return 0;
+  const int cid = static_cast<int>(*p);
+  return (cid >= 1 && cid <= kCharCount) ? cid : 0;
+}
+
+int ReadCharColorSlot(int char_id) {
+  auto* mem = REX_KERNEL_MEMORY();
+  if (!mem || char_id < 1 || char_id > kCharCount) return 0;
+  const auto* p = mem->TranslateVirtual<const uint8_t*>(kSaveManagerAddr + kSaveCharColorBaseOff +
+                                                        static_cast<uint32_t>(char_id));
+  if (p && *p < 8u) return static_cast<int>(*p);
+  const auto* cur_c = mem->TranslateVirtual<const uint8_t*>(kSaveManagerAddr + kSaveColorSlotOff);
+  if (cur_c && *cur_c < 8u) return static_cast<int>(*cur_c);
+  return 0;
+}
+
+std::string FormatTimerMs(uint32_t ms) {
+  const uint32_t total_sec = ms / 1000u;
+  const uint32_t mins = total_sec / 60u;
+  const uint32_t secs = total_sec % 60u;
+  const uint32_t tenths = (ms % 1000u) / 100u;
+  char buf[32];
+  std::snprintf(buf, sizeof(buf), "%02u:%02u.%u", mins, secs, tenths);
+  return std::string(buf);
+}
+
+void BroadcastNetBytes(const void* data, size_t len) {
+  if (!harmony::netplay::online::Connected() || !data || len == 0) return;
+  const uint32_t self_vip = harmony::netplay::online::VirtualIp();
+  const auto peers = harmony::netplay::online::Peers();
+  for (const auto& peer : peers) {
+    if (peer.vip != 0u && peer.vip != self_vip && peer.reachable) {
+      harmony::netplay::online::Send(peer.vip, kExtrasNetPort, kExtrasNetPort, data, len);
+    }
+  }
+}
+
+// ---- Data Structures -----------------------------------------------------------
+
+// #1 Loot Catalog
+struct ItemInfo {
+  int rarity = 2;
+  std::string name;
+};
+
+struct DropEntry {
+  int chapter = 0;
+  int mode = 0;          // 0=Normal, 1=Hard, 2=Hard+, 3=Legend
+  int chest_class = 0;   // 0=boss, 1=purple, 2=green, 3=blue, 4=brown
+  int chest_count = 0;
+  int item_type = 0;
+  int item_id = 0;
+  int w_min = 0;
+  int w_max = 0;
+  int chests_with_item = 0;
+};
+
+struct LootToast {
+  std::string player;
+  std::string item_name;
+  int rarity = 2;
+  int new_count = 0;
+  bool is_absorb = false;
+  bool is_remote = false;
+  Clock::time_point created{};
+};
+
+// #3 Loadout Presets
+struct LoadoutPreset {
+  std::string name;
+  std::array<uint32_t, 15> slots{};
+  uint8_t slot14_qty = 0;
+};
+
+// #5 Custom Color Palettes
+constexpr int kThemeCount = 13;
+constexpr const char* kThemeNames[kThemeCount] = {
+    "Vanilla (Default)",
+    "Dark Alucard",
+    "SotN Richter",
+    "Classic Simon",
+    "Crimson Soma",
+    "Midnight Charlotte",
+    "Gilded Shanoa",
+    "Frost Yoko",
+    "Shadow Julius",
+    "Emerald Maria",
+    "Neon Cyber",
+    "Golden Holy",
+    "Custom RGB / Hue",
+};
+
+struct PaletteSpec {
+  int theme_id = 0;        // 0 = Vanilla (off), 1..11 = curated, 12 = custom sliders
+  int target_slot = -1;    // -1 = character's active color slot, or explicit 0..7
+  int hue_deg = 0;         // -180..+180
+  int sat_pct = 100;       // 0..200
+  int bri_pct = 100;       // 30..180
+  float tint_rgb[3] = {1.0f, 1.0f, 1.0f};
+  int tint_pct = 0;        // 0..100
+  bool preserve_skin = true;
+};
+
+struct RemotePeerPalette {
+  uint32_t vip = 0;
+  std::string player_name;
+  int char_id = 0;
+  int color_slot = 0;
+  PaletteSpec spec;
+  Clock::time_point last_seen{};
+};
+
+// #13 Boss Rush State
+struct BossRushState {
+  bool active = false;
+  bool finished = false;
+  bool is_remote_mirror = false;
+  int start_ch = 1;
+  int end_ch = 11;
+  int current_ch = 1;
+  int tier_mode = 2;  // 0=Normal, 1=Hard, 2=Hard+, 3=Legend
+  bool auto_warp = true;
+  bool auto_advance = true;
+  bool ch11_inside_arena = true;
+  int deaths = 0;
+  Clock::time_point run_start{};
+  Clock::time_point split_start{};
+  uint32_t frozen_total_ms = 0;
+  uint32_t frozen_split_ms = 0;
+  std::array<uint32_t, 11> splits_ms{};
+  // Auto-warp pending after entering gameplay
+  bool pending_auto_warp = false;
+  Clock::time_point auto_warp_at{};
+  // Auto-advance pending after clearing boss on Results
+  bool pending_auto_advance = false;
+  Clock::time_point auto_advance_at{};
+  // Personal bests (ms, 0 = none)
+  std::array<uint32_t, 4> pb_full_ms{};  // Ch 1..11 per tier
+  std::array<uint32_t, 4> pb_base_ms{};  // Ch 1..6 per tier
+  std::array<uint32_t, 4> pb_dlc_ms{};   // Ch 7..11 per tier
+};
+
+// ---- Central Module State ------------------------------------------------------
+struct ExtrasState {
+  std::mutex mutex;
+  std::filesystem::path user_data_root;
+  std::filesystem::path game_data_root;
+  std::filesystem::path extras_toml_path;
+  std::filesystem::path loadouts_toml_path;
+  bool initialized = false;
+  bool net_listening = false;
+
+  // #1 Drop Table Viewer & Loot Feed
+  bool catalog_loaded = false;
+  std::string catalog_version;
+  std::unordered_map<uint64_t, ItemInfo> item_meta;  // key = (type << 32) | local_id
+  std::vector<DropEntry> drops;
+
+  bool loot_feed_enabled = true;
+  int loot_feed_min_rarity = 3;  // 1=All, 3=3*+, 4=4*+, 5=5* Rare Only
+  bool loot_feed_broadcast = true;
+  bool loot_viewer_follow_stage = true;
+  int loot_viewer_chapter = 1;
+  int loot_viewer_mode = 1;
+  int loot_viewer_class_filter = -1;  // -1=All, 0..4=boss/purple/green/blue/brown
+  bool loot_viewer_missing_only = false;
+  char loot_viewer_search[64] = {};
+  std::deque<LootToast> loot_toasts;
+
+  // #3 Per-Character Loadout Presets (index 1..11)
+  std::array<std::vector<LoadoutPreset>, kCharCount + 1> loadouts;
+  int loadout_ui_char = 1;
+  char loadout_new_name[48] = {};
+  std::string loadout_status;
+  // Queued game-thread validation for Loadout Apply
+  int pending_validate_char_id = 0;
+
+  // #5 Custom Character Color Palettes (index 1..11)
+  std::array<PaletteSpec, kCharCount + 1> palettes;
+  int palette_ui_char = 1;
+  bool palettes_sync_enabled = true;
+  std::array<bool, kCharCount + 1> orig_col_loaded{};
+  std::array<std::array<uint8_t, 512>, kCharCount + 1> orig_col_pal0_7{};  // 8 slots * 64 bytes
+  std::unordered_map<uint32_t, RemotePeerPalette> remote_palettes;         // keyed by peer vip
+  Clock::time_point last_palette_bcast{};
+
+  // #9 Skeleton Self-Revive runtime
+  bool in_skeleton = false;
+  bool was_skeleton_prev = false;
+  int skeleton_kills = 0;
+  float skeleton_elapsed_sec = 0.0f;
+  int bonus_wol_granted_this_stage = 0;
+  Clock::time_point last_revive_trigger{};
+  uint32_t last_local_player_ptr = 0u;
+
+  // #13 Boss Practice Warp & 11-Boss Rush
+  bool pending_warp = false;
+  float pending_warp_x = 0.0f;
+  float pending_warp_y = 0.0f;
+  std::string pending_warp_label;
+  uint32_t warp_seq_id = 0;
+  uint32_t last_recv_warp_seq = 0;
+  int practice_warp_ch = 1;
+  BossRushState rush;
+  Clock::time_point last_rush_bcast{};
+};
+
+ExtrasState& E() {
+  static ExtrasState s;
+  return s;
+}
+
+uint64_t ItemKey(int itype, int iid) {
+  return (static_cast<uint64_t>(static_cast<uint32_t>(itype)) << 32) |
+         static_cast<uint32_t>(iid);
+}
+
+int ChestClassFromName(std::string_view sv) {
+  if (sv == "boss") return 0;
+  if (sv == "purple") return 1;
+  if (sv == "green") return 2;
+  if (sv == "blue") return 3;
+  return 4;
+}
+
+const char* ChestClassName(int cls) {
+  static constexpr const char* kNames[5] = {"Boss", "Purple", "Green", "Blue", "Brown"};
+  return (cls >= 0 && cls < 5) ? kNames[cls] : "Chest";
+}
+
+ImVec4 ChestClassColor(int cls) {
+  switch (cls) {
+    case 0: return ImVec4(1.00f, 0.84f, 0.25f, 1.0f);  // Boss Gold
+    case 1: return ImVec4(0.82f, 0.48f, 1.00f, 1.0f);  // Purple
+    case 2: return ImVec4(0.38f, 0.92f, 0.48f, 1.0f);  // Green
+    case 3: return ImVec4(0.42f, 0.78f, 1.00f, 1.0f);  // Blue
+    default: return ImVec4(0.80f, 0.62f, 0.42f, 1.0f); // Brown
+  }
+}
+
+ImVec4 RarityColor(int stars) {
+  if (stars >= 5) return ImVec4(1.00f, 0.82f, 0.22f, 1.0f);  // 5* Gold
+  if (stars == 4) return ImVec4(0.86f, 0.56f, 1.00f, 1.0f);  // 4* Purple
+  if (stars == 3) return ImVec4(0.45f, 0.85f, 1.00f, 1.0f);  // 3* Cyan
+  return ImVec4(0.88f, 0.88f, 0.88f, 1.0f);
+}
+
+std::string LookupItemNameLocked(const ExtrasState& s, int itype, int iid, int* out_rarity = nullptr) {
+  auto it = s.item_meta.find(ItemKey(itype, iid));
+  if (it != s.item_meta.end()) {
+    if (out_rarity) *out_rarity = it->second.rarity;
+    return it->second.name;
+  }
+  if (out_rarity) *out_rarity = 2;
+  if (itype == 1) return "Gold Bag #" + std::to_string(iid);
+  return "Item (" + std::to_string(itype) + ":" + std::to_string(iid) + ")";
+}
+
+std::string LookupItemNameByGidLocked(const ExtrasState& s, uint32_t gid, int* out_rarity = nullptr) {
+  if (gid == 0u) {
+    if (out_rarity) *out_rarity = 0;
+    return "(Empty)";
+  }
+  const auto [itype, iid] = FromGlobalItemId(gid);
+  return LookupItemNameLocked(s, itype, iid, out_rarity);
+}
+
+// ---- #1 Loot Catalog Loader ----------------------------------------------------
+
+void LoadLootCatalogLocked(ExtrasState& s) {
+  s.item_meta.clear();
+  s.drops.clear();
+  s.catalog_loaded = false;
+
+  std::vector<std::filesystem::path> candidates;
+  if (!s.game_data_root.empty()) {
+    candidates.push_back(s.game_data_root / "data" / "hrmod" / "loot_catalog.tsv");
+  }
+  if (!s.user_data_root.empty()) {
+    candidates.push_back(s.user_data_root.parent_path() / "game" / "assets" / "data" / "hrmod" /
+                         "loot_catalog.tsv");
+  }
+
+  std::filesystem::path chosen;
+  std::error_code ec;
+  for (const auto& c : candidates) {
+    if (std::filesystem::exists(c, ec)) {
+      chosen = c;
+      break;
+    }
+  }
+  if (chosen.empty()) {
+    REXLOG_WARN("[extras] loot_catalog.tsv not found; Drop Table Viewer will be empty");
+    return;
+  }
+
+  std::ifstream in(chosen, std::ios::binary);
+  if (!in) return;
+
+  std::string line;
+  while (std::getline(in, line)) {
+    if (!line.empty() && line.back() == '\r') line.pop_back();
+    if (line.empty()) continue;
+    std::vector<std::string> cols;
+    size_t start = 0;
+    while (start <= line.size()) {
+      const size_t tab = line.find('\t', start);
+      if (tab == std::string::npos) {
+        cols.push_back(line.substr(start));
+        break;
+      }
+      cols.push_back(line.substr(start, tab - start));
+      start = tab + 1;
+    }
+    if (cols.empty()) continue;
+    try {
+      if (cols[0] == "V" && cols.size() >= 3) {
+        s.catalog_version = cols[2];
+      } else if (cols[0] == "N" && cols.size() >= 4) {
+        const int itype = std::stoi(cols[1]);
+        const int iid = std::stoi(cols[2]);
+        int rarity = 2;
+        std::string name;
+        if (cols.size() >= 5) {
+          rarity = std::stoi(cols[3]);
+          name = cols[4];
+        } else {
+          name = cols[3];
+        }
+        s.item_meta[ItemKey(itype, iid)] = ItemInfo{rarity, std::move(name)};
+      } else if (cols[0] == "D" && cols.size() >= 10) {
+        DropEntry d;
+        d.chapter = std::stoi(cols[1]);
+        d.mode = std::stoi(cols[2]);
+        d.chest_class = ChestClassFromName(cols[3]);
+        d.chest_count = std::stoi(cols[4]);
+        d.item_type = std::stoi(cols[5]);
+        d.item_id = std::stoi(cols[6]);
+        d.w_min = std::stoi(cols[7]);
+        d.w_max = std::stoi(cols[8]);
+        d.chests_with_item = std::stoi(cols[9]);
+        s.drops.push_back(d);
+      }
+    } catch (...) {
+      continue;
+    }
+  }
+  s.catalog_loaded = !s.drops.empty();
+  REXLOG_INFO("[extras] Loaded loot_catalog.tsv ({} items, {} drop rows, ver={})",
+              s.item_meta.size(), s.drops.size(), s.catalog_version);
+}
+
+// ---- #5 Palette Color Math & .COL File Preview Loader --------------------------
+
+void RgbToHsv(float r, float g, float b, float* h, float* s, float* v) {
+  const float mx = std::max({r, g, b});
+  const float mn = std::min({r, g, b});
+  const float d = mx - mn;
+  *v = mx;
+  *s = (mx > 1e-5f) ? (d / mx) : 0.0f;
+  if (d <= 1e-5f) {
+    *h = 0.0f;
+  } else if (mx == r) {
+    *h = 60.0f * std::fmod(((g - b) / d), 6.0f);
+  } else if (mx == g) {
+    *h = 60.0f * (((b - r) / d) + 2.0f);
+  } else {
+    *h = 60.0f * (((r - g) / d) + 4.0f);
+  }
+  if (*h < 0.0f) *h += 360.0f;
+}
+
+void HsvToRgb(float h, float s, float v, float* r, float* g, float* b) {
+  h = std::fmod(h, 360.0f);
+  if (h < 0.0f) h += 360.0f;
+  const float c = v * s;
+  const float x = c * (1.0f - std::fabs(std::fmod(h / 60.0f, 2.0f) - 1.0f));
+  const float m = v - c;
+  float rr = 0.0f, gg = 0.0f, bb = 0.0f;
+  if (h < 60.0f) { rr = c; gg = x; bb = 0.0f; }
+  else if (h < 120.0f) { rr = x; gg = c; bb = 0.0f; }
+  else if (h < 180.0f) { rr = 0.0f; gg = c; bb = x; }
+  else if (h < 240.0f) { rr = 0.0f; gg = x; bb = c; }
+  else if (h < 300.0f) { rr = x; gg = 0.0f; bb = c; }
+  else { rr = c; gg = 0.0f; bb = x; }
+  *r = std::clamp(rr + m, 0.0f, 1.0f);
+  *g = std::clamp(gg + m, 0.0f, 1.0f);
+  *b = std::clamp(bb + m, 0.0f, 1.0f);
+}
+
+// Effective transform parameters for built-in curated themes vs custom sliders.
+PaletteSpec ResolveThemeParams(const PaletteSpec& raw) {
+  if (raw.theme_id <= 0 || raw.theme_id == 12) return raw;
+  PaletteSpec p = raw;
+  p.hue_deg = 0;
+  p.sat_pct = 100;
+  p.bri_pct = 100;
+  p.tint_pct = 0;
+  switch (raw.theme_id) {
+    case 1:  // Dark Alucard (obsidian black cloak, crisp silver & crimson accent)
+      p.sat_pct = 45; p.bri_pct = 62; p.tint_rgb[0] = 0.25f; p.tint_rgb[1] = 0.14f; p.tint_rgb[2] = 0.28f; p.tint_pct = 42;
+      break;
+    case 2:  // SotN Richter (royal cobalt blue coat & bright highlights)
+      p.hue_deg = 15; p.sat_pct = 135; p.bri_pct = 108; p.tint_rgb[0] = 0.12f; p.tint_rgb[1] = 0.36f; p.tint_rgb[2] = 0.96f; p.tint_pct = 48;
+      break;
+    case 3:  // Classic Simon (warm NES bronze leather & crimson accents)
+      p.hue_deg = -20; p.sat_pct = 130; p.bri_pct = 100; p.tint_rgb[0] = 0.85f; p.tint_rgb[1] = 0.42f; p.tint_rgb[2] = 0.16f; p.tint_pct = 48;
+      break;
+    case 4:  // Crimson Soma (deep blood-red coat)
+      p.sat_pct = 145; p.bri_pct = 92; p.tint_rgb[0] = 0.92f; p.tint_rgb[1] = 0.14f; p.tint_rgb[2] = 0.18f; p.tint_pct = 55;
+      break;
+    case 5:  // Midnight Charlotte (deep royal indigo & violet)
+      p.hue_deg = -45; p.sat_pct = 125; p.bri_pct = 86; p.tint_rgb[0] = 0.36f; p.tint_rgb[1] = 0.18f; p.tint_rgb[2] = 0.86f; p.tint_pct = 52;
+      break;
+    case 6:  // Gilded Shanoa (jet charcoal & antique gold)
+      p.sat_pct = 115; p.bri_pct = 104; p.tint_rgb[0] = 0.94f; p.tint_rgb[1] = 0.72f; p.tint_rgb[2] = 0.20f; p.tint_pct = 46;
+      break;
+    case 7:  // Frost Yoko (glacial ice cyan & silver)
+      p.sat_pct = 110; p.bri_pct = 112; p.tint_rgb[0] = 0.35f; p.tint_rgb[1] = 0.82f; p.tint_rgb[2] = 1.00f; p.tint_pct = 54;
+      break;
+    case 8:  // Shadow Julius (smoky dark slate & crimson)
+      p.sat_pct = 55; p.bri_pct = 72; p.tint_rgb[0] = 0.48f; p.tint_rgb[1] = 0.18f; p.tint_rgb[2] = 0.22f; p.tint_pct = 44;
+      break;
+    case 9:  // Emerald Maria (rich forest emerald & gold)
+      p.sat_pct = 135; p.bri_pct = 98; p.tint_rgb[0] = 0.14f; p.tint_rgb[1] = 0.78f; p.tint_rgb[2] = 0.36f; p.tint_pct = 54;
+      break;
+    case 10: // Neon Cyber (electric magenta/cyan pop)
+      p.hue_deg = 125; p.sat_pct = 175; p.bri_pct = 112; p.tint_rgb[0] = 0.25f; p.tint_rgb[1] = 0.92f; p.tint_rgb[2] = 0.98f; p.tint_pct = 38;
+      break;
+    case 11: // Golden Holy (radiant ivory & holy gold)
+      p.sat_pct = 95; p.bri_pct = 122; p.tint_rgb[0] = 1.00f; p.tint_rgb[1] = 0.88f; p.tint_rgb[2] = 0.46f; p.tint_pct = 50;
+      break;
+    default:
+      break;
+  }
+  return p;
+}
+
+void TransformPaletteColor5Bit(uint8_t in_r, uint8_t in_g, uint8_t in_b, const PaletteSpec& raw,
+                               uint8_t* out_r, uint8_t* out_g, uint8_t* out_b) {
+  if (raw.theme_id == 0) {
+    *out_r = in_r; *out_g = in_g; *out_b = in_b;
+    return;
+  }
+  // Keep transparent / deep black sprite outlines crisp!
+  if (in_r <= 2 && in_g <= 2 && in_b <= 2) {
+    *out_r = in_r; *out_g = in_g; *out_b = in_b;
+    return;
+  }
+
+  float r = std::clamp(in_r / 31.0f, 0.0f, 1.0f);
+  float g = std::clamp(in_g / 31.0f, 0.0f, 1.0f);
+  float b = std::clamp(in_b / 31.0f, 0.0f, 1.0f);
+
+  float h = 0.0f, s = 0.0f, v = 0.0f;
+  RgbToHsv(r, g, b, &h, &s, &v);
+
+  // Preserve warm natural skin tones when enabled (warm orange/peach hue 8..42, medium sat, bright)
+  if (raw.preserve_skin && h >= 8.0f && h <= 42.0f && s >= 0.16f && s <= 0.62f && v >= 0.55f) {
+    *out_r = in_r; *out_g = in_g; *out_b = in_b;
+    return;
+  }
+
+  const PaletteSpec p = ResolveThemeParams(raw);
+  h += static_cast<float>(p.hue_deg);
+  s = std::clamp(s * (static_cast<float>(p.sat_pct) / 100.0f), 0.0f, 1.0f);
+  v = std::clamp(v * (static_cast<float>(p.bri_pct) / 100.0f), 0.0f, 1.0f);
+  HsvToRgb(h, s, v, &r, &g, &b);
+
+  if (p.tint_pct > 0) {
+    const float t = std::clamp(static_cast<float>(p.tint_pct) / 100.0f, 0.0f, 1.0f);
+    // Luminance-preserving color blend so shading depth stays crisp!
+    const float lum = std::clamp(0.299f * r + 0.587f * g + 0.114f * b, 0.08f, 1.0f);
+    const float tr = std::clamp(p.tint_rgb[0] * (0.35f + 0.85f * lum), 0.0f, 1.0f);
+    const float tg = std::clamp(p.tint_rgb[1] * (0.35f + 0.85f * lum), 0.0f, 1.0f);
+    const float tb = std::clamp(p.tint_rgb[2] * (0.35f + 0.85f * lum), 0.0f, 1.0f);
+    r = r * (1.0f - t) + tr * t;
+    g = g * (1.0f - t) + tg * t;
+    b = b * (1.0f - t) + tb * t;
+  }
+
+  *out_r = static_cast<uint8_t>(std::clamp(static_cast<int>(std::lround(r * 31.0f)), 0, 31));
+  *out_g = static_cast<uint8_t>(std::clamp(static_cast<int>(std::lround(g * 31.0f)), 0, 31));
+  *out_b = static_cast<uint8_t>(std::clamp(static_cast<int>(std::lround(b * 31.0f)), 0, 31));
+}
+
+void TransformPaletteSlot64(const uint8_t* src64, uint8_t* dst64, const PaletteSpec& spec) {
+  // Entry 0 is transparent/key color in Konami .COL files; transform entries 1..15!
+  std::memcpy(dst64, src64, 4);
+  for (int i = 1; i < 16; ++i) {
+    uint8_t rr = 0, gg = 0, bb = 0;
+    TransformPaletteColor5Bit(src64[i * 4 + 0], src64[i * 4 + 1], src64[i * 4 + 2], spec,
+                              &rr, &gg, &bb);
+    dst64[i * 4 + 0] = rr;
+    dst64[i * 4 + 1] = gg;
+    dst64[i * 4 + 2] = bb;
+    dst64[i * 4 + 3] = src64[i * 4 + 3];
+  }
+}
+
+void EnsureOrigColLoadedLocked(ExtrasState& s, int char_id) {
+  if (char_id < 1 || char_id > kCharCount || s.orig_col_loaded[char_id]) return;
+  s.orig_col_loaded[char_id] = true;  // Try once
+
+  std::filesystem::path p;
+  std::error_code ec;
+  const auto base_opd = s.game_data_root / "data" / "opd" / "player";
+  const auto dlc_root = s.user_data_root / "0000000000000000" / "58410A7A" / "00000002";
+
+  auto find_dlc_col = [&](const char* rel) -> std::filesystem::path {
+    if (s.user_data_root.empty() || !std::filesystem::exists(dlc_root, ec)) return {};
+    for (const auto& entry : std::filesystem::directory_iterator(dlc_root, ec)) {
+      if (!entry.is_directory()) continue;
+      auto cand = entry.path() / "data" / "opd" / "player" / rel;
+      if (std::filesystem::exists(cand, ec)) return cand;
+    }
+    return {};
+  };
+
+  switch (char_id) {
+    case 1: p = base_opd / "soma" / "c_soma.col"; break;
+    case 2: p = base_opd / "aru" / "C_X2BASE.COL"; break;
+    case 3: p = base_opd / "tpm" / "c_tpm.col"; break;
+    case 4: p = find_dlc_col("julius/c_juli.col"); break;
+    case 5: p = find_dlc_col("ric/c_0s_ric.col"); break;
+    case 6: p = base_opd / "syanoa" / "c_rplay.col"; break;
+    case 7: p = base_opd / "tpf" / "C_TPF.COL"; break;
+    case 8: p = find_dlc_col("yoko/c_yoko.col"); break;
+    case 9: p = find_dlc_col("maria/C_2PLAY.COL"); break;
+    case 10: p = find_dlc_col("simon/c_simon.col"); break;
+    case 11: p = find_dlc_col("fuma/c_fuma.col"); break;
+    default: break;
+  }
+  if (p.empty() || !std::filesystem::exists(p, ec)) return;
+  std::ifstream in(p, std::ios::binary);
+  if (!in) return;
+  in.seekg(32, std::ios::beg);
+  in.read(reinterpret_cast<char*>(s.orig_col_pal0_7[char_id].data()), 512);
+}
+
+// ---- TOML Persistence (mod_extras.toml & mod_loadouts.toml) --------------------
+
+std::string EscapeTomlStr(std::string_view sv) {
+  std::string out;
+  out.reserve(sv.size() + 4);
+  for (char c : sv) {
+    if (c == '\\' || c == '"') {
+      out.push_back('\\');
+      out.push_back(c);
+    } else if (c >= 0x20) {
+      out.push_back(c);
+    }
+  }
+  return out;
+}
+
+void SaveExtrasConfigLocked(const ExtrasState& s) {
+  if (s.extras_toml_path.empty()) return;
+  std::error_code ec;
+  std::filesystem::create_directories(s.extras_toml_path.parent_path(), ec);
+  std::ofstream out(s.extras_toml_path, std::ios::trunc);
+  if (!out) return;
+
+  out << "# Castlevania: Harmony of Despair - Expansion v3.0.0 Extras Settings\n";
+  out << "loot_feed_enabled = " << (s.loot_feed_enabled ? "true" : "false") << "\n";
+  out << "loot_feed_min_rarity = " << s.loot_feed_min_rarity << "\n";
+  out << "loot_feed_broadcast = " << (s.loot_feed_broadcast ? "true" : "false") << "\n";
+  out << "palettes_sync_enabled = " << (s.palettes_sync_enabled ? "true" : "false") << "\n";
+  out << "rush_auto_warp = " << (s.rush.auto_warp ? "true" : "false") << "\n";
+  out << "rush_auto_advance = " << (s.rush.auto_advance ? "true" : "false") << "\n";
+  out << "rush_ch11_inside_arena = " << (s.rush.ch11_inside_arena ? "true" : "false") << "\n";
+
+  out << "\n[boss_rush_pbs]\n";
+  for (int t = 0; t < 4; ++t) {
+    out << "full_" << t << " = " << s.rush.pb_full_ms[t] << "\n";
+    out << "base_" << t << " = " << s.rush.pb_base_ms[t] << "\n";
+    out << "dlc_" << t << " = " << s.rush.pb_dlc_ms[t] << "\n";
+  }
+
+  for (int cid = 1; cid <= kCharCount; ++cid) {
+    const auto& p = s.palettes[cid];
+    if (p.theme_id == 0 && p.target_slot == -1 && p.hue_deg == 0 && p.sat_pct == 100 &&
+        p.bri_pct == 100 && p.tint_pct == 0) {
+      continue;
+    }
+    out << "\n[palette.c" << cid << "]\n";
+    out << "theme_id = " << p.theme_id << "\n";
+    out << "target_slot = " << p.target_slot << "\n";
+    out << "hue_deg = " << p.hue_deg << "\n";
+    out << "sat_pct = " << p.sat_pct << "\n";
+    out << "bri_pct = " << p.bri_pct << "\n";
+    out << "tint_r = " << static_cast<int>(std::lround(p.tint_rgb[0] * 255.0f)) << "\n";
+    out << "tint_g = " << static_cast<int>(std::lround(p.tint_rgb[1] * 255.0f)) << "\n";
+    out << "tint_b = " << static_cast<int>(std::lround(p.tint_rgb[2] * 255.0f)) << "\n";
+    out << "tint_pct = " << p.tint_pct << "\n";
+    out << "preserve_skin = " << (p.preserve_skin ? "true" : "false") << "\n";
+  }
+}
+
+void LoadExtrasConfigLocked(ExtrasState& s) {
+  std::error_code ec;
+  if (s.extras_toml_path.empty() || !std::filesystem::exists(s.extras_toml_path, ec)) return;
+  try {
+    std::ifstream in(s.extras_toml_path, std::ios::binary);
+    if (!in) return;
+    auto tbl = toml::parse(in, PathToUtf8Safe(s.extras_toml_path));
+    if (auto v = tbl["loot_feed_enabled"].value<bool>()) s.loot_feed_enabled = *v;
+    if (auto v = tbl["loot_feed_min_rarity"].value<int64_t>()) {
+      s.loot_feed_min_rarity = static_cast<int>(std::clamp<int64_t>(*v, 1, 5));
+    }
+    if (auto v = tbl["loot_feed_broadcast"].value<bool>()) s.loot_feed_broadcast = *v;
+    if (auto v = tbl["palettes_sync_enabled"].value<bool>()) s.palettes_sync_enabled = *v;
+    if (auto v = tbl["rush_auto_warp"].value<bool>()) s.rush.auto_warp = *v;
+    if (auto v = tbl["rush_auto_advance"].value<bool>()) s.rush.auto_advance = *v;
+    if (auto v = tbl["rush_ch11_inside_arena"].value<bool>()) s.rush.ch11_inside_arena = *v;
+
+    if (auto* pbs = tbl["boss_rush_pbs"].as_table()) {
+      for (int t = 0; t < 4; ++t) {
+        if (auto v = (*pbs)["full_" + std::to_string(t)].value<int64_t>()) {
+          s.rush.pb_full_ms[t] = static_cast<uint32_t>(std::max<int64_t>(0, *v));
+        }
+        if (auto v = (*pbs)["base_" + std::to_string(t)].value<int64_t>()) {
+          s.rush.pb_base_ms[t] = static_cast<uint32_t>(std::max<int64_t>(0, *v));
+        }
+        if (auto v = (*pbs)["dlc_" + std::to_string(t)].value<int64_t>()) {
+          s.rush.pb_dlc_ms[t] = static_cast<uint32_t>(std::max<int64_t>(0, *v));
+        }
+      }
+    }
+
+    if (auto* pal_root = tbl["palette"].as_table()) {
+      for (int cid = 1; cid <= kCharCount; ++cid) {
+        if (auto* pt = (*pal_root)["c" + std::to_string(cid)].as_table()) {
+          auto& p = s.palettes[cid];
+          if (auto v = (*pt)["theme_id"].value<int64_t>()) {
+            p.theme_id = static_cast<int>(std::clamp<int64_t>(*v, 0, kThemeCount - 1));
+          }
+          if (auto v = (*pt)["target_slot"].value<int64_t>()) {
+            p.target_slot = static_cast<int>(std::clamp<int64_t>(*v, -1, 7));
+          }
+          if (auto v = (*pt)["hue_deg"].value<int64_t>()) {
+            p.hue_deg = static_cast<int>(std::clamp<int64_t>(*v, -180, 180));
+          }
+          if (auto v = (*pt)["sat_pct"].value<int64_t>()) {
+            p.sat_pct = static_cast<int>(std::clamp<int64_t>(*v, 0, 200));
+          }
+          if (auto v = (*pt)["bri_pct"].value<int64_t>()) {
+            p.bri_pct = static_cast<int>(std::clamp<int64_t>(*v, 30, 180));
+          }
+          if (auto v = (*pt)["tint_r"].value<int64_t>()) {
+            p.tint_rgb[0] = std::clamp(static_cast<float>(*v) / 255.0f, 0.0f, 1.0f);
+          }
+          if (auto v = (*pt)["tint_g"].value<int64_t>()) {
+            p.tint_rgb[1] = std::clamp(static_cast<float>(*v) / 255.0f, 0.0f, 1.0f);
+          }
+          if (auto v = (*pt)["tint_b"].value<int64_t>()) {
+            p.tint_rgb[2] = std::clamp(static_cast<float>(*v) / 255.0f, 0.0f, 1.0f);
+          }
+          if (auto v = (*pt)["tint_pct"].value<int64_t>()) {
+            p.tint_pct = static_cast<int>(std::clamp<int64_t>(*v, 0, 100));
+          }
+          if (auto v = (*pt)["preserve_skin"].value<bool>()) {
+            p.preserve_skin = *v;
+          }
+        }
+      }
+    }
+  } catch (const std::exception& err) {
+    REXLOG_WARN("[extras] failed to parse mod_extras.toml: {}", err.what());
+  }
+}
+
+void SaveLoadoutsLocked(const ExtrasState& s) {
+  if (s.loadouts_toml_path.empty()) return;
+  std::error_code ec;
+  std::filesystem::create_directories(s.loadouts_toml_path.parent_path(), ec);
+  std::ofstream out(s.loadouts_toml_path, std::ios::trunc);
+  if (!out) return;
+  out << "# Castlevania: Harmony of Despair - Per-Character Loadout Presets (v3.0.0)\n";
+  for (int cid = 1; cid <= kCharCount; ++cid) {
+    for (const auto& preset : s.loadouts[cid]) {
+      out << "\n[[preset]]\n";
+      out << "char_id = " << cid << "\n";
+      out << "name = \"" << EscapeTomlStr(preset.name) << "\"\n";
+      out << "slot14_qty = " << static_cast<int>(preset.slot14_qty) << "\n";
+      out << "slots = [";
+      for (int i = 0; i < 15; ++i) {
+        if (i > 0) out << ", ";
+        out << preset.slots[i];
+      }
+      out << "]\n";
+    }
+  }
+}
+
+void LoadLoadoutsLocked(ExtrasState& s) {
+  for (auto& v : s.loadouts) v.clear();
+  std::error_code ec;
+  if (s.loadouts_toml_path.empty() || !std::filesystem::exists(s.loadouts_toml_path, ec)) return;
+  try {
+    std::ifstream in(s.loadouts_toml_path, std::ios::binary);
+    if (!in) return;
+    auto tbl = toml::parse(in, PathToUtf8Safe(s.loadouts_toml_path));
+    if (auto* arr = tbl["preset"].as_array()) {
+      for (const auto& elem : *arr) {
+        auto* pt = elem.as_table();
+        if (!pt) continue;
+        auto cid_v = (*pt)["char_id"].value<int64_t>();
+        auto name_v = (*pt)["name"].value<std::string>();
+        auto* slots_a = (*pt)["slots"].as_array();
+        if (!cid_v || !name_v || !slots_a || slots_a->size() != 15) continue;
+        const int cid = static_cast<int>(*cid_v);
+        if (cid < 1 || cid > kCharCount) continue;
+        LoadoutPreset lp;
+        lp.name = *name_v;
+        if (auto qv = (*pt)["slot14_qty"].value<int64_t>()) {
+          lp.slot14_qty = static_cast<uint8_t>(std::clamp<int64_t>(*qv, 0, 9));
+        }
+        for (size_t i = 0; i < 15; ++i) {
+          lp.slots[i] = static_cast<uint32_t>(
+              std::max<int64_t>(0, (*slots_a)[i].value_or<int64_t>(0)));
+        }
+        s.loadouts[cid].push_back(std::move(lp));
+      }
+    }
+  } catch (const std::exception& err) {
+    REXLOG_WARN("[extras] failed to parse mod_loadouts.toml: {}", err.what());
+  }
+}
+
+// ---- P2P Broadcast Helpers -----------------------------------------------------
+
+void BroadcastLocalPalette() {
+  PaletteSyncPacket pkt{};
+  bool should_send = false;
+  {
+    std::lock_guard lock(E().mutex);
+    if (!E().palettes_sync_enabled) return;
+    int cid = ReadActiveCharId();
+    if (cid < 1 || cid > kCharCount) cid = E().palette_ui_char;
+    if (cid < 1 || cid > kCharCount) return;
+    const auto& spec = E().palettes[cid];
+    const int slot = (spec.target_slot >= 0 && spec.target_slot < 8)
+                         ? spec.target_slot
+                         : ReadCharColorSlot(cid);
+    pkt.magic = kExtrasMagic;
+    pkt.version = kExtrasWireVer;
+    pkt.type = static_cast<uint8_t>(kPktPaletteSync);
+    pkt.char_id = static_cast<uint8_t>(cid);
+    pkt.color_slot = static_cast<uint8_t>(std::clamp(slot, 0, 7));
+    pkt.theme_id = static_cast<uint8_t>(spec.theme_id);
+    pkt.preserve_skin = spec.preserve_skin ? 1u : 0u;
+    pkt.hue_deg = static_cast<int16_t>(std::clamp(spec.hue_deg, -180, 180));
+    pkt.sat_pct = static_cast<uint16_t>(std::clamp(spec.sat_pct, 0, 200));
+    pkt.bri_pct = static_cast<uint16_t>(std::clamp(spec.bri_pct, 30, 180));
+    pkt.tint_r = static_cast<uint8_t>(std::clamp(static_cast<int>(std::lround(spec.tint_rgb[0] * 255.0f)), 0, 255));
+    pkt.tint_g = static_cast<uint8_t>(std::clamp(static_cast<int>(std::lround(spec.tint_rgb[1] * 255.0f)), 0, 255));
+    pkt.tint_b = static_cast<uint8_t>(std::clamp(static_cast<int>(std::lround(spec.tint_rgb[2] * 255.0f)), 0, 255));
+    pkt.tint_pct = static_cast<uint8_t>(std::clamp(spec.tint_pct, 0, 100));
+    const std::string tag = harmony::netplay::Gamertag();
+    std::snprintf(pkt.player_name, sizeof(pkt.player_name), "%s", tag.c_str());
+    should_send = true;
+  }
+  if (should_send) {
+    BroadcastNetBytes(&pkt, sizeof(pkt));
+  }
+}
+
+void BroadcastBossRushStateLocked(const ExtrasState& s) {
+  if (!harmony::netplay::online::Connected() || !harmony::netplay::sessions::IsHosting()) return;
+  BossRushStatePacket pkt{};
+  pkt.magic = kExtrasMagic;
+  pkt.version = kExtrasWireVer;
+  pkt.type = static_cast<uint8_t>(kPktBossRushState);
+  pkt.active = s.rush.active ? 1u : 0u;
+  pkt.current_ch = static_cast<uint8_t>(s.rush.current_ch);
+  pkt.start_ch = static_cast<uint8_t>(s.rush.start_ch);
+  pkt.end_ch = static_cast<uint8_t>(s.rush.end_ch);
+  pkt.tier_mode = static_cast<uint8_t>(s.rush.tier_mode);
+  pkt.finished = s.rush.finished ? 1u : 0u;
+  pkt.deaths = static_cast<uint16_t>(std::min(s.rush.deaths, 65535));
+  const auto now = Clock::now();
+  if (s.rush.active && !s.rush.finished) {
+    pkt.total_elapsed_ms = static_cast<uint32_t>(
+        std::chrono::duration_cast<std::chrono::milliseconds>(now - s.rush.run_start).count());
+    pkt.split_elapsed_ms = static_cast<uint32_t>(
+        std::chrono::duration_cast<std::chrono::milliseconds>(now - s.rush.split_start).count());
+  } else {
+    pkt.total_elapsed_ms = s.rush.frozen_total_ms;
+    pkt.split_elapsed_ms = s.rush.frozen_split_ms;
+  }
+  for (int i = 0; i < 11; ++i) {
+    pkt.completed_splits_ms[i] = s.rush.splits_ms[i];
+  }
+  BroadcastNetBytes(&pkt, sizeof(pkt));
+}
+
+void TriggerBossWarpInternal(int chapter, bool use_alt, bool broadcast_party) {
+  if (chapter < 1 || chapter > 11) return;
+  const auto& tgt = kBossWarps[chapter];
+  const float wx = use_alt ? tgt.alt_x : tgt.x;
+  const float wy = use_alt ? tgt.alt_y : tgt.y;
+
+  BossWarpPacket pkt{};
+  bool send_pkt = false;
+  {
+    std::lock_guard lock(E().mutex);
+    E().pending_warp = true;
+    E().pending_warp_x = wx;
+    E().pending_warp_y = wy;
+    E().pending_warp_label = std::string(tgt.boss_name);
+    if (broadcast_party && harmony::netplay::online::Connected() &&
+        harmony::netplay::sessions::IsHosting()) {
+      E().warp_seq_id++;
+      pkt.magic = kExtrasMagic;
+      pkt.version = kExtrasWireVer;
+      pkt.type = static_cast<uint8_t>(kPktBossWarp);
+      pkt.chapter = static_cast<uint8_t>(chapter);
+      pkt.seq_id = E().warp_seq_id;
+      pkt.x = wx;
+      pkt.y = wy;
+      const std::string tag = harmony::netplay::Gamertag();
+      std::snprintf(pkt.host_name, sizeof(pkt.host_name), "%s", tag.c_str());
+      send_pkt = true;
+    }
+  }
+  if (send_pkt) {
+    BroadcastNetBytes(&pkt, sizeof(pkt));
+  }
+}
+
+void OnNetPacket(uint32_t from_vip, uint16_t /*from_port*/, const uint8_t* data, size_t len) {
+  if (!data || len < 6) return;
+  uint32_t magic = 0;
+  std::memcpy(&magic, data, 4);
+  if (magic != kExtrasMagic || data[4] != kExtrasWireVer) return;
+  const uint8_t type = data[5];
+
+  if (type == kPktLootPull && len >= sizeof(LootPullPacket)) {
+    LootPullPacket pkt{};
+    std::memcpy(&pkt, data, sizeof(pkt));
+    pkt.player_name[sizeof(pkt.player_name) - 1] = '\0';
+    std::lock_guard lock(E().mutex);
+    if (!E().loot_feed_enabled) return;
+    if (static_cast<int>(pkt.rarity) < E().loot_feed_min_rarity) return;
+    int rarity = static_cast<int>(pkt.rarity);
+    const std::string item_name = LookupItemNameByGidLocked(E(), pkt.global_item_id, nullptr);
+    LootToast toast;
+    toast.player = pkt.player_name[0] ? std::string(pkt.player_name) : "Teammate";
+    toast.item_name = item_name;
+    toast.rarity = rarity;
+    toast.new_count = pkt.new_count;
+    toast.is_absorb = (pkt.flags & 0x01u) != 0;
+    toast.is_remote = true;
+    toast.created = Clock::now();
+    E().loot_toasts.push_back(std::move(toast));
+    while (E().loot_toasts.size() > 8) E().loot_toasts.pop_front();
+  } else if (type == kPktPaletteSync && len >= sizeof(PaletteSyncPacket)) {
+    PaletteSyncPacket pkt{};
+    std::memcpy(&pkt, data, sizeof(pkt));
+    pkt.player_name[sizeof(pkt.player_name) - 1] = '\0';
+    if (pkt.char_id < 1 || pkt.char_id > kCharCount || pkt.color_slot >= 8) return;
+    std::lock_guard lock(E().mutex);
+    RemotePeerPalette rp;
+    rp.vip = from_vip;
+    rp.player_name = pkt.player_name[0] ? std::string(pkt.player_name) : "Teammate";
+    rp.char_id = pkt.char_id;
+    rp.color_slot = pkt.color_slot;
+    rp.spec.theme_id = std::clamp<int>(pkt.theme_id, 0, kThemeCount - 1);
+    rp.spec.target_slot = pkt.color_slot;
+    rp.spec.preserve_skin = (pkt.preserve_skin != 0);
+    rp.spec.hue_deg = std::clamp<int>(pkt.hue_deg, -180, 180);
+    rp.spec.sat_pct = std::clamp<int>(pkt.sat_pct, 0, 200);
+    rp.spec.bri_pct = std::clamp<int>(pkt.bri_pct, 30, 180);
+    rp.spec.tint_rgb[0] = pkt.tint_r / 255.0f;
+    rp.spec.tint_rgb[1] = pkt.tint_g / 255.0f;
+    rp.spec.tint_rgb[2] = pkt.tint_b / 255.0f;
+    rp.spec.tint_pct = std::clamp<int>(pkt.tint_pct, 0, 100);
+    rp.last_seen = Clock::now();
+    E().remote_palettes[from_vip] = std::move(rp);
+  } else if (type == kPktBossWarp && len >= sizeof(BossWarpPacket)) {
+    BossWarpPacket pkt{};
+    std::memcpy(&pkt, data, sizeof(pkt));
+    pkt.host_name[sizeof(pkt.host_name) - 1] = '\0';
+    if (pkt.chapter < 1 || pkt.chapter > 11 || !std::isfinite(pkt.x) || !std::isfinite(pkt.y)) {
+      return;
+    }
+    bool accepted = false;
+    {
+      std::lock_guard lock(E().mutex);
+      if (pkt.seq_id != 0 && pkt.seq_id != E().last_recv_warp_seq) {
+        E().last_recv_warp_seq = pkt.seq_id;
+        E().pending_warp = true;
+        E().pending_warp_x = pkt.x;
+        E().pending_warp_y = pkt.y;
+        E().pending_warp_label = std::string(kBossWarps[pkt.chapter].boss_name);
+        accepted = true;
+      }
+    }
+    if (accepted) {
+      harmony::notice::Post(std::string("Host warped party to ") +
+                                kBossWarps[pkt.chapter].boss_name + "!",
+                            3.5);
+    }
+  } else if (type == kPktBossRushState && len >= sizeof(BossRushStatePacket)) {
+    if (harmony::netplay::sessions::IsHosting()) return;
+    BossRushStatePacket pkt{};
+    std::memcpy(&pkt, data, sizeof(pkt));
+    std::lock_guard lock(E().mutex);
+    E().rush.is_remote_mirror = true;
+    E().rush.active = (pkt.active != 0);
+    E().rush.finished = (pkt.finished != 0);
+    E().rush.current_ch = std::clamp<int>(pkt.current_ch, 1, 11);
+    E().rush.start_ch = std::clamp<int>(pkt.start_ch, 1, 11);
+    E().rush.end_ch = std::clamp<int>(pkt.end_ch, 1, 11);
+    E().rush.tier_mode = std::clamp<int>(pkt.tier_mode, 0, 3);
+    E().rush.deaths = pkt.deaths;
+    E().rush.frozen_total_ms = pkt.total_elapsed_ms;
+    E().rush.frozen_split_ms = pkt.split_elapsed_ms;
+    for (int i = 0; i < 11; ++i) E().rush.splits_ms[i] = pkt.completed_splits_ms[i];
+  } else if (type == kPktSkeletonReviveToast && len >= sizeof(SkeletonReviveToastPacket)) {
+    SkeletonReviveToastPacket pkt{};
+    std::memcpy(&pkt, data, sizeof(pkt));
+    pkt.player_name[sizeof(pkt.player_name) - 1] = '\0';
+    std::string nm = pkt.player_name[0] ? std::string(pkt.player_name) : "Teammate";
+    std::string detail = (pkt.reason == 1)
+                             ? (" (" + std::to_string(pkt.value) + " Skeleton kills)")
+                             : (" (" + std::to_string(pkt.value) + "s timer)");
+    harmony::notice::Post(nm + " broke the Skeleton curse & self-revived!" + detail, 4.5);
+  }
+}
+
+// ---- Non-Interactive Floating HUD Overlays -------------------------------------
+
+class ExtrasHudDialog final : public rex::ui::ImGuiDialog {
+ public:
+  explicit ExtrasHudDialog(rex::ui::ImGuiDrawer* drawer) : ImGuiDialog(drawer) {}
+  bool WantsMouse() const override { return false; }
+
+ protected:
+  void OnDraw(ImGuiIO& io) override {
+    const auto now = Clock::now();
+
+    // Snapshot state cleanly under lock
+    std::vector<LootToast> toasts;
+    bool in_skl = false;
+    int skl_kills = 0;
+    float skl_sec = 0.0f;
+    BossRushState rush_snap;
+    {
+      std::lock_guard lock(E().mutex);
+      // Prune expired loot toasts (> 8.5s)
+      while (!E().loot_toasts.empty() &&
+             std::chrono::duration<double>(now - E().loot_toasts.front().created).count() > 8.5) {
+        E().loot_toasts.pop_front();
+      }
+      if (E().loot_feed_enabled) {
+        toasts.assign(E().loot_toasts.begin(), E().loot_toasts.end());
+      }
+      in_skl = E().in_skeleton;
+      skl_kills = E().skeleton_kills;
+      skl_sec = E().skeleton_elapsed_sec;
+      rush_snap = E().rush;
+    }
+
+    constexpr ImGuiWindowFlags kHudFlags =
+        ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_AlwaysAutoResize |
+        ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoFocusOnAppearing |
+        ImGuiWindowFlags_NoNav | ImGuiWindowFlags_NoInputs;
+
+    // 1. Live Co-op Loot Feed HUD (top-right, below Tier Badge)
+    if (!toasts.empty()) {
+      ImGui::SetNextWindowPos(ImVec2(io.DisplaySize.x - 12.0f, 62.0f), ImGuiCond_Always,
+                              ImVec2(1.0f, 0.0f));
+      ImGui::SetNextWindowBgAlpha(0.76f);
+      ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 5.0f);
+      ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(10.0f, 7.0f));
+      if (ImGui::Begin("##hrmod_loot_feed", nullptr, kHudFlags)) {
+        ImGui::TextColored(ImVec4(0.98f, 0.85f, 0.35f, 1.0f), "LOOT FEED");
+        ImGui::Separator();
+        for (const auto& t : toasts) {
+          const double age = std::chrono::duration<double>(now - t.created).count();
+          const float alpha = (age > 6.5) ? static_cast<float>(std::clamp((8.5 - age) / 2.0, 0.0, 1.0)) : 1.0f;
+          ImVec4 col = RarityColor(t.rarity);
+          col.w = alpha;
+          ImVec4 nm_col = t.is_remote ? ImVec4(0.60f, 0.88f, 1.0f, alpha)
+                                      : ImVec4(0.65f, 0.96f, 0.65f, alpha);
+          ImGui::TextColored(nm_col, "%s", t.player.c_str());
+          ImGui::SameLine(0.0f, 4.0f);
+          ImGui::TextColored(ImVec4(0.8f, 0.8f, 0.8f, alpha), t.is_absorb ? "absorbed" : "pulled");
+          ImGui::SameLine(0.0f, 4.0f);
+          ImGui::TextColored(col, "%s", t.item_name.c_str());
+          if (t.rarity >= 4) {
+            ImGui::SameLine(0.0f, 4.0f);
+            ImGui::TextColored(col, "(%d*)", t.rarity);
+          }
+          if (t.new_count > 0) {
+            ImGui::SameLine(0.0f, 4.0f);
+            const ImVec4 cnt_col = (t.new_count >= 9) ? ImVec4(0.4f, 1.0f, 0.45f, alpha)
+                                                      : ImVec4(0.75f, 0.75f, 0.78f, alpha);
+            ImGui::TextColored(cnt_col, "[%d/9]", std::min(9, t.new_count));
+          }
+        }
+      }
+      ImGui::End();
+      ImGui::PopStyleVar(2);
+    }
+
+    // 2. Skeleton Self-Revive Progress HUD (bottom-center while local player is a Skeleton)
+    const int skl_mode = harmony::mod_tiers::EffectiveSkeletonReviveMode();
+    if (in_skl && skl_mode > 0 && harmony::stage_flow::IsInStage()) {
+      const int target_kills = harmony::mod_tiers::EffectiveSkeletonReviveKills();
+      const int target_secs = harmony::mod_tiers::EffectiveSkeletonReviveSeconds();
+      ImGui::SetNextWindowPos(ImVec2(io.DisplaySize.x * 0.5f, io.DisplaySize.y - 34.0f),
+                              ImGuiCond_Always, ImVec2(0.5f, 1.0f));
+      ImGui::SetNextWindowBgAlpha(0.82f);
+      ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 6.0f);
+      ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(12.0f, 8.0f));
+      ImGui::PushStyleColor(ImGuiCol_Border, ImVec4(0.95f, 0.50f, 0.25f, 0.90f));
+      ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 1.5f);
+      if (ImGui::Begin("##hrmod_skl_revive", nullptr, kHudFlags)) {
+        ImGui::TextColored(ImVec4(1.0f, 0.65f, 0.35f, 1.0f), "SKELETON CURSE - SELF-REVIVE");
+        float frac = 0.0f;
+        char status[128] = {};
+        if (skl_mode == 1) {
+          frac = std::clamp(static_cast<float>(skl_kills) / std::max(1, target_kills), 0.0f, 1.0f);
+          std::snprintf(status, sizeof(status), "Kill Enemies: %d / %d", skl_kills, target_kills);
+        } else if (skl_mode == 2) {
+          frac = std::clamp(skl_sec / std::max(1, target_secs), 0.0f, 1.0f);
+          const int left = std::max(0, target_secs - static_cast<int>(skl_sec));
+          std::snprintf(status, sizeof(status), "Auto-Revive in %ds", left);
+        } else {
+          const float fk = static_cast<float>(skl_kills) / std::max(1, target_kills);
+          const float ft = skl_sec / std::max(1, target_secs);
+          frac = std::clamp(std::max(fk, ft), 0.0f, 1.0f);
+          const int left = std::max(0, target_secs - static_cast<int>(skl_sec));
+          std::snprintf(status, sizeof(status), "Kills: %d/%d  OR  Timer: %ds", skl_kills,
+                        target_kills, left);
+        }
+        ImGui::PushStyleColor(ImGuiCol_PlotHistogram, ImVec4(0.95f, 0.55f, 0.20f, 1.0f));
+        ImGui::ProgressBar(frac, ImVec2(240.0f, 18.0f), status);
+        ImGui::PopStyleColor();
+      }
+      ImGui::End();
+      ImGui::PopStyleVar(3);
+      ImGui::PopStyleColor();
+    }
+
+    // 3. 11-Boss Rush Gauntlet Timer HUD (top-left, below FPS counter)
+    if (rush_snap.active || rush_snap.finished) {
+      uint32_t total_ms = rush_snap.frozen_total_ms;
+      uint32_t split_ms = rush_snap.frozen_split_ms;
+      if (rush_snap.active && !rush_snap.finished && !rush_snap.is_remote_mirror) {
+        total_ms = static_cast<uint32_t>(
+            std::chrono::duration_cast<std::chrono::milliseconds>(now - rush_snap.run_start)
+                .count());
+        split_ms = static_cast<uint32_t>(
+            std::chrono::duration_cast<std::chrono::milliseconds>(now - rush_snap.split_start)
+                .count());
+      }
+      ImGui::SetNextWindowPos(ImVec2(10.0f, 78.0f), ImGuiCond_Always, ImVec2(0.0f, 0.0f));
+      ImGui::SetNextWindowBgAlpha(0.80f);
+      ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 6.0f);
+      ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(10.0f, 8.0f));
+      ImGui::PushStyleColor(
+          ImGuiCol_Border,
+          rush_snap.finished ? ImVec4(0.35f, 0.95f, 0.45f, 0.90f)
+                             : ImVec4(0.95f, 0.78f, 0.28f, 0.85f));
+      ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 1.5f);
+      if (ImGui::Begin("##hrmod_boss_rush", nullptr, kHudFlags)) {
+        const int total_bosses = std::max(1, rush_snap.end_ch - rush_snap.start_ch + 1);
+        const int cur_idx = std::clamp(rush_snap.current_ch - rush_snap.start_ch + 1, 1, total_bosses);
+        if (rush_snap.finished) {
+          ImGui::TextColored(ImVec4(0.45f, 1.0f, 0.55f, 1.0f), "BOSS RUSH COMPLETE! (%s)",
+                             kTierModeNames[std::clamp(rush_snap.tier_mode, 0, 3)]);
+        } else {
+          ImGui::TextColored(ImVec4(1.0f, 0.85f, 0.35f, 1.0f), "BOSS RUSH %d/%d  [%s]", cur_idx,
+                             total_bosses, kTierModeNames[std::clamp(rush_snap.tier_mode, 0, 3)]);
+          ImGui::Text("%s", kChapterNames[std::clamp(rush_snap.current_ch, 1, 11)]);
+        }
+        ImGui::Separator();
+        ImGui::Text("Total: %s   Split: %s   Deaths: %d", FormatTimerMs(total_ms).c_str(),
+                    FormatTimerMs(split_ms).c_str(), rush_snap.deaths);
+      }
+      ImGui::End();
+      ImGui::PopStyleVar(3);
+      ImGui::PopStyleColor();
+    }
+  }
+};
+
+std::mutex g_ui_mutex;
+rex::ui::ImGuiDrawer* g_drawer = nullptr;
+rex::ui::WindowedAppContext* g_app_ctx = nullptr;
+ExtrasHudDialog* g_hud_dialog = nullptr;
+
+}  // namespace
+
+// ---- Public Lifecycle ----------------------------------------------------------
+
+void Init(const std::filesystem::path& user_data_root,
+          const std::filesystem::path& game_data_root) {
+  std::lock_guard lock(E().mutex);
+  E().user_data_root = user_data_root;
+  E().game_data_root = game_data_root;
+  E().extras_toml_path = user_data_root / "mod_extras.toml";
+  E().loadouts_toml_path = user_data_root / "mod_loadouts.toml";
+  LoadExtrasConfigLocked(E());
+  LoadLoadoutsLocked(E());
+  LoadLootCatalogLocked(E());
+  E().initialized = true;
+}
+
+void LogStatus() {
+  std::lock_guard lock(E().mutex);
+  size_t total_presets = 0;
+  int active_pals = 0;
+  for (int cid = 1; cid <= kCharCount; ++cid) {
+    total_presets += E().loadouts[cid].size();
+    if (E().palettes[cid].theme_id > 0) ++active_pals;
+  }
+  REXLOG_INFO(
+      "[extras] Expansion v3.0.0 extras active (catalog={} items / {} drop rows [ver={}], "
+      "loot_feed={}, loadouts={}, custom_palettes={})",
+      E().item_meta.size(), E().drops.size(), E().catalog_version,
+      E().loot_feed_enabled ? "on" : "off", total_presets, active_pals);
+}
+
+void StartNetSync() {
+  {
+    std::lock_guard lock(E().mutex);
+    if (E().net_listening) return;
+    E().net_listening = true;
+  }
+  harmony::netplay::online::Listen(kExtrasNetPort, &OnNetPacket);
+  REXLOG_INFO("[extras] Virtual UDP sync listening on port {}", kExtrasNetPort);
+}
+
+void InitUi(rex::ui::ImGuiDrawer* drawer, rex::ui::WindowedAppContext* app_context) {
+  std::lock_guard lock(g_ui_mutex);
+  g_drawer = drawer;
+  g_app_ctx = app_context;
+  if (drawer && !g_hud_dialog) {
+    g_hud_dialog = new ExtrasHudDialog(drawer);
+  }
+}
+
+void Shutdown() {
+  bool was_listening = false;
+  {
+    std::lock_guard lock(E().mutex);
+    was_listening = E().net_listening;
+    E().net_listening = false;
+  }
+  if (was_listening) {
+    harmony::netplay::online::Unlisten(kExtrasNetPort);
+  }
+  ExtrasHudDialog* dlg = nullptr;
+  {
+    std::lock_guard ui_lock(g_ui_mutex);
+    dlg = g_hud_dialog;
+    g_hud_dialog = nullptr;
+    g_drawer = nullptr;
+    g_app_ctx = nullptr;
+  }
+  delete dlg;
+}
+
+// ---- #5 Live .COL Buffer Patcher (called from HookNtReadFile) ------------------
+
+void OnPlayerColRead(int char_id, uint64_t file_offset, uint8_t* buf, uint32_t bytes_read) {
+  if (!buf || bytes_read == 0u || char_id < 1 || char_id > kCharCount) return;
+  // Player multiplayer color palettes pal[0..7] sit at bytes [32 .. 544) of every 16,416-byte .COL!
+  if (file_offset >= 544ull || file_offset + bytes_read <= 32ull) return;
+
+  // Gather active custom specs per slot 0..7 (remote peers first, local player overrides own slot)
+  std::array<PaletteSpec, 8> slot_specs{};
+  std::array<bool, 8> slot_active{};
+  {
+    std::lock_guard lock(E().mutex);
+    const auto now = Clock::now();
+    // Apply remote co-op peers' custom palettes for this character
+    for (const auto& [vip, rp] : E().remote_palettes) {
+      if (rp.char_id == char_id && rp.spec.theme_id > 0 && rp.color_slot >= 0 &&
+          rp.color_slot < 8 &&
+          std::chrono::duration<double>(now - rp.last_seen).count() < 120.0) {
+        slot_specs[rp.color_slot] = rp.spec;
+        slot_active[rp.color_slot] = true;
+      }
+    }
+    // Apply local player's custom palette for this character
+    const auto& local_spec = E().palettes[char_id];
+    if (local_spec.theme_id > 0) {
+      const int target = (local_spec.target_slot >= 0 && local_spec.target_slot < 8)
+                             ? local_spec.target_slot
+                             : ReadCharColorSlot(char_id);
+      if (target >= 0 && target < 8) {
+        slot_specs[target] = local_spec;
+        slot_active[target] = true;
+      }
+    }
+  }
+
+  for (int slot = 0; slot < 8; ++slot) {
+    if (!slot_active[slot]) continue;
+    const uint64_t pal_start = 32ull + static_cast<uint64_t>(slot) * 64ull;
+    const uint64_t pal_end = pal_start + 64ull;
+    // Fast path: full 64-byte palette present in this read (almost always true since .COL is 16KB!)
+    if (file_offset <= pal_start && file_offset + bytes_read >= pal_end) {
+      uint8_t* ptr = buf + (pal_start - file_offset);
+      uint8_t tmp[64];
+      TransformPaletteSlot64(ptr, tmp, slot_specs[slot]);
+      std::memcpy(ptr, tmp, 64);
+    } else {
+      // Partial chunk fallback (entry-aligned 4-byte colors)
+      for (int i = 1; i < 16; ++i) {
+        const uint64_t col_off = pal_start + static_cast<uint64_t>(i) * 4ull;
+        if (col_off >= file_offset && col_off + 4ull <= file_offset + bytes_read) {
+          uint8_t* p = buf + (col_off - file_offset);
+          uint8_t rr = 0, gg = 0, bb = 0;
+          TransformPaletteColor5Bit(p[0], p[1], p[2], slot_specs[slot], &rr, &gg, &bb);
+          p[0] = rr;
+          p[1] = gg;
+          p[2] = bb;
+        }
+      }
+    }
+  }
+}
+
+// ---- #1 Live Co-op Loot Feed Hook (called from sub_82459050) --------------------
+
+void OnLocalItemObtained(uint32_t global_item_id, uint32_t /*count*/, bool is_absorb) {
+  const auto [itype, iid] = FromGlobalItemId(global_item_id);
+  if (itype == 1 || itype == 0) return;  // Ignore gold bags
+
+  const int new_cnt = std::max(1, ReadOwnedCountByGid(global_item_id));
+  LootPullPacket pkt{};
+  bool should_bcast = false;
+  {
+    std::lock_guard lock(E().mutex);
+    int rarity = 2;
+    const std::string item_name = LookupItemNameLocked(E(), itype, iid, &rarity);
+    if (is_absorb && rarity < 4) rarity = 4;  // Treat absorbed spells/glyphs as 4* notable
+
+    if (E().loot_feed_enabled && rarity >= E().loot_feed_min_rarity) {
+      LootToast toast;
+      const std::string tag = harmony::netplay::Gamertag();
+      toast.player = tag.empty() ? "You" : tag;
+      toast.item_name = item_name;
+      toast.rarity = rarity;
+      toast.new_count = new_cnt;
+      toast.is_absorb = is_absorb;
+      toast.is_remote = false;
+      toast.created = Clock::now();
+      E().loot_toasts.push_back(std::move(toast));
+      while (E().loot_toasts.size() > 8) E().loot_toasts.pop_front();
+    }
+
+    if (E().loot_feed_broadcast && rarity >= E().loot_feed_min_rarity &&
+        harmony::netplay::online::Connected()) {
+      pkt.magic = kExtrasMagic;
+      pkt.version = kExtrasWireVer;
+      pkt.type = static_cast<uint8_t>(kPktLootPull);
+      pkt.rarity = static_cast<uint8_t>(std::clamp(rarity, 1, 5));
+      pkt.flags = is_absorb ? 0x01u : 0x00u;
+      pkt.global_item_id = global_item_id;
+      pkt.new_count = static_cast<uint8_t>(std::clamp(new_cnt, 0, 9));
+      pkt.chapter = static_cast<uint8_t>(std::clamp(harmony::stage_flow::CurrentStageChapter(), 0, 11));
+      const std::string tag = harmony::netplay::Gamertag();
+      std::snprintf(pkt.player_name, sizeof(pkt.player_name), "%s", tag.c_str());
+      should_bcast = true;
+    }
+  }
+  if (should_bcast) {
+    BroadcastNetBytes(&pkt, sizeof(pkt));
+  }
+}
+
+// ---- #9 Skeleton Self-Revive & #13 Boss Warp (game thread per-frame) -----------
+
+void OnLocalPlayerTick(PPCContext& ctx, uint8_t* base, uint32_t game_player, uint32_t player_dll,
+                       float dt) {
+  auto* mem = REX_KERNEL_MEMORY();
+  if (!mem || !game_player || !player_dll) return;
+  if (!std::isfinite(dt) || dt < 0.0f || dt > 0.5f) dt = 1.0f / 60.0f;
+
+  // 1. Detect Skeleton state cleanly via OPD pointer comparison (opd_cur == opd_skl).
+  const auto* opd_cur_p = mem->TranslateVirtual<const uint8_t*>(game_player + 44u);
+  const auto* opd_skl_p = mem->TranslateVirtual<const uint8_t*>(game_player + 52u);
+  const uint32_t opd_cur = opd_cur_p ? rex::memory::load_and_swap<uint32_t>(opd_cur_p) : 0u;
+  const uint32_t opd_skl = opd_skl_p ? rex::memory::load_and_swap<uint32_t>(opd_skl_p) : 0u;
+  const bool in_skl = (opd_cur != 0u && opd_skl != 0u && opd_cur == opd_skl);
+
+  // 2. Bonus Water of Life charges (when alive, replenish game_player+2684 up to Host's N charges)
+  const int bonus_wol = harmony::mod_tiers::EffectiveBonusWaterOfLife();
+  bool granted_wol_toast = false;
+  int wol_remaining = 0;
+  if (!in_skl && bonus_wol > 0 && harmony::stage_flow::IsInStage()) {
+    if (auto* wol_p = mem->TranslateVirtual<uint8_t*>(game_player + 2684u)) {
+      const uint32_t cur_wol = rex::memory::load_and_swap<uint32_t>(wol_p);
+      if (cur_wol == 0u) {
+        std::lock_guard lock(E().mutex);
+        if (E().last_local_player_ptr != game_player) {
+          E().last_local_player_ptr = game_player;
+          E().bonus_wol_granted_this_stage = 0;
+        }
+        if (E().bonus_wol_granted_this_stage < bonus_wol) {
+          rex::memory::store_and_swap<uint32_t>(wol_p, 1u);
+          E().bonus_wol_granted_this_stage++;
+          wol_remaining = bonus_wol - E().bonus_wol_granted_this_stage;
+          granted_wol_toast = true;
+        }
+      }
+    }
+  }
+  if (granted_wol_toast) {
+    harmony::notice::Post("Bonus Water of Life active! (" + std::to_string(wol_remaining) +
+                              " reserve left this stage)",
+                          3.5);
+  }
+
+  // 3. Skeleton Self-Revive state machine & Boss Rush death counter
+  const int skl_mode = harmony::mod_tiers::EffectiveSkeletonReviveMode();
+  const int target_kills = harmony::mod_tiers::EffectiveSkeletonReviveKills();
+  const int target_secs = harmony::mod_tiers::EffectiveSkeletonReviveSeconds();
+
+  bool trigger_revive = false;
+  uint8_t revive_reason = 0;
+  uint8_t revive_val = 0;
+  bool do_warp = false;
+  bool bcast_auto_warp = false;
+  int bcast_auto_warp_ch = 0;
+  float warp_x = 0.0f;
+  float warp_y = 0.0f;
+  std::string warp_lbl;
+  {
+    std::lock_guard lock(E().mutex);
+    const auto now = Clock::now();
+    if (in_skl && !E().was_skeleton_prev) {
+      // Just died -> entered Skeleton form
+      E().skeleton_kills = 0;
+      E().skeleton_elapsed_sec = 0.0f;
+      if (E().rush.active && !E().rush.finished && !E().rush.is_remote_mirror) {
+        E().rush.deaths++;
+      }
+    } else if (!in_skl && E().was_skeleton_prev) {
+      E().skeleton_kills = 0;
+      E().skeleton_elapsed_sec = 0.0f;
+    }
+    E().was_skeleton_prev = in_skl;
+    E().in_skeleton = in_skl;
+
+    if (in_skl && skl_mode > 0) {
+      E().skeleton_elapsed_sec += dt;
+      const double since_rev =
+          std::chrono::duration<double>(now - E().last_revive_trigger).count();
+      if (since_rev >= 3.0) {
+        if ((skl_mode == 1 || skl_mode == 3) && E().skeleton_kills >= target_kills) {
+          trigger_revive = true;
+          revive_reason = 1;
+          revive_val = static_cast<uint8_t>(std::clamp(E().skeleton_kills, 1, 255));
+          E().last_revive_trigger = now;
+        } else if ((skl_mode == 2 || skl_mode == 3) &&
+                   E().skeleton_elapsed_sec >= static_cast<float>(target_secs)) {
+          trigger_revive = true;
+          revive_reason = 2;
+          revive_val = static_cast<uint8_t>(std::clamp(target_secs, 1, 255));
+          E().last_revive_trigger = now;
+        }
+      }
+    }
+
+    // 4. Boss Rush automatic warp check (waits 1.5s after entering gameplay so boss spawns)
+    if (E().rush.active && !E().rush.finished && !E().rush.is_remote_mirror &&
+        E().rush.pending_auto_warp && now >= E().rush.auto_warp_at &&
+        harmony::stage_flow::IsInStage()) {
+      E().rush.pending_auto_warp = false;
+      const int ch = harmony::stage_flow::CurrentStageChapter();
+      if (ch >= 1 && ch <= 11) {
+        const bool alt = (ch == 11) ? !E().rush.ch11_inside_arena : false;
+        const auto& tgt = kBossWarps[ch];
+        E().pending_warp = true;
+        E().pending_warp_x = alt ? tgt.alt_x : tgt.x;
+        E().pending_warp_y = alt ? tgt.alt_y : tgt.y;
+        E().pending_warp_label = tgt.boss_name;
+        if (harmony::netplay::online::Connected() && harmony::netplay::sessions::IsHosting()) {
+          bcast_auto_warp = true;
+          bcast_auto_warp_ch = ch;
+        }
+      }
+    }
+
+    if (E().pending_warp) {
+      E().pending_warp = false;
+      do_warp = true;
+      warp_x = E().pending_warp_x;
+      warp_y = E().pending_warp_y;
+      warp_lbl = E().pending_warp_label;
+    }
+  }
+
+  if (bcast_auto_warp && bcast_auto_warp_ch >= 1 && bcast_auto_warp_ch <= 11) {
+    BossWarpPacket pkt{};
+    {
+      std::lock_guard lock(E().mutex);
+      E().warp_seq_id++;
+      pkt.seq_id = E().warp_seq_id;
+    }
+    pkt.magic = kExtrasMagic;
+    pkt.version = kExtrasWireVer;
+    pkt.type = static_cast<uint8_t>(kPktBossWarp);
+    pkt.chapter = static_cast<uint8_t>(bcast_auto_warp_ch);
+    pkt.x = warp_x;
+    pkt.y = warp_y;
+    const std::string tag = harmony::netplay::Gamertag();
+    std::snprintf(pkt.host_name, sizeof(pkt.host_name), "%s", tag.c_str());
+    BroadcastNetBytes(&pkt, sizeof(pkt));
+  }
+
+  // Execute Native Skeleton Self-Revive cleanly on game thread!
+  if (trigger_revive) {
+    const PPCContext saved_ctx = ctx;
+    // Step 1: Restore human OPD, base stats, equipment, clear skeleton flag (sub_8244ECE0(gp, 0))
+    ctx.r3.u64 = game_player;
+    ctx.r4.u64 = 0u;
+    __imp__sub_8244ECE0(ctx, base);
+    // Step 2: Native revive effect & clear dead state (sub_8244E608(gp))
+    ctx.r3.u64 = game_player;
+    __imp__sub_8244E608(ctx, base);
+    // Step 3: Restore full HP (sub_8244E268(gp, +9999.0))
+    ctx.r3.u64 = game_player;
+    ctx.f1.f64 = 9999.0;
+    __imp__sub_8244E268(ctx, base);
+    ctx = saved_ctx;
+
+    // Trigger native Water-of-Life revive sync packet fields on game_player so peers see us human!
+    if (auto* pid_p = mem->TranslateVirtual<const uint8_t*>(game_player + 4u)) {
+      const uint32_t pid = rex::memory::load_and_swap<uint32_t>(pid_p);
+      if (auto* p2728 = mem->TranslateVirtual<uint8_t*>(game_player + 2728u)) {
+        rex::memory::store_and_swap<uint32_t>(p2728, 4u);
+      }
+      if (auto* p2736 = mem->TranslateVirtual<uint8_t*>(game_player + 2736u)) {
+        rex::memory::store_and_swap<uint32_t>(p2736, 0u);
+      }
+      if (auto* p2740 = mem->TranslateVirtual<uint8_t*>(game_player + 2740u)) {
+        rex::memory::store_and_swap<uint32_t>(p2740, 2343u);  // Water of Life global ID
+      }
+      if (auto* p2744 = mem->TranslateVirtual<uint8_t*>(game_player + 2744u)) {
+        rex::memory::store_and_swap<uint32_t>(p2744, pid);
+      }
+    }
+
+    {
+      std::lock_guard lock(E().mutex);
+      E().in_skeleton = false;
+      E().was_skeleton_prev = false;
+      E().skeleton_kills = 0;
+      E().skeleton_elapsed_sec = 0.0f;
+    }
+
+    const std::string why =
+        (revive_reason == 1)
+            ? (" (" + std::to_string(revive_val) + " Skeleton kills!)")
+            : (" (" + std::to_string(revive_val) + "s Auto-Revive!)");
+    harmony::notice::Post("Skeleton Curse Broken - Self-Revived!" + why, 4.5);
+    REXLOG_INFO("[extras] Local player self-revived from Skeleton{}", why);
+
+    // Notify co-op party over sideband channel
+    if (harmony::netplay::online::Connected()) {
+      SkeletonReviveToastPacket pkt{};
+      pkt.magic = kExtrasMagic;
+      pkt.version = kExtrasWireVer;
+      pkt.type = static_cast<uint8_t>(kPktSkeletonReviveToast);
+      pkt.reason = revive_reason;
+      pkt.value = revive_val;
+      const std::string tag = harmony::netplay::Gamertag();
+      std::snprintf(pkt.player_name, sizeof(pkt.player_name), "%s", tag.c_str());
+      BroadcastNetBytes(&pkt, sizeof(pkt));
+    }
+  }
+
+  // Execute Boss Practice Warp cleanly on game thread!
+  if (do_warp) {
+    if (auto* phys_ptr_p = mem->TranslateVirtual<const uint8_t*>(player_dll + 88u)) {
+      const uint32_t phys_obj = rex::memory::load_and_swap<uint32_t>(phys_ptr_p);
+      if (phys_obj) {
+        if (auto* x_p = mem->TranslateVirtual<uint8_t*>(phys_obj + 328u)) {
+          StoreGuestFloat(x_p, warp_x);
+        }
+        if (auto* y_p = mem->TranslateVirtual<uint8_t*>(phys_obj + 332u)) {
+          StoreGuestFloat(y_p, warp_y);
+        }
+        if (auto* vx_p = mem->TranslateVirtual<uint8_t*>(phys_obj + 336u)) {
+          StoreGuestFloat(vx_p, 0.0f);
+        }
+        if (auto* vy_p = mem->TranslateVirtual<uint8_t*>(phys_obj + 340u)) {
+          StoreGuestFloat(vy_p, 0.0f);
+        }
+      }
+    }
+    if (auto* gp_pos = mem->TranslateVirtual<uint8_t*>(game_player + 2260u)) {
+      StoreGuestFloat(gp_pos + 0u, warp_x);
+      StoreGuestFloat(gp_pos + 4u, warp_y);
+      StoreGuestFloat(gp_pos + 8u, warp_x);
+      StoreGuestFloat(gp_pos + 12u, warp_y);
+    }
+    REXLOG_INFO("[extras] Warped player to {} ({:.0f}, {:.0f})", warp_lbl, warp_x, warp_y);
+    harmony::notice::Post("Warped to " + warp_lbl + "!", 3.0);
+  }
+}
+
+// ---- Main Loop Heartbeat (called every frame in BOTH menus & stages) -----------
+
+void OnMainLoopTick(PPCContext& ctx, uint8_t* base) {
+  int validate_cid = 0;
+  bool should_bcast_palette = false;
+  bool should_bcast_rush = false;
+  int advance_ch = 0;
+  bool advance_hard = false;
+
+  {
+    std::lock_guard lock(E().mutex);
+    const auto now = Clock::now();
+    if (E().pending_validate_char_id >= 1 && E().pending_validate_char_id <= kCharCount) {
+      validate_cid = E().pending_validate_char_id;
+      E().pending_validate_char_id = 0;
+    }
+
+    if (harmony::netplay::online::Connected()) {
+      if (E().palettes_sync_enabled &&
+          std::chrono::duration<double>(now - E().last_palette_bcast).count() >= 3.0) {
+        E().last_palette_bcast = now;
+        should_bcast_palette = true;
+      }
+      if ((E().rush.active || E().rush.finished) && !E().rush.is_remote_mirror &&
+          harmony::netplay::sessions::IsHosting() &&
+          std::chrono::duration<double>(now - E().last_rush_bcast).count() >= 0.5) {
+        E().last_rush_bcast = now;
+        should_bcast_rush = true;
+      }
+    }
+
+    // Boss Rush auto-advance on Results screen
+    if (E().rush.active && !E().rush.finished && !E().rush.is_remote_mirror &&
+        E().rush.pending_auto_advance && now >= E().rush.auto_advance_at &&
+        harmony::stage_flow::IsOnResultsScreen()) {
+      E().rush.pending_auto_advance = false;
+      advance_ch = E().rush.current_ch;
+      advance_hard = (E().rush.tier_mode > 0);
+    }
+  }
+
+  if (validate_cid > 0) {
+    const PPCContext saved_ctx = ctx;
+    ctx.r3.u64 = kSaveManagerAddr + kSaveBufOff;
+    ctx.r4.u64 = static_cast<uint64_t>(validate_cid);
+    __imp__sub_82224DD0(ctx, base);
+    ctx = saved_ctx;
+    REXLOG_INFO("[extras] Validated applied loadout for {} (char_id={})",
+                kCharNames[validate_cid], validate_cid);
+  }
+
+  if (should_bcast_palette) {
+    BroadcastLocalPalette();
+  }
+
+  if (should_bcast_rush) {
+    std::lock_guard lock(E().mutex);
+    BroadcastBossRushStateLocked(E());
+  }
+
+  if (advance_ch >= 1 && advance_ch <= 11) {
+    harmony::stage_flow::RequestAdvanceToChapter(advance_ch, advance_hard);
+  }
+}
+
+// ---- Stage Lifecycle Events (called from stage_flow.cpp) -----------------------
+
+void OnStageLifecycleEvent(int event_type, int chapter, bool /*is_hard*/, int end_reason) {
+  std::string toast;
+  {
+    std::lock_guard lock(E().mutex);
+    const auto now = Clock::now();
+    if (event_type == 1) {
+      // Entered active gameplay (stage_state == 11)
+      E().in_skeleton = false;
+      E().was_skeleton_prev = false;
+      E().skeleton_kills = 0;
+      E().skeleton_elapsed_sec = 0.0f;
+      E().bonus_wol_granted_this_stage = 0;
+      if (E().rush.active && !E().rush.finished && !E().rush.is_remote_mirror) {
+        if (chapter >= 1 && chapter <= 11) {
+          E().rush.current_ch = chapter;
+        }
+        E().rush.split_start = now;
+        if (E().rush.auto_warp) {
+          E().rush.pending_auto_warp = true;
+          E().rush.auto_warp_at = now + std::chrono::milliseconds(1500);
+        }
+      }
+    } else if (event_type == 2) {
+      // Boss cleared!
+      if (E().rush.active && !E().rush.finished && !E().rush.is_remote_mirror &&
+          chapter >= 1 && chapter <= 11) {
+        const uint32_t split_ms = static_cast<uint32_t>(
+            std::chrono::duration_cast<std::chrono::milliseconds>(now - E().rush.split_start)
+                .count());
+        E().rush.splits_ms[chapter - 1] = split_ms;
+        if (chapter >= E().rush.end_ch) {
+          const uint32_t total_ms = static_cast<uint32_t>(
+              std::chrono::duration_cast<std::chrono::milliseconds>(now - E().rush.run_start)
+                  .count());
+          E().rush.finished = true;
+          E().rush.active = false;
+          E().rush.frozen_total_ms = total_ms;
+          E().rush.frozen_split_ms = split_ms;
+          // Record Personal Best!
+          const int tm = std::clamp(E().rush.tier_mode, 0, 3);
+          bool is_pb = false;
+          if (E().rush.start_ch == 1 && E().rush.end_ch == 11) {
+            if (E().rush.pb_full_ms[tm] == 0 || total_ms < E().rush.pb_full_ms[tm]) {
+              E().rush.pb_full_ms[tm] = total_ms;
+              is_pb = true;
+            }
+          } else if (E().rush.start_ch == 1 && E().rush.end_ch == 6) {
+            if (E().rush.pb_base_ms[tm] == 0 || total_ms < E().rush.pb_base_ms[tm]) {
+              E().rush.pb_base_ms[tm] = total_ms;
+              is_pb = true;
+            }
+          } else if (E().rush.start_ch == 7 && E().rush.end_ch == 11) {
+            if (E().rush.pb_dlc_ms[tm] == 0 || total_ms < E().rush.pb_dlc_ms[tm]) {
+              E().rush.pb_dlc_ms[tm] = total_ms;
+              is_pb = true;
+            }
+          }
+          if (is_pb) SaveExtrasConfigLocked(E());
+          toast = "BOSS RUSH COMPLETE! Total: " + FormatTimerMs(total_ms) +
+                  (is_pb ? " (NEW PB!)" : "") + " | Deaths: " + std::to_string(E().rush.deaths);
+          BroadcastBossRushStateLocked(E());
+        } else {
+          E().rush.current_ch = chapter + 1;
+          toast = std::string(kBossWarps[chapter].boss_name) + " defeated in " +
+                  FormatTimerMs(split_ms) + "! Next: " + kChapterNames[E().rush.current_ch];
+          BroadcastBossRushStateLocked(E());
+        }
+      }
+    } else if (event_type == 4 && end_reason == 2) {
+      // Entered Post-Boss Results after Boss Clear -> schedule Boss Rush auto-advance!
+      if (E().rush.active && !E().rush.finished && !E().rush.is_remote_mirror &&
+          E().rush.auto_advance) {
+        E().rush.pending_auto_advance = true;
+        E().rush.auto_advance_at = now + std::chrono::milliseconds(1400);
+      }
+    }
+  }
+
+  if (!toast.empty()) {
+    harmony::notice::Post(std::move(toast), 6.0);
+  }
+}
+
+void WarpToBossHotkey() {
+  if (!harmony::stage_flow::IsInStage()) {
+    harmony::notice::Post("Boss Warp is only available inside an active chapter.", 3.0);
+    return;
+  }
+  const bool solo = harmony::stage_flow::CurrentStageIsSolo();
+  const bool host = harmony::netplay::sessions::IsHosting();
+  if (!solo && !host) {
+    harmony::notice::Post("Only the Host can warp the party to the Boss Door.", 3.0);
+    return;
+  }
+  const int ch = harmony::stage_flow::CurrentStageChapter();
+  if (ch < 1 || ch > 11) return;
+  bool ch11_alt = false;
+  {
+    std::lock_guard lock(E().mutex);
+    ch11_alt = (ch == 11) ? !E().rush.ch11_inside_arena : false;
+  }
+  TriggerBossWarpInternal(ch, ch11_alt, !solo);
+}
+
+// ================================================================================
+// F6 Tab #1: LootTab (In-Game Drop Table Viewer + Live Co-op Loot Feed)
+// ================================================================================
+
+void LootTab::Draw() {
+  std::lock_guard lock(E().mutex);
+
+  // Sync viewer dropdowns to active stage if "Follow Active Stage" is checked
+  if (E().loot_viewer_follow_stage) {
+    int ch = harmony::stage_flow::CurrentStageChapter();
+    if (ch < 1 || ch > 11) ch = harmony::mod_tiers::ActiveChapter();
+    if (ch >= 1 && ch <= 11) E().loot_viewer_chapter = ch;
+
+    const bool hard = harmony::mod_tiers::InGameIsHard() || harmony::stage_flow::CurrentStageIsHard();
+    if (!hard) {
+      E().loot_viewer_mode = 0;
+    } else {
+      const auto tier = harmony::mod_tiers::EffectiveTier();
+      E().loot_viewer_mode = (tier == harmony::mod_tiers::HardTier::kLegend)     ? 3
+                             : (tier == harmony::mod_tiers::HardTier::kHardPlus) ? 2
+                                                                                 : 1;
+    }
+  }
+
+  // ---- Top Bar: Live Co-op Loot Feed Controls ----
+  if (ImGui::CollapsingHeader("Live Co-op Loot Feed (HUD & P2P)", ImGuiTreeNodeFlags_DefaultOpen)) {
+    bool dirty = false;
+    if (ImGui::Checkbox("Show Loot Feed HUD", &E().loot_feed_enabled)) dirty = true;
+    ImGui::SameLine();
+    if (ImGui::Checkbox("Broadcast Rare Pulls to Party", &E().loot_feed_broadcast)) dirty = true;
+
+    ImGui::SetNextItemWidth(170.0f);
+    static constexpr const char* kMinRarityLabels[] = {
+        "All Items (1*+)", "2*+ Uncommon", "3*+ Notable", "4*+ Rare", "5* Ultra Rare Only",
+    };
+    int r_idx = std::clamp(E().loot_feed_min_rarity - 1, 0, 4);
+    if (ImGui::Combo("Feed Min Rarity", &r_idx, kMinRarityLabels, 5)) {
+      E().loot_feed_min_rarity = r_idx + 1;
+      dirty = true;
+    }
+    ImGui::SameLine();
+    if (ImGui::SmallButton("Test Toast")) {
+      LootToast t;
+      t.player = harmony::netplay::Gamertag().empty() ? "You" : harmony::netplay::Gamertag();
+      t.item_name = "Yasutsuna +2";
+      t.rarity = 5;
+      t.new_count = 1;
+      t.created = Clock::now();
+      E().loot_toasts.push_back(std::move(t));
+    }
+    if (dirty) SaveExtrasConfigLocked(E());
+  }
+
+  ImGui::Separator();
+
+  // ---- Drop Table Viewer Filters ----
+  ImGui::TextColored(ImVec4(0.98f, 0.85f, 0.38f, 1.0f), "In-Game Drop Table Viewer");
+  if (!E().catalog_loaded) {
+    ImGui::TextColored(ImVec4(1.0f, 0.45f, 0.4f, 1.0f),
+                       "loot_catalog.tsv not found in game/assets/data/hrmod/. Run build_mod.py!");
+    return;
+  }
+
+  ImGui::SameLine();
+  ImGui::Checkbox("Follow Active Stage", &E().loot_viewer_follow_stage);
+
+  ImGui::SetNextItemWidth(205.0f);
+  if (ImGui::BeginCombo("Chapter##lt_ch", kChapterNames[E().loot_viewer_chapter])) {
+    for (int c = 1; c <= 11; ++c) {
+      const bool sel = (c == E().loot_viewer_chapter);
+      if (ImGui::Selectable(kChapterNames[c], sel)) {
+        E().loot_viewer_chapter = c;
+        E().loot_viewer_follow_stage = false;
+      }
+    }
+    ImGui::EndCombo();
+  }
+  ImGui::SameLine();
+  ImGui::SetNextItemWidth(105.0f);
+  if (ImGui::BeginCombo("Tier##lt_mode", kTierModeNames[E().loot_viewer_mode])) {
+    for (int m = 0; m < 4; ++m) {
+      const bool sel = (m == E().loot_viewer_mode);
+      if (ImGui::Selectable(kTierModeNames[m], sel)) {
+        E().loot_viewer_mode = m;
+        E().loot_viewer_follow_stage = false;
+      }
+    }
+    ImGui::EndCombo();
+  }
+
+  // Chest filter buttons
+  static constexpr const char* kFilterLabels[6] = {"All", "Boss", "Purple", "Green", "Blue", "Brown"};
+  for (int f = -1; f <= 4; ++f) {
+    if (f > -1) ImGui::SameLine(0.0f, 4.0f);
+    const bool active = (E().loot_viewer_class_filter == f);
+    if (active) {
+      ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.32f, 0.52f, 0.80f, 1.0f));
+    }
+    if (ImGui::SmallButton(kFilterLabels[f + 1])) {
+      E().loot_viewer_class_filter = f;
+    }
+    if (active) ImGui::PopStyleColor();
+  }
+  ImGui::SameLine();
+  ImGui::Checkbox("Missing (<9)", &E().loot_viewer_missing_only);
+
+  ImGui::SetNextItemWidth(240.0f);
+  ImGui::InputTextWithHint("##lt_search", "Search item name...", E().loot_viewer_search,
+                           sizeof(E().loot_viewer_search));
+  const std::string needle = ToLowerStr(E().loot_viewer_search);
+
+  // Drop Table Scroll Region
+  const float tbl_h = std::max(180.0f, ImGui::GetContentRegionAvail().y - 6.0f);
+  if (ImGui::BeginTable("##loot_tbl", 4,
+                        ImGuiTableFlags_Borders | ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY |
+                            ImGuiTableFlags_Resizable,
+                        ImVec2(0.0f, tbl_h))) {
+    ImGui::TableSetupScrollFreeze(0, 1);
+    ImGui::TableSetupColumn("Chest", ImGuiTableColumnFlags_WidthFixed, 68.0f);
+    ImGui::TableSetupColumn("Item Name", ImGuiTableColumnFlags_WidthStretch);
+    ImGui::TableSetupColumn("Base Rate", ImGuiTableColumnFlags_WidthFixed, 82.0f);
+    ImGui::TableSetupColumn("Owned", ImGuiTableColumnFlags_WidthFixed, 68.0f);
+    ImGui::TableHeadersRow();
+
+    int shown = 0;
+    for (const auto& d : E().drops) {
+      if (d.chapter != E().loot_viewer_chapter || d.mode != E().loot_viewer_mode) continue;
+      if (E().loot_viewer_class_filter >= 0 && d.chest_class != E().loot_viewer_class_filter) {
+        continue;
+      }
+      int rarity = 2;
+      const std::string name = LookupItemNameLocked(E(), d.item_type, d.item_id, &rarity);
+      if (!needle.empty() && ToLowerStr(name).find(needle) == std::string::npos) continue;
+
+      const uint32_t gid = ToGlobalItemId(d.item_type, d.item_id);
+      const int owned = (d.item_type == 1) ? -1 : ReadOwnedCountByGid(gid);
+      if (E().loot_viewer_missing_only && (d.item_type == 1 || owned >= 9)) continue;
+
+      ImGui::TableNextRow();
+      ImGui::TableNextColumn();
+      ImGui::TextColored(ChestClassColor(d.chest_class), "%s", ChestClassName(d.chest_class));
+
+      ImGui::TableNextColumn();
+      ImGui::TextColored(RarityColor(rarity), "%s", name.c_str());
+
+      ImGui::TableNextColumn();
+      if (d.w_min == d.w_max) {
+        ImGui::Text("%.1f%%", d.w_max / 10.0f);
+      } else {
+        ImGui::Text("%.1f-%.1f%%", d.w_min / 10.0f, d.w_max / 10.0f);
+      }
+
+      ImGui::TableNextColumn();
+      if (d.item_type == 1) {
+        ImGui::TextDisabled("Gold");
+      } else if (owned < 0) {
+        ImGui::TextDisabled("--");
+      } else if (owned >= 9) {
+        ImGui::TextColored(ImVec4(0.38f, 0.96f, 0.48f, 1.0f), "9/9 MAX");
+      } else if (owned > 0) {
+        ImGui::TextColored(ImVec4(0.95f, 0.90f, 0.60f, 1.0f), "%d/9", owned);
+      } else {
+        ImGui::TextDisabled("0/9");
+      }
+      ++shown;
+    }
+    if (shown == 0) {
+      ImGui::TableNextRow();
+      ImGui::TableNextColumn();
+      ImGui::TextDisabled("-");
+      ImGui::TableNextColumn();
+      ImGui::TextDisabled("No matching drops in this filter.");
+    }
+    ImGui::EndTable();
+  }
+}
+
+// ================================================================================
+// F6 Tab #2: BuildsTab (Per-Character Loadout Presets + Synced Color Palettes)
+// ================================================================================
+
+void BuildsTab::Draw() {
+  if (!ImGui::BeginTabBar("##builds_subtabs")) return;
+
+  // ---- Sub-Tab A: Per-Character Loadout Presets (#3) ----
+  if (ImGui::BeginTabItem("Loadout Presets")) {
+    std::lock_guard lock(E().mutex);
+
+    const int live_cid = ReadActiveCharId();
+    const bool safe_to_apply = harmony::stage_flow::IsInMenusOrLobby();
+
+    ImGui::SetNextItemWidth(190.0f);
+    if (ImGui::BeginCombo("Character##lo_char", kCharNames[E().loadout_ui_char])) {
+      for (int c = 1; c <= kCharCount; ++c) {
+        const bool sel = (c == E().loadout_ui_char);
+        std::string lbl = kCharNames[c];
+        if (c == live_cid) lbl += " (Active)";
+        if (ImGui::Selectable(lbl.c_str(), sel)) {
+          E().loadout_ui_char = c;
+        }
+      }
+      ImGui::EndCombo();
+    }
+    if (live_cid >= 1 && live_cid <= kCharCount && live_cid != E().loadout_ui_char) {
+      ImGui::SameLine();
+      if (ImGui::SmallButton("Use Active Character")) {
+        E().loadout_ui_char = live_cid;
+      }
+    }
+
+    const int cid = E().loadout_ui_char;
+    auto* mem = REX_KERNEL_MEMORY();
+    const bool have_save = (mem != nullptr &&
+                            mem->TranslateVirtual<const uint8_t*>(kSaveManagerAddr + kSaveEquipBaseOff) != nullptr);
+
+    if (!safe_to_apply) {
+      ImGui::TextColored(ImVec4(1.0f, 0.78f, 0.35f, 1.0f),
+                         "Note: You can save presets anytime, but Equip only runs in Lobby / Menus.");
+    }
+    if (!E().loadout_status.empty()) {
+      ImGui::TextColored(ImVec4(0.55f, 0.95f, 0.65f, 1.0f), "%s", E().loadout_status.c_str());
+    }
+
+    // Quick-name buttons + Save Current
+    ImGui::SetNextItemWidth(200.0f);
+    ImGui::InputTextWithHint("##lo_name", "Preset name (e.g. Speedrun)...", E().loadout_new_name,
+                             sizeof(E().loadout_new_name));
+    ImGui::SameLine();
+    if (!have_save) ImGui::BeginDisabled();
+    if (ImGui::Button("Save Current Build")) {
+      std::string nm = E().loadout_new_name;
+      if (nm.empty()) {
+        nm = "Build #" + std::to_string(E().loadouts[cid].size() + 1);
+      }
+      LoadoutPreset lp;
+      lp.name = nm;
+      const uint32_t base_off = kSaveEquipBaseOff + static_cast<uint32_t>(cid - 1) * 60u;
+      for (int s = 0; s < 15; ++s) {
+        const auto* sp = mem->TranslateVirtual<const uint8_t*>(kSaveManagerAddr + base_off + s * 4u);
+        lp.slots[s] = sp ? rex::memory::load_and_swap<uint32_t>(sp) : 0u;
+      }
+      const auto* qp = mem->TranslateVirtual<const uint8_t*>(kSaveManagerAddr + kSaveSlot14QtyOff +
+                                                             static_cast<uint32_t>(cid - 1));
+      lp.slot14_qty = qp ? *qp : 0u;
+
+      // Replace if same name exists, else append
+      bool replaced = false;
+      for (auto& existing : E().loadouts[cid]) {
+        if (existing.name == lp.name) {
+          existing = lp;
+          replaced = true;
+          break;
+        }
+      }
+      if (!replaced) E().loadouts[cid].push_back(std::move(lp));
+      SaveLoadoutsLocked(E());
+      E().loadout_new_name[0] = '\0';
+      E().loadout_status = std::string(replaced ? "Updated '" : "Saved '") + nm + "' for " +
+                           kCharNames[cid] + "!";
+    }
+    if (!have_save) ImGui::EndDisabled();
+
+    ImGui::TextDisabled("Quick names:");
+    for (const char* qn : {"Speedrun", "Berserker DPS", "Luck Farm", "Survival"}) {
+      ImGui::SameLine(0.0f, 5.0f);
+      if (ImGui::SmallButton(qn)) {
+        std::snprintf(E().loadout_new_name, sizeof(E().loadout_new_name), "%s", qn);
+      }
+    }
+
+    ImGui::Separator();
+
+    // Saved Presets List
+    auto& list = E().loadouts[cid];
+    if (list.empty()) {
+      ImGui::TextDisabled("No presets saved for %s yet. Equip your favorite build and click Save!",
+                          kCharNames[cid]);
+    } else {
+      const float list_h = std::max(160.0f, ImGui::GetContentRegionAvail().y - 6.0f);
+      if (ImGui::BeginChild("##lo_list", ImVec2(0.0f, list_h), true)) {
+        int delete_idx = -1;
+        for (int i = 0; i < static_cast<int>(list.size()); ++i) {
+          auto& preset = list[i];
+          ImGui::PushID(i);
+          ImGui::TextColored(ImVec4(0.98f, 0.85f, 0.38f, 1.0f), "%s", preset.name.c_str());
+          ImGui::SameLine();
+
+          if (!have_save || !safe_to_apply) ImGui::BeginDisabled();
+          if (ImGui::SmallButton("Equip")) {
+            const uint32_t base_off = kSaveEquipBaseOff + static_cast<uint32_t>(cid - 1) * 60u;
+            int equipped = 0;
+            int skipped = 0;
+            for (int s = 0; s < 15; ++s) {
+              const uint32_t gid = preset.slots[s];
+              if (gid != 0u && ReadOwnedCountByGid(gid) <= 0) {
+                ++skipped;
+                continue;  // Never equip unowned items!
+              }
+              if (auto* sp = mem->TranslateVirtual<uint8_t*>(kSaveManagerAddr + base_off + s * 4u)) {
+                rex::memory::store_and_swap<uint32_t>(sp, gid);
+                ++equipped;
+              }
+            }
+            if (auto* qp = mem->TranslateVirtual<uint8_t*>(kSaveManagerAddr + kSaveSlot14QtyOff +
+                                                           static_cast<uint32_t>(cid - 1))) {
+              const int max_own = (preset.slots[14] != 0u) ? std::max(0, ReadOwnedCountByGid(preset.slots[14])) : 0;
+              *qp = static_cast<uint8_t>(std::min<int>(preset.slot14_qty, max_own));
+            }
+            E().pending_validate_char_id = cid;
+            E().loadout_status = "Equipped '" + preset.name + "' (" + std::to_string(equipped) +
+                                 " slots" +
+                                 (skipped > 0 ? (", " + std::to_string(skipped) + " unowned skipped") : "") +
+                                 ")!";
+            harmony::notice::Post("Loadout equipped: " + preset.name, 3.0);
+          }
+          if (!have_save || !safe_to_apply) ImGui::EndDisabled();
+
+          ImGui::SameLine();
+          if (!have_save) ImGui::BeginDisabled();
+          if (ImGui::SmallButton("Overwrite")) {
+            const uint32_t base_off = kSaveEquipBaseOff + static_cast<uint32_t>(cid - 1) * 60u;
+            for (int s = 0; s < 15; ++s) {
+              const auto* sp = mem->TranslateVirtual<const uint8_t*>(kSaveManagerAddr + base_off + s * 4u);
+              preset.slots[s] = sp ? rex::memory::load_and_swap<uint32_t>(sp) : 0u;
+            }
+            const auto* qp = mem->TranslateVirtual<const uint8_t*>(
+                kSaveManagerAddr + kSaveSlot14QtyOff + static_cast<uint32_t>(cid - 1));
+            preset.slot14_qty = qp ? *qp : 0u;
+            SaveLoadoutsLocked(E());
+            E().loadout_status = "Overwrote '" + preset.name + "' with current gear!";
+          }
+          if (!have_save) ImGui::EndDisabled();
+
+          ImGui::SameLine();
+          if (ImGui::SmallButton("Delete")) {
+            delete_idx = i;
+          }
+
+          // Compact item summary preview
+          const std::string w0 = LookupItemNameByGidLocked(E(), preset.slots[0]);
+          const std::string w1 = LookupItemNameByGidLocked(E(), preset.slots[1]);
+          const std::string body = LookupItemNameByGidLocked(E(), preset.slots[3]);
+          const std::string a1 = LookupItemNameByGidLocked(E(), preset.slots[6]);
+          const std::string a2 = LookupItemNameByGidLocked(E(), preset.slots[7]);
+          ImGui::TextDisabled("  Wpn: %s / %s | Body: %s", w0.c_str(), w1.c_str(), body.c_str());
+          ImGui::TextDisabled("  Acc: %s, %s", a1.c_str(), a2.c_str());
+          if (ImGui::TreeNode("All 15 Slots")) {
+            for (int s = 0; s < 15; ++s) {
+              if (preset.slots[s] == 0u) continue;
+              const std::string nm = LookupItemNameByGidLocked(E(), preset.slots[s]);
+              ImGui::TextDisabled("  %-13s: %s", kSlotLabels[s], nm.c_str());
+            }
+            ImGui::TreePop();
+          }
+          ImGui::Separator();
+          ImGui::PopID();
+        }
+        if (delete_idx >= 0) {
+          E().loadout_status = "Deleted preset '" + list[delete_idx].name + "'.";
+          list.erase(list.begin() + delete_idx);
+          SaveLoadoutsLocked(E());
+        }
+      }
+      ImGui::EndChild();
+    }
+
+    ImGui::EndTabItem();
+  }
+
+  // ---- Sub-Tab B: Custom Character Color Palettes (#5) ----
+  if (ImGui::BeginTabItem("Color Palettes (P2P)")) {
+    bool should_bcast = false;
+    {
+      std::lock_guard lock(E().mutex);
+      const int live_cid = ReadActiveCharId();
+      if (E().palette_ui_char < 1 || E().palette_ui_char > kCharCount) {
+        E().palette_ui_char = (live_cid >= 1) ? live_cid : 1;
+      }
+
+      bool dirty = false;
+      ImGui::SetNextItemWidth(190.0f);
+      if (ImGui::BeginCombo("Character##pal_char", kCharNames[E().palette_ui_char])) {
+        for (int c = 1; c <= kCharCount; ++c) {
+          const bool sel = (c == E().palette_ui_char);
+          std::string lbl = kCharNames[c];
+          if (c == live_cid) lbl += " (Active)";
+          if (E().palettes[c].theme_id > 0) lbl += " *";
+          if (ImGui::Selectable(lbl.c_str(), sel)) {
+            E().palette_ui_char = c;
+          }
+        }
+        ImGui::EndCombo();
+      }
+      ImGui::SameLine();
+      if (ImGui::Checkbox("Sync Palettes in Co-op", &E().palettes_sync_enabled)) {
+        dirty = true;
+        should_bcast = true;
+      }
+
+      const int cid = E().palette_ui_char;
+      EnsureOrigColLoadedLocked(E(), cid);
+      auto& spec = E().palettes[cid];
+
+      ImGui::SetNextItemWidth(220.0f);
+      if (ImGui::Combo("Color Theme", &spec.theme_id, kThemeNames, kThemeCount)) {
+        dirty = true;
+        should_bcast = true;
+      }
+
+      static constexpr const char* kSlotChoices[9] = {
+          "Auto (Your Active Color)", "Color 1", "Color 2", "Color 3", "Color 4",
+          "Color 5",                  "Color 6", "Color 7", "Color 8",
+      };
+      int slot_idx = spec.target_slot + 1;
+      ImGui::SetNextItemWidth(220.0f);
+      if (ImGui::Combo("Target Color Slot", &slot_idx, kSlotChoices, 9)) {
+        spec.target_slot = slot_idx - 1;
+        dirty = true;
+        should_bcast = true;
+      }
+      if (ImGui::IsItemHovered()) {
+        ImGui::SetTooltip(
+            "Patches your selected in-game outfit color slot (1-8) when entering a stage or lobby.\n"
+            "Teammates running Expansion v3 automatically receive your custom palette over P2P!");
+      }
+
+      if (spec.theme_id > 0) {
+        if (ImGui::Checkbox("Preserve Natural Skin Tones", &spec.preserve_skin)) {
+          dirty = true;
+          should_bcast = true;
+        }
+      }
+
+      if (spec.theme_id == 12) {
+        ImGui::SetNextItemWidth(220.0f);
+        if (ImGui::SliderInt("Hue Shift", &spec.hue_deg, -180, 180, "%d deg")) {
+          dirty = true; should_bcast = true;
+        }
+        ImGui::SetNextItemWidth(220.0f);
+        if (ImGui::SliderInt("Saturation", &spec.sat_pct, 0, 200, "%d%%")) {
+          dirty = true; should_bcast = true;
+        }
+        ImGui::SetNextItemWidth(220.0f);
+        if (ImGui::SliderInt("Brightness", &spec.bri_pct, 30, 180, "%d%%")) {
+          dirty = true; should_bcast = true;
+        }
+        ImGui::SetNextItemWidth(220.0f);
+        if (ImGui::ColorEdit3("Custom RGB Tint", spec.tint_rgb)) {
+          dirty = true; should_bcast = true;
+        }
+        ImGui::SetNextItemWidth(220.0f);
+        if (ImGui::SliderInt("Tint Strength", &spec.tint_pct, 0, 100, "%d%%")) {
+          dirty = true; should_bcast = true;
+        }
+      }
+
+      // Live 16-color Swatch Preview (Original vs Custom)
+      const int preview_slot = (spec.target_slot >= 0 && spec.target_slot < 8)
+                                   ? spec.target_slot
+                                   : ReadCharColorSlot(cid);
+      const uint8_t* orig64 = E().orig_col_pal0_7[cid].data() + preview_slot * 64;
+      uint8_t custom64[64];
+      TransformPaletteSlot64(orig64, custom64, spec);
+
+      ImGui::Spacing();
+      ImGui::TextDisabled("Live 16-Color Palette Preview (%s - Color %d):", kCharNames[cid],
+                          preview_slot + 1);
+      auto draw_strip = [](const char* lbl, const uint8_t* p64) {
+        ImGui::Text("%-8s", lbl);
+        for (int i = 1; i < 16; ++i) {
+          ImGui::SameLine(0.0f, 3.0f);
+          const ImVec4 c(p64[i * 4 + 0] / 31.0f, p64[i * 4 + 1] / 31.0f,
+                         p64[i * 4 + 2] / 31.0f, 1.0f);
+          char bid[24];
+          std::snprintf(bid, sizeof(bid), "##%s_%d", lbl, i);
+          ImGui::ColorButton(bid, c, ImGuiColorEditFlags_NoTooltip | ImGuiColorEditFlags_NoPicker,
+                             ImVec2(18.0f, 18.0f));
+        }
+      };
+      draw_strip("Vanilla", orig64);
+      draw_strip("Custom", custom64);
+
+      ImGui::Spacing();
+      if (ImGui::SmallButton("Reset Character to Vanilla")) {
+        spec = PaletteSpec{};
+        dirty = true;
+        should_bcast = true;
+      }
+      ImGui::TextDisabled("Changes apply whenever a stage or character sprite reloads.");
+
+      // Show synced peer palettes in Co-op
+      if (!E().remote_palettes.empty()) {
+        ImGui::Separator();
+        ImGui::TextColored(ImVec4(0.60f, 0.88f, 1.0f, 1.0f), "Synced Teammate Palettes:");
+        const auto now = Clock::now();
+        for (const auto& [vip, rp] : E().remote_palettes) {
+          if (std::chrono::duration<double>(now - rp.last_seen).count() > 120.0) continue;
+          ImGui::Text("  %s: %s (Color %d) -> %s", rp.player_name.c_str(),
+                      kCharNames[std::clamp(rp.char_id, 1, kCharCount)], rp.color_slot + 1,
+                      kThemeNames[std::clamp(rp.spec.theme_id, 0, kThemeCount - 1)]);
+        }
+      }
+
+      if (dirty) SaveExtrasConfigLocked(E());
+    }
+    if (should_bcast) {
+      BroadcastLocalPalette();
+    }
+    ImGui::EndTabItem();
+  }
+
+  ImGui::EndTabBar();
+}
+
+// ================================================================================
+// F6 Tab #3: BossRushTab (Boss Practice Warp & 11-Boss Rush Gauntlet)
+// ================================================================================
+
+void BossRushTab::Draw() {
+  const bool in_stage = harmony::stage_flow::IsInStage();
+  const bool solo = harmony::stage_flow::CurrentStageIsSolo();
+  const bool hosting = harmony::netplay::sessions::IsHosting();
+  const bool is_guest = !solo && !hosting && harmony::netplay::online::Connected();
+  const int active_ch = harmony::stage_flow::CurrentStageChapter();
+
+  // ---- Section 1: Boss Practice Warp ----
+  if (ImGui::CollapsingHeader("Boss Practice Warp (Solo & Co-op)", ImGuiTreeNodeFlags_DefaultOpen)) {
+    bool do_warp = false;
+    int warp_ch = 0;
+    bool warp_alt = false;
+    {
+      std::lock_guard lock(E().mutex);
+      if (in_stage && active_ch >= 1 && active_ch <= 11) {
+        E().practice_warp_ch = active_ch;
+      }
+      const int ch = std::clamp(E().practice_warp_ch, 1, 11);
+      ImGui::Text("Active Chapter: %s",
+                  (in_stage && active_ch >= 1 && active_ch <= 11) ? kChapterNames[active_ch]
+                                                                  : "Not in stage");
+      if (in_stage && active_ch >= 1 && active_ch <= 11) {
+        ImGui::TextDisabled("Target: %s", kBossWarps[active_ch].note);
+      }
+
+      if (!in_stage || is_guest) ImGui::BeginDisabled();
+      ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.22f, 0.54f, 0.80f, 1.0f));
+      const char* btn_lbl = solo ? "Warp to Boss Door (Now)" : "Warp Party to Boss Door (P2P)";
+      if (ImGui::Button(btn_lbl)) {
+        do_warp = true;
+        warp_ch = ch;
+        warp_alt = (ch == 11) ? !E().rush.ch11_inside_arena : false;
+      }
+      ImGui::PopStyleColor();
+      if (!in_stage || is_guest) ImGui::EndDisabled();
+
+      ImGui::SameLine();
+      if (ImGui::Checkbox("Ch. 11 Warp Inside Ryukotsuki Arena", &E().rush.ch11_inside_arena)) {
+        SaveExtrasConfigLocked(E());
+      }
+      if (ImGui::IsItemHovered()) {
+        ImGui::SetTooltip(
+            "When ON (default), warping on Ch. 11 puts you inside Ryukotsuki's throne room\n"
+            "immediately without needing to clear the 3 sub-bosses first.");
+      }
+      if (is_guest) {
+        ImGui::TextColored(ImVec4(0.65f, 0.90f, 1.0f, 1.0f),
+                           "Co-op Guest: When the Host warps, you will warp together automatically.");
+      }
+    }
+    if (do_warp && warp_ch >= 1 && warp_ch <= 11) {
+      TriggerBossWarpInternal(warp_ch, warp_alt, !solo);
+    }
+  }
+
+  ImGui::Separator();
+
+  // ---- Section 2: 11-Boss Rush Gauntlet ----
+  if (ImGui::CollapsingHeader("11-Boss Rush Gauntlet (Timed Ch. 1-11 Chain)",
+                              ImGuiTreeNodeFlags_DefaultOpen)) {
+    bool start_rush = false;
+    int start_ch_req = 1;
+    bool start_hard_req = true;
+    int start_tier_mode = 2;
+    bool stop_rush = false;
+
+    {
+      std::lock_guard lock(E().mutex);
+      auto& r = E().rush;
+
+      if (r.active) {
+        const auto now = Clock::now();
+        const uint32_t tot =
+            r.is_remote_mirror
+                ? r.frozen_total_ms
+                : static_cast<uint32_t>(
+                      std::chrono::duration_cast<std::chrono::milliseconds>(now - r.run_start)
+                          .count());
+        ImGui::TextColored(ImVec4(1.0f, 0.84f, 0.32f, 1.0f),
+                           "GAUNTLET ACTIVE: Ch. %d -> Ch. %d (%s) | Current: %s", r.start_ch,
+                           r.end_ch, kTierModeNames[std::clamp(r.tier_mode, 0, 3)],
+                           kChapterNames[std::clamp(r.current_ch, 1, 11)]);
+        ImGui::Text("Elapsed: %s   |   Deaths: %d", FormatTimerMs(tot).c_str(), r.deaths);
+        if (!is_guest) {
+          if (ImGui::Button("Stop / Abandon Gauntlet")) {
+            stop_rush = true;
+          }
+          ImGui::SameLine();
+          if (ImGui::Button("Skip / Force Next Boss")) {
+            if (r.current_ch < r.end_ch) {
+              r.current_ch++;
+              start_ch_req = r.current_ch;
+              start_hard_req = (r.tier_mode > 0);
+              start_tier_mode = r.tier_mode;
+              start_rush = true;
+            }
+          }
+        }
+      } else {
+        if (is_guest) ImGui::BeginDisabled();
+
+        // Preset Route buttons
+        ImGui::TextDisabled("Quick Route:");
+        ImGui::SameLine();
+        if (ImGui::SmallButton("Full 11-Boss (1-11)")) { r.start_ch = 1; r.end_ch = 11; }
+        ImGui::SameLine();
+        if (ImGui::SmallButton("Base Castle (1-6)")) { r.start_ch = 1; r.end_ch = 6; }
+        ImGui::SameLine();
+        if (ImGui::SmallButton("DLC Gauntlet (7-11)")) { r.start_ch = 7; r.end_ch = 11; }
+
+        ImGui::SetNextItemWidth(130.0f);
+        ImGui::Combo("Difficulty##br_tier", &r.tier_mode, kTierModeNames, 4);
+        ImGui::SameLine();
+        ImGui::SetNextItemWidth(90.0f);
+        if (ImGui::SliderInt("Start Ch", &r.start_ch, 1, 11)) {
+          if (r.end_ch < r.start_ch) r.end_ch = r.start_ch;
+        }
+        ImGui::SameLine();
+        ImGui::SetNextItemWidth(90.0f);
+        if (ImGui::SliderInt("End Ch", &r.end_ch, r.start_ch, 11)) {}
+
+        bool dirty = false;
+        if (ImGui::Checkbox("Auto-Warp to Boss Door on Stage Start", &r.auto_warp)) dirty = true;
+        ImGui::SameLine();
+        if (ImGui::Checkbox("Auto-Advance on Boss Clear", &r.auto_advance)) dirty = true;
+        if (dirty) SaveExtrasConfigLocked(E());
+
+        ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.18f, 0.58f, 0.28f, 1.0f));
+        if (ImGui::Button("Start Boss Rush Gauntlet!")) {
+          r.active = true;
+          r.finished = false;
+          r.is_remote_mirror = false;
+          r.current_ch = r.start_ch;
+          r.deaths = 0;
+          r.splits_ms.fill(0u);
+          r.run_start = Clock::now();
+          r.split_start = r.run_start;
+          r.frozen_total_ms = 0;
+          r.frozen_split_ms = 0;
+          r.pending_auto_warp = false;
+          r.pending_auto_advance = false;
+          start_rush = true;
+          start_ch_req = r.start_ch;
+          start_hard_req = (r.tier_mode > 0);
+          start_tier_mode = r.tier_mode;
+          BroadcastBossRushStateLocked(E());
+        }
+        ImGui::PopStyleColor();
+        if (ImGui::IsItemHovered()) {
+          ImGui::SetTooltip(
+              "Start from Solo Chapter Select, Co-op Host Lobby, or mid-stage!\n"
+              "Automatically sets the selected tier, launches Chapter 1 (or your Start Ch),\n"
+              "warps straight to each boss door, saves boss loot after every kill, and\n"
+              "chains right into the next chapter back-to-back!");
+        }
+        if (r.finished) {
+          ImGui::SameLine();
+          if (ImGui::SmallButton("Clear Summary HUD")) {
+            r.finished = false;
+            BroadcastBossRushStateLocked(E());
+          }
+        }
+        if (is_guest) ImGui::EndDisabled();
+      }
+
+      // Personal Bests & Split Table
+      ImGui::Separator();
+      const int tm = std::clamp(r.tier_mode, 0, 3);
+      ImGui::TextDisabled("Personal Bests (%s):  11-Boss: %s  |  Base 1-6: %s  |  DLC 7-11: %s",
+                          kTierModeNames[tm],
+                          r.pb_full_ms[tm] ? FormatTimerMs(r.pb_full_ms[tm]).c_str() : "--:--.-",
+                          r.pb_base_ms[tm] ? FormatTimerMs(r.pb_base_ms[tm]).c_str() : "--:--.-",
+                          r.pb_dlc_ms[tm] ? FormatTimerMs(r.pb_dlc_ms[tm]).c_str() : "--:--.-");
+
+      bool has_splits = false;
+      for (uint32_t s : r.splits_ms) {
+        if (s > 0) { has_splits = true; break; }
+      }
+      if (has_splits && ImGui::BeginTable("##br_splits", 2, ImGuiTableFlags_Borders | ImGuiTableFlags_RowBg,
+                                          ImVec2(0.0f, 150.0f))) {
+        ImGui::TableSetupColumn("Boss", ImGuiTableColumnFlags_WidthStretch);
+        ImGui::TableSetupColumn("Split", ImGuiTableColumnFlags_WidthFixed, 90.0f);
+        ImGui::TableHeadersRow();
+        for (int c = r.start_ch; c <= r.end_ch; ++c) {
+          ImGui::TableNextRow();
+          ImGui::TableNextColumn();
+          ImGui::Text("%s", kChapterNames[c]);
+          ImGui::TableNextColumn();
+          if (r.splits_ms[c - 1] > 0) {
+            ImGui::TextColored(ImVec4(0.45f, 0.96f, 0.55f, 1.0f), "%s",
+                               FormatTimerMs(r.splits_ms[c - 1]).c_str());
+          } else if (r.active && c == r.current_ch) {
+            ImGui::TextColored(ImVec4(1.0f, 0.85f, 0.35f, 1.0f), "In Progress");
+          } else {
+            ImGui::TextDisabled("--");
+          }
+        }
+        ImGui::EndTable();
+      }
+    }
+
+    if (stop_rush) {
+      {
+        std::lock_guard lock(E().mutex);
+        E().rush.active = false;
+        E().rush.finished = false;
+        E().rush.pending_auto_warp = false;
+        E().rush.pending_auto_advance = false;
+        BroadcastBossRushStateLocked(E());
+      }
+      harmony::stage_flow::CancelPendingTransition();
+      harmony::notice::Post("Boss Rush Gauntlet stopped.", 3.0);
+    }
+
+    if (start_rush) {
+      if (start_tier_mode == 1) {
+        harmony::mod_tiers::SetSelectedTier(harmony::mod_tiers::HardTier::kHard);
+      } else if (start_tier_mode == 2) {
+        harmony::mod_tiers::SetSelectedTier(harmony::mod_tiers::HardTier::kHardPlus);
+      } else if (start_tier_mode == 3) {
+        harmony::mod_tiers::SetSelectedTier(harmony::mod_tiers::HardTier::kLegend);
+      }
+      if (harmony::stage_flow::RequestAdvanceToChapter(start_ch_req, start_hard_req)) {
+        harmony::notice::Post(std::string("Boss Rush started! Launching ") +
+                                  kChapterNames[start_ch_req] + "...",
+                              4.5);
+      } else {
+        harmony::notice::Post(
+            "Boss Rush armed! Enter Solo Chapter Select or Host a Co-op Lobby to launch.", 5.0);
+      }
+    }
+  }
+}
+
+// ---- Optional Debug Image Dumper -----------------------------------------------
+
+void MaybeStartImageDump() {
+  const char* dir = std::getenv("HRMOD_DUMP_IMAGE");
+  if (!dir || !*dir) return;
+  std::string out_dir = dir;
+  std::thread([out_dir]() {
+    std::this_thread::sleep_for(std::chrono::seconds(4));
+    auto* mem = REX_KERNEL_MEMORY();
+    if (!mem) return;
+    constexpr uint32_t kBase = 0x82000000u;
+    constexpr uint32_t kEnd = 0x83800000u;
+    std::ofstream out(std::filesystem::path(out_dir) / "guest_image.bin",
+                      std::ios::binary | std::ios::trunc);
+    if (!out) return;
+    std::vector<uint8_t> zero(0x1000, 0);
+    uint32_t dumped = 0;
+    for (uint32_t a = kBase; a < kEnd; a += 0x1000u) {
+      const auto* p = mem->TranslateVirtual<const uint8_t*>(a);
+      bool ok = false;
+#if defined(_WIN32)
+      MEMORY_BASIC_INFORMATION mbi{};
+      if (p && VirtualQuery(p, &mbi, sizeof(mbi)) == sizeof(mbi) && mbi.State == MEM_COMMIT &&
+          !(mbi.Protect & (PAGE_NOACCESS | PAGE_GUARD))) {
+        ok = true;
+      }
+#endif
+      if (ok) {
+        out.write(reinterpret_cast<const char*>(p), 0x1000);
+        ++dumped;
+      } else {
+        out.write(reinterpret_cast<const char*>(zero.data()), 0x1000);
+      }
+    }
+    REXLOG_INFO("[extras] Guest image dump written ({} committed pages)", dumped);
+  }).detach();
+}
+
+}  // namespace harmony::extras
+
+// ---- Guest PPC Hook: sub_82223E70(delta) -> AddEnemyKillCount (#9) -------------
+// Increments local Skeleton kill counter whenever local player kills an enemy while in Skeleton form.
+REX_HOOK_RAW(sub_82223E70) {
+  const int32_t delta = ctx.r3.s32;
+  if (delta > 0) {
+    std::lock_guard lock(harmony::extras::E().mutex);
+    if (harmony::extras::E().in_skeleton) {
+      harmony::extras::E().skeleton_kills += delta;
+    }
+  }
+  __imp__sub_82223E70(ctx, base);
+}

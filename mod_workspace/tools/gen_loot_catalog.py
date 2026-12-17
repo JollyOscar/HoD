@@ -1,0 +1,193 @@
+#!/usr/bin/env python3
+"""Generate the in-game Drop Table Viewer catalog (v3 Expansion).
+
+Reads the FINAL built stage files (Normal / Hard / Hard+ / Legend for Ch1-11) plus the
+final item tables + English TXRC text, classifies every treasureBox with the exact same
+classifier the drop patcher uses (patchers.drops.classify_chest), and writes a compact
+TSV that harmonyrecomp.exe loads at runtime:
+
+    game/assets/data/hrmod/loot_catalog.tsv
+
+Line formats (tab separated, UTF-8):
+    V  <catalog_version>  <mod_version>
+    N  <item_type>  <item_id>  <rarity>  <name>
+    D  <chapter>  <mode>  <class>  <chest_count>  <item_type>  <item_id>  <w_min>  <w_max>  <chests_with_item>
+
+mode: 0 = Normal, 1 = Hard, 2 = Hard+, 3 = Legend
+class: boss | purple | green | blue | brown
+Weights are the base per-mille roll weights stored in the stage file (before LCK scaling).
+"""
+from __future__ import annotations
+
+import json
+import sys
+from collections import defaultdict
+from pathlib import Path
+from typing import Dict, List, Tuple
+
+WORKSPACE = Path(__file__).resolve().parent.parent
+MOD_ROOT = WORKSPACE.parent
+if str(WORKSPACE) not in sys.path:
+    sys.path.insert(0, str(WORKSPACE))
+if str(WORKSPACE / "tools") not in sys.path:
+    sys.path.insert(0, str(WORKSPACE / "tools"))
+
+from patchers.drops import STAGE_CHAPTER, classify_chest  # noqa: E402
+from patchers.ssd_editor import SsdFile  # noqa: E402
+from txrc_tool import TxrcFile  # noqa: E402
+from hod_inspector import MAGIC_TO_ITEM_TYPE, parse_item_table  # noqa: E402
+
+GAME_BASE = MOD_ROOT / "game" / "assets" / "data"
+USER_DLC = MOD_ROOT / "user_data" / "0000000000000000" / "58410A7A" / "00000002"
+OUT_PATH = GAME_BASE / "hrmod" / "loot_catalog.tsv"
+CATALOG_VERSION = 2
+
+TIER_FILES: List[Tuple[str, int]] = [
+    ("_set", 0),
+    ("_set_hard", 1),
+    ("_set_hardplus", 2),
+    ("_set_legend", 3),
+]
+CLASS_ORDER = ["boss", "purple", "green", "blue", "brown"]
+
+
+def _clean(s: str) -> str:
+    return " ".join(str(s).replace("\t", " ").split())
+
+
+def load_item_meta() -> Dict[Tuple[int, int], Tuple[int, str]]:
+    meta: Dict[Tuple[int, int], Tuple[int, str]] = {}
+    # Gold bags (type 1)
+    gold_labels = {
+        0: "Gold (10G)",
+        1: "Gold (50G)",
+        2: "Gold (100G)",
+        3: "Gold (500G)",
+        4: "Gold (1000G)",
+        5: "Gold (2000G)",
+    }
+    for gid, lbl in gold_labels.items():
+        meta[(1, gid)] = (1, lbl)
+    # Base tables + base English text
+    base_tx_path = GAME_BASE / "text" / "textres_en.txrc"
+    base_tx = TxrcFile.load(base_tx_path) if base_tx_path.exists() else None
+    for p in sorted((GAME_BASE / "player").glob("*.dat")):
+        _add_table(p, base_tx, meta)
+    # DLC tables + that package's English text (custom +1/+2 gear lives in DLC tables)
+    if USER_DLC.exists():
+        for pkg in sorted(USER_DLC.iterdir()):
+            if not pkg.is_dir():
+                continue
+            en = sorted(pkg.rglob("*_en.txrc"))
+            tx = TxrcFile.load(en[0]) if en else None
+            for p in sorted(pkg.rglob("data/item/*.dat")):
+                _add_table(p, tx or base_tx, meta)
+    return meta
+
+
+def _add_table(path: Path, tx, meta: Dict[Tuple[int, int], Tuple[int, str]]) -> None:
+    try:
+        magic = path.read_bytes()[:4].decode("ascii", errors="replace")
+    except OSError:
+        return
+    itype = MAGIC_TO_ITEM_TYPE.get(magic)
+    if itype is None:
+        return
+    try:
+        tbl = parse_item_table(path, tx)
+    except Exception as exc:  # pragma: no cover - diagnostic only
+        print(f"[WARN] skip {path.name}: {exc}")
+        return
+    for r in tbl["records"]:
+        nm = _clean(r.get("name", ""))
+        if nm:
+            rarity = int(r.get("rarity", 0) or 0)
+            if rarity <= 0:
+                # Default sensible rarities for skills/souls/consumables without explicit stars
+                rarity = 4 if itype in (6, 8, 9) else (3 if itype in (5, 7, 10, 11) else 2)
+            meta[(itype, int(r["id"]))] = (rarity, nm)
+
+
+def stage_files() -> List[Tuple[Path, str, int, int]]:
+    """(path, classify_stem, chapter, mode) for every final stage file present."""
+    out: List[Tuple[Path, str, int, int]] = []
+    normal_stems = sorted(s for s, (_, hard) in STAGE_CHAPTER.items() if not hard)
+    for stem in normal_stems:
+        chapter, _ = STAGE_CHAPTER[stem]
+        prefix = stem[: -len("_set")]
+        for suffix, mode in TIER_FILES:
+            fname = f"{prefix}{suffix}.dat"
+            hits = list((GAME_BASE / "stage").glob(fname))
+            if not hits and USER_DLC.exists():
+                hits = list(USER_DLC.rglob(f"data/stage/{fname}"))
+            if not hits:
+                continue
+            classify_stem = f"{prefix}_set" if mode == 0 else f"{prefix}_set_hard"
+            out.append((hits[0], classify_stem, chapter, mode))
+    return out
+
+
+def main() -> int:
+    meta = load_item_meta()
+    cfg_path = WORKSPACE / "mod_config.json"
+    mod_version = "?"
+    if cfg_path.exists():
+        mod_version = json.loads(cfg_path.read_text(encoding="utf-8")).get("mod_version", "?")
+
+    rows: List[str] = [f"V\t{CATALOG_VERSION}\t{mod_version}"]
+    used: set = set()
+    n_tables = 0
+    for path, stem, chapter, mode in stage_files():
+        ssd = SsdFile.load(path)
+        boss = ssd.boss_chest(stem)
+        per_class: Dict[str, List] = defaultdict(list)
+        for chest in ssd.chests():
+            kind = classify_chest(stem, chest, boss)
+            if kind == "gold":
+                continue
+            per_class[kind].append(chest.get_chest_drops())
+        for kind in CLASS_ORDER:
+            chests = per_class.get(kind)
+            if not chests:
+                continue
+            agg: Dict[Tuple[int, int], List[int]] = defaultdict(list)
+            for drops in chests:
+                seen: Dict[Tuple[int, int], int] = {}
+                for d in drops:
+                    key = (d.item_type, d.item_id)
+                    seen[key] = seen.get(key, 0) + d.weight
+                for key, w in seen.items():
+                    agg[key].append(w)
+            if not agg:
+                continue
+            n_tables += 1
+            ordered = sorted(agg.items(), key=lambda kv: (-max(kv[1]), kv[0]))
+            for (itype, iid), ws in ordered:
+                used.add((itype, iid))
+                rows.append(
+                    f"D\t{chapter}\t{mode}\t{kind}\t{len(chests)}\t{itype}\t{iid}\t"
+                    f"{min(ws)}\t{max(ws)}\t{len(ws)}"
+                )
+
+    # Emit ALL known item names + rarities (powers Drop Table Viewer, Loot Feed, AND Loadout Presets!)
+    all_keys = sorted(set(meta.keys()) | used)
+    name_rows = []
+    missing = 0
+    for key in all_keys:
+        entry = meta.get(key)
+        if entry:
+            rarity, nm = entry
+            name_rows.append(f"N\t{key[0]}\t{key[1]}\t{rarity}\t{nm}")
+        elif key in used:
+            missing += 1
+    OUT_PATH.parent.mkdir(parents=True, exist_ok=True)
+    OUT_PATH.write_text("\n".join(rows[:1] + name_rows + rows[1:]) + "\n", encoding="utf-8")
+    print(
+        f"Loot catalog: {n_tables} chest tables, {len(name_rows)} named items, "
+        f"{len(used)} drop items ({missing} unnamed) -> {OUT_PATH.relative_to(MOD_ROOT)}"
+    )
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

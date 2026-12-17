@@ -1,0 +1,42 @@
+{
+  "mod_name": "Castlevania: Harmony of Despair - Custom Expansion Mod",
+  "mod_version": "3.0.0",
+  "changelog": [
+    "NEW (#1): In-Game Drop Table Viewer (F6 > Loot) with Ch. 1-11 & 4-Tier drop rates, search/filter, and live [x/9] owned checks, plus Live Co-op Loot Feed HUD toasts synced over P2P!",
+    "NEW (#3): Per-Character Loadout Presets (F6 > Builds) — save, preview, and 1-click swap named 15-slot gear/skill builds per character in Lobby or Menus!",
+    "NEW (#5): Custom Character Color Palettes (F6 > Builds) — 12 curated themes (Dark Alucard, SotN Richter, Classic Simon, etc.) + Custom RGB/Hue sliders with live 16-swatch preview & P2P teammate sync!",
+    "NEW (#7): Underdog Character Kit Pass (Host-synced) — Yoko Dive Kick, Yoko/Simon/Fuma Underdog Speed (+10% default), Shanoa Glyph Fluidity (+2 MP regen & -35% glyph MP cost), and Jonathan 2x Subweapon Mastery Boost!",
+    "NEW (#9): Host-Synced Skeleton Self-Revive / Death Rework — escape skeleton purgatory by killing X enemies, waiting out an auto-revive timer, or using Bonus Water of Life charges, with a live progress HUD!",
+    "NEW (#13): Boss Practice Warp (F3 / F6 > Boss Rush) & 11-Boss Rush Gauntlet — warp the party straight to any boss door or chain Chapters 1-11 back-to-back with live split timers, death counter, and Personal Bests!",
+    "Netplay build tag bumped to 2.04-ExMod3.0.0 (wire v7 host sync + P2P port 47662) so all players stay cleanly synced."
+  ],
+  "mode": "unified_4_tier",
+  "drops": {
+    "boost_normal_mode": true,
+    "chase_scale": 1.0,
+    "hard_boss_soul_weight": 160,
+    "normal_boss_soul_weight": 145
+  },
+  "enemy_drops": {
+    "soul_rare": 60,
+    "soul_standard": 80,
+    "soul_high": 90,
+    "soul_top": 100,
+    "item_rare": 50
+  },
+  "custom_gear": {
+    "enabled": true,
+    "drop_weight_scale": 1.0
+  },
+  "charlotte_buffs": {
+    "enabled": true
+  },
+  "character_tlc": {
+    "enabled": true
+  },
+  "updater": {
+    "feed_url": "https://github.com/JollyOscar/HoD/releases/latest/download",
+    "auto_check_on_launch": true,
+    "timeout_seconds": 5
+  }
+}

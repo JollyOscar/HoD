@@ -1,0 +1,3915 @@
+// harmonyrecomp - Unified 4-Tier Difficulty Progression & Expansion Manager
+
+#include "mod_tiers.h"
+
+#include <algorithm>
+#include <array>
+#include <atomic>
+#include <cctype>
+#include <chrono>
+#include <cmath>
+#include <cstdio>
+#include <cstring>
+#include <fstream>
+#include <mutex>
+#include <string_view>
+#include <system_error>
+#include <unordered_map>
+#include <unordered_set>
+#include <vector>
+
+#if defined(_WIN32)
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#endif
+
+#include <imgui.h>
+#include <toml++/toml.hpp>
+
+#include <rex/hook.h>
+#include <rex/logging.h>
+#include <rex/memory/utils.h>
+#include <rex/system/kernel_state.h>
+#include <rex/system/xio.h>
+#include <rex/system/xmemory.h>
+#include <rex/system/xtypes.h>
+#include <rex/types.h>
+#include <rex/ui/windowed_app_context.h>
+
+#include "mod_extras.h"
+#include "netplay/netplay.h"
+#include "netplay/sessions.h"
+#include "notice.h"
+#include "stage_flow.h"
+
+using rex::X_STATUS;
+
+// SDK kernel I/O implementations exported by rexruntime.dll.
+namespace rex::system {
+struct X_FILE_NETWORK_OPEN_INFORMATION;
+}  // namespace rex::system
+
+namespace rex::kernel::xboxkrnl {
+u32 NtCreateFile_entry(mapped_u32 handle_out, u32 desired_access,
+                       ppc_ptr_t<rex::system::X_OBJECT_ATTRIBUTES> obj_attr,
+                       ppc_ptr_t<rex::system::X_IO_STATUS_BLOCK> io_status,
+                       mapped_u64 alloc_size, u32 file_attrs, u32 share_access,
+                       u32 creation_disp, u32 create_opts);
+u32 NtOpenFile_entry(mapped_u32 handle_out, u32 desired_access,
+                     ppc_ptr_t<rex::system::X_OBJECT_ATTRIBUTES> obj_attr,
+                     ppc_ptr_t<rex::system::X_IO_STATUS_BLOCK> io_status,
+                     u32 open_options);
+u32 NtQueryFullAttributesFile_entry(
+    ppc_ptr_t<rex::system::X_OBJECT_ATTRIBUTES> obj_attr,
+    ppc_ptr_t<rex::system::X_FILE_NETWORK_OPEN_INFORMATION> file_info);
+u32 NtReadFile_entry(u32 handle, u32 event_handle, mapped_void apc_routine,
+                     mapped_void apc_context,
+                     ppc_ptr_t<rex::system::X_IO_STATUS_BLOCK> io_status,
+                     mapped_void buffer, u32 buffer_length,
+                     mapped_u64 byte_offset);
+u32 NtWriteFile_entry(u32 handle, u32 event_handle, u32 apc_routine,
+                      mapped_void apc_context,
+                      ppc_ptr_t<rex::system::X_IO_STATUS_BLOCK> io_status,
+                      mapped_void buffer, u32 buffer_length,
+                      mapped_u64 byte_offset);
+u32 NtClose_entry(u32 handle);
+}  // namespace rex::kernel::xboxkrnl
+
+namespace harmony::mod_tiers {
+namespace {
+
+// SaveData layout verified from TU2 default.xex (sub_82223348 / sub_822251E0 / sub_82479998):
+//   - Global SaveManager singleton (TU2 2.04): 0x82933588
+//   - SaveManager + 4028 (0xFBC): u32 stage_result (2 = stage cleared, 1 = failed/timeout, 0 = abort)
+//   - SaveManager + 4036 (0xFC4): u8  is_hard (0 = Normal, 1 = Hard)
+//   - SaveManager + 4040 (0xFC8): u8  is_survival (0 = normal chapter, 1 = survival)
+//   - SaveManager + 4120 (0x1018): 0x3B00-byte savedata.dat buffer
+//   - savedata + 14012 + (chapter - 1) * 2 + 0: Normal clear flag (chapter 1..11)
+//   - savedata + 14012 + (chapter - 1) * 2 + 1: Hard clear flag   (chapter 1..11)
+constexpr uint32_t kSaveDataSize = 0x3B00;
+constexpr uint32_t kSaveStageClearsOffset = 14012;  // 0x36BC
+constexpr uint32_t kSaveCh6NormalClearOff = kSaveStageClearsOffset + 5 * 2 + 0;  // 14022
+constexpr uint32_t kSaveCh6HardClearOff = kSaveStageClearsOffset + 5 * 2 + 1;    // 14023
+constexpr uint32_t kSaveManagerTu2Addr = 0x82933588u;
+constexpr uint32_t kSaveManagerResultOff = 4028;
+constexpr uint32_t kSaveManagerIsHardOff = 4036;
+constexpr uint32_t kSaveManagerIsSurvivalOff = 4040;
+constexpr uint32_t kSaveManagerBufferOff = 4120;
+
+constexpr const char* kCurrentModVersion = "3.0.0";
+
+struct PatchNotesData {
+  std::string version;
+  std::string prev_version;
+  std::string sync_hash;
+  int files_updated = 0;
+  std::vector<std::string> notes;
+};
+
+std::vector<std::string> BuiltinPatchNotes() {
+  return {
+      "NEW (v3.0.0): In-Game Drop Table Viewer (F6 > Loot) with Chapter 1-11 & 4-Tier drop rates + live [x/9] owned checks, plus Live Co-op Loot Feed toasts!",
+      "NEW (v3.0.0): Per-Character Loadout Presets (F6 > Builds) — save & 1-click swap named 15-slot gear/skill builds in Lobby or menus!",
+      "NEW (v3.0.0): Custom Character Color Palettes (F6 > Builds) — 12 curated themes + custom RGB/Hue tints synced over P2P so teammates see your custom outfit!",
+      "NEW (v3.0.0): Underdog Character Kit Pass — Yoko Dive Kick, Yoko/Simon/Fuma speed boost, Shanoa Glyph Fluidity (+2 MP regen & -35% MP cost), and Jonathan 2x Subweapon Mastery Boost!",
+      "NEW (v3.0.0): Host-Synced Skeleton Self-Revive (Kill X enemies or Auto-Revive Timer + Bonus Water of Life charges) with live on-screen progress HUD!",
+      "NEW (v3.0.0): Boss Practice Warp & 11-Boss Rush Gauntlet (F6 > Boss Rush) — warp the party straight to any boss door or chain Ch. 1-11 back-to-back with live split timers & PBs!",
+  };
+}
+
+std::string PathToUtf8Safe(const std::filesystem::path& p) {
+  try {
+    auto u8 = p.generic_u8string();
+    return std::string(reinterpret_cast<const char*>(u8.data()), u8.size());
+  } catch (...) {
+    return {};
+  }
+}
+
+struct State {
+  std::mutex mutex;
+  std::filesystem::path user_data_root;
+  std::filesystem::path progress_path;
+  bool initialized = false;
+
+  // Persisted progression & preferences
+  HardTier selected_tier = HardTier::kHard;
+  bool free_play_unlock_all = false;
+  bool show_tier_hud = true;
+
+  // Progression & Economy (Host-synced)
+  int mastery_exp_mult = 7;              // 1..10x subweapon / hunter skill / spell mastery XP
+  int gold_mult = 2;                     // 1..10x in-stage gold drops & chest gold
+  int bonus_luck = 0;                    // 0..50 global LCK bonus (drops, souls, crits)
+
+  // Spell, Glyph & Soul Farming (Host-synced)
+  int charlotte_absorb_mult = 5;         // 1..10x Charlotte spell absorb chance (5x matches Shanoa)
+  bool charlotte_absorb_guaranteed = false;
+  int charlotte_absorb_copies = 1;       // 1..9 copies granted per successful absorb
+  int shanoa_absorb_mult = 2;            // 1..5x Shanoa glyph absorb multiplier (on top of vanilla 5x)
+  bool shanoa_absorb_guaranteed = false;
+  int soma_soul_bonus = 0;               // 0..3 virtual Soul Eater Ring stacks for mob soul drops
+
+  // Combat & Mobility QoL (Host-synced)
+  int bonus_mp_regen = 1;                // 0..5 virtual MP regen tiers (+1 = 1 Sage Ring)
+  int bonus_move_speed = 0;              // 0..35% move speed bonus (capped at 85 total)
+  bool charlotte_dive_kick = true;       // Enable Charlotte's Down+Jump dive kick after double jump
+  bool yoko_dive_kick = true;            // v3: Enable Yoko's Down+Jump dive kick after double jump
+  int underdog_speed = 10;               // v3: 0..30% extra move speed for Yoko, Simon & Getsu Fuma
+  bool shanoa_glyph_fluidity = true;     // v3: Shanoa +2 MP recovery & -35% glyph MP cost
+  bool jonathan_mastery_boost = true;    // v3: Jonathan extra 2x subweapon mastery XP boost
+  bool infinite_mana = false;            // Infinite MP for all 11 characters (default OFF)
+  bool god_mode = false;                 // Invincibility + status/crush immunity (default OFF)
+
+  // Skeleton Self-Revive / Death Rework (v3, Host-synced)
+  int skeleton_revive_mode = 1;          // 0=Off, 1=Kill X, 2=Timer, 3=Kill X or Timer
+  int skeleton_revive_kills = 5;         // 1..20 kills
+  int skeleton_revive_seconds = 45;      // 10..180 seconds
+  int bonus_water_of_life = 0;           // 0..3 extra Water of Life charges per stage
+
+  // Tech & Glitch Consistency (Host-synced)
+  int chest_dupe_mode = 1;               // 0=Off, 1=Classic (200ms), 2=Generous (350ms), 3=Always Share
+  int boss_chest_sync_mode = 1;          // 0=Off, 1=Classic (250ms), 2=Generous (400ms)
+  int tech_fps_mode = 1;                 // 0=Off, 1=Classic 60 FPS Feel, 2=30 FPS Glitch Feel
+
+  bool hard_unlocked_in_save = false;
+  bool hard_ch6_cleared = false;
+  bool hardplus_ch6_cleared = false;
+  bool hardplus_ch11_cleared = false;
+  uint32_t hardplus_mask = 0;  // bits 0..10 = Ch1..Ch11 cleared on Hard+
+  uint32_t legend_mask = 0;    // bits 0..10 = Ch1..Ch11 cleared on Legend
+
+  // Co-op host override (Tier + Host QoL sliders)
+  std::optional<ModSettings> host_override;
+  std::string host_name;
+
+  // Runtime state (set once guest starts opening files)
+  bool guest_active = false;
+
+  // Currently loaded Hard stage run (for automatic clear detection on save)
+  int active_chapter = 0;
+  HardTier active_tier = HardTier::kHard;
+  bool active_clear_recorded = false;
+
+  // Debounce for live host-tier sync before stage load
+  std::chrono::steady_clock::time_point last_host_sync{};
+
+  // Guest file handles currently open to savedata.dat
+  std::unordered_set<uint32_t> save_handles;
+  // Guest file handles currently open to playable character .COL palette files
+  struct ColHandleState {
+    int char_id = 0;
+    uint64_t offset = 0;
+  };
+  std::unordered_map<uint32_t, ColHandleState> col_handles;
+
+  // Post-update patch notes tracking (persisted in mod_progress.toml)
+  std::string last_seen_mod_version;
+  PatchNotesData latest_patch_notes;
+  bool pending_startup_patch_notes = false;
+};
+
+State& S() {
+  static State state;
+  return state;
+}
+
+HardTier ClampTierLocked(const State& s, HardTier t) {
+  if (s.free_play_unlock_all) return t;
+  const bool hp_ok = s.hard_ch6_cleared;
+  const bool leg_ok = s.hardplus_ch6_cleared || s.hardplus_ch11_cleared;
+  if (t == HardTier::kLegend && !leg_ok) {
+    t = hp_ok ? HardTier::kHardPlus : HardTier::kHard;
+  }
+  if (t == HardTier::kHardPlus && !hp_ok) {
+    t = HardTier::kHard;
+  }
+  return t;
+}
+
+void SaveProgressLocked(const State& s) {
+  if (s.progress_path.empty()) return;
+  std::error_code ec;
+  std::filesystem::create_directories(s.progress_path.parent_path(), ec);
+  std::ofstream out(s.progress_path, std::ios::trunc);
+  if (!out) {
+    REXLOG_WARN("[mod] could not write {}", PathToUtf8Safe(s.progress_path));
+    return;
+  }
+  out << "# Castlevania: Harmony of Despair - 4-Tier Expansion Mod Progression\n";
+  out << "selected_tier = " << static_cast<int>(s.selected_tier) << "\n";
+  out << "free_play_unlock_all = " << (s.free_play_unlock_all ? "true" : "false") << "\n";
+  out << "show_tier_hud = " << (s.show_tier_hud ? "true" : "false") << "\n";
+  out << "mastery_exp_mult = " << s.mastery_exp_mult << "\n";
+  out << "gold_mult = " << s.gold_mult << "\n";
+  out << "bonus_luck = " << s.bonus_luck << "\n";
+  out << "charlotte_absorb_mult = " << s.charlotte_absorb_mult << "\n";
+  out << "charlotte_absorb_guaranteed = " << (s.charlotte_absorb_guaranteed ? "true" : "false")
+      << "\n";
+  out << "charlotte_absorb_copies = " << s.charlotte_absorb_copies << "\n";
+  out << "shanoa_absorb_mult = " << s.shanoa_absorb_mult << "\n";
+  out << "shanoa_absorb_guaranteed = " << (s.shanoa_absorb_guaranteed ? "true" : "false") << "\n";
+  out << "soma_soul_bonus = " << s.soma_soul_bonus << "\n";
+  out << "bonus_mp_regen = " << s.bonus_mp_regen << "\n";
+  out << "bonus_move_speed = " << s.bonus_move_speed << "\n";
+  out << "charlotte_dive_kick = " << (s.charlotte_dive_kick ? "true" : "false") << "\n";
+  out << "yoko_dive_kick = " << (s.yoko_dive_kick ? "true" : "false") << "\n";
+  out << "underdog_speed = " << s.underdog_speed << "\n";
+  out << "shanoa_glyph_fluidity = " << (s.shanoa_glyph_fluidity ? "true" : "false") << "\n";
+  out << "jonathan_mastery_boost = " << (s.jonathan_mastery_boost ? "true" : "false") << "\n";
+  out << "skeleton_revive_mode = " << s.skeleton_revive_mode << "\n";
+  out << "skeleton_revive_kills = " << s.skeleton_revive_kills << "\n";
+  out << "skeleton_revive_seconds = " << s.skeleton_revive_seconds << "\n";
+  out << "bonus_water_of_life = " << s.bonus_water_of_life << "\n";
+  out << "infinite_mana = " << (s.infinite_mana ? "true" : "false") << "\n";
+  out << "god_mode = " << (s.god_mode ? "true" : "false") << "\n";
+  out << "chest_dupe_mode = " << s.chest_dupe_mode << "\n";
+  out << "boss_chest_sync_mode = " << s.boss_chest_sync_mode << "\n";
+  out << "tech_fps_mode = " << s.tech_fps_mode << "\n";
+  out << "hard_ch6_cleared = " << (s.hard_ch6_cleared ? "true" : "false") << "\n";
+  out << "hardplus_ch6_cleared = " << (s.hardplus_ch6_cleared ? "true" : "false") << "\n";
+  out << "hardplus_ch11_cleared = " << (s.hardplus_ch11_cleared ? "true" : "false") << "\n";
+  out << "hardplus_mask = " << s.hardplus_mask << "\n";
+  out << "legend_mask = " << s.legend_mask << "\n";
+  if (!s.last_seen_mod_version.empty()) {
+    out << "last_seen_mod_version = \"" << s.last_seen_mod_version << "\"\n";
+  }
+}
+
+void LoadProgressLocked(State& s) {
+  std::error_code ec;
+  if (s.progress_path.empty() || !std::filesystem::exists(s.progress_path, ec)) {
+    return;
+  }
+  try {
+    std::ifstream in(s.progress_path, std::ios::binary);
+    if (!in) return;
+    auto tbl = toml::parse(in, PathToUtf8Safe(s.progress_path));
+    if (auto v = tbl["selected_tier"].value<int64_t>()) {
+      int iv = static_cast<int>(std::clamp<int64_t>(*v, 0, 2));
+      s.selected_tier = static_cast<HardTier>(iv);
+    }
+    if (auto v = tbl["free_play_unlock_all"].value<bool>()) s.free_play_unlock_all = *v;
+    if (auto v = tbl["show_tier_hud"].value<bool>()) s.show_tier_hud = *v;
+    if (auto v = tbl["mastery_exp_mult"].value<int64_t>()) {
+      s.mastery_exp_mult = static_cast<int>(std::clamp<int64_t>(*v, 1, 10));
+    }
+    if (auto v = tbl["gold_mult"].value<int64_t>()) {
+      s.gold_mult = static_cast<int>(std::clamp<int64_t>(*v, 1, 10));
+    }
+    if (auto v = tbl["bonus_luck"].value<int64_t>()) {
+      s.bonus_luck = static_cast<int>(std::clamp<int64_t>(*v, 0, 50));
+    }
+    if (auto v = tbl["charlotte_absorb_mult"].value<int64_t>()) {
+      s.charlotte_absorb_mult = static_cast<int>(std::clamp<int64_t>(*v, 1, 10));
+    }
+    if (auto v = tbl["charlotte_absorb_guaranteed"].value<bool>()) {
+      s.charlotte_absorb_guaranteed = *v;
+    }
+    if (auto v = tbl["charlotte_absorb_copies"].value<int64_t>()) {
+      s.charlotte_absorb_copies = static_cast<int>(std::clamp<int64_t>(*v, 1, 9));
+    }
+    if (auto v = tbl["shanoa_absorb_mult"].value<int64_t>()) {
+      s.shanoa_absorb_mult = static_cast<int>(std::clamp<int64_t>(*v, 1, 5));
+    }
+    if (auto v = tbl["shanoa_absorb_guaranteed"].value<bool>()) {
+      s.shanoa_absorb_guaranteed = *v;
+    }
+    if (auto v = tbl["soma_soul_bonus"].value<int64_t>()) {
+      s.soma_soul_bonus = static_cast<int>(std::clamp<int64_t>(*v, 0, 3));
+    }
+    if (auto v = tbl["bonus_mp_regen"].value<int64_t>()) {
+      s.bonus_mp_regen = static_cast<int>(std::clamp<int64_t>(*v, 0, 5));
+    }
+    if (auto v = tbl["bonus_move_speed"].value<int64_t>()) {
+      s.bonus_move_speed = static_cast<int>(std::clamp<int64_t>(*v, 0, 35));
+    }
+    if (auto v = tbl["charlotte_dive_kick"].value<bool>()) {
+      s.charlotte_dive_kick = *v;
+    }
+    if (auto v = tbl["yoko_dive_kick"].value<bool>()) {
+      s.yoko_dive_kick = *v;
+    }
+    if (auto v = tbl["underdog_speed"].value<int64_t>()) {
+      s.underdog_speed = static_cast<int>(std::clamp<int64_t>(*v, 0, 30));
+    }
+    if (auto v = tbl["shanoa_glyph_fluidity"].value<bool>()) {
+      s.shanoa_glyph_fluidity = *v;
+    }
+    if (auto v = tbl["jonathan_mastery_boost"].value<bool>()) {
+      s.jonathan_mastery_boost = *v;
+    }
+    if (auto v = tbl["skeleton_revive_mode"].value<int64_t>()) {
+      s.skeleton_revive_mode = static_cast<int>(std::clamp<int64_t>(*v, 0, 3));
+    }
+    if (auto v = tbl["skeleton_revive_kills"].value<int64_t>()) {
+      s.skeleton_revive_kills = static_cast<int>(std::clamp<int64_t>(*v, 1, 20));
+    }
+    if (auto v = tbl["skeleton_revive_seconds"].value<int64_t>()) {
+      s.skeleton_revive_seconds = static_cast<int>(std::clamp<int64_t>(*v, 10, 180));
+    }
+    if (auto v = tbl["bonus_water_of_life"].value<int64_t>()) {
+      s.bonus_water_of_life = static_cast<int>(std::clamp<int64_t>(*v, 0, 3));
+    }
+    if (auto v = tbl["infinite_mana"].value<bool>()) {
+      s.infinite_mana = *v;
+    }
+    if (auto v = tbl["god_mode"].value<bool>()) {
+      s.god_mode = *v;
+    }
+    if (auto v = tbl["chest_dupe_mode"].value<int64_t>()) {
+      s.chest_dupe_mode = static_cast<int>(std::clamp<int64_t>(*v, 0, 3));
+    }
+    if (auto v = tbl["boss_chest_sync_mode"].value<int64_t>()) {
+      s.boss_chest_sync_mode = static_cast<int>(std::clamp<int64_t>(*v, 0, 2));
+    }
+    if (auto v = tbl["tech_fps_mode"].value<int64_t>()) {
+      s.tech_fps_mode = static_cast<int>(std::clamp<int64_t>(*v, 0, 2));
+    }
+    if (auto v = tbl["hard_ch6_cleared"].value<bool>()) s.hard_ch6_cleared = *v;
+    if (auto v = tbl["hardplus_ch6_cleared"].value<bool>()) s.hardplus_ch6_cleared = *v;
+    if (auto v = tbl["hardplus_ch11_cleared"].value<bool>()) s.hardplus_ch11_cleared = *v;
+    if (auto v = tbl["hardplus_mask"].value<int64_t>()) s.hardplus_mask = static_cast<uint32_t>(*v);
+    if (auto v = tbl["legend_mask"].value<int64_t>()) s.legend_mask = static_cast<uint32_t>(*v);
+    if (auto v = tbl["last_seen_mod_version"].value<std::string>()) {
+      s.last_seen_mod_version = *v;
+    }
+  } catch (const toml::parse_error& err) {
+    REXLOG_WARN("[mod] failed to parse {}: {}", s.progress_path.string(), err.description());
+  }
+}
+
+void ScanSaveBufferLocked(State& s, const uint8_t* buf, size_t size, bool post_unlock_toast) {
+  if (!buf || size < kSaveDataSize) return;
+  if (buf[kSaveCh6NormalClearOff] != 0) {
+    s.hard_unlocked_in_save = true;
+  }
+  if (buf[kSaveCh6HardClearOff] != 0 && !s.hard_ch6_cleared) {
+    s.hard_ch6_cleared = true;
+    SaveProgressLocked(s);
+    REXLOG_INFO("[mod] Chapter 6 Hard clear detected in savedata.dat -> Hard+ unlocked!");
+    if (post_unlock_toast) {
+      harmony::notice::Post(
+          "Hard+ Difficulty Unlocked! Open F6 > Expansion to select Hard+.", 8.0);
+    }
+  }
+}
+
+void ScanExistingSaveOnDiskLocked(State& s) {
+  if (s.user_data_root.empty()) return;
+  const auto save_path = s.user_data_root / "B13EBABEBABEBABE" / "58410A7A" / "00000001" /
+                         "dchd_savedata" / "savedata.dat";
+  std::error_code ec;
+  if (!std::filesystem::exists(save_path, ec)) return;
+  std::ifstream in(save_path, std::ios::binary);
+  if (!in) return;
+  std::vector<uint8_t> buf(kSaveDataSize);
+  in.read(reinterpret_cast<char*>(buf.data()), static_cast<std::streamsize>(buf.size()));
+  if (static_cast<size_t>(in.gcount()) == kSaveDataSize) {
+    ScanSaveBufferLocked(s, buf.data(), buf.size(), /*post_unlock_toast=*/false);
+  }
+}
+
+// ---- Guest path inspection & stage redirection ---------------------------------
+
+std::string ToLower(std::string_view sv) {
+  std::string out(sv);
+  std::transform(out.begin(), out.end(), out.begin(),
+                 [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+  return out;
+}
+
+// Maps stage00_XX stem number -> Chapter 1..11 (0 if not a main chapter).
+int StageNumToChapter(int stage_num) {
+  switch (stage_num) {
+    case 0: return 1;
+    case 1: return 2;
+    case 2: return 3;
+    case 5: return 4;
+    case 7: return 5;
+    case 8: return 6;
+    case 4: return 7;
+    case 3: return 8;
+    case 9: return 9;
+    case 10: return 10;
+    case 11: return 11;
+    default: return 0;
+  }
+}
+
+bool ReadObjectAttrPath(ppc_ptr_t<rex::system::X_OBJECT_ATTRIBUTES> obj_attr,
+                        std::string* out_path) {
+  if (!obj_attr || !out_path) return false;
+  uint32_t name_ptr = obj_attr->name_ptr;
+  if (!name_ptr) return false;
+  auto* mem = REX_KERNEL_MEMORY();
+  if (!mem) return false;
+  auto* ansi = mem->TranslateVirtual<rex::system::X_ANSI_STRING*>(name_ptr);
+  if (!ansi) return false;
+  uint16_t len = ansi->length;
+  uint32_t str_ptr = ansi->pointer;
+  if (!str_ptr || len == 0 || len > 512) return false;
+  const char* chars = mem->TranslateVirtual<const char*>(str_ptr);
+  if (!chars) return false;
+  out_path->assign(chars, len);
+  while (!out_path->empty() && out_path->back() == '\0') out_path->pop_back();
+  return !out_path->empty();
+}
+
+// RAII guest allocation for a rewritten X_OBJECT_ATTRIBUTES + X_ANSI_STRING + path string.
+class ScopedGuestObjAttr {
+ public:
+  ScopedGuestObjAttr() = default;
+  ~ScopedGuestObjAttr() { Reset(); }
+  ScopedGuestObjAttr(const ScopedGuestObjAttr&) = delete;
+  ScopedGuestObjAttr& operator=(const ScopedGuestObjAttr&) = delete;
+
+  bool Create(ppc_ptr_t<rex::system::X_OBJECT_ATTRIBUTES> orig, const std::string& new_path) {
+    auto* mem = REX_KERNEL_MEMORY();
+    if (!mem || !orig) return false;
+    const uint32_t attr_off = 0;
+    const uint32_t ansi_off = 16;  // sizeof(X_OBJECT_ATTRIBUTES) == 12, align to 16
+    const uint32_t str_off = 32;   // sizeof(X_ANSI_STRING) == 8, align to 16
+    const uint32_t total = str_off + static_cast<uint32_t>(new_path.size()) + 4;
+    guest_addr_ = mem->SystemHeapAlloc(total);
+    if (!guest_addr_) return false;
+    auto* base = mem->TranslateVirtual<uint8_t*>(guest_addr_);
+    std::memset(base, 0, total);
+
+    auto* dst_attr = reinterpret_cast<rex::system::X_OBJECT_ATTRIBUTES*>(base + attr_off);
+    dst_attr->root_directory = static_cast<uint32_t>(orig->root_directory);
+    dst_attr->name_ptr = guest_addr_ + ansi_off;
+    dst_attr->attributes = static_cast<uint32_t>(orig->attributes);
+
+    auto* dst_ansi = reinterpret_cast<rex::system::X_ANSI_STRING*>(base + ansi_off);
+    dst_ansi->length = static_cast<uint16_t>(new_path.size());
+    dst_ansi->maximum_length = static_cast<uint16_t>(new_path.size() + 1);
+    dst_ansi->pointer = guest_addr_ + str_off;
+
+    std::memcpy(base + str_off, new_path.data(), new_path.size());
+    base[str_off + new_path.size()] = '\0';
+
+    ptr_ = ppc_ptr_t<rex::system::X_OBJECT_ATTRIBUTES>(dst_attr, guest_addr_);
+    return true;
+  }
+
+  void Reset() {
+    if (guest_addr_) {
+      if (auto* mem = REX_KERNEL_MEMORY()) {
+        mem->SystemHeapFree(guest_addr_);
+      }
+      guest_addr_ = 0;
+    }
+  }
+
+  ppc_ptr_t<rex::system::X_OBJECT_ATTRIBUTES> ptr() const { return ptr_; }
+
+ private:
+  uint32_t guest_addr_ = 0;
+  ppc_ptr_t<rex::system::X_OBJECT_ATTRIBUTES> ptr_{nullptr, 0};
+};
+
+// Safely reads SaveManager + 4036 (is_hard: 0 = Normal, 1 = Hard) once the guest is running.
+bool ReadInGameIsHard() {
+  {
+    std::lock_guard lock(S().mutex);
+    if (!S().guest_active) return false;
+  }
+  auto* mem = REX_KERNEL_MEMORY();
+  if (!mem) return false;
+  const auto* sm = mem->TranslateVirtual<const uint8_t*>(kSaveManagerTu2Addr);
+  if (!sm) return false;
+  return sm[kSaveManagerIsHardOff] != 0;
+}
+
+// Returns redirected path (if Hard+ or Legend is active for a stage00_XX_set_hard.dat open),
+// or empty string if no redirect is needed. Also tracks active chapter/tier.
+// NOTE: HoD always preloads BOTH stage00_XX_set.dat (Normal) and stage00_XX_set_hard.dat (Hard)
+// on every stage load and chooses between them via SaveManager+4036 (is_hard), so we MUST NOT
+// clear active_chapter when _set.dat opens; HandleSaveWritten checks SaveManager+4036 directly.
+std::string MaybeRedirectHardStage(const std::string& orig_path, bool is_file_open) {
+  if (is_file_open) {
+    std::lock_guard lock(S().mutex);
+    S().guest_active = true;
+  }
+  const std::string lower = ToLower(orig_path);
+
+  constexpr std::string_view kHardSuffix = "_set_hard.dat";
+  if (lower.size() <= kHardSuffix.size() ||
+      lower.compare(lower.size() - kHardSuffix.size(), kHardSuffix.size(), kHardSuffix) != 0) {
+    return {};
+  }
+  const size_t pos = lower.find("stage00_");
+  if (pos == std::string::npos || pos + 10 > lower.size()) {
+    return {};
+  }
+  const char d0 = lower[pos + 8];
+  const char d1 = lower[pos + 9];
+  if (!std::isdigit(static_cast<unsigned char>(d0)) ||
+      !std::isdigit(static_cast<unsigned char>(d1))) {
+    return {};
+  }
+  const int stage_num = (d0 - '0') * 10 + (d1 - '0');
+  const int chapter = StageNumToChapter(stage_num);
+  if (chapter == 0) {
+    return {};
+  }
+
+  // If playing as a guest in a P2P co-op session, refresh the host's live tier
+  // (debounced so consecutive Query + Open calls only perform one ~5ms UDP query).
+  bool should_sync = false;
+  {
+    std::lock_guard lock(S().mutex);
+    const auto now = std::chrono::steady_clock::now();
+    if (std::chrono::duration_cast<std::chrono::milliseconds>(now - S().last_host_sync).count() >=
+        2000) {
+      S().last_host_sync = now;
+      should_sync = true;
+    }
+  }
+  if (should_sync) {
+    harmony::netplay::sessions::SyncHostTierBeforeStageLoad();
+  }
+
+  const HardTier tier = EffectiveTier();
+  const bool in_game_hard = ReadInGameIsHard();
+  if (is_file_open) {
+    std::lock_guard lock(S().mutex);
+    S().active_chapter = chapter;
+    S().active_tier = tier;
+    S().active_clear_recorded = false;
+  }
+
+  if (tier == HardTier::kHard) {
+    if (is_file_open) {
+      REXLOG_INFO("[mod] Loading Chapter {} Hard data (tier=Hard, in-game mode={})", chapter,
+                  in_game_hard ? "Hard" : "Normal");
+    }
+    return {};
+  }
+
+  const char* new_suffix = (tier == HardTier::kHardPlus) ? "_set_hardplus.dat" : "_set_legend.dat";
+  std::string redirected = orig_path.substr(0, orig_path.size() - kHardSuffix.size()) + new_suffix;
+  if (is_file_open) {
+    REXLOG_INFO("[mod] Redirecting Chapter {} ({}) -> {} (in-game mode={})", chapter,
+                TierName(tier), redirected, in_game_hard ? "Hard" : "Normal");
+  }
+  return redirected;
+}
+
+bool IsSaveDataPath(const std::string& path) {
+  const std::string lower = ToLower(path);
+  constexpr std::string_view kSaveName = "savedata.dat";
+  return lower.size() >= kSaveName.size() &&
+         lower.compare(lower.size() - kSaveName.size(), kSaveName.size(), kSaveName) == 0;
+}
+
+// Identifies playable character .COL palette files (returns char_id 1..11, or 0 if not a player .COL).
+int IdentifyPlayerColCharId(const std::string& path) {
+  const std::string lower = ToLower(path);
+  if (lower.size() < 4 || lower.compare(lower.size() - 4, 4, ".col") != 0) return 0;
+  if (lower.find("opd\\player\\") == std::string::npos &&
+      lower.find("opd/player/") == std::string::npos) {
+    return 0;
+  }
+  auto ends = [&](std::string_view suffix) {
+    return lower.size() >= suffix.size() &&
+           lower.compare(lower.size() - suffix.size(), suffix.size(), suffix) == 0;
+  };
+  if (ends("c_soma.col")) return 1;     // Soma Cruz
+  if (ends("c_x2base.col")) return 2;   // Alucard
+  if (ends("c_tpm.col")) return 3;      // Jonathan Morris
+  if (ends("c_juli.col")) return 4;     // Julius Belmont
+  if (ends("c_0s_ric.col")) return 5;   // Richter Belmont
+  if (ends("c_rplay.col")) return 6;    // Shanoa
+  if (ends("c_tpf.col")) return 7;      // Charlotte Aulin
+  if (ends("c_yoko.col")) return 8;     // Yoko Belnades
+  if (ends("c_2play.col")) return 9;    // Maria Renard
+  if (ends("c_simon.col")) return 10;   // Simon Belmont
+  if (ends("c_fuma.col")) return 11;    // Getsu Fuma
+  return 0;
+}
+
+void HandleSaveWritten(const uint8_t* buf, uint32_t length) {
+  if (!buf || length < kSaveDataSize) return;
+  auto* mem = REX_KERNEL_MEMORY();
+
+  std::string toast_msg;
+  {
+    std::lock_guard lock(S().mutex);
+    // 1. Always refresh vanilla Ch6 Normal/Hard flags from the save payload.
+    const bool had_hard_ch6 = S().hard_ch6_cleared;
+    ScanSaveBufferLocked(S(), buf, length, /*post_unlock_toast=*/false);
+    if (!had_hard_ch6 && S().hard_ch6_cleared) {
+      toast_msg = "Hard+ Difficulty Unlocked! Open F6 > Expansion to select Hard+.";
+    }
+
+    // 2. Check if we just finished an active Hard / Hard+ / Legend chapter with CLEAR status!
+    if (mem && S().active_chapter >= 1 && S().active_chapter <= 11 && !S().active_clear_recorded) {
+      const auto* sm = mem->TranslateVirtual<const uint8_t*>(kSaveManagerTu2Addr);
+      // Verify SaveManager pointer matches the save buffer being written (first 64 bytes).
+      if (sm && std::memcmp(sm + kSaveManagerBufferOff, buf, 64) == 0) {
+        const uint32_t stage_result =
+            rex::memory::load_and_swap<uint32_t>(sm + kSaveManagerResultOff);
+        const uint8_t is_hard = sm[kSaveManagerIsHardOff];
+        const uint8_t is_survival = sm[kSaveManagerIsSurvivalOff];
+        if (stage_result == 2 && is_hard != 0 && is_survival == 0) {
+          S().active_clear_recorded = true;
+          const int ch = S().active_chapter;
+          const HardTier tier = S().active_tier;
+          const uint32_t bit = 1u << (ch - 1);
+
+          if (tier == HardTier::kHard && ch == 6 && !S().hard_ch6_cleared) {
+            S().hard_ch6_cleared = true;
+            toast_msg = "Hard+ Difficulty Unlocked! Open F6 > Expansion to select Hard+.";
+          } else if (tier == HardTier::kHardPlus) {
+            S().hardplus_mask |= bit;
+            const bool had_legend = S().hardplus_ch6_cleared || S().hardplus_ch11_cleared;
+            if (ch == 6) S().hardplus_ch6_cleared = true;
+            if (ch == 11) S().hardplus_ch11_cleared = true;
+            if (!had_legend && (S().hardplus_ch6_cleared || S().hardplus_ch11_cleared)) {
+              toast_msg =
+                  "LEGEND Difficulty Unlocked! Open F6 > Expansion to enter Legend Mode.";
+            } else {
+              toast_msg = "Hard+ Chapter " + std::to_string(ch) + " Cleared!";
+            }
+          } else if (tier == HardTier::kLegend) {
+            S().legend_mask |= bit;
+            toast_msg = "LEGEND Chapter " + std::to_string(ch) + " Cleared!";
+          }
+          SaveProgressLocked(S());
+          REXLOG_INFO("[mod] Recorded {} clear for Chapter {} (Hard+ mask={:#x}, Legend mask={:#x})",
+                      TierName(tier), ch, S().hardplus_mask, S().legend_mask);
+        }
+      }
+    }
+  }
+  if (!toast_msg.empty()) {
+    harmony::notice::Post(std::move(toast_msg), 8.0);
+  }
+}
+
+// ---- Kernel I/O hooks ----------------------------------------------------------
+
+u32 HookNtCreateFile(mapped_u32 handle_out, u32 desired_access,
+                     ppc_ptr_t<rex::system::X_OBJECT_ATTRIBUTES> obj_attr,
+                     ppc_ptr_t<rex::system::X_IO_STATUS_BLOCK> io_status,
+                     mapped_u64 alloc_size, u32 file_attrs, u32 share_access,
+                     u32 creation_disp, u32 create_opts) {
+  std::string orig_path;
+  const bool has_path = ReadObjectAttrPath(obj_attr, &orig_path);
+  u32 status = 0;
+
+  if (has_path) {
+    const std::string redirected = MaybeRedirectHardStage(orig_path, /*is_file_open=*/true);
+    if (!redirected.empty()) {
+      ScopedGuestObjAttr temp_attr;
+      if (temp_attr.Create(obj_attr, redirected)) {
+        status = rex::kernel::xboxkrnl::NtCreateFile_entry(
+            handle_out, desired_access, temp_attr.ptr(), io_status, alloc_size, file_attrs,
+            share_access, creation_disp, create_opts);
+        if (XSUCCEEDED(status)) {
+          return status;
+        }
+        REXLOG_WARN("[mod] NtCreateFile({}) failed ({:#x}), falling back to {}", redirected,
+                    status, orig_path);
+      }
+    }
+  }
+
+  status = rex::kernel::xboxkrnl::NtCreateFile_entry(handle_out, desired_access, obj_attr,
+                                                     io_status, alloc_size, file_attrs,
+                                                     share_access, creation_disp, create_opts);
+  if (has_path && XSUCCEEDED(status) && handle_out) {
+    if (IsSaveDataPath(orig_path)) {
+      std::lock_guard lock(S().mutex);
+      S().save_handles.insert(handle_out.value());
+    } else if (const int cid = IdentifyPlayerColCharId(orig_path); cid > 0) {
+      std::lock_guard lock(S().mutex);
+      S().col_handles[handle_out.value()] = State::ColHandleState{cid, 0u};
+    }
+  }
+  return status;
+}
+
+u32 HookNtOpenFile(mapped_u32 handle_out, u32 desired_access,
+                   ppc_ptr_t<rex::system::X_OBJECT_ATTRIBUTES> obj_attr,
+                   ppc_ptr_t<rex::system::X_IO_STATUS_BLOCK> io_status,
+                   u32 open_options) {
+  std::string orig_path;
+  const bool has_path = ReadObjectAttrPath(obj_attr, &orig_path);
+  u32 status = 0;
+
+  if (has_path) {
+    const std::string redirected = MaybeRedirectHardStage(orig_path, /*is_file_open=*/true);
+    if (!redirected.empty()) {
+      ScopedGuestObjAttr temp_attr;
+      if (temp_attr.Create(obj_attr, redirected)) {
+        status = rex::kernel::xboxkrnl::NtOpenFile_entry(handle_out, desired_access,
+                                                         temp_attr.ptr(), io_status, open_options);
+        if (XSUCCEEDED(status)) {
+          return status;
+        }
+        REXLOG_WARN("[mod] NtOpenFile({}) failed ({:#x}), falling back to {}", redirected, status,
+                    orig_path);
+      }
+    }
+  }
+
+  status = rex::kernel::xboxkrnl::NtOpenFile_entry(handle_out, desired_access, obj_attr, io_status,
+                                                   open_options);
+  if (has_path && XSUCCEEDED(status) && handle_out) {
+    if (IsSaveDataPath(orig_path)) {
+      std::lock_guard lock(S().mutex);
+      S().save_handles.insert(handle_out.value());
+    } else if (const int cid = IdentifyPlayerColCharId(orig_path); cid > 0) {
+      std::lock_guard lock(S().mutex);
+      S().col_handles[handle_out.value()] = State::ColHandleState{cid, 0u};
+    }
+  }
+  return status;
+}
+
+u32 HookNtQueryFullAttributesFile(
+    ppc_ptr_t<rex::system::X_OBJECT_ATTRIBUTES> obj_attr,
+    ppc_ptr_t<rex::system::X_FILE_NETWORK_OPEN_INFORMATION> file_info) {
+  std::string orig_path;
+  if (ReadObjectAttrPath(obj_attr, &orig_path)) {
+    const std::string redirected = MaybeRedirectHardStage(orig_path, /*is_file_open=*/false);
+    if (!redirected.empty()) {
+      ScopedGuestObjAttr temp_attr;
+      if (temp_attr.Create(obj_attr, redirected)) {
+        u32 status =
+            rex::kernel::xboxkrnl::NtQueryFullAttributesFile_entry(temp_attr.ptr(), file_info);
+        if (XSUCCEEDED(status)) {
+          return status;
+        }
+      }
+    }
+  }
+  return rex::kernel::xboxkrnl::NtQueryFullAttributesFile_entry(obj_attr, file_info);
+}
+
+u32 HookNtReadFile(u32 handle, u32 event_handle, mapped_void apc_routine, mapped_void apc_context,
+                   ppc_ptr_t<rex::system::X_IO_STATUS_BLOCK> io_status, mapped_void buffer,
+                   u32 buffer_length, mapped_u64 byte_offset) {
+  u32 status = rex::kernel::xboxkrnl::NtReadFile_entry(
+      handle, event_handle, apc_routine, apc_context, io_status, buffer, buffer_length,
+      byte_offset);
+  if (XSUCCEEDED(status) && buffer && buffer_length > 0u) {
+    int col_char_id = 0;
+    uint64_t read_off = 0u;
+    const uint32_t bytes_read =
+        (io_status && static_cast<uint32_t>(io_status->information) > 0u)
+            ? std::min<uint32_t>(buffer_length, static_cast<uint32_t>(io_status->information))
+            : buffer_length;
+    {
+      std::lock_guard lock(S().mutex);
+      auto it = S().col_handles.find(handle);
+      if (it != S().col_handles.end()) {
+        col_char_id = it->second.char_id;
+        if (byte_offset) {
+          const uint64_t req_off = static_cast<uint64_t>(byte_offset.value());
+          if (req_off < 0xFFFFFF00ull) {
+            it->second.offset = req_off;
+          }
+        }
+        read_off = it->second.offset;
+        it->second.offset += bytes_read;
+      }
+    }
+    if (col_char_id > 0 && bytes_read > 0u) {
+      harmony::extras::OnPlayerColRead(col_char_id, read_off,
+                                       static_cast<uint8_t*>(buffer.host_address()), bytes_read);
+    }
+  }
+  return status;
+}
+
+u32 HookNtWriteFile(u32 handle, u32 event_handle, u32 apc_routine, mapped_void apc_context,
+                    ppc_ptr_t<rex::system::X_IO_STATUS_BLOCK> io_status, mapped_void buffer,
+                    u32 buffer_length, mapped_u64 byte_offset) {
+  u32 status = rex::kernel::xboxkrnl::NtWriteFile_entry(
+      handle, event_handle, apc_routine, apc_context, io_status, buffer, buffer_length,
+      byte_offset);
+  if (XSUCCEEDED(status) && buffer && buffer_length >= kSaveDataSize) {
+    bool is_save = false;
+    {
+      std::lock_guard lock(S().mutex);
+      is_save = S().save_handles.count(handle) != 0;
+    }
+    if (is_save) {
+      HandleSaveWritten(static_cast<const uint8_t*>(buffer.host_address()), buffer_length);
+    }
+  }
+  return status;
+}
+
+u32 HookNtClose(u32 handle) {
+  {
+    std::lock_guard lock(S().mutex);
+    S().save_handles.erase(handle);
+    S().col_handles.erase(handle);
+  }
+  return rex::kernel::xboxkrnl::NtClose_entry(handle);
+}
+
+int PopCount11(uint32_t mask) {
+  int c = 0;
+  for (int i = 0; i < 11; ++i) {
+    if (mask & (1u << i)) ++c;
+  }
+  return c;
+}
+
+}  // namespace
+
+// ---- Public API ----------------------------------------------------------------
+
+void Init(const std::filesystem::path& user_data_root) {
+  std::lock_guard lock(S().mutex);
+  S().user_data_root = user_data_root;
+  S().progress_path = user_data_root / "mod_progress.toml";
+  LoadProgressLocked(S());
+  ScanExistingSaveOnDiskLocked(S());
+  S().selected_tier = ClampTierLocked(S(), S().selected_tier);
+  S().initialized = true;
+
+  // Prepare default built-in patch notes for the current version.
+  PatchNotesData notes;
+  notes.version = kCurrentModVersion;
+  notes.prev_version = S().last_seen_mod_version;
+  notes.notes = BuiltinPatchNotes();
+
+  // Check if update_mod.ps1 dropped a pending_update_notes.toml (covers BOTH exe & data-only updates!).
+  bool should_save = !std::filesystem::exists(S().progress_path);
+  std::error_code ec;
+  const auto pending_path = user_data_root / "pending_update_notes.toml";
+  bool loaded_from_updater = false;
+  if (!user_data_root.empty() && std::filesystem::exists(pending_path, ec)) {
+    try {
+      std::ifstream in(pending_path, std::ios::binary);
+      auto tbl = toml::parse(in, PathToUtf8Safe(pending_path));
+      if (auto v = tbl["version"].value<std::string>(); v && !v->empty()) {
+        notes.version = *v;
+      }
+      if (auto v = tbl["prev_version"].value<std::string>()) {
+        notes.prev_version = *v;
+      }
+      if (auto v = tbl["sync_hash"].value<std::string>()) {
+        notes.sync_hash = *v;
+      }
+      if (auto v = tbl["files_updated"].value<int64_t>()) {
+        notes.files_updated = static_cast<int>(*v);
+      }
+      if (auto* arr = tbl["notes"].as_array()) {
+        std::vector<std::string> parsed_notes;
+        for (const auto& elem : *arr) {
+          if (auto s = elem.value<std::string>(); s && !s->empty()) {
+            parsed_notes.push_back(*s);
+          }
+        }
+        if (!parsed_notes.empty()) {
+          notes.notes = std::move(parsed_notes);
+        }
+      }
+      loaded_from_updater = true;
+    } catch (const std::exception& err) {
+      REXLOG_WARN("[mod] failed to parse {}: {}", PathToUtf8Safe(pending_path), err.what());
+    }
+    std::filesystem::remove(pending_path, ec);
+  }
+
+  if (loaded_from_updater || S().last_seen_mod_version != notes.version) {
+    S().pending_startup_patch_notes = true;
+    S().last_seen_mod_version = notes.version;
+    should_save = true;
+  }
+  S().latest_patch_notes = std::move(notes);
+
+  if (should_save) {
+    SaveProgressLocked(S());
+  }
+}
+
+void LogStatus() {
+  std::lock_guard lock(S().mutex);
+  REXLOG_INFO(
+      "[mod] 4-Tier Expansion v{} active (root={}, tier={}, Hard+={}, Legend={}, FreePlay={}, "
+      "XP={}x, Gold={}x, LCK=+{}, Cha={}+{}, Sha={}, Soma=+{}, MP=+{}, Spd=+{}%, ChaDive={}, "
+      "InfMP={}, God={}, Dupe={}, BossSync={}, TechFPS={}, HUD={})",
+      kCurrentModVersion, PathToUtf8Safe(S().user_data_root), TierName(S().selected_tier),
+      S().hard_ch6_cleared ? "unlocked" : "locked",
+      (S().hardplus_ch6_cleared || S().hardplus_ch11_cleared) ? "unlocked" : "locked",
+      S().free_play_unlock_all ? "on" : "off", S().mastery_exp_mult, S().gold_mult, S().bonus_luck,
+      S().charlotte_absorb_guaranteed ? "100%" : (std::to_string(S().charlotte_absorb_mult) + "x"),
+      S().charlotte_absorb_copies,
+      S().shanoa_absorb_guaranteed ? "100%" : (std::to_string(S().shanoa_absorb_mult) + "x"),
+      S().soma_soul_bonus, S().bonus_mp_regen, S().bonus_move_speed,
+      S().charlotte_dive_kick ? "on" : "off", S().infinite_mana ? "on" : "off",
+      S().god_mode ? "on" : "off", S().chest_dupe_mode, S().boss_chest_sync_mode,
+      S().tech_fps_mode, S().show_tier_hud ? "on" : "off");
+}
+
+const char* TierName(HardTier tier) {
+  switch (tier) {
+    case HardTier::kHard: return "Hard";
+    case HardTier::kHardPlus: return "Hard+";
+    case HardTier::kLegend: return "Legend";
+  }
+  return "Hard";
+}
+
+const char* TierTag(HardTier tier) {
+  switch (tier) {
+    case HardTier::kHard: return "HARD (Tier 1)";
+    case HardTier::kHardPlus: return "HARD+ (Tier 2)";
+    case HardTier::kLegend: return "LEGEND (Tier 3)";
+  }
+  return "HARD (Tier 1)";
+}
+
+namespace {
+ModSettings LocalSettingsLocked(const State& s) {
+  ModSettings out;
+  out.tier = ClampTierLocked(s, s.selected_tier);
+  out.mastery_exp_mult = s.mastery_exp_mult;
+  out.gold_mult = s.gold_mult;
+  out.bonus_luck = s.bonus_luck;
+  out.charlotte_absorb_mult = s.charlotte_absorb_mult;
+  out.charlotte_absorb_guaranteed = s.charlotte_absorb_guaranteed;
+  out.charlotte_absorb_copies = s.charlotte_absorb_copies;
+  out.shanoa_absorb_mult = s.shanoa_absorb_mult;
+  out.shanoa_absorb_guaranteed = s.shanoa_absorb_guaranteed;
+  out.soma_soul_bonus = s.soma_soul_bonus;
+  out.bonus_mp_regen = s.bonus_mp_regen;
+  out.bonus_move_speed = s.bonus_move_speed;
+  out.charlotte_dive_kick = s.charlotte_dive_kick;
+  out.yoko_dive_kick = s.yoko_dive_kick;
+  out.underdog_speed = s.underdog_speed;
+  out.shanoa_glyph_fluidity = s.shanoa_glyph_fluidity;
+  out.jonathan_mastery_boost = s.jonathan_mastery_boost;
+  out.infinite_mana = s.infinite_mana;
+  out.god_mode = s.god_mode;
+  out.skeleton_revive_mode = s.skeleton_revive_mode;
+  out.skeleton_revive_kills = s.skeleton_revive_kills;
+  out.skeleton_revive_seconds = s.skeleton_revive_seconds;
+  out.bonus_water_of_life = s.bonus_water_of_life;
+  out.chest_dupe_mode = s.chest_dupe_mode;
+  out.boss_chest_sync_mode = s.boss_chest_sync_mode;
+  out.tech_fps_mode = s.tech_fps_mode;
+  return out;
+}
+
+bool SettingsEqual(const ModSettings& a, const ModSettings& b) {
+  return a.tier == b.tier && a.mastery_exp_mult == b.mastery_exp_mult &&
+         a.gold_mult == b.gold_mult && a.bonus_luck == b.bonus_luck &&
+         a.charlotte_absorb_mult == b.charlotte_absorb_mult &&
+         a.charlotte_absorb_guaranteed == b.charlotte_absorb_guaranteed &&
+         a.charlotte_absorb_copies == b.charlotte_absorb_copies &&
+         a.shanoa_absorb_mult == b.shanoa_absorb_mult &&
+         a.shanoa_absorb_guaranteed == b.shanoa_absorb_guaranteed &&
+         a.soma_soul_bonus == b.soma_soul_bonus && a.bonus_mp_regen == b.bonus_mp_regen &&
+         a.bonus_move_speed == b.bonus_move_speed &&
+         a.charlotte_dive_kick == b.charlotte_dive_kick &&
+         a.yoko_dive_kick == b.yoko_dive_kick && a.underdog_speed == b.underdog_speed &&
+         a.shanoa_glyph_fluidity == b.shanoa_glyph_fluidity &&
+         a.jonathan_mastery_boost == b.jonathan_mastery_boost &&
+         a.skeleton_revive_mode == b.skeleton_revive_mode &&
+         a.skeleton_revive_kills == b.skeleton_revive_kills &&
+         a.skeleton_revive_seconds == b.skeleton_revive_seconds &&
+         a.bonus_water_of_life == b.bonus_water_of_life &&
+         a.infinite_mana == b.infinite_mana && a.god_mode == b.god_mode &&
+         a.chest_dupe_mode == b.chest_dupe_mode &&
+         a.boss_chest_sync_mode == b.boss_chest_sync_mode && a.tech_fps_mode == b.tech_fps_mode;
+}
+
+const char* ChestDupeLabel(int mode) {
+  switch (mode) {
+    case 0: return "Off (Vanilla Ping)";
+    case 1: return "Classic (200ms)";
+    case 2: return "Generous (350ms)";
+    case 3: return "Always Share";
+    default: return "Classic (200ms)";
+  }
+}
+
+const char* BossChestSyncLabel(int mode) {
+  switch (mode) {
+    case 0: return "Off (Vanilla 1 Drop)";
+    case 1: return "Classic (250ms Sync)";
+    case 2: return "Generous (400ms Sync)";
+    default: return "Classic (250ms Sync)";
+  }
+}
+
+const char* TechFpsLabel(int mode) {
+  switch (mode) {
+    case 0: return "Off (Vanilla)";
+    case 1: return "Classic 60 FPS Feel";
+    case 2: return "30 FPS Glitch Feel";
+    default: return "Classic 60 FPS Feel";
+  }
+}
+
+const char* SkeletonReviveLabel(int mode) {
+  switch (mode) {
+    case 0: return "Off (Vanilla)";
+    case 1: return "Kill X Enemies";
+    case 2: return "Auto-Revive Timer";
+    case 3: return "Kill X or Timer";
+    default: return "Kill X Enemies";
+  }
+}
+
+std::string FormatQolSummary(const ModSettings& ms) {
+  std::string out = "XP " + std::to_string(ms.mastery_exp_mult) + "x";
+  if (ms.gold_mult > 1) out += " | Gold " + std::to_string(ms.gold_mult) + "x";
+  if (ms.bonus_mp_regen > 0) out += " | MP +" + std::to_string(ms.bonus_mp_regen);
+  if (ms.bonus_move_speed > 0) out += " | Spd +" + std::to_string(ms.bonus_move_speed) + "%";
+  if (ms.bonus_luck > 0) out += " | LCK +" + std::to_string(ms.bonus_luck);
+  out += " | Cha ";
+  out += ms.charlotte_absorb_guaranteed ? "100%" : (std::to_string(ms.charlotte_absorb_mult) + "x");
+  if (ms.charlotte_absorb_copies > 1) {
+    out += "(+" + std::to_string(ms.charlotte_absorb_copies) + ")";
+  }
+  if (ms.shanoa_absorb_guaranteed || ms.shanoa_absorb_mult > 1) {
+    out += " | Sha ";
+    out += ms.shanoa_absorb_guaranteed ? "100%" : (std::to_string(ms.shanoa_absorb_mult) + "x");
+  }
+  if (ms.soma_soul_bonus > 0) {
+    out += " | Soul +" + std::to_string(ms.soma_soul_bonus);
+  }
+  if (ms.chest_dupe_mode == 3) {
+    out += " | BlueShare";
+  } else if (ms.chest_dupe_mode == 2) {
+    out += " | Dupe 350ms";
+  } else if (ms.chest_dupe_mode == 1) {
+    out += " | Dupe 200ms";
+  }
+  if (ms.boss_chest_sync_mode == 2) {
+    out += " | BossSync 400ms";
+  } else if (ms.boss_chest_sync_mode == 1) {
+    out += " | BossSync 250ms";
+  }
+  if (ms.tech_fps_mode == 2) {
+    out += " | 30HzTech";
+  } else if (ms.tech_fps_mode == 1) {
+    out += " | 60HzTech";
+  }
+  if (ms.charlotte_dive_kick) {
+    out += " | ChaKick";
+  }
+  if (ms.yoko_dive_kick) {
+    out += " | YokoKick";
+  }
+  if (ms.underdog_speed > 0) {
+    out += " | Underdog +" + std::to_string(ms.underdog_speed) + "%";
+  }
+  if (ms.shanoa_glyph_fluidity) {
+    out += " | ShaFluid";
+  }
+  if (ms.jonathan_mastery_boost) {
+    out += " | Jon2x";
+  }
+  if (ms.skeleton_revive_mode == 1) {
+    out += " | SklRev(" + std::to_string(ms.skeleton_revive_kills) + "k)";
+  } else if (ms.skeleton_revive_mode == 2) {
+    out += " | SklRev(" + std::to_string(ms.skeleton_revive_seconds) + "s)";
+  } else if (ms.skeleton_revive_mode == 3) {
+    out += " | SklRev(" + std::to_string(ms.skeleton_revive_kills) + "k/" +
+           std::to_string(ms.skeleton_revive_seconds) + "s)";
+  }
+  if (ms.bonus_water_of_life > 0) {
+    out += " | WoL+" + std::to_string(ms.bonus_water_of_life);
+  }
+  if (ms.infinite_mana) {
+    out += " | InfMP";
+  }
+  if (ms.god_mode) {
+    out += " | GOD";
+  }
+  return out;
+}
+}  // namespace
+
+HardTier LocalTier() {
+  std::lock_guard lock(S().mutex);
+  return ClampTierLocked(S(), S().selected_tier);
+}
+
+ModSettings LocalSettings() {
+  std::lock_guard lock(S().mutex);
+  return LocalSettingsLocked(S());
+}
+
+std::vector<uint8_t> EncodeLocalModSettings() {
+  const ModSettings ms = LocalSettings();
+  uint8_t flags = 0u;
+  if (ms.charlotte_absorb_guaranteed) flags |= 0x01u;
+  if (ms.shanoa_absorb_guaranteed) flags |= 0x02u;
+  if (ms.charlotte_dive_kick) flags |= 0x04u;
+  if (ms.infinite_mana) flags |= 0x08u;
+  if (ms.god_mode) flags |= 0x10u;
+  if (ms.yoko_dive_kick) flags |= 0x20u;
+  if (ms.shanoa_glyph_fluidity) flags |= 0x40u;
+  if (ms.jonathan_mastery_boost) flags |= 0x80u;
+  return {
+      static_cast<uint8_t>(ms.tier),
+      7u,  // wire version 7: v6 + Shanoa Fluidity (0x40), Jonathan 2x (0x80), Skeleton Revive [16..19]
+      static_cast<uint8_t>(std::clamp(ms.mastery_exp_mult, 1, 10)),
+      static_cast<uint8_t>(std::clamp(ms.charlotte_absorb_mult, 1, 10)),
+      static_cast<uint8_t>(std::clamp(ms.charlotte_absorb_copies, 1, 9)),
+      flags,
+      static_cast<uint8_t>(std::clamp(ms.shanoa_absorb_mult, 1, 5)),
+      static_cast<uint8_t>(std::clamp(ms.soma_soul_bonus, 0, 3)),
+      static_cast<uint8_t>(std::clamp(ms.bonus_luck, 0, 50)),
+      static_cast<uint8_t>(std::clamp(ms.gold_mult, 1, 10)),
+      static_cast<uint8_t>(std::clamp(ms.bonus_mp_regen, 0, 5)),
+      static_cast<uint8_t>(std::clamp(ms.bonus_move_speed, 0, 35)),
+      static_cast<uint8_t>(std::clamp(ms.chest_dupe_mode, 0, 3)),
+      static_cast<uint8_t>(std::clamp(ms.tech_fps_mode, 0, 2)),
+      static_cast<uint8_t>(std::clamp(ms.boss_chest_sync_mode, 0, 2)),
+      static_cast<uint8_t>(std::clamp(ms.underdog_speed, 0, 30)),
+      static_cast<uint8_t>(std::clamp(ms.skeleton_revive_mode, 0, 3)),
+      static_cast<uint8_t>(std::clamp(ms.skeleton_revive_kills, 1, 20)),
+      static_cast<uint8_t>(std::clamp(ms.skeleton_revive_seconds, 10, 180)),
+      static_cast<uint8_t>(std::clamp(ms.bonus_water_of_life, 0, 3)),
+  };
+}
+
+bool DecodeModSettings(const std::vector<uint8_t>& payload, ModSettings* out) {
+  if (!out || payload.empty() || payload[0] > 2u) return false;
+  ModSettings ms;
+  ms.tier = static_cast<HardTier>(payload[0]);
+  if (payload.size() >= 6 && payload[1] >= 2u) {
+    ms.mastery_exp_mult = std::clamp<int>(payload[2], 1, 10);
+    ms.charlotte_absorb_mult = std::clamp<int>(payload[3], 1, 10);
+    ms.charlotte_absorb_copies = std::clamp<int>(payload[4], 1, 9);
+    ms.charlotte_absorb_guaranteed = (payload[5] & 0x01u) != 0;
+  }
+  if (payload.size() >= 12 && payload[1] >= 3u) {
+    ms.shanoa_absorb_guaranteed = (payload[5] & 0x02u) != 0;
+    ms.shanoa_absorb_mult = std::clamp<int>(payload[6], 1, 5);
+    ms.soma_soul_bonus = std::clamp<int>(payload[7], 0, 3);
+    ms.bonus_luck = std::clamp<int>(payload[8], 0, 50);
+    ms.gold_mult = std::clamp<int>(payload[9], 1, 10);
+    ms.bonus_mp_regen = std::clamp<int>(payload[10], 0, 5);
+    ms.bonus_move_speed = std::clamp<int>(payload[11], 0, 35);
+  }
+  if (payload.size() >= 14 && payload[1] >= 4u) {
+    ms.charlotte_dive_kick = (payload[5] & 0x04u) != 0;
+    ms.chest_dupe_mode = std::clamp<int>(payload[12], 0, 3);
+    ms.tech_fps_mode = std::clamp<int>(payload[13], 0, 2);
+  }
+  if (payload.size() >= 15 && payload[1] >= 5u) {
+    ms.boss_chest_sync_mode = std::clamp<int>(payload[14], 0, 2);
+    ms.infinite_mana = (payload[5] & 0x08u) != 0;
+    ms.god_mode = (payload[5] & 0x10u) != 0;
+  }
+  // v6/v7 fields: pre-v3 hosts stay vanilla on v3-only rules.
+  ms.yoko_dive_kick = false;
+  ms.underdog_speed = 0;
+  ms.shanoa_glyph_fluidity = false;
+  ms.jonathan_mastery_boost = false;
+  ms.skeleton_revive_mode = 0;
+  ms.skeleton_revive_kills = 5;
+  ms.skeleton_revive_seconds = 45;
+  ms.bonus_water_of_life = 0;
+  if (payload.size() >= 16 && payload[1] >= 6u) {
+    ms.yoko_dive_kick = (payload[5] & 0x20u) != 0;
+    ms.underdog_speed = std::clamp<int>(payload[15], 0, 30);
+  }
+  if (payload.size() >= 20 && payload[1] >= 7u) {
+    ms.shanoa_glyph_fluidity = (payload[5] & 0x40u) != 0;
+    ms.jonathan_mastery_boost = (payload[5] & 0x80u) != 0;
+    ms.skeleton_revive_mode = std::clamp<int>(payload[16], 0, 3);
+    ms.skeleton_revive_kills = std::clamp<int>(payload[17], 1, 20);
+    ms.skeleton_revive_seconds = std::clamp<int>(payload[18], 10, 180);
+    ms.bonus_water_of_life = std::clamp<int>(payload[19], 0, 3);
+  }
+  *out = ms;
+  return true;
+}
+
+HardTier EffectiveTier() {
+  std::lock_guard lock(S().mutex);
+  if (S().host_override.has_value()) {
+    return S().host_override->tier;
+  }
+  return ClampTierLocked(S(), S().selected_tier);
+}
+
+ModSettings EffectiveSettings() {
+  std::lock_guard lock(S().mutex);
+  if (S().host_override.has_value()) {
+    return *S().host_override;
+  }
+  return LocalSettingsLocked(S());
+}
+
+bool IsHardUnlockedInSave() {
+  std::lock_guard lock(S().mutex);
+  return S().hard_unlocked_in_save;
+}
+
+bool IsHardPlusUnlocked() {
+  std::lock_guard lock(S().mutex);
+  return S().hard_ch6_cleared;
+}
+
+bool IsLegendUnlocked() {
+  std::lock_guard lock(S().mutex);
+  return S().hardplus_ch6_cleared || S().hardplus_ch11_cleared;
+}
+
+bool IsTierSelectable(HardTier tier) {
+  std::lock_guard lock(S().mutex);
+  if (S().free_play_unlock_all) return true;
+  if (tier == HardTier::kHard) return true;
+  if (tier == HardTier::kHardPlus) return S().hard_ch6_cleared;
+  if (tier == HardTier::kLegend) return S().hardplus_ch6_cleared || S().hardplus_ch11_cleared;
+  return false;
+}
+
+bool FreePlayUnlockAll() {
+  std::lock_guard lock(S().mutex);
+  return S().free_play_unlock_all;
+}
+
+void SetFreePlayUnlockAll(bool enabled) {
+  std::lock_guard lock(S().mutex);
+  S().free_play_unlock_all = enabled;
+  if (!enabled) {
+    S().selected_tier = ClampTierLocked(S(), S().selected_tier);
+  }
+  SaveProgressLocked(S());
+}
+
+void SetSelectedTier(HardTier tier) {
+  HardTier applied = HardTier::kHard;
+  {
+    std::lock_guard lock(S().mutex);
+    S().selected_tier = ClampTierLocked(S(), tier);
+    applied = S().selected_tier;
+    SaveProgressLocked(S());
+  }
+  REXLOG_INFO("[mod] Active Hard tier set to {}", TierName(applied));
+}
+
+int MasteryExpMultiplier() {
+  std::lock_guard lock(S().mutex);
+  return S().mastery_exp_mult;
+}
+
+void SetMasteryExpMultiplier(int mult) {
+  const int clamped = std::clamp(mult, 1, 10);
+  {
+    std::lock_guard lock(S().mutex);
+    if (S().mastery_exp_mult == clamped) return;
+    S().mastery_exp_mult = clamped;
+    SaveProgressLocked(S());
+  }
+  REXLOG_INFO("[mod] Subweapon / Spell Mastery XP rate set to {}x", clamped);
+}
+
+int GoldMultiplier() {
+  std::lock_guard lock(S().mutex);
+  return S().gold_mult;
+}
+
+void SetGoldMultiplier(int mult) {
+  const int clamped = std::clamp(mult, 1, 10);
+  {
+    std::lock_guard lock(S().mutex);
+    if (S().gold_mult == clamped) return;
+    S().gold_mult = clamped;
+    SaveProgressLocked(S());
+  }
+  REXLOG_INFO("[mod] Gold earned multiplier set to {}x", clamped);
+}
+
+int BonusLuck() {
+  std::lock_guard lock(S().mutex);
+  return S().bonus_luck;
+}
+
+void SetBonusLuck(int luck) {
+  const int clamped = std::clamp(luck, 0, 50);
+  {
+    std::lock_guard lock(S().mutex);
+    if (S().bonus_luck == clamped) return;
+    S().bonus_luck = clamped;
+    SaveProgressLocked(S());
+  }
+  REXLOG_INFO("[mod] Global Bonus Luck set to +{}", clamped);
+}
+
+int CharlotteAbsorbMultiplier() {
+  std::lock_guard lock(S().mutex);
+  return S().charlotte_absorb_mult;
+}
+
+void SetCharlotteAbsorbMultiplier(int mult) {
+  const int clamped = std::clamp(mult, 1, 10);
+  {
+    std::lock_guard lock(S().mutex);
+    if (S().charlotte_absorb_mult == clamped) return;
+    S().charlotte_absorb_mult = clamped;
+    SaveProgressLocked(S());
+  }
+  REXLOG_INFO("[mod] Charlotte spell absorb chance set to {}x", clamped);
+}
+
+bool CharlotteAbsorbGuaranteed() {
+  std::lock_guard lock(S().mutex);
+  return S().charlotte_absorb_guaranteed;
+}
+
+void SetCharlotteAbsorbGuaranteed(bool guaranteed) {
+  {
+    std::lock_guard lock(S().mutex);
+    if (S().charlotte_absorb_guaranteed == guaranteed) return;
+    S().charlotte_absorb_guaranteed = guaranteed;
+    SaveProgressLocked(S());
+  }
+  REXLOG_INFO("[mod] Charlotte guaranteed spell absorb set to {}", guaranteed ? "ON" : "OFF");
+}
+
+int CharlotteAbsorbCopies() {
+  std::lock_guard lock(S().mutex);
+  return S().charlotte_absorb_copies;
+}
+
+void SetCharlotteAbsorbCopies(int copies) {
+  const int clamped = std::clamp(copies, 1, 9);
+  {
+    std::lock_guard lock(S().mutex);
+    if (S().charlotte_absorb_copies == clamped) return;
+    S().charlotte_absorb_copies = clamped;
+    SaveProgressLocked(S());
+  }
+  REXLOG_INFO("[mod] Charlotte copies per absorb set to +{}", clamped);
+}
+
+int ShanoaAbsorbMultiplier() {
+  std::lock_guard lock(S().mutex);
+  return S().shanoa_absorb_mult;
+}
+
+void SetShanoaAbsorbMultiplier(int mult) {
+  const int clamped = std::clamp(mult, 1, 5);
+  {
+    std::lock_guard lock(S().mutex);
+    if (S().shanoa_absorb_mult == clamped) return;
+    S().shanoa_absorb_mult = clamped;
+    SaveProgressLocked(S());
+  }
+  REXLOG_INFO("[mod] Shanoa glyph absorb multiplier set to {}x", clamped);
+}
+
+bool ShanoaAbsorbGuaranteed() {
+  std::lock_guard lock(S().mutex);
+  return S().shanoa_absorb_guaranteed;
+}
+
+void SetShanoaAbsorbGuaranteed(bool guaranteed) {
+  {
+    std::lock_guard lock(S().mutex);
+    if (S().shanoa_absorb_guaranteed == guaranteed) return;
+    S().shanoa_absorb_guaranteed = guaranteed;
+    SaveProgressLocked(S());
+  }
+  REXLOG_INFO("[mod] Shanoa guaranteed glyph absorb set to {}", guaranteed ? "ON" : "OFF");
+}
+
+int SomaSoulBonus() {
+  std::lock_guard lock(S().mutex);
+  return S().soma_soul_bonus;
+}
+
+void SetSomaSoulBonus(int stacks) {
+  const int clamped = std::clamp(stacks, 0, 3);
+  {
+    std::lock_guard lock(S().mutex);
+    if (S().soma_soul_bonus == clamped) return;
+    S().soma_soul_bonus = clamped;
+    SaveProgressLocked(S());
+  }
+  REXLOG_INFO("[mod] Soma mob soul boost set to +{} Soul Eater stack(s)", clamped);
+}
+
+int BonusMpRegen() {
+  std::lock_guard lock(S().mutex);
+  return S().bonus_mp_regen;
+}
+
+void SetBonusMpRegen(int tiers) {
+  const int clamped = std::clamp(tiers, 0, 5);
+  {
+    std::lock_guard lock(S().mutex);
+    if (S().bonus_mp_regen == clamped) return;
+    S().bonus_mp_regen = clamped;
+    SaveProgressLocked(S());
+  }
+  REXLOG_INFO("[mod] Global Bonus MP Recovery set to +{} tier(s)", clamped);
+}
+
+int BonusMoveSpeed() {
+  std::lock_guard lock(S().mutex);
+  return S().bonus_move_speed;
+}
+
+void SetBonusMoveSpeed(int speed_pct) {
+  const int clamped = std::clamp(speed_pct, 0, 35);
+  {
+    std::lock_guard lock(S().mutex);
+    if (S().bonus_move_speed == clamped) return;
+    S().bonus_move_speed = clamped;
+    SaveProgressLocked(S());
+  }
+  REXLOG_INFO("[mod] Global Bonus Move Speed set to +{}%", clamped);
+}
+
+bool CharlotteDiveKick() {
+  std::lock_guard lock(S().mutex);
+  return S().charlotte_dive_kick;
+}
+
+void SetCharlotteDiveKick(bool enabled) {
+  {
+    std::lock_guard lock(S().mutex);
+    if (S().charlotte_dive_kick == enabled) return;
+    S().charlotte_dive_kick = enabled;
+    SaveProgressLocked(S());
+  }
+  REXLOG_INFO("[mod] Charlotte Dive Kick set to {}", enabled ? "ON" : "OFF");
+}
+
+bool YokoDiveKick() {
+  std::lock_guard lock(S().mutex);
+  return S().yoko_dive_kick;
+}
+
+void SetYokoDiveKick(bool enabled) {
+  {
+    std::lock_guard lock(S().mutex);
+    if (S().yoko_dive_kick == enabled) return;
+    S().yoko_dive_kick = enabled;
+    SaveProgressLocked(S());
+  }
+  REXLOG_INFO("[mod] Yoko Dive Kick set to {}", enabled ? "ON" : "OFF");
+}
+
+int UnderdogSpeed() {
+  std::lock_guard lock(S().mutex);
+  return S().underdog_speed;
+}
+
+void SetUnderdogSpeed(int speed_pct) {
+  const int clamped = std::clamp(speed_pct, 0, 30);
+  {
+    std::lock_guard lock(S().mutex);
+    if (S().underdog_speed == clamped) return;
+    S().underdog_speed = clamped;
+    SaveProgressLocked(S());
+  }
+  REXLOG_INFO("[mod] Underdog Kit move speed (Yoko/Simon/Fuma) set to +{}%", clamped);
+}
+
+bool ShanoaGlyphFluidity() {
+  std::lock_guard lock(S().mutex);
+  return S().shanoa_glyph_fluidity;
+}
+
+void SetShanoaGlyphFluidity(bool enabled) {
+  {
+    std::lock_guard lock(S().mutex);
+    if (S().shanoa_glyph_fluidity == enabled) return;
+    S().shanoa_glyph_fluidity = enabled;
+    SaveProgressLocked(S());
+  }
+  REXLOG_INFO("[mod] Shanoa Glyph Fluidity set to {}", enabled ? "ON" : "OFF");
+}
+
+bool JonathanMasteryBoost() {
+  std::lock_guard lock(S().mutex);
+  return S().jonathan_mastery_boost;
+}
+
+void SetJonathanMasteryBoost(bool enabled) {
+  {
+    std::lock_guard lock(S().mutex);
+    if (S().jonathan_mastery_boost == enabled) return;
+    S().jonathan_mastery_boost = enabled;
+    SaveProgressLocked(S());
+  }
+  REXLOG_INFO("[mod] Jonathan 2x Subweapon Mastery Boost set to {}", enabled ? "ON" : "OFF");
+}
+
+int SkeletonReviveMode() {
+  std::lock_guard lock(S().mutex);
+  return S().skeleton_revive_mode;
+}
+
+void SetSkeletonReviveMode(int mode) {
+  const int clamped = std::clamp(mode, 0, 3);
+  {
+    std::lock_guard lock(S().mutex);
+    if (S().skeleton_revive_mode == clamped) return;
+    S().skeleton_revive_mode = clamped;
+    SaveProgressLocked(S());
+  }
+  REXLOG_INFO("[mod] Skeleton Self-Revive mode set to {} ({})", clamped,
+              SkeletonReviveLabel(clamped));
+}
+
+int SkeletonReviveKills() {
+  std::lock_guard lock(S().mutex);
+  return S().skeleton_revive_kills;
+}
+
+void SetSkeletonReviveKills(int kills) {
+  const int clamped = std::clamp(kills, 1, 20);
+  {
+    std::lock_guard lock(S().mutex);
+    if (S().skeleton_revive_kills == clamped) return;
+    S().skeleton_revive_kills = clamped;
+    SaveProgressLocked(S());
+  }
+  REXLOG_INFO("[mod] Skeleton Self-Revive kill target set to {}", clamped);
+}
+
+int SkeletonReviveSeconds() {
+  std::lock_guard lock(S().mutex);
+  return S().skeleton_revive_seconds;
+}
+
+void SetSkeletonReviveSeconds(int seconds) {
+  const int clamped = std::clamp(seconds, 10, 180);
+  {
+    std::lock_guard lock(S().mutex);
+    if (S().skeleton_revive_seconds == clamped) return;
+    S().skeleton_revive_seconds = clamped;
+    SaveProgressLocked(S());
+  }
+  REXLOG_INFO("[mod] Skeleton Auto-Revive timer set to {}s", clamped);
+}
+
+int BonusWaterOfLife() {
+  std::lock_guard lock(S().mutex);
+  return S().bonus_water_of_life;
+}
+
+void SetBonusWaterOfLife(int charges) {
+  const int clamped = std::clamp(charges, 0, 3);
+  {
+    std::lock_guard lock(S().mutex);
+    if (S().bonus_water_of_life == clamped) return;
+    S().bonus_water_of_life = clamped;
+    SaveProgressLocked(S());
+  }
+  REXLOG_INFO("[mod] Bonus Water of Life charges set to +{}", clamped);
+}
+
+bool InfiniteMana() {
+  std::lock_guard lock(S().mutex);
+  return S().infinite_mana;
+}
+
+void SetInfiniteMana(bool enabled) {
+  {
+    std::lock_guard lock(S().mutex);
+    if (S().infinite_mana == enabled) return;
+    S().infinite_mana = enabled;
+    SaveProgressLocked(S());
+  }
+  REXLOG_INFO("[mod] Infinite Mana set to {}", enabled ? "ON" : "OFF");
+}
+
+bool GodMode() {
+  std::lock_guard lock(S().mutex);
+  return S().god_mode;
+}
+
+void SetGodMode(bool enabled) {
+  {
+    std::lock_guard lock(S().mutex);
+    if (S().god_mode == enabled) return;
+    S().god_mode = enabled;
+    SaveProgressLocked(S());
+  }
+  REXLOG_INFO("[mod] God Mode set to {}", enabled ? "ON" : "OFF");
+}
+
+int ChestDupeMode() {
+  std::lock_guard lock(S().mutex);
+  return S().chest_dupe_mode;
+}
+
+void SetChestDupeMode(int mode) {
+  const int clamped = std::clamp(mode, 0, 3);
+  {
+    std::lock_guard lock(S().mutex);
+    if (S().chest_dupe_mode == clamped) return;
+    S().chest_dupe_mode = clamped;
+    SaveProgressLocked(S());
+  }
+  REXLOG_INFO("[mod] Co-op Blue Chest Dupe mode set to {} ({})", clamped, ChestDupeLabel(clamped));
+}
+
+int BossChestSyncMode() {
+  std::lock_guard lock(S().mutex);
+  return S().boss_chest_sync_mode;
+}
+
+void SetBossChestSyncMode(int mode) {
+  const int clamped = std::clamp(mode, 0, 2);
+  {
+    std::lock_guard lock(S().mutex);
+    if (S().boss_chest_sync_mode == clamped) return;
+    S().boss_chest_sync_mode = clamped;
+    SaveProgressLocked(S());
+  }
+  REXLOG_INFO("[mod] Co-op Boss Chest Sync Bonus set to {} ({})", clamped,
+              BossChestSyncLabel(clamped));
+}
+
+int TechFpsMode() {
+  std::lock_guard lock(S().mutex);
+  return S().tech_fps_mode;
+}
+
+void SetTechFpsMode(int mode) {
+  const int clamped = std::clamp(mode, 0, 2);
+  {
+    std::lock_guard lock(S().mutex);
+    if (S().tech_fps_mode == clamped) return;
+    S().tech_fps_mode = clamped;
+    SaveProgressLocked(S());
+  }
+  REXLOG_INFO("[mod] High-FPS Tech Consistency set to {} ({})", clamped, TechFpsLabel(clamped));
+}
+
+void ResetQolDefaults() {
+  {
+    std::lock_guard lock(S().mutex);
+    S().mastery_exp_mult = 7;
+    S().gold_mult = 2;
+    S().bonus_luck = 0;
+    S().charlotte_absorb_mult = 5;
+    S().charlotte_absorb_guaranteed = false;
+    S().charlotte_absorb_copies = 1;
+    S().shanoa_absorb_mult = 2;
+    S().shanoa_absorb_guaranteed = false;
+    S().soma_soul_bonus = 0;
+    S().bonus_mp_regen = 1;
+    S().bonus_move_speed = 0;
+    S().charlotte_dive_kick = true;
+    S().yoko_dive_kick = true;
+    S().underdog_speed = 10;
+    S().shanoa_glyph_fluidity = true;
+    S().jonathan_mastery_boost = true;
+    S().skeleton_revive_mode = 1;
+    S().skeleton_revive_kills = 5;
+    S().skeleton_revive_seconds = 45;
+    S().bonus_water_of_life = 0;
+    S().infinite_mana = false;
+    S().god_mode = false;
+    S().chest_dupe_mode = 1;
+    S().boss_chest_sync_mode = 1;
+    S().tech_fps_mode = 1;
+    SaveProgressLocked(S());
+  }
+  REXLOG_INFO(
+      "[mod] QoL sliders reset to v3.0.0 defaults (XP=7x, Gold=2x, LCK=+0, Cha=5x +1, Sha=2x, "
+      "Soma=+0, MP=+1, Spd=+0%, ChaKick=ON, YokoKick=ON, Underdog=+10%, ShaFluid=ON, Jon2x=ON, "
+      "SklRev=Kill 5, WoL=+0, InfMP=OFF, God=OFF, Dupe=Classic, BossSync=Classic, TechFPS=60Hz)");
+}
+
+int EffectiveMasteryExpMultiplier() {
+  std::lock_guard lock(S().mutex);
+  return S().host_override.has_value() ? S().host_override->mastery_exp_mult : S().mastery_exp_mult;
+}
+
+int EffectiveGoldMultiplier() {
+  std::lock_guard lock(S().mutex);
+  return S().host_override.has_value() ? S().host_override->gold_mult : S().gold_mult;
+}
+
+int EffectiveBonusLuck() {
+  std::lock_guard lock(S().mutex);
+  return S().host_override.has_value() ? S().host_override->bonus_luck : S().bonus_luck;
+}
+
+int EffectiveCharlotteAbsorbMultiplier() {
+  std::lock_guard lock(S().mutex);
+  return S().host_override.has_value() ? S().host_override->charlotte_absorb_mult
+                                       : S().charlotte_absorb_mult;
+}
+
+bool EffectiveCharlotteAbsorbGuaranteed() {
+  std::lock_guard lock(S().mutex);
+  return S().host_override.has_value() ? S().host_override->charlotte_absorb_guaranteed
+                                       : S().charlotte_absorb_guaranteed;
+}
+
+int EffectiveCharlotteAbsorbCopies() {
+  std::lock_guard lock(S().mutex);
+  return S().host_override.has_value() ? S().host_override->charlotte_absorb_copies
+                                       : S().charlotte_absorb_copies;
+}
+
+int EffectiveShanoaAbsorbMultiplier() {
+  std::lock_guard lock(S().mutex);
+  return S().host_override.has_value() ? S().host_override->shanoa_absorb_mult
+                                       : S().shanoa_absorb_mult;
+}
+
+bool EffectiveShanoaAbsorbGuaranteed() {
+  std::lock_guard lock(S().mutex);
+  return S().host_override.has_value() ? S().host_override->shanoa_absorb_guaranteed
+                                       : S().shanoa_absorb_guaranteed;
+}
+
+int EffectiveSomaSoulBonus() {
+  std::lock_guard lock(S().mutex);
+  return S().host_override.has_value() ? S().host_override->soma_soul_bonus : S().soma_soul_bonus;
+}
+
+int EffectiveBonusMpRegen() {
+  std::lock_guard lock(S().mutex);
+  return S().host_override.has_value() ? S().host_override->bonus_mp_regen : S().bonus_mp_regen;
+}
+
+int EffectiveBonusMoveSpeed() {
+  std::lock_guard lock(S().mutex);
+  return S().host_override.has_value() ? S().host_override->bonus_move_speed : S().bonus_move_speed;
+}
+
+bool EffectiveCharlotteDiveKick() {
+  std::lock_guard lock(S().mutex);
+  return S().host_override.has_value() ? S().host_override->charlotte_dive_kick
+                                       : S().charlotte_dive_kick;
+}
+
+bool EffectiveYokoDiveKick() {
+  std::lock_guard lock(S().mutex);
+  return S().host_override.has_value() ? S().host_override->yoko_dive_kick : S().yoko_dive_kick;
+}
+
+int EffectiveUnderdogSpeed() {
+  std::lock_guard lock(S().mutex);
+  return S().host_override.has_value() ? S().host_override->underdog_speed : S().underdog_speed;
+}
+
+bool EffectiveShanoaGlyphFluidity() {
+  std::lock_guard lock(S().mutex);
+  return S().host_override.has_value() ? S().host_override->shanoa_glyph_fluidity
+                                       : S().shanoa_glyph_fluidity;
+}
+
+bool EffectiveJonathanMasteryBoost() {
+  std::lock_guard lock(S().mutex);
+  return S().host_override.has_value() ? S().host_override->jonathan_mastery_boost
+                                       : S().jonathan_mastery_boost;
+}
+
+int EffectiveSkeletonReviveMode() {
+  std::lock_guard lock(S().mutex);
+  return S().host_override.has_value() ? S().host_override->skeleton_revive_mode
+                                       : S().skeleton_revive_mode;
+}
+
+int EffectiveSkeletonReviveKills() {
+  std::lock_guard lock(S().mutex);
+  return S().host_override.has_value() ? S().host_override->skeleton_revive_kills
+                                       : S().skeleton_revive_kills;
+}
+
+int EffectiveSkeletonReviveSeconds() {
+  std::lock_guard lock(S().mutex);
+  return S().host_override.has_value() ? S().host_override->skeleton_revive_seconds
+                                       : S().skeleton_revive_seconds;
+}
+
+int EffectiveBonusWaterOfLife() {
+  std::lock_guard lock(S().mutex);
+  return S().host_override.has_value() ? S().host_override->bonus_water_of_life
+                                       : S().bonus_water_of_life;
+}
+
+bool EffectiveInfiniteMana() {
+  std::lock_guard lock(S().mutex);
+  return S().host_override.has_value() ? S().host_override->infinite_mana : S().infinite_mana;
+}
+
+bool EffectiveGodMode() {
+  std::lock_guard lock(S().mutex);
+  return S().host_override.has_value() ? S().host_override->god_mode : S().god_mode;
+}
+
+int EffectiveChestDupeMode() {
+  std::lock_guard lock(S().mutex);
+  return S().host_override.has_value() ? S().host_override->chest_dupe_mode : S().chest_dupe_mode;
+}
+
+int EffectiveBossChestSyncMode() {
+  std::lock_guard lock(S().mutex);
+  return S().host_override.has_value() ? S().host_override->boss_chest_sync_mode
+                                       : S().boss_chest_sync_mode;
+}
+
+int EffectiveTechFpsMode() {
+  std::lock_guard lock(S().mutex);
+  return S().host_override.has_value() ? S().host_override->tech_fps_mode : S().tech_fps_mode;
+}
+
+bool ShowTierHud() {
+  std::lock_guard lock(S().mutex);
+  return S().show_tier_hud;
+}
+
+void SetShowTierHud(bool show) {
+  std::lock_guard lock(S().mutex);
+  S().show_tier_hud = show;
+  SaveProgressLocked(S());
+}
+
+void SetHostOverride(const ModSettings& settings, std::string host_name) {
+  bool changed = false;
+  std::string display_host;
+  {
+    std::lock_guard lock(S().mutex);
+    changed = !S().host_override.has_value() || !SettingsEqual(*S().host_override, settings);
+    S().host_override = settings;
+    if (!host_name.empty()) S().host_name = std::move(host_name);
+    display_host = S().host_name;
+  }
+  if (changed) {
+    std::string msg = "Synced to Host";
+    if (!display_host.empty()) msg += " (" + display_host + ")";
+    msg += ": ";
+    msg += TierName(settings.tier);
+    msg += " | ";
+    msg += FormatQolSummary(settings);
+    REXLOG_INFO("[mod] {}", msg);
+    harmony::notice::Post(std::move(msg), 6.0);
+  }
+}
+
+void ClearHostOverride() {
+  bool had = false;
+  {
+    std::lock_guard lock(S().mutex);
+    had = S().host_override.has_value();
+    S().host_override.reset();
+    S().host_name.clear();
+  }
+  if (had) {
+    REXLOG_INFO("[mod] Left co-op session; restored local tier ({})", TierName(LocalTier()));
+  }
+}
+
+std::optional<HardTier> HostOverrideTier() {
+  std::lock_guard lock(S().mutex);
+  if (!S().host_override.has_value()) return std::nullopt;
+  return S().host_override->tier;
+}
+
+std::optional<ModSettings> HostOverrideSettings() {
+  std::lock_guard lock(S().mutex);
+  return S().host_override;
+}
+
+std::string HostOverrideHostName() {
+  std::lock_guard lock(S().mutex);
+  return S().host_name;
+}
+
+int HardPlusClearedCount() {
+  std::lock_guard lock(S().mutex);
+  return PopCount11(S().hardplus_mask);
+}
+
+int LegendClearedCount() {
+  std::lock_guard lock(S().mutex);
+  return PopCount11(S().legend_mask);
+}
+
+uint32_t HardPlusClearedMask() {
+  std::lock_guard lock(S().mutex);
+  return S().hardplus_mask;
+}
+
+uint32_t LegendClearedMask() {
+  std::lock_guard lock(S().mutex);
+  return S().legend_mask;
+}
+
+int ActiveChapter() {
+  std::lock_guard lock(S().mutex);
+  return S().active_chapter;
+}
+
+bool InGameIsHard() {
+  return ReadInGameIsHard();
+}
+
+// ---- Unintrusive Post-Update Patch Notes Popup (F9) ----------------------------
+
+namespace {
+
+class PatchNotesDialog;
+
+std::mutex g_patch_ui_mutex;
+rex::ui::ImGuiDrawer* g_patch_drawer = nullptr;
+rex::ui::WindowedAppContext* g_patch_app_ctx = nullptr;
+PatchNotesDialog* g_patch_dialog = nullptr;  // UI thread only
+
+constexpr double kPatchNotesDurationSec = 24.0;
+constexpr double kPatchNotesFadeSec = 2.0;
+
+class PatchNotesDialog final : public rex::ui::ImGuiDialog {
+ public:
+  PatchNotesDialog(rex::ui::ImGuiDrawer* drawer, PatchNotesData data, double duration_sec)
+      : ImGuiDialog(drawer),
+        data_(std::move(data)),
+        shown_at_(std::chrono::steady_clock::now()),
+        duration_sec_(duration_sec) {}
+
+  // Never steal mouse, keyboard, or controller focus from the game!
+  bool WantsMouse() const override { return false; }
+  void Dismiss() { Close(); }
+
+ protected:
+  void OnDraw(ImGuiIO& io) override {
+    const double elapsed =
+        std::chrono::duration<double>(std::chrono::steady_clock::now() - shown_at_).count();
+    if (elapsed >= duration_sec_) {
+      Close();
+      return;
+    }
+
+    const double remaining = std::max(0.0, duration_sec_ - elapsed);
+    const float alpha =
+        remaining < kPatchNotesFadeSec ? static_cast<float>(remaining / kPatchNotesFadeSec) : 1.0f;
+
+    ImGui::SetNextWindowPos(ImVec2(io.DisplaySize.x - 14.0f, io.DisplaySize.y - 14.0f),
+                            ImGuiCond_Always, ImVec2(1.0f, 1.0f));
+    ImGui::SetNextWindowSizeConstraints(ImVec2(390.0f, 0.0f), ImVec2(455.0f, 360.0f));
+    ImGui::SetNextWindowBgAlpha(0.84f * alpha);
+
+    ImGui::PushStyleVar(ImGuiStyleVar_Alpha, alpha);
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 6.0f);
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(12.0f, 10.0f));
+    ImGui::PushStyleColor(ImGuiCol_Border, ImVec4(0.92f, 0.76f, 0.34f, 0.85f));
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 1.5f);
+
+    constexpr ImGuiWindowFlags kFlags =
+        ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_AlwaysAutoResize |
+        ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoFocusOnAppearing |
+        ImGuiWindowFlags_NoNav | ImGuiWindowFlags_NoInputs;
+
+    if (ImGui::Begin("##harmony_mod_patch_notes", nullptr, kFlags)) {
+      std::string header = "Expansion Mod Updated -> v" + data_.version;
+      if (!data_.prev_version.empty() && data_.prev_version != data_.version) {
+        header = "Expansion Mod Updated (v" + data_.prev_version + " -> v" + data_.version + ")";
+      }
+      ImGui::TextColored(ImVec4(0.98f, 0.84f, 0.38f, 1.0f), "%s", header.c_str());
+
+      if (!data_.sync_hash.empty()) {
+        ImGui::TextColored(ImVec4(0.55f, 0.92f, 0.65f, 0.95f),
+                           "Auto-update installed & verified (%d file%s | Sync: %s)",
+                           data_.files_updated, data_.files_updated == 1 ? "" : "s",
+                           data_.sync_hash.c_str());
+      } else {
+        ImGui::TextColored(ImVec4(0.55f, 0.92f, 0.65f, 0.95f),
+                           "Installed & ready for co-op (Build 2.04-ExMod%s)", kCurrentModVersion);
+      }
+
+      ImGui::Separator();
+      ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + 425.0f);
+      for (const auto& line : data_.notes) {
+        ImGui::BulletText("%s", line.c_str());
+      }
+      ImGui::PopTextWrapPos();
+
+      ImGui::Spacing();
+      // Subtle gold countdown bar showing auto-dismiss progress.
+      const float frac = static_cast<float>(std::clamp(remaining / duration_sec_, 0.0, 1.0));
+      ImGui::PushStyleColor(ImGuiCol_PlotHistogram, ImVec4(0.92f, 0.76f, 0.34f, 0.85f));
+      ImGui::PushStyleColor(ImGuiCol_FrameBg, ImVec4(0.18f, 0.18f, 0.20f, 0.65f));
+      ImGui::ProgressBar(frac, ImVec2(-1.0f, 3.0f), "");
+      ImGui::PopStyleColor(2);
+
+      ImGui::TextDisabled("Auto-closes in %ds  |  F9 to dismiss  |  F6 > Expansion",
+                          static_cast<int>(std::ceil(remaining)));
+    }
+    ImGui::End();
+
+    ImGui::PopStyleVar(4);
+    ImGui::PopStyleColor(1);
+  }
+
+  void OnClose() override {
+    if (g_patch_dialog == this) {
+      g_patch_dialog = nullptr;
+    }
+  }
+
+ private:
+  PatchNotesData data_;
+  std::chrono::steady_clock::time_point shown_at_;
+  double duration_sec_ = kPatchNotesDurationSec;
+};
+
+void OpenPatchNotesOnUiThread() {
+  PatchNotesData data;
+  rex::ui::ImGuiDrawer* drawer = nullptr;
+  {
+    std::lock_guard lock(g_patch_ui_mutex);
+    drawer = g_patch_drawer;
+  }
+  if (!drawer) return;
+  if (g_patch_dialog) {
+    g_patch_dialog->Dismiss();
+    g_patch_dialog = nullptr;
+  }
+  {
+    std::lock_guard lock(S().mutex);
+    data = S().latest_patch_notes;
+  }
+  if (data.version.empty()) data.version = kCurrentModVersion;
+  if (data.notes.empty()) data.notes = BuiltinPatchNotes();
+  g_patch_dialog = new PatchNotesDialog(drawer, std::move(data), kPatchNotesDurationSec);
+}
+
+void TogglePatchNotesOnUiThread() {
+  if (g_patch_dialog) {
+    g_patch_dialog->Dismiss();
+    g_patch_dialog = nullptr;
+    return;
+  }
+  OpenPatchNotesOnUiThread();
+}
+
+}  // namespace
+
+void InitPatchNotesUi(rex::ui::ImGuiDrawer* drawer, rex::ui::WindowedAppContext* app_context) {
+  std::lock_guard lock(g_patch_ui_mutex);
+  g_patch_drawer = drawer;
+  g_patch_app_ctx = app_context;
+}
+
+void ShutdownPatchNotesUi() {
+  {
+    std::lock_guard lock(g_patch_ui_mutex);
+    g_patch_drawer = nullptr;
+    g_patch_app_ctx = nullptr;
+  }
+  delete g_patch_dialog;
+  g_patch_dialog = nullptr;
+}
+
+void MaybeShowStartupPatchNotes() {
+  bool should_show = false;
+  {
+    std::lock_guard lock(S().mutex);
+    should_show = S().pending_startup_patch_notes;
+    S().pending_startup_patch_notes = false;
+  }
+  if (!should_show) return;
+
+  rex::ui::WindowedAppContext* app_ctx = nullptr;
+  {
+    std::lock_guard lock(g_patch_ui_mutex);
+    app_ctx = g_patch_app_ctx;
+  }
+  if (app_ctx) {
+    app_ctx->CallInUIThread(&OpenPatchNotesOnUiThread);
+  }
+}
+
+void TogglePatchNotes() {
+  rex::ui::WindowedAppContext* app_ctx = nullptr;
+  {
+    std::lock_guard lock(g_patch_ui_mutex);
+    app_ctx = g_patch_app_ctx;
+  }
+  if (app_ctx) {
+    app_ctx->CallInUIThread(&TogglePatchNotesOnUiThread);
+  }
+}
+
+// ---- HUD Tier Badge ------------------------------------------------------------
+
+TierHudDialog::TierHudDialog(rex::ui::ImGuiDrawer* drawer) : ImGuiDialog(drawer) {}
+
+void TierHudDialog::OnDraw(ImGuiIO& io) {
+  const ModSettings eff = EffectiveSettings();
+  const HardTier tier = eff.tier;
+  const auto host_override = HostOverrideSettings();
+  const bool in_game_hard = ReadInGameIsHard();
+
+  ImVec4 color(0.85f, 0.88f, 0.95f, 1.0f);  // Hard: silver-blue
+  if (tier == HardTier::kHardPlus) {
+    color = ImVec4(1.0f, 0.80f, 0.28f, 1.0f);  // Hard+: warm gold
+  } else if (tier == HardTier::kLegend) {
+    color = ImVec4(1.0f, 0.38f, 0.45f, 1.0f);  // Legend: crimson
+  }
+
+  ImGui::SetNextWindowPos(ImVec2(io.DisplaySize.x - 8.0f, 8.0f), ImGuiCond_Always,
+                          ImVec2(1.0f, 0.0f));
+  ImGui::SetNextWindowBgAlpha(0.58f);
+  constexpr ImGuiWindowFlags kFlags =
+      ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_AlwaysAutoResize |
+      ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoFocusOnAppearing |
+      ImGuiWindowFlags_NoNav | ImGuiWindowFlags_NoInputs;
+  if (ImGui::Begin("##harmony_mod_tier", nullptr, kFlags)) {
+    if (host_override.has_value()) {
+      ImGui::TextColored(color, "Host Tier: %s", TierName(tier));
+    } else if (in_game_hard) {
+      ImGui::TextColored(color, "ACTIVE: %s", TierName(tier));
+    } else {
+      ImGui::TextColored(color, "Hard Tier: %s", TierName(tier));
+    }
+    if (!in_game_hard && tier != HardTier::kHard) {
+      ImGui::TextColored(ImVec4(1.0f, 0.86f, 0.45f, 0.95f),
+                         "Mode: Normal (pick Hard in Stage Select)");
+    }
+    const std::string qol = FormatQolSummary(eff);
+    ImGui::TextDisabled("%s  |  F6", qol.c_str());
+  }
+  ImGui::End();
+}
+
+// ---- F6 Expansion Tab ----------------------------------------------------------
+
+ModTierTab::ModTierTab(ToggleHud toggle_hud) : toggle_hud_(std::move(toggle_hud)) {}
+
+void ModTierTab::Draw() {
+  const bool hp_unlocked = IsHardPlusUnlocked();
+  const bool leg_unlocked = IsLegendUnlocked();
+  bool free_play = FreePlayUnlockAll();
+  const auto host_override = HostOverrideSettings();
+  const std::string host_name = HostOverrideHostName();
+  const bool hosting = harmony::netplay::sessions::IsHosting();
+  const bool is_guest = host_override.has_value();
+
+  ImGui::PushTextWrapPos(ImGui::GetFontSize() * 34.0f);
+  ImGui::TextColored(ImVec4(0.95f, 0.82f, 0.40f, 1.0f),
+                     "Castlevania HoD 4-Tier Expansion (v%s)", kCurrentModVersion);
+  ImGui::TextDisabled(
+      "Choose which difficulty tier loads for Hard Mode and tune Host QoL sliders. "
+      "Normal Mode keeps vanilla enemy stats with boosted drops.");
+  ImGui::PopTextWrapPos();
+  ImGui::Spacing();
+
+  // Live co-op sync banner (pinned above scroll area)
+  if (is_guest) {
+    ImGui::TextColored(ImVec4(0.45f, 0.90f, 1.0f, 1.0f),
+                       "Co-op Synced to Host%s: %s",
+                       host_name.empty() ? "" : (" (" + host_name + ")").c_str(),
+                       TierTag(host_override->tier));
+    const std::string qol = FormatQolSummary(*host_override);
+    ImGui::PushTextWrapPos(ImGui::GetFontSize() * 34.0f);
+    ImGui::TextColored(ImVec4(0.65f, 0.92f, 1.0f, 1.0f), "  Host Rules: %s", qol.c_str());
+    ImGui::TextDisabled("  Guests inherit the host's tier & QoL settings until leaving the lobby.");
+    ImGui::PopTextWrapPos();
+    ImGui::Separator();
+  } else if (hosting) {
+    const ModSettings local = LocalSettings();
+    const std::string qol = FormatQolSummary(local);
+    ImGui::TextColored(ImVec4(0.45f, 0.95f, 0.55f, 1.0f),
+                       "Hosting Lobby - Broadcasting: %s", TierTag(local.tier));
+    ImGui::PushTextWrapPos(ImGui::GetFontSize() * 34.0f);
+    ImGui::TextColored(ImVec4(0.60f, 0.95f, 0.68f, 1.0f), "  Host Rules: %s", qol.c_str());
+    ImGui::TextDisabled("  Friends automatically sync to your tier & sliders before each stage.");
+    ImGui::PopTextWrapPos();
+    ImGui::Separator();
+  }
+
+  // Responsive scroll container so Expansion adapts smoothly to resized / popped-out windows!
+  const float footer_reserve = ImGui::GetFrameHeightWithSpacing() * 2.5f + 22.0f;
+  const float max_panel_h = std::max(140.0f, ImGui::GetContentRegionAvail().y - footer_reserve);
+  if (ImGui::BeginChild("##exp_host_sections", ImVec2(0.0f, max_panel_h), false)) {
+    // ---- Section 0: Stage Control & Quick Farm (Solo & Co-op) ------------------
+    harmony::stage_flow::DrawMenuSection();
+
+    if (is_guest) ImGui::BeginDisabled();
+
+    // ---- Section 1: Difficulty Tier --------------------------------------------
+    if (ImGui::CollapsingHeader("Difficulty Tier (Host)", ImGuiTreeNodeFlags_DefaultOpen)) {
+      ImGui::Indent(6.0f);
+      int current = static_cast<int>(LocalTier());
+
+      if (ImGui::RadioButton("Hard (Tier 1) - Vanilla Hard + Starter +1 Drops", current == 0)) {
+        SetSelectedTier(HardTier::kHard);
+        harmony::notice::Post("Hard Tier set to: Hard (Tier 1)", 3.5);
+      }
+
+      const bool can_hp = hp_unlocked || free_play;
+      if (!can_hp) ImGui::BeginDisabled();
+      if (ImGui::RadioButton("Hard+ (Tier 2) - 1.6x-1.9x HP, ~1.35x ATK + Endgame +1 Gear",
+                             current == 1)) {
+        SetSelectedTier(HardTier::kHardPlus);
+        harmony::notice::Post("Hard Tier set to: Hard+ (Tier 2)", 3.5);
+      }
+      if (!can_hp) ImGui::EndDisabled();
+      if (!hp_unlocked) {
+        ImGui::TextColored(ImVec4(0.85f, 0.65f, 0.35f, 1.0f),
+                           "  Unlock: Clear Chapter 6 (Dracula) on Hard%s",
+                           free_play ? " [Bypassed via Free Play]" : "");
+      } else {
+        ImGui::TextColored(ImVec4(0.45f, 0.90f, 0.50f, 1.0f),
+                           "  Unlocked! (Hard+ Chapters Cleared: %d/11)", HardPlusClearedCount());
+      }
+
+      const bool can_leg = leg_unlocked || free_play;
+      if (!can_leg) ImGui::BeginDisabled();
+      if (ImGui::RadioButton("Legend (Tier 3) - 2.65x-3.4x HP, ~1.8x ATK + 124 Elites + +2 Gear",
+                             current == 2)) {
+        SetSelectedTier(HardTier::kLegend);
+        harmony::notice::Post("Hard Tier set to: LEGEND (Tier 3)", 3.5);
+      }
+      if (!can_leg) ImGui::EndDisabled();
+      if (!leg_unlocked) {
+        ImGui::TextColored(ImVec4(0.90f, 0.45f, 0.45f, 1.0f),
+                           "  Unlock: Clear Chapter 6 or Chapter 11 on Hard+%s",
+                           free_play ? " [Bypassed via Free Play]" : "");
+      } else {
+        ImGui::TextColored(ImVec4(0.45f, 0.90f, 0.50f, 1.0f),
+                           "  Unlocked! (Legend Chapters Cleared: %d/11)", LegendClearedCount());
+      }
+      ImGui::Unindent(6.0f);
+      ImGui::Spacing();
+    }
+
+    ImGui::PushItemWidth(195.0f);
+
+    // ---- Section 2: Progression & Economy --------------------------------------
+    if (ImGui::CollapsingHeader("Progression & Economy (Host)", ImGuiTreeNodeFlags_DefaultOpen)) {
+      ImGui::Indent(6.0f);
+
+      int xp_mult = MasteryExpMultiplier();
+      if (ImGui::SliderInt("Skill / Spell Mastery XP", &xp_mult, 1, 10, "%dx")) {
+        SetMasteryExpMultiplier(xp_mult);
+      }
+      if (ImGui::IsItemHovered()) {
+        ImGui::SetTooltip("Multiplies subweapon, hunter skill, and spell mastery XP.\n"
+                          "Applies to Jonathan, Julius, Richter, Simon, Maria, Yoko, Shanoa & Fuma.\n"
+                          "1x = Vanilla, 7x = Expansion default.");
+      }
+
+      int gold_mult = GoldMultiplier();
+      if (ImGui::SliderInt("Gold Earned Multiplier", &gold_mult, 1, 10, "%dx")) {
+        SetGoldMultiplier(gold_mult);
+      }
+      if (ImGui::IsItemHovered()) {
+        ImGui::SetTooltip("Multiplies in-stage coin, gold bag, and chest gold pickups.\n"
+                          "Helps shop purchases & Miser Ring (10M cap) without altering shop prices.\n"
+                          "1x = Vanilla, 2x = Expansion default.");
+      }
+
+      int bonus_lck = BonusLuck();
+      if (ImGui::SliderInt("Bonus Luck (Drops & Crits)", &bonus_lck, 0, 50,
+                           bonus_lck == 0 ? "Off (Vanilla)" : "+%d LCK")) {
+        SetBonusLuck(bonus_lck);
+      }
+      if (ImGui::IsItemHovered()) {
+        ImGui::SetTooltip("Adds flat bonus Luck to ALL 11 characters.\n"
+                          "Boosts chest drops, enemy item/soul drops, spell/glyph absorb, and crits.\n"
+                          "0 = Vanilla default.");
+      }
+
+      ImGui::Unindent(6.0f);
+      ImGui::Spacing();
+    }
+
+    // ---- Section 3: Spell, Glyph & Soul Farming --------------------------------
+    if (ImGui::CollapsingHeader("Spell, Glyph & Soul Farming (Host)",
+                                ImGuiTreeNodeFlags_DefaultOpen)) {
+      ImGui::Indent(6.0f);
+
+      bool cha_guaranteed = CharlotteAbsorbGuaranteed();
+      int cha_mult = CharlotteAbsorbMultiplier();
+      if (cha_guaranteed) ImGui::BeginDisabled();
+      if (ImGui::SliderInt("Charlotte Absorb Chance", &cha_mult, 1, 10, "%dx")) {
+        SetCharlotteAbsorbMultiplier(cha_mult);
+      }
+      if (cha_guaranteed) ImGui::EndDisabled();
+      if (ImGui::IsItemHovered()) {
+        ImGui::SetTooltip("Multiplies Charlotte's Seal (RB) spell absorption chance.\n"
+                          "1x = Vanilla, 5x = Default (matches Shanoa's native glyph absorb rate).");
+      }
+      ImGui::SameLine();
+      if (ImGui::Checkbox("100%##cha100", &cha_guaranteed)) {
+        SetCharlotteAbsorbGuaranteed(cha_guaranteed);
+      }
+      if (ImGui::IsItemHovered()) {
+        ImGui::SetTooltip("Guaranteed 100%% spell absorption on every absorbable projectile.");
+      }
+
+      int cha_copies = CharlotteAbsorbCopies();
+      if (ImGui::SliderInt("Charlotte Copies / Absorb", &cha_copies, 1, 9, "+%d")) {
+        SetCharlotteAbsorbCopies(cha_copies);
+      }
+      if (ImGui::IsItemHovered()) {
+        ImGui::SetTooltip("Number of spell copies Charlotte gains per successful Seal absorb.\n"
+                          "+1 = Default (still maxes safely at 9/9 per spell).");
+      }
+
+      bool sha_guaranteed = ShanoaAbsorbGuaranteed();
+      int sha_mult = ShanoaAbsorbMultiplier();
+      if (sha_guaranteed) ImGui::BeginDisabled();
+      if (ImGui::SliderInt("Shanoa Glyph Absorb", &sha_mult, 1, 5, "%dx")) {
+        SetShanoaAbsorbMultiplier(sha_mult);
+      }
+      if (sha_guaranteed) ImGui::EndDisabled();
+      if (ImGui::IsItemHovered()) {
+        ImGui::SetTooltip("Multiplies Shanoa's enemy glyph absorption rate on top of vanilla.\n"
+                          "1x = Vanilla, 2x = Default.");
+      }
+      ImGui::SameLine();
+      if (ImGui::Checkbox("100%##sha100", &sha_guaranteed)) {
+        SetShanoaAbsorbGuaranteed(sha_guaranteed);
+      }
+      if (ImGui::IsItemHovered()) {
+        ImGui::SetTooltip("Guaranteed 100%% glyph absorption whenever absorbing an enemy glyph.");
+      }
+
+      int soma_bonus = SomaSoulBonus();
+      if (ImGui::SliderInt("Soma Mob Soul Boost", &soma_bonus, 0, 3,
+                           soma_bonus == 0 ? "Off (Base 5-10%%)" : "+%d Soul Eater")) {
+        SetSomaSoulBonus(soma_bonus);
+      }
+      if (ImGui::IsItemHovered()) {
+        ImGui::SetTooltip("Adds virtual Soul Eater Ring stacks when Soma kills enemies.\n"
+                          "Stacks with real Soul Eater Rings (+1) and the mod's 5-10%% base mob soul rates.\n"
+                          "0 = Default (base 5-10%% mod rates).");
+      }
+
+      ImGui::Unindent(6.0f);
+      ImGui::Spacing();
+    }
+
+    // ---- Section 4: Combat & Mobility QoL --------------------------------------
+    if (ImGui::CollapsingHeader("Combat & Mobility QoL (Host)", ImGuiTreeNodeFlags_DefaultOpen)) {
+      ImGui::Indent(6.0f);
+
+      int mp_regen = BonusMpRegen();
+      if (ImGui::SliderInt("Bonus MP Recovery", &mp_regen, 0, 5,
+                           mp_regen == 0 ? "Off (Vanilla)" : "+%d tier(s)")) {
+        SetBonusMpRegen(mp_regen);
+      }
+      if (ImGui::IsItemHovered()) {
+        ImGui::SetTooltip("Adds built-in MP recovery tiers to ALL 11 characters.\n"
+                          "+1 = Sage Ring, +2 = Chaos Ring, +3 = Bishamon Raiment.\n"
+                          "Default = +1. Applies when entering a stage or changing gear (Grimoire).");
+      }
+
+      int spd_step = BonusMoveSpeed() / 5;
+      char spd_lbl[24];
+      if (spd_step == 0) {
+        std::snprintf(spd_lbl, sizeof(spd_lbl), "Off (Vanilla)");
+      } else {
+        std::snprintf(spd_lbl, sizeof(spd_lbl), "+%d%%%%", spd_step * 5);
+      }
+      if (ImGui::SliderInt("Bonus Move Speed", &spd_step, 0, 7, spd_lbl)) {
+        SetBonusMoveSpeed(spd_step * 5);
+      }
+      if (ImGui::IsItemHovered()) {
+        ImGui::SetTooltip("Adds bonus walking/running speed (+0%% to +35%%) to ALL 11 characters.\n"
+                          "Stacks with boots up to a smooth +85%% cap (Sonic Boots +1 is +68%%).\n"
+                          "Default = Off. Applies when entering a stage or changing gear (Grimoire).");
+      }
+
+      bool cha_dive = CharlotteDiveKick();
+      if (ImGui::Checkbox("Charlotte Dive Kick (Down+Jump after Double Jump)", &cha_dive)) {
+        SetCharlotteDiveKick(cha_dive);
+      }
+      if (ImGui::IsItemHovered()) {
+        ImGui::SetTooltip(
+            "Enables Charlotte's native Jump Kick (Down + Jump after Double Jump).\n"
+            "Supports straight-down & diagonal dive kicks, enemy/teammate bounce combos,\n"
+            "Corner Boosts, and Acceleration Glitch. Applies live mid-stage!");
+      }
+
+      bool yoko_dive = YokoDiveKick();
+      if (ImGui::Checkbox("Yoko Dive Kick (Down+Jump after Double Jump)", &yoko_dive)) {
+        SetYokoDiveKick(yoko_dive);
+      }
+      if (ImGui::IsItemHovered()) {
+        ImGui::SetTooltip(
+            "Underdog Kit: unlocks Yoko's built-in (but disabled) Jump Kick state, exactly like\n"
+            "Charlotte's. Uses her slide pose with a synthetic foot hitbox, bounces off enemies.\n"
+            "Host-synced; applies live mid-stage!");
+      }
+
+      int ud_step = UnderdogSpeed() / 5;
+      char ud_lbl[32];
+      if (ud_step == 0) {
+        std::snprintf(ud_lbl, sizeof(ud_lbl), "Off (Vanilla)");
+      } else {
+        std::snprintf(ud_lbl, sizeof(ud_lbl), "+%d%%%%", ud_step * 5);
+      }
+      if (ImGui::SliderInt("Underdog Speed (Yoko/Simon/Fuma)", &ud_step, 0, 6, ud_lbl)) {
+        SetUnderdogSpeed(ud_step * 5);
+      }
+      if (ImGui::IsItemHovered()) {
+        ImGui::SetTooltip(
+            "Underdog Kit: extra walk/run speed (+0%% to +30%%) ONLY for Yoko, Simon and Getsu Fuma,\n"
+            "stacking with Bonus Move Speed and boots up to the same +85%% cap.\n"
+            "Host-synced. Applies when entering a stage or changing gear (Grimoire).");
+      }
+
+      bool sha_fluid = ShanoaGlyphFluidity();
+      if (ImGui::Checkbox("Shanoa Glyph Fluidity (+2 MP Regen & -35%% Glyph MP Cost)", &sha_fluid)) {
+        SetShanoaGlyphFluidity(sha_fluid);
+      }
+      if (ImGui::IsItemHovered()) {
+        ImGui::SetTooltip(
+            "Underdog Kit: boosts Shanoa's MP regeneration by +2 tiers and trims glyph MP\n"
+            "drain by 35%% so Ignis/Grando/Fulgur/Luminatio/Acerbatus chain smoothly. Host-synced!");
+      }
+
+      bool jon_boost = JonathanMasteryBoost();
+      if (ImGui::Checkbox("Jonathan Subweapon Mastery Boost (Extra 2x XP)", &jon_boost)) {
+        SetJonathanMasteryBoost(jon_boost);
+      }
+      if (ImGui::IsItemHovered()) {
+        ImGui::SetTooltip(
+            "Underdog Kit: multiplies Jonathan Morris's subweapon mastery XP by an extra 2x\n"
+            "(on top of global Mastery XP) to make leveling his 19+ subweapons fast & fun. Host-synced!");
+      }
+
+      bool inf_mp = InfiniteMana();
+      if (ImGui::Checkbox("Infinite Mana (All Characters)", &inf_mp)) {
+        SetInfiniteMana(inf_mp);
+      }
+      if (ImGui::IsItemHovered()) {
+        ImGui::SetTooltip(
+            "Keeps MP topped off at 100%% Max MP for all 11 characters (including continuous\n"
+            "skills like Mist, Bat, Final Guard, Heal, and Dual Crushes). Host-synced; live!");
+      }
+      ImGui::SameLine();
+      bool god = GodMode();
+      if (ImGui::Checkbox("God Mode (Invincible)", &god)) {
+        SetGodMode(god);
+      }
+      if (ImGui::IsItemHovered()) {
+        ImGui::SetTooltip(
+            "Blocks all incoming HP damage, knockback, status ailments (Poison/Curse/Stone),\n"
+            "HP drains, and instant-death crushers while still letting Charlotte absorb spells\n"
+            "and Shanoa absorb glyphs! Host-synced; toggles live mid-stage!");
+      }
+
+      ImGui::Unindent(6.0f);
+      ImGui::Spacing();
+    }
+
+    // ---- Section 4b: Skeleton Self-Revive / Death Rework (Host) ----------------
+    if (ImGui::CollapsingHeader("Skeleton Self-Revive / Death Rework (Host)",
+                                ImGuiTreeNodeFlags_DefaultOpen)) {
+      ImGui::Indent(6.0f);
+
+      int skl_mode = SkeletonReviveMode();
+      if (ImGui::SliderInt("Self-Revive Mode", &skl_mode, 0, 3, SkeletonReviveLabel(skl_mode))) {
+        SetSkeletonReviveMode(skl_mode);
+      }
+      if (ImGui::IsItemHovered()) {
+        ImGui::SetTooltip(
+            "Escape skeleton purgatory without waiting 15 minutes for a teammate!\n"
+            "  Off (Vanilla): standard Water of Life revive only.\n"
+            "  Kill X Enemies: kill enemies as a Skeleton to break the curse and self-revive.\n"
+            "  Auto-Revive Timer: automatically revive after surviving N seconds as a Skeleton.\n"
+            "  Kill X or Timer: whichever finishes first revives you! Host-synced.");
+      }
+
+      if (skl_mode == 1 || skl_mode == 3) {
+        int kills = SkeletonReviveKills();
+        if (ImGui::SliderInt("Kills to Self-Revive", &kills, 1, 20, "%d kills")) {
+          SetSkeletonReviveKills(kills);
+        }
+      }
+      if (skl_mode == 2 || skl_mode == 3) {
+        int secs = SkeletonReviveSeconds();
+        if (ImGui::SliderInt("Auto-Revive Timer", &secs, 10, 180, "%d sec")) {
+          SetSkeletonReviveSeconds(secs);
+        }
+      }
+
+      int bonus_wol = BonusWaterOfLife();
+      if (ImGui::SliderInt("Bonus Water of Life / Stage", &bonus_wol, 0, 3,
+                           bonus_wol == 0 ? "Off (Vanilla)" : "+%d charge(s)")) {
+        SetBonusWaterOfLife(bonus_wol);
+      }
+      if (ImGui::IsItemHovered()) {
+        ImGui::SetTooltip(
+            "Grants each player extra Water of Life charges per stage (automatically refills\n"
+            "your Water of Life slot up to N times when entering a stage or after reviving an ally).");
+      }
+
+      ImGui::Unindent(6.0f);
+      ImGui::Spacing();
+    }
+
+    // ---- Section 5: Tech & Glitch Consistency ----------------------------------
+    if (ImGui::CollapsingHeader("Tech & Glitch Consistency (Host)",
+                                ImGuiTreeNodeFlags_DefaultOpen)) {
+      ImGui::Indent(6.0f);
+
+      int dupe_mode = ChestDupeMode();
+      if (ImGui::SliderInt("Co-op Blue Chest Dupe", &dupe_mode, 0, 3, ChestDupeLabel(dupe_mode))) {
+        SetChestDupeMode(dupe_mode);
+      }
+      if (ImGui::IsItemHovered()) {
+        ImGui::SetTooltip(
+            "Makes classic timed co-op Blue Chest duping (Water of Life / Potions / Food)\n"
+            "consistent regardless of low/high ping or framerate.\n"
+            "  Off (Vanilla Ping): raw network race (<1 frame on low-ping P2P).\n"
+            "  Classic (200ms) [Default]: matches Xbox 360 simultaneous-open timing!\n"
+            "  Generous (350ms): wider simultaneous-open window for casual timing.\n"
+            "  Always Share: every teammate gets the Blue Chest item automatically.");
+      }
+
+      int boss_sync = BossChestSyncMode();
+      if (ImGui::SliderInt("Co-op Boss Chest Sync Bonus", &boss_sync, 0, 2,
+                           BossChestSyncLabel(boss_sync))) {
+        SetBossChestSyncMode(boss_sync);
+      }
+      if (ImGui::IsItemHovered()) {
+        ImGui::SetTooltip(
+            "When 2-6 players time opening the Boss Chest (Gold Chest) together in co-op,\n"
+            "EVERYONE gets +1 bonus Boss Chest loot roll per extra player who timed it!\n"
+            "  Off (Vanilla): standard 1 Boss Chest drop per player.\n"
+            "  Classic (250ms Sync) [Default]: press Up together within 250ms for multi-loot!\n"
+            "  Generous (400ms Sync): wider simultaneous-open window for casual groups.\n"
+            "(2 timed = 2 drops each, 3 timed = 3 drops each, up to 6! Solo = normal 1 drop.)");
+      }
+
+      int tech_mode = TechFpsMode();
+      if (ImGui::SliderInt("High-FPS Tech Consistency", &tech_mode, 0, 2,
+                           TechFpsLabel(tech_mode))) {
+        SetTechFpsMode(tech_mode);
+      }
+      if (ImGui::IsItemHovered()) {
+        ImGui::SetTooltip(
+            "Keeps Dive Kick Ledge Boosts, Acceleration Glitch, HardLand / Backdash / Slide\n"
+            "distances, and Jump Apex height consistent at 90/120/144/240+ FPS:\n"
+            "  Off (Vanilla): raw high-FPS physics (narrower ledge-boost windows above 60 FPS).\n"
+            "  Classic 60 FPS Feel [Default]: restores exact 60 FPS landing-frame ledge slide,\n"
+            "    HardLand/Backdash/Slide Euler distance, and Jump Apex without touching inputs.\n"
+            "  30 FPS Glitch Feel: gives full 30-FPS Dive Kick Ledge Boost slide-off windows\n"
+            "    while keeping smooth 60-240+ FPS visuals!");
+      }
+
+      ImGui::PushTextWrapPos(ImGui::GetFontSize() * 32.0f);
+      ImGui::TextDisabled(
+          "Tip: Press F7 anytime for console 30 FPS skips (restores your normal FPS on press).");
+      ImGui::PopTextWrapPos();
+
+      ImGui::Unindent(6.0f);
+      ImGui::Spacing();
+    }
+
+    ImGui::PopItemWidth();
+
+    ImGui::Spacing();
+    if (ImGui::SmallButton("Reset All QoL Sliders to Expansion Defaults")) {
+      ResetQolDefaults();
+      harmony::notice::Post("QoL sliders reset to Expansion defaults!", 3.5);
+    }
+
+    if (is_guest) ImGui::EndDisabled();
+  }
+  ImGui::EndChild();
+
+  ImGui::Separator();
+
+  // Local options (always interactive even for Guests)
+  if (ImGui::Checkbox("Free Play (Unlock Hard Mode, All Chapters & All Tiers)", &free_play)) {
+    SetFreePlayUnlockAll(free_play);
+    if (free_play) {
+      harmony::notice::Post(
+          "Free Play ON: Hard Mode & all chapters unlocked in Stage Select!", 5.0);
+    }
+  }
+  if (ImGui::IsItemHovered()) {
+    ImGui::SetTooltip("Unlocks Hard Mode + all installed Chapters (1-11) in Stage Select and\n"
+                      "lets you pick Hard+ or Legend immediately without modifying your save.\n"
+                      "If already on Stage Select, back out and re-enter to switch to Hard.");
+  }
+  if (free_play) {
+    ImGui::TextColored(ImVec4(0.55f, 0.92f, 0.65f, 1.0f),
+                       "  In Stage Select, toggle Difficulty from Normal -> Hard to play %s!",
+                       TierName(LocalTier()));
+  }
+
+  bool show_hud = ShowTierHud();
+  if (ImGui::Checkbox("Show HUD Tier Badge (F8)", &show_hud)) {
+    SetShowTierHud(show_hud);
+    if (toggle_hud_) toggle_hud_(show_hud);
+  }
+  ImGui::SameLine();
+  if (ImGui::SmallButton("Patch Notes (F9)")) {
+    TogglePatchNotes();
+  }
+
+  ImGui::TextDisabled("Build tag: 2.04-ExMod%s (isolated from public vanilla lobbies)",
+                      kCurrentModVersion);
+}
+
+}  // namespace harmony::mod_tiers
+
+// ---- Guest PPC Function Hooks (TU2 2.04) ---------------------------------------
+// ReXGlue emits every guest function with weak symbol `sub_XXXXXXXX` aliasing
+// strong `__imp__sub_XXXXXXXX`, allowing clean runtime overrides with fallback.
+extern "C" REX_FUNC(__imp__sub_822251E0);
+extern "C" REX_FUNC(__imp__sub_82225238);
+extern "C" REX_FUNC(__imp__sub_822252D0);
+extern "C" REX_FUNC(__imp__sub_822300F0);
+extern "C" REX_FUNC(__imp__sub_8225B9F0);
+extern "C" REX_FUNC(__imp__sub_823A8F78);
+extern "C" REX_FUNC(__imp__sub_823A9A50);
+extern "C" REX_FUNC(__imp__sub_823A9B20);
+extern "C" REX_FUNC(__imp__sub_823A9C20);
+extern "C" REX_FUNC(__imp__sub_823C9C98);
+extern "C" REX_FUNC(__imp__sub_823C9ED8);
+extern "C" REX_FUNC(__imp__sub_823CA1E8);
+extern "C" REX_FUNC(__imp__sub_823D34E0);
+extern "C" REX_FUNC(__imp__sub_82446AD8);
+extern "C" REX_FUNC(__imp__sub_8244A250);
+extern "C" REX_FUNC(__imp__sub_8244A450);
+extern "C" REX_FUNC(__imp__sub_8244BF10);
+extern "C" REX_FUNC(__imp__sub_8244DCA0);
+extern "C" REX_FUNC(__imp__sub_8244E268);
+extern "C" REX_FUNC(__imp__sub_8244E3C8);
+extern "C" REX_FUNC(__imp__sub_82451DF8);
+extern "C" REX_FUNC(__imp__sub_82452ED0);
+extern "C" REX_FUNC(__imp__sub_82459050);
+extern "C" REX_FUNC(__imp__sub_8245B008);
+extern "C" REX_FUNC(__imp__sub_8245CCE8);
+extern "C" REX_FUNC(__imp__sub_8245D008);
+
+// sub_822251E0(savedata, chapter, is_hard, cache) -> IsChapterCleared
+// Every external caller queries (ch=6, is_hard=0) to gate Hard Mode selection & launch.
+REX_HOOK_RAW(sub_822251E0) {
+  if (harmony::mod_tiers::FreePlayUnlockAll() && ctx.r4.u32 >= 1 && ctx.r4.u32 <= 11) {
+    ctx.r3.u64 = 1;
+    return;
+  }
+  __imp__sub_822251E0(ctx, base);
+}
+
+// sub_82225238(savedata, chapter, is_hard, cache) -> IsStagePlayable
+// Gates which chapters (1..11) can be picked on Normal and Hard in Stage Select & Co-op.
+REX_HOOK_RAW(sub_82225238) {
+  if (harmony::mod_tiers::FreePlayUnlockAll() && ctx.r4.u32 >= 1 && ctx.r4.u32 <= 11) {
+    ctx.r3.u64 = 1;
+    return;
+  }
+  __imp__sub_82225238(ctx, base);
+}
+
+// sub_822252D0(savedata) -> (hard_mask << 32) | normal_mask for co-op lobby metadata.
+REX_HOOK_RAW(sub_822252D0) {
+  __imp__sub_822252D0(ctx, base);
+  if (harmony::mod_tiers::FreePlayUnlockAll()) {
+    // Low 32 bits already have every installed DLC chapter (Ch7-11) set via sub_825926B0;
+    // OR in base chapters 1-6 (0x3F) and mirror to Hard mask (high 32 bits).
+    const uint32_t installed = static_cast<uint32_t>(ctx.r3.u64 & 0xFFFFFFFFu) | 0x3Fu;
+    ctx.r3.u64 = (static_cast<uint64_t>(installed) << 32) | static_cast<uint64_t>(installed);
+  }
+}
+
+// sub_8245D008(attacker, skill_type, skill_sub_id) -> AddSubweaponOrSpellMasteryExp
+// Central hit-based mastery XP function for Jonathan, Julius, Richter, Simon, Maria,
+// Yoko, Shanoa, and Getsu Fuma. Scales XP by EffectiveMasteryExpMultiplier() (7x default),
+// plus an extra 2x Underdog Kit boost for Jonathan Morris (char_id == 3, 19+ subweapons).
+REX_HOOK_RAW(sub_8245D008) {
+  int mult = harmony::mod_tiers::EffectiveMasteryExpMultiplier();
+  const int32_t skill_type = ctx.r4.s32;
+  if (skill_type == 1 && harmony::mod_tiers::EffectiveJonathanMasteryBoost()) {
+    if (auto* mem = REX_KERNEL_MEMORY()) {
+      if (const auto* cid_p = mem->TranslateVirtual<const uint8_t*>(0x82933588u + 4033u)) {
+        if (*cid_p == 3u) {  // Jonathan Morris
+          mult = std::min(20, mult * 2);
+        }
+      }
+    }
+  }
+  if (mult <= 1 ||
+      (skill_type != 1 && skill_type != 3 && skill_type != 6 && skill_type != 7)) {
+    __imp__sub_8245D008(ctx, base);
+    return;
+  }
+  const uint64_t saved_r3 = ctx.r3.u64;
+  const uint64_t saved_r4 = ctx.r4.u64;
+  const uint64_t saved_r5 = ctx.r5.u64;
+  const uint64_t saved_lr = ctx.lr;
+  for (int i = 0; i < mult; ++i) {
+    ctx.r3.u64 = saved_r3;
+    ctx.r4.u64 = saved_r4;
+    ctx.r5.u64 = saved_r5;
+    ctx.lr = saved_lr;
+    __imp__sub_8245D008(ctx, base);
+  }
+}
+
+// sub_823CA1E8(global_item_id, rng_val, player_lck) -> RollSpellOrGlyphAbsorb
+// Category 8 (1861..2060) is Charlotte's LERN spells (vanilla 1x base rate).
+// Category 9 (2061..2160) is Shanoa's GLYP glyphs (vanilla 5x base rate).
+// Resolves category directly from the live guest table at 0x821D4878 so bounds
+// always match TU2 2.04 exactly, preserving LCK bonus & zero-rate guards.
+REX_HOOK_RAW(sub_823CA1E8) {
+  auto* mem = REX_KERNEL_MEMORY();
+  if (!mem) {
+    __imp__sub_823CA1E8(ctx, base);
+    return;
+  }
+  const uint32_t item_id = ctx.r3.u32;
+  uint32_t cat = 0u;
+  for (uint32_t i = 0u; i < 16u; ++i) {
+    const auto* bp = mem->TranslateVirtual<const uint8_t*>(0x821D487Cu + i * 4u);
+    if (!bp) {
+      __imp__sub_823CA1E8(ctx, base);
+      return;
+    }
+    const uint32_t bound = rex::memory::load_and_swap<uint32_t>(bp);
+    if (item_id < bound) {
+      cat = i;
+      break;
+    }
+  }
+
+  bool guaranteed = false;
+  uint64_t effective_mult = 1ull;
+  if (cat == 8u) {
+    guaranteed = harmony::mod_tiers::EffectiveCharlotteAbsorbGuaranteed();
+    const int mult = harmony::mod_tiers::EffectiveCharlotteAbsorbMultiplier();
+    if (!guaranteed && mult <= 1) {
+      __imp__sub_823CA1E8(ctx, base);
+      return;
+    }
+    effective_mult = static_cast<uint64_t>(mult);
+  } else if (cat == 9u) {
+    guaranteed = harmony::mod_tiers::EffectiveShanoaAbsorbGuaranteed();
+    const int mult = harmony::mod_tiers::EffectiveShanoaAbsorbMultiplier();
+    if (!guaranteed && mult <= 1) {
+      __imp__sub_823CA1E8(ctx, base);
+      return;
+    }
+    // Vanilla multiplies Shanoa's base rate by 5x; scale cleanly on top of vanilla.
+    effective_mult = 5ull * static_cast<uint64_t>(mult);
+  } else {
+    __imp__sub_823CA1E8(ctx, base);
+    return;
+  }
+
+  const uint32_t rng_val = ctx.r4.u32;
+  const int32_t player_lck = ctx.r5.s32;
+  const uint64_t saved_lr = ctx.lr;
+
+  ctx.r3.u64 = item_id;
+  __imp__sub_823C9ED8(ctx, base);
+  uint32_t rarity = ctx.r3.u32 & 0xFFFFu;
+  if (rarity > 5u) rarity = 5u;
+  ctx.lr = saved_lr;
+
+  const auto* rate_ptr = mem->TranslateVirtual<const uint8_t*>(0x821D4924u + rarity * 4u);
+  if (!rate_ptr) {
+    ctx.r3.u64 = 0;
+    return;
+  }
+  const uint32_t base_rate = rex::memory::load_and_swap<uint32_t>(rate_ptr);
+  if (base_rate == 0u) {
+    ctx.r3.u64 = 0;
+    return;
+  }
+  if (guaranteed) {
+    ctx.r3.u64 = 1;
+    return;
+  }
+  const uint64_t lck_bonus = static_cast<uint64_t>(std::max<int32_t>(0, player_lck)) * 10ull;
+  const uint64_t threshold = static_cast<uint64_t>(base_rate) * effective_mult + lck_bonus;
+  const uint32_t roll = rng_val % 10000u;
+  ctx.r3.u64 = (roll < threshold) ? 1u : 0u;
+}
+
+// sub_82459050(inventory, global_item_id, count) -> GrantInventoryItem
+// 1. When called directly from Charlotte's spell absorption (sub_8244B838, lr == 0x8244BA5C)
+//    for a LERN spell (1861..2060) with count == 1, grants EffectiveCharlotteAbsorbCopies()
+//    copies by repeating +1 grants so both runtime inventory and savedata safely clamp at 9.
+// 2. Forwards in-stage item drops (lr == 0x8246112C from sub_82460F40) and spell/glyph absorbs
+//    (lr == 0x8244BA5C) to harmony::extras::OnLocalItemObtained for the Live Co-op Loot Feed!
+REX_HOOK_RAW(sub_82459050) {
+  const uint64_t saved_lr = ctx.lr;
+  const uint32_t gid = ctx.r4.u32;
+  const uint32_t raw_cnt = ctx.r5.u32;
+  const bool is_stage_drop = (saved_lr == 0x8246112Cu);
+  const bool is_absorb = (saved_lr == 0x8244BA5Cu);
+
+  const int copies = harmony::mod_tiers::EffectiveCharlotteAbsorbCopies();
+  uint32_t granted_count = raw_cnt;
+  if (copies > 1 && is_absorb && gid >= 1861u && gid < 2061u && raw_cnt == 1u) {
+    const uint64_t saved_r3 = ctx.r3.u64;
+    const uint64_t saved_r4 = ctx.r4.u64;
+    const uint64_t saved_r5 = ctx.r5.u64;
+    for (int i = 0; i < copies; ++i) {
+      ctx.r3.u64 = saved_r3;
+      ctx.r4.u64 = saved_r4;
+      ctx.r5.u64 = saved_r5;
+      ctx.lr = saved_lr;
+      __imp__sub_82459050(ctx, base);
+    }
+    granted_count = static_cast<uint32_t>(copies);
+  } else {
+    __imp__sub_82459050(ctx, base);
+  }
+
+  if ((is_stage_drop || is_absorb) && gid > 0u) {
+    harmony::extras::OnLocalItemObtained(gid, granted_count, is_absorb);
+  }
+}
+
+// sub_82452ED0(player, effect_id) -> GetEquipEffectValue (float f1)
+// At lr == 0x82243320 (sub_82243248, Soma mob soul drop roll) with effect_id == 10
+// (Soul Eater Ring), adds EffectiveSomaSoulBonus() virtual Soul Eater stacks.
+REX_HOOK_RAW(sub_82452ED0) {
+  const uint32_t effect_id = ctx.r4.u32;
+  const uint64_t saved_lr = ctx.lr;
+  __imp__sub_82452ED0(ctx, base);
+  if (saved_lr == 0x82243320u && effect_id == 10u) {
+    const int bonus = harmony::mod_tiers::EffectiveSomaSoulBonus();
+    if (bonus > 0) {
+      ctx.f1.f64 = static_cast<double>(
+          static_cast<float>(ctx.f1.f64 + static_cast<double>(bonus)));
+    }
+  }
+}
+
+// sub_822300F0(player) -> GetPlayerLuck (float f1)
+// Adds Host-synced EffectiveBonusLuck() (+0..+50) for ALL 11 characters, smoothly
+// boosting chest drops, mob item/soul drops, spell/glyph absorb, and critical rate.
+REX_HOOK_RAW(sub_822300F0) {
+  __imp__sub_822300F0(ctx, base);
+  const int bonus = harmony::mod_tiers::EffectiveBonusLuck();
+  if (bonus > 0) {
+    ctx.f1.f64 = static_cast<double>(
+        static_cast<float>(ctx.f1.f64 + static_cast<double>(bonus)));
+  }
+}
+
+// sub_823C9C98(global_item_id) -> GetItemGoldValue
+// At lr == 0x82461020 (pickup HUD popup) and lr == 0x82461140 (in-stage coin/chest
+// gold grant) inside sub_82460F40, multiplies positive gold values by EffectiveGoldMultiplier().
+// Shop buy/sell prices use different call sites and remain 100% untouched.
+REX_HOOK_RAW(sub_823C9C98) {
+  const uint64_t saved_lr = ctx.lr;
+  __imp__sub_823C9C98(ctx, base);
+  if (saved_lr == 0x82461020u || saved_lr == 0x82461140u) {
+    const int mult = harmony::mod_tiers::EffectiveGoldMultiplier();
+    if (mult > 1 && ctx.r3.s32 > 0) {
+      const int64_t scaled =
+          std::min<int64_t>(99999999ll, static_cast<int64_t>(ctx.r3.s32) * mult);
+      ctx.r3.s64 = scaled;
+    }
+  }
+}
+
+// sub_8245B008(player, effect_array) -> ApplyEquipmentSpecialEffects
+// Freshly computed effect_array (stats + 96) from sub_8245AD10 / sub_8245F690:
+//   +4  (float): MP Recovery tier sum (Sage Ring = +1, Chaos Ring = +2, Bishamon = +3)
+//   +28 (float): Move Speed bonus % (Mercury = 20, Winged = 50, Sonic = 60, Sonic+1 = 68)
+// Adds Host-synced Bonus MP Recovery & Bonus Move Speed cleanly for ALL 11 characters.
+// v3 Underdog Kit: Yoko, Simon & Getsu Fuma (r3 = game_player, +2340 = player dll) get an
+// extra EffectiveUnderdogSpeed() % on top, still inside the same smooth +85% cap.
+namespace {
+uint32_t PlayerVtable(rex::memory::Memory* mem, uint32_t game_player);
+bool IsUnderdogVtable(uint32_t vt);
+constexpr uint32_t kShanoaVtableAddr = 0x83242D50u;
+}  // namespace
+REX_HOOK_RAW(sub_8245B008) {
+  const uint32_t eff_ptr = ctx.r4.u32;
+  if (eff_ptr != 0u) {
+    int bonus_mp = harmony::mod_tiers::EffectiveBonusMpRegen();
+    int bonus_spd = harmony::mod_tiers::EffectiveBonusMoveSpeed();
+    const int underdog = harmony::mod_tiers::EffectiveUnderdogSpeed();
+    const bool sha_fluid = harmony::mod_tiers::EffectiveShanoaGlyphFluidity();
+    if (underdog > 0 || sha_fluid) {
+      const uint32_t vt = PlayerVtable(REX_KERNEL_MEMORY(), ctx.r3.u32);
+      if (underdog > 0 && IsUnderdogVtable(vt)) {
+        bonus_spd += underdog;
+      }
+      if (sha_fluid && vt == kShanoaVtableAddr) {
+        bonus_mp += 2;  // Shanoa Glyph Fluidity: +2 MP recovery tiers
+      }
+    }
+    if (bonus_mp > 0 || bonus_spd > 0) {
+      if (auto* mem = REX_KERNEL_MEMORY()) {
+        if (bonus_mp > 0) {
+          if (auto* p = mem->TranslateVirtual<uint8_t*>(eff_ptr + 4u)) {
+            uint32_t bits = rex::memory::load_and_swap<uint32_t>(p);
+            float cur = 0.0f;
+            std::memcpy(&cur, &bits, sizeof(float));
+            cur += static_cast<float>(bonus_mp);
+            std::memcpy(&bits, &cur, sizeof(float));
+            rex::memory::store_and_swap<uint32_t>(p, bits);
+          }
+        }
+        if (bonus_spd > 0) {
+          if (auto* p = mem->TranslateVirtual<uint8_t*>(eff_ptr + 28u)) {
+            uint32_t bits = rex::memory::load_and_swap<uint32_t>(p);
+            float cur = 0.0f;
+            std::memcpy(&cur, &bits, sizeof(float));
+            cur = std::min(85.0f, cur + static_cast<float>(bonus_spd));
+            std::memcpy(&bits, &cur, sizeof(float));
+            rex::memory::store_and_swap<uint32_t>(p, bits);
+          }
+        }
+      }
+    }
+  }
+  __imp__sub_8245B008(ctx, base);
+}
+
+namespace {
+
+using SteadyClock = std::chrono::steady_clock;
+
+float LoadGuestFloat(const uint8_t* ptr) {
+  const uint32_t bits = rex::memory::load_and_swap<uint32_t>(ptr);
+  float val = 0.0f;
+  std::memcpy(&val, &bits, sizeof(float));
+  return val;
+}
+
+void StoreGuestFloat(uint8_t* ptr, float val) {
+  uint32_t bits = 0u;
+  std::memcpy(&bits, &val, sizeof(float));
+  rex::memory::store_and_swap<uint32_t>(ptr, bits);
+}
+
+bool PatchGuestU32(uint8_t* ptr, uint32_t val) {
+  if (!ptr) return false;
+#if defined(_WIN32)
+  DWORD old_prot = 0;
+  if (VirtualProtect(ptr, sizeof(uint32_t), PAGE_READWRITE, &old_prot)) {
+    rex::memory::store_and_swap<uint32_t>(ptr, val);
+    DWORD dummy = 0;
+    VirtualProtect(ptr, sizeof(uint32_t), old_prot, &dummy);
+    return true;
+  }
+#endif
+  rex::memory::store_and_swap<uint32_t>(ptr, val);
+  return true;
+}
+
+// ---- Co-op Blue Chest Dupe & Boss Chest Sync Bonus State -----------------------
+struct PendingBlueOpen {
+  SteadyClock::time_point created;
+  SteadyClock::time_point deadline;
+};
+
+struct BossChestSyncEntry {
+  SteadyClock::time_point first_event{};
+  SteadyClock::time_point defer_deadline{};
+  bool has_pending_remote_open = false;
+  bool local_opened = false;
+  int remote_open_count = 0;
+  bool committed_bonus = false;
+  int bonus_rolls_remaining = 0;
+  SteadyClock::time_point next_bonus_time{};
+  bool weights_snapshotted = false;
+  std::vector<std::pair<uint32_t, uint32_t>> saved_orig_weights;  // (entry_guest_ptr, orig_weight)
+};
+
+struct BlueDupeRuntime {
+  std::mutex mutex;
+  std::unordered_map<uint32_t, PendingBlueOpen> pending;
+  std::unordered_map<uint32_t, BossChestSyncEntry> boss_sync;
+};
+
+BlueDupeRuntime& BlueDupe() {
+  static BlueDupeRuntime rt;
+  return rt;
+}
+
+}  // namespace
+
+namespace harmony::mod_tiers {
+
+void ClearTransientChestState() {
+  std::lock_guard lock(BlueDupe().mutex);
+  BlueDupe().pending.clear();
+  BlueDupe().boss_sync.clear();
+}
+
+}  // namespace harmony::mod_tiers
+
+namespace {
+
+void SnapshotChestWeights(rex::memory::Memory* mem, uint32_t chest,
+                          std::vector<std::pair<uint32_t, uint32_t>>* out) {
+  if (!mem || !chest || !out) return;
+  out->clear();
+  const auto* count_p = mem->TranslateVirtual<const uint8_t*>(chest + 260u);
+  const auto* arr_p = mem->TranslateVirtual<const uint8_t*>(chest + 268u);
+  if (!count_p || !arr_p) return;
+  const uint32_t count = std::min<uint32_t>(rex::memory::load_and_swap<uint32_t>(count_p), 256u);
+  const uint32_t arr_addr = rex::memory::load_and_swap<uint32_t>(arr_p);
+  if (!count || !arr_addr) return;
+  out->reserve(count);
+  for (uint32_t i = 0; i < count; ++i) {
+    const auto* slot_p = mem->TranslateVirtual<const uint8_t*>(arr_addr + i * 4u);
+    if (!slot_p) continue;
+    const uint32_t entry_addr = rex::memory::load_and_swap<uint32_t>(slot_p);
+    if (!entry_addr) continue;
+    const auto* weight_p = mem->TranslateVirtual<const uint8_t*>(entry_addr + 4u);
+    if (!weight_p) continue;
+    out->emplace_back(entry_addr, rex::memory::load_and_swap<uint32_t>(weight_p));
+  }
+}
+
+void RestoreChestWeights(rex::memory::Memory* mem,
+                         const std::vector<std::pair<uint32_t, uint32_t>>& saved) {
+  if (!mem) return;
+  for (const auto& [entry_addr, orig_weight] : saved) {
+    auto* weight_p = mem->TranslateVirtual<uint8_t*>(entry_addr + 4u);
+    if (weight_p) {
+      rex::memory::store_and_swap<uint32_t>(weight_p, orig_weight);
+    }
+  }
+}
+
+// ---- Charlotte Dive Kick Constants (TU2 2.04 dllCharlotte.dll) -----------------
+// CPlayerCharlotte vtable sits at fixed address 0x831B2EA0; slot +600 (0x831B30F8)
+// is CanJumpKick(), called ONLY by sub_831CB1C0 (TryEnterJumpKick).
+// Native ActionState_JumpKick (State 22), JumpKick::Enter/Update, and GetAnimDamage
+// for anim 45/46 + bounce combo scaling are already compiled into dllCharlotte.dll.
+constexpr uint32_t kCharlotteVtableAddr = 0x831B2EA0u;
+constexpr uint32_t kCharlotteCanJumpKickSlotAddr = kCharlotteVtableAddr + 600u;
+constexpr uint32_t kCharlotteReturnTrueFn = 0x831C5118u;   // li r3, 1; blr
+constexpr uint32_t kCharlotteReturnFalseFn = 0x831C5560u;  // li r3, 0; blr
+
+struct CharlotteDiveRuntime {
+  std::mutex mutex;
+  bool seen = false;
+  bool anim_logged = false;
+  uint32_t orig_fn = kCharlotteReturnFalseFn;
+};
+
+CharlotteDiveRuntime& ChaDive() {
+  static CharlotteDiveRuntime rt;
+  return rt;
+}
+
+// ---- v3 Yoko Dive Kick (TU2 2.04 dllYoko.dll) -----------------------------------
+// dllYoko is built from the same CPlayer base as dllCharlotte: its TryEnterJumpKick
+// (sub_8340D008) is instruction-for-instruction identical to Charlotte's sub_831CB1C0
+// (vtable +600 CanJumpKick gate, +598 / +724 air checks, then SetState(22)). Its ctor
+// sub_83400000 stores vtable 0x833F2CB0. Leaf helpers: 0x8340B0F8 = li r3,1; blr and
+// 0x8340CC28 = li r3,0; blr.
+constexpr uint32_t kYokoVtableAddr = 0x833F2CB0u;
+constexpr uint32_t kYokoCanJumpKickSlotAddr = kYokoVtableAddr + 600u;
+constexpr uint32_t kYokoReturnTrueFn = 0x8340B0F8u;
+constexpr uint32_t kYokoReturnFalseFn = 0x8340CC28u;
+
+// Character vtables (first ctor store in each character dll) used for the Underdog Kit.
+constexpr uint32_t kSimonVtableAddr = 0x835A28E8u;
+constexpr uint32_t kFumaVtableAddr = 0x83632890u;
+
+CharlotteDiveRuntime& YokoDive() {
+  static CharlotteDiveRuntime rt;
+  return rt;
+}
+
+uint32_t PlayerVtable(rex::memory::Memory* mem, uint32_t game_player) {
+  if (!mem || !game_player) return 0u;
+  const auto* dll_p = mem->TranslateVirtual<const uint8_t*>(game_player + 2340u);
+  if (!dll_p) return 0u;
+  const uint32_t player_dll = rex::memory::load_and_swap<uint32_t>(dll_p);
+  if (!player_dll) return 0u;
+  const auto* vt_p = mem->TranslateVirtual<const uint8_t*>(player_dll);
+  return vt_p ? rex::memory::load_and_swap<uint32_t>(vt_p) : 0u;
+}
+
+// True when this character's dive kick is a mod-enabled one (Charlotte / Yoko) that needs
+// the synthetic pose + hitbox substitution below.
+bool IsModDiveKickVtable(uint32_t vt) {
+  if (vt == kCharlotteVtableAddr) return harmony::mod_tiers::EffectiveCharlotteDiveKick();
+  if (vt == kYokoVtableAddr) return harmony::mod_tiers::EffectiveYokoDiveKick();
+  return false;
+}
+
+bool IsUnderdogVtable(uint32_t vt) {
+  return vt == kYokoVtableAddr || vt == kSimonVtableAddr || vt == kFumaVtableAddr;
+}
+
+void SyncYokoDiveKickVtable(rex::memory::Memory* mem, uint32_t player_dll) {
+  if (!mem || !player_dll) return;
+  const auto* vt_ptr = mem->TranslateVirtual<const uint8_t*>(player_dll);
+  if (!vt_ptr || rex::memory::load_and_swap<uint32_t>(vt_ptr) != kYokoVtableAddr) return;
+  auto* slot_ptr = mem->TranslateVirtual<uint8_t*>(kYokoCanJumpKickSlotAddr);
+  if (!slot_ptr) return;
+
+  const bool want_enabled = harmony::mod_tiers::EffectiveYokoDiveKick();
+  const uint32_t cur_fn = rex::memory::load_and_swap<uint32_t>(slot_ptr);
+  uint32_t desired_fn = kYokoReturnTrueFn;
+  bool log_first = false;
+  {
+    std::lock_guard lock(YokoDive().mutex);
+    if (!YokoDive().seen) {
+      YokoDive().seen = true;
+      // Never record our own patch as the "original" (e.g. after a stage reload).
+      YokoDive().orig_fn = (cur_fn == kYokoReturnTrueFn) ? kYokoReturnFalseFn : cur_fn;
+      log_first = true;
+    }
+    desired_fn = want_enabled ? kYokoReturnTrueFn : YokoDive().orig_fn;
+  }
+  if (cur_fn != desired_fn) {
+    PatchGuestU32(slot_ptr, desired_fn);
+  }
+  if (log_first) {
+    REXLOG_INFO("[mod] Yoko detected (vtable={:#010x}, CanJumpKick orig={:#010x}, active={:#010x}, "
+                "DiveKick={})",
+                kYokoVtableAddr, cur_fn, desired_fn, want_enabled ? "ON" : "OFF");
+  }
+}
+
+// Active Charlotte Dive Kick logical anim ID (45 = straight, 46 = diagonal) while
+// inside sub_8244A450 on this thread so sub_8225B9F0 & sub_823D34E0 supply real
+// Dive Kick hurtbox + attack hitbox geometry (p_tpf.opd has 0 boxes on anim 29/30).
+thread_local uint32_t g_cha_dive_hitbox_anim = 0u;
+
+void SyncCharlotteDiveKickVtable(rex::memory::Memory* mem, uint32_t game_player,
+                                 uint32_t player_dll) {
+  if (!mem || !player_dll) return;
+  const auto* vt_ptr = mem->TranslateVirtual<const uint8_t*>(player_dll);
+  if (!vt_ptr) return;
+  if (rex::memory::load_and_swap<uint32_t>(vt_ptr) != kCharlotteVtableAddr) return;
+
+  auto* slot_ptr = mem->TranslateVirtual<uint8_t*>(kCharlotteCanJumpKickSlotAddr);
+  if (!slot_ptr) return;
+
+  const bool want_enabled = harmony::mod_tiers::EffectiveCharlotteDiveKick();
+  const uint32_t cur_fn = rex::memory::load_and_swap<uint32_t>(slot_ptr);
+
+  uint32_t desired_fn = kCharlotteReturnTrueFn;
+  bool log_first = false;
+  bool log_anim = false;
+  uint32_t orig_logged = 0u;
+  {
+    std::lock_guard lock(ChaDive().mutex);
+    if (!ChaDive().seen) {
+      ChaDive().seen = true;
+      ChaDive().orig_fn = (cur_fn == kCharlotteReturnTrueFn) ? kCharlotteReturnFalseFn : cur_fn;
+      orig_logged = cur_fn;
+      log_first = true;
+    }
+    if (!ChaDive().anim_logged && game_player != 0u) {
+      ChaDive().anim_logged = true;
+      log_anim = true;
+    }
+    desired_fn = want_enabled ? kCharlotteReturnTrueFn : ChaDive().orig_fn;
+  }
+
+  if (cur_fn != desired_fn) {
+    PatchGuestU32(slot_ptr, desired_fn);
+  }
+
+  if (log_first) {
+    REXLOG_INFO(
+        "[mod] Charlotte detected (vtable={:#010x}, CanJumpKick orig={:#010x}, active={:#010x}, "
+        "DiveKick={})",
+        kCharlotteVtableAddr, orig_logged, desired_fn, want_enabled ? "ON" : "OFF");
+  }
+  if (log_anim) {
+    auto read_anim = [mem, game_player](uint32_t id) -> uint32_t {
+      const auto* p = mem->TranslateVirtual<const uint8_t*>(game_player + 116u + id * 8u);
+      return p ? rex::memory::load_and_swap<uint32_t>(p) : 0xFFFFFFFFu;
+    };
+    REXLOG_INFO(
+        "[mod] Charlotte anim_map: idle(2)={}, crouch(21)={}, slide(24)={}, land38={}, land39={}, "
+        "dive45={}, dive46={}",
+        read_anim(2), read_anim(21), read_anim(24), read_anim(38), read_anim(39), read_anim(45),
+        read_anim(46));
+  }
+}
+
+// ---- High-FPS Tech & Ledge-Boost Physics Parity Constants ----------------------
+constexpr float kSixtyDt = 1.0f / 60.0f;
+constexpr float kThirtyDt = 1.0f / 30.0f;
+
+}  // namespace
+
+// sub_823A9B20(chest, net_msg) -> HandleChestNetworkMessage
+// 1. Defers remote peer Blue Chest (type == 3) opens by 200ms (Classic) or 350ms (Generous)
+//    so simultaneous co-op Blue Chest duping works reliably even over low-ping P2P / LAN.
+// 2. When Boss Chest Sync Bonus is enabled (type == 4), defers remote Boss Chest opens by
+//    250ms/400ms and counts all distinct timed opens arriving within the sync window so
+//    everyone receives +1 bonus Boss Chest loot roll per extra teammate who timed it!
+REX_HOOK_RAW(sub_823A9B20) {
+  const int blue_mode = harmony::mod_tiers::EffectiveChestDupeMode();
+  const int boss_mode = harmony::mod_tiers::EffectiveBossChestSyncMode();
+  auto* mem = REX_KERNEL_MEMORY();
+  const uint32_t chest = ctx.r3.u32;
+  const uint32_t msg = ctx.r4.u32;
+  if (mem && chest && msg && (blue_mode == 1 || blue_mode == 2 || boss_mode > 0)) {
+    const auto* msg_id_p = mem->TranslateVirtual<const uint8_t*>(msg + 4u);
+    const auto* type_p = mem->TranslateVirtual<const uint8_t*>(chest + 240u);
+    const auto* opened_p = mem->TranslateVirtual<const uint8_t*>(chest + 296u);
+    if (msg_id_p && type_p && opened_p) {
+      const uint32_t msg_id = rex::memory::load_and_swap<uint32_t>(msg_id_p);
+      const uint32_t chest_type = rex::memory::load_and_swap<uint32_t>(type_p);
+      const uint8_t is_opened = *opened_p;
+      if (msg_id == 1u && chest_type == 3u && is_opened == 0u &&
+          (blue_mode == 1 || blue_mode == 2)) {
+        const auto now = SteadyClock::now();
+        const auto delay = std::chrono::milliseconds(blue_mode == 2 ? 350 : 200);
+        std::lock_guard lock(BlueDupe().mutex);
+        auto it = BlueDupe().pending.find(chest);
+        if (it == BlueDupe().pending.end()) {
+          BlueDupe().pending.emplace(chest, PendingBlueOpen{now, now + delay});
+        }
+        return;  // Defer remote open until local player opens it or window expires.
+      }
+      if (msg_id == 1u && chest_type == 4u && boss_mode > 0) {
+        const auto now = SteadyClock::now();
+        const auto window = std::chrono::milliseconds(boss_mode == 2 ? 400 : 250);
+        const auto grace = window + std::chrono::milliseconds(300);
+        std::lock_guard lock(BlueDupe().mutex);
+        auto& entry = BlueDupe().boss_sync[chest];
+        if (entry.first_event == SteadyClock::time_point{}) {
+          entry.first_event = now;
+        }
+        if (is_opened == 0u) {
+          if (!entry.has_pending_remote_open) {
+            entry.has_pending_remote_open = true;
+            entry.defer_deadline = now + window;
+          }
+          entry.remote_open_count = std::min(entry.remote_open_count + 1, 5);
+          return;  // Defer so local player also has the sync window to press Up!
+        }
+        // Already opened locally (or remote open committed); still count peers arriving in window!
+        if (!entry.committed_bonus && (now - entry.first_event) <= grace) {
+          entry.remote_open_count = std::min(entry.remote_open_count + 1, 5);
+        }
+      }
+    }
+  }
+  __imp__sub_823A9B20(ctx, base);
+}
+
+// sub_823A9A50(chest, local_msg) -> HandleChestLocalInteract
+// 1. Blue Chest: cancels pending remote open so local open succeeds (312 = 1).
+// 2. Boss Chest: records local open and cancels any pending remote defer so our local
+//    msg_id == 1 also broadcasts to teammates so every client counts our timed press!
+REX_HOOK_RAW(sub_823A9A50) {
+  const uint32_t chest = ctx.r3.u32;
+  const uint32_t msg = ctx.r4.u32;
+  if (chest && msg) {
+    if (auto* mem = REX_KERNEL_MEMORY()) {
+      const auto* msg_id_p = mem->TranslateVirtual<const uint8_t*>(msg + 4u);
+      if (msg_id_p) {
+        const uint32_t msg_id = rex::memory::load_and_swap<uint32_t>(msg_id_p) & 0x7FFFFFFFu;
+        if (msg_id == 521u) {
+          const auto* type_p = mem->TranslateVirtual<const uint8_t*>(chest + 240u);
+          const auto* opened_p = mem->TranslateVirtual<const uint8_t*>(chest + 296u);
+          const uint32_t chest_type = type_p ? rex::memory::load_and_swap<uint32_t>(type_p) : 0u;
+          const uint8_t is_opened = opened_p ? *opened_p : 1u;
+          std::lock_guard lock(BlueDupe().mutex);
+          BlueDupe().pending.erase(chest);
+          if (chest_type == 4u && is_opened == 0u &&
+              harmony::mod_tiers::EffectiveBossChestSyncMode() > 0) {
+            auto& entry = BlueDupe().boss_sync[chest];
+            if (entry.first_event == SteadyClock::time_point{}) {
+              entry.first_event = SteadyClock::now();
+            }
+            entry.local_opened = true;
+            entry.has_pending_remote_open = false;
+          }
+        }
+      }
+    }
+  }
+  __imp__sub_823A9A50(ctx, base);
+}
+
+// sub_823A8F78(chest, dt) -> UpdateChest
+// 1. Commits expired deferred remote Blue Chest & Boss Chest opens (exact vanilla loc_823A9BFC).
+// 2. In Always Share mode (3), grants local loot roll on every opened Blue Chest.
+// 3. When Boss Chest Sync Bonus counted >= 2 timed openers, awards staggered extra Boss Chest
+//    loot rolls (restoring original entry weights before each bonus roll to avoid LCK stacking
+//    and preserving chest animation frame 316 + state-7 timer 248).
+REX_HOOK_RAW(sub_823A8F78) {
+  auto* mem = REX_KERNEL_MEMORY();
+  const uint32_t chest = ctx.r3.u32;
+  const int blue_mode = harmony::mod_tiers::EffectiveChestDupeMode();
+  const int boss_mode = harmony::mod_tiers::EffectiveBossChestSyncMode();
+
+  uint32_t chest_type = 0u;
+  uint32_t state_before = 0u;
+  uint8_t done_before = 0u;
+
+  if (mem && chest) {
+    const auto* type_p = mem->TranslateVirtual<const uint8_t*>(chest + 240u);
+    const auto* state_p = mem->TranslateVirtual<const uint8_t*>(chest + 228u);
+    const auto* done_p = mem->TranslateVirtual<const uint8_t*>(chest + 320u);
+    if (type_p) chest_type = rex::memory::load_and_swap<uint32_t>(type_p);
+    if (state_p) state_before = rex::memory::load_and_swap<uint32_t>(state_p);
+    if (done_p) done_before = *done_p;
+
+    bool should_commit_remote = false;
+    bool should_snapshot_weights = false;
+    bool should_fire_bonus_roll = false;
+    std::vector<std::pair<uint32_t, uint32_t>> restore_weights;
+
+    {
+      std::lock_guard lock(BlueDupe().mutex);
+      const auto now = SteadyClock::now();
+
+      if (!BlueDupe().pending.empty()) {
+        auto it = BlueDupe().pending.find(chest);
+        if (it != BlueDupe().pending.end()) {
+          const auto* opened_p = mem->TranslateVirtual<const uint8_t*>(chest + 296u);
+          if (!opened_p || *opened_p != 0u) {
+            BlueDupe().pending.erase(it);
+          } else if (now >= it->second.deadline || blue_mode == 0 || blue_mode == 3) {
+            BlueDupe().pending.erase(it);
+            should_commit_remote = true;
+          }
+        }
+        for (auto pit = BlueDupe().pending.begin(); pit != BlueDupe().pending.end();) {
+          if (now - pit->second.created > std::chrono::seconds(3)) {
+            pit = BlueDupe().pending.erase(pit);
+          } else {
+            ++pit;
+          }
+        }
+      }
+
+      if (!BlueDupe().boss_sync.empty()) {
+        auto bit = BlueDupe().boss_sync.find(chest);
+        if (bit != BlueDupe().boss_sync.end()) {
+          auto& be = bit->second;
+          if (be.has_pending_remote_open) {
+            const auto* opened_p = mem->TranslateVirtual<const uint8_t*>(chest + 296u);
+            if (!opened_p || *opened_p != 0u) {
+              be.has_pending_remote_open = false;
+            } else if (now >= be.defer_deadline || boss_mode == 0) {
+              be.has_pending_remote_open = false;
+              should_commit_remote = true;
+            }
+          }
+          if (chest_type == 4u && state_before == 6u && done_before != 0u &&
+              !be.weights_snapshotted) {
+            should_snapshot_weights = true;
+          }
+          if (chest_type == 4u && state_before == 7u && be.committed_bonus &&
+              be.bonus_rolls_remaining > 0 && now >= be.next_bonus_time) {
+            --be.bonus_rolls_remaining;
+            be.next_bonus_time = now + std::chrono::milliseconds(140);
+            should_fire_bonus_roll = true;
+            restore_weights = be.saved_orig_weights;
+          }
+        }
+        for (auto pit = BlueDupe().boss_sync.begin(); pit != BlueDupe().boss_sync.end();) {
+          const auto age = now - pit->second.first_event;
+          if (age > std::chrono::seconds(20) ||
+              (pit->second.committed_bonus && pit->second.bonus_rolls_remaining <= 0 &&
+               age > std::chrono::seconds(6))) {
+            pit = BlueDupe().boss_sync.erase(pit);
+          } else {
+            ++pit;
+          }
+        }
+      }
+    }
+
+    if (should_commit_remote) {
+      const PPCContext saved_ctx = ctx;
+
+      __imp__sub_8245CCE8(ctx, base);
+      ctx.r4.u64 = ctx.r3.u64;
+      ctx.r3.u64 = saved_ctx.r3.u64;
+      __imp__sub_823A9C20(ctx, base);
+
+      ctx = saved_ctx;
+    }
+
+    if (should_snapshot_weights) {
+      std::vector<std::pair<uint32_t, uint32_t>> snap;
+      SnapshotChestWeights(mem, chest, &snap);
+      std::lock_guard lock(BlueDupe().mutex);
+      auto bit = BlueDupe().boss_sync.find(chest);
+      if (bit != BlueDupe().boss_sync.end()) {
+        bit->second.saved_orig_weights = std::move(snap);
+        bit->second.weights_snapshotted = true;
+      }
+    }
+
+    if (should_fire_bonus_roll) {
+      // Restore untouched base weights so sub_823AA6D8 computes exact fresh LCK/Ring weights
+      // without compounding, then re-run vanilla State 6 loot roll + Event 260 + broadcast!
+      RestoreChestWeights(mem, restore_weights);
+      auto* st_p = mem->TranslateVirtual<uint8_t*>(chest + 228u);
+      auto* anim_p = mem->TranslateVirtual<uint8_t*>(chest + 316u);
+      auto* timer_p = mem->TranslateVirtual<uint8_t*>(chest + 248u);
+      auto* dn_p = mem->TranslateVirtual<uint8_t*>(chest + 320u);
+      if (st_p && anim_p && timer_p && dn_p) {
+        const uint32_t saved_anim = rex::memory::load_and_swap<uint32_t>(anim_p);
+        const uint32_t saved_timer = rex::memory::load_and_swap<uint32_t>(timer_p);
+        rex::memory::store_and_swap<uint32_t>(st_p, 6u);
+        *dn_p = 1u;
+
+        const PPCContext saved_ctx = ctx;
+        __imp__sub_823A8F78(ctx, base);
+        ctx = saved_ctx;
+
+        // Restore open-lid frame & stage-clear countdown so bonus rolls never alter visuals/timing.
+        rex::memory::store_and_swap<uint32_t>(anim_p, saved_anim);
+        rex::memory::store_and_swap<uint32_t>(timer_p, saved_timer);
+        rex::memory::store_and_swap<uint32_t>(st_p, 7u);
+      }
+    }
+
+    if (blue_mode == 3) {
+      auto* local_p = mem->TranslateVirtual<uint8_t*>(chest + 312u);
+      if (state_before == 6u && chest_type == 3u && done_before != 0u && local_p &&
+          *local_p == 0u) {
+        *local_p = 1u;
+      }
+    }
+  }
+
+  __imp__sub_823A8F78(ctx, base);
+
+  // Detect the exact frame vanilla Boss Chest State 6 transitions to State 7 (roll #1 done).
+  if (mem && chest && chest_type == 4u && state_before == 6u && boss_mode > 0) {
+    const auto* state_after_p = mem->TranslateVirtual<const uint8_t*>(chest + 228u);
+    if (state_after_p && rex::memory::load_and_swap<uint32_t>(state_after_p) == 7u) {
+      int total_openers = 0;
+      int bonus_rolls = 0;
+      {
+        std::lock_guard lock(BlueDupe().mutex);
+        auto bit = BlueDupe().boss_sync.find(chest);
+        if (bit != BlueDupe().boss_sync.end() && !bit->second.committed_bonus) {
+          bit->second.committed_bonus = true;
+          total_openers = (bit->second.local_opened ? 1 : 0) + bit->second.remote_open_count;
+          bonus_rolls = std::clamp(total_openers - 1, 0, 5);
+          if (bonus_rolls > 0) {
+            bit->second.bonus_rolls_remaining = bonus_rolls;
+            bit->second.next_bonus_time = SteadyClock::now() + std::chrono::milliseconds(140);
+          }
+        }
+      }
+      if (bonus_rolls > 0) {
+        const int total_drops = bonus_rolls + 1;
+        REXLOG_INFO("[mod] Boss Chest Sync Bonus x{} triggered! (openers={}, bonus_rolls={})",
+                    total_drops, total_openers, bonus_rolls);
+        harmony::notice::Post("Boss Chest Sync x" + std::to_string(total_drops) +
+                                  "! Everyone gets " + std::to_string(total_drops) +
+                                  " Boss Chest drops!",
+                              5.5);
+      }
+    }
+  }
+}
+
+// sub_8244A250(game_player, logical_anim_id) -> GetOpdAnimId
+// For Charlotte when Dive Kick is enabled: maps Dive Kick (anim 45/46) to her Slide Kick
+// pose (anim 24 -> p_tpf.opd anim 15) since p_tpf.opd's raw anim 29/30 are fall/idle
+// placeholders with zero hitboxes, and falls back to Crouch (anim 21) if 38/39 are missing.
+REX_HOOK_RAW(sub_8244A250) {
+  const uint32_t game_player = ctx.r3.u32;
+  const uint32_t anim_id = ctx.r4.u32;
+  __imp__sub_8244A250(ctx, base);
+
+  if (anim_id != 45u && anim_id != 46u && anim_id != 38u && anim_id != 39u) {
+    return;
+  }
+  if (!game_player) {
+    return;
+  }
+  auto* mem = REX_KERNEL_MEMORY();
+  if (!mem) return;
+
+  // Charlotte (v2) and Yoko (v3) share the same mod-enabled dive kick pose substitution.
+  if (!IsModDiveKickVtable(PlayerVtable(mem, game_player))) {
+    return;
+  }
+
+  // Only substitute when sub_8244A250 took the normal human anim_map path (not transformed).
+  const auto* entry_p = mem->TranslateVirtual<const uint8_t*>(game_player + 116u + anim_id * 8u);
+  if (!entry_p) return;
+  const uint32_t table_opd = rex::memory::load_and_swap<uint32_t>(entry_p);
+  const uint32_t cur_opd = ctx.r3.u32;
+  if (cur_opd != table_opd) return;
+
+  if (anim_id == 45u || anim_id == 46u) {
+    // p_tpf.opd anim 29 (fall) & 30 (landing/idle) have no kick pose; use Slide Kick (anim 24 -> 15).
+    const auto* slide_p = mem->TranslateVirtual<const uint8_t*>(game_player + 116u + 24u * 8u);
+    if (slide_p) {
+      const uint32_t slide_opd = rex::memory::load_and_swap<uint32_t>(slide_p);
+      if (slide_opd < 255u) {
+        ctx.r3.u64 = slide_opd;
+      }
+    }
+    return;
+  }
+
+  const auto* idle_p = mem->TranslateVirtual<const uint8_t*>(game_player + 116u + 2u * 8u);
+  const uint32_t idle_opd = idle_p ? rex::memory::load_and_swap<uint32_t>(idle_p) : 0u;
+  const bool missing = (cur_opd >= 255u || cur_opd == 0u || (idle_opd < 255u && cur_opd == idle_opd));
+  if (!missing) return;
+
+  const auto* fb_p = mem->TranslateVirtual<const uint8_t*>(game_player + 116u + 21u * 8u);
+  if (!fb_p) return;
+  const uint32_t fb_opd = rex::memory::load_and_swap<uint32_t>(fb_p);
+  if (fb_opd < 255u) {
+    ctx.r3.u64 = fb_opd;
+  }
+}
+
+// sub_8244A450(game_player) -> BuildPlayerHitboxes
+// Marks active Charlotte Dive Kick (State 22, anim 45/46) so sub_8225B9F0 & sub_823D34E0
+// inject authentic Shanoa-matched upper-torso hurtbox (Box 0) + extended foot attack box (Box 1)
+// on 100% of dive-kick frames (enabling clean hits & bounce combos without taking contact damage).
+REX_HOOK_RAW(sub_8244A450) {
+  uint32_t dive_anim = 0u;
+  const uint32_t game_player = ctx.r3.u32;
+  if (game_player) {
+    if (auto* mem = REX_KERNEL_MEMORY()) {
+      const auto* dll_p = mem->TranslateVirtual<const uint8_t*>(game_player + 2340u);
+      const auto* anim_p = mem->TranslateVirtual<const uint8_t*>(game_player + 56u);
+      if (dll_p && anim_p) {
+        const uint32_t player_dll = rex::memory::load_and_swap<uint32_t>(dll_p);
+        const uint32_t anim_id = rex::memory::load_and_swap<uint32_t>(anim_p);
+        if (player_dll && (anim_id == 45u || anim_id == 46u)) {
+          const auto* vt_p = mem->TranslateVirtual<const uint8_t*>(player_dll);
+          const auto* st_p = mem->TranslateVirtual<const uint8_t*>(player_dll + 572u);
+          if (vt_p && st_p && IsModDiveKickVtable(rex::memory::load_and_swap<uint32_t>(vt_p)) &&
+              rex::memory::load_and_swap<uint32_t>(st_p) == 22u) {
+            dive_anim = anim_id;
+          }
+        }
+      }
+    }
+  }
+  const uint32_t prev_dive = g_cha_dive_hitbox_anim;
+  g_cha_dive_hitbox_anim = dive_anim;
+  __imp__sub_8244A450(ctx, base);
+  g_cha_dive_hitbox_anim = prev_dive;
+}
+
+// sub_8225B9F0(opd_inst, frame_idx) -> GetOpdFrameHitboxCount
+// Ensures Charlotte's Dive Kick always reports exactly 2 boxes (Box 0 hurtbox + Box 1 foot attack).
+REX_HOOK_RAW(sub_8225B9F0) {
+  if (g_cha_dive_hitbox_anim != 0u) {
+    ctx.r3.u64 = 2u;
+    return;
+  }
+  __imp__sub_8225B9F0(ctx, base);
+}
+
+// sub_823D34E0(out_rect, opd_inst, frame_idx, box_idx, flip_flags) -> GetOpdHitboxRect
+// Supplies Shanoa-proportioned (anchor 0,0) Dive Kick hurtbox (Box 0) and active foot
+// attack hitbox (Box 1) during Charlotte's State 22 JumpKick, preserving exact X/Y flip math.
+// IMPORTANT: Must NOT call __imp__sub_823D34E0 when g_cha_dive_hitbox_anim != 0 because
+// frames with 0 native OPD boxes have hitbox_table[frame] == NULL, and vanilla adds box_idx*8
+// (0x00000008) before testing non-zero and dereferencing guest 0x00000008 (crash!).
+REX_HOOK_RAW(sub_823D34E0) {
+  const uint32_t dive_anim = g_cha_dive_hitbox_anim;
+  if (dive_anim == 0u) {
+    __imp__sub_823D34E0(ctx, base);
+    return;
+  }
+
+  const uint32_t out_rect = ctx.r3.u32;
+  const uint32_t opd_inst = ctx.r4.u32;
+  const uint32_t box_idx = ctx.r6.u32;
+  const uint32_t flip_flags = ctx.r7.u32;
+  if (!out_rect) return;
+  auto* mem = REX_KERNEL_MEMORY();
+  if (!mem) return;
+
+  auto* rect_p = mem->TranslateVirtual<uint8_t*>(out_rect);
+  if (!rect_p) return;
+
+  int32_t ox = 0;
+  int32_t oy = 0;
+  if (opd_inst) {
+    if (const auto* off_p = mem->TranslateVirtual<const uint8_t*>(opd_inst + 116u)) {
+      ox = static_cast<int32_t>(static_cast<int16_t>(
+          rex::memory::load_and_swap<uint16_t>(off_p)));
+      oy = static_cast<int32_t>(static_cast<int16_t>(
+          rex::memory::load_and_swap<uint16_t>(off_p + 2u)));
+    }
+  }
+
+  int32_t bx = 0, by = 0, bw = 0, bh = 0;
+  if (dive_anim == 45u) {
+    // Straight-down Dive Kick (matches Shanoa p_rplay.opd anim 49 proportions, anchor 0,0)
+    if (box_idx == 0u) {
+      bx = -4; by = -38; bw = 10; bh = 16;  // upper torso hurtbox (y: -38..-22)
+    } else if (box_idx == 1u) {
+      bx = -8; by = -20; bw = 16; bh = 30;  // lower leg & feet attack box (y: -20..+10)
+    }
+  } else {
+    // Diagonal Dive Kick (matches Shanoa p_rplay.opd anim 50 proportions, anchor 0,0)
+    if (box_idx == 0u) {
+      bx = -4; by = -34; bw = 10; bh = 16;  // upper torso hurtbox (y: -34..-18)
+    } else if (box_idx == 1u) {
+      bx = -2; by = -16; bw = 26; bh = 26;  // extended kicking foot attack box (x: -2..+24, y: -16..+10)
+    }
+  }
+
+  const bool flip_x = (flip_flags & 2u) != 0u;
+  const bool flip_y = (flip_flags & 1u) != 0u;
+  const int32_t left = flip_x ? (ox - bx - bw) : (bx - ox);
+  const int32_t right = left + bw;
+  const int32_t top = flip_y ? (-oy - by - bh) : (oy + by);
+  const int32_t bottom = top + bh;
+
+  rex::memory::store_and_swap<uint32_t>(rect_p + 0u, static_cast<uint32_t>(left));
+  rex::memory::store_and_swap<uint32_t>(rect_p + 4u, static_cast<uint32_t>(top));
+  rex::memory::store_and_swap<uint32_t>(rect_p + 8u, static_cast<uint32_t>(right));
+  rex::memory::store_and_swap<uint32_t>(rect_p + 12u, static_cast<uint32_t>(bottom));
+}
+
+// sub_8244BF10(game_player, f1=raw_dmg, f2=status, ...) -> TakeDamage
+// When God Mode is enabled, blocks all incoming damage (>= 0.0) with zero knockback/hitstun
+// while still allowing negative-damage healing and Charlotte/Shanoa spell/glyph absorption.
+REX_HOOK_RAW(sub_8244BF10) {
+  if (harmony::mod_tiers::EffectiveGodMode() && ctx.f1.f64 >= 0.0) {
+    ctx.r3.u64 = 0u;
+    return;
+  }
+  __imp__sub_8244BF10(ctx, base);
+}
+
+// sub_8244E268(game_player, f1=delta_hp) -> ModifyHP
+// When God Mode is enabled, blocks any direct HP drain (Astral Ring, Berserker, hazards)
+// while allowing positive heals cleanly.
+REX_HOOK_RAW(sub_8244E268) {
+  if (harmony::mod_tiers::EffectiveGodMode() && ctx.f1.f64 < 0.0) {
+    return;
+  }
+  __imp__sub_8244E268(ctx, base);
+}
+
+// sub_8244E3C8(game_player, f1=delta_mp, r4, r5=show_popup, r6=no_sfx) -> ModifyMP
+// 1. When Infinite Mana is enabled, blocks any MP drain (Curse, hazards, etc.).
+// 2. When Shanoa Glyph Fluidity is enabled, trims Shanoa's MP drain by 35% so glyphs flow smoothly.
+REX_HOOK_RAW(sub_8244E3C8) {
+  if (ctx.f1.f64 < 0.0) {
+    if (harmony::mod_tiers::EffectiveInfiniteMana()) {
+      return;
+    }
+    if (harmony::mod_tiers::EffectiveShanoaGlyphFluidity()) {
+      if (PlayerVtable(REX_KERNEL_MEMORY(), ctx.r3.u32) == kShanoaVtableAddr) {
+        ctx.f1.f64 = static_cast<double>(static_cast<float>(ctx.f1.f64 * 0.65));
+      }
+    }
+  }
+  __imp__sub_8244E3C8(ctx, base);
+}
+
+// sub_8244DCA0(game_player, r4=status_id, r5=enable, f1=duration) -> SetStatus
+// When God Mode is enabled, blocks inflicting Poison / Curse / Stone / Charm (r5 != 0)
+// while still permitting status cures (r5 == 0).
+REX_HOOK_RAW(sub_8244DCA0) {
+  if (harmony::mod_tiers::EffectiveGodMode() && (ctx.r5.u32 & 0xFFu) != 0u) {
+    return;
+  }
+  __imp__sub_8244DCA0(ctx, base);
+}
+
+// sub_82451DF8(game_player) -> IsCrushImmune
+// When God Mode is enabled, grants immunity to instant-death crushers (gears, Iron Maidens).
+REX_HOOK_RAW(sub_82451DF8) {
+  if (harmony::mod_tiers::EffectiveGodMode()) {
+    ctx.r3.u64 = 1u;
+    return;
+  }
+  __imp__sub_82451DF8(ctx, base);
+}
+
+// sub_82446AD8(game_player, dt) -> StepPlayerPhysicsAndState
+// 1. Syncs Charlotte's native CanJumpKick() vtable slot (0x831B30F8) to Host setting (solo + co-op).
+// 2. Keeps local player MP topped off at MaxMP when Infinite Mana is enabled (silent, clamped),
+//    and snaps HP to full + cures statuses when God Mode is toggled on mid-stage.
+// 3. Restores exact 60 FPS (Mode 1) or 30 FPS (Mode 2) Dive Kick / High-Fall landing-frame
+//    horizontal ledge-slide distance (vx * dt) before swept wall/ground collision runs.
+// 4. Restores exact closed-form Explicit-Euler deceleration distance on Frame 1 of HardLand (19/20),
+//    Backdash (6), and Slide (10), plus 60 FPS Jump Apex parity on Frame 1 of Jump / DoubleJump (11/12).
+// NOTE: Zero synthetic button injection — all jumps, double jumps, and attacks trigger 100% natively.
+REX_HOOK_RAW(sub_82446AD8) {
+  const uint32_t game_player = ctx.r3.u32;
+  const float dt = static_cast<float>(ctx.f1.f64);
+  auto* mem = REX_KERNEL_MEMORY();
+
+  uint32_t player_dll = 0u;
+  bool is_local = false;
+  uint32_t pre_state = 0u;
+
+  if (mem && game_player) {
+    if (const auto* dll_p = mem->TranslateVirtual<const uint8_t*>(game_player + 2340u)) {
+      player_dll = rex::memory::load_and_swap<uint32_t>(dll_p);
+    }
+    if (player_dll) {
+      // Always sync Charlotte's Dive Kick vtable slot (covers both local & remote Charlottes).
+      SyncCharlotteDiveKickVtable(mem, game_player, player_dll);
+      SyncYokoDiveKickVtable(mem, player_dll);
+
+      const auto* local_p = mem->TranslateVirtual<const uint8_t*>(game_player + 2352u);
+      const auto* active_p = mem->TranslateVirtual<const uint8_t*>(game_player + 2321u);
+      if (local_p && active_p && rex::memory::load_and_swap<uint32_t>(local_p) == 1u &&
+          *active_p != 0u) {
+        is_local = true;
+        if (const auto* st_p = mem->TranslateVirtual<const uint8_t*>(player_dll + 572u)) {
+          pre_state = rex::memory::load_and_swap<uint32_t>(st_p);
+        }
+      }
+    }
+  }
+
+  const bool inf_mp = is_local && harmony::mod_tiers::EffectiveInfiniteMana();
+  const bool god_on = is_local && harmony::mod_tiers::EffectiveGodMode();
+
+  auto refill_local_mp = [&]() {
+    const PPCContext saved_ctx = ctx;
+    ctx.r3.u64 = game_player;
+    ctx.r4.u64 = 0u;
+    ctx.r5.u64 = 0u;  // silent: no floating numbers
+    ctx.r6.u64 = 1u;  // silent: no SFX
+    ctx.f1.f64 = 9999.0;
+    __imp__sub_8244E3C8(ctx, base);
+    ctx = saved_ctx;
+  };
+
+  if (inf_mp) {
+    refill_local_mp();
+  }
+
+  static std::atomic<uint32_t> s_last_god_player{0u};
+  if (god_on) {
+    if (s_last_god_player.exchange(game_player, std::memory_order_acq_rel) != game_player) {
+      const PPCContext saved_ctx = ctx;
+      ctx.r3.u64 = game_player;
+      ctx.f1.f64 = 9999.0;
+      __imp__sub_8244E268(ctx, base);
+      for (uint32_t sid = 0u; sid < 3u; ++sid) {
+        ctx.r3.u64 = game_player;
+        ctx.r4.u64 = sid;
+        ctx.r5.u64 = 0u;  // cure status
+        ctx.f1.f64 = 0.0;
+        __imp__sub_8244DCA0(ctx, base);
+      }
+      ctx = saved_ctx;
+    }
+  } else if (is_local) {
+    s_last_god_player.store(0u, std::memory_order_release);
+  }
+
+  __imp__sub_82446AD8(ctx, base);
+
+  if (inf_mp) {
+    refill_local_mp();
+  }
+
+  if (is_local && mem && player_dll) {
+    harmony::extras::OnLocalPlayerTick(ctx, base, game_player, player_dll, dt);
+  }
+
+  const int tech_mode = harmony::mod_tiers::EffectiveTechFpsMode();
+  if (!is_local || !mem || !player_dll || tech_mode <= 0 || !std::isfinite(dt) || dt <= 0.0002f ||
+      dt > 0.25f) {
+    return;
+  }
+
+  const auto* st_p = mem->TranslateVirtual<const uint8_t*>(player_dll + 572u);
+  const auto* pend_p = mem->TranslateVirtual<const uint8_t*>(player_dll + 580u);
+  const auto* phys_ptr_p = mem->TranslateVirtual<const uint8_t*>(player_dll + 88u);
+  if (!st_p || !pend_p || !phys_ptr_p) return;
+
+  const uint32_t post_state = rex::memory::load_and_swap<uint32_t>(st_p);
+  const uint32_t pending_state = rex::memory::load_and_swap<uint32_t>(pend_p);
+  const uint32_t phys_obj = rex::memory::load_and_swap<uint32_t>(phys_ptr_p);
+  if (!phys_obj) return;
+
+  auto* x_p = mem->TranslateVirtual<uint8_t*>(phys_obj + 328u);
+  auto* vx_p = mem->TranslateVirtual<uint8_t*>(phys_obj + 336u);
+  auto* vy_p = mem->TranslateVirtual<uint8_t*>(phys_obj + 340u);
+  const auto* ax_p = mem->TranslateVirtual<const uint8_t*>(phys_obj + 344u);
+  const auto* ay_p = mem->TranslateVirtual<const uint8_t*>(phys_obj + 348u);
+  if (!x_p || !vx_p || !vy_p || !ax_p || !ay_p) return;
+
+  const float target_dt = (tech_mode == 2) ? kThirtyDt : kSixtyDt;
+
+  // 1. Dive Kick & High-Fall landing-frame horizontal slide parity:
+  //    On the frame JumpKick (22) or Fall (15) detects ground and queues Land/HardLand (17..21),
+  //    the engine keeps full horizontal vx and steps x += vx * dt with zero friction. At 144 FPS
+  //    that ledge-slide step shrinks 2.4x vs 60 FPS (4.8x vs 30 FPS). Adding vx * (target_dt - dt)
+  //    before swept wall collision (sub_82457B80) + ground probe (sub_824553F0) restores the exact
+  //    60 FPS (Mode 1) or 30 FPS (Mode 2) Dive Kick Ledge Boost / Acceleration Glitch window!
+  const bool is_dive_land = (post_state == 22u && pending_state >= 17u && pending_state <= 21u);
+  const bool is_fall_hardland = (post_state == 15u && (pending_state == 19u || pending_state == 20u));
+  if ((is_dive_land || is_fall_hardland) && dt < target_dt - 0.0005f) {
+    const float x = LoadGuestFloat(x_p);
+    const float vx = LoadGuestFloat(vx_p);
+    if (std::isfinite(x) && std::isfinite(vx) && std::fabs(vx) > 20.0f) {
+      // +592 is facing (0=right, 1=left); +68 is front wall probe, +72 is back wall probe.
+      const auto* face_p = mem->TranslateVirtual<const uint8_t*>(player_dll + 592u);
+      const bool facing_left = face_p && (rex::memory::load_and_swap<uint32_t>(face_p) == 1u);
+      const bool moving_left = (vx < 0.0f);
+      const uint32_t wall_off = (moving_left == facing_left) ? 68u : 72u;
+      const auto* wall_p = mem->TranslateVirtual<const uint8_t*>(player_dll + wall_off);
+      const uint32_t wall_hit = wall_p ? rex::memory::load_and_swap<uint32_t>(wall_p) : 0u;
+      if (wall_hit != 1u) {
+        const float extra_dx = std::clamp(vx * (target_dt - dt), -24.0f, 24.0f);
+        StoreGuestFloat(x_p, x + extra_dx);
+      }
+    }
+  }
+
+  // 2. Closed-form Explicit-Euler deceleration distance parity on Frame 1 of HardLand (19/20),
+  //    Backdash (6), and Slide (10): restores the exact +0.5 * v0 * (target_dt - dt) slide distance
+  //    that Explicit Euler naturally adds at 60 FPS (Mode 1) or 30 FPS (Mode 2).
+  const bool is_slide_state =
+      (post_state == 6u || post_state == 10u || post_state == 19u || post_state == 20u);
+  if (is_slide_state && pre_state != post_state && pending_state != 15u &&
+      dt < target_dt - 0.0005f) {
+    const float vx = LoadGuestFloat(vx_p);
+    const float ax = LoadGuestFloat(ax_p);
+    if (std::isfinite(vx) && std::isfinite(ax) && (vx * ax) < 0.0f && std::fabs(vx) > 10.0f &&
+        std::fabs(ax) > 10.0f) {
+      StoreGuestFloat(vx_p, vx - 0.5f * ax * (target_dt - dt));
+    }
+  }
+
+  // 3. 60-FPS Explicit-Euler Jump Apex parity (entry frame of Jump 11 / DoubleJump 12 above 60 FPS).
+  if (dt < kSixtyDt - 0.0005f && (post_state == 11u || post_state == 12u) &&
+      pre_state != post_state) {
+    const float vy = LoadGuestFloat(vy_p);
+    const float ay = LoadGuestFloat(ay_p);
+    if (vy < -10.0f && ay > 10.0f && std::isfinite(vy) && std::isfinite(ay)) {
+      StoreGuestFloat(vy_p, vy - 0.5f * ay * (kSixtyDt - dt));
+    }
+  }
+}
+
+REX_HOOK(__imp__NtCreateFile, harmony::mod_tiers::HookNtCreateFile);
+REX_HOOK(__imp__NtOpenFile, harmony::mod_tiers::HookNtOpenFile);
+REX_HOOK(__imp__NtQueryFullAttributesFile, harmony::mod_tiers::HookNtQueryFullAttributesFile);
+REX_HOOK(__imp__NtReadFile, harmony::mod_tiers::HookNtReadFile);
+REX_HOOK(__imp__NtWriteFile, harmony::mod_tiers::HookNtWriteFile);
+REX_HOOK(__imp__NtClose, harmony::mod_tiers::HookNtClose);
