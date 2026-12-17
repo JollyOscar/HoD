@@ -10,7 +10,8 @@ Castlevania: Harmony of Despair (Xbox 360 XBLA, title ID `58410A7A`), played thr
 
 Releases ship to `https://github.com/JollyOscar/HoD` (this repo). Friends auto-update through
 `launch_modded.bat` → `update_mod.ps1`, which reads `releases/latest/download/manifest_sha256.json`.
-Read `MODDING_CONTEXT.md` for the verified binary formats.
+Read `MODDING_CONTEXT.md` for the verified binary formats and `docs/HOD_MECHANICS_AND_TECH.md` for game mechanics,
+movement tech/glitches, drop/luck rules, and why tech gets harder above 60 FPS (with a review of `tech_fps_mode`).
 
 ## Hard safety rules
 - Never modify `E:\Games\HoD` (vanilla install for public online play), `C:\Users\Gamble\OneDrive\Documents\harmonyrecomp`
