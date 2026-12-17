@@ -1,0 +1,70 @@
+Castlevania: Harmony of Despair - Expansion Mod
+INSTALL GUIDE (step by step)
+==========================================================================
+
+What you need first
+-------------------
+- A working HarmonyRecomp v0.6.0 build of Harmony of Despair (your normal,
+  unmodded one). Start it once so it unpacks your DLC, reach the title
+  screen, then close it.
+- This mod pack (HoD_ModPack.zip), extracted completely. Don't run the files
+  from inside the zip.
+
+Fresh install
+-------------
+1. Close the game.
+2. COPY your whole unmodded HarmonyRecomp folder to a new folder, for example
+   C:\Games\HoD_Modded. Keep the original untouched: you use it for public
+   online play.
+3. Double-click install_mod.bat (from the extracted pack).
+4. When it asks, paste the path of the NEW folder (for example
+   C:\Games\HoD_Modded) and press Enter.
+5. The installer will:
+     - copy the DLC your normal game already unpacked (only copies, never moves),
+     - bring over your normal save, if the modded copy doesn't have one yet
+       (it never overwrites an existing modded save),
+     - install the mod files and verify every file.
+   It ends with SUCCESS and a Sync Hash.
+6. From now on, start the modded game ONLY with launch_modded.bat in your
+   modded folder. It checks for updates first, then starts the game.
+
+Updating
+--------
+Nothing to do: launch_modded.bat updates the mod automatically.
+To update by hand, close the game and double-click update_mod.bat.
+Before every update your save and mod settings are copied to
+<modded folder>\save_backups\.
+
+Your save
+---------
+- The modded copy keeps its own save in <modded folder>\user_data\. Your
+  normal game's save is not touched by the mod, ever.
+- To copy your normal save into the modded copy later (for example you
+  played more on the normal game), close the game and run:
+      update_mod.bat --import-save
+  The current modded save is backed up to save_backups\ first.
+  If your normal save is somewhere unusual, name the folder that contains
+  B13EBABEBABEBABE:
+      update_mod.bat --import-save "D:\Somewhere\harmonyrecomp"
+- Where is my normal save? In File Explorer's address bar type
+  shell:Personal and press Enter, then open the harmonyrecomp folder.
+  The B13EBABEBABEBABE folder in there is your save.
+  Always COPY save folders, never move them.
+
+If something goes wrong
+-----------------------
+- Black screen / the game closes on start: close the game, run
+  update_mod.bat once, then start launch_modded.bat again. The updater
+  repairs DLC folders that older installers broke, and the game re-unpacks
+  that DLC on its next start (the first start takes a little longer).
+- "Could not find harmonyrecomp.exe": you pasted the wrong folder. Paste the
+  folder that contains harmonyrecomp.exe (or a game\ folder with it).
+- Still stuck: send the newest harmonyrecomp_NNN.log from the logs folder
+  next to harmonyrecomp.exe in your modded folder, plus a screenshot of the
+  installer/updater window.
+
+Online co-op
+------------
+Everyone in a lobby must show the same Sync Hash (shown by the installer
+and the updater). See P2P_SETUP_GUIDE.md for multiplayer setup.
+Never use the modded copy in public vanilla lobbies.

@@ -1,17 +1,26 @@
 ﻿<#
 .SYNOPSIS
-  Castlevania: Harmony of Despair (HarmonyRecomp) Expansion Mod Auto-Updater.
+  Castlevania: Harmony of Despair (HarmonyRecomp) Expansion Mod Auto-Updater and Installer.
 
 .DESCRIPTION
   Zero-dependency Windows PowerShell 5.1 delta updater for friends' modded installs.
-  - Fetches tiny manifest_sha256.json (~7 KB) first; exits in <0.5s when already up to date.
+  - Fetches the small manifest_sha256.json first; exits in <0.5s when already up to date.
   - Smart delta download (smallest transfer first):
-      1. Individual changed files from <feed_url>/files/<rel_path> (Cloudflare R2 / Pages / static host)
-      2. Split HoD_DataPatch.zip (~500 KB) + standalone harmonyrecomp.exe (ONLY if exe SHA-256 changed!)
-         (ideal for GitHub Releases — drag-and-drop 3 files!)
-      3. Fallback to HoD_ModPack.zip (single-zip hosts / Dropbox / Google Drive)
-  - Never modifies player save data (B13EBABEBABEBABE), mod_progress.toml, or harmonyrecomp.toml.
-  - Preserves vanilla_backup_before_mod\ for any newly added modded files.
+      1. Individual changed files from <feed_url>/files/<rel_path> (static hosts)
+      2. Split HoD_DataPatch.zip + standalone harmonyrecomp.exe (ONLY if the exe changed)
+      3. Fallback to HoD_ModPack.zip
+  - Saves: an update never writes a save. Before anything is applied, every save profile folder and
+    the mod's settings files are copied to save_backups\<time>_<what>\ (never deleted).
+  - DLC-safe: mod files for a DLC package are only written into a package the game has fully
+    unpacked (it has a 000info folder). For packages not unpacked yet they are staged in
+    user_data\hrmod\dlc_overlay\, and the game copies them in right after it unpacks the package.
+    Package folders that older versions created with only mod files inside (which made the game skip
+    unpacking that DLC, then crash) are removed so the game can unpack the real package.
+  - -Install -LocalPackDir <extracted pack>: used by install_mod.bat. Installs from local files,
+    brings over the vanilla recomp save when the modded copy has none, and copies already-unpacked
+    DLC from the vanilla user data when the modded copy lacks it.
+  - -ImportVanillaSave [-VanillaUserRoot <folder>]: copies the vanilla recomp save into this
+    install on request (the current modded save is backed up first).
   - Fails open when offline / unreachable during -AutoLaunch so players can always still play.
 #>
 
@@ -19,7 +28,11 @@ param(
     [switch]$AutoLaunch,
     [switch]$Force,
     [string]$SetUrl = "",
-    [string]$TargetDir = ""
+    [string]$TargetDir = "",
+    [string]$LocalPackDir = "",
+    [switch]$Install,
+    [switch]$ImportVanillaSave,
+    [string]$VanillaUserRoot = ""
 )
 
 $ErrorActionPreference = "Stop"
@@ -38,6 +51,7 @@ $RootDir = if ($TargetDir) { (Resolve-Path $TargetDir).Path } else { Split-Path 
 $ConfigPath = Join-Path $RootDir "updater_config.json"
 $InstalledManifestPath = Join-Path $RootDir "installed_manifest.json"
 $BackupDir = Join-Path $RootDir "vanilla_backup_before_mod"
+$SaveBackupRoot = Join-Path $RootDir "save_backups"
 
 # Detect compartmentalized (TARGET\game\harmonyrecomp.exe) vs flat (TARGET\harmonyrecomp.exe)
 if (Test-Path (Join-Path $RootDir "game\harmonyrecomp.exe")) {
@@ -53,6 +67,11 @@ if (Test-Path (Join-Path $RootDir "game\harmonyrecomp.exe")) {
     exit 1
 }
 $DlcDst = Join-Path $UserRoot "0000000000000000\58410A7A\00000002"
+$DlcHeaders = Join-Path $UserRoot "0000000000000000\58410A7A\Headers\00000002"
+$OverlayRoot = Join-Path $UserRoot "hrmod\dlc_overlay"
+$ModSettingsFiles = @("mod_progress.toml", "mod_extras.toml", "mod_loadouts.toml", "stage_flow.toml", "jukebox.toml")
+$SaveRel = "58410A7A\00000001\dchd_savedata\savedata.dat"
+$script:PendingDlc = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
 
 function Normalize-FeedUrl([string]$u) {
     if (-not $u) { return "" }
@@ -88,7 +107,17 @@ function Save-Config($cfg) {
     Set-Content -Path $ConfigPath -Value $json -Encoding UTF8
 }
 
+# A manifest entry must stay inside the mod's three folders: no "..", no drive or absolute paths.
+function Test-SafeArc([string]$arcKey) {
+    if (-not $arcKey -or $arcKey.Contains("\") -or $arcKey.Contains(":")) { return $false }
+    foreach ($seg in $arcKey.Split("/")) {
+        if ($seg -eq "" -or $seg -eq "." -or $seg -eq "..") { return $false }
+    }
+    return $true
+}
+
 function Resolve-TargetPath([string]$arcKey) {
+    if (-not (Test-SafeArc $arcKey)) { return $null }
     if ($arcKey.StartsWith("base_data/")) {
         return Join-Path $BaseDst ($arcKey.Substring(10) -replace "/", "\")
     } elseif ($arcKey.StartsWith("dlc_data/")) {
@@ -99,8 +128,36 @@ function Resolve-TargetPath([string]$arcKey) {
     return $null
 }
 
+function Get-DlcPackage([string]$arcKey) {
+    if (-not $arcKey.StartsWith("dlc_data/")) { return $null }
+    $parts = $arcKey.Substring(9).Split("/")
+    if ($parts.Count -lt 2) { return $null }
+    return $parts[0]
+}
+
+function Get-OverlayPath([string]$arcKey) {
+    return Join-Path $OverlayRoot ($arcKey.Substring(9) -replace "/", "\")
+}
+
+# The game unpacked this DLC package (any folder counts as "installed" to the game, so a folder
+# without 000info is one it will never unpack: never write mod files into it).
+function Test-DlcUnpacked([string]$pkg) {
+    return (Test-Path (Join-Path (Join-Path $DlcDst $pkg) "000info"))
+}
+
+# Where a manifest file lives in this install: DLC files of packages that aren't unpacked yet go to
+# the staging folder the game applies after unpacking.
+function Resolve-EffectivePath([string]$arcKey) {
+    $dst = Resolve-TargetPath $arcKey
+    if (-not $dst) { return $null }
+    $pkg = Get-DlcPackage $arcKey
+    if ($pkg -and $script:PendingDlc.Contains($pkg)) { return Get-OverlayPath $arcKey }
+    return $dst
+}
+
 function Backup-PreModIfMissing([string]$arcKey, [string]$targetPath) {
     if (-not (Test-Path $targetPath)) { return }
+    if ($targetPath.StartsWith($OverlayRoot, [StringComparison]::OrdinalIgnoreCase)) { return }
     # Extra tier stage files never existed in vanilla
     if ($arcKey -like "*_set_hardplus.dat" -or $arcKey -like "*_set_legend.dat") { return }
     $bkPath = $null
@@ -129,7 +186,7 @@ function Http-GetBytes([string]$url, [int]$timeoutSec) {
     $req.Timeout = $timeoutSec * 1000
     $req.ReadWriteTimeout = [Math]::Max(15000, $timeoutSec * 1000)
     $req.AllowAutoRedirect = $true
-    $req.UserAgent = "HoD-Expansion-Updater/2.4"
+    $req.UserAgent = "HoD-Expansion-Updater/3.1"
     $req.Headers.Add("Cache-Control", "no-cache")
     $resp = $req.GetResponse()
     try {
@@ -151,7 +208,7 @@ function Http-DownloadFile([string]$url, [string]$destPath, [int]$timeoutSec, [s
     $req.Timeout = $timeoutSec * 1000
     $req.ReadWriteTimeout = 60000
     $req.AllowAutoRedirect = $true
-    $req.UserAgent = "HoD-Expansion-Updater/2.4"
+    $req.UserAgent = "HoD-Expansion-Updater/3.1"
     $req.Headers.Add("Cache-Control", "no-cache")
     $resp = $req.GetResponse()
     try {
@@ -215,7 +272,189 @@ function Join-Url([string]$baseUrl, [string]$relPath) {
     return "$b/$r"
 }
 
-# ---- Handle --SetUrl configuration mode ----------------------------------------
+function Invoke-Robocopy([string]$src, [string]$dst) {
+    & robocopy $src $dst /E /R:2 /W:1 /NFL /NDL /NJH /NJS /NP | Out-Null
+    if ($LASTEXITCODE -ge 8) { throw "copy '$src' -> '$dst' failed (robocopy $LASTEXITCODE)" }
+}
+
+# ---- Saves -----------------------------------------------------------------------------
+
+function Get-ProfileDirs([string]$root) {
+    if (-not $root -or -not (Test-Path $root)) { return @() }
+    return @(Get-ChildItem -Path $root -Directory -ErrorAction SilentlyContinue |
+        Where-Object { $_.Name -match '^[0-9A-Fa-f]{16}$' -and $_.Name -ne "0000000000000000" })
+}
+
+function Get-NewestSave([string]$root) {
+    $best = $null
+    foreach ($d in Get-ProfileDirs $root) {
+        $f = Join-Path $d.FullName $SaveRel
+        if (Test-Path $f) {
+            $item = Get-Item $f
+            if (-not $best -or $item.LastWriteTimeUtc -gt $best.LastWriteTimeUtc) { $best = $item }
+        }
+    }
+    return $best
+}
+
+# Copies every save profile folder + the mod's settings files. Never deletes anything.
+function Backup-UserSaves([string]$label) {
+    $dirs = Get-ProfileDirs $UserRoot
+    $files = @($ModSettingsFiles | ForEach-Object { Join-Path $UserRoot $_ } | Where-Object { Test-Path $_ })
+    if ($dirs.Count -eq 0 -and $files.Count -eq 0) { return $null }
+    $safe = $label -replace '[^A-Za-z0-9._-]', '_'
+    $dest = Join-Path $SaveBackupRoot ("{0}_{1}" -f (Get-Date -Format "yyyyMMdd_HHmmss"), $safe)
+    $n = 2
+    while (Test-Path $dest) { $dest = Join-Path $SaveBackupRoot ("{0}_{1}_{2}" -f (Get-Date -Format "yyyyMMdd_HHmmss"), $safe, $n); $n++ }
+    New-Item -ItemType Directory -Force -Path $dest | Out-Null
+    foreach ($d in $dirs) { Invoke-Robocopy $d.FullName (Join-Path $dest $d.Name) }
+    foreach ($f in $files) { Copy-Item -Force -Path $f -Destination $dest }
+    return $dest
+}
+
+# Folders the vanilla HarmonyRecomp may keep its user data in (saves + unpacked DLC).
+function Find-VanillaUserRoots {
+    $cands = New-Object System.Collections.Generic.List[string]
+    if ($VanillaUserRoot) {
+        # Named explicitly: use only that folder
+        $out = New-Object System.Collections.Generic.List[string]
+        if (Test-Path $VanillaUserRoot) { $out.Add([IO.Path]::GetFullPath($VanillaUserRoot).TrimEnd("\")) }
+        return $out.ToArray()
+    }
+    # A copied recomp folder's own config usually names its user data folder
+    $toml = Join-Path $GameDir "harmonyrecomp.toml"
+    if (Test-Path $toml) {
+        foreach ($line in Get-Content $toml -ErrorAction SilentlyContinue) {
+            if ($line -match '^\s*user_data_root\s*=\s*''(.+)''\s*$') { $cands.Add($Matches[1]) }
+            elseif ($line -match '^\s*user_data_root\s*=\s*"(.+)"\s*$') { $cands.Add(($Matches[1] -replace '\\\\', '\')) }
+        }
+    }
+    $docs = [Environment]::GetFolderPath("MyDocuments")
+    if ($docs) { $cands.Add((Join-Path $docs "harmonyrecomp")) }
+    if ($env:USERPROFILE) {
+        $cands.Add((Join-Path $env:USERPROFILE "Documents\harmonyrecomp"))
+        foreach ($od in @(Get-ChildItem -Path $env:USERPROFILE -Directory -Filter "OneDrive*" -ErrorAction SilentlyContinue)) {
+            $cands.Add((Join-Path $od.FullName "Documents\harmonyrecomp"))
+        }
+    }
+    $self = [IO.Path]::GetFullPath($UserRoot).TrimEnd("\")
+    $seen = @{}
+    $out = New-Object System.Collections.Generic.List[string]
+    foreach ($c in $cands) {
+        if (-not $c) { continue }
+        try { $full = [IO.Path]::GetFullPath($c).TrimEnd("\") } catch { continue }
+        $key = $full.ToLowerInvariant()
+        if ($full -ieq $self -or $seen.ContainsKey($key)) { continue }
+        $seen[$key] = $true
+        if (Test-Path $full) { $out.Add($full) }
+    }
+    return $out.ToArray()
+}
+
+# Copy the newest vanilla save into this install. $OnlyIfMissing: leave an existing modded save alone.
+function Import-VanillaSave([bool]$OnlyIfMissing) {
+    $existing = Get-NewestSave $UserRoot
+    if ($existing -and $OnlyIfMissing) {
+        Write-Host "  [Saves] This install already has a save; it was left as is." -ForegroundColor DarkCyan
+        return $true
+    }
+    $best = $null
+    foreach ($r in Find-VanillaUserRoots) {
+        $s = Get-NewestSave $r
+        if ($s -and (-not $best -or $s.LastWriteTimeUtc -gt $best.LastWriteTimeUtc)) { $best = $s }
+    }
+    if (-not $best) {
+        Write-Host "  [Saves] No vanilla HarmonyRecomp save was found to bring over; the game starts a new one." -ForegroundColor Yellow
+        Write-Host "          If yours is somewhere else: update_mod.bat --import-save ""<folder that contains B13EBABEBABEBABE>""" -ForegroundColor Yellow
+        return $false
+    }
+    if ($existing) {
+        $bk = Backup-UserSaves "before_vanilla_save_import"
+        Write-Host "  [Saves] Backed up the current modded save to $bk" -ForegroundColor DarkCyan
+    }
+    # savedata.dat -> dchd_savedata -> 00000001 -> 58410A7A -> <profile>
+    $profileDir = $best.Directory.Parent.Parent.Parent
+    Invoke-Robocopy $profileDir.FullName (Join-Path $UserRoot $profileDir.Name)
+    Write-Host ("  [Saves] Copied your vanilla save (last saved {0}) from {1}. The original was not touched." -f $best.LastWriteTime, $profileDir.FullName) -ForegroundColor Green
+    return $true
+}
+
+# ---- DLC ---------------------------------------------------------------------------------
+
+# Packages the game's own build can load (dlc_packages.txt next to the exe): only those are kept.
+function Get-BuiltDlcPackages {
+    $set = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+    $list = Join-Path $GameDir "dlc_packages.txt"
+    if (Test-Path $list) {
+        foreach ($line in Get-Content $list -ErrorAction SilentlyContinue) {
+            $name = ($line -split "`t")[0].Trim()
+            if ($name) { [void]$set.Add($name) }
+        }
+    }
+    return ,$set
+}
+
+# Install mode: copy complete, already-unpacked packages (000info + header) from the vanilla user data
+# for packages this install lacks and its build can load. Saves unpacking them again.
+function Copy-VanillaDlc {
+    $built = Get-BuiltDlcPackages
+    if ($built.Count -eq 0) { return 0 }
+    $copied = 0
+    foreach ($r in Find-VanillaUserRoots) {
+        $src = Join-Path $r "0000000000000000\58410A7A\00000002"
+        $srcHdr = Join-Path $r "0000000000000000\58410A7A\Headers\00000002"
+        if (-not (Test-Path $src)) { continue }
+        foreach ($pkg in @(Get-ChildItem -Path $src -Directory -ErrorAction SilentlyContinue)) {
+            if (-not $built.Contains($pkg.Name)) { continue }
+            $hdr = Join-Path $srcHdr ($pkg.Name + ".header")
+            if (-not (Test-Path (Join-Path $pkg.FullName "000info")) -or -not (Test-Path $hdr)) { continue }
+            if (Test-Path (Join-Path $DlcDst $pkg.Name)) { continue }
+            Invoke-Robocopy $pkg.FullName (Join-Path $DlcDst $pkg.Name)
+            if (-not (Test-Path $DlcHeaders)) { New-Item -ItemType Directory -Force -Path $DlcHeaders | Out-Null }
+            Copy-Item -Force $hdr (Join-Path $DlcHeaders ($pkg.Name + ".header"))
+            $copied++
+        }
+    }
+    return $copied
+}
+
+# A package folder without 000info that holds nothing but this mod's files was made by an older
+# installer/updater before the DLC was unpacked. The game treats any folder as installed and never
+# unpacks over it, which breaks that DLC. Remove it (only if every file in it is ours).
+function Repair-BrokenDlcFolder([string]$pkg, $ourRels) {
+    $dir = Join-Path $DlcDst $pkg
+    if (-not (Test-Path $dir) -or (Test-Path (Join-Path $dir "000info"))) { return $false }
+    $root = (Resolve-Path $dir).Path.TrimEnd("\") + "\"
+    foreach ($f in @(Get-ChildItem -Path $dir -Recurse -File -Force -ErrorAction Stop)) {
+        $rel = $f.FullName.Substring($root.Length).Replace("\", "/")
+        if (-not $ourRels.Contains($rel)) {
+            Write-Host "  [DLC] $pkg has no 000info but holds files that aren't the mod's ($rel); left alone." -ForegroundColor Yellow
+            return $false
+        }
+    }
+    Remove-Item -Recurse -Force $dir
+    return $true
+}
+
+function Write-InstalledManifest([string]$text) {
+    if ($script:PendingDlc.Count -gt 0) {
+        $obj = $text | ConvertFrom-Json
+        $obj | Add-Member -NotePropertyName pending_dlc -NotePropertyValue ([string[]]@($script:PendingDlc | Sort-Object)) -Force
+        Set-Content -Path $InstalledManifestPath -Value ($obj | ConvertTo-Json -Depth 10) -Encoding UTF8
+    } else {
+        Set-Content -Path $InstalledManifestPath -Value $text -Encoding UTF8
+    }
+}
+
+function Clear-AppliedOverlays($packages) {
+    foreach ($pkg in $packages) {
+        if ($script:PendingDlc.Contains($pkg)) { continue }
+        $dir = Join-Path $OverlayRoot $pkg
+        if (Test-Path $dir) { Remove-Item -Recurse -Force -ErrorAction SilentlyContinue $dir }
+    }
+}
+
+# ---- Handle -SetUrl configuration mode ----------------------------------------
 $cfg = Load-Config
 if ($SetUrl) {
     $cfg.feed_url = Normalize-FeedUrl $SetUrl
@@ -225,86 +464,156 @@ if ($SetUrl) {
     if (-not $Force) { exit 0 }
 }
 
-$feedUrl = Normalize-FeedUrl $cfg.feed_url
-if ($AutoLaunch -and -not $cfg.auto_check_on_launch) {
-    exit 0
-}
-
-if (-not $feedUrl) {
-    if ($AutoLaunch) {
-        # Quietly skip auto-check when no cloud feed URL is configured yet
-        exit 0
+# ---- -ImportVanillaSave: copy the vanilla recomp save into this install -------------
+if ($ImportVanillaSave) {
+    if (Test-GameRunning) {
+        Write-Host "[ERROR] Close the game first, then run this again." -ForegroundColor Red
+        exit 1
     }
-    Write-Host "============================================================================" -ForegroundColor Cyan
-    Write-Host "  Castlevania HoD Expansion Mod - Cloud Auto-Updater Setup" -ForegroundColor Cyan
-    Write-Host "============================================================================" -ForegroundColor Cyan
-    Write-Host ""
-    Write-Host "No update URL is configured in updater_config.json yet." -ForegroundColor Yellow
-    Write-Host "Example: https://github.com/YourName/HoD-Mod/releases/latest/download"
-    Write-Host "     or: https://pub-xxxx.r2.dev/hod-mod"
-    Write-Host ""
-    $entered = Read-Host "Paste your host's update URL (or press Enter to cancel)"
-    if (-not $entered) { exit 0 }
-    $feedUrl = Normalize-FeedUrl $entered
-    $cfg.feed_url = $feedUrl
-    Save-Config $cfg
-    Write-Host "[OK] Saved update URL to updater_config.json." -ForegroundColor Green
-    Write-Host ""
+    $ok = Import-VanillaSave $false
+    exit $(if ($ok) { 0 } else { 1 })
 }
 
-# Resolve manifest URL vs base folder URL
-if ($feedUrl -match "/manifest_sha256\.json(\?.*)?$") {
-    $manifestUrl = $feedUrl
-    $baseFeedUrl = ($feedUrl -replace "/manifest_sha256\.json(\?.*)?$", "")
-} else {
-    $baseFeedUrl = $feedUrl
-    $manifestUrl = Join-Url $baseFeedUrl "manifest_sha256.json"
-}
-
+$isLocal = [bool]$LocalPackDir
 $timeoutSec = [Math]::Max(3, [int]$cfg.timeout_seconds)
-
-# ---- 1. Fetch remote manifest_sha256.json (~7 KB) ------------------------------
-Write-Host "[Updater] Checking for mod updates..." -ForegroundColor Cyan
-$manifestText = $null
-try {
-    $rawBytes = Http-GetBytes $manifestUrl $timeoutSec
-    $manifestText = [System.Text.Encoding]::UTF8.GetString($rawBytes)
+if ($isLocal) {
+    $LocalPackDir = (Resolve-Path $LocalPackDir).Path
+    $manifestText = [System.IO.File]::ReadAllText((Join-Path $LocalPackDir "manifest_sha256.json"))
     $remote = $manifestText | ConvertFrom-Json
-} catch {
-    if ($AutoLaunch) {
-        Write-Host "[Updater] Update server unreachable (offline or timeout) - launching installed version." -ForegroundColor Yellow
+    $baseFeedUrl = ""
+} else {
+    $feedUrl = Normalize-FeedUrl $cfg.feed_url
+    if ($AutoLaunch -and -not $cfg.auto_check_on_launch) {
         exit 0
     }
-    Write-Host "[ERROR] Could not fetch remote manifest from:" -ForegroundColor Red
-    Write-Host "        $manifestUrl" -ForegroundColor Red
-    Write-Host "        $($_.Exception.Message)" -ForegroundColor DarkRed
-    exit 1
+
+    if (-not $feedUrl) {
+        if ($AutoLaunch) {
+            # Quietly skip auto-check when no cloud feed URL is configured yet
+            exit 0
+        }
+        Write-Host "============================================================================" -ForegroundColor Cyan
+        Write-Host "  Castlevania HoD Expansion Mod - Cloud Auto-Updater Setup" -ForegroundColor Cyan
+        Write-Host "============================================================================" -ForegroundColor Cyan
+        Write-Host ""
+        Write-Host "No update URL is configured in updater_config.json yet." -ForegroundColor Yellow
+        Write-Host "Example: https://github.com/YourName/HoD-Mod/releases/latest/download"
+        Write-Host "     or: https://pub-xxxx.r2.dev/hod-mod"
+        Write-Host ""
+        $entered = Read-Host "Paste your host's update URL (or press Enter to cancel)"
+        if (-not $entered) { exit 0 }
+        $feedUrl = Normalize-FeedUrl $entered
+        $cfg.feed_url = $feedUrl
+        Save-Config $cfg
+        Write-Host "[OK] Saved update URL to updater_config.json." -ForegroundColor Green
+        Write-Host ""
+    }
+
+    # Resolve manifest URL vs base folder URL
+    if ($feedUrl -match "/manifest_sha256\.json(\?.*)?$") {
+        $manifestUrl = $feedUrl
+        $baseFeedUrl = ($feedUrl -replace "/manifest_sha256\.json(\?.*)?$", "")
+    } else {
+        $baseFeedUrl = $feedUrl
+        $manifestUrl = Join-Url $baseFeedUrl "manifest_sha256.json"
+    }
+
+    # ---- 1. Fetch remote manifest_sha256.json ----------------------------------------------
+    Write-Host "[Updater] Checking for mod updates..." -ForegroundColor Cyan
+    $manifestText = $null
+    try {
+        $rawBytes = Http-GetBytes $manifestUrl $timeoutSec
+        $manifestText = [System.Text.Encoding]::UTF8.GetString($rawBytes)
+        $remote = $manifestText | ConvertFrom-Json
+    } catch {
+        if ($AutoLaunch) {
+            Write-Host "[Updater] Update server unreachable (offline or timeout) - launching installed version." -ForegroundColor Yellow
+            exit 0
+        }
+        Write-Host "[ERROR] Could not fetch remote manifest from:" -ForegroundColor Red
+        Write-Host "        $manifestUrl" -ForegroundColor Red
+        Write-Host "        $($_.Exception.Message)" -ForegroundColor DarkRed
+        exit 1
+    }
 }
 
 if (-not $remote -or -not $remote.files -or -not $remote.pack_hash_short) {
-    Write-Host "[ERROR] Remote manifest_sha256.json is invalid." -ForegroundColor Red
+    Write-Host "[ERROR] manifest_sha256.json is invalid." -ForegroundColor Red
     exit $(if ($AutoLaunch) { 0 } else { 1 })
 }
 
 $remoteVer = [string]$remote.mod_version
 $remoteHash = [string]$remote.pack_hash_short
 $localVer = ""
+$recordedPending = @()
+$localMan = $null
 if (Test-Path $InstalledManifestPath) {
     try {
-        $prevMan = Get-Content -Path $InstalledManifestPath -Raw -Encoding UTF8 | ConvertFrom-Json
-        if ($prevMan.mod_version) { $localVer = [string]$prevMan.mod_version }
-    } catch { }
+        $localMan = Get-Content -Path $InstalledManifestPath -Raw -Encoding UTF8 | ConvertFrom-Json
+        if ($localMan.mod_version) { $localVer = [string]$localMan.mod_version }
+        if ($localMan.pending_dlc) { $recordedPending = @($localMan.pending_dlc | ForEach-Object { [string]$_ }) }
+    } catch { $localMan = $null }
 }
 
-# Fast path during AutoLaunch: if installed_manifest.json hash matches AND harmonyrecomp.exe exists -> launch immediately!
-if ($AutoLaunch -and -not $Force -and (Test-Path $InstalledManifestPath)) {
-    try {
-        $localMan = Get-Content -Path $InstalledManifestPath -Raw -Encoding UTF8 | ConvertFrom-Json
-        if ($localMan.pack_hash_short -eq $remoteHash -and (Test-Path (Join-Path $GameDir "harmonyrecomp.exe"))) {
-            Write-Host "[Updater] Up to date! (v$remoteVer | Sync Hash: $remoteHash) - Launching game..." -ForegroundColor Green
-            exit 0
+# ---- DLC packages the mod edits, and which of them the game hasn't unpacked ----------------
+$dlcRels = @{}
+foreach ($prop in $remote.files.PSObject.Properties) {
+    $arc = [string]$prop.Name
+    $pkg = Get-DlcPackage $arc
+    if (-not $pkg -or -not (Test-SafeArc $arc)) { continue }
+    if (-not $dlcRels.ContainsKey($pkg)) {
+        $dlcRels[$pkg] = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+    }
+    [void]$dlcRels[$pkg].Add($arc.Substring(10 + $pkg.Length))
+}
+foreach ($pkg in $dlcRels.Keys) {
+    if (-not (Test-DlcUnpacked $pkg)) { [void]$script:PendingDlc.Add($pkg) }
+}
+
+# Fast path during AutoLaunch: same release installed, exe present, no DLC changed state -> launch now.
+if ($AutoLaunch -and -not $Force -and $localMan) {
+    $samePending = (@($recordedPending | Sort-Object) -join ",") -eq (@($script:PendingDlc | Sort-Object) -join ",")
+    if ($localMan.pack_hash_short -eq $remoteHash -and (Test-Path (Join-Path $GameDir "harmonyrecomp.exe")) -and $samePending) {
+        Write-Host "[Updater] Up to date! (v$remoteVer | Sync Hash: $remoteHash) - Launching game..." -ForegroundColor Green
+        exit 0
+    }
+}
+
+$gameRunning = Test-GameRunning
+if ($isLocal -and $gameRunning) {
+    Write-Host "[ERROR] harmonyrecomp.exe is running in this folder. Close the game first, then run the installer again." -ForegroundColor Red
+    exit 1
+}
+
+# Repair DLC folders that older versions broke, so the game can unpack those packages.
+if ($script:PendingDlc.Count -gt 0 -and -not $gameRunning) {
+    foreach ($pkg in @($script:PendingDlc)) {
+        try {
+            if (Repair-BrokenDlcFolder $pkg $dlcRels[$pkg]) {
+                Write-Host "  [DLC] Removed a broken folder for DLC package $pkg (it held only mod files, so the game never unpacked that DLC). The game unpacks it on its next start." -ForegroundColor Yellow
+            }
+        } catch {
+            Write-Host "  [DLC] Could not repair the folder for $pkg ($($_.Exception.Message))." -ForegroundColor Yellow
         }
-    } catch { }
+    }
+}
+
+if ($Install) {
+    # Unpacked DLC already sitting in the vanilla user data saves unpacking it again.
+    try {
+        $n = Copy-VanillaDlc
+        if ($n -gt 0) { Write-Host "  [DLC] Copied $n already-unpacked DLC package(s) from your vanilla HarmonyRecomp data." -ForegroundColor Green }
+    } catch {
+        Write-Host "  [DLC] Could not copy unpacked DLC from your vanilla data ($($_.Exception.Message)); the game unpacks it itself." -ForegroundColor Yellow
+    }
+    foreach ($pkg in @($script:PendingDlc)) {
+        if (Test-DlcUnpacked $pkg) { [void]$script:PendingDlc.Remove($pkg) }
+    }
+    try {
+        [void](Import-VanillaSave $true)
+    } catch {
+        Write-Host "  [Saves] Could not bring over your vanilla save ($($_.Exception.Message)). Run update_mod.bat --import-save later." -ForegroundColor Yellow
+    }
 }
 
 # ---- 2. Compute exact per-file delta against local install ---------------------
@@ -315,12 +624,18 @@ $totalFiles = 0
 foreach ($prop in $remote.files.PSObject.Properties) {
     $arc = [string]$prop.Name
     $expHash = ([string]$prop.Value).ToLowerInvariant()
-    $dst = Resolve-TargetPath $arc
+    $dst = Resolve-EffectivePath $arc
     if (-not $dst) { continue }
     $totalFiles++
     $curHash = Get-FileSha256 $dst
     if ($curHash -ne $expHash) {
-        $item = [PSCustomObject]@{ Arc = $arc; Dst = $dst; Sha = $expHash }
+        $item = [PSCustomObject]@{ Arc = $arc; Dst = $dst; Sha = $expHash; Stage = $null }
+        $pkg = Get-DlcPackage $arc
+        if ($pkg -and -not $script:PendingDlc.Contains($pkg)) {
+            # Package got unpacked since its files were staged: use the staged copy, no download
+            $staged = Get-OverlayPath $arc
+            if ((Get-FileSha256 $staged) -eq $expHash) { $item.Stage = $staged }
+        }
         if ($arc -eq "game_bin/harmonyrecomp.exe") {
             $changedExe = $item
         } else {
@@ -331,7 +646,8 @@ foreach ($prop in $remote.files.PSObject.Properties) {
 
 $totalChanged = $changedData.Count + $(if ($changedExe) { 1 } else { 0 })
 if ($totalChanged -eq 0) {
-    Set-Content -Path $InstalledManifestPath -Value $manifestText -Encoding UTF8
+    Clear-AppliedOverlays $dlcRels.Keys
+    Write-InstalledManifest $manifestText
     Write-Host "[Updater] All $totalFiles files verified up to date! (v$remoteVer | Sync Hash: $remoteHash)" -ForegroundColor Green
     exit 0
 }
@@ -339,13 +655,26 @@ if ($totalChanged -eq 0) {
 $verBanner = if ($localVer -and $localVer -ne $remoteVer) { "v$localVer -> v$remoteVer" } else { "v$remoteVer" }
 Write-Host ""
 Write-Host "============================================================================" -ForegroundColor Yellow
-Write-Host ("  UPDATE FOUND!  {0}  (Sync Hash: {1})" -f $verBanner, $remoteHash) -ForegroundColor Yellow
+if ($isLocal) {
+    Write-Host ("  INSTALLING  v{0}  (Sync Hash: {1})" -f $remoteVer, $remoteHash) -ForegroundColor Yellow
+} else {
+    Write-Host ("  UPDATE FOUND!  {0}  (Sync Hash: {1})" -f $verBanner, $remoteHash) -ForegroundColor Yellow
+}
 Write-Host ("  Updating {0} file(s): {1} data, {2} exe" -f $totalChanged, $changedData.Count, $(if ($changedExe) { 1 } else { 0 })) -ForegroundColor Cyan
 Write-Host "============================================================================" -ForegroundColor Yellow
 
-if ($changedExe -and (Test-GameRunning)) {
+if ($changedExe -and $gameRunning) {
     Write-Host "[ERROR] harmonyrecomp.exe is currently running! Close the game first, then re-run update_mod.bat." -ForegroundColor Red
     exit 1
+}
+
+# ---- Back up saves + mod settings before touching anything (updates never write them) ----
+try {
+    $saveBk = Backup-UserSaves ("before_v" + $remoteVer)
+    if ($saveBk) { Write-Host "  [Saves] Backed up your save + mod settings to $saveBk" -ForegroundColor DarkCyan }
+} catch {
+    Write-Host "[ERROR] Could not back up your save before updating ($($_.Exception.Message)). Nothing was changed." -ForegroundColor Red
+    exit $(if ($AutoLaunch) { 0 } else { 1 })
 }
 
 $tmpRoot = Join-Path $RootDir ".updater_tmp"
@@ -365,6 +694,13 @@ try {
         if ($remote.assets.full_zip_url)   { $assetFullZip = [string]$remote.assets.full_zip_url }
     }
 
+    function Apply-FromLocalFile([string]$srcPath, $item) {
+        $tmpFile = Join-Path $tmpRoot ("local_" + [Guid]::NewGuid().ToString("N") + ".tmp")
+        Copy-Item -Force $srcPath $tmpFile
+        Backup-PreModIfMissing $item.Arc $item.Dst
+        Atomic-ReplaceFile $tmpFile $item.Dst $item.Sha
+    }
+
     # Helper to extract ONLY needed entries from a downloaded zip (data patch or full pack)
     function Apply-FromZip([string]$zipPath, $targetsList) {
         $zip = [System.IO.Compression.ZipFile]::OpenRead($zipPath)
@@ -381,18 +717,42 @@ try {
                 Atomic-ReplaceFile $tmpFile $item.Dst $item.Sha
                 $applied++
             }
-            # Self-update update_mod.ps1 if shipped inside zip (does not affect currently executing script)
-            $updEntry = $zip.GetEntry("update_mod.ps1")
-            if ($updEntry) {
-                $selfDst = Join-Path $RootDir "update_mod.ps1"
-                $selfTmp = Join-Path $tmpRoot "update_mod.ps1.tmp"
-                [System.IO.Compression.ZipFileExtensions]::ExtractToFile($updEntry, $selfTmp, $true)
-                Move-Item -Force $selfTmp $selfDst
+            # Self-update update_mod.ps1 / update_mod.bat if shipped inside the zip
+            # (does not affect the currently executing script)
+            foreach ($selfName in @("update_mod.ps1", "update_mod.bat")) {
+                $updEntry = $zip.GetEntry($selfName)
+                if ($updEntry) {
+                    $selfDst = Join-Path $RootDir $selfName
+                    $selfTmp = Join-Path $tmpRoot ($selfName + ".tmp")
+                    [System.IO.Compression.ZipFileExtensions]::ExtractToFile($updEntry, $selfTmp, $true)
+                    Move-Item -Force $selfTmp $selfDst
+                }
             }
             return $applied
         } finally {
             $zip.Dispose()
         }
+    }
+
+    # ---- Strategy 0: files already on this PC (staged DLC files, or the extracted pack) ----
+    $fromStage = @($changedData | Where-Object { $_.Stage })
+    foreach ($it in $fromStage) {
+        Apply-FromLocalFile $it.Stage $it
+        [void]$changedData.Remove($it)
+    }
+    if ($fromStage.Count -gt 0) {
+        Write-Host ("  [DLC] Applied {0} staged mod file(s) to newly unpacked DLC." -f $fromStage.Count) -ForegroundColor Green
+    }
+    if ($isLocal) {
+        foreach ($it in $changedData.ToArray()) {
+            Apply-FromLocalFile (Join-Path $LocalPackDir ($it.Arc -replace "/", "\")) $it
+        }
+        $changedData.Clear()
+        if ($changedExe) {
+            Apply-FromLocalFile (Join-Path $LocalPackDir ($changedExe.Arc -replace "/", "\")) $changedExe
+            $changedExe = $null
+        }
+        Write-Host "  Applied $totalChanged file(s) from the mod pack." -ForegroundColor Green
     }
 
     # ---- Strategy 1: Individual delta files (fastest when hosted on R2 / Pages / static folder) ----
@@ -429,7 +789,7 @@ try {
         }
     }
 
-    # ---- Strategy 2: Split HoD_DataPatch.zip (~500 KB) + standalone harmonyrecomp.exe ----
+    # ---- Strategy 2: Split HoD_DataPatch.zip + standalone harmonyrecomp.exe ----
     if (-not $dataDone) {
         $patchUrl = if ($assetDataPatch) { $assetDataPatch } else { Join-Url $baseFeedUrl "HoD_DataPatch.zip" }
         $patchZip = Join-Path $tmpRoot "HoD_DataPatch.zip"
@@ -478,7 +838,7 @@ try {
     foreach ($prop in $remote.files.PSObject.Properties) {
         $arc = [string]$prop.Name
         $expHash = ([string]$prop.Value).ToLowerInvariant()
-        $dst = Resolve-TargetPath $arc
+        $dst = Resolve-EffectivePath $arc
         if (-not $dst) { continue }
         $act = Get-FileSha256 $dst
         if ($act -ne $expHash) {
@@ -490,7 +850,8 @@ try {
         throw "Final verification failed on $bad file(s)!"
     }
 
-    Set-Content -Path $InstalledManifestPath -Value $manifestText -Encoding UTF8
+    Clear-AppliedOverlays $dlcRels.Keys
+    Write-InstalledManifest $manifestText
 
     # Hand off structured patch notes to the game so an unintrusive in-game popup shows once on launch!
     try {
@@ -516,7 +877,11 @@ try {
 
     Write-Host ""
     Write-Host "============================================================================" -ForegroundColor Green
-    Write-Host ("  [UPDATED] Installed {0}!  All {1} files verified ({2})" -f $verBanner, $totalFiles, $remoteHash) -ForegroundColor Green
+    Write-Host ("  [{0}] {1}!  All {2} files verified ({3})" -f $(if ($isLocal) { "INSTALLED" } else { "UPDATED" }), $verBanner, $totalFiles, $remoteHash) -ForegroundColor Green
+    if ($script:PendingDlc.Count -gt 0) {
+        Write-Host ("  {0} DLC package(s) aren't unpacked yet; their mod files are staged and the game" -f $script:PendingDlc.Count) -ForegroundColor Cyan
+        Write-Host "  applies them itself when it unpacks that DLC on start." -ForegroundColor Cyan
+    }
     if ($AutoLaunch) {
         Write-Host "  Launching game now (patch notes will appear in-game)..." -ForegroundColor Cyan
     }

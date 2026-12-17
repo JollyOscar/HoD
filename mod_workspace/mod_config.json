@@ -1,7 +1,11 @@
 {
   "mod_name": "Castlevania: Harmony of Despair - Custom Expansion Mod",
-  "mod_version": "3.0.0",
+  "mod_version": "3.0.1",
   "changelog": [
+    "FIX (v3.0.1): New installs no longer break DLC. The installer/updater never writes mod files into a DLC the game hasn't unpacked yet (that caused black screens and crashes on start); the game applies them itself right after unpacking.",
+    "FIX (v3.0.1): Installs broken by older versions are repaired automatically by update_mod.bat / launch_modded.bat (run it twice if you're coming from v3.0.0 or older).",
+    "FIX (v3.0.1): The installer finds your normal save and unpacked DLC wherever your Documents folder is (another drive, OneDrive), brings your save over if the modded copy has none, and never overwrites an existing modded save.",
+    "NEW (v3.0.1): Your save + mod settings are backed up to save_backups\\ before every update. 'update_mod.bat --import-save' copies your normal save in on request. Step-by-step INSTALL_GUIDE.txt included.",
     "NEW (#1): In-Game Drop Table Viewer (F6 > Loot) with Ch. 1-11 & 4-Tier drop rates, search/filter, and live [x/9] owned checks, plus Live Co-op Loot Feed HUD toasts synced over P2P!",
     "NEW (#3): Per-Character Loadout Presets (F6 > Builds) — save, preview, and 1-click swap named 15-slot gear/skill builds per character in Lobby or Menus!",
     "NEW (#5): Custom Character Color Palettes (F6 > Builds) — 12 curated themes (Dark Alucard, SotN Richter, Classic Simon, etc.) + Custom RGB/Hue sliders with live 16-swatch preview & P2P teammate sync!",

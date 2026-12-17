@@ -22,6 +22,11 @@ movement tech/glitches, drop/luck rules, and why tech gets harder above 60 FPS (
   into the *sandbox* (`sandbox/game`, `sandbox/user_data`, `sandbox/music`), a full isolated copy with its own saves that
   never auto-updates. `build_mod.py` defaults to the sandbox and refuses stable without `--allow-stable`; only
   `publish_release.py` (promote) and `installs.bat restore` write stable.
+- **Saves are never written by tooling.** Installer/updater only copy *into* a modded install (vanilla save import only
+  when the modded copy has none) and back up `save_backups/` before every update. Never move or delete profile folders.
+- **DLC packages**: the recomp treats any folder in `user_data/0000000000000000/58410A7A/00000002/` as installed and never
+  unpacks over it. Mod DLC files go only into packages that have `000info`; otherwise they are staged in
+  `user_data/hrmod/dlc_overlay/<pkg>/` and `dlc.cpp` (`ApplyStagedModFiles`) copies them in right after unpacking.
 - **Restore points** (`restore_points/`, local only): every mod file + exe + saves/settings of an install. Created
   automatically before any promote/restore and after every publish. `installs.bat list|snapshot|restore|fetch`.
 
@@ -61,12 +66,14 @@ launch_sandbox.bat                                              # real play-test
 installs.bat status --verify                                    # both installs, hashes, updater pin
 publish_update.bat                                              # ship: only works for a launched sandbox build
 ```
-The data build is deterministic: rebuilding v3.0.0 reproduces sync hash `974EB7ECC122` exactly.
+The data build is deterministic: the same source + `mod_config.json` always reproduces the same sync hash
+(v3.0.1 = `151E12C4221F`). `hrmod/mod_version.txt` changes every release so updaters always fetch the data patch,
+which carries the newest `update_mod.ps1`.
 A smoke test only proves startup. In-game behavior needs real play (computer-use screenshots of the running game, or the user).
 Logs: `<install>/game/logs/harmonyrecomp_NNN.log` (line 4 shows which `User data:` root is in use).
 
 ## Status (as of 2026-12-17)
-- Live release **v3.0.0** (pack hash `974EB7ECC122`). v3 features were built from static analysis and passed only 9-second
+- Live release **v3.0.1** (pack hash `151E12C4221F`; installer/DLC repair fix on top of v3.0.0). v3 features were built from static analysis and passed only 9-second
   launch smoke tests; the last real play session in the logs is v2.7.0. **Treat all v3 features as untested in-game.**
 - Past bugs friends hit (fixed in 2.x, regressions possible): Charlotte dive kick not damaging / crashing / removing everyone's
   double jump, broken enemy animations, jukebox crash when a friend adds custom music, freeze opening the music folder,

@@ -109,6 +109,46 @@ std::set<std::string> BuiltPackages(bool* found) {
   return names;
 }
 
+// Expansion mod: the mod's edited files for a DLC package that was not unpacked yet
+// when the mod was installed or updated are staged by update_mod.ps1 in
+// <user data>/hrmod/dlc_overlay/<package>/ (writing them into the package folder
+// itself would make the folder look installed, so it would never be unpacked).
+// Copy them over the package right after it is unpacked, before the game reads it,
+// so the very first session already matches everyone else's data.
+void ApplyStagedModFiles(const std::filesystem::path& user_root, const std::string& name) {
+  if (user_root.empty()) return;
+  std::error_code ec;
+  const auto stage = user_root / "hrmod" / "dlc_overlay" / name;
+  if (!std::filesystem::is_directory(stage, ec)) return;
+  const auto dest = user_root / "0000000000000000" / "58410A7A" / "00000002" / name;
+  int copied = 0;
+  int failed = 0;
+  for (auto it = std::filesystem::recursive_directory_iterator(stage, ec);
+       !ec && it != std::filesystem::recursive_directory_iterator(); it.increment(ec)) {
+    std::error_code fec;
+    if (!it->is_regular_file(fec)) continue;
+    const auto rel = std::filesystem::relative(it->path(), stage, fec);
+    if (fec || rel.empty() || *rel.begin() == std::filesystem::path("..")) {
+      ++failed;
+      continue;
+    }
+    const auto out = dest / rel;
+    std::filesystem::create_directories(out.parent_path(), fec);
+    std::filesystem::copy_file(it->path(), out, std::filesystem::copy_options::overwrite_existing,
+                               fec);
+    if (fec) {
+      ++failed;
+    } else {
+      ++copied;
+    }
+  }
+  if (failed) {
+    REXLOG_WARN("[dlc] applied {} staged mod file(s) to {}, {} failed", copied, name, failed);
+  } else {
+    REXLOG_INFO("[dlc] applied {} staged mod file(s) to {}", copied, name);
+  }
+}
+
 rex::system::xam::XCONTENT_AGGREGATE_DATA ContentData(const std::string& name) {
   rex::system::xam::XCONTENT_AGGREGATE_DATA data;
   data.device_id = 1;  // hard drive
@@ -174,6 +214,7 @@ void InstallDlcPackages(rex::Runtime* runtime) {
       auto result = content->InstallContent(path);
       if (result == 0) {
         REXLOG_INFO("[dlc] installed {}", name);
+        ApplyStagedModFiles(runtime->user_data_root(), name);
       } else {
         REXLOG_WARN("[dlc] could not install {} (error {:08X})", name, result);
       }
