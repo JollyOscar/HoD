@@ -185,6 +185,7 @@ void InstallDlcPackages(rex::Runtime* runtime) {
     }
   }
 
+  std::set<std::string> seen_packages;
   for (const auto& folder : DlcFolders(runtime->game_data_root())) {
     std::error_code ec;
     for (const auto& entry : std::filesystem::directory_iterator(folder, ec)) {
@@ -202,6 +203,7 @@ void InstallDlcPackages(rex::Runtime* runtime) {
         continue;
       }
       auto data = ContentData(name);
+      seen_packages.insert(name);
       if (!built.count(name)) {
         REXLOG_WARN("[dlc] {} was not part of the build; run the build (or the setup) "
                     "again with it in the DLC folder", name);
@@ -219,6 +221,14 @@ void InstallDlcPackages(rex::Runtime* runtime) {
         REXLOG_WARN("[dlc] could not install {} (error {:08X})", name, result);
       }
     }
+  }
+  // Built packages that are neither installed nor in a DLC folder: that DLC is missing in game.
+  for (const auto& name : built) {
+    if (seen_packages.count(name)) continue;
+    if (content->ContentExists(0, ContentData(name))) continue;
+    REXLOG_WARN("[dlc] {} is part of this build but not installed, and its package file is not in "
+                "the dlc folder next to assets/ or the exe; that DLC is missing",
+                name);
   }
 }
 

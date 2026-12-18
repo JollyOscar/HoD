@@ -152,7 +152,7 @@ constexpr BossWarpTarget kBossWarps[12] = {
 // ---- Virtual UDP Sideband Protocol (Port 47662) --------------------------------
 constexpr uint16_t kExtrasNetPort = 47662u;
 constexpr uint32_t kExtrasMagic = 0x48525833u;  // 'HRX3'
-constexpr uint8_t kExtrasWireVer = 1u;
+constexpr uint8_t kExtrasWireVer = 2u;  // v2: palette packets carry picked/locked colors
 
 enum ExtrasPktType : uint8_t {
   kPktLootPull = 1,
@@ -192,6 +192,9 @@ struct PaletteSyncPacket {
   uint8_t tint_b;          // 0..255
   uint8_t tint_pct;        // 0..100
   char player_name[28];
+  uint16_t override_mask;  // bit i: palette entry i uses override_rgb exactly
+  uint16_t lock_mask;      // bit i: palette entry i keeps its original color
+  uint8_t override_rgb[16][3];  // 5-bit (0..31) channels
 };
 
 struct BossWarpPacket {
@@ -399,7 +402,7 @@ constexpr const char* kThemeNames[kThemeCount] = {
     "Emerald Maria",
     "Neon Cyber",
     "Golden Holy",
-    "Custom RGB / Hue",
+    "Custom (pick any colors)",
 };
 
 struct PaletteSpec {
@@ -411,6 +414,18 @@ struct PaletteSpec {
   float tint_rgb[3] = {1.0f, 1.0f, 1.0f};
   int tint_pct = 0;        // 0..100
   bool preserve_skin = true;
+  uint16_t override_mask = 0;   // bit i (1..15): entry i is exactly override_rgb[i]
+  uint16_t lock_mask = 0;       // bit i (1..15): entry i keeps the original color
+  uint8_t override_rgb[16][3] = {};  // 5-bit (0..31) channels
+};
+
+// One sprite sheet (.CSR: 4bpp 128x128 indices after a 544-byte header) for the live preview
+struct SpritePreview {
+  bool ok = false;
+  std::vector<uint8_t> idx;                // 128*128 palette indices, 0 = transparent
+  std::vector<std::array<int, 4>> frames;  // x0, y0, x1, y1 (exclusive) of similar standing poses
+  int frame_w = 0;
+  int frame_h = 0;
 };
 
 struct RemotePeerPalette {
@@ -495,6 +510,9 @@ struct ExtrasState {
   std::array<std::array<uint8_t, 512>, kCharCount + 1> orig_col_pal0_7{};  // 8 slots * 64 bytes
   std::unordered_map<uint32_t, RemotePeerPalette> remote_palettes;         // keyed by peer vip
   Clock::time_point last_palette_bcast{};
+  std::array<SpritePreview, kCharCount + 1> sprites;
+  bool palette_save_pending = false;  // saved + broadcast once no widget is being dragged
+  int palette_hover_entry = 0;        // palette entry hovered in the editor (preview highlight)
 
   // #9 Skeleton Self-Revive runtime
   bool in_skeleton = false;
@@ -748,6 +766,12 @@ PaletteSpec ResolveThemeParams(const PaletteSpec& raw) {
   return p;
 }
 
+bool LooksLikeSkin5Bit(uint8_t in_r, uint8_t in_g, uint8_t in_b) {
+  float h = 0.0f, s = 0.0f, v = 0.0f;
+  RgbToHsv(in_r / 31.0f, in_g / 31.0f, in_b / 31.0f, &h, &s, &v);
+  return h >= 8.0f && h <= 42.0f && s >= 0.16f && s <= 0.62f && v >= 0.55f;
+}
+
 void TransformPaletteColor5Bit(uint8_t in_r, uint8_t in_g, uint8_t in_b, const PaletteSpec& raw,
                                uint8_t* out_r, uint8_t* out_g, uint8_t* out_b) {
   if (raw.theme_id == 0) {
@@ -768,7 +792,7 @@ void TransformPaletteColor5Bit(uint8_t in_r, uint8_t in_g, uint8_t in_b, const P
   RgbToHsv(r, g, b, &h, &s, &v);
 
   // Preserve warm natural skin tones when enabled (warm orange/peach hue 8..42, medium sat, bright)
-  if (raw.preserve_skin && h >= 8.0f && h <= 42.0f && s >= 0.16f && s <= 0.62f && v >= 0.55f) {
+  if (raw.preserve_skin && LooksLikeSkin5Bit(in_r, in_g, in_b)) {
     *out_r = in_r; *out_g = in_g; *out_b = in_b;
     return;
   }
@@ -796,17 +820,154 @@ void TransformPaletteColor5Bit(uint8_t in_r, uint8_t in_g, uint8_t in_b, const P
   *out_b = static_cast<uint8_t>(std::clamp(static_cast<int>(std::lround(b * 31.0f)), 0, 31));
 }
 
+// One palette entry: a locked entry keeps the original, a picked entry is exactly the picked
+// color, everything else goes through the theme / sliders.
+void TransformPaletteEntry(int entry, uint8_t in_r, uint8_t in_g, uint8_t in_b,
+                           const PaletteSpec& spec, uint8_t* out_r, uint8_t* out_g,
+                           uint8_t* out_b) {
+  if (spec.theme_id != 0 && entry >= 1 && entry < 16) {
+    if ((spec.lock_mask >> entry) & 1u) {
+      *out_r = in_r; *out_g = in_g; *out_b = in_b;
+      return;
+    }
+    if ((spec.override_mask >> entry) & 1u) {
+      *out_r = std::min<uint8_t>(spec.override_rgb[entry][0], 31);
+      *out_g = std::min<uint8_t>(spec.override_rgb[entry][1], 31);
+      *out_b = std::min<uint8_t>(spec.override_rgb[entry][2], 31);
+      return;
+    }
+  }
+  TransformPaletteColor5Bit(in_r, in_g, in_b, spec, out_r, out_g, out_b);
+}
+
 void TransformPaletteSlot64(const uint8_t* src64, uint8_t* dst64, const PaletteSpec& spec) {
   // Entry 0 is transparent/key color in Konami .COL files; transform entries 1..15!
   std::memcpy(dst64, src64, 4);
   for (int i = 1; i < 16; ++i) {
     uint8_t rr = 0, gg = 0, bb = 0;
-    TransformPaletteColor5Bit(src64[i * 4 + 0], src64[i * 4 + 1], src64[i * 4 + 2], spec,
-                              &rr, &gg, &bb);
+    TransformPaletteEntry(i, src64[i * 4 + 0], src64[i * 4 + 1], src64[i * 4 + 2], spec,
+                          &rr, &gg, &bb);
     dst64[i * 4 + 0] = rr;
     dst64[i * 4 + 1] = gg;
     dst64[i * 4 + 2] = bb;
     dst64[i * 4 + 3] = src64[i * 4 + 3];
+  }
+}
+
+bool EqualsNoCase(std::string_view a, std::string_view b) {
+  if (a.size() != b.size()) return false;
+  for (size_t i = 0; i < a.size(); ++i) {
+    if (std::tolower(static_cast<unsigned char>(a[i])) !=
+        std::tolower(static_cast<unsigned char>(b[i]))) {
+      return false;
+    }
+  }
+  return true;
+}
+
+void LoadSpritePreview(SpritePreview& sp, const std::filesystem::path& dir, const char* sheet_name) {
+  sp = SpritePreview{};
+  std::error_code ec;
+  std::filesystem::path sheet;
+  try {
+    for (const auto& entry : std::filesystem::directory_iterator(dir, ec)) {
+      if (EqualsNoCase(entry.path().filename().string(), sheet_name)) {
+        sheet = entry.path();
+        break;
+      }
+    }
+  } catch (const std::exception&) {
+    return;
+  }
+  if (sheet.empty()) return;
+  std::vector<uint8_t> raw(544 + 8192);
+  {
+    std::ifstream in(sheet, std::ios::binary);
+    if (!in || !in.read(reinterpret_cast<char*>(raw.data()), static_cast<std::streamsize>(raw.size()))) {
+      return;
+    }
+  }
+  constexpr int kDim = 128;
+  sp.idx.assign(kDim * kDim, 0);
+  for (int i = 0; i < kDim * kDim; ++i) {
+    const uint8_t b = raw[544 + i / 2];
+    sp.idx[i] = (i & 1) ? static_cast<uint8_t>(b & 15u) : static_cast<uint8_t>(b >> 4);
+  }
+  // Connected sprite blobs (8-neighbour); keep standing-figure sized ones
+  std::vector<uint8_t> seen(kDim * kDim, 0);
+  std::vector<int> stack;
+  std::vector<std::array<int, 4>> figs;
+  for (int y = 0; y < kDim; ++y) {
+    for (int x = 0; x < kDim; ++x) {
+      if (!sp.idx[y * kDim + x] || seen[y * kDim + x]) continue;
+      int x0 = x, x1 = x, y0 = y, y1 = y, n = 0;
+      stack.assign(1, y * kDim + x);
+      seen[y * kDim + x] = 1;
+      while (!stack.empty()) {
+        const int c = stack.back();
+        stack.pop_back();
+        ++n;
+        const int cx = c % kDim, cy = c / kDim;
+        x0 = std::min(x0, cx); x1 = std::max(x1, cx);
+        y0 = std::min(y0, cy); y1 = std::max(y1, cy);
+        for (int dy = -1; dy <= 1; ++dy) {
+          for (int dx = -1; dx <= 1; ++dx) {
+            const int nx = cx + dx, ny = cy + dy;
+            if (nx < 0 || ny < 0 || nx >= kDim || ny >= kDim) continue;
+            const int ni = ny * kDim + nx;
+            if (sp.idx[ni] && !seen[ni]) {
+              seen[ni] = 1;
+              stack.push_back(ni);
+            }
+          }
+        }
+      }
+      const int w = x1 + 1 - x0, h = y1 + 1 - y0;
+      if (h >= 36 && h <= 72 && w >= 10 && w <= 40 && n >= 150) {
+        figs.push_back({x0, y0, x1 + 1, y1 + 1});
+      }
+    }
+  }
+  if (figs.empty()) return;
+  std::stable_sort(figs.begin(), figs.end(), [](const auto& a, const auto& b) {
+    return (a[1] / 16 != b[1] / 16) ? (a[1] / 16 < b[1] / 16) : (a[0] < b[0]);
+  });
+  const int w0 = figs[0][2] - figs[0][0], h0 = figs[0][3] - figs[0][1];
+  for (const auto& f : figs) {
+    const int w = f[2] - f[0], h = f[3] - f[1];
+    if (std::abs(h - h0) <= 6 && std::abs(w - w0) <= 10 && sp.frames.size() < 8) {
+      sp.frames.push_back(f);
+      sp.frame_w = std::max(sp.frame_w, w);
+      sp.frame_h = std::max(sp.frame_h, h);
+    }
+  }
+  sp.ok = !sp.frames.empty();
+}
+
+// Draws one sprite frame with a 5-bit palette, bottom-centred in a frame_w x frame_h box.
+// Pixels of palette entry `highlight` flash green (to show where an entry is used).
+void DrawSpriteFrame(ImDrawList* dl, ImVec2 origin, float scale, const SpritePreview& sp,
+                     size_t frame, const uint8_t* pal64, int highlight) {
+  if (!sp.ok || sp.frames.empty()) return;
+  const auto& f = sp.frames[frame % sp.frames.size()];
+  const float ox = origin.x + (sp.frame_w - (f[2] - f[0])) * 0.5f * scale;
+  const float oy = origin.y + (sp.frame_h - (f[3] - f[1])) * scale;
+  for (int y = f[1]; y < f[3]; ++y) {
+    int x = f[0];
+    while (x < f[2]) {
+      const uint8_t v = sp.idx[y * 128 + x];
+      int x2 = x + 1;
+      while (x2 < f[2] && sp.idx[y * 128 + x2] == v) ++x2;
+      if (v != 0) {
+        const ImU32 c = (highlight > 0 && v == highlight)
+                            ? IM_COL32(40, 255, 90, 255)
+                            : IM_COL32(pal64[v * 4 + 0] * 255 / 31, pal64[v * 4 + 1] * 255 / 31,
+                                       pal64[v * 4 + 2] * 255 / 31, 255);
+        dl->AddRectFilled(ImVec2(ox + (x - f[0]) * scale, oy + (y - f[1]) * scale),
+                          ImVec2(ox + (x2 - f[0]) * scale, oy + (y + 1 - f[1]) * scale), c);
+      }
+      x = x2;
+    }
   }
 }
 
@@ -844,10 +1005,17 @@ void EnsureOrigColLoadedLocked(ExtrasState& s, int char_id) {
     default: break;
   }
   if (p.empty() || !std::filesystem::exists(p, ec)) return;
-  std::ifstream in(p, std::ios::binary);
-  if (!in) return;
-  in.seekg(32, std::ios::beg);
-  in.read(reinterpret_cast<char*>(s.orig_col_pal0_7[char_id].data()), 512);
+  {
+    std::ifstream in(p, std::ios::binary);
+    if (!in) return;
+    in.seekg(32, std::ios::beg);
+    in.read(reinterpret_cast<char*>(s.orig_col_pal0_7[char_id].data()), 512);
+  }
+  // A standing-pose sprite sheet from the same folder, for the live preview
+  static constexpr const char* kPreviewSheets[kCharCount + 1] = {
+      "", "f_soma00.csr", "T_ARU_02.CSR", "f_tpm00.csr", "f_juli00.csr", "s0_ri_00.csr",
+      "f_rplay00.csr", "f_tpf00.csr", "f_yoko00.csr", "F_2P_1.CSR", "f_simon00.csr", "f_fuma00.csr"};
+  LoadSpritePreview(s.sprites[char_id], p.parent_path(), kPreviewSheets[char_id]);
 }
 
 // ---- TOML Persistence (mod_extras.toml & mod_loadouts.toml) --------------------
@@ -892,7 +1060,7 @@ void SaveExtrasConfigLocked(const ExtrasState& s) {
   for (int cid = 1; cid <= kCharCount; ++cid) {
     const auto& p = s.palettes[cid];
     if (p.theme_id == 0 && p.target_slot == -1 && p.hue_deg == 0 && p.sat_pct == 100 &&
-        p.bri_pct == 100 && p.tint_pct == 0) {
+        p.bri_pct == 100 && p.tint_pct == 0 && p.override_mask == 0 && p.lock_mask == 0) {
       continue;
     }
     out << "\n[palette.c" << cid << "]\n";
@@ -906,6 +1074,15 @@ void SaveExtrasConfigLocked(const ExtrasState& s) {
     out << "tint_b = " << static_cast<int>(std::lround(p.tint_rgb[2] * 255.0f)) << "\n";
     out << "tint_pct = " << p.tint_pct << "\n";
     out << "preserve_skin = " << (p.preserve_skin ? "true" : "false") << "\n";
+    out << "override_mask = " << p.override_mask << "\n";
+    out << "lock_mask = " << p.lock_mask << "\n";
+    out << "override_colors = [";
+    for (int i = 0; i < 16; ++i) {
+      for (int k = 0; k < 3; ++k) {
+        out << ((i == 0 && k == 0) ? "" : ", ") << static_cast<int>(p.override_rgb[i][k]);
+      }
+    }
+    out << "]\n";
   }
 }
 
@@ -973,6 +1150,19 @@ void LoadExtrasConfigLocked(ExtrasState& s) {
           }
           if (auto v = (*pt)["preserve_skin"].value<bool>()) {
             p.preserve_skin = *v;
+          }
+          if (auto v = (*pt)["override_mask"].value<int64_t>()) {
+            p.override_mask = static_cast<uint16_t>(*v & 0xFFFE);
+          }
+          if (auto v = (*pt)["lock_mask"].value<int64_t>()) {
+            p.lock_mask = static_cast<uint16_t>(*v & 0xFFFE);
+          }
+          if (auto* arr = (*pt)["override_colors"].as_array()) {
+            for (size_t k = 0; k < arr->size() && k < 48; ++k) {
+              if (auto v = (*arr)[k].value<int64_t>()) {
+                p.override_rgb[k / 3][k % 3] = static_cast<uint8_t>(std::clamp<int64_t>(*v, 0, 31));
+              }
+            }
           }
         }
       }
@@ -1069,6 +1259,9 @@ void BroadcastLocalPalette() {
     pkt.tint_g = static_cast<uint8_t>(std::clamp(static_cast<int>(std::lround(spec.tint_rgb[1] * 255.0f)), 0, 255));
     pkt.tint_b = static_cast<uint8_t>(std::clamp(static_cast<int>(std::lround(spec.tint_rgb[2] * 255.0f)), 0, 255));
     pkt.tint_pct = static_cast<uint8_t>(std::clamp(spec.tint_pct, 0, 100));
+    pkt.override_mask = spec.override_mask;
+    pkt.lock_mask = spec.lock_mask;
+    std::memcpy(pkt.override_rgb, spec.override_rgb, sizeof(pkt.override_rgb));
     const std::string tag = harmony::netplay::Gamertag();
     std::snprintf(pkt.player_name, sizeof(pkt.player_name), "%s", tag.c_str());
     should_send = true;
@@ -1188,6 +1381,13 @@ void OnNetPacket(uint32_t from_vip, uint16_t /*from_port*/, const uint8_t* data,
     rp.spec.tint_rgb[1] = pkt.tint_g / 255.0f;
     rp.spec.tint_rgb[2] = pkt.tint_b / 255.0f;
     rp.spec.tint_pct = std::clamp<int>(pkt.tint_pct, 0, 100);
+    rp.spec.override_mask = static_cast<uint16_t>(pkt.override_mask & 0xFFFEu);
+    rp.spec.lock_mask = static_cast<uint16_t>(pkt.lock_mask & 0xFFFEu);
+    for (int i = 0; i < 16; ++i) {
+      for (int k = 0; k < 3; ++k) {
+        rp.spec.override_rgb[i][k] = std::min<uint8_t>(pkt.override_rgb[i][k], 31);
+      }
+    }
     rp.last_seen = Clock::now();
     E().remote_palettes[from_vip] = std::move(rp);
   } else if (type == kPktBossWarp && len >= sizeof(BossWarpPacket)) {
@@ -1530,7 +1730,7 @@ void OnPlayerColRead(int char_id, uint64_t file_offset, uint8_t* buf, uint32_t b
         if (col_off >= file_offset && col_off + 4ull <= file_offset + bytes_read) {
           uint8_t* p = buf + (col_off - file_offset);
           uint8_t rr = 0, gg = 0, bb = 0;
-          TransformPaletteColor5Bit(p[0], p[1], p[2], slot_specs[slot], &rr, &gg, &bb);
+          TransformPaletteEntry(i, p[0], p[1], p[2], slot_specs[slot], &rr, &gg, &bb);
           p[0] = rr;
           p[1] = gg;
           p[2] = bb;
@@ -2419,69 +2619,202 @@ void BuildsTab::Draw() {
             "Teammates running Expansion v3 automatically receive your custom palette over P2P!");
       }
 
-      if (spec.theme_id > 0) {
-        if (ImGui::Checkbox("Preserve Natural Skin Tones", &spec.preserve_skin)) {
-          dirty = true;
-          should_bcast = true;
-        }
-      }
-
-      if (spec.theme_id == 12) {
-        ImGui::SetNextItemWidth(220.0f);
-        if (ImGui::SliderInt("Hue Shift", &spec.hue_deg, -180, 180, "%d deg")) {
-          dirty = true; should_bcast = true;
-        }
-        ImGui::SetNextItemWidth(220.0f);
-        if (ImGui::SliderInt("Saturation", &spec.sat_pct, 0, 200, "%d%%")) {
-          dirty = true; should_bcast = true;
-        }
-        ImGui::SetNextItemWidth(220.0f);
-        if (ImGui::SliderInt("Brightness", &spec.bri_pct, 30, 180, "%d%%")) {
-          dirty = true; should_bcast = true;
-        }
-        ImGui::SetNextItemWidth(220.0f);
-        if (ImGui::ColorEdit3("Custom RGB Tint", spec.tint_rgb)) {
-          dirty = true; should_bcast = true;
-        }
-        ImGui::SetNextItemWidth(220.0f);
-        if (ImGui::SliderInt("Tint Strength", &spec.tint_pct, 0, 100, "%d%%")) {
-          dirty = true; should_bcast = true;
-        }
-      }
-
-      // Live 16-color Swatch Preview (Original vs Custom)
-      const int preview_slot = (spec.target_slot >= 0 && spec.target_slot < 8)
-                                   ? spec.target_slot
-                                   : ReadCharColorSlot(cid);
-      const uint8_t* orig64 = E().orig_col_pal0_7[cid].data() + preview_slot * 64;
+      // ---- Live preview: the real character sprite, original vs yours, plus all 8 outfits ----
+      const int eff_slot = (spec.target_slot >= 0 && spec.target_slot < 8)
+                               ? spec.target_slot
+                               : std::clamp(ReadCharColorSlot(cid), 0, 7);
+      const uint8_t* orig64 = E().orig_col_pal0_7[cid].data() + eff_slot * 64;
       uint8_t custom64[64];
       TransformPaletteSlot64(orig64, custom64, spec);
+      const auto& sprite = E().sprites[cid];
+      const int hl = (std::fmod(ImGui::GetTime(), 0.7) < 0.45) ? E().palette_hover_entry : 0;
+      int hover_entry = 0;
 
       ImGui::Spacing();
-      ImGui::TextDisabled("Live 16-Color Palette Preview (%s - Color %d):", kCharNames[cid],
-                          preview_slot + 1);
-      auto draw_strip = [](const char* lbl, const uint8_t* p64) {
-        ImGui::Text("%-8s", lbl);
-        for (int i = 1; i < 16; ++i) {
-          ImGui::SameLine(0.0f, 3.0f);
-          const ImVec4 c(p64[i * 4 + 0] / 31.0f, p64[i * 4 + 1] / 31.0f,
-                         p64[i * 4 + 2] / 31.0f, 1.0f);
-          char bid[24];
-          std::snprintf(bid, sizeof(bid), "##%s_%d", lbl, i);
-          ImGui::ColorButton(bid, c, ImGuiColorEditFlags_NoTooltip | ImGuiColorEditFlags_NoPicker,
-                             ImVec2(18.0f, 18.0f));
+      if (sprite.ok) {
+        ImDrawList* dl = ImGui::GetWindowDrawList();
+        const size_t frame = static_cast<size_t>(ImGui::GetTime() * 4.0);
+        const float big = 3.0f;
+        const float bw = sprite.frame_w * big + 8.0f, bh = sprite.frame_h * big + 8.0f;
+        const ImVec2 p0 = ImGui::GetCursorScreenPos();
+        const ImU32 bg = IM_COL32(26, 26, 32, 255);
+        dl->AddRectFilled(p0, ImVec2(p0.x + bw, p0.y + bh), bg, 4.0f);
+        dl->AddRectFilled(ImVec2(p0.x + bw + 8.0f, p0.y), ImVec2(p0.x + 2.0f * bw + 8.0f, p0.y + bh), bg, 4.0f);
+        DrawSpriteFrame(dl, ImVec2(p0.x + 4.0f, p0.y + 4.0f), big, sprite, frame, orig64, hl);
+        DrawSpriteFrame(dl, ImVec2(p0.x + bw + 12.0f, p0.y + 4.0f), big, sprite, frame, custom64, hl);
+        dl->AddText(ImVec2(p0.x + 4.0f, p0.y + bh + 2.0f), IM_COL32(170, 170, 180, 255), "Original");
+        dl->AddText(ImVec2(p0.x + bw + 12.0f, p0.y + bh + 2.0f), IM_COL32(250, 210, 90, 255), "Yours");
+        ImGui::Dummy(ImVec2(2.0f * bw + 8.0f, bh + 18.0f));
+
+        ImGui::SameLine(0.0f, 18.0f);
+        ImGui::BeginGroup();
+        ImGui::TextDisabled("All 8 outfit colors - click one to recolor it:");
+        const float sm = 1.5f;
+        const float tw = sprite.frame_w * sm + 6.0f, th = sprite.frame_h * sm + 6.0f;
+        for (int slot = 0; slot < 8; ++slot) {
+          if (slot % 4 != 0) ImGui::SameLine(0.0f, 6.0f);
+          const uint8_t* src = E().orig_col_pal0_7[cid].data() + slot * 64;
+          uint8_t shown[64];
+          if (slot == eff_slot) {
+            TransformPaletteSlot64(src, shown, spec);
+          } else {
+            std::memcpy(shown, src, 64);
+          }
+          const ImVec2 q = ImGui::GetCursorScreenPos();
+          ImGui::PushID(slot);
+          if (ImGui::InvisibleButton("outfit", ImVec2(tw, th + 16.0f))) {
+            spec.target_slot = slot;
+            dirty = true;
+          }
+          const bool hov = ImGui::IsItemHovered();
+          ImGui::PopID();
+          dl->AddRectFilled(q, ImVec2(q.x + tw, q.y + th), slot == eff_slot ? IM_COL32(58, 50, 22, 255) : bg, 3.0f);
+          if (slot == eff_slot || hov) {
+            dl->AddRect(q, ImVec2(q.x + tw, q.y + th),
+                        slot == eff_slot ? IM_COL32(250, 205, 80, 255) : IM_COL32(150, 150, 170, 255), 3.0f, 0, 2.0f);
+          }
+          DrawSpriteFrame(dl, ImVec2(q.x + 3.0f, q.y + 3.0f), sm, sprite, frame, shown, 0);
+          char lbl[16];
+          std::snprintf(lbl, sizeof(lbl), "Color %d", slot + 1);
+          dl->AddText(ImVec2(q.x + 2.0f, q.y + th + 1.0f),
+                      slot == eff_slot ? IM_COL32(250, 210, 90, 255) : IM_COL32(170, 170, 180, 255), lbl);
         }
-      };
-      draw_strip("Vanilla", orig64);
-      draw_strip("Custom", custom64);
+        ImGui::EndGroup();
+      } else {
+        ImGui::TextDisabled("(Sprite preview unavailable for %s - is its DLC installed?)", kCharNames[cid]);
+      }
+
+      // ---- Per-color editor: exact picks + keep-original locks ----
+      ImGui::Spacing();
+      ImGui::Text("Colors of outfit Color %d: click a swatch to pick its exact color.", eff_slot + 1);
+      ImGui::SameLine();
+      ImGui::TextDisabled("Hover one to see it flash green on the sprite. Tick the box under it to keep the original (skin, eyes...).");
+      const float sw = ImGui::GetFrameHeight();
+      ImGui::TextDisabled("Original");
+      ImGui::SameLine(80.0f);
+      for (int i = 1; i < 16; ++i) {
+        if (i > 1) ImGui::SameLine(0.0f, 4.0f);
+        ImGui::PushID(100 + i);
+        ImGui::ColorButton("##orig", ImVec4(orig64[i * 4] / 31.0f, orig64[i * 4 + 1] / 31.0f, orig64[i * 4 + 2] / 31.0f, 1.0f),
+                           ImGuiColorEditFlags_NoTooltip | ImGuiColorEditFlags_NoPicker, ImVec2(sw, sw));
+        if (ImGui::IsItemHovered()) hover_entry = i;
+        ImGui::PopID();
+      }
+      ImGui::TextUnformatted("Yours");
+      ImGui::SameLine(80.0f);
+      for (int i = 1; i < 16; ++i) {
+        if (i > 1) ImGui::SameLine(0.0f, 4.0f);
+        ImGui::PushID(i);
+        const uint16_t bit = static_cast<uint16_t>(1u << i);
+        float f3[3] = {custom64[i * 4] / 31.0f, custom64[i * 4 + 1] / 31.0f, custom64[i * 4 + 2] / 31.0f};
+        if (ImGui::ColorEdit3("##pick", f3,
+                              ImGuiColorEditFlags_NoInputs | ImGuiColorEditFlags_NoLabel |
+                                  ImGuiColorEditFlags_NoTooltip | ImGuiColorEditFlags_NoOptions)) {
+          spec.override_mask |= bit;
+          spec.lock_mask &= static_cast<uint16_t>(~bit);
+          for (int k = 0; k < 3; ++k) {
+            spec.override_rgb[i][k] = static_cast<uint8_t>(std::clamp(static_cast<int>(std::lround(f3[k] * 31.0f)), 0, 31));
+          }
+          if (spec.theme_id == 0) spec.theme_id = 12;
+          dirty = true;
+        }
+        const ImVec2 rmin = ImGui::GetItemRectMin(), rmax = ImGui::GetItemRectMax();
+        if (ImGui::IsItemHovered()) {
+          hover_entry = i;
+          ImGui::SetTooltip("Color %d: %s\nOriginal %d,%d,%d  ->  now %d,%d,%d (of 31)\nRight-click for options",
+                            i, (spec.override_mask & bit) ? "picked by you" : ((spec.lock_mask & bit) ? "kept original" : "from theme"),
+                            orig64[i * 4], orig64[i * 4 + 1], orig64[i * 4 + 2], custom64[i * 4], custom64[i * 4 + 1], custom64[i * 4 + 2]);
+        }
+        if (spec.override_mask & bit) {
+          ImGui::GetWindowDrawList()->AddCircleFilled(ImVec2(rmax.x - 3.0f, rmin.y + 3.0f), 3.0f, IM_COL32(255, 255, 255, 255));
+        }
+        if (ImGui::BeginPopupContextItem("ctx")) {
+          if (ImGui::MenuItem("Back to the theme's color", nullptr, false, (spec.override_mask & bit) != 0)) {
+            spec.override_mask &= static_cast<uint16_t>(~bit);
+            dirty = true;
+          }
+          if (ImGui::MenuItem("Keep the original color", nullptr, (spec.lock_mask & bit) != 0)) {
+            spec.lock_mask ^= bit;
+            if (spec.lock_mask & bit) spec.override_mask &= static_cast<uint16_t>(~bit);
+            if (spec.theme_id == 0) spec.theme_id = 12;
+            dirty = true;
+          }
+          ImGui::EndPopup();
+        }
+        ImGui::PopID();
+      }
+      ImGui::TextDisabled("Keep");
+      ImGui::SameLine(80.0f);
+      for (int i = 1; i < 16; ++i) {
+        if (i > 1) ImGui::SameLine(0.0f, 4.0f);
+        ImGui::PushID(200 + i);
+        const uint16_t bit = static_cast<uint16_t>(1u << i);
+        bool keep = (spec.lock_mask & bit) != 0;
+        ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2((sw - ImGui::GetFontSize()) * 0.5f, ImGui::GetStyle().FramePadding.y));
+        if (ImGui::Checkbox("##keep", &keep)) {
+          if (keep) {
+            spec.lock_mask |= bit;
+            spec.override_mask &= static_cast<uint16_t>(~bit);
+          } else {
+            spec.lock_mask &= static_cast<uint16_t>(~bit);
+          }
+          if (spec.theme_id == 0) spec.theme_id = 12;
+          dirty = true;
+        }
+        ImGui::PopStyleVar();
+        if (ImGui::IsItemHovered()) {
+          hover_entry = i;
+          ImGui::SetTooltip("Keep color %d exactly as the original", i);
+        }
+        ImGui::PopID();
+      }
+      E().palette_hover_entry = hover_entry;
+
+      if (spec.theme_id > 0) {
+        if (ImGui::Checkbox("Auto-keep skin-like colors", &spec.preserve_skin)) {
+          dirty = true;
+        }
+        if (ImGui::IsItemHovered()) {
+          ImGui::SetTooltip("A guess based on color (warm, light tones). For exact control use the Keep boxes.");
+        }
+        ImGui::SameLine();
+        if (ImGui::SmallButton("Keep all skin-like colors")) {
+          for (int i = 1; i < 16; ++i) {
+            if (LooksLikeSkin5Bit(orig64[i * 4], orig64[i * 4 + 1], orig64[i * 4 + 2])) {
+              spec.lock_mask |= static_cast<uint16_t>(1u << i);
+              spec.override_mask &= static_cast<uint16_t>(~(1u << i));
+            }
+          }
+          dirty = true;
+        }
+      }
+
+      if (spec.theme_id == 12 && ImGui::CollapsingHeader("Adjust all colors at once (sliders)")) {
+        ImGui::SetNextItemWidth(220.0f);
+        if (ImGui::SliderInt("Hue Shift", &spec.hue_deg, -180, 180, "%d deg")) dirty = true;
+        ImGui::SetNextItemWidth(220.0f);
+        if (ImGui::SliderInt("Saturation", &spec.sat_pct, 0, 200, "%d%%")) dirty = true;
+        ImGui::SetNextItemWidth(220.0f);
+        if (ImGui::SliderInt("Brightness", &spec.bri_pct, 30, 180, "%d%%")) dirty = true;
+        ImGui::SetNextItemWidth(220.0f);
+        if (ImGui::ColorEdit3("Blend Color", spec.tint_rgb)) dirty = true;
+        ImGui::SetNextItemWidth(220.0f);
+        if (ImGui::SliderInt("Blend Strength", &spec.tint_pct, 0, 100, "%d%%")) dirty = true;
+        ImGui::TextDisabled("Sliders change every color you haven't picked or kept.");
+      }
 
       ImGui::Spacing();
+      if (ImGui::SmallButton("Clear picked & kept colors")) {
+        spec.override_mask = 0;
+        spec.lock_mask = 0;
+        dirty = true;
+      }
+      ImGui::SameLine();
       if (ImGui::SmallButton("Reset Character to Vanilla")) {
         spec = PaletteSpec{};
         dirty = true;
-        should_bcast = true;
       }
-      ImGui::TextDisabled("Changes apply whenever a stage or character sprite reloads.");
+      ImGui::TextDisabled("The preview is live. In game, the new colors show the next time the stage or lobby loads.");
 
       // Show synced peer palettes in Co-op
       if (!E().remote_palettes.empty()) {
@@ -2496,7 +2829,13 @@ void BuildsTab::Draw() {
         }
       }
 
-      if (dirty) SaveExtrasConfigLocked(E());
+      // Save + tell teammates once nothing is being dragged (not every frame of a color drag)
+      if (dirty) E().palette_save_pending = true;
+      if (E().palette_save_pending && !ImGui::IsAnyItemActive()) {
+        SaveExtrasConfigLocked(E());
+        E().palette_save_pending = false;
+        should_bcast = true;
+      }
     }
     if (should_bcast) {
       BroadcastLocalPalette();

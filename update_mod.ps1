@@ -396,7 +396,17 @@ function Get-BuiltDlcPackages {
 
 # Install mode: copy complete, already-unpacked packages (000info + header) from the vanilla user data
 # for packages this install lacks and its build can load. Saves unpacking them again.
-function Copy-VanillaDlc {
+# The game unpacks a package from a dlc folder next to assets\ or next to the exe.
+function Get-DlcSourceFile([string]$pkg) {
+    $assetsDir = Split-Path -Parent $BaseDst
+    foreach ($dir in @((Join-Path (Split-Path -Parent $assetsDir) "dlc"), (Join-Path $GameDir "dlc"))) {
+        $f = Join-Path $dir $pkg
+        if (Test-Path -LiteralPath $f -PathType Leaf) { return $f }
+    }
+    return $null
+}
+
+function Copy-VanillaDlc($Only = $null) {
     $built = Get-BuiltDlcPackages
     if ($built.Count -eq 0) { return 0 }
     $copied = 0
@@ -406,6 +416,7 @@ function Copy-VanillaDlc {
         if (-not (Test-Path $src)) { continue }
         foreach ($pkg in @(Get-ChildItem -Path $src -Directory -ErrorAction SilentlyContinue)) {
             if (-not $built.Contains($pkg.Name)) { continue }
+            if ($null -ne $Only -and -not $Only.Contains($pkg.Name)) { continue }
             $hdr = Join-Path $srcHdr ($pkg.Name + ".header")
             if (-not (Test-Path (Join-Path $pkg.FullName "000info")) -or -not (Test-Path $hdr)) { continue }
             if (Test-Path (Join-Path $DlcDst $pkg.Name)) { continue }
@@ -613,6 +624,30 @@ if ($Install) {
         [void](Import-VanillaSave $true)
     } catch {
         Write-Host "  [Saves] Could not bring over your vanilla save ($($_.Exception.Message)). Run update_mod.bat --import-save later." -ForegroundColor Yellow
+    }
+}
+
+# Pending packages the game can't unpack (no package file in its dlc folder): use an unpacked copy
+# from the vanilla user data if there is one, else say what's missing.
+$noSource = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+foreach ($pkg in @($script:PendingDlc)) {
+    if (-not (Get-DlcSourceFile $pkg)) { [void]$noSource.Add($pkg) }
+}
+if ($noSource.Count -gt 0 -and -not $gameRunning) {
+    try {
+        $n = Copy-VanillaDlc $noSource
+        if ($n -gt 0) { Write-Host "  [DLC] Copied $n unpacked DLC package(s) from your vanilla HarmonyRecomp data." -ForegroundColor Green }
+    } catch {
+        Write-Host "  [DLC] Could not copy unpacked DLC from your vanilla data ($($_.Exception.Message))." -ForegroundColor Yellow
+    }
+    foreach ($pkg in @($noSource)) {
+        if (Test-DlcUnpacked $pkg) {
+            [void]$script:PendingDlc.Remove($pkg)
+        } else {
+            Write-Host "  [DLC] MISSING: DLC package $pkg isn't in your dlc folder, so the game can't unpack it." -ForegroundColor Yellow
+            Write-Host "        Copy the file named $pkg from your normal HarmonyRecomp's dlc folder into" -ForegroundColor Yellow
+            Write-Host "        $(Join-Path (Split-Path -Parent (Split-Path -Parent $BaseDst)) 'dlc'), then start the game once and run update_mod.bat." -ForegroundColor Yellow
+        }
     }
 }
 
