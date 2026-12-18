@@ -12,6 +12,7 @@
 
 #include <cstdint>
 #include <filesystem>
+#include <string>
 
 struct PPCContext;
 
@@ -81,6 +82,14 @@ class BossRushTab {
 
 // Quick hotkey actions
 void WarpToBossHotkey();
+
+// Dev test driver (testbot.cpp, only while HRMOD_TEST_SCRIPT is set). Same code paths as the
+// F6 buttons: a local warp to (x, y), the party boss warp, and the Boss Rush start button.
+void TestRequestWarp(float x, float y, const std::string& label);
+bool TestBossWarp(int chapter, bool outside_door);
+bool TestStartBossRush(int start_ch, int end_ch, int tier_mode);
+// Last local player position; false when not in a stage (or older than 1 s).
+bool TestLocalPlayerPos(float* x, float* y);
 // Cycles the loot feed / lobby Party Loot panel between all players and each player.
 void CycleLootFeedPlayerHotkey();
 

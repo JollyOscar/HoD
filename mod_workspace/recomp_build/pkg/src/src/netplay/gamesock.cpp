@@ -38,6 +38,7 @@
 
 #include "netplay.h"
 #include "online.h"
+#include "../testbot.h"
 
 #if defined(_WIN32)
 #ifndef WIN32_LEAN_AND_MEAN
@@ -721,8 +722,19 @@ u32 Bind(u32 caller, u32 socket, u32 name_ptr, u32 name_len) {
   }
   const uint16_t game_port = ntohs(addr.sin_port);
   ToHostPort(&addr);
-  if (::bind(N(native), reinterpret_cast<const sockaddr*>(&addr), sizeof(addr)) != 0) {
-    uint32_t e = LastNativeError();
+  bool bound_ok = ::bind(N(native), reinterpret_cast<const sockaddr*>(&addr), sizeof(addr)) == 0;
+  const uint32_t bind_error = bound_ok ? 0 : LastNativeError();
+  bool moved_port = false;
+  if (!bound_ok && harmony::testbot::Active() && online::Connected()) {
+    // Dev test bed only: several bots on one PC cannot all hold the game's port. Online play
+    // reaches the socket by its virtual port (below), so any free real port works.
+    addr.sin_port = 0;
+    bound_ok = moved_port =
+        ::bind(N(native), reinterpret_cast<const sockaddr*>(&addr), sizeof(addr)) == 0;
+    if (moved_port) NETPLAY_LOG("test bot: game port {} is taken, using a free port", game_port);
+  }
+  if (!bound_ok) {
+    uint32_t e = bind_error;
     if (Enabled()) {
       NETPLAY_LOG("game socket {:08X} could not bind port {} (game port {}, error {}: port in use?)",
                   socket, ntohs(addr.sin_port), game_port, e);
@@ -740,7 +752,8 @@ u32 Bind(u32 caller, u32 socket, u32 name_ptr, u32 name_len) {
     sockaddr_in bound{};
     socklen_type bound_len = sizeof(bound);
     uint16_t port = game_port;
-    if (getsockname(N(native), reinterpret_cast<sockaddr*>(&bound), &bound_len) == 0) {
+    if (!moved_port &&
+        getsockname(N(native), reinterpret_cast<sockaddr*>(&bound), &bound_len) == 0) {
       port = GamePort(ntohs(bound.sin_port));
     }
     ListenVirtual(socket, port);

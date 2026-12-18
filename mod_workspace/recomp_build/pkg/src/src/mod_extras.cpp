@@ -57,6 +57,7 @@
 #include "netplay/sessions.h"
 #include "notice.h"
 #include "stage_flow.h"
+#include "testbot.h"
 
 // Native TU2 2.04 guest functions used by Loadouts (#3), Loot Feed (#1), and Skeleton Revive (#9).
 extern "C" REX_FUNC(__imp__sub_82223E70);  // AddEnemyKillCount(delta)
@@ -69,6 +70,11 @@ namespace harmony::extras {
 namespace {
 
 using Clock = std::chrono::steady_clock;
+
+// Last local player position (dev test driver only; written while HRMOD_TEST_SCRIPT is set).
+std::atomic<float> g_test_pos_x{0.0f};
+std::atomic<float> g_test_pos_y{0.0f};
+std::atomic<int64_t> g_test_pos_at{0};
 
 // ---- TU2 2.04 Verified Guest Addresses & Constants -----------------------------
 constexpr uint32_t kSaveManagerAddr = 0x82933588u;
@@ -1446,11 +1452,18 @@ void OnNetPacket(uint32_t from_vip, uint16_t /*from_port*/, const uint8_t* data,
   std::memcpy(&magic, data, 4);
   if (magic != kExtrasMagic || data[4] != kExtrasWireVer) return;
   const uint8_t type = data[5];
+  if (harmony::testbot::Active()) {
+    REXLOG_INFO("[test] extras packet type {} ({} bytes) from {:08X}", type, len, from_vip);
+  }
 
   if (type == kPktLootPull && len >= sizeof(LootPullPacket)) {
     LootPullPacket pkt{};
     std::memcpy(&pkt, data, sizeof(pkt));
     pkt.player_name[sizeof(pkt.player_name) - 1] = '\0';
+    if (harmony::testbot::Active()) {
+      REXLOG_INFO("[test] loot feed received: {} got item {} (count {}, ch {})", pkt.player_name,
+                  pkt.global_item_id, pkt.new_count, pkt.chapter);
+    }
     std::lock_guard lock(E().mutex);
     const int rarity = std::clamp(static_cast<int>(pkt.rarity), 1, 5);
     const std::string item_name = LookupItemNameByGidLocked(E(), pkt.global_item_id, nullptr);
@@ -1824,6 +1837,43 @@ void RecordLootLocked(ExtrasState& s, const std::string& player, const std::stri
       << '\t' << new_count << '\t' << (is_absorb ? "absorb" : "pickup") << '\n';
 }
 
+// Shared by the F6 "Start Boss Rush Gauntlet!" button and the dev test driver.
+void BeginBossRushLocked(ExtrasState& e) {
+  auto& r = e.rush;
+  r.active = true;
+  r.finished = false;
+  r.is_remote_mirror = false;
+  r.current_ch = r.start_ch;
+  r.deaths = 0;
+  r.splits_ms.fill(0u);
+  r.run_start = Clock::now();
+  r.split_start = r.run_start;
+  r.frozen_total_ms = 0;
+  r.frozen_split_ms = 0;
+  r.pending_auto_warp = false;
+  r.pending_auto_advance = false;
+  BroadcastBossRushStateLocked(e);
+}
+
+bool LaunchBossRush(int start_ch, bool is_hard, int tier_mode) {
+  if (tier_mode == 1) {
+    harmony::mod_tiers::SetSelectedTier(harmony::mod_tiers::HardTier::kHard);
+  } else if (tier_mode == 2) {
+    harmony::mod_tiers::SetSelectedTier(harmony::mod_tiers::HardTier::kHardPlus);
+  } else if (tier_mode == 3) {
+    harmony::mod_tiers::SetSelectedTier(harmony::mod_tiers::HardTier::kLegend);
+  }
+  if (harmony::stage_flow::RequestAdvanceToChapter(start_ch, is_hard)) {
+    harmony::notice::Post(std::string("Boss Rush started! Launching ") + kChapterNames[start_ch] +
+                              "...",
+                          4.5);
+    return true;
+  }
+  harmony::notice::Post(
+      "Boss Rush armed! Enter Solo Chapter Select or Host a Co-op Lobby to launch.", 5.0);
+  return false;
+}
+
 }  // namespace
 
 // ---- Public Lifecycle ----------------------------------------------------------
@@ -2023,6 +2073,15 @@ void OnLocalPlayerTick(PPCContext& ctx, uint8_t* base, uint32_t game_player, uin
   auto* mem = REX_KERNEL_MEMORY();
   if (!mem || !game_player || !player_dll) return;
   if (!std::isfinite(dt) || dt < 0.0f || dt > 0.5f) dt = 1.0f / 60.0f;
+  if (harmony::testbot::Active()) {
+    if (auto* gp_pos = mem->TranslateVirtual<const uint8_t*>(game_player + 2260u)) {
+      g_test_pos_x.store(LoadGuestFloat(gp_pos + 0u), std::memory_order_relaxed);
+      g_test_pos_y.store(LoadGuestFloat(gp_pos + 4u), std::memory_order_relaxed);
+      g_test_pos_at.store(std::chrono::duration_cast<std::chrono::milliseconds>(
+                              Clock::now().time_since_epoch()).count(),
+                          std::memory_order_relaxed);
+    }
+  }
 
   // 1. Detect Skeleton state cleanly via OPD pointer comparison (opd_cur == opd_skl).
   const auto* opd_cur_p = mem->TranslateVirtual<const uint8_t*>(game_player + 44u);
@@ -3482,23 +3541,11 @@ void BossRushTab::Draw() {
 
         ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.18f, 0.58f, 0.28f, 1.0f));
         if (ImGui::Button("Start Boss Rush Gauntlet!")) {
-          r.active = true;
-          r.finished = false;
-          r.is_remote_mirror = false;
-          r.current_ch = r.start_ch;
-          r.deaths = 0;
-          r.splits_ms.fill(0u);
-          r.run_start = Clock::now();
-          r.split_start = r.run_start;
-          r.frozen_total_ms = 0;
-          r.frozen_split_ms = 0;
-          r.pending_auto_warp = false;
-          r.pending_auto_advance = false;
+          BeginBossRushLocked(E());
           start_rush = true;
           start_ch_req = r.start_ch;
           start_hard_req = (r.tier_mode > 0);
           start_tier_mode = r.tier_mode;
-          BroadcastBossRushStateLocked(E());
         }
         ImGui::PopStyleColor();
         if (ImGui::IsItemHovered()) {
@@ -3568,21 +3615,7 @@ void BossRushTab::Draw() {
     }
 
     if (start_rush) {
-      if (start_tier_mode == 1) {
-        harmony::mod_tiers::SetSelectedTier(harmony::mod_tiers::HardTier::kHard);
-      } else if (start_tier_mode == 2) {
-        harmony::mod_tiers::SetSelectedTier(harmony::mod_tiers::HardTier::kHardPlus);
-      } else if (start_tier_mode == 3) {
-        harmony::mod_tiers::SetSelectedTier(harmony::mod_tiers::HardTier::kLegend);
-      }
-      if (harmony::stage_flow::RequestAdvanceToChapter(start_ch_req, start_hard_req)) {
-        harmony::notice::Post(std::string("Boss Rush started! Launching ") +
-                                  kChapterNames[start_ch_req] + "...",
-                              4.5);
-      } else {
-        harmony::notice::Post(
-            "Boss Rush armed! Enter Solo Chapter Select or Host a Co-op Lobby to launch.", 5.0);
-      }
+      LaunchBossRush(start_ch_req, start_hard_req, start_tier_mode);
     }
   }
 }
@@ -3623,6 +3656,47 @@ void MaybeStartImageDump() {
     }
     REXLOG_INFO("[extras] Guest image dump written ({} committed pages)", dumped);
   }).detach();
+}
+
+// ---- Dev test driver entry points (testbot.cpp) --------------------------------
+
+void TestRequestWarp(float x, float y, const std::string& label) {
+  std::lock_guard lock(E().mutex);
+  E().pending_warp = true;
+  E().pending_warp_x = x;
+  E().pending_warp_y = y;
+  E().pending_warp_label = label;
+}
+
+bool TestBossWarp(int chapter, bool outside_door) {
+  if (chapter < 1 || chapter > 11) return false;
+  TriggerBossWarpInternal(chapter, outside_door, !harmony::stage_flow::CurrentStageIsSolo());
+  return true;
+}
+
+bool TestStartBossRush(int start_ch, int end_ch, int tier_mode) {
+  start_ch = std::clamp(start_ch, 1, 11);
+  end_ch = std::clamp(end_ch, start_ch, 11);
+  tier_mode = std::clamp(tier_mode, 0, 3);
+  {
+    std::lock_guard lock(E().mutex);
+    E().rush.start_ch = start_ch;
+    E().rush.end_ch = end_ch;
+    E().rush.tier_mode = tier_mode;
+    BeginBossRushLocked(E());
+  }
+  return LaunchBossRush(start_ch, tier_mode > 0, tier_mode);
+}
+
+bool TestLocalPlayerPos(float* x, float* y) {
+  const int64_t at = g_test_pos_at.load(std::memory_order_relaxed);
+  if (at == 0) return false;
+  const int64_t now = std::chrono::duration_cast<std::chrono::milliseconds>(
+                          Clock::now().time_since_epoch()).count();
+  if (now - at > 1000) return false;
+  if (x) *x = g_test_pos_x.load(std::memory_order_relaxed);
+  if (y) *y = g_test_pos_y.load(std::memory_order_relaxed);
+  return true;
 }
 
 }  // namespace harmony::extras

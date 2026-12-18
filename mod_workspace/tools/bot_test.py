@@ -1,0 +1,798 @@
+#!/usr/bin/env python3
+"""Automated co-op test bed (dev only): scripted "bot" game instances on this PC.
+
+Each bot is a copy of the SANDBOX install (never stable) under <mod root>/bots/<name>/, with its
+own user_data, netplay name and lobby port. A private copy of the HarmonyRecomp online server
+runs on 127.0.0.1 so the bots find each other's rooms through the game's normal search, with
+the mod's sideband channels (stage_flow, extras, jukebox) working as they do online. Every bot
+runs a TOML step script through the exe's test driver (src/testbot.cpp, active only while
+HRMOD_TEST_SCRIPT is set), and this tool collects the logs and prints PASS/FAIL.
+
+Usage (from the repo root):
+  python mod_workspace/tools/bot_test.py list
+  python mod_workspace/tools/bot_test.py run chest_dupe [--exe PATH] [--delay-ms 0] [--keep-open]
+  python mod_workspace/tools/bot_test.py check chest_dupe     # re-check the last run's logs
+  python mod_workspace/tools/bot_test.py menu                 # one bot: boot to the main menu, idle
+  python mod_workspace/tools/bot_test.py stop                 # stop bots this tool started
+  python mod_workspace/tools/bot_test.py clean                # delete bots/ (bot installs + logs)
+
+Safety:
+  * Refuses to launch while ANY harmonyrecomp.exe is running (the user's game shares the
+    ports and the CPU; starting bots would break their online session).
+  * Bots start with SW_SHOWNOACTIVATE (no focus stealing) and ignore real controllers and the
+    keyboard; the tool never sends input to any window.
+  * Stops only the processes it started, by pid (also recorded in bots/running.json).
+  * Writes only under bots/. Reads the sandbox install and its game data.
+
+Script steps (TOML [[step]] tables, `do = "<action>"`), see src/testbot.cpp:
+  log text | state | mark name | wait ms
+  press button [ms=100 gap_ms=150 count=1]   buttons: A B X Y LB RB LT RT Back Start LS RS
+  hold button | release button | release_all           Up Down Left Right, combos "A+B"
+  stick x y [ms]                               left stick, -1..1 (y up = +1)
+  press_until button state [n every_ms timeout_ms]
+  wait_for state [n timeout_ms required=true]
+     states: main_menu lobby host_lobby guest_lobby solo_prep in_stage results online hosting
+             peers (n = reachable peers) chapter (n = chapter) player (local player position known)
+  sync name [bots timeout_ms]                  file barrier shared by all bots
+  warp x y [label] | warp_boss [chapter outside_door] | expect_pos x y [tolerance]
+  launch chapter [hard]                        host: start a chapter from the lobby (stage_flow)
+  boss_rush start end tier                     host: F6 "Start Boss Rush" (tier 0..3)
+
+Limits: all bots share one PC and loopback, so real internet latency/loss is not tested;
+--delay-ms adds a fixed one-way delay to every packet (bots are forced onto the server relay).
+Menu navigation (title -> online room) is a button script in MENU_* below; recalibrate it if
+the game's menus change.
+"""
+from __future__ import annotations
+
+import argparse
+import heapq
+import json
+import os
+import re
+import shutil
+import socket
+import subprocess
+import sys
+import time
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Callable
+
+TOOLS = Path(__file__).resolve().parent
+WORKSPACE = TOOLS.parent
+sys.path.insert(0, str(WORKSPACE))
+
+DRIVER_MARKER = b"test driver active"
+SERVER_PORT = 47670          # private local online server (the public one uses 47660)
+LOBBY_PORT_BASE = 47700      # bot i uses LOBBY_PORT_BASE + 2*i as netplay_port
+SW_SHOWNOACTIVATE = 4
+
+
+# ---- Paths --------------------------------------------------------------------------
+
+def mod_root() -> Path:
+    """The main checkout (holds sandbox/); works from a git worktree too."""
+    here = WORKSPACE.parent
+    if (here / "sandbox").is_dir():
+        return here
+    try:
+        out = subprocess.run(["git", "-C", str(here), "rev-parse", "--path-format=absolute",
+                              "--git-common-dir"], capture_output=True, text=True, check=True)
+        root = Path(out.stdout.strip()).parent
+        if (root / "sandbox").is_dir():
+            return root
+    except (OSError, subprocess.CalledProcessError):
+        pass
+    raise SystemExit("[ERROR] cannot find the mod root with a sandbox/ install")
+
+
+ROOT = mod_root()
+SANDBOX = ROOT / "sandbox"
+BOTS = ROOT / "bots"
+STABLE_GAME = (ROOT / "game").resolve()
+SERVER_DIR = WORKSPACE / "recomp_build" / "pkg" / "src" / "server"
+
+
+def under(path: Path, parent: Path) -> bool:
+    try:
+        path.resolve().relative_to(parent.resolve())
+        return True
+    except ValueError:
+        return False
+
+
+def must_be_bot_path(path: Path) -> Path:
+    if not under(path, BOTS):
+        raise SystemExit(f"[ERROR] refusing to write outside {BOTS}: {path}")
+    return path
+
+
+# ---- Processes ----------------------------------------------------------------------
+
+def running_game_pids() -> list[tuple[int, str]]:
+    """(pid, exe path) of every harmonyrecomp.exe on the PC."""
+    cmd = ["powershell", "-NoProfile", "-Command",
+           "Get-Process harmonyrecomp -ErrorAction SilentlyContinue | "
+           "ForEach-Object { \"$($_.Id)`t$($_.Path)\" }"]
+    out = subprocess.run(cmd, capture_output=True, text=True).stdout
+    procs = []
+    for line in out.splitlines():
+        if "\t" in line:
+            pid, path = line.split("\t", 1)
+            procs.append((int(pid), path.strip()))
+    return procs
+
+
+def refuse_if_game_running() -> None:
+    procs = running_game_pids()
+    if procs:
+        lines = "\n".join(f"  pid {pid}: {path}" for pid, path in procs)
+        raise SystemExit("[ABORT] harmonyrecomp.exe is running; bots would share its ports and "
+                         f"CPU and could break an online session:\n{lines}\n"
+                         "Close it (or wait until the user is done) and run again.")
+
+
+def record_running(entries: list[dict]) -> None:
+    BOTS.mkdir(parents=True, exist_ok=True)
+    (BOTS / "running.json").write_text(json.dumps(entries, indent=2), encoding="utf-8")
+
+
+def stop_recorded() -> int:
+    path = BOTS / "running.json"
+    if not path.exists():
+        return 0
+    entries = json.loads(path.read_text(encoding="utf-8"))
+    live = {pid: exe for pid, exe in running_game_pids()}
+    stopped = 0
+    for e in entries:
+        pid = int(e["pid"])
+        if e.get("kind") == "game":
+            exe = live.get(pid)
+            # Only our own bot exes: never the stable/sandbox game, even if a pid was reused.
+            if not exe or not under(Path(exe), BOTS):
+                continue
+        subprocess.run(["taskkill", "/PID", str(pid), "/T", "/F"], capture_output=True)
+        stopped += 1
+    path.unlink(missing_ok=True)
+    return stopped
+
+
+# ---- Bot installs ---------------------------------------------------------------------
+
+def link_or_copy_tree(src: Path, dst: Path) -> None:
+    """Read-only game files (dlc/): hard links when possible, copies otherwise."""
+    for dirpath, _dirs, files in os.walk(src):
+        rel = Path(dirpath).relative_to(src)
+        (dst / rel).mkdir(parents=True, exist_ok=True)
+        for f in files:
+            s, d = Path(dirpath) / f, dst / rel / f
+            if d.exists():
+                continue
+            try:
+                os.link(s, d)
+            except OSError:
+                shutil.copy2(s, d)
+
+
+def set_toml_keys(text: str, values: dict[str, object]) -> str:
+    """Replaces/sets top-level `key = value` lines (before the first [table])."""
+    def fmt(v: object) -> str:
+        if isinstance(v, bool):
+            return "true" if v else "false"
+        if isinstance(v, (int, float)):
+            return str(v)
+        return "'" + str(v) + "'" if "\\" in str(v) else json.dumps(str(v))
+
+    lines = text.splitlines()
+    table_at = next((i for i, l in enumerate(lines) if l.strip().startswith("[")), len(lines))
+    head, tail = lines[:table_at], lines[table_at:]
+    done = set()
+    for i, line in enumerate(head):
+        m = re.match(r"\s*([A-Za-z0-9_]+)\s*=", line)
+        if m and m.group(1) in values:
+            head[i] = f"{m.group(1)} = {fmt(values[m.group(1)])}"
+            done.add(m.group(1))
+    for k, v in values.items():
+        if k not in done:
+            head.append(f"{k} = {fmt(v)}")
+    return "\n".join(head + tail) + "\n"
+
+
+@dataclass
+class Bot:
+    name: str
+    index: int
+    role: str                      # "host" or "guest"
+    steps: list[dict]
+    dir: Path = field(init=False)
+
+    def __post_init__(self) -> None:
+        self.dir = BOTS / self.name
+
+    @property
+    def game(self) -> Path:
+        return self.dir / "game"
+
+    @property
+    def user_data(self) -> Path:
+        return self.dir / "user_data"
+
+    @property
+    def log(self) -> Path:
+        return self.dir / "bot.log"
+
+    @property
+    def script(self) -> Path:
+        return self.dir / "script.toml"
+
+
+def prepare_bot(bot: Bot, exe: Path, mod_settings: dict, extras_settings: dict) -> None:
+    src_game, src_ud = SANDBOX / "game", SANDBOX / "user_data"
+    must_be_bot_path(bot.dir).mkdir(parents=True, exist_ok=True)
+    bot.game.mkdir(exist_ok=True)
+    for f in src_game.iterdir():
+        if f.is_file() and f.name not in ("harmonyrecomp.exe", "harmonyrecomp.toml") \
+                and f.suffix != ".log":
+            d = bot.game / f.name
+            if not d.exists() or d.stat().st_size != f.stat().st_size \
+                    or d.stat().st_mtime < f.stat().st_mtime:
+                shutil.copy2(f, d)
+    if (src_game / "dlc").is_dir():
+        link_or_copy_tree(src_game / "dlc", bot.game / "dlc")
+    shutil.copy2(exe, bot.game / "harmonyrecomp.exe")
+
+    # user_data: DLC packages copied once; profile, saves and settings fresh every run.
+    ud = must_be_bot_path(bot.user_data)
+    ud.mkdir(exist_ok=True)
+    for item in src_ud.iterdir():
+        if item.name in ("cache", "jukebox_cache", "logs"):
+            continue
+        dst = ud / item.name
+        if item.name == "0000000000000000":
+            if not dst.exists():
+                shutil.copytree(item, dst)
+            continue
+        if dst.is_dir():
+            shutil.rmtree(must_be_bot_path(dst))
+        elif dst.exists():
+            dst.unlink()
+        if item.is_dir():
+            shutil.copytree(item, dst)
+        else:
+            shutil.copy2(item, dst)
+    prog = ud / "mod_progress.toml"
+    prog.write_text(set_toml_keys(prog.read_text(encoding="utf-8") if prog.exists() else "",
+                                  mod_settings), encoding="utf-8")
+    extras = ud / "mod_extras.toml"
+    extras.write_text(set_toml_keys(extras.read_text(encoding="utf-8") if extras.exists() else "",
+                                    extras_settings), encoding="utf-8")
+
+    cfg_src = src_game / "harmonyrecomp.toml"
+    cfg = cfg_src.read_text(encoding="utf-8") if cfg_src.exists() else ""
+    cfg = set_toml_keys(cfg, {
+        "game_data_root": str(src_game / "assets"),
+        "user_data_root": str(ud),
+        "cache_path": str(ud / "cache"),
+        "netplay_enabled": True,
+        "netplay_name": bot.name,
+        "netplay_server": f"127.0.0.1:{SERVER_PORT}",
+        "netplay_public_rooms": True,
+        "netplay_port": LOBBY_PORT_BASE + 2 * bot.index,
+        "netplay_peers": "",
+        "netplay_ip": "",
+        "fullscreen": False,
+        "window_width": 800,
+        "window_height": 450,
+        "resolution_scale": 1,
+        "vsync_rate": 60,
+        "check_for_updates": False,
+    })
+    (bot.game / "harmonyrecomp.toml").write_text(cfg, encoding="utf-8")
+    bot.script.write_text(steps_to_toml(bot.steps), encoding="utf-8")
+    if bot.log.exists():
+        bot.log.unlink()
+
+
+def steps_to_toml(steps: list[dict]) -> str:
+    out = ["# Generated by bot_test.py"]
+    for s in steps:
+        out.append("[[step]]")
+        for k, v in s.items():
+            if isinstance(v, bool):
+                out.append(f"{k} = {'true' if v else 'false'}")
+            elif isinstance(v, (int, float)):
+                out.append(f"{k} = {v}")
+            else:
+                out.append(f"{k} = {json.dumps(str(v))}")
+        out.append("")
+    return "\n".join(out)
+
+
+# ---- Local online server (with optional artificial delay) ------------------------------
+
+def serve(port: int, delay_ms: int, log_path: str) -> None:
+    import logging
+    sys.path.insert(0, str(SERVER_DIR))
+    import hrnp_server as hrnp  # the server friends use, unchanged
+
+    logging.basicConfig(filename=log_path, level=logging.INFO,
+                        format="%(asctime)s %(levelname)s %(message)s")
+
+    class DelayServer(hrnp.Server):
+        """Holds every relayed game packet for delay_ms before forwarding it."""
+
+        def __init__(self, sock: socket.socket, delay: float):
+            super().__init__(sock)
+            self.delay = delay
+            self.queue: list = []
+            self.seq = 0
+
+        def send(self, addr, data: bytes) -> None:
+            if self.delay > 0 and len(data) >= 6 and data[5] == hrnp.RELAYED:
+                heapq.heappush(self.queue, (time.monotonic() + self.delay, self.seq, addr, data))
+                self.seq += 1
+                return
+            super().send(addr, data)
+
+        def run(self) -> None:
+            last_expire = time.monotonic()
+            while True:
+                timeout = 0.05
+                if self.queue:
+                    timeout = max(0.0005, min(timeout, self.queue[0][0] - time.monotonic()))
+                self.sock.settimeout(timeout)
+                try:
+                    data, addr = self.sock.recvfrom(2048)
+                    try:
+                        self.handle(data, addr)
+                    except Exception:  # noqa: BLE001 - keep serving
+                        hrnp.log.exception("bad packet from %s", addr)
+                except socket.timeout:
+                    pass
+                except ConnectionResetError:
+                    pass
+                now = time.monotonic()
+                while self.queue and self.queue[0][0] <= now:
+                    _, _, addr, data = heapq.heappop(self.queue)
+                    hrnp.Server.send(self, addr, data)
+                if now - last_expire > 5.0:
+                    last_expire = now
+                    self.expire()
+
+    sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    sock.bind(("127.0.0.1", port))
+    hrnp.log.info("bot test server on 127.0.0.1:%d, relay delay %d ms", port, delay_ms)
+    DelayServer(sock, delay_ms / 1000.0).run()
+
+
+# ---- Menu scripts (calibrate against the real game) -----------------------------------
+
+# Title screen -> main menu. "Start" works on the title; A also advances any splash.
+BOOT = [
+    {"do": "wait", "ms": 3000},
+    {"do": "press_until", "button": "Start", "state": "main_menu", "every_ms": 1500,
+     "timeout_ms": 180000},
+    {"do": "wait", "ms": 1500},
+    {"do": "state"},
+]
+# Main menu -> online room as host (Xbox LIVE > Create Match), and as guest (Xbox LIVE >
+# Quick Match, which joins the bots' only public room). CALIBRATE with `bot_test.py menu`.
+MENU_HOST = [
+    {"do": "press", "button": "A", "gap_ms": 1500},                  # Xbox LIVE
+    {"do": "press", "button": "Down", "count": 2, "gap_ms": 400},    # -> Create Match
+    {"do": "press_until", "button": "A", "state": "host_lobby", "every_ms": 2500,
+     "timeout_ms": 90000},
+]
+MENU_GUEST = [
+    {"do": "press", "button": "A", "gap_ms": 1500},                  # Xbox LIVE
+    {"do": "press_until", "button": "A", "state": "guest_lobby", "every_ms": 4000,
+     "timeout_ms": 120000},                                          # Quick Match (+ confirm)
+]
+
+
+def into_room(role: str, n_bots: int) -> list[dict]:
+    steps = list(BOOT)
+    if role == "host":
+        steps += MENU_HOST
+        steps += [{"do": "wait_for", "state": "host_lobby", "timeout_ms": 30000},
+                  {"do": "sync", "name": "room_open"},
+                  {"do": "wait_for", "state": "peers", "n": n_bots - 1, "timeout_ms": 180000}]
+    else:
+        steps += [{"do": "sync", "name": "room_open"}]
+        steps += MENU_GUEST
+        steps += [{"do": "wait_for", "state": "guest_lobby", "timeout_ms": 30000}]
+    steps += [{"do": "state"}, {"do": "sync", "name": "in_room", "timeout_ms": 240000}]
+    return steps
+
+
+# ---- Scenarios ----------------------------------------------------------------------
+
+@dataclass
+class Scenario:
+    name: str
+    about: str
+    bots: int
+    build_steps: Callable[[int, str, argparse.Namespace], list[dict]]
+    check: Callable[[dict[str, str], argparse.Namespace], list[tuple[bool, str]]]
+    mod_settings: dict = field(default_factory=dict)
+    extras_settings: dict = field(default_factory=dict)
+    timeout_s: int = 900
+
+
+def chapter_chests(chapter: int, hard: bool, kind: str) -> list[tuple[int, int]]:
+    """(x, y) of the chapter's chests of one kind (blue, boss, gold, ...), from the stage file."""
+    from patchers.drops import STAGE_CHAPTER, classify_chest
+    from patchers.ssd_editor import SsdFile
+    stem = next(s for s, (ch, h) in STAGE_CHAPTER.items() if ch == chapter and h == hard)
+    path = SANDBOX / "game" / "assets" / "data" / "stage" / f"{stem}.dat"
+    ssd = SsdFile.load(path)
+    boss = ssd.boss_chest(stem)
+    return [(c.x, c.y) for c in ssd.chests() if classify_chest(stem, c, boss) == kind]
+
+
+DUPE_OFFSETS_MS = (0, 300, 1500)   # guest's RT press after the host's, one blue chest each
+DUPE_WINDOW_MS = {1: 500, 2: 1000}
+LATENCY_ALLOWANCE_MS = 400
+
+
+def chest_dupe_steps(i: int, role: str, args: argparse.Namespace) -> list[dict]:
+    chests = chapter_chests(1, False, "blue")
+    steps = into_room(role, args.bots)
+    if role == "host":
+        steps += [{"do": "wait", "ms": 2000},
+                  {"do": "launch", "chapter": 1, "hard": False}]
+    steps += [{"do": "wait_for", "state": "in_stage", "timeout_ms": 180000},
+              {"do": "wait_for", "state": "player", "timeout_ms": 60000},
+              {"do": "wait", "ms": 5000},
+              {"do": "state"}]
+    for k, offset in enumerate(DUPE_OFFSETS_MS):
+        cx, cy = chests[k % len(chests)]
+        # Host stands a little left of the chest, guest a little right: both overlap it.
+        dx = -10 if role == "host" else 10
+        steps += [{"do": "warp", "x": cx + dx, "y": cy - 24, "label": f"blue chest {k + 1}"},
+                  {"do": "wait", "ms": 2500},
+                  {"do": "state"},
+                  {"do": "sync", "name": f"chest{k + 1}"}]
+        if role != "host" and offset:
+            steps.append({"do": "wait", "ms": offset})
+        steps += [{"do": "mark", "name": f"chest{k + 1}_press"},
+                  {"do": "press", "button": "RT", "ms": 150, "gap_ms": 100},
+                  {"do": "wait", "ms": 4500}]
+    steps += [{"do": "sync", "name": "end", "timeout_ms": 60000}, {"do": "wait", "ms": 2000},
+              {"do": "state"}]
+    return steps
+
+
+CHEST_LINE = re.compile(r"\[mod\] (Blue|Boss) chest opened: (\d+) opener\(s\) in the (\d+) ms window "
+                        r"\(\+(\d+) ms latency allowance, you (pressed|did not press)\), extra drops (\d+)")
+
+
+def chest_dupe_check(logs: dict[str, str], args: argparse.Namespace) -> list[tuple[bool, str]]:
+    results = []
+    window = DUPE_WINDOW_MS[args.dupe_mode]
+    for name, text in logs.items():
+        opened = [m for m in CHEST_LINE.finditer(text) if m.group(1) == "Blue"]
+        results.append((len(opened) == len(DUPE_OFFSETS_MS),
+                        f"{name}: {len(opened)} 'Blue chest opened' line(s), want {len(DUPE_OFFSETS_MS)}"))
+        for k, offset in enumerate(DUPE_OFFSETS_MS):
+            if k >= len(opened):
+                break
+            m = opened[k]
+            openers, extra = int(m.group(2)), int(m.group(6))
+            in_time = offset <= window + LATENCY_ALLOWANCE_MS
+            want_openers = args.bots if in_time else 1
+            ok = openers == want_openers and extra == want_openers - 1
+            results.append((ok, f"{name}: chest {k + 1} (guest +{offset} ms): {openers} opener(s), "
+                                f"{extra} extra drop(s); want {want_openers} / {want_openers - 1}"))
+    return results
+
+
+def loot_feed_check(logs: dict[str, str], args: argparse.Namespace) -> list[tuple[bool, str]]:
+    results = []
+    for name, text in logs.items():
+        got = re.findall(r"\[test\] loot feed received: (.+)", text)
+        results.append((len(got) > 0, f"{name}: {len(got)} loot feed packet(s) from teammates"))
+    return results
+
+
+def chest_and_loot_check(logs, args):
+    return chest_dupe_check(logs, args) + loot_feed_check(logs, args)
+
+
+def boss_rush_steps(i: int, role: str, args: argparse.Namespace) -> list[dict]:
+    steps = into_room(role, args.bots)
+    if role == "host":
+        steps += [{"do": "wait", "ms": 2000},
+                  {"do": "boss_rush", "start": args.rush_chapter, "end": args.rush_chapter,
+                   "tier": args.rush_tier}]
+    steps += [{"do": "wait_for", "state": "chapter", "n": args.rush_chapter, "timeout_ms": 180000},
+              {"do": "wait", "ms": 6000},
+              {"do": "state"},
+              {"do": "sync", "name": "end", "timeout_ms": 60000}]
+    return steps
+
+
+STAGE_LINE = re.compile(r"\[stage_flow\] Stage started: Chapter (\d+) on (Normal|Hard) \((solo|co-op)\)")
+
+
+def boss_rush_check(logs: dict[str, str], args: argparse.Namespace) -> list[tuple[bool, str]]:
+    results = []
+    want_hard = args.rush_tier > 0
+    seen = {}
+    for name, text in logs.items():
+        stages = STAGE_LINE.findall(text)
+        if not stages:
+            results.append((False, f"{name}: no 'Stage started' line"))
+            continue
+        ch, diff, mode = stages[-1]
+        seen[name] = (int(ch), diff)
+        ok = int(ch) == args.rush_chapter and (diff == "Hard") == want_hard and mode == "co-op"
+        results.append((ok, f"{name}: Chapter {ch} on {diff} ({mode}); want Chapter "
+                            f"{args.rush_chapter} on {'Hard' if want_hard else 'Normal'} (co-op)"))
+        mismatch = "Boss Rush mismatch" in text
+        results.append((not mismatch, f"{name}: {'a' if mismatch else 'no'} 'Boss Rush mismatch' warning"))
+    if len(set(seen.values())) > 1:
+        results.append((False, f"bots loaded different stages: {seen}"))
+    return results
+
+
+SCENARIOS = {
+    "chest_dupe": Scenario(
+        "chest_dupe", "2 bots open 3 Ch1 blue chests, guest +0/+300/+1500 ms after the host; "
+                      "checks opener counts / extra drops and that loot feed packets arrive",
+        2, chest_dupe_steps, chest_and_loot_check,
+        mod_settings={"god_mode": True, "chest_dupe_mode": 1, "selected_tier": 0,
+                      "free_play_unlock_all": True},
+        extras_settings={"loot_feed_enabled": True, "loot_feed_broadcast": True,
+                         "loot_feed_min_rarity": 1}),
+    "loot_feed": Scenario(
+        "loot_feed", "same run as chest_dupe, only checks that loot feed packets arrive",
+        2, chest_dupe_steps, loot_feed_check,
+        mod_settings={"god_mode": True, "chest_dupe_mode": 1, "selected_tier": 0,
+                      "free_play_unlock_all": True},
+        extras_settings={"loot_feed_enabled": True, "loot_feed_broadcast": True,
+                         "loot_feed_min_rarity": 1}),
+    "boss_rush": Scenario(
+        "boss_rush", "host starts Boss Rush (Hard by default) from the lobby; checks the guest "
+                     "loads the same chapter and difficulty",
+        2, boss_rush_steps, boss_rush_check,
+        mod_settings={"god_mode": True, "selected_tier": 0, "free_play_unlock_all": True},
+        extras_settings={"rush_auto_warp": True, "rush_auto_advance": False}),
+}
+
+
+def menu_steps(i: int, role: str, args: argparse.Namespace) -> list[dict]:
+    return BOOT + [{"do": "wait", "ms": args.idle_s * 1000}, {"do": "state"}]
+
+
+# ---- Run ----------------------------------------------------------------------------
+
+def driver_in_exe(exe: Path) -> bool:
+    data = exe.read_bytes()
+    return DRIVER_MARKER in data
+
+
+def wait_for_bots(bots: list[Bot], procs: dict[str, subprocess.Popen], timeout_s: int) -> dict:
+    start = time.monotonic()
+    status = {b.name: "running" for b in bots}
+    last_report = 0.0
+    while time.monotonic() - start < timeout_s:
+        for b in bots:
+            if status[b.name] != "running":
+                continue
+            text = b.log.read_text(encoding="utf-8", errors="replace") if b.log.exists() else ""
+            if "[test] DONE" in text:
+                status[b.name] = "done ok" if "[test] DONE ok" in text else "done failed"
+            elif procs[b.name].poll() is not None:
+                status[b.name] = f"exited (code {procs[b.name].returncode})"
+        if all(s != "running" for s in status.values()):
+            break
+        if any(s.startswith("done failed") or s.startswith("exited") for s in status.values()):
+            # One bot failed: the others would only wait at the next barrier.
+            time.sleep(3)
+            break
+        now = time.monotonic()
+        if now - last_report > 30:
+            last_report = now
+            for b in bots:
+                text = b.log.read_text(encoding="utf-8", errors="replace") if b.log.exists() else ""
+                tests = [l for l in text.splitlines() if "[test]" in l]
+                print(f"  [{int(now - start):4d}s] {b.name}: {tests[-1].split('[test]', 1)[1].strip() if tests else '(starting)'}")
+        time.sleep(0.5)
+    for b in bots:
+        if status[b.name] == "running":
+            status[b.name] = "timed out"
+    return status
+
+
+def run(args: argparse.Namespace) -> int:
+    if args.scenario == "menu":
+        scen = Scenario("menu", "one bot boots to the main menu and idles", 1, menu_steps,
+                        lambda logs, a: [], timeout_s=args.idle_s + 240)
+    else:
+        scen = SCENARIOS[args.scenario]
+    n = args.bots or scen.bots
+    args.bots = n
+    exe = Path(args.exe) if args.exe else SANDBOX / "game" / "harmonyrecomp.exe"
+    if not exe.exists():
+        raise SystemExit(f"[ERROR] no exe at {exe}")
+    if under(exe, STABLE_GAME.parent / "game"):
+        raise SystemExit("[ERROR] bots never use the stable install's exe")
+    if not driver_in_exe(exe):
+        raise SystemExit(f"[ERROR] {exe} has no test driver (src/testbot.cpp). Build it "
+                         "(tools/re/build_exe.ps1) and pass --exe, or install it to the sandbox.")
+    if not args.prepare_only:
+        refuse_if_game_running()
+        stop_recorded()
+
+    bots = [Bot(f"bot{i + 1}", i, "host" if i == 0 else "guest", []) for i in range(n)]
+    for b in bots:
+        b.steps = scen.build_steps(b.index, b.role, args)
+    mod_settings = dict(scen.mod_settings)
+    if args.scenario in ("chest_dupe", "loot_feed"):
+        mod_settings["chest_dupe_mode"] = args.dupe_mode
+    print(f"Scenario {scen.name}: {scen.about}")
+    print(f"Preparing {n} bot install(s) in {BOTS} from {SANDBOX} (exe {exe})")
+    for b in bots:
+        prepare_bot(b, exe, mod_settings, scen.extras_settings)
+    if args.prepare_only:
+        for b in bots:
+            print(f"  {b.name} ({b.role}): {b.dir}  script {b.script}")
+        return 0
+
+    sync_dir = must_be_bot_path(BOTS / "sync")
+    if sync_dir.exists():
+        shutil.rmtree(sync_dir)
+    sync_dir.mkdir(parents=True)
+    server_log = BOTS / "server.log"
+    server_log.unlink(missing_ok=True)
+    entries = []
+    server = subprocess.Popen([sys.executable, str(Path(__file__).resolve()), "_serve",
+                               "--port", str(SERVER_PORT), "--delay-ms", str(args.delay_ms),
+                               "--log", str(server_log)],
+                              creationflags=subprocess.CREATE_NO_WINDOW)
+    entries.append({"kind": "server", "pid": server.pid})
+    record_running(entries)
+    time.sleep(1.0)
+
+    procs: dict[str, subprocess.Popen] = {}
+    try:
+        for b in bots:
+            env = os.environ.copy()
+            env.update({
+                "HRMOD_TEST_SCRIPT": str(b.script),
+                "HRMOD_TEST_BOT": b.name,
+                "HRMOD_TEST_BOTS": str(n),
+                "HRMOD_TEST_SYNC_DIR": str(sync_dir),
+                "HRMOD_TEST_FORCE_RELAY": "1" if args.delay_ms > 0 else "0",
+            })
+            si = subprocess.STARTUPINFO()
+            si.dwFlags |= subprocess.STARTF_USESHOWWINDOW
+            si.wShowWindow = SW_SHOWNOACTIVATE
+            cmd = [str(b.game / "harmonyrecomp.exe"),
+                   f"--game_data_root={SANDBOX / 'game' / 'assets'}",
+                   f"--user_data_root={b.user_data}",
+                   f"--log_file={b.log}", "--log_level=info"]
+            p = subprocess.Popen(cmd, cwd=str(b.game), env=env, startupinfo=si)
+            procs[b.name] = p
+            entries.append({"kind": "game", "pid": p.pid, "bot": b.name})
+            record_running(entries)
+            print(f"  started {b.name} ({b.role}) pid {p.pid}")
+            time.sleep(args.stagger_s)
+        timeout = args.timeout or scen.timeout_s
+        status = wait_for_bots(bots, procs, timeout)
+        if args.keep_open:
+            print("--keep-open: bots stay up; stop them with `bot_test.py stop`.")
+    finally:
+        if not args.keep_open:
+            for b in bots:
+                p = procs.get(b.name)
+                if p and p.poll() is None:
+                    subprocess.run(["taskkill", "/PID", str(p.pid), "/T", "/F"], capture_output=True)
+            if server.poll() is None:
+                subprocess.run(["taskkill", "/PID", str(server.pid), "/T", "/F"],
+                               capture_output=True)
+            (BOTS / "running.json").unlink(missing_ok=True)
+    return report(scen, bots, status, args)
+
+
+def report(scen: Scenario, bots: list[Bot], status: dict | None, args) -> int:
+    logs = {b.name: (b.log.read_text(encoding="utf-8", errors="replace") if b.log.exists() else "")
+            for b in bots}
+    checks: list[tuple[bool, str]] = []
+    for b in bots:
+        st = status.get(b.name) if status else None
+        text = logs[b.name]
+        if st is not None:
+            checks.append((st == "done ok", f"{b.name}: script {st}"))
+        else:
+            checks.append(("[test] DONE ok" in text, f"{b.name}: script finished ok"))
+        for line in text.splitlines():
+            if "[test] FAIL" in line:
+                checks.append((False, f"{b.name}: {line.split('[test]', 1)[1].strip()}"))
+    checks += scen.check(logs, args)
+    lines = [f"Scenario {scen.name}  ({time.strftime('%Y-%m-%d %H:%M:%S')}, {len(bots)} bots, "
+             f"delay {args.delay_ms} ms)"]
+    for ok, msg in checks:
+        lines.append(f"  {'PASS' if ok else 'FAIL'}  {msg}")
+    passed = all(ok for ok, _ in checks) and bool(checks)
+    lines.append(f"RESULT: {'PASS' if passed else 'FAIL'}   logs: {BOTS}\\<bot>\\bot.log")
+    text = "\n".join(lines)
+    print(text)
+    (BOTS / f"report_{scen.name}.txt").write_text(text + "\n", encoding="utf-8")
+    return 0 if passed else 1
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    sub = ap.add_subparsers(dest="cmd", required=True)
+
+    def scenario_opts(p):
+        p.add_argument("--bots", type=int, default=0, help="number of bots (default: scenario's)")
+        p.add_argument("--dupe-mode", type=int, choices=(1, 2), default=1,
+                       help="chest_dupe_mode for chest scenarios: 1 Classic 500 ms, 2 Generous 1000 ms")
+        p.add_argument("--rush-chapter", type=int, default=1)
+        p.add_argument("--rush-tier", type=int, choices=(0, 1, 2, 3), default=1)
+        p.add_argument("--delay-ms", type=int, default=0,
+                       help="one-way delay on every relayed packet (forces relay)")
+
+    p_run = sub.add_parser("run", help="run a scenario")
+    p_run.add_argument("scenario", choices=sorted(SCENARIOS))
+    p_run.add_argument("--exe", help="harmonyrecomp.exe with the test driver (default: sandbox)")
+    p_run.add_argument("--timeout", type=int, default=0, help="seconds (default: scenario's)")
+    p_run.add_argument("--stagger-s", type=float, default=4.0, help="seconds between launches")
+    p_run.add_argument("--keep-open", action="store_true", help="leave the bots running")
+    p_run.add_argument("--prepare-only", action="store_true",
+                       help="build the bot installs and scripts, launch nothing")
+    scenario_opts(p_run)
+
+    p_menu = sub.add_parser("menu", help="one bot boots to the main menu and idles (calibration)")
+    p_menu.add_argument("--exe")
+    p_menu.add_argument("--idle-s", type=int, default=120)
+    p_menu.add_argument("--keep-open", action="store_true")
+    p_menu.add_argument("--prepare-only", action="store_true")
+
+    p_check = sub.add_parser("check", help="re-check the logs of the last run")
+    p_check.add_argument("scenario", choices=sorted(SCENARIOS))
+    scenario_opts(p_check)
+
+    sub.add_parser("list", help="list scenarios")
+    sub.add_parser("stop", help="stop the bots and server this tool started")
+    sub.add_parser("clean", help="delete the bot installs and logs (bots/)")
+
+    p_serve = sub.add_parser("_serve")
+    p_serve.add_argument("--port", type=int, default=SERVER_PORT)
+    p_serve.add_argument("--delay-ms", type=int, default=0)
+    p_serve.add_argument("--log", default=str(BOTS / "server.log"))
+
+    args = ap.parse_args()
+    if args.cmd == "_serve":
+        serve(args.port, args.delay_ms, args.log)
+        return 0
+    if args.cmd == "list":
+        for s in SCENARIOS.values():
+            print(f"{s.name:12s} {s.bots} bots  {s.about}")
+        return 0
+    if args.cmd == "stop":
+        print(f"stopped {stop_recorded()} process(es)")
+        return 0
+    if args.cmd == "clean":
+        stop_recorded()
+        if BOTS.exists():
+            shutil.rmtree(must_be_bot_path(BOTS))
+        print(f"removed {BOTS}")
+        return 0
+    if args.cmd == "check":
+        scen = SCENARIOS[args.scenario]
+        args.bots = args.bots or scen.bots
+        bots = [Bot(f"bot{i + 1}", i, "host" if i == 0 else "guest", []) for i in range(args.bots)]
+        return report(scen, bots, None, args)
+    if args.cmd == "menu":
+        args.scenario = "menu"
+        args.bots, args.delay_ms, args.timeout, args.stagger_s = 1, 0, 0, 0.0
+    return run(args)
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -1,0 +1,564 @@
+// harmonyrecomp - dev-only scripted test driver (see testbot.h).
+
+#include "testbot.h"
+
+#include <algorithm>
+#include <atomic>
+#include <chrono>
+#include <cmath>
+#include <cstdlib>
+#include <cstring>
+#include <filesystem>
+#include <fstream>
+#include <mutex>
+#include <optional>
+#include <string>
+#include <thread>
+#include <vector>
+
+#include <toml++/toml.hpp>
+
+#include <rex/hook.h>
+#include <rex/logging.h>
+#include <rex/memory/utils.h>
+#include <rex/system/kernel_state.h>
+
+#include "mod_extras.h"
+#include "netplay/online.h"
+#include "netplay/sessions.h"
+#include "stage_flow.h"
+
+#define TEST_LOG(...) REXLOG_INFO("[test] {}", fmt::format(__VA_ARGS__))
+
+namespace harmony::testbot {
+namespace {
+
+using Clock = std::chrono::steady_clock;
+
+std::string Env(const char* name) {
+  const char* v = std::getenv(name);
+  return v ? std::string(v) : std::string();
+}
+
+// ---- Synthetic pad -------------------------------------------------------------
+
+struct ButtonName {
+  const char* name;
+  uint16_t bit;  // XInput button bit; 0 = analog trigger
+};
+constexpr ButtonName kButtons[] = {
+    {"Up", 0x0001},    {"Down", 0x0002}, {"Left", 0x0004}, {"Right", 0x0008},
+    {"Start", 0x0010}, {"Back", 0x0020}, {"LS", 0x0040},   {"RS", 0x0080},
+    {"LB", 0x0100},    {"RB", 0x0200},   {"A", 0x1000},    {"B", 0x2000},
+    {"X", 0x4000},     {"Y", 0x8000},    {"LT", 0},        {"RT", 0},
+};
+
+std::atomic<uint32_t> g_buttons{0};
+std::atomic<uint32_t> g_lt{0};
+std::atomic<uint32_t> g_rt{0};
+std::atomic<int32_t> g_lx{0};
+std::atomic<int32_t> g_ly{0};
+std::atomic<uint32_t> g_packet{1};
+
+// "A", "A+B", "RT" -> button bits plus trigger flags. False on an unknown name.
+bool ParseButtons(const std::string& spec, uint16_t* bits, bool* lt, bool* rt) {
+  *bits = 0;
+  *lt = *rt = false;
+  size_t pos = 0;
+  while (pos <= spec.size()) {
+    size_t plus = spec.find('+', pos);
+    if (plus == std::string::npos) plus = spec.size();
+    std::string name = spec.substr(pos, plus - pos);
+    bool found = false;
+    for (const auto& b : kButtons) {
+      if (name == b.name) {
+        found = true;
+        if (name == "LT") {
+          *lt = true;
+        } else if (name == "RT") {
+          *rt = true;
+        } else {
+          *bits |= b.bit;
+        }
+      }
+    }
+    if (!found) return false;
+    pos = plus + 1;
+  }
+  return true;
+}
+
+void SetPressed(uint16_t bits, bool lt, bool rt, bool down) {
+  if (down) {
+    g_buttons.fetch_or(bits);
+    if (lt) g_lt = 255;
+    if (rt) g_rt = 255;
+  } else {
+    g_buttons.fetch_and(~static_cast<uint32_t>(bits));
+    if (lt) g_lt = 0;
+    if (rt) g_rt = 0;
+  }
+}
+
+void ReleaseAll() {
+  g_buttons = 0;
+  g_lt = 0;
+  g_rt = 0;
+  g_lx = 0;
+  g_ly = 0;
+}
+
+// ---- Script ----------------------------------------------------------------------
+
+struct Step {
+  std::string action;
+  toml::table args;
+};
+
+struct Driver {
+  std::mutex mutex;
+  std::vector<Step> steps;
+  std::string script_path;
+  std::string bot_name;
+  int bot_count = 1;
+  std::filesystem::path sync_dir;
+  std::thread thread;
+  std::atomic<bool> stop{false};
+  bool started = false;
+};
+
+Driver& D() {
+  static Driver d;
+  return d;
+}
+
+int64_t WallMs() {
+  return std::chrono::duration_cast<std::chrono::milliseconds>(
+             std::chrono::system_clock::now().time_since_epoch())
+      .count();
+}
+
+// Sleeps in small slices so Shutdown() is never held up. False when stopping.
+bool SleepMs(int64_t ms) {
+  const auto until = Clock::now() + std::chrono::milliseconds(std::max<int64_t>(ms, 0));
+  while (!D().stop.load()) {
+    const auto now = Clock::now();
+    if (now >= until) return true;
+    const auto left = std::chrono::duration_cast<std::chrono::milliseconds>(until - now);
+    std::this_thread::sleep_for(std::min(left, std::chrono::milliseconds(5)));
+  }
+  return false;
+}
+
+template <typename T>
+T Arg(const toml::table& t, const char* key, T fallback) {
+  if (auto v = t[key].value<T>()) return *v;
+  return fallback;
+}
+
+double ArgNum(const toml::table& t, const char* key, double fallback) {
+  if (auto v = t[key].value<double>()) return *v;
+  if (auto v = t[key].value<int64_t>()) return static_cast<double>(*v);
+  return fallback;
+}
+
+size_t ReachablePeers() {
+  size_t n = 0;
+  for (const auto& p : harmony::netplay::online::Peers()) {
+    if (p.reachable) ++n;
+  }
+  return n;
+}
+
+// Named game states for wait_for / press_until. `n` is the argument of "peers" / "chapter".
+std::optional<bool> StateReached(const std::string& state, int64_t n) {
+  namespace sf = harmony::stage_flow;
+  if (state == "main_menu") return sf::IsOnMainMenu();
+  if (state == "lobby") return sf::IsInLobby();
+  if (state == "host_lobby") return sf::LobbyKind() == 1;
+  if (state == "guest_lobby") return sf::LobbyKind() == 2;
+  if (state == "solo_prep") return sf::LobbyKind() == 3;
+  if (state == "in_stage") return sf::IsInStage();
+  if (state == "results") return sf::IsOnResultsScreen();
+  if (state == "online") return harmony::netplay::online::Connected();
+  if (state == "hosting") return harmony::netplay::sessions::IsHosting();
+  if (state == "peers") return ReachablePeers() >= static_cast<size_t>(std::max<int64_t>(n, 1));
+  if (state == "chapter") return sf::IsInStage() && sf::CurrentStageChapter() == n;
+  if (state == "player") return harmony::extras::TestLocalPlayerPos(nullptr, nullptr);
+  return std::nullopt;
+}
+
+std::string DescribeState() {
+  namespace sf = harmony::stage_flow;
+  float x = 0.0f, y = 0.0f;
+  const bool have_pos = harmony::extras::TestLocalPlayerPos(&x, &y);
+  return fmt::format(
+      "main_menu={} lobby_kind={} in_stage={} stage_state={} chapter={} hard={} results={} "
+      "online={} hosting={} peers={}{}",
+      sf::IsOnMainMenu(), sf::LobbyKind(), sf::IsInStage(), sf::CurrentStageState(),
+      sf::CurrentStageChapter(), sf::CurrentStageIsHard(), sf::IsOnResultsScreen(),
+      harmony::netplay::online::Connected(), harmony::netplay::sessions::IsHosting(),
+      ReachablePeers(), have_pos ? fmt::format(" pos=({:.0f},{:.0f})", x, y) : std::string());
+}
+
+// Barrier: every bot writes <sync_dir>/<name>.<bot>, then waits for `count` such files.
+bool Barrier(const std::string& name, int count, int64_t timeout_ms) {
+  auto& d = D();
+  if (d.sync_dir.empty()) {
+    TEST_LOG("sync '{}': no HRMOD_TEST_SYNC_DIR, continuing alone", name);
+    return true;
+  }
+  std::error_code ec;
+  std::filesystem::create_directories(d.sync_dir, ec);
+  {
+    std::ofstream(d.sync_dir / (name + "." + d.bot_name)) << WallMs() << "\n";
+  }
+  const auto deadline = Clock::now() + std::chrono::milliseconds(timeout_ms);
+  const std::string prefix = name + ".";
+  while (!d.stop.load()) {
+    int have = 0;
+    for (const auto& entry : std::filesystem::directory_iterator(d.sync_dir, ec)) {
+      const std::string fn = entry.path().filename().string();
+      if (fn.rfind(prefix, 0) == 0) ++have;
+    }
+    if (have >= count) return true;
+    if (Clock::now() >= deadline) {
+      TEST_LOG("sync '{}': only {}/{} bots arrived", name, have, count);
+      return false;
+    }
+    std::this_thread::sleep_for(std::chrono::milliseconds(1));
+  }
+  return false;
+}
+
+// Runs one step. False = the script failed (stop here).
+bool RunStep(size_t index, const Step& step) {
+  const auto& a = step.args;
+  const std::string& act = step.action;
+  auto& d = D();
+
+  if (act == "log") {
+    TEST_LOG("{}", Arg<std::string>(a, "text", ""));
+    return true;
+  }
+  if (act == "state") {
+    TEST_LOG("state: {}", DescribeState());
+    return true;
+  }
+  if (act == "mark") {
+    TEST_LOG("mark {} t={}", Arg<std::string>(a, "name", ""), WallMs());
+    return true;
+  }
+  if (act == "wait") {
+    return SleepMs(static_cast<int64_t>(ArgNum(a, "ms", 0)));
+  }
+  if (act == "press" || act == "hold" || act == "release" || act == "press_until") {
+    const std::string spec = Arg<std::string>(a, "button", "");
+    uint16_t bits = 0;
+    bool lt = false, rt = false;
+    if (!ParseButtons(spec, &bits, &lt, &rt)) {
+      TEST_LOG("FAIL step {}: unknown button '{}'", index + 1, spec);
+      return false;
+    }
+    if (act == "hold" || act == "release") {
+      SetPressed(bits, lt, rt, act == "hold");
+      TEST_LOG("{} {} t={}", act, spec, WallMs());
+      return true;
+    }
+    const int64_t ms = static_cast<int64_t>(ArgNum(a, "ms", 100));
+    const int64_t gap = static_cast<int64_t>(ArgNum(a, "gap_ms", 150));
+    if (act == "press") {
+      const int count = std::max(1, static_cast<int>(ArgNum(a, "count", 1)));
+      for (int i = 0; i < count; ++i) {
+        TEST_LOG("press {} t={}", spec, WallMs());
+        SetPressed(bits, lt, rt, true);
+        if (!SleepMs(ms)) return false;
+        SetPressed(bits, lt, rt, false);
+        if (!SleepMs(gap)) return false;
+      }
+      return true;
+    }
+    // press_until: press every `every_ms` until `state` is reached.
+    const std::string state = Arg<std::string>(a, "state", "");
+    const int64_t n = static_cast<int64_t>(ArgNum(a, "n", 0));
+    const int64_t every = static_cast<int64_t>(ArgNum(a, "every_ms", 800));
+    const int64_t timeout = static_cast<int64_t>(ArgNum(a, "timeout_ms", 60000));
+    if (!StateReached(state, n)) {
+      TEST_LOG("FAIL step {}: unknown state '{}'", index + 1, state);
+      return false;
+    }
+    const auto deadline = Clock::now() + std::chrono::milliseconds(timeout);
+    int presses = 0;
+    while (!*StateReached(state, n)) {
+      if (Clock::now() >= deadline) {
+        TEST_LOG("FAIL step {}: press_until {} {}: not reached after {} presses ({})", index + 1,
+                 spec, state, presses, DescribeState());
+        return false;
+      }
+      SetPressed(bits, lt, rt, true);
+      if (!SleepMs(ms)) return false;
+      SetPressed(bits, lt, rt, false);
+      ++presses;
+      const auto next = Clock::now() + std::chrono::milliseconds(std::max<int64_t>(every - ms, 0));
+      while (Clock::now() < next && !*StateReached(state, n)) {
+        if (!SleepMs(20)) return false;
+      }
+    }
+    TEST_LOG("reached {} after {} press(es) of {}", state, presses, spec);
+    return true;
+  }
+  if (act == "stick") {
+    const double x = std::clamp(ArgNum(a, "x", 0.0), -1.0, 1.0);
+    const double y = std::clamp(ArgNum(a, "y", 0.0), -1.0, 1.0);
+    g_lx = static_cast<int32_t>(std::lround(x * 32767.0));
+    g_ly = static_cast<int32_t>(std::lround(y * 32767.0));
+    const int64_t ms = static_cast<int64_t>(ArgNum(a, "ms", 0));
+    TEST_LOG("stick ({:.2f}, {:.2f}) for {} ms", x, y, ms);
+    if (ms > 0) {
+      if (!SleepMs(ms)) return false;
+      g_lx = 0;
+      g_ly = 0;
+    }
+    return true;
+  }
+  if (act == "release_all") {
+    ReleaseAll();
+    return true;
+  }
+  if (act == "wait_for") {
+    const std::string state = Arg<std::string>(a, "state", "");
+    const int64_t n = static_cast<int64_t>(ArgNum(a, "n", 0));
+    const int64_t timeout = static_cast<int64_t>(ArgNum(a, "timeout_ms", 60000));
+    const bool required = Arg<bool>(a, "required", true);
+    if (!StateReached(state, n)) {
+      TEST_LOG("FAIL step {}: unknown state '{}'", index + 1, state);
+      return false;
+    }
+    const auto start = Clock::now();
+    const auto deadline = start + std::chrono::milliseconds(timeout);
+    while (!*StateReached(state, n)) {
+      if (Clock::now() >= deadline) {
+        if (!required) {
+          TEST_LOG("wait_for {} timed out (optional): {}", state, DescribeState());
+          return true;
+        }
+        TEST_LOG("FAIL step {}: wait_for {} timed out after {} ms: {}", index + 1, state, timeout,
+                 DescribeState());
+        return false;
+      }
+      if (!SleepMs(20)) return false;
+    }
+    TEST_LOG("reached {} after {} ms", state,
+             std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now() - start).count());
+    return true;
+  }
+  if (act == "sync") {
+    const std::string name = Arg<std::string>(a, "name", "sync");
+    const int count = static_cast<int>(ArgNum(a, "bots", d.bot_count));
+    const int64_t timeout = static_cast<int64_t>(ArgNum(a, "timeout_ms", 120000));
+    if (!Barrier(name, count, timeout)) {
+      TEST_LOG("FAIL step {}: sync '{}' timed out", index + 1, name);
+      return false;
+    }
+    TEST_LOG("sync {} passed t={}", name, WallMs());
+    return true;
+  }
+  if (act == "warp") {
+    const float x = static_cast<float>(ArgNum(a, "x", 0.0));
+    const float y = static_cast<float>(ArgNum(a, "y", 0.0));
+    const std::string label = Arg<std::string>(a, "label", "test spot");
+    harmony::extras::TestRequestWarp(x, y, label);
+    TEST_LOG("warp to {} ({:.0f}, {:.0f}) t={}", label, x, y, WallMs());
+    return true;
+  }
+  if (act == "warp_boss") {
+    const int ch = static_cast<int>(ArgNum(a, "chapter", harmony::stage_flow::CurrentStageChapter()));
+    const bool outside = Arg<bool>(a, "outside_door", false);
+    if (!harmony::extras::TestBossWarp(ch, outside)) {
+      TEST_LOG("FAIL step {}: warp_boss chapter {} is invalid", index + 1, ch);
+      return false;
+    }
+    TEST_LOG("warp_boss chapter {} t={}", ch, WallMs());
+    return true;
+  }
+  if (act == "boss_rush") {
+    const int start_ch = static_cast<int>(ArgNum(a, "start", 1));
+    const int end_ch = static_cast<int>(ArgNum(a, "end", start_ch));
+    const int tier = static_cast<int>(ArgNum(a, "tier", 1));
+    const bool launched = harmony::extras::TestStartBossRush(start_ch, end_ch, tier);
+    TEST_LOG("boss_rush start={} end={} tier={} launched={} t={}", start_ch, end_ch, tier, launched,
+             WallMs());
+    return true;
+  }
+  if (act == "launch") {
+    // Host / solo from the lobby or chapter select: stage_flow picks the chapter, readies the
+    // guests and starts it (the same path Boss Rush uses).
+    const int ch = static_cast<int>(ArgNum(a, "chapter", 1));
+    const bool hard = Arg<bool>(a, "hard", false);
+    const bool ok = harmony::stage_flow::RequestAdvanceToChapter(ch, hard);
+    TEST_LOG("launch chapter {} hard={} accepted={} t={}", ch, hard, ok, WallMs());
+    if (!ok && Arg<bool>(a, "required", true)) {
+      TEST_LOG("FAIL step {}: launch refused ({})", index + 1, DescribeState());
+      return false;
+    }
+    return true;
+  }
+  if (act == "expect_pos") {
+    float x = 0.0f, y = 0.0f;
+    if (!harmony::extras::TestLocalPlayerPos(&x, &y)) {
+      TEST_LOG("FAIL step {}: expect_pos: no player position ({})", index + 1, DescribeState());
+      return false;
+    }
+    const double tx = ArgNum(a, "x", x), ty = ArgNum(a, "y", y);
+    const double tol = ArgNum(a, "tolerance", 96.0);
+    const bool ok = std::fabs(x - tx) <= tol && std::fabs(y - ty) <= tol;
+    TEST_LOG("expect_pos ({:.0f}, {:.0f}) want ({:.0f}, {:.0f}) +-{:.0f}: {}", x, y, tx, ty, tol,
+             ok ? "ok" : "FAIL");
+    return ok || !Arg<bool>(a, "required", true);
+  }
+  TEST_LOG("FAIL step {}: unknown action '{}'", index + 1, act);
+  return false;
+}
+
+void RunScript() {
+  auto& d = D();
+  TEST_LOG("bot '{}' running {} ({} steps, {} bot(s) in barriers)", d.bot_name, d.script_path,
+           d.steps.size(), d.bot_count);
+  bool ok = true;
+  size_t i = 0;
+  for (; i < d.steps.size() && !d.stop.load(); ++i) {
+    const auto& step = d.steps[i];
+    if (!RunStep(i, step)) {
+      ok = false;
+      break;
+    }
+  }
+  ReleaseAll();
+  if (d.stop.load() && ok && i < d.steps.size()) {
+    TEST_LOG("stopped at step {} (shutdown)", i + 1);
+    return;
+  }
+  TEST_LOG("DONE {} ({} of {} steps) {}", ok ? "ok" : "failed", ok ? i : i + 1, d.steps.size(),
+           DescribeState());
+}
+
+}  // namespace
+
+bool Active() {
+  static const bool active = !Env("HRMOD_TEST_SCRIPT").empty();
+  return active;
+}
+
+bool ForceRelay() {
+  static const bool on = Active() && Env("HRMOD_TEST_FORCE_RELAY") == "1";
+  return on;
+}
+
+void Start() {
+  if (!Active()) return;
+  auto& d = D();
+  std::lock_guard lock(d.mutex);
+  if (d.started) return;
+  d.started = true;
+  d.script_path = Env("HRMOD_TEST_SCRIPT");
+  d.bot_name = Env("HRMOD_TEST_BOT");
+  if (d.bot_name.empty()) d.bot_name = "bot";
+  d.bot_count = std::max(1, std::atoi(Env("HRMOD_TEST_BOTS").c_str()));
+  const std::string sync = Env("HRMOD_TEST_SYNC_DIR");
+  if (!sync.empty()) d.sync_dir = std::filesystem::path(sync);
+  TEST_LOG("test driver active (HRMOD_TEST_SCRIPT={}); real controllers are ignored", d.script_path);
+  try {
+    auto tbl = toml::parse_file(d.script_path);
+    if (auto* arr = tbl["step"].as_array()) {
+      for (auto& node : *arr) {
+        auto* t = node.as_table();
+        if (!t) continue;
+        Step s;
+        s.action = (*t)["do"].value_or(std::string());
+        s.args = *t;
+        d.steps.push_back(std::move(s));
+      }
+    }
+  } catch (const toml::parse_error& err) {
+    TEST_LOG("FAIL script {} is invalid: {} (line {})", d.script_path,
+             std::string(err.description()), err.source().begin.line);
+    TEST_LOG("DONE failed (0 of 0 steps)");
+    return;
+  }
+  d.thread = std::thread(RunScript);
+}
+
+void Shutdown() {
+  auto& d = D();
+  d.stop = true;
+  if (d.thread.joinable()) d.thread.join();
+}
+
+}  // namespace harmony::testbot
+
+// ---- Pad hooks --------------------------------------------------------------------
+//
+// sub_82765818(user_index, X_INPUT_STATE*) = XInputGetState -> XamInputGetState(user, 1, state).
+// Its only caller (sub_8260FC50) skips the update when dwPacketNumber did not change, so the
+// packet number moves on every poll. sub_82765810(user_index, flags, X_INPUT_CAPABILITIES*) =
+// XInputGetCapabilities (pad device enumeration, sub_8260BD10).
+
+extern "C" REX_FUNC(__imp__sub_82765818);
+extern "C" REX_FUNC(__imp__sub_82765810);
+
+namespace {
+constexpr uint32_t kErrorSuccess = 0;
+constexpr uint32_t kErrorDeviceNotConnected = 1167;
+}  // namespace
+
+REX_HOOK_RAW(sub_82765818) {
+  if (!harmony::testbot::Active()) {
+    __imp__sub_82765818(ctx, base);
+    return;
+  }
+  using namespace harmony::testbot;
+  const uint32_t user = ctx.r3.u32;
+  const uint32_t state_ptr = ctx.r4.u32;
+  auto* mem = REX_KERNEL_MEMORY();
+  if (user != 0 || !state_ptr || !mem) {
+    ctx.r3.u64 = kErrorDeviceNotConnected;
+    return;
+  }
+  auto* p = mem->TranslateVirtual<uint8_t*>(state_ptr);
+  if (!p) {
+    ctx.r3.u64 = kErrorDeviceNotConnected;
+    return;
+  }
+  rex::memory::store_and_swap<uint32_t>(p + 0, g_packet.fetch_add(1));
+  rex::memory::store_and_swap<uint16_t>(p + 4, static_cast<uint16_t>(g_buttons.load()));
+  p[6] = static_cast<uint8_t>(g_lt.load());
+  p[7] = static_cast<uint8_t>(g_rt.load());
+  rex::memory::store_and_swap<int16_t>(p + 8, static_cast<int16_t>(g_lx.load()));
+  rex::memory::store_and_swap<int16_t>(p + 10, static_cast<int16_t>(g_ly.load()));
+  rex::memory::store_and_swap<int16_t>(p + 12, 0);
+  rex::memory::store_and_swap<int16_t>(p + 14, 0);
+  ctx.r3.u64 = kErrorSuccess;
+}
+
+REX_HOOK_RAW(sub_82765810) {
+  if (!harmony::testbot::Active()) {
+    __imp__sub_82765810(ctx, base);
+    return;
+  }
+  const uint32_t user = ctx.r3.u32;
+  const uint32_t caps_ptr = ctx.r5.u32;
+  auto* mem = REX_KERNEL_MEMORY();
+  auto* p = (mem && caps_ptr) ? mem->TranslateVirtual<uint8_t*>(caps_ptr) : nullptr;
+  if (user != 0 || !p) {
+    ctx.r3.u64 = kErrorDeviceNotConnected;
+    return;
+  }
+  // X_INPUT_CAPABILITIES: u8 type, u8 subtype, u16 flags, X_INPUT_GAMEPAD (12), vibration (4).
+  std::memset(p, 0, 20);
+  p[0] = 1;  // XINPUT_DEVTYPE_GAMEPAD
+  p[1] = 1;  // XINPUT_DEVSUBTYPE_GAMEPAD
+  rex::memory::store_and_swap<uint16_t>(p + 4, 0xF3FF);
+  p[6] = 0xFF;
+  p[7] = 0xFF;
+  ctx.r3.u64 = kErrorSuccess;
+}

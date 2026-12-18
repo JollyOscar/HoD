@@ -29,6 +29,7 @@ set(HARMONYRECOMP_SOURCES
     src/mod_tiers.cpp
     src/stage_flow.cpp
     src/mod_extras.cpp
+    src/testbot.cpp
     third_party/stb_vorbis.c
     src/netplay/gamesock.cpp
     src/netplay/hooks.cpp

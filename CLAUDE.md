@@ -50,6 +50,8 @@ movement tech/glitches, drop/luck rules, and why tech gets harder above 60 FPS (
 - `mod_extras.{h,cpp}` — v3: Loot viewer + loot feed, Loadout presets, Color palettes (.COL patch in `NtReadFile`), Skeleton revive,
   Boss Rush / boss warp (F3), loot feed player switch (F1), lobby Party Loot panel, Loot History. P2P sideband UDP port **47662**.
 - `stage_flow.{h,cpp}` — mid-stage restart, return to lobby, post-boss quick farm (F5). Port **47661**.
+- `testbot.{h,cpp}` — dev-only scripted test driver for `tools/bot_test.py`. Inert unless `HRMOD_TEST_SCRIPT` is set
+  (then it owns pad 1 via hooks on the XInput wrappers `sub_82765818`/`sub_82765810`, ignores real input, and runs timed steps).
 - `jukebox.{h,cpp}` — BGM switching + custom music (miniaudio/stb_vorbis), P2P sync/streaming. Port **47659**.
 - Modified upstream files: `graphics_menu.*` (F6 tabs), `harmonyrecomp_app.h` (hooks/hotkeys/build tag), `netplay/{lobby,netplay,sessions}.*`,
   `notice.cpp`, `saves.cpp`, `CMakeLists.txt`, `scripts/build.py` (pre-applied TU in `assets/default.xexp`).
@@ -72,6 +74,33 @@ which carries the newest `update_mod.ps1`. The build also writes `hrmod/patch_no
 the notes tagged `(v<current version>)`, so tag every changelog entry.
 A smoke test only proves startup. In-game behavior needs real play (computer-use screenshots of the running game, or the user).
 Logs: `<install>/game/logs/harmonyrecomp_NNN.log` (line 4 shows which `User data:` root is in use).
+
+### Automated co-op test bed (bots)
+```powershell
+python mod_workspace\tools\bot_test.py list                       # scenarios
+python mod_workspace\tools\bot_test.py run chest_dupe             # 2 bots, PASS/FAIL report, exit code 0/1
+python mod_workspace\tools\bot_test.py run boss_rush --rush-tier 1
+python mod_workspace\tools\bot_test.py run chest_dupe --delay-ms 120   # +120 ms one-way on every packet
+python mod_workspace\tools\bot_test.py menu --keep-open           # one bot to the main menu (menu calibration)
+python mod_workspace\tools\bot_test.py stop | clean
+```
+- Bots are copies of the **sandbox** in `bots/<name>/` (gitignored; game data read from `sandbox/game/assets`, DLC hard-linked,
+  user_data copied fresh each run). The exe must contain the test driver: default is the sandbox exe, `--exe` picks another
+  (e.g. `mod_workspace\recomp_build\pkg\src\out\build\win-amd64-release\harmonyrecomp.exe`).
+- A private copy of the online server (`server/hrnp_server.py`, unchanged, wrapped in `bot_test.py _serve`) runs on
+  127.0.0.1:47670, so rooms, search and the sideband ports 47659/47661/47662 work exactly as online. Each bot gets its own
+  `netplay_name`, lobby port (47700+2i) and a free game port (`gamesock.cpp` falls back when 49000 is taken, test mode only).
+- Scripts are TOML `[[step]]` lists generated per bot; actions are listed in the `bot_test.py` docstring (press/hold buttons,
+  `press_until` / `wait_for` a state, `sync` barriers between bots, `warp`, `warp_boss`, `launch` a chapter, `boss_rush`).
+  Each bot logs `[test]` lines; the runner parses `[test]`, `[mod] Blue chest opened`, `[stage_flow] Stage started` and writes
+  `bots/report_<scenario>.txt`.
+- Safety: refuses to start while any `harmonyrecomp.exe` runs (user's game shares ports/CPU), launches windows with
+  SW_SHOWNOACTIVATE, never sends input to other windows, stops only its own pids. Friends' builds never set the env vars, the
+  build tag is unchanged and nothing host-synced changes.
+- Limits: everything runs on one PC over loopback, so real internet latency, loss and NAT traversal are **not** tested;
+  `--delay-ms` forces relay and adds a fixed one-way delay (±15 ms timer granularity). Menu navigation from the title to the
+  online room is a button script (`BOOT`/`MENU_HOST`/`MENU_GUEST` in `bot_test.py`); recalibrate it with `menu --keep-open`
+  and screenshots if it stops reaching the lobby. Bots play the sandbox profile's last character.
 
 ## Status (as of 2026-12-18)
 - Live release **v3.0.9** (pack hash `FBE90EE112A7`). Per-release details are in `mod_config.json` → `changelog` (also the in-game F9 notes). Recent: uniHoD-style chest dupe (whole party gets 1 drop per player who opened in time, blue chests shared), F1 loot feed switch, lobby Party Loot, in-arena boss warps, Boss Rush difficulty for guests, host-synced Free Play. v3 features were built from static analysis and passed only 9-second

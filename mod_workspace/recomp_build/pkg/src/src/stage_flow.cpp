@@ -225,6 +225,7 @@ struct State {
   Clock::time_point last_guest_ack_sent{};
 
   Clock::time_point last_solo_prep_tick{};
+  Clock::time_point last_main_menu_tick{};  // Page 39 (read by the dev test driver only)
   Clock::time_point entered_solo_prep_at{};
   bool solo_prep_active_prev = false;
   int solo_prep_frames = 0;
@@ -989,6 +990,21 @@ bool IsInLobby() {
 bool IsOnResultsScreen() {
   std::lock_guard lock(S().mutex);
   return IsFresh(S().last_results_tick, Clock::now());
+}
+
+bool IsOnMainMenu() {
+  std::lock_guard lock(S().mutex);
+  return IsFresh(S().last_main_menu_tick, Clock::now());
+}
+
+int LobbyKind() {
+  std::lock_guard lock(S().mutex);
+  const auto now = Clock::now();
+  if (IsFresh(S().last_stage_tick, now)) return 0;
+  if (IsFresh(S().last_host_lobby_tick, now)) return 1;
+  if (IsFresh(S().last_guest_lobby_tick, now)) return 2;
+  if (IsFresh(S().last_solo_prep_tick, now)) return 3;
+  return 0;
 }
 
 int CurrentStageState() {
@@ -2034,6 +2050,7 @@ REX_HOOK_RAW(sub_8243DEE8) {
   {
     using namespace harmony::stage_flow::detail;
     std::lock_guard lock(S().mutex);
+    S().last_main_menu_tick = Clock::now();
     if (S().mode != FlowMode::kIdle) {
       REXLOG_INFO("[stage_flow] Entered Main Menu; clearing pending stage flow transition");
       ResetTransitionLocked(S());

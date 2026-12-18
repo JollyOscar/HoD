@@ -49,6 +49,10 @@ bool IsInMenusOrLobby();
 // Co-op lobby (host or guest) or solo stage-select prep screen.
 bool IsInLobby();
 bool IsOnResultsScreen();
+// Page 39 main menu is updating (read by the dev test driver).
+bool IsOnMainMenu();
+// 1 = co-op host lobby, 2 = co-op guest lobby, 3 = solo chapter prep, 0 = none of them.
+int LobbyKind();
 int CurrentStageState();
 int CurrentStageChapter();
 bool CurrentStageIsHard();

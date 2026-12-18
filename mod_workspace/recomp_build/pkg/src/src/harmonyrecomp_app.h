@@ -46,6 +46,7 @@
 #include "mod_extras.h"
 #include "mod_tiers.h"
 #include "stage_flow.h"
+#include "testbot.h"
 #include "saves.h"
 #include "netplay/netplay.h"
 #include "notice.h"
@@ -156,6 +157,7 @@ class HarmonyrecompApp : public rex::ReXApp {
     harmony::stage_flow::StartNetSync();
     harmony::extras::StartNetSync();
     harmony::extras::MaybeStartImageDump();
+    harmony::testbot::Start();  // dev test bed only (HRMOD_TEST_SCRIPT); does nothing otherwise
   }
 
   // The game is loaded (title ID known) but its main thread has not started:
@@ -249,7 +251,8 @@ class HarmonyrecompApp : public rex::ReXApp {
 
   // Runs before the SDK tears down the ImGui drawer.
   void OnShutdown() override {
-    RememberWindow();
+    harmony::testbot::Shutdown();
+    if (!harmony::testbot::Active()) RememberWindow();  // bots never resize the install's window
     harmony::netplay::Shutdown();
     rex::ui::UnregisterBind("bind_boss_warp");
     rex::ui::UnregisterBind("bind_quick_farm");

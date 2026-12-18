@@ -17,6 +17,7 @@
 
 #include "../mod_tiers.h"
 #include "../notice.h"
+#include "../testbot.h"
 #include "lobby.h"
 #include "online.h"
 #include "udp.h"
@@ -191,6 +192,8 @@ void StartOnline() {
   config.server = server;
   config.build = g_build;
   config.name = Gamertag();
+  // Dev test bed only: route everything through the (local) server so its delay applies.
+  config.force_relay = harmony::testbot::ForceRelay();
   std::string error;
   if (!online::Start(config, &error)) {
     NETPLAY_WARN("online server {}: {}. Only LAN/VPN play is available.", server, error);
