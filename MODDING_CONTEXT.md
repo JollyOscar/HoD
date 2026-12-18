@@ -99,6 +99,20 @@ Already parsed and verified in `mod_workspace\specs\vanilla_catalog.json` via `m
 - `textres_en.txrc` (base) and `textresXX_en.txrc` (DLCs) use Konami's obfuscated `TXRC` format (reference open-source decoder: `piratesephiroth/txrcconv` on GitHub).
 - Implement a clean Python TXRC reader/writer in `mod_workspace/tools/` (matching `txrcconv`) so we can inspect exact item names by ID and add custom `+1` / `+2` item names and descriptions.
 
+### 4b. Room / Collision Maps (`stage00_XX_hit.hit2`) and Map Images (`map00_XX.dds`)
+- `hit2`: `'*HT*'`, `u16 width`, `u16 height` (cells), `u32 grid_offset` (288), `u32 room_count`, then a room
+  adjacency table, then `width*height` big-endian `u16` cells, row-major. **One cell = 32 x 16 world px**
+  (verified: every enemy/chest placement in `_set.dat` lands in an air cell of a room).
+  - High byte = room id (0 = outside the castle). Low byte = collision: `0` air, `3` solid, other = slope /
+    one-way platform shapes. Breakable or moving floors (e.g. Gergoth's `fafniFloor`) are gimmick objects in
+    `_set.dat`, not cells.
+- `map00_XX.dds`: uncompressed 16-bit A1R5G5B5 stored **big-endian**; the boss room is drawn red.
+- `tools/stage_map.py` prints each chapter's boss room, its doorways, where the Boss Rush warp targets land
+  and a standable in-room landing spot (`--png DIR` writes overlays).
+- Object types are registered in a name/factory table at `0x821D7xxx` (pairs of `name()`/`create()`
+  functions); e.g. `bossDoor` = `sub_823800C8`/`sub_823800D8` (update `sub_823805C8`, state at +228,
+  closed amount at +252), `footSwitch` = `sub_82392480`.
+
 ### 5. DLC Loose-File Behavior
 - HarmonyRecomp installs STFS DLCs from `game\dlc\` into `user_data\0000000000000000\58410A7A\00000002\<HASH>\`.
 - In `harmonyrecomp.exe`, if `<HASH>` already exists (`[dlc] {} is installed`), it skips re-extracting the STFS container — meaning **loose edits to DLC `.dat`/`.txrc` files inside `user_data\0000000000000000\58410A7A\00000002\` load directly** without repacking STFS! (Verify on first modded test run.)

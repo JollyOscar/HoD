@@ -37,3 +37,6 @@ __pycache__/
 # Local-only installs and backups
 /sandbox/
 /restore_points/
+
+# Guest memory dumps (derived game data)
+mod_workspace/re_dump/

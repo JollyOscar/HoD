@@ -35,7 +35,7 @@ movement tech/glitches, drop/luck rules, and why tech gets harder above 60 FPS (
 | --- | --- |
 | `mod_workspace/build_mod.py` | `--reset`, `--build` (apply patchers), `--package` (→ `dist/HoD_ModPack.zip` + `dist/update_feed/`) |
 | `mod_workspace/patchers/` | `difficulty.py` (4-tier stage files), `drops.py`, `gear.py` (52 custom gear), `characters.py`, `charlotte.py`, `ssd_editor.py` |
-| `mod_workspace/tools/` | `hod_inspector.py` (table/stage parser), `txrc_tool.py` (text), `gen_loot_catalog.py` (→ `data/hrmod/loot_catalog.tsv`), `verify_mod.py` |
+| `mod_workspace/tools/` | `hod_inspector.py` (table/stage parser), `txrc_tool.py` (text), `gen_loot_catalog.py` (→ `data/hrmod/loot_catalog.tsv`), `verify_mod.py`, `stage_map.py` (boss rooms / warp spots from `hit2`) |
 | `mod_workspace/tools/re/` | `ppcgrep.py` (grep recompiled PPC C++, find enclosing `sub_XXXXXXXX`, dump a function), `img.py` (guest memory dump reader), `build_exe.ps1`, `smoke_test.ps1` |
 | `mod_workspace/hod_paths.py` | stable/sandbox path resolution (`HOD_TARGET`) used by every tool |
 | `mod_workspace/installs.py` / `installs.bat` | sandbox create/sync-save/launch, restore points (snapshot/list/restore/fetch), promote, updater pin/unpin, `status --verify` |

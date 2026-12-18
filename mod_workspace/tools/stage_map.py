@@ -1,0 +1,228 @@
+"""Stage room/collision map reader for HoD (stageNN_NN_hit.hit2 + _set.dat).
+
+hit2 format (verified against enemy/chest placements, 2026-12-18):
+  0x00 '*HT*'   0x04 u16 width (cells)   0x06 u16 height (cells)
+  0x08 u32 offset of the cell grid (288)   0x0C u32 room count
+  0x10 room adjacency table (count, neighbour ids...)   -- not needed here
+  grid: width*height big-endian u16 cells, row-major. One cell = 32 x 16 world px.
+    high byte = room id (0 = outside the castle), low byte = collision
+    (0 = air, 3 = solid, other = slope / one-way platform shapes).
+
+Usage:
+  python tools/stage_map.py [--target sandbox] [--png OUTDIR]
+Prints, for each chapter, the boss room, its doorways and how the Boss Rush warp
+targets in mod_extras.cpp relate to it, plus a suggested in-room landing spot.
+"""
+from __future__ import annotations
+
+import argparse
+import glob
+import os
+import re
+import struct
+import sys
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+import hod_paths  # noqa: E402
+
+CELL_W, CELL_H = 32, 16
+CHAPTER_STAGE = {1: "00", 2: "01", 3: "02", 4: "05", 5: "07", 6: "08",
+                 7: "04", 8: "03", 9: "09", 10: "10", 11: "11"}
+BOSS_CODE = {1: "fafni", 2: "puppet", 3: "last", 4: "brau", 5: "death", 6: "x1dr00",
+             7: "asyu", 8: "DLL_Region", 9: "DLL_PsBeel", 10: "DLL_FcDracula",
+             11: "DLL_Ryukotsu"}
+SOLID = 3
+
+
+def find_file(root_game: str, root_user: str, name: str) -> str | None:
+    p = os.path.join(root_game, "assets", "data", "stage", name)
+    if os.path.exists(p):
+        return p
+    hits = glob.glob(os.path.join(root_user, "0000000000000000", "58410A7A", "00000002", "*",
+                                  "data", "stage", name))
+    return hits[0] if hits else None
+
+
+class HitMap:
+    def __init__(self, path: str):
+        d = open(path, "rb").read()
+        assert d[:4] == b"*HT*", path
+        self.w, self.h = struct.unpack(">HH", d[4:8])
+        off = struct.unpack(">I", d[8:12])[0]
+        self.rooms = struct.unpack(">I", d[12:16])[0]
+        g = d[off:off + self.w * self.h * 2]
+        self.room = g[0::2]
+        self.col = g[1::2]
+
+    def at(self, cx: int, cy: int):
+        if 0 <= cx < self.w and 0 <= cy < self.h:
+            i = cy * self.w + cx
+            return self.room[i], self.col[i]
+        return 0, SOLID
+
+    def cell(self, x: float, y: float):
+        return int(x) // CELL_W, int(y) // CELL_H
+
+    def bbox(self, rid: int):
+        xs, ys = [], []
+        for i, r in enumerate(self.room):
+            if r == rid:
+                xs.append(i % self.w)
+                ys.append(i // self.w)
+        return (min(xs), min(ys), max(xs), max(ys)) if xs else None
+
+    def standable(self, cx: int, cy: int, clearance: int = 4) -> bool:
+        """Cell (cx,cy) is air with `clearance` air rows above and ground right below."""
+        for k in range(clearance):
+            if self.at(cx, cy - k)[1] != 0:
+                return False
+        return self.at(cx, cy + 1)[1] != 0
+
+    def floor_below(self, cx: int, cy: int, limit: int = 60):
+        for k in range(limit):
+            if self.at(cx, cy + k)[1] != 0:
+                return cy + k - 1, k
+        return None, None
+
+    def doorways(self, rid: int):
+        """Air cells of room `rid` that touch air cells of another room."""
+        out = []
+        for i, r in enumerate(self.room):
+            if r != rid or self.col[i] != 0:
+                continue
+            cx, cy = i % self.w, i // self.w
+            for dx, dy in ((1, 0), (-1, 0), (0, 1), (0, -1)):
+                r2, c2 = self.at(cx + dx, cy + dy)
+                if r2 not in (0, rid) and c2 == 0:
+                    out.append((cx, cy, r2))
+                    break
+        return out
+
+
+def read_set(path: str):
+    s = open(path, "rb").read()
+    off2 = struct.unpack(">I", s[12:16])[0]
+    n2 = struct.unpack(">H", s[28:30])[0]
+    enemies = []
+    for k in range(n2):
+        e = off2 + k * 32
+        _, x, y = struct.unpack(">IHH", s[e:e + 8])
+        enemies.append((s[e + 8:e + 32].split(b"\0")[0].decode("ascii", "replace"), x, y))
+    objs = []
+    off3 = struct.unpack(">I", s[16:20])[0]
+    for m in re.finditer(rb"[+P]?[A-Za-z][A-Za-z0-9_]{2,30}\x00", s[off3:]):
+        i = off3 + m.start()
+        psz, x, y = struct.unpack(">HHH", s[i - 6:i])
+        if psz < 4000:
+            objs.append((m.group()[:-1].decode(), x, y))
+    return enemies, objs
+
+
+def load_warps():
+    src = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+                       "recomp_build", "pkg", "src", "src", "mod_extras.cpp")
+    txt = open(src, encoding="utf-8").read()
+    body = txt[txt.index("kBossWarps[12]"):]
+    rows = re.findall(r'\{"([^"]+)",\s*([\d.]+)f,\s*([\d.]+)f,\s*([\d.]+)f,\s*([\d.]+)f', body)
+    return {i: (n, float(x), float(y), float(ax), float(ay)) for i, (n, x, y, ax, ay) in
+            enumerate(rows) if i >= 1 and i <= 11}
+
+
+def suggest_landing(hm: HitMap, rid: int, boss_c, doors):
+    """Standable cell inside the boss room, close to a doorway, at least 6 cells from the boss."""
+    best = None
+    for (dx, dy, _r2) in doors:
+        for ox in range(-8, 9):
+            for oy in range(-6, 12):
+                cx, cy = dx + ox, dy + oy
+                if hm.at(cx, cy)[0] != rid or not hm.standable(cx, cy):
+                    continue
+                if abs(cx - boss_c[0]) < 6 and abs(cy - boss_c[1]) < 6:
+                    continue
+                score = abs(ox) + abs(oy)
+                if best is None or score < best[0]:
+                    best = (score, cx, cy)
+    return best
+
+
+def render(hm: HitMap, path: str, marks, crop=None, scale=4):
+    from PIL import Image, ImageDraw
+    x0, y0, x1, y1 = crop or (0, 0, hm.w - 1, hm.h - 1)
+    im = Image.new("RGB", ((x1 - x0 + 1) * scale, (y1 - y0 + 1) * scale))
+    dr = ImageDraw.Draw(im)
+    for cy in range(y0, y1 + 1):
+        for cx in range(x0, x1 + 1):
+            r, c = hm.at(cx, cy)
+            col = (60, 60, 60) if c == SOLID else ((0, 0, 0) if c == 0 else (190, 190, 190))
+            if c == 0 and r and marks.get("room") == r:
+                col = (40, 0, 0)
+            dr.rectangle([(cx - x0) * scale, (cy - y0) * scale,
+                          (cx - x0 + 1) * scale - 1, (cy - y0 + 1) * scale - 1], fill=col)
+    for (x, y, color) in marks.get("points", []):
+        X, Y = (x / CELL_W - x0) * scale, (y / CELL_H - y0) * scale
+        dr.ellipse([X - 4, Y - 4, X + 4, Y + 4], outline=color, width=2)
+    im.save(path)
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--target", default="sandbox")
+    ap.add_argument("--png", default=None, help="write one overlay PNG per chapter here")
+    a = ap.parse_args()
+    game = str(hod_paths.game_dir(a.target))
+    user = str(hod_paths.user_root(a.target))
+    warps = load_warps()
+    for ch in range(1, 12):
+        st = CHAPTER_STAGE[ch]
+        hp = find_file(game, user, f"stage00_{st}_hit.hit2")
+        sp = find_file(game, user, f"stage00_{st}_set.dat")
+        if not hp or not sp:
+            print(f"Ch{ch}: stage files missing")
+            continue
+        hm = HitMap(hp)
+        enemies, objs = read_set(sp)
+        boss = next(((x, y) for n, x, y in enemies if n == BOSS_CODE[ch]), None)
+        bc = hm.cell(*boss)
+        rid = hm.at(*bc)[0]
+        bb = hm.bbox(rid)
+        doors = hm.doorways(rid)
+        name, wx, wy, ax, ay = warps[ch]
+        print(f"Ch{ch:<2} {name:<14} boss {BOSS_CODE[ch]} at ({boss[0]},{boss[1]}) room {rid} "
+              f"world x {bb[0]*CELL_W}-{(bb[2]+1)*CELL_W} y {bb[1]*CELL_H}-{(bb[3]+1)*CELL_H}")
+        side = {}
+        for dx, dy, r2 in doors:
+            side.setdefault(r2, []).append((dx, dy))
+        for r2, cells in side.items():
+            xs = [c[0] for c in cells]
+            ys = [c[1] for c in cells]
+            print(f"      doorway to room {r2}: x {min(xs)*CELL_W}-{(max(xs)+1)*CELL_W} "
+                  f"y {min(ys)*CELL_H}-{(max(ys)+1)*CELL_H}")
+        for tag, x, y in (("warp", wx, wy), ("alt ", ax, ay)):
+            c = hm.cell(x, y)
+            r, col = hm.at(*c)
+            fy, dist = hm.floor_below(*c)
+            where = "BOSS ROOM" if r == rid else f"room {r}"
+            kind = "SOLID" if col == SOLID else ("air" if col == 0 else f"shape {col}")
+            floor = f"floor {dist} rows below" if dist is not None else "no floor in the collision map"
+            print(f"      {tag} ({x:.0f},{y:.0f}): {where}, cell {kind}, {floor}")
+        sug = suggest_landing(hm, rid, bc, doors)
+        if sug:
+            _, cx, cy = sug
+            print(f"      suggested landing: ({cx*CELL_W + CELL_W//2}, {(cy+1)*CELL_H - 1})")
+        near = [(n, x, y) for n, x, y in objs if hm.at(*hm.cell(x, y))[0] == rid
+                and n not in ("candle", "candleDlc", "gearobj")]
+        if near:
+            print("      objects in boss room:", ", ".join(f"{n}@{x},{y}" for n, x, y in near))
+        if a.png:
+            os.makedirs(a.png, exist_ok=True)
+            pad = 12
+            crop = (max(0, bb[0] - pad), max(0, bb[1] - pad), min(hm.w - 1, bb[2] + pad),
+                    min(hm.h - 1, bb[3] + pad))
+            pts = [(boss[0], boss[1], (255, 0, 0)), (wx, wy, (0, 140, 255)), (ax, ay, (0, 255, 255))]
+            if sug:
+                pts.append((sug[1] * CELL_W + 16, (sug[2] + 1) * CELL_H - 1, (0, 255, 0)))
+            render(hm, os.path.join(a.png, f"ch{ch:02d}_boss.png"), {"room": rid, "points": pts}, crop)
+
+
+if __name__ == "__main__":
+    main()
