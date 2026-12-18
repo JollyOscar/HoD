@@ -103,7 +103,7 @@ constexpr uint32_t kSaveManagerIsHardOff = 4036;
 constexpr uint32_t kSaveManagerIsSurvivalOff = 4040;
 constexpr uint32_t kSaveManagerBufferOff = 4120;
 
-constexpr const char* kCurrentModVersion = "3.0.8";
+constexpr const char* kCurrentModVersion = "3.0.9";
 
 struct PatchNotesData {
   std::string version;
@@ -906,7 +906,32 @@ int PopCount11(uint32_t mask) {
 
 // ---- Public API ----------------------------------------------------------------
 
-void Init(const std::filesystem::path& user_data_root) {
+// The release's changelog, written by build_mod.py next to mod_version.txt (one note per line).
+static std::vector<std::string> ShippedPatchNotes(const std::filesystem::path& game_data_root,
+                                           const std::filesystem::path& user_data_root) {
+  std::vector<std::filesystem::path> candidates;
+  if (!game_data_root.empty()) candidates.push_back(game_data_root / "data" / "hrmod" / "patch_notes.txt");
+  if (!user_data_root.empty()) {
+    candidates.push_back(user_data_root.parent_path() / "game" / "assets" / "data" / "hrmod" /
+                         "patch_notes.txt");
+  }
+  std::error_code ec;
+  for (const auto& p : candidates) {
+    if (!std::filesystem::exists(p, ec)) continue;
+    std::ifstream in(p, std::ios::binary);
+    std::vector<std::string> out;
+    std::string line;
+    while (std::getline(in, line)) {
+      if (!line.empty() && line.back() == '\r') line.pop_back();
+      if (line.size() >= 3 && static_cast<unsigned char>(line[0]) == 0xEF) line.erase(0, 3);  // BOM
+      if (!line.empty()) out.push_back(line);
+    }
+    if (!out.empty()) return out;
+  }
+  return {};
+}
+
+void Init(const std::filesystem::path& user_data_root, const std::filesystem::path& game_data_root) {
   std::lock_guard lock(S().mutex);
   S().user_data_root = user_data_root;
   S().progress_path = user_data_root / "mod_progress.toml";
@@ -919,7 +944,8 @@ void Init(const std::filesystem::path& user_data_root) {
   PatchNotesData notes;
   notes.version = kCurrentModVersion;
   notes.prev_version = S().last_seen_mod_version;
-  notes.notes = BuiltinPatchNotes();
+  notes.notes = ShippedPatchNotes(game_data_root, user_data_root);
+  if (notes.notes.empty()) notes.notes = BuiltinPatchNotes();
 
   // Check if update_mod.ps1 dropped a pending_update_notes.toml (covers BOTH exe & data-only updates!).
   bool should_save = !std::filesystem::exists(S().progress_path);
@@ -2083,10 +2109,28 @@ class PatchNotesDialog final : public rex::ui::ImGuiDialog {
 
       ImGui::Separator();
       ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + 425.0f);
+      // The changelog lists every release; show this version's notes (tagged "(vX.Y.Z)"),
+      // or the newest 8 when none are tagged.
+      std::vector<const std::string*> shown;
+      const std::string tag = "(v" + data_.version + ")";
       for (const auto& line : data_.notes) {
-        ImGui::BulletText("%s", line.c_str());
+        if (line.find(tag) != std::string::npos) shown.push_back(&line);
+      }
+      if (shown.empty()) {
+        for (const auto& line : data_.notes) {
+          if (shown.size() >= 8) break;
+          shown.push_back(&line);
+        }
+      }
+      for (const auto* line : shown) {
+        // BulletText doesn't wrap; Bullet + TextWrapped keeps long notes inside the card.
+        ImGui::Bullet();
+        ImGui::TextWrapped("%s", line->c_str());
       }
       ImGui::PopTextWrapPos();
+      if (shown.size() < data_.notes.size()) {
+        ImGui::TextDisabled("Earlier changes: see the GitHub release notes.");
+      }
 
       ImGui::Spacing();
       // Subtle gold countdown bar showing auto-dismiss progress.

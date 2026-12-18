@@ -96,7 +96,7 @@ class HarmonyrecompApp : public rex::ReXApp {
         }
       }
     }
-    harmony::mod_tiers::Init(paths.user_data_root);
+    harmony::mod_tiers::Init(paths.user_data_root, paths.game_data_root);
     harmony::stage_flow::Init(paths.user_data_root);
     harmony::jukebox::Init(paths.user_data_root, rex::filesystem::GetExecutableFolder());
     harmony::extras::Init(paths.user_data_root, paths.game_data_root);
@@ -149,7 +149,7 @@ class HarmonyrecompApp : public rex::ReXApp {
     harmony::extras::LogStatus();
     // Other players must run the same game + expansion mod version; DLC differences
     // are only pointed out (see netplay/lobby.cpp).
-    harmony::netplay::SetBuildInfo(title_update_ ? "2.04-ExMod3.0.8" : "1.04-ExMod3.0.8",
+    harmony::netplay::SetBuildInfo(title_update_ ? "2.04-ExMod3.0.9" : "1.04-ExMod3.0.9",
                                    harmony::BuiltDlcPackages());
     harmony::netplay::Startup();
     harmony::jukebox::StartNetSync();
@@ -253,6 +253,7 @@ class HarmonyrecompApp : public rex::ReXApp {
     harmony::netplay::Shutdown();
     rex::ui::UnregisterBind("bind_boss_warp");
     rex::ui::UnregisterBind("bind_quick_farm");
+    rex::ui::UnregisterBind("bind_loot_feed_player");
     rex::ui::UnregisterBind("bind_graphics_menu");
     rex::ui::UnregisterBind("bind_fps_counter");
     rex::ui::UnregisterBind("bind_fullscreen");

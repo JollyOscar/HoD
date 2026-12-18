@@ -46,9 +46,9 @@ movement tech/glitches, drop/luck rules, and why tech gets harder above 60 FPS (
 
 ### C++ mod files (`recomp_build/pkg/src/src/`)
 - `mod_tiers.{h,cpp}` — 4-tier difficulty (redirects `*_set_hard.dat` → `_hardplus` / `_legend`), unlocks in `user_data/mod_progress.toml`,
-  all host-synced QoL sliders (`ModSettings`), lobby property `'TIER'` wire payload (v7), Expansion tab, tier HUD, patch-notes card (F9).
+  all host-synced QoL sliders (`ModSettings`), lobby property `'TIER'` wire payload (v8), Expansion tab, tier HUD, patch-notes card (F9).
 - `mod_extras.{h,cpp}` — v3: Loot viewer + loot feed, Loadout presets, Color palettes (.COL patch in `NtReadFile`), Skeleton revive,
-  Boss Rush / boss warp (F3). P2P sideband UDP port **47662**.
+  Boss Rush / boss warp (F3), loot feed player switch (F1), lobby Party Loot panel, Loot History. P2P sideband UDP port **47662**.
 - `stage_flow.{h,cpp}` — mid-stage restart, return to lobby, post-boss quick farm (F5). Port **47661**.
 - `jukebox.{h,cpp}` — BGM switching + custom music (miniaudio/stb_vorbis), P2P sync/streaming. Port **47659**.
 - Modified upstream files: `graphics_menu.*` (F6 tabs), `harmonyrecomp_app.h` (hooks/hotkeys/build tag), `netplay/{lobby,netplay,sessions}.*`,
@@ -67,14 +67,15 @@ installs.bat status --verify                                    # both installs,
 publish_update.bat                                              # ship: only works for a launched sandbox build
 ```
 The data build is deterministic: the same source + `mod_config.json` always reproduces the same sync hash
-(v3.0.8 = `E77829B97384`). `hrmod/mod_version.txt` changes every release so updaters always fetch the data patch,
-which carries the newest `update_mod.ps1`.
+(v3.0.9 = `FBE90EE112A7`). `hrmod/mod_version.txt` changes every release so updaters always fetch the data patch,
+which carries the newest `update_mod.ps1`. The build also writes `hrmod/patch_notes.txt` from the changelog; the F9 card shows
+the notes tagged `(v<current version>)`, so tag every changelog entry.
 A smoke test only proves startup. In-game behavior needs real play (computer-use screenshots of the running game, or the user).
 Logs: `<install>/game/logs/harmonyrecomp_NNN.log` (line 4 shows which `User data:` root is in use).
 
-## Status (as of 2026-12-17)
-- Live release **v3.0.8** (pack hash `E77829B97384`; chest texts name the real open button RT/R2, before that v3.0.7: uniHoD-style chest dupe: everyone who presses open within window + 0.4 s ping counts and the whole party gets one drop per in-time presser, blue chests shared in Classic/Generous; F1 cycles the loot feed player; lobby Party Loot panel; before that v3.0.6: Boss warps inside every boss room (checked with tools/stage_map.py) + post-warp check, guests apply the host's Boss Rush chapter/Hard, capped auto-ready, Loot History + all pulls shared; before that v3.0.5: host-synced Free Play (TIER wire v8), Charlotte back to vanilla damage/Heal, lower soul rates, 0.5/1 s chest windows; .COL colors are B,G,R (palette fix); palette editor follows the outfit in your save + Part row; before that v3.0.1 installer/DLC repair + missing-DLC-package recovery + reworked Color Palettes with live sprite preview, extras wire v2). v3 features were built from static analysis and passed only 9-second
-  launch smoke tests; the last real play session in the logs is v2.7.0. **Treat all v3 features as untested in-game.**
+## Status (as of 2026-12-18)
+- Live release **v3.0.9** (pack hash `FBE90EE112A7`). Per-release details are in `mod_config.json` → `changelog` (also the in-game F9 notes). Recent: uniHoD-style chest dupe (whole party gets 1 drop per player who opened in time, blue chests shared), F1 loot feed switch, lobby Party Loot, in-arena boss warps, Boss Rush difficulty for guests, host-synced Free Play. v3 features were built from static analysis and passed only 9-second
+  launch smoke tests. The last real co-op session in the logs is v3.0.4 (2026-12-17, friend hosting; it led to the v3.0.5–3.0.6 fixes). **Treat everything after v3.0.4 as untested in co-op.**
 - Past bugs friends hit (fixed in 2.x, regressions possible): Charlotte dive kick not damaging / crashing / removing everyone's
   double jump, broken enemy animations, jukebox crash when a friend adds custom music, freeze opening the music folder,
   UI stretching on "Loading" at press-start.

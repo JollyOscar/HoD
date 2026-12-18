@@ -80,7 +80,9 @@ struct ModSettings {
 
 // Initialize persistence from <user_data_root>/mod_progress.toml and scan
 // existing savedata.dat for prior Chapter 6 Hard clears.
-void Init(const std::filesystem::path& user_data_root);
+// game_data_root (optional) is where build_mod.py ships hrmod/patch_notes.txt for the F9 card.
+void Init(const std::filesystem::path& user_data_root,
+          const std::filesystem::path& game_data_root = {});
 void LogStatus();
 
 // Human-readable names for UI, logs, and HUD.

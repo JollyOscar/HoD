@@ -1147,7 +1147,7 @@ void SaveExtrasConfigLocked(const ExtrasState& s) {
   std::ofstream out(s.extras_toml_path, std::ios::trunc);
   if (!out) return;
 
-  out << "# Castlevania: Harmony of Despair - Expansion v3.0.0 Extras Settings\n";
+  out << "# Castlevania: Harmony of Despair - Expansion Extras Settings\n";
   out << "loot_feed_enabled = " << (s.loot_feed_enabled ? "true" : "false") << "\n";
   out << "loot_feed_min_rarity = " << s.loot_feed_min_rarity << "\n";
   out << "loot_feed_broadcast = " << (s.loot_feed_broadcast ? "true" : "false") << "\n";
@@ -1850,7 +1850,7 @@ void LogStatus() {
     if (E().palettes[cid].theme_id > 0) ++active_pals;
   }
   REXLOG_INFO(
-      "[extras] Expansion v3.0.0 extras active (catalog={} items / {} drop rows [ver={}], "
+      "[extras] Extras active (catalog={} items / {} drop rows [ver={}], "
       "loot_feed={}, loadouts={}, custom_palettes={})",
       E().item_meta.size(), E().drops.size(), E().catalog_version,
       E().loot_feed_enabled ? "on" : "off", total_presets, active_pals);

@@ -275,6 +275,9 @@ def build_mod(cfg: dict) -> dict:
     stamp = GAME_BASE / "hrmod" / "mod_version.txt"
     stamp.parent.mkdir(parents=True, exist_ok=True)
     stamp.write_text(f"{report['mod_version']}\n", encoding="utf-8")
+    # Changelog for the in-game F9 patch notes card (one note per line, newest first).
+    notes = [" ".join(str(x).split()) for x in cfg.get("changelog", []) if str(x).strip()]
+    (GAME_BASE / "hrmod" / "patch_notes.txt").write_text("\n".join(notes) + "\n", encoding="utf-8")
 
     ct = report.get("character_tlc", {})
     print(
@@ -652,11 +655,12 @@ def _render_p2p_guide(pack_hash_short: str, report: dict) -> str:
     t2_wep_cnt = sum(1 for x in CUSTOM_WEAPONS if x.get("min_tier", 0) == 2)
     t2_grd_cnt = sum(1 for x in CUSTOM_GUARDS if x.get("min_tier", 0) == 2)
 
-    return f"""# Castlevania: Harmony of Despair (HarmonyRecomp v0.6.0) — Unified 4-Tier Expansion Mod (v2.4)
+    mod_ver = report.get("mod_version", "?")
+    return f"""# Castlevania: Harmony of Despair (HarmonyRecomp v0.6.0) — Unified 4-Tier Expansion Mod (v{mod_ver})
 
 - **Mode:** All 4 Difficulty Tiers in ONE Build (**Normal → Hard → Hard+ → Legend**)
 - **P2P Sync Hash:** `{pack_hash_short}` *(every player in your lobby MUST match this exact hash!)*
-- **Build Isolation:** Modded `harmonyrecomp.exe` identifies itself as `2.04-ExMod2.4.4` so you can play over HarmonyRecomp's built-in Online Room Codes with friends while staying 100% isolated from public vanilla lobbies!
+- **Build Isolation:** Modded `harmonyrecomp.exe` identifies itself as `2.04-ExMod{mod_ver}` so you can play over HarmonyRecomp's built-in Online Room Codes with friends while staying 100% isolated from public vanilla lobbies!
 
 ---
 
@@ -685,13 +689,33 @@ Open **F6 → Expansion** anytime (or press **F8** to toggle the HUD badge) to c
   - **Bonus Move Speed (`+0%..+35%`, default `Off`):** Smooth movement boost for all 11 characters (stacks with boots up to `+85%` cap).
   - **Charlotte Dive Kick (`ON` by default):** Enables Charlotte's native Jump Kick (`Down + Jump` after Double Jump) with straight-down & diagonal dive kicks, enemy/teammate bounce combos, Corner Boosts, and Acceleration Glitch!
 - **Tech & Glitch Consistency (Host):**
-  - **Co-op Blue Chest Dupe (`Off / Classic 200ms [Default] / Generous 350ms / Always Share`):** Restores consistent Xbox-360-era simultaneous Blue Chest duping (Water of Life / Potions / Food) even on low-ping P2P/LAN!
-  - **High-FPS Tech Consistency (`Off / Classic 60 FPS Feel [Default] / Generous Tech`):** Keeps BDC, Ledge Cancels, Landing Cancels, Corner Boosts, Acceleration Glitch, and Jump Apex height consistent at 90/120/144/240+ FPS.
+  - **Co-op Blue Chest Dupe (`Off / Classic 500ms [Default] / Generous 1000ms / Always Share`):** Blue chests are shared with the whole party. When several players open the same chest (RT / R2) within the window (plus 0.4 s for ping), everyone gets one drop per player who opened it in time. Always Share = shared, no dupe.
+  - **Co-op Boss Chest Sync (`Off / Classic 500ms [Default] / Generous 1000ms`):** Same rule for the boss (gold) chest: the whole party gets one drop per player who opened it in time.
+  - **High-FPS Tech Consistency (`Off / Classic 60 FPS Feel [Default] / 30 FPS Glitch Feel`):** Keeps BDC, Ledge Cancels, Landing Cancels, Corner Boosts, Acceleration Glitch, and Jump Apex height consistent at 90/120/144/240+ FPS.
   - **Smart `F7` 30-FPS Glitch Toggle:** Toggles 30 FPS for console frame-drop skips and remembers/restores your previous FPS limit (`90/120/144/Unlocked/60`) when pressed again.
 - **All-11-Character Endgame TLC:**
   - **Fixed Weapons & Shields:** `Vampire Killer` (Jon/Jul/Ric `8→86`, Simon `14→88`), `Belnades Staff` (`8→84`), `Doves` (`6→64`), `Pulse Blade` (`12→72`), `Confodere` (`6→54`), plus `Alucard Shield` (`+10 DEF / +3 STR/INT/MND`).
   - **Character Skill & Spell Tables:** All 26 Charlotte `LERN` spells (vanilla damage & Heal, cheaper MP), all 5 Alucard Dark Magic spells, all 3 Yoko Spirits, all 4 Maria Attacking Beasts, all 7 Shanoa Combat Glyphs, all 20 Whip/Fuma Subweapons, 9 Martial Arts, and 14 iconic underused/high-MP Soma Souls rebalanced for Hard+/Legend, plus character-filtered chest drops across Chapters 1–11!
 - **Free Play Toggle:** Check **"Free Play (Unlock Hard Mode, All Chapters & All Tiers)"** to unlock Hard Mode + Chapters 1–11 immediately without modifying your save.
+
+
+### Hotkeys
+| Key | What it does |
+|---|---|
+| `F1` | Loot feed: switch between all players and each player |
+| `F3` | Warp to the boss (host / solo, inside a chapter) |
+| `F5` | Post-boss Quick Farm replay |
+| `F6` | Settings menu (Expansion, Loot, Builds, Boss Rush, Jukebox tabs) |
+| `F7` | Toggle the 30 FPS glitch limit |
+| `F8` | Toggle the tier HUD badge |
+| `F9` | Patch notes |
+| `F10` | Jukebox: next track |
+| `F11` | Fullscreen |
+
+### Extras (**F6 → Loot / Builds / Boss Rush / Jukebox**)
+- **Loot feed + Loot History:** everyone's pickups pop up on screen; F6 → Loot keeps the whole session's list, and the lobby shows a Party Loot panel.
+- **Loadout presets and Color Palettes** per character (palettes sync to the party).
+- **Boss Rush / boss warp** and **Jukebox** (custom music, synced to the party).
 
 ---
 
@@ -720,7 +744,7 @@ Open **F6 → Expansion** anytime (or press **F8** to toggle the HUD badge) to c
 ## 4. Playing Online With Friends (Easiest: Room Codes — No VPN!)
 
 ### Option A — Built-in Online Room Codes (Recommended — Zero VPN / Port Forwarding!)
-HarmonyRecomp's built-in online server automatically isolates rooms by build tag (`2.04-ExMod2.4.4`), punches direct UDP connections, and falls back to relay if a router blocks direct traffic:
+HarmonyRecomp's built-in online server automatically isolates rooms by build tag (`2.04-ExMod{mod_ver}`), punches direct UDP connections, and falls back to relay if a router blocks direct traffic:
 1. Both you and your friends launch via **`launch_modded.bat`**.
 2. Press **F6 → Online**:
    - Check **Online co-op**
