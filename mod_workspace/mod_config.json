@@ -1,7 +1,11 @@
 {
   "mod_name": "Castlevania: Harmony of Despair - Custom Expansion Mod",
-  "mod_version": "3.0.5",
+  "mod_version": "3.0.6",
   "changelog": [
+    "FIX (v3.0.6): Boss warps now land inside every boss room, next to its entrance (6 chapters used to stop outside the door or under Menace's arena). Spots were checked against each chapter's collision map. Untick 'Warp inside the boss arena' to stop at the door instead. If the stage start puts you back, the warp is re-applied.",
+    "FIX (v3.0.6): Boss Rush now gives guests the host's chapter difficulty (it only changed the host's game, so guests could play Normal while the host was on Hard+). Guests are told if their stage still loads a different difficulty.",
+    "FIX (v3.0.6): Boss Rush shows as Boss Rush for guests (not Quick Farm). Auto-ready presses at most 4 times (no more A held every frame), the host re-readies if its Ready flips off, and the host waits up to 8 s for teammates before starting.",
+    "NEW (v3.0.6): Loot History (F6 > Loot): every pull by everyone this session with time, chapter and stars, filter by player, also saved to user_data/loot_history.tsv. Teammates now share all pulls; your own Feed Min Rarity decides what pops up.",
     "FIX (v3.0.5): The host's Free Play now unlocks every chapter and Hard mode for everyone in the room. If the tier says Hard+ / Legend but the room is on Normal, a notice now says the chapter plays as plain Normal (tiers only change Hard).",
     "BALANCE (v3.0.5): Charlotte's spell damage, Heal and Book of Binding are back to vanilla (they were far too strong with 10x mastery XP); attack spells keep slightly cheaper MP.",
     "BALANCE (v3.0.5): Mob soul drop rates lowered (rare souls 6% -> 2%, others 3.5-6%), still above vanilla.",

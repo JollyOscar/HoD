@@ -18,8 +18,11 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <ctime>
 #include <deque>
+#include <filesystem>
 #include <fstream>
+#include <map>
 #include <mutex>
 #include <sstream>
 #include <string>
@@ -123,30 +126,33 @@ constexpr const char* kChapterNames[12] = {
 
 constexpr const char* kTierModeNames[4] = {"Normal", "Hard", "Hard+", "Legend"};
 
-// Verified Boss Door / Arena Entry world coordinates for all 11 chapters
-// (derived directly from stage00_XX_set.dat boss placements, +bossDoor, and footSwitch records).
+// Boss Rush warp spots, checked against each chapter's room/collision map (stageXX_hit.hit2,
+// 32x16 px cells) with tools/stage_map.py: (x, y) is a standable spot INSIDE the boss room near its
+// entrance, (alt_x, alt_y) is just outside the boss door. y sits 16 px above the floor.
 struct BossWarpTarget {
   const char* boss_name;
-  float x;
+  float x;      // inside the boss arena
   float y;
-  float alt_x;  // Optional alternate spot (e.g., Ch11 outside sealed door vs inside throne room)
+  float alt_x;  // outside the boss door
   float alt_y;
   const char* note;
 };
 
 constexpr BossWarpTarget kBossWarps[12] = {
     {"Unknown", 0.0f, 0.0f, 0.0f, 0.0f, ""},
-    {"Gergoth", 6240.0f, 352.0f, 6240.0f, 352.0f, "Top tower floor beside Gergoth"},
-    {"Puppet Master", 4280.0f, 1140.0f, 4280.0f, 1140.0f, "Left edge of Puppet Master arena"},
-    {"Menace", 4064.0f, 2120.0f, 4064.0f, 2120.0f, "Lower entrance of Menace chamber"},
-    {"Brauner", 7060.0f, 592.0f, 7060.0f, 592.0f, "Left entrance of Brauner's studio"},
-    {"Death", 4620.0f, 560.0f, 3760.0f, 588.0f, "Right boss door to Death's chamber"},
-    {"Dracula", 1248.0f, 480.0f, 1020.0f, 480.0f, "Throne room switch right outside Dracula's door"},
-    {"Astarte", 6220.0f, 560.0f, 5960.0f, 608.0f, "Right boss door outside Astarte's chamber"},
-    {"Legion", 2220.0f, 2110.0f, 1980.0f, 2220.0f, "Boss door outside Legion's chamber"},
-    {"Beelzebub", 5760.0f, 752.0f, 7600.0f, 1008.0f, "Left switch right outside Beelzebub's door"},
-    {"R. The Count", 1456.0f, 544.0f, 1180.0f, 544.0f, "Switch right outside R. The Count's door"},
-    {"Ryukotsuki", 7620.0f, 752.0f, 7260.0f, 700.0f, "Inside Ryukotsuki arena (bypasses 3 sub-bosses)"},
+    // Gergoth's floors are breakable gimmicks (not in the collision map): land level with him.
+    {"Gergoth", 6240.0f, 352.0f, 6032.0f, 176.0f, "Gergoth's tower, level with the boss"},
+    {"Puppet Master", 4176.0f, 1184.0f, 4016.0f, 1136.0f, "Left side of the Puppet Master arena"},
+    {"Menace", 5616.0f, 1968.0f, 6320.0f, 1968.0f, "Arena floor, right of Menace"},
+    // Brauner's studio is entered through a painting; one spot for both.
+    {"Brauner", 7060.0f, 592.0f, 7060.0f, 592.0f, "Left side of Brauner's studio"},
+    {"Death", 4624.0f, 608.0f, 4752.0f, 560.0f, "Right entrance of Death's chamber"},
+    {"Dracula", 1040.0f, 480.0f, 1200.0f, 480.0f, "Right entrance of Dracula's throne room"},
+    {"Astarte", 6032.0f, 608.0f, 6192.0f, 608.0f, "Right entrance of Astarte's chamber"},
+    {"Legion", 1264.0f, 2368.0f, 1104.0f, 2368.0f, "Lower-left entrance of Legion's chamber"},
+    {"Beelzebub", 6032.0f, 816.0f, 5776.0f, 752.0f, "Left ledge of Beelzebub's chamber"},
+    {"R. The Count", 1232.0f, 544.0f, 1392.0f, 544.0f, "Right entrance of the Count's hall"},
+    {"Ryukotsuki", 7440.0f, 752.0f, 7280.0f, 752.0f, "Left entrance of Ryukotsuki's arena"},
 };
 
 // ---- Virtual UDP Sideband Protocol (Port 47662) --------------------------------
@@ -380,6 +386,19 @@ struct LootToast {
   Clock::time_point created{};
 };
 
+// Loot History: every non-gold pull by anyone in the party, this session (newest last).
+struct LootHistoryEntry {
+  std::string clock;  // HH:MM:SS local time
+  std::string player;
+  std::string item_name;
+  int rarity = 1;
+  int new_count = 0;
+  int chapter = 0;
+  bool is_absorb = false;
+  bool is_remote = false;
+};
+constexpr size_t kLootHistoryMax = 500;
+
 // #3 Loadout Presets
 struct LoadoutPreset {
   std::string name;
@@ -448,7 +467,7 @@ struct BossRushState {
   int tier_mode = 2;  // 0=Normal, 1=Hard, 2=Hard+, 3=Legend
   bool auto_warp = true;
   bool auto_advance = true;
-  bool ch11_inside_arena = true;
+  bool warp_into_arena = true;  // false = stop outside the boss door
   int deaths = 0;
   Clock::time_point run_start{};
   Clock::time_point split_start{};
@@ -493,6 +512,10 @@ struct ExtrasState {
   bool loot_viewer_missing_only = false;
   char loot_viewer_search[64] = {};
   std::deque<LootToast> loot_toasts;
+  std::deque<LootHistoryEntry> loot_history;
+  std::map<std::string, int> loot_stage_counts;  // pulls per player in the current stage
+  std::string loot_hist_player;                  // "" = all players
+  int loot_hist_min_rarity = 1;
 
   // #3 Per-Character Loadout Presets (index 1..11)
   std::array<std::vector<LoadoutPreset>, kCharCount + 1> loadouts;
@@ -535,6 +558,14 @@ struct ExtrasState {
   float pending_warp_x = 0.0f;
   float pending_warp_y = 0.0f;
   std::string pending_warp_label;
+  bool pending_warp_is_retry = false;
+  // Post-warp check: the stage-start animation can put the player back; re-apply up to twice.
+  bool warp_check_pending = false;
+  Clock::time_point warp_check_at{};
+  float warp_check_x = 0.0f;
+  float warp_check_y = 0.0f;
+  std::string warp_check_label;
+  int warp_check_tries = 0;
   uint32_t warp_seq_id = 0;
   uint32_t last_recv_warp_seq = 0;
   int practice_warp_ch = 1;
@@ -546,6 +577,9 @@ ExtrasState& E() {
   static ExtrasState s;
   return s;
 }
+
+void RecordLootLocked(ExtrasState& s, const std::string& player, const std::string& item_name,
+                      int rarity, int new_count, int chapter, bool is_absorb, bool is_remote);
 
 // savedata.dat keeps each character's outfit color at offset 13000 + char_id (the SaveManager
 // copy of the save starts at +4120, so this is SaveManager + 17120 + char_id in memory).
@@ -1118,7 +1152,7 @@ void SaveExtrasConfigLocked(const ExtrasState& s) {
   out << "palettes_sync_enabled = " << (s.palettes_sync_enabled ? "true" : "false") << "\n";
   out << "rush_auto_warp = " << (s.rush.auto_warp ? "true" : "false") << "\n";
   out << "rush_auto_advance = " << (s.rush.auto_advance ? "true" : "false") << "\n";
-  out << "rush_ch11_inside_arena = " << (s.rush.ch11_inside_arena ? "true" : "false") << "\n";
+  out << "rush_warp_into_arena = " << (s.rush.warp_into_arena ? "true" : "false") << "\n";
 
   out << "\n[boss_rush_pbs]\n";
   for (int t = 0; t < 4; ++t) {
@@ -1171,7 +1205,7 @@ void LoadExtrasConfigLocked(ExtrasState& s) {
     if (auto v = tbl["palettes_sync_enabled"].value<bool>()) s.palettes_sync_enabled = *v;
     if (auto v = tbl["rush_auto_warp"].value<bool>()) s.rush.auto_warp = *v;
     if (auto v = tbl["rush_auto_advance"].value<bool>()) s.rush.auto_advance = *v;
-    if (auto v = tbl["rush_ch11_inside_arena"].value<bool>()) s.rush.ch11_inside_arena = *v;
+    if (auto v = tbl["rush_warp_into_arena"].value<bool>()) s.rush.warp_into_arena = *v;
 
     if (auto* pbs = tbl["boss_rush_pbs"].as_table()) {
       for (int t = 0; t < 4; ++t) {
@@ -1414,10 +1448,12 @@ void OnNetPacket(uint32_t from_vip, uint16_t /*from_port*/, const uint8_t* data,
     std::memcpy(&pkt, data, sizeof(pkt));
     pkt.player_name[sizeof(pkt.player_name) - 1] = '\0';
     std::lock_guard lock(E().mutex);
-    if (!E().loot_feed_enabled) return;
-    if (static_cast<int>(pkt.rarity) < E().loot_feed_min_rarity) return;
-    int rarity = static_cast<int>(pkt.rarity);
+    const int rarity = std::clamp(static_cast<int>(pkt.rarity), 1, 5);
     const std::string item_name = LookupItemNameByGidLocked(E(), pkt.global_item_id, nullptr);
+    RecordLootLocked(E(), pkt.player_name[0] ? std::string(pkt.player_name) : "Teammate", item_name,
+                     rarity, pkt.new_count, pkt.chapter, (pkt.flags & 0x01u) != 0, true);
+    if (!E().loot_feed_enabled) return;
+    if (rarity < E().loot_feed_min_rarity) return;
     LootToast toast;
     toast.player = pkt.player_name[0] ? std::string(pkt.player_name) : "Teammate";
     toast.item_name = item_name;
@@ -1674,6 +1710,49 @@ rex::ui::ImGuiDrawer* g_drawer = nullptr;
 rex::ui::WindowedAppContext* g_app_ctx = nullptr;
 ExtrasHudDialog* g_hud_dialog = nullptr;
 
+// ---- Loot History (in memory + user_data/loot_history.tsv) ----------------------
+
+void RecordLootLocked(ExtrasState& s, const std::string& player, const std::string& item_name,
+                      int rarity, int new_count, int chapter, bool is_absorb, bool is_remote) {
+  const std::time_t tt = std::time(nullptr);
+  std::tm tmv{};
+#if defined(_WIN32)
+  localtime_s(&tmv, &tt);
+#else
+  localtime_r(&tt, &tmv);
+#endif
+  char clock_buf[16];
+  char date_buf[32];
+  std::strftime(clock_buf, sizeof(clock_buf), "%H:%M:%S", &tmv);
+  std::strftime(date_buf, sizeof(date_buf), "%Y-%m-%d %H:%M:%S", &tmv);
+
+  LootHistoryEntry e;
+  e.clock = clock_buf;
+  e.player = player;
+  e.item_name = item_name;
+  e.rarity = rarity;
+  e.new_count = new_count;
+  e.chapter = chapter;
+  e.is_absorb = is_absorb;
+  e.is_remote = is_remote;
+  s.loot_history.push_back(e);
+  while (s.loot_history.size() > kLootHistoryMax) s.loot_history.pop_front();
+  s.loot_stage_counts[player]++;
+
+  if (s.user_data_root.empty()) return;
+  std::error_code ec;
+  const auto path = s.user_data_root / "loot_history.tsv";
+  if (std::filesystem::exists(path, ec) && std::filesystem::file_size(path, ec) > 4u * 1024u * 1024u) {
+    std::filesystem::rename(path, s.user_data_root / "loot_history.old.tsv", ec);
+  }
+  const bool fresh = !std::filesystem::exists(path, ec);
+  std::ofstream out(path, std::ios::app);
+  if (!out) return;
+  if (fresh) out << "time\tplayer\tchapter\titem\tstars\towned\thow\n";
+  out << date_buf << '\t' << player << '\t' << chapter << '\t' << item_name << '\t' << rarity
+      << '\t' << new_count << '\t' << (is_absorb ? "absorb" : "pickup") << '\n';
+}
+
 }  // namespace
 
 // ---- Public Lifecycle ----------------------------------------------------------
@@ -1825,6 +1904,12 @@ void OnLocalItemObtained(uint32_t global_item_id, uint32_t /*count*/, bool is_ab
     int rarity = 2;
     const std::string item_name = LookupItemNameLocked(E(), itype, iid, &rarity);
     if (is_absorb && rarity < 4) rarity = 4;  // Treat absorbed spells/glyphs as 4* notable
+    const int cur_ch = std::clamp(harmony::stage_flow::CurrentStageChapter(), 0, 11);
+    {
+      const std::string tag = harmony::netplay::Gamertag();
+      RecordLootLocked(E(), tag.empty() ? "You" : tag, item_name, std::clamp(rarity, 1, 5), new_cnt,
+                       cur_ch, is_absorb, false);
+    }
 
     if (E().loot_feed_enabled && rarity >= E().loot_feed_min_rarity) {
       LootToast toast;
@@ -1840,8 +1925,8 @@ void OnLocalItemObtained(uint32_t global_item_id, uint32_t /*count*/, bool is_ab
       while (E().loot_toasts.size() > 8) E().loot_toasts.pop_front();
     }
 
-    if (E().loot_feed_broadcast && rarity >= E().loot_feed_min_rarity &&
-        harmony::netplay::online::Connected()) {
+    // Share every non-gold pull; each teammate's own filter decides what their HUD shows.
+    if (E().loot_feed_broadcast && harmony::netplay::online::Connected()) {
       pkt.magic = kExtrasMagic;
       pkt.version = kExtrasWireVer;
       pkt.type = static_cast<uint8_t>(kPktLootPull);
@@ -1849,7 +1934,7 @@ void OnLocalItemObtained(uint32_t global_item_id, uint32_t /*count*/, bool is_ab
       pkt.flags = is_absorb ? 0x01u : 0x00u;
       pkt.global_item_id = global_item_id;
       pkt.new_count = static_cast<uint8_t>(std::clamp(new_cnt, 0, 9));
-      pkt.chapter = static_cast<uint8_t>(std::clamp(harmony::stage_flow::CurrentStageChapter(), 0, 11));
+      pkt.chapter = static_cast<uint8_t>(cur_ch);
       const std::string tag = harmony::netplay::Gamertag();
       std::snprintf(pkt.player_name, sizeof(pkt.player_name), "%s", tag.c_str());
       should_bcast = true;
@@ -1917,6 +2002,8 @@ void OnLocalPlayerTick(PPCContext& ctx, uint8_t* base, uint32_t game_player, uin
   float warp_x = 0.0f;
   float warp_y = 0.0f;
   std::string warp_lbl;
+  bool check_warp = false;
+  int check_tries = 0;
   {
     std::lock_guard lock(E().mutex);
     const auto now = Clock::now();
@@ -1961,7 +2048,7 @@ void OnLocalPlayerTick(PPCContext& ctx, uint8_t* base, uint32_t game_player, uin
       E().rush.pending_auto_warp = false;
       const int ch = harmony::stage_flow::CurrentStageChapter();
       if (ch >= 1 && ch <= 11) {
-        const bool alt = (ch == 11) ? !E().rush.ch11_inside_arena : false;
+        const bool alt = !E().rush.warp_into_arena;
         const auto& tgt = kBossWarps[ch];
         E().pending_warp = true;
         E().pending_warp_x = alt ? tgt.alt_x : tgt.x;
@@ -1980,6 +2067,20 @@ void OnLocalPlayerTick(PPCContext& ctx, uint8_t* base, uint32_t game_player, uin
       warp_x = E().pending_warp_x;
       warp_y = E().pending_warp_y;
       warp_lbl = E().pending_warp_label;
+      if (!E().pending_warp_is_retry) E().warp_check_tries = 0;
+      E().pending_warp_is_retry = false;
+      E().warp_check_pending = true;
+      E().warp_check_at = now + std::chrono::milliseconds(700);
+      E().warp_check_x = warp_x;
+      E().warp_check_y = warp_y;
+      E().warp_check_label = warp_lbl;
+    } else if (E().warp_check_pending && now >= E().warp_check_at) {
+      E().warp_check_pending = false;
+      check_warp = true;
+      warp_x = E().warp_check_x;
+      warp_y = E().warp_check_y;
+      warp_lbl = E().warp_check_label;
+      check_tries = E().warp_check_tries;
     }
   }
 
@@ -2091,6 +2192,42 @@ void OnLocalPlayerTick(PPCContext& ctx, uint8_t* base, uint32_t game_player, uin
     REXLOG_INFO("[extras] Warped player to {} ({:.0f}, {:.0f})", warp_lbl, warp_x, warp_y);
     harmony::notice::Post("Warped to " + warp_lbl + "!", 3.0);
   }
+
+  if (check_warp) {
+    float now_x = 0.0f, now_y = 0.0f;
+    bool have_pos = false;
+    if (auto* phys_ptr_p = mem->TranslateVirtual<const uint8_t*>(player_dll + 88u)) {
+      const uint32_t phys_obj = rex::memory::load_and_swap<uint32_t>(phys_ptr_p);
+      if (phys_obj) {
+        auto* x_p = mem->TranslateVirtual<const uint8_t*>(phys_obj + 328u);
+        auto* y_p = mem->TranslateVirtual<const uint8_t*>(phys_obj + 332u);
+        if (x_p && y_p) {
+          now_x = LoadGuestFloat(x_p);
+          now_y = LoadGuestFloat(y_p);
+          have_pos = true;
+        }
+      }
+    }
+    if (have_pos) {
+      const float dx = now_x - warp_x;
+      const float dy = now_y - warp_y;
+      // Falling a little onto the floor is fine; being somewhere else is not.
+      const bool off_target = std::fabs(dx) > 96.0f || dy < -96.0f || dy > 320.0f;
+      REXLOG_INFO("[extras] Warp check {}: player at ({:.0f}, {:.0f}), target ({:.0f}, {:.0f}){}",
+                  warp_lbl, now_x, now_y, warp_x, warp_y,
+                  off_target ? (check_tries < 2 ? " - moved away, warping again" : " - moved away, giving up")
+                             : " - OK");
+      if (off_target && check_tries < 2) {
+        std::lock_guard lock(E().mutex);
+        E().warp_check_tries = check_tries + 1;
+        E().pending_warp = true;
+        E().pending_warp_is_retry = true;
+        E().pending_warp_x = warp_x;
+        E().pending_warp_y = warp_y;
+        E().pending_warp_label = warp_lbl;
+      }
+    }
+  }
 }
 
 // ---- Main Loop Heartbeat (called every frame in BOTH menus & stages) -----------
@@ -2165,6 +2302,18 @@ void OnStageLifecycleEvent(int event_type, int chapter, bool /*is_hard*/, int en
   {
     std::lock_guard lock(E().mutex);
     const auto now = Clock::now();
+    if (event_type == 1) {
+      E().loot_stage_counts.clear();
+    } else if ((event_type == 2 || event_type == 3) && !E().loot_stage_counts.empty()) {
+      // One line per stage: shows whether every teammate's pulls reached us.
+      std::string summary;
+      for (const auto& [who, n] : E().loot_stage_counts) {
+        if (!summary.empty()) summary += ", ";
+        summary += who + " " + std::to_string(n);
+      }
+      REXLOG_INFO("[extras] Loot this stage (Chapter {}): {}", chapter, summary);
+      E().loot_stage_counts.clear();
+    }
     if (event_type == 1) {
       // Entered active gameplay (stage_state == 11)
       E().in_skeleton = false;
@@ -2251,17 +2400,17 @@ void WarpToBossHotkey() {
   const bool solo = harmony::stage_flow::CurrentStageIsSolo();
   const bool host = harmony::netplay::sessions::IsHosting();
   if (!solo && !host) {
-    harmony::notice::Post("Only the Host can warp the party to the Boss Door.", 3.0);
+    harmony::notice::Post("Only the Host can warp the party to the boss.", 3.0);
     return;
   }
   const int ch = harmony::stage_flow::CurrentStageChapter();
   if (ch < 1 || ch > 11) return;
-  bool ch11_alt = false;
+  bool use_alt = false;
   {
     std::lock_guard lock(E().mutex);
-    ch11_alt = (ch == 11) ? !E().rush.ch11_inside_arena : false;
+    use_alt = !E().rush.warp_into_arena;
   }
-  TriggerBossWarpInternal(ch, ch11_alt, !solo);
+  TriggerBossWarpInternal(ch, use_alt, !solo);
 }
 
 // ================================================================================
@@ -2293,7 +2442,12 @@ void LootTab::Draw() {
     bool dirty = false;
     if (ImGui::Checkbox("Show Loot Feed HUD", &E().loot_feed_enabled)) dirty = true;
     ImGui::SameLine();
-    if (ImGui::Checkbox("Broadcast Rare Pulls to Party", &E().loot_feed_broadcast)) dirty = true;
+    if (ImGui::Checkbox("Share My Pulls with Party", &E().loot_feed_broadcast)) dirty = true;
+    if (ImGui::IsItemHovered()) {
+      ImGui::SetTooltip("Sends every item you pick up (not gold) to your teammates.\n"
+                        "Each player's own Feed Min Rarity decides what pops up on their HUD;\n"
+                        "Loot History always lists everything.");
+    }
 
     ImGui::SetNextItemWidth(170.0f);
     static constexpr const char* kMinRarityLabels[] = {
@@ -2315,6 +2469,70 @@ void LootTab::Draw() {
       E().loot_toasts.push_back(std::move(t));
     }
     if (dirty) SaveExtrasConfigLocked(E());
+  }
+
+  // ---- Loot History (everyone's pulls this session) ----
+  if (ImGui::CollapsingHeader("Loot History (everyone, this session)")) {
+    std::vector<std::string> players;
+    for (const auto& e : E().loot_history) {
+      if (std::find(players.begin(), players.end(), e.player) == players.end()) {
+        players.push_back(e.player);
+      }
+    }
+    ImGui::SetNextItemWidth(170.0f);
+    if (ImGui::BeginCombo("Player##lh_pl",
+                          E().loot_hist_player.empty() ? "All players" : E().loot_hist_player.c_str())) {
+      if (ImGui::Selectable("All players", E().loot_hist_player.empty())) E().loot_hist_player.clear();
+      for (const auto& p : players) {
+        if (ImGui::Selectable(p.c_str(), p == E().loot_hist_player)) E().loot_hist_player = p;
+      }
+      ImGui::EndCombo();
+    }
+    ImGui::SameLine();
+    ImGui::SetNextItemWidth(150.0f);
+    static constexpr const char* kHistRarity[] = {"All (1*+)", "2*+", "3*+", "4*+", "5* only"};
+    int hr = std::clamp(E().loot_hist_min_rarity - 1, 0, 4);
+    if (ImGui::Combo("Min stars##lh_r", &hr, kHistRarity, 5)) E().loot_hist_min_rarity = hr + 1;
+    ImGui::SameLine();
+    if (ImGui::SmallButton("Clear##lh")) E().loot_history.clear();
+    ImGui::TextDisabled("Saved to user_data/loot_history.tsv. Teammates need v3.0.6+ to show up here.");
+
+    const ImGuiTableFlags tf = ImGuiTableFlags_RowBg | ImGuiTableFlags_BordersInnerV |
+                               ImGuiTableFlags_ScrollY | ImGuiTableFlags_SizingStretchProp;
+    if (ImGui::BeginTable("##loot_hist", 5, tf, ImVec2(0.0f, 240.0f))) {
+      ImGui::TableSetupScrollFreeze(0, 1);
+      ImGui::TableSetupColumn("Time", ImGuiTableColumnFlags_WidthFixed, 62.0f);
+      ImGui::TableSetupColumn("Player", ImGuiTableColumnFlags_WidthStretch, 1.0f);
+      ImGui::TableSetupColumn("Ch", ImGuiTableColumnFlags_WidthFixed, 26.0f);
+      ImGui::TableSetupColumn("Item", ImGuiTableColumnFlags_WidthStretch, 1.6f);
+      ImGui::TableSetupColumn("Stars", ImGuiTableColumnFlags_WidthFixed, 46.0f);
+      ImGui::TableHeadersRow();
+      for (auto it = E().loot_history.rbegin(); it != E().loot_history.rend(); ++it) {
+        const auto& e = *it;
+        if (e.rarity < E().loot_hist_min_rarity) continue;
+        if (!E().loot_hist_player.empty() && e.player != E().loot_hist_player) continue;
+        ImGui::TableNextRow();
+        ImGui::TableSetColumnIndex(0);
+        ImGui::TextUnformatted(e.clock.c_str());
+        ImGui::TableSetColumnIndex(1);
+        if (e.is_remote) {
+          ImGui::TextColored(ImVec4(0.65f, 0.90f, 1.0f, 1.0f), "%s", e.player.c_str());
+        } else {
+          ImGui::TextUnformatted(e.player.c_str());
+        }
+        ImGui::TableSetColumnIndex(2);
+        if (e.chapter > 0) ImGui::Text("%d", e.chapter); else ImGui::TextDisabled("-");
+        ImGui::TableSetColumnIndex(3);
+        const ImVec4 col = e.rarity >= 5   ? ImVec4(1.0f, 0.55f, 0.2f, 1.0f)
+                           : e.rarity >= 4 ? ImVec4(0.80f, 0.55f, 1.0f, 1.0f)
+                           : e.rarity >= 3 ? ImVec4(0.45f, 0.75f, 1.0f, 1.0f)
+                                           : ImVec4(0.85f, 0.85f, 0.85f, 1.0f);
+        ImGui::TextColored(col, "%s%s", e.item_name.c_str(), e.is_absorb ? " (absorbed)" : "");
+        ImGui::TableSetColumnIndex(4);
+        ImGui::Text("%d* x%d", e.rarity, e.new_count);
+      }
+      ImGui::EndTable();
+    }
   }
 
   ImGui::Separator();
@@ -3033,23 +3251,24 @@ void BossRushTab::Draw() {
 
       if (!in_stage || is_guest) ImGui::BeginDisabled();
       ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.22f, 0.54f, 0.80f, 1.0f));
-      const char* btn_lbl = solo ? "Warp to Boss Door (Now)" : "Warp Party to Boss Door (P2P)";
+      const char* btn_lbl = solo ? "Warp to Boss (Now)" : "Warp Party to Boss (P2P)";
       if (ImGui::Button(btn_lbl)) {
         do_warp = true;
         warp_ch = ch;
-        warp_alt = (ch == 11) ? !E().rush.ch11_inside_arena : false;
+        warp_alt = !E().rush.warp_into_arena;
       }
       ImGui::PopStyleColor();
       if (!in_stage || is_guest) ImGui::EndDisabled();
 
       ImGui::SameLine();
-      if (ImGui::Checkbox("Ch. 11 Warp Inside Ryukotsuki Arena", &E().rush.ch11_inside_arena)) {
+      if (ImGui::Checkbox("Warp inside the boss arena", &E().rush.warp_into_arena)) {
         SaveExtrasConfigLocked(E());
       }
       if (ImGui::IsItemHovered()) {
         ImGui::SetTooltip(
-            "When ON (default), warping on Ch. 11 puts you inside Ryukotsuki's throne room\n"
-            "immediately without needing to clear the 3 sub-bosses first.");
+            "ON (default): land inside the boss room, next to its entrance.\n"
+            "OFF: stop just outside the boss door.\n"
+            "Used by the warp button, F3 and Boss Rush.");
       }
       if (is_guest) {
         ImGui::TextColored(ImVec4(0.65f, 0.90f, 1.0f, 1.0f),
@@ -3128,7 +3347,7 @@ void BossRushTab::Draw() {
         if (ImGui::SliderInt("End Ch", &r.end_ch, r.start_ch, 11)) {}
 
         bool dirty = false;
-        if (ImGui::Checkbox("Auto-Warp to Boss Door on Stage Start", &r.auto_warp)) dirty = true;
+        if (ImGui::Checkbox("Auto-Warp to the Boss on Stage Start", &r.auto_warp)) dirty = true;
         ImGui::SameLine();
         if (ImGui::Checkbox("Auto-Advance on Boss Clear", &r.auto_advance)) dirty = true;
         if (dirty) SaveExtrasConfigLocked(E());

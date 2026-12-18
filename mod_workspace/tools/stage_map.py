@@ -145,6 +145,55 @@ def suggest_landing(hm: HitMap, rid: int, boss_c, doors):
     return best
 
 
+def pick_spots(hm: HitMap, rid: int, boss_c, doors, prefer_xy):
+    """Return (arena_cell, door_cell) for the doorway closest to prefer_xy.
+
+    arena: standable cell of the boss room 3..12 cells in from the doorway, >= 6 cells from the boss.
+    door:  standable cell of the neighbouring room 2..8 cells outside the same doorway.
+    """
+    if not doors:
+        return None, None
+    px, py = prefer_xy[0] / CELL_W, prefer_xy[1] / CELL_H
+    groups = {}
+    for dx, dy, r2 in doors:
+        groups.setdefault(r2, []).append((dx, dy))
+    ranked = sorted(groups.items(), key=lambda kv: min(abs(c[0] - px) + abs(c[1] - py) for c in kv[1]))
+    for r2, cells in ranked:
+        cx_door = sorted(c[0] for c in cells)[len(cells) // 2]
+        rows = [c[1] for c in cells]
+        mid_y = (min(rows) + max(rows)) // 2
+        bb = hm.bbox(rid)
+        inward = 1 if cx_door <= (bb[0] + bb[2]) // 2 else -1
+        if max(rows) - min(rows) > 8 * (max(c[0] for c in cells) - min(c[0] for c in cells) + 1):
+            pass
+        arena = door = None
+        for step in range(3, 13):
+            for oy in sorted(range(-6, 10), key=abs):
+                cx, cy = cx_door + inward * step, mid_y + oy
+                if hm.at(cx, cy)[0] == rid and hm.standable(cx, cy) and \
+                        not (abs(cx - boss_c[0]) < 6 and abs(cy - boss_c[1]) < 4):
+                    arena = (cx, cy)
+                    break
+            if arena:
+                break
+        for step in range(2, 9):
+            for oy in sorted(range(-6, 10), key=abs):
+                cx, cy = cx_door - inward * step, mid_y + oy
+                if hm.at(cx, cy)[0] == r2 and hm.standable(cx, cy):
+                    door = (cx, cy)
+                    break
+            if door:
+                break
+        if arena:
+            return arena, door
+    return None, None
+
+
+def spot_xy(cell):
+    """World position 16 px above the floor of a standable cell (the old warp table's convention)."""
+    return cell[0] * CELL_W + CELL_W // 2, (cell[1] + 1) * CELL_H - 16
+
+
 def render(hm: HitMap, path: str, marks, crop=None, scale=4):
     from PIL import Image, ImageDraw
     x0, y0, x1, y1 = crop or (0, 0, hm.w - 1, hm.h - 1)
@@ -168,10 +217,12 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--target", default="sandbox")
     ap.add_argument("--png", default=None, help="write one overlay PNG per chapter here")
+    ap.add_argument("--cpp", action="store_true", help="print a kBossWarps-style table")
     a = ap.parse_args()
     game = str(hod_paths.game_dir(a.target))
     user = str(hod_paths.user_root(a.target))
     warps = load_warps()
+    cpp = []
     for ch in range(1, 12):
         st = CHAPTER_STAGE[ch]
         hp = find_file(game, user, f"stage00_{st}_hit.hit2")
@@ -205,10 +256,15 @@ def main():
             kind = "SOLID" if col == SOLID else ("air" if col == 0 else f"shape {col}")
             floor = f"floor {dist} rows below" if dist is not None else "no floor in the collision map"
             print(f"      {tag} ({x:.0f},{y:.0f}): {where}, cell {kind}, {floor}")
-        sug = suggest_landing(hm, rid, bc, doors)
-        if sug:
-            _, cx, cy = sug
-            print(f"      suggested landing: ({cx*CELL_W + CELL_W//2}, {(cy+1)*CELL_H - 1})")
+        arena, door = pick_spots(hm, rid, bc, doors, (wx, wy))
+        sug = (0,) + arena if arena else None
+        if arena:
+            ax2, ay2 = spot_xy(arena)
+            dx2, dy2 = spot_xy(door) if door else (ax2, ay2)
+            print(f"      arena spot: ({ax2}, {ay2})   door spot: ({dx2}, {dy2})")
+            cpp.append((ch, name, ax2, ay2, dx2, dy2))
+        else:
+            cpp.append((ch, name, wx, wy, ax, ay))
         near = [(n, x, y) for n, x, y in objs if hm.at(*hm.cell(x, y))[0] == rid
                 and n not in ("candle", "candleDlc", "gearobj")]
         if near:
@@ -219,9 +275,16 @@ def main():
             crop = (max(0, bb[0] - pad), max(0, bb[1] - pad), min(hm.w - 1, bb[2] + pad),
                     min(hm.h - 1, bb[3] + pad))
             pts = [(boss[0], boss[1], (255, 0, 0)), (wx, wy, (0, 140, 255)), (ax, ay, (0, 255, 255))]
-            if sug:
-                pts.append((sug[1] * CELL_W + 16, (sug[2] + 1) * CELL_H - 1, (0, 255, 0)))
+            if arena:
+                pts.append(spot_xy(arena) + ((0, 255, 0),))
+            if door:
+                pts.append(spot_xy(door) + ((255, 255, 0),))
             render(hm, os.path.join(a.png, f"ch{ch:02d}_boss.png"), {"room": rid, "points": pts}, crop)
+
+    if a.cpp:
+        print("\n// arena (x, y), boss door (alt_x, alt_y)")
+        for ch, name, x, y, dx, dy in cpp:
+            print(f'    {{"{name}", {x:.1f}f, {y:.1f}f, {dx:.1f}f, {dy:.1f}f, ...}},  // Ch{ch}')
 
 
 if __name__ == "__main__":

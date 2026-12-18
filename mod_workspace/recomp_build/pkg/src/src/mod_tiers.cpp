@@ -42,6 +42,7 @@
 #include <rex/ui/windowed_app_context.h>
 
 #include "mod_extras.h"
+#include "stage_flow.h"
 #include "netplay/netplay.h"
 #include "netplay/online.h"
 #include "netplay/sessions.h"
@@ -102,7 +103,7 @@ constexpr uint32_t kSaveManagerIsHardOff = 4036;
 constexpr uint32_t kSaveManagerIsSurvivalOff = 4040;
 constexpr uint32_t kSaveManagerBufferOff = 4120;
 
-constexpr const char* kCurrentModVersion = "3.0.5";
+constexpr const char* kCurrentModVersion = "3.0.6";
 
 struct PatchNotesData {
   std::string version;
@@ -576,6 +577,23 @@ std::string MaybeRedirectHardStage(const std::string& orig_path, bool is_file_op
   }
   if (should_sync) {
     harmony::netplay::sessions::SyncHostTierBeforeStageLoad();
+  }
+
+  if (is_file_open) {
+    // Boss Rush guest: the host set chapter/difficulty in its own memory only, so make sure this
+    // guest loads the same difficulty before the stage picks its Normal or Hard data.
+    int rush_ch = 0;
+    bool rush_hard = false;
+    if (harmony::stage_flow::GuestRushTarget(&rush_ch, &rush_hard) && rush_ch == chapter &&
+        ReadInGameIsHard() != rush_hard) {
+      if (auto* mem = REX_KERNEL_MEMORY()) {
+        if (auto* sm = mem->TranslateVirtual<uint8_t*>(kSaveManagerTu2Addr)) {
+          sm[kSaveManagerIsHardOff] = rush_hard ? 1u : 0u;
+          REXLOG_INFO("[mod] Boss Rush: set Chapter {} to the host's {} before loading", chapter,
+                      rush_hard ? "Hard" : "Normal");
+        }
+      }
+    }
   }
 
   const HardTier tier = EffectiveTier();

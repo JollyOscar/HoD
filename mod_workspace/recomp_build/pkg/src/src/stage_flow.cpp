@@ -81,7 +81,7 @@ struct StageFlowPacket {
   uint8_t stage_idx;
   uint8_t is_hard;
   uint32_t seq_id;
-  uint32_t flags;  // bit 0: save_pickups_on_return
+  uint32_t flags;  // bit 0: save_pickups_on_return, bit 1: Boss Rush (chapter/difficulty override)
   uint64_t session_id;
 };
 #pragma pack(pop)
@@ -239,6 +239,16 @@ struct State {
   int target_chapter = 0;
   bool target_is_hard = false;
   bool override_chapter_in_lobby = false;  // v3 Boss Rush: rewrite chapter/diff in Lobby/Solo Prep
+  // Guest side of a Boss Rush advance: the host's chapter/difficulty, kept until the stage starts
+  // (ResetTransitionLocked runs before the stage files load, so it can't live in the fields above).
+  int rush_guest_ch = 0;
+  bool rush_guest_hard = false;
+  Clock::time_point rush_guest_at{};
+  // Guest auto-ready attempts for the current seq_id (rate-limited, capped).
+  int guest_ready_tries = 0;
+  Clock::time_point guest_ready_last_try{};
+  // Host: how often the host's own Ready was re-pressed after flipping back off.
+  int host_reready_count = 0;
   bool pending_stage_abort = false;     // Waiting for sub_8247C050 to inject reason=0
   bool auto_exit_results = false;       // Advance/skip Page 38 Results automatically
   bool save_before_lobby = true;        // True = native SaveTask; False = skip Results (only when stage_result==0)
@@ -341,7 +351,7 @@ StageFlowPacket MakeHostPacketLocked(const State& s, PktType type) {
   pkt.stage_idx = static_cast<uint8_t>(std::clamp(s.target_chapter, 0, 255));
   pkt.is_hard = s.target_is_hard ? 1u : 0u;
   pkt.seq_id = s.seq_id;
-  pkt.flags = s.save_before_lobby ? 1u : 0u;
+  pkt.flags = (s.save_before_lobby ? 1u : 0u) | (s.override_chapter_in_lobby ? 2u : 0u);
   pkt.session_id = harmony::netplay::sessions::CurrentSessionId();
   return pkt;
 }
@@ -598,6 +608,16 @@ void OnNetPacket(uint32_t src_vip, uint16_t /*src_port*/, const uint8_t* data, s
       S().auto_exit_results = true;
       S().passed_results_or_lobby = false;
       S().guest_auto_readied_seq = 0u;
+      S().guest_ready_tries = 0;
+      const bool is_rush = (pkt.flags & 2u) != 0u && pkt.type == kPktQuickFarmReplay;
+      S().override_chapter_in_lobby = is_rush;
+      if (is_rush) {
+        S().rush_guest_ch = S().target_chapter;
+        S().rush_guest_hard = S().target_is_hard;
+        S().rush_guest_at = now;
+        REXLOG_INFO("[stage_flow] Boss Rush: host is moving the party to Chapter {} on {}",
+                    S().target_chapter, S().target_is_hard ? "Hard" : "Normal");
+      }
 
       const std::string ch_label = FormatChapterDifficulty(S().target_chapter, S().target_is_hard);
 
@@ -615,7 +635,8 @@ void OnNetPacket(uint32_t src_vip, uint16_t /*src_port*/, const uint8_t* data, s
         S().mode = FlowMode::kQuickFarmReplay;
         S().save_before_lobby = true;  // ALWAYS run native Auto-Save on Boss Clear!
         S().relaunch_after_lobby = true;
-        toast = "Host started Quick Farm! Auto-saving loot & replaying " + ch_label + "...";
+        toast = is_rush ? "Boss Rush: saving loot and moving on to " + ch_label + "..."
+                        : "Host started Quick Farm! Auto-saving loot & replaying " + ch_label + "...";
       }
       should_show_hud = true;
     }
@@ -977,6 +998,18 @@ bool CurrentStageIsHard() {
   return S().stage_is_hard;
 }
 
+bool GuestRushTarget(int* chapter, bool* is_hard) {
+  std::lock_guard lock(S().mutex);
+  if (S().rush_guest_ch < 1 || S().rush_guest_ch > 11) return false;
+  if (std::chrono::duration<double>(Clock::now() - S().rush_guest_at).count() > 90.0) {
+    S().rush_guest_ch = 0;
+    return false;
+  }
+  if (chapter) *chapter = S().rush_guest_ch;
+  if (is_hard) *is_hard = S().rush_guest_hard;
+  return true;
+}
+
 bool CurrentStageIsSolo() {
   std::lock_guard lock(S().mutex);
   return S().stage_is_solo;
@@ -1306,6 +1339,7 @@ REX_HOOK_RAW(sub_82479998) {
     }
 
     bool should_clear_chests = false;
+    std::string rush_mismatch_toast;
     int lifecycle_ev = 0;  // 1=entered gameplay, 2=boss clear, 3=teardown/fail
     {
       std::lock_guard lock(S().mutex);
@@ -1338,6 +1372,19 @@ REX_HOOK_RAW(sub_82479998) {
       } else if (st == 11) {
         if (!S().was_in_stage_gameplay) {
           lifecycle_ev = 1;
+          REXLOG_INFO("[stage_flow] Stage started: Chapter {} on {} ({})", ch,
+                      is_hard ? "Hard" : "Normal", is_solo ? "solo" : "co-op");
+          if (S().rush_guest_ch != 0) {
+            if (S().rush_guest_ch == ch && S().rush_guest_hard != is_hard) {
+              REXLOG_WARN("[stage_flow] Boss Rush mismatch: host asked for {}, this stage loaded {}",
+                          S().rush_guest_hard ? "Hard" : "Normal", is_hard ? "Hard" : "Normal");
+              rush_mismatch_toast = std::string("Boss Rush: the host picked ") +
+                                    (S().rush_guest_hard ? "Hard" : "Normal") +
+                                    " but this stage loaded as " + (is_hard ? "Hard" : "Normal") +
+                                    ". Your difficulty differs from the host's.";
+            }
+            S().rush_guest_ch = 0;
+          }
           if (S().mode != FlowMode::kIdle && !S().pending_stage_abort &&
               S().passed_results_or_lobby) {
             ResetTransitionLocked(S());
@@ -1363,6 +1410,7 @@ REX_HOOK_RAW(sub_82479998) {
     if (should_clear_chests) {
       harmony::mod_tiers::ClearTransientChestState();
     }
+    if (!rush_mismatch_toast.empty()) harmony::notice::Post(std::move(rush_mismatch_toast), 9.0);
     if (lifecycle_ev != 0) {
       harmony::extras::OnStageLifecycleEvent(lifecycle_ev, ch, is_hard, end_reason);
     }
@@ -1607,6 +1655,7 @@ REX_HOOK_RAW(sub_824077B8) {
       S().host_lobby_ready_sent = false;
       S().host_lobby_launched = false;
       S().last_host_launch_try = {};
+      S().host_reready_count = 0;
       S().results_active_prev = false;
       S().guest_lobby_active_prev = false;
       S().solo_prep_active_prev = false;
@@ -1648,6 +1697,13 @@ REX_HOOK_RAW(sub_824077B8) {
         watchdog_toast = "Auto-replay paused in Lobby - press Start when all players are ready.";
       } else if (S().host_lobby_frames >= 12 && modal_state == 0u && !S().host_lobby_launched) {
         if (host_ready == 0u) {
+          if (can_ready != 0u && S().host_lobby_ready_sent && S().host_reready_count < 2) {
+            // Our Ready flipped back off (a launch press landed on the Ready toggle): ready again.
+            S().host_lobby_ready_sent = false;
+            S().host_reready_count++;
+            REXLOG_INFO("[stage_flow] Host Ready flipped off in Lobby; readying again ({}/2)",
+                        S().host_reready_count);
+          }
           if (can_ready != 0u && !S().host_lobby_ready_sent) {
             synth_ready_a = true;
           }
@@ -1675,8 +1731,8 @@ REX_HOOK_RAW(sub_824077B8) {
             const double since_ack =
                 std::chrono::duration<double>(now - S().all_guests_acked_at).count();
             ready_to_launch = (since_ack >= 0.30);
-          } else if (in_lobby_sec >= 4.5) {
-            // Fallback in case a room peer isn't actually in our XSession.
+          } else if (in_lobby_sec >= 8.0) {
+            // Fallback in case a room peer isn't actually in our XSession (logged once below).
             ready_to_launch = true;
           }
 
@@ -1753,6 +1809,9 @@ REX_HOOK_RAW(sub_82405AD0) {
   uint32_t ack_host_vip = 0u;
   StageFlowPacket ack_pkt{};
   bool should_show_hud = false;
+  int apply_rush_ch = 0;
+  bool apply_rush_hard = false;
+  bool log_ready_giveup = false;
 
   {
     std::lock_guard lock(S().mutex);
@@ -1780,12 +1839,31 @@ REX_HOOK_RAW(sub_82405AD0) {
       should_show_hud = true;
       const double in_lobby_sec =
           std::chrono::duration<double>(now - S().entered_guest_lobby_at).count();
+      if (S().override_chapter_in_lobby && S().target_chapter >= 1 && S().target_chapter <= 11 &&
+          S().guest_lobby_frames >= 2) {
+        // Boss Rush: the host rewrote chapter/difficulty in its own memory only; match it here.
+        apply_rush_ch = S().target_chapter;
+        apply_rush_hard = S().target_is_hard;
+      }
       if (in_lobby_sec >= 15.0) {
         ResetTransitionLocked(S());
       } else if (S().guest_lobby_frames >= 10 && modal_state == 0u) {
         if (is_ready == 0u && S().guest_auto_readied_seq != S().seq_id) {
           // Auto-ready ONCE per seq_id (if guest manually presses B to un-ready, we respect it!).
-          synth_ready_a = true;
+          // One press per 0.5 s and at most 4, so a press the lobby ignores never turns into A
+          // being held down every frame.
+          const double since_try =
+              (S().guest_ready_last_try == Clock::time_point{})
+                  ? 999.0
+                  : std::chrono::duration<double>(now - S().guest_ready_last_try).count();
+          if (S().guest_ready_tries < 4 && since_try >= 0.5) {
+            synth_ready_a = true;
+            S().guest_ready_tries++;
+            S().guest_ready_last_try = now;
+          } else if (S().guest_ready_tries >= 4) {
+            S().guest_auto_readied_seq = S().seq_id;  // stop trying; the player can ready manually
+            log_ready_giveup = true;
+          }
         } else if (is_ready != 0u) {
           const double since_ack =
               (S().last_guest_ack_sent == Clock::time_point{})
@@ -1807,6 +1885,28 @@ REX_HOOK_RAW(sub_82405AD0) {
   }
 
   if (should_show_hud) EnsureHudVisible();
+  if (log_ready_giveup) {
+    REXLOG_WARN("[stage_flow] Guest auto-ready did not register after 4 presses; press A to ready");
+    harmony::notice::Post("Auto-ready didn't take. Press A to ready up.", 5.0);
+  }
+  if (apply_rush_ch >= 1 && apply_rush_ch <= 11) {
+    const uint32_t lobby_net = ReadGuestU32(base, kSaveManagerAddr + 19228u);
+    const PPCContext saved_ctx = ctx;
+    ctx.r3.u64 = static_cast<uint64_t>(apply_rush_ch);
+    __imp__sub_825926B0(ctx, base);
+    const int32_t sidx = ctx.r3.s32;
+    ctx = saved_ctx;
+    if (sidx >= 0) {
+      WriteGuestU8(base, kSaveManagerAddr + kSaveMgrStageIdxOff, static_cast<uint8_t>(sidx));
+      WriteGuestU8(base, kSaveManagerAddr + 18196u, static_cast<uint8_t>(apply_rush_ch));
+      WriteGuestU8(base, kSaveManagerAddr + kSaveMgrIsHardOff, apply_rush_hard ? 1u : 0u);
+      if (IsValidGuestPtr(lobby_net)) {
+        WriteGuestU32(base, lobby_net + 200u, static_cast<uint32_t>(sidx));
+        WriteGuestU8(base, lobby_net + 2356u, static_cast<uint8_t>(apply_rush_ch));
+        WriteGuestU8(base, lobby_net + 2353u, apply_rush_hard ? 2u : 1u);
+      }
+    }
+  }
   if (send_ack) {
     if (ack_host_vip != 0u) {
       SendPacketTo(ack_host_vip, ack_pkt);
