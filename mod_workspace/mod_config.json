@@ -1,7 +1,11 @@
 {
   "mod_name": "Castlevania: Harmony of Despair - Custom Expansion Mod",
-  "mod_version": "3.0.9",
+  "mod_version": "3.0.10",
   "changelog": [
+    "BALANCE (v3.0.10): Every character's stats are vanilla again. Older versions buffed fixed weapons (Vampire Killer, Belnades Staff, Doves, Pulse Blade, Confodere, Alucard Shield), Alucard's Dark Magic, Yoko's Spirits, Maria's Beasts, Shanoa's Glyphs, all subweapons, Martial Arts and 14 Soma souls. All of that is removed: damage, HP, MP, DEF and MP costs are the original game's.",
+    "BALANCE (v3.0.10): Charlotte's spells cost their vanilla MP again (damage, Heal and the Book of Binding were already vanilla since v3.0.5).",
+    "BALANCE (v3.0.10): Host extras that changed stats are off by default: Bonus MP Recovery (was +1), Underdog Speed for Yoko/Simon/Fuma (was +10%), Shanoa Glyph Fluidity and Jonathan's extra 2x mastery. Your settings are reset to these once; the host can still turn them on in F6 > Expansion.",
+    "BALANCE (v3.0.10): Mastery XP default is 5x (was 7x). The only character changes left are the dive kicks and faster mastery XP; the +1/+2 gear drops are unchanged.",
     "FIX (v3.0.9): The F9 patch notes showed the old v3.0.0 list unless you had just updated, and an update could list every release at once. The card now shows this version's notes, from the release itself.",
     "FIX (v3.0.9): The README in the mod pack listed v2.4, old chest timings and no hotkeys. It now matches the current mod and has a hotkey table.",
     "FIX (v3.0.8): Chest dupe texts said 'press Up'. Chests open with the game's normal open button (RT / R2, left-click on keyboard and mouse); the mod never changed any controls.",
@@ -53,7 +57,7 @@
     "enabled": true
   },
   "character_tlc": {
-    "enabled": true
+    "enabled": false
   },
   "updater": {
     "feed_url": "https://github.com/JollyOscar/HoD/releases/latest/download",

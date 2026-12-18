@@ -47,11 +47,11 @@ WORKSPACE = MOD_ROOT / "mod_workspace"
 if str(WORKSPACE) not in sys.path:
     sys.path.insert(0, str(WORKSPACE))
 
-from patchers.characters import apply_character_buffs
+from patchers.characters import CHARACTER_TABLE_FILES, apply_character_buffs
 from patchers.charlotte import apply_charlotte_buffs
 from patchers.difficulty import DIFFICULTY_PRESETS, patch_stage_difficulty
 from patchers.drops import STAGE_CHAPTER, patch_enemy_params, patch_stage_drops
-from patchers.gear import CUSTOM_GUARDS, CUSTOM_WEAPONS, apply_custom_gear_tables, wire_custom_gear_drops
+from patchers.gear import CUSTOM_GUARDS, CUSTOM_WEAPONS, DLC04_HASH, apply_custom_gear_tables, wire_custom_gear_drops
 from patchers.ssd_editor import SsdFile
 import hod_paths
 
@@ -284,12 +284,17 @@ def build_mod(cfg: dict) -> dict:
         f"Built unified 4-tier expansion mod v{report['mod_version']}: "
         f"+{report['custom_gear'].get('weapons_added', 0)} weapons, "
         f"+{report['custom_gear'].get('guards_added', 0)} armor/accessories, "
-        f"Charlotte book+{report['charlotte_buffs'].get('spells_patched', 0)} spells, "
-        f"All-Char TLC ({ct.get('fixed_weapons_patched', 0)} weapons/shield, "
-        f"{ct.get('dark_magic_patched', 0)} DKMG, {ct.get('yoko_spirits_patched', 0)} SPRT, "
-        f"{ct.get('maria_beasts_patched', 0)} BST4, {ct.get('shanoa_glyphs_patched', 0)} GLYP, "
-        f"{ct.get('subweapons_patched', 0)} SWPN, {ct.get('martial_arts_patched', 0)} MART, "
-        f"{ct.get('soma_souls_patched', 0)} SOUL), "
+        f"Charlotte book + {report['charlotte_buffs'].get('spells_patched', 0)} spells checked vanilla, "
+        + (
+            f"All-Char TLC ({ct.get('fixed_weapons_patched', 0)} weapons/shield, "
+            f"{ct.get('dark_magic_patched', 0)} DKMG, {ct.get('yoko_spirits_patched', 0)} SPRT, "
+            f"{ct.get('maria_beasts_patched', 0)} BST4, {ct.get('shanoa_glyphs_patched', 0)} GLYP, "
+            f"{ct.get('subweapons_patched', 0)} SWPN, {ct.get('martial_arts_patched', 0)} MART, "
+            f"{ct.get('soma_souls_patched', 0)} SOUL), "
+            if ct.get("enabled")
+            else f"character tables vanilla ({ct.get('vanilla_tables_written', 0)} written), "
+        )
+        + 
         f"{total_stage_files} stage files (11 Normal + 11 Hard + 11 Hard+ + 11 Legend), "
         f"{len(report['enemy_tables'])} enemy tables."
     )
@@ -678,7 +683,7 @@ Open **F6 → Expansion** anytime (or press **F8** to toggle the HUD badge) to c
 
 ### Organized Host QoL Sliders (**F6 → Expansion**, automatically synced to all Guests!)
 - **Progression & Economy (Host):**
-  - **Skill / Spell Mastery XP (`1×–10×`, default `7×`):** Jonathan, Julius, Richter, Simon, Maria, Yoko, Shanoa & Getsu Fuma.
+  - **Skill / Spell Mastery XP (`1×–10×`, default `5×`):** Jonathan, Julius, Richter, Simon, Maria, Yoko, Shanoa & Getsu Fuma.
   - **Gold Earned Multiplier (`1×–10×`, default `2×`):** Multiplies in-stage coin/gold bag/chest gold drops (helps shop buys & `Miser Ring` 10M cap without altering shop prices).
   - **Bonus Luck (`+0` to `+50`, default `Off`):** Global flat Luck boost for all 11 characters (chests, enemy drops, absorb & crits).
 - **Spell, Glyph & Soul Farming (Host):**
@@ -686,7 +691,7 @@ Open **F6 → Expansion** anytime (or press **F8** to toggle the HUD badge) to c
   - **Shanoa Glyph Absorb (`1×–5×`, default `2×` + `100%` toggle):** Multiplies Shanoa's enemy glyph absorb rate on top of vanilla.
   - **Soma Mob Soul Boost (`+0..+3`, default `Off`):** Virtual Soul Eater Ring stacks on enemy kills (stacks on top of the mod's 5–10% base mob soul rates).
 - **Combat & Mobility QoL (Host):**
-  - **Bonus MP Recovery (`+0..+5` tiers, default `+1`):** Built-in MP recovery boost for all 11 characters (`+1` = Sage Ring, `+2` = Chaos Ring, `+3` = Bishamon Raiment).
+  - **Bonus MP Recovery (`+0..+5` tiers, default `Off`):** Optional MP recovery boost for all 11 characters (`+1` = Sage Ring, `+2` = Chaos Ring, `+3` = Bishamon Raiment).
   - **Bonus Move Speed (`+0%..+35%`, default `Off`):** Smooth movement boost for all 11 characters (stacks with boots up to `+85%` cap).
   - **Charlotte Dive Kick (`ON` by default):** Enables Charlotte's native Jump Kick (`Down + Jump` after Double Jump) with straight-down & diagonal dive kicks, enemy/teammate bounce combos, Corner Boosts, and Acceleration Glitch!
 - **Tech & Glitch Consistency (Host):**
@@ -694,9 +699,7 @@ Open **F6 → Expansion** anytime (or press **F8** to toggle the HUD badge) to c
   - **Co-op Boss Chest Sync (`Off / Classic 500ms [Default] / Generous 1000ms`):** Same rule for the boss (gold) chest: the whole party gets one drop per player who opened it in time.
   - **High-FPS Tech Consistency (`Off / Classic 60 FPS Feel [Default] / 30 FPS Glitch Feel`):** Keeps BDC, Ledge Cancels, Landing Cancels, Corner Boosts, Acceleration Glitch, and Jump Apex height consistent at 90/120/144/240+ FPS.
   - **Smart `F7` 30-FPS Glitch Toggle:** Toggles 30 FPS for console frame-drop skips and remembers/restores your previous FPS limit (`90/120/144/Unlocked/60`) when pressed again.
-- **All-11-Character Endgame TLC:**
-  - **Fixed Weapons & Shields:** `Vampire Killer` (Jon/Jul/Ric `8→86`, Simon `14→88`), `Belnades Staff` (`8→84`), `Doves` (`6→64`), `Pulse Blade` (`12→72`), `Confodere` (`6→54`), plus `Alucard Shield` (`+10 DEF / +3 STR/INT/MND`).
-  - **Character Skill & Spell Tables:** All 26 Charlotte `LERN` spells (vanilla damage & Heal, cheaper MP), all 5 Alucard Dark Magic spells, all 3 Yoko Spirits, all 4 Maria Attacking Beasts, all 7 Shanoa Combat Glyphs, all 20 Whip/Fuma Subweapons, 9 Martial Arts, and 14 iconic underused/high-MP Soma Souls rebalanced for Hard+/Legend, plus character-filtered chest drops across Chapters 1–11!
+- **Character stats are vanilla:** every character's weapons, spells, subweapons, glyphs, souls, martial arts, HP, MP and DEF are the original game's. The only character changes are the dive kicks and the faster mastery XP above. Optional host extras (Bonus MP/Move Speed, Underdog Speed, Shanoa Glyph Fluidity, Jonathan Mastery Boost) are off by default.
 - **Free Play Toggle:** Check **"Free Play (Unlock Hard Mode, All Chapters & All Tiers)"** to unlock Hard Mode + Chapters 1–11 immediately without modifying your save.
 
 
@@ -734,7 +737,7 @@ Open **F6 → Expansion** anytime (or press **F8** to toggle the HUD badge) to c
 3. Paste the path to your copied modded folder when prompted.
    - Backs up your original `harmonyrecomp.exe` and modified data files into `vanilla_backup_before_mod\\`.
    - Clones unpacked DLCs + save into an isolated `user_data\\` folder if needed.
-   - Installs the 4-tier `harmonyrecomp.exe`, all 44 stage files, custom gear/TXRCs, all-character TLC tables, and `EnemyParam*.dat`.
+   - Installs the 4-tier `harmonyrecomp.exe`, all 44 stage files, custom gear/TXRCs, vanilla character tables (replacing buffed ones from older versions), and `EnemyParam*.dat`.
    - Clears any stale vanilla paths from the copied `harmonyrecomp.toml`, creates **`launch_modded.bat`**, and verifies every file's SHA-256 checksum!
 4. Confirm the installer prints **`Sync Hash: {pack_hash_short}`**.
 5. **Always launch modded play with `launch_modded.bat`!**
@@ -827,6 +830,16 @@ def package_mod(
     return _write_update_feed(pack_files, manifest_json, report, out_zip, update_ps1_text)
 
 
+# Tables that older releases shipped with changed character stats and that are vanilla again.
+# They ship anyway (as vanilla bytes) so updates overwrite the old copies friends still have:
+# the updater only writes files listed in the manifest.
+RETIRED_MOD_FILES = set(CHARACTER_TABLE_FILES) | {
+    "base_data/player/weaponset.dat",
+    "base_data/player/learningset.dat",
+    f"dlc_data/{DLC04_HASH}/data/item/learningset_dlc04.dat",
+}
+
+
 def collect_pack_files(include_exe: bool = True) -> List[Tuple[Path, str, str]]:
     """Every file the mod changes or adds in the bound target, as (path, archive key, sha256)."""
     pack_files: List[Tuple[Path, str, str]] = []
@@ -838,7 +851,8 @@ def collect_pack_files(include_exe: bool = True) -> List[Tuple[Path, str, str]]:
         van = VANILLA_BASE / rel
         is_new_tier = cur.name.endswith("_set_hardplus.dat") or cur.name.endswith("_set_legend.dat")
         is_mod_asset = bool(rel.parts) and rel.parts[0] == "hrmod"  # v3 loot catalog etc.
-        if is_new_tier or is_mod_asset:
+        is_retired = (Path("base_data") / rel).as_posix() in RETIRED_MOD_FILES
+        if is_new_tier or is_mod_asset or is_retired:
             cur_b = cur.read_bytes()
             arc = (Path("base_data") / rel).as_posix()
             pack_files.append((cur, arc, _sha256_bytes(cur_b)))
@@ -854,7 +868,8 @@ def collect_pack_files(include_exe: bool = True) -> List[Tuple[Path, str, str]]:
         rel = cur.relative_to(USER_DLC)
         van = VANILLA_DLC / rel
         is_new_tier = cur.name.endswith("_set_hardplus.dat") or cur.name.endswith("_set_legend.dat")
-        if is_new_tier:
+        is_retired = (Path("dlc_data") / rel).as_posix() in RETIRED_MOD_FILES
+        if is_new_tier or is_retired:
             cur_b = cur.read_bytes()
             arc = (Path("dlc_data") / rel).as_posix()
             pack_files.append((cur, arc, _sha256_bytes(cur_b)))

@@ -39,7 +39,7 @@ struct ModSettings {
   HardTier tier = HardTier::kHard;
 
   // Progression & Economy (Host-synced)
-  int mastery_exp_mult = 7;              // 1..10x (default 7x)
+  int mastery_exp_mult = 5;              // 1..10x (default 5x)
   int gold_mult = 2;                     // 1..10x in-stage gold drops (default 2x)
   int bonus_luck = 0;                    // 0..50 global LCK bonus (default +0)
 
@@ -52,13 +52,13 @@ struct ModSettings {
   int soma_soul_bonus = 0;               // 0..3 virtual Soul Eater Ring stacks (default +0)
 
   // Combat & Mobility QoL (Host-synced)
-  int bonus_mp_regen = 1;                // 0..5 virtual MP regen tiers (default +1 = Sage Ring)
+  int bonus_mp_regen = 0;                // 0..5 virtual MP regen tiers (default +0 = vanilla)
   int bonus_move_speed = 0;              // 0..35% move speed bonus, capped at 85 total (default +0%)
   bool charlotte_dive_kick = true;       // Enable Charlotte's Down+Jump dive kick after double jump
   bool yoko_dive_kick = true;            // v3: Enable Yoko's Down+Jump dive kick after double jump
-  int underdog_speed = 10;               // v3: 0..30% extra move speed for Yoko, Simon & Getsu Fuma
-  bool shanoa_glyph_fluidity = true;     // v3: Shanoa +2 MP recovery & -35% glyph MP cost
-  bool jonathan_mastery_boost = true;    // v3: Jonathan extra 2x subweapon mastery XP boost
+  int underdog_speed = 0;                // v3: 0..30% extra move speed for Yoko, Simon & Getsu Fuma (default off)
+  bool shanoa_glyph_fluidity = false;    // v3: Shanoa +2 MP recovery & -35% glyph MP cost (default off)
+  bool jonathan_mastery_boost = false;   // v3: Jonathan extra 2x subweapon mastery XP boost (default off)
   bool infinite_mana = false;            // Host-synced Infinite MP for all 11 characters (default OFF)
   bool god_mode = false;                 // Host-synced Invincibility + status/crush immunity (default OFF)
 
