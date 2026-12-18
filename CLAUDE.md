@@ -67,13 +67,13 @@ installs.bat status --verify                                    # both installs,
 publish_update.bat                                              # ship: only works for a launched sandbox build
 ```
 The data build is deterministic: the same source + `mod_config.json` always reproduces the same sync hash
-(v3.0.7 = `2B7B4185B3D8`). `hrmod/mod_version.txt` changes every release so updaters always fetch the data patch,
+(v3.0.8 = `E77829B97384`). `hrmod/mod_version.txt` changes every release so updaters always fetch the data patch,
 which carries the newest `update_mod.ps1`.
 A smoke test only proves startup. In-game behavior needs real play (computer-use screenshots of the running game, or the user).
 Logs: `<install>/game/logs/harmonyrecomp_NNN.log` (line 4 shows which `User data:` root is in use).
 
 ## Status (as of 2026-12-17)
-- Live release **v3.0.7** (pack hash `2B7B4185B3D8`; uniHoD-style chest dupe: everyone who presses open within window + 0.4 s ping counts and the whole party gets one drop per in-time presser, blue chests shared in Classic/Generous; F1 cycles the loot feed player; lobby Party Loot panel; before that v3.0.6: Boss warps inside every boss room (checked with tools/stage_map.py) + post-warp check, guests apply the host's Boss Rush chapter/Hard, capped auto-ready, Loot History + all pulls shared; before that v3.0.5: host-synced Free Play (TIER wire v8), Charlotte back to vanilla damage/Heal, lower soul rates, 0.5/1 s chest windows; .COL colors are B,G,R (palette fix); palette editor follows the outfit in your save + Part row; before that v3.0.1 installer/DLC repair + missing-DLC-package recovery + reworked Color Palettes with live sprite preview, extras wire v2). v3 features were built from static analysis and passed only 9-second
+- Live release **v3.0.8** (pack hash `E77829B97384`; chest texts name the real open button RT/R2, before that v3.0.7: uniHoD-style chest dupe: everyone who presses open within window + 0.4 s ping counts and the whole party gets one drop per in-time presser, blue chests shared in Classic/Generous; F1 cycles the loot feed player; lobby Party Loot panel; before that v3.0.6: Boss warps inside every boss room (checked with tools/stage_map.py) + post-warp check, guests apply the host's Boss Rush chapter/Hard, capped auto-ready, Loot History + all pulls shared; before that v3.0.5: host-synced Free Play (TIER wire v8), Charlotte back to vanilla damage/Heal, lower soul rates, 0.5/1 s chest windows; .COL colors are B,G,R (palette fix); palette editor follows the outfit in your save + Part row; before that v3.0.1 installer/DLC repair + missing-DLC-package recovery + reworked Color Palettes with live sprite preview, extras wire v2). v3 features were built from static analysis and passed only 9-second
   launch smoke tests; the last real play session in the logs is v2.7.0. **Treat all v3 features as untested in-game.**
 - Past bugs friends hit (fixed in 2.x, regressions possible): Charlotte dive kick not damaging / crashing / removing everyone's
   double jump, broken enemy animations, jukebox crash when a friend adds custom music, freeze opening the music folder,

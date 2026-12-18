@@ -103,7 +103,7 @@ constexpr uint32_t kSaveManagerIsHardOff = 4036;
 constexpr uint32_t kSaveManagerIsSurvivalOff = 4040;
 constexpr uint32_t kSaveManagerBufferOff = 4120;
 
-constexpr const char* kCurrentModVersion = "3.0.7";
+constexpr const char* kCurrentModVersion = "3.0.8";
 
 struct PatchNotesData {
   std::string version;
@@ -2636,12 +2636,12 @@ void ModTierTab::Draw() {
       }
       if (ImGui::IsItemHovered()) {
         ImGui::SetTooltip(
-            "Boss Chest (Gold Chest) dupe: when several players press Up on it within the\n"
+            "Boss Chest (Gold Chest) dupe: when several players open it (RT / R2) within the\n"
             "window, the whole party gets one drop per player who pressed in time,\n"
             "wherever they are on the map. Ping is allowed for on top.\n"
             "  Off (Vanilla): standard 1 Boss Chest drop for whoever opens it.\n"
-            "  Classic (500ms Sync) [Default]: press Up together within half a second for multi-loot!\n"
-            "  Generous (1000ms Sync): press Up within a second of each other.\n"
+            "  Classic (500ms Sync) [Default]: open it within half a second of each other.\n"
+            "  Generous (1000ms Sync): open it within a second of each other.\n"
             "(2 in time = 2 drops each, 3 = 3 each, up to 6. Solo = normal 1 drop.)");
       }
 
@@ -3377,7 +3377,7 @@ REX_HOOK_RAW(sub_823A9B20) {
           entry.remote_open_count = std::min(entry.remote_open_count + 1, 5);
           REXLOG_INFO("[mod] Chest sync: teammate opened the boss chest (+{} ms after the first press)",
                       since_ms);
-          return;  // Defer so local player also has the sync window to press Up!
+          return;  // Defer so the local player also gets the sync window to open it.
         }
         // Already opened locally (or remote open committed); still count peers arriving in window!
         if (!entry.committed_bonus && since_ms <= window_ms + kChestSyncLatencyMs) {
@@ -3642,7 +3642,7 @@ REX_HOOK_RAW(sub_823A8F78) {
                             5.5);
     } else if (sync_local && sync_total <= 1 && harmony::netplay::online::Connected()) {
       harmony::notice::Post(std::string(sync_type == 4u ? "Boss Chest" : "Chest") +
-                                ": only you opened it. Press Up on it together (within " +
+                                ": only you opened it. Open it together (RT / R2, within " +
                                 (sync_window_ms >= 1000 ? "1" : "0.5") + " s) for extra drops.",
                             5.0);
     }
