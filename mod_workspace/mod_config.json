@@ -1,7 +1,11 @@
 {
   "mod_name": "Castlevania: Harmony of Despair - Custom Expansion Mod",
-  "mod_version": "3.0.6",
+  "mod_version": "3.0.7",
   "changelog": [
+    "FIX (v3.0.7): Chest dupe works like uniHoD. Everyone who presses open on a chest within the window (0.5 s Classic / 1 s Generous, plus 0.4 s for ping) counts, and the whole party gets one drop per player who pressed in time: 3 in time = 3 drops each. Teammates who were elsewhere on the map get them too. It used to decide the count the moment the chest finished opening, so a press arriving late over the network was lost.",
+    "CHANGE (v3.0.7): Blue chests are shared with the whole party in Classic and Generous mode, not only in Always Share. Duped blue chests give everyone the extra drops too.",
+    "NEW (v3.0.7): F1 switches the Loot Feed between all players and each player. Also in F6 > Loot (Feed Player).",
+    "NEW (v3.0.7): Party Loot panel in the lobby: everyone's pulls this session, newest first, filtered by the feed's player (F1) and Feed Min Rarity. Turn it off in F6 > Loot.",
     "FIX (v3.0.6): Boss warps now land inside every boss room, next to its entrance (6 chapters used to stop outside the door or under Menace's arena). Spots were checked against each chapter's collision map. Untick 'Warp inside the boss arena' to stop at the door instead. If the stage start puts you back, the warp is re-applied.",
     "FIX (v3.0.6): Boss Rush now gives guests the host's chapter difficulty (it only changed the host's game, so guests could play Normal while the host was on Hard+). Guests are told if their stage still loads a different difficulty.",
     "FIX (v3.0.6): Boss Rush shows as Boss Rush for guests (not Quick Farm). Auto-ready presses at most 4 times (no more A held every frame), the host re-readies if its Ready flips off, and the host waits up to 8 s for teammates before starting.",

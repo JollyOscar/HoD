@@ -978,6 +978,14 @@ bool IsInMenusOrLobby() {
   return !IsFresh(S().last_results_tick, now);
 }
 
+bool IsInLobby() {
+  std::lock_guard lock(S().mutex);
+  const auto now = Clock::now();
+  if (IsFresh(S().last_stage_tick, now)) return false;
+  return IsFresh(S().last_host_lobby_tick, now) || IsFresh(S().last_guest_lobby_tick, now) ||
+         IsFresh(S().last_solo_prep_tick, now);
+}
+
 bool IsOnResultsScreen() {
   std::lock_guard lock(S().mutex);
   return IsFresh(S().last_results_tick, Clock::now());

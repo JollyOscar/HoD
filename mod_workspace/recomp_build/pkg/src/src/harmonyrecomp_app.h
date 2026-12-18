@@ -149,7 +149,7 @@ class HarmonyrecompApp : public rex::ReXApp {
     harmony::extras::LogStatus();
     // Other players must run the same game + expansion mod version; DLC differences
     // are only pointed out (see netplay/lobby.cpp).
-    harmony::netplay::SetBuildInfo(title_update_ ? "2.04-ExMod3.0.6" : "1.04-ExMod3.0.6",
+    harmony::netplay::SetBuildInfo(title_update_ ? "2.04-ExMod3.0.7" : "1.04-ExMod3.0.7",
                                    harmony::BuiltDlcPackages());
     harmony::netplay::Startup();
     harmony::jukebox::StartNetSync();
@@ -195,6 +195,8 @@ class HarmonyrecompApp : public rex::ReXApp {
     harmony::extras::InitUi(drawer, &app_context());
     rex::ui::RegisterBind("bind_boss_warp", "F3", "Boss Practice Warp (Host / Solo)",
                           [] { harmony::extras::WarpToBossHotkey(); });
+    rex::ui::RegisterBind("bind_loot_feed_player", "F1", "Loot feed: switch player",
+                          [] { harmony::extras::CycleLootFeedPlayerHotkey(); });
     rex::ui::RegisterBind("bind_quick_farm", "F5", "Post-Boss Quick Farm replay",
                           [] { harmony::stage_flow::QuickFarmHotkey(); });
     rex::ui::RegisterBind("bind_graphics_menu", "F6", "Toggle settings menu",

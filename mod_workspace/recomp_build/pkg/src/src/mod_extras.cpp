@@ -515,6 +515,8 @@ struct ExtrasState {
   std::deque<LootHistoryEntry> loot_history;
   std::map<std::string, int> loot_stage_counts;  // pulls per player in the current stage
   std::string loot_hist_player;                  // "" = all players
+  std::string loot_feed_player;                  // HUD feed + lobby panel filter, "" = all
+  bool loot_lobby_panel = true;                  // Party Loot panel in the lobby
   int loot_hist_min_rarity = 1;
 
   // #3 Per-Character Loadout Presets (index 1..11)
@@ -1149,6 +1151,7 @@ void SaveExtrasConfigLocked(const ExtrasState& s) {
   out << "loot_feed_enabled = " << (s.loot_feed_enabled ? "true" : "false") << "\n";
   out << "loot_feed_min_rarity = " << s.loot_feed_min_rarity << "\n";
   out << "loot_feed_broadcast = " << (s.loot_feed_broadcast ? "true" : "false") << "\n";
+  out << "loot_lobby_panel = " << (s.loot_lobby_panel ? "true" : "false") << "\n";
   out << "palettes_sync_enabled = " << (s.palettes_sync_enabled ? "true" : "false") << "\n";
   out << "rush_auto_warp = " << (s.rush.auto_warp ? "true" : "false") << "\n";
   out << "rush_auto_advance = " << (s.rush.auto_advance ? "true" : "false") << "\n";
@@ -1202,6 +1205,7 @@ void LoadExtrasConfigLocked(ExtrasState& s) {
       s.loot_feed_min_rarity = static_cast<int>(std::clamp<int64_t>(*v, 1, 5));
     }
     if (auto v = tbl["loot_feed_broadcast"].value<bool>()) s.loot_feed_broadcast = *v;
+    if (auto v = tbl["loot_lobby_panel"].value<bool>()) s.loot_lobby_panel = *v;
     if (auto v = tbl["palettes_sync_enabled"].value<bool>()) s.palettes_sync_enabled = *v;
     if (auto v = tbl["rush_auto_warp"].value<bool>()) s.rush.auto_warp = *v;
     if (auto v = tbl["rush_auto_advance"].value<bool>()) s.rush.auto_advance = *v;
@@ -1463,7 +1467,7 @@ void OnNetPacket(uint32_t from_vip, uint16_t /*from_port*/, const uint8_t* data,
     toast.is_remote = true;
     toast.created = Clock::now();
     E().loot_toasts.push_back(std::move(toast));
-    while (E().loot_toasts.size() > 8) E().loot_toasts.pop_front();
+    while (E().loot_toasts.size() > 32) E().loot_toasts.pop_front();
   } else if (type == kPktPaletteSync && len >= sizeof(PaletteSyncPacket)) {
     PaletteSyncPacket pkt{};
     std::memcpy(&pkt, data, sizeof(pkt));
@@ -1559,6 +1563,11 @@ class ExtrasHudDialog final : public rex::ui::ImGuiDialog {
 
     // Snapshot state cleanly under lock
     std::vector<LootToast> toasts;
+    std::string feed_player;
+    bool show_lobby_loot = false;
+    std::vector<LootHistoryEntry> lobby_rows;
+    int lobby_total = 0;
+    int lobby_min_rarity = 1;
     bool in_skl = false;
     int skl_kills = 0;
     float skl_sec = 0.0f;
@@ -1570,8 +1579,24 @@ class ExtrasHudDialog final : public rex::ui::ImGuiDialog {
              std::chrono::duration<double>(now - E().loot_toasts.front().created).count() > 8.5) {
         E().loot_toasts.pop_front();
       }
+      feed_player = E().loot_feed_player;
       if (E().loot_feed_enabled) {
-        toasts.assign(E().loot_toasts.begin(), E().loot_toasts.end());
+        for (const auto& t : E().loot_toasts) {
+          if (feed_player.empty() || t.player == feed_player) toasts.push_back(t);
+        }
+        if (toasts.size() > 8) toasts.erase(toasts.begin(), toasts.end() - 8);
+      }
+      show_lobby_loot = E().loot_lobby_panel && !E().loot_history.empty() &&
+                        harmony::stage_flow::IsInLobby();
+      if (show_lobby_loot) {
+        const int min_r = E().loot_feed_min_rarity;
+        for (auto it = E().loot_history.rbegin(); it != E().loot_history.rend(); ++it) {
+          if (!feed_player.empty() && it->player != feed_player) continue;
+          ++lobby_total;
+          if (it->rarity < min_r) continue;
+          if (lobby_rows.size() < 14) lobby_rows.push_back(*it);
+        }
+        lobby_min_rarity = min_r;
       }
       in_skl = E().in_skeleton;
       skl_kills = E().skeleton_kills;
@@ -1593,6 +1618,9 @@ class ExtrasHudDialog final : public rex::ui::ImGuiDialog {
       ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(10.0f, 7.0f));
       if (ImGui::Begin("##hrmod_loot_feed", nullptr, kHudFlags)) {
         ImGui::TextColored(ImVec4(0.98f, 0.85f, 0.35f, 1.0f), "LOOT FEED");
+        ImGui::SameLine(0.0f, 8.0f);
+        ImGui::TextColored(ImVec4(0.75f, 0.75f, 0.78f, 1.0f), "%s  [F1]",
+                           feed_player.empty() ? "All players" : feed_player.c_str());
         ImGui::Separator();
         for (const auto& t : toasts) {
           const double age = std::chrono::duration<double>(now - t.created).count();
@@ -1615,6 +1643,49 @@ class ExtrasHudDialog final : public rex::ui::ImGuiDialog {
             const ImVec4 cnt_col = (t.new_count >= 9) ? ImVec4(0.4f, 1.0f, 0.45f, alpha)
                                                       : ImVec4(0.75f, 0.75f, 0.78f, alpha);
             ImGui::TextColored(cnt_col, "[%d/9]", std::min(9, t.new_count));
+          }
+        }
+      }
+      ImGui::End();
+      ImGui::PopStyleVar(2);
+    }
+
+    // 1b. Party Loot panel in the lobby (what everyone pulled this session)
+    if (show_lobby_loot) {
+      ImGui::SetNextWindowPos(ImVec2(io.DisplaySize.x - 12.0f, 62.0f), ImGuiCond_Always,
+                              ImVec2(1.0f, 0.0f));
+      ImGui::SetNextWindowBgAlpha(0.80f);
+      ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 5.0f);
+      ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(10.0f, 7.0f));
+      if (ImGui::Begin("##hrmod_lobby_loot", nullptr, kHudFlags)) {
+        ImGui::TextColored(ImVec4(0.98f, 0.85f, 0.35f, 1.0f), "PARTY LOOT");
+        ImGui::SameLine(0.0f, 8.0f);
+        ImGui::TextColored(ImVec4(0.75f, 0.75f, 0.78f, 1.0f), "%s  [F1 switch]",
+                           feed_player.empty() ? "All players" : feed_player.c_str());
+        ImGui::TextColored(ImVec4(0.6f, 0.6f, 0.65f, 1.0f), "%d pulls this session, showing %d*+",
+                           lobby_total, lobby_min_rarity);
+        ImGui::Separator();
+        if (lobby_rows.empty()) {
+          ImGui::TextColored(ImVec4(0.6f, 0.6f, 0.65f, 1.0f), "Nothing at this rarity yet.");
+        }
+        for (const auto& e : lobby_rows) {
+          const ImVec4 col = RarityColor(e.rarity);
+          ImGui::TextColored(ImVec4(0.6f, 0.6f, 0.65f, 1.0f), "%s", e.clock.c_str());
+          if (feed_player.empty()) {
+            ImGui::SameLine(0.0f, 6.0f);
+            ImGui::TextColored(e.is_remote ? ImVec4(0.60f, 0.88f, 1.0f, 1.0f)
+                                           : ImVec4(0.65f, 0.96f, 0.65f, 1.0f),
+                               "%s", e.player.c_str());
+          }
+          ImGui::SameLine(0.0f, 6.0f);
+          ImGui::TextColored(col, "%s%s", e.item_name.c_str(), e.is_absorb ? " (absorbed)" : "");
+          if (e.rarity >= 4) {
+            ImGui::SameLine(0.0f, 4.0f);
+            ImGui::TextColored(col, "(%d*)", e.rarity);
+          }
+          if (e.chapter > 0) {
+            ImGui::SameLine(0.0f, 6.0f);
+            ImGui::TextColored(ImVec4(0.6f, 0.6f, 0.65f, 1.0f), "Ch%d", e.chapter);
           }
         }
       }
@@ -1922,7 +1993,7 @@ void OnLocalItemObtained(uint32_t global_item_id, uint32_t /*count*/, bool is_ab
       toast.is_remote = false;
       toast.created = Clock::now();
       E().loot_toasts.push_back(std::move(toast));
-      while (E().loot_toasts.size() > 8) E().loot_toasts.pop_front();
+      while (E().loot_toasts.size() > 32) E().loot_toasts.pop_front();
     }
 
     // Share every non-gold pull; each teammate's own filter decides what their HUD shows.
@@ -2392,6 +2463,39 @@ void OnStageLifecycleEvent(int event_type, int chapter, bool /*is_hard*/, int en
   }
 }
 
+void CycleLootFeedPlayerHotkey() {
+  std::string shown;
+  {
+    std::lock_guard lock(E().mutex);
+    std::vector<std::string> players;
+    const std::string me = harmony::netplay::Gamertag().empty() ? "You" : harmony::netplay::Gamertag();
+    players.push_back(me);
+    for (const auto& e : E().loot_history) {
+      if (std::find(players.begin(), players.end(), e.player) == players.end()) {
+        players.push_back(e.player);
+      }
+    }
+    for (const auto& t : E().loot_toasts) {
+      if (std::find(players.begin(), players.end(), t.player) == players.end()) {
+        players.push_back(t.player);
+      }
+    }
+    // Order: All -> players[0] -> players[1] -> ... -> All
+    if (E().loot_feed_player.empty()) {
+      E().loot_feed_player = players.front();
+    } else {
+      auto it = std::find(players.begin(), players.end(), E().loot_feed_player);
+      if (it == players.end() || std::next(it) == players.end()) {
+        E().loot_feed_player.clear();
+      } else {
+        E().loot_feed_player = *std::next(it);
+      }
+    }
+    shown = E().loot_feed_player.empty() ? "All players" : E().loot_feed_player;
+  }
+  harmony::notice::Post("Loot feed: " + shown + " (F1 to switch)", 2.5);
+}
+
 void WarpToBossHotkey() {
   if (!harmony::stage_flow::IsInStage()) {
     harmony::notice::Post("Boss Warp is only available inside an active chapter.", 3.0);
@@ -2447,6 +2551,30 @@ void LootTab::Draw() {
       ImGui::SetTooltip("Sends every item you pick up (not gold) to your teammates.\n"
                         "Each player's own Feed Min Rarity decides what pops up on their HUD;\n"
                         "Loot History always lists everything.");
+    }
+    ImGui::SameLine();
+    if (ImGui::Checkbox("Party Loot in Lobby", &E().loot_lobby_panel)) dirty = true;
+    if (ImGui::IsItemHovered()) {
+      ImGui::SetTooltip("Shows everyone's pulls from this session in the lobby (top right).\n"
+                        "Uses the Feed Min Rarity and the feed's player (F1 switches).");
+    }
+    {
+      std::vector<std::string> players;
+      for (const auto& e : E().loot_history) {
+        if (std::find(players.begin(), players.end(), e.player) == players.end()) {
+          players.push_back(e.player);
+        }
+      }
+      ImGui::SetNextItemWidth(170.0f);
+      if (ImGui::BeginCombo("Feed Player (F1)", E().loot_feed_player.empty()
+                                                    ? "All players"
+                                                    : E().loot_feed_player.c_str())) {
+        if (ImGui::Selectable("All players", E().loot_feed_player.empty())) E().loot_feed_player.clear();
+        for (const auto& p : players) {
+          if (ImGui::Selectable(p.c_str(), p == E().loot_feed_player)) E().loot_feed_player = p;
+        }
+        ImGui::EndCombo();
+      }
     }
 
     ImGui::SetNextItemWidth(170.0f);

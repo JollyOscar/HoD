@@ -81,5 +81,7 @@ class BossRushTab {
 
 // Quick hotkey actions
 void WarpToBossHotkey();
+// Cycles the loot feed / lobby Party Loot panel between all players and each player.
+void CycleLootFeedPlayerHotkey();
 
 }  // namespace harmony::extras

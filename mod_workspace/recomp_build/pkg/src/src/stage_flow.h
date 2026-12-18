@@ -46,6 +46,8 @@ void CancelPendingTransition();
 // Live screen & stage telemetry for v3 Extras (Loot Viewer, Loadouts, Boss Rush).
 bool IsInStage();
 bool IsInMenusOrLobby();
+// Co-op lobby (host or guest) or solo stage-select prep screen.
+bool IsInLobby();
 bool IsOnResultsScreen();
 int CurrentStageState();
 int CurrentStageChapter();
