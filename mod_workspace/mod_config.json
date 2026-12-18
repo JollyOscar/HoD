@@ -1,7 +1,9 @@
 {
   "mod_name": "Castlevania: Harmony of Despair - Custom Expansion Mod",
-  "mod_version": "3.0.2",
+  "mod_version": "3.0.3",
   "changelog": [
+    "FIX (v3.0.3): Color Palettes now show the outfit color you actually play in (it guessed Color 1 before your save loaded, so your colors landed on a different outfit than the one you edited). The editor says which outfit gets your colors.",
+    "NEW (v3.0.3): Color Palettes: tick several shades in the new Part row and pick one color for them all; their shading is kept (recolor a whole coat or trim in one go).",
     "FIX (v3.0.2): A DLC whose package file is missing from your dlc folder is now restored from your normal HarmonyRecomp's unpacked copy, or the updater tells you exactly which file to copy (fixes DLC going missing after a repair).",
     "NEW (v3.0.2): Color Palettes (F6 > Builds): live animated preview of your character (original vs yours) and all 8 outfit colors while you edit.",
     "FIX (v3.0.2): Color Palettes: click any color to set it exactly (no more blended / 'random' results); a Keep box per color keeps skin, eyes etc. untouched.",

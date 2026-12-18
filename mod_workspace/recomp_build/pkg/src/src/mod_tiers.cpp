@@ -101,7 +101,7 @@ constexpr uint32_t kSaveManagerIsHardOff = 4036;
 constexpr uint32_t kSaveManagerIsSurvivalOff = 4040;
 constexpr uint32_t kSaveManagerBufferOff = 4120;
 
-constexpr const char* kCurrentModVersion = "3.0.2";
+constexpr const char* kCurrentModVersion = "3.0.3";
 
 struct PatchNotesData {
   std::string version;

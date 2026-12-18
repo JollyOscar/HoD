@@ -67,13 +67,13 @@ installs.bat status --verify                                    # both installs,
 publish_update.bat                                              # ship: only works for a launched sandbox build
 ```
 The data build is deterministic: the same source + `mod_config.json` always reproduces the same sync hash
-(v3.0.2 = `3611CE01A60E`). `hrmod/mod_version.txt` changes every release so updaters always fetch the data patch,
+(v3.0.3 = `938B1585564B`). `hrmod/mod_version.txt` changes every release so updaters always fetch the data patch,
 which carries the newest `update_mod.ps1`.
 A smoke test only proves startup. In-game behavior needs real play (computer-use screenshots of the running game, or the user).
 Logs: `<install>/game/logs/harmonyrecomp_NNN.log` (line 4 shows which `User data:` root is in use).
 
 ## Status (as of 2026-12-17)
-- Live release **v3.0.2** (pack hash `3611CE01A60E`; v3.0.1 installer/DLC repair + missing-DLC-package recovery + reworked Color Palettes with live sprite preview, extras wire v2). v3 features were built from static analysis and passed only 9-second
+- Live release **v3.0.3** (pack hash `938B1585564B`; palette editor follows the outfit in your save + Part row; before that v3.0.1 installer/DLC repair + missing-DLC-package recovery + reworked Color Palettes with live sprite preview, extras wire v2). v3 features were built from static analysis and passed only 9-second
   launch smoke tests; the last real play session in the logs is v2.7.0. **Treat all v3 features as untested in-game.**
 - Past bugs friends hit (fixed in 2.x, regressions possible): Charlotte dive kick not damaging / crashing / removing everyone's
   double jump, broken enemy animations, jukebox crash when a friend adds custom music, freeze opening the music folder,
