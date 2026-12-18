@@ -831,7 +831,7 @@ PaletteSpec ResolveThemeParams(const PaletteSpec& raw) {
 bool LooksLikeSkin5Bit(uint8_t in_r, uint8_t in_g, uint8_t in_b) {
   float h = 0.0f, s = 0.0f, v = 0.0f;
   RgbToHsv(in_r / 31.0f, in_g / 31.0f, in_b / 31.0f, &h, &s, &v);
-  return h >= 8.0f && h <= 42.0f && s >= 0.16f && s <= 0.62f && v >= 0.55f;
+  return h >= 8.0f && h <= 42.0f && s >= 0.16f && s <= 0.62f && v >= 0.40f;
 }
 
 void TransformPaletteColor5Bit(uint8_t in_r, uint8_t in_g, uint8_t in_b, const PaletteSpec& raw,
@@ -900,6 +900,13 @@ void TransformPaletteEntry(int entry, uint8_t in_r, uint8_t in_g, uint8_t in_b,
     }
   }
   TransformPaletteColor5Bit(in_r, in_g, in_b, spec, out_r, out_g, out_b);
+}
+
+// .COL entries are stored B,G,R,A (5-bit channels), checked against the outfit colors the game
+// shows (Soma Color 5 is red: bytes 12,15,31). Everything in this file works in R,G,B, so convert
+// when palettes come in from a file and when they go back into the game's buffer.
+void SwapColRedBlue(uint8_t* entries, size_t count) {
+  for (size_t i = 0; i < count; ++i) std::swap(entries[i * 4 + 0], entries[i * 4 + 2]);
 }
 
 void TransformPaletteSlot64(const uint8_t* src64, uint8_t* dst64, const PaletteSpec& spec) {
@@ -1073,6 +1080,7 @@ void EnsureOrigColLoadedLocked(ExtrasState& s, int char_id) {
     in.seekg(32, std::ios::beg);
     in.read(reinterpret_cast<char*>(s.orig_col_pal0_7[char_id].data()), 512);
   }
+  SwapColRedBlue(s.orig_col_pal0_7[char_id].data(), 128);  // keep RGB in memory
   // A standing-pose sprite sheet from the same folder, for the live preview
   static constexpr const char* kPreviewSheets[kCharCount + 1] = {
       "", "f_soma00.csr", "T_ARU_02.CSR", "f_tpm00.csr", "f_juli00.csr", "s0_ri_00.csr",
@@ -1780,8 +1788,11 @@ void OnPlayerColRead(int char_id, uint64_t file_offset, uint8_t* buf, uint32_t b
     // Fast path: full 64-byte palette present in this read (almost always true since .COL is 16KB!)
     if (file_offset <= pal_start && file_offset + bytes_read >= pal_end) {
       uint8_t* ptr = buf + (pal_start - file_offset);
-      uint8_t tmp[64];
-      TransformPaletteSlot64(ptr, tmp, slot_specs[slot]);
+      uint8_t rgb[64], tmp[64];
+      std::memcpy(rgb, ptr, 64);
+      SwapColRedBlue(rgb, 16);  // file B,G,R -> R,G,B
+      TransformPaletteSlot64(rgb, tmp, slot_specs[slot]);
+      SwapColRedBlue(tmp, 16);  // back to the file's B,G,R
       std::memcpy(ptr, tmp, 64);
     } else {
       // Partial chunk fallback (entry-aligned 4-byte colors)
@@ -1790,10 +1801,10 @@ void OnPlayerColRead(int char_id, uint64_t file_offset, uint8_t* buf, uint32_t b
         if (col_off >= file_offset && col_off + 4ull <= file_offset + bytes_read) {
           uint8_t* p = buf + (col_off - file_offset);
           uint8_t rr = 0, gg = 0, bb = 0;
-          TransformPaletteEntry(i, p[0], p[1], p[2], slot_specs[slot], &rr, &gg, &bb);
-          p[0] = rr;
+          TransformPaletteEntry(i, p[2], p[1], p[0], slot_specs[slot], &rr, &gg, &bb);  // B,G,R in file
+          p[0] = bb;
           p[1] = gg;
-          p[2] = bb;
+          p[2] = rr;
         }
       }
     }
