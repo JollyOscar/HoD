@@ -2129,7 +2129,7 @@ class PatchNotesDialog final : public rex::ui::ImGuiDialog {
       }
       ImGui::PopTextWrapPos();
       if (shown.size() < data_.notes.size()) {
-        ImGui::TextDisabled("Earlier changes: see the GitHub release notes.");
+        ImGui::TextDisabled("All patch notes: github.com/JollyOscar/HoD/blob/main/PATCH_NOTES.md");
       }
 
       ImGui::Spacing();

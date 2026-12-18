@@ -2,8 +2,8 @@
 
 Cloud auto-update feed & release host for the HarmonyRecomp v0.6.0 Unified 4-Tier Expansion Mod (**Normal → Hard → Hard+ → Legend**).
 
-- **Latest Version:** `v3.0.0`
-- **Co-op Sync Hash:** `974EB7ECC122`
+- **Patch notes (every release, newest first):** [PATCH_NOTES.md](PATCH_NOTES.md)
+- **Latest release + sync hash:** [Releases](https://github.com/JollyOscar/HoD/releases/latest)
 - **One-Time Friend Installer:** [Download HoD_ModPack.zip](https://github.com/JollyOscar/HoD/releases/latest/download/HoD_ModPack.zip)
 - **Auto-Updater Feed URL:** `https://github.com/JollyOscar/HoD/releases/latest/download`
 

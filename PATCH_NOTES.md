@@ -1,0 +1,186 @@
+# Patch Notes: Castlevania HoD Expansion Mod
+
+Latest: **v3.0.9**. Newest release first. Every note is the text published with that release on GitHub.
+
+**Updating:** open `launch_modded.bat` as usual; it updates before the game starts. Everyone in a co-op room needs
+the same version: different versions can't join each other.
+
+New install: download [HoD_ModPack.zip](https://github.com/JollyOscar/HoD/releases/latest/download/HoD_ModPack.zip), extract it and run `install_mod.bat`.
+
+## v3.0.9 (2026-12-18)
+
+- **Fix:** The F9 patch notes showed the old v3.0.0 list unless you had just updated, and an update could list every release at once. The card now shows this version's notes, from the release itself.
+- **Fix:** The README in the mod pack listed v2.4, old chest timings and no hotkeys. It now matches the current mod and has a hotkey table.
+
+Sync hash `FBE90EE112A7` · [Release page](https://github.com/JollyOscar/HoD/releases/tag/v3.0.9)
+
+## v3.0.8 (2026-12-18)
+
+- **Fix:** Chest dupe texts said 'press Up'. Chests open with the game's normal open button (RT / R2, left-click on keyboard and mouse); the mod never changed any controls.
+
+Sync hash `E77829B97384` · [Release page](https://github.com/JollyOscar/HoD/releases/tag/v3.0.8)
+
+## v3.0.7 (2026-12-18)
+
+- **Fix:** Chest dupe works like uniHoD. Everyone who presses open on a chest within the window (0.5 s Classic / 1 s Generous, plus 0.4 s for ping) counts, and the whole party gets one drop per player who pressed in time: 3 in time = 3 drops each. Teammates who were elsewhere on the map get them too. It used to decide the count the moment the chest finished opening, so a press arriving late over the network was lost.
+- **Change:** Blue chests are shared with the whole party in Classic and Generous mode, not only in Always Share. Duped blue chests give everyone the extra drops too.
+- **New:** F1 switches the Loot Feed between all players and each player. Also in F6 > Loot (Feed Player).
+- **New:** Party Loot panel in the lobby: everyone's pulls this session, newest first, filtered by the feed's player (F1) and Feed Min Rarity. Turn it off in F6 > Loot.
+
+Sync hash `2B7B4185B3D8` · [Release page](https://github.com/JollyOscar/HoD/releases/tag/v3.0.7)
+
+## v3.0.6 (2026-12-18)
+
+- **Fix:** Boss warps now land inside every boss room, next to its entrance (6 chapters used to stop outside the door or under Menace's arena). Spots were checked against each chapter's collision map. Untick 'Warp inside the boss arena' to stop at the door instead. If the stage start puts you back, the warp is re-applied.
+- **Fix:** Boss Rush now gives guests the host's chapter difficulty (it only changed the host's game, so guests could play Normal while the host was on Hard+). Guests are told if their stage still loads a different difficulty.
+- **Fix:** Boss Rush shows as Boss Rush for guests (not Quick Farm). Auto-ready presses at most 4 times (no more A held every frame), the host re-readies if its Ready flips off, and the host waits up to 8 s for teammates before starting.
+- **New:** Loot History (F6 > Loot): every pull by everyone this session with time, chapter and stars, filter by player, also saved to user_data/loot_history.tsv. Teammates now share all pulls; your own Feed Min Rarity decides what pops up.
+
+Sync hash `E4E7B7FCAB5C` · [Release page](https://github.com/JollyOscar/HoD/releases/tag/v3.0.6)
+
+## v3.0.5 (2026-12-18)
+
+- **Fix:** The host's Free Play now unlocks every chapter and Hard mode for everyone in the room. If the tier says Hard+ / Legend but the room is on Normal, a notice now says the chapter plays as plain Normal (tiers only change Hard).
+- **Balance:** Charlotte's spell damage, Heal and Book of Binding are back to vanilla (they were far too strong with 10x mastery XP); attack spells keep slightly cheaper MP.
+- **Balance:** Mob soul drop rates lowered (rare souls 6% -> 2%, others 3.5-6%), still above vanilla.
+- **Fix:** Chest duping is far easier online: blue chest windows are now 0.5 s (Classic) / 1 s (Generous), boss chest sync 0.5 s / 1 s. A missed boss chest sync now tells you how many opened in time, and logs record every dupe hit or miss.
+
+Sync hash `6B519168D103` · [Release page](https://github.com/JollyOscar/HoD/releases/tag/v3.0.5)
+
+## v3.0.4 (2026-12-18)
+
+- **Fix:** Color Palettes had red and blue swapped (the game stores colors blue-green-red): the editor preview, your picked colors and the themes all came out wrong in game, and skin wasn't recognized so it got recolored. Colors now match the preview, and skin (including its darkest shade) is kept.
+
+Sync hash `16388606CE3E` · [Release page](https://github.com/JollyOscar/HoD/releases/tag/v3.0.4)
+
+## v3.0.3 (2026-12-18)
+
+- **Fix:** Color Palettes now show the outfit color you actually play in (it guessed Color 1 before your save loaded, so your colors landed on a different outfit than the one you edited). The editor says which outfit gets your colors.
+- **New:** Color Palettes: tick several shades in the new Part row and pick one color for them all; their shading is kept (recolor a whole coat or trim in one go).
+
+Sync hash `938B1585564B` · [Release page](https://github.com/JollyOscar/HoD/releases/tag/v3.0.3)
+
+## v3.0.2 (2026-12-18)
+
+- **Fix:** A DLC whose package file is missing from your dlc folder is now restored from your normal HarmonyRecomp's unpacked copy, or the updater tells you exactly which file to copy (fixes DLC going missing after a repair).
+- **New:** Color Palettes (F6 > Builds): live animated preview of your character (original vs yours) and all 8 outfit colors while you edit.
+- **Fix:** Color Palettes: click any color to set it exactly (no more blended / 'random' results); a Keep box per color keeps skin, eyes etc. untouched.
+
+Sync hash `3611CE01A60E` · [Release page](https://github.com/JollyOscar/HoD/releases/tag/v3.0.2)
+
+## v3.0.1 (2026-12-17)
+
+- **Fix:** New installs no longer break DLC. The installer/updater never writes mod files into a DLC the game hasn't unpacked yet (that caused black screens and crashes on start); the game applies them itself right after unpacking.
+- **Fix:** Installs broken by older versions are repaired automatically by update_mod.bat / launch_modded.bat (run it twice if you're coming from v3.0.0 or older).
+- **Fix:** The installer finds your normal save and unpacked DLC wherever your Documents folder is (another drive, OneDrive), brings your save over if the modded copy has none, and never overwrites an existing modded save.
+- **New:** Your save + mod settings are backed up to save_backups\ before every update. 'update_mod.bat --import-save' copies your normal save in on request. Step-by-step INSTALL_GUIDE.txt included.
+
+Sync hash `151E12C4221F` · [Release page](https://github.com/JollyOscar/HoD/releases/tag/v3.0.1)
+
+## v3.0.0 (2026-12-17)
+
+- **New:** In-Game Drop Table Viewer (F6 > Loot) with Ch. 1-11 & 4-Tier drop rates, search/filter, and live [x/9] owned checks, plus Live Co-op Loot Feed HUD toasts synced over P2P!
+- **New:** Per-Character Loadout Presets (F6 > Builds) — save, preview, and 1-click swap named 15-slot gear/skill builds per character in Lobby or Menus!
+- **New:** Custom Character Color Palettes (F6 > Builds) — 12 curated themes (Dark Alucard, SotN Richter, Classic Simon, etc.) + Custom RGB/Hue sliders with live 16-swatch preview & P2P teammate sync!
+- **New:** Underdog Character Kit Pass (Host-synced) — Yoko Dive Kick, Yoko/Simon/Fuma Underdog Speed (+10% default), Shanoa Glyph Fluidity (+2 MP regen & -35% glyph MP cost), and Jonathan 2x Subweapon Mastery Boost!
+- **New:** Host-Synced Skeleton Self-Revive / Death Rework — escape skeleton purgatory by killing X enemies, waiting out an auto-revive timer, or using Bonus Water of Life charges, with a live progress HUD!
+- **New:** Boss Practice Warp (F3 / F6 > Boss Rush) & 11-Boss Rush Gauntlet — warp the party straight to any boss door or chain Chapters 1-11 back-to-back with live split timers, death counter, and Personal Bests!
+
+Sync hash `974EB7ECC122` · [Release page](https://github.com/JollyOscar/HoD/releases/tag/v3.0.0)
+
+## v2.9.1 (2026-12-17)
+
+- **Fix:** Fixed high-ping Guest restart sync race when Host restarts immediately after stage load, and tightened Co-op Lobby auto-launch to wait only for actual session teammates (ignoring idle room peers) with clean 1-player Public room detection.
+- **Fix:** Cleared transient Blue/Boss Chest pointer state between fast restarts and synced F6 Expansion build-tag display dynamically.
+
+Sync hash `40E914F642FA` · [Release page](https://github.com/JollyOscar/HoD/releases/tag/v2.9.1)
+
+## v2.9.0 (2026-12-17)
+
+- **New:** Mid-Stage Restart Current Stage (Solo & Co-op)! Host/Solo can cleanly restart the exact same chapter & difficulty from F6 > Expansion without dropping the online room or making anyone reconnect.
+- **New:** Post-Boss Quick Farm Replay (Solo & Co-op)! After clearing a boss, press [F5], controller [Y], or click 'Quick Farm: Replay' in F6 > Expansion. Strictly completes HoD's native Auto-Save FIRST so 100% of boss loot, gold, souls & mastery save before auto-relaunching everyone!
+- **New:** Mid-Stage Return Everyone to Lobby (Solo & Co-op)! Host can cleanly bring the whole party back to Lobby (keeping the room code open) with optional Auto-Save so mid-stage pickups are kept.
+- Solo Chapter 6 Quick Farm automatically skips the Credits sequence so Dracula farms loop seamlessly.
+
+Sync hash `7366D43B39F3` · [Release page](https://github.com/JollyOscar/HoD/releases/tag/v2.9.0)
+
+## v2.8.1 (2026-12-17)
+
+- **New:** Live Mid-Stage Host Rules Sync! Toggling God Mode, Infinite Mana, Charlotte Dive Kick, or QoL sliders now syncs to co-op Guests live mid-stage (~20ms) instead of waiting for the next chapter.
+
+Sync hash `AFC0BE6D2608` · [Release page](https://github.com/JollyOscar/HoD/releases/tag/v2.8.1)
+
+## v2.8.0 (2026-12-17)
+
+- **New:** Modular F6 Settings Menu! Features a title-bar [X] close button, drag-resizing, collapsing, and 'Pop Out Tab' / 'Dock All' to float any tab (Jukebox, Expansion, Online, etc.) in its own window.
+- **Fix:** Launch/rescan crash with Unicode song filenames (Japanese, emoji, smart quotes, symbols) AND download-completion crash when fiddling with Jukebox (miniaudio & file I/O now run safely on a dedicated host audio worker thread).
+- **New:** Room-Tied Precision Jukebox Sync! Joining a room drops opted-in players right into the Host/DJ's active song at the exact timestamp (fixed 48/96kHz seek bug, added ping/2 latency compensation + 2s drift lock).
+- **New:** Shuffle All (Custom + Built-in Combined) mode + per-song Shuffle checkboxes ('All On / All Off') for both Custom music/ and Built-in HoD + DLC tracks!
+
+Sync hash `C4774437B0B8` · [Release page](https://github.com/JollyOscar/HoD/releases/tag/v2.8.0)
+
+## v2.7.0 (2026-12-17)
+
+- **Fix:** Clicking 'Open music/ Folder' (or Saves folder) could freeze/deadlock the game while custom music kept playing — now opens Explorer cleanly out-of-process.
+- **New:** 'Lobby Songs' tab inside F6 > Jukebox! Browse all connected friends' custom songs and download any track (or 'Download All Missing') directly into your own music/ folder.
+- **New:** Prominent green 'Save Song to music/' button next to Now Playing whenever a friend's shared track is playing so you can keep it permanently in 1 click.
+
+Sync hash `F39FCBA2318E` · [Release page](https://github.com/JollyOscar/HoD/releases/tag/v2.7.0)
+
+## v2.6.0 (2026-12-16)
+
+- **New:** Opt-in Lobby Jukebox Sync (F6 > Jukebox)! Any opted-in player in the lobby can change music for everyone who opted in.
+- **New:** Automatic P2P Custom Music Sharing! Hear friends' custom .mp3/.wav/.flac/.ogg tracks even if you don't have them locally (auto-cached & synced to the beat!).
+- **New:** Infinite Mana & God Mode host-synced toggles under F6 > Expansion > Combat & Mobility QoL (off by default; preserves Charlotte Spell Absorb & Shanoa Glyph Absorb!).
+
+Sync hash `88EDF00D65E4` · [Release page](https://github.com/JollyOscar/HoD/releases/tag/v2.6.0)
+
+## v2.5.0 (2026-12-16)
+
+- **New:** Co-op Boss Chest Sync Bonus (F6 > Expansion): time opening the Boss Chest together (2-6 players) to award everyone +1 bonus Boss Chest loot roll per extra player who timed it!
+- **New:** Jukebox tab in F6! Switch, lock, or shuffle all built-in HoD + DLC tracks OR drop local .mp3/.wav/.flac/.ogg files into the music/ folder (auto-mutes game BGM while keeping SFX & voices).
+- Jukebox supports live playback in menus & stages, per-chapter Stage & Boss track overrides, Menu/Lobby custom music, and F10 Next Track hotkey.
+
+Sync hash `DE6FDD146616` · [Release page](https://github.com/JollyOscar/HoD/releases/tag/v2.5.0)
+
+## v2.4.4 (2026-12-16)
+
+- **Hotfix:** Fixed instant crash when Charlotte performs a Dive Kick (solo & co-op) by bypassing the null OPD hitbox table.
+
+Sync hash `B43E5C3E3D29` · [Release page](https://github.com/JollyOscar/HoD/releases/tag/v2.4.4)
+
+## v2.4.3 (2026-12-16)
+
+- Fixed Double Jump & startup attack glitches across all characters (removed synthetic input buffering completely).
+- Rebuilt High-FPS Dive Kick Ledge Boost & Acceleration Glitch physics: exact 60 FPS (Classic) or 30 FPS (Glitch Feel) ledge-slide windows at 90-240+ FPS!
+
+Sync hash `7030D8AEDA80` · [Release page](https://github.com/JollyOscar/HoD/releases/tag/v2.4.3)
+
+## v2.4.2 (2026-12-16)
+
+- Charlotte Dive Kick fix: added active foot attack hitbox + upper-torso hurtbox + Slide Kick pose so kicks cleanly hit & bounce!
+- Fixed High-FPS input edge buffer burning Double Jump on takeoff (now respects pending_next_state at +580).
+
+Sync hash `BC01718D22B1` · [Release page](https://github.com/JollyOscar/HoD/releases/tag/v2.4.2)
+
+## v2.4.1 (2026-12-16)
+
+- Charlotte Dive Kick (Down+Jump after Double Jump): native bounce combos, Corner Boost & Accel Glitch (F6 > Expansion).
+- Co-op Blue Chest Dupe Consistency: Classic 200ms / Generous 350ms / Always Share modes (ping- & FPS-independent).
+- High-FPS Tech Consistency (90-240+ FPS): normalized input edge buffer, 60 FPS jump apex parity & Frame-1 momentum carry.
+- Smart F7 30-FPS Glitch Toggle: remembers and restores your normal FPS limit on second press.
+- Auto-Updater UX: clear update banner, auto-hiding launcher CMD, and one-time in-game Patch Notes (F9).
+
+Sync hash `CAC976FFC7BD` · [Release page](https://github.com/JollyOscar/HoD/releases/tag/v2.4.1)
+
+## v2.4.0 (2026-12-16)
+
+- No patch notes were published for this release.
+
+Sync hash `636917B9DCA9` · [Release page](https://github.com/JollyOscar/HoD/releases/tag/v2.4.0)
+
+## v2.3.0 (2026-12-16)
+
+- No patch notes were published for this release.
+
+Sync hash `45F523DA8975` · [Release page](https://github.com/JollyOscar/HoD/releases/tag/v2.3.0)

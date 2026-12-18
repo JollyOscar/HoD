@@ -660,6 +660,7 @@ def _render_p2p_guide(pack_hash_short: str, report: dict) -> str:
 
 - **Mode:** All 4 Difficulty Tiers in ONE Build (**Normal → Hard → Hard+ → Legend**)
 - **P2P Sync Hash:** `{pack_hash_short}` *(every player in your lobby MUST match this exact hash!)*
+- **Patch notes for every release:** https://github.com/JollyOscar/HoD/blob/main/PATCH_NOTES.md
 - **Build Isolation:** Modded `harmonyrecomp.exe` identifies itself as `2.04-ExMod{mod_ver}` so you can play over HarmonyRecomp's built-in Online Room Codes with friends while staying 100% isolated from public vanilla lobbies!
 
 ---

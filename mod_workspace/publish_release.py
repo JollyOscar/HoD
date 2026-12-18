@@ -160,6 +160,22 @@ def require_sandbox_tested(version: str) -> None:
     print(f"[OK] Sandbox v{version} ({sb['pack_hash_short']}) verified and was run ({ran[-1].name}).")
 
 
+def refresh_patch_notes(version: str) -> None:
+    """Regenerate PATCH_NOTES.md from the published releases and push it (only that file)."""
+    gen = Path(__file__).resolve().parent / "tools" / "gen_patch_notes.py"
+    res = subprocess.run([sys.executable, str(gen)], capture_output=True, text=True)
+    if res.returncode != 0:
+        print(f"[WARN] Patch notes not refreshed: {res.stderr or res.stdout}")
+        return
+    if not git("status", "--porcelain", "--", "PATCH_NOTES.md"):
+        print("[OK] PATCH_NOTES.md already up to date")
+        return
+    git("add", "--", "PATCH_NOTES.md")
+    git("commit", "-m", f"Patch notes for v{version}", "--", "PATCH_NOTES.md")
+    git("push", "origin", "HEAD:main")
+    print("[OK] PATCH_NOTES.md updated and pushed")
+
+
 def rollback(gh: str, repo: str, tag: str) -> None:
     """Emergency lever: make an older release 'latest' so friends' auto-updaters move back to it."""
     run_cmd([gh, "release", "view", tag, "--repo", repo])
@@ -239,6 +255,7 @@ def main() -> None:
         f"- **Delta Data Patch (`HoD_DataPatch.zip`):** `{data_kb:,} KB` *(auto-downloaded by `launch_modded.bat`)*\n"
         f"- **One-Time Friend Installer:** Download **`HoD_ModPack.zip`**, extract, and run `install_mod.bat`.\n"
         f"- **Existing Friends:** Just open **`launch_modded.bat`** (or `update_mod.bat`) — it updates automatically!\n"
+        f"- **All patch notes:** https://github.com/{repo}/blob/main/PATCH_NOTES.md\n"
     )
 
     print(f"\n=== Step 3/4: Publishing GitHub Release {tag} to {repo} (source {head[:10]}) ===")
@@ -273,6 +290,8 @@ def main() -> None:
                 *[str(a) for a in assets],
             ]
         )
+
+    refresh_patch_notes(version)
 
     print(f"\n=== Step 4/4: Restore point for {tag} ===")
     installs.snapshot("stable", label="release", release=tag)
