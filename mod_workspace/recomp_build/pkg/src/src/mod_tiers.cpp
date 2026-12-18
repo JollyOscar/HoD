@@ -43,6 +43,7 @@
 
 #include "mod_extras.h"
 #include "netplay/netplay.h"
+#include "netplay/online.h"
 #include "netplay/sessions.h"
 #include "notice.h"
 #include "stage_flow.h"
@@ -101,7 +102,7 @@ constexpr uint32_t kSaveManagerIsHardOff = 4036;
 constexpr uint32_t kSaveManagerIsSurvivalOff = 4040;
 constexpr uint32_t kSaveManagerBufferOff = 4120;
 
-constexpr const char* kCurrentModVersion = "3.0.4";
+constexpr const char* kCurrentModVersion = "3.0.5";
 
 struct PatchNotesData {
   std::string version;
@@ -140,6 +141,7 @@ struct State {
   // Persisted progression & preferences
   HardTier selected_tier = HardTier::kHard;
   bool free_play_unlock_all = false;
+  int normal_room_warned_chapter = 0;  // last chapter the "room is on Normal" notice was shown for
   bool show_tier_hud = true;
 
   // Progression & Economy (Host-synced)
@@ -173,8 +175,8 @@ struct State {
   int bonus_water_of_life = 0;           // 0..3 extra Water of Life charges per stage
 
   // Tech & Glitch Consistency (Host-synced)
-  int chest_dupe_mode = 1;               // 0=Off, 1=Classic (200ms), 2=Generous (350ms), 3=Always Share
-  int boss_chest_sync_mode = 1;          // 0=Off, 1=Classic (250ms), 2=Generous (400ms)
+  int chest_dupe_mode = 1;               // 0=Off, 1=Classic (500ms), 2=Generous (1000ms), 3=Always Share
+  int boss_chest_sync_mode = 1;          // 0=Off, 1=Classic (500ms), 2=Generous (1000ms)
   int tech_fps_mode = 1;                 // 0=Off, 1=Classic 60 FPS Feel, 2=30 FPS Glitch Feel
 
   bool hard_unlocked_in_save = false;
@@ -593,6 +595,21 @@ std::string MaybeRedirectHardStage(const std::string& orig_path, bool is_file_op
     return {};
   }
 
+  if (is_file_open && !in_game_hard) {
+    // Tiers only replace the Hard stage data; a Normal room plays plain Normal.
+    bool warn = false;
+    {
+      std::lock_guard lock(S().mutex);
+      warn = S().normal_room_warned_chapter != chapter;
+      S().normal_room_warned_chapter = chapter;
+    }
+    if (warn) {
+      harmony::notice::Post(std::string(TierName(tier)) +
+                                " only applies on Hard. This room is on Normal, so this chapter plays as"
+                                " plain Normal. Pick Hard when choosing the chapter.",
+                            9.0);
+    }
+  }
   const char* new_suffix = (tier == HardTier::kHardPlus) ? "_set_hardplus.dat" : "_set_legend.dat";
   std::string redirected = orig_path.substr(0, orig_path.size() - kHardSuffix.size()) + new_suffix;
   if (is_file_open) {
@@ -1003,6 +1020,7 @@ ModSettings LocalSettingsLocked(const State& s) {
   out.chest_dupe_mode = s.chest_dupe_mode;
   out.boss_chest_sync_mode = s.boss_chest_sync_mode;
   out.tech_fps_mode = s.tech_fps_mode;
+  out.free_play = s.free_play_unlock_all;
   return out;
 }
 
@@ -1026,25 +1044,26 @@ bool SettingsEqual(const ModSettings& a, const ModSettings& b) {
          a.bonus_water_of_life == b.bonus_water_of_life &&
          a.infinite_mana == b.infinite_mana && a.god_mode == b.god_mode &&
          a.chest_dupe_mode == b.chest_dupe_mode &&
-         a.boss_chest_sync_mode == b.boss_chest_sync_mode && a.tech_fps_mode == b.tech_fps_mode;
+         a.boss_chest_sync_mode == b.boss_chest_sync_mode && a.tech_fps_mode == b.tech_fps_mode &&
+         a.free_play == b.free_play;
 }
 
 const char* ChestDupeLabel(int mode) {
   switch (mode) {
     case 0: return "Off (Vanilla Ping)";
-    case 1: return "Classic (200ms)";
-    case 2: return "Generous (350ms)";
+    case 1: return "Classic (500ms)";
+    case 2: return "Generous (1000ms)";
     case 3: return "Always Share";
-    default: return "Classic (200ms)";
+    default: return "Classic (500ms)";
   }
 }
 
 const char* BossChestSyncLabel(int mode) {
   switch (mode) {
     case 0: return "Off (Vanilla 1 Drop)";
-    case 1: return "Classic (250ms Sync)";
-    case 2: return "Generous (400ms Sync)";
-    default: return "Classic (250ms Sync)";
+    case 1: return "Classic (500ms Sync)";
+    case 2: return "Generous (1000ms Sync)";
+    default: return "Classic (500ms Sync)";
   }
 }
 
@@ -1085,17 +1104,20 @@ std::string FormatQolSummary(const ModSettings& ms) {
   if (ms.soma_soul_bonus > 0) {
     out += " | Soul +" + std::to_string(ms.soma_soul_bonus);
   }
+  if (ms.free_play) {
+    out += " | FreePlay";
+  }
   if (ms.chest_dupe_mode == 3) {
     out += " | BlueShare";
   } else if (ms.chest_dupe_mode == 2) {
-    out += " | Dupe 350ms";
+    out += " | Dupe 1000ms";
   } else if (ms.chest_dupe_mode == 1) {
-    out += " | Dupe 200ms";
+    out += " | Dupe 500ms";
   }
   if (ms.boss_chest_sync_mode == 2) {
-    out += " | BossSync 400ms";
+    out += " | BossSync 1000ms";
   } else if (ms.boss_chest_sync_mode == 1) {
-    out += " | BossSync 250ms";
+    out += " | BossSync 500ms";
   }
   if (ms.tech_fps_mode == 2) {
     out += " | 30HzTech";
@@ -1161,7 +1183,7 @@ std::vector<uint8_t> EncodeLocalModSettings() {
   if (ms.jonathan_mastery_boost) flags |= 0x80u;
   return {
       static_cast<uint8_t>(ms.tier),
-      7u,  // wire version 7: v6 + Shanoa Fluidity (0x40), Jonathan 2x (0x80), Skeleton Revive [16..19]
+      8u,  // wire version 8: v7 + [20] bit0 Free Play
       static_cast<uint8_t>(std::clamp(ms.mastery_exp_mult, 1, 10)),
       static_cast<uint8_t>(std::clamp(ms.charlotte_absorb_mult, 1, 10)),
       static_cast<uint8_t>(std::clamp(ms.charlotte_absorb_copies, 1, 9)),
@@ -1180,6 +1202,7 @@ std::vector<uint8_t> EncodeLocalModSettings() {
       static_cast<uint8_t>(std::clamp(ms.skeleton_revive_kills, 1, 20)),
       static_cast<uint8_t>(std::clamp(ms.skeleton_revive_seconds, 10, 180)),
       static_cast<uint8_t>(std::clamp(ms.bonus_water_of_life, 0, 3)),
+      static_cast<uint8_t>(ms.free_play ? 1u : 0u),
   };
 }
 
@@ -1233,6 +1256,10 @@ bool DecodeModSettings(const std::vector<uint8_t>& payload, ModSettings* out) {
     ms.skeleton_revive_seconds = std::clamp<int>(payload[18], 10, 180);
     ms.bonus_water_of_life = std::clamp<int>(payload[19], 0, 3);
   }
+  ms.free_play = false;
+  if (payload.size() >= 21 && payload[1] >= 8u) {
+    ms.free_play = (payload[20] & 0x01u) != 0;
+  }
   *out = ms;
   return true;
 }
@@ -1271,15 +1298,18 @@ bool IsLegendUnlocked() {
 bool IsTierSelectable(HardTier tier) {
   std::lock_guard lock(S().mutex);
   if (S().free_play_unlock_all) return true;
+  if (S().host_override.has_value() && S().host_override->free_play) return true;
   if (tier == HardTier::kHard) return true;
   if (tier == HardTier::kHardPlus) return S().hard_ch6_cleared;
   if (tier == HardTier::kLegend) return S().hardplus_ch6_cleared || S().hardplus_ch11_cleared;
   return false;
 }
 
+// Local Free Play, or the host's when you're a guest in their room.
 bool FreePlayUnlockAll() {
   std::lock_guard lock(S().mutex);
-  return S().free_play_unlock_all;
+  return S().free_play_unlock_all ||
+         (S().host_override.has_value() && S().host_override->free_play);
 }
 
 void SetFreePlayUnlockAll(bool enabled) {
@@ -2574,8 +2604,8 @@ void ModTierTab::Draw() {
             "Makes classic timed co-op Blue Chest duping (Water of Life / Potions / Food)\n"
             "consistent regardless of low/high ping or framerate.\n"
             "  Off (Vanilla Ping): raw network race (<1 frame on low-ping P2P).\n"
-            "  Classic (200ms) [Default]: matches Xbox 360 simultaneous-open timing!\n"
-            "  Generous (350ms): wider simultaneous-open window for casual timing.\n"
+            "  Classic (500ms) [Default]: open within half a second of each other (online ping included).\n"
+            "  Generous (1000ms): open within a second of each other.\n"
             "  Always Share: every teammate gets the Blue Chest item automatically.");
       }
 
@@ -2589,8 +2619,8 @@ void ModTierTab::Draw() {
             "When 2-6 players time opening the Boss Chest (Gold Chest) together in co-op,\n"
             "EVERYONE gets +1 bonus Boss Chest loot roll per extra player who timed it!\n"
             "  Off (Vanilla): standard 1 Boss Chest drop per player.\n"
-            "  Classic (250ms Sync) [Default]: press Up together within 250ms for multi-loot!\n"
-            "  Generous (400ms Sync): wider simultaneous-open window for casual groups.\n"
+            "  Classic (500ms Sync) [Default]: press Up together within half a second for multi-loot!\n"
+            "  Generous (1000ms Sync): press Up within a second of each other.\n"
             "(2 timed = 2 drops each, 3 timed = 3 drops each, up to 6! Solo = normal 1 drop.)");
       }
 
@@ -3251,10 +3281,10 @@ constexpr float kThirtyDt = 1.0f / 30.0f;
 }  // namespace
 
 // sub_823A9B20(chest, net_msg) -> HandleChestNetworkMessage
-// 1. Defers remote peer Blue Chest (type == 3) opens by 200ms (Classic) or 350ms (Generous)
+// 1. Defers remote peer Blue Chest (type == 3) opens by 500ms (Classic) or 1000ms (Generous)
 //    so simultaneous co-op Blue Chest duping works reliably even over low-ping P2P / LAN.
 // 2. When Boss Chest Sync Bonus is enabled (type == 4), defers remote Boss Chest opens by
-//    250ms/400ms and counts all distinct timed opens arriving within the sync window so
+//    500ms/1000ms and counts all distinct timed opens arriving within the sync window so
 //    everyone receives +1 bonus Boss Chest loot roll per extra teammate who timed it!
 REX_HOOK_RAW(sub_823A9B20) {
   const int blue_mode = harmony::mod_tiers::EffectiveChestDupeMode();
@@ -3273,7 +3303,7 @@ REX_HOOK_RAW(sub_823A9B20) {
       if (msg_id == 1u && chest_type == 3u && is_opened == 0u &&
           (blue_mode == 1 || blue_mode == 2)) {
         const auto now = SteadyClock::now();
-        const auto delay = std::chrono::milliseconds(blue_mode == 2 ? 350 : 200);
+        const auto delay = std::chrono::milliseconds(blue_mode == 2 ? 1000 : 500);
         std::lock_guard lock(BlueDupe().mutex);
         auto it = BlueDupe().pending.find(chest);
         if (it == BlueDupe().pending.end()) {
@@ -3283,7 +3313,7 @@ REX_HOOK_RAW(sub_823A9B20) {
       }
       if (msg_id == 1u && chest_type == 4u && boss_mode > 0) {
         const auto now = SteadyClock::now();
-        const auto window = std::chrono::milliseconds(boss_mode == 2 ? 400 : 250);
+        const auto window = std::chrono::milliseconds(boss_mode == 2 ? 1000 : 500);
         const auto grace = window + std::chrono::milliseconds(300);
         std::lock_guard lock(BlueDupe().mutex);
         auto& entry = BlueDupe().boss_sync[chest];
@@ -3326,7 +3356,9 @@ REX_HOOK_RAW(sub_823A9A50) {
           const uint32_t chest_type = type_p ? rex::memory::load_and_swap<uint32_t>(type_p) : 0u;
           const uint8_t is_opened = opened_p ? *opened_p : 1u;
           std::lock_guard lock(BlueDupe().mutex);
-          BlueDupe().pending.erase(chest);
+          if (BlueDupe().pending.erase(chest) > 0 && chest_type == 3u) {
+            REXLOG_INFO("[mod] Blue chest dupe: you opened it inside the window, both players get the item");
+          }
           if (chest_type == 4u && is_opened == 0u &&
               harmony::mod_tiers::EffectiveBossChestSyncMode() > 0) {
             auto& entry = BlueDupe().boss_sync[chest];
@@ -3383,6 +3415,10 @@ REX_HOOK_RAW(sub_823A8F78) {
           if (!opened_p || *opened_p != 0u) {
             BlueDupe().pending.erase(it);
           } else if (now >= it->second.deadline || blue_mode == 0 || blue_mode == 3) {
+            if (blue_mode == 1 || blue_mode == 2) {
+              REXLOG_INFO("[mod] Blue chest dupe missed: a teammate opened it and you didn't open it within {} ms",
+                          blue_mode == 2 ? 1000 : 500);
+            }
             BlueDupe().pending.erase(it);
             should_commit_remote = true;
           }
@@ -3498,17 +3534,33 @@ REX_HOOK_RAW(sub_823A8F78) {
     if (state_after_p && rex::memory::load_and_swap<uint32_t>(state_after_p) == 7u) {
       int total_openers = 0;
       int bonus_rolls = 0;
+      bool decided = false;
+      bool local_opened = false;
       {
         std::lock_guard lock(BlueDupe().mutex);
         auto bit = BlueDupe().boss_sync.find(chest);
         if (bit != BlueDupe().boss_sync.end() && !bit->second.committed_bonus) {
           bit->second.committed_bonus = true;
+          decided = true;
+          local_opened = bit->second.local_opened;
           total_openers = (bit->second.local_opened ? 1 : 0) + bit->second.remote_open_count;
           bonus_rolls = std::clamp(total_openers - 1, 0, 5);
           if (bonus_rolls > 0) {
             bit->second.bonus_rolls_remaining = bonus_rolls;
             bit->second.next_bonus_time = SteadyClock::now() + std::chrono::milliseconds(140);
           }
+        }
+      }
+      if (decided) {
+        // Always log the count so a missed bonus can be diagnosed from players' logs.
+        REXLOG_INFO("[mod] Boss chest opened: {} opener(s) counted in the {} ms window (you {}), bonus rolls {}",
+                    total_openers, boss_mode == 2 ? 1000 : 500, local_opened ? "counted" : "not counted",
+                    bonus_rolls);
+        if (bonus_rolls == 0 && harmony::netplay::online::Connected()) {
+          harmony::notice::Post(std::string("Boss Chest: only ") + std::to_string(total_openers) +
+                                    " opened in sync. Press Up on it together (within " +
+                                    (boss_mode == 2 ? "1" : "0.5") + " s) for bonus drops.",
+                                5.0);
         }
       }
       if (bonus_rolls > 0) {

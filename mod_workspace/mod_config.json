@@ -1,7 +1,11 @@
 {
   "mod_name": "Castlevania: Harmony of Despair - Custom Expansion Mod",
-  "mod_version": "3.0.4",
+  "mod_version": "3.0.5",
   "changelog": [
+    "FIX (v3.0.5): The host's Free Play now unlocks every chapter and Hard mode for everyone in the room. If the tier says Hard+ / Legend but the room is on Normal, a notice now says the chapter plays as plain Normal (tiers only change Hard).",
+    "BALANCE (v3.0.5): Charlotte's spell damage, Heal and Book of Binding are back to vanilla (they were far too strong with 10x mastery XP); attack spells keep slightly cheaper MP.",
+    "BALANCE (v3.0.5): Mob soul drop rates lowered (rare souls 6% -> 2%, others 3.5-6%), still above vanilla.",
+    "FIX (v3.0.5): Chest duping is far easier online: blue chest windows are now 0.5 s (Classic) / 1 s (Generous), boss chest sync 0.5 s / 1 s. A missed boss chest sync now tells you how many opened in time, and logs record every dupe hit or miss.",
     "FIX (v3.0.4): Color Palettes had red and blue swapped (the game stores colors blue-green-red): the editor preview, your picked colors and the themes all came out wrong in game, and skin wasn't recognized so it got recolored. Colors now match the preview, and skin (including its darkest shade) is kept.",
     "FIX (v3.0.3): Color Palettes now show the outfit color you actually play in (it guessed Color 1 before your save loaded, so your colors landed on a different outfit than the one you edited). The editor says which outfit gets your colors.",
     "NEW (v3.0.3): Color Palettes: tick several shades in the new Part row and pick one color for them all; their shading is kept (recolor a whole coat or trim in one go).",
@@ -24,10 +28,10 @@
     "normal_boss_soul_weight": 145
   },
   "enemy_drops": {
-    "soul_rare": 60,
-    "soul_standard": 80,
-    "soul_high": 90,
-    "soul_top": 100,
+    "soul_rare": 20,
+    "soul_standard": 35,
+    "soul_high": 50,
+    "soul_top": 60,
     "item_rare": 50
   },
   "custom_gear": {

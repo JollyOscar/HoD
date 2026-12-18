@@ -402,9 +402,9 @@ def verify_enemies():
             if u_old[22] == 0:
                 assert u_new[22] == 0, f"Boss soul rate changed in {vb_p.name}[{i}]"
             elif u_old[18] == 6:
-                assert 50 <= u_new[22] <= 120, f"Unexpected mob soul rate {u_new[22]} in {vb_p.name}[{i}]"
+                assert u_old[22] <= u_new[22] <= 120, f"Unexpected mob soul rate {u_new[22]} (vanilla {u_old[22]}) in {vb_p.name}[{i}]"
                 mob_souls += 1
-    print(f"[PASS] All 6 EnemyParam tables verified: {mob_souls} mob soul rates boosted (5%-10%), bosses preserved.")
+    print(f"[PASS] All 6 EnemyParam tables verified: {mob_souls} mob soul rates at or above vanilla (max 12%), bosses preserved.")
 
 
 def verify_zip():

@@ -524,10 +524,10 @@ def patch_enemy_params(raw_bytes: bytes, cfg: dict) -> Tuple[bytes, dict]:
     buf = bytearray(raw_bytes)
 
     ecfg = cfg.get("enemy_drops", {})
-    soul_rare = int(ecfg.get("soul_rare", 60))       # vanilla <= 10 (0.5%-1.0%) -> 6.0%
-    soul_std = int(ecfg.get("soul_standard", 80))    # vanilla 11..25 (2.0%-2.5%) -> 8.0%
-    soul_high = int(ecfg.get("soul_high", 90))       # vanilla 26..40 (3.0%-4.0%) -> 9.0%
-    soul_top = int(ecfg.get("soul_top", 100))        # vanilla > 40 (5.0%) -> 10.0%
+    soul_rare = int(ecfg.get("soul_rare", 60))       # vanilla <= 10 (0.5%-1.0%) -> config (v3.0.5: 2.0%)
+    soul_std = int(ecfg.get("soul_standard", 80))    # vanilla 11..25 (2.0%-2.5%) -> config (v3.0.5: 3.5%)
+    soul_high = int(ecfg.get("soul_high", 90))       # vanilla 26..40 (3.0%-4.0%) -> config (v3.0.5: 5.0%)
+    soul_top = int(ecfg.get("soul_top", 100))        # vanilla > 40 (5.0%) -> config (v3.0.5: 6.0%)
     item_rare = int(ecfg.get("item_rare", 50))       # vanilla <= 20 (1.0%-2.0%) -> 5.0%
 
     souls_patched = 0

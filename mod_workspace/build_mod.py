@@ -689,8 +689,8 @@ Open **F6 → Expansion** anytime (or press **F8** to toggle the HUD badge) to c
   - **High-FPS Tech Consistency (`Off / Classic 60 FPS Feel [Default] / Generous Tech`):** Keeps BDC, Ledge Cancels, Landing Cancels, Corner Boosts, Acceleration Glitch, and Jump Apex height consistent at 90/120/144/240+ FPS.
   - **Smart `F7` 30-FPS Glitch Toggle:** Toggles 30 FPS for console frame-drop skips and remembers/restores your previous FPS limit (`90/120/144/Unlocked/60`) when pressed again.
 - **All-11-Character Endgame TLC:**
-  - **Fixed Weapons & Shields:** `Book of Binding` (`8→86`), `Vampire Killer` (Jon/Jul/Ric `8→86`, Simon `14→88`), `Belnades Staff` (`8→84`), `Doves` (`6→64`), `Pulse Blade` (`12→72`), `Confodere` (`6→54`), plus `Alucard Shield` (`+10 DEF / +3 STR/INT/MND`).
-  - **Character Skill & Spell Tables:** All 26 Charlotte `LERN` spells (incl. buffed `Heal`), all 5 Alucard Dark Magic spells, all 3 Yoko Spirits, all 4 Maria Attacking Beasts, all 7 Shanoa Combat Glyphs, all 20 Whip/Fuma Subweapons, 9 Martial Arts, and 14 iconic underused/high-MP Soma Souls rebalanced for Hard+/Legend, plus character-filtered chest drops across Chapters 1–11!
+  - **Fixed Weapons & Shields:** `Vampire Killer` (Jon/Jul/Ric `8→86`, Simon `14→88`), `Belnades Staff` (`8→84`), `Doves` (`6→64`), `Pulse Blade` (`12→72`), `Confodere` (`6→54`), plus `Alucard Shield` (`+10 DEF / +3 STR/INT/MND`).
+  - **Character Skill & Spell Tables:** All 26 Charlotte `LERN` spells (vanilla damage & Heal, cheaper MP), all 5 Alucard Dark Magic spells, all 3 Yoko Spirits, all 4 Maria Attacking Beasts, all 7 Shanoa Combat Glyphs, all 20 Whip/Fuma Subweapons, 9 Martial Arts, and 14 iconic underused/high-MP Soma Souls rebalanced for Hard+/Legend, plus character-filtered chest drops across Chapters 1–11!
 - **Free Play Toggle:** Check **"Free Play (Unlock Hard Mode, All Chapters & All Tiers)"** to unlock Hard Mode + Chapters 1–11 immediately without modifying your save.
 
 ---

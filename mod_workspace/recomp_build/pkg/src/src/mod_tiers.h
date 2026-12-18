@@ -69,9 +69,13 @@ struct ModSettings {
   int bonus_water_of_life = 0;           // 0..3 extra Water of Life charges per stage (default 0)
 
   // Tech & Glitch Consistency (Host-synced)
-  int chest_dupe_mode = 1;               // 0=Off (Vanilla), 1=Classic (200ms), 2=Generous (350ms), 3=Always Share
-  int boss_chest_sync_mode = 1;          // 0=Off (Vanilla 1 drop), 1=Classic (250ms), 2=Generous (400ms)
+  int chest_dupe_mode = 1;               // 0=Off (Vanilla), 1=Classic (500ms), 2=Generous (1000ms), 3=Always Share
+  int boss_chest_sync_mode = 1;          // 0=Off (Vanilla 1 drop), 1=Classic (500ms), 2=Generous (1000ms)
   int tech_fps_mode = 1;                 // 0=Off (Vanilla), 1=Classic 60 FPS Feel, 2=30 FPS Glitch Feel
+
+  // Free Play (v8, Host-synced): the host's Free Play also unlocks every chapter / Hard mode
+  // for guests, so co-op isn't held back by one player's save.
+  bool free_play = false;
 };
 
 // Initialize persistence from <user_data_root>/mod_progress.toml and scan

@@ -2,15 +2,12 @@
 """
 Charlotte Aulin Spellbook & Book of Binding Patcher for HarmonyRecomp.
 
-Applies balanced Hard+ / Legend scaling buffs (all read from pristine vanilla_backup/):
-  1. Book of Binding (base weaponset.dat, ID 122):
-       - Base ATK 3 -> 8, Max ATK (at full spell mastery) 60 -> 86
-       - Adds +5 INT and +5 MND bonus stats on the Book itself
+v3.0.5 rebalance (players: her damage and Heal were far too strong with 10x mastery XP):
+  1. Book of Binding (base weaponset.dat, ID 122): vanilla (ATK 3 -> 60, no stat bonus).
   2. Learning Spells (base learningset.dat IDs 0..22 & DLC04 learningset_dlc04.dat IDs 23..25):
-       - Boosts Heal efficiency (-30..-40 @ 50 MP -> -42..-62 @ 38 MP) for Hard+/Legend survival
-       - Lifts underperforming / niche spells (Summons, Acidic Bubbles, Ice Needle, Splash Needle,
-         Demonseed, Deathscythe, Delta Spark, Thunderbolt, etc.) and gives core nukes a ~20-25%
-         endgame scaling bump with tuned MP costs.
+       - Damage is vanilla for every spell; attack spells keep the mod's slightly lower MP costs.
+       - Heal is fully vanilla (-30..-40 HP for 50 MP).
+  The table keeps the (vanilla, new) shape so the patcher still asserts the vanilla bytes.
 """
 
 from __future__ import annotations
@@ -24,42 +21,42 @@ from .gear import DLC04_HASH
 BOOK_OF_BINDING_ID = 122
 BOOK_OF_BINDING_PATCH = {
     "expected_atk": (3, 60),
-    "atk1": 8,
-    "atk2": 86,
-    "int": 5,
-    "mnd": 5,
+    "atk1": 3,
+    "atk2": 60,
+    "int": 0,
+    "mnd": 0,
 }
 
 # spell_id -> (name, (van_atk1, van_atk2, van_mp), (new_atk1, new_atk2, new_mp))
 CHARLOTTE_SPELL_TUNING: Dict[int, Tuple[str, Tuple[int, int, int], Tuple[int, int, int]]] = {
     # Base learningset.dat (IDs 0..22)
-    0:  ("Nightmare",          (12,  72, 20), (16,  92, 17)),
-    1:  ("Summon Gunman",      ( 9,  54, 12), (14,  78, 10)),
-    2:  ("Heal",               (-30, -40, 50), (-42, -62, 38)),
-    3:  ("Summon Skeleton",    ( 8,  64, 12), (14,  86, 10)),
-    4:  ("Raging Fire",        ( 6,  48, 15), ( 9,  60, 14)),
-    5:  ("Acidic Bubbles",     ( 4,  16, 15), ( 6,  26, 12)),
-    6:  ("Piercing Beam",      ( 8,  48, 15), (12,  68, 13)),
-    7:  ("Ice Needle",         ( 6,  24, 15), ( 9,  36, 12)),
-    8:  ("Fireball",           ( 7,  56,  8), (10,  70,  8)),
-    9:  ("Splash Needle",      ( 4,  32, 15), ( 8,  52, 11)),
-    10: ("Demonseed",          ( 5,  20, 15), ( 8,  32, 12)),
-    11: ("Flame Shot",         (16,  96, 15), (20, 118, 14)),
-    12: ("Ice Fang",           (16,  96, 12), (20, 118, 12)),
-    13: ("Thunderbolt",        ( 8,  48, 15), (12,  68, 13)),
-    14: ("Featherblades",      ( 9,  54, 10), (13,  72,  9)),
-    15: ("Poison Spores",      ( 7,  56, 12), (11,  76, 10)),
-    16: ("Deathscythe",        ( 6,  18, 25), ( 9,  30, 18)),
-    17: ("Delta Spark",        ( 9,  54, 15), (14,  78, 13)),
-    18: ("Hellfire",           ( 8,  48, 12), (11,  62, 11)),
-    19: ("Dark Inferno",       (12,  72, 15), (16,  92, 14)),
-    20: ("Energy Flow",        (12,  72, 12), (16,  94, 11)),
-    21: ("Ghost Chaser",       (12,  72, 15), (16,  92, 12)),
-    22: ("Sickle Moon",        (11,  88, 10), (15, 108,  9)),
+    0:  ("Nightmare",          (12,  72, 20), (12,  72, 17)),
+    1:  ("Summon Gunman",      ( 9,  54, 12), ( 9,  54, 10)),
+    2:  ("Heal",               (-30, -40, 50), (-30, -40, 50)),
+    3:  ("Summon Skeleton",    ( 8,  64, 12), ( 8,  64, 10)),
+    4:  ("Raging Fire",        ( 6,  48, 15), ( 6,  48, 14)),
+    5:  ("Acidic Bubbles",     ( 4,  16, 15), ( 4,  16, 12)),
+    6:  ("Piercing Beam",      ( 8,  48, 15), ( 8,  48, 13)),
+    7:  ("Ice Needle",         ( 6,  24, 15), ( 6,  24, 12)),
+    8:  ("Fireball",           ( 7,  56,  8), ( 7,  56,  8)),
+    9:  ("Splash Needle",      ( 4,  32, 15), ( 4,  32, 11)),
+    10: ("Demonseed",          ( 5,  20, 15), ( 5,  20, 12)),
+    11: ("Flame Shot",         (16,  96, 15), (16,  96, 14)),
+    12: ("Ice Fang",           (16,  96, 12), (16,  96, 12)),
+    13: ("Thunderbolt",        ( 8,  48, 15), ( 8,  48, 13)),
+    14: ("Featherblades",      ( 9,  54, 10), ( 9,  54,  9)),
+    15: ("Poison Spores",      ( 7,  56, 12), ( 7,  56, 10)),
+    16: ("Deathscythe",        ( 6,  18, 25), ( 6,  18, 18)),
+    17: ("Delta Spark",        ( 9,  54, 15), ( 9,  54, 13)),
+    18: ("Hellfire",           ( 8,  48, 12), ( 8,  48, 11)),
+    19: ("Dark Inferno",       (12,  72, 15), (12,  72, 14)),
+    20: ("Energy Flow",        (12,  72, 12), (12,  72, 11)),
+    21: ("Ghost Chaser",       (12,  72, 15), (12,  72, 12)),
+    22: ("Sickle Moon",        (11,  88, 10), (11,  88,  9)),
     # DLC04 learningset_dlc04.dat (IDs 23..25)
-    23: ("R. Fireball",        ( 6,  48, 12), (10,  68, 10)),
-    24: ("R. Summon Skeleton", (10,  80, 10), (14, 102,  9)),
-    25: ("R. Deathscythe",     ( 9,  27, 20), (13,  42, 15)),
+    23: ("R. Fireball",        ( 6,  48, 12), ( 6,  48, 10)),
+    24: ("R. Summon Skeleton", (10,  80, 10), (10,  80,  9)),
+    25: ("R. Deathscythe",     ( 9,  27, 20), ( 9,  27, 15)),
 }
 
 
