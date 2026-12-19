@@ -121,11 +121,14 @@ python mod_workspace\tools\bot_test.py stop | clean
   coverage is checked from the data, not by bots.
 
 ## Status (as of 2026-12-18, v3.0.10)
+- **Unreleased (next: v3.0.11, in main, changelog tagged):** Hard+/Legend no longer make vanilla drops rarer than Hard
+  (v3.0.10 cut subweapons, dark magic and martial arts, e.g. Ch1 Hard+ Summon Spirit 6% vs 20%); `verify_mod` now enforces it.
+  Loot viewer / dupe tooltip say online blue chests are Water of Life. Ship with a version bump + exe build + `publish_update.bat`.
 - Live release **v3.0.10** (sync hash `C2A7B1E994F8`). Per-release details are in `mod_config.json` → `changelog` (also the in-game F9 notes).
   v3.0.10: character stats vanilla; Normal and Hard byte-identical to vanilla (verify_mod checks it); Hard+/Legend 2x/4x HP, 1.5x/2.25x ATK,
   1.15x/1.3x enemy speed (`enemy_speed.cpp`, a port of the actor update loop `sub_825BEF78`), +15/+30 LCK and +1/+2 Soul Eater; every chest
   colour dupes with names; boss clear held for the dupe window; boss-down revive; chest colour from the type byte; Ch2 boss warp pulls the lever itself.
-- **Bot test bed** (branch `test/coop-integration`, worktree `.claude/worktrees/priceless-lumiere-f85fc2`, installs in untracked `bots/`, NOT merged into main):
+- **Bot test bed** (merged into main 2026-12-19 from `test/coop-integration`; installs in untracked `bots/`):
   3 local instances in a real co-op lobby, driven by `mod_workspace/tools/bot_test.py` + `testbot.cpp` actions (warp, press, kill_boss, probe, scan...).
   Verified with it on v3.0.10: chest dupe for every colour incl. boss, names of who missed, boss-down revive, Hard+ redirect for guests, Ch2 lever.
   Not verified: enemy speed by eye, custom gear damage math, XP rates, return-to-lobby with squad. No human co-op session since v3.0.4.
