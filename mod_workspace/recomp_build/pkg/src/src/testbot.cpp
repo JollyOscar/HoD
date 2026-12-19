@@ -24,6 +24,7 @@
 #include <rex/system/kernel_state.h>
 
 #include "mod_extras.h"
+#include "mod_tiers.h"
 #include "netplay/online.h"
 #include "netplay/sessions.h"
 #include "stage_flow.h"
@@ -415,6 +416,11 @@ bool RunStep(size_t index, const Step& step) {
     TEST_LOG("expect_pos ({:.0f}, {:.0f}) want ({:.0f}, {:.0f}) +-{:.0f}: {}", x, y, tx, ty, tol,
              ok ? "ok" : "FAIL");
     return ok || !Arg<bool>(a, "required", true);
+  }
+  if (act == "kill_boss") {
+    harmony::mod_tiers::TestForceBossDown();
+    TEST_LOG("kill_boss t={}", WallMs());
+    return true;
   }
   if (act == "hp") {
     const float delta = static_cast<float>(ArgNum(a, "delta", -9999.0));

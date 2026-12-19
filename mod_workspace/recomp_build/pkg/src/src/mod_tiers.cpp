@@ -3166,6 +3166,7 @@ struct BlueDupeRuntime {
   // Boss chest state trace (one line per change) and boss-down detection.
   std::unordered_map<uint32_t, uint32_t> boss_chest_state;
   bool boss_down_signalled = false;
+  bool test_force_boss_down = false;  // test bed only
 };
 
 BlueDupeRuntime& BlueDupe() {
@@ -3209,6 +3210,11 @@ void ClearTransientChestState() {
   BlueDupe().boss_sync.clear();
   BlueDupe().boss_chest_state.clear();
   BlueDupe().boss_down_signalled = false;
+}
+
+void TestForceBossDown() {
+  std::lock_guard lock(BlueDupe().mutex);
+  BlueDupe().test_force_boss_down = true;
 }
 
 bool ShouldHoldBossClear() {
@@ -3647,6 +3653,14 @@ REX_HOOK_RAW(sub_823A8F78) {
       std::lock_guard lock(BlueDupe().mutex);
       const auto now = SteadyClock::now();
 
+      if (chest_type == 4u && state_before == 2u && BlueDupe().test_force_boss_down) {
+        BlueDupe().test_force_boss_down = false;
+        if (auto* sp = mem->TranslateVirtual<uint8_t*>(chest + 228u)) {
+          rex::memory::store_and_swap<uint32_t>(sp, 3u);
+          state_before = 3u;
+          REXLOG_INFO("[mod] Test: boss chest forced out of idle (boss down)");
+        }
+      }
       if (chest_type == 4u) {
         auto [it, inserted] = BlueDupe().boss_chest_state.try_emplace(chest, state_before);
         if (inserted || it->second != state_before) {

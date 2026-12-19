@@ -229,6 +229,8 @@ bool InGameIsHard();
 void ClearTransientChestState();
 // Host: true while a boss clear must wait for the boss chest's sync window and dupe rolls.
 bool ShouldHoldBossClear();
+// Test bed only: makes the boss chest leave its idle state as if the boss died.
+void TestForceBossDown();
 // A teammate pressed open on a chest (extras sideband): used to name who pressed in time.
 void OnRemoteChestPress(uint32_t chest_type, int x, int y, const std::string& name);
 
