@@ -1,11 +1,19 @@
 # Patch Notes: Castlevania HoD Expansion Mod
 
-Latest: **v3.0.10**. Newest release first. Every note is the text published with that release on GitHub.
+Latest: **v3.0.11**. Newest release first. Every note is the text published with that release on GitHub.
 
 **Updating:** open `launch_modded.bat` as usual; it updates before the game starts. Everyone in a co-op room needs
 the same version: different versions can't join each other.
 
 New install: download [HoD_ModPack.zip](https://github.com/JollyOscar/HoD/releases/latest/download/HoD_ModPack.zip), extract it and run `install_mod.bat`.
+
+## v3.0.11 (2026-12-19)
+
+- **Change:** Charlotte's and Yoko's dive kicks (Down + Jump after a double jump) are always on. The F6 toggles are gone and the rules line no longer lists them.
+- **Fix:** Hard+ and Legend made some unique drops rarer than on plain Hard: Alucard's dark magic, subweapons and martial arts in boss and purple chests (Ch5 Legend boss chest: Cross, Soul Steal, Guardian Knuckle and Omnia Vanitas fell from 10% to 2.6%). No drop is ever rarer on Hard+ or Legend than on Hard now; only the mod's own additions shrink to fit. The +1/+2 gear still drops only on Hard+ and Legend.
+- **Fix:** Online, the game itself turns every blue chest into a Water of Life chest, on every difficulty, and the mod keeps that rule. The Loot viewer and the chest dupe tooltip now say so: Hard+ and Legend's better blue chest tables only apply when you play solo.
+
+Sync hash `F13EECDBE5CE` · [Release page](https://github.com/JollyOscar/HoD/releases/tag/v3.0.11)
 
 ## v3.0.10 (2026-12-19)
 
