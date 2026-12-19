@@ -635,8 +635,10 @@ def boss_chest_check(logs: dict[str, str], args: argparse.Namespace) -> list[tup
                                           f"[{', '.join(got)}]; want {want}"))
         # Normal and vanilla Hard must never offer the mod's +1/+2 gear (weapons 145+, armour
         # 250+), not even through the pool the game adds for the opener's character.
-        entries = roll_entries_after_presses(text)
-        rolled = sorted(entries[0]) if entries else []
+        # Every boss chest (type 4) roll in the log, not only after this bot's press: a late
+        # guest can roll its base drop from the host's open before its own press mark.
+        rolled = sorted({e.rsplit(" w", 1)[0] for m in ROLL_ENTRIES.finditer(text)
+                         if m.group(1) == "4" for e in m.group(2).split("; ")})
         custom = [e for e in rolled if _is_custom_gear(e)]
         results.append((bool(rolled) and not custom,
                         f"{name}: boss chest roll list has {len(rolled)} entries, "
