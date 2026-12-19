@@ -9,4 +9,8 @@ namespace harmony::world {
 // calling it every frame. A stale object (stage ended) is dropped and looked up again.
 uint32_t FindGimmickAt(float x, float y);
 
+// Test bed: during the next frame, logs every updated object that holds the float pair (x, y)
+// (within r) at any offset.
+void DebugScanNear(float x, float y, float r);
+
 }  // namespace harmony::world
