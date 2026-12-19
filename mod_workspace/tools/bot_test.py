@@ -925,7 +925,22 @@ def parse_warp_chapters(spec: str) -> list[int]:
             out += list(range(int(a), int(b) + 1))
         elif part:
             out.append(int(part))
-    return [c for c in out if 1 <= c <= 11]
+    # Each chapter once, in the order given: marks and barriers are named per chapter.
+    chapters = list(dict.fromkeys(c for c in out if 1 <= c <= 11))
+    if not chapters:
+        raise SystemExit(f"[ERROR] --chapters {spec!r} selects no chapter in 1-11")
+    return chapters
+
+
+def boss_warp_table() -> dict[int, tuple[tuple[int, int], tuple[int, int]]]:
+    """kBossWarps from mod_extras.cpp: chapter -> ((x, y) inside, (alt_x, alt_y) outside)."""
+    src = Path(__file__).resolve().parent.parent / "recomp_build/pkg/src/src/mod_extras.cpp"
+    text = src.read_text(encoding="utf-8")
+    body = text[text.index("kBossWarps[12] = {"):]
+    body = body[:body.index("};")]
+    rows = re.findall(r'\{"[^"]*", (-?[\d.]+)f, (-?[\d.]+)f, (-?[\d.]+)f, (-?[\d.]+)f,', body)
+    return {ch: ((int(float(r[0])), int(float(r[1]))), (int(float(r[2])), int(float(r[3]))))
+            for ch, r in enumerate(rows) if ch >= 1}
 
 
 WARP_CHECK = re.compile(r"\[extras\] Warp check (.+?): player at \((-?\d+), (-?\d+)\), "
@@ -937,6 +952,7 @@ def warp_spots_check(logs: dict[str, str], args: argparse.Namespace) -> list[tup
     """Each warp must settle within 24 px of the spot's x (not shoved sideways by the game) and on
     a floor at or below the spot's y (not floating, not fallen far)."""
     results = []
+    table = boss_warp_table()
     for name, text in logs.items():
         for ch in parse_warp_chapters(args.chapters):
             for side in ("inside", "outside"):
@@ -955,6 +971,11 @@ def warp_spots_check(logs: dict[str, str], args: argparse.Namespace) -> list[tup
                     continue
                 label, _, _, tx, ty, _ = checks[-1]
                 tx, ty = int(tx), int(ty)
+                want = table[ch][0 if side == "inside" else 1]
+                if (tx, ty) != want:
+                    results.append((False, f"{name}: Ch{ch} {side} ({label}): warped to ({tx},{ty}), "
+                                           f"but the table's {side} spot is {want}"))
+                    continue
                 px, py = (int(v) for v in pos[-1])
                 tries = len([c for c in checks if c[0] == label])
                 ok = abs(px - tx) <= 24 and ty - 8 <= py <= ty + 160
