@@ -28,6 +28,7 @@ set(HARMONYRECOMP_SOURCES
     src/jukebox.cpp
     src/mod_tiers.cpp
     src/stage_flow.cpp
+    src/enemy_speed.cpp
     src/mod_extras.cpp
     third_party/stb_vorbis.c
     src/netplay/gamesock.cpp
