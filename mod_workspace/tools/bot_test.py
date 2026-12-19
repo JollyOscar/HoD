@@ -1010,8 +1010,8 @@ def boss_hp_bar_steps(i: int, role: str, args: argparse.Namespace) -> list[dict]
     return steps
 
 
-BOSS_BAR = re.compile(r"\[test\] boss_bar ch(\d+)_(start|near|hit): chapter=(\d+) boss_code=(\S+) "
-                      r"tracked=(\S+) hp=(-?\d+) max=(-?\d+) visible=(true|false)")
+BOSS_BAR = re.compile(r"\[test\] boss_bar ch(\d+)_(start|near|hit|form1|form2): chapter=(\d+) boss_code=(\S+) "
+                      r"form=-?\d+ tracked=(\S+) hp=(-?\d+) max=(-?\d+) visible=(true|false)")
 
 
 # Ch8 Legion's core sits inside its shell of corpses, so the bots may not reach it; its HP drop
