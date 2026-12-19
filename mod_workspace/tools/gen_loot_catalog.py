@@ -65,14 +65,16 @@ def _clean(s: str) -> str:
 
 def load_item_meta() -> Dict[Tuple[int, int], Tuple[int, str]]:
     meta: Dict[Tuple[int, int], Tuple[int, str]] = {}
-    # Gold bags (type 1)
+    # Gold bags (type 1). Values from sub_823C9C98 (GetItemGoldValue): a compare chain on the
+    # global id, 1..7 -> 1, 10, 50, 100, 500, 1000, 2000 G; gold id N is global id 1 + N.
     gold_labels = {
-        0: "Gold (10G)",
-        1: "Gold (50G)",
-        2: "Gold (100G)",
-        3: "Gold (500G)",
-        4: "Gold (1000G)",
-        5: "Gold (2000G)",
+        0: "Gold (1G)",
+        1: "Gold (10G)",
+        2: "Gold (50G)",
+        3: "Gold (100G)",
+        4: "Gold (500G)",
+        5: "Gold (1000G)",
+        6: "Gold (2000G)",
     }
     for gid, lbl in gold_labels.items():
         meta[(1, gid)] = (1, lbl)
