@@ -41,7 +41,8 @@ Script steps (TOML [[step]] tables, `do = "<action>"`), see src/testbot.cpp:
   warp_boss_chest [dx dy state timeout_ms]     warp to the boss chest once it settled (state>=5)
   hp delta | tier n | return_lobby | restart_stage | follow path
   boss_bar [label]                             log the boss HP bar state (tracked boss, HP, visible)
-  fight_boss [timeout_ms until=hurt|next_form] attack the tracked enemy until the bar's boss is hurt
+  fight_boss [timeout_ms until=hurt|next_form|form form=N]  attack the tracked enemy until the
+                                               bar's boss is hurt / at form N
   boss_hp_set [hp=1]                           cheat: the bar's boss (current form) drops to hp
   dump_enemies [label name len follow]         log enemy objects as hex (RE probe)
   track_enemy name | warp_enemy [dx dy]        follow one enemy's live position, warp next to it
@@ -997,8 +998,14 @@ def boss_hp_bar_steps(i: int, role: str, args: argparse.Namespace) -> list[dict]
             # Cheat (test only): the first form drops to 1 HP so the next hit ends it.
             steps += [{"do": "boss_bar", "label": f"ch{c}_form1"},
                       {"do": "boss_hp_set", "hp": 1},
-                      {"do": "fight_boss", "until": "next_form", "timeout_ms": args.fight_ms * 3},
-                      {"do": "boss_bar", "label": f"ch{c}_form2"}]
+                      {"do": "fight_boss", "until": "form", "form": 1, "timeout_ms": args.fight_ms * 3},
+                      {"do": "wait", "ms": 1500},
+                      {"do": "boss_bar", "label": f"ch{c}_form2"},
+                      {"do": "fight_boss", "until": "hurt", "timeout_ms": args.fight_ms},
+                      {"do": "boss_hp_set", "hp": 1},
+                      {"do": "fight_boss", "until": "form", "form": 2, "timeout_ms": args.fight_ms * 3},
+                      {"do": "wait", "ms": 1500},
+                      {"do": "boss_bar", "label": f"ch{c}_form3"}]
         steps += boss_attack_round(2)
         steps += [{"do": "wait", "ms": 500},
                   {"do": "boss_bar", "label": f"ch{c}_hit"},
@@ -1013,7 +1020,7 @@ def boss_hp_bar_steps(i: int, role: str, args: argparse.Namespace) -> list[dict]
     return steps
 
 
-BOSS_BAR = re.compile(r"\[test\] boss_bar ch(\d+)_(start|near|hit|form1|form2): chapter=(\d+) boss_code=(\S+) "
+BOSS_BAR = re.compile(r"\[test\] boss_bar ch(\d+)_(start|near|hit|form1|form2|form3): chapter=(\d+) boss_code=(\S+) "
                       r"form=-?\d+ tracked=(\S+) hp=(-?\d+) max=(-?\d+) visible=(true|false)")
 
 
@@ -1044,11 +1051,12 @@ def boss_hp_bar_check(logs: dict[str, str], args: argparse.Namespace) -> list[tu
                                 f"{name}: Ch{c} after attacks: {hit.group(5)} {hp}/{mx} visible={hit.group(8)} "
                                 f"(info: this boss can't be hurt this early, HP drop not required)"))
             elif c in args.next_form_chapters:
-                f2 = rows.get((c, "form2"))
-                ok = bool(f2) and f2.group(5) in ("x1dr01", "DRA3")
-                results.append((ok, f"{name}: Ch{c} after beating the first form: bar tracks "
-                                    f"{f2.group(5) if f2 else '?'} {f2.group(6) if f2 else '?'}/"
-                                    f"{f2.group(7) if f2 else '?'}; want the second form (x1dr01)"))
+                for label, want in (("form2", "x1dr01"), ("form3", "DRA3")):
+                    f = rows.get((c, label))
+                    ok = bool(f) and f.group(5) == want and f.group(8) == "true"
+                    results.append((ok, f"{name}: Ch{c} {label}: bar tracks {f.group(5) if f else '?'} "
+                                        f"{f.group(6) if f else '?'}/{f.group(7) if f else '?'} "
+                                        f"visible={f.group(8) if f else '?'}; want {want}, visible"))
             else:
                 results.append((hit.group(5) == BOSS_CODE[c] and dropped,
                                 f"{name}: Ch{c} after attacks: {hp}/{mx} visible={hit.group(8)}; "

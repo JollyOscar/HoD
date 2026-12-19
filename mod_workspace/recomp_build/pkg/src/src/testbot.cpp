@@ -492,9 +492,12 @@ bool RunStep(size_t index, const Step& step) {
     bool no_lt = false, no_rt = false;
     ParseButtons("X", &x_bit, &no_lt, &no_rt);
     // until = "hurt" (default) or "next_form" (keep fighting until a multi-form boss changes form).
-    const bool next_form = Arg<std::string>(a, "until", "hurt") == "next_form";
+    // until="form" with form=N: keep fighting until the bar's boss is form N (0-based) or later.
+    const std::string until = Arg<std::string>(a, "until", "hurt");
+    const bool next_form = until == "next_form" || until == "form";
+    const int want_form = until == "form" ? static_cast<int>(ArgNum(a, "form", 1)) : 1;
     auto done = [&] {
-      return next_form ? harmony::boss_hud::TestBossForm() > 0 : harmony::boss_hud::TestBossHurt();
+      return next_form ? harmony::boss_hud::TestBossForm() >= want_form : harmony::boss_hud::TestBossHurt();
     };
     while (!done() && WallMs() - start < timeout) {
       float x = 0.0f, y = 0.0f;

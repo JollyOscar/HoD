@@ -79,6 +79,10 @@ struct State {
   Clock::time_point last_change{};
   float last_frac = 1.0f;
   Clock::time_point last_draw{};
+  // Highest boss form reached this stage: once a later form was hurt or a copy of a form died, the
+  // bar never goes back (Ch6 keeps an unused x1dr00 copy alive after the first form dies).
+  int reached_form = 0;
+  Clock::time_point last_update{};
   // Logging.
   uint32_t logged_obj = 0;
   int logged_decile = 11;
@@ -117,7 +121,7 @@ Boss PickLocked(State& s, Clock::time_point now) {
   for (const auto& [obj, e] : s.enemies) {
     if (now - e.at > std::chrono::milliseconds(500) || e.hp <= 0.0f) continue;
     const int form = FormIndex(s.chapter, e.name);
-    if (form < 0) continue;
+    if (form < s.reached_form) continue;
     const float frac = e.hp / e.max_hp;
     const float best = b.obj ? b.e.hp / b.e.max_hp : 2.0f;
     // Ties go to the lower address so equal copies never swap from frame to frame.
@@ -185,11 +189,14 @@ void OnEnemyUpdate(uint8_t* base, uint32_t obj, const std::string& name) {
   const int chapter = harmony::stage_flow::CurrentStageChapter();
   auto& s = S();
   std::lock_guard lock(s.mutex);
-  if (chapter != s.chapter) {
+  // A new chapter, or a gap in updates (stage reload, restart, return to lobby) starts over.
+  if (chapter != s.chapter || now - s.last_update > std::chrono::seconds(2)) {
     s.chapter = chapter;
     s.enemies.clear();
     s.logged_obj = 0;
+    s.reached_form = 0;
   }
+  s.last_update = now;
   if (s.enemies.size() > 512) {
     for (auto it = s.enemies.begin(); it != s.enemies.end();) {
       it = now - it->second.at > std::chrono::seconds(2) ? s.enemies.erase(it) : std::next(it);
@@ -202,7 +209,16 @@ void OnEnemyUpdate(uint8_t* base, uint32_t obj, const std::string& name) {
   e.x = LoadF32(p + kPosOff);
   e.y = LoadF32(p + kPosOff + 4u);
   e.at = now;
-  if (FormIndex(chapter, name) >= 0) {
+  const int form = FormIndex(chapter, name);
+  if (form >= 0) {
+    const bool hurt = hp < max_hp - 0.01f;
+    const int reached = hp <= 0.0f ? form + 1 : (hurt ? form : 0);
+    if (reached > s.reached_form && reached < 3 && kBosses[chapter].forms[reached]) {
+      s.reached_form = reached;
+      REXLOG_INFO("[mod] Boss HP bar: Chapter {} boss form {} reached", chapter, reached + 1);
+    }
+  }
+  if (form >= 0) {
     const Boss b = PickLocked(s, now);
     const float want = g_test_set_hp.load(std::memory_order_relaxed);
     if (want >= 0.0f && b.obj == obj && harmony::testbot::Active()) {
