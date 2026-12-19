@@ -416,6 +416,16 @@ bool RunStep(size_t index, const Step& step) {
              ok ? "ok" : "FAIL");
     return ok || !Arg<bool>(a, "required", true);
   }
+  if (act == "return_lobby") {
+    const bool ok = harmony::stage_flow::RequestReturnToLobby();
+    TEST_LOG("return_lobby accepted={} t={}", ok, WallMs());
+    return true;
+  }
+  if (act == "restart_stage") {
+    const bool ok = harmony::stage_flow::RequestMidStageRestart();
+    TEST_LOG("restart_stage accepted={} t={}", ok, WallMs());
+    return true;
+  }
   if (act == "follow") {
     // Interactive mode: runs steps appended to a text file, one inline-table body per line
     // (e.g. `do = "press", button = "Down"`), until a line reads `end`. A failing step is
