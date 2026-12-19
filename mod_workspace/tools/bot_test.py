@@ -649,7 +649,10 @@ def wait_for_bots(bots: list[Bot], procs: dict[str, subprocess.Popen], timeout_s
 def run(args: argparse.Namespace) -> int:
     if args.scenario == "menu":
         scen = Scenario("menu", "bots boot to the main menu and idle (or follow a step file)",
-                        1, menu_steps, lambda logs, a: [], timeout_s=args.idle_s + 240)
+                        1, menu_steps, lambda logs, a: [], timeout_s=args.idle_s + 240,
+                        mod_settings={"god_mode": False, "chest_dupe_mode": 1,
+                                      "boss_chest_sync_mode": 1, "selected_tier": 0,
+                                      "free_play_unlock_all": True})
     else:
         scen = SCENARIOS[args.scenario]
     n = args.bots or scen.bots

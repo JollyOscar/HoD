@@ -416,6 +416,12 @@ bool RunStep(size_t index, const Step& step) {
              ok ? "ok" : "FAIL");
     return ok || !Arg<bool>(a, "required", true);
   }
+  if (act == "hp") {
+    const float delta = static_cast<float>(ArgNum(a, "delta", -9999.0));
+    harmony::extras::TestAdjustHp(delta);
+    TEST_LOG("hp delta {:.0f} t={}", delta, WallMs());
+    return true;
+  }
   if (act == "return_lobby") {
     const bool ok = harmony::stage_flow::RequestReturnToLobby();
     TEST_LOG("return_lobby accepted={} t={}", ok, WallMs());

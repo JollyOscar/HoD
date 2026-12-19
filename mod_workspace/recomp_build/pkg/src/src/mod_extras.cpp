@@ -575,7 +575,8 @@ struct ExtrasState {
   float skeleton_elapsed_sec = 0.0f;
   int bonus_wol_granted_this_stage = 0;
   Clock::time_point last_revive_trigger{};
-  Clock::time_point boss_down_at{};  // boss went down: revive a skeleton local player
+  Clock::time_point boss_down_at{};
+  float test_hp_delta = 0.0f;  // test bed only: HP change to apply on the game thread  // boss went down: revive a skeleton local player
   uint32_t last_local_player_ptr = 0u;
 
   // #13 Boss Practice Warp & 11-Boss Rush
@@ -2274,6 +2275,21 @@ void OnLocalPlayerTick(PPCContext& ctx, uint8_t* base, uint32_t game_player, uin
     BroadcastNetBytes(&pkt, sizeof(pkt));
   }
 
+  float hp_delta = 0.0f;
+  {
+    std::lock_guard lock(E().mutex);
+    hp_delta = E().test_hp_delta;
+    E().test_hp_delta = 0.0f;
+  }
+  if (hp_delta != 0.0f) {
+    const PPCContext saved_ctx = ctx;
+    ctx.r3.u64 = game_player;
+    ctx.f1.f64 = hp_delta;
+    __imp__sub_8244E268(ctx, base);
+    ctx = saved_ctx;
+    REXLOG_INFO("[extras] Test: HP changed by {:.0f}", hp_delta);
+  }
+
   // Execute Native Skeleton Self-Revive cleanly on game thread!
   if (trigger_revive) {
     const PPCContext saved_ctx = ctx;
@@ -3723,6 +3739,11 @@ void MaybeStartImageDump() {
 }
 
 // ---- Dev test driver entry points (testbot.cpp) --------------------------------
+
+void TestAdjustHp(float delta) {
+  std::lock_guard lock(E().mutex);
+  E().test_hp_delta += delta;
+}
 
 void TestRequestWarp(float x, float y, const std::string& label) {
   std::lock_guard lock(E().mutex);

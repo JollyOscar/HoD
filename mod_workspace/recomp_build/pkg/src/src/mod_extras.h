@@ -89,6 +89,7 @@ void WarpToBossHotkey();
 
 // Dev test driver (testbot.cpp, only while HRMOD_TEST_SCRIPT is set). Same code paths as the
 // F6 buttons: a local warp to (x, y), the party boss warp, and the Boss Rush start button.
+void TestAdjustHp(float delta);
 void TestRequestWarp(float x, float y, const std::string& label);
 bool TestBossWarp(int chapter, bool outside_door);
 bool TestStartBossRush(int start_ch, int end_ch, int tier_mode);
