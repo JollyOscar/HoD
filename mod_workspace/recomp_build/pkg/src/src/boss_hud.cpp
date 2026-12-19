@@ -136,7 +136,9 @@ Boss PickLocked(State& s, Clock::time_point now) {
   const bool hurt = b.e.hp < b.e.max_hp - 0.01f;
   const bool near = s.have_player && now - s.player_at < std::chrono::milliseconds(1000) &&
                     std::fabs(s.px - b.e.x) < 900.0f && std::fabs(s.py - b.e.y) < 600.0f;
-  b.visible = hurt || near;
+  // Once a later form has taken over (Ch6 Dracula), the fight is on: the next form may still be
+  // parked off screen for a moment, so don't hide the bar between forms.
+  b.visible = hurt || near || s.reached_form > 0;
   return b;
 }
 

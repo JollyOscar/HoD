@@ -1067,8 +1067,9 @@ def boss_hp_bar_steps(i: int, role: str, args: argparse.Namespace) -> list[dict]
         if role == "host":
             steps += [{"do": "wait", "ms": 2000},
                       {"do": "launch", "chapter": c, "hard": False}]
-        steps += [{"do": "wait_for", "state": "chapter", "n": c, "timeout_ms": 180000},
-                  {"do": "wait_for", "state": "player", "timeout_ms": 60000},
+        # Loads get slow while several rooms share the PC (162 s seen with 4 rooms).
+        steps += [{"do": "wait_for", "state": "chapter", "n": c, "timeout_ms": 360000},
+                  {"do": "wait_for", "state": "player", "timeout_ms": 120000},
                   {"do": "track_enemy", "name": BOSS_CODE[c]},
                   {"do": "wait", "ms": 3000},
                   {"do": "boss_bar", "label": f"ch{c}_start"},
