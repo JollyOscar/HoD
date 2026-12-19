@@ -22,6 +22,7 @@
 #include "netplay/netplay.h"
 #include "netplay/online.h"
 #include "netplay/sessions.h"
+#include "run_stats.h"
 #include "stage_flow.h"
 #include "testbot.h"
 
@@ -61,6 +62,7 @@ struct DamageStatsPacket {
 #pragma pack(pop)
 
 struct Stats {
+  uint32_t vip = 0;  // the sender's sideband address (0 = this client)
   std::string name;
   float boss_damage = 0.0f;
   float total_damage = 0.0f;
@@ -235,6 +237,37 @@ void SetCardEnabled(bool on) { S().card_enabled.store(on, std::memory_order_rela
 bool ShareEnabled() { return S().share_enabled.load(std::memory_order_relaxed); }
 void SetShareEnabled(bool on) { S().share_enabled.store(on, std::memory_order_relaxed); }
 
+bool LookupDealt(uint32_t vip, DealtTotals* out) {
+  auto& s = S();
+  std::lock_guard lock(s.mutex);
+  const Stats* st = nullptr;
+  if (vip == 0) {
+    // Not measured while both the card and sharing are off (and no test driver).
+    if (!(CardEnabled() || ShareEnabled() || harmony::testbot::Active())) return false;
+    st = &s.mine;
+  } else {
+    auto it = s.remote.find(vip);
+    if (it == s.remote.end()) return false;
+    st = &it->second;
+  }
+  out->boss_damage = st->boss_damage;
+  out->total_damage = st->total_damage;
+  out->kills = st->kills;
+  return true;
+}
+
+uint32_t FightMs() {
+  auto& s = S();
+  std::lock_guard lock(s.mutex);
+  return s.boss_down ? s.fight_ms : 0u;
+}
+
+bool BossDownSeen() {
+  auto& s = S();
+  std::lock_guard lock(s.mutex);
+  return s.boss_down;
+}
+
 bool Wanted() {
   return harmony::stage_flow::IsInStage() &&
          (CardEnabled() || ShareEnabled() || harmony::testbot::Active());
@@ -369,6 +402,7 @@ void OnNetPacket(uint32_t from_vip, const uint8_t* data, size_t len) {
   ps.epoch = pkt.epoch;
   ps.seq = pkt.seq;
   auto& st = s.remote[from_vip];
+  st.vip = from_vip;
   st.name = pkt.player_name;
   st.boss_damage = pkt.boss_damage;
   st.total_damage = pkt.total_damage;
@@ -396,6 +430,27 @@ void Draw(ImGuiIO& io) {
     boss_seen = s.boss_drop_seen;
     fight_ms = s.fight_ms;
   }
+  // Stage results (run_stats.cpp, its own lock): deaths, damage taken and heals by the same
+  // sideband address. A teammate who shares those but not their damage still gets a row.
+  const auto party = harmony::run_stats::PartySnapshot();
+  uint32_t stage_ms = 0;
+  std::vector<const harmony::run_stats::PartyRow*> row_party(rows.size(), nullptr);
+  for (const auto& p : party) {
+    if (p.local) stage_ms = p.stage_ms;
+    size_t k = 0;
+    while (k < rows.size() && !(p.local ? rows[k].local : (!rows[k].local && rows[k].vip == p.vip))) ++k;
+    if (k == rows.size()) {
+      Stats extra;
+      extra.vip = p.vip;
+      extra.name = p.name;
+      extra.local = p.local;
+      rows.push_back(extra);
+      row_party.push_back(&p);
+    } else {
+      row_party[k] = &p;
+    }
+  }
+  const bool any_party = !party.empty();
   float party_boss = 0.0f;
   for (const auto& r : rows) party_boss += r.boss_damage;
   const float denom = std::max(party_boss, 1.0f);
@@ -418,14 +473,24 @@ void Draw(ImGuiIO& io) {
       ImGui::SameLine();
       ImGui::TextDisabled("  in %u:%02u.%u", fight_ms / 60000u, (fight_ms / 1000u) % 60u, (fight_ms % 1000u) / 100u);
     }
+    if (stage_ms > 0) {
+      ImGui::SameLine();
+      ImGui::TextDisabled("  |  stage %u:%02u.%u", stage_ms / 60000u, (stage_ms / 1000u) % 60u,
+                          (stage_ms % 1000u) / 100u);
+    }
     ImGui::Separator();
     constexpr float kBarW = 160.0f;
-    if (ImGui::BeginTable("##mvp_rows", 5, ImGuiTableFlags_SizingFixedFit)) {
+    if (ImGui::BeginTable("##mvp_rows", any_party ? 8 : 5, ImGuiTableFlags_SizingFixedFit)) {
       ImGui::TableSetupColumn("Player");
       ImGui::TableSetupColumn("Boss damage");
       ImGui::TableSetupColumn("");
       ImGui::TableSetupColumn("Total");
       ImGui::TableSetupColumn("Kills");
+      if (any_party) {
+        ImGui::TableSetupColumn("Deaths");
+        ImGui::TableSetupColumn("Dmg taken");
+        ImGui::TableSetupColumn("Heals");
+      }
       ImGui::TableHeadersRow();
       for (size_t i = 0; i < rows.size(); ++i) {
         const auto& r = rows[i];
@@ -459,6 +524,21 @@ void Draw(ImGuiIO& io) {
         ImGui::Text("%.0f", r.total_damage);
         ImGui::TableNextColumn();
         ImGui::Text("%d", r.kills);
+        if (any_party) {
+          const auto* p = row_party[i];
+          ImGui::TableNextColumn();
+          if (!p) {
+            ImGui::TextDisabled("-");
+          } else if (p->deaths > 0) {
+            ImGui::TextColored(ImVec4(0.95f, 0.55f, 0.50f, 1.0f), "%d", p->deaths);
+          } else {
+            ImGui::TextUnformatted("0");
+          }
+          ImGui::TableNextColumn();
+          if (p) ImGui::Text("%u", p->damage_taken); else ImGui::TextDisabled("-");
+          ImGui::TableNextColumn();
+          if (p) ImGui::Text("%d", p->heals); else ImGui::TextDisabled("-");
+        }
       }
       ImGui::EndTable();
     }
@@ -473,6 +553,12 @@ void Draw(ImGuiIO& io) {
 }
 
 std::string DescribeForTest() {
+  // run_stats first, outside our lock (run_stats calls into us under its own lock).
+  std::string party;
+  for (const auto& p : harmony::run_stats::PartySnapshot()) {
+    party += fmt::format("{}[{}{} deaths={} taken={} heals={}]", party.empty() ? "" : ";", p.name,
+                         p.local ? "*" : "", p.deaths, p.damage_taken, p.heals);
+  }
   auto& s = S();
   std::lock_guard lock(s.mutex);
   std::string out = fmt::format("chapter={} boss_down={} local_player={:#x} rows=", s.chapter, s.boss_down,
@@ -484,6 +570,7 @@ std::string DescribeForTest() {
                        rows[i].hits);
   }
   out += fmt::format(" boss_seen={:.0f}", s.boss_drop_seen);  // boss HP this machine saw go, by anyone
+  out += " party=" + party;  // run_stats rows the MVP card shows next to the damage
   return out;
 }
 
