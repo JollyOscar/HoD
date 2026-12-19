@@ -143,6 +143,11 @@ python mod_workspace\tools\bot_test.py run stage_flow --room b   # parallel room
   The sideband ports 47659/47661/47662 are virtual ports inside each room's server tunnel (no OS socket), and the game
   socket falls back to a free port in test mode, so rooms never collide on them. The tool refuses only while the stable
   game or the same room's bots run; sandbox play and other rooms are allowed (CPU is shared).
+- **Load cap / queue**: every run registers in `%TEMP%\hod_bot_rooms\` (all worktrees share it) and waits until its bots
+  fit next to the bot games already running (`--max-instances`, default 4, env `HOD_BOT_MAX_INSTANCES`; a run alone always
+  starts). 6 instances at once made timed menu/launch steps miss. With other bots running, button gaps, polls and timeouts
+  are stretched x1.5 (`--slow`). Test builds bind every socket to 127.0.0.1 (no Windows Firewall/UAC prompt per new bot
+  folder) and give the host lobby auto-relaunch 45 s instead of 15 s.
 - Bots are copies of the **sandbox** in `bots/<name>/` (gitignored; game data read from `sandbox/game/assets`, DLC hard-linked,
   user_data copied fresh each run). The exe must contain the test driver: default is the sandbox exe, `--exe` picks another
   (e.g. `mod_workspace\recomp_build\pkg\src\out\build\win-amd64-release\harmonyrecomp.exe`).
