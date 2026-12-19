@@ -83,6 +83,7 @@ python mod_workspace\tools\bot_test.py run boss_chest --boss-offset 1500   # bos
 python mod_workspace\tools\bot_test.py run stage_flow --bots 3   # F5 mid-stage restart + return to lobby with the party
 python mod_workspace\tools\bot_test.py run hard_plus --tier 2   # host-only tier pick; every bot loads the tier's stage file
 python mod_workspace\tools\bot_test.py run boss_rush --rush-tier 1
+python mod_workspace\tools\bot_test.py run chest_colours --difficulty legend   # blue = Water of Life, brown = its vanilla list
 python mod_workspace\tools\bot_test.py run chest_dupe --delay-ms 120   # +120 ms one-way on every packet
 python mod_workspace\tools\bot_test.py menu --keep-open           # one bot to the main menu (menu calibration)
 python mod_workspace\tools\bot_test.py stop | clean
@@ -114,6 +115,10 @@ python mod_workspace\tools\bot_test.py stop | clean
   Life chest** (see docs/HOD_MECHANICS_AND_TECH.md), so Hard+/Legend blue tables only apply solo; `boss_rush` PASS (guest loads the host's chapter and difficulty). The boss chest drops to the floor after it
   appears (Ch1: y 1744 -> 1968), so the scenario uses `warp_boss_chest` (live position). Ch1 Normal blue chests all give Water of Life
   (a stage item, not inventory), so inventory and loot-feed checks need another chest colour.
+  `chest_colours` PASS on Normal and Legend (2026-12-19): every reachable Ch1 blue chest gives Water of Life; brown chests
+  roll only their own vanilla list (25% stage-file gold + a character pool of foods and starter armour; the test build
+  logs each roll's full list as `[test] chest roll entries`). Bots all play one character, so per-character loot
+  coverage is checked from the data, not by bots.
 
 ## Status (as of 2026-12-18)
 - Live release **v3.0.9** (pack hash `FBE90EE112A7`). Per-release details are in `mod_config.json` → `changelog` (also the in-game F9 notes). Recent: uniHoD-style chest dupe (whole party gets 1 drop per player who opened in time, blue chests shared), F1 loot feed switch, lobby Party Loot, in-arena boss warps, Boss Rush difficulty for guests, host-synced Free Play. v3 features were built from static analysis and passed only 9-second

@@ -2973,6 +2973,11 @@ void LootTab::Draw() {
   }
   ImGui::SameLine();
   ImGui::Checkbox("Missing (<9)", &E().loot_viewer_missing_only);
+  if (E().loot_viewer_class_filter < 0 || E().loot_viewer_class_filter == 3) {
+    ImGui::TextDisabled(
+        "Online co-op: every blue chest gives Water of Life (base game rule). The blue tables here "
+        "apply solo.");
+  }
 
   ImGui::SetNextItemWidth(240.0f);
   ImGui::InputTextWithHint("##lt_search", "Search item name...", E().loot_viewer_search,

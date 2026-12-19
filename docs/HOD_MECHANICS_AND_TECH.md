@@ -93,7 +93,8 @@ Measured with Gambler's Glasses (which show live percentages in the compendium):
 - **Chest table structure [data]** (from `specs/vanilla_catalog.json`, 442 chests across 24 stage files):
   - Explicit drops are `(type, id, weight)` with **weights in tenths of a percent**. 76 chests' explicit weights sum to exactly 1000.
   - 252 chests have no explicit drops, only `pool_a`/`pool_b` references to shared pools.
-  - The rest have partial lists (e.g. one Gold entry worth 250). The remaining share most likely falls to the pools. **[disputed]**
+  - The rest have partial lists (e.g. one Gold entry worth 250 = 25%). The remaining share falls to a pool the game adds
+    at chest setup (`sub_823A9CD0`) for the opener's character, picked evenly. **[code, bot-measured 2026-12-19]**
 - **Gold chests** give a drop to every player, whoever opens them. **[community]**
 - The forum theory that a chest "checks the most common item first, then works down the list" is **unverified**.
   The per-mille weights suggest a single weighted roll.
@@ -167,6 +168,10 @@ so these can be settled by reading the code instead of running thousands of farm
   stage file's list and gives the chest one fixed entry, gid 2343 = Water of Life. Solo, blue chests roll their own table.
   So blue-chest table edits (e.g. the Hard+/Legend boosted blue lists) only show up in solo; online every blue chest is a
   Water of Life, on every difficulty. Purple, green, brown, red and boss chests keep their tables online.
+- **Brown chests are not food-only [bot-measured 2026-12-19, vanilla data]:** a Ch1 Normal brown chest is 25% 500G (its
+  stage-file entry; Ch2 has 1000G), otherwise an even pick from a 21-entry pool: 12 foods (Hamburger, Milk, Hot Dog, ...)
+  and 9 starter armour pieces (Sandals, Bandana, Pendant, Cape, ...). The mod keeps brown chests vanilla on purpose.
+  The test build logs the full list of every roll (`[test] chest roll entries type N: ...`).
 - In multiplayer, whose LCK is used for chests and boss souls.
 - The skeleton timer penalty and Water of Life limits per stage.
 - The mastery formulas per character.

@@ -43,6 +43,7 @@
 
 #include "mod_extras.h"
 #include "stage_flow.h"
+#include "testbot.h"
 #include "netplay/netplay.h"
 #include "netplay/online.h"
 #include "netplay/sessions.h"
@@ -2710,6 +2711,7 @@ void ModTierTab::Draw() {
       if (ImGui::IsItemHovered()) {
         ImGui::SetTooltip(
             "Blue Chests are shared: whoever opens one, the whole party gets the drop.\n"
+            "Online every blue chest gives Water of Life (base game rule, every difficulty).\n"
             "Dupe: when several players press open within the window, everyone gets one\n"
             "drop per player who pressed in time (2 in time = 2 drops each, 3 = 3 each...).\n"
             "Ping is allowed for on top of the window.\n"
@@ -3338,6 +3340,24 @@ REX_HOOK_RAW(sub_823AA6D8) {
               "+300={} +304={} +308={}",
               type, bw, aw, sum, std::max<uint64_t>(sum, 10000u),
               list_size > before.size() ? list_size - before.size() : 0u, f300, f304, f308);
+  // Test bed only: every entry of the runtime list (the chest's own list, then the pool the
+  // game adds for the opener's character), as {global item id, weight}.
+  if (harmony::testbot::Active()) {
+    auto rd = [&](uint32_t addr) {
+      const auto* p = mem->TranslateVirtual<const uint8_t*>(addr);
+      return p ? rex::memory::load_and_swap<uint32_t>(p) : 0u;
+    };
+    const uint32_t b = rd(chest + 268u), e = rd(chest + 272u);
+    std::string entries;
+    for (uint32_t a = b; b && a < e && a < b + 256u * 4u; a += 4u) {
+      const uint32_t entry = rd(a);
+      if (!entry) continue;
+      const uint32_t gid = rd(entry), w = rd(entry + 4u);
+      entries += (entries.empty() ? "" : "; ") + harmony::extras::TestDescribeItem(gid) + " w" +
+                 std::to_string(w);
+    }
+    REXLOG_INFO("[test] chest roll entries type {}: {}", type, entries);
+  }
 }
 
 void RestoreChestWeights(rex::memory::Memory* mem,

@@ -753,6 +753,100 @@ def hard_plus_check(logs: dict[str, str], args: argparse.Namespace) -> list[tupl
     return results
 
 
+# Co-op chest colour rules (the game's, kept by the mod on every difficulty): every blue chest
+# is a Water of Life chest; brown chests stay vanilla: their stage-file list (Ch1/Ch2: 25% gold)
+# plus the pool the game adds for the opener's character (foods and starter armour).
+ROLL_ENTRIES = re.compile(r"\[test\] chest roll entries type (\d+): (.*)")
+COLOUR_PLAN = (("blue", 0), ("blue", 1), ("blue", 3), ("blue", 4),
+               ("brown", 0), ("brown", 1), ("brown", 2))
+DIFFICULTY = {"normal": (False, None), "hard": (True, 0), "hardplus": (True, 1), "legend": (True, 2)}
+
+
+def chest_colours_steps(i: int, role: str, args: argparse.Namespace) -> list[dict]:
+    """Both bots open every Ch1 blue and brown chest they can stand on, together. Blue chest 2 of
+    the stage file sits in a pocket the warp check pushes the player out of, so it is skipped."""
+    hard, tier = DIFFICULTY[args.difficulty]
+    steps = into_room(role, args.bots)
+    if role == "host":
+        if tier:
+            steps += [{"do": "tier", "tier": tier}, {"do": "wait", "ms": 4000}]
+        steps += [{"do": "wait", "ms": 2000}, {"do": "launch", "chapter": 1, "hard": hard}]
+    steps += [{"do": "wait_for", "state": "in_stage", "timeout_ms": 180000},
+              {"do": "wait_for", "state": "player", "timeout_ms": 60000},
+              {"do": "wait", "ms": 5000}]
+    dx = -10 if role == "host" else 10
+    for k, (kind, index) in enumerate(COLOUR_PLAN):
+        cx, cy = chapter_chests(1, hard, kind)[index]
+        steps += [{"do": "warp", "x": cx + dx, "y": cy - 24, "label": f"{kind} chest {k + 1}"},
+                  {"do": "wait", "ms": 2500},
+                  {"do": "expect_pos", "x": cx + dx, "y": cy - 24, "tolerance": 64,
+                   "required": False},
+                  {"do": "sync", "name": f"chest{k + 1}"},
+                  {"do": "mark", "name": f"chest{k + 1}_press"},
+                  {"do": "press", "button": "RT", "ms": 150, "gap_ms": 100},
+                  {"do": "wait", "ms": 4500}]
+    steps += [{"do": "sync", "name": "end", "timeout_ms": 60000}, {"do": "state"}]
+    return steps
+
+
+ITEM_DESC = re.compile(r"^(\d+):(\d+) (.*) \(owned")
+
+
+def roll_entries_after_presses(text: str) -> list[set[str]]:
+    """Per chest press mark: every "type:id name" the game put in the rolled chest's list."""
+    out: list[set[str]] = []
+    cur: set[str] | None = None
+    for line in text.splitlines():
+        if re.search(r"\[test\] mark chest\d+_press", line):
+            cur = set()
+            out.append(cur)
+        elif cur is not None and re.search(r"\[test\] (warp to|sync end)", line):
+            cur = None
+        elif cur is not None and (m := ROLL_ENTRIES.search(line)):
+            cur.update(e.rsplit(" w", 1)[0] for e in m.group(2).split("; "))
+    return out
+
+
+def chest_colours_check(logs: dict[str, str], args: argparse.Namespace) -> list[tuple[bool, str]]:
+    results = []
+    for name, text in logs.items():
+        stages = STAGE_LINE.findall(text)
+        want_diff = "Normal" if args.difficulty == "normal" else "Hard"
+        ok = bool(stages) and stages[-1] == ("1", want_diff, "co-op")
+        results.append((ok, f"{name}: {stages[-1] if stages else 'no stage'}; want Chapter 1 on "
+                            f"{want_diff} (co-op)"))
+        pos = re.findall(r"\[test\] expect_pos .*: (ok|FAIL)", text)
+        grants = items_after_presses(text)
+        entries = roll_entries_after_presses(text)
+        reached = {"blue": 0, "brown": 0}
+        for k, (kind, index) in enumerate(COLOUR_PLAN):
+            on_target = k < len(pos) and pos[k] == "ok"
+            got = grants[k] if k < len(grants) else []
+            if not on_target:
+                results.append((not got, f"{name}: {kind} chest {index} not reachable by warp, "
+                                         f"{len(got)} item(s) [{', '.join(got)}]"))
+                continue
+            reached[kind] += 1
+            listed = entries[k] if k < len(entries) else set()
+            wrong = []
+            for g in got:
+                m = ITEM_DESC.match(g)
+                t, i = (int(m.group(1)), int(m.group(2))) if m else (-1, -1)
+                if kind == "blue" and (t, i) != (13, 22):
+                    wrong.append(g)
+                if kind == "brown" and g.split(" (owned")[0] not in listed:
+                    wrong.append(g)
+            want = ("Water of Life" if kind == "blue" else
+                    f"from the game's own brown chest list ({len(listed)} entries)")
+            ok = len(got) == args.bots and not wrong
+            results.append((ok, f"{name}: {kind} chest {index}: {len(got)} item(s) [{', '.join(got)}]; "
+                                f"want {args.bots}, all {want}"
+                                + (f"; WRONG {wrong}" if wrong else "")))
+        for kind in ("blue", "brown"):
+            results.append((reached[kind] >= 2, f"{name}: {reached[kind]} {kind} chest(s) reached; want 2+"))
+    return results
+
+
 def boss_rush_steps(i: int, role: str, args: argparse.Namespace) -> list[dict]:
     steps = into_room(role, args.bots)
     if role == "host":
@@ -825,6 +919,13 @@ SCENARIOS = {
         "hard_plus", "only the host picks Hard+ (--tier 2: Legend) and starts Ch1 Hard; checks every "
                      "bot loads the tier's stage file and rolls the purple chest from its table (blue = Water of Life online)",
         2, hard_plus_steps, hard_plus_check,
+        mod_settings={"god_mode": True, "chest_dupe_mode": 1, "selected_tier": 0,
+                      "free_play_unlock_all": True}),
+    "chest_colours": Scenario(
+        "chest_colours", "2 bots open every reachable Ch1 blue and brown chest together "
+                         "(--difficulty normal|hard|hardplus|legend); checks the co-op rules: every "
+                         "blue chest gives Water of Life, brown chests roll their vanilla list",
+        2, chest_colours_steps, chest_colours_check,
         mod_settings={"god_mode": True, "chest_dupe_mode": 1, "selected_tier": 0,
                       "free_play_unlock_all": True}),
     "boss_rush": Scenario(
@@ -1019,6 +1120,8 @@ def main() -> int:
         p.add_argument("--rush-tier", type=int, choices=(0, 1, 2, 3), default=1)
         p.add_argument("--tier", type=int, choices=(1, 2), default=1,
                        help="hard_plus: tier the host picks, 1 Hard+ / 2 Legend")
+        p.add_argument("--difficulty", choices=sorted(DIFFICULTY), default="normal",
+                       help="chest_colours: Ch1 difficulty (hardplus/legend: the host picks the tier)")
         p.add_argument("--boss-offset", type=int, default=300,
                        help="boss_chest: guest's RT press after the host's, ms")
         p.add_argument("--delay-ms", type=int, default=0,
