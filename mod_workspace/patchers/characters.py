@@ -2,6 +2,9 @@
 """
 All-Character QoL & Endgame Scaling Patcher for HarmonyRecomp (Expansion v2.3).
 
+OFF since v3.0.10: character stats stay vanilla (only dive kicks and mastery XP change).
+With character_tlc.enabled false it writes vanilla copies of the tables it used to change.
+
 Complements charlotte.py (Book of Binding + 26 LERN spells) by giving every other
 playable character balanced Hard+/Legend TLC on fixed weapons, shields, and
 character-specific skill/spell/subweapon/martial-art/soul tables that were not
@@ -272,6 +275,34 @@ def _patch_mart_table(raw_bytes: bytes) -> Tuple[bytes, int]:
     return bytes(buf), patched
 
 
+# Tables this patcher used to change (relative to vanilla_backup/). The base weaponset.dat is
+# written by charlotte.py and weaponset_dlc16.dat by gear.py (custom weapons), so they're not here.
+CHARACTER_TABLE_FILES = [
+    "base_data/player/darkmagicset.dat",
+    "base_data/player/spiritset.dat",
+    "base_data/player/beast4set.dat",
+    "base_data/player/glyphset.dat",
+    "base_data/player/subweaponset.dat",
+    "base_data/player/martialartsset.dat",
+    "base_data/player/soulset.dat",
+    f"dlc_data/{DLC15_HASH}/data/item/weaponset_dlc15.dat",
+    f"dlc_data/{DLC02_HASH}/data/item/glyphset_dlc02.dat",
+    f"dlc_data/{DLC03_HASH}/data/item/glyphset_dlc03.dat",
+    f"dlc_data/{DLC07_HASH}/data/item/glyphset_dlc07.dat",
+    f"dlc_data/{DLC02_HASH}/data/item/subweaponset_dlc02.dat",
+    f"dlc_data/{DLC04_HASH}/data/item/subweaponset_dlc04.dat",
+    f"dlc_data/{DLC16_HASH}/data/item/subweaponset_dlc16.dat",
+]
+
+
+def _character_table_targets(vb_root: Path, game_base_root: Path, user_dlc_root: Path):
+    for rel in CHARACTER_TABLE_FILES:
+        if rel.startswith("base_data/"):
+            yield rel, game_base_root / rel[len("base_data/"):]
+        else:
+            yield rel, user_dlc_root / rel[len("dlc_data/"):]
+
+
 def apply_character_buffs(
     vb_root: Path, game_base_root: Path, user_dlc_root: Path, cfg: dict
 ) -> dict:
@@ -281,8 +312,15 @@ def apply_character_buffs(
     updates to weaponset.dat (keeping Book of Binding) and weaponset_dlc16.dat
     (keeping custom weapons 145..164) compose cleanly.
     """
-    if not cfg.get("character_tlc", {}).get("enabled", True):
-        return {"enabled": False}
+    if not cfg.get("character_tlc", {}).get("enabled", False):
+        # Character stats stay vanilla. Still write vanilla copies of every table this patcher used
+        # to change, so updates overwrite the buffed copies friends got from older releases.
+        n = 0
+        for src_rel, dst in _character_table_targets(vb_root, game_base_root, user_dlc_root):
+            dst.parent.mkdir(parents=True, exist_ok=True)
+            dst.write_bytes((vb_root / src_rel).read_bytes())
+            n += 1
+        return {"enabled": False, "vanilla_tables_written": n}
 
     # 1. Fixed weapons & Alucard Shield (base weaponset.dat - compose on top of charlotte.py!)
     w_base_dst = game_base_root / "player" / "weaponset.dat"

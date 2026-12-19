@@ -152,6 +152,31 @@ def verify_charlotte():
     )
 
 
+def verify_characters_vanilla():
+    """character_tlc is off: every character table must be byte-identical to vanilla."""
+    from patchers.characters import CHARACTER_TABLE_FILES
+
+    def target_of(rel: str) -> Path:
+        if rel.startswith("base_data/"):
+            return GAME_BASE / rel[len("base_data/"):]
+        return USER_DLC / rel[len("dlc_data/"):]
+
+    rels = list(CHARACTER_TABLE_FILES) + [
+        "base_data/player/weaponset.dat",
+        "base_data/player/learningset.dat",
+        f"dlc_data/{DLC04_HASH}/data/item/learningset_dlc04.dat",
+    ]
+    for rel in rels:
+        van = (MOD_ROOT / "vanilla_backup" / rel).read_bytes()
+        cur = target_of(rel).read_bytes()
+        assert cur == van, f"{rel} differs from vanilla"
+    # Pulse Blade (ID 144) is record 0 of weaponset_dlc16.dat, which also holds the custom weapons.
+    w16 = (USER_DLC / DLC16_HASH / "data" / "item" / "weaponset_dlc16.dat").read_bytes()
+    v16 = (VB_DLC / DLC16_HASH / "data" / "item" / "weaponset_dlc16.dat").read_bytes()
+    assert w16[20:170] == v16[20:170], "Pulse Blade (weaponset_dlc16 ID 144) differs from vanilla"
+    print(f"[PASS] Character stats vanilla: {len(rels)} tables byte-identical to vanilla, Pulse Blade vanilla.")
+
+
 def verify_characters():
     # 1. Verify fixed weapons & Alucard Shield (base + DLC15 + DLC16)
     def check_wepn(path: Path, patches: dict):
@@ -478,7 +503,11 @@ if __name__ == "__main__":
     print(f"=== Verifying {TARGET} install ({hod_paths.install_root()}) ===")
     verify_tables_and_txrc()
     verify_charlotte()
-    verify_characters()
+    _cfg = json.loads((WORKSPACE / "mod_config.json").read_text(encoding="utf-8"))
+    if _cfg.get("character_tlc", {}).get("enabled", False):
+        verify_characters()
+    else:
+        verify_characters_vanilla()
     verify_stages()
     verify_enemies()
     if TARGET == "stable":

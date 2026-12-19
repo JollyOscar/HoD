@@ -103,7 +103,9 @@ constexpr uint32_t kSaveManagerIsHardOff = 4036;
 constexpr uint32_t kSaveManagerIsSurvivalOff = 4040;
 constexpr uint32_t kSaveManagerBufferOff = 4120;
 
-constexpr const char* kCurrentModVersion = "3.0.9";
+constexpr const char* kCurrentModVersion = "3.0.10";
+// Bumped when stat-changing defaults change; older settings files get them reset once on load.
+constexpr int kStatDefaultsRev = 1;
 
 struct PatchNotesData {
   std::string version;
@@ -138,6 +140,7 @@ struct State {
   std::filesystem::path user_data_root;
   std::filesystem::path progress_path;
   bool initialized = false;
+  bool stat_defaults_migrated = false;  // set by LoadProgressLocked, saved by Init
 
   // Persisted progression & preferences
   HardTier selected_tier = HardTier::kHard;
@@ -146,7 +149,7 @@ struct State {
   bool show_tier_hud = true;
 
   // Progression & Economy (Host-synced)
-  int mastery_exp_mult = 7;              // 1..10x subweapon / hunter skill / spell mastery XP
+  int mastery_exp_mult = 5;              // 1..10x subweapon / hunter skill / spell mastery XP
   int gold_mult = 2;                     // 1..10x in-stage gold drops & chest gold
   int bonus_luck = 0;                    // 0..50 global LCK bonus (drops, souls, crits)
 
@@ -159,13 +162,13 @@ struct State {
   int soma_soul_bonus = 0;               // 0..3 virtual Soul Eater Ring stacks for mob soul drops
 
   // Combat & Mobility QoL (Host-synced)
-  int bonus_mp_regen = 1;                // 0..5 virtual MP regen tiers (+1 = 1 Sage Ring)
+  int bonus_mp_regen = 0;                // 0..5 virtual MP regen tiers (+1 = 1 Sage Ring)
   int bonus_move_speed = 0;              // 0..35% move speed bonus (capped at 85 total)
   bool charlotte_dive_kick = true;       // Enable Charlotte's Down+Jump dive kick after double jump
   bool yoko_dive_kick = true;            // v3: Enable Yoko's Down+Jump dive kick after double jump
-  int underdog_speed = 10;               // v3: 0..30% extra move speed for Yoko, Simon & Getsu Fuma
-  bool shanoa_glyph_fluidity = true;     // v3: Shanoa +2 MP recovery & -35% glyph MP cost
-  bool jonathan_mastery_boost = true;    // v3: Jonathan extra 2x subweapon mastery XP boost
+  int underdog_speed = 0;                // v3: 0..30% extra move speed for Yoko, Simon & Getsu Fuma
+  bool shanoa_glyph_fluidity = false;    // v3: Shanoa +2 MP recovery & -35% glyph MP cost
+  bool jonathan_mastery_boost = false;   // v3: Jonathan extra 2x subweapon mastery XP boost
   bool infinite_mana = false;            // Infinite MP for all 11 characters (default OFF)
   bool god_mode = false;                 // Invincibility + status/crush immunity (default OFF)
 
@@ -248,6 +251,7 @@ void SaveProgressLocked(const State& s) {
   out << "selected_tier = " << static_cast<int>(s.selected_tier) << "\n";
   out << "free_play_unlock_all = " << (s.free_play_unlock_all ? "true" : "false") << "\n";
   out << "show_tier_hud = " << (s.show_tier_hud ? "true" : "false") << "\n";
+  out << "stat_defaults_rev = " << kStatDefaultsRev << "\n";
   out << "mastery_exp_mult = " << s.mastery_exp_mult << "\n";
   out << "gold_mult = " << s.gold_mult << "\n";
   out << "bonus_luck = " << s.bonus_luck << "\n";
@@ -381,6 +385,21 @@ void LoadProgressLocked(State& s) {
     if (auto v = tbl["legend_mask"].value<int64_t>()) s.legend_mask = static_cast<uint32_t>(*v);
     if (auto v = tbl["last_seen_mod_version"].value<std::string>()) {
       s.last_seen_mod_version = *v;
+    }
+    // v3.0.10: character stats stay vanilla. Settings files written before then carry the old
+    // stat-changing defaults (MP regen, Underdog speed, Shanoa/Jonathan perks, 7x mastery XP):
+    // put them back to the vanilla-stat defaults once, and keep whatever the host sets afterwards.
+    const int64_t rev = tbl["stat_defaults_rev"].value<int64_t>().value_or(0);
+    if (rev < kStatDefaultsRev) {
+      s.mastery_exp_mult = 5;
+      s.bonus_mp_regen = 0;
+      s.bonus_move_speed = 0;
+      s.underdog_speed = 0;
+      s.shanoa_glyph_fluidity = false;
+      s.jonathan_mastery_boost = false;
+      s.stat_defaults_migrated = true;
+      REXLOG_INFO("[mod] Settings from an older version: stat options reset to vanilla "
+                  "(no bonus MP regen/speed, no Shanoa/Jonathan perks, 5x mastery XP)");
     }
   } catch (const toml::parse_error& err) {
     REXLOG_WARN("[mod] failed to parse {}: {}", s.progress_path.string(), err.description());
@@ -948,7 +967,7 @@ void Init(const std::filesystem::path& user_data_root, const std::filesystem::pa
   if (notes.notes.empty()) notes.notes = BuiltinPatchNotes();
 
   // Check if update_mod.ps1 dropped a pending_update_notes.toml (covers BOTH exe & data-only updates!).
-  bool should_save = !std::filesystem::exists(S().progress_path);
+  bool should_save = !std::filesystem::exists(S().progress_path) || S().stat_defaults_migrated;
   std::error_code ec;
   const auto pending_path = user_data_root / "pending_update_notes.toml";
   bool loaded_from_updater = false;
@@ -1773,7 +1792,7 @@ void SetTechFpsMode(int mode) {
 void ResetQolDefaults() {
   {
     std::lock_guard lock(S().mutex);
-    S().mastery_exp_mult = 7;
+    S().mastery_exp_mult = 5;
     S().gold_mult = 2;
     S().bonus_luck = 0;
     S().charlotte_absorb_mult = 5;
@@ -1782,13 +1801,13 @@ void ResetQolDefaults() {
     S().shanoa_absorb_mult = 2;
     S().shanoa_absorb_guaranteed = false;
     S().soma_soul_bonus = 0;
-    S().bonus_mp_regen = 1;
+    S().bonus_mp_regen = 0;
     S().bonus_move_speed = 0;
     S().charlotte_dive_kick = true;
     S().yoko_dive_kick = true;
-    S().underdog_speed = 10;
-    S().shanoa_glyph_fluidity = true;
-    S().jonathan_mastery_boost = true;
+    S().underdog_speed = 0;
+    S().shanoa_glyph_fluidity = false;
+    S().jonathan_mastery_boost = false;
     S().skeleton_revive_mode = 1;
     S().skeleton_revive_kills = 5;
     S().skeleton_revive_seconds = 45;
@@ -2396,7 +2415,7 @@ void ModTierTab::Draw() {
       if (ImGui::IsItemHovered()) {
         ImGui::SetTooltip("Multiplies subweapon, hunter skill, and spell mastery XP.\n"
                           "Applies to Jonathan, Julius, Richter, Simon, Maria, Yoko, Shanoa & Fuma.\n"
-                          "1x = Vanilla, 7x = Expansion default.");
+                          "1x = Vanilla, 5x = Expansion default.");
       }
 
       int gold_mult = GoldMultiplier();
@@ -2503,7 +2522,7 @@ void ModTierTab::Draw() {
       if (ImGui::IsItemHovered()) {
         ImGui::SetTooltip("Adds built-in MP recovery tiers to ALL 11 characters.\n"
                           "+1 = Sage Ring, +2 = Chaos Ring, +3 = Bishamon Raiment.\n"
-                          "Default = +1. Applies when entering a stage or changing gear (Grimoire).");
+                          "Default = Off (vanilla). Applies when entering a stage or changing gear (Grimoire).");
       }
 
       int spd_step = BonusMoveSpeed() / 5;
