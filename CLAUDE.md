@@ -13,32 +13,53 @@ Releases ship to `https://github.com/JollyOscar/HoD` (this repo). Friends auto-u
 Read `MODDING_CONTEXT.md` for the verified binary formats and `docs/HOD_MECHANICS_AND_TECH.md` for game mechanics,
 movement tech/glitches, drop/luck rules, and why tech gets harder above 60 FPS (with a review of `tech_fps_mode`).
 
-## Contributors (anyone who is not the repo owner, JollyOscar) — read first
-These rules override the owner-only "Working agreements" at the bottom. Paths like `E:\Games\HoD` and `C:\Users\Gamble\...`
-below are the owner's machine; on yours, apply the same rule to your own vanilla install and vanilla saves.
-- **Sync before you work (start of every session).** Run `git fetch origin`, then compare your checkout with `origin/main`
-  (`git log HEAD..origin/main --oneline`; version = `mod_workspace/mod_config.json` → `version`, compare with
-  `git show origin/main:mod_workspace/mod_config.json`). If `origin/main` is newer, `git pull --ff-only` on `main`, then rebase or merge
-  `main` into your branch before editing, and tell the user what changed. Never work from a stale copy. Re-fetch before opening a PR.
-- **Two update paths, don't confuse them.** The game's built-in auto-updater (stable install only) follows the latest *GitHub release*,
-  not `main`; sandbox builds never auto-update. Merging a PR into `main` does not ship to friends, only the owner's release does.
-- **Branch + pull request, never push to `main`.** Work on `<yourname>/<feature>`, push it, open a PR for JollyOscar to review.
-- **Never publish.** Do not run `publish_update.bat`, `publish_release.py`, promote, or `--rollback`, and never use `--allow-stable`.
-  Friends' auto-updater follows the latest GitHub release, so only the owner ships.
-- **Do not edit release metadata**: `mod_config.json` version/changelog, `hrmod/mod_version.txt`, `PATCH_NOTES.md`, or the netplay build tag
-  `2.04-ExMod<ver>`. Describe the change in the PR and the owner bumps these. (Exception: if your change alters host-synced behavior, say so
-  in the PR so the build tag gets bumped.)
-- **Test in the sandbox only** (`build_mod.py` default; `launch_sandbox.bat`). Don't touch your own vanilla install or its saves.
-- **What a clone does not contain** (all gitignored, you supply them): `game/`, `user_data/`, `vanilla_backup/` (your own legally obtained
-  game + a pristine copy of its `.dat` files), `mod_workspace/recomp_build/{toolchain,msvc}` + `pkg/{sdk,python}` (portable LLVM/CMake/Ninja,
-  MSVC headers/libs, prebuilt ReXGlue SDK and Python; ask the owner for `HoD_build_toolchain.zip` and extract it into
-  `mod_workspace\recomp_build\`) and `generated/default/*.cpp` (recompiled from your own game files). Without them only
-  Python/data work and reading code is possible; the exe cannot be built.
-- **Build setup** (after extracting the zip): `. mod_workspace\tools\re\env.ps1` puts the portable toolchain on PATH/INCLUDE/LIB for that
-  PowerShell session. First full build (extract, codegen, compile; 10-30 min, ~10 GB):
-  `python mod_workspace\recomp_build\pkg\src\scripts\build.py --sdk-dir mod_workspace\recomp_build\pkg\sdk --game <your XBLA package file>`
-  (add `--dlc-dir <folder with your DLC packages + title update>`). Afterwards use `build_exe.ps1` for incremental builds.
-- Run `git status` before every commit; never commit game data, music, exes, or dumps (see below).
+## Workflow — everyone (JollyOscar, Dennis/TinkerMans, and every Claude session) — read first
+Two people and their Claude sessions change this repo. GitHub is the only source of truth for its state; this file's
+"Status" section is a summary that can be stale. `main` is protected: nobody pushes to it, every change lands by pull request.
+
+**1. Start of every session, before any edit**
+```powershell
+git fetch origin --prune
+git log HEAD..origin/main --oneline          # what landed since your copy; read it (git show --stat <sha>)
+gh pr list --state open                      # work in flight: who is changing what
+gh pr list --state merged --limit 10         # what recently landed
+gh release view --json tagName,publishedAt   # what friends are running (latest release)
+git show origin/main:mod_workspace/mod_config.json | Select-String '"mod_version"'
+```
+Then bring your branch up to date (`git rebase origin/main`, or merge it if the branch is already pushed and shared)
+and tell the user in a few lines what changed and which open PRs touch the files you are about to edit.
+Never work from a stale copy; fetch again before opening or updating a PR.
+
+**2. Doing the work**
+- One branch per change, from fresh `origin/main`: `oscar/<feature>`, `dennis/<feature>`, or the session's `claude/...` branch.
+- Before touching a file, check open PRs for it (`gh pr list --search <file>` or `gh pr diff <n> --name-only`). If another open
+  PR changes the same C++ file (`mod_tiers.cpp`, `mod_extras.cpp` and `stage_flow.cpp` are the usual ones), keep your edit small
+  and say so in your PR, or wait for that PR to merge.
+- Test in the sandbox only (`build_mod.py` default, `launch_sandbox.bat`, bot test bed). Never touch a stable or vanilla install.
+- Run `git status` before every commit; never commit game data, music, exes or dumps (see Hard safety rules).
+
+**3. Pull request**
+- Push the branch, open a PR into `main`: what changed, how it was tested (bot scenario output, sandbox play), what was not tested,
+  and **"host-synced: yes/no"** (yes = the netplay build tag must change at the next release).
+- Dennis's PRs need JollyOscar's approval (1 review is required). JollyOscar can merge his own PRs himself (admin bypass).
+- After a merge, everyone with an open branch rebases onto the new `origin/main` before continuing.
+
+**4. Releases: JollyOscar only**
+- Only the owner bumps `mod_config.json` → `mod_version`, the netplay build tag `2.04-ExMod<ver>`, `hrmod/mod_version.txt` and
+  `PATCH_NOTES.md`, and runs `publish_update.bat` / `publish_release.py` / promote / `--rollback` / `--allow-stable`.
+- Changelog lines: a PR may add its own entry tagged with the *next* version, e.g. `NEW (v3.0.12): ...`, at the top of
+  `changelog`, without bumping the version. The owner edits wording at release time.
+- Friends' auto-updater follows the latest GitHub *release*, not `main`: merging a PR ships nothing to friends.
+
+**What a clone does not contain** (all gitignored, you supply them): `game/`, `user_data/`, `vanilla_backup/` (your own legally obtained
+game + a pristine copy of its `.dat` files), `mod_workspace/recomp_build/{toolchain,msvc}` + `pkg/{sdk,python}` (ask the owner for
+`HoD_build_toolchain.zip` and extract it into `mod_workspace\recomp_build\`) and `generated/default/*.cpp` (recompiled from your own
+game files). Without them only Python/data work and reading code is possible. Paths like `E:\Games\HoD` and `C:\Users\Gamble\...`
+below are the owner's machine; on yours, apply the same rules to your own vanilla install and saves.
+**Build setup** (after extracting the zip): `. mod_workspace\tools\re\env.ps1` puts the portable toolchain on PATH/INCLUDE/LIB for that
+PowerShell session. First full build (extract, codegen, compile; 10-30 min, ~10 GB):
+`python mod_workspace\recomp_build\pkg\src\scripts\build.py --sdk-dir mod_workspace\recomp_build\pkg\sdk --game <your XBLA package file>`
+(add `--dlc-dir <folder with your DLC packages + title update>`). Afterwards use `build_exe.ps1` for incremental builds.
 
 ## Hard safety rules
 - Never modify `E:\Games\HoD` (vanilla install for public online play), `C:\Users\Gamble\OneDrive\Documents\harmonyrecomp`
@@ -167,7 +188,7 @@ python mod_workspace\tools\bot_test.py stop | clean
   host-seeded randomizer, turbo/challenge mutators, JP voices toggle, Ch7 trap-switch helper.
 - Out of scope (engine walls): new characters, new castle maps, split-screen.
 
-## Working agreements with the user (repo owner only; contributors follow "Contributors" above instead)
-- Push every completed batch of changes to `origin main`; cut a release with `publish_update.bat` when friends should get it.
+## Owner notes (JollyOscar)
 - The user's friends play online co-op (host-synced settings); online correctness matters most.
-- Bump `mod_config.json` version + changelog for every release; patch notes appear in-game.
+- Cut a release with `publish_update.bat` when friends should get what is on `main`; bump version + changelog every release
+  (patch notes appear in-game).
