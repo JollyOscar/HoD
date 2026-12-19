@@ -24,7 +24,7 @@ This repo now holds the full mod source. **No game code or data is included**: y
 See `CLAUDE.md` for the build/test workflow and `MODDING_CONTEXT.md` for the reverse-engineered file formats.
 
 ### Contributing
-- Collaborators work on a branch (`<name>/<feature>`) and open a pull request; nothing goes straight to `main`.
+- Everyone (owner included) works on a branch (`<name>/<feature>`) and opens a pull request; `main` is protected. Full workflow: `CLAUDE.md` → "Workflow".
 - Test only in the sandbox (`launch_sandbox.bat`). Only the owner runs `publish_update.bat` and edits version/changelog/build tag.
 - A clone has no game data. You need your own copy of the game, a pristine `vanilla_backup/`, and the local build toolchain
   (`mod_workspace/recomp_build/{toolchain,msvc}` + `pkg/{sdk,python}`, ask the owner for `HoD_build_toolchain.zip`) to build the exe. Never commit any of it.
