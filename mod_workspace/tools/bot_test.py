@@ -30,7 +30,7 @@ Script steps (TOML [[step]] tables, `do = "<action>"`), see src/testbot.cpp:
   hold button | release button | release_all           Up Down Left Right, combos "A+B"
   stick x y [ms]                               left stick, -1..1 (y up = +1)
   press_until button state [n every_ms timeout_ms]
-  wait_for state [n timeout_ms required=true]
+  wait_for state [n timeout_ms required=true not=false]   not=true waits until the state is false
      states: main_menu lobby host_lobby guest_lobby solo_prep in_stage results online hosting
              peers (n = reachable peers) chapter (n = chapter) player (local player position known)
   sync name [bots timeout_ms]                  file barrier shared by all bots
@@ -633,6 +633,57 @@ def boss_chest_check(logs: dict[str, str], args: argparse.Namespace) -> list[tup
     return results
 
 
+def stage_flow_steps(i: int, role: str, args: argparse.Namespace) -> list[dict]:
+    """Host starts Ch1, restarts it mid-stage (F5 Restart), then sends everyone back to the room's
+    lobby (F5 Return to Lobby). Every bot must follow both and the room must stay intact."""
+    steps = into_room(role, args.bots)
+    if role == "host":
+        steps += [{"do": "wait", "ms": 2000},
+                  {"do": "launch", "chapter": 1, "hard": False}]
+    steps += [{"do": "wait_for", "state": "in_stage", "timeout_ms": 180000},
+              {"do": "wait", "ms": 5000},
+              {"do": "sync", "name": "restart"}]
+    if role == "host":
+        steps.append({"do": "restart_stage"})
+    steps += [{"do": "wait_for", "state": "in_stage", "not": True, "timeout_ms": 30000},
+              {"do": "mark", "name": "left_stage"},
+              {"do": "wait_for", "state": "in_stage", "timeout_ms": 120000},
+              {"do": "mark", "name": "back_in_stage"},
+              {"do": "wait", "ms": 5000},
+              {"do": "state"},
+              {"do": "sync", "name": "to_lobby"}]
+    if role == "host":
+        steps.append({"do": "return_lobby"})
+    steps += [{"do": "wait_for", "state": "host_lobby" if role == "host" else "guest_lobby",
+               "timeout_ms": 120000},
+              {"do": "wait", "ms": 5000},
+              {"do": "wait_for", "state": "peers", "n": args.bots - 1, "timeout_ms": 30000},
+              {"do": "state"},
+              {"do": "sync", "name": "end", "timeout_ms": 60000}]
+    return steps
+
+
+def stage_flow_check(logs: dict[str, str], args: argparse.Namespace) -> list[tuple[bool, str]]:
+    results = []
+    for k, (name, text) in enumerate(logs.items()):
+        role = "host" if k == 0 else "guest"
+        starts = [m for m in STAGE_LINE.finditer(text)]
+        results.append((len(starts) == 2 and all(m.group(1) == "1" and m.group(3) == "co-op" for m in starts),
+                        f"{name}: {len(starts)} co-op Ch1 'Stage started' line(s), want 2 (start + restart)"))
+        ends = STAGE_END.findall(text)
+        results.append((len(ends) == 2 and all(e == "failed or aborted" for e in ends),
+                        f"{name}: stage ends {ends}; want 2 aborts (restart, return to lobby)"))
+        back = ("Returned to Co-op Host Lobby cleanly" if role == "host"
+                else "Guest returned to Co-op Lobby cleanly")
+        results.append((back in text, f"{name}: '{back}' {'logged' if back in text else 'missing'}"))
+        done = re.search(r"\[test\] DONE (ok|failed).*lobby_kind=(\d).*peers=(\d+)", text)
+        want_kind = "1" if role == "host" else "2"
+        ok = bool(done) and done.group(2) == want_kind and int(done.group(3)) >= args.bots - 1
+        results.append((ok, f"{name}: ends in lobby_kind={done.group(2) if done else '?'} with "
+                            f"{done.group(3) if done else '?'} peer(s); want {want_kind} / {args.bots - 1}"))
+    return results
+
+
 def boss_rush_steps(i: int, role: str, args: argparse.Namespace) -> list[dict]:
     steps = into_room(role, args.bots)
     if role == "host":
@@ -696,6 +747,11 @@ SCENARIOS = {
                       "free_play_unlock_all": True},
         extras_settings={"loot_feed_enabled": True, "loot_feed_broadcast": True,
                          "loot_feed_min_rarity": 1}),
+    "stage_flow": Scenario(
+        "stage_flow", "host restarts Ch1 mid-stage, then returns everyone to the lobby; checks every "
+                      "bot follows both and the room stays intact",
+        2, stage_flow_steps, stage_flow_check,
+        mod_settings={"god_mode": True, "selected_tier": 0, "free_play_unlock_all": True}),
     "boss_rush": Scenario(
         "boss_rush", "host starts Boss Rush (Hard by default) from the lobby; checks the guest "
                      "loads the same chapter and difficulty",

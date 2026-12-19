@@ -80,6 +80,7 @@ Logs: `<install>/game/logs/harmonyrecomp_NNN.log` (line 4 shows which `User data
 python mod_workspace\tools\bot_test.py list                       # scenarios
 python mod_workspace\tools\bot_test.py run chest_dupe             # 2 bots, PASS/FAIL report, exit code 0/1
 python mod_workspace\tools\bot_test.py run boss_chest --boss-offset 1500   # boss chest dupe + held stage clear
+python mod_workspace\tools\bot_test.py run stage_flow --bots 3   # F5 mid-stage restart + return to lobby with the party
 python mod_workspace\tools\bot_test.py run boss_rush --rush-tier 1
 python mod_workspace\tools\bot_test.py run chest_dupe --delay-ms 120   # +120 ms one-way on every packet
 python mod_workspace\tools\bot_test.py menu --keep-open           # one bot to the main menu (menu calibration)
@@ -106,7 +107,8 @@ python mod_workspace\tools\bot_test.py stop | clean
   chest: opener counts, extra drops, items each bot's own player really receives via `[test] chest item`, loot feed
   packets); `boss_chest` PASS at 0 ms, `--delay-ms 150` and a late guest (`--boss-offset 1500`: 1 opener, guest still
   gets the base drop), with the result logged before `[stage_flow] Stage ended: boss clear` on both bots (the v3.0.9
-  bug); `boss_rush` PASS (guest loads the host's chapter and difficulty). The boss chest drops to the floor after it
+  bug); `stage_flow` PASS (mid-stage restart, then return to lobby: every bot follows, room stays intact);
+  chest_dupe / boss_chest / stage_flow also PASS with `--bots 3`; `boss_rush` PASS (guest loads the host's chapter and difficulty). The boss chest drops to the floor after it
   appears (Ch1: y 1744 -> 1968), so the scenario uses `warp_boss_chest` (live position). Ch1 Normal blue chests all give Water of Life
   (a stage item, not inventory), so inventory and loot-feed checks need another chest colour.
 

@@ -332,25 +332,27 @@ bool RunStep(size_t index, const Step& step) {
     const int64_t n = static_cast<int64_t>(ArgNum(a, "n", 0));
     const int64_t timeout = static_cast<int64_t>(ArgNum(a, "timeout_ms", 60000));
     const bool required = Arg<bool>(a, "required", true);
+    const bool negate = Arg<bool>(a, "not", false);  // wait until the state is false
+    const std::string what = (negate ? "not " : "") + state;
     if (!StateReached(state, n)) {
       TEST_LOG("FAIL step {}: unknown state '{}'", index + 1, state);
       return false;
     }
     const auto start = Clock::now();
     const auto deadline = start + std::chrono::milliseconds(timeout);
-    while (!*StateReached(state, n)) {
+    while (*StateReached(state, n) == negate) {
       if (Clock::now() >= deadline) {
         if (!required) {
-          TEST_LOG("wait_for {} timed out (optional): {}", state, DescribeState());
+          TEST_LOG("wait_for {} timed out (optional): {}", what, DescribeState());
           return true;
         }
-        TEST_LOG("FAIL step {}: wait_for {} timed out after {} ms: {}", index + 1, state, timeout,
+        TEST_LOG("FAIL step {}: wait_for {} timed out after {} ms: {}", index + 1, what, timeout,
                  DescribeState());
         return false;
       }
       if (!SleepMs(20)) return false;
     }
-    TEST_LOG("reached {} after {} ms", state,
+    TEST_LOG("reached {} after {} ms", what,
              std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now() - start).count());
     return true;
   }
