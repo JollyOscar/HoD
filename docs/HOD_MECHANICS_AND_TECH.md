@@ -16,10 +16,10 @@ cross-checked against this repo's data dumps and recompiled code. Each claim is 
 - **Death → Skeleton form.** A dead player leaves a grave and keeps playing as a skeleton with a limited moveset.
   The stage ends when *all* players are skeletons. Each death is reported to cost the stage timer time
   (commonly cited as 3 minutes). **[community]**
-- **Water of Life** revives a skeleton. It comes from **blue chests**, which only matter online; there are only a few (3–5) per stage. **[community]**
+- **Water of Life** revives a skeleton. It comes from **blue chests**, which only matter online; there are 3–6 per stage (Ch10 has 6). **[data]**
 - **No XP levels.** Characters grow through *mastery*: using subweapons, spells, souls and glyphs, or collecting
   copies of them, which raises stats. Characters differ in whether use or copies drive growth. **[community]**
-  The mod's `mastery_exp_mult` slider (default 7×) and Jonathan's 2× subweapon boost act on this system. **[code]**
+  The mod's `mastery_exp_mult` slider (default 5×) and Jonathan's 2× subweapon boost act on this system. **[code]**
 - **Drops are character-specific.** Gear, spells, souls and so on only drop for the character you're playing. **[community]**
 - The original Xbox 360 game runs its logic at a fixed **60 FPS**. **[code]** (`framerate_fixes.cpp`)
 
@@ -88,8 +88,11 @@ Measured with Gambler's Glasses (which show live percentages in the compendium):
 - Emulator save-state tests show chest contents are **fixed at stage load**. Swapping luck gear mid-stage changes nothing.
   Speedrunners also see identical drops from frame-identical runs. **[community]**
 - Whose luck counts in multiplayer, and whether luck at load time affects chests at all, is **[disputed]**.
-- If a chest rolls an item the current character **can't equip**, it falls back to one they can, so editing the equip
-  flags can make the rare pool hit 100%. **[community]** This matters for `patchers/gear.py` and `drops.py`.
+- Listed items the opener's character **can't use** are dropped from the chest's list before the roll, and their share goes to
+  the chest's random pool (split evenly over the pool items that character can use). **[code, vanilla data reference]**
+  This is why the same chest gives different things to different characters, and why `patchers/gear.py` keeps
+  custom gear out of every pool (its pool switch is off) and `drops.py` caps how much Hard+/Legend additions shrink
+  each character's pool (`drops.max_pool_loss`, 10%).
 - **Chest table structure [data]** (from `specs/vanilla_catalog.json`, 442 chests across 24 stage files):
   - Explicit drops are `(type, id, weight)` with **weights in tenths of a percent**. 76 chests' explicit weights sum to exactly 1000.
   - 252 chests have no explicit drops, only `pool_a`/`pool_b` references to shared pools.

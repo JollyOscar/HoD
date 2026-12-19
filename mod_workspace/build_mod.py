@@ -46,6 +46,8 @@ MOD_ROOT = Path(__file__).resolve().parent.parent
 WORKSPACE = MOD_ROOT / "mod_workspace"
 if str(WORKSPACE) not in sys.path:
     sys.path.insert(0, str(WORKSPACE))
+if str(WORKSPACE / "tools") not in sys.path:
+    sys.path.insert(0, str(WORKSPACE / "tools"))
 
 from patchers.characters import CHARACTER_TABLE_FILES, apply_character_buffs
 from patchers.charlotte import apply_charlotte_buffs
@@ -54,6 +56,7 @@ from patchers.drops import STAGE_CHAPTER, keep_vanilla_floors, patch_enemy_param
 from patchers.gear import CUSTOM_GUARDS, CUSTOM_WEAPONS, DLC04_HASH, apply_custom_gear_tables, wire_custom_gear_drops
 from patchers.ssd_editor import SsdFile
 import hod_paths
+from chest_model import ItemModel
 
 VANILLA_ROOT = MOD_ROOT / "vanilla_backup"
 VANILLA_BASE = VANILLA_ROOT / "base_data"
@@ -167,6 +170,12 @@ def build_mod(cfg: dict) -> dict:
     # Runs AFTER gear.py and charlotte.py so weaponset.dat and weaponset_dlc16.dat compose cleanly.
     report["character_tlc"] = apply_character_buffs(VANILLA_ROOT, GAME_BASE, USER_DLC, cfg)
 
+    # Chest pools as the game builds them from the item tables just written (custom gear
+    # included): Hard+ / Legend additions may cost each character's random pool at most
+    # drops.max_pool_loss of its vanilla Hard share.
+    item_model = ItemModel.from_install(GAME_BASE, USER_DLC)
+    max_pool_loss = float(cfg.get("drops", {}).get("max_pool_loss", 0.10))
+
     # 2. EnemyParam*.dat (Base + DLC) soul & rare item drop rate boosts
     enemy_sources: List[Tuple[Path, Path]] = [
         (VANILLA_BASE / "enemy" / "EnemyParam.dat", GAME_BASE / "enemy" / "EnemyParam.dat")
@@ -240,7 +249,8 @@ def build_mod(cfg: dict) -> dict:
                 )
                 if tier_level >= 1:
                     # Last: no vanilla entry (unique drops included) below its vanilla chance.
-                    drop_res = {**drop_res, **keep_vanilla_floors(ssd, SsdFile.load(src), stem)}
+                    drop_res = {**drop_res, **keep_vanilla_floors(ssd, SsdFile.load(src), stem,
+                                                                  item_model, max_pool_loss)}
                 diff_res = patch_stage_difficulty(ssd, stem, preset_name, cfg)
 
                 out_bytes = ssd.to_bytes()

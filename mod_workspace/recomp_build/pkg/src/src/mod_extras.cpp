@@ -400,6 +400,23 @@ struct DropEntry {
   int chests_with_item = 0;
 };
 
+// Catalog v3 "C" row: what a chest class really gives one character (its list plus the random
+// pool the game adds for that character), chance per chest in hundredths of a percent.
+struct CharDropEntry {
+  int chapter = 0;
+  int mode = 0;
+  int chest_class = 0;
+  int char_id = 0;  // 1..11
+  int chest_count = 0;
+  int item_type = 0;
+  int item_id = 0;
+  int c_min = 0;  // 1/100 %
+  int c_max = 0;
+  int chests_with_item = 0;
+  bool from_pool = false;    // some or all of the chance comes from the random pool
+  bool from_listed = false;  // the chest's own list names it
+};
+
 struct LootToast {
   std::string player;
   std::string item_name;
@@ -525,6 +542,7 @@ struct ExtrasState {
   std::string catalog_version;
   std::unordered_map<uint64_t, ItemInfo> item_meta;  // key = (type << 32) | local_id
   std::vector<DropEntry> drops;
+  std::vector<CharDropEntry> char_drops;  // catalog v3; empty with an older catalog
 
   bool loot_feed_enabled = true;
   int loot_feed_min_rarity = 3;  // 1=All, 3=3*+, 4=4*+, 5=5* Rare Only
@@ -533,6 +551,7 @@ struct ExtrasState {
   int loot_viewer_chapter = 1;
   int loot_viewer_mode = 1;
   int loot_viewer_class_filter = -1;  // -1=All, 0..5=boss/purple/green/blue/brown/red
+  int loot_viewer_char = 0;           // 0 = the character I'm playing, 1..11 = that character
   bool loot_viewer_missing_only = false;
   char loot_viewer_search[64] = {};
   std::deque<LootToast> loot_toasts;
@@ -733,6 +752,7 @@ std::string LookupItemNameByGidLocked(const ExtrasState& s, uint32_t gid, int* o
 void LoadLootCatalogLocked(ExtrasState& s) {
   s.item_meta.clear();
   s.drops.clear();
+  s.char_drops.clear();
   s.catalog_loaded = false;
 
   std::vector<std::filesystem::path> candidates;
@@ -803,14 +823,29 @@ void LoadLootCatalogLocked(ExtrasState& s) {
         d.w_max = std::stoi(cols[8]);
         d.chests_with_item = std::stoi(cols[9]);
         s.drops.push_back(d);
+      } else if (cols[0] == "C" && cols.size() >= 12) {
+        CharDropEntry d;
+        d.chapter = std::stoi(cols[1]);
+        d.mode = std::stoi(cols[2]);
+        d.chest_class = ChestClassFromName(cols[3]);
+        d.char_id = std::stoi(cols[4]);
+        d.chest_count = std::stoi(cols[5]);
+        d.item_type = std::stoi(cols[6]);
+        d.item_id = std::stoi(cols[7]);
+        d.c_min = std::stoi(cols[8]);
+        d.c_max = std::stoi(cols[9]);
+        d.chests_with_item = std::stoi(cols[10]);
+        d.from_pool = cols[11].find('P') != std::string::npos;
+        d.from_listed = cols[11].find('L') != std::string::npos;
+        s.char_drops.push_back(d);
       }
     } catch (...) {
       continue;
     }
   }
   s.catalog_loaded = !s.drops.empty();
-  REXLOG_INFO("[extras] Loaded loot_catalog.tsv ({} items, {} drop rows, ver={})",
-              s.item_meta.size(), s.drops.size(), s.catalog_version);
+  REXLOG_INFO("[extras] Loaded loot_catalog.tsv ({} items, {} drop rows, {} per-character rows, ver={})",
+              s.item_meta.size(), s.drops.size(), s.char_drops.size(), s.catalog_version);
 }
 
 // ---- #5 Palette Color Math & .COL File Preview Loader --------------------------
@@ -2958,6 +2993,29 @@ void LootTab::Draw() {
     ImGui::EndCombo();
   }
 
+  // Character: chests give each character different things (the random pool only holds what
+  // that character can use), so the per-character table needs one.
+  const bool per_char = !E().char_drops.empty();
+  int view_char = E().loot_viewer_char;
+  if (per_char) {
+    const int live_cid = ReadActiveCharId();
+    if (view_char == 0) view_char = live_cid >= 1 ? live_cid : 1;
+    ImGui::SameLine();
+    ImGui::SetNextItemWidth(170.0f);
+    const std::string preview = E().loot_viewer_char == 0
+                                    ? std::string("Me (") + kCharNames[view_char] + ")"
+                                    : std::string(kCharNames[view_char]);
+    if (ImGui::BeginCombo("Character##lt_char", preview.c_str())) {
+      if (ImGui::Selectable("Me (the character I'm playing)", E().loot_viewer_char == 0)) {
+        E().loot_viewer_char = 0;
+      }
+      for (int c = 1; c <= kCharCount; ++c) {
+        if (ImGui::Selectable(kCharNames[c], E().loot_viewer_char == c)) E().loot_viewer_char = c;
+      }
+      ImGui::EndCombo();
+    }
+  }
+
   // Chest filter buttons
   static constexpr const char* kFilterLabels[7] = {"All", "Boss", "Purple", "Green", "Blue", "Brown", "Red"};
   for (int f = -1; f <= 5; ++f) {
@@ -2979,6 +3037,12 @@ void LootTab::Draw() {
         "apply solo.");
   }
 
+  if (per_char) {
+    ImGui::TextDisabled(
+        "Chance per chest, solo, base luck. Each chest rolls once: its own list, then an even pick "
+        "from the random gear this character can use (marked random).");
+  }
+
   ImGui::SetNextItemWidth(240.0f);
   ImGui::InputTextWithHint("##lt_search", "Search item name...", E().loot_viewer_search,
                            sizeof(E().loot_viewer_search));
@@ -2993,12 +3057,71 @@ void LootTab::Draw() {
     ImGui::TableSetupScrollFreeze(0, 1);
     ImGui::TableSetupColumn("Chest", ImGuiTableColumnFlags_WidthFixed, 68.0f);
     ImGui::TableSetupColumn("Item Name", ImGuiTableColumnFlags_WidthStretch);
-    ImGui::TableSetupColumn("Base Rate", ImGuiTableColumnFlags_WidthFixed, 82.0f);
+    ImGui::TableSetupColumn(per_char ? "Chance" : "Base Rate", ImGuiTableColumnFlags_WidthFixed,
+                            per_char ? 96.0f : 82.0f);
     ImGui::TableSetupColumn("Owned", ImGuiTableColumnFlags_WidthFixed, 68.0f);
     ImGui::TableHeadersRow();
 
     int shown = 0;
+    auto owned_cell = [](int item_type, int owned) {
+      if (item_type == 1) {
+        ImGui::TextDisabled("Gold");
+      } else if (owned < 0) {
+        ImGui::TextDisabled("--");
+      } else if (owned >= 9) {
+        ImGui::TextColored(ImVec4(0.38f, 0.96f, 0.48f, 1.0f), "9/9 MAX");
+      } else if (owned > 0) {
+        ImGui::TextColored(ImVec4(0.95f, 0.90f, 0.60f, 1.0f), "%d/9", owned);
+      } else {
+        ImGui::TextDisabled("0/9");
+      }
+    };
+    for (const auto& d : E().char_drops) {
+      if (!per_char) break;
+      if (d.char_id != view_char || d.chapter != E().loot_viewer_chapter ||
+          d.mode != E().loot_viewer_mode) {
+        continue;
+      }
+      if (E().loot_viewer_class_filter >= 0 && d.chest_class != E().loot_viewer_class_filter) {
+        continue;
+      }
+      int rarity = 2;
+      const std::string name = LookupItemNameLocked(E(), d.item_type, d.item_id, &rarity);
+      if (!needle.empty() && ToLowerStr(name).find(needle) == std::string::npos) continue;
+      const uint32_t gid = ToGlobalItemId(d.item_type, d.item_id);
+      const int owned = (d.item_type == 1) ? -1 : ReadOwnedCountByGid(gid);
+      if (E().loot_viewer_missing_only && (d.item_type == 1 || owned >= 9)) continue;
+
+      ImGui::TableNextRow();
+      ImGui::TableNextColumn();
+      ImGui::TextColored(ChestClassColor(d.chest_class), "%s", ChestClassName(d.chest_class));
+      ImGui::TableNextColumn();
+      ImGui::BeginGroup();
+      ImGui::TextColored(RarityColor(rarity), "%s", name.c_str());
+      if (d.from_pool && !d.from_listed) {
+        ImGui::SameLine();
+        ImGui::TextDisabled("(random)");
+      }
+      ImGui::EndGroup();
+      if (ImGui::IsItemHovered()) {
+        ImGui::SetTooltip("In %d of %d %s chest(s)%s", d.chests_with_item, d.chest_count,
+                          ChestClassName(d.chest_class),
+                          d.from_pool ? (d.from_listed ? "; listed, plus the random pick"
+                                                       : "; from the random pick")
+                                      : "; on the chest's own list");
+      }
+      ImGui::TableNextColumn();
+      if (d.c_min == d.c_max) {
+        ImGui::Text("%.2f%%", d.c_max / 100.0f);
+      } else {
+        ImGui::Text("%.2f-%.2f%%", d.c_min / 100.0f, d.c_max / 100.0f);
+      }
+      ImGui::TableNextColumn();
+      owned_cell(d.item_type, owned);
+      ++shown;
+    }
     for (const auto& d : E().drops) {
+      if (per_char) break;
       if (d.chapter != E().loot_viewer_chapter || d.mode != E().loot_viewer_mode) continue;
       if (E().loot_viewer_class_filter >= 0 && d.chest_class != E().loot_viewer_class_filter) {
         continue;

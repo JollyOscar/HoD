@@ -62,41 +62,44 @@ DIFFICULTY_PRESETS: Dict[str, dict] = {
 #   2. Ground mobs only promote to ground elites; flying mobs only promote to flying/floating elites.
 #   3. Scripted bosses, gate minibosses (Ch10/Ch11), and stationary hazards are NEVER touched.
 LEGEND_PROMOTIONS: Dict[int, List[Tuple[str, str, int]]] = {
-    # Ch1 (Gergoth): Skeleton -> Minotaur/Gurkha, Fleaman -> Axe Knight
+    # Ch1 (Gergoth): Skeleton -> Minotaur / Gurkha Master, Fleaman -> Axe Knight, Spittle Bone -> Minotaur
     1: [
         ("ya_skl", "minoHD", 2),
         ("ya_skl", "troop", 3),
         ("nirus", "axe_am", 3),
         ("boosk", "minoHD", 2),
     ],
-    # Ch2 (Puppet Master): Une/Skeleton -> Glasya Labolas / Disc Armor, Matango -> Sea Demon / Gurkha
+    # Ch2 (Puppet Master): Skeleton -> Glasya Labolas, Une -> Disc Armor, Moldy Corpse -> Gurkha
+    # Master, Imp -> Sea Demon
     2: [
         ("ya_skl", "grasha", 2),
         ("sf_une", "disk00", 2),
         ("matan0", "troop", 3),
         ("imp", "sedm", 2),
     ],
-    # Ch3 (Menace): Skeleton -> Minotaur / Glasya Labolas, Imp -> Flame Demon
+    # Ch3 (Menace): Skeleton -> Minotaur, Fleaman -> Glasya Labolas, Imp -> Fire Demon
     3: [
         ("ya_skl", "minoHD", 2),
         ("nirus", "grasha", 3),
         ("imp", "frdm", 2),
     ],
-    # Ch4 (Brauner): Skeleton -> The Creature / Dullahan, Bat -> Flame Demon
+    # Ch4 (Brauner): Skeleton -> The Creature, Fleaman -> Dullahan, Bat / Imp -> Fire Demon
     4: [
         ("ya_skl", "frank", 2),
         ("nirus", "dula00", 2),
         ("armc02", "frdm", 2),
         ("imp", "frdm", 2),
     ],
-    # Ch5 (Death): Harpy/Imp -> Sea Demon / Malachi, Skeleton Gunman/Axe -> Nova Skeleton / Disc Armor
+    # Ch5 (Death): Harpy -> Sea Demon, Imp -> Malachi, Axe Knight -> Nova Skeleton,
+    # Spittle Bone -> Disc Armor
     5: [
         ("harpy", "sedm", 3),
         ("imp", "evil", 2),
         ("axe_am", "YA_SK7", 2),
         ("boosk", "disk00", 2),
     ],
-    # Ch6 (Dracula): Imp/Specter -> Malachi / Thunder Demon, Troop/Dullahan -> Final Guard / Nova Skeleton
+    # Ch6 (Dracula): Imp -> Malachi, Specter -> Thunder Demon, Gurkha Master / Lerajie -> Final
+    # Guard, Dullahan -> Nova Skeleton
     6: [
         ("imp", "evil", 2),
         ("spec00", "thdm", 2),
@@ -104,14 +107,16 @@ LEGEND_PROMOTIONS: Dict[int, List[Tuple[str, str, int]]] = {
         ("dula00", "YA_SK7", 2),
         ("snip0", "final", 3),
     ],
-    # Ch7 (Astarte): Skeleton/Mummy -> Final Guard / Nova Skeleton, Harpy -> Flame Demon / Malachi
+    # Ch7 (Astarte): Skeleton -> Final Guard, Mummy -> Nova Skeleton, Harpy -> Fire Demon,
+    # Yorick ("succ") -> Malachi
     7: [
         ("ya_skl", "final", 2),
         ("mum", "YA_SK7", 3),
         ("harpy", "frdm", 2),
         ("succ", "evil", 2),
     ],
-    # Ch8 (Legion): Bat -> Malachi, Une/Fish Head -> Final Guard / Nova Skeleton / Disc Armor
+    # Ch8 (Legion): Bat -> Malachi / Fire Demon, Une -> Final Guard, Fish Head -> Nova Skeleton,
+    # Gurkha Master -> Disc Armor
     8: [
         ("armc02", "evil", 4),
         ("armc02", "frdm", 3),
@@ -119,7 +124,8 @@ LEGEND_PROMOTIONS: Dict[int, List[Tuple[str, str, int]]] = {
         ("DLL_PSfishh", "YA_SK7", 3),
         ("troop", "disk00", 2),
     ],
-    # Ch9 (Beelzebub): Bat -> Gaibon / Malachi, Fleaman/Bone Scimitar -> Slogra / Nova Skeleton / Dullahan
+    # Ch9 (Beelzebub): Bat -> Gaibon, Merman -> Slogra, Spittle Bone -> Nova Skeleton,
+    # Lerajie -> Dullahan, Gurkha Master -> Malachi
     9: [
         ("armc02", "DLL_PSgaibon", 2),
         ("fm68", "DLL_PSberrigan", 2),
@@ -127,7 +133,8 @@ LEGEND_PROMOTIONS: Dict[int, List[Tuple[str, str, int]]] = {
         ("snip0", "dula00", 3),
         ("troop", "evil", 3),
     ],
-    # Ch10 (Origins): Retro Skeleton/Hunchback -> R. Axe-Man / R. Black Knight, Retro Bat -> R. Phantom Bat
+    # Ch10 (Origins): R. Skeleton -> R. Axe-Man / R. Black Knight, R. Hunchback -> R. Axe-Man,
+    # R. Vampire Bat / R. Raven -> R. Phantom Bat
     10: [
         ("DLL_FCskl", "DLL_FCaxe", 3),
         ("DLL_FCskl", "DLL_FClance", 4),
@@ -135,7 +142,7 @@ LEGEND_PROMOTIONS: Dict[int, List[Tuple[str, str, int]]] = {
         ("DLL_FCbat", "DLL_FCbigbat", 3),
         ("DLL_FCcrow", "DLL_FCbigbat", 4),
     ],
-    # Ch11 (Legend of Fuma): Kung Fugu -> Hellmont, Pejora's Mask -> Gyropyre / Peepillary
+    # Ch11 (Legend of Fuma): Kung Fugu / Flying Flower -> Hellmont, Pejora's Mask -> Gyropyre / Peepillary
     # (Never touches gate minibosses DLL_FuDokugan, DLL_FuKyokotsu, DLL_FuRyukibi or boss DLL_Ryukotsu!)
     11: [
         ("DLL_FuFugubara", "DLL_FuSimon", 3),

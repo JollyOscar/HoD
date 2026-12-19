@@ -1782,8 +1782,8 @@ void ResetQolDefaults() {
     SaveProgressLocked(S());
   }
   REXLOG_INFO(
-      "[mod] QoL sliders reset to v3.0.0 defaults (XP=7x, Gold=2x, LCK=+0, Cha=5x +1, Sha=2x, "
-      "Soma=+0, MP=+1, Spd=+0%, ChaKick=ON, YokoKick=ON, Underdog=+10%, ShaFluid=ON, Jon2x=ON, "
+      "[mod] QoL sliders reset to defaults (XP=5x, Gold=2x, LCK=+0, Cha=5x +1, Sha=2x, "
+      "Soma=+0, MP=+0, Spd=+0%, ChaKick=ON, YokoKick=ON, Underdog=+0%, ShaFluid=OFF, Jon2x=OFF, "
       "SklRev=Kill 5, WoL=+0, InfMP=OFF, God=OFF, Dupe=Classic, BossSync=Classic, TechFPS=60Hz)");
 }
 
@@ -2809,7 +2809,7 @@ REX_HOOK_RAW(sub_822252D0) {
 
 // sub_8245D008(attacker, skill_type, skill_sub_id) -> AddSubweaponOrSpellMasteryExp
 // Central hit-based mastery XP function for Jonathan, Julius, Richter, Simon, Maria,
-// Yoko, Shanoa, and Getsu Fuma. Scales XP by EffectiveMasteryExpMultiplier() (7x default),
+// Yoko, Shanoa, and Getsu Fuma. Scales XP by EffectiveMasteryExpMultiplier() (5x default),
 // plus an extra 2x Underdog Kit boost for Jonathan Morris (char_id == 3, 19+ subweapons).
 REX_HOOK_RAW(sub_8245D008) {
   int mult = harmony::mod_tiers::EffectiveMasteryExpMultiplier();

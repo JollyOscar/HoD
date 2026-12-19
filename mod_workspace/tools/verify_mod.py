@@ -4,10 +4,12 @@ End-to-End Automated Verification Suite for Castlevania: Harmony of Despair
 Unified 4-Tier Expansion Mod (Normal -> Hard -> Hard+ -> Legend).
 
 Validates:
-  - WEPN (145..164), GURD (250..275), and all 12 DLC TXRCs + pristine base textres_en.txrc ("Hard")
+  - WEPN (145..164), GURD (250..281), and all 12 DLC TXRCs + pristine base textres_en.txrc ("Hard")
   - All 44 stage files (11 Normal, 11 Hard, 11 Hard+, 11 Legend) round-trip & weight caps
   - Normal-mode stats & placements 100% vanilla
-  - Tiered gear gating: Hard gets Tier 0, Hard+ gets Tier 0..1, Legend gets all 46 (+1/+2) items
+  - Tiered gear gating: Normal and Hard get none, Hard+ gets Tier 0..1, Legend gets all 52 (+1/+2)
+    items, checked on what each character can really roll (chest list + the game's random pool)
+  - Hard+ / Legend additions cost no character's random pool more than drops.max_pool_loss
   - All 124 Legend enemy promotions are 100% stage-native
   - All 6 EnemyParam*.dat soul/item boosts (bosses untouched)
   - dist/HoD_ModPack.zip manifest SHA-256 verification (including game_bin/harmonyrecomp.exe)
@@ -55,6 +57,7 @@ from patchers.gear import (
 )
 from patchers.ssd_editor import SsdFile
 from txrc_tool import TxrcFile
+from chest_model import CHAR_IDS, ItemModel
 
 VB_BASE = MOD_ROOT / "vanilla_backup" / "base_data"
 VB_DLC = MOD_ROOT / "vanilla_backup" / "dlc_data"
@@ -88,6 +91,8 @@ def verify_tables_and_txrc():
             assert tx.get(1, did) == spec["desc"]
             assert atk == spec["atk"] and atk2 == spec["atk2"]
             assert price == 0 and rar == 5
+            # Pool switch (u16[1]) off: custom gear never joins a chest's random pool.
+            assert struct.unpack(">H", rec[2:4])[0] == 0, f"{spec['name']} is in a chest pool"
 
     # 2. Verify GURD DLC07 + 6-language TXRCs
     g07 = (USER_DLC / DLC07_HASH / "data" / "item" / "guardset_dlc07.dat").read_bytes()
@@ -106,6 +111,7 @@ def verify_tables_and_txrc():
             assert tx.get(2, nid) == spec["name"]
             assert tx.get(3, did) == spec["desc"]
             assert price == 0 and rar == 5
+            assert struct.unpack(">H", rec[10:12])[0] == 0, f"{spec['name']} is in a chest pool"
 
     # 3. Verify Base textres_en.txrc keeps pristine "Hard" label (dynamic HUD shows active tier)
     tx_base = TxrcFile.load(GAME_BASE / "text" / "textres_en.txrc")
@@ -281,6 +287,26 @@ def verify_stages():
 
     assert len(sources) == 22
     total_checked = 0
+    # What each chest really gives each character: its own list plus the random pool the game
+    # builds from the item tables (tools/chest_model.py). Custom gear must not reach Normal or
+    # Hard through either, and the tiers' additions may shrink a character's pool share by at
+    # most drops.max_pool_loss.
+    model = ItemModel.from_install(GAME_BASE, USER_DLC)
+    cfg = json.loads((WORKSPACE / "mod_config.json").read_text(encoding="utf-8"))
+    max_pool_loss = float(cfg.get("drops", {}).get("max_pool_loss", 0.10))
+    custom_keys = {(3, w["id"]) for w in CUSTOM_WEAPONS} | {(4, g["id"]) for g in CUSTOM_GUARDS}
+    rolls_checked = 0
+    pool_checked = 0
+    worst_pool_ratio = 1.0
+
+    def no_custom_in_rolls(ssd, fname):
+        nonlocal rolls_checked
+        for c in ssd.chests():
+            _, _, pa, pb = c.get_chest_header()
+            for cid in CHAR_IDS:
+                leaked = custom_keys & set(model.roll(c.get_chest_drops(), pa, pb, cid))
+                assert not leaked, f"Custom gear {sorted(leaked)} in a {fname} chest roll (char {cid})"
+                rolls_checked += 1
 
     floors_checked = 0
     for vb_p, dst_p in sources:
@@ -296,6 +322,7 @@ def verify_stages():
             assert cur_ssd.enemies == vb_ssd.enemies, f"Normal enemies changed on {stem}!"
             bc = cur_ssd.boss_chest(stem)
             assert bc is not None
+            no_custom_in_rolls(cur_ssd, dst_p.name)
             for c in cur_ssd.chests():
                 drops = c.get_chest_drops()
                 tot = sum(d.weight for d in drops)
@@ -347,6 +374,22 @@ def verify_stages():
                 if t_lvl == 0:
                     # Hard (tier 0) is the vanilla file, byte for byte (stats, chests, enemies).
                     assert cur_p.read_bytes() == vb_p.read_bytes(), f"Hard (Tier 0) differs from vanilla: {fname}"
+                    no_custom_in_rolls(cur_ssd, fname)
+                else:
+                    for vc, c in zip(vb_ssd.chests(), cur_ssd.chests()):
+                        _, _, pa, pb = vc.get_chest_header()
+                        for cid in CHAR_IDS:
+                            v_share, n = model.pool_share(vc.get_chest_drops(), pa, pb, cid)
+                            if not n or v_share <= 0:
+                                continue
+                            m_share, _ = model.pool_share(c.get_chest_drops(), pa, pb, cid)
+                            ratio = m_share / v_share
+                            worst_pool_ratio = min(worst_pool_ratio, ratio)
+                            assert ratio >= 1.0 - max_pool_loss - 1e-6, (
+                                f"{fname}: char {cid}'s random pool share {m_share / 10:.1f}% vs Hard "
+                                f"{v_share / 10:.1f}% (more than {max_pool_loss:.0%} rarer)"
+                            )
+                            pool_checked += 1
 
                 bc = cur_ssd.boss_chest(stem)
                 assert bc is not None
@@ -421,7 +464,10 @@ def verify_stages():
     print(
         f"[PASS] All 44 stage files verified: Normal and Hard byte-identical to vanilla, "
         f"Hard+ ({len(exp_t1)} custom), Legend ({len(exp_t2)} custom + 124 stage-native elite remixes); "
-        f"{floors_checked} vanilla drops on Hard+/Legend at least as common as on Hard."
+        f"{floors_checked} vanilla drops on Hard+/Legend at least as common as on Hard; "
+        f"{rolls_checked} Normal/Hard chest rolls (list + random pool, per character) without custom gear; "
+        f"{pool_checked} Hard+/Legend random pools within {max_pool_loss:.0%} of Hard "
+        f"(worst {1 - worst_pool_ratio:.1%} rarer)."
     )
 
 
