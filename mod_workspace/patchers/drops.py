@@ -262,83 +262,22 @@ BLUE_EXTRAS: Dict[bool, List[Tuple[Tuple[int, int], int]]] = {
 }
 
 
+# Chest colour comes from the type byte in the record (lead6[3]); confirmed in game with the
+# bot test bed: 0/6 brown, 1 green, 2 red (one fixed item), 3 blue, 4 boss (the gold chest that
+# appears when the boss dies), 5 purple.
+CHEST_TYPE_CLASS: Dict[int, str] = {0: "brown", 1: "green", 2: "red", 3: "blue", 4: "boss", 5: "purple", 6: "brown"}
+
+
+def chest_type(chest: GimmickRecord) -> int:
+    lead6, _, _, _ = chest.get_chest_header()
+    return lead6[3]
+
+
 def classify_chest(stage_stem: str, chest: GimmickRecord, boss_chest: GimmickRecord | None) -> str:
+    """Chest colour as the game draws it, from the record's type byte."""
     if chest is boss_chest:
         return "boss"
-    _, _, pa, pb = chest.get_chest_header()
-    if pa == -1 and pb == -1:
-        return "gold"
-    if pa in (31, 32, 33, 34):
-        return "blue"
-    ch_info = STAGE_CHAPTER.get(stage_stem)
-    if ch_info is None:
-        return "brown"
-    chapter, is_hard = ch_info
-    if is_hard:
-        # Hard mode: Purple chests have pb >= 200 AND (pa == 0 OR explicit drops OR ch1-6 pb in 201..206)
-        if chapter <= 6:
-            if pb >= 200:
-                return "purple"
-            if pb >= 100:
-                return "green"
-            return "brown"
-        if chapter == 7:
-            if pa == 0 and pb == 206:
-                return "purple"
-            if pb >= 200:
-                return "green"
-            return "brown"
-        if chapter in (8, 9):
-            if pa == 0 and pb >= 200:
-                return "purple"
-            if pb >= 100:
-                return "green"
-            return "brown"
-        if chapter in (10, 11):
-            if pa == 0 and pb >= 200:
-                return "purple"
-            if pa == 1 and pb >= 200:
-                return "green"
-            return "brown"
-    else:
-        # Normal mode
-        if chapter <= 6:
-            if pb >= 100 and len(chest.get_chest_drops()) > 0:
-                return "purple"
-            if pb >= 100:
-                return "green"
-            return "brown"
-        if chapter == 7:
-            if pb == 107:
-                return "purple"
-            if pb >= 100:
-                return "green"
-            return "brown"
-        if chapter == 8:
-            if pb == 108:
-                return "purple"
-            if pb >= 100:
-                return "green"
-            return "brown"
-        if chapter == 9:
-            if pb == 109:
-                return "purple"
-            if pb >= 100:
-                return "green"
-            return "brown"
-        if chapter == 10:
-            if pb in (105, 106):
-                return "purple"
-            if pb >= 100:
-                return "green"
-            return "brown"
-        if chapter == 11:
-            if pb == 105:
-                return "purple"
-            if pb >= 100:
-                return "green"
-            return "brown"
-    return "brown"
+    return CHEST_TYPE_CLASS.get(chest_type(chest), "brown")
 
 
 def _upsert_drops(drops: List[ChestDrop], additions: List[Tuple[Tuple[int, int], int]], max_total: int) -> List[ChestDrop]:
@@ -416,15 +355,22 @@ def _boost_boss_drop_weight(d: ChestDrop, is_hard: bool, drop_cfg: dict) -> int:
     return w
 
 
-def patch_stage_drops(ssd: SsdFile, stage_stem: str, cfg: dict) -> dict:
-    """Patch Boss, Purple, Green, and Blue chest drop tables on one SSD* stage."""
+def patch_stage_drops(ssd: SsdFile, stage_stem: str, cfg: dict, tier_level: int = 0) -> dict:
+    """Boost Boss, Purple, Green and Blue chest tables on a Hard+ (tier 1) or Legend (tier 2) stage.
+
+    Normal and Hard (tier 0) keep the vanilla tables untouched, brown and red chests are never
+    touched. Each chest rolls once in 0..max(10000, sum of its own weights): a hit on its own list
+    gives that item, anything past it falls through to the chest's pool (sub_823AA6D8).
+    """
     ch_info = STAGE_CHAPTER.get(stage_stem)
     if ch_info is None:
         return {"skipped": True}
     chapter, is_hard = ch_info
     drop_cfg = cfg.get("drops", {})
-    if not is_hard and not drop_cfg.get("boost_normal_mode", True):
-        return {"skipped": True, "reason": "normal_disabled"}
+    if not is_hard or tier_level < 1:
+        return {"skipped": True, "reason": "vanilla_tables"}
+    if tier_level >= 2:  # Legend: rarer gear chases get another lift
+        drop_cfg = {**drop_cfg, "chase_scale": float(drop_cfg.get("chase_scale", 1.0)) * 1.25}
 
     boss_c = ssd.boss_chest(stage_stem)
     counts = {"boss": 0, "purple": 0, "green": 0, "blue": 0}
@@ -499,14 +445,8 @@ def patch_stage_drops(ssd: SsdFile, stage_stem: str, cfg: dict) -> dict:
                 counts["green"] += 1
 
         elif kind == "blue":
-            updated: List[ChestDrop] = []
-            for d in drops:
-                if d.item_type == 1 and d.weight >= 200:
-                    updated.append(ChestDrop(d.item_type, d.item_id, 50))
-                else:
-                    updated.append(d)
             extras = BLUE_EXTRAS[is_hard]
-            updated = _upsert_drops(updated, extras, max_total=250)
+            updated = _upsert_drops(drops, extras, max_total=250)
             chest.set_chest_drops(updated)
             counts["blue"] += 1
 
@@ -519,6 +459,11 @@ def patch_enemy_params(raw_bytes: bytes, cfg: dict) -> Tuple[bytes, dict]:
     Never sets soul rate > 0 on bosses (vanilla rate == 0) so boss souls continue dropping via boss chests.
     """
     assert raw_bytes[:4] == b"ENEM"
+    if not cfg.get("enemy_drops", {}).get("enabled", False):
+        # EnemyParam is shared by every difficulty, so it stays vanilla: Normal and Hard play
+        # exactly like the original game. Hard+ / Legend get their extra souls and luck in the
+        # engine instead (mod_tiers.cpp, tier loot bonus).
+        return raw_bytes, {"souls_patched": 0, "items_patched": 0, "vanilla": True}
     ver, count = struct.unpack(">II", raw_bytes[4:12])
     assert 12 + count * 96 == len(raw_bytes)
     buf = bytearray(raw_bytes)

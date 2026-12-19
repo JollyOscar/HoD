@@ -1840,6 +1840,24 @@ int EffectiveBonusLuck() {
   return S().host_override.has_value() ? S().host_override->bonus_luck : S().bonus_luck;
 }
 
+int ActiveHardTierLevel() {
+  if (!harmony::stage_flow::IsInStage() || !ReadInGameIsHard()) return 0;
+  std::lock_guard lock(S().mutex);
+  return static_cast<int>(S().active_tier);
+}
+
+int TierLuckBonus() {
+  // Hard+ / Legend reward: drop tables stay vanilla in EnemyParam (shared with Normal/Hard), so
+  // the harder tiers get their extra mob drops through LCK and virtual Soul Eater stacks.
+  switch (ActiveHardTierLevel()) {
+    case 1: return 15;
+    case 2: return 30;
+    default: return 0;
+  }
+}
+
+int TierSoulBonus() { return ActiveHardTierLevel(); }
+
 int EffectiveCharlotteAbsorbMultiplier() {
   std::lock_guard lock(S().mutex);
   return S().host_override.has_value() ? S().host_override->charlotte_absorb_mult
@@ -2794,6 +2812,7 @@ extern "C" REX_FUNC(__imp__sub_823A8F78);
 extern "C" REX_FUNC(__imp__sub_823A9A50);
 extern "C" REX_FUNC(__imp__sub_823A9B20);
 extern "C" REX_FUNC(__imp__sub_823A9C20);
+extern "C" REX_FUNC(__imp__sub_823AA6D8);
 extern "C" REX_FUNC(__imp__sub_823C9C98);
 extern "C" REX_FUNC(__imp__sub_823C9ED8);
 extern "C" REX_FUNC(__imp__sub_823CA1E8);
@@ -3001,7 +3020,8 @@ REX_HOOK_RAW(sub_82452ED0) {
   const uint64_t saved_lr = ctx.lr;
   __imp__sub_82452ED0(ctx, base);
   if (saved_lr == 0x82243320u && effect_id == 10u) {
-    const int bonus = harmony::mod_tiers::EffectiveSomaSoulBonus();
+    const int bonus =
+        harmony::mod_tiers::EffectiveSomaSoulBonus() + harmony::mod_tiers::TierSoulBonus();
     if (bonus > 0) {
       ctx.f1.f64 = static_cast<double>(
           static_cast<float>(ctx.f1.f64 + static_cast<double>(bonus)));
@@ -3014,7 +3034,7 @@ REX_HOOK_RAW(sub_82452ED0) {
 // boosting chest drops, mob item/soul drops, spell/glyph absorb, and critical rate.
 REX_HOOK_RAW(sub_822300F0) {
   __imp__sub_822300F0(ctx, base);
-  const int bonus = harmony::mod_tiers::EffectiveBonusLuck();
+  const int bonus = harmony::mod_tiers::EffectiveBonusLuck() + harmony::mod_tiers::TierLuckBonus();
   if (bonus > 0) {
     ctx.f1.f64 = static_cast<double>(
         static_cast<float>(ctx.f1.f64 + static_cast<double>(bonus)));
@@ -3252,6 +3272,45 @@ void SnapshotChestWeights(rex::memory::Memory* mem, uint32_t chest,
     if (!weight_p) continue;
     out->emplace_back(entry_addr, rex::memory::load_and_swap<uint32_t>(weight_p));
   }
+}
+
+// sub_823AA6D8(chest) -> RollChestDrop. One line per roll: the chest's own list weights before
+// and after the game's LCK/ring scaling (it rewrites them in place), the scaling inputs (+300,
+// +304, +308) and the roll range, which is max(10000, sum of scaled weights); a roll past the
+// list falls through to the chest's pool.
+REX_HOOK_RAW(sub_823AA6D8) {
+  auto* mem = REX_KERNEL_MEMORY();
+  const uint32_t chest = ctx.r3.u32;
+  std::vector<std::pair<uint32_t, uint32_t>> before;
+  uint32_t f300 = 0, f304 = 0, f308 = 0, type = 0, list_size = 0;
+  if (mem && chest) {
+    SnapshotChestWeights(mem, chest, &before);
+    auto rd = [&](uint32_t off) {
+      const auto* p = mem->TranslateVirtual<const uint8_t*>(chest + off);
+      return p ? rex::memory::load_and_swap<uint32_t>(p) : 0u;
+    };
+    f300 = rd(300u);
+    f304 = rd(304u);
+    f308 = rd(308u);
+    type = rd(240u);
+    const uint32_t b = rd(268u), e = rd(272u);
+    list_size = e > b ? (e - b) / 4u : 0u;
+  }
+  __imp__sub_823AA6D8(ctx, base);
+  if (!mem || !chest) return;
+  std::vector<std::pair<uint32_t, uint32_t>> after;
+  SnapshotChestWeights(mem, chest, &after);
+  std::string bw, aw;
+  uint64_t sum = 0;
+  for (const auto& [a, w] : before) bw += (bw.empty() ? "" : ",") + std::to_string(w);
+  for (const auto& [a, w] : after) {
+    aw += (aw.empty() ? "" : ",") + std::to_string(w);
+    sum += w;
+  }
+  REXLOG_INFO("[mod] Chest roll: type {} list [{}] -> [{}] (sum {}, range {}), pool entries {}, "
+              "+300={} +304={} +308={}",
+              type, bw, aw, sum, std::max<uint64_t>(sum, 10000u),
+              list_size > before.size() ? list_size - before.size() : 0u, f300, f304, f308);
 }
 
 void RestoreChestWeights(rex::memory::Memory* mem,
@@ -4072,6 +4131,27 @@ REX_HOOK_RAW(sub_82451DF8) {
 REX_HOOK_RAW(sub_82446AD8) {
   const uint32_t game_player = ctx.r3.u32;
   const float dt = static_cast<float>(ctx.f1.f64);
+  {  // TEMP diagnostic: who steps the player (to find the actor update loop)
+    static std::atomic<int> s_diag{0};
+    if (s_diag.fetch_add(1) < 3) {
+      std::string chain;
+      if (auto* m = REX_KERNEL_MEMORY()) {
+        uint32_t frame = ctx.r1.u32;
+        for (int i = 0; i < 8 && frame; ++i) {
+          const auto* bp = m->TranslateVirtual<const uint8_t*>(frame);
+          if (!bp) break;
+          const uint32_t back = rex::memory::load_and_swap<uint32_t>(bp);
+          if (!back || back <= frame) break;
+          const auto* rp = m->TranslateVirtual<const uint8_t*>(back - 8u);
+          if (!rp) break;
+          chain += fmt::format(" {:#x}", rex::memory::load_and_swap<uint32_t>(rp));
+          frame = back;
+        }
+      }
+      REXLOG_INFO("[diag] player step caller lr={:#x} chain:{}", static_cast<uint32_t>(ctx.lr),
+                  chain);
+    }
+  }
   auto* mem = REX_KERNEL_MEMORY();
 
   uint32_t player_dll = 0u;

@@ -173,6 +173,10 @@ void ResetQolDefaults();
 int EffectiveMasteryExpMultiplier();
 int EffectiveGoldMultiplier();
 int EffectiveBonusLuck();
+// 0 outside a Hard+/Legend stage, 1 in Hard+, 2 in Legend (the tier the current stage loaded).
+int ActiveHardTierLevel();
+int TierLuckBonus();   // +15 Hard+, +30 Legend
+int TierSoulBonus();   // virtual Soul Eater stacks: +1 Hard+, +2 Legend
 int EffectiveCharlotteAbsorbMultiplier();
 bool EffectiveCharlotteAbsorbGuaranteed();
 int EffectiveCharlotteAbsorbCopies();

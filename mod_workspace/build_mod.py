@@ -182,8 +182,8 @@ def build_mod(cfg: dict) -> dict:
         report["enemy_tables"][src.name] = stats
 
     # 3. Stage files (Chapters 1-11):
-    #    - Normal (*_set.dat): Moderate QOL leveling drops, vanilla Normal stats
-    #    - Hard   (*_set_hard.dat):     Tier 0 (Hard)     -> vanilla Hard stats + Tier 1 (+1) gear
+    #    - Normal (*_set.dat): vanilla stats and drop tables
+    #    - Hard   (*_set_hard.dat):     Tier 0 (Hard)     -> vanilla stats and drop tables
     #    - Hard+  (*_set_hardplus.dat): Tier 1 (Hard+)    -> 1.5x-1.65x HP + Tier 1..2 (+1) gear
     #    - Legend (*_set_legend.dat):   Tier 2 (Legend)   -> 2.35x-2.7x HP + 124 remixes + all 46 (+1/+2) gear
     stage_sources: List[Tuple[Path, Path]] = []
@@ -202,9 +202,9 @@ def build_mod(cfg: dict) -> dict:
         chapter, is_hard = STAGE_CHAPTER[stem]
 
         if not is_hard:
-            # Normal mode: vanilla stats + Moderate QOL Normal drops
+            # Normal mode: vanilla stats and vanilla drop tables
             ssd = SsdFile.load(src)
-            drop_res = patch_stage_drops(ssd, stem, cfg)
+            drop_res = patch_stage_drops(ssd, stem, cfg, tier_level=0)
             out_bytes = ssd.to_bytes()
             verify_ssd = SsdFile.from_bytes(out_bytes)
             bc = verify_ssd.boss_chest(stem)
@@ -233,8 +233,11 @@ def build_mod(cfg: dict) -> dict:
                 out_dst = dst.parent / out_name
 
                 ssd = SsdFile.load(src)
-                drop_res = patch_stage_drops(ssd, stem, cfg)
-                gear_added = wire_custom_gear_drops(ssd, stem, cfg, tier_level=tier_level)
+                # Hard (tier 0) keeps the vanilla tables; boosts and custom gear are Hard+ / Legend only.
+                drop_res = patch_stage_drops(ssd, stem, cfg, tier_level=tier_level)
+                gear_added = (
+                    wire_custom_gear_drops(ssd, stem, cfg, tier_level=tier_level) if tier_level >= 1 else 0
+                )
                 diff_res = patch_stage_difficulty(ssd, stem, preset_name, cfg)
 
                 out_bytes = ssd.to_bytes()
