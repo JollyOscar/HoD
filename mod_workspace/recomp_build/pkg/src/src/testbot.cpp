@@ -416,6 +416,45 @@ bool RunStep(size_t index, const Step& step) {
              ok ? "ok" : "FAIL");
     return ok || !Arg<bool>(a, "required", true);
   }
+  if (act == "follow") {
+    // Interactive mode: runs steps appended to a text file, one TOML table body per line
+    // (e.g. `do = "press"  button = "Down"`), until a line reads `end`. A failing step is
+    // logged and skipped, so a wrong guess never ends the session.
+    const std::string path = Arg<std::string>(a, "path", "");
+    TEST_LOG("follow: reading steps from {}", path);
+    size_t done = 0;
+    while (!d.stop.load()) {
+      std::vector<std::string> lines;
+      {
+        std::ifstream in(path);
+        std::string line;
+        while (std::getline(in, line)) {
+          if (!line.empty() && line.back() == '\r') line.pop_back();
+          lines.push_back(line);
+        }
+      }
+      for (; done < lines.size() && !d.stop.load(); ++done) {
+        const std::string& line = lines[done];
+        if (line.empty() || line[0] == '#') continue;
+        if (line == "end") {
+          TEST_LOG("follow: end");
+          return true;
+        }
+        try {
+          auto tbl = toml::parse(line);
+          Step s;
+          s.action = tbl["do"].value_or(std::string());
+          s.args = tbl;
+          TEST_LOG("follow: {}", line);
+          if (!RunStep(index, s)) TEST_LOG("follow: step failed: {}", line);
+        } catch (const toml::parse_error& err) {
+          TEST_LOG("follow: bad line '{}': {}", line, std::string(err.description()));
+        }
+      }
+      if (!SleepMs(200)) return false;
+    }
+    return false;
+  }
   TEST_LOG("FAIL step {}: unknown action '{}'", index + 1, act);
   return false;
 }
