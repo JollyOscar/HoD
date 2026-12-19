@@ -3650,10 +3650,14 @@ REX_HOOK_RAW(sub_823A8F78) {
       if (chest_type == 4u) {
         auto [it, inserted] = BlueDupe().boss_chest_state.try_emplace(chest, state_before);
         if (inserted || it->second != state_before) {
-          REXLOG_INFO("[mod] Boss chest state {} -> {}", inserted ? -1 : static_cast<int>(it->second),
-                      state_before);
-          // The boss chest leaves its idle state when the boss goes down.
-          if (!inserted && it->second == 0u && !BlueDupe().boss_down_signalled) {
+          int bx = 0, by = 0;
+          ReadChestPos(mem, chest, &bx, &by);
+          REXLOG_INFO("[mod] Boss chest state {} -> {} at ({}, {})",
+                      inserted ? -1 : static_cast<int>(it->second), state_before, bx, by);
+          // The boss chest exists from stage load and idles in state 2 (0 -> 1 -> 2 while the
+          // stage loads); it leaves state 2 when the boss goes down.
+          if (!inserted && it->second == 2u && state_before > 2u &&
+              harmony::stage_flow::CurrentStageState() == 11 && !BlueDupe().boss_down_signalled) {
             BlueDupe().boss_down_signalled = true;
             signal_boss_down = true;
           }

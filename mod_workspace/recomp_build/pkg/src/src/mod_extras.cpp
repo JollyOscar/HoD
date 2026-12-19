@@ -126,9 +126,12 @@ constexpr const char* kChapterNames[12] = {
 
 constexpr const char* kTierModeNames[4] = {"Normal", "Hard", "Hard+", "Legend"};
 
-// Boss Rush warp spots, checked against each chapter's room/collision map (stageXX_hit.hit2,
-// 32x16 px cells) with tools/stage_map.py: (x, y) is a standable spot INSIDE the boss room near its
-// entrance, (alt_x, alt_y) is just outside the boss door. y sits 16 px above the floor.
+// Boss Rush warp spots from tools/stage_map.py: each chapter's room/collision map
+// (stageXX_hit.hit2, 16x16 px cells) and the boss's spawn point (stageXX_set.dat; enemy x is
+// stored in half-pixel units). (x, y) is a standable spot INSIDE the boss room near its
+// entrance, (alt_x, alt_y) a standable spot just outside it. y sits 16 px above the floor.
+// Regenerated 2026-12-18: the previous table had every x doubled, which put every warp inside
+// rock (the game pushed the player back out).
 struct BossWarpTarget {
   const char* boss_name;
   float x;      // inside the boss arena
@@ -140,19 +143,19 @@ struct BossWarpTarget {
 
 constexpr BossWarpTarget kBossWarps[12] = {
     {"Unknown", 0.0f, 0.0f, 0.0f, 0.0f, ""},
-    // Gergoth's floors are breakable gimmicks (not in the collision map): land level with him.
-    {"Gergoth", 6240.0f, 352.0f, 6032.0f, 176.0f, "Gergoth's tower, level with the boss"},
-    {"Puppet Master", 4176.0f, 1184.0f, 4016.0f, 1136.0f, "Left side of the Puppet Master arena"},
-    {"Menace", 5616.0f, 1968.0f, 6320.0f, 1968.0f, "Arena floor, right of Menace"},
-    // Brauner's studio is entered through a painting; one spot for both.
-    {"Brauner", 7060.0f, 592.0f, 7060.0f, 592.0f, "Left side of Brauner's studio"},
-    {"Death", 4624.0f, 608.0f, 4752.0f, 560.0f, "Right entrance of Death's chamber"},
-    {"Dracula", 1040.0f, 480.0f, 1200.0f, 480.0f, "Right entrance of Dracula's throne room"},
-    {"Astarte", 6032.0f, 608.0f, 6192.0f, 608.0f, "Right entrance of Astarte's chamber"},
-    {"Legion", 1264.0f, 2368.0f, 1104.0f, 2368.0f, "Lower-left entrance of Legion's chamber"},
-    {"Beelzebub", 6032.0f, 816.0f, 5776.0f, 752.0f, "Left ledge of Beelzebub's chamber"},
-    {"R. The Count", 1232.0f, 544.0f, 1392.0f, 544.0f, "Right entrance of the Count's hall"},
-    {"Ryukotsuki", 7440.0f, 752.0f, 7280.0f, 752.0f, "Left entrance of Ryukotsuki's arena"},
+    {"Gergoth", 3064.0f, 176.0f, 3048.0f, 176.0f, "Left entrance of Gergoth's tower"},
+    {"Puppet Master", 2488.0f, 1184.0f, 2600.0f, 1152.0f, "Right side of the Puppet Master arena"},
+    // The bone blocks right of Menace only break when Menace walks through them: land on its side.
+    {"Menace", 2600.0f, 1968.0f, 3304.0f, 1952.0f, "Menace's side of the bone blocks"},
+    // Brauner's studio is entered through a painting: one spot, far side from Brauner.
+    {"Brauner", 3224.0f, 608.0f, 3224.0f, 608.0f, "Left side of Brauner's studio"},
+    {"Death", 1912.0f, 608.0f, 1800.0f, 608.0f, "Left entrance of Death's chamber"},
+    {"Dracula", 520.0f, 480.0f, 632.0f, 480.0f, "Right entrance of Dracula's throne room"},
+    {"Astarte", 3016.0f, 608.0f, 3128.0f, 608.0f, "Right entrance of Astarte's chamber"},
+    {"Legion", 632.0f, 2368.0f, 520.0f, 2384.0f, "Lower-left entrance of Legion's chamber"},
+    {"Beelzebub", 3016.0f, 816.0f, 2856.0f, 752.0f, "Left ledge of Beelzebub's chamber"},
+    {"R. The Count", 616.0f, 544.0f, 728.0f, 544.0f, "Right entrance of the Count's hall"},
+    {"Ryukotsuki", 3720.0f, 752.0f, 3608.0f, 752.0f, "Left entrance of Ryukotsuki's arena"},
 };
 
 // ---- Virtual UDP Sideband Protocol (Port 47662) --------------------------------

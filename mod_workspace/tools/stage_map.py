@@ -25,7 +25,7 @@ import sys
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import hod_paths  # noqa: E402
 
-CELL_W, CELL_H = 32, 16
+CELL_W, CELL_H = 16, 16  # fitted 2026-12-18 against chest positions (every chest stands on a floor)
 CHAPTER_STAGE = {1: "00", 2: "01", 3: "02", 4: "05", 5: "07", 6: "08",
                  7: "04", 8: "03", 9: "09", 10: "10", 11: "11"}
 BOSS_CODE = {1: "fafni", 2: "puppet", 3: "last", 4: "brau", 5: "death", 6: "x1dr00",
@@ -107,6 +107,7 @@ def read_set(path: str):
     for k in range(n2):
         e = off2 + k * 32
         _, x, y = struct.unpack(">IHH", s[e:e + 8])
+        x //= 2  # enemy x is stored in half-pixel units (verified in game 2026-12-18)
         enemies.append((s[e + 8:e + 32].split(b"\0")[0].decode("ascii", "replace"), x, y))
     objs = []
     off3 = struct.unpack(">I", s[16:20])[0]
@@ -152,7 +153,14 @@ def pick_spots(hm: HitMap, rid: int, boss_c, doors, prefer_xy):
     door:  standable cell of the neighbouring room 2..8 cells outside the same doorway.
     """
     if not doors:
-        return None, None
+        # Sealed arena (Brauner): the standable cell farthest from the boss, 4 cells off the wall.
+        bb = hm.bbox(rid)
+        cells = [(cx, cy) for cx in range(bb[0] + 4, bb[2] - 3) for cy in range(bb[1], bb[3] + 1)
+                 if hm.at(cx, cy)[0] == rid and hm.standable(cx, cy)]
+        if not cells:
+            return None, None
+        far = max(cells, key=lambda c: abs(c[0] - boss_c[0]) + abs(c[1] - boss_c[1]))
+        return far, far
     px, py = prefer_xy[0] / CELL_W, prefer_xy[1] / CELL_H
     groups = {}
     for dx, dy, r2 in doors:
@@ -167,16 +175,16 @@ def pick_spots(hm: HitMap, rid: int, boss_c, doors, prefer_xy):
         if max(rows) - min(rows) > 8 * (max(c[0] for c in cells) - min(c[0] for c in cells) + 1):
             pass
         arena = door = None
-        for step in range(3, 13):
+        for step in range(3, 25):
             for oy in sorted(range(-6, 10), key=abs):
                 cx, cy = cx_door + inward * step, mid_y + oy
                 if hm.at(cx, cy)[0] == rid and hm.standable(cx, cy) and \
-                        not (abs(cx - boss_c[0]) < 6 and abs(cy - boss_c[1]) < 4):
+                        not (abs(cx - boss_c[0]) < 8 and abs(cy - boss_c[1]) < 8):
                     arena = (cx, cy)
                     break
             if arena:
                 break
-        for step in range(2, 9):
+        for step in range(4, 17):
             for oy in sorted(range(-6, 10), key=abs):
                 cx, cy = cx_door - inward * step, mid_y + oy
                 if hm.at(cx, cy)[0] == r2 and hm.standable(cx, cy):
@@ -186,6 +194,35 @@ def pick_spots(hm: HitMap, rid: int, boss_c, doors, prefer_xy):
                 break
         if arena:
             return arena, door
+    # No side doorway works (e.g. the room opens through its floor): nearest standable cell
+    # of the boss room to any doorway, away from the boss.
+    best = None
+    for dx, dy, _r2 in doors:
+        for ox in range(-24, 25):
+            for oy in range(-12, 24):
+                cx, cy = dx + ox, dy + oy
+                if hm.at(cx, cy)[0] != rid or not hm.standable(cx, cy):
+                    continue
+                if abs(cx - boss_c[0]) < 8 and abs(cy - boss_c[1]) < 8:
+                    continue
+                score = abs(ox) + abs(oy)
+                if best is None or score < best[0]:
+                    best = (score, cx, cy, _r2, dx, dy)
+    if best:
+        door = None
+        r2, dx, dy = best[3], best[4], best[5]
+        for rad in range(1, 24):
+            for ox in range(-rad, rad + 1):
+                for oy in range(-rad, rad + 1):
+                    cx, cy = dx + ox, dy + oy
+                    if hm.at(cx, cy)[0] == r2 and hm.standable(cx, cy):
+                        door = (cx, cy)
+                        break
+                if door:
+                    break
+            if door:
+                break
+        return (best[1], best[2]), door
     return None, None
 
 
@@ -256,7 +293,7 @@ def main():
             kind = "SOLID" if col == SOLID else ("air" if col == 0 else f"shape {col}")
             floor = f"floor {dist} rows below" if dist is not None else "no floor in the collision map"
             print(f"      {tag} ({x:.0f},{y:.0f}): {where}, cell {kind}, {floor}")
-        arena, door = pick_spots(hm, rid, bc, doors, (wx, wy))
+        arena, door = pick_spots(hm, rid, bc, doors, boss)
         sug = (0,) + arena if arena else None
         if arena:
             ax2, ay2 = spot_xy(arena)
