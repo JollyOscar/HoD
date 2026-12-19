@@ -4,8 +4,8 @@ Unified 4-Tier Build & P2P Package Orchestrator for Castlevania: Harmony of Desp
 (HarmonyRecomp v0.6.0 Custom Expansion Mod).
 
 Builds ALL FOUR difficulty tiers side-by-side in a SINGLE unified game build:
-  - Normal  (*_set.dat)          : Vanilla Normal stats + boosted leveling drops/souls
-  - Hard    (*_set_hard.dat)     : Vanilla Hard stats + Moderate QOL + Tier 1 (+1 starter) gear
+  - Normal  (*_set.dat)          : vanilla (stats, enemies and chest tables untouched)
+  - Hard    (*_set_hard.dat)     : vanilla (no custom gear: that is Hard+ / Legend only)
   - Hard+   (*_set_hardplus.dat) : 2x Hard HP, 1.5x ATK, 1.2x DEF, 1.15x enemy speed + boosted chests + +1 gear
   - Legend  (*_set_legend.dat)   : 4x Hard HP, 2.25x ATK, 1.44x DEF, 1.3x enemy speed + elite remixes + +2 gear
 
@@ -50,7 +50,7 @@ if str(WORKSPACE) not in sys.path:
 from patchers.characters import CHARACTER_TABLE_FILES, apply_character_buffs
 from patchers.charlotte import apply_charlotte_buffs
 from patchers.difficulty import DIFFICULTY_PRESETS, patch_stage_difficulty
-from patchers.drops import STAGE_CHAPTER, patch_enemy_params, patch_stage_drops
+from patchers.drops import STAGE_CHAPTER, keep_vanilla_floors, patch_enemy_params, patch_stage_drops
 from patchers.gear import CUSTOM_GUARDS, CUSTOM_WEAPONS, DLC04_HASH, apply_custom_gear_tables, wire_custom_gear_drops
 from patchers.ssd_editor import SsdFile
 import hod_paths
@@ -238,6 +238,9 @@ def build_mod(cfg: dict) -> dict:
                 gear_added = (
                     wire_custom_gear_drops(ssd, stem, cfg, tier_level=tier_level) if tier_level >= 1 else 0
                 )
+                if tier_level >= 1:
+                    # Last: no vanilla entry (unique drops included) below its vanilla chance.
+                    drop_res = {**drop_res, **keep_vanilla_floors(ssd, SsdFile.load(src), stem)}
                 diff_res = patch_stage_difficulty(ssd, stem, preset_name, cfg)
 
                 out_bytes = ssd.to_bytes()

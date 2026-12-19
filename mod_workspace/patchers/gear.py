@@ -5,7 +5,8 @@ Custom +1 / +2 Expansion Gear & TXRC Text Patcher for HarmonyRecomp.
 Appends:
   - 20 new Weapons (IDs 145..164) into package16_Char_Fuma (weaponset_dlc16.dat + textres16_*.txrc)
   - 29 new Guards/Accessories (IDs 250..278) into package07_Ch11_LegendOfFuma (guardset_dlc07.dat + textres07_*.txrc)
-  - Distributes all 49 new endgame items across Chapters 1-11 Hard/Legend Boss & Purple chests.
+  - Distributes all 49 new endgame items across Chapters 1-11 Hard+ / Legend Boss & Purple chests
+    (never Normal or plain Hard: the gear exists to help with the Hard+ / Legend curve).
 
 Safe against HarmonyRecomp/CVHD SaveData limits (500 weapon slots 0..499, 1000 guard slots 0..999).
 All 6 language TXRCs (en, ja, de, es, fr, it) are updated in lockstep so no locale hits an OOB string index.
@@ -38,7 +39,7 @@ LANGS = ("en", "ja", "de", "es", "fr", "it")
 
 # ---------------------------------------------------------------------------
 # 20 New Weapons (IDs 145..164)
-# min_tier: 0 = Hard+, wait -> 0 = Hard (Tier 1), 1 = Hard+ (Tier 2), 2 = Legend (Tier 3)
+# min_tier: 0 or 1 = drops on Hard+ and Legend, 2 = Legend only. Normal and plain Hard never get custom gear.
 # ---------------------------------------------------------------------------
 CUSTOM_WEAPONS: List[dict] = [
     # --- Category 1: Endgame +1 Upgrades of Iconic Base-Game Favorites ---
@@ -547,11 +548,11 @@ def wire_custom_gear_drops(ssd: SsdFile, stage_stem: str, cfg: dict, tier_level:
     """
     Inject custom +1/+2 gear drops assigned to `stage_stem` into its Boss / Purple chests
     filtered by `min_tier <= tier_level`:
-      tier_level 0 = Hard   (Tier 1 starter +1 gear)
-      tier_level 1 = Hard+  (Tier 1 + Tier 2 mid-endgame +1 gear & Shanoa glyphs)
-      tier_level 2 = Legend (Tier 1 + Tier 2 + Tier 3 ultimate +2 weapons & mythic +1 sets)
+      tier_level 1 = Hard+  (min_tier 0 and 1: +1 gear & Shanoa glyphs)
+      tier_level 2 = Legend (everything, including the +2 weapons & mythic +1 sets)
+    Normal and plain Hard (tier_level 0) never get custom gear.
     """
-    if not cfg.get("custom_gear", {}).get("enabled", True):
+    if tier_level < 1 or not cfg.get("custom_gear", {}).get("enabled", True):
         return 0
     from .drops import classify_chest
 

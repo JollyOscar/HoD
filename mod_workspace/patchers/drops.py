@@ -349,9 +349,8 @@ def _boost_boss_drop_weight(d: ChestDrop, is_hard: bool, drop_cfg: dict) -> int:
                 base = min(80, int(round(w * 1.4)))
             return max(w, int(round(base * scale)))
 
-    # Consumables / Subweapons / Dark Magic / Martial Arts: gently trim bloat on Hard so chases + new gear fit comfortably
-    if is_hard and t in (5, 7, 12, 13) and w >= 80:
-        return int(round(w * 0.6))
+    # Everything else (subweapons, dark magic, spells, martial arts, consumables...) keeps its vanilla
+    # weight: Hard+ / Legend never make a character's unique drops rarer.
     return w
 
 
@@ -399,20 +398,12 @@ def patch_stage_drops(ssd: SsdFile, stage_stem: str, cfg: dict, tier_level: int 
             # Reserve ~220 weight headroom on Hard Boss chests so Phase 5 (+1/+2 gear) can append cleanly!
             max_w = 680 if is_hard else 880
             tot = sum(d.weight for d in deduped)
+            # Over budget: scale down here; keep_vanilla_floors() (run last) puts every vanilla
+            # entry back to at least its vanilla weight and shrinks only the mod's boosts.
             if tot > max_w:
-                # Trim non-chase filler first (type 5 food, 7 subweapon, 12 martial art, 13 record)
-                filler_sum = sum(d.weight for d in deduped if d.item_type in (5, 7, 12, 13))
-                excess = tot - max_w
-                if filler_sum > 0:
-                    f_scale = max(0.35, (filler_sum - excess) / filler_sum)
-                    for d in deduped:
-                        if d.item_type in (5, 7, 12, 13):
-                            d.weight = max(15, int(round(d.weight * f_scale)))
-                tot = sum(d.weight for d in deduped)
-                if tot > max_w:
-                    s = max_w / tot
-                    for d in deduped:
-                        d.weight = max(15, int(round(d.weight * s)))
+                s = max_w / tot
+                for d in deduped:
+                    d.weight = max(15, int(round(d.weight * s)))
 
             chest.set_chest_drops(deduped)
             counts["boss"] += 1
@@ -451,6 +442,55 @@ def patch_stage_drops(ssd: SsdFile, stage_stem: str, cfg: dict, tier_level: int 
             counts["blue"] += 1
 
     return counts
+
+
+# Weight budgets (per mille) per chest colour on Hard+ / Legend. A chest rolls once in
+# 0..max(1000, sum), so keeping the sum under 1000 means every entry's chance is its own weight.
+TIER_BUDGETS = {"boss": 920, "purple": 440, "green": 240, "blue": 250}
+
+
+def keep_vanilla_floors(ssd: SsdFile, vanilla: SsdFile, stage_stem: str) -> dict:
+    """Run last on a Hard+ / Legend stage: no vanilla chest entry may end up below its vanilla
+    weight (unique drops such as subweapons, spells, souls, glyphs, martial arts and dark magic
+    are character-specific, and the harder tiers must never make them rarer). Duplicate vanilla
+    entries count together. If a chest goes over its budget, only the mod's additions and boosts
+    (the part above the vanilla floor) are scaled down."""
+    boss_m, boss_v = ssd.boss_chest(stage_stem), vanilla.boss_chest(stage_stem)
+    raised = 0
+    rescaled = 0
+    for chest, vchest in zip(ssd.chests(), vanilla.chests()):
+        kind = classify_chest(stage_stem, chest, boss_m)
+        assert kind == classify_chest(stage_stem, vchest, boss_v), f"chest order differs on {stage_stem}"
+        remaining: Dict[Tuple[int, int], int] = {}
+        for d in vchest.get_chest_drops():
+            remaining[(d.item_type, d.item_id)] = remaining.get((d.item_type, d.item_id), 0) + d.weight
+        drops = chest.get_chest_drops()
+        floors = []
+        for d in drops:
+            k = (d.item_type, d.item_id)
+            floor = remaining.pop(k, 0)
+            floors.append(floor)
+            if d.weight < floor:
+                d.weight = floor
+                raised += 1
+        for (t, i), w in remaining.items():  # a vanilla entry that was dropped entirely
+            drops.append(ChestDrop(t, i, w))
+            floors.append(w)
+            raised += 1
+        budget = TIER_BUDGETS.get(kind)
+        total = sum(d.weight for d in drops)
+        if budget and total > budget:
+            extra = sum(d.weight - f for d, f in zip(drops, floors))
+            room = max(0, budget - sum(floors))
+            if extra > 0:
+                s = room / extra
+                for d, f in zip(drops, floors):
+                    if d.weight > f:
+                        d.weight = f + max(0 if f else 5, int((d.weight - f) * s))
+                rescaled += 1
+        assert sum(d.weight for d in drops) <= 1000, f"{kind} chest over 1000 on {stage_stem}"
+        chest.set_chest_drops(drops)
+    return {"vanilla_entries_raised": raised, "chests_rescaled": rescaled}
 
 
 def patch_enemy_params(raw_bytes: bytes, cfg: dict) -> Tuple[bytes, dict]:
