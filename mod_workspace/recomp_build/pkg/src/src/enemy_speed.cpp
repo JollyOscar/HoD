@@ -10,6 +10,7 @@
 
 #include "generated/default/harmonyrecomp_init.h"
 
+#include <algorithm>
 #include <atomic>
 #include <cmath>
 #include <cstring>
@@ -28,6 +29,7 @@
 #include <rex/logging.h>
 
 #include "enemy_speed.h"
+#include "boss_hud.h"
 #include "mod_tiers.h"
 
 namespace {
@@ -152,9 +154,128 @@ void ScanObject(uint8_t* base, uint32_t obj, uint32_t vt) {
   }
 }
 
+// Test bed: one pass of the loop logs enemy objects (record + object bytes, and 0x200 bytes
+// behind every pointer the object holds), so the HP fields can be found by diffing dumps taken
+// before and after the boss is hit. g_track_name keeps the live position of one enemy.
+std::atomic<int> g_dump_armed{0};
+std::atomic<int> g_dump_seq{0};
+std::mutex g_dump_mutex;
+std::string g_dump_filter;  // codename, empty = every enemy
+uint32_t g_dump_len = 0x800;
+bool g_dump_follow = false;
+std::string g_track_name;
+std::atomic<bool> g_tracking{false};
+float g_track_x = 0.0f, g_track_y = 0.0f;
+bool g_track_valid = false;
+
+constexpr uint32_t kEnemyPosOff = 88u;  // x, y floats (bot probe 2026-12-19)
+
+std::string Hex(const uint8_t* p, uint32_t n) {
+  static const char* kHex = "0123456789abcdef";
+  std::string out;
+  out.reserve(n * 2);
+  for (uint32_t i = 0; i < n; ++i) {
+    out += kHex[p[i] >> 4];
+    out += kHex[p[i] & 15];
+  }
+  return out;
+}
+
+bool EnemyName(uint8_t* base, uint32_t obj, std::string* name) {
+  if (obj == 0 || obj >= 0xA0000000u || !Readable(base + obj, kEnemyParamPtrOff + 4)) return false;
+  const uint32_t rec = __builtin_bswap32(*reinterpret_cast<const uint32_t*>(base + obj + kEnemyParamPtrOff));
+  return rec >= 0x40000000u && rec < 0xA0000000u && Readable(base + rec, 96) &&
+         LooksLikeCodename(base + rec + kRecordNameOff, name);
+}
+
+void DumpEnemy(uint8_t* base, uint32_t obj, uint32_t vt, int seq) {
+  std::string name;
+  if (!EnemyName(base, obj, &name)) return;
+  std::string filter;
+  uint32_t len;
+  bool follow;
+  {
+    std::lock_guard lock(g_dump_mutex);
+    filter = g_dump_filter;
+    len = g_dump_len;
+    follow = g_dump_follow;
+  }
+  if (!filter.empty() && name != filter) return;
+  if (!Readable(base + obj, len)) len = 0x800;
+  if (!Readable(base + obj, len)) return;
+  const uint32_t rec = __builtin_bswap32(*reinterpret_cast<const uint32_t*>(base + obj + kEnemyParamPtrOff));
+  REXLOG_INFO("[test] enemy dump {} obj={:#x} vt={:#x} name={} rec={:#x} rec_hex={} obj_hex={}", seq, obj,
+              vt, name, rec, Hex(base + rec, 96), Hex(base + obj, len));
+  if (!follow) return;
+  for (uint32_t off = 0; off + 4 <= len; off += 4) {
+    const uint32_t ptr = __builtin_bswap32(*reinterpret_cast<const uint32_t*>(base + obj + off));
+    if (ptr < 0x40000000u || ptr >= 0x50000000u || ptr == obj || ptr == rec) continue;
+    if (!Readable(base + ptr, 0x200)) continue;
+    REXLOG_INFO("[test] enemy ptr {} obj={:#x} name={} off={} ptr={:#x} hex={}", seq, obj, name, off, ptr,
+                Hex(base + ptr, 0x200));
+  }
+}
+
+// Codename per enemy object for the boss HP bar, re-validated only when its record pointer
+// changes (objects are reused), so the per-frame cost is one map lookup.
+struct NameCache {
+  uint32_t rec = 0;
+  std::string name;
+};
+std::unordered_map<uint32_t, NameCache> g_names;  // game thread only
+
+const std::string* CachedEnemyName(uint8_t* base, uint32_t obj) {
+  if (obj == 0 || obj >= 0xA0000000u) return nullptr;
+  const uint32_t rec = __builtin_bswap32(*reinterpret_cast<const uint32_t*>(base + obj + kEnemyParamPtrOff));
+  if (g_names.size() > 4096) g_names.clear();  // before taking a reference into the map
+  auto& c = g_names[obj];
+  if (c.rec != rec) {
+    c.rec = rec;
+    c.name.clear();
+    if (!EnemyName(base, obj, &c.name)) c.name.clear();
+  }
+  return c.name.empty() ? nullptr : &c.name;
+}
+
+void TrackEnemy(uint8_t* base, uint32_t obj) {
+  std::string name;
+  if (!EnemyName(base, obj, &name)) return;
+  std::lock_guard lock(g_dump_mutex);
+  if (name != g_track_name) return;
+  g_track_x = LoadF32(base, obj + kEnemyPosOff);
+  g_track_y = LoadF32(base, obj + kEnemyPosOff + 4u);
+  g_track_valid = true;
+}
+
 }  // namespace
 
 namespace harmony::world {
+
+void DebugDumpEnemies(const std::string& filter, uint32_t len, bool follow) {
+  {
+    std::lock_guard lock(g_dump_mutex);
+    g_dump_filter = filter;
+    g_dump_len = std::clamp<uint32_t>(len & ~3u, 0x100u, 0x4000u);
+    g_dump_follow = follow;
+  }
+  g_dump_seq.fetch_add(1);
+  g_dump_armed.store(1);
+}
+
+void DebugTrackEnemy(const std::string& name) {
+  std::lock_guard lock(g_dump_mutex);
+  g_track_name = name;
+  g_track_valid = false;
+  g_tracking.store(!name.empty());
+}
+
+bool DebugTrackedEnemyPos(float* x, float* y) {
+  std::lock_guard lock(g_dump_mutex);
+  if (!g_track_valid) return false;
+  *x = g_track_x;
+  *y = g_track_y;
+  return true;
+}
 
 void DebugScanNear(float x, float y, float r) {
   g_scan_x = x;
@@ -201,6 +322,9 @@ REX_HOOK_RAW(sub_825BEF78) {
   const float speed = harmony::mod_tiers::TierEnemySpeed();
   bool scan = false;
   if (g_scan_armed.load(std::memory_order_relaxed) > 0) scan = g_scan_armed.fetch_sub(1) > 0;
+  const bool boss_hp = harmony::boss_hud::Wanted();
+  const bool dump = g_dump_armed.load(std::memory_order_relaxed) > 0 && g_dump_armed.exchange(0) > 0;
+  const int dump_seq = g_dump_seq.load(std::memory_order_relaxed);
   ctx.r12.u64 = ctx.lr;
   ctx.lr = 0x825BEF80;
   __savegprlr_29(ctx, base);
@@ -262,6 +386,15 @@ loc_825BF008:
   ctx.f1.f64 = ctx.f31.f64;
   if (g_find_pending.load(std::memory_order_relaxed)) MatchFindRequests(base, ctx.r3.u32, ctx.r11.u32);
   if (scan && Readable(base + ctx.r3.u32, 0x600)) ScanObject(base, ctx.r3.u32, ctx.r11.u32);
+  if (dump && IsEnemy(base, ctx.r3.u32, ctx.r11.u32)) DumpEnemy(base, ctx.r3.u32, ctx.r11.u32, dump_seq);
+  if (boss_hp && IsEnemy(base, ctx.r3.u32, ctx.r11.u32)) {
+    if (const std::string* name = CachedEnemyName(base, ctx.r3.u32)) {
+      harmony::boss_hud::OnEnemyUpdate(base, ctx.r3.u32, *name);
+    }
+  }
+  if (g_tracking.load(std::memory_order_relaxed) && IsEnemy(base, ctx.r3.u32, ctx.r11.u32)) {
+    TrackEnemy(base, ctx.r3.u32);
+  }
   if (speed != 1.0f && IsEnemy(base, ctx.r3.u32, ctx.r11.u32)) {
     ctx.f1.f64 = static_cast<double>(static_cast<float>(ctx.f31.f64) * speed);
   }

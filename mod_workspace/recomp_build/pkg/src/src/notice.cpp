@@ -1,6 +1,7 @@
 // harmonyrecomp - short messages for the player.
 
 #include "notice.h"
+#include "boss_hud.h"
 
 #include <algorithm>
 #include <chrono>
@@ -61,7 +62,8 @@ class NoticeDialog final : public rex::ui::ImGuiDialog {
       Close();
       return;
     }
-    ImGui::SetNextWindowPos(ImVec2(io.DisplaySize.x * 0.5f, io.DisplaySize.y - 24.0f),
+    ImGui::SetNextWindowPos(ImVec2(io.DisplaySize.x * 0.5f,
+                                   io.DisplaySize.y - std::max(24.0f, harmony::boss_hud::ReservedBottom())),
                             ImGuiCond_Always, ImVec2(0.5f, 1.0f));
     ImGui::SetNextWindowBgAlpha(0.75f);
     constexpr ImGuiWindowFlags kFlags =
