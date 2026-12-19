@@ -436,12 +436,13 @@ bool RunStep(size_t index, const Step& step) {
     const float x = static_cast<float>(ArgNum(a, "x", 0.0)), y = static_cast<float>(ArgNum(a, "y", 0.0));
     uint32_t obj = 0;
     for (int i = 0; i < 20 && !obj; ++i) {
-      obj = harmony::world::FindGimmickAt(x, y);
+      obj = harmony::world::FindObject(static_cast<uint32_t>(ArgNum(a, "vt", 0.0)),
+                                       static_cast<uint32_t>(ArgNum(a, "off", 232.0)), x, y);
       if (!obj && !SleepMs(50)) return false;
     }
     std::string words;
     if (auto* mem = REX_KERNEL_MEMORY(); mem && obj) {
-      for (uint32_t off = 220; off <= 340; off += 4) {
+      for (uint32_t off = 200; off <= 420; off += 4) {
         const auto* p = mem->TranslateVirtual<const uint8_t*>(obj + off);
         words += fmt::format(" +{}={:#x}", off, p ? rex::memory::load_and_swap<uint32_t>(p) : 0u);
       }
