@@ -236,6 +236,8 @@ void ClearTransientChestState();
 bool ShouldHoldBossClear();
 // Test bed only: makes the boss chest leave its idle state as if the boss died.
 void TestForceBossDown();
+// Test bed only: the boss chest's live position and state (false before it was seen this stage).
+bool TestBossChest(int* x, int* y, int* state);
 // A teammate pressed open on a chest (extras sideband): used to name who pressed in time.
 void OnRemoteChestPress(uint32_t chest_type, int x, int y, const std::string& name);
 

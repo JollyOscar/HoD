@@ -37,6 +37,9 @@ Script steps (TOML [[step]] tables, `do = "<action>"`), see src/testbot.cpp:
   warp x y [label] | warp_boss [chapter outside_door] | expect_pos x y [tolerance]
   launch chapter [hard]                        host: start a chapter from the lobby (stage_flow)
   boss_rush start end tier                     host: F6 "Start Boss Rush" (tier 0..3)
+  kill_boss                                    force this client's boss chest out of idle
+  warp_boss_chest [dx dy state timeout_ms]     warp to the boss chest once it settled (state>=5)
+  hp delta | tier n | return_lobby | restart_stage | follow path
 
 Limits: all bots share one PC and loopback, so real internet latency/loss is not tested;
 --delay-ms adds a fixed one-way delay to every packet (bots are forced onto the server relay).
@@ -570,6 +573,66 @@ def chest_and_loot_check(logs, args):
     return chest_dupe_check(logs, args) + loot_feed_check(logs, args)
 
 
+def boss_chest_steps(i: int, role: str, args: argparse.Namespace) -> list[dict]:
+    """Both bots force Ch1's boss chest out of idle (the boss itself stays up), stand on it and
+    press RT, the guest --boss-offset ms after the host. Opening it clears the stage."""
+    steps = into_room(role, args.bots)
+    if role == "host":
+        steps += [{"do": "wait", "ms": 2000},
+                  {"do": "launch", "chapter": 1, "hard": False}]
+    dx = -10 if role == "host" else 10
+    steps += [{"do": "wait_for", "state": "in_stage", "timeout_ms": 180000},
+              {"do": "wait_for", "state": "player", "timeout_ms": 60000},
+              {"do": "wait", "ms": 5000},
+              {"do": "sync", "name": "boss_down"},
+              {"do": "kill_boss"},
+              # The chest drops to the floor once it appears: warp to where it settles.
+              {"do": "warp_boss_chest", "dx": dx, "dy": -24},
+              {"do": "state"},
+              {"do": "sync", "name": "chest1"}]
+    if role != "host" and args.boss_offset:
+        steps.append({"do": "wait", "ms": args.boss_offset})
+    steps += [{"do": "mark", "name": "chest1_press"},
+              {"do": "press", "button": "RT", "ms": 150, "gap_ms": 100},
+              {"do": "wait_for", "state": "results", "timeout_ms": 30000, "required": False},
+              {"do": "wait", "ms": 3000},
+              {"do": "state"},
+              {"do": "sync", "name": "end", "timeout_ms": 60000}]
+    return steps
+
+
+STAGE_END = re.compile(r"\[stage_flow\] Stage ended: (boss clear|failed or aborted)")
+
+
+def boss_chest_check(logs: dict[str, str], args: argparse.Namespace) -> list[tuple[bool, str]]:
+    results = []
+    in_time = args.boss_offset <= DUPE_WINDOW_MS[1] + LATENCY_ALLOWANCE_MS
+    want = args.bots if in_time else 1
+    for name, text in logs.items():
+        misses = re.findall(r"\[test\] expect_pos .* FAIL", text)
+        results.append((not misses, f"{name}: {len(misses)} warp(s) off target"))
+        opened = [m for m in CHEST_LINE.finditer(text) if m.group(1) == "Boss"]
+        results.append((len(opened) == 1, f"{name}: {len(opened)} 'Boss chest opened' line(s), want 1"))
+        if opened:
+            m = opened[0]
+            openers, extra = int(m.group(2)), int(m.group(6))
+            results.append((openers == want and extra == want - 1,
+                            f"{name}: boss chest (guest +{args.boss_offset} ms): {openers} opener(s), "
+                            f"{extra} extra drop(s); want {want} / {want - 1}"))
+        grants = items_after_presses(text)
+        got = grants[0] if grants else []
+        results.append((len(got) == want, f"{name}: {len(got)} boss chest item(s) received "
+                                          f"[{', '.join(got)}]; want {want}"))
+        end = STAGE_END.search(text)
+        results.append((bool(end) and end.group(1) == "boss clear",
+                        f"{name}: stage end: {end.group(1) if end else 'none'}; want boss clear"))
+        if end and opened:
+            results.append((opened[0].start() < end.start(),
+                            f"{name}: boss chest result logged "
+                            f"{'before' if opened[0].start() < end.start() else 'AFTER'} the stage ended"))
+    return results
+
+
 def boss_rush_steps(i: int, role: str, args: argparse.Namespace) -> list[dict]:
     steps = into_room(role, args.bots)
     if role == "host":
@@ -621,6 +684,15 @@ SCENARIOS = {
         "loot_feed", "same run as chest_dupe, only checks that loot feed packets arrive",
         2, chest_dupe_steps, loot_feed_check,
         mod_settings={"god_mode": True, "chest_dupe_mode": 1, "selected_tier": 0,
+                      "free_play_unlock_all": True},
+        extras_settings={"loot_feed_enabled": True, "loot_feed_broadcast": True,
+                         "loot_feed_min_rarity": 1}),
+    "boss_chest": Scenario(
+        "boss_chest", "2 bots force Ch1's boss chest out, the guest presses --boss-offset ms (300) after "
+                      "the host; checks openers, items each bot receives and that the stage clear "
+                      "waits for the result",
+        2, boss_chest_steps, boss_chest_check,
+        mod_settings={"god_mode": True, "boss_chest_sync_mode": 1, "selected_tier": 0,
                       "free_play_unlock_all": True},
         extras_settings={"loot_feed_enabled": True, "loot_feed_broadcast": True,
                          "loot_feed_min_rarity": 1}),
@@ -814,6 +886,8 @@ def main() -> int:
                        help="chest_dupe_mode for chest scenarios: 1 Classic 500 ms, 2 Generous 1000 ms")
         p.add_argument("--rush-chapter", type=int, default=1)
         p.add_argument("--rush-tier", type=int, choices=(0, 1, 2, 3), default=1)
+        p.add_argument("--boss-offset", type=int, default=300,
+                       help="boss_chest: guest's RT press after the host's, ms")
         p.add_argument("--delay-ms", type=int, default=0,
                        help="one-way delay on every relayed packet (forces relay)")
 

@@ -3234,11 +3234,23 @@ int ChestSyncWindowMs(uint32_t chest_type) {
 
 namespace harmony::mod_tiers {
 
+std::atomic<int> g_test_boss_chest_x{0}, g_test_boss_chest_y{0}, g_test_boss_chest_state{-1};
+
 void ClearTransientChestState() {
+  g_test_boss_chest_state.store(-1, std::memory_order_relaxed);
   std::lock_guard lock(BlueDupe().mutex);
   BlueDupe().boss_sync.clear();
   BlueDupe().boss_chest_state.clear();
   BlueDupe().boss_down_signalled = false;
+}
+
+bool TestBossChest(int* x, int* y, int* state) {
+  const int st = g_test_boss_chest_state.load(std::memory_order_relaxed);
+  if (st < 0) return false;
+  if (x) *x = g_test_boss_chest_x.load(std::memory_order_relaxed);
+  if (y) *y = g_test_boss_chest_y.load(std::memory_order_relaxed);
+  if (state) *state = st;
+  return true;
 }
 
 void TestForceBossDown() {
@@ -3730,6 +3742,13 @@ REX_HOOK_RAW(sub_823A8F78) {
         }
       }
       if (chest_type == 4u) {
+        int tx = 0, ty = 0;
+        if (ReadChestPos(mem, chest, &tx, &ty)) {
+          harmony::mod_tiers::g_test_boss_chest_x.store(tx, std::memory_order_relaxed);
+          harmony::mod_tiers::g_test_boss_chest_y.store(ty, std::memory_order_relaxed);
+          harmony::mod_tiers::g_test_boss_chest_state.store(static_cast<int>(state_before),
+                                                           std::memory_order_relaxed);
+        }
         auto [it, inserted] = BlueDupe().boss_chest_state.try_emplace(chest, state_before);
         if (inserted || it->second != state_before) {
           int bx = 0, by = 0;

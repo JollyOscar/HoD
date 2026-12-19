@@ -365,6 +365,36 @@ bool RunStep(size_t index, const Step& step) {
     TEST_LOG("sync {} passed t={}", name, WallMs());
     return true;
   }
+  if (act == "warp_boss_chest") {
+    // Waits for the boss chest to settle (it drops to the floor after it appears, state >= 5),
+    // warps to its live position + (dx, dy), then checks the player got there.
+    const int64_t timeout = static_cast<int64_t>(ArgNum(a, "timeout_ms", 20000));
+    const int min_state = static_cast<int>(ArgNum(a, "state", 5));
+    const float dx = static_cast<float>(ArgNum(a, "dx", 0.0));
+    const float dy = static_cast<float>(ArgNum(a, "dy", -24.0));
+    int cx = 0, cy = 0, st = -1;
+    const int64_t until = WallMs() + timeout;
+    while (!(harmony::mod_tiers::TestBossChest(&cx, &cy, &st) && st >= min_state)) {
+      if (WallMs() > until || !SleepMs(100)) {
+        TEST_LOG("FAIL step {}: boss chest never reached state {} (state {})", index + 1, min_state, st);
+        return false;
+      }
+    }
+    SleepMs(500);
+    harmony::mod_tiers::TestBossChest(&cx, &cy, &st);
+    const float tx = static_cast<float>(cx) + dx, ty = static_cast<float>(cy) + dy;
+    harmony::extras::TestRequestWarp(tx, ty, "boss chest");
+    TEST_LOG("warp_boss_chest: chest at ({}, {}) state {}, warp to ({:.0f}, {:.0f}) t={}", cx, cy, st,
+             tx, ty, WallMs());
+    SleepMs(2000);
+    float px = 0.0f, py = 0.0f;
+    const bool have = harmony::extras::TestLocalPlayerPos(&px, &py);
+    const float tol = static_cast<float>(ArgNum(a, "tolerance", 64.0));
+    const bool ok = have && std::fabs(px - tx) <= tol && std::fabs(py - ty) <= tol;
+    TEST_LOG("expect_pos ({:.0f}, {:.0f}) want ({:.0f}, {:.0f}) +-{:.0f}: {}", px, py, tx, ty, tol,
+             ok ? "ok" : "FAIL");
+    return true;
+  }
   if (act == "warp") {
     const float x = static_cast<float>(ArgNum(a, "x", 0.0));
     const float y = static_cast<float>(ArgNum(a, "y", 0.0));

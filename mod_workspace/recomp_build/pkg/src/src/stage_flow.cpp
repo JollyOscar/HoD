@@ -1423,6 +1423,8 @@ REX_HOOK_RAW(sub_82479998) {
         if (S().was_in_stage_gameplay) {
           lifecycle_ev = (end_reason == 1) ? 2 : 3;
           S().was_in_stage_gameplay = false;
+          REXLOG_INFO("[stage_flow] Stage ended: {} (reason {})",
+                      end_reason == 1 ? "boss clear" : "failed or aborted", end_reason);
         }
         S().pending_stage_abort = false;
         // If Boss Clear happened naturally while an abort wasn't active, ensure we don't accidentally
