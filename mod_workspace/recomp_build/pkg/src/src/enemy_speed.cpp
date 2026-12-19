@@ -128,9 +128,31 @@ void MatchFindRequests(uint8_t* base, uint32_t obj) {
   if (!pending) g_find_pending.store(false);
 }
 
+// Test bed: one pass of the loop logs every object holding the float pair (x, y) at any offset.
+std::atomic<bool> g_scan_armed{false};
+float g_scan_x = 0.0f, g_scan_y = 0.0f, g_scan_r = 0.0f;
+
+void ScanObject(uint8_t* base, uint32_t obj, uint32_t vt) {
+  if (obj == 0 || obj >= 0xA0000000u) return;
+  for (uint32_t off = 0; off + 8 <= 0x600; off += 4) {
+    const float x = LoadF32(base, obj + off), y = LoadF32(base, obj + off + 4);
+    if (std::fabs(x - g_scan_x) <= g_scan_r && std::fabs(y - g_scan_y) <= g_scan_r) {
+      REXLOG_INFO("[mod] Scan: obj {:#x} vt {:#x} update {:#x} has ({:.0f}, {:.0f}) at +{}", obj, vt,
+                  __builtin_bswap32(*reinterpret_cast<const uint32_t*>(base + vt + 16)), x, y, off);
+    }
+  }
+}
+
 }  // namespace
 
 namespace harmony::world {
+
+void DebugScanNear(float x, float y, float r) {
+  g_scan_x = x;
+  g_scan_y = y;
+  g_scan_r = r;
+  g_scan_armed.store(true);
+}
 
 uint32_t FindGimmickAt(float x, float y) {
   auto* mem = REX_KERNEL_MEMORY();
@@ -166,6 +188,7 @@ REX_HOOK_RAW(sub_825BEF78) {
   REX_FUNC_PROLOGUE();
   uint32_t ea{};
   const float speed = harmony::mod_tiers::TierEnemySpeed();
+  const bool scan = g_scan_armed.exchange(false);
   ctx.r12.u64 = ctx.lr;
   ctx.lr = 0x825BEF80;
   __savegprlr_29(ctx, base);
@@ -226,6 +249,7 @@ loc_825BF008:
   ctx.fpscr.disableFlushMode();
   ctx.f1.f64 = ctx.f31.f64;
   if (g_find_pending.load(std::memory_order_relaxed)) MatchFindRequests(base, ctx.r3.u32);
+  if (scan && Readable(base + ctx.r3.u32, 0x600)) ScanObject(base, ctx.r3.u32, ctx.r11.u32);
   if (speed != 1.0f && IsEnemy(base, ctx.r3.u32, ctx.r11.u32)) {
     ctx.f1.f64 = static_cast<double>(static_cast<float>(ctx.f31.f64) * speed);
   }
