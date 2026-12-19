@@ -651,7 +651,7 @@ def run(args: argparse.Namespace) -> int:
         scen = Scenario("menu", "bots boot to the main menu and idle (or follow a step file)",
                         1, menu_steps, lambda logs, a: [],
                         timeout_s=(6 * 3600 if args.follow else args.idle_s + 240),
-                        mod_settings={"god_mode": False, "chest_dupe_mode": 1,
+                        mod_settings={"god_mode": True, "chest_dupe_mode": 1,
                                       "boss_chest_sync_mode": 1, "selected_tier": 0,
                                       "free_play_unlock_all": True})
     else:
