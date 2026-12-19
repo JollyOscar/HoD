@@ -177,6 +177,7 @@ int EffectiveBonusLuck();
 int ActiveHardTierLevel();
 int TierLuckBonus();   // +15 Hard+, +30 Legend
 int TierSoulBonus();   // virtual Soul Eater stacks: +1 Hard+, +2 Legend
+float TierEnemySpeed(); // enemy update speed: 1.15x Hard+, 1.30x Legend (enemy_speed.cpp)
 int EffectiveCharlotteAbsorbMultiplier();
 bool EffectiveCharlotteAbsorbGuaranteed();
 int EffectiveCharlotteAbsorbCopies();

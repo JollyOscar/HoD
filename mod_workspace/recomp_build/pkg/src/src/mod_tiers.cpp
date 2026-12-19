@@ -1858,6 +1858,14 @@ int TierLuckBonus() {
 
 int TierSoulBonus() { return ActiveHardTierLevel(); }
 
+float TierEnemySpeed() {
+  switch (ActiveHardTierLevel()) {
+    case 1: return 1.15f;
+    case 2: return 1.30f;
+    default: return 1.0f;
+  }
+}
+
 int EffectiveCharlotteAbsorbMultiplier() {
   std::lock_guard lock(S().mutex);
   return S().host_override.has_value() ? S().host_override->charlotte_absorb_mult
@@ -2378,14 +2386,14 @@ void ModTierTab::Draw() {
       ImGui::Indent(6.0f);
       int current = static_cast<int>(LocalTier());
 
-      if (ImGui::RadioButton("Hard (Tier 1) - Vanilla Hard + Starter +1 Drops", current == 0)) {
+      if (ImGui::RadioButton("Hard (Tier 1) - Vanilla Hard (stats and drops)", current == 0)) {
         SetSelectedTier(HardTier::kHard);
         harmony::notice::Post("Hard Tier set to: Hard (Tier 1)", 3.5);
       }
 
       const bool can_hp = hp_unlocked || free_play;
       if (!can_hp) ImGui::BeginDisabled();
-      if (ImGui::RadioButton("Hard+ (Tier 2) - 1.6x-1.9x HP, ~1.35x ATK + Endgame +1 Gear",
+      if (ImGui::RadioButton("Hard+ (Tier 2) - 2x HP, 1.5x ATK, 1.15x speed + boosted chests, +1 gear",
                              current == 1)) {
         SetSelectedTier(HardTier::kHardPlus);
         harmony::notice::Post("Hard Tier set to: Hard+ (Tier 2)", 3.5);
@@ -2402,7 +2410,7 @@ void ModTierTab::Draw() {
 
       const bool can_leg = leg_unlocked || free_play;
       if (!can_leg) ImGui::BeginDisabled();
-      if (ImGui::RadioButton("Legend (Tier 3) - 2.65x-3.4x HP, ~1.8x ATK + 124 Elites + +2 Gear",
+      if (ImGui::RadioButton("Legend (Tier 3) - 4x HP, 2.25x ATK, 1.3x speed + elites, +2 gear",
                              current == 2)) {
         SetSelectedTier(HardTier::kLegend);
         harmony::notice::Post("Hard Tier set to: LEGEND (Tier 3)", 3.5);
@@ -2515,13 +2523,14 @@ void ModTierTab::Draw() {
 
       int soma_bonus = SomaSoulBonus();
       if (ImGui::SliderInt("Soma Mob Soul Boost", &soma_bonus, 0, 3,
-                           soma_bonus == 0 ? "Off (Base 5-10%%)" : "+%d Soul Eater")) {
+                           soma_bonus == 0 ? "Off (vanilla rates)" : "+%d Soul Eater")) {
         SetSomaSoulBonus(soma_bonus);
       }
       if (ImGui::IsItemHovered()) {
         ImGui::SetTooltip("Adds virtual Soul Eater Ring stacks when Soma kills enemies.\n"
-                          "Stacks with real Soul Eater Rings (+1) and the mod's 5-10%% base mob soul rates.\n"
-                          "0 = Default (base 5-10%% mod rates).");
+                          "Stacks with real Soul Eater Rings (+1). Mob soul rates are vanilla;\n"
+                          "Hard+ adds +1 and Legend +2 stacks on their own.\n"
+                          "0 = Default (vanilla rates).");
       }
 
       ImGui::Unindent(6.0f);
@@ -4145,27 +4154,6 @@ REX_HOOK_RAW(sub_82451DF8) {
 REX_HOOK_RAW(sub_82446AD8) {
   const uint32_t game_player = ctx.r3.u32;
   const float dt = static_cast<float>(ctx.f1.f64);
-  {  // TEMP diagnostic: who steps the player (to find the actor update loop)
-    static std::atomic<int> s_diag{0};
-    if (s_diag.fetch_add(1) < 3) {
-      std::string chain;
-      if (auto* m = REX_KERNEL_MEMORY()) {
-        uint32_t frame = ctx.r1.u32;
-        for (int i = 0; i < 8 && frame; ++i) {
-          const auto* bp = m->TranslateVirtual<const uint8_t*>(frame);
-          if (!bp) break;
-          const uint32_t back = rex::memory::load_and_swap<uint32_t>(bp);
-          if (!back || back <= frame) break;
-          const auto* rp = m->TranslateVirtual<const uint8_t*>(back - 8u);
-          if (!rp) break;
-          chain += fmt::format(" {:#x}", rex::memory::load_and_swap<uint32_t>(rp));
-          frame = back;
-        }
-      }
-      REXLOG_INFO("[diag] player step caller lr={:#x} chain:{}", static_cast<uint32_t>(ctx.lr),
-                  chain);
-    }
-  }
   auto* mem = REX_KERNEL_MEMORY();
 
   uint32_t player_dll = 0u;

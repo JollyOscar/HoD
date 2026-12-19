@@ -36,20 +36,19 @@ DIFFICULTY_PRESETS: Dict[str, dict] = {
         "late_mults": [1.0, 1.0, 1.0, 1.0, 1.0, 1.0],
         "elite_remixes": False,
     },
+    # Exponential ladder on top of vanilla Hard: Legend is Hard+ squared. Enemies also act faster
+    # in the engine (enemy_speed.cpp: 1.15x Hard+, 1.30x Legend).
     "hard_plus": {
         "ui_label": "Hard+",
-        # Chapters 1-5: 1.8x Mob HP, 1.35x Mob ATK, 1.25x Mob DEF, 1.9x Boss HP, 1.35x Boss ATK, 1.2x Boss DEF
-        "early_mults": [1.80, 1.35, 1.25, 1.90, 1.35, 1.20],
-        # Chapters 6-11: 1.6x Mob HP, 1.30x Mob ATK, 1.20x Mob DEF, 1.7x Boss HP, 1.30x Boss ATK, 1.15x Boss DEF
-        "late_mults": [1.60, 1.30, 1.20, 1.70, 1.30, 1.15],
+        # [Mob HP, Mob ATK, Mob DEF, Boss HP, Boss ATK, Boss DEF] x vanilla Hard
+        "early_mults": [2.00, 1.50, 1.20, 2.00, 1.50, 1.20],
+        "late_mults": [2.00, 1.50, 1.20, 2.00, 1.50, 1.20],
         "elite_remixes": False,
     },
     "legend": {
         "ui_label": "Legend",
-        # Chapters 1-5: 3.2x Mob HP, 1.85x Mob ATK, 1.50x Mob DEF, 3.4x Boss HP, 1.80x Boss ATK, 1.35x Boss DEF
-        "early_mults": [3.20, 1.85, 1.50, 3.40, 1.80, 1.35],
-        # Chapters 6-11: 2.65x Mob HP, 1.70x Mob ATK, 1.30x Mob DEF, 2.85x Boss HP, 1.70x Boss ATK, 1.30x Boss DEF
-        "late_mults": [2.65, 1.70, 1.30, 2.85, 1.70, 1.30],
+        "early_mults": [4.00, 2.25, 1.44, 4.00, 2.25, 1.44],
+        "late_mults": [4.00, 2.25, 1.44, 4.00, 2.25, 1.44],
         "elite_remixes": True,
     },
 }

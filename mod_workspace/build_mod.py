@@ -6,8 +6,8 @@ Unified 4-Tier Build & P2P Package Orchestrator for Castlevania: Harmony of Desp
 Builds ALL FOUR difficulty tiers side-by-side in a SINGLE unified game build:
   - Normal  (*_set.dat)          : Vanilla Normal stats + boosted leveling drops/souls
   - Hard    (*_set_hard.dat)     : Vanilla Hard stats + Moderate QOL + Tier 1 (+1 starter) gear
-  - Hard+   (*_set_hardplus.dat) : 1.6x-1.9x Hard HP, ~1.35x ATK + Tier 2 (+1 endgame/Shanoa) gear
-  - Legend  (*_set_legend.dat)   : 2.65x-3.4x Hard HP, ~1.8x ATK + 124 elite remixes + Tier 3 (+2) gear
+  - Hard+   (*_set_hardplus.dat) : 2x Hard HP, 1.5x ATK, 1.2x DEF, 1.15x enemy speed + boosted chests + +1 gear
+  - Legend  (*_set_legend.dat)   : 4x Hard HP, 2.25x ATK, 1.44x DEF, 1.3x enemy speed + elite remixes + +2 gear
 
 The modded harmonyrecomp.exe intercepts Hard stage loads live based on your active F6 > Expansion
 tier (or host's live P2P tier in co-op) and tracks natural unlocks:
@@ -184,8 +184,8 @@ def build_mod(cfg: dict) -> dict:
     # 3. Stage files (Chapters 1-11):
     #    - Normal (*_set.dat): vanilla stats and drop tables
     #    - Hard   (*_set_hard.dat):     Tier 0 (Hard)     -> vanilla stats and drop tables
-    #    - Hard+  (*_set_hardplus.dat): Tier 1 (Hard+)    -> 1.5x-1.65x HP + Tier 1..2 (+1) gear
-    #    - Legend (*_set_legend.dat):   Tier 2 (Legend)   -> 2.35x-2.7x HP + 124 remixes + all 46 (+1/+2) gear
+    #    - Hard+  (*_set_hardplus.dat): Tier 1 (Hard+)    -> 2x HP / 1.5x ATK + boosted chests + Tier 1..2 (+1) gear
+    #    - Legend (*_set_legend.dat):   Tier 2 (Legend)   -> 4x HP / 2.25x ATK + remixes + all (+1/+2) gear
     stage_sources: List[Tuple[Path, Path]] = []
     for p in sorted((VANILLA_BASE / "stage").glob("stage00_*_set*.dat")):
         rel = p.relative_to(VANILLA_BASE)
