@@ -101,6 +101,10 @@ python mod_workspace\tools\bot_test.py stop | clean
   `--delay-ms` forces relay and adds a fixed one-way delay (±15 ms timer granularity). Menu navigation from the title to the
   online room is a button script (`BOOT`/`MENU_HOST`/`MENU_GUEST` in `bot_test.py`); recalibrate it with `menu --keep-open`
   and screenshots if it stops reaching the lobby. Bots play the sandbox profile's last character.
+- Verified end to end (2026-12-19, v3.0.10 code): `chest_dupe` PASS at 0 ms and `--delay-ms 150` (3 blue + 1 purple Ch1
+  chest: opener counts, extra drops, items each bot's own player really receives via `[test] chest item`, loot feed
+  packets); `boss_rush` PASS (guest loads the host's chapter and difficulty). Ch1 Normal blue chests all give Water of Life
+  (a stage item, not inventory), so inventory and loot-feed checks need another chest colour.
 
 ## Status (as of 2026-12-18)
 - Live release **v3.0.9** (pack hash `FBE90EE112A7`). Per-release details are in `mod_config.json` → `changelog` (also the in-game F9 notes). Recent: uniHoD-style chest dupe (whole party gets 1 drop per player who opened in time, blue chests shared), F1 loot feed switch, lobby Party Loot, in-arena boss warps, Boss Rush difficulty for guests, host-synced Free Play. v3 features were built from static analysis and passed only 9-second

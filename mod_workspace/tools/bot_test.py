@@ -466,13 +466,16 @@ def chapter_chests(chapter: int, hard: bool, kind: str) -> list[tuple[int, int]]
     return [(c.x, c.y) for c in ssd.chests() if classify_chest(stem, c, boss) == kind]
 
 
-DUPE_OFFSETS_MS = (0, 300, 1500)   # guest's RT press after the host's, one blue chest each
+# Chests the bots open in Ch1 Normal: (colour, index into chapter_chests(1, False, colour), guest's
+# RT press after the host's in ms). Blue chest 2 of the stage file, (1918, 1854), sits in a pocket
+# the warp check pushes the player out of. Ch1 Normal blue chests all give Water of Life (a stage
+# item, not inventory), so the purple chest (one 100% inventory item) is the loot feed check.
+DUPE_PLAN = (("blue", 0, 0), ("blue", 1, 300), ("blue", 3, 1500), ("purple", 0, 0))
 DUPE_WINDOW_MS = {1: 500, 2: 1000}
 LATENCY_ALLOWANCE_MS = 400
 
 
 def chest_dupe_steps(i: int, role: str, args: argparse.Namespace) -> list[dict]:
-    chests = chapter_chests(1, False, "blue")
     steps = into_room(role, args.bots)
     if role == "host":
         steps += [{"do": "wait", "ms": 2000},
@@ -481,12 +484,15 @@ def chest_dupe_steps(i: int, role: str, args: argparse.Namespace) -> list[dict]:
               {"do": "wait_for", "state": "player", "timeout_ms": 60000},
               {"do": "wait", "ms": 5000},
               {"do": "state"}]
-    for k, offset in enumerate(DUPE_OFFSETS_MS):
-        cx, cy = chests[k % len(chests)]
+    for k, (kind, index, offset) in enumerate(DUPE_PLAN):
+        chests = chapter_chests(1, False, kind)
+        cx, cy = chests[index % len(chests)]
         # Host stands a little left of the chest, guest a little right: both overlap it.
         dx = -10 if role == "host" else 10
-        steps += [{"do": "warp", "x": cx + dx, "y": cy - 24, "label": f"blue chest {k + 1}"},
+        steps += [{"do": "warp", "x": cx + dx, "y": cy - 24, "label": f"{kind} chest {k + 1}"},
                   {"do": "wait", "ms": 2500},
+                  {"do": "expect_pos", "x": cx + dx, "y": cy - 24, "tolerance": 64,
+                   "required": False},
                   {"do": "state"},
                   {"do": "sync", "name": f"chest{k + 1}"}]
         if role != "host" and offset:
@@ -499,27 +505,56 @@ def chest_dupe_steps(i: int, role: str, args: argparse.Namespace) -> list[dict]:
     return steps
 
 
-CHEST_LINE = re.compile(r"\[mod\] (Blue|Boss) chest opened: (\d+) opener\(s\) in the (\d+) ms window "
+CHEST_LINE = re.compile(r"\[mod\] (\w+) chest opened: (\d+) opener\(s\) in the (\d+) ms window "
                         r"\(\+(\d+) ms latency allowance, you (pressed|did not press)\), extra drops (\d+)")
+
+
+ITEM_ADD = re.compile(r"\[test\] chest item gid (\d+) flag (\d+) owned (-?\d+) -> (-?\d+) "
+                      r"player \S+ local \((.*)\)")
+
+
+def items_after_presses(text: str) -> list[list[str]]:
+    """Chest items handed to this bot ("gid (owned before->after)") after each chest press mark,
+    up to the next warp / sync."""
+    out: list[list[str]] = []
+    cur: list[str] | None = None
+    for line in text.splitlines():
+        if re.search(r"\[test\] mark chest\d+_press", line):
+            cur = []
+            out.append(cur)
+        elif cur is not None and re.search(r"\[test\] (warp to|sync end)", line):
+            cur = None
+        elif cur is not None and (m := ITEM_ADD.search(line)):
+            cur.append(f"{m.group(5)} (owned {m.group(3)}->{m.group(4)})")
+    return out
 
 
 def chest_dupe_check(logs: dict[str, str], args: argparse.Namespace) -> list[tuple[bool, str]]:
     results = []
     window = DUPE_WINDOW_MS[args.dupe_mode]
     for name, text in logs.items():
-        opened = [m for m in CHEST_LINE.finditer(text) if m.group(1) == "Blue"]
-        results.append((len(opened) == len(DUPE_OFFSETS_MS),
-                        f"{name}: {len(opened)} 'Blue chest opened' line(s), want {len(DUPE_OFFSETS_MS)}"))
-        for k, offset in enumerate(DUPE_OFFSETS_MS):
+        misses = re.findall(r"\[test\] expect_pos .* FAIL", text)
+        results.append((not misses, f"{name}: {len(misses)} warp(s) off target"))
+        grants = items_after_presses(text)
+        opened = list(CHEST_LINE.finditer(text))
+        results.append((len(opened) == len(DUPE_PLAN),
+                        f"{name}: {len(opened)} 'chest opened' line(s), want {len(DUPE_PLAN)}"))
+        for k, (kind, _index, offset) in enumerate(DUPE_PLAN):
             if k >= len(opened):
                 break
             m = opened[k]
+            if m.group(1).lower() != kind:
+                results.append((False, f"{name}: chest {k + 1} logged as {m.group(1)}, want {kind}"))
             openers, extra = int(m.group(2)), int(m.group(6))
             in_time = offset <= window + LATENCY_ALLOWANCE_MS
             want_openers = args.bots if in_time else 1
             ok = openers == want_openers and extra == want_openers - 1
-            results.append((ok, f"{name}: chest {k + 1} (guest +{offset} ms): {openers} opener(s), "
+            results.append((ok, f"{name}: {kind} chest {k + 1} (guest +{offset} ms): {openers} opener(s), "
                                 f"{extra} extra drop(s); want {want_openers} / {want_openers - 1}"))
+            got = grants[k] if k < len(grants) else []
+            results.append((len(got) == want_openers,
+                            f"{name}: chest {k + 1}: {len(got)} item(s) received [{', '.join(got)}]; "
+                            f"want {want_openers}"))
     return results
 
 
@@ -574,8 +609,9 @@ def boss_rush_check(logs: dict[str, str], args: argparse.Namespace) -> list[tupl
 
 SCENARIOS = {
     "chest_dupe": Scenario(
-        "chest_dupe", "2 bots open 3 Ch1 blue chests, guest +0/+300/+1500 ms after the host; "
-                      "checks opener counts / extra drops and that loot feed packets arrive",
+        "chest_dupe", "2 bots open 3 Ch1 blue chests (guest +0/+300/+1500 ms after the host) and a "
+                      "purple one; checks opener counts, extra drops, items each bot really receives "
+                      "and that loot feed packets arrive",
         2, chest_dupe_steps, chest_and_loot_check,
         mod_settings={"god_mode": True, "chest_dupe_mode": 1, "selected_tier": 0,
                       "free_play_unlock_all": True},

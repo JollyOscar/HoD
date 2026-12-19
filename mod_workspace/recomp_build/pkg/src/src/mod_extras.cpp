@@ -76,6 +76,7 @@ using Clock = std::chrono::steady_clock;
 std::atomic<float> g_test_pos_x{0.0f};
 std::atomic<float> g_test_pos_y{0.0f};
 std::atomic<int64_t> g_test_pos_at{0};
+std::atomic<uint32_t> g_test_local_player{0};
 
 // ---- TU2 2.04 Verified Guest Addresses & Constants -----------------------------
 constexpr uint32_t kSaveManagerAddr = 0x82933588u;
@@ -2164,6 +2165,7 @@ void OnLocalPlayerTick(PPCContext& ctx, uint8_t* base, uint32_t game_player, uin
   if (!mem || !game_player || !player_dll) return;
   if (!std::isfinite(dt) || dt < 0.0f || dt > 0.5f) dt = 1.0f / 60.0f;
   if (harmony::testbot::Active()) {
+    g_test_local_player.store(game_player, std::memory_order_relaxed);
     if (auto* gp_pos = mem->TranslateVirtual<const uint8_t*>(game_player + 2260u)) {
       g_test_pos_x.store(LoadGuestFloat(gp_pos + 0u), std::memory_order_relaxed);
       g_test_pos_y.store(LoadGuestFloat(gp_pos + 4u), std::memory_order_relaxed);
@@ -3888,6 +3890,17 @@ bool TestStartBossRush(int start_ch, int end_ch, int tier_mode) {
     BeginBossRushLocked(E());
   }
   return LaunchBossRush(start_ch, tier_mode > 0, tier_mode);
+}
+
+uint32_t TestLocalPlayer() { return g_test_local_player.load(std::memory_order_relaxed); }
+
+int TestOwnedCount(uint32_t global_item_id) { return ReadOwnedCountByGid(global_item_id); }
+
+std::string TestDescribeItem(uint32_t global_item_id) {
+  const auto [itype, iid] = FromGlobalItemId(global_item_id);
+  std::lock_guard lock(E().mutex);
+  return std::to_string(itype) + ":" + std::to_string(iid) + " " +
+         LookupItemNameLocked(E(), itype, iid, nullptr);
 }
 
 bool TestLocalPlayerPos(float* x, float* y) {

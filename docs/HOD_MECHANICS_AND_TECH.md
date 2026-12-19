@@ -156,6 +156,12 @@ made it worse: fix 1 shifts where the slide ends without making the timing easie
 The community's research stalled because nobody could reverse-engineer the game's code. We have it as compiled C++ (`generated/`),
 so these can be settled by reading the code instead of running thousands of farming runs:
 - The exact chest roll: one weighted roll or a sequence of checks; how `pool_a`/`pool_b` fill the remainder; whether LCK at stage load matters.
+- **How chest loot reaches a player [code, bot-measured 2026-12-19]:** after the roll, the chest posts event 260
+  (`+20` global item id, `+24` flag) to the player object, handled by `sub_82460F40`. Every client rolls for its own player
+  and the event is mirrored to that player's copy on the other clients; only the local player's copy grants. Gold goes
+  through `sub_823C9C98` (gold value), Water of Life sets player `+2684` (held revive item, not inventory), flagged
+  categories go to `sub_8245B100`, everything else to `sub_82459050` (inventory add, return address `0x8246112C`, which
+  is where the loot feed listens). Ch1 Normal blue chests all roll pool 10 = Water of Life.
 - In multiplayer, whose LCK is used for chests and boss souls.
 - The skeleton timer penalty and Water of Life limits per stage.
 - The mastery formulas per character.

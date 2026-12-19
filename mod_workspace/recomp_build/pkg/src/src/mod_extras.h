@@ -95,6 +95,12 @@ bool TestBossWarp(int chapter, bool outside_door);
 bool TestStartBossRush(int start_ch, int end_ch, int tier_mode);
 // Last local player position; false when not in a stage (or older than 1 s).
 bool TestLocalPlayerPos(float* x, float* y);
+// Owned count of an inventory item (global item id), -1 when unreadable.
+int TestOwnedCount(uint32_t global_item_id);
+// Guest address of this client's own player object (0 before the first stage tick).
+uint32_t TestLocalPlayer();
+// "type:id name" of a global item id (type 1 = gold).
+std::string TestDescribeItem(uint32_t global_item_id);
 // Cycles the loot feed / lobby Party Loot panel between all players and each player.
 void CycleLootFeedPlayerHotkey();
 

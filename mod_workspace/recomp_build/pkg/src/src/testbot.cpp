@@ -601,6 +601,7 @@ void Shutdown() {
 
 extern "C" REX_FUNC(__imp__sub_82765818);
 extern "C" REX_FUNC(__imp__sub_82765810);
+extern "C" REX_FUNC(__imp__sub_82460F40);
 
 namespace {
 constexpr uint32_t kErrorSuccess = 0;
@@ -657,4 +658,33 @@ REX_HOOK_RAW(sub_82765810) {
   p[6] = 0xFF;
   p[7] = 0xFF;
   ctx.r3.u64 = kErrorSuccess;
+}
+
+// sub_82460F40(game_player, event) -> the player's handler for event 260 (a chest hands this
+// player its roll: +20 global item id, +24 flag) and 261. Dev-only: logs each chest item and the
+// owned count before / after, so bot tests count the drops that really reach the inventory.
+REX_HOOK_RAW(sub_82460F40) {
+  auto* mem = harmony::testbot::Active() ? REX_KERNEL_MEMORY() : nullptr;
+  const uint32_t player = ctx.r3.u32;
+  const uint32_t ev = ctx.r4.u32;
+  uint32_t id = 0, gid = 0;
+  uint8_t flag = 0;
+  if (mem && ev) {
+    if (const auto* p = mem->TranslateVirtual<const uint8_t*>(ev)) {
+      id = rex::memory::load_and_swap<uint32_t>(p + 4) & 0x7FFFFFFFu;
+      gid = rex::memory::load_and_swap<uint32_t>(p + 20);
+      flag = p[24];
+    }
+  }
+  if (id != 260u) {
+    __imp__sub_82460F40(ctx, base);
+    return;
+  }
+  const int before = harmony::extras::TestOwnedCount(gid);
+  __imp__sub_82460F40(ctx, base);
+  const int after = harmony::extras::TestOwnedCount(gid);
+  const bool local = player == harmony::extras::TestLocalPlayer();
+  REXLOG_INFO("[test] chest item gid {} flag {} owned {} -> {} player {:#010x} {} ({})", gid, flag,
+              before, after, player, local ? "local" : "teammate",
+              harmony::extras::TestDescribeItem(gid));
 }
