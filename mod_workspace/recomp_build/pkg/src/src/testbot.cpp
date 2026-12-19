@@ -485,7 +485,12 @@ bool RunStep(size_t index, const Step& step) {
     uint16_t x_bit = 0;
     bool no_lt = false, no_rt = false;
     ParseButtons("X", &x_bit, &no_lt, &no_rt);
-    while (!harmony::boss_hud::TestBossHurt() && WallMs() - start < timeout) {
+    // until = "hurt" (default) or "next_form" (keep fighting until a multi-form boss changes form).
+    const bool next_form = Arg<std::string>(a, "until", "hurt") == "next_form";
+    auto done = [&] {
+      return next_form ? harmony::boss_hud::TestBossForm() > 0 : harmony::boss_hud::TestBossHurt();
+    };
+    while (!done() && WallMs() - start < timeout) {
       float x = 0.0f, y = 0.0f;
       if (harmony::world::DebugTrackedEnemyPos(&x, &y)) {
         const float dx = side ? 40.0f : -40.0f;
@@ -503,7 +508,7 @@ bool RunStep(size_t index, const Step& step) {
       }
       side ^= 1;
     }
-    TEST_LOG("fight_boss {} after {} ms", harmony::boss_hud::TestBossHurt() ? "hurt" : "NOT hurt",
+    TEST_LOG("fight_boss {} {} after {} ms", next_form ? "next_form" : "hurt", done() ? "reached" : "NOT reached",
              WallMs() - start);
     return true;
   }

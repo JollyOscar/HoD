@@ -295,6 +295,12 @@ bool TestBossHurt() {
   return b.obj && (b.form > 0 || b.e.hp < b.e.max_hp - 0.01f);
 }
 
+int TestBossForm() {
+  auto& s = S();
+  std::lock_guard lock(s.mutex);
+  return PickLocked(s, Clock::now()).form;
+}
+
 std::string DescribeForTest() {
   auto& s = S();
   const auto now = Clock::now();
@@ -311,9 +317,9 @@ std::string DescribeForTest() {
   for (size_t i = 0; i < big.size() && i < 4; ++i) top += (i ? "; " : "") + big[i].second;
   const int ch = std::clamp(s.chapter, 0, 11);
   const char* code = ch >= 1 ? kBosses[ch].forms[0] : "none";
-  return fmt::format("chapter={} boss_code={} tracked={} hp={:.0f} max={:.0f} visible={} player=({:.0f}, {:.0f}) "
+  return fmt::format("chapter={} boss_code={} form={} tracked={} hp={:.0f} max={:.0f} visible={} player=({:.0f}, {:.0f}) "
                      "biggest=[{}]",
-                     s.chapter, code, b.obj ? b.e.name : "none",
+                     s.chapter, code, b.form, b.obj ? b.e.name : "none",
                      b.e.hp, b.e.max_hp, b.visible, s.px, s.py, top);
 }
 

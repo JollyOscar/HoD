@@ -991,6 +991,11 @@ def boss_hp_bar_steps(i: int, role: str, args: argparse.Namespace) -> list[dict]
         # Fight through the boss's intro (Dracula talks, R. The Count and Legion start out of reach)
         # until it takes damage, then a few more swings.
         steps += [{"do": "fight_boss", "timeout_ms": args.fight_ms}]
+        if c in args.next_form_chapters:
+            # Multi-form boss: fight on until the next form takes over, and log the bar there.
+            steps += [{"do": "boss_bar", "label": f"ch{c}_form1"},
+                      {"do": "fight_boss", "until": "next_form", "timeout_ms": args.fight_ms * 3},
+                      {"do": "boss_bar", "label": f"ch{c}_form2"}]
         steps += boss_attack_round(2)
         steps += [{"do": "wait", "ms": 500},
                   {"do": "boss_bar", "label": f"ch{c}_hit"},
@@ -1297,6 +1302,8 @@ def main() -> int:
                        help="chest_dupe_mode for chest scenarios: 1 Classic 500 ms, 2 Generous 1000 ms")
         p.add_argument("--rush-chapter", type=int, default=1)
         p.add_argument("--chapters", default="1-11", help="boss_hp_bar: chapters, e.g. 1-11 or 1,4,8")
+        p.add_argument("--next-form", dest="next_form_chapters", type=lambda v: parse_chapters(v),
+                       default=[], help="boss_hp_bar: chapters (6) where the bots also beat the first form")
         p.add_argument("--fight-ms", type=int, default=60000,
                        help="boss_hp_bar: how long the bots attack a boss before giving up")
         p.add_argument("--rush-tier", type=int, choices=(0, 1, 2, 3), default=1)
