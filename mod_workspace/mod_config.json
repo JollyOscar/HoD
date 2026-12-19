@@ -2,6 +2,7 @@
   "mod_name": "Castlevania: Harmony of Despair - Custom Expansion Mod",
   "mod_version": "3.0.11",
   "changelog": [
+    "NEW (v3.0.12): Boss HP bar. A bar with the boss's name and HP shows at the bottom of the screen once you're near the boss or it has been hit. It is drawn on your screen only and sends nothing, so it works with anyone on the same version. Turn it or its numbers off in F6 > Boss Rush > Boss HP Bar.",
     "FIX (v3.0.12): The Loot viewer showed every gold bag one size too big (a 100G bag read as 500G). Gold amounts now match what you actually pick up.",
     "CHANGE (v3.0.11): Charlotte's and Yoko's dive kicks (Down + Jump after a double jump) are always on. The F6 toggles are gone and the rules line no longer lists them.",
     "FIX (v3.0.11): Hard+ and Legend made some unique drops rarer than on plain Hard: Alucard's dark magic, subweapons and martial arts in boss and purple chests (Ch5 Legend boss chest: Cross, Soul Steal, Guardian Knuckle and Omnia Vanitas fell from 10% to 2.6%). No drop is ever rarer on Hard+ or Legend than on Hard now; only the mod's own additions shrink to fit. The +1/+2 gear still drops only on Hard+ and Legend.",

@@ -45,3 +45,4 @@ mod_workspace/re_dump/
 # Bot test bed installs (copies of the sandbox), one folder per parallel room
 /bots/
 /bots-*/
+mod_workspace/tools/re/probe_logs/
