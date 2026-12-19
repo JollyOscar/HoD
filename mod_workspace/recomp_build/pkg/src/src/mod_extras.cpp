@@ -166,15 +166,6 @@ constexpr BossWarpTarget kBossWarps[12] = {
     {"Ryukotsuki", 3720.0f, 752.0f, 3608.0f, 752.0f, "Left entrance of Ryukotsuki's arena"},
 };
 
-// Warps write the player's position directly, and a position that ends even a few pixels inside
-// the floor or a wall makes the game force the player sideways (crouched) until they are clear,
-// which can shove them out of the boss room. So mod warps land kWarpDropPx above the spot and
-// drop onto the floor. If the post-warp check still sees the player shoved sideways, the warp is
-// repeated kWarpDropStepPx higher, at most twice.
-constexpr float kWarpDropPx = 32.0f;
-constexpr float kWarpDropStepPx = 32.0f;
-constexpr float kWarpPushedPx = 20.0f;  // sideways drift that counts as "pushed out of a wall"
-
 // ---- Virtual UDP Sideband Protocol (Port 47662) --------------------------------
 constexpr uint16_t kExtrasNetPort = 47662u;
 constexpr uint32_t kExtrasMagic = 0x48525833u;  // 'HRX3'
@@ -595,9 +586,6 @@ struct ExtrasState {
   float pending_warp_x = 0.0f;
   float pending_warp_y = 0.0f;
   std::string pending_warp_label;
-  // Mod warps land kWarpDropPx above their spot and fall onto the floor (see kWarpDropPx).
-  // Raw test warps (TestRequestWarp) land exactly where asked.
-  bool pending_warp_drop = true;
   // Ch2: Puppet Master's door only opens from a lever. A boss warp while it is still up goes to
   // the lever first; once someone pulls it, the party is warped on to the boss.
   bool lever_watch = false;
@@ -612,7 +600,6 @@ struct ExtrasState {
   float warp_check_x = 0.0f;
   float warp_check_y = 0.0f;
   std::string warp_check_label;
-  bool warp_check_drop = true;
   int warp_check_tries = 0;
   uint32_t warp_seq_id = 0;
   uint32_t last_recv_warp_seq = 0;
@@ -1518,7 +1505,6 @@ void TriggerBossWarpInternal(int chapter, bool use_alt, bool broadcast_party) {
     E().pending_warp_x = wx;
     E().pending_warp_y = wy;
     E().pending_warp_label = std::string(tgt.boss_name);
-    E().pending_warp_drop = true;
     if (broadcast_party && harmony::netplay::online::Connected() &&
         harmony::netplay::sessions::IsHosting()) {
       E().warp_seq_id++;
@@ -1621,7 +1607,6 @@ void OnNetPacket(uint32_t from_vip, uint16_t /*from_port*/, const uint8_t* data,
         E().pending_warp_x = pkt.x;
         E().pending_warp_y = pkt.y;
         E().pending_warp_label = std::string(kBossWarps[pkt.chapter].boss_name);
-        E().pending_warp_drop = true;
         accepted = true;
       }
     }
@@ -2249,7 +2234,6 @@ void OnLocalPlayerTick(PPCContext& ctx, uint8_t* base, uint32_t game_player, uin
   float warp_x = 0.0f;
   float warp_y = 0.0f;
   std::string warp_lbl;
-  bool warp_drop = true;
   bool check_warp = false;
   int check_tries = 0;
   {
@@ -2327,7 +2311,6 @@ void OnLocalPlayerTick(PPCContext& ctx, uint8_t* base, uint32_t game_player, uin
         E().pending_warp_x = alt ? tgt.alt_x : tgt.x;
         E().pending_warp_y = alt ? tgt.alt_y : tgt.y;
         E().pending_warp_label = tgt.boss_name;
-        E().pending_warp_drop = true;
         if (harmony::netplay::online::Connected() && harmony::netplay::sessions::IsHosting()) {
           bcast_auto_warp = true;
           bcast_auto_warp_ch = ch;
@@ -2346,7 +2329,6 @@ void OnLocalPlayerTick(PPCContext& ctx, uint8_t* base, uint32_t game_player, uin
         E().pending_warp_x = kCh2LeverStandX;
         E().pending_warp_y = kCh2LeverStandY;
         E().pending_warp_label = "the Puppet Master lever";
-        E().pending_warp_drop = true;
         lever_fallback = true;
       } else if (lever_state == 1) {
         if (E().lever_pulled_at == Clock::time_point{}) {
@@ -2366,23 +2348,19 @@ void OnLocalPlayerTick(PPCContext& ctx, uint8_t* base, uint32_t game_player, uin
       warp_x = E().pending_warp_x;
       warp_y = E().pending_warp_y;
       warp_lbl = E().pending_warp_label;
-      warp_drop = E().pending_warp_drop;
       if (!E().pending_warp_is_retry) E().warp_check_tries = 0;
-      check_tries = E().warp_check_tries;
       E().pending_warp_is_retry = false;
       E().warp_check_pending = true;
       E().warp_check_at = now + std::chrono::milliseconds(700);
       E().warp_check_x = warp_x;
       E().warp_check_y = warp_y;
       E().warp_check_label = warp_lbl;
-      E().warp_check_drop = warp_drop;
     } else if (E().warp_check_pending && now >= E().warp_check_at) {
       E().warp_check_pending = false;
       check_warp = true;
       warp_x = E().warp_check_x;
       warp_y = E().warp_check_y;
       warp_lbl = E().warp_check_label;
-      warp_drop = E().warp_check_drop;
       check_tries = E().warp_check_tries;
     }
   }
@@ -2498,9 +2476,6 @@ void OnLocalPlayerTick(PPCContext& ctx, uint8_t* base, uint32_t game_player, uin
 
   // Execute Boss Practice Warp cleanly on game thread!
   if (do_warp) {
-    // (warp_x, warp_y) is the spot on the floor; the player is placed `lift` px above it.
-    const float lift = warp_drop ? kWarpDropPx + kWarpDropStepPx * static_cast<float>(check_tries) : 0.0f;
-    const float land_y = warp_y - lift;
     if (auto* phys_ptr_p = mem->TranslateVirtual<const uint8_t*>(player_dll + 88u)) {
       const uint32_t phys_obj = rex::memory::load_and_swap<uint32_t>(phys_ptr_p);
       if (phys_obj) {
@@ -2508,7 +2483,7 @@ void OnLocalPlayerTick(PPCContext& ctx, uint8_t* base, uint32_t game_player, uin
           StoreGuestFloat(x_p, warp_x);
         }
         if (auto* y_p = mem->TranslateVirtual<uint8_t*>(phys_obj + 332u)) {
-          StoreGuestFloat(y_p, land_y);
+          StoreGuestFloat(y_p, warp_y);
         }
         if (auto* vx_p = mem->TranslateVirtual<uint8_t*>(phys_obj + 336u)) {
           StoreGuestFloat(vx_p, 0.0f);
@@ -2520,12 +2495,11 @@ void OnLocalPlayerTick(PPCContext& ctx, uint8_t* base, uint32_t game_player, uin
     }
     if (auto* gp_pos = mem->TranslateVirtual<uint8_t*>(game_player + 2260u)) {
       StoreGuestFloat(gp_pos + 0u, warp_x);
-      StoreGuestFloat(gp_pos + 4u, land_y);
+      StoreGuestFloat(gp_pos + 4u, warp_y);
       StoreGuestFloat(gp_pos + 8u, warp_x);
-      StoreGuestFloat(gp_pos + 12u, land_y);
+      StoreGuestFloat(gp_pos + 12u, warp_y);
     }
-    REXLOG_INFO("[extras] Warped player to {} ({:.0f}, {:.0f}), dropping from y {:.0f}", warp_lbl,
-                warp_x, warp_y, land_y);
+    REXLOG_INFO("[extras] Warped player to {} ({:.0f}, {:.0f})", warp_lbl, warp_x, warp_y);
     harmony::notice::Post("Warped to " + warp_lbl + "!", 3.0);
   }
 
@@ -2547,18 +2521,12 @@ void OnLocalPlayerTick(PPCContext& ctx, uint8_t* base, uint32_t game_player, uin
     if (have_pos) {
       const float dx = now_x - warp_x;
       const float dy = now_y - warp_y;
-      // Falling onto the floor is fine. Drifting sideways means the game pushed the player out
-      // of the floor or a wall (mod warps retry higher); far away means the stage-start
-      // animation put them back.
-      const float side_tol = warp_drop ? kWarpPushedPx : 96.0f;
-      const bool pushed = std::fabs(dx) > side_tol;
-      const bool off_target = pushed || dy < -96.0f || dy > 320.0f;
-      REXLOG_INFO("[extras] Warp check {}: player at ({:.0f}, {:.0f}), target ({:.0f}, {:.0f}), dx {:.0f} dy {:.0f}{}",
-                  warp_lbl, now_x, now_y, warp_x, warp_y, dx, dy,
-                  !off_target          ? " - OK"
-                  : check_tries >= 2   ? " - moved away, giving up"
-                  : pushed && warp_drop ? " - pushed sideways, warping again higher"
-                                        : " - moved away, warping again");
+      // Falling a little onto the floor is fine; being somewhere else is not.
+      const bool off_target = std::fabs(dx) > 96.0f || dy < -96.0f || dy > 320.0f;
+      REXLOG_INFO("[extras] Warp check {}: player at ({:.0f}, {:.0f}), target ({:.0f}, {:.0f}){}",
+                  warp_lbl, now_x, now_y, warp_x, warp_y,
+                  off_target ? (check_tries < 2 ? " - moved away, warping again" : " - moved away, giving up")
+                             : " - OK");
       if (off_target && check_tries < 2) {
         std::lock_guard lock(E().mutex);
         E().warp_check_tries = check_tries + 1;
@@ -2567,7 +2535,6 @@ void OnLocalPlayerTick(PPCContext& ctx, uint8_t* base, uint32_t game_player, uin
         E().pending_warp_x = warp_x;
         E().pending_warp_y = warp_y;
         E().pending_warp_label = warp_lbl;
-        E().pending_warp_drop = warp_drop;
       }
     }
   }
@@ -3908,7 +3875,6 @@ void TestRequestWarp(float x, float y, const std::string& label) {
   E().pending_warp_x = x;
   E().pending_warp_y = y;
   E().pending_warp_label = label;
-  E().pending_warp_drop = false;
 }
 
 bool TestBossWarp(int chapter, bool outside_door) {
