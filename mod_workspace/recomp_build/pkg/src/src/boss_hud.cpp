@@ -66,8 +66,8 @@ struct Seen {
 
 struct State {
   std::mutex mutex;
-  bool enabled = true;
-  bool show_numbers = true;
+  std::atomic<bool> enabled{true};
+  std::atomic<bool> show_numbers{true};
   int chapter = 0;
   std::unordered_map<uint32_t, Seen> enemies;  // this stage's enemies by object, pruned when stale
   bool have_player = false;
@@ -161,11 +161,13 @@ void MaybeLogLocked(State& s, const Boss& b) {
 
 }  // namespace
 
-bool& Enabled() { return S().enabled; }
-bool& ShowNumbers() { return S().show_numbers; }
+bool Enabled() { return S().enabled.load(std::memory_order_relaxed); }
+void SetEnabled(bool on) { S().enabled.store(on, std::memory_order_relaxed); }
+bool ShowNumbers() { return S().show_numbers.load(std::memory_order_relaxed); }
+void SetShowNumbers(bool on) { S().show_numbers.store(on, std::memory_order_relaxed); }
 
 bool Wanted() {
-  return harmony::stage_flow::IsInStage() && (S().enabled || harmony::testbot::Active());
+  return harmony::stage_flow::IsInStage() && (Enabled() || harmony::testbot::Active());
 }
 
 void OnLocalPlayerPos(float x, float y) {
@@ -248,13 +250,13 @@ void Draw(ImGuiIO& io) {
   float ghost = 0.0f;
   {
     std::lock_guard lock(s.mutex);
-    if (!s.enabled || !harmony::stage_flow::IsInStage()) return;
+    if (!Enabled() || !harmony::stage_flow::IsInStage()) return;
     b = PickLocked(s, now);
     if (!b.visible) {
       s.shown_obj = 0;
       return;
     }
-    numbers = s.show_numbers;
+    numbers = ShowNumbers();
     boss_name = kBosses[s.chapter].name;
     const float frac = std::clamp(b.e.hp / b.e.max_hp, 0.0f, 1.0f);
     const float dt = s.last_draw == Clock::time_point{}

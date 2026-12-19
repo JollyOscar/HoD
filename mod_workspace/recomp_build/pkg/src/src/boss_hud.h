@@ -24,9 +24,11 @@ bool Wanted();
 // Game thread: the local player's position (same world space as enemies).
 void OnLocalPlayerPos(float x, float y);
 
-// Settings (persisted by mod_extras in its extras TOML).
-bool& Enabled();
-bool& ShowNumbers();
+// Settings (persisted by mod_extras in its extras TOML). Atomic: the game thread reads them.
+bool Enabled();
+void SetEnabled(bool on);
+bool ShowNumbers();
+void SetShowNumbers(bool on);
 
 // ImGui thread: height (px) the bar takes at the bottom centre this frame (0 when hidden), so
 // notices can sit above it.

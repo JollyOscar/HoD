@@ -227,13 +227,13 @@ std::unordered_map<uint32_t, NameCache> g_names;  // game thread only
 const std::string* CachedEnemyName(uint8_t* base, uint32_t obj) {
   if (obj == 0 || obj >= 0xA0000000u) return nullptr;
   const uint32_t rec = __builtin_bswap32(*reinterpret_cast<const uint32_t*>(base + obj + kEnemyParamPtrOff));
+  if (g_names.size() > 4096) g_names.clear();  // before taking a reference into the map
   auto& c = g_names[obj];
   if (c.rec != rec) {
     c.rec = rec;
     c.name.clear();
     if (!EnemyName(base, obj, &c.name)) c.name.clear();
   }
-  if (g_names.size() > 4096) g_names.clear();
   return c.name.empty() ? nullptr : &c.name;
 }
 

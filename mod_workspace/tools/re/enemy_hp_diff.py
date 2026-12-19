@@ -5,7 +5,7 @@ Usage: python enemy_hp_diff.py <bot log> [<bot log> ...]
 
 Prints, per log:
   1. offsets whose 32-bit value (as int or float) equals the EnemyParam record's HP (u16 at
-     record +6), or a simple multiple of it, for many enemies in the first dump (max/current HP);
+     record +6), or a simple multiple of it (incl. the co-op HP scaling), for many enemies in the first dump (max/current HP);
   2. offsets whose value fell between dumps for the same object (damage taken).
 """
 import re
@@ -66,7 +66,9 @@ def analyse(path):
                     if v != v or v <= 0:
                         continue
                     r = v / hp
-                    for mult in (1.0, 2.0, 4.0, 0.5, 1.5, 3.0):
+                    # 1.4 = 2-player co-op HP scaling (Ch1 Gergoth 1200 -> 1680); 1.2/1.6/1.8
+                    # cover other party sizes and tiers.
+                    for mult in (1.0, 1.2, 1.4, 1.6, 1.8, 2.0, 2.8, 4.0, 5.6, 0.5, 1.5, 3.0):
                         if abs(r - mult) < 1e-3:
                             hits[(off, kind, mult)] += 1
         break  # first dump only

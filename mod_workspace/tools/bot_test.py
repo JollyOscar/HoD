@@ -1058,9 +1058,11 @@ def boss_hp_bar_check(logs: dict[str, str], args: argparse.Namespace) -> list[tu
                                         f"{f.group(6) if f else '?'}/{f.group(7) if f else '?'} "
                                         f"visible={f.group(8) if f else '?'}; want {want}, visible"))
             else:
-                results.append((hit.group(5) == BOSS_CODE[c] and dropped,
+                # A hurt boss that is still alive must have its bar showing.
+                visible_ok = hit.group(8) == "true" or hp <= 0
+                results.append((hit.group(5) == BOSS_CODE[c] and dropped and visible_ok,
                                 f"{name}: Ch{c} after attacks: {hp}/{mx} visible={hit.group(8)}; "
-                                f"want HP below max"))
+                                f"want HP below max, bar visible"))
             hit_hp.setdefault(c, {})[name] = (hp, mx)
             start = rows.get((c, "start"))
             if start:

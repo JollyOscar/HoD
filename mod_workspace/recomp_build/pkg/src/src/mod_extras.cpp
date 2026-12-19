@@ -1239,8 +1239,8 @@ void LoadExtrasConfigLocked(ExtrasState& s) {
     if (!in) return;
     auto tbl = toml::parse(in, PathToUtf8Safe(s.extras_toml_path));
     if (auto v = tbl["loot_feed_enabled"].value<bool>()) s.loot_feed_enabled = *v;
-    if (auto v = tbl["boss_hp_bar"].value<bool>()) harmony::boss_hud::Enabled() = *v;
-    if (auto v = tbl["boss_hp_numbers"].value<bool>()) harmony::boss_hud::ShowNumbers() = *v;
+    if (auto v = tbl["boss_hp_bar"].value<bool>()) harmony::boss_hud::SetEnabled(*v);
+    if (auto v = tbl["boss_hp_numbers"].value<bool>()) harmony::boss_hud::SetShowNumbers(*v);
     if (auto v = tbl["loot_feed_min_rarity"].value<int64_t>()) {
       s.loot_feed_min_rarity = static_cast<int>(std::clamp<int64_t>(*v, 1, 5));
     }
@@ -1807,7 +1807,9 @@ class ExtrasHudDialog final : public rex::ui::ImGuiDialog {
     if (in_skl && skl_mode > 0 && harmony::stage_flow::IsInStage()) {
       const int target_kills = harmony::mod_tiers::EffectiveSkeletonReviveKills();
       const int target_secs = harmony::mod_tiers::EffectiveSkeletonReviveSeconds();
-      ImGui::SetNextWindowPos(ImVec2(io.DisplaySize.x * 0.5f, io.DisplaySize.y - 34.0f),
+      // Above the boss HP bar when it is showing.
+      ImGui::SetNextWindowPos(ImVec2(io.DisplaySize.x * 0.5f,
+                                     io.DisplaySize.y - std::max(34.0f, harmony::boss_hud::ReservedBottom())),
                               ImGuiCond_Always, ImVec2(0.5f, 1.0f));
       ImGui::SetNextWindowBgAlpha(0.82f);
       ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 6.0f);
@@ -3636,9 +3638,17 @@ void BossRushTab::Draw() {
   // ---- Section 0: Boss HP Bar (local only) ----
   if (ImGui::CollapsingHeader("Boss HP Bar", ImGuiTreeNodeFlags_DefaultOpen)) {
     std::lock_guard lock(E().mutex);
-    bool dirty = ImGui::Checkbox("Show boss HP bar", &harmony::boss_hud::Enabled());
+    bool bar = harmony::boss_hud::Enabled(), numbers = harmony::boss_hud::ShowNumbers();
+    bool dirty = false;
+    if (ImGui::Checkbox("Show boss HP bar", &bar)) {
+      harmony::boss_hud::SetEnabled(bar);
+      dirty = true;
+    }
     ImGui::SameLine();
-    dirty |= ImGui::Checkbox("Show HP numbers", &harmony::boss_hud::ShowNumbers());
+    if (ImGui::Checkbox("Show HP numbers", &numbers)) {
+      harmony::boss_hud::SetShowNumbers(numbers);
+      dirty = true;
+    }
     ImGui::TextDisabled("Appears near the boss or once it is hit. Only on your screen; nothing is sent to the party.");
     if (dirty) SaveExtrasConfigLocked(E());
   }
