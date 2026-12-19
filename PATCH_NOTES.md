@@ -1,11 +1,22 @@
 # Patch Notes: Castlevania HoD Expansion Mod
 
-Latest: **v3.0.11**. Newest release first. Every note is the text published with that release on GitHub.
+Latest: **v3.0.12**. Newest release first. Every note is the text published with that release on GitHub.
 
 **Updating:** open `launch_modded.bat` as usual; it updates before the game starts. Everyone in a co-op room needs
 the same version: different versions can't join each other.
 
 New install: download [HoD_ModPack.zip](https://github.com/JollyOscar/HoD/releases/latest/download/HoD_ModPack.zip), extract it and run `install_mod.bat`.
+
+## v3.0.12 (2026-12-19)
+
+- **Fix:** The Ch11 boss chest could give seven of the mod's +1 items (Estoc +1, Thief Ring +1, Nebula +1, Chaos Ring +1 and others) on Normal and plain Hard too. Custom gear now drops only from the Hard+ and Legend chests it is assigned to; Normal and Hard are vanilla again.
+- **Balance:** Each chest rolls once: its own list, then an even pick from random gear for your character (e.g. Balmung in the Ch7 boss chest). Hard+ and Legend's bonus items used to eat that random share, making those items up to 45% rarer than on Hard. Now the bonus items shrink so the random gear stays within 10% of its Hard chance, for every character. The listed drops are still never rarer than on Hard.
+- **New:** Loot viewer shows what a chest really gives the character you pick (yours by default), including the random gear each chest adds for that character, as the chance per chest.
+- **New:** Boss HP bar. A bar with the boss's name and HP shows at the bottom of the screen once you're near the boss or it has been hit. It is drawn on your screen only and sends nothing, so it works with anyone on the same version. Turn it or its numbers off in F6 > Boss Rush > Boss HP Bar.
+- **Fix:** Boss warps (F3, Boss Rush, the host's party warp) could land a character like Alucard with his feet in the floor, and the game then shoved him sideways out of the boss room. A warp now lifts the player just enough to clear the floor for their character and drops them onto the spot.
+- **Fix:** The Loot viewer showed every gold bag one size too big (a 100G bag read as 500G). Gold amounts now match what you actually pick up.
+
+Sync hash `894BC3C98E19` · [Release page](https://github.com/JollyOscar/HoD/releases/tag/v3.0.12)
 
 ## v3.0.11 (2026-12-19)
 
