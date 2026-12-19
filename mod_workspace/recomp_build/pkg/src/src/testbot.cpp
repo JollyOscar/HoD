@@ -417,6 +417,12 @@ bool RunStep(size_t index, const Step& step) {
              ok ? "ok" : "FAIL");
     return ok || !Arg<bool>(a, "required", true);
   }
+  if (act == "tier") {
+    const int tier = std::clamp(static_cast<int>(ArgNum(a, "tier", 0)), 0, 2);
+    harmony::mod_tiers::SetSelectedTier(static_cast<harmony::mod_tiers::HardTier>(tier));
+    TEST_LOG("tier {} t={}", tier, WallMs());
+    return true;
+  }
   if (act == "kill_boss") {
     harmony::mod_tiers::TestForceBossDown();
     TEST_LOG("kill_boss t={}", WallMs());
