@@ -591,6 +591,7 @@ struct ExtrasState {
   bool lever_watch_alt = false;
   bool lever_watch_bcast = false;
   Clock::time_point lever_pulled_at{};
+  Clock::time_point lever_watch_started{};
   bool pending_warp_is_retry = false;
   // Post-warp check: the stage-start animation can put the player back; re-apply up to twice.
   bool warp_check_pending = false;
@@ -1456,15 +1457,43 @@ int Ch2LeverState() {
   return *p != 0 ? 1 : 0;
 }
 
+// Pulls the Ch2 lever from code. Its update (sub_823A7E18) idles in state 2 (+228) and starts a
+// pull when the requested position (+252) differs from the current one (+234): pull animation,
+// then +234 flips and sub_823A82D0 opens the linked shutter. Every client does this on its own.
+bool Ch2LeverPull() {
+  const uint32_t obj =
+      harmony::world::FindObject(harmony::world::kLeverVtable, 256u, kCh2LeverBoxX, kCh2LeverBoxY);
+  auto* mem = REX_KERNEL_MEMORY();
+  if (obj == 0 || !mem) return false;
+  const auto* st = mem->TranslateVirtual<const uint8_t*>(obj + 228u);
+  auto* cur = mem->TranslateVirtual<uint8_t*>(obj + 234u);
+  auto* want = mem->TranslateVirtual<uint8_t*>(obj + 252u);
+  if (!st || !cur || !want) return false;
+  if (*cur != 0) return true;  // already pulled
+  if (rex::memory::load_and_swap<uint32_t>(st) != 2u) return false;
+  *want = 1u;
+  REXLOG_INFO("[extras] Ch2: pulled Puppet Master's door lever");
+  return true;
+}
+
 void TriggerBossWarpInternal(int chapter, bool use_alt, bool broadcast_party) {
   if (chapter < 1 || chapter > 11) return;
   const auto& tgt = kBossWarps[chapter];
-  float wx = use_alt ? tgt.alt_x : tgt.x;
-  float wy = use_alt ? tgt.alt_y : tgt.y;
-  const bool to_lever = chapter == 2 && Ch2LeverState() == 0;
-  if (to_lever) {
-    wx = kCh2LeverStandX;
-    wy = kCh2LeverStandY;
+  const float wx = use_alt ? tgt.alt_x : tgt.x;
+  const float wy = use_alt ? tgt.alt_y : tgt.y;
+  if (chapter == 2 && Ch2LeverState() == 0) {
+    // Open the door first; the warp follows once the lever is down (see the lever watch).
+    Ch2LeverPull();
+    {
+      std::lock_guard lock(E().mutex);
+      E().lever_watch = true;
+      E().lever_watch_alt = use_alt;
+      E().lever_watch_bcast = broadcast_party;
+      E().lever_pulled_at = {};
+      E().lever_watch_started = Clock::now();
+    }
+    harmony::notice::Post("Opening Puppet Master's door...", 2.5);
+    return;
   }
 
   BossWarpPacket pkt{};
@@ -1474,13 +1503,7 @@ void TriggerBossWarpInternal(int chapter, bool use_alt, bool broadcast_party) {
     E().pending_warp = true;
     E().pending_warp_x = wx;
     E().pending_warp_y = wy;
-    E().pending_warp_label = to_lever ? std::string("the Puppet Master lever") : std::string(tgt.boss_name);
-    if (to_lever) {
-      E().lever_watch = true;
-      E().lever_watch_alt = use_alt;
-      E().lever_watch_bcast = broadcast_party;
-      E().lever_pulled_at = {};
-    }
+    E().pending_warp_label = std::string(tgt.boss_name);
     if (broadcast_party && harmony::netplay::online::Connected() &&
         harmony::netplay::sessions::IsHosting()) {
       E().warp_seq_id++;
@@ -1498,11 +1521,6 @@ void TriggerBossWarpInternal(int chapter, bool use_alt, bool broadcast_party) {
   }
   if (send_pkt) {
     BroadcastNetBytes(&pkt, sizeof(pkt));
-  }
-  if (to_lever) {
-    harmony::notice::Post("Puppet Master's door opens from this lever: pull it (RT) and the party "
-                          "warps to the boss.",
-                          6.0);
   }
 }
 
@@ -1578,6 +1596,7 @@ void OnNetPacket(uint32_t from_vip, uint16_t /*from_port*/, const uint8_t* data,
     if (pkt.chapter < 1 || pkt.chapter > 11 || !std::isfinite(pkt.x) || !std::isfinite(pkt.y)) {
       return;
     }
+    if (pkt.chapter == 2) Ch2LeverPull();  // the host opened its door: open ours too
     bool accepted = false;
     {
       std::lock_guard lock(E().mutex);
@@ -2200,7 +2219,8 @@ void OnLocalPlayerTick(PPCContext& ctx, uint8_t* base, uint32_t game_player, uin
   bool do_warp = false;
   bool bcast_auto_warp = false;
   int bcast_auto_warp_ch = 0;
-  bool lever_toast = false;
+  bool lever_pull_now = false;
+  bool lever_fallback = false;
   bool lever_followup = false;
   bool lever_followup_alt = false;
   bool lever_followup_bcast = false;
@@ -2276,21 +2296,23 @@ void OnLocalPlayerTick(PPCContext& ctx, uint8_t* base, uint32_t game_player, uin
       if (ch >= 1 && ch <= 11) {
         const bool alt = !E().rush.warp_into_arena;
         const auto& tgt = kBossWarps[ch];
-        const bool to_lever = ch == 2 && Ch2LeverState() == 0;
-        E().pending_warp = true;
-        E().pending_warp_x = to_lever ? kCh2LeverStandX : (alt ? tgt.alt_x : tgt.x);
-        E().pending_warp_y = to_lever ? kCh2LeverStandY : (alt ? tgt.alt_y : tgt.y);
-        E().pending_warp_label = to_lever ? "the Puppet Master lever" : tgt.boss_name;
-        if (to_lever) {
+        if (ch == 2 && lever_state == 0) {
+          // Door lever first (pulled below, outside the lock); the warp follows.
           E().lever_watch = true;
           E().lever_watch_alt = alt;
           E().lever_watch_bcast = true;
           E().lever_pulled_at = {};
-          lever_toast = true;
-        }
+          E().lever_watch_started = now;
+          lever_pull_now = true;
+        } else {
+        E().pending_warp = true;
+        E().pending_warp_x = alt ? tgt.alt_x : tgt.x;
+        E().pending_warp_y = alt ? tgt.alt_y : tgt.y;
+        E().pending_warp_label = tgt.boss_name;
         if (harmony::netplay::online::Connected() && harmony::netplay::sessions::IsHosting()) {
           bcast_auto_warp = true;
           bcast_auto_warp_ch = ch;
+        }
         }
       }
     }
@@ -2298,6 +2320,14 @@ void OnLocalPlayerTick(PPCContext& ctx, uint8_t* base, uint32_t game_player, uin
     if (E().lever_watch) {
       if (!harmony::stage_flow::IsInStage() || harmony::stage_flow::CurrentStageChapter() != 2) {
         E().lever_watch = false;
+      } else if (lever_state != 1 && now - E().lever_watch_started >= std::chrono::seconds(5)) {
+        // The pull didn't take: send the party to the lever instead.
+        E().lever_watch = false;
+        E().pending_warp = true;
+        E().pending_warp_x = kCh2LeverStandX;
+        E().pending_warp_y = kCh2LeverStandY;
+        E().pending_warp_label = "the Puppet Master lever";
+        lever_fallback = true;
       } else if (lever_state == 1) {
         if (E().lever_pulled_at == Clock::time_point{}) {
           E().lever_pulled_at = now;  // give the door a moment to open
@@ -2333,13 +2363,14 @@ void OnLocalPlayerTick(PPCContext& ctx, uint8_t* base, uint32_t game_player, uin
     }
   }
 
-  if (lever_toast) {
-    harmony::notice::Post("Puppet Master's door opens from this lever: pull it (RT) and the party "
-                          "warps to the boss.",
-                          6.0);
+  if (lever_pull_now) {
+    Ch2LeverPull();
+    harmony::notice::Post("Opening Puppet Master's door...", 2.5);
+  }
+  if (lever_fallback) {
+    harmony::notice::Post("Pull the lever (RT) to open Puppet Master's door.", 6.0);
   }
   if (lever_followup) {
-    harmony::notice::Post("Lever pulled - the door is open!", 3.0);
     TriggerBossWarpInternal(2, lever_followup_alt, lever_followup_bcast);
   }
 
