@@ -1,6 +1,6 @@
 {
   "mod_name": "Castlevania: Harmony of Despair - Custom Expansion Mod",
-  "mod_version": "3.0.11",
+  "mod_version": "3.0.12",
   "changelog": [
     "FIX (v3.0.12): The Ch11 boss chest could give seven of the mod's +1 items (Estoc +1, Thief Ring +1, Nebula +1, Chaos Ring +1 and others) on Normal and plain Hard too. Custom gear now drops only from the Hard+ and Legend chests it is assigned to; Normal and Hard are vanilla again.",
     "BALANCE (v3.0.12): Each chest rolls once: its own list, then an even pick from random gear for your character (e.g. Balmung in the Ch7 boss chest). Hard+ and Legend's bonus items used to eat that random share, making those items up to 45% rarer than on Hard. Now the bonus items shrink so the random gear stays within 10% of its Hard chance, for every character. The listed drops are still never rarer than on Hard.",
