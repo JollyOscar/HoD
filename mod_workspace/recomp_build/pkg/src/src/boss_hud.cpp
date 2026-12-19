@@ -3,6 +3,7 @@
 #include "boss_hud.h"
 
 #include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <cmath>
 #include <cstring>
@@ -27,24 +28,35 @@ constexpr uint32_t kMaxHpOff = 156u;  // f32 max HP
 constexpr uint32_t kPosOff = 88u;     // f32 x, y
 
 // Each chapter's boss by EnemyParam codename (stage placement names, tools/stage_map.py).
+// Multi-form bosses list their forms in order: the bar follows the first form still alive.
+// Ch6 Dracula's later forms (x1dr01, DRA3) wait at full HP from the stage start (bot run
+// 2026-12-19). Never pick a boss by "biggest HP": Ch10 has an unkillable 999999 HP object.
 struct BossInfo {
-  const char* code;
+  const char* forms[3];
   const char* name;
 };
 constexpr BossInfo kBosses[12] = {
-    {"", ""},
-    {"fafni", "Gergoth"},
-    {"puppet", "Puppet Master"},
-    {"last", "Menace"},
-    {"brau", "Brauner"},
-    {"death", "Death"},
-    {"x1dr00", "Dracula"},
-    {"asyu", "Astarte"},
-    {"DLL_Region", "Legion"},
-    {"DLL_PsBeel", "Beelzebub"},
-    {"DLL_FcDracula", "R. The Count"},
-    {"DLL_Ryukotsu", "Ryukotsuki"},
+    {{nullptr}, ""},
+    {{"fafni"}, "Gergoth"},
+    {{"puppet"}, "Puppet Master"},
+    {{"last"}, "Menace"},
+    {{"brau"}, "Brauner"},
+    {{"death"}, "Death"},
+    {{"x1dr00", "x1dr01", "DRA3"}, "Dracula"},
+    {{"asyu"}, "Astarte"},
+    {{"DLL_Region"}, "Legion"},
+    {{"DLL_PsBeel"}, "Beelzebub"},
+    {{"DLL_FcDracula"}, "R. The Count"},
+    {{"DLL_Ryukotsu"}, "Ryukotsuki"},
 };
+
+int FormIndex(int chapter, const std::string& name) {
+  if (chapter < 1 || chapter > 11) return -1;
+  for (int i = 0; i < 3 && kBosses[chapter].forms[i]; ++i) {
+    if (name == kBosses[chapter].forms[i]) return i;
+  }
+  return -1;
+}
 
 struct Seen {
   std::string name;
@@ -72,6 +84,8 @@ struct State {
   int logged_decile = 11;
 };
 
+std::atomic<float> g_reserved_bottom{0.0f};
+
 State& S() {
   static State s;
   return s;
@@ -90,22 +104,27 @@ struct Boss {
   uint32_t obj = 0;
   Seen e;
   bool visible = false;
+  int form = -1;
 };
 
-// Under the lock: the chapter's boss (largest max HP among objects with its codename) and
-// whether the bar shows: alive, fresh, and either already hurt or the local player is near it.
+// Under the lock: the chapter's boss and whether the bar shows. The boss is the earliest form
+// with a live object; among copies of that form (Ch6 has two x1dr00) the most damaged one.
+// The bar shows while it is alive, fresh, and either already hurt or the local player is near it.
 Boss PickLocked(State& s, Clock::time_point now) {
   Boss b;
   if (s.chapter < 1 || s.chapter > 11) return b;
-  const char* code = kBosses[s.chapter].code;
   for (const auto& [obj, e] : s.enemies) {
-    if (now - e.at > std::chrono::milliseconds(500) || e.name != code) continue;
-    if (!b.obj || e.max_hp > b.e.max_hp) {
+    if (now - e.at > std::chrono::milliseconds(500) || e.hp <= 0.0f) continue;
+    const int form = FormIndex(s.chapter, e.name);
+    if (form < 0) continue;
+    const float frac = e.hp / e.max_hp;
+    if (!b.obj || form < b.form || (form == b.form && frac < b.e.hp / b.e.max_hp)) {
       b.obj = obj;
       b.e = e;
+      b.form = form;
     }
   }
-  if (!b.obj || b.e.hp <= 0.0f) return b;
+  if (!b.obj) return b;
   const bool hurt = b.e.hp < b.e.max_hp - 0.01f;
   const bool near = s.have_player && now - s.player_at < std::chrono::milliseconds(1000) &&
                     std::fabs(s.px - b.e.x) < 900.0f && std::fabs(s.py - b.e.y) < 600.0f;
@@ -179,11 +198,14 @@ void OnEnemyUpdate(uint8_t* base, uint32_t obj, const std::string& name) {
   e.x = LoadF32(p + kPosOff);
   e.y = LoadF32(p + kPosOff + 4u);
   e.at = now;
-  if (name == kBosses[std::clamp(chapter, 0, 11)].code) MaybeLogLocked(s, PickLocked(s, now));
+  if (FormIndex(chapter, name) >= 0) MaybeLogLocked(s, PickLocked(s, now));
 }
+
+float ReservedBottom() { return g_reserved_bottom.load(std::memory_order_relaxed); }
 
 void Draw(ImGuiIO& io) {
   auto& s = S();
+  g_reserved_bottom.store(0.0f, std::memory_order_relaxed);
   const auto now = Clock::now();
   Boss b;
   bool numbers = true;
@@ -224,7 +246,8 @@ void Draw(ImGuiIO& io) {
       ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoSavedSettings |
       ImGuiWindowFlags_NoFocusOnAppearing | ImGuiWindowFlags_NoNav | ImGuiWindowFlags_NoInputs |
       ImGuiWindowFlags_NoBackground;
-  ImGui::SetNextWindowPos(ImVec2(io.DisplaySize.x * 0.5f, io.DisplaySize.y - 18.0f), ImGuiCond_Always,
+  constexpr float kBottomGap = 10.0f;
+  ImGui::SetNextWindowPos(ImVec2(io.DisplaySize.x * 0.5f, io.DisplaySize.y - kBottomGap), ImGuiCond_Always,
                           ImVec2(0.5f, 1.0f));
   ImGui::SetNextWindowSize(ImVec2(w + 16.0f, 0.0f), ImGuiCond_Always);
   ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(8.0f, 4.0f));
@@ -255,6 +278,8 @@ void Draw(ImGuiIO& io) {
     }
     dl->AddRect(ImVec2(p0.x - 1, p0.y - 1), ImVec2(p1.x + 1, p1.y + 1), IM_COL32(200, 170, 110, 200), 2.0f);
     ImGui::Dummy(ImVec2(w, bar_h + 2.0f));
+    // Notices (bottom centre) stack above the bar instead of covering it.
+    g_reserved_bottom.store(ImGui::GetWindowHeight() + kBottomGap + 4.0f, std::memory_order_relaxed);
   }
   ImGui::End();
   ImGui::PopStyleVar();
@@ -274,9 +299,11 @@ std::string DescribeForTest() {
   std::sort(big.begin(), big.end(), [](const auto& a, const auto& c) { return a.first > c.first; });
   std::string top;
   for (size_t i = 0; i < big.size() && i < 4; ++i) top += (i ? "; " : "") + big[i].second;
+  const int ch = std::clamp(s.chapter, 0, 11);
+  const char* code = ch >= 1 ? kBosses[ch].forms[0] : "none";
   return fmt::format("chapter={} boss_code={} tracked={} hp={:.0f} max={:.0f} visible={} player=({:.0f}, {:.0f}) "
                      "biggest=[{}]",
-                     s.chapter, kBosses[std::clamp(s.chapter, 0, 11)].code, b.obj ? b.e.name : "none",
+                     s.chapter, code, b.obj ? b.e.name : "none",
                      b.e.hp, b.e.max_hp, b.visible, s.px, s.py, top);
 }
 

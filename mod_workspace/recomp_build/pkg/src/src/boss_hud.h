@@ -28,6 +28,10 @@ void OnLocalPlayerPos(float x, float y);
 bool& Enabled();
 bool& ShowNumbers();
 
+// ImGui thread: height (px) the bar takes at the bottom centre this frame (0 when hidden), so
+// notices can sit above it.
+float ReservedBottom();
+
 // ImGui thread: draws the bar (bottom centre) when a boss is engaged.
 void Draw(ImGuiIO& io);
 
