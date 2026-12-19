@@ -2,6 +2,7 @@
   "mod_name": "Castlevania: Harmony of Despair - Custom Expansion Mod",
   "mod_version": "3.0.11",
   "changelog": [
+    "FIX (v3.0.12): Boss warps (F3, Boss Rush, the host's party warp) could land a character like Alucard with his feet in the floor, and the game then shoved him sideways out of the boss room. A warp now lifts the player just enough to clear the floor for their character and drops them onto the spot.",
     "FIX (v3.0.12): The Loot viewer showed every gold bag one size too big (a 100G bag read as 500G). Gold amounts now match what you actually pick up.",
     "CHANGE (v3.0.11): Charlotte's and Yoko's dive kicks (Down + Jump after a double jump) are always on. The F6 toggles are gone and the rules line no longer lists them.",
     "FIX (v3.0.11): Hard+ and Legend made some unique drops rarer than on plain Hard: Alucard's dark magic, subweapons and martial arts in boss and purple chests (Ch5 Legend boss chest: Cross, Soul Steal, Guardian Knuckle and Omnia Vanitas fell from 10% to 2.6%). No drop is ever rarer on Hard+ or Legend than on Hard now; only the mod's own additions shrink to fit. The +1/+2 gear still drops only on Hard+ and Legend.",

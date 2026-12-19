@@ -408,7 +408,8 @@ bool RunStep(size_t index, const Step& step) {
   if (act == "warp_boss") {
     const int ch = static_cast<int>(ArgNum(a, "chapter", harmony::stage_flow::CurrentStageChapter()));
     const bool outside = Arg<bool>(a, "outside_door", false);
-    if (!harmony::extras::TestBossWarp(ch, outside)) {
+    const float sink = static_cast<float>(ArgNum(a, "sink_px", 0.0));
+    if (!harmony::extras::TestBossWarp(ch, outside, sink)) {
       TEST_LOG("FAIL step {}: warp_boss chapter {} is invalid", index + 1, ch);
       return false;
     }
