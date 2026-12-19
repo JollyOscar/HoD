@@ -128,6 +128,14 @@ void MatchFindRequests(uint8_t* base, uint32_t obj, uint32_t vt) {
   std::lock_guard lock(g_find_mutex);
   bool pending = false;
   for (auto& r : g_find) {
+    if (r.found == 0 && r.vt == vt && !At(base, obj, r.pos_off, r.x, r.y)) {
+      static std::atomic<int> s_dbg{0};
+      if (s_dbg.fetch_add(1) < 20) {
+        REXLOG_INFO("[mod] Find: class {:#x} obj {:#x} has ({:.1f}, {:.1f}) at +{}, want ({:.1f}, {:.1f})",
+                    vt, obj, LoadF32(base, obj + r.pos_off), LoadF32(base, obj + r.pos_off + 4u),
+                    r.pos_off, r.x, r.y);
+      }
+    }
     if (r.found == 0 && r.vt == vt && At(base, obj, r.pos_off, r.x, r.y)) {
       r.found = obj;
       REXLOG_INFO("[mod] Found object {:#x} (class {:#x}) at ({:.0f}, {:.0f})", obj, vt, r.x, r.y);
@@ -188,6 +196,7 @@ uint32_t FindObject(uint32_t vt, uint32_t pos_off, float x, float y) {
     g_find_pending.store(true);
     return 0;
   }
+  REXLOG_INFO("[mod] Find request: class {:#x} at ({:.0f}, {:.0f}) +{}", vt, x, y, pos_off);
   g_find.push_back({vt, pos_off, x, y, 0});
   g_find_pending.store(true);
   return 0;
