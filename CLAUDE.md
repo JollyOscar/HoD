@@ -16,6 +16,12 @@ movement tech/glitches, drop/luck rules, and why tech gets harder above 60 FPS (
 ## Contributors (anyone who is not the repo owner, JollyOscar) — read first
 These rules override the owner-only "Working agreements" at the bottom. Paths like `E:\Games\HoD` and `C:\Users\Gamble\...`
 below are the owner's machine; on yours, apply the same rule to your own vanilla install and vanilla saves.
+- **Sync before you work (start of every session).** Run `git fetch origin`, then compare your checkout with `origin/main`
+  (`git log HEAD..origin/main --oneline`; version = `mod_workspace/mod_config.json` → `version`, compare with
+  `git show origin/main:mod_workspace/mod_config.json`). If `origin/main` is newer, `git pull --ff-only` on `main`, then rebase or merge
+  `main` into your branch before editing, and tell the user what changed. Never work from a stale copy. Re-fetch before opening a PR.
+- **Two update paths, don't confuse them.** The game's built-in auto-updater (stable install only) follows the latest *GitHub release*,
+  not `main`; sandbox builds never auto-update. Merging a PR into `main` does not ship to friends, only the owner's release does.
 - **Branch + pull request, never push to `main`.** Work on `<yourname>/<feature>`, push it, open a PR for JollyOscar to review.
 - **Never publish.** Do not run `publish_update.bat`, `publish_release.py`, promote, or `--rollback`, and never use `--allow-stable`.
   Friends' auto-updater follows the latest GitHub release, so only the owner ships.
