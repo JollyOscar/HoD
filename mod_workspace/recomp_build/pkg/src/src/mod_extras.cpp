@@ -602,6 +602,22 @@ struct ExtrasState {
   float warp_check_y = 0.0f;
   std::string warp_check_label;
   int warp_check_tries = 0;
+  // Settle: characters stand at different heights over their position (Alucard's feet reach
+  // ~25 px lower than Julius'), so a spot that is clear for one can put another's feet inside the
+  // floor, and the game then shoves him sideways out of the room. For a few frames after a mod
+  // warp, any sideways shove puts the player back kSettleStepPx higher, so they end up at the
+  // lowest height that is clear for their character and drop onto the floor from there.
+  bool pending_warp_settle = true;
+  bool settle_active = false;
+  float settle_x = 0.0f;
+  float settle_y = 0.0f;
+  float settle_lift = 0.0f;
+  int settle_quiet_frames = 0;
+  int settle_frames = 0;
+  std::string settle_label;
+  // Bot tests only (warp_boss sink_px): the local boss warp lands this many px lower, to stand
+  // in for a character whose feet reach further below its position than the bots' Julius.
+  float test_warp_sink = 0.0f;
   uint32_t warp_seq_id = 0;
   uint32_t last_recv_warp_seq = 0;
   int practice_warp_ch = 1;
@@ -1508,7 +1524,7 @@ void TriggerBossWarpInternal(int chapter, bool use_alt, bool broadcast_party) {
     std::lock_guard lock(E().mutex);
     E().pending_warp = true;
     E().pending_warp_x = wx;
-    E().pending_warp_y = wy;
+    E().pending_warp_y = wy + E().test_warp_sink;  // test only: 0 outside bot tests
     E().pending_warp_label = std::string(tgt.boss_name);
     if (broadcast_party && harmony::netplay::online::Connected() &&
         harmony::netplay::sessions::IsHosting()) {
@@ -2247,6 +2263,7 @@ void OnLocalPlayerTick(PPCContext& ctx, uint8_t* base, uint32_t game_player, uin
   float warp_x = 0.0f;
   float warp_y = 0.0f;
   std::string warp_lbl;
+  bool warp_settle = true;
   bool check_warp = false;
   int check_tries = 0;
   {
@@ -2361,6 +2378,8 @@ void OnLocalPlayerTick(PPCContext& ctx, uint8_t* base, uint32_t game_player, uin
       warp_x = E().pending_warp_x;
       warp_y = E().pending_warp_y;
       warp_lbl = E().pending_warp_label;
+      warp_settle = E().pending_warp_settle;
+      E().pending_warp_settle = true;
       if (!E().pending_warp_is_retry) E().warp_check_tries = 0;
       E().pending_warp_is_retry = false;
       E().warp_check_pending = true;
@@ -2487,48 +2506,96 @@ void OnLocalPlayerTick(PPCContext& ctx, uint8_t* base, uint32_t game_player, uin
     }
   }
 
-  // Execute Boss Practice Warp cleanly on game thread!
-  if (do_warp) {
-    if (auto* phys_ptr_p = mem->TranslateVirtual<const uint8_t*>(player_dll + 88u)) {
-      const uint32_t phys_obj = rex::memory::load_and_swap<uint32_t>(phys_ptr_p);
-      if (phys_obj) {
-        if (auto* x_p = mem->TranslateVirtual<uint8_t*>(phys_obj + 328u)) {
-          StoreGuestFloat(x_p, warp_x);
-        }
-        if (auto* y_p = mem->TranslateVirtual<uint8_t*>(phys_obj + 332u)) {
-          StoreGuestFloat(y_p, warp_y);
-        }
-        if (auto* vx_p = mem->TranslateVirtual<uint8_t*>(phys_obj + 336u)) {
-          StoreGuestFloat(vx_p, 0.0f);
-        }
-        if (auto* vy_p = mem->TranslateVirtual<uint8_t*>(phys_obj + 340u)) {
-          StoreGuestFloat(vy_p, 0.0f);
-        }
-      }
+  uint32_t phys_obj = 0;
+  if (auto* phys_ptr_p = mem->TranslateVirtual<const uint8_t*>(player_dll + 88u)) {
+    phys_obj = rex::memory::load_and_swap<uint32_t>(phys_ptr_p);
+  }
+  auto place_player = [&](float px, float py) {
+    if (phys_obj) {
+      if (auto* x_p = mem->TranslateVirtual<uint8_t*>(phys_obj + 328u)) StoreGuestFloat(x_p, px);
+      if (auto* y_p = mem->TranslateVirtual<uint8_t*>(phys_obj + 332u)) StoreGuestFloat(y_p, py);
+      if (auto* vx_p = mem->TranslateVirtual<uint8_t*>(phys_obj + 336u)) StoreGuestFloat(vx_p, 0.0f);
+      if (auto* vy_p = mem->TranslateVirtual<uint8_t*>(phys_obj + 340u)) StoreGuestFloat(vy_p, 0.0f);
     }
     if (auto* gp_pos = mem->TranslateVirtual<uint8_t*>(game_player + 2260u)) {
-      StoreGuestFloat(gp_pos + 0u, warp_x);
-      StoreGuestFloat(gp_pos + 4u, warp_y);
-      StoreGuestFloat(gp_pos + 8u, warp_x);
-      StoreGuestFloat(gp_pos + 12u, warp_y);
+      StoreGuestFloat(gp_pos + 0u, px);
+      StoreGuestFloat(gp_pos + 4u, py);
+      StoreGuestFloat(gp_pos + 8u, px);
+      StoreGuestFloat(gp_pos + 12u, py);
+    }
+  };
+
+  // Execute Boss Practice Warp cleanly on game thread!
+  if (do_warp) {
+    place_player(warp_x, warp_y);
+    {
+      std::lock_guard lock(E().mutex);
+      E().settle_active = warp_settle && phys_obj != 0;
+      E().settle_x = warp_x;
+      E().settle_y = warp_y;
+      E().settle_lift = 0.0f;
+      E().settle_quiet_frames = 0;
+      E().settle_frames = 0;
+      E().settle_label = warp_lbl;
     }
     REXLOG_INFO("[extras] Warped player to {} ({:.0f}, {:.0f})", warp_lbl, warp_x, warp_y);
     harmony::notice::Post("Warped to " + warp_lbl + "!", 3.0);
+  } else if (phys_obj) {
+    // Settle (see settle_active): a sideways shove right after the warp means the character's
+    // feet are inside the floor; put them back a little higher until the spot is clear.
+    constexpr float kSettleStepPx = 8.0f;
+    constexpr float kSettleMaxLiftPx = 64.0f;
+    constexpr float kSettleShovePx = 0.5f;
+    constexpr int kSettleQuietFrames = 8;
+    bool replace = false;
+    float rx = 0.0f, ry = 0.0f, lift = 0.0f;
+    std::string done_msg;
+    {
+      std::lock_guard lock(E().mutex);
+      if (E().settle_active) {
+        const auto* x_p = mem->TranslateVirtual<const uint8_t*>(phys_obj + 328u);
+        const float now_x = x_p ? LoadGuestFloat(x_p) : E().settle_x;
+        E().settle_frames++;
+        if (std::fabs(now_x - E().settle_x) > kSettleShovePx) {
+          E().settle_quiet_frames = 0;
+          if (E().settle_lift + kSettleStepPx > kSettleMaxLiftPx || E().settle_frames > 120) {
+            E().settle_active = false;
+            done_msg = fmt::format("shoved to x {:.0f} even {:.0f} px up, leaving it", now_x,
+                                   E().settle_lift);
+          } else {
+            E().settle_lift += kSettleStepPx;
+            replace = true;
+            rx = E().settle_x;
+            ry = E().settle_y - E().settle_lift;
+            lift = E().settle_lift;
+          }
+        } else if (++E().settle_quiet_frames >= kSettleQuietFrames) {
+          E().settle_active = false;
+          if (E().settle_lift > 0.0f) {
+            done_msg = fmt::format("clear {:.0f} px above the spot", E().settle_lift);
+          }
+        }
+        if (!done_msg.empty()) done_msg = E().settle_label + ": " + done_msg;
+      }
+    }
+    if (replace) place_player(rx, ry);
+    if (!done_msg.empty()) {
+      REXLOG_INFO("[extras] Warp settle {}", done_msg);
+    } else if (replace && lift == kSettleStepPx) {
+      REXLOG_INFO("[extras] Warp settle: shoved sideways, lifting");
+    }
   }
 
   if (check_warp) {
     float now_x = 0.0f, now_y = 0.0f;
     bool have_pos = false;
-    if (auto* phys_ptr_p = mem->TranslateVirtual<const uint8_t*>(player_dll + 88u)) {
-      const uint32_t phys_obj = rex::memory::load_and_swap<uint32_t>(phys_ptr_p);
-      if (phys_obj) {
-        auto* x_p = mem->TranslateVirtual<const uint8_t*>(phys_obj + 328u);
-        auto* y_p = mem->TranslateVirtual<const uint8_t*>(phys_obj + 332u);
-        if (x_p && y_p) {
-          now_x = LoadGuestFloat(x_p);
-          now_y = LoadGuestFloat(y_p);
-          have_pos = true;
-        }
+    if (phys_obj) {
+      auto* x_p = mem->TranslateVirtual<const uint8_t*>(phys_obj + 328u);
+      auto* y_p = mem->TranslateVirtual<const uint8_t*>(phys_obj + 332u);
+      if (x_p && y_p) {
+        now_x = LoadGuestFloat(x_p);
+        now_y = LoadGuestFloat(y_p);
+        have_pos = true;
       }
     }
     if (have_pos) {
@@ -3906,10 +3973,15 @@ void TestRequestWarp(float x, float y, const std::string& label) {
   E().pending_warp_x = x;
   E().pending_warp_y = y;
   E().pending_warp_label = label;
+  E().pending_warp_settle = false;  // raw test warps land exactly where asked
 }
 
-bool TestBossWarp(int chapter, bool outside_door) {
+bool TestBossWarp(int chapter, bool outside_door, float sink_px) {
   if (chapter < 1 || chapter > 11) return false;
+  {
+    std::lock_guard lock(E().mutex);
+    E().test_warp_sink = sink_px;
+  }
   TriggerBossWarpInternal(chapter, outside_door, !harmony::stage_flow::CurrentStageIsSolo());
   return true;
 }

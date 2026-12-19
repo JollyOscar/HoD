@@ -1179,7 +1179,8 @@ def warp_spots_steps(i: int, role: str, args: argparse.Namespace) -> list[dict]:
         for side in ("inside", "outside"):
             steps.append({"do": "mark", "name": f"warp_ch{ch}_{side}"})
             if role == "host":
-                steps.append({"do": "warp_boss", "chapter": ch, "outside_door": side == "outside"})
+                steps.append({"do": "warp_boss", "chapter": ch, "outside_door": side == "outside",
+                              "sink_px": args.sink_px})
             # Ch2 pulls the door lever first and warps ~2 s later.
             steps += [{"do": "wait", "ms": 7000 if ch == 2 else 4000},
                       {"do": "state"},
@@ -1249,6 +1250,8 @@ def warp_spots_check(logs: dict[str, str], args: argparse.Namespace) -> list[tup
                     continue
                 label, _, _, tx, ty, _ = checks[-1]
                 tx, ty = int(tx), int(ty)
+                if name == "bot1":  # --sink-px lowers only the host's own warp target
+                    ty -= args.sink_px
                 want = table[ch][0 if side == "inside" else 1]
                 if (tx, ty) != want:
                     results.append((False, f"{name}: Ch{ch} {side} ({label}): warped to ({tx},{ty}), "
@@ -1536,6 +1539,9 @@ def main() -> int:
                        help="boss_hp_bar / warp_spots: chapters to visit, e.g. 1-11 or 1,3,7")
         p.add_argument("--warp-after-ms", type=int, default=5000,
                        help="warp_spots: wait this long after the player appears before the first warp")
+        p.add_argument("--sink-px", type=int, default=0,
+                       help="warp_spots: the host's boss warps land this many px lower, like a "
+                            "character whose feet reach further down than the bots' (Alucard ~25)")
         p.add_argument("--next-form", dest="next_form_chapters", type=lambda v: parse_chapters(v),
                        default=[], help="boss_hp_bar: chapters (6) where the bots also beat the first form")
         p.add_argument("--fight-ms", type=int, default=60000,

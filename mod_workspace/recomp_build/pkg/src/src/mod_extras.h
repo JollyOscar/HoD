@@ -91,7 +91,7 @@ void WarpToBossHotkey();
 // F6 buttons: a local warp to (x, y), the party boss warp, and the Boss Rush start button.
 void TestAdjustHp(float delta);
 void TestRequestWarp(float x, float y, const std::string& label);
-bool TestBossWarp(int chapter, bool outside_door);
+bool TestBossWarp(int chapter, bool outside_door, float sink_px = 0.0f);
 bool TestStartBossRush(int start_ch, int end_ch, int tier_mode);
 // Last local player position; false when not in a stage (or older than 1 s).
 bool TestLocalPlayerPos(float* x, float* y);
