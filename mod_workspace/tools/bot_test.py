@@ -51,6 +51,12 @@ Script steps (TOML [[step]] tables, `do = "<action>"`), see src/testbot.cpp:
   kill_boss                                    force this client's boss chest out of idle
   warp_boss_chest [dx dy state timeout_ms]     warp to the boss chest once it settled (state>=5)
   hp delta | tier n | return_lobby | restart_stage | follow path
+  boss_bar [label]                             log the boss HP bar state (tracked boss, HP, visible)
+  fight_boss [timeout_ms until=hurt|next_form|form form=N]  attack the tracked enemy until the
+                                               bar's boss is hurt / at form N
+  boss_hp_set [hp=1]                           cheat: the bar's boss (current form) drops to hp
+  dump_enemies [label name len follow]         log enemy objects as hex (RE probe)
+  track_enemy name | warp_enemy [dx dy]        follow one enemy's live position, warp next to it
 
 Limits: all bots share one PC and loopback, so real internet latency/loss is not tested;
 --delay-ms adds a fixed one-way delay to every packet (bots are forced onto the server relay).
@@ -971,6 +977,191 @@ def boss_rush_check(logs: dict[str, str], args: argparse.Namespace) -> list[tupl
     return results
 
 
+def boss_hp_probe_steps(i: int, role: str, args: argparse.Namespace) -> list[dict]:
+    """RE probe for the boss HP bar: both bots go to Ch1's boss (fafni), dump it (0x1000 bytes and
+    0x200 behind every pointer it holds) before the fight and after each round of attacks. Both
+    bots warp next to the boss's live position and attack it from alternating sides."""
+    boss = "fafni"
+    dump = {"do": "dump_enemies", "name": boss, "len": 0x1000, "follow": True}
+
+    def attack_round() -> list[dict]:
+        out = []
+        for _ in range(8):
+            out += [{"do": "warp_enemy", "dx": -40, "dy": -48},
+                    {"do": "stick", "x": 1, "y": 0, "ms": 80},
+                    {"do": "press", "button": "X", "ms": 80, "gap_ms": 200, "count": 5},
+                    {"do": "warp_enemy", "dx": 40, "dy": -48},
+                    {"do": "stick", "x": -1, "y": 0, "ms": 80},
+                    {"do": "press", "button": "X", "ms": 80, "gap_ms": 200, "count": 5}]
+        return out
+
+    steps = into_room(role, args.bots)
+    if role == "host":
+        steps += [{"do": "wait", "ms": 2000},
+                  {"do": "launch", "chapter": 1, "hard": False}]
+    steps += [{"do": "wait_for", "state": "in_stage", "timeout_ms": 180000},
+              {"do": "wait_for", "state": "player", "timeout_ms": 60000},
+              {"do": "track_enemy", "name": boss},
+              {"do": "wait", "ms": 3000},
+              {**dump, "label": "stage_start"},
+              {"do": "warp_boss", "chapter": 1},
+              {"do": "wait", "ms": 4000},
+              {"do": "sync", "name": "in_boss_room"},
+              {**dump, "label": "before_hits"},
+              {"do": "sync", "name": "dump0"}]
+    for r in (1, 2, 3):
+        steps += attack_round()
+        steps += [{"do": "sync", "name": f"hits{r}", "timeout_ms": 120000},
+                  {"do": "wait", "ms": 500},
+                  {**dump, "label": f"after_hits{r}"},
+                  {"do": "state"},
+                  {"do": "sync", "name": f"dump{r}"}]
+    steps += [{"do": "sync", "name": "end", "timeout_ms": 60000}]
+    return steps
+
+
+def boss_hp_probe_check(logs: dict[str, str], args: argparse.Namespace) -> list[tuple[bool, str]]:
+    results = []
+    for name, text in logs.items():
+        dumps = re.findall(r"\[test\] enemy dump (\d+) ", text)
+        seqs = sorted(set(dumps))
+        results.append((len(seqs) >= 3, f"{name}: {len(dumps)} enemy dump line(s) in {len(seqs)} dump(s); "
+                                        f"analyse with tools/re/enemy_hp_diff.py"))
+    return results
+
+
+BOSS_CODE = {1: "fafni", 2: "puppet", 3: "last", 4: "brau", 5: "death", 6: "x1dr00",
+             7: "asyu", 8: "DLL_Region", 9: "DLL_PsBeel", 10: "DLL_FcDracula",
+             11: "DLL_Ryukotsu"}  # same table as stage_map.py and src/boss_hud.cpp
+
+
+def parse_chapters(spec: str) -> list[int]:
+    out = []
+    for part in spec.split(","):
+        if "-" in part:
+            a, b = part.split("-")
+            out += list(range(int(a), int(b) + 1))
+        elif part.strip():
+            out.append(int(part))
+    return [c for c in out if 1 <= c <= 11]
+
+
+def boss_attack_round(cycles: int) -> list[dict]:
+    out = []
+    for _ in range(cycles):
+        out += [{"do": "warp_enemy", "dx": -40, "dy": -48},
+                {"do": "stick", "x": 1, "y": 0, "ms": 80},
+                {"do": "press", "button": "X", "ms": 80, "gap_ms": 200, "count": 5},
+                {"do": "warp_enemy", "dx": 40, "dy": -48},
+                {"do": "stick", "x": -1, "y": 0, "ms": 80},
+                {"do": "press", "button": "X", "ms": 80, "gap_ms": 200, "count": 5}]
+    return out
+
+
+def boss_hp_bar_steps(i: int, role: str, args: argparse.Namespace) -> list[dict]:
+    """For every chapter in --chapters (default 1-11): the host launches it, every bot logs the
+    boss bar state at the stage start, next to the boss, and after attacking it, then the host
+    returns the party to the lobby for the next chapter."""
+    steps = into_room(role, args.bots)
+    for c in parse_chapters(args.chapters):
+        if role == "host":
+            steps += [{"do": "wait", "ms": 2000},
+                      {"do": "launch", "chapter": c, "hard": False}]
+        # Loads get slow while several rooms share the PC (162 s seen with 4 rooms).
+        steps += [{"do": "wait_for", "state": "chapter", "n": c, "timeout_ms": 360000},
+                  {"do": "wait_for", "state": "player", "timeout_ms": 120000},
+                  {"do": "track_enemy", "name": BOSS_CODE[c]},
+                  {"do": "wait", "ms": 3000},
+                  {"do": "boss_bar", "label": f"ch{c}_start"},
+                  {"do": "sync", "name": f"ch{c}_start", "timeout_ms": 120000},
+                  {"do": "warp_boss", "chapter": c},
+                  {"do": "wait", "ms": 5000},
+                  {"do": "sync", "name": f"ch{c}_room", "timeout_ms": 120000},
+                  {"do": "boss_bar", "label": f"ch{c}_near"}]
+        # Fight through the boss's intro (Dracula talks, R. The Count and Legion start out of reach)
+        # until it takes damage, then a few more swings.
+        steps += [{"do": "fight_boss", "timeout_ms": args.fight_ms}]
+        if c in args.next_form_chapters:
+            # Multi-form boss: fight on until the next form takes over, and log the bar there.
+            # Cheat (test only): the first form drops to 1 HP so the next hit ends it.
+            steps += [{"do": "boss_bar", "label": f"ch{c}_form1"},
+                      {"do": "boss_hp_set", "hp": 1},
+                      {"do": "fight_boss", "until": "form", "form": 1, "timeout_ms": args.fight_ms * 3},
+                      {"do": "wait", "ms": 1500},
+                      {"do": "boss_bar", "label": f"ch{c}_form2"},
+                      {"do": "fight_boss", "until": "hurt", "timeout_ms": args.fight_ms},
+                      {"do": "boss_hp_set", "hp": 1},
+                      {"do": "fight_boss", "until": "form", "form": 2, "timeout_ms": args.fight_ms * 3},
+                      {"do": "wait", "ms": 1500},
+                      {"do": "boss_bar", "label": f"ch{c}_form3"}]
+        steps += boss_attack_round(2)
+        steps += [{"do": "wait", "ms": 500},
+                  {"do": "boss_bar", "label": f"ch{c}_hit"},
+                  {"do": "sync", "name": f"ch{c}_done", "timeout_ms": 120000}]
+        if role == "host":
+            steps.append({"do": "return_lobby"})
+        steps += [{"do": "wait_for", "state": "host_lobby" if role == "host" else "guest_lobby",
+                   "timeout_ms": 120000},
+                  {"do": "wait", "ms": 4000},
+                  {"do": "sync", "name": f"ch{c}_lobby", "timeout_ms": 120000}]
+    steps += [{"do": "state"}, {"do": "sync", "name": "end", "timeout_ms": 60000}]
+    return steps
+
+
+BOSS_BAR = re.compile(r"\[test\] boss_bar ch(\d+)_(start|near|hit|form1|form2|form3): chapter=(\d+) boss_code=(\S+) "
+                      r"form=-?\d+ tracked=(\S+) hp=(-?\d+) max=(-?\d+) visible=(true|false)")
+
+
+# Ch8 Legion's core sits inside its shell of corpses, so the bots may not reach it; its HP drop
+# is reported but not required. Ch6 Dracula and Ch10 R. The Count only have an intro (immune while
+# talking), which fight_boss waits out.
+BOSS_NO_QUICK_DAMAGE = {8}
+
+
+def boss_hp_bar_check(logs: dict[str, str], args: argparse.Namespace) -> list[tuple[bool, str]]:
+    results = []
+    hit_hp: dict[int, dict[str, tuple[int, int]]] = {}
+    for name, text in logs.items():
+        rows = {(int(m.group(1)), m.group(2)): m for m in BOSS_BAR.finditer(text)}
+        for c in parse_chapters(args.chapters):
+            near, hit = rows.get((c, "near")), rows.get((c, "hit"))
+            if not near or not hit:
+                results.append((False, f"{name}: Ch{c}: boss_bar lines missing"))
+                continue
+            ok_near = near.group(5) == BOSS_CODE[c] and near.group(8) == "true" and int(near.group(7)) > 0
+            results.append((ok_near, f"{name}: Ch{c} next to the boss: tracked {near.group(5)} "
+                                     f"{near.group(6)}/{near.group(7)} visible={near.group(8)}; "
+                                     f"want {BOSS_CODE[c]}, visible"))
+            hp, mx = int(hit.group(6)), int(hit.group(7))
+            dropped = 0 <= hp < mx
+            if c in BOSS_NO_QUICK_DAMAGE:
+                results.append((hit.group(5) == BOSS_CODE[c] or hit.group(5) in ("x1dr01", "DRA3"),
+                                f"{name}: Ch{c} after attacks: {hit.group(5)} {hp}/{mx} visible={hit.group(8)} "
+                                f"(info: this boss can't be hurt this early, HP drop not required)"))
+            elif c in args.next_form_chapters:
+                for label, want in (("form2", "x1dr01"), ("form3", "DRA3")):
+                    f = rows.get((c, label))
+                    ok = bool(f) and f.group(5) == want and f.group(8) == "true"
+                    results.append((ok, f"{name}: Ch{c} {label}: bar tracks {f.group(5) if f else '?'} "
+                                        f"{f.group(6) if f else '?'}/{f.group(7) if f else '?'} "
+                                        f"visible={f.group(8) if f else '?'}; want {want}, visible"))
+            else:
+                # A hurt boss that is still alive must have its bar showing.
+                visible_ok = hit.group(8) == "true" or hp <= 0
+                results.append((hit.group(5) == BOSS_CODE[c] and dropped and visible_ok,
+                                f"{name}: Ch{c} after attacks: {hp}/{mx} visible={hit.group(8)}; "
+                                f"want HP below max, bar visible"))
+            hit_hp.setdefault(c, {})[name] = (hp, mx)
+            start = rows.get((c, "start"))
+            if start:
+                results.append((start.group(8) == "false",
+                                f"{name}: Ch{c} at the stage start: visible={start.group(8)}; want hidden"))
+    for c, per in sorted(hit_hp.items()):
+        maxes = {mx for _, mx in per.values()}
+        results.append((len(maxes) == 1, f"Ch{c}: max HP per bot {sorted(maxes)}; want the same on every bot"))
+    return results
+
+
 def warp_spots_steps(i: int, role: str, args: argparse.Namespace) -> list[dict]:
     """For each chapter in --chapters, the host starts it, then boss-warps the party inside the
     arena and to the spot outside the door (the F3 / Boss Rush warp; guests get it as the host's
@@ -1119,6 +1310,19 @@ SCENARIOS = {
         2, chest_colours_steps, chest_colours_check,
         mod_settings={"god_mode": True, "chest_dupe_mode": 1, "selected_tier": 0,
                       "free_play_unlock_all": True}),
+    "boss_hp_probe": Scenario(
+        "boss_hp_probe", "RE probe (no PASS criteria beyond dumps taken): both bots dump Ch1's boss "
+                         "before and after attacking it next to its live position, for finding the "
+                         "boss HP field with tools/re/enemy_hp_diff.py",
+        2, boss_hp_probe_steps, boss_hp_probe_check,
+        mod_settings={"god_mode": True, "selected_tier": 0, "free_play_unlock_all": True}),
+    "boss_hp_bar": Scenario(
+        "boss_hp_bar", "for every chapter in --chapters (default 1-11) the bots fight the boss for a "
+                       "few seconds; checks the boss HP bar tracks the right boss, shows next to it and "
+                       "drops when it is hit, with the same max HP on every bot",
+        2, boss_hp_bar_steps, boss_hp_bar_check, timeout_s=7200,
+        mod_settings={"god_mode": True, "selected_tier": 0, "free_play_unlock_all": True},
+        extras_settings={"boss_hp_bar": True}),
     "boss_rush": Scenario(
         "boss_rush", "host starts Boss Rush (Hard by default) from the lobby; checks the guest "
                      "loads the same chapter and difficulty",
@@ -1331,6 +1535,17 @@ def main() -> int:
         p.add_argument("--dupe-mode", type=int, choices=(1, 2), default=1,
                        help="chest_dupe_mode for chest scenarios: 1 Classic 500 ms, 2 Generous 1000 ms")
         p.add_argument("--rush-chapter", type=int, default=1)
+        p.add_argument("--chapters", default="1-11",
+                       help="boss_hp_bar / warp_spots: chapters to visit, e.g. 1-11 or 1,3,7")
+        p.add_argument("--warp-after-ms", type=int, default=5000,
+                       help="warp_spots: wait this long after the player appears before the first warp")
+        p.add_argument("--sink-px", type=int, default=0,
+                       help="warp_spots: the host's boss warps land this many px lower, like a "
+                            "character whose feet reach further down than the bots' (Alucard ~25)")
+        p.add_argument("--next-form", dest="next_form_chapters", type=lambda v: parse_chapters(v),
+                       default=[], help="boss_hp_bar: chapters (6) where the bots also beat the first form")
+        p.add_argument("--fight-ms", type=int, default=60000,
+                       help="boss_hp_bar: how long the bots attack a boss before giving up")
         p.add_argument("--rush-tier", type=int, choices=(0, 1, 2, 3), default=1)
         p.add_argument("--tier", type=int, choices=(1, 2), default=1,
                        help="hard_plus: tier the host picks, 1 Hard+ / 2 Legend")
@@ -1340,13 +1555,6 @@ def main() -> int:
                        help="boss_chest: guest's RT press after the host's, ms")
         p.add_argument("--delay-ms", type=int, default=0,
                        help="one-way delay on every relayed packet (forces relay)")
-        p.add_argument("--chapters", default="1-11",
-                       help="warp_spots: chapters to visit, e.g. 1-11 or 1,3,7")
-        p.add_argument("--sink-px", type=int, default=0,
-                       help="warp_spots: the host's boss warps land this many px lower, like a "
-                            "character whose feet reach further down than the bots' (Alucard ~25)")
-        p.add_argument("--warp-after-ms", type=int, default=5000,
-                       help="warp_spots: wait this long after the player appears before the first warp")
 
     p_run = sub.add_parser("run", help="run a scenario", parents=[room_opts])
     p_run.add_argument("scenario", choices=sorted(SCENARIOS))

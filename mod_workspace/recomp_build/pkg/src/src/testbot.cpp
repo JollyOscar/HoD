@@ -26,6 +26,7 @@
 #include "mod_extras.h"
 #include "mod_tiers.h"
 #include "enemy_speed.h"
+#include "boss_hud.h"
 #include "netplay/online.h"
 #include "netplay/sessions.h"
 #include "stage_flow.h"
@@ -463,6 +464,93 @@ bool RunStep(size_t index, const Step& step) {
                                   static_cast<float>(ArgNum(a, "r", 24.0)));
     TEST_LOG("scan armed");
     return SleepMs(200);
+  }
+  if (act == "dump_enemies") {
+    harmony::world::DebugDumpEnemies(Arg<std::string>(a, "name", ""),
+                                      static_cast<uint32_t>(ArgNum(a, "len", 0x800)),
+                                      Arg<bool>(a, "follow", false));
+    TEST_LOG("dump_enemies armed {} t={}", Arg<std::string>(a, "label", ""), WallMs());
+    return SleepMs(300);
+  }
+  if (act == "boss_bar") {
+    TEST_LOG("boss_bar {}: {}", Arg<std::string>(a, "label", ""), harmony::boss_hud::DescribeForTest());
+    return true;
+  }
+  if (act == "boss_hp_set") {
+    // Cheat for tests: the bar's boss (current form) drops to `hp` (default 1) on its next update.
+    harmony::boss_hud::TestSetBossHp(static_cast<float>(ArgNum(a, "hp", 1.0)));
+    TEST_LOG("boss_hp_set {}", ArgNum(a, "hp", 1.0));
+    return SleepMs(200);
+  }
+  if (act == "fight_boss") {
+    // Warps next to the bar's boss (or the track_enemy target) from alternating sides and attacks
+    // until the boss HP bar's boss has taken damage, so boss intros (Dracula talking, Legion's
+    // shell) are fought through. Never fails the script: the result is logged.
+    const int64_t timeout = static_cast<int64_t>(ArgNum(a, "timeout_ms", 60000));
+    const int64_t start = WallMs();
+    int side = 0;
+    int tries = 0;
+    uint16_t x_bit = 0;
+    bool no_lt = false, no_rt = false;
+    ParseButtons("X", &x_bit, &no_lt, &no_rt);
+    // until = "hurt" (default) or "next_form" (keep fighting until a multi-form boss changes form).
+    // until="form" with form=N: keep fighting until the bar's boss is form N (0-based) or later.
+    const std::string until = Arg<std::string>(a, "until", "hurt");
+    const bool next_form = until == "next_form" || until == "form";
+    const int want_form = until == "form" ? static_cast<int>(ArgNum(a, "form", 1)) : 1;
+    auto done = [&] {
+      return next_form ? harmony::boss_hud::TestBossForm() >= want_form : harmony::boss_hud::TestBossHurt();
+    };
+    while (!done() && WallMs() - start < timeout) {
+      float x = 0.0f, y = 0.0f;
+      // The bar's boss (follows multi-form bosses), else the track_enemy target.
+      if (harmony::boss_hud::TestBossPos(&x, &y) || harmony::world::DebugTrackedEnemyPos(&x, &y)) {
+        const float dx = side ? 40.0f : -40.0f;
+        // Land above the boss's reference point and drop: a warp that ends inside the floor or a
+        // wall gets pushed sideways by the game until the player is clear, away from the boss.
+        // No single height works everywhere (Ch1 has a ledge above Gergoth, Ch8 lands below
+        // Legion), so every 2 tries without damage the landing height cycles: above, level, below.
+        static constexpr float kHeights[3] = {-48.0f, 0.0f, 40.0f};
+        const float dy = kHeights[(tries / 2) % 3];
+        harmony::extras::TestRequestWarp(x + dx, y + dy, "enemy");
+      }
+      if (!SleepMs(150)) return false;
+      g_lx = side ? -32767 : 32767;
+      if (!SleepMs(80)) return false;
+      g_lx = 0;
+      for (int k = 0; k < 5; ++k) {
+        SetPressed(x_bit, false, false, true);
+        if (!SleepMs(80)) return false;
+        SetPressed(x_bit, false, false, false);
+        if (!SleepMs(200)) return false;
+      }
+      side ^= 1;
+      ++tries;
+    }
+    TEST_LOG("fight_boss {} {} after {} ms", next_form ? "next_form" : "hurt", done() ? "reached" : "NOT reached",
+             WallMs() - start);
+    return true;
+  }
+  if (act == "track_enemy") {
+    harmony::world::DebugTrackEnemy(Arg<std::string>(a, "name", ""));
+    TEST_LOG("track_enemy {}", Arg<std::string>(a, "name", ""));
+    return true;
+  }
+  if (act == "warp_enemy") {
+    // Warps next to the tracked enemy's live position (track_enemy first).
+    float x = 0.0f, y = 0.0f;
+    for (int i = 0; i < 40 && !harmony::world::DebugTrackedEnemyPos(&x, &y); ++i) {
+      if (!SleepMs(50)) return false;
+    }
+    if (!harmony::world::DebugTrackedEnemyPos(&x, &y)) {
+      TEST_LOG("warp_enemy: tracked enemy not seen");
+      return true;
+    }
+    const float tx = x + static_cast<float>(ArgNum(a, "dx", -40.0));
+    const float ty = y + static_cast<float>(ArgNum(a, "dy", 0.0));
+    harmony::extras::TestRequestWarp(tx, ty, "enemy");
+    TEST_LOG("warp_enemy enemy at ({:.0f}, {:.0f}) -> ({:.0f}, {:.0f})", x, y, tx, ty);
+    return SleepMs(150);
   }
   if (act == "probe") {
     // Dumps the gimmick at (x, y): words +220..+340 of the object.
