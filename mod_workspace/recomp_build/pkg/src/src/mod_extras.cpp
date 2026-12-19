@@ -57,6 +57,7 @@
 #include "netplay/sessions.h"
 #include "notice.h"
 #include "enemy_speed.h"
+#include "boss_hud.h"
 #include "stage_flow.h"
 #include "testbot.h"
 
@@ -1190,6 +1191,8 @@ void SaveExtrasConfigLocked(const ExtrasState& s) {
   out << "palettes_sync_enabled = " << (s.palettes_sync_enabled ? "true" : "false") << "\n";
   out << "rush_auto_warp = " << (s.rush.auto_warp ? "true" : "false") << "\n";
   out << "rush_auto_advance = " << (s.rush.auto_advance ? "true" : "false") << "\n";
+  out << "boss_hp_bar = " << (harmony::boss_hud::Enabled() ? "true" : "false") << "\n";
+  out << "boss_hp_numbers = " << (harmony::boss_hud::ShowNumbers() ? "true" : "false") << "\n";
   out << "rush_warp_into_arena = " << (s.rush.warp_into_arena ? "true" : "false") << "\n";
 
   out << "\n[boss_rush_pbs]\n";
@@ -1236,6 +1239,8 @@ void LoadExtrasConfigLocked(ExtrasState& s) {
     if (!in) return;
     auto tbl = toml::parse(in, PathToUtf8Safe(s.extras_toml_path));
     if (auto v = tbl["loot_feed_enabled"].value<bool>()) s.loot_feed_enabled = *v;
+    if (auto v = tbl["boss_hp_bar"].value<bool>()) harmony::boss_hud::Enabled() = *v;
+    if (auto v = tbl["boss_hp_numbers"].value<bool>()) harmony::boss_hud::ShowNumbers() = *v;
     if (auto v = tbl["loot_feed_min_rarity"].value<int64_t>()) {
       s.loot_feed_min_rarity = static_cast<int>(std::clamp<int64_t>(*v, 1, 5));
     }
@@ -1877,6 +1882,9 @@ class ExtrasHudDialog final : public rex::ui::ImGuiDialog {
       ImGui::PopStyleVar(3);
       ImGui::PopStyleColor();
     }
+
+    // Boss HP bar (bottom centre, local only).
+    harmony::boss_hud::Draw(io);
   }
 };
 
@@ -2164,6 +2172,9 @@ void OnLocalPlayerTick(PPCContext& ctx, uint8_t* base, uint32_t game_player, uin
   auto* mem = REX_KERNEL_MEMORY();
   if (!mem || !game_player || !player_dll) return;
   if (!std::isfinite(dt) || dt < 0.0f || dt > 0.5f) dt = 1.0f / 60.0f;
+  if (auto* gp_pos = mem->TranslateVirtual<const uint8_t*>(game_player + 2260u)) {
+    harmony::boss_hud::OnLocalPlayerPos(LoadGuestFloat(gp_pos + 0u), LoadGuestFloat(gp_pos + 4u));
+  }
   if (harmony::testbot::Active()) {
     g_test_local_player.store(game_player, std::memory_order_relaxed);
     if (auto* gp_pos = mem->TranslateVirtual<const uint8_t*>(game_player + 2260u)) {
@@ -3621,6 +3632,16 @@ void BossRushTab::Draw() {
   const bool hosting = harmony::netplay::sessions::IsHosting();
   const bool is_guest = !solo && !hosting && harmony::netplay::online::Connected();
   const int active_ch = harmony::stage_flow::CurrentStageChapter();
+
+  // ---- Section 0: Boss HP Bar (local only) ----
+  if (ImGui::CollapsingHeader("Boss HP Bar", ImGuiTreeNodeFlags_DefaultOpen)) {
+    std::lock_guard lock(E().mutex);
+    bool dirty = ImGui::Checkbox("Show boss HP bar", &harmony::boss_hud::Enabled());
+    ImGui::SameLine();
+    dirty |= ImGui::Checkbox("Show HP numbers", &harmony::boss_hud::ShowNumbers());
+    ImGui::TextDisabled("Appears near the boss or once it is hit. Only on your screen; nothing is sent to the party.");
+    if (dirty) SaveExtrasConfigLocked(E());
+  }
 
   // ---- Section 1: Boss Practice Warp ----
   if (ImGui::CollapsingHeader("Boss Practice Warp (Solo & Co-op)", ImGuiTreeNodeFlags_DefaultOpen)) {

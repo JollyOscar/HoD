@@ -26,6 +26,7 @@
 #include "mod_extras.h"
 #include "mod_tiers.h"
 #include "enemy_speed.h"
+#include "boss_hud.h"
 #include "netplay/online.h"
 #include "netplay/sessions.h"
 #include "stage_flow.h"
@@ -469,6 +470,10 @@ bool RunStep(size_t index, const Step& step) {
                                       Arg<bool>(a, "follow", false));
     TEST_LOG("dump_enemies armed {} t={}", Arg<std::string>(a, "label", ""), WallMs());
     return SleepMs(300);
+  }
+  if (act == "boss_bar") {
+    TEST_LOG("boss_bar {}: {}", Arg<std::string>(a, "label", ""), harmony::boss_hud::DescribeForTest());
+    return true;
   }
   if (act == "track_enemy") {
     harmony::world::DebugTrackEnemy(Arg<std::string>(a, "name", ""));

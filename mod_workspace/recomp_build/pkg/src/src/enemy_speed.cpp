@@ -29,6 +29,7 @@
 #include <rex/logging.h>
 
 #include "enemy_speed.h"
+#include "boss_hud.h"
 #include "mod_tiers.h"
 
 namespace {
@@ -215,6 +216,27 @@ void DumpEnemy(uint8_t* base, uint32_t obj, uint32_t vt, int seq) {
   }
 }
 
+// Codename per enemy object for the boss HP bar, re-validated only when its record pointer
+// changes (objects are reused), so the per-frame cost is one map lookup.
+struct NameCache {
+  uint32_t rec = 0;
+  std::string name;
+};
+std::unordered_map<uint32_t, NameCache> g_names;  // game thread only
+
+const std::string* CachedEnemyName(uint8_t* base, uint32_t obj) {
+  if (obj == 0 || obj >= 0xA0000000u) return nullptr;
+  const uint32_t rec = __builtin_bswap32(*reinterpret_cast<const uint32_t*>(base + obj + kEnemyParamPtrOff));
+  auto& c = g_names[obj];
+  if (c.rec != rec) {
+    c.rec = rec;
+    c.name.clear();
+    if (!EnemyName(base, obj, &c.name)) c.name.clear();
+  }
+  if (g_names.size() > 4096) g_names.clear();
+  return c.name.empty() ? nullptr : &c.name;
+}
+
 void TrackEnemy(uint8_t* base, uint32_t obj) {
   std::string name;
   if (!EnemyName(base, obj, &name)) return;
@@ -300,6 +322,7 @@ REX_HOOK_RAW(sub_825BEF78) {
   const float speed = harmony::mod_tiers::TierEnemySpeed();
   bool scan = false;
   if (g_scan_armed.load(std::memory_order_relaxed) > 0) scan = g_scan_armed.fetch_sub(1) > 0;
+  const bool boss_hp = harmony::boss_hud::Wanted();
   const bool dump = g_dump_armed.load(std::memory_order_relaxed) > 0 && g_dump_armed.exchange(0) > 0;
   const int dump_seq = g_dump_seq.load(std::memory_order_relaxed);
   ctx.r12.u64 = ctx.lr;
@@ -364,6 +387,11 @@ loc_825BF008:
   if (g_find_pending.load(std::memory_order_relaxed)) MatchFindRequests(base, ctx.r3.u32, ctx.r11.u32);
   if (scan && Readable(base + ctx.r3.u32, 0x600)) ScanObject(base, ctx.r3.u32, ctx.r11.u32);
   if (dump && IsEnemy(base, ctx.r3.u32, ctx.r11.u32)) DumpEnemy(base, ctx.r3.u32, ctx.r11.u32, dump_seq);
+  if (boss_hp && IsEnemy(base, ctx.r3.u32, ctx.r11.u32)) {
+    if (const std::string* name = CachedEnemyName(base, ctx.r3.u32)) {
+      harmony::boss_hud::OnEnemyUpdate(base, ctx.r3.u32, *name);
+    }
+  }
   if (g_tracking.load(std::memory_order_relaxed) && IsEnemy(base, ctx.r3.u32, ctx.r11.u32)) {
     TrackEnemy(base, ctx.r3.u32);
   }

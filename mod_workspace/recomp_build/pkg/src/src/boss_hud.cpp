@@ -1,0 +1,283 @@
+// Boss HP bar: see boss_hud.h.
+
+#include "boss_hud.h"
+
+#include <algorithm>
+#include <chrono>
+#include <cmath>
+#include <cstring>
+#include <mutex>
+#include <unordered_map>
+#include <vector>
+
+#include <imgui.h>
+
+#include <rex/logging.h>
+
+#include "stage_flow.h"
+#include "testbot.h"
+
+namespace harmony::boss_hud {
+namespace {
+
+using Clock = std::chrono::steady_clock;
+
+constexpr uint32_t kHpOff = 152u;     // f32 current HP
+constexpr uint32_t kMaxHpOff = 156u;  // f32 max HP
+constexpr uint32_t kPosOff = 88u;     // f32 x, y
+
+// Each chapter's boss by EnemyParam codename (stage placement names, tools/stage_map.py).
+struct BossInfo {
+  const char* code;
+  const char* name;
+};
+constexpr BossInfo kBosses[12] = {
+    {"", ""},
+    {"fafni", "Gergoth"},
+    {"puppet", "Puppet Master"},
+    {"last", "Menace"},
+    {"brau", "Brauner"},
+    {"death", "Death"},
+    {"x1dr00", "Dracula"},
+    {"asyu", "Astarte"},
+    {"DLL_Region", "Legion"},
+    {"DLL_PsBeel", "Beelzebub"},
+    {"DLL_FcDracula", "R. The Count"},
+    {"DLL_Ryukotsu", "Ryukotsuki"},
+};
+
+struct Seen {
+  std::string name;
+  float hp = 0.0f, max_hp = 0.0f, x = 0.0f, y = 0.0f;
+  Clock::time_point at{};
+};
+
+struct State {
+  std::mutex mutex;
+  bool enabled = true;
+  bool show_numbers = true;
+  int chapter = 0;
+  std::unordered_map<uint32_t, Seen> enemies;  // this stage's enemies by object, pruned when stale
+  bool have_player = false;
+  float px = 0.0f, py = 0.0f;
+  Clock::time_point player_at{};
+  // Drawing state (ImGui thread).
+  uint32_t shown_obj = 0;
+  float ghost = 0.0f;  // trailing HP fraction
+  Clock::time_point last_change{};
+  float last_frac = 1.0f;
+  Clock::time_point last_draw{};
+  // Logging.
+  uint32_t logged_obj = 0;
+  int logged_decile = 11;
+};
+
+State& S() {
+  static State s;
+  return s;
+}
+
+float LoadF32(const uint8_t* p) {
+  uint32_t bits;
+  std::memcpy(&bits, p, 4);
+  bits = __builtin_bswap32(bits);
+  float f;
+  std::memcpy(&f, &bits, 4);
+  return f;
+}
+
+struct Boss {
+  uint32_t obj = 0;
+  Seen e;
+  bool visible = false;
+};
+
+// Under the lock: the chapter's boss (largest max HP among objects with its codename) and
+// whether the bar shows: alive, fresh, and either already hurt or the local player is near it.
+Boss PickLocked(State& s, Clock::time_point now) {
+  Boss b;
+  if (s.chapter < 1 || s.chapter > 11) return b;
+  const char* code = kBosses[s.chapter].code;
+  for (const auto& [obj, e] : s.enemies) {
+    if (now - e.at > std::chrono::milliseconds(500) || e.name != code) continue;
+    if (!b.obj || e.max_hp > b.e.max_hp) {
+      b.obj = obj;
+      b.e = e;
+    }
+  }
+  if (!b.obj || b.e.hp <= 0.0f) return b;
+  const bool hurt = b.e.hp < b.e.max_hp - 0.01f;
+  const bool near = s.have_player && now - s.player_at < std::chrono::milliseconds(1000) &&
+                    std::fabs(s.px - b.e.x) < 900.0f && std::fabs(s.py - b.e.y) < 600.0f;
+  b.visible = hurt || near;
+  return b;
+}
+
+void MaybeLogLocked(State& s, const Boss& b) {
+  if (!b.obj) return;
+  const float frac = b.e.max_hp > 0.0f ? b.e.hp / b.e.max_hp : 0.0f;
+  const int decile = std::clamp(static_cast<int>(std::ceil(frac * 10.0f)), 0, 10);
+  if (b.obj != s.logged_obj) {
+    s.logged_obj = b.obj;
+    s.logged_decile = decile;
+    REXLOG_INFO("[mod] Boss HP bar: Chapter {} boss {} ({}) {:.0f}/{:.0f}", s.chapter,
+                kBosses[s.chapter].name, b.e.name, b.e.hp, b.e.max_hp);
+    return;
+  }
+  if (decile < s.logged_decile) {
+    s.logged_decile = decile;
+    if (harmony::testbot::Active()) {
+      REXLOG_INFO("[test] boss hp {} {:.0f}/{:.0f}", b.e.name, b.e.hp, b.e.max_hp);
+    }
+  }
+}
+
+}  // namespace
+
+bool& Enabled() { return S().enabled; }
+bool& ShowNumbers() { return S().show_numbers; }
+
+bool Wanted() {
+  return harmony::stage_flow::IsInStage() && (S().enabled || harmony::testbot::Active());
+}
+
+void OnLocalPlayerPos(float x, float y) {
+  if (!std::isfinite(x) || !std::isfinite(y)) return;
+  auto& s = S();
+  std::lock_guard lock(s.mutex);
+  s.px = x;
+  s.py = y;
+  s.have_player = true;
+  s.player_at = Clock::now();
+}
+
+void OnEnemyUpdate(uint8_t* base, uint32_t obj, const std::string& name) {
+  const uint8_t* p = base + obj;
+  const float hp = LoadF32(p + kHpOff), max_hp = LoadF32(p + kMaxHpOff);
+  if (!std::isfinite(hp) || !std::isfinite(max_hp) || max_hp <= 0.0f || max_hp > 1e7f ||
+      hp > max_hp * 1.01f) {
+    return;
+  }
+  const auto now = Clock::now();
+  const int chapter = harmony::stage_flow::CurrentStageChapter();
+  auto& s = S();
+  std::lock_guard lock(s.mutex);
+  if (chapter != s.chapter) {
+    s.chapter = chapter;
+    s.enemies.clear();
+    s.logged_obj = 0;
+  }
+  if (s.enemies.size() > 512) {
+    for (auto it = s.enemies.begin(); it != s.enemies.end();) {
+      it = now - it->second.at > std::chrono::seconds(2) ? s.enemies.erase(it) : std::next(it);
+    }
+  }
+  auto& e = s.enemies[obj];
+  if (e.name != name) e.name = name;
+  e.hp = std::max(hp, 0.0f);
+  e.max_hp = max_hp;
+  e.x = LoadF32(p + kPosOff);
+  e.y = LoadF32(p + kPosOff + 4u);
+  e.at = now;
+  if (name == kBosses[std::clamp(chapter, 0, 11)].code) MaybeLogLocked(s, PickLocked(s, now));
+}
+
+void Draw(ImGuiIO& io) {
+  auto& s = S();
+  const auto now = Clock::now();
+  Boss b;
+  bool numbers = true;
+  std::string boss_name;
+  float ghost = 0.0f;
+  {
+    std::lock_guard lock(s.mutex);
+    if (!s.enabled || !harmony::stage_flow::IsInStage()) return;
+    b = PickLocked(s, now);
+    if (!b.visible) {
+      s.shown_obj = 0;
+      return;
+    }
+    numbers = s.show_numbers;
+    boss_name = kBosses[s.chapter].name;
+    const float frac = std::clamp(b.e.hp / b.e.max_hp, 0.0f, 1.0f);
+    const float dt = s.last_draw == Clock::time_point{}
+                         ? 0.0f
+                         : std::min(0.1f, std::chrono::duration<float>(now - s.last_draw).count());
+    s.last_draw = now;
+    if (b.obj != s.shown_obj) {
+      s.shown_obj = b.obj;
+      s.ghost = frac;
+      s.last_frac = frac;
+    }
+    if (frac < s.last_frac - 1e-5f) s.last_change = now;
+    s.last_frac = frac;
+    // The trailing segment holds for 0.5 s after a hit, then drains at 40% of the bar per second.
+    if (s.ghost < frac) s.ghost = frac;
+    if (now - s.last_change > std::chrono::milliseconds(500)) s.ghost = std::max(frac, s.ghost - 0.4f * dt);
+    ghost = s.ghost;
+  }
+  const float frac = std::clamp(b.e.hp / b.e.max_hp, 0.0f, 1.0f);
+
+  const float w = std::clamp(io.DisplaySize.x * 0.5f, 320.0f, 900.0f);
+  const float bar_h = std::max(10.0f, io.DisplaySize.y * 0.018f);
+  constexpr ImGuiWindowFlags kFlags =
+      ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoSavedSettings |
+      ImGuiWindowFlags_NoFocusOnAppearing | ImGuiWindowFlags_NoNav | ImGuiWindowFlags_NoInputs |
+      ImGuiWindowFlags_NoBackground;
+  ImGui::SetNextWindowPos(ImVec2(io.DisplaySize.x * 0.5f, io.DisplaySize.y - 18.0f), ImGuiCond_Always,
+                          ImVec2(0.5f, 1.0f));
+  ImGui::SetNextWindowSize(ImVec2(w + 16.0f, 0.0f), ImGuiCond_Always);
+  ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(8.0f, 4.0f));
+  if (ImGui::Begin("##hrmod_boss_hp", nullptr, kFlags | ImGuiWindowFlags_AlwaysAutoResize)) {
+    ImGui::TextColored(ImVec4(0.98f, 0.88f, 0.60f, 1.0f), "%s", boss_name.c_str());
+    if (numbers) {
+      const std::string txt = fmt::format("{:.0f} / {:.0f}", std::ceil(b.e.hp), b.e.max_hp);
+      ImGui::SameLine(w - ImGui::CalcTextSize(txt.c_str()).x + 8.0f);
+      ImGui::TextColored(ImVec4(0.85f, 0.85f, 0.88f, 1.0f), "%s", txt.c_str());
+    }
+    const ImVec2 p0 = ImGui::GetCursorScreenPos();
+    const ImVec2 p1(p0.x + w, p0.y + bar_h);
+    auto* dl = ImGui::GetWindowDrawList();
+    dl->AddRectFilled(ImVec2(p0.x - 2, p0.y - 2), ImVec2(p1.x + 2, p1.y + 2), IM_COL32(10, 8, 12, 200), 3.0f);
+    dl->AddRectFilled(p0, p1, IM_COL32(45, 20, 24, 230), 2.0f);
+    if (ghost > frac) {
+      dl->AddRectFilled(ImVec2(p0.x + w * frac, p0.y), ImVec2(p0.x + w * ghost, p1.y),
+                        IM_COL32(240, 210, 140, 220));
+    }
+    if (frac > 0.0f) {
+      dl->AddRectFilledMultiColor(p0, ImVec2(p0.x + w * frac, p1.y), IM_COL32(205, 30, 40, 255),
+                                  IM_COL32(235, 60, 55, 255), IM_COL32(150, 15, 25, 255),
+                                  IM_COL32(120, 10, 20, 255));
+    }
+    for (int i = 1; i < 4; ++i) {  // quarter ticks
+      const float x = p0.x + w * 0.25f * static_cast<float>(i);
+      dl->AddLine(ImVec2(x, p0.y), ImVec2(x, p1.y), IM_COL32(0, 0, 0, 110), 1.0f);
+    }
+    dl->AddRect(ImVec2(p0.x - 1, p0.y - 1), ImVec2(p1.x + 1, p1.y + 1), IM_COL32(200, 170, 110, 200), 2.0f);
+    ImGui::Dummy(ImVec2(w, bar_h + 2.0f));
+  }
+  ImGui::End();
+  ImGui::PopStyleVar();
+}
+
+std::string DescribeForTest() {
+  auto& s = S();
+  const auto now = Clock::now();
+  std::lock_guard lock(s.mutex);
+  const Boss b = PickLocked(s, now);
+  std::vector<std::pair<float, std::string>> big;
+  for (const auto& [obj, e] : s.enemies) {
+    if (now - e.at > std::chrono::milliseconds(500)) continue;
+    big.emplace_back(e.max_hp, fmt::format("{}@{:#x} {:.0f}/{:.0f} ({:.0f}, {:.0f})", e.name, obj, e.hp,
+                                           e.max_hp, e.x, e.y));
+  }
+  std::sort(big.begin(), big.end(), [](const auto& a, const auto& c) { return a.first > c.first; });
+  std::string top;
+  for (size_t i = 0; i < big.size() && i < 4; ++i) top += (i ? "; " : "") + big[i].second;
+  return fmt::format("chapter={} boss_code={} tracked={} hp={:.0f} max={:.0f} visible={} player=({:.0f}, {:.0f}) "
+                     "biggest=[{}]",
+                     s.chapter, kBosses[std::clamp(s.chapter, 0, 11)].code, b.obj ? b.e.name : "none",
+                     b.e.hp, b.e.max_hp, b.visible, s.px, s.py, top);
+}
+
+}  // namespace harmony::boss_hud

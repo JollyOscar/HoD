@@ -1,0 +1,37 @@
+// Boss HP bar (v3 extras, local only: no packets, nothing host-synced).
+//
+// Every client simulates the boss, so each one reads its own copy: the enemy object's current HP
+// is a big-endian f32 at +152 and its max HP at +156 (max already includes the co-op HP scaling,
+// e.g. Ch1 Gergoth 1200 x 1.4 = 1680 with 2 players). Found with the boss_hp_probe bot scenario
+// (2026-12-19); host and guest read identical values.
+
+#pragma once
+
+#include <cstdint>
+#include <string>
+
+struct ImGuiIO;
+
+namespace harmony::boss_hud {
+
+// Game thread, from the actor update loop (enemy_speed.cpp), for every enemy object.
+// `name` is its EnemyParam codename. Cheap; does nothing outside a stage.
+void OnEnemyUpdate(uint8_t* base, uint32_t obj, const std::string& name);
+
+// True while enemy updates are wanted (in a stage with the bar enabled or the test driver on).
+bool Wanted();
+
+// Game thread: the local player's position (same world space as enemies).
+void OnLocalPlayerPos(float x, float y);
+
+// Settings (persisted by mod_extras in its extras TOML).
+bool& Enabled();
+bool& ShowNumbers();
+
+// ImGui thread: draws the bar (bottom centre) when a boss is engaged.
+void Draw(ImGuiIO& io);
+
+// Test bed: one line describing the tracked boss, the bar's visibility and the biggest enemies.
+std::string DescribeForTest();
+
+}  // namespace harmony::boss_hud
