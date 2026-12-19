@@ -227,6 +227,10 @@ bool InGameIsHard();
 
 // Clears transient in-stage Blue Chest dupe / Boss Chest sync pointer maps between runs.
 void ClearTransientChestState();
+// Host: true while a boss clear must wait for the boss chest's sync window and dupe rolls.
+bool ShouldHoldBossClear();
+// A teammate pressed open on a chest (extras sideband): used to name who pressed in time.
+void OnRemoteChestPress(uint32_t chest_type, int x, int y, const std::string& name);
 
 // Compact non-interactive HUD badge (top-right corner) showing active tier.
 class TierHudDialog final : public rex::ui::ImGuiDialog {

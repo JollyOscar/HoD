@@ -3126,16 +3126,24 @@ bool PatchGuestU32(uint8_t* ptr, uint32_t val) {
   return true;
 }
 
-// ---- Co-op Blue Chest Dupe & Boss Chest Sync Bonus State -----------------------
+// ---- Chest sync (uniHoD-style dupe) -------------------------------------------------
+// Every chest colour (brown 0/6, green 1, red 2, blue 3, purple 5) and the boss chest (4).
+// Vanilla gives every player the roll of every chest except blue (opener only); the mod
+// shares blue too. Dupe rule: everyone who presses open within the window adds one drop, and
+// every player gets that many drops of the chest.
+//
+// A teammate's open message is held back (at most the window) so this player can still press
+// the chest themselves; it is always let through at the deadline, and at once when the stage
+// is no longer in gameplay, so the vanilla roll is never lost. The host holds a boss clear
+// (ShouldHoldBossClear) until the boss chest's window and dupe rolls are done.
 // Extra time after the sync window for a teammate's open message to arrive over the network.
 constexpr int kChestSyncLatencyMs = 400;
-struct PendingBlueOpen {
-  SteadyClock::time_point created;
-  SteadyClock::time_point deadline;
-};
+// How long the host keeps the stage going after the boss chest opened, beyond the window plus
+// latency, so teammates (whose window starts a ping later) also finish their dupe rolls.
+constexpr int kBossClearGuestMarginMs = 900;
+constexpr int kBossClearHoldCapMs = 4500;
+constexpr int kBonusRollGapMs = 60;
 
-// One entry per chest (blue type 3 and boss type 4) that someone opened with sync on.
-// Rule: everyone who pressed open within the window gets one drop per in-time presser.
 struct BossChestSyncEntry {
   SteadyClock::time_point first_event{};
   SteadyClock::time_point defer_deadline{};
@@ -3154,13 +3162,42 @@ struct BossChestSyncEntry {
 
 struct BlueDupeRuntime {
   std::mutex mutex;
-  std::unordered_map<uint32_t, PendingBlueOpen> pending;
   std::unordered_map<uint32_t, BossChestSyncEntry> boss_sync;
+  // Boss chest state trace (one line per change) and boss-down detection.
+  std::unordered_map<uint32_t, uint32_t> boss_chest_state;
+  bool boss_down_signalled = false;
 };
 
 BlueDupeRuntime& BlueDupe() {
   static BlueDupeRuntime rt;
   return rt;
+}
+
+bool IsFieldChestType(uint32_t t) { return t <= 6u && t != 4u; }
+
+const char* ChestColourName(uint32_t t) {
+  switch (t) {
+    case 0u: case 6u: return "brown chest";
+    case 1u: return "green chest";
+    case 2u: return "red chest";
+    case 3u: return "blue chest";
+    case 4u: return "boss chest";
+    case 5u: return "purple chest";
+    default: return "chest";
+  }
+}
+
+// Sync window for this chest type under the current host settings, 0 = no dupe sync.
+int ChestSyncWindowMs(uint32_t chest_type) {
+  if (chest_type == 4u) {
+    const int boss_mode = harmony::mod_tiers::EffectiveBossChestSyncMode();
+    return boss_mode == 2 ? 1000 : (boss_mode == 1 ? 500 : 0);
+  }
+  if (IsFieldChestType(chest_type)) {
+    const int mode = harmony::mod_tiers::EffectiveChestDupeMode();
+    return mode == 2 ? 1000 : (mode == 1 ? 500 : 0);
+  }
+  return 0;
 }
 
 }  // namespace
@@ -3169,8 +3206,26 @@ namespace harmony::mod_tiers {
 
 void ClearTransientChestState() {
   std::lock_guard lock(BlueDupe().mutex);
-  BlueDupe().pending.clear();
   BlueDupe().boss_sync.clear();
+  BlueDupe().boss_chest_state.clear();
+  BlueDupe().boss_down_signalled = false;
+}
+
+bool ShouldHoldBossClear() {
+  if (EffectiveBossChestSyncMode() <= 0) return false;
+  std::lock_guard lock(BlueDupe().mutex);
+  const auto now = SteadyClock::now();
+  for (const auto& [chest, e] : BlueDupe().boss_sync) {
+    if (e.chest_type != 4u || e.first_event == SteadyClock::time_point{}) continue;
+    if (now >= e.first_event + std::chrono::milliseconds(kBossClearHoldCapMs)) continue;
+    const bool own_done = e.committed_bonus && e.bonus_rolls_remaining <= 0 &&
+                          !e.has_pending_remote_open;
+    const auto guest_done_at =
+        e.first_event + std::chrono::milliseconds(e.window_ms + kChestSyncLatencyMs +
+                                                  kBossClearGuestMarginMs);
+    if (!own_done || now < guest_done_at) return true;
+  }
+  return false;
 }
 
 }  // namespace harmony::mod_tiers
@@ -3369,84 +3424,135 @@ void SyncCharlotteDiveKickVtable(rex::memory::Memory* mem, uint32_t game_player,
 constexpr float kSixtyDt = 1.0f / 60.0f;
 constexpr float kThirtyDt = 1.0f / 30.0f;
 
+// ---- Chest presses by name (sideband) ------------------------------------------------
+// The native open messages carry no player name, so every local press is also broadcast on
+// the extras sideband with the chest's position; the chest-sync toast lists who pressed.
+struct ChestPress {
+  uint32_t chest_type = 0;
+  int x = 0;
+  int y = 0;
+  std::string name;
+  SteadyClock::time_point at{};
+};
+
+struct ChestPressLog {
+  std::mutex mutex;
+  std::vector<ChestPress> presses;
+};
+
+ChestPressLog& Presses() {
+  static ChestPressLog log;
+  return log;
+}
+
+void RecordChestPress(uint32_t chest_type, int x, int y, std::string name) {
+  std::lock_guard lock(Presses().mutex);
+  const auto now = SteadyClock::now();
+  auto& v = Presses().presses;
+  v.erase(std::remove_if(v.begin(), v.end(),
+                         [&](const ChestPress& p) { return now - p.at > std::chrono::seconds(30); }),
+          v.end());
+  v.push_back(ChestPress{chest_type, x, y, std::move(name), now});
+}
+
+bool ReadChestPos(rex::memory::Memory* mem, uint32_t chest, int* x, int* y) {
+  const auto* xp = mem->TranslateVirtual<const uint8_t*>(chest + 232u);
+  const auto* yp = mem->TranslateVirtual<const uint8_t*>(chest + 236u);
+  if (!xp || !yp) return false;
+  *x = static_cast<int>(LoadGuestFloat(xp));
+  *y = static_cast<int>(LoadGuestFloat(yp));
+  return true;
+}
+
+// Names (unique, in press order) of everyone who pressed this chest within the sync window.
+std::vector<std::string> PressersFor(uint32_t chest_type, int x, int y,
+                                     SteadyClock::time_point first_event, int window_ms) {
+  std::vector<std::string> out;
+  std::lock_guard lock(Presses().mutex);
+  const auto from = first_event - std::chrono::milliseconds(kChestSyncLatencyMs + 600);
+  const auto to = first_event + std::chrono::milliseconds(window_ms + kChestSyncLatencyMs + 600);
+  for (const auto& p : Presses().presses) {
+    if (p.chest_type != chest_type || std::abs(p.x - x) > 24 || std::abs(p.y - y) > 24) continue;
+    if (p.at < from || p.at > to) continue;
+    if (std::find(out.begin(), out.end(), p.name) == out.end()) out.push_back(p.name);
+  }
+  return out;
+}
+
+std::string JoinNames(const std::vector<std::string>& names) {
+  std::string s;
+  for (size_t i = 0; i < names.size(); ++i) {
+    if (i) s += (i + 1 == names.size()) ? " and " : ", ";
+    s += names[i];
+  }
+  return s;
+}
+
+}  // namespace
+
+namespace harmony::mod_tiers {
+
+void OnRemoteChestPress(uint32_t chest_type, int x, int y, const std::string& name) {
+  if (name.empty()) return;
+  RecordChestPress(chest_type, x, y, name);
+}
+
+}  // namespace harmony::mod_tiers
+
+namespace {
+
+// Opens one chest the way vanilla handles a teammate's open (loc_823A9BFC).
+void CommitRemoteChestOpen(PPCContext& ctx, uint8_t* base) {
+  const PPCContext saved_ctx = ctx;
+  __imp__sub_8245CCE8(ctx, base);
+  ctx.r4.u64 = ctx.r3.u64;
+  ctx.r3.u64 = saved_ctx.r3.u64;
+  __imp__sub_823A9C20(ctx, base);
+  ctx = saved_ctx;
+}
+
 }  // namespace
 
 // sub_823A9B20(chest, net_msg) -> HandleChestNetworkMessage
-// 1. Defers remote peer Blue Chest (type == 3) opens by 500ms (Classic) or 1000ms (Generous)
-//    so simultaneous co-op Blue Chest duping works reliably even over low-ping P2P / LAN.
-// 2. When Boss Chest Sync Bonus is enabled (type == 4), defers remote Boss Chest opens by
-//    500ms/1000ms and counts all distinct timed opens arriving within the sync window so
-//    everyone receives +1 bonus Boss Chest loot roll per extra teammate who timed it!
+// A teammate opened a chest (msg 1). With chest sync on, the open is held back for the window
+// so this player can still press it, and every press within the window is counted.
 REX_HOOK_RAW(sub_823A9B20) {
-  const int blue_mode = harmony::mod_tiers::EffectiveChestDupeMode();
-  const int boss_mode = harmony::mod_tiers::EffectiveBossChestSyncMode();
   auto* mem = REX_KERNEL_MEMORY();
   const uint32_t chest = ctx.r3.u32;
   const uint32_t msg = ctx.r4.u32;
-  if (mem && chest && msg && (blue_mode == 1 || blue_mode == 2 || boss_mode > 0)) {
+  if (mem && chest && msg) {
     const auto* msg_id_p = mem->TranslateVirtual<const uint8_t*>(msg + 4u);
     const auto* type_p = mem->TranslateVirtual<const uint8_t*>(chest + 240u);
     const auto* opened_p = mem->TranslateVirtual<const uint8_t*>(chest + 296u);
-    if (msg_id_p && type_p && opened_p) {
-      const uint32_t msg_id = rex::memory::load_and_swap<uint32_t>(msg_id_p);
+    if (msg_id_p && type_p && opened_p && rex::memory::load_and_swap<uint32_t>(msg_id_p) == 1u) {
       const uint32_t chest_type = rex::memory::load_and_swap<uint32_t>(type_p);
+      const int window_ms = ChestSyncWindowMs(chest_type);
       const uint8_t is_opened = *opened_p;
-      if (msg_id == 1u && chest_type == 3u && (blue_mode == 1 || blue_mode == 2)) {
+      if (window_ms > 0) {
+        // Only hold the open back while the stage is in gameplay; during the stage-clear
+        // sequence nobody can press any more, so the open goes straight through.
+        const bool in_gameplay = harmony::stage_flow::CurrentStageState() == 11;
         const auto now = SteadyClock::now();
-        const int window_ms = blue_mode == 2 ? 1000 : 500;
         std::lock_guard lock(BlueDupe().mutex);
         auto& entry = BlueDupe().boss_sync[chest];
         if (entry.first_event == SteadyClock::time_point{}) {
           entry.first_event = now;
           entry.window_ms = window_ms;
-          entry.chest_type = 3u;
+          entry.chest_type = chest_type;
         }
         const auto since_ms =
             std::chrono::duration_cast<std::chrono::milliseconds>(now - entry.first_event).count();
-        if (is_opened == 0u) {
-          entry.remote_open_count = std::min(entry.remote_open_count + 1, 5);
-          REXLOG_INFO("[mod] Chest sync: teammate opened a blue chest (+{} ms after the first press)",
-                      since_ms);
-          auto it = BlueDupe().pending.find(chest);
-          if (it == BlueDupe().pending.end()) {
-            BlueDupe().pending.emplace(
-                chest, PendingBlueOpen{now, now + std::chrono::milliseconds(window_ms)});
-          }
-          return;  // Defer remote open until local player opens it or window expires.
-        }
         if (!entry.committed_bonus && since_ms <= window_ms + kChestSyncLatencyMs) {
           entry.remote_open_count = std::min(entry.remote_open_count + 1, 5);
-          REXLOG_INFO("[mod] Chest sync: teammate opened a blue chest (+{} ms after the first press)",
-                      since_ms);
+          REXLOG_INFO("[mod] Chest sync: teammate opened a {} (+{} ms after the first press)",
+                      ChestColourName(chest_type), since_ms);
         }
-      }
-      if (msg_id == 1u && chest_type == 4u && boss_mode > 0) {
-        const auto now = SteadyClock::now();
-        const int window_ms = boss_mode == 2 ? 1000 : 500;
-        std::lock_guard lock(BlueDupe().mutex);
-        auto& entry = BlueDupe().boss_sync[chest];
-        if (entry.first_event == SteadyClock::time_point{}) {
-          entry.first_event = now;
-          entry.window_ms = window_ms;
-          entry.chest_type = 4u;
-        }
-        const auto since_ms =
-            std::chrono::duration_cast<std::chrono::milliseconds>(now - entry.first_event).count();
-        if (is_opened == 0u) {
+        if (is_opened == 0u && in_gameplay) {
           if (!entry.has_pending_remote_open) {
             entry.has_pending_remote_open = true;
             entry.defer_deadline = now + std::chrono::milliseconds(window_ms);
           }
-          entry.remote_open_count = std::min(entry.remote_open_count + 1, 5);
-          REXLOG_INFO("[mod] Chest sync: teammate opened the boss chest (+{} ms after the first press)",
-                      since_ms);
-          return;  // Defer so the local player also gets the sync window to open it.
-        }
-        // Already opened locally (or remote open committed); still count peers arriving in window!
-        if (!entry.committed_bonus && since_ms <= window_ms + kChestSyncLatencyMs) {
-          entry.remote_open_count = std::min(entry.remote_open_count + 1, 5);
-          REXLOG_INFO("[mod] Chest sync: teammate opened the boss chest (+{} ms after the first press)",
-                      since_ms);
+          return;  // held back; UpdateChest lets it through at the deadline
         }
       }
     }
@@ -3455,40 +3561,43 @@ REX_HOOK_RAW(sub_823A9B20) {
 }
 
 // sub_823A9A50(chest, local_msg) -> HandleChestLocalInteract
-// 1. Blue Chest: cancels pending remote open so local open succeeds (312 = 1).
-// 2. Boss Chest: records local open and cancels any pending remote defer so our local
-//    msg_id == 1 also broadcasts to teammates so every client counts our timed press!
+// This player pressed open (msg 521): count the press, drop any held-back teammate open (the
+// local open replaces it) and tell the party who pressed.
 REX_HOOK_RAW(sub_823A9A50) {
   const uint32_t chest = ctx.r3.u32;
   const uint32_t msg = ctx.r4.u32;
-  if (chest && msg) {
-    if (auto* mem = REX_KERNEL_MEMORY()) {
-      const auto* msg_id_p = mem->TranslateVirtual<const uint8_t*>(msg + 4u);
-      if (msg_id_p) {
-        const uint32_t msg_id = rex::memory::load_and_swap<uint32_t>(msg_id_p) & 0x7FFFFFFFu;
-        if (msg_id == 521u) {
-          const auto* type_p = mem->TranslateVirtual<const uint8_t*>(chest + 240u);
-          const auto* opened_p = mem->TranslateVirtual<const uint8_t*>(chest + 296u);
-          const uint32_t chest_type = type_p ? rex::memory::load_and_swap<uint32_t>(type_p) : 0u;
-          const uint8_t is_opened = opened_p ? *opened_p : 1u;
-          const int blue_mode = harmony::mod_tiers::EffectiveChestDupeMode();
-          const int boss_mode = harmony::mod_tiers::EffectiveBossChestSyncMode();
+  auto* mem = REX_KERNEL_MEMORY();
+  if (chest && msg && mem) {
+    const auto* msg_id_p = mem->TranslateVirtual<const uint8_t*>(msg + 4u);
+    if (msg_id_p && (rex::memory::load_and_swap<uint32_t>(msg_id_p) & 0x7FFFFFFFu) == 521u) {
+      const auto* type_p = mem->TranslateVirtual<const uint8_t*>(chest + 240u);
+      const auto* opened_p = mem->TranslateVirtual<const uint8_t*>(chest + 296u);
+      const uint32_t chest_type = type_p ? rex::memory::load_and_swap<uint32_t>(type_p) : 0xFFu;
+      const uint8_t is_opened = opened_p ? *opened_p : 1u;
+      const int window_ms = ChestSyncWindowMs(chest_type);
+      if (window_ms > 0 && is_opened == 0u) {
+        int x = 0, y = 0;
+        const bool have_pos = ReadChestPos(mem, chest, &x, &y);
+        {
           std::lock_guard lock(BlueDupe().mutex);
-          if (BlueDupe().pending.erase(chest) > 0 && chest_type == 3u) {
-            REXLOG_INFO("[mod] Blue chest dupe: you opened it inside the window");
+          auto& entry = BlueDupe().boss_sync[chest];
+          if (entry.first_event == SteadyClock::time_point{}) {
+            entry.first_event = SteadyClock::now();
+            entry.window_ms = window_ms;
+            entry.chest_type = chest_type;
           }
-          const bool blue_sync = chest_type == 3u && (blue_mode == 1 || blue_mode == 2);
-          const bool boss_sync = chest_type == 4u && boss_mode > 0;
-          if ((blue_sync || boss_sync) && is_opened == 0u) {
-            auto& entry = BlueDupe().boss_sync[chest];
-            if (entry.first_event == SteadyClock::time_point{}) {
-              entry.first_event = SteadyClock::now();
-              entry.window_ms = blue_sync ? (blue_mode == 2 ? 1000 : 500) : (boss_mode == 2 ? 1000 : 500);
-              entry.chest_type = chest_type;
-            }
-            entry.local_opened = true;
-            entry.has_pending_remote_open = false;
+          if (entry.has_pending_remote_open) {
+            REXLOG_INFO("[mod] Chest sync: you opened the {} inside the window",
+                        ChestColourName(chest_type));
           }
+          entry.local_opened = true;
+          entry.has_pending_remote_open = false;
+        }
+        if (have_pos) {
+          std::string me = harmony::netplay::Gamertag();
+          if (me.empty()) me = "You";
+          RecordChestPress(chest_type, x, y, me);
+          harmony::extras::BroadcastChestPress(chest_type, x, y);
         }
       }
     }
@@ -3497,18 +3606,17 @@ REX_HOOK_RAW(sub_823A9A50) {
 }
 
 // sub_823A8F78(chest, dt) -> UpdateChest
-// 1. Commits expired deferred remote Blue Chest & Boss Chest opens (exact vanilla loc_823A9BFC).
-// 2. In Always Share mode (3), grants local loot roll on every opened Blue Chest.
-// 3. When Boss Chest Sync Bonus counted >= 2 timed openers, awards staggered extra Boss Chest
-//    loot rolls (restoring original entry weights before each bonus roll to avoid LCK stacking
-//    and preserving chest animation frame 316 + state-7 timer 248).
+// 1. Lets held-back teammate opens through at the deadline (or once gameplay ends).
+// 2. Shares blue chests with the party (vanilla rolls them for the opener only).
+// 3. Once the window (+ latency) has passed, counts the openers and re-runs the chest's own
+//    vanilla roll once per extra opener (base weights restored first so LCK never stacks).
+// 4. Boss chest: traces its states and signals "boss down" for the skeleton revive.
 REX_HOOK_RAW(sub_823A8F78) {
   auto* mem = REX_KERNEL_MEMORY();
   const uint32_t chest = ctx.r3.u32;
   const int blue_mode = harmony::mod_tiers::EffectiveChestDupeMode();
-  const int boss_mode = harmony::mod_tiers::EffectiveBossChestSyncMode();
 
-  uint32_t chest_type = 0u;
+  uint32_t chest_type = 0xFFu;
   uint32_t state_before = 0u;
   uint8_t done_before = 0u;
   bool sync_decided = false;
@@ -3517,6 +3625,9 @@ REX_HOOK_RAW(sub_823A8F78) {
   int sync_window_ms = 0;
   bool sync_local = false;
   uint32_t sync_type = 0u;
+  SteadyClock::time_point sync_first{};
+  int chest_x = 0, chest_y = 0;
+  bool signal_boss_down = false;
 
   if (mem && chest) {
     const auto* type_p = mem->TranslateVirtual<const uint8_t*>(chest + 240u);
@@ -3525,6 +3636,7 @@ REX_HOOK_RAW(sub_823A8F78) {
     if (type_p) chest_type = rex::memory::load_and_swap<uint32_t>(type_p);
     if (state_p) state_before = rex::memory::load_and_swap<uint32_t>(state_p);
     if (done_p) done_before = *done_p;
+    const bool in_gameplay = harmony::stage_flow::CurrentStageState() == 11;
 
     bool should_commit_remote = false;
     bool should_snapshot_weights = false;
@@ -3535,96 +3647,81 @@ REX_HOOK_RAW(sub_823A8F78) {
       std::lock_guard lock(BlueDupe().mutex);
       const auto now = SteadyClock::now();
 
-      if (!BlueDupe().pending.empty()) {
-        auto it = BlueDupe().pending.find(chest);
-        if (it != BlueDupe().pending.end()) {
-          const auto* opened_p = mem->TranslateVirtual<const uint8_t*>(chest + 296u);
-          if (!opened_p || *opened_p != 0u) {
-            BlueDupe().pending.erase(it);
-          } else if (now >= it->second.deadline || blue_mode == 0 || blue_mode == 3) {
-            if (blue_mode == 1 || blue_mode == 2) {
-              REXLOG_INFO("[mod] Blue chest: a teammate opened it and you didn't press within {} ms (you still get the shared drop)",
-                          blue_mode == 2 ? 1000 : 500);
-            }
-            BlueDupe().pending.erase(it);
-            should_commit_remote = true;
+      if (chest_type == 4u) {
+        auto [it, inserted] = BlueDupe().boss_chest_state.try_emplace(chest, state_before);
+        if (inserted || it->second != state_before) {
+          REXLOG_INFO("[mod] Boss chest state {} -> {}", inserted ? -1 : static_cast<int>(it->second),
+                      state_before);
+          // The boss chest leaves its idle state when the boss goes down.
+          if (!inserted && it->second == 0u && !BlueDupe().boss_down_signalled) {
+            BlueDupe().boss_down_signalled = true;
+            signal_boss_down = true;
           }
-        }
-        for (auto pit = BlueDupe().pending.begin(); pit != BlueDupe().pending.end();) {
-          if (now - pit->second.created > std::chrono::seconds(3)) {
-            pit = BlueDupe().pending.erase(pit);
-          } else {
-            ++pit;
-          }
+          it->second = state_before;
         }
       }
 
-      if (!BlueDupe().boss_sync.empty()) {
-        auto bit = BlueDupe().boss_sync.find(chest);
-        if (bit != BlueDupe().boss_sync.end()) {
-          auto& be = bit->second;
-          if (be.has_pending_remote_open) {
-            const auto* opened_p = mem->TranslateVirtual<const uint8_t*>(chest + 296u);
-            if (!opened_p || *opened_p != 0u) {
-              be.has_pending_remote_open = false;
-            } else if (now >= be.defer_deadline || boss_mode == 0) {
-              be.has_pending_remote_open = false;
-              should_commit_remote = true;
-            }
-          }
-          const bool sync_chest = (chest_type == 3u || chest_type == 4u) && chest_type == be.chest_type;
-          if (sync_chest && state_before == 6u && done_before != 0u && !be.weights_snapshotted) {
-            should_snapshot_weights = true;
-          }
-          // Count openers only once the window (+ network latency) after the first press has
-          // passed, so a teammate pressing late in the window still counts. The open chest stays
-          // up (state 7) for 3 s, so the extra rolls still land.
-          if (sync_chest && state_before == 7u && be.reached_open && !be.committed_bonus &&
-              now >= be.first_event + std::chrono::milliseconds(be.window_ms + kChestSyncLatencyMs)) {
-            be.committed_bonus = true;
-            sync_decided = true;
-            sync_local = be.local_opened;
-            sync_total = (be.local_opened ? 1 : 0) + be.remote_open_count;
-            sync_window_ms = be.window_ms;
-            sync_type = be.chest_type;
-            // Every player gets the chest's drops wherever they are on the map, so every player
-            // gets one drop per in-time presser, whether they pressed or not.
-            sync_bonus = std::clamp(sync_total - 1, 0, 5);
-            if (sync_bonus > 0) {
-              be.bonus_rolls_remaining = sync_bonus;
-              be.next_bonus_time = now + std::chrono::milliseconds(140);
-            }
-          }
-          if (sync_chest && state_before == 7u && be.committed_bonus &&
-              be.bonus_rolls_remaining > 0 && now >= be.next_bonus_time) {
-            --be.bonus_rolls_remaining;
-            be.next_bonus_time = now + std::chrono::milliseconds(140);
-            should_fire_bonus_roll = true;
-            restore_weights = be.saved_orig_weights;
+      auto bit = BlueDupe().boss_sync.find(chest);
+      if (bit != BlueDupe().boss_sync.end()) {
+        auto& be = bit->second;
+        if (be.has_pending_remote_open) {
+          const auto* opened_p = mem->TranslateVirtual<const uint8_t*>(chest + 296u);
+          if (!opened_p || *opened_p != 0u) {
+            be.has_pending_remote_open = false;
+          } else if (now >= be.defer_deadline || !in_gameplay ||
+                     ChestSyncWindowMs(chest_type) == 0) {
+            be.has_pending_remote_open = false;
+            should_commit_remote = true;
           }
         }
-        for (auto pit = BlueDupe().boss_sync.begin(); pit != BlueDupe().boss_sync.end();) {
-          const auto age = now - pit->second.first_event;
-          if (age > std::chrono::seconds(20) ||
-              (pit->second.committed_bonus && pit->second.bonus_rolls_remaining <= 0 &&
-               age > std::chrono::seconds(6))) {
-            pit = BlueDupe().boss_sync.erase(pit);
-          } else {
-            ++pit;
+        const bool sync_chest = chest_type == be.chest_type;
+        if (sync_chest && state_before == 6u && done_before != 0u && !be.weights_snapshotted) {
+          should_snapshot_weights = true;
+        }
+        // Count openers once the window (+ network latency) after the first press has passed,
+        // so a teammate pressing late in the window still counts. An opened chest stays up
+        // (state 7) for 3 s and the host holds a boss clear, so the extra rolls still land.
+        if (sync_chest && state_before >= 7u && be.reached_open && !be.committed_bonus &&
+            now >= be.first_event + std::chrono::milliseconds(be.window_ms + kChestSyncLatencyMs)) {
+          be.committed_bonus = true;
+          sync_decided = true;
+          sync_local = be.local_opened;
+          sync_total = (be.local_opened ? 1 : 0) + be.remote_open_count;
+          sync_window_ms = be.window_ms;
+          sync_type = be.chest_type;
+          sync_first = be.first_event;
+          sync_bonus = std::clamp(sync_total - 1, 0, 5);
+          if (sync_bonus > 0) {
+            be.bonus_rolls_remaining = sync_bonus;
+            be.next_bonus_time = now;
           }
+        }
+        if (sync_chest && state_before >= 7u && be.committed_bonus &&
+            be.bonus_rolls_remaining > 0 && now >= be.next_bonus_time) {
+          --be.bonus_rolls_remaining;
+          be.next_bonus_time = now + std::chrono::milliseconds(kBonusRollGapMs);
+          should_fire_bonus_roll = true;
+          restore_weights = be.saved_orig_weights;
+        }
+      }
+      for (auto pit = BlueDupe().boss_sync.begin(); pit != BlueDupe().boss_sync.end();) {
+        const auto age = now - pit->second.first_event;
+        if (age > std::chrono::seconds(20) ||
+            (pit->second.committed_bonus && pit->second.bonus_rolls_remaining <= 0 &&
+             age > std::chrono::seconds(8))) {
+          pit = BlueDupe().boss_sync.erase(pit);
+        } else {
+          ++pit;
         }
       }
     }
 
     if (should_commit_remote) {
-      const PPCContext saved_ctx = ctx;
-
-      __imp__sub_8245CCE8(ctx, base);
-      ctx.r4.u64 = ctx.r3.u64;
-      ctx.r3.u64 = saved_ctx.r3.u64;
-      __imp__sub_823A9C20(ctx, base);
-
-      ctx = saved_ctx;
+      if (blue_mode == 1 || blue_mode == 2 || chest_type == 4u) {
+        REXLOG_INFO("[mod] Chest sync: a teammate opened the {} and you didn't press in time "
+                    "(you still get its drop)", ChestColourName(chest_type));
+      }
+      CommitRemoteChestOpen(ctx, base);
     }
 
     if (should_snapshot_weights) {
@@ -3639,32 +3736,36 @@ REX_HOOK_RAW(sub_823A8F78) {
     }
 
     if (should_fire_bonus_roll) {
-      // Restore untouched base weights so sub_823AA6D8 computes exact fresh LCK/Ring weights
-      // without compounding, then re-run vanilla State 6 loot roll + Event 260 + broadcast!
+      // Restore untouched base weights so sub_823AA6D8 computes fresh LCK/Ring weights without
+      // compounding, then re-run the vanilla State 6 roll (+ Event 260 + broadcast).
       RestoreChestWeights(mem, restore_weights);
       auto* st_p = mem->TranslateVirtual<uint8_t*>(chest + 228u);
       auto* anim_p = mem->TranslateVirtual<uint8_t*>(chest + 316u);
       auto* timer_p = mem->TranslateVirtual<uint8_t*>(chest + 248u);
       auto* dn_p = mem->TranslateVirtual<uint8_t*>(chest + 320u);
+      auto* local_p = mem->TranslateVirtual<uint8_t*>(chest + 312u);
       if (st_p && anim_p && timer_p && dn_p) {
+        const uint32_t saved_state = rex::memory::load_and_swap<uint32_t>(st_p);
         const uint32_t saved_anim = rex::memory::load_and_swap<uint32_t>(anim_p);
         const uint32_t saved_timer = rex::memory::load_and_swap<uint32_t>(timer_p);
         rex::memory::store_and_swap<uint32_t>(st_p, 6u);
         *dn_p = 1u;
+        // Blue chests only roll for a local opener; the party shares them.
+        if (chest_type == 3u && local_p) *local_p = 1u;
 
         const PPCContext saved_ctx = ctx;
         __imp__sub_823A8F78(ctx, base);
         ctx = saved_ctx;
 
-        // Restore open-lid frame & stage-clear countdown so bonus rolls never alter visuals/timing.
+        // Restore the open-lid frame and the countdown so bonus rolls never change visuals/timing.
         rex::memory::store_and_swap<uint32_t>(anim_p, saved_anim);
         rex::memory::store_and_swap<uint32_t>(timer_p, saved_timer);
-        rex::memory::store_and_swap<uint32_t>(st_p, 7u);
+        rex::memory::store_and_swap<uint32_t>(st_p, saved_state);
       }
     }
 
-    // Share blue chests with the whole party (vanilla only rolls for whoever opened it; boss
-    // chests already roll for everyone). Classic/Generous add the dupe multiplier on top.
+    // Share blue chests with the whole party (vanilla only rolls for whoever opened it; every
+    // other chest already rolls for everyone).
     if (blue_mode == 1 || blue_mode == 2 || blue_mode == 3) {
       auto* local_p = mem->TranslateVirtual<uint8_t*>(chest + 312u);
       if (state_before == 6u && chest_type == 3u && done_before != 0u && local_p &&
@@ -3672,13 +3773,14 @@ REX_HOOK_RAW(sub_823A8F78) {
         *local_p = 1u;
       }
     }
+    if (sync_decided) ReadChestPos(mem, chest, &chest_x, &chest_y);
   }
 
   __imp__sub_823A8F78(ctx, base);
 
   // The chest's own roll is done when State 6 becomes State 7; the opener count is decided later
   // (above) once the sync window has passed.
-  if (mem && chest && (chest_type == 3u || chest_type == 4u) && state_before == 6u) {
+  if (mem && chest && state_before == 6u) {
     const auto* state_after_p = mem->TranslateVirtual<const uint8_t*>(chest + 228u);
     if (state_after_p && rex::memory::load_and_swap<uint32_t>(state_after_p) == 7u) {
       std::lock_guard lock(BlueDupe().mutex);
@@ -3689,25 +3791,48 @@ REX_HOOK_RAW(sub_823A8F78) {
     }
   }
 
+  if (signal_boss_down) {
+    REXLOG_INFO("[mod] Boss down (boss chest appeared): reviving a skeleton player");
+    harmony::extras::RequestBossDownRevive();
+  }
+
   if (sync_decided) {
-    const char* what = sync_type == 4u ? "Boss chest" : "Blue chest";
-    // Always log the count so a missed bonus can be diagnosed from players' logs.
+    const std::string what = ChestColourName(sync_type);
+    std::string What = what;
+    if (!What.empty()) What[0] = static_cast<char>(std::toupper(static_cast<unsigned char>(What[0])));
+    auto pressed = PressersFor(sync_type, chest_x, chest_y, sync_first, sync_window_ms);
+    sync_total = std::max<int>(sync_total, static_cast<int>(pressed.size()));
+    sync_bonus = std::clamp(sync_total - 1, 0, 5);
+    std::vector<std::string> missed;
+    if (harmony::netplay::online::Connected()) {
+      std::vector<std::string> roster;
+      const std::string me = harmony::netplay::Gamertag();
+      roster.push_back(me.empty() ? "You" : me);
+      for (const auto& p : harmony::netplay::online::Peers()) {
+        if (!p.name.empty()) roster.push_back(p.name);
+      }
+      for (const auto& n : roster) {
+        if (std::find(pressed.begin(), pressed.end(), n) == pressed.end()) missed.push_back(n);
+      }
+    }
     REXLOG_INFO("[mod] {} opened: {} opener(s) in the {} ms window (+{} ms latency allowance, you {}), "
-                "extra drops {}",
-                what, sync_total, sync_window_ms, kChestSyncLatencyMs,
-                sync_local ? "pressed" : "did not press", sync_bonus);
-    if (sync_bonus > 0) {
-      const int total_drops = sync_bonus + 1;
-      harmony::notice::Post(std::string(sync_type == 4u ? "Boss Chest" : "Chest") + " sync x" +
-                                std::to_string(total_drops) + "! " + std::to_string(sync_total) +
-                                " players pressed in time: " + std::to_string(total_drops) +
-                                " drops each.",
-                            5.5);
-    } else if (sync_local && sync_total <= 1 && harmony::netplay::online::Connected()) {
-      harmony::notice::Post(std::string(sync_type == 4u ? "Boss Chest" : "Chest") +
-                                ": only you opened it. Open it together (RT / R2, within " +
-                                (sync_window_ms >= 1000 ? "1" : "0.5") + " s) for extra drops.",
-                            5.0);
+                "extra drops {}, pressed: [{}], missed: [{}]",
+                What, sync_total, sync_window_ms, kChestSyncLatencyMs,
+                sync_local ? "pressed" : "did not press", sync_bonus, JoinNames(pressed),
+                JoinNames(missed));
+    if (harmony::netplay::online::Connected()) {
+      const int drops = sync_bonus + 1;
+      std::string msg = What + (drops > 1 ? " x" + std::to_string(drops) + "!" : ":") + " ";
+      if (!pressed.empty()) {
+        msg += JoinNames(pressed) + (pressed.size() == 1 ? " hit it" : " hit it in time");
+      } else {
+        msg += std::to_string(sync_total) + (sync_total == 1 ? " player hit it" : " players hit it");
+      }
+      msg += drops > 1 ? " - " + std::to_string(drops) + " drops each." : ".";
+      if (!missed.empty()) {
+        msg += " Missed: " + JoinNames(missed) + ".";
+      }
+      harmony::notice::Post(msg, drops > 1 ? 6.0 : 5.0);
     }
   }
 }
