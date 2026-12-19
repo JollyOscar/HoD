@@ -884,6 +884,107 @@ def boss_rush_check(logs: dict[str, str], args: argparse.Namespace) -> list[tupl
     return results
 
 
+def warp_spots_steps(i: int, role: str, args: argparse.Namespace) -> list[dict]:
+    """For each chapter in --chapters, the host starts it, then boss-warps the party inside the
+    arena and to the spot outside the door (the F3 / Boss Rush warp; guests get it as the host's
+    warp packet). Every bot logs where it settled 4 s after each warp. --warp-after-ms sets how
+    soon after the player appears the first warp goes (Boss Rush warps 1.5 s after stage start)."""
+    steps = into_room(role, args.bots)
+    for k, ch in enumerate(parse_warp_chapters(args.chapters)):
+        if role == "host":
+            steps += [{"do": "wait", "ms": 2000},
+                      {"do": "launch", "chapter": ch, "hard": False}]
+        steps += [{"do": "wait_for", "state": "chapter", "n": ch, "timeout_ms": 180000},
+                  {"do": "wait_for", "state": "player", "timeout_ms": 60000},
+                  {"do": "wait", "ms": args.warp_after_ms},
+                  {"do": "sync", "name": f"ch{ch}_in"}]
+        for side in ("inside", "outside"):
+            steps.append({"do": "mark", "name": f"warp_ch{ch}_{side}"})
+            if role == "host":
+                steps.append({"do": "warp_boss", "chapter": ch, "outside_door": side == "outside"})
+            # Ch2 pulls the door lever first and warps ~2 s later.
+            steps += [{"do": "wait", "ms": 7000 if ch == 2 else 4000},
+                      {"do": "state"},
+                      {"do": "sync", "name": f"ch{ch}_{side}_done"}]
+        if role == "host":
+            steps.append({"do": "return_lobby"})
+        steps += [{"do": "wait_for", "state": "host_lobby" if role == "host" else "guest_lobby",
+                   "timeout_ms": 120000},
+                  {"do": "wait", "ms": 4000},
+                  {"do": "sync", "name": f"ch{ch}_lobby", "timeout_ms": 120000}]
+    steps += [{"do": "state"}, {"do": "sync", "name": "end", "timeout_ms": 60000}]
+    return steps
+
+
+def parse_warp_chapters(spec: str) -> list[int]:
+    out = []
+    for part in spec.split(","):
+        part = part.strip()
+        if "-" in part:
+            a, b = part.split("-", 1)
+            out += list(range(int(a), int(b) + 1))
+        elif part:
+            out.append(int(part))
+    # Each chapter once, in the order given: marks and barriers are named per chapter.
+    chapters = list(dict.fromkeys(c for c in out if 1 <= c <= 11))
+    if not chapters:
+        raise SystemExit(f"[ERROR] --chapters {spec!r} selects no chapter in 1-11")
+    return chapters
+
+
+def boss_warp_table() -> dict[int, tuple[tuple[int, int], tuple[int, int]]]:
+    """kBossWarps from mod_extras.cpp: chapter -> ((x, y) inside, (alt_x, alt_y) outside)."""
+    src = Path(__file__).resolve().parent.parent / "recomp_build/pkg/src/src/mod_extras.cpp"
+    text = src.read_text(encoding="utf-8")
+    body = text[text.index("kBossWarps[12] = {"):]
+    body = body[:body.index("};")]
+    rows = re.findall(r'\{"[^"]*", (-?[\d.]+)f, (-?[\d.]+)f, (-?[\d.]+)f, (-?[\d.]+)f,', body)
+    return {ch: ((int(float(r[0])), int(float(r[1]))), (int(float(r[2])), int(float(r[3]))))
+            for ch, r in enumerate(rows) if ch >= 1}
+
+
+WARP_CHECK = re.compile(r"\[extras\] Warp check (.+?): player at \((-?\d+), (-?\d+)\), "
+                        r"target \((-?\d+), (-?\d+)\).*? - (OK|moved away|pushed sideways)")
+SETTLED_POS = re.compile(r"\[test\] state: .* pos=\((-?\d+),(-?\d+)\)")
+
+
+def warp_spots_check(logs: dict[str, str], args: argparse.Namespace) -> list[tuple[bool, str]]:
+    """Each warp must settle within 24 px of the spot's x (not shoved sideways by the game) and on
+    a floor at or below the spot's y (not floating, not fallen far)."""
+    results = []
+    table = boss_warp_table()
+    for name, text in logs.items():
+        for ch in parse_warp_chapters(args.chapters):
+            for side in ("inside", "outside"):
+                start = text.find(f"[test] mark warp_ch{ch}_{side} ")
+                if start < 0:
+                    results.append((False, f"{name}: Ch{ch} {side}: never reached"))
+                    continue
+                seg = text[start:]
+                end = seg.find("[test] sync ")
+                seg = seg[:end] if end > 0 else seg
+                checks = WARP_CHECK.findall(seg)
+                pos = SETTLED_POS.findall(seg)
+                if not checks or not pos:
+                    results.append((False, f"{name}: Ch{ch} {side}: no warp ({len(checks)} warp checks, "
+                                           f"{'a' if pos else 'no'} settled position)"))
+                    continue
+                label, _, _, tx, ty, _ = checks[-1]
+                tx, ty = int(tx), int(ty)
+                want = table[ch][0 if side == "inside" else 1]
+                if (tx, ty) != want:
+                    results.append((False, f"{name}: Ch{ch} {side} ({label}): warped to ({tx},{ty}), "
+                                           f"but the table's {side} spot is {want}"))
+                    continue
+                px, py = (int(v) for v in pos[-1])
+                tries = len([c for c in checks if c[0] == label])
+                ok = abs(px - tx) <= 24 and ty - 8 <= py <= ty + 160
+                results.append((ok, f"{name}: Ch{ch} {side} ({label}): settled at ({px},{py}), spot ({tx},{ty}), "
+                                    f"dx {px - tx:+d} dy {py - ty:+d}, {tries} warp check(s)"
+                                    f"{'' if tries == 1 else ' (re-warped)'}"))
+    return results
+
+
 SCENARIOS = {
     "chest_dupe": Scenario(
         "chest_dupe", "2 bots open 3 Ch1 blue chests (guest +0/+300/+1500 ms after the host) and a "
@@ -934,6 +1035,13 @@ SCENARIOS = {
         2, boss_rush_steps, boss_rush_check,
         mod_settings={"god_mode": True, "selected_tier": 0, "free_play_unlock_all": True},
         extras_settings={"rush_auto_warp": True, "rush_auto_advance": False}),
+    "warp_spots": Scenario(
+        "warp_spots", "host boss-warps the party inside each boss arena and outside its door "
+                      "(--chapters 1-11); checks every bot settles on the spot, not pushed out of "
+                      "the floor or a wall",
+        2, warp_spots_steps, warp_spots_check,
+        mod_settings={"god_mode": True, "selected_tier": 0, "free_play_unlock_all": True},
+        timeout_s=3600),
 }
 
 
@@ -1126,6 +1234,10 @@ def main() -> int:
                        help="boss_chest: guest's RT press after the host's, ms")
         p.add_argument("--delay-ms", type=int, default=0,
                        help="one-way delay on every relayed packet (forces relay)")
+        p.add_argument("--chapters", default="1-11",
+                       help="warp_spots: chapters to visit, e.g. 1-11 or 1,3,7")
+        p.add_argument("--warp-after-ms", type=int, default=5000,
+                       help="warp_spots: wait this long after the player appears before the first warp")
 
     p_run = sub.add_parser("run", help="run a scenario")
     p_run.add_argument("scenario", choices=sorted(SCENARIOS))
