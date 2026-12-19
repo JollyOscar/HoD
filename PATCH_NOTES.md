@@ -1,11 +1,30 @@
 # Patch Notes: Castlevania HoD Expansion Mod
 
-Latest: **v3.0.9**. Newest release first. Every note is the text published with that release on GitHub.
+Latest: **v3.0.10**. Newest release first. Every note is the text published with that release on GitHub.
 
 **Updating:** open `launch_modded.bat` as usual; it updates before the game starts. Everyone in a co-op room needs
 the same version: different versions can't join each other.
 
 New install: download [HoD_ModPack.zip](https://github.com/JollyOscar/HoD/releases/latest/download/HoD_ModPack.zip), extract it and run `install_mod.bat`.
+
+## v3.0.10 (2026-12-19)
+
+- **Fix:** Chest dupe works on every chest colour, not just blue. Each open shows how many players hit it in time, names them, and calls out who missed (e.g. 'Boss chest x2! A and B hit it in time - 2 drops each. Missed: C.').
+- **Fix:** Boss chests: the host's stage end now waits for the dupe window, so guests no longer lose their boss loot or dupes to the results screen. Tested with 3 players.
+- **New:** When the boss dies, dead (skeleton) players are revived so they can open the boss chest too.
+- **Fix:** Brown chests: the mod mistook them for blue chests and stuffed potions and rings into them. Chests are now told apart by the game's own colour byte (brown, green, red, blue, purple, boss).
+- **Balance:** Normal and Hard are pure vanilla again: original chest tables, enemy drop and soul rates, and no custom gear. Boosted chests and all +1/+2 gear drop only on Hard+ and Legend, which also add +15 / +30 LCK and +1 / +2 Soul Eater stacks.
+- **Balance:** Hard+ and Legend climb steeply on top of vanilla Hard. Hard+: 2x HP, 1.5x ATK, 1.2x DEF, enemies move and attack 15% faster. Legend: 4x HP, 2.25x ATK, 1.44x DEF, 30% faster, plus elite enemies. Bring your best gear.
+- **Fix:** Boss warps landed in walls and got pushed out (the warp table had every x doubled). All 11 were regenerated from the map data; Menace's warp lands on his side of the bone blocks.
+- **New:** Chapter 2: the boss warp and Boss Rush pull Puppet Master's door lever for you, then warp the party in once the door is open.
+- **Fix:** F5 'advance to next chapter' mid-stage now ends the stage and moves the whole party.
+- **New:** Loot viewer lists red (gold) chests.
+- **Balance:** Every character's stats are vanilla again. Older versions buffed fixed weapons (Vampire Killer, Belnades Staff, Doves, Pulse Blade, Confodere, Alucard Shield), Alucard's Dark Magic, Yoko's Spirits, Maria's Beasts, Shanoa's Glyphs, all subweapons, Martial Arts and 14 Soma souls. All of that is removed: damage, HP, MP, DEF and MP costs are the original game's.
+- **Balance:** Charlotte's spells cost their vanilla MP again (damage, Heal and the Book of Binding were already vanilla since v3.0.5).
+- **Balance:** Host extras that changed stats are off by default: Bonus MP Recovery (was +1), Underdog Speed for Yoko/Simon/Fuma (was +10%), Shanoa Glyph Fluidity and Jonathan's extra 2x mastery. Your settings are reset to these once; the host can still turn them on in F6 > Expansion.
+- **Balance:** Mastery XP default is 5x (was 7x). The only character changes left are the dive kicks and faster mastery XP; the +1/+2 gear drops are unchanged.
+
+Sync hash `C2A7B1E994F8` · [Release page](https://github.com/JollyOscar/HoD/releases/tag/v3.0.10)
 
 ## v3.0.9 (2026-12-18)
 
