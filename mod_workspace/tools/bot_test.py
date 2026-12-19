@@ -24,6 +24,8 @@ Without --room everything is as before: bots/, server 47670, lobby ports 47700+.
 Rooms never see each other: each one talks only to its own server. The mod's sideband channels
 (47659/47661/47662) are virtual ports inside that server tunnel, not OS sockets, and the game
 socket (1000 -> 49000) falls back to a free port in test mode, so neither needs an offset.
+Load cap: runs on the PC (all rooms and worktrees) queue until their bots fit under
+--max-instances (default 4) game instances; with other bots running, timed steps stretch x1.5.
 
 Safety:
   * Refuses to launch while the STABLE install's game is running (the user is playing with
@@ -74,6 +76,7 @@ import shutil
 import socket
 import subprocess
 import sys
+import tempfile
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -84,12 +87,17 @@ WORKSPACE = TOOLS.parent
 sys.path.insert(0, str(WORKSPACE))
 
 DRIVER_MARKER = b"test driver active"
+LOOPBACK_MARKER = b"network sockets bind to loopback only"  # no Windows Firewall prompts
 SERVER_PORT = 47670          # private local online server (the public one uses 47660)
 LOBBY_PORT_BASE = 47700      # bot i uses LOBBY_PORT_BASE + 2*i as netplay_port
 # Rooms pick a free block: server ROOM_PORT_FIRST + k*ROOM_PORT_STEP, lobby ports +30.. after it.
 # Stays below 48000 (the game socket's real ports start at 48000 + game port).
 ROOM_PORT_FIRST, ROOM_PORT_STEP, ROOM_PORT_LAST = 47770, 50, 47970
 MAX_BOTS_PER_ROOM = 8
+# Load cap shared by every bot_test.py on the PC (all worktrees): 6 instances at once made the
+# timed menu/launch steps miss (2026-12-19), so runs queue until the load fits.
+ROOMS_DIR = Path(tempfile.gettempdir()) / "hod_bot_rooms"
+DEFAULT_MAX_INSTANCES = 4
 ROOM_NAME = re.compile(r"^[A-Za-z0-9_-]{1,32}$")
 SW_SHOWNOACTIVATE = 4
 
@@ -179,20 +187,165 @@ def refuse_if_game_running() -> None:
         print(f"  note: other instance running, allowed (pid {pid}: {path or '?'})")
 
 
-def udp_port_free(port: int, host: str = "") -> bool:
-    s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+# ---- Room queue (load cap across parallel runs) --------------------------------------
+
+def _try_lock(fh) -> bool:
     try:
-        s.bind((host, port))
+        if os.name == "nt":
+            import msvcrt
+            fh.seek(0)
+            msvcrt.locking(fh.fileno(), msvcrt.LK_NBLCK, 1)
+        else:
+            import fcntl
+            fcntl.flock(fh.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
         return True
     except OSError:
         return False
-    finally:
-        s.close()
 
 
-def ports_free(server_port: int, lobby_base: int, n: int) -> bool:
-    return udp_port_free(server_port, "127.0.0.1") and udp_port_free(server_port) and \
-        all(udp_port_free(lobby_base + 2 * i) for i in range(n))
+def _unlock(fh) -> None:
+    try:
+        if os.name == "nt":
+            import msvcrt
+            fh.seek(0)
+            msvcrt.locking(fh.fileno(), msvcrt.LK_UNLCK, 1)
+        else:
+            import fcntl
+            fcntl.flock(fh.fileno(), fcntl.LOCK_UN)
+    except OSError:
+        pass
+
+
+def _lock_blocking(fh, timeout_s: float = 60) -> None:
+    end = time.monotonic() + timeout_s
+    while not _try_lock(fh):
+        if time.monotonic() > end:
+            raise SystemExit(f"[ABORT] could not lock {fh.name}")
+        time.sleep(0.2)
+
+
+class RoomTicket:
+    """One running bot_test.py run, visible to every other run on the PC. The OS lock on
+    slotK.lock lives as long as this process (also if it crashes); slotK.json says what it is."""
+
+    def __init__(self, n: int):
+        ROOMS_DIR.mkdir(parents=True, exist_ok=True)
+        self.n = n
+        for k in range(64):
+            fh = open(ROOMS_DIR / f"slot{k}.lock", "a+")
+            if _try_lock(fh):
+                self.fh, self.info = fh, ROOMS_DIR / f"slot{k}.json"
+                self.write("waiting")
+                return
+            fh.close()
+        raise SystemExit("[ABORT] 64 bot runs already registered")
+
+    def write(self, state: str) -> None:
+        self.info.write_text(json.dumps({"state": state, "n": self.n, "root": str(BOTS),
+                                         "room": ROOM, "pid": os.getpid()}), encoding="utf-8")
+
+    def release(self) -> None:
+        self.info.unlink(missing_ok=True)
+        _unlock(self.fh)
+        self.fh.close()
+
+
+def running_rooms(me: RoomTicket) -> list[dict]:
+    """Other live runs that have started their bots."""
+    rooms = []
+    for info in ROOMS_DIR.glob("slot*.json"):
+        if info == me.info:
+            continue
+        with open(info.with_suffix(".lock"), "a+") as fh:
+            if _try_lock(fh):             # nobody holds it: stale entry of a dead run
+                _unlock(fh)
+                continue
+        try:
+            d = json.loads(info.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        if d.get("state") == "running":
+            rooms.append(d)
+    return rooms
+
+
+def is_bot_exe(path: str) -> bool:
+    return any(part.lower() == "bots" or part.lower().startswith("bots-")
+               for part in Path(path).parts[:-1])
+
+
+def wait_for_room_slot(n: int, max_instances: int, queue_timeout_s: int) -> tuple[RoomTicket, int]:
+    """Queue until this run's n bots fit next to the bots already running anywhere on the PC
+    (max_instances game instances; a run that is alone always starts). Returns the ticket
+    (hold it while the bots run) and how many other bot instances run alongside."""
+    me = RoomTicket(n)
+    start, last_note = time.monotonic(), 0.0
+    with open(ROOMS_DIR / "admit.lock", "a+") as admit:
+        while True:
+            _lock_blocking(admit)
+            try:
+                rooms = running_rooms(me)
+                roots = [Path(r["root"]) for r in rooms]
+                listed = sum(int(r.get("n", 0)) for r in rooms)
+                # Bots of runs that keep no ticket (older tooling, --keep-open runs that ended).
+                stray = sum(1 for _pid, p in running_game_pids()
+                            if p and is_bot_exe(p) and not under(Path(p), BOTS)
+                            and not any(under(Path(p), r) for r in roots))
+                others = listed + stray
+                if others == 0 or others + n <= max_instances:
+                    me.write("running")
+                    return me, others
+            finally:
+                _unlock(admit)
+            waited = time.monotonic() - start
+            if waited > queue_timeout_s:
+                me.release()
+                raise SystemExit(f"[ABORT] waited {int(waited)} s for a free bot slot "
+                                 f"({others} bot instance(s) still running)")
+            if waited - last_note >= 60 or last_note == 0.0:
+                last_note = waited or 0.001
+                print(f"  queued: {others} other bot instance(s) running, cap {max_instances}; "
+                      f"waiting ({int(waited)} s)", flush=True)
+            time.sleep(10)
+
+
+def slow_steps(steps: list[dict], factor: float) -> list[dict]:
+    """Stretch button gaps, poll intervals and timeouts for a loaded PC."""
+    if factor == 1.0:
+        return steps
+    out = []
+    for st in steps:
+        st = dict(st)
+        # Not plain waits: scenarios use them for exact offsets (e.g. guest +300 ms).
+        for k in ("gap_ms", "every_ms", "timeout_ms"):
+            if isinstance(st.get(k), int):
+                st[k] = int(st[k] * factor)
+        out.append(st)
+    return out
+
+
+def udp_ports_in_use() -> set[int]:
+    """Local UDP ports bound by any process, from `netstat` (no socket of our own: a probe bind
+    on 0.0.0.0 makes Windows Firewall ask to allow python.exe, an admin/UAC prompt)."""
+    try:
+        out = subprocess.run(["netstat", "-an", "-p", "UDP"], capture_output=True, text=True,
+                             timeout=20).stdout
+    except (OSError, subprocess.SubprocessError):
+        return set()
+    used = set()
+    for line in out.splitlines():
+        parts = line.split()
+        if len(parts) >= 2 and parts[0].upper() == "UDP" and ":" in parts[1]:
+            try:
+                used.add(int(parts[1].rsplit(":", 1)[1]))
+            except ValueError:
+                pass
+    return used
+
+
+def ports_free(server_port: int, lobby_base: int, n: int, used: set[int] | None = None) -> bool:
+    used = udp_ports_in_use() if used is None else used
+    return server_port not in used and all(lobby_base + 2 * i not in used for i in range(n))
 
 
 def hold_port(port: int) -> socket.socket | None:
@@ -219,8 +372,9 @@ def pick_ports(args: argparse.Namespace, n: int) -> tuple[int, int, socket.socke
                              "(lobby) is in use, probably by another bot room. Use --room NAME "
                              "for automatic free ports, or --server-port / --lobby-port-base.")
         return server, lobby, hold_port(server)
+    used = udp_ports_in_use()
     for server in range(ROOM_PORT_FIRST, ROOM_PORT_LAST + 1, ROOM_PORT_STEP):
-        if ports_free(server, server + 30, n):
+        if ports_free(server, server + 30, n, used):
             claim = hold_port(server)
             if claim:
                 return server, server + 30, claim
@@ -1410,14 +1564,30 @@ def run(args: argparse.Namespace) -> int:
     if not driver_in_exe(exe):
         raise SystemExit(f"[ERROR] {exe} has no test driver (src/testbot.cpp). Build it "
                          "(tools/re/build_exe.ps1) and pass --exe, or install it to the sandbox.")
+    if LOOPBACK_MARKER not in exe.read_bytes():
+        print("  note: this exe binds the bots' sockets on all interfaces, so Windows Firewall asks "
+              "(UAC) once per new bot folder. Rebuild from current main to bind loopback only.")
+    ticket, others = None, 0
     if not args.prepare_only:
         refuse_if_game_running()
         stop_recorded()
+        ticket, others = wait_for_room_slot(n, args.max_instances, args.queue_timeout)
+    try:
+        return run_admitted(args, scen, n, exe, others)
+    finally:
+        if ticket:
+            ticket.release()
+
+
+def run_admitted(args: argparse.Namespace, scen: "Scenario", n: int, exe: Path, others: int) -> int:
     server_port, lobby_base, claim = pick_ports(args, n)
+    slow = args.slow if args.slow > 0 else (1.0 if others == 0 else 1.5)
+    if slow != 1.0:
+        print(f"  timed steps x{slow:g} ({others} other bot instance(s) running)")
 
     bots = [Bot(f"bot{i + 1}", i, "host" if i == 0 else "guest", []) for i in range(n)]
     for b in bots:
-        b.steps = scen.build_steps(b.index, b.role, args)
+        b.steps = slow_steps(scen.build_steps(b.index, b.role, args), slow)
     mod_settings = dict(scen.mod_settings)
     if args.scenario in ("chest_dupe", "loot_feed"):
         mod_settings["chest_dupe_mode"] = args.dupe_mode
@@ -1474,7 +1644,7 @@ def run(args: argparse.Namespace) -> int:
             record_running(entries)
             print(f"  started {b.name} ({b.role}) pid {p.pid}")
             time.sleep(args.stagger_s)
-        timeout = args.timeout or scen.timeout_s
+        timeout = int((args.timeout or scen.timeout_s) * max(1.0, slow))
         status = wait_for_bots(bots, procs, timeout)
         if args.keep_open:
             print("--keep-open: bots stay up; stop them with `bot_test.py stop`.")
@@ -1525,6 +1695,13 @@ def main() -> int:
     sub = ap.add_subparsers(dest="cmd", required=True)
 
     def port_opts(p):
+        p.add_argument("--max-instances", type=int,
+                       default=int(os.environ.get("HOD_BOT_MAX_INSTANCES", DEFAULT_MAX_INSTANCES)),
+                       help="queue until at most this many bot games run on the PC (all rooms; "
+                            "a run alone always starts). Default 4 or HOD_BOT_MAX_INSTANCES")
+        p.add_argument("--queue-timeout", type=int, default=7200, help="seconds to wait in the queue")
+        p.add_argument("--slow", type=float, default=0,
+                       help="stretch waits/gaps/timeouts (default: 1, or 1.5 when other bots run)")
         p.add_argument("--server-port", type=int, default=0,
                        help="private server UDP port (default 47670, or a free one with --room)")
         p.add_argument("--lobby-port-base", type=int, default=0,

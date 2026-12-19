@@ -683,7 +683,8 @@ void Start() {
   d.bot_count = std::max(1, std::atoi(Env("HRMOD_TEST_BOTS").c_str()));
   const std::string sync = Env("HRMOD_TEST_SYNC_DIR");
   if (!sync.empty()) d.sync_dir = std::filesystem::path(sync);
-  TEST_LOG("test driver active (HRMOD_TEST_SCRIPT={}); real controllers are ignored", d.script_path);
+  TEST_LOG("test driver active (HRMOD_TEST_SCRIPT={}); real controllers are ignored; "
+           "network sockets bind to loopback only", d.script_path);
   try {
     auto tbl = toml::parse_file(d.script_path);
     if (auto* arr = tbl["step"].as_array()) {

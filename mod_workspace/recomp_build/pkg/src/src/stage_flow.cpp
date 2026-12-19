@@ -1,6 +1,7 @@
 // harmonyrecomp - Stage Flow Control (Mid-Stage Restart, Return to Lobby, Post-Boss Quick Farm)
 
 #include "stage_flow.h"
+#include "testbot.h"
 
 #include <algorithm>
 #include <atomic>
@@ -1733,8 +1734,10 @@ REX_HOOK_RAW(sub_824077B8) {
             "[stage_flow] Public Co-op room has only 1 player; pausing auto-replay cleanly in Lobby");
         ResetTransitionLocked(S());
         watchdog_toast = "Auto-replay paused in Lobby (Public rooms need 2+ players).";
-      } else if (in_lobby_sec >= 15.0) {
-        REXLOG_WARN("[stage_flow] Host Lobby auto-relaunch timed out after 15s; pausing in Lobby");
+      } else if (in_lobby_sec >= (harmony::testbot::Active() ? 45.0 : 15.0)) {
+        // Test bed: several bot rooms share one PC's CPU, so the lobby can take longer.
+        REXLOG_WARN("[stage_flow] Host Lobby auto-relaunch timed out after {:.0f}s; pausing in Lobby",
+                    in_lobby_sec);
         ResetTransitionLocked(S());
         watchdog_toast = "Auto-replay paused in Lobby - press Start when all players are ready.";
       } else if (S().host_lobby_frames >= 12 && modal_state == 0u && !S().host_lobby_launched) {

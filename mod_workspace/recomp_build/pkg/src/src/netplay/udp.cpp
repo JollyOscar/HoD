@@ -2,6 +2,8 @@
 
 #include "udp.h"
 
+#include "../testbot.h"
+
 #include <cstring>
 #include <mutex>
 
@@ -215,7 +217,9 @@ bool Socket::Open(uint16_t port, std::string* error) {
   DWORD returned = 0;
   WSAIoctl(s, kSioUdpConnReset, &report, sizeof(report), nullptr, 0, &returned, nullptr, nullptr);
 #endif
-  sockaddr_in local = ToSockaddr({0, port});
+  // Dev test bed only (HRMOD_TEST_SCRIPT): bots talk over 127.0.0.1, and a socket bound to
+  // all interfaces makes Windows Firewall ask (UAC) for every new bot exe path.
+  sockaddr_in local = ToSockaddr({harmony::testbot::Active() ? 0x7F000001u : 0u, port});
   if (bind(s, reinterpret_cast<sockaddr*>(&local), sizeof(local)) != 0) {
     if (error) *error = "bind() to UDP port " + std::to_string(port) + " failed (port in use?)";
     CloseNative(s);
