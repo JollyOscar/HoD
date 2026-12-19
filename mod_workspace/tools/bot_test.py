@@ -41,6 +41,7 @@ Script steps (TOML [[step]] tables, `do = "<action>"`), see src/testbot.cpp:
   warp_boss_chest [dx dy state timeout_ms]     warp to the boss chest once it settled (state>=5)
   hp delta | tier n | return_lobby | restart_stage | follow path
   boss_bar [label]                             log the boss HP bar state (tracked boss, HP, visible)
+  fight_boss [timeout_ms]                      attack the tracked enemy until the bar's boss is hurt
   dump_enemies [label name len follow]         log enemy objects as hex (RE probe)
   track_enemy name | warp_enemy [dx dy]        follow one enemy's live position, warp next to it
 
@@ -987,7 +988,10 @@ def boss_hp_bar_steps(i: int, role: str, args: argparse.Namespace) -> list[dict]
                   {"do": "wait", "ms": 5000},
                   {"do": "sync", "name": f"ch{c}_room", "timeout_ms": 120000},
                   {"do": "boss_bar", "label": f"ch{c}_near"}]
-        steps += boss_attack_round(4)
+        # Fight through the boss's intro (Dracula talks, R. The Count and Legion start out of reach)
+        # until it takes damage, then a few more swings.
+        steps += [{"do": "fight_boss", "timeout_ms": args.fight_ms}]
+        steps += boss_attack_round(2)
         steps += [{"do": "wait", "ms": 500},
                   {"do": "boss_bar", "label": f"ch{c}_hit"},
                   {"do": "sync", "name": f"ch{c}_done", "timeout_ms": 120000}]
@@ -1005,10 +1009,10 @@ BOSS_BAR = re.compile(r"\[test\] boss_bar ch(\d+)_(start|near|hit): chapter=(\d+
                       r"tracked=(\S+) hp=(-?\d+) max=(-?\d+) visible=(true|false)")
 
 
-# Bosses the bots can't hurt within a few seconds: Ch6 Dracula and Ch10 R. The Count are immune
-# during their opening, Ch8 Legion's core sits inside its shell of corpses (bot run 2026-12-19).
-# For them the HP drop is reported but not required; tracking and visibility still are.
-BOSS_NO_QUICK_DAMAGE = {6, 8, 10}
+# Ch8 Legion's core sits inside its shell of corpses, so the bots may not reach it; its HP drop
+# is reported but not required. Ch6 Dracula and Ch10 R. The Count only have an intro (immune while
+# talking), which fight_boss waits out.
+BOSS_NO_QUICK_DAMAGE = {8}
 
 
 def boss_hp_bar_check(logs: dict[str, str], args: argparse.Namespace) -> list[tuple[bool, str]]:
@@ -1293,6 +1297,8 @@ def main() -> int:
                        help="chest_dupe_mode for chest scenarios: 1 Classic 500 ms, 2 Generous 1000 ms")
         p.add_argument("--rush-chapter", type=int, default=1)
         p.add_argument("--chapters", default="1-11", help="boss_hp_bar: chapters, e.g. 1-11 or 1,4,8")
+        p.add_argument("--fight-ms", type=int, default=60000,
+                       help="boss_hp_bar: how long the bots attack a boss before giving up")
         p.add_argument("--rush-tier", type=int, choices=(0, 1, 2, 3), default=1)
         p.add_argument("--tier", type=int, choices=(1, 2), default=1,
                        help="hard_plus: tier the host picks, 1 Hard+ / 2 Legend")

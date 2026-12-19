@@ -288,6 +288,13 @@ void Draw(ImGuiIO& io) {
   ImGui::PopStyleVar();
 }
 
+bool TestBossHurt() {
+  auto& s = S();
+  std::lock_guard lock(s.mutex);
+  const Boss b = PickLocked(s, Clock::now());
+  return b.obj && (b.form > 0 || b.e.hp < b.e.max_hp - 0.01f);
+}
+
 std::string DescribeForTest() {
   auto& s = S();
   const auto now = Clock::now();

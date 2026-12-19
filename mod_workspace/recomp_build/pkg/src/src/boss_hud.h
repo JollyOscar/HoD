@@ -35,6 +35,9 @@ float ReservedBottom();
 // ImGui thread: draws the bar (bottom centre) when a boss is engaged.
 void Draw(ImGuiIO& io);
 
+// Test bed: the tracked boss has taken damage (or a later form is up).
+bool TestBossHurt();
+
 // Test bed: one line describing the tracked boss, the bar's visibility and the biggest enemies.
 std::string DescribeForTest();
 

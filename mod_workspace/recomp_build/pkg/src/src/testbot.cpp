@@ -475,6 +475,38 @@ bool RunStep(size_t index, const Step& step) {
     TEST_LOG("boss_bar {}: {}", Arg<std::string>(a, "label", ""), harmony::boss_hud::DescribeForTest());
     return true;
   }
+  if (act == "fight_boss") {
+    // Warps next to the tracked enemy (track_enemy first) from alternating sides and attacks
+    // until the boss HP bar's boss has taken damage, so boss intros (Dracula talking, Legion's
+    // shell) are fought through. Never fails the script: the result is logged.
+    const int64_t timeout = static_cast<int64_t>(ArgNum(a, "timeout_ms", 60000));
+    const int64_t start = WallMs();
+    int side = 0;
+    uint16_t x_bit = 0;
+    bool no_lt = false, no_rt = false;
+    ParseButtons("X", &x_bit, &no_lt, &no_rt);
+    while (!harmony::boss_hud::TestBossHurt() && WallMs() - start < timeout) {
+      float x = 0.0f, y = 0.0f;
+      if (harmony::world::DebugTrackedEnemyPos(&x, &y)) {
+        const float dx = side ? 40.0f : -40.0f;
+        harmony::extras::TestRequestWarp(x + dx, y, "enemy");
+      }
+      if (!SleepMs(150)) return false;
+      g_lx = side ? -32767 : 32767;
+      if (!SleepMs(80)) return false;
+      g_lx = 0;
+      for (int k = 0; k < 5; ++k) {
+        SetPressed(x_bit, false, false, true);
+        if (!SleepMs(80)) return false;
+        SetPressed(x_bit, false, false, false);
+        if (!SleepMs(200)) return false;
+      }
+      side ^= 1;
+    }
+    TEST_LOG("fight_boss {} after {} ms", harmony::boss_hud::TestBossHurt() ? "hurt" : "NOT hurt",
+             WallMs() - start);
+    return true;
+  }
   if (act == "track_enemy") {
     harmony::world::DebugTrackEnemy(Arg<std::string>(a, "name", ""));
     TEST_LOG("track_enemy {}", Arg<std::string>(a, "name", ""));
