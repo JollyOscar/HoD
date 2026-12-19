@@ -128,14 +128,17 @@ void MatchFindRequests(uint8_t* base, uint32_t obj, uint32_t vt) {
   std::lock_guard lock(g_find_mutex);
   bool pending = false;
   for (auto& r : g_find) {
-    if (r.found == 0 && r.vt == vt && At(base, obj, r.pos_off, r.x, r.y)) r.found = obj;
+    if (r.found == 0 && r.vt == vt && At(base, obj, r.pos_off, r.x, r.y)) {
+      r.found = obj;
+      REXLOG_INFO("[mod] Found object {:#x} (class {:#x}) at ({:.0f}, {:.0f})", obj, vt, r.x, r.y);
+    }
     pending = pending || r.found == 0;
   }
   if (!pending) g_find_pending.store(false);
 }
 
 // Test bed: one pass of the loop logs every object holding the float pair (x, y) at any offset.
-std::atomic<bool> g_scan_armed{false};
+std::atomic<int> g_scan_armed{0};
 float g_scan_x = 0.0f, g_scan_y = 0.0f, g_scan_r = 0.0f;
 
 void ScanObject(uint8_t* base, uint32_t obj, uint32_t vt) {
@@ -157,20 +160,28 @@ void DebugScanNear(float x, float y, float r) {
   g_scan_x = x;
   g_scan_y = y;
   g_scan_r = r;
-  g_scan_armed.store(true);
+  g_scan_armed.store(10);
 }
 
 uint32_t FindObject(uint32_t vt, uint32_t pos_off, float x, float y) {
   auto* mem = REX_KERNEL_MEMORY();
   if (!mem) return 0;
-  auto* base = mem->virtual_membase();
+  auto u32 = [&](uint32_t addr) -> uint32_t {
+    const auto* p = mem->TranslateVirtual<const uint8_t*>(addr);
+    return p ? rex::memory::load_and_swap<uint32_t>(p) : 0u;
+  };
+  auto f32 = [&](uint32_t addr) {
+    const uint32_t bits = u32(addr);
+    float v;
+    std::memcpy(&v, &bits, sizeof(v));
+    return v;
+  };
   std::lock_guard lock(g_find_mutex);
   for (auto& r : g_find) {
     if (r.vt != vt || r.pos_off != pos_off || r.x != x || r.y != y) continue;
     // Objects are freed when a stage ends: only trust one that is still that class, there.
-    if (r.found != 0 && Readable(base + r.found, pos_off + 8u) &&
-        __builtin_bswap32(*reinterpret_cast<const uint32_t*>(base + r.found)) == vt &&
-        At(base, r.found, pos_off, x, y)) {
+    if (r.found != 0 && u32(r.found) == vt && std::fabs(f32(r.found + pos_off) - x) <= 4.0f &&
+        std::fabs(f32(r.found + pos_off + 4u) - y) <= 4.0f) {
       return r.found;
     }
     r.found = 0;
@@ -188,7 +199,8 @@ REX_HOOK_RAW(sub_825BEF78) {
   REX_FUNC_PROLOGUE();
   uint32_t ea{};
   const float speed = harmony::mod_tiers::TierEnemySpeed();
-  const bool scan = g_scan_armed.exchange(false);
+  bool scan = false;
+  if (g_scan_armed.load(std::memory_order_relaxed) > 0) scan = g_scan_armed.fetch_sub(1) > 0;
   ctx.r12.u64 = ctx.lr;
   ctx.lr = 0x825BEF80;
   __savegprlr_29(ctx, base);
