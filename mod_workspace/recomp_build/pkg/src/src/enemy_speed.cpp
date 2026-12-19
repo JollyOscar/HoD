@@ -11,6 +11,9 @@
 #include "generated/default/harmonyrecomp_init.h"
 
 #include <atomic>
+#include <cmath>
+#include <cstring>
+#include <vector>
 #include <mutex>
 #include <string>
 #include <unordered_map>
@@ -20,8 +23,11 @@
 #include <windows.h>
 
 #include <rex/hook.h>
+#include <rex/memory/utils.h>
+#include <rex/system/kernel_state.h>
 #include <rex/logging.h>
 
+#include "enemy_speed.h"
 #include "mod_tiers.h"
 
 namespace {
@@ -94,7 +100,67 @@ bool IsEnemy(uint8_t* base, uint32_t obj, uint32_t vt) {
   return enemy;
 }
 
+// Gimmicks (chests, levers, shutters...) keep their world position as floats at +232/+236.
+std::mutex g_find_mutex;
+struct FindRequest {
+  float x = 0.0f, y = 0.0f;
+  uint32_t found = 0;
+};
+std::vector<FindRequest> g_find;
+std::atomic<bool> g_find_pending{false};
+
+float LoadF32(uint8_t* base, uint32_t addr) {
+  const uint32_t bits = __builtin_bswap32(*reinterpret_cast<const uint32_t*>(base + addr));
+  float f;
+  std::memcpy(&f, &bits, sizeof(f));
+  return f;
+}
+
+void MatchFindRequests(uint8_t* base, uint32_t obj) {
+  if (obj == 0 || obj >= 0xA0000000u) return;
+  const float x = LoadF32(base, obj + 232u), y = LoadF32(base, obj + 236u);
+  std::lock_guard lock(g_find_mutex);
+  bool pending = false;
+  for (auto& r : g_find) {
+    if (r.found == 0 && std::fabs(x - r.x) <= 4.0f && std::fabs(y - r.y) <= 4.0f) r.found = obj;
+    pending = pending || r.found == 0;
+  }
+  if (!pending) g_find_pending.store(false);
+}
+
 }  // namespace
+
+namespace harmony::world {
+
+uint32_t FindGimmickAt(float x, float y) {
+  auto* mem = REX_KERNEL_MEMORY();
+  std::lock_guard lock(g_find_mutex);
+  for (auto it = g_find.begin(); it != g_find.end(); ++it) {
+    if (it->x != x || it->y != y) continue;
+    if (it->found != 0 && mem) {
+      // Objects are freed when a stage ends: only trust it while it still sits there.
+      const auto* px = mem->TranslateVirtual<const uint8_t*>(it->found + 232u);
+      const auto* py = mem->TranslateVirtual<const uint8_t*>(it->found + 236u);
+      auto f = [](const uint8_t* p) {
+        const uint32_t bits = rex::memory::load_and_swap<uint32_t>(p);
+        float v;
+        std::memcpy(&v, &bits, sizeof(v));
+        return v;
+      };
+      if (px && py && std::fabs(f(px) - x) <= 4.0f && std::fabs(f(py) - y) <= 4.0f) {
+        return it->found;
+      }
+      it->found = 0;
+      g_find_pending.store(true);
+    }
+    return 0;
+  }
+  g_find.push_back({x, y, 0});
+  g_find_pending.store(true);
+  return 0;
+}
+
+}  // namespace harmony::world
 
 REX_HOOK_RAW(sub_825BEF78) {
   REX_FUNC_PROLOGUE();
@@ -159,6 +225,7 @@ loc_825BF008:
   ctx.r11.u64 = REX_LOAD_U32(ctx.r3.u32 + 0);
   ctx.fpscr.disableFlushMode();
   ctx.f1.f64 = ctx.f31.f64;
+  if (g_find_pending.load(std::memory_order_relaxed)) MatchFindRequests(base, ctx.r3.u32);
   if (speed != 1.0f && IsEnemy(base, ctx.r3.u32, ctx.r11.u32)) {
     ctx.f1.f64 = static_cast<double>(static_cast<float>(ctx.f31.f64) * speed);
   }
