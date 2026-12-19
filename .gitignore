@@ -40,3 +40,6 @@ __pycache__/
 
 # Guest memory dumps (derived game data)
 mod_workspace/re_dump/
+
+# Bot test bed installs (copies of the sandbox)
+/bots/

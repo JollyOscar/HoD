@@ -155,7 +155,7 @@ made it worse: fix 1 shifts where the slide ends without making the timing easie
 
 The community's research stalled because nobody could reverse-engineer the game's code. We have it as compiled C++ (`generated/`),
 so these can be settled by reading the code instead of running thousands of farming runs:
-- The exact chest roll: one weighted roll or a sequence of checks; how `pool_a`/`pool_b` fill the remainder; whether LCK at stage load matters.
+- ~~The exact chest roll~~ **Answered [code, bot-measured 2026-12-18]:** `sub_823AA6D8` makes ONE roll in `0..max(10000, sum)`. The chest's own list is loaded with weights x10 (stage-file weights are per-mille), filtered to items the opener's character can use, and LCK adds to equipment weights (`+308`). A roll past the list picks uniformly from the chest's pool (`pool_a`/`pool_b`). Chest colour is the type byte (record lead byte 3, object `+240`): 0/6 brown, 1 green, 2 red (fixed gold), 3 blue, 4 boss (gold chest, appears when the boss dies), 5 purple.
 - In multiplayer, whose LCK is used for chests and boss souls.
 - The skeleton timer penalty and Water of Life limits per stage.
 - The mastery formulas per character.
