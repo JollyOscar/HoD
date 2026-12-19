@@ -16,4 +16,8 @@ constexpr uint32_t kLeverVtable = 0x821E7658u;    // "switch": box top-left at +
 // (within r) at any offset.
 void DebugScanNear(float x, float y, float r);
 
+// Test bed: during the next frame, logs every enemy object's EnemyParam record and its first
+// 0x800 bytes as hex ("[test] enemy dump <seq> ..."), for finding the HP fields offline.
+void DebugDumpEnemies();
+
 }  // namespace harmony::world

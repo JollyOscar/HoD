@@ -152,9 +152,41 @@ void ScanObject(uint8_t* base, uint32_t obj, uint32_t vt) {
   }
 }
 
+// Test bed: one pass of the loop logs every enemy object (record + object words), so the HP
+// fields can be found by diffing two dumps taken before and after the boss is hit.
+std::atomic<int> g_dump_armed{0};
+std::atomic<int> g_dump_seq{0};
+
+void DumpEnemy(uint8_t* base, uint32_t obj, uint32_t vt, int seq) {
+  constexpr uint32_t kDumpLen = 0x800;
+  if (obj == 0 || obj >= 0xA0000000u || !Readable(base + obj, kDumpLen)) return;
+  const uint32_t rec = __builtin_bswap32(*reinterpret_cast<const uint32_t*>(base + obj + kEnemyParamPtrOff));
+  std::string name;
+  if (!Readable(base + rec, 96) || !LooksLikeCodename(base + rec + kRecordNameOff, &name)) return;
+  std::string rec_hex, obj_hex;
+  rec_hex.reserve(192);
+  obj_hex.reserve(kDumpLen * 2);
+  static const char* kHex = "0123456789abcdef";
+  for (uint32_t i = 0; i < 80; ++i) {
+    rec_hex += kHex[base[rec + i] >> 4];
+    rec_hex += kHex[base[rec + i] & 15];
+  }
+  for (uint32_t i = 0; i < kDumpLen; ++i) {
+    obj_hex += kHex[base[obj + i] >> 4];
+    obj_hex += kHex[base[obj + i] & 15];
+  }
+  REXLOG_INFO("[test] enemy dump {} obj={:#x} vt={:#x} name={} rec={:#x} rec_hex={} obj_hex={}", seq, obj,
+              vt, name, rec, rec_hex, obj_hex);
+}
+
 }  // namespace
 
 namespace harmony::world {
+
+void DebugDumpEnemies() {
+  g_dump_seq.fetch_add(1);
+  g_dump_armed.store(1);
+}
 
 void DebugScanNear(float x, float y, float r) {
   g_scan_x = x;
@@ -201,6 +233,8 @@ REX_HOOK_RAW(sub_825BEF78) {
   const float speed = harmony::mod_tiers::TierEnemySpeed();
   bool scan = false;
   if (g_scan_armed.load(std::memory_order_relaxed) > 0) scan = g_scan_armed.fetch_sub(1) > 0;
+  const bool dump = g_dump_armed.load(std::memory_order_relaxed) > 0 && g_dump_armed.exchange(0) > 0;
+  const int dump_seq = g_dump_seq.load(std::memory_order_relaxed);
   ctx.r12.u64 = ctx.lr;
   ctx.lr = 0x825BEF80;
   __savegprlr_29(ctx, base);
@@ -262,6 +296,7 @@ loc_825BF008:
   ctx.f1.f64 = ctx.f31.f64;
   if (g_find_pending.load(std::memory_order_relaxed)) MatchFindRequests(base, ctx.r3.u32, ctx.r11.u32);
   if (scan && Readable(base + ctx.r3.u32, 0x600)) ScanObject(base, ctx.r3.u32, ctx.r11.u32);
+  if (dump && IsEnemy(base, ctx.r3.u32, ctx.r11.u32)) DumpEnemy(base, ctx.r3.u32, ctx.r11.u32, dump_seq);
   if (speed != 1.0f && IsEnemy(base, ctx.r3.u32, ctx.r11.u32)) {
     ctx.f1.f64 = static_cast<double>(static_cast<float>(ctx.f31.f64) * speed);
   }
