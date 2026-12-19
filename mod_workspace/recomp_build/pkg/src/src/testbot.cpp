@@ -25,6 +25,7 @@
 
 #include "mod_extras.h"
 #include "mod_tiers.h"
+#include "enemy_speed.h"
 #include "netplay/online.h"
 #include "netplay/sessions.h"
 #include "stage_flow.h"
@@ -421,6 +422,24 @@ bool RunStep(size_t index, const Step& step) {
     const int tier = std::clamp(static_cast<int>(ArgNum(a, "tier", 0)), 0, 2);
     harmony::mod_tiers::SetSelectedTier(static_cast<harmony::mod_tiers::HardTier>(tier));
     TEST_LOG("tier {} t={}", tier, WallMs());
+    return true;
+  }
+  if (act == "probe") {
+    // Dumps the gimmick at (x, y): words +220..+340 of the object.
+    const float x = static_cast<float>(ArgNum(a, "x", 0.0)), y = static_cast<float>(ArgNum(a, "y", 0.0));
+    uint32_t obj = 0;
+    for (int i = 0; i < 20 && !obj; ++i) {
+      obj = harmony::world::FindGimmickAt(x, y);
+      if (!obj && !SleepMs(50)) return false;
+    }
+    std::string words;
+    if (auto* mem = REX_KERNEL_MEMORY(); mem && obj) {
+      for (uint32_t off = 220; off <= 340; off += 4) {
+        const auto* p = mem->TranslateVirtual<const uint8_t*>(obj + off);
+        words += fmt::format(" +{}={:#x}", off, p ? rex::memory::load_and_swap<uint32_t>(p) : 0u);
+      }
+    }
+    TEST_LOG("probe ({:.0f}, {:.0f}) obj={:#x}{}", x, y, obj, words);
     return true;
   }
   if (act == "kill_boss") {
