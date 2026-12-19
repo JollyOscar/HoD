@@ -85,6 +85,7 @@ struct State {
 };
 
 std::atomic<float> g_reserved_bottom{0.0f};
+std::atomic<float> g_test_set_hp{-1.0f};  // test bed: pending HP for the tracked boss (game thread)
 
 State& S() {
   static State s;
@@ -201,7 +202,22 @@ void OnEnemyUpdate(uint8_t* base, uint32_t obj, const std::string& name) {
   e.x = LoadF32(p + kPosOff);
   e.y = LoadF32(p + kPosOff + 4u);
   e.at = now;
-  if (FormIndex(chapter, name) >= 0) MaybeLogLocked(s, PickLocked(s, now));
+  if (FormIndex(chapter, name) >= 0) {
+    const Boss b = PickLocked(s, now);
+    const float want = g_test_set_hp.load(std::memory_order_relaxed);
+    if (want >= 0.0f && b.obj == obj && harmony::testbot::Active()) {
+      // Test bed only: one boss form at a set HP so a single hit ends it.
+      const float v = std::min(want, max_hp);
+      uint32_t bits;
+      std::memcpy(&bits, &v, 4);
+      bits = __builtin_bswap32(bits);
+      std::memcpy(base + obj + kHpOff, &bits, 4);
+      g_test_set_hp.store(-1.0f, std::memory_order_relaxed);
+      e.hp = v;
+      REXLOG_INFO("[test] boss hp set {} {:.0f}/{:.0f}", name, v, max_hp);
+    }
+    MaybeLogLocked(s, PickLocked(s, now));
+  }
 }
 
 float ReservedBottom() { return g_reserved_bottom.load(std::memory_order_relaxed); }
@@ -297,6 +313,8 @@ bool TestBossHurt() {
   const Boss b = PickLocked(s, Clock::now());
   return b.obj && (b.form > 0 || b.e.hp < b.e.max_hp - 0.01f);
 }
+
+void TestSetBossHp(float hp) { g_test_set_hp.store(hp, std::memory_order_relaxed); }
 
 int TestBossForm() {
   auto& s = S();

@@ -41,7 +41,8 @@ Script steps (TOML [[step]] tables, `do = "<action>"`), see src/testbot.cpp:
   warp_boss_chest [dx dy state timeout_ms]     warp to the boss chest once it settled (state>=5)
   hp delta | tier n | return_lobby | restart_stage | follow path
   boss_bar [label]                             log the boss HP bar state (tracked boss, HP, visible)
-  fight_boss [timeout_ms]                      attack the tracked enemy until the bar's boss is hurt
+  fight_boss [timeout_ms until=hurt|next_form] attack the tracked enemy until the bar's boss is hurt
+  boss_hp_set [hp=1]                           cheat: the bar's boss (current form) drops to hp
   dump_enemies [label name len follow]         log enemy objects as hex (RE probe)
   track_enemy name | warp_enemy [dx dy]        follow one enemy's live position, warp next to it
 
@@ -993,7 +994,9 @@ def boss_hp_bar_steps(i: int, role: str, args: argparse.Namespace) -> list[dict]
         steps += [{"do": "fight_boss", "timeout_ms": args.fight_ms}]
         if c in args.next_form_chapters:
             # Multi-form boss: fight on until the next form takes over, and log the bar there.
+            # Cheat (test only): the first form drops to 1 HP so the next hit ends it.
             steps += [{"do": "boss_bar", "label": f"ch{c}_form1"},
+                      {"do": "boss_hp_set", "hp": 1},
                       {"do": "fight_boss", "until": "next_form", "timeout_ms": args.fight_ms * 3},
                       {"do": "boss_bar", "label": f"ch{c}_form2"}]
         steps += boss_attack_round(2)

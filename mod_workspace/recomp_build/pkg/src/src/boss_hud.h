@@ -37,6 +37,8 @@ void Draw(ImGuiIO& io);
 
 // Test bed: the tracked boss has taken damage (or a later form is up).
 bool TestBossHurt();
+// Test bed: on the next update, sets the tracked boss's current HP (only while the driver is on).
+void TestSetBossHp(float hp);
 // Test bed: the tracked boss's form (0 = first, -1 = none alive).
 int TestBossForm();
 

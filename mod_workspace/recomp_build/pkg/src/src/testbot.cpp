@@ -475,6 +475,12 @@ bool RunStep(size_t index, const Step& step) {
     TEST_LOG("boss_bar {}: {}", Arg<std::string>(a, "label", ""), harmony::boss_hud::DescribeForTest());
     return true;
   }
+  if (act == "boss_hp_set") {
+    // Cheat for tests: the bar's boss (current form) drops to `hp` (default 1) on its next update.
+    harmony::boss_hud::TestSetBossHp(static_cast<float>(ArgNum(a, "hp", 1.0)));
+    TEST_LOG("boss_hp_set {}", ArgNum(a, "hp", 1.0));
+    return SleepMs(200);
+  }
   if (act == "fight_boss") {
     // Warps next to the tracked enemy (track_enemy first) from alternating sides and attacks
     // until the boss HP bar's boss has taken damage, so boss intros (Dracula talking, Legion's
