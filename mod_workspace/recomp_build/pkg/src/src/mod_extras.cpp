@@ -389,7 +389,7 @@ struct ItemInfo {
 struct DropEntry {
   int chapter = 0;
   int mode = 0;          // 0=Normal, 1=Hard, 2=Hard+, 3=Legend
-  int chest_class = 0;   // 0=boss, 1=purple, 2=green, 3=blue, 4=brown
+  int chest_class = 0;   // 0=boss, 1=purple, 2=green, 3=blue, 4=brown, 5=red
   int chest_count = 0;
   int item_type = 0;
   int item_id = 0;
@@ -530,7 +530,7 @@ struct ExtrasState {
   bool loot_viewer_follow_stage = true;
   int loot_viewer_chapter = 1;
   int loot_viewer_mode = 1;
-  int loot_viewer_class_filter = -1;  // -1=All, 0..4=boss/purple/green/blue/brown
+  int loot_viewer_class_filter = -1;  // -1=All, 0..5=boss/purple/green/blue/brown/red
   bool loot_viewer_missing_only = false;
   char loot_viewer_search[64] = {};
   std::deque<LootToast> loot_toasts;
@@ -672,12 +672,13 @@ int ChestClassFromName(std::string_view sv) {
   if (sv == "purple") return 1;
   if (sv == "green") return 2;
   if (sv == "blue") return 3;
+  if (sv == "red") return 5;
   return 4;
 }
 
 const char* ChestClassName(int cls) {
-  static constexpr const char* kNames[5] = {"Boss", "Purple", "Green", "Blue", "Brown"};
-  return (cls >= 0 && cls < 5) ? kNames[cls] : "Chest";
+  static constexpr const char* kNames[6] = {"Boss", "Purple", "Green", "Blue", "Brown", "Red"};
+  return (cls >= 0 && cls < 6) ? kNames[cls] : "Chest";
 }
 
 ImVec4 ChestClassColor(int cls) {
@@ -686,6 +687,7 @@ ImVec4 ChestClassColor(int cls) {
     case 1: return ImVec4(0.82f, 0.48f, 1.00f, 1.0f);  // Purple
     case 2: return ImVec4(0.38f, 0.92f, 0.48f, 1.0f);  // Green
     case 3: return ImVec4(0.42f, 0.78f, 1.00f, 1.0f);  // Blue
+    case 5: return ImVec4(1.00f, 0.38f, 0.32f, 1.0f);  // Red
     default: return ImVec4(0.80f, 0.62f, 0.42f, 1.0f); // Brown
   }
 }
@@ -2842,8 +2844,8 @@ void LootTab::Draw() {
   }
 
   // Chest filter buttons
-  static constexpr const char* kFilterLabels[6] = {"All", "Boss", "Purple", "Green", "Blue", "Brown"};
-  for (int f = -1; f <= 4; ++f) {
+  static constexpr const char* kFilterLabels[7] = {"All", "Boss", "Purple", "Green", "Blue", "Brown", "Red"};
+  for (int f = -1; f <= 5; ++f) {
     if (f > -1) ImGui::SameLine(0.0f, 4.0f);
     const bool active = (E().loot_viewer_class_filter == f);
     if (active) {

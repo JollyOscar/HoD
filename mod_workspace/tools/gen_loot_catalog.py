@@ -14,7 +14,7 @@ Line formats (tab separated, UTF-8):
     D  <chapter>  <mode>  <class>  <chest_count>  <item_type>  <item_id>  <w_min>  <w_max>  <chests_with_item>
 
 mode: 0 = Normal, 1 = Hard, 2 = Hard+, 3 = Legend
-class: boss | purple | green | blue | brown
+class: boss | purple | green | blue | brown | red (colour from the chest type byte)
 Weights are the base per-mille roll weights stored in the stage file (before LCK scaling).
 """
 from __future__ import annotations
@@ -50,7 +50,7 @@ TIER_FILES: List[Tuple[str, int]] = [
     ("_set_hardplus", 2),
     ("_set_legend", 3),
 ]
-CLASS_ORDER = ["boss", "purple", "green", "blue", "brown"]
+CLASS_ORDER = ["boss", "purple", "green", "blue", "brown", "red"]
 
 
 def _clean(s: str) -> str:
@@ -145,8 +145,6 @@ def main() -> int:
         per_class: Dict[str, List] = defaultdict(list)
         for chest in ssd.chests():
             kind = classify_chest(stem, chest, boss)
-            if kind == "gold":
-                continue
             per_class[kind].append(chest.get_chest_drops())
         for kind in CLASS_ORDER:
             chests = per_class.get(kind)
