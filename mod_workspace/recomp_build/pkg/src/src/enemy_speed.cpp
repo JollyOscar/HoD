@@ -163,7 +163,7 @@ void DebugScanNear(float x, float y, float r) {
 uint32_t FindObject(uint32_t vt, uint32_t pos_off, float x, float y) {
   auto* mem = REX_KERNEL_MEMORY();
   if (!mem) return 0;
-  auto* base = mem->TranslateVirtual<uint8_t*>(0u);
+  auto* base = mem->virtual_membase();
   std::lock_guard lock(g_find_mutex);
   for (auto& r : g_find) {
     if (r.vt != vt || r.pos_off != pos_off || r.x != x || r.y != y) continue;
