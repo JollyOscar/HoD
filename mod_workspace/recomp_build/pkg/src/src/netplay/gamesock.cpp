@@ -722,6 +722,10 @@ u32 Bind(u32 caller, u32 socket, u32 name_ptr, u32 name_len) {
   }
   const uint16_t game_port = ntohs(addr.sin_port);
   ToHostPort(&addr);
+  if (harmony::testbot::Active() && addr.sin_addr.s_addr == htonl(INADDR_ANY)) {
+    // Dev test bed only: loopback, so Windows Firewall never prompts for a bot exe path.
+    addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+  }
   bool bound_ok = ::bind(N(native), reinterpret_cast<const sockaddr*>(&addr), sizeof(addr)) == 0;
   const uint32_t bind_error = bound_ok ? 0 : LastNativeError();
   bool moved_port = false;

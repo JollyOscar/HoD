@@ -78,6 +78,7 @@ WORKSPACE = TOOLS.parent
 sys.path.insert(0, str(WORKSPACE))
 
 DRIVER_MARKER = b"test driver active"
+LOOPBACK_MARKER = b"network sockets bind to loopback only"  # no Windows Firewall prompts
 SERVER_PORT = 47670          # private local online server (the public one uses 47660)
 LOBBY_PORT_BASE = 47700      # bot i uses LOBBY_PORT_BASE + 2*i as netplay_port
 # Rooms pick a free block: server ROOM_PORT_FIRST + k*ROOM_PORT_STEP, lobby ports +30.. after it.
@@ -173,20 +174,28 @@ def refuse_if_game_running() -> None:
         print(f"  note: other instance running, allowed (pid {pid}: {path or '?'})")
 
 
-def udp_port_free(port: int, host: str = "") -> bool:
-    s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+def udp_ports_in_use() -> set[int]:
+    """Local UDP ports bound by any process, from `netstat` (no socket of our own: a probe bind
+    on 0.0.0.0 makes Windows Firewall ask to allow python.exe, an admin/UAC prompt)."""
     try:
-        s.bind((host, port))
-        return True
-    except OSError:
-        return False
-    finally:
-        s.close()
+        out = subprocess.run(["netstat", "-an", "-p", "UDP"], capture_output=True, text=True,
+                             timeout=20).stdout
+    except (OSError, subprocess.SubprocessError):
+        return set()
+    used = set()
+    for line in out.splitlines():
+        parts = line.split()
+        if len(parts) >= 2 and parts[0].upper() == "UDP" and ":" in parts[1]:
+            try:
+                used.add(int(parts[1].rsplit(":", 1)[1]))
+            except ValueError:
+                pass
+    return used
 
 
-def ports_free(server_port: int, lobby_base: int, n: int) -> bool:
-    return udp_port_free(server_port, "127.0.0.1") and udp_port_free(server_port) and \
-        all(udp_port_free(lobby_base + 2 * i) for i in range(n))
+def ports_free(server_port: int, lobby_base: int, n: int, used: set[int] | None = None) -> bool:
+    used = udp_ports_in_use() if used is None else used
+    return server_port not in used and all(lobby_base + 2 * i not in used for i in range(n))
 
 
 def hold_port(port: int) -> socket.socket | None:
@@ -213,8 +222,9 @@ def pick_ports(args: argparse.Namespace, n: int) -> tuple[int, int, socket.socke
                              "(lobby) is in use, probably by another bot room. Use --room NAME "
                              "for automatic free ports, or --server-port / --lobby-port-base.")
         return server, lobby, hold_port(server)
+    used = udp_ports_in_use()
     for server in range(ROOM_PORT_FIRST, ROOM_PORT_LAST + 1, ROOM_PORT_STEP):
-        if ports_free(server, server + 30, n):
+        if ports_free(server, server + 30, n, used):
             claim = hold_port(server)
             if claim:
                 return server, server + 30, claim
@@ -1203,6 +1213,9 @@ def run(args: argparse.Namespace) -> int:
     if not driver_in_exe(exe):
         raise SystemExit(f"[ERROR] {exe} has no test driver (src/testbot.cpp). Build it "
                          "(tools/re/build_exe.ps1) and pass --exe, or install it to the sandbox.")
+    if LOOPBACK_MARKER not in exe.read_bytes():
+        print("  note: this exe binds the bots' sockets on all interfaces, so Windows Firewall asks "
+              "(UAC) once per new bot folder. Rebuild from current main to bind loopback only.")
     if not args.prepare_only:
         refuse_if_game_running()
         stop_recorded()

@@ -2,6 +2,8 @@
 
 #include "online.h"
 
+#include "../testbot.h"
+
 #include <algorithm>
 #include <atomic>
 #include <chrono>
@@ -183,8 +185,12 @@ void SendHello() {
   w.str(s.config.build);
   w.str(s.config.name);
   std::vector<udp::Endpoint> local;
-  for (const auto& itf : udp::ListInterfaces()) {
-    if (local.size() < 8) local.push_back({itf.ip, s.socket.local_port()});
+  if (harmony::testbot::Active()) {
+    local.push_back({0x7F000001u, s.socket.local_port()});  // test bed: loopback-only socket
+  } else {
+    for (const auto& itf : udp::ListInterfaces()) {
+      if (local.size() < 8) local.push_back({itf.ip, s.socket.local_port()});
+    }
   }
   w.u8(uint8_t(local.size()));
   for (const auto& e : local) w.ep(e);
