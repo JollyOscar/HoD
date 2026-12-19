@@ -439,6 +439,24 @@ bool RunStep(size_t index, const Step& step) {
     }
     return true;
   }
+  if (act == "sell_extras") {
+    // Same path as F6 > Builds > Sell Extras "Yes, sell"; seed=true first gives 9 of a few
+    // sellable and protected items. Waits for the game thread to finish the sale.
+    const int keep = static_cast<int>(ArgNum(a, "keep", 2));
+    const bool seed = Arg<bool>(a, "seed", true);
+    const uint32_t seq = harmony::extras::TestSellExtras(keep, seed);
+    const int64_t timeout = static_cast<int64_t>(ArgNum(a, "timeout_ms", 10000));
+    const auto t0 = Clock::now();
+    while (harmony::extras::TestSellDoneSeq() == seq) {
+      if (Clock::now() - t0 > std::chrono::milliseconds(timeout)) {
+        TEST_LOG("FAIL step {}: sell_extras did not finish ({})", index + 1, DescribeState());
+        return false;
+      }
+      if (!SleepMs(50)) return false;
+    }
+    TEST_LOG("sell_extras keep={} seed={} done t={}", keep, seed, WallMs());
+    return true;
+  }
   if (act == "expect_pos") {
     float x = 0.0f, y = 0.0f;
     if (!harmony::extras::TestLocalPlayerPos(&x, &y)) {

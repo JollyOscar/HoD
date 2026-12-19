@@ -53,6 +53,7 @@ Script steps (TOML [[step]] tables, `do = "<action>"`), see src/testbot.cpp:
   kill_boss                                    force this client's boss chest out of idle
   warp_boss_chest [dx dy state timeout_ms]     warp to the boss chest once it settled (state>=5)
   hp delta | tier n | return_lobby | restart_stage | follow path
+  sell_extras [keep=2 seed=true]               F6 Sell Extras (seed: first give 9 of a few items)
   boss_bar [label]                             log the boss HP bar state (tracked boss, HP, visible)
   fight_boss [timeout_ms until=hurt|next_form|form form=N]  attack the tracked enemy until the
                                                bar's boss is hurt / at form N
@@ -1440,8 +1441,41 @@ def warp_spots_check(logs: dict[str, str], args: argparse.Namespace) -> list[tup
     return results
 
 
-SCENARIOS = {
-    "chest_dupe": Scenario(
+def sell_extras_steps(i: int, role: str, args: argparse.Namespace) -> list[dict]:
+    """One bot at the main menu runs F6 > Builds > Sell Extras on a seeded inventory."""
+    return BOOT + [{"do": "sell_extras", "keep": 2, "seed": True},
+                   {"do": "wait", "ms": 1000},
+                   {"do": "sell_extras", "keep": 2, "seed": False},
+                   {"do": "state"}]
+
+
+SELL_RESULT = re.compile(r"\[test\] sell result changed=(\d+) bad=(\d+) left_over=(\d+) "
+                         r"gold (\d+) -> (\d+) expected (\d+)")
+
+
+def sell_extras_check(logs: dict[str, str], args: argparse.Namespace) -> list[tuple[bool, str]]:
+    results = []
+    for name, text in logs.items():
+        seeds = re.findall(r"\[test\] sell seed gid (\d+) type (\d+) owned (\d+)", text)
+        results.append((len(seeds) == 7, f"{name}: {len(seeds)} seeded items, want 7 "
+                                         "(weapon, armor, consumable, subweapon, soul, spell, martial art)"))
+        runs = SELL_RESULT.findall(text)
+        if len(runs) != 2:
+            results.append((False, f"{name}: {len(runs)} sell result line(s), want 2"))
+            continue
+        for k, (changed, bad, left, g0, g1, want) in enumerate(runs):
+            label = "first sale" if k == 0 else "second sale (nothing left)"
+            ok = int(bad) == 0 and int(left) == 0 and g1 == want and \
+                (int(changed) >= 3 and int(g1) > int(g0) if k == 0 else int(changed) == 0 and g1 == g0)
+            results.append((ok, f"{name}: {label}: {changed} item(s) changed, {bad} bad, {left} left "
+                                f"over keep, gold {g0} -> {g1} (expected {want})"))
+        protected = [g for g, t, _ in seeds if t not in ("3", "4", "13")]
+        touched = [g for g in protected if re.search(rf"\[test\] sell changed gid {g} ", text)]
+        results.append((not touched, f"{name}: protected seeded items changed: {touched or 'none'}"))
+    return results
+
+
+SCENARIOS = {    "chest_dupe": Scenario(
         "chest_dupe", "2 bots open 3 Ch1 blue chests (guest +0/+300/+1500 ms after the host) and a "
                       "purple one; checks opener counts, extra drops, items each bot really receives "
                       "and that loot feed packets arrive",
@@ -1504,8 +1538,12 @@ SCENARIOS = {
         2, boss_rush_steps, boss_rush_check,
         mod_settings={"god_mode": True, "selected_tier": 0, "free_play_unlock_all": True},
         extras_settings={"rush_auto_warp": True, "rush_auto_advance": False}),
-    "warp_spots": Scenario(
-        "warp_spots", "host boss-warps the party inside each boss arena and outside its door "
+    "sell_extras": Scenario(
+        "sell_extras", "1 bot at the main menu: seeds 9 of a weapon, armor, consumable and of protected "
+                       "magic/subweapon/martial art items, runs Sell Extras (keep 2) twice; checks only "
+                       "sellable items dropped to 2, protected ones untouched, gold = shop price / 4",
+        1, sell_extras_steps, sell_extras_check, timeout_s=300),
+    "warp_spots": Scenario(        "warp_spots", "host boss-warps the party inside each boss arena and outside its door "
                       "(--chapters 1-11); checks every bot settles on the spot, not pushed out of "
                       "the floor or a wall",
         2, warp_spots_steps, warp_spots_check,
