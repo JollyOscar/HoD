@@ -100,9 +100,11 @@ bool IsEnemy(uint8_t* base, uint32_t obj, uint32_t vt) {
   return enemy;
 }
 
-// Gimmicks (chests, levers, shutters...) keep their world position as floats at +232/+236.
+// Lookups of a world object by class (vtable, static in the exe) and the position it keeps at
+// pos_off (chests +232, shutters +240, levers +256 = top-left of their box).
 std::mutex g_find_mutex;
 struct FindRequest {
+  uint32_t vt = 0, pos_off = 0;
   float x = 0.0f, y = 0.0f;
   uint32_t found = 0;
 };
@@ -116,13 +118,17 @@ float LoadF32(uint8_t* base, uint32_t addr) {
   return f;
 }
 
-void MatchFindRequests(uint8_t* base, uint32_t obj) {
+bool At(uint8_t* base, uint32_t obj, uint32_t pos_off, float x, float y) {
+  return std::fabs(LoadF32(base, obj + pos_off) - x) <= 4.0f &&
+         std::fabs(LoadF32(base, obj + pos_off + 4u) - y) <= 4.0f;
+}
+
+void MatchFindRequests(uint8_t* base, uint32_t obj, uint32_t vt) {
   if (obj == 0 || obj >= 0xA0000000u) return;
-  const float x = LoadF32(base, obj + 232u), y = LoadF32(base, obj + 236u);
   std::lock_guard lock(g_find_mutex);
   bool pending = false;
   for (auto& r : g_find) {
-    if (r.found == 0 && std::fabs(x - r.x) <= 4.0f && std::fabs(y - r.y) <= 4.0f) r.found = obj;
+    if (r.found == 0 && r.vt == vt && At(base, obj, r.pos_off, r.x, r.y)) r.found = obj;
     pending = pending || r.found == 0;
   }
   if (!pending) g_find_pending.store(false);
@@ -154,30 +160,24 @@ void DebugScanNear(float x, float y, float r) {
   g_scan_armed.store(true);
 }
 
-uint32_t FindGimmickAt(float x, float y) {
+uint32_t FindObject(uint32_t vt, uint32_t pos_off, float x, float y) {
   auto* mem = REX_KERNEL_MEMORY();
+  if (!mem) return 0;
+  auto* base = mem->TranslateVirtual<uint8_t*>(0u);
   std::lock_guard lock(g_find_mutex);
-  for (auto it = g_find.begin(); it != g_find.end(); ++it) {
-    if (it->x != x || it->y != y) continue;
-    if (it->found != 0 && mem) {
-      // Objects are freed when a stage ends: only trust it while it still sits there.
-      const auto* px = mem->TranslateVirtual<const uint8_t*>(it->found + 232u);
-      const auto* py = mem->TranslateVirtual<const uint8_t*>(it->found + 236u);
-      auto f = [](const uint8_t* p) {
-        const uint32_t bits = rex::memory::load_and_swap<uint32_t>(p);
-        float v;
-        std::memcpy(&v, &bits, sizeof(v));
-        return v;
-      };
-      if (px && py && std::fabs(f(px) - x) <= 4.0f && std::fabs(f(py) - y) <= 4.0f) {
-        return it->found;
-      }
-      it->found = 0;
-      g_find_pending.store(true);
+  for (auto& r : g_find) {
+    if (r.vt != vt || r.pos_off != pos_off || r.x != x || r.y != y) continue;
+    // Objects are freed when a stage ends: only trust one that is still that class, there.
+    if (r.found != 0 && Readable(base + r.found, pos_off + 8u) &&
+        __builtin_bswap32(*reinterpret_cast<const uint32_t*>(base + r.found)) == vt &&
+        At(base, r.found, pos_off, x, y)) {
+      return r.found;
     }
+    r.found = 0;
+    g_find_pending.store(true);
     return 0;
   }
-  g_find.push_back({x, y, 0});
+  g_find.push_back({vt, pos_off, x, y, 0});
   g_find_pending.store(true);
   return 0;
 }
@@ -248,7 +248,7 @@ loc_825BF008:
   ctx.r11.u64 = REX_LOAD_U32(ctx.r3.u32 + 0);
   ctx.fpscr.disableFlushMode();
   ctx.f1.f64 = ctx.f31.f64;
-  if (g_find_pending.load(std::memory_order_relaxed)) MatchFindRequests(base, ctx.r3.u32);
+  if (g_find_pending.load(std::memory_order_relaxed)) MatchFindRequests(base, ctx.r3.u32, ctx.r11.u32);
   if (scan && Readable(base + ctx.r3.u32, 0x600)) ScanObject(base, ctx.r3.u32, ctx.r11.u32);
   if (speed != 1.0f && IsEnemy(base, ctx.r3.u32, ctx.r11.u32)) {
     ctx.f1.f64 = static_cast<double>(static_cast<float>(ctx.f31.f64) * speed);
