@@ -11,7 +11,7 @@ import re
 import sys
 from pathlib import Path
 
-GEN = Path(r"E:\Games\HoD_Modded\mod_workspace\recomp_build\pkg\src\generated")
+GEN = Path(__file__).resolve().parents[2] / "recomp_build" / "pkg" / "src" / "generated"
 FN_RE = re.compile(r"^(?:DEFINE_REX_FUNC|PPC_FUNC_IMPL)\((?:__imp__)?(sub_[0-9A-Fa-f]+)\)")
 
 

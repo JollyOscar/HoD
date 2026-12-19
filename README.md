@@ -27,7 +27,7 @@ See `CLAUDE.md` for the build/test workflow and `MODDING_CONTEXT.md` for the rev
 - Collaborators work on a branch (`<name>/<feature>`) and open a pull request; nothing goes straight to `main`.
 - Test only in the sandbox (`launch_sandbox.bat`). Only the owner runs `publish_update.bat` and edits version/changelog/build tag.
 - A clone has no game data. You need your own copy of the game, a pristine `vanilla_backup/`, and the local build toolchain
-  (`mod_workspace/recomp_build/{toolchain,msvc}`, ask the owner) to build the exe. Never commit any of it.
+  (`mod_workspace/recomp_build/{toolchain,msvc}` + `pkg/{sdk,python}`, ask the owner for `HoD_build_toolchain.zip`) to build the exe. Never commit any of it.
 
 ### Safe testing: sandbox & restore points
 - `launch_modded.bat` = **stable** (what you play with friends; auto-updates from the latest release).

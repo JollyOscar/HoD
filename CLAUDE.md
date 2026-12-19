@@ -24,9 +24,14 @@ below are the owner's machine; on yours, apply the same rule to your own vanilla
   in the PR so the build tag gets bumped.)
 - **Test in the sandbox only** (`build_mod.py` default; `launch_sandbox.bat`). Don't touch your own vanilla install or its saves.
 - **What a clone does not contain** (all gitignored, you supply them): `game/`, `user_data/`, `vanilla_backup/` (your own legally obtained
-  game + a pristine copy of its `.dat` files), `mod_workspace/recomp_build/{toolchain,msvc}` (portable LLVM/CMake/Ninja + MSVC headers/libs;
-  ask the owner for the archive) and `generated/default/*.cpp` (recompiled from your own game files). Without them only
+  game + a pristine copy of its `.dat` files), `mod_workspace/recomp_build/{toolchain,msvc}` + `pkg/{sdk,python}` (portable LLVM/CMake/Ninja,
+  MSVC headers/libs, prebuilt ReXGlue SDK and Python; ask the owner for `HoD_build_toolchain.zip` and extract it into
+  `mod_workspace\recomp_build\`) and `generated/default/*.cpp` (recompiled from your own game files). Without them only
   Python/data work and reading code is possible; the exe cannot be built.
+- **Build setup** (after extracting the zip): `. mod_workspace\tools\re\env.ps1` puts the portable toolchain on PATH/INCLUDE/LIB for that
+  PowerShell session. First full build (extract, codegen, compile; 10-30 min, ~10 GB):
+  `python mod_workspace\recomp_build\pkg\src\scripts\build.py --sdk-dir mod_workspace\recomp_build\pkg\sdk --game <your XBLA package file>`
+  (add `--dlc-dir <folder with your DLC packages + title update>`). Afterwards use `build_exe.ps1` for incremental builds.
 - Run `git status` before every commit; never commit game data, music, exes, or dumps (see below).
 
 ## Hard safety rules

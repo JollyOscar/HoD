@@ -1,7 +1,7 @@
 import re, struct, sys
 import os
 # Guest memory dump produced by running the exe with HRMOD_DUMP_IMAGE=<dir> (see mod_extras.cpp)
-IMG = os.environ.get("HOD_GUEST_IMAGE", r"E:\Games\HoD_Modded\mod_workspace\re_dump\guest_image.bin")
+IMG = os.environ.get("HOD_GUEST_IMAGE", os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "re_dump", "guest_image.bin"))
 BASE = 0x82000000
 data = open(IMG, "rb").read()
 
