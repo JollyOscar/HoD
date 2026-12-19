@@ -488,6 +488,7 @@ bool RunStep(size_t index, const Step& step) {
     const int64_t timeout = static_cast<int64_t>(ArgNum(a, "timeout_ms", 60000));
     const int64_t start = WallMs();
     int side = 0;
+    int tries = 0;
     uint16_t x_bit = 0;
     bool no_lt = false, no_rt = false;
     ParseButtons("X", &x_bit, &no_lt, &no_rt);
@@ -506,7 +507,11 @@ bool RunStep(size_t index, const Step& step) {
         const float dx = side ? 40.0f : -40.0f;
         // Land above the boss's reference point and drop: a warp that ends inside the floor or a
         // wall gets pushed sideways by the game until the player is clear, away from the boss.
-        harmony::extras::TestRequestWarp(x + dx, y + static_cast<float>(ArgNum(a, "dy", -48.0)), "enemy");
+        // No single height works everywhere (Ch1 has a ledge above Gergoth, Ch8 lands below
+        // Legion), so every 2 tries without damage the landing height cycles: above, level, below.
+        static constexpr float kHeights[3] = {-48.0f, 0.0f, 40.0f};
+        const float dy = kHeights[(tries / 2) % 3];
+        harmony::extras::TestRequestWarp(x + dx, y + dy, "enemy");
       }
       if (!SleepMs(150)) return false;
       g_lx = side ? -32767 : 32767;
@@ -519,6 +524,7 @@ bool RunStep(size_t index, const Step& step) {
         if (!SleepMs(200)) return false;
       }
       side ^= 1;
+      ++tries;
     }
     TEST_LOG("fight_boss {} {} after {} ms", next_form ? "next_form" : "hurt", done() ? "reached" : "NOT reached",
              WallMs() - start);
