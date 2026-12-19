@@ -118,7 +118,10 @@ Boss PickLocked(State& s, Clock::time_point now) {
     const int form = FormIndex(s.chapter, e.name);
     if (form < 0) continue;
     const float frac = e.hp / e.max_hp;
-    if (!b.obj || form < b.form || (form == b.form && frac < b.e.hp / b.e.max_hp)) {
+    const float best = b.obj ? b.e.hp / b.e.max_hp : 2.0f;
+    // Ties go to the lower address so equal copies never swap from frame to frame.
+    if (!b.obj || form < b.form ||
+        (form == b.form && (frac < best - 1e-6f || (std::fabs(frac - best) <= 1e-6f && obj < b.obj)))) {
       b.obj = obj;
       b.e = e;
       b.form = form;
