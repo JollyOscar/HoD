@@ -282,6 +282,7 @@ def verify_stages():
     assert len(sources) == 22
     total_checked = 0
 
+    floors_checked = 0
     for vb_p, dst_p in sources:
         stem = vb_p.stem
         ch, is_hard = STAGE_CHAPTER[stem]
@@ -349,6 +350,21 @@ def verify_stages():
 
                 bc = cur_ssd.boss_chest(stem)
                 assert bc is not None
+                if t_lvl >= 1:
+                    # Drops are character-specific and the tiers exist to help with the harder curve:
+                    # no vanilla entry (subweapons, spells, souls, glyphs, martial arts...) may be rarer
+                    # on Hard+ / Legend than on Hard. Duplicate vanilla entries count together.
+                    for vc, c in zip(vb_ssd.chests(), cur_ssd.chests()):
+                        van, cur = {}, {}
+                        for d in vc.get_chest_drops():
+                            van[(d.item_type, d.item_id)] = van.get((d.item_type, d.item_id), 0) + d.weight
+                        for d in c.get_chest_drops():
+                            cur[(d.item_type, d.item_id)] = cur.get((d.item_type, d.item_id), 0) + d.weight
+                        for k, w in van.items():
+                            assert cur.get(k, 0) >= w, (
+                                f"Vanilla drop {k} is rarer on {fname} ({cur.get(k, 0)}) than on Hard ({w})"
+                            )
+                            floors_checked += 1
                 for c in cur_ssd.chests():
                     drops = c.get_chest_drops()
                     tot = sum(d.weight for d in drops)
@@ -404,7 +420,8 @@ def verify_stages():
     assert promoted_by_tier[0] == 0 and promoted_by_tier[1] == 0 and promoted_by_tier[2] == 124
     print(
         f"[PASS] All 44 stage files verified: Normal and Hard byte-identical to vanilla, "
-        f"Hard+ ({len(exp_t1)} custom), Legend ({len(exp_t2)} custom + 124 stage-native elite remixes)."
+        f"Hard+ ({len(exp_t1)} custom), Legend ({len(exp_t2)} custom + 124 stage-native elite remixes); "
+        f"{floors_checked} vanilla drops on Hard+/Legend at least as common as on Hard."
     )
 
 
