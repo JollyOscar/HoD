@@ -684,6 +684,75 @@ def stage_flow_check(logs: dict[str, str], args: argparse.Namespace) -> list[tup
     return results
 
 
+def hard_plus_steps(i: int, role: str, args: argparse.Namespace) -> list[dict]:
+    """Every bot's own tier is Hard; only the host picks --tier (Hard+ by default) in the lobby.
+    The host starts Ch1 Hard, then everyone opens a blue chest and a purple chest together.
+    Ch1's purple chests have one item-list entry on Hard and seven on Hard+, so each client's
+    roll shows which stage file it loaded. Blue chests: with 2+ players the game replaces their
+    list with Water of Life (sub_823A8CD0, gid 2343) whatever the stage file says."""
+    (cx, cy) = chapter_chests(1, True, "blue")[0]
+    steps = into_room(role, args.bots)
+    if role == "host":
+        steps += [{"do": "tier", "tier": args.tier},
+                  {"do": "wait", "ms": 4000},
+                  {"do": "launch", "chapter": 1, "hard": True}]
+    dx = -10 if role == "host" else 10
+    steps += [{"do": "wait_for", "state": "in_stage", "timeout_ms": 180000},
+              {"do": "wait_for", "state": "player", "timeout_ms": 60000},
+              {"do": "wait", "ms": 5000},
+              {"do": "warp", "x": cx + dx, "y": cy - 24, "label": "blue chest 1"},
+              {"do": "wait", "ms": 2500},
+              {"do": "expect_pos", "x": cx + dx, "y": cy - 24, "tolerance": 64, "required": False},
+              {"do": "state"},
+              {"do": "sync", "name": "chest1"},
+              {"do": "mark", "name": "chest1_press"},
+              {"do": "press", "button": "RT", "ms": 150, "gap_ms": 100},
+              {"do": "wait", "ms": 4500}]
+    (px, py) = chapter_chests(1, True, "purple")[0]
+    steps += [{"do": "warp", "x": px + dx, "y": py - 24, "label": "purple chest 2"},
+              {"do": "wait", "ms": 2500},
+              {"do": "expect_pos", "x": px + dx, "y": py - 24, "tolerance": 64, "required": False},
+              {"do": "sync", "name": "chest2"},
+              {"do": "mark", "name": "chest2_press"},
+              {"do": "press", "button": "RT", "ms": 150, "gap_ms": 100},
+              {"do": "wait", "ms": 4500},
+              {"do": "sync", "name": "end", "timeout_ms": 60000}]
+    return steps
+
+
+TIER_FILE = {1: ("Hard+", "_set_hardplus.dat"), 2: ("Legend", "_set_legend.dat")}
+REDIRECT = re.compile(r"\[mod\] Redirecting Chapter (\d+) \(([^)]+)\) -> (\S+)")
+ROLL = re.compile(r"\[mod\] Chest roll: type (\d+) list \[([^\]]*)\]")
+
+
+def hard_plus_check(logs: dict[str, str], args: argparse.Namespace) -> list[tuple[bool, str]]:
+    results = []
+    tier_name, suffix = TIER_FILE[args.tier]
+    for name, text in logs.items():
+        red = REDIRECT.findall(text)
+        ok = any(ch == "1" and t == tier_name and path.endswith(suffix) for ch, t, path in red)
+        results.append((ok, f"{name}: stage file redirect {red[-1][1:] if red else 'none'}; "
+                            f"want {tier_name} -> *{suffix}"))
+        stages = STAGE_LINE.findall(text)
+        ok = bool(stages) and stages[-1] == ("1", "Hard", "co-op")
+        results.append((ok, f"{name}: {stages[-1] if stages else 'no stage'}; want Chapter 1 on Hard (co-op)"))
+        rolls = [m.group(2) for m in ROLL.finditer(text) if m.group(1) == "5"]
+        ok = bool(rolls) and all(len(r.split(",")) > 1 for r in rolls)
+        results.append((ok, f"{name}: purple chest roll list(s) {['[' + r + ']' for r in rolls]}; "
+                            f"want more than vanilla Hard's one entry"))
+        opened = [m for m in CHEST_LINE.finditer(text) if m.group(1) == "Blue"]
+        openers = int(opened[0].group(2)) if opened else 0
+        results.append((openers == args.bots, f"{name}: blue chest {openers} opener(s); want {args.bots}"))
+        grants = items_after_presses(text)
+        for k, what in enumerate(("blue", "purple")):
+            got = grants[k] if k < len(grants) else []
+            ok = len(got) == args.bots and (what != "blue" or all("Water of Life" in g for g in got))
+            results.append((ok, f"{name}: {what} chest: {len(got)} item(s) received [{', '.join(got)}]; "
+                                f"want {args.bots}" + (" Water of Life (co-op blue chest rule)"
+                                                       if what == "blue" else "")))
+    return results
+
+
 def boss_rush_steps(i: int, role: str, args: argparse.Namespace) -> list[dict]:
     steps = into_room(role, args.bots)
     if role == "host":
@@ -752,6 +821,12 @@ SCENARIOS = {
                       "bot follows both and the room stays intact",
         2, stage_flow_steps, stage_flow_check,
         mod_settings={"god_mode": True, "selected_tier": 0, "free_play_unlock_all": True}),
+    "hard_plus": Scenario(
+        "hard_plus", "only the host picks Hard+ (--tier 2: Legend) and starts Ch1 Hard; checks every "
+                     "bot loads the tier's stage file and rolls the purple chest from its table (blue = Water of Life online)",
+        2, hard_plus_steps, hard_plus_check,
+        mod_settings={"god_mode": True, "chest_dupe_mode": 1, "selected_tier": 0,
+                      "free_play_unlock_all": True}),
     "boss_rush": Scenario(
         "boss_rush", "host starts Boss Rush (Hard by default) from the lobby; checks the guest "
                      "loads the same chapter and difficulty",
@@ -942,6 +1017,8 @@ def main() -> int:
                        help="chest_dupe_mode for chest scenarios: 1 Classic 500 ms, 2 Generous 1000 ms")
         p.add_argument("--rush-chapter", type=int, default=1)
         p.add_argument("--rush-tier", type=int, choices=(0, 1, 2, 3), default=1)
+        p.add_argument("--tier", type=int, choices=(1, 2), default=1,
+                       help="hard_plus: tier the host picks, 1 Hard+ / 2 Legend")
         p.add_argument("--boss-offset", type=int, default=300,
                        help="boss_chest: guest's RT press after the host's, ms")
         p.add_argument("--delay-ms", type=int, default=0,

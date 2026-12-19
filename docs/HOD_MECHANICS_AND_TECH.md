@@ -161,7 +161,12 @@ so these can be settled by reading the code instead of running thousands of farm
   and the event is mirrored to that player's copy on the other clients; only the local player's copy grants. Gold goes
   through `sub_823C9C98` (gold value), Water of Life sets player `+2684` (held revive item, not inventory), flagged
   categories go to `sub_8245B100`, everything else to `sub_82459050` (inventory add, return address `0x8246112C`, which
-  is where the loot feed listens). Ch1 Normal blue chests all roll pool 10 = Water of Life.
+  is where the loot feed listens).
+- **Blue chests are Water of Life chests in co-op [code, bot-measured 2026-12-19]:** when a blue chest (type 3) sets up its
+  list (`sub_823A8CD0`, state 1) and `sub_8243F6D0()` is true (a session with more than one player), the game drops the
+  stage file's list and gives the chest one fixed entry, gid 2343 = Water of Life. Solo, blue chests roll their own table.
+  So blue-chest table edits (e.g. the Hard+/Legend boosted blue lists) only show up in solo; online every blue chest is a
+  Water of Life, on every difficulty. Purple, green, brown, red and boss chests keep their tables online.
 - In multiplayer, whose LCK is used for chests and boss souls.
 - The skeleton timer penalty and Water of Life limits per stage.
 - The mastery formulas per character.
