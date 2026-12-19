@@ -166,6 +166,7 @@ enum ExtrasPktType : uint8_t {
   kPktBossWarp = 3,
   kPktBossRushState = 4,
   kPktSkeletonReviveToast = 5,
+  kPktChestPress = 6,
 };
 
 #pragma pack(push, 1)
@@ -236,8 +237,20 @@ struct SkeletonReviveToastPacket {
   uint32_t magic;
   uint8_t version;
   uint8_t type;
-  uint8_t reason;  // 1=kills, 2=timer
+  uint8_t reason;  // 1=kills, 2=timer, 3=boss down
   uint8_t value;
+  char player_name[28];
+};
+
+// A player pressed open on a chest (for the chest-sync toast's names).
+struct ChestPressPacket {
+  uint32_t magic;
+  uint8_t version;
+  uint8_t type;
+  uint8_t chest_type;
+  uint8_t reserved;
+  int32_t x;
+  int32_t y;
   char player_name[28];
 };
 #pragma pack(pop)
@@ -553,6 +566,7 @@ struct ExtrasState {
   float skeleton_elapsed_sec = 0.0f;
   int bonus_wol_granted_this_stage = 0;
   Clock::time_point last_revive_trigger{};
+  Clock::time_point boss_down_at{};  // boss went down: revive a skeleton local player
   uint32_t last_local_player_ptr = 0u;
 
   // #13 Boss Practice Warp & 11-Boss Rush
@@ -1546,7 +1560,18 @@ void OnNetPacket(uint32_t from_vip, uint16_t /*from_port*/, const uint8_t* data,
     std::string detail = (pkt.reason == 1)
                              ? (" (" + std::to_string(pkt.value) + " Skeleton kills)")
                              : (" (" + std::to_string(pkt.value) + "s timer)");
-    harmony::notice::Post(nm + " broke the Skeleton curse & self-revived!" + detail, 4.5);
+    if (pkt.reason == 3) {
+      harmony::notice::Post(nm + " was revived: the boss is down.", 4.0);
+    } else {
+      harmony::notice::Post(nm + " broke the Skeleton curse & self-revived!" + detail, 4.5);
+    }
+  } else if (type == kPktChestPress && len >= sizeof(ChestPressPacket)) {
+    ChestPressPacket pkt{};
+    std::memcpy(&pkt, data, sizeof(pkt));
+    pkt.player_name[sizeof(pkt.player_name) - 1] = '\0';
+    harmony::mod_tiers::OnRemoteChestPress(pkt.chest_type, pkt.x, pkt.y,
+                                           pkt.player_name[0] ? std::string(pkt.player_name)
+                                                              : std::string("Teammate"));
   }
 }
 
@@ -2111,6 +2136,20 @@ void OnLocalPlayerTick(PPCContext& ctx, uint8_t* base, uint32_t game_player, uin
         }
       }
     }
+    // The boss went down: a dead (skeleton) player comes back so they get the boss chest too.
+    if (E().boss_down_at != Clock::time_point{}) {
+      const bool fresh = now - E().boss_down_at < std::chrono::seconds(8);
+      if (in_skl && fresh && !trigger_revive &&
+          now - E().last_revive_trigger >= std::chrono::milliseconds(500)) {
+        trigger_revive = true;
+        revive_reason = 3;
+        revive_val = 0;
+        E().last_revive_trigger = now;
+        E().boss_down_at = {};
+      } else if (!fresh || !in_skl) {
+        E().boss_down_at = {};
+      }
+    }
 
     // 4. Boss Rush automatic warp check (waits 1.5s after entering gameplay so boss spawns)
     if (E().rush.active && !E().rush.finished && !E().rush.is_remote_mirror &&
@@ -2215,10 +2254,13 @@ void OnLocalPlayerTick(PPCContext& ctx, uint8_t* base, uint32_t game_player, uin
     }
 
     const std::string why =
-        (revive_reason == 1)
+        (revive_reason == 3) ? std::string(" (the boss is down)")
+        : (revive_reason == 1)
             ? (" (" + std::to_string(revive_val) + " Skeleton kills!)")
             : (" (" + std::to_string(revive_val) + "s Auto-Revive!)");
-    harmony::notice::Post("Skeleton Curse Broken - Self-Revived!" + why, 4.5);
+    harmony::notice::Post(revive_reason == 3 ? std::string("Boss down - you were revived!")
+                                             : "Skeleton Curse Broken - Self-Revived!" + why,
+                          4.5);
     REXLOG_INFO("[extras] Local player self-revived from Skeleton{}", why);
 
     // Notify co-op party over sideband channel
@@ -2367,6 +2409,25 @@ void OnMainLoopTick(PPCContext& ctx, uint8_t* base) {
 }
 
 // ---- Stage Lifecycle Events (called from stage_flow.cpp) -----------------------
+
+void BroadcastChestPress(uint32_t chest_type, int x, int y) {
+  if (!harmony::netplay::online::Connected()) return;
+  ChestPressPacket pkt{};
+  pkt.magic = kExtrasMagic;
+  pkt.version = kExtrasWireVer;
+  pkt.type = static_cast<uint8_t>(kPktChestPress);
+  pkt.chest_type = static_cast<uint8_t>(chest_type);
+  pkt.x = x;
+  pkt.y = y;
+  const std::string tag = harmony::netplay::Gamertag();
+  std::snprintf(pkt.player_name, sizeof(pkt.player_name), "%s", tag.c_str());
+  BroadcastNetBytes(&pkt, sizeof(pkt));
+}
+
+void RequestBossDownRevive() {
+  std::lock_guard lock(E().mutex);
+  E().boss_down_at = Clock::now();
+}
 
 void OnStageLifecycleEvent(int event_type, int chapter, bool /*is_hard*/, int end_reason) {
   std::string toast;

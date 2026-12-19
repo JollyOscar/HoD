@@ -47,6 +47,10 @@ void OnPlayerColRead(int char_id, uint64_t file_offset, uint8_t* buf, uint32_t b
 
 // Called from sub_82459050 when the local player receives an in-stage item drop (lr == 0x8246112C)
 // or absorbs a spell/glyph (lr == 0x8244BA5C).
+// Chest sync: tell the party this player pressed open on a chest (type, position).
+void BroadcastChestPress(uint32_t chest_type, int x, int y);
+// The boss went down: a skeleton (dead) local player is revived so they get the boss chest.
+void RequestBossDownRevive();
 void OnLocalItemObtained(uint32_t global_item_id, uint32_t count, bool is_absorb);
 
 // Called from sub_82446AD8 on the game thread every frame for the local active player.

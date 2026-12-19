@@ -1380,6 +1380,7 @@ REX_HOOK_RAW(sub_82479998) {
       } else if (st == 11) {
         if (!S().was_in_stage_gameplay) {
           lifecycle_ev = 1;
+          should_clear_chests = true;  // fresh stage: forget the previous stage's chest syncs
           REXLOG_INFO("[stage_flow] Stage started: Chapter {} on {} ({})", ch,
                       is_hard ? "Hard" : "Normal", is_solo ? "solo" : "co-op");
           if (S().rush_guest_ch != 0) {
@@ -1400,9 +1401,10 @@ REX_HOOK_RAW(sub_82479998) {
         }
         S().was_in_stage_gameplay = true;
       } else if (st >= 12) {
-        // Stage teardown has started; clear pending_stage_abort & transient chest state.
+        // Stage clear / teardown has started. Chest sync state is kept: the boss chest opens
+        // right as the stage-clear sequence starts, and its deferred opens and dupe rolls still
+        // have to land (it is cleared when the next stage starts instead).
         if (S().was_in_stage_gameplay) {
-          should_clear_chests = true;
           lifecycle_ev = (end_reason == 1) ? 2 : 3;
           S().was_in_stage_gameplay = false;
         }
@@ -1431,14 +1433,26 @@ REX_HOOK_RAW(sub_82479998) {
 // Calls original FIRST so natural boss clears / wipes ALWAYS win; only injects reason=0 clean
 // exit (which natively broadcasts Packet Type 7 to Guests!) when original returns 0.
 REX_HOOK_RAW(sub_8247C050) {
-  const uint32_t scene_game = ctx.r3.u32;
-  __imp__sub_8247C050(ctx, base);
-
   using namespace harmony::stage_flow;
   using namespace harmony::stage_flow::detail;
-  if (!IsValidGuestPtr(scene_game)) return;
+  const uint32_t scene_game = ctx.r3.u32;
+  const bool scene_ok = IsValidGuestPtr(scene_game);
+  const uint8_t saved_ending_flag = scene_ok ? ReadGuestU8(base, scene_game + 140u) : 0u;
+  const uint32_t saved_reason = scene_ok ? ReadGuestU32(base, scene_game + 148u) : 0u;
+  __imp__sub_8247C050(ctx, base);
+  if (!scene_ok) return;
 
   const bool orig_ended = (ctx.r3.u32 & 0xFFu) != 0u;
+  if (orig_ended && ReadGuestS32(base, scene_game + 148u) == 1 &&
+      harmony::mod_tiers::ShouldHoldBossClear()) {
+    // Boss clear (the boss chest was opened): hold the end of the stage for the chest-sync
+    // window so teammates can still open the chest and every dupe roll lands. The check runs
+    // every frame and ends the stage as soon as the hold is released.
+    WriteGuestU8(base, scene_game + 140u, saved_ending_flag);
+    WriteGuestU32(base, scene_game + 148u, saved_reason);
+    ctx.r3.u64 = 0u;
+    return;
+  }
   if (orig_ended) {
     std::lock_guard lock(S().mutex);
     if (S().pending_stage_abort) {
@@ -1451,8 +1465,10 @@ REX_HOOK_RAW(sub_8247C050) {
   bool trigger_abort = false;
   {
     std::lock_guard lock(S().mutex);
+    // kQuickFarmReplay is a Boss Rush / chapter advance asked for in the middle of a stage.
     if (S().pending_stage_abort &&
-        (S().mode == FlowMode::kMidStageRestart || S().mode == FlowMode::kReturnToLobby)) {
+        (S().mode == FlowMode::kMidStageRestart || S().mode == FlowMode::kReturnToLobby ||
+         S().mode == FlowMode::kQuickFarmReplay)) {
       S().pending_stage_abort = false;
       trigger_abort = true;
     }
