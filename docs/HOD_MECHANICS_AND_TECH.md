@@ -156,7 +156,7 @@ made it worse: fix 1 shifts where the slide ends without making the timing easie
 
 The community's research stalled because nobody could reverse-engineer the game's code. We have it as compiled C++ (`generated/`),
 so these can be settled by reading the code instead of running thousands of farming runs:
-- The exact chest roll: one weighted roll or a sequence of checks; how `pool_a`/`pool_b` fill the remainder; whether LCK at stage load matters.
+- ~~The exact chest roll~~ **Answered [code, bot-measured 2026-12-18]:** `sub_823AA6D8` makes ONE roll in `0..max(10000, sum)`. The chest's own list is loaded with weights x10 (stage-file weights are per-mille), filtered to items the opener's character can use, and LCK adds to equipment weights (`+308`). A roll past the list picks uniformly from the chest's pool (`pool_a`/`pool_b`). Chest colour is the type byte (record lead byte 3, object `+240`): 0/6 brown, 1 green, 2 red (fixed gold), 3 blue, 4 boss (gold chest, appears when the boss dies), 5 purple.
 - **How chest loot reaches a player [code, bot-measured 2026-12-19]:** after the roll, the chest posts event 260
   (`+20` global item id, `+24` flag) to the player object, handled by `sub_82460F40`. Every client rolls for its own player
   and the event is mirrored to that player's copy on the other clients; only the local player's copy grants. Gold goes

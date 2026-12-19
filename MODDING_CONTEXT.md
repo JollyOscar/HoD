@@ -68,6 +68,7 @@ Already parsed and verified in `mod_workspace\specs\vanilla_catalog.json` via `m
   - Fixed chest header at `[name_off + 32 : name_off + 42]`: `u16 chest_flags, i32 pool_a, i32 pool_b`
   - Explicit drops start at `name_off + 42`, count = `(payload_size - 16) // 8`, each 8 bytes:
     `>HHI` = `(u16 item_type, u16 item_id, u32 weight)`
+  - Chest colour = byte 3 of the 6 lead bytes (type): 0/6 brown, 1 green, 2 red (one fixed gold bag), 3 blue, 4 boss, 5 purple. Weights are per-mille (the game multiplies by 10 and rolls 0..10000; a roll past the list falls to the pool).
   - Verified on Ch11 Hard Boss Chest (`stage00_11_set_hard.dat`):
     - `(9, 7, 60)` = Luminatio (6.0%)
     - `(6, 87, 40)` = Ryukotsuki Soul (4.0%)

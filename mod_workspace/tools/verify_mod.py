@@ -290,6 +290,7 @@ def verify_stages():
         if not is_hard:
             cur_ssd = SsdFile.load(dst_p)
             assert cur_ssd.to_bytes() == dst_p.read_bytes(), f"Round-trip mismatch on {dst_p.name}"
+            assert dst_p.read_bytes() == vb_p.read_bytes(), f"Normal stage differs from vanilla: {stem}"
             assert cur_ssd.multipliers == vb_ssd.multipliers, f"Normal multipliers changed on {stem}!"
             assert cur_ssd.enemies == vb_ssd.enemies, f"Normal enemies changed on {stem}!"
             bc = cur_ssd.boss_chest(stem)
@@ -343,7 +344,8 @@ def verify_stages():
                         promoted_by_tier[t_lvl] += 1
 
                 if t_lvl == 0:
-                    assert cur_ssd.multipliers == vb_ssd.multipliers, f"Hard (Tier 0) multipliers modified on {fname}"
+                    # Hard (tier 0) is the vanilla file, byte for byte (stats, chests, enemies).
+                    assert cur_p.read_bytes() == vb_p.read_bytes(), f"Hard (Tier 0) differs from vanilla: {fname}"
 
                 bc = cur_ssd.boss_chest(stem)
                 assert bc is not None
@@ -391,9 +393,7 @@ def verify_stages():
             )
 
     assert total_checked == 44
-    exp_t0 = {("W", w["id"]) for w in CUSTOM_WEAPONS if w["min_tier"] == 0} | {
-        ("G", g["id"]) for g in CUSTOM_GUARDS if g["min_tier"] == 0
-    }
+    exp_t0 = set()  # Hard is vanilla: no custom gear
     exp_t1 = {("W", w["id"]) for w in CUSTOM_WEAPONS if w["min_tier"] <= 1} | {
         ("G", g["id"]) for g in CUSTOM_GUARDS if g["min_tier"] <= 1
     }
@@ -403,7 +403,7 @@ def verify_stages():
     assert seen_by_tier[2] == exp_t2, f"Tier 2 mismatch: {seen_by_tier[2] ^ exp_t2}"
     assert promoted_by_tier[0] == 0 and promoted_by_tier[1] == 0 and promoted_by_tier[2] == 124
     print(
-        f"[PASS] All 44 stage files verified: Normal vanilla, Hard ({len(exp_t0)} custom), "
+        f"[PASS] All 44 stage files verified: Normal and Hard byte-identical to vanilla, "
         f"Hard+ ({len(exp_t1)} custom), Legend ({len(exp_t2)} custom + 124 stage-native elite remixes)."
     )
 
@@ -419,6 +419,7 @@ def verify_enemies():
         vb = vb_p.read_bytes()
         cur = cur_p.read_bytes()
         assert len(vb) == len(cur)
+        assert vb == cur, f"EnemyParam differs from vanilla: {cur_p}"  # enemy drop/soul rates are vanilla
         cnt = struct.unpack(">I", vb[8:12])[0]
         for i in range(cnt):
             off = 12 + i * 96
@@ -429,7 +430,7 @@ def verify_enemies():
             elif u_old[18] == 6:
                 assert u_old[22] <= u_new[22] <= 120, f"Unexpected mob soul rate {u_new[22]} (vanilla {u_old[22]}) in {vb_p.name}[{i}]"
                 mob_souls += 1
-    print(f"[PASS] All 6 EnemyParam tables verified: {mob_souls} mob soul rates at or above vanilla (max 12%), bosses preserved.")
+    print(f"[PASS] All 6 EnemyParam tables byte-identical to vanilla ({mob_souls} mob soul rates; Hard+/Legend add Soul Eater stacks in the exe).")
 
 
 def verify_zip():

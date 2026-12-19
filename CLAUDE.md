@@ -120,9 +120,15 @@ python mod_workspace\tools\bot_test.py stop | clean
   logs each roll's full list as `[test] chest roll entries`). Bots all play one character, so per-character loot
   coverage is checked from the data, not by bots.
 
-## Status (as of 2026-12-18)
-- Live release **v3.0.9** (pack hash `FBE90EE112A7`). Per-release details are in `mod_config.json` → `changelog` (also the in-game F9 notes). Recent: uniHoD-style chest dupe (whole party gets 1 drop per player who opened in time, blue chests shared), F1 loot feed switch, lobby Party Loot, in-arena boss warps, Boss Rush difficulty for guests, host-synced Free Play. v3 features were built from static analysis and passed only 9-second
-  launch smoke tests. The last real co-op session in the logs is v3.0.4 (2026-12-17, friend hosting; it led to the v3.0.5–3.0.6 fixes). **Treat everything after v3.0.4 as untested in co-op.**
+## Status (as of 2026-12-18, v3.0.10)
+- Live release **v3.0.10** (sync hash `C2A7B1E994F8`). Per-release details are in `mod_config.json` → `changelog` (also the in-game F9 notes).
+  v3.0.10: character stats vanilla; Normal and Hard byte-identical to vanilla (verify_mod checks it); Hard+/Legend 2x/4x HP, 1.5x/2.25x ATK,
+  1.15x/1.3x enemy speed (`enemy_speed.cpp`, a port of the actor update loop `sub_825BEF78`), +15/+30 LCK and +1/+2 Soul Eater; every chest
+  colour dupes with names; boss clear held for the dupe window; boss-down revive; chest colour from the type byte; Ch2 boss warp pulls the lever itself.
+- **Bot test bed** (branch `test/coop-integration`, worktree `.claude/worktrees/priceless-lumiere-f85fc2`, installs in untracked `bots/`, NOT merged into main):
+  3 local instances in a real co-op lobby, driven by `mod_workspace/tools/bot_test.py` + `testbot.cpp` actions (warp, press, kill_boss, probe, scan...).
+  Verified with it on v3.0.10: chest dupe for every colour incl. boss, names of who missed, boss-down revive, Hard+ redirect for guests, Ch2 lever.
+  Not verified: enemy speed by eye, custom gear damage math, XP rates, return-to-lobby with squad. No human co-op session since v3.0.4.
 - Past bugs friends hit (fixed in 2.x, regressions possible): Charlotte dive kick not damaging / crashing / removing everyone's
   double jump, broken enemy animations, jukebox crash when a friend adds custom music, freeze opening the music folder,
   UI stretching on "Loading" at press-start.
