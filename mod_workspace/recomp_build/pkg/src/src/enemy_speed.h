@@ -4,10 +4,13 @@
 
 namespace harmony::world {
 
-// Guest address of the gimmick (chest, lever, shutter...) whose position is (x, y) within 4 px,
-// or 0 while the update loop hasn't seen it yet. The first call registers the lookup; keep
-// calling it every frame. A stale object (stage ended) is dropped and looked up again.
-uint32_t FindGimmickAt(float x, float y);
+// Guest address of the world object of class `vt` (its vtable) that keeps the position (x, y)
+// at pos_off (within 4 px), or 0 while the update loop hasn't seen it yet. The first call
+// registers the lookup; keep calling it. A stale object (stage ended) is looked up again.
+uint32_t FindObject(uint32_t vt, uint32_t pos_off, float x, float y);
+
+constexpr uint32_t kShutterVtable = 0x821E74D0u;  // "+shutterV": position at +240
+constexpr uint32_t kLeverVtable = 0x821E7658u;    // "switch": box top-left at +256
 
 // Test bed: during the next frame, logs every updated object that holds the float pair (x, y)
 // (within r) at any offset.
