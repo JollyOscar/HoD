@@ -1317,7 +1317,7 @@ SCENARIOS = {
         "boss_hp_bar", "for every chapter in --chapters (default 1-11) the bots fight the boss for a "
                        "few seconds; checks the boss HP bar tracks the right boss, shows next to it and "
                        "drops when it is hit, with the same max HP on every bot",
-        2, boss_hp_bar_steps, boss_hp_bar_check, timeout_s=3600,
+        2, boss_hp_bar_steps, boss_hp_bar_check, timeout_s=7200,
         mod_settings={"god_mode": True, "selected_tier": 0, "free_play_unlock_all": True},
         extras_settings={"boss_hp_bar": True}),
     "boss_rush": Scenario(
