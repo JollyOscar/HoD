@@ -332,6 +332,16 @@ bool TestBossHurt() {
 
 void TestSetBossHp(float hp) { g_test_set_hp.store(hp, std::memory_order_relaxed); }
 
+bool TestBossPos(float* x, float* y) {
+  auto& s = S();
+  std::lock_guard lock(s.mutex);
+  const Boss b = PickLocked(s, Clock::now());
+  if (!b.obj) return false;
+  *x = b.e.x;
+  *y = b.e.y;
+  return true;
+}
+
 int TestBossForm() {
   auto& s = S();
   std::lock_guard lock(s.mutex);

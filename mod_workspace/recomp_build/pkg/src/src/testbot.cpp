@@ -482,7 +482,7 @@ bool RunStep(size_t index, const Step& step) {
     return SleepMs(200);
   }
   if (act == "fight_boss") {
-    // Warps next to the tracked enemy (track_enemy first) from alternating sides and attacks
+    // Warps next to the bar's boss (or the track_enemy target) from alternating sides and attacks
     // until the boss HP bar's boss has taken damage, so boss intros (Dracula talking, Legion's
     // shell) are fought through. Never fails the script: the result is logged.
     const int64_t timeout = static_cast<int64_t>(ArgNum(a, "timeout_ms", 60000));
@@ -501,7 +501,8 @@ bool RunStep(size_t index, const Step& step) {
     };
     while (!done() && WallMs() - start < timeout) {
       float x = 0.0f, y = 0.0f;
-      if (harmony::world::DebugTrackedEnemyPos(&x, &y)) {
+      // The bar's boss (follows multi-form bosses), else the track_enemy target.
+      if (harmony::boss_hud::TestBossPos(&x, &y) || harmony::world::DebugTrackedEnemyPos(&x, &y)) {
         const float dx = side ? 40.0f : -40.0f;
         // Land above the boss's reference point and drop: a warp that ends inside the floor or a
         // wall gets pushed sideways by the game until the player is clear, away from the boss.

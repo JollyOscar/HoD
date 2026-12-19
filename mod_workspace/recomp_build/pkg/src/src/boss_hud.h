@@ -41,6 +41,8 @@ bool TestBossHurt();
 void TestSetBossHp(float hp);
 // Test bed: the tracked boss's form (0 = first, -1 = none alive).
 int TestBossForm();
+// Test bed: the bar's boss's live position.
+bool TestBossPos(float* x, float* y);
 
 // Test bed: one line describing the tracked boss, the bar's visibility and the biggest enemies.
 std::string DescribeForTest();
