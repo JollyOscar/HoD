@@ -10,6 +10,7 @@
 
 #pragma once
 
+#include <cstddef>
 #include <cstdint>
 #include <filesystem>
 #include <string>
@@ -32,6 +33,14 @@ void LogStatus();
 
 // Starts the v3 P2P virtual UDP sideband channel (port 47662: Loot Feed, Palettes, Boss Warp/Rush).
 void StartNetSync();
+
+// Sideband packets of other modules (run_stats.cpp) start with the extras header: u32 magic
+// 'HRX3', u8 wire version, u8 type. Older builds ignore types they don't know.
+constexpr uint32_t kSidebandMagic = 0x48525833u;
+constexpr uint8_t kSidebandWireVer = 2u;
+constexpr uint8_t kSidebandRunStats = 7u;  // end-of-stage stats (run_stats::OnNetPacket)
+// Sends to every reachable room peer (nothing when offline).
+void BroadcastSideband(const void* data, size_t len);
 
 // Initializes non-interactive floating HUD overlays (Live Loot Feed, Skeleton Revive, Boss Rush).
 void InitUi(rex::ui::ImGuiDrawer* drawer, rex::ui::WindowedAppContext* app_context);

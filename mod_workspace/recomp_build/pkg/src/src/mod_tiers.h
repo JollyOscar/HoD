@@ -88,6 +88,8 @@ void LogStatus();
 // Human-readable names for UI, logs, and HUD.
 const char* TierName(HardTier tier);
 const char* TierTag(HardTier tier);
+// The mod version this exe was built for (e.g. "3.0.11").
+const char* ModVersion();
 
 // Local player's selected tier & QoL settings (clamped to unlocked unless Free Play is on).
 HardTier LocalTier();

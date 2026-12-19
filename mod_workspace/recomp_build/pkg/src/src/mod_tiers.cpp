@@ -48,7 +48,7 @@
 #include "netplay/online.h"
 #include "netplay/sessions.h"
 #include "notice.h"
-#include "stage_flow.h"
+#include "run_stats.h"
 
 using rex::X_STATUS;
 
@@ -1033,6 +1033,8 @@ void LogStatus() {
       S().god_mode ? "on" : "off", S().chest_dupe_mode, S().boss_chest_sync_mode,
       S().tech_fps_mode, S().show_tier_hud ? "on" : "off");
 }
+
+const char* ModVersion() { return kCurrentModVersion; }
 
 const char* TierName(HardTier tier) {
   switch (tier) {
@@ -2335,6 +2337,8 @@ void ModTierTab::Draw() {
   if (ImGui::BeginChild("##exp_host_sections", ImVec2(0.0f, max_panel_h), false)) {
     // ---- Section 0: Stage Control & Quick Farm (Solo & Co-op) ------------------
     harmony::stage_flow::DrawMenuSection();
+    // ---- Stage results card & run log (local display, never host-locked) ----------
+    harmony::run_stats::DrawMenuSection();
 
     if (is_guest) ImGui::BeginDisabled();
 
@@ -3852,6 +3856,7 @@ REX_HOOK_RAW(sub_823A8F78) {
 
   if (signal_boss_down) {
     REXLOG_INFO("[mod] Boss down (boss chest appeared): reviving a skeleton player");
+    harmony::run_stats::OnBossDown();
     harmony::extras::RequestBossDownRevive();
   }
 
@@ -4071,11 +4076,19 @@ REX_HOOK_RAW(sub_8244BF10) {
 // sub_8244E268(game_player, f1=delta_hp) -> ModifyHP
 // When God Mode is enabled, blocks any direct HP drain (Astral Ring, Berserker, hazards)
 // while allowing positive heals cleanly.
+// Run stats: for the local player in a stage, reads HP before and after to count the HP really lost.
 REX_HOOK_RAW(sub_8244E268) {
   if (harmony::mod_tiers::EffectiveGodMode() && ctx.f1.f64 < 0.0) {
     return;
   }
+  const uint32_t game_player = ctx.r3.u32;
+  if (ctx.f1.f64 >= 0.0 || !harmony::run_stats::WantsHpChange(game_player)) {
+    __imp__sub_8244E268(ctx, base);
+    return;
+  }
+  const float before = harmony::run_stats::ReadPlayerHp(ctx, base, game_player);
   __imp__sub_8244E268(ctx, base);
+  harmony::run_stats::OnHpChanged(before, harmony::run_stats::ReadPlayerHp(ctx, base, game_player));
 }
 
 // sub_8244E3C8(game_player, f1=delta_mp, r4, r5=show_popup, r6=no_sfx) -> ModifyMP
@@ -4199,6 +4212,7 @@ REX_HOOK_RAW(sub_82446AD8) {
   }
 
   if (is_local && mem && player_dll) {
+    harmony::run_stats::OnLocalPlayerTick(game_player);
     harmony::extras::OnLocalPlayerTick(ctx, base, game_player, player_dll, dt);
   }
 

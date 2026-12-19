@@ -57,6 +57,7 @@
 #include "netplay/sessions.h"
 #include "notice.h"
 #include "enemy_speed.h"
+#include "run_stats.h"
 #include "stage_flow.h"
 #include "testbot.h"
 
@@ -66,6 +67,7 @@ extern "C" REX_FUNC(__imp__sub_82224DD0);  // ValidateCharacterLoadout(save_buf,
 extern "C" REX_FUNC(__imp__sub_8244ECE0);  // SetSkeletonState(game_player, is_skeleton)
 extern "C" REX_FUNC(__imp__sub_8244E608);  // ReviveFromSkeletonEffect(game_player)
 extern "C" REX_FUNC(__imp__sub_8244E268);  // ModifyHP(game_player, f1=delta_hp)
+extern "C" REX_FUNC(sub_8244E268);  // ModifyHP through the mod's hook (God Mode, run stats)
 
 namespace harmony::extras {
 namespace {
@@ -178,7 +180,11 @@ enum ExtrasPktType : uint8_t {
   kPktBossRushState = 4,
   kPktSkeletonReviveToast = 5,
   kPktChestPress = 6,
+  kPktRunStats = 7,  // run_stats.cpp (end-of-stage results card)
 };
+static_assert(kExtrasMagic == kSidebandMagic && kExtrasWireVer == kSidebandWireVer &&
+                  kPktRunStats == kSidebandRunStats,
+              "extras sideband header shared with run_stats.cpp");
 
 #pragma pack(push, 1)
 struct LootPullPacket {
@@ -1651,6 +1657,8 @@ void OnNetPacket(uint32_t from_vip, uint16_t /*from_port*/, const uint8_t* data,
     harmony::mod_tiers::OnRemoteChestPress(pkt.chest_type, pkt.x, pkt.y,
                                            pkt.player_name[0] ? std::string(pkt.player_name)
                                                               : std::string("Teammate"));
+  } else if (type == kPktRunStats) {
+    harmony::run_stats::OnNetPacket(from_vip, data, len);
   }
 }
 
@@ -2006,6 +2014,8 @@ void StartNetSync() {
   harmony::netplay::online::Listen(kExtrasNetPort, &OnNetPacket);
   REXLOG_INFO("[extras] Virtual UDP sync listening on port {}", kExtrasNetPort);
 }
+
+void BroadcastSideband(const void* data, size_t len) { BroadcastNetBytes(data, len); }
 
 void InitUi(rex::ui::ImGuiDrawer* drawer, rex::ui::WindowedAppContext* app_context) {
   std::lock_guard lock(g_ui_mutex);
@@ -2401,10 +2411,11 @@ void OnLocalPlayerTick(PPCContext& ctx, uint8_t* base, uint32_t game_player, uin
     E().test_hp_delta = 0.0f;
   }
   if (hp_delta != 0.0f) {
+    // Test bed: through the hook, like a real hit (God Mode blocks it; run stats measures it).
     const PPCContext saved_ctx = ctx;
     ctx.r3.u64 = game_player;
     ctx.f1.f64 = hp_delta;
-    __imp__sub_8244E268(ctx, base);
+    sub_8244E268(ctx, base);
     ctx = saved_ctx;
     REXLOG_INFO("[extras] Test: HP changed by {:.0f}", hp_delta);
   }

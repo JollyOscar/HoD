@@ -69,6 +69,7 @@
 #include "netplay/online.h"
 #include "netplay/sessions.h"
 #include "notice.h"
+#include "run_stats.h"
 
 // ReXGlue strong guest audio symbols (TU2 2.04)
 extern "C" REX_FUNC(__imp__sub_82599E00);  // PlayStageBGM(stage_id, boss1_id, boss2_id, clear, over)
@@ -4312,6 +4313,8 @@ REX_HOOK_RAW(sub_825994D0) {
     ctx_now.is_jingle = ctx_now.in_stage && (bgm_state >= 7u && bgm_state <= 13u);
     ctx_now.is_boss = ctx_now.in_stage && (active_slot >= 0);
     ctx_now.chapter = ctx_now.in_stage ? harmony::jukebox::ReadCurrentStageChapter(mem) : 0;
+    // Run stats: the boss fight starts when the game's boss BGM slot goes live.
+    harmony::run_stats::OnBgmTick(ctx_now.in_stage && ctx_now.is_boss && !ctx_now.is_jingle);
 
     bool do_apply_mute_music = false;
     bool target_mute_music = false;
@@ -4579,5 +4582,6 @@ REX_HOOK_RAW(sub_825994D0) {
   }
 
   harmony::extras::OnMainLoopTick(ctx, base);
+  harmony::run_stats::Tick();
   __imp__sub_825994D0(ctx, base);
 }

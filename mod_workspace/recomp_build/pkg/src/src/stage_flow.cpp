@@ -28,6 +28,7 @@
 #include "netplay/online.h"
 #include "netplay/sessions.h"
 #include "notice.h"
+#include "run_stats.h"
 
 namespace harmony::stage_flow {
 namespace detail {
@@ -1365,6 +1366,7 @@ REX_HOOK_RAW(sub_82479998) {
     bool should_clear_chests = false;
     std::string rush_mismatch_toast;
     int lifecycle_ev = 0;  // 1=entered gameplay, 2=boss clear, 3=teardown/fail
+    bool ended_by_mod = false;  // the stage ended through a mod restart / return to lobby
     {
       std::lock_guard lock(S().mutex);
       S().last_stage_tick = now;
@@ -1422,6 +1424,8 @@ REX_HOOK_RAW(sub_82479998) {
         // have to land (it is cleared when the next stage starts instead).
         if (S().was_in_stage_gameplay) {
           lifecycle_ev = (end_reason == 1) ? 2 : 3;
+          ended_by_mod = S().pending_stage_abort ||
+                         (S().mode != FlowMode::kIdle && S().mode != FlowMode::kQuickFarmReplay);
           S().was_in_stage_gameplay = false;
           REXLOG_INFO("[stage_flow] Stage ended: {} (reason {})",
                       end_reason == 1 ? "boss clear" : "failed or aborted", end_reason);
@@ -1439,6 +1443,11 @@ REX_HOOK_RAW(sub_82479998) {
       harmony::mod_tiers::ClearTransientChestState();
     }
     if (!rush_mismatch_toast.empty()) harmony::notice::Post(std::move(rush_mismatch_toast), 9.0);
+    if (lifecycle_ev == 1) {
+      harmony::run_stats::OnStageStarted(ch, is_hard, is_solo, is_survival);
+    } else if (lifecycle_ev != 0) {
+      harmony::run_stats::OnStageEnded(end_reason == 1 ? 1 : (ended_by_mod ? 3 : 2));
+    }
     if (lifecycle_ev != 0) {
       harmony::extras::OnStageLifecycleEvent(lifecycle_ev, ch, is_hard, end_reason);
     }

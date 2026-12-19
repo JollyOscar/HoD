@@ -884,6 +884,118 @@ def boss_rush_check(logs: dict[str, str], args: argparse.Namespace) -> list[tupl
     return results
 
 
+def results_card_steps(i: int, role: str, args: argparse.Namespace) -> list[dict]:
+    """Ch1 Normal with God Mode off: every bot takes two 30 HP hits, the host warps the party to
+    the boss (boss music starts the boss timer), the guests die (Skeleton), the boss chest is
+    forced out (boss down: guests revived), everyone opens it (stage clear) and then waits for the
+    party's run stats to arrive and the stage line to be written."""
+    steps = into_room(role, args.bots)
+    if role == "host":
+        steps += [{"do": "wait", "ms": 2000},
+                  {"do": "launch", "chapter": 1, "hard": False}]
+    dx = -10 if role == "host" else 10
+    steps += [{"do": "wait_for", "state": "in_stage", "timeout_ms": 180000},
+              {"do": "wait_for", "state": "player", "timeout_ms": 60000},
+              {"do": "wait", "ms": 5000},
+              {"do": "hp", "delta": -30},
+              {"do": "wait", "ms": 1500},
+              {"do": "hp", "delta": -30},
+              {"do": "wait", "ms": 1500},
+              {"do": "sync", "name": "to_boss"}]
+    if role == "host":
+        steps.append({"do": "warp_boss"})
+    steps.append({"do": "wait", "ms": 8000})
+    if role != "host":
+        steps.append({"do": "hp", "delta": -9999})
+    steps += [{"do": "wait", "ms": 4000},
+              {"do": "state"},
+              {"do": "sync", "name": "boss_down"},
+              {"do": "kill_boss"},
+              {"do": "warp_boss_chest", "dx": dx, "dy": -24},
+              {"do": "sync", "name": "chest"},
+              {"do": "press", "button": "RT", "ms": 150, "gap_ms": 100},
+              {"do": "wait_for", "state": "results", "timeout_ms": 30000, "required": False},
+              # Teammates' stats arrive within a few seconds; the line is written at the latest
+              # 12 s after the stage ended.
+              {"do": "wait", "ms": 15000},
+              {"do": "state"},
+              {"do": "sync", "name": "end", "timeout_ms": 60000}]
+    return steps
+
+
+RS_LOCAL = re.compile(r"\[run_stats\] Stage stats \(local\): (.+?) \| (.+)")
+RS_PARTY = re.compile(r"\[run_stats\] Party stats: (.+?) \| (\d+)/(\d+) players \| (.+)")
+RS_PLAYER = re.compile(r"^(.+?): char=(.+?) deaths=(\d+) damage=(\d+) heals=(\d+) clear=(\S*) "
+                       r"boss=(\S*)$")
+
+
+def parse_rs_player(text: str) -> dict | None:
+    m = RS_PLAYER.match(text.strip())
+    if not m:
+        return None
+    return {"name": m.group(1), "char": m.group(2), "deaths": int(m.group(3)),
+            "damage": int(m.group(4)), "heals": int(m.group(5)), "clear": m.group(6),
+            "boss": m.group(7)}
+
+
+def results_card_check(logs: dict[str, str], args: argparse.Namespace) -> list[tuple[bool, str]]:
+    results = []
+    names = list(logs)
+    local: dict[str, dict] = {}
+    for k, (name, text) in enumerate(logs.items()):
+        role = "host" if k == 0 else "guest"
+        m = RS_LOCAL.search(text)
+        me = parse_rs_player(m.group(2)) if m else None
+        if not me:
+            results.append((False, f"{name}: no '[run_stats] Stage stats (local)' line"))
+            continue
+        local[me["name"]] = me
+        stage = m.group(1)
+        results.append((stage.endswith("clear") and "Normal" in stage,
+                        f"{name}: local stage '{stage}'; want ... Normal clear"))
+        results.append((me["name"] == name, f"{name}: reports itself as '{me['name']}'"))
+        results.append((me["damage"] >= 60, f"{name}: damage taken {me['damage']}; want >= 60 "
+                                            f"(two 30 HP hits{' + death' if role == 'guest' else ''})"))
+        want_deaths = 1 if role == "guest" else 0
+        results.append((me["deaths"] >= want_deaths,
+                        f"{name}: {me['deaths']} death(s); want >= {want_deaths}"))
+        results.append((bool(me["clear"]) and float(me["clear"]) > 0,
+                        f"{name}: clear time {me['clear'] or '-'} s"))
+        results.append((me["boss"] not in ("", "-") and float(me["boss"]) > 0,
+                        f"{name}: boss fight time {me['boss'] or '-'} s (boss music -> boss down)"))
+    for name, text in logs.items():
+        m = RS_PARTY.search(text)
+        if not m:
+            results.append((False, f"{name}: no '[run_stats] Party stats' line"))
+            continue
+        got, expected = int(m.group(2)), int(m.group(3))
+        party = [p for p in (parse_rs_player(e) for e in m.group(4).split(" ; ")) if p]
+        seen = sorted(p["name"] for p in party)
+        results.append((got == args.bots and expected == args.bots and seen == sorted(names),
+                        f"{name}: party line {got}/{expected} players {seen}; want all {args.bots}"))
+        for p in party:
+            mine = local.get(p["name"])
+            same = mine is not None and all(p[k] == mine[k] for k in
+                                            ("char", "deaths", "damage", "heals", "clear", "boss"))
+            results.append((same, f"{name}: row for {p['name']} "
+                                  f"({p['char']}, deaths {p['deaths']}, damage {p['damage']}, heals "
+                                  f"{p['heals']}, clear {p['clear']}, boss {p['boss']}) "
+                                  f"{'matches' if same else 'DIFFERS from'} its own measurement"))
+        tsv = BOTS / name / "user_data" / "hrmod" / "run_stats.tsv"
+        rows = (tsv.read_text(encoding="utf-8", errors="replace").splitlines()
+                if tsv.exists() else [])
+        ok = len(rows) >= 2 and rows[0].startswith("date\tmod_version\tchapter")
+        if ok:
+            cols = rows[-1].split("\t")
+            ok = (len(cols) >= 11 and cols[2] == "1" and cols[4] == "Normal" and cols[6] == "co-op"
+                  and cols[7] == "clear" and cols[10] == str(args.bots)
+                  and all(c in cols for c in names))
+        results.append((ok, f"{name}: run_stats.tsv {len(rows)} line(s)"
+                            + (f", last: {rows[-1][:120]!r}" if rows else "") + "; want header + "
+                            f"a Ch1 Normal co-op clear line with {args.bots} players"))
+    return results
+
+
 SCENARIOS = {
     "chest_dupe": Scenario(
         "chest_dupe", "2 bots open 3 Ch1 blue chests (guest +0/+300/+1500 ms after the host) and a "
@@ -934,6 +1046,13 @@ SCENARIOS = {
         2, boss_rush_steps, boss_rush_check,
         mod_settings={"god_mode": True, "selected_tier": 0, "free_play_unlock_all": True},
         extras_settings={"rush_auto_warp": True, "rush_auto_advance": False}),
+    "results_card": Scenario(
+        "results_card", "Ch1 Normal with God Mode off: 2 hits each, boss warp, guests die, boss "
+                        "down, boss chest clears the stage; checks every bot logs the whole party's "
+                        "run stats (each row equal to that bot's own numbers) and writes run_stats.tsv",
+        2, results_card_steps, results_card_check,
+        mod_settings={"god_mode": False, "boss_chest_sync_mode": 1, "selected_tier": 0,
+                      "free_play_unlock_all": True}),
 }
 
 

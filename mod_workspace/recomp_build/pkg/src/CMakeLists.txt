@@ -30,6 +30,7 @@ set(HARMONYRECOMP_SOURCES
     src/stage_flow.cpp
     src/enemy_speed.cpp
     src/mod_extras.cpp
+    src/run_stats.cpp
     src/testbot.cpp
     third_party/stb_vorbis.c
     src/netplay/gamesock.cpp
