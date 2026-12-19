@@ -40,7 +40,8 @@ Script steps (TOML [[step]] tables, `do = "<action>"`), see src/testbot.cpp:
   kill_boss                                    force this client's boss chest out of idle
   warp_boss_chest [dx dy state timeout_ms]     warp to the boss chest once it settled (state>=5)
   hp delta | tier n | return_lobby | restart_stage | follow path
-  dump_enemies [label]                         log every enemy object as hex (RE probe)
+  dump_enemies [label name len follow]         log enemy objects as hex (RE probe)
+  track_enemy name | warp_enemy [dx dy]        follow one enemy's live position, warp next to it
 
 Limits: all bots share one PC and loopback, so real internet latency/loss is not tested;
 --delay-ms adds a fixed one-way delay to every packet (bots are forced onto the server relay).
@@ -886,45 +887,45 @@ def boss_rush_check(logs: dict[str, str], args: argparse.Namespace) -> list[tupl
 
 
 def boss_hp_probe_steps(i: int, role: str, args: argparse.Namespace) -> list[dict]:
-    """RE probe for the boss HP bar: both bots go to Ch1's boss room and dump every enemy object
-    (dump_enemies) before the fight, after the host attacks for a while, and again later. Only the
-    host attacks, so a field that drops on BOTH bots is the boss's (synced) HP."""
+    """RE probe for the boss HP bar: both bots go to Ch1's boss (fafni), dump it (0x1000 bytes and
+    0x200 behind every pointer it holds) before the fight and after each round of attacks. Both
+    bots warp next to the boss's live position and attack it from alternating sides."""
+    boss = "fafni"
+    dump = {"do": "dump_enemies", "name": boss, "len": 0x1000, "follow": True}
+
+    def attack_round() -> list[dict]:
+        out = []
+        for _ in range(8):
+            out += [{"do": "warp_enemy", "dx": -40, "dy": 0},
+                    {"do": "stick", "x": 1, "y": 0, "ms": 80},
+                    {"do": "press", "button": "X", "ms": 80, "gap_ms": 200, "count": 5},
+                    {"do": "warp_enemy", "dx": 40, "dy": 0},
+                    {"do": "stick", "x": -1, "y": 0, "ms": 80},
+                    {"do": "press", "button": "X", "ms": 80, "gap_ms": 200, "count": 5}]
+        return out
+
     steps = into_room(role, args.bots)
     if role == "host":
         steps += [{"do": "wait", "ms": 2000},
                   {"do": "launch", "chapter": 1, "hard": False}]
     steps += [{"do": "wait_for", "state": "in_stage", "timeout_ms": 180000},
               {"do": "wait_for", "state": "player", "timeout_ms": 60000},
+              {"do": "track_enemy", "name": boss},
               {"do": "wait", "ms": 3000},
-              {"do": "dump_enemies", "label": "stage_start"},
+              {**dump, "label": "stage_start"},
               {"do": "warp_boss", "chapter": 1},
               {"do": "wait", "ms": 4000},
               {"do": "sync", "name": "in_boss_room"},
-              {"do": "dump_enemies", "label": "before_hits"},
+              {**dump, "label": "before_hits"},
               {"do": "sync", "name": "dump0"}]
-    if role == "host":
-        for _ in range(6):
-            steps += [{"do": "stick", "x": -1, "y": 0, "ms": 120},
-                      {"do": "press", "button": "X", "ms": 80, "gap_ms": 250, "count": 6},
-                      {"do": "stick", "x": 1, "y": 0, "ms": 120},
-                      {"do": "press", "button": "X", "ms": 80, "gap_ms": 250, "count": 6}]
-    else:
-        steps += [{"do": "wait", "ms": 20000}]
-    steps += [{"do": "sync", "name": "hits1", "timeout_ms": 120000},
-              {"do": "wait", "ms": 1000},
-              {"do": "dump_enemies", "label": "after_hits1"},
-              {"do": "sync", "name": "dump1"}]
-    if role == "host":
-        for _ in range(6):
-            steps += [{"do": "stick", "x": -1, "y": 0, "ms": 120},
-                      {"do": "press", "button": "X", "ms": 80, "gap_ms": 250, "count": 6},
-                      {"do": "stick", "x": 1, "y": 0, "ms": 120},
-                      {"do": "press", "button": "X", "ms": 80, "gap_ms": 250, "count": 6}]
-    steps += [{"do": "sync", "name": "hits2", "timeout_ms": 120000},
-              {"do": "wait", "ms": 1000},
-              {"do": "dump_enemies", "label": "after_hits2"},
-              {"do": "state"},
-              {"do": "sync", "name": "end", "timeout_ms": 60000}]
+    for r in (1, 2, 3):
+        steps += attack_round()
+        steps += [{"do": "sync", "name": f"hits{r}", "timeout_ms": 120000},
+                  {"do": "wait", "ms": 500},
+                  {**dump, "label": f"after_hits{r}"},
+                  {"do": "state"},
+                  {"do": "sync", "name": f"dump{r}"}]
+    steps += [{"do": "sync", "name": "end", "timeout_ms": 60000}]
     return steps
 
 
@@ -983,8 +984,8 @@ SCENARIOS = {
         mod_settings={"god_mode": True, "chest_dupe_mode": 1, "selected_tier": 0,
                       "free_play_unlock_all": True}),
     "boss_hp_probe": Scenario(
-        "boss_hp_probe", "RE probe (no PASS criteria beyond dumps taken): both bots dump every enemy "
-                         "object in Ch1 before and after the host attacks the boss, for finding the "
+        "boss_hp_probe", "RE probe (no PASS criteria beyond dumps taken): both bots dump Ch1's boss "
+                         "before and after attacking it next to its live position, for finding the "
                          "boss HP field with tools/re/enemy_hp_diff.py",
         2, boss_hp_probe_steps, boss_hp_probe_check,
         mod_settings={"god_mode": True, "selected_tier": 0, "free_play_unlock_all": True}),

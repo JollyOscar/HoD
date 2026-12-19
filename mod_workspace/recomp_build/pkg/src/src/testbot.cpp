@@ -464,9 +464,32 @@ bool RunStep(size_t index, const Step& step) {
     return SleepMs(200);
   }
   if (act == "dump_enemies") {
-    harmony::world::DebugDumpEnemies();
+    harmony::world::DebugDumpEnemies(Arg<std::string>(a, "name", ""),
+                                      static_cast<uint32_t>(ArgNum(a, "len", 0x800)),
+                                      Arg<bool>(a, "follow", false));
     TEST_LOG("dump_enemies armed {} t={}", Arg<std::string>(a, "label", ""), WallMs());
     return SleepMs(300);
+  }
+  if (act == "track_enemy") {
+    harmony::world::DebugTrackEnemy(Arg<std::string>(a, "name", ""));
+    TEST_LOG("track_enemy {}", Arg<std::string>(a, "name", ""));
+    return true;
+  }
+  if (act == "warp_enemy") {
+    // Warps next to the tracked enemy's live position (track_enemy first).
+    float x = 0.0f, y = 0.0f;
+    for (int i = 0; i < 40 && !harmony::world::DebugTrackedEnemyPos(&x, &y); ++i) {
+      if (!SleepMs(50)) return false;
+    }
+    if (!harmony::world::DebugTrackedEnemyPos(&x, &y)) {
+      TEST_LOG("warp_enemy: tracked enemy not seen");
+      return true;
+    }
+    const float tx = x + static_cast<float>(ArgNum(a, "dx", -40.0));
+    const float ty = y + static_cast<float>(ArgNum(a, "dy", 0.0));
+    harmony::extras::TestRequestWarp(tx, ty, "enemy");
+    TEST_LOG("warp_enemy enemy at ({:.0f}, {:.0f}) -> ({:.0f}, {:.0f})", x, y, tx, ty);
+    return SleepMs(150);
   }
   if (act == "probe") {
     // Dumps the gimmick at (x, y): words +220..+340 of the object.

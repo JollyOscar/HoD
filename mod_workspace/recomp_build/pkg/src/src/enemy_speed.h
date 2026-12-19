@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstdint>
+#include <string>
 
 namespace harmony::world {
 
@@ -16,8 +17,14 @@ constexpr uint32_t kLeverVtable = 0x821E7658u;    // "switch": box top-left at +
 // (within r) at any offset.
 void DebugScanNear(float x, float y, float r);
 
-// Test bed: during the next frame, logs every enemy object's EnemyParam record and its first
-// 0x800 bytes as hex ("[test] enemy dump <seq> ..."), for finding the HP fields offline.
-void DebugDumpEnemies();
+// Test bed: during the next frame, logs every enemy object (only `filter` if not empty): its
+// EnemyParam record and its first `len` bytes as hex ("[test] enemy dump <seq> ..."), and with
+// `follow` 0x200 bytes behind every heap pointer it holds ("[test] enemy ptr ..."). For finding
+// the HP fields offline (tools/re/enemy_hp_diff.py).
+void DebugDumpEnemies(const std::string& filter, uint32_t len, bool follow);
+
+// Test bed: keeps the live position (+88/+92) of the enemy with this codename ("" stops).
+void DebugTrackEnemy(const std::string& name);
+bool DebugTrackedEnemyPos(float* x, float* y);
 
 }  // namespace harmony::world
