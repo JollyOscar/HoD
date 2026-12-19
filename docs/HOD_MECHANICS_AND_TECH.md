@@ -168,8 +168,8 @@ so these can be settled by reading the code instead of running thousands of farm
   stage file's list and gives the chest one fixed entry, gid 2343 = Water of Life. Solo, blue chests roll their own table.
   So blue-chest table edits (e.g. the Hard+/Legend boosted blue lists) only show up in solo; online every blue chest is a
   Water of Life, on every difficulty. Purple, green, brown, red and boss chests keep their tables online.
-- **Brown chests are not food-only [bot-measured 2026-12-19, vanilla data]:** a Ch1 Normal brown chest is 25% 500G (its
-  stage-file entry; Ch2 has 1000G), otherwise an even pick from a 21-entry pool: 12 foods (Hamburger, Milk, Hot Dog, ...)
+- **Brown chests are not food-only [bot-measured 2026-12-19, vanilla data]:** a Ch1 Normal brown chest is 25% 100G (its
+  stage-file entry: gold id 3; Ch2 Hard has a 500G bag, gold id 4), otherwise an even pick from a 21-entry pool: 12 foods (Hamburger, Milk, Hot Dog, ...)
   and 9 starter armour pieces (Sandals, Bandana, Pendant, Cape, ...). The mod keeps brown chests vanilla on purpose.
   The test build logs the full list of every roll (`[test] chest roll entries type N: ...`).
 - In multiplayer, whose LCK is used for chests and boss souls.
