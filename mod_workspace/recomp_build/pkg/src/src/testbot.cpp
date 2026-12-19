@@ -424,6 +424,13 @@ bool RunStep(size_t index, const Step& step) {
     TEST_LOG("tier {} t={}", tier, WallMs());
     return true;
   }
+  if (act == "scan") {
+    harmony::world::DebugScanNear(static_cast<float>(ArgNum(a, "x", 0.0)),
+                                  static_cast<float>(ArgNum(a, "y", 0.0)),
+                                  static_cast<float>(ArgNum(a, "r", 24.0)));
+    TEST_LOG("scan armed");
+    return SleepMs(200);
+  }
   if (act == "probe") {
     // Dumps the gimmick at (x, y): words +220..+340 of the object.
     const float x = static_cast<float>(ArgNum(a, "x", 0.0)), y = static_cast<float>(ArgNum(a, "y", 0.0));
