@@ -1040,6 +1040,12 @@ def boss_hp_bar_check(logs: dict[str, str], args: argparse.Namespace) -> list[tu
                 results.append((hit.group(5) == BOSS_CODE[c] or hit.group(5) in ("x1dr01", "DRA3"),
                                 f"{name}: Ch{c} after attacks: {hit.group(5)} {hp}/{mx} visible={hit.group(8)} "
                                 f"(info: this boss can't be hurt this early, HP drop not required)"))
+            elif c in args.next_form_chapters:
+                f2 = rows.get((c, "form2"))
+                ok = bool(f2) and f2.group(5) in ("x1dr01", "DRA3")
+                results.append((ok, f"{name}: Ch{c} after beating the first form: bar tracks "
+                                    f"{f2.group(5) if f2 else '?'} {f2.group(6) if f2 else '?'}/"
+                                    f"{f2.group(7) if f2 else '?'}; want the second form (x1dr01)"))
             else:
                 results.append((hit.group(5) == BOSS_CODE[c] and dropped,
                                 f"{name}: Ch{c} after attacks: {hp}/{mx} visible={hit.group(8)}; "
