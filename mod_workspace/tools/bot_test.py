@@ -376,33 +376,68 @@ BOOT = [
     {"do": "wait", "ms": 1500},
     {"do": "state"},
 ]
-# Main menu -> online room as host (Xbox LIVE > Create Match), and as guest (Xbox LIVE >
-# Quick Match, which joins the bots' only public room). CALIBRATE with `bot_test.py menu`.
+# Main menu -> online room. Calibrated 2026-12-18 with screenshots (menu --follow):
+#   Main menu: Single Player / Multiplayer / Leaderboards / ...
+#   Multiplayer: Co-op Mode / Survival Mode / Xbox LIVE Party
+#   Co-op Mode: Quick Match / Custom Match / Create a Team
+#   Create a Team: Player Max / Private Slots / Country / Difficulty / Chapter / Create Team
+#   Host lobby: Invite to Team / Finalize Team / Disband -> after Finalize:
+#               Preparations / Ready / Start the Game / Disband This Team
+#   Guest lobby: Preparations / Ready / Redo Preparations / Leave This Team
 MENU_HOST = [
-    {"do": "press", "button": "A", "gap_ms": 1500},                  # Xbox LIVE
-    {"do": "press", "button": "Down", "count": 2, "gap_ms": 400},    # -> Create Match
-    {"do": "press_until", "button": "A", "state": "host_lobby", "every_ms": 2500,
-     "timeout_ms": 90000},
+    {"do": "press", "button": "Down", "gap_ms": 600},                # -> Multiplayer
+    {"do": "press", "button": "A", "gap_ms": 2500},
+    {"do": "press", "button": "A", "gap_ms": 2500},                  # Co-op Mode
+    {"do": "press", "button": "Down", "count": 2, "gap_ms": 500},    # -> Create a Team
+    {"do": "press", "button": "A", "gap_ms": 3000},
+    {"do": "press", "button": "Down", "count": 5, "gap_ms": 400},    # -> Create Team
+    {"do": "press", "button": "A", "gap_ms": 5000},
+]
+# Host, once every guest is in: Finalize Team, then Ready and Start the Game.
+HOST_FINALIZE = [
+    {"do": "press", "button": "Down", "gap_ms": 600},                # -> Finalize Team
+    {"do": "press", "button": "A", "gap_ms": 4000},
+]
+HOST_READY_START = [
+    {"do": "press", "button": "Down", "gap_ms": 500},                # -> Ready
+    {"do": "press", "button": "A", "gap_ms": 3000},
+    {"do": "press", "button": "Down", "gap_ms": 500},                # -> Start the Game
+    {"do": "press", "button": "A", "gap_ms": 3000},
 ]
 MENU_GUEST = [
-    {"do": "press", "button": "A", "gap_ms": 1500},                  # Xbox LIVE
-    {"do": "press_until", "button": "A", "state": "guest_lobby", "every_ms": 4000,
-     "timeout_ms": 120000},                                          # Quick Match (+ confirm)
+    {"do": "press", "button": "Down", "gap_ms": 600},                # -> Multiplayer
+    {"do": "press", "button": "A", "gap_ms": 2500},
+    {"do": "press", "button": "A", "gap_ms": 2500},                  # Co-op Mode
+    {"do": "press", "button": "A", "gap_ms": 6000},                  # Quick Match (joins the room)
+]
+GUEST_READY = [
+    {"do": "press", "button": "Down", "gap_ms": 500},                # -> Ready
+    {"do": "press", "button": "A", "gap_ms": 3000},
 ]
 
 
 def into_room(role: str, n_bots: int) -> list[dict]:
+    """Every bot ends in the finalized team lobby, guests Ready. The host then starts a stage
+    (`launch`, or HOST_READY_START for the lobby's own chapter)."""
     steps = list(BOOT)
     if role == "host":
         steps += MENU_HOST
-        steps += [{"do": "wait_for", "state": "host_lobby", "timeout_ms": 30000},
-                  {"do": "sync", "name": "room_open"},
-                  {"do": "wait_for", "state": "peers", "n": n_bots - 1, "timeout_ms": 180000}]
+        steps += [{"do": "sync", "name": "room_open"},
+                  {"do": "wait_for", "state": "peers", "n": n_bots - 1, "timeout_ms": 180000},
+                  {"do": "sync", "name": "all_joined", "timeout_ms": 240000},
+                  {"do": "wait", "ms": 2000}]
+        steps += HOST_FINALIZE
+        steps += [{"do": "sync", "name": "finalized"},
+                  {"do": "sync", "name": "guests_ready", "timeout_ms": 60000}]
     else:
         steps += [{"do": "sync", "name": "room_open"}]
         steps += MENU_GUEST
-        steps += [{"do": "wait_for", "state": "guest_lobby", "timeout_ms": 30000}]
-    steps += [{"do": "state"}, {"do": "sync", "name": "in_room", "timeout_ms": 240000}]
+        steps += [{"do": "sync", "name": "all_joined", "timeout_ms": 240000},
+                  {"do": "sync", "name": "finalized"},
+                  {"do": "wait", "ms": 2000}]
+        steps += GUEST_READY
+        steps += [{"do": "sync", "name": "guests_ready", "timeout_ms": 60000}]
+    steps += [{"do": "state"}]
     return steps
 
 
