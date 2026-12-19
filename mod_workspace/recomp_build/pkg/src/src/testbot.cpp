@@ -494,7 +494,9 @@ bool RunStep(size_t index, const Step& step) {
       float x = 0.0f, y = 0.0f;
       if (harmony::world::DebugTrackedEnemyPos(&x, &y)) {
         const float dx = side ? 40.0f : -40.0f;
-        harmony::extras::TestRequestWarp(x + dx, y, "enemy");
+        // Land above the boss's reference point and drop: a warp that ends inside the floor or a
+        // wall gets pushed sideways by the game until the player is clear, away from the boss.
+        harmony::extras::TestRequestWarp(x + dx, y + static_cast<float>(ArgNum(a, "dy", -48.0)), "enemy");
       }
       if (!SleepMs(150)) return false;
       g_lx = side ? -32767 : 32767;

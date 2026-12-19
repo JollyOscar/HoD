@@ -898,10 +898,10 @@ def boss_hp_probe_steps(i: int, role: str, args: argparse.Namespace) -> list[dic
     def attack_round() -> list[dict]:
         out = []
         for _ in range(8):
-            out += [{"do": "warp_enemy", "dx": -40, "dy": 0},
+            out += [{"do": "warp_enemy", "dx": -40, "dy": -48},
                     {"do": "stick", "x": 1, "y": 0, "ms": 80},
                     {"do": "press", "button": "X", "ms": 80, "gap_ms": 200, "count": 5},
-                    {"do": "warp_enemy", "dx": 40, "dy": 0},
+                    {"do": "warp_enemy", "dx": 40, "dy": -48},
                     {"do": "stick", "x": -1, "y": 0, "ms": 80},
                     {"do": "press", "button": "X", "ms": 80, "gap_ms": 200, "count": 5}]
         return out
@@ -960,10 +960,10 @@ def parse_chapters(spec: str) -> list[int]:
 def boss_attack_round(cycles: int) -> list[dict]:
     out = []
     for _ in range(cycles):
-        out += [{"do": "warp_enemy", "dx": -40, "dy": 0},
+        out += [{"do": "warp_enemy", "dx": -40, "dy": -48},
                 {"do": "stick", "x": 1, "y": 0, "ms": 80},
                 {"do": "press", "button": "X", "ms": 80, "gap_ms": 200, "count": 5},
-                {"do": "warp_enemy", "dx": 40, "dy": 0},
+                {"do": "warp_enemy", "dx": 40, "dy": -48},
                 {"do": "stick", "x": -1, "y": 0, "ms": 80},
                 {"do": "press", "button": "X", "ms": 80, "gap_ms": 200, "count": 5}]
     return out
