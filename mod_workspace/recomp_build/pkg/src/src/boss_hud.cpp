@@ -247,12 +247,15 @@ void Draw(ImGuiIO& io) {
   const float bar_h = std::max(10.0f, io.DisplaySize.y * 0.018f);
   constexpr ImGuiWindowFlags kFlags =
       ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoSavedSettings |
-      ImGuiWindowFlags_NoFocusOnAppearing | ImGuiWindowFlags_NoNav | ImGuiWindowFlags_NoInputs |
-      ImGuiWindowFlags_NoBackground;
+      ImGuiWindowFlags_NoFocusOnAppearing | ImGuiWindowFlags_NoNav | ImGuiWindowFlags_NoInputs;
   constexpr float kBottomGap = 10.0f;
   ImGui::SetNextWindowPos(ImVec2(io.DisplaySize.x * 0.5f, io.DisplaySize.y - kBottomGap), ImGuiCond_Always,
                           ImVec2(0.5f, 1.0f));
   ImGui::SetNextWindowSize(ImVec2(w + 16.0f, 0.0f), ImGuiCond_Always);
+  // A translucent dark panel behind the name and numbers keeps them readable on light stages.
+  ImGui::SetNextWindowBgAlpha(0.55f);
+  ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 4.0f);
+  ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 0.0f);
   ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(8.0f, 4.0f));
   if (ImGui::Begin("##hrmod_boss_hp", nullptr, kFlags | ImGuiWindowFlags_AlwaysAutoResize)) {
     ImGui::TextColored(ImVec4(0.98f, 0.88f, 0.60f, 1.0f), "%s", boss_name.c_str());
@@ -285,7 +288,7 @@ void Draw(ImGuiIO& io) {
     g_reserved_bottom.store(ImGui::GetWindowHeight() + kBottomGap + 4.0f, std::memory_order_relaxed);
   }
   ImGui::End();
-  ImGui::PopStyleVar();
+  ImGui::PopStyleVar(3);
 }
 
 bool TestBossHurt() {
