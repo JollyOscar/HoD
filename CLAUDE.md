@@ -135,7 +135,14 @@ python mod_workspace\tools\bot_test.py run chest_colours --difficulty legend   #
 python mod_workspace\tools\bot_test.py run chest_dupe --delay-ms 120   # +120 ms one-way on every packet
 python mod_workspace\tools\bot_test.py menu --keep-open           # one bot to the main menu (menu calibration)
 python mod_workspace\tools\bot_test.py stop | clean
+python mod_workspace\tools\bot_test.py run stage_flow --room b   # parallel room: bots-b/, own server + lobby ports (auto)
 ```
+- **Parallel rooms**: each `--room NAME` gets its own `bots-NAME/` folder, private server and lobby ports (first free block
+  from 47770, or `--server-port` / `--lobby-port-base`), sync barriers, logs and `running.json`, so several threads can run
+  scenarios at once (also pass `--room` to `check`, `stop`, `clean`, `menu`). No `--room` = classic `bots/`, 47670, 47700+.
+  The sideband ports 47659/47661/47662 are virtual ports inside each room's server tunnel (no OS socket), and the game
+  socket falls back to a free port in test mode, so rooms never collide on them. The tool refuses only while the stable
+  game or the same room's bots run; sandbox play and other rooms are allowed (CPU is shared).
 - Bots are copies of the **sandbox** in `bots/<name>/` (gitignored; game data read from `sandbox/game/assets`, DLC hard-linked,
   user_data copied fresh each run). The exe must contain the test driver: default is the sandbox exe, `--exe` picks another
   (e.g. `mod_workspace\recomp_build\pkg\src\out\build\win-amd64-release\harmonyrecomp.exe`).
@@ -146,7 +153,7 @@ python mod_workspace\tools\bot_test.py stop | clean
   `press_until` / `wait_for` a state, `sync` barriers between bots, `warp`, `warp_boss`, `launch` a chapter, `boss_rush`).
   Each bot logs `[test]` lines; the runner parses `[test]`, `[mod] Blue chest opened`, `[stage_flow] Stage started` and writes
   `bots/report_<scenario>.txt`.
-- Safety: refuses to start while any `harmonyrecomp.exe` runs (user's game shares ports/CPU), launches windows with
+- Safety: refuses to start while the stable game or the same room's bots run (other rooms/sandbox allowed), launches windows with
   SW_SHOWNOACTIVATE, never sends input to other windows, stops only its own pids. Friends' builds never set the env vars, the
   build tag is unchanged and nothing host-synced changes.
 - Limits: everything runs on one PC over loopback, so real internet latency, loss and NAT traversal are **not** tested;

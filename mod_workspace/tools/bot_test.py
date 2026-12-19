@@ -16,13 +16,24 @@ Usage (from the repo root):
   python mod_workspace/tools/bot_test.py stop                 # stop bots this tool started
   python mod_workspace/tools/bot_test.py clean                # delete bots/ (bot installs + logs)
 
+Parallel rooms: every command takes --room NAME. A room has its own bots root (<mod root>/bots-NAME/),
+its own private server and lobby ports (picked free automatically, or --server-port /
+--lobby-port-base), its own sync barriers, logs and running.json, so several rooms can run at
+once on one PC (e.g. `run chest_dupe --room a` and `run stage_flow --room b` in two shells).
+Without --room everything is as before: bots/, server 47670, lobby ports 47700+.
+Rooms never see each other: each one talks only to its own server. The mod's sideband channels
+(47659/47661/47662) are virtual ports inside that server tunnel, not OS sockets, and the game
+socket (1000 -> 49000) falls back to a free port in test mode, so neither needs an offset.
+
 Safety:
-  * Refuses to launch while ANY harmonyrecomp.exe is running (the user's game shares the
-    ports and the CPU; starting bots would break their online session).
+  * Refuses to launch while the STABLE install's game is running (the user is playing with
+    friends) or while bots of the same room are still running. Other instances (sandbox, other
+    rooms) are listed but allowed: they use other ports, and the tool checks that its server and
+    lobby ports are free before it starts anything.
   * Bots start with SW_SHOWNOACTIVATE (no focus stealing) and ignore real controllers and the
     keyboard; the tool never sends input to any window.
-  * Stops only the processes it started, by pid (also recorded in bots/running.json).
-  * Writes only under bots/. Reads the sandbox install and its game data.
+  * Stops only the processes it started, by pid (also recorded in <bots root>/running.json).
+  * Writes only under its bots root (bots/ or bots-<room>/). Reads the sandbox install and its game data.
 
 Script steps (TOML [[step]] tables, `do = "<action>"`), see src/testbot.cpp:
   log text | state | mark name | wait ms
@@ -69,6 +80,11 @@ sys.path.insert(0, str(WORKSPACE))
 DRIVER_MARKER = b"test driver active"
 SERVER_PORT = 47670          # private local online server (the public one uses 47660)
 LOBBY_PORT_BASE = 47700      # bot i uses LOBBY_PORT_BASE + 2*i as netplay_port
+# Rooms pick a free block: server ROOM_PORT_FIRST + k*ROOM_PORT_STEP, lobby ports +30.. after it.
+# Stays below 48000 (the game socket's real ports start at 48000 + game port).
+ROOM_PORT_FIRST, ROOM_PORT_STEP, ROOM_PORT_LAST = 47770, 50, 47970
+MAX_BOTS_PER_ROOM = 8
+ROOM_NAME = re.compile(r"^[A-Za-z0-9_-]{1,32}$")
 SW_SHOWNOACTIVATE = 4
 
 
@@ -92,7 +108,8 @@ def mod_root() -> Path:
 
 ROOT = mod_root()
 SANDBOX = ROOT / "sandbox"
-BOTS = ROOT / "bots"
+BOTS = ROOT / "bots"            # set per room by use_room()
+ROOM = ""
 STABLE_GAME = (ROOT / "game").resolve()
 SERVER_DIR = WORKSPACE / "recomp_build" / "pkg" / "src" / "server"
 
@@ -103,6 +120,16 @@ def under(path: Path, parent: Path) -> bool:
         return True
     except ValueError:
         return False
+
+
+def use_room(room: str | None) -> None:
+    """Point every bot path (installs, logs, sync, running.json) at this room's bots root."""
+    global BOTS, ROOM
+    if not room:
+        return
+    if not ROOM_NAME.match(room):
+        raise SystemExit("[ERROR] --room: letters, digits, '-' and '_' only (max 32)")
+    ROOM, BOTS = room, ROOT / f"bots-{room}"
 
 
 def must_be_bot_path(path: Path) -> Path:
@@ -128,12 +155,71 @@ def running_game_pids() -> list[tuple[int, str]]:
 
 
 def refuse_if_game_running() -> None:
+    """Block only on the stable game (the user playing with friends) and on this room's own
+    bots; anything else (sandbox, other rooms) uses other ports and may run alongside."""
     procs = running_game_pids()
-    if procs:
-        lines = "\n".join(f"  pid {pid}: {path}" for pid, path in procs)
-        raise SystemExit("[ABORT] harmonyrecomp.exe is running; bots would share its ports and "
-                         f"CPU and could break an online session:\n{lines}\n"
-                         "Close it (or wait until the user is done) and run again.")
+    stable = [(pid, p) for pid, p in procs if p and under(Path(p), STABLE_GAME)]
+    own = [(pid, p) for pid, p in procs if p and under(Path(p), BOTS)]
+    if stable:
+        lines = "\n".join(f"  pid {pid}: {path}" for pid, path in stable)
+        raise SystemExit("[ABORT] the stable game is running (the user may be playing online); "
+                         f"bots would take CPU from it:\n{lines}\nRun again once it is closed.")
+    if own:
+        lines = "\n".join(f"  pid {pid}: {path}" for pid, path in own)
+        raise SystemExit(f"[ABORT] bots of this room ({BOTS.name}) are still running:\n{lines}\n"
+                         "Wait for that run, use another --room, or `stop` it first.")
+    others = [(pid, p) for pid, p in procs if (pid, p) not in own]
+    for pid, path in others:
+        print(f"  note: other instance running, allowed (pid {pid}: {path or '?'})")
+
+
+def udp_port_free(port: int, host: str = "") -> bool:
+    s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    try:
+        s.bind((host, port))
+        return True
+    except OSError:
+        return False
+    finally:
+        s.close()
+
+
+def ports_free(server_port: int, lobby_base: int, n: int) -> bool:
+    return udp_port_free(server_port, "127.0.0.1") and udp_port_free(server_port) and \
+        all(udp_port_free(lobby_base + 2 * i) for i in range(n))
+
+
+def hold_port(port: int) -> socket.socket | None:
+    """Keep the server port claimed while the bots are prepared, so a room starting at the same
+    time picks another block. Released just before the server binds it."""
+    s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    try:
+        s.bind(("127.0.0.1", port))
+        return s
+    except OSError:
+        s.close()
+        return None
+
+
+def pick_ports(args: argparse.Namespace, n: int) -> tuple[int, int, socket.socket | None]:
+    """(server port, lobby port base, claim) for this run. Explicit flags win; a room without
+    flags takes the first free block; no room keeps the classic 47670 / 47700."""
+    server, lobby = args.server_port, args.lobby_port_base
+    if server or lobby or not ROOM:
+        server = server or SERVER_PORT
+        lobby = lobby or (server + 30 if args.server_port else LOBBY_PORT_BASE)
+        if not ports_free(server, lobby, n):
+            raise SystemExit(f"[ABORT] UDP port {server} (server) or {lobby}..{lobby + 2 * (n - 1)} "
+                             "(lobby) is in use, probably by another bot room. Use --room NAME "
+                             "for automatic free ports, or --server-port / --lobby-port-base.")
+        return server, lobby, hold_port(server)
+    for server in range(ROOM_PORT_FIRST, ROOM_PORT_LAST + 1, ROOM_PORT_STEP):
+        if ports_free(server, server + 30, n):
+            claim = hold_port(server)
+            if claim:
+                return server, server + 30, claim
+    raise SystemExit("[ABORT] no free port block for another bot room (all "
+                     f"{ROOM_PORT_FIRST}..{ROOM_PORT_LAST} taken)")
 
 
 def record_running(entries: list[dict]) -> None:
@@ -230,7 +316,8 @@ class Bot:
         return self.dir / "script.toml"
 
 
-def prepare_bot(bot: Bot, exe: Path, mod_settings: dict, extras_settings: dict) -> None:
+def prepare_bot(bot: Bot, exe: Path, mod_settings: dict, extras_settings: dict,
+                server_port: int = SERVER_PORT, lobby_port_base: int = LOBBY_PORT_BASE) -> None:
     src_game, src_ud = SANDBOX / "game", SANDBOX / "user_data"
     must_be_bot_path(bot.dir).mkdir(parents=True, exist_ok=True)
     bot.game.mkdir(exist_ok=True)
@@ -279,9 +366,9 @@ def prepare_bot(bot: Bot, exe: Path, mod_settings: dict, extras_settings: dict) 
         "cache_path": str(ud / "cache"),
         "netplay_enabled": True,
         "netplay_name": bot.name,
-        "netplay_server": f"127.0.0.1:{SERVER_PORT}",
+        "netplay_server": f"127.0.0.1:{server_port}",
         "netplay_public_rooms": True,
-        "netplay_port": LOBBY_PORT_BASE + 2 * bot.index,
+        "netplay_port": lobby_port_base + 2 * bot.index,
         "netplay_peers": "",
         "netplay_ip": "",
         "fullscreen": False,
@@ -1105,6 +1192,8 @@ def run(args: argparse.Namespace) -> int:
     else:
         scen = SCENARIOS[args.scenario]
     n = args.bots or scen.bots
+    if n > MAX_BOTS_PER_ROOM:
+        raise SystemExit(f"[ERROR] at most {MAX_BOTS_PER_ROOM} bots per room")
     args.bots = n
     exe = Path(args.exe) if args.exe else SANDBOX / "game" / "harmonyrecomp.exe"
     if not exe.exists():
@@ -1117,6 +1206,7 @@ def run(args: argparse.Namespace) -> int:
     if not args.prepare_only:
         refuse_if_game_running()
         stop_recorded()
+    server_port, lobby_base, claim = pick_ports(args, n)
 
     bots = [Bot(f"bot{i + 1}", i, "host" if i == 0 else "guest", []) for i in range(n)]
     for b in bots:
@@ -1126,8 +1216,12 @@ def run(args: argparse.Namespace) -> int:
         mod_settings["chest_dupe_mode"] = args.dupe_mode
     print(f"Scenario {scen.name}: {scen.about}")
     print(f"Preparing {n} bot install(s) in {BOTS} from {SANDBOX} (exe {exe})")
+    print(f"Room {ROOM or '(default)'}: server 127.0.0.1:{server_port}, lobby ports "
+          f"{lobby_base}..{lobby_base + 2 * (n - 1)}")
     for b in bots:
-        prepare_bot(b, exe, mod_settings, scen.extras_settings)
+        prepare_bot(b, exe, mod_settings, scen.extras_settings, server_port, lobby_base)
+    if claim:
+        claim.close()
     if args.prepare_only:
         for b in bots:
             print(f"  {b.name} ({b.role}): {b.dir}  script {b.script}")
@@ -1141,10 +1235,11 @@ def run(args: argparse.Namespace) -> int:
     server_log.unlink(missing_ok=True)
     entries = []
     server = subprocess.Popen([sys.executable, str(Path(__file__).resolve()), "_serve",
-                               "--port", str(SERVER_PORT), "--delay-ms", str(args.delay_ms),
+                               "--port", str(server_port), "--delay-ms", str(args.delay_ms),
                                "--log", str(server_log)],
                               creationflags=subprocess.CREATE_NO_WINDOW)
-    entries.append({"kind": "server", "pid": server.pid})
+    entries.append({"kind": "server", "pid": server.pid, "port": server_port,
+                    "lobby_port_base": lobby_base})
     record_running(entries)
     time.sleep(1.0)
 
@@ -1218,7 +1313,15 @@ def report(scen: Scenario, bots: list[Bot], status: dict | None, args) -> int:
 
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    room_opts = argparse.ArgumentParser(add_help=False)
+    room_opts.add_argument("--room", help="parallel room name: own bots-<room>/ folder and free ports")
     sub = ap.add_subparsers(dest="cmd", required=True)
+
+    def port_opts(p):
+        p.add_argument("--server-port", type=int, default=0,
+                       help="private server UDP port (default 47670, or a free one with --room)")
+        p.add_argument("--lobby-port-base", type=int, default=0,
+                       help="bot i's lobby port = base + 2*i (default 47700, or server+30)")
 
     def scenario_opts(p):
         p.add_argument("--bots", type=int, default=0, help="number of bots (default: scenario's)")
@@ -1239,7 +1342,7 @@ def main() -> int:
         p.add_argument("--warp-after-ms", type=int, default=5000,
                        help="warp_spots: wait this long after the player appears before the first warp")
 
-    p_run = sub.add_parser("run", help="run a scenario")
+    p_run = sub.add_parser("run", help="run a scenario", parents=[room_opts])
     p_run.add_argument("scenario", choices=sorted(SCENARIOS))
     p_run.add_argument("--exe", help="harmonyrecomp.exe with the test driver (default: sandbox)")
     p_run.add_argument("--timeout", type=int, default=0, help="seconds (default: scenario's)")
@@ -1248,8 +1351,9 @@ def main() -> int:
     p_run.add_argument("--prepare-only", action="store_true",
                        help="build the bot installs and scripts, launch nothing")
     scenario_opts(p_run)
+    port_opts(p_run)
 
-    p_menu = sub.add_parser("menu", help="one bot boots to the main menu and idles (calibration)")
+    p_menu = sub.add_parser("menu", help="one bot boots to the main menu and idles (calibration)", parents=[room_opts])
     p_menu.add_argument("--exe")
     p_menu.add_argument("--idle-s", type=int, default=120)
     p_menu.add_argument("--keep-open", action="store_true")
@@ -1259,14 +1363,16 @@ def main() -> int:
                         help="after booting, run steps appended to bots/<bot>/follow.txt")
     p_menu.add_argument("--stagger-s", type=float, default=4.0)
     p_menu.add_argument("--delay-ms", type=int, default=0)
+    port_opts(p_menu)
 
-    p_check = sub.add_parser("check", help="re-check the logs of the last run")
+    p_check = sub.add_parser("check", help="re-check the logs of the last run", parents=[room_opts])
     p_check.add_argument("scenario", choices=sorted(SCENARIOS))
     scenario_opts(p_check)
 
     sub.add_parser("list", help="list scenarios")
-    sub.add_parser("stop", help="stop the bots and server this tool started")
-    sub.add_parser("clean", help="delete the bot installs and logs (bots/)")
+    sub.add_parser("stop", help="stop the bots and server this tool started", parents=[room_opts])
+    sub.add_parser("clean", help="delete the bot installs and logs (bots/ or bots-<room>/)",
+                   parents=[room_opts])
 
     p_serve = sub.add_parser("_serve")
     p_serve.add_argument("--port", type=int, default=SERVER_PORT)
@@ -1274,6 +1380,7 @@ def main() -> int:
     p_serve.add_argument("--log", default=str(BOTS / "server.log"))
 
     args = ap.parse_args()
+    use_room(getattr(args, "room", None))
     if args.cmd == "_serve":
         serve(args.port, args.delay_ms, args.log)
         return 0
@@ -1286,6 +1393,8 @@ def main() -> int:
         return 0
     if args.cmd == "clean":
         stop_recorded()
+        if any(p and under(Path(p), BOTS) for _pid, p in running_game_pids()):
+            raise SystemExit(f"[ABORT] bots under {BOTS} are still running; not deleting it")
         if BOTS.exists():
             shutil.rmtree(must_be_bot_path(BOTS))
         print(f"removed {BOTS}")
