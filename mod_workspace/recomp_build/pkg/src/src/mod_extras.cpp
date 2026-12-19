@@ -2200,16 +2200,18 @@ void OnLocalPlayerTick(PPCContext& ctx, uint8_t* base, uint32_t game_player, uin
       }
     }
     // The boss went down: a dead (skeleton) player comes back so they get the boss chest too.
+    // A player still in the death animation turns skeleton a few seconds later, so the signal
+    // stays up for 15 s.
     if (E().boss_down_at != Clock::time_point{}) {
-      const bool fresh = now - E().boss_down_at < std::chrono::seconds(8);
-      if (in_skl && fresh && !trigger_revive &&
-          now - E().last_revive_trigger >= std::chrono::milliseconds(500)) {
+      const bool fresh = now - E().boss_down_at < std::chrono::seconds(15);
+      if (!fresh) {
+        E().boss_down_at = {};
+      } else if (in_skl && !trigger_revive &&
+                 now - E().last_revive_trigger >= std::chrono::milliseconds(500)) {
         trigger_revive = true;
         revive_reason = 3;
         revive_val = 0;
         E().last_revive_trigger = now;
-        E().boss_down_at = {};
-      } else if (!fresh || !in_skl) {
         E().boss_down_at = {};
       }
     }
