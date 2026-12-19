@@ -887,7 +887,8 @@ def boss_rush_check(logs: dict[str, str], args: argparse.Namespace) -> list[tupl
 def warp_spots_steps(i: int, role: str, args: argparse.Namespace) -> list[dict]:
     """For each chapter in --chapters, the host starts it, then boss-warps the party inside the
     arena and to the spot outside the door (the F3 / Boss Rush warp; guests get it as the host's
-    warp packet). Every bot logs where it settled 3 s after each warp."""
+    warp packet). Every bot logs where it settled 4 s after each warp. --warp-after-ms sets how
+    soon after the player appears the first warp goes (Boss Rush warps 1.5 s after stage start)."""
     steps = into_room(role, args.bots)
     for k, ch in enumerate(parse_warp_chapters(args.chapters)):
         if role == "host":
@@ -895,7 +896,7 @@ def warp_spots_steps(i: int, role: str, args: argparse.Namespace) -> list[dict]:
                       {"do": "launch", "chapter": ch, "hard": False}]
         steps += [{"do": "wait_for", "state": "chapter", "n": ch, "timeout_ms": 180000},
                   {"do": "wait_for", "state": "player", "timeout_ms": 60000},
-                  {"do": "wait", "ms": 5000},
+                  {"do": "wait", "ms": args.warp_after_ms},
                   {"do": "sync", "name": f"ch{ch}_in"}]
         for side in ("inside", "outside"):
             steps.append({"do": "mark", "name": f"warp_ch{ch}_{side}"})
@@ -1214,6 +1215,8 @@ def main() -> int:
                        help="one-way delay on every relayed packet (forces relay)")
         p.add_argument("--chapters", default="1-11",
                        help="warp_spots: chapters to visit, e.g. 1-11 or 1,3,7")
+        p.add_argument("--warp-after-ms", type=int, default=5000,
+                       help="warp_spots: wait this long after the player appears before the first warp")
 
     p_run = sub.add_parser("run", help="run a scenario")
     p_run.add_argument("scenario", choices=sorted(SCENARIOS))
