@@ -26,8 +26,16 @@
 
 namespace {
 
+// Enemy objects (base game and DLC, bosses included) keep a pointer at +192 to their 96-byte
+// EnemyParam record, whose codename sits at +80 (found by logging every object class the loop
+// updates). Players, shots, chests and gimmicks have nothing there.
+constexpr uint32_t kEnemyParamPtrOff = 192u;
+constexpr uint32_t kRecordNameOff = 80u;
+
+enum class Kind : uint8_t { kUnknown, kEnemy, kOther };
 struct ClassInfo {
-  bool logged = false;
+  Kind kind = Kind::kUnknown;
+  uint8_t misses = 0;
 };
 
 std::mutex g_mutex;
@@ -42,47 +50,48 @@ bool Readable(const void* p, size_t len) {
   return reinterpret_cast<uintptr_t>(p) + len <= end;
 }
 
-bool PrintableIdent(const uint8_t* p, size_t max_len, std::string* out) {
+bool LooksLikeCodename(const uint8_t* p, std::string* out) {
   size_t n = 0;
-  while (n < max_len && p[n] != 0) {
+  while (n < 16 && p[n] != 0) {
     const uint8_t c = p[n];
     if (!((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_'))
       return false;
     ++n;
   }
-  if (n < 3 || n >= max_len) return false;
+  if (n < 2 || n >= 16) return false;
   out->assign(reinterpret_cast<const char*>(p), n);
   return true;
 }
 
-// TEMP diagnostic: once per object class, log its update function and any pointer in the object
-// that leads to something that looks like an EnemyParam record (codename at +80).
-void DiagnoseClass(uint8_t* base, uint32_t obj, uint32_t vt, uint32_t fn) {
+// Classifies an object's class once (by vtable). An object seen before its record pointer is set
+// gets a few more looks before the class is called "not an enemy".
+bool IsEnemy(uint8_t* base, uint32_t obj, uint32_t vt) {
   {
     std::lock_guard lock(g_mutex);
-    auto& ci = g_classes[vt];
-    if (ci.logged || g_classes.size() > 400) return;
-    ci.logged = true;
-  }
-  std::string hits;
-  if (obj == 0 || obj >= 0xA0000000u || !Readable(base + obj, 0x400)) {
-    REXLOG_INFO("[diag] object class vt={:#x} update={:#x} (object not readable)", vt, fn);
-    return;
-  }
-  for (uint32_t off = 0; off < 0x400; off += 4) {
-    const uint32_t p = __builtin_bswap32(*reinterpret_cast<const uint32_t*>(base + obj + off));
-    if (p < 0x40000000u || p >= 0xA0000000u) continue;
-    if (!Readable(base + p, 96)) continue;
-    std::string name;
-    if (PrintableIdent(base + p + 80, 16, &name)) {
-      hits += " +" + std::to_string(off) + "->" + name;
+    auto it = g_classes.find(vt);
+    if (it != g_classes.end() && it->second.kind != Kind::kUnknown) {
+      return it->second.kind == Kind::kEnemy;
     }
-    if (PrintableIdent(base + p, 24, &name) && name.size() >= 4) {
-      hits += " +" + std::to_string(off) + "=>\"" + name + "\"";
-    }
-    if (hits.size() > 300) break;
   }
-  REXLOG_INFO("[diag] object class vt={:#x} update={:#x}{}", vt, fn, hits);
+  bool enemy = false;
+  std::string name;
+  if (obj != 0 && obj < 0xA0000000u && Readable(base + obj, kEnemyParamPtrOff + 4)) {
+    const uint32_t rec =
+        __builtin_bswap32(*reinterpret_cast<const uint32_t*>(base + obj + kEnemyParamPtrOff));
+    if (rec >= 0x40000000u && rec < 0xA0000000u && Readable(base + rec, 96) &&
+        LooksLikeCodename(base + rec + kRecordNameOff, &name)) {
+      enemy = true;
+    }
+  }
+  std::lock_guard lock(g_mutex);
+  auto& ci = g_classes[vt];
+  if (enemy) {
+    ci.kind = Kind::kEnemy;
+    REXLOG_INFO("[mod] Enemy speed: class {:#x} is an enemy ({})", vt, name);
+  } else if (++ci.misses >= 8) {
+    ci.kind = Kind::kOther;
+  }
+  return enemy;
 }
 
 }  // namespace
@@ -90,6 +99,7 @@ void DiagnoseClass(uint8_t* base, uint32_t obj, uint32_t vt, uint32_t fn) {
 REX_HOOK_RAW(sub_825BEF78) {
   REX_FUNC_PROLOGUE();
   uint32_t ea{};
+  const float speed = harmony::mod_tiers::TierEnemySpeed();
   ctx.r12.u64 = ctx.lr;
   ctx.lr = 0x825BEF80;
   __savegprlr_29(ctx, base);
@@ -149,10 +159,8 @@ loc_825BF008:
   ctx.r11.u64 = REX_LOAD_U32(ctx.r3.u32 + 0);
   ctx.fpscr.disableFlushMode();
   ctx.f1.f64 = ctx.f31.f64;
-  {
-    const uint32_t vt = ctx.r11.u32;
-    const uint32_t fn = REX_LOAD_U32(vt + 16);
-    DiagnoseClass(base, ctx.r3.u32, vt, fn);
+  if (speed != 1.0f && IsEnemy(base, ctx.r3.u32, ctx.r11.u32)) {
+    ctx.f1.f64 = static_cast<double>(static_cast<float>(ctx.f31.f64) * speed);
   }
   ctx.r11.u64 = REX_LOAD_U32(ctx.r11.u32 + 16);
   ctx.ctr.u64 = ctx.r11.u64;
