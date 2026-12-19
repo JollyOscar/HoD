@@ -75,7 +75,8 @@ Already parsed and verified in `mod_workspace\specs\vanilla_catalog.json` via `m
     - `(4, 245..247, 8)` = Fuma Helm/Armor/Greaves (0.8% each)
     - `(3, 141..142, 5)` = Yasutsuna +1 / Muramasa +1 (0.5% each!)
   - Increasing `weight` on rare boss/purple/blue chest drops directly **lessens the grind** while staying 100% save-safe!
-  - Item Type IDs observed: `1`=Gold, `3`=Weapon, `4`=Guard/Armor, `5`=Use/Consumable, `6`=Soul, `7`=Subweapon, `8`=MartialArts/Spell, `9`=Glyph, `13`=Special/Skill.
+  - Item type ids (TU2 `sub_823C98B0` / `0x821D4878`, confirmed by the vanilla data reference): `1`=Gold, `3`=Weapon (WEPN), `4`=Armor/Accessory (GURD), `5`=Subweapon (SWPN), `6`=Soul (SOUL), `7`=Dark Magic (DKMG, Alucard), `8`=Spell (LERN, Charlotte), `9`=Glyph (GLYP, Shanoa), `10`=Spirit (SPRT, Yoko), `11`=Beast (BST4, Maria), `12`=Martial Art (MART), `13`=Consumable (USEI).
+  - **Chest pools:** `pool_a`/`pool_b` name pool ids. At chest setup (`sub_823A9CD0`) the game adds every WEPN/GURD/SWPN/SOUL/DKMG/MART/USEI record whose s16 pool-id field equals one of them and whose next field (the pool switch) is non-zero, if the opener's character can use it. Fields: WEPN u16[0]/[1], GURD u16[4]/[5], SWPN u16[30]/[31], SOUL u16[27]/[28], DKMG u16[26]/[27], MART u16[25]/[26], USEI u16[4]/[5]. One roll: listed entries the character can use at their weight, the rest of 1000 split evenly over that pool (empty pool: gid 7, a 2000G bag). `tools/chest_model.py` models it per character.
 
 ### 2. Item Tables (`WEPN`, `GURD`, `SOUL`, `USEI`, `SWPN`, `GLYP`, `SPCL`, `LERN`)
 - Common 20-byte header: `>4sIIII` = `(magic, version, count, start_id, reserved)`.
@@ -94,7 +95,7 @@ Already parsed and verified in `mod_workspace\specs\vanilla_catalog.json` via `m
 ### 3. Enemy Parameters (`ENEM`)
 - 12-byte header (`>4sII`: `ENEM`, `ver=1`, `count`) + `96` bytes per enemy (**97 enemies** across Base `EnemyParam.dat` + DLC `EnemyParam01/02/03/04/07.dat`).
 - Tail bytes `[80:96]` contain the null-terminated ASCII enemy codename (e.g., `zombi`, `axe_am`, `ya_skl`).
-- `u16[14..15]` = drop 1 `(type, id)`, `u16[16..17]` = drop 2 `(type, id)`, `u16[18..19]` = soul drop `(6, soul_id)`, `u16[22]` = drop rate/flag.
+- `u16[14..15]` = drop 1 `(type, id)`, `u16[16..17]` = drop 2 `(type, id)`, `u16[18..19]` = soul drop `(6, soul_id)`, `u16[22]` = soul drop rate, `u16[35]` / `u16[36]` = drop 1 / drop 2 rate (all per mille).
 
 ### 4. Text Resources (`TXRC`)
 - `textres_en.txrc` (base) and `textresXX_en.txrc` (DLCs) use Konami's obfuscated `TXRC` format (reference open-source decoder: `piratesephiroth/txrcconv` on GitHub).

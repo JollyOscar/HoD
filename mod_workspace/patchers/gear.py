@@ -4,7 +4,7 @@ Custom +1 / +2 Expansion Gear & TXRC Text Patcher for HarmonyRecomp.
 
 Appends:
   - 20 new Weapons (IDs 145..164) into package16_Char_Fuma (weaponset_dlc16.dat + textres16_*.txrc)
-  - 29 new Guards/Accessories (IDs 250..278) into package07_Ch11_LegendOfFuma (guardset_dlc07.dat + textres07_*.txrc)
+  - 32 new Guards/Accessories (IDs 250..281) into package07_Ch11_LegendOfFuma (guardset_dlc07.dat + textres07_*.txrc)
   - Distributes all 49 new endgame items across Chapters 1-11 Hard+ / Legend Boss & Purple chests
     (never Normal or plain Hard: the gear exists to help with the Hard+ / Legend curve).
 
@@ -30,7 +30,7 @@ from .ssd_editor import ChestDrop, SsdFile
 DLC03_HASH = "8DB70085912C5829AC27A086CB48D8B39E2744FA58"  # Ch9
 DLC02_HASH = "9CF520072EB8FA1F1BFFAE7F2C4CC375043CDA9658"  # Ch8
 DLC04_HASH = "B7ED140B15B0633AF9A9CDC03BA3FCDCAE40188D58"  # Ch10
-DLC07_HASH = "E939382FFF0128B6E9FBA68C8F1BDB186EA8ABA758"  # Ch11 (GURD host: 245..249 -> 245..275)
+DLC07_HASH = "E939382FFF0128B6E9FBA68C8F1BDB186EA8ABA758"  # Ch11 (GURD host: 245..249 -> 245..281)
 DLC15_HASH = "2DFBA40020122B64483033DAAF9ABDCA3D88E1CB58"  # Simon
 DLC16_HASH = "4409D8560E8F59DEDB448006A29C59A848CD5EE358"  # Fuma (WEPN host: 144 -> 144..164)
 
@@ -415,8 +415,12 @@ def _load_all_guard_records(vb_root: Path) -> Dict[int, bytes]:
 def _build_weapon_record(base_rec: bytes, spec: dict, tx_idx: int) -> bytes:
     rec = bytearray(base_rec)
     assert len(rec) == 150
-    # Origin tag (u16[0]), DLC flag (u16[1] = 1)
-    struct.pack_into(">HH", rec, 0, spec["origin_tag"], 1)
+    # u16[0] = chest pool id ("origin_tag": 401..411 = the chapter's boss pool), u16[1] = pool
+    # switch. The game's chest setup (sub_823A9CD0) adds every record whose pool id matches the
+    # chest's pool_a/pool_b and whose switch is non-zero to that chest's random pool. Ch11's boss
+    # chest uses pools 402 (Normal) and 403 (Hard), so a switched-on custom item would drop there
+    # on every difficulty. Custom gear only drops from the lists wire_custom_gear_drops writes.
+    struct.pack_into(">hH", rec, 0, spec["origin_tag"], 0)
     # Bonus stats i16[7..12]: str, int, con, mnd, lck, def
     stat_offsets = {"str": 14, "int": 16, "con": 18, "mnd": 20, "lck": 22, "def": 24}
     for k, val in spec.get("stats", {}).items():
@@ -441,8 +445,8 @@ def _build_guard_record(base_rec: bytes, spec: dict, tx_idx: int) -> bytes:
     assert len(rec) == 78
     # TXRC Cat 2 name_id & Cat 3 desc_id
     struct.pack_into(">II", rec, 0, tx_idx, tx_idx)
-    # Origin tag (u16[4] -> byte 8)
-    struct.pack_into(">H", rec, 8, spec["origin_tag"])
+    # u16[4] = chest pool id ("origin_tag"), u16[5] = pool switch: off, see _build_weapon_record
+    struct.pack_into(">hH", rec, 8, spec["origin_tag"], 0)
     # Optional effect_id (u16[7] -> byte 14) & effect_val (i16[22] -> byte 44)
     if "effect_id" in spec:
         struct.pack_into(">H", rec, 14, int(spec["effect_id"]))
@@ -464,7 +468,7 @@ def _build_guard_record(base_rec: bytes, spec: dict, tx_idx: int) -> bytes:
 
 def apply_custom_gear_tables(vb_root: Path, user_dlc_root: Path, cfg: dict) -> dict:
     """
-    Append all custom weapons (145..164) to DLC16 and custom guards (250..278) to DLC07,
+    Append all custom weapons (145..164) to DLC16 and custom guards (250..281) to DLC07,
     and update all 6 language TXRC files in both DLCs.
     """
     if not cfg.get("custom_gear", {}).get("enabled", True):

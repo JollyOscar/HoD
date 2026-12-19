@@ -12,10 +12,15 @@ Line formats (tab separated, UTF-8):
     V  <catalog_version>  <mod_version>
     N  <item_type>  <item_id>  <rarity>  <name>
     D  <chapter>  <mode>  <class>  <chest_count>  <item_type>  <item_id>  <w_min>  <w_max>  <chests_with_item>
+    C  <chapter>  <mode>  <class>  <char_id>  <chest_count>  <item_type>  <item_id>  <min>  <max>
+       <chests_with_item>  <source>
 
 mode: 0 = Normal, 1 = Hard, 2 = Hard+, 3 = Legend
 class: boss | purple | green | blue | brown | red (colour from the chest type byte)
-Weights are the base per-mille roll weights stored in the stage file (before LCK scaling).
+D rows: the base per-mille roll weights stored in the stage file (before LCK scaling).
+C rows (catalog v3): what a chest really gives each character (char_id 1..11), the stage file's
+list plus the random pool the game adds for that character (tools/chest_model.py), as the chance
+per chest in hundredths of a percent (base luck, solo). source: L listed, P pool, LP both.
 """
 from __future__ import annotations
 
@@ -36,13 +41,14 @@ from patchers.drops import STAGE_CHAPTER, classify_chest  # noqa: E402
 from patchers.ssd_editor import SsdFile  # noqa: E402
 from txrc_tool import TxrcFile  # noqa: E402
 from hod_inspector import MAGIC_TO_ITEM_TYPE, parse_item_table  # noqa: E402
+from chest_model import CHAR_IDS, ItemModel  # noqa: E402
 
 import hod_paths  # noqa: E402  (HOD_TARGET picks stable or sandbox)
 
 GAME_BASE = hod_paths.game_base()
 USER_DLC = hod_paths.user_dlc()
 OUT_PATH = GAME_BASE / "hrmod" / "loot_catalog.tsv"
-CATALOG_VERSION = 2
+CATALOG_VERSION = 3
 
 TIER_FILES: List[Tuple[str, int]] = [
     ("_set", 0),
@@ -139,15 +145,40 @@ def main() -> int:
         mod_version = json.loads(cfg_path.read_text(encoding="utf-8")).get("mod_version", "?")
 
     rows: List[str] = [f"V\t{CATALOG_VERSION}\t{mod_version}"]
+    char_rows: List[str] = []
     used: set = set()
     n_tables = 0
+    model = ItemModel.from_install(GAME_BASE, USER_DLC)
     for path, stem, chapter, mode in stage_files():
         ssd = SsdFile.load(path)
         boss = ssd.boss_chest(stem)
         per_class: Dict[str, List] = defaultdict(list)
+        per_class_pools: Dict[str, List] = defaultdict(list)
         for chest in ssd.chests():
             kind = classify_chest(stem, chest, boss)
             per_class[kind].append(chest.get_chest_drops())
+            _, _, pool_a, pool_b = chest.get_chest_header()
+            per_class_pools[kind].append((chest.get_chest_drops(), pool_a, pool_b))
+        for kind in CLASS_ORDER:
+            chests = per_class_pools.get(kind)
+            if not chests:
+                continue
+            for cid in CHAR_IDS:
+                agg_c: Dict[Tuple[int, int], List] = defaultdict(list)
+                for drops, pool_a, pool_b in chests:
+                    for key, (chance, src) in model.roll(drops, pool_a, pool_b, cid).items():
+                        agg_c[key].append((chance, src))
+                ordered_c = sorted(agg_c.items(), key=lambda kv: (-max(c for c, _ in kv[1]), kv[0]))
+                for (itype, iid), hits in ordered_c:
+                    used.add((itype, iid))
+                    lo = int(round(min(c for c, _ in hits) * 10))
+                    hi = int(round(max(c for c, _ in hits) * 10))
+                    srcs = {s for _, s in hits}
+                    src = "L" if srcs == {"L"} else ("P" if srcs == {"P"} else "LP")
+                    char_rows.append(
+                        f"C\t{chapter}\t{mode}\t{kind}\t{cid}\t{len(chests)}\t{itype}\t{iid}\t"
+                        f"{lo}\t{hi}\t{len(hits)}\t{src}"
+                    )
         for kind in CLASS_ORDER:
             chests = per_class.get(kind)
             if not chests:
@@ -183,9 +214,10 @@ def main() -> int:
         elif key in used:
             missing += 1
     OUT_PATH.parent.mkdir(parents=True, exist_ok=True)
-    OUT_PATH.write_text("\n".join(rows[:1] + name_rows + rows[1:]) + "\n", encoding="utf-8")
+    OUT_PATH.write_text("\n".join(rows[:1] + name_rows + rows[1:] + char_rows) + "\n", encoding="utf-8")
     print(
-        f"Loot catalog: {n_tables} chest tables, {len(name_rows)} named items, "
+        f"Loot catalog: {n_tables} chest tables, {len(char_rows)} per-character rows, "
+        f"{len(name_rows)} named items, "
         f"{len(used)} drop items ({missing} unnamed) -> {OUT_PATH.relative_to(MOD_ROOT)}"
     )
     return 0

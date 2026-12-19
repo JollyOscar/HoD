@@ -821,12 +821,13 @@ def chest_and_loot_check(logs, args):
 
 
 def boss_chest_steps(i: int, role: str, args: argparse.Namespace) -> list[dict]:
-    """Both bots force Ch1's boss chest out of idle (the boss itself stays up), stand on it and
-    press RT, the guest --boss-offset ms after the host. Opening it clears the stage."""
+    """Both bots force the --chapter's boss chest (Ch1 by default) out of idle (the boss itself
+    stays up), stand on it and press RT, the guest --boss-offset ms after the host. Opening it
+    clears the stage. --hard plays the chapter on vanilla Hard (tier 0)."""
     steps = into_room(role, args.bots)
     if role == "host":
         steps += [{"do": "wait", "ms": 2000},
-                  {"do": "launch", "chapter": 1, "hard": False}]
+                  {"do": "launch", "chapter": args.chapter, "hard": args.hard}]
     dx = -10 if role == "host" else 10
     steps += [{"do": "wait_for", "state": "in_stage", "timeout_ms": 180000},
               {"do": "wait_for", "state": "player", "timeout_ms": 60000},
@@ -846,6 +847,15 @@ def boss_chest_steps(i: int, role: str, args: argparse.Namespace) -> list[dict]:
               {"do": "state"},
               {"do": "sync", "name": "end", "timeout_ms": 60000}]
     return steps
+
+
+def _is_custom_gear(entry: str) -> bool:
+    """'3:151 Estoc +1' -> True: the mod's own +1/+2 gear ids (gear.py)."""
+    m = re.match(r"(\d+):(\d+)", entry)
+    if not m:
+        return False
+    t, i = int(m.group(1)), int(m.group(2))
+    return (t == 3 and i >= 145) or (t == 4 and i >= 250)
 
 
 STAGE_END = re.compile(r"\[stage_flow\] Stage ended: (boss clear|failed or aborted)")
@@ -870,6 +880,16 @@ def boss_chest_check(logs: dict[str, str], args: argparse.Namespace) -> list[tup
         got = grants[0] if grants else []
         results.append((len(got) == want, f"{name}: {len(got)} boss chest item(s) received "
                                           f"[{', '.join(got)}]; want {want}"))
+        # Normal and vanilla Hard must never offer the mod's +1/+2 gear (weapons 145+, armour
+        # 250+), not even through the pool the game adds for the opener's character.
+        # Every boss chest (type 4) roll in the log, not only after this bot's press: a late
+        # guest can roll its base drop from the host's open before its own press mark.
+        rolled = sorted({e.rsplit(" w", 1)[0] for m in ROLL_ENTRIES.finditer(text)
+                         if m.group(1) == "4" for e in m.group(2).split("; ")})
+        custom = [e for e in rolled if _is_custom_gear(e)]
+        results.append((bool(rolled) and not custom,
+                        f"{name}: boss chest roll list has {len(rolled)} entries, "
+                        f"{len(custom)} custom gear {custom}; want entries and no custom gear"))
         end = STAGE_END.search(text)
         results.append((bool(end) and end.group(1) == "boss clear",
                         f"{name}: stage end: {end.group(1) if end else 'none'}; want boss clear"))
@@ -1438,9 +1458,10 @@ SCENARIOS = {
         extras_settings={"loot_feed_enabled": True, "loot_feed_broadcast": True,
                          "loot_feed_min_rarity": 1}),
     "boss_chest": Scenario(
-        "boss_chest", "2 bots force Ch1's boss chest out, the guest presses --boss-offset ms (300) after "
-                      "the host; checks openers, items each bot receives and that the stage clear "
-                      "waits for the result",
+        "boss_chest", "2 bots force a boss chest out (--chapter N, default 1; --hard for vanilla Hard), "
+                      "the guest presses --boss-offset ms (300) after the host; checks openers, items "
+                      "each bot receives, that the stage clear waits for the result and that the "
+                      "roll list holds no custom +1/+2 gear",
         2, boss_chest_steps, boss_chest_check,
         mod_settings={"god_mode": True, "boss_chest_sync_mode": 1, "selected_tier": 0,
                       "free_play_unlock_all": True},
@@ -1728,6 +1749,10 @@ def main() -> int:
                        help="hard_plus: tier the host picks, 1 Hard+ / 2 Legend")
         p.add_argument("--difficulty", choices=sorted(DIFFICULTY), default="normal",
                        help="chest_colours: Ch1 difficulty (hardplus/legend: the host picks the tier)")
+        p.add_argument("--chapter", type=int, default=1, choices=range(1, 12),
+                       help="boss_chest: chapter whose boss chest the bots open")
+        p.add_argument("--hard", action="store_true",
+                       help="boss_chest: play the chapter on vanilla Hard (tier 0)")
         p.add_argument("--boss-offset", type=int, default=300,
                        help="boss_chest: guest's RT press after the host's, ms")
         p.add_argument("--delay-ms", type=int, default=0,

@@ -1,13 +1,17 @@
 #!/usr/bin/env python3
 """
-Lessened Grind Drop & Soul Rate Patcher (Chapters 1-11 Normal & Hard + EnemyParam*.dat).
+Hard+ / Legend chest tables (Chapters 1-11, built from each chapter's vanilla Hard file).
 
-Tuned for "Moderate QOL" by default (all parameters overrideable via mod_config.json):
-  - Hard Boss 5* chases: ~2.5%-5.5% (5x-10x vanilla 0.5%-1.0% drops)
-  - Hard Boss Souls    : 15%-18% (up from 4%-10%)
-  - Normal Boss drops  : Boosted Boss Souls (14%-16%) & character gear/glyphs/subweapons
-  - Purple/Green/Blue  : Boosted rare weights + curated chapter-themed chase drops
-  - EnemyParam*.dat    : Mob souls 5%-10% (up from 0.5%-2.5%), rare mob equipment 5% (up from 1%-2%)
+Normal and plain Hard stay byte-identical to vanilla, and EnemyParam*.dat stays vanilla (the
+tiers get their extra mob drops from the engine: +LCK and virtual Soul Eater stacks).
+On Hard+ / Legend (mod_config.json "drops"):
+  - Boss chests: gear chases and boss souls boosted (souls to hard_boss_soul_weight), plus
+    character-filtered spells / dark magic / glyphs / subweapons (BOSS_CHARLOTTE_SPELLS)
+  - Purple / green / blue chests: boosted rare weights + curated chapter-themed extras
+    (blue chests are Water of Life online; their tables only apply solo)
+  - keep_vanilla_floors runs last: no listed vanilla entry below its Hard weight, and no
+    character's random pool share more than drops.max_pool_loss below Hard's
+The (chapter, False) entries in the tables below are not used: Normal is never patched.
 """
 
 from __future__ import annotations
@@ -172,8 +176,9 @@ IT_MART_OMNIA_VANITAS = (12, 7)
 IT_MART_FORWARD_ROLL = (12, 8)
 IT_MART_SLIDING_KICK = (12, 9)
 
-# Character-exclusive rare spell/scroll/glyph drops injected into Boss chests
-# (all natively filtered to eligible characters by sub_823C98B0 — zero cross-character dilution!)
+# Character-exclusive skill drops injected into Hard+ / Legend boss chests: Charlotte's spells,
+# Alucard's dark magic, Shanoa's glyphs and Belmont subweapons (each filtered to the characters
+# who can use it by sub_823C98B0; the name is historical).
 BOSS_CHARLOTTE_SPELLS: Dict[Tuple[int, bool], List[Tuple[Tuple[int, int], int]]] = {
     (1, False): [(IT_DKMG_SUMMON_SPIRIT, 40)],
     (2, False): [(IT_LERN_HEAL, 45), (IT_DKMG_DARK_META, 40)],
@@ -379,7 +384,8 @@ def patch_stage_drops(ssd: SsdFile, stage_stem: str, cfg: dict, tier_level: int 
         drops = chest.get_chest_drops()
 
         if kind == "boss":
-            # Deduplicate Ch1 Hard's accidental duplicate Axe (7, 1) while preserving total subweapon chance
+            # Ch1's boss chest lists Summon Spirit (7, 1, Alucard's dark magic) twice at 10%:
+            # merge it here; keep_vanilla_floors puts the combined 20% back.
             seen_keys = set()
             deduped: List[ChestDrop] = []
             for d in drops:
@@ -449,15 +455,21 @@ def patch_stage_drops(ssd: SsdFile, stage_stem: str, cfg: dict, tier_level: int 
 TIER_BUDGETS = {"boss": 920, "purple": 440, "green": 240, "blue": 250}
 
 
-def keep_vanilla_floors(ssd: SsdFile, vanilla: SsdFile, stage_stem: str) -> dict:
+def keep_vanilla_floors(ssd: SsdFile, vanilla: SsdFile, stage_stem: str, model=None,
+                        max_pool_loss: float | None = None) -> dict:
     """Run last on a Hard+ / Legend stage: no vanilla chest entry may end up below its vanilla
     weight (unique drops such as subweapons, spells, souls, glyphs, martial arts and dark magic
     are character-specific, and the harder tiers must never make them rarer). Duplicate vanilla
     entries count together. If a chest goes over its budget, only the mod's additions and boosts
-    (the part above the vanilla floor) are scaled down."""
+    (the part above the vanilla floor) are scaled down.
+
+    With an item model (tools/chest_model.ItemModel of the built item tables) and max_pool_loss,
+    the additions also shrink so that no character's random pool share falls more than
+    max_pool_loss below vanilla Hard's (see _cap_pool_loss)."""
     boss_m, boss_v = ssd.boss_chest(stage_stem), vanilla.boss_chest(stage_stem)
     raised = 0
     rescaled = 0
+    pool_capped = 0
     for chest, vchest in zip(ssd.chests(), vanilla.chests()):
         kind = classify_chest(stage_stem, chest, boss_m)
         assert kind == classify_chest(stage_stem, vchest, boss_v), f"chest order differs on {stage_stem}"
@@ -488,9 +500,72 @@ def keep_vanilla_floors(ssd: SsdFile, vanilla: SsdFile, stage_stem: str) -> dict
                     if d.weight > f:
                         d.weight = f + max(0 if f else 5, int((d.weight - f) * s))
                 rescaled += 1
+        if model is not None and max_pool_loss is not None:
+            _, _, pool_a, pool_b = vchest.get_chest_header()
+            if _cap_pool_loss(drops, floors, vchest.get_chest_drops(), pool_a, pool_b, model,
+                              max_pool_loss):
+                pool_capped += 1
+            drops = [d for d, f in zip(drops, floors) if d.weight > 0 or f > 0]
         assert sum(d.weight for d in drops) <= 1000, f"{kind} chest over 1000 on {stage_stem}"
         chest.set_chest_drops(drops)
-    return {"vanilla_entries_raised": raised, "chests_rescaled": rescaled}
+    return {"vanilla_entries_raised": raised, "chests_rescaled": rescaled,
+            "chests_pool_capped": pool_capped}
+
+
+def _cap_pool_loss(drops: List[ChestDrop], floors: List[int], vanilla_drops: List[ChestDrop],
+                   pool_a: int, pool_b: int, model, max_pool_loss: float) -> bool:
+    """Each roll gives what the chest's own list leaves over to an even pick from the random pool
+    the game adds for the opener's character (tools/chest_model.py). The mod's additions shrink
+    that share, so every pool item gets rarer. While some character's pool share is below
+    (1 - max_pool_loss) of vanilla Hard's, scale down only the additions that character can use
+    (the part of each entry above its vanilla floor) until it is back at the limit; additions
+    nobody affected can use keep their weight. Returns True if anything was scaled."""
+    from chest_model import CHAR_IDS  # tools/ is on sys.path for build_mod.py
+
+    target = 1.0 - max_pool_loss
+    vanilla_share = {}
+    for cid in CHAR_IDS:
+        v_share, n = model.pool_share(vanilla_drops, pool_a, pool_b, cid)
+        if n and v_share > 0:
+            vanilla_share[cid] = v_share
+
+    def ratio(cid: int) -> float:
+        return model.pool_share(drops, pool_a, pool_b, cid)[0] / vanilla_share[cid]
+
+    changed = False
+    for _ in range(len(CHAR_IDS) + 1):
+        bad = [cid for cid in vanilla_share if ratio(cid) < target - 1e-9]
+        if not bad:
+            break
+        cid = min(bad, key=ratio)
+        idx = [k for k, (d, f) in enumerate(zip(drops, floors))
+               if d.weight > f and model.usable((d.item_type, d.item_id), cid)]
+        base = {k: drops[k].weight - floors[k] for k in idx}
+        lo, hi = 0.0, 1.0  # scale on this character's additions; 0 = vanilla share (ratio 1)
+        for _ in range(30):
+            mid = (lo + hi) / 2
+            for k in idx:
+                drops[k].weight = floors[k] + int(base[k] * mid)
+            if ratio(cid) >= target - 1e-9:
+                lo = mid
+            else:
+                hi = mid
+        for k in idx:
+            drops[k].weight = floors[k] + int(base[k] * lo)
+        changed = True
+    if not changed:
+        return False
+
+    # An addition scaled to 0 would vanish from the chest: keep 0.1% where the limit allows.
+    def all_ok() -> bool:
+        return all(ratio(c) >= target - 1e-9 for c in vanilla_share)
+
+    for d, f in zip(drops, floors):
+        if f == 0 and d.weight == 0:
+            d.weight = 1
+            if not all_ok():
+                d.weight = 0
+    return changed
 
 
 def patch_enemy_params(raw_bytes: bytes, cfg: dict) -> Tuple[bytes, dict]:
