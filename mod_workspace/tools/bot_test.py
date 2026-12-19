@@ -563,6 +563,11 @@ SCENARIOS = {
 
 
 def menu_steps(i: int, role: str, args: argparse.Namespace) -> list[dict]:
+    if getattr(args, "follow", False):
+        # Interactive: after booting, the bot runs steps appended to bots/<bot>/follow.txt
+        # (one TOML table body per line, `end` to stop). Used for menu calibration and probes.
+        path = BOTS / f"bot{i + 1}" / "follow.txt"
+        return BOOT + [{"do": "state"}, {"do": "follow", "path": str(path)}, {"do": "state"}]
     return BOOT + [{"do": "wait", "ms": args.idle_s * 1000}, {"do": "state"}]
 
 
@@ -608,8 +613,8 @@ def wait_for_bots(bots: list[Bot], procs: dict[str, subprocess.Popen], timeout_s
 
 def run(args: argparse.Namespace) -> int:
     if args.scenario == "menu":
-        scen = Scenario("menu", "one bot boots to the main menu and idles", 1, menu_steps,
-                        lambda logs, a: [], timeout_s=args.idle_s + 240)
+        scen = Scenario("menu", "bots boot to the main menu and idle (or follow a step file)",
+                        1, menu_steps, lambda logs, a: [], timeout_s=args.idle_s + 240)
     else:
         scen = SCENARIOS[args.scenario]
     n = args.bots or scen.bots
@@ -752,6 +757,11 @@ def main() -> int:
     p_menu.add_argument("--idle-s", type=int, default=120)
     p_menu.add_argument("--keep-open", action="store_true")
     p_menu.add_argument("--prepare-only", action="store_true")
+    p_menu.add_argument("--bots", type=int, default=1)
+    p_menu.add_argument("--follow", action="store_true",
+                        help="after booting, run steps appended to bots/<bot>/follow.txt")
+    p_menu.add_argument("--stagger-s", type=float, default=4.0)
+    p_menu.add_argument("--delay-ms", type=int, default=0)
 
     p_check = sub.add_parser("check", help="re-check the logs of the last run")
     p_check.add_argument("scenario", choices=sorted(SCENARIOS))
@@ -790,7 +800,12 @@ def main() -> int:
         return report(scen, bots, None, args)
     if args.cmd == "menu":
         args.scenario = "menu"
-        args.bots, args.delay_ms, args.timeout, args.stagger_s = 1, 0, 0, 0.0
+        args.timeout = (args.idle_s + 240) if not args.follow else 6 * 3600
+        if args.follow:
+            for i in range(args.bots):  # fresh, empty step files
+                f = must_be_bot_path(BOTS / f"bot{i + 1}" / "follow.txt")
+                f.parent.mkdir(parents=True, exist_ok=True)
+                f.write_text("", encoding="utf-8")
     return run(args)
 
 

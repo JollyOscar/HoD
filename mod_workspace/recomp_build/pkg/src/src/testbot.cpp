@@ -417,8 +417,8 @@ bool RunStep(size_t index, const Step& step) {
     return ok || !Arg<bool>(a, "required", true);
   }
   if (act == "follow") {
-    // Interactive mode: runs steps appended to a text file, one TOML table body per line
-    // (e.g. `do = "press"  button = "Down"`), until a line reads `end`. A failing step is
+    // Interactive mode: runs steps appended to a text file, one inline-table body per line
+    // (e.g. `do = "press", button = "Down"`), until a line reads `end`. A failing step is
     // logged and skipped, so a wrong guess never ends the session.
     const std::string path = Arg<std::string>(a, "path", "");
     TEST_LOG("follow: reading steps from {}", path);
@@ -441,10 +441,12 @@ bool RunStep(size_t index, const Step& step) {
           return true;
         }
         try {
-          auto tbl = toml::parse(line);
+          auto doc = toml::parse("s = { " + line + " }");
+          auto* tbl = doc["s"].as_table();
+          if (!tbl) continue;
           Step s;
-          s.action = tbl["do"].value_or(std::string());
-          s.args = tbl;
+          s.action = (*tbl)["do"].value_or(std::string());
+          s.args = *tbl;
           TEST_LOG("follow: {}", line);
           if (!RunStep(index, s)) TEST_LOG("follow: step failed: {}", line);
         } catch (const toml::parse_error& err) {
