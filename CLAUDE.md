@@ -13,6 +13,22 @@ Releases ship to `https://github.com/JollyOscar/HoD` (this repo). Friends auto-u
 Read `MODDING_CONTEXT.md` for the verified binary formats and `docs/HOD_MECHANICS_AND_TECH.md` for game mechanics,
 movement tech/glitches, drop/luck rules, and why tech gets harder above 60 FPS (with a review of `tech_fps_mode`).
 
+## Contributors (anyone who is not the repo owner, JollyOscar) — read first
+These rules override the owner-only "Working agreements" at the bottom. Paths like `E:\Games\HoD` and `C:\Users\Gamble\...`
+below are the owner's machine; on yours, apply the same rule to your own vanilla install and vanilla saves.
+- **Branch + pull request, never push to `main`.** Work on `<yourname>/<feature>`, push it, open a PR for JollyOscar to review.
+- **Never publish.** Do not run `publish_update.bat`, `publish_release.py`, promote, or `--rollback`, and never use `--allow-stable`.
+  Friends' auto-updater follows the latest GitHub release, so only the owner ships.
+- **Do not edit release metadata**: `mod_config.json` version/changelog, `hrmod/mod_version.txt`, `PATCH_NOTES.md`, or the netplay build tag
+  `2.04-ExMod<ver>`. Describe the change in the PR and the owner bumps these. (Exception: if your change alters host-synced behavior, say so
+  in the PR so the build tag gets bumped.)
+- **Test in the sandbox only** (`build_mod.py` default; `launch_sandbox.bat`). Don't touch your own vanilla install or its saves.
+- **What a clone does not contain** (all gitignored, you supply them): `game/`, `user_data/`, `vanilla_backup/` (your own legally obtained
+  game + a pristine copy of its `.dat` files), `mod_workspace/recomp_build/{toolchain,msvc}` (portable LLVM/CMake/Ninja + MSVC headers/libs;
+  ask the owner for the archive) and `generated/default/*.cpp` (recompiled from your own game files). Without them only
+  Python/data work and reading code is possible; the exe cannot be built.
+- Run `git status` before every commit; never commit game data, music, exes, or dumps (see below).
+
 ## Hard safety rules
 - Never modify `E:\Games\HoD` (vanilla install for public online play), `C:\Users\Gamble\OneDrive\Documents\harmonyrecomp`
   (vanilla saves), or `vanilla_backup/`.
@@ -140,7 +156,7 @@ python mod_workspace\tools\bot_test.py stop | clean
   host-seeded randomizer, turbo/challenge mutators, JP voices toggle, Ch7 trap-switch helper.
 - Out of scope (engine walls): new characters, new castle maps, split-screen.
 
-## Working agreements with the user
+## Working agreements with the user (repo owner only; contributors follow "Contributors" above instead)
 - Push every completed batch of changes to `origin main`; cut a release with `publish_update.bat` when friends should get it.
 - The user's friends play online co-op (host-synced settings); online correctness matters most.
 - Bump `mod_config.json` version + changelog for every release; patch notes appear in-game.

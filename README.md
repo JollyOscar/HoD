@@ -23,6 +23,12 @@ This repo now holds the full mod source. **No game code or data is included**: y
 
 See `CLAUDE.md` for the build/test workflow and `MODDING_CONTEXT.md` for the reverse-engineered file formats.
 
+### Contributing
+- Collaborators work on a branch (`<name>/<feature>`) and open a pull request; nothing goes straight to `main`.
+- Test only in the sandbox (`launch_sandbox.bat`). Only the owner runs `publish_update.bat` and edits version/changelog/build tag.
+- A clone has no game data. You need your own copy of the game, a pristine `vanilla_backup/`, and the local build toolchain
+  (`mod_workspace/recomp_build/{toolchain,msvc}`, ask the owner) to build the exe. Never commit any of it.
+
 ### Safe testing: sandbox & restore points
 - `launch_modded.bat` = **stable** (what you play with friends; auto-updates from the latest release).
 - `launch_sandbox.bat` = **sandbox**: a separate copy with its own saves for test builds; never auto-updates.
