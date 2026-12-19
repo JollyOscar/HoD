@@ -165,8 +165,8 @@ struct State {
   // Combat & Mobility QoL (Host-synced)
   int bonus_mp_regen = 0;                // 0..5 virtual MP regen tiers (+1 = 1 Sage Ring)
   int bonus_move_speed = 0;              // 0..35% move speed bonus (capped at 85 total)
-  bool charlotte_dive_kick = true;       // Enable Charlotte's Down+Jump dive kick after double jump
-  bool yoko_dive_kick = true;            // v3: Enable Yoko's Down+Jump dive kick after double jump
+  bool charlotte_dive_kick = true;       // Always on since v3.0.11 (kept for the wire format)
+  bool yoko_dive_kick = true;            // Always on since v3.0.11 (kept for the wire format)
   int underdog_speed = 0;                // v3: 0..30% extra move speed for Yoko, Simon & Getsu Fuma
   bool shanoa_glyph_fluidity = false;    // v3: Shanoa +2 MP recovery & -35% glyph MP cost
   bool jonathan_mastery_boost = false;   // v3: Jonathan extra 2x subweapon mastery XP boost
@@ -337,12 +337,9 @@ void LoadProgressLocked(State& s) {
     if (auto v = tbl["bonus_move_speed"].value<int64_t>()) {
       s.bonus_move_speed = static_cast<int>(std::clamp<int64_t>(*v, 0, 35));
     }
-    if (auto v = tbl["charlotte_dive_kick"].value<bool>()) {
-      s.charlotte_dive_kick = *v;
-    }
-    if (auto v = tbl["yoko_dive_kick"].value<bool>()) {
-      s.yoko_dive_kick = *v;
-    }
+    // v3.0.11: Charlotte and Yoko dive kicks are always on; older settings files may say false.
+    s.charlotte_dive_kick = true;
+    s.yoko_dive_kick = true;
     if (auto v = tbl["underdog_speed"].value<int64_t>()) {
       s.underdog_speed = static_cast<int>(std::clamp<int64_t>(*v, 0, 30));
     }
@@ -1188,12 +1185,6 @@ std::string FormatQolSummary(const ModSettings& ms) {
   } else if (ms.tech_fps_mode == 1) {
     out += " | 60HzTech";
   }
-  if (ms.charlotte_dive_kick) {
-    out += " | ChaKick";
-  }
-  if (ms.yoko_dive_kick) {
-    out += " | YokoKick";
-  }
   if (ms.underdog_speed > 0) {
     out += " | Underdog +" + std::to_string(ms.underdog_speed) + "%";
   }
@@ -1570,36 +1561,6 @@ void SetBonusMoveSpeed(int speed_pct) {
   REXLOG_INFO("[mod] Global Bonus Move Speed set to +{}%", clamped);
 }
 
-bool CharlotteDiveKick() {
-  std::lock_guard lock(S().mutex);
-  return S().charlotte_dive_kick;
-}
-
-void SetCharlotteDiveKick(bool enabled) {
-  {
-    std::lock_guard lock(S().mutex);
-    if (S().charlotte_dive_kick == enabled) return;
-    S().charlotte_dive_kick = enabled;
-    SaveProgressLocked(S());
-  }
-  REXLOG_INFO("[mod] Charlotte Dive Kick set to {}", enabled ? "ON" : "OFF");
-}
-
-bool YokoDiveKick() {
-  std::lock_guard lock(S().mutex);
-  return S().yoko_dive_kick;
-}
-
-void SetYokoDiveKick(bool enabled) {
-  {
-    std::lock_guard lock(S().mutex);
-    if (S().yoko_dive_kick == enabled) return;
-    S().yoko_dive_kick = enabled;
-    SaveProgressLocked(S());
-  }
-  REXLOG_INFO("[mod] Yoko Dive Kick set to {}", enabled ? "ON" : "OFF");
-}
-
 int UnderdogSpeed() {
   std::lock_guard lock(S().mutex);
   return S().underdog_speed;
@@ -1912,16 +1873,11 @@ int EffectiveBonusMoveSpeed() {
   return S().host_override.has_value() ? S().host_override->bonus_move_speed : S().bonus_move_speed;
 }
 
-bool EffectiveCharlotteDiveKick() {
-  std::lock_guard lock(S().mutex);
-  return S().host_override.has_value() ? S().host_override->charlotte_dive_kick
-                                       : S().charlotte_dive_kick;
-}
+// Charlotte and Yoko dive kicks are part of the mod and always on (no toggle since v3.0.11).
+// The lobby payload still carries their flags for wire compatibility; they are ignored.
+bool EffectiveCharlotteDiveKick() { return true; }
 
-bool EffectiveYokoDiveKick() {
-  std::lock_guard lock(S().mutex);
-  return S().host_override.has_value() ? S().host_override->yoko_dive_kick : S().yoko_dive_kick;
-}
+bool EffectiveYokoDiveKick() { return true; }
 
 int EffectiveUnderdogSpeed() {
   std::lock_guard lock(S().mutex);
@@ -2567,28 +2523,6 @@ void ModTierTab::Draw() {
         ImGui::SetTooltip("Adds bonus walking/running speed (+0%% to +35%%) to ALL 11 characters.\n"
                           "Stacks with boots up to a smooth +85%% cap (Sonic Boots +1 is +68%%).\n"
                           "Default = Off. Applies when entering a stage or changing gear (Grimoire).");
-      }
-
-      bool cha_dive = CharlotteDiveKick();
-      if (ImGui::Checkbox("Charlotte Dive Kick (Down+Jump after Double Jump)", &cha_dive)) {
-        SetCharlotteDiveKick(cha_dive);
-      }
-      if (ImGui::IsItemHovered()) {
-        ImGui::SetTooltip(
-            "Enables Charlotte's native Jump Kick (Down + Jump after Double Jump).\n"
-            "Supports straight-down & diagonal dive kicks, enemy/teammate bounce combos,\n"
-            "Corner Boosts, and Acceleration Glitch. Applies live mid-stage!");
-      }
-
-      bool yoko_dive = YokoDiveKick();
-      if (ImGui::Checkbox("Yoko Dive Kick (Down+Jump after Double Jump)", &yoko_dive)) {
-        SetYokoDiveKick(yoko_dive);
-      }
-      if (ImGui::IsItemHovered()) {
-        ImGui::SetTooltip(
-            "Underdog Kit: unlocks Yoko's built-in (but disabled) Jump Kick state, exactly like\n"
-            "Charlotte's. Uses her slide pose with a synthetic foot hitbox, bounces off enemies.\n"
-            "Host-synced; applies live mid-stage!");
       }
 
       int ud_step = UnderdogSpeed() / 5;

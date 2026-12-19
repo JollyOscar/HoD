@@ -54,8 +54,8 @@ struct ModSettings {
   // Combat & Mobility QoL (Host-synced)
   int bonus_mp_regen = 0;                // 0..5 virtual MP regen tiers (default +0 = vanilla)
   int bonus_move_speed = 0;              // 0..35% move speed bonus, capped at 85 total (default +0%)
-  bool charlotte_dive_kick = true;       // Enable Charlotte's Down+Jump dive kick after double jump
-  bool yoko_dive_kick = true;            // v3: Enable Yoko's Down+Jump dive kick after double jump
+  bool charlotte_dive_kick = true;       // Always on since v3.0.11 (kept for the wire format)
+  bool yoko_dive_kick = true;            // Always on since v3.0.11 (kept for the wire format)
   int underdog_speed = 0;                // v3: 0..30% extra move speed for Yoko, Simon & Getsu Fuma (default off)
   bool shanoa_glyph_fluidity = false;    // v3: Shanoa +2 MP recovery & -35% glyph MP cost (default off)
   bool jonathan_mastery_boost = false;   // v3: Jonathan extra 2x subweapon mastery XP boost (default off)
@@ -137,10 +137,6 @@ int BonusMpRegen();
 void SetBonusMpRegen(int tiers);
 int BonusMoveSpeed();
 void SetBonusMoveSpeed(int speed_pct);
-bool CharlotteDiveKick();
-void SetCharlotteDiveKick(bool enabled);
-bool YokoDiveKick();
-void SetYokoDiveKick(bool enabled);
 int UnderdogSpeed();
 void SetUnderdogSpeed(int speed_pct);
 bool ShanoaGlyphFluidity();
