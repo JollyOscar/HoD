@@ -1797,6 +1797,8 @@ void SetRando(int mode, uint32_t seed) {
     SaveProgressLocked(S());
   }
   REXLOG_INFO("[mod] Loot Randomizer set to mode {} seed {}", clamped, seed);
+}
+
 int PityMode() {
   std::lock_guard lock(S().mutex);
   return S().pity_mode;
