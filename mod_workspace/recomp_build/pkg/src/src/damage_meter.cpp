@@ -37,6 +37,7 @@ using Clock = std::chrono::steady_clock;
 
 constexpr uint8_t kPktDamageStats = 7;  // extras sideband packet type
 constexpr uint32_t kWorldPtrAddr = 0x8291D9F0u;  // *(this): world; world+172 = handle table
+constexpr uint32_t kPlayerListPtrAddr = 0x8291D968u;  // *(this)+20: the 6 player handles (sub_8245CD58)
 
 #pragma pack(push, 1)
 struct DamageStatsPacket {
@@ -81,7 +82,8 @@ struct State {
   std::unordered_map<uint32_t, Attackers> last_hit;  // enemy -> who hit it last (game thread)
   bool dirty = false;
   Clock::time_point last_send{};
-  Clock::time_point first_boss_hit{};
+  Clock::time_point first_boss_hit{};  // first boss HP drop by anyone
+  float boss_drop_seen = 0.0f;          // boss HP lost to anyone, as this machine saw it
   // MVP card.
   bool boss_down = false;
   std::string boss_name;
@@ -119,7 +121,19 @@ uint32_t ObjectForHandle(uint8_t* base, uint32_t handle) {
   return LoadU32(base, entry + 4u);
 }
 
-// sub_8245F328: the player(s) behind an attack handle.
+// sub_8245CD58: the player object for a handle, or 0 unless the handle is one of the 6 player slots.
+uint32_t PlayerForHandle(uint8_t* base, uint32_t handle) {
+  if (handle == 0) return 0;
+  const uint32_t players = LoadU32(base, kPlayerListPtrAddr);
+  if (!players) return 0;
+  const uint32_t slots = LoadU32(base, players + 20u);
+  bool found = false;
+  for (uint32_t i = 0; i < 6 && !found; ++i) found = LoadU32(base, slots + 4u * i) == handle;
+  return found ? ObjectForHandle(base, handle) : 0;
+}
+
+// sub_8245F328: the player(s) behind an attack handle. Flags at +8 (rlwinm in the original):
+// 0x2 = the player itself, 0x20 = a shot/weapon (owner handle +164), 0x8 = dual crush (owners +164/+168).
 Attackers ResolveAttack(uint8_t* base, uint32_t handle) {
   Attackers a;
   const uint32_t obj = ObjectForHandle(base, handle);
@@ -127,11 +141,11 @@ Attackers ResolveAttack(uint8_t* base, uint32_t handle) {
   const uint32_t flags = LoadU32(base, obj + 8u);
   if (flags & 0x2u) {
     a.p0 = obj;  // the player itself
-  } else if (flags & 0x10u) {
-    a.p0 = ObjectForHandle(base, LoadU32(base, obj + 164u));  // a shot: its owner
-  } else if (flags & 0x4u) {
-    a.p0 = ObjectForHandle(base, LoadU32(base, obj + 164u));  // dual crush: both owners
-    a.p1 = ObjectForHandle(base, LoadU32(base, obj + 168u));
+  } else if (flags & 0x20u) {
+    a.p0 = PlayerForHandle(base, LoadU32(base, obj + 164u));  // a shot or weapon: its owner
+  } else if (flags & 0x8u) {
+    a.p0 = PlayerForHandle(base, LoadU32(base, obj + 164u));  // dual crush: both owners
+    a.p1 = PlayerForHandle(base, LoadU32(base, obj + 168u));
   }
   return a;
 }
@@ -157,7 +171,7 @@ void SendLocked(State& s, bool final_pkt) {
   pkt.hits = static_cast<uint16_t>(std::clamp(s.mine.hits, 0, 65535));
   pkt.fight_ms = s.fight_ms;
   const std::string n = LocalName();
-  std::strncpy(pkt.player_name, n.c_str(), sizeof(pkt.player_name) - 1);
+  std::memcpy(pkt.player_name, n.data(), std::min(n.size(), sizeof(pkt.player_name) - 1));
   harmony::extras::BroadcastExtrasPacket(&pkt, sizeof(pkt));
   s.last_send = Clock::now();
   s.dirty = false;
@@ -176,7 +190,8 @@ std::vector<Stats> RowsLocked(State& s) {
   }
   std::sort(rows.begin(), rows.end(), [](const Stats& a, const Stats& b) {
     if (a.boss_damage != b.boss_damage) return a.boss_damage > b.boss_damage;
-    return a.total_damage > b.total_damage;
+    if (a.total_damage != b.total_damage) return a.total_damage > b.total_damage;
+    return a.name < b.name;  // same order on every machine
   });
   return rows;
 }
@@ -204,6 +219,7 @@ void OnStageReset(int chapter) {
   s.last_hit.clear();
   s.dirty = false;
   s.first_boss_hit = {};
+  s.boss_drop_seen = 0.0f;
   s.boss_down = false;
   s.boss_name.clear();
   s.boss_max_hp = 0.0f;
@@ -218,6 +234,10 @@ void OnEnemyHp(uint32_t obj, float prev_hp, float hp, bool is_boss) {
   const uint32_t me = s.local_player.load(std::memory_order_relaxed);
   if (!me) return;
   std::lock_guard lock(s.mutex);
+  if (is_boss && !s.boss_down) {
+    s.boss_drop_seen += drop;
+    if (s.first_boss_hit == Clock::time_point{}) s.first_boss_hit = Clock::now();
+  }
   auto it = s.last_hit.find(obj);
   if (it == s.last_hit.end() || Clock::now() - it->second.at > std::chrono::seconds(3)) return;
   const Attackers& a = it->second;
@@ -225,10 +245,7 @@ void OnEnemyHp(uint32_t obj, float prev_hp, float hp, bool is_boss) {
   const float share = (a.p0 && a.p1) ? drop * 0.5f : drop;
   s.mine.total_damage += share;
   ++s.mine.hits;
-  if (is_boss) {
-    s.mine.boss_damage += share;
-    if (s.first_boss_hit == Clock::time_point{}) s.first_boss_hit = Clock::now();
-  }
+  if (is_boss) s.mine.boss_damage += share;
   if (hp <= 0.0f && prev_hp > 0.0f) ++s.mine.kills;
   s.dirty = true;
   if (harmony::testbot::Active() && is_boss) {
@@ -302,7 +319,7 @@ void Draw(ImGuiIO& io) {
   auto& s = S();
   std::vector<Stats> rows;
   std::string boss_name;
-  float boss_max = 0.0f;
+  float boss_seen = 0.0f;
   uint32_t fight_ms = 0;
   {
     std::lock_guard lock(s.mutex);
@@ -310,7 +327,7 @@ void Draw(ImGuiIO& io) {
     if (Clock::now() - s.card_at > std::chrono::seconds(12)) return;
     rows = RowsLocked(s);
     boss_name = s.boss_name;
-    boss_max = s.boss_max_hp;
+    boss_seen = s.boss_drop_seen;
     fight_ms = s.fight_ms;
   }
   float party_boss = 0.0f;
@@ -379,8 +396,9 @@ void Draw(ImGuiIO& io) {
       }
       ImGui::EndTable();
     }
-    if (boss_max > 0.0f && party_boss < boss_max * 0.5f) {
-      ImGui::TextDisabled("Players on older builds don't report their damage.");
+    // Only when some of the boss HP this machine saw go was reported by nobody (an older build or sharing off).
+    if (boss_seen > 0.0f && party_boss < boss_seen * 0.8f) {
+      ImGui::TextDisabled("Some players didn't report their damage (older build or sharing off).");
     }
   }
   ImGui::End();
@@ -440,8 +458,10 @@ REX_HOOK_RAW(sub_8245F3C8) {
       static int logged = 0;
       if (logged < 20) {
         ++logged;
-        REXLOG_INFO("[test] meter attack on {:#x}: handle {:#x} -> players {:#x} {:#x}, local {:#x}", enemy,
-                    ctx.r4.u32, a.p0, a.p1, dm::S().local_player.load());
+        const uint32_t src = dm::ObjectForHandle(base, ctx.r4.u32);
+        REXLOG_INFO("[test] meter attack on {:#x}: handle {:#x} obj {:#x} flags {:#x} -> players {:#x} {:#x}, local {:#x}",
+                    enemy, ctx.r4.u32, src, src ? dm::LoadU32(base, src + 8u) : 0u, a.p0, a.p1,
+                    dm::S().local_player.load());
       }
     }
   }
