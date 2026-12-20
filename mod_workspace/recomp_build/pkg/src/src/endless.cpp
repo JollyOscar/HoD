@@ -160,21 +160,23 @@ std::vector<Row> Sample() {
 
 // ---- Scaling ----
 
-void SetScaling(int wave, int chapter, int tier) {
+void SetScaling(int wave, int chapter, int tier, int start_tier) {
   wave = core::ClampWave(wave);
+  tier = std::clamp(tier, 0, 3);
+  start_tier = std::clamp(start_tier, 0, 3);
   static std::atomic<int> s_key{-1};
-  const int key = wave * 64 + std::clamp(chapter, 0, 11) * 4 + std::clamp(tier, 0, 3);
+  const int key = ((wave * 16 + std::clamp(chapter, 0, 11)) * 4 + tier) * 4 + start_tier;
   g_wave.store(wave, std::memory_order_relaxed);
   if (s_key.exchange(key, std::memory_order_relaxed) == key) return;
-  const core::StageScale sc = core::ForStage(wave, chapter, tier);
+  const core::StageScale sc = core::ForStage(wave, chapter, tier, start_tier);
   g_hp.store(sc.hp, std::memory_order_relaxed);
   g_atk.store(sc.atk, std::memory_order_relaxed);
   g_speed.store(sc.speed, std::memory_order_relaxed);
   if (wave > 0) {
-    REXLOG_INFO("[mod] Endless: wave {} (curve HP x{:.2f}, damage x{:.2f}, speed x{:.2f}) on Chapter {} {} -> "
-                "on top of the stage: HP x{:.3f}, damage x{:.3f}, speed x{:.3f}",
-                wave, core::HpMult(wave), core::AtkMult(wave), core::SpeedMult(wave), chapter,
-                kTierNames[std::clamp(tier, 0, 3)], sc.hp, sc.atk, sc.speed);
+    REXLOG_INFO("[mod] Endless: wave {} (curve over {}: HP x{:.2f}, damage x{:.2f}, speed x{:.2f}) on Chapter {} {} "
+                "-> on top of the stage: HP x{:.3f}, damage x{:.3f}, speed x{:.3f}",
+                wave, kTierNames[start_tier], core::HpMult(wave), core::AtkMult(wave), core::SpeedMult(wave),
+                chapter, kTierNames[tier], sc.hp, sc.atk, sc.speed);
   } else {
     REXLOG_INFO("[mod] Endless: off");
   }
@@ -296,9 +298,10 @@ void Tick() {
     s.card_open = true;
     s.card_at = now;
     const auto& m = s.summary;
-    REXLOG_INFO("[mod] Endless run over ({}): wave {} ({} bosses beaten, loop {}, {}), {}{} | rows={}",
+    REXLOG_INFO("[mod] Endless run over ({}): wave {} ({} bosses beaten, loop {}, {} from {}), {}{} | rows={}",
                 m.reason, m.wave, m.waves_cleared, m.loop, kTierNames[std::clamp(m.tier_mode, 0, 3)],
-                FormatMs(m.total_ms), m.new_best ? ", new best" : "", RowsText(s.card_rows));
+                kTierNames[std::clamp(m.start_tier, 0, 3)], FormatMs(m.total_ms), m.new_best ? ", new best" : "",
+                RowsText(s.card_rows));
   }
 }
 
@@ -354,10 +357,12 @@ void Draw(ImGuiIO& io) {
       ImGui::SameLine();
       ImGui::TextColored(ImVec4(1.0f, 0.85f, 0.35f, 1.0f), "  NEW BEST!");
     }
-    ImGui::Text("Wave %d reached   |   %d boss%s beaten   |   loop %d   |   %s   |   %s", m.wave,
-                m.waves_cleared, m.waves_cleared == 1 ? "" : "es", m.loop,
-                kTierNames[std::clamp(m.tier_mode, 0, 3)], FormatMs(m.total_ms).c_str());
-    ImGui::TextDisabled("Ended: %s. Last wave's enemies: HP x%.2f, damage x%.2f, speed x%.2f", m.reason.c_str(),
+    ImGui::Text("Wave %d reached   |   %d boss%s beaten   |   loop %d   |   started on %s, loot %s   |   %s",
+                m.wave, m.waves_cleared, m.waves_cleared == 1 ? "" : "es", m.loop,
+                kTierNames[std::clamp(m.start_tier, 0, 3)], kTierNames[std::clamp(m.tier_mode, 0, 3)],
+                FormatMs(m.total_ms).c_str());
+    ImGui::TextDisabled("Ended: %s. Last wave's enemies over %s: HP x%.2f, damage x%.2f, speed x%.2f",
+                        m.reason.c_str(), kTierNames[std::clamp(m.start_tier, 0, 3)],
                         core::HpMult(m.wave), core::AtkMult(m.wave), core::SpeedMult(m.wave));
     ImGui::Separator();
     if (rows.empty()) {

@@ -99,8 +99,10 @@ PowerShell session. First full build (extract, codegen, compile; 10-30 min, ~10 
   Boss Rush / boss warp (F3), loot feed player switch (F1), lobby Party Loot panel, Loot History. P2P sideband UDP port **47662**.
 - `stage_flow.{h,cpp}` — mid-stage restart, return to lobby, post-boss quick farm (F5). Port **47661**.
 - `endless.{h,cpp}` + `endless_core.h` — Endless mode (random boss of the Boss Rush route each wave, always auto-warped in; each boss
-  = a wave: enemy HP x1.10, damage x1.05 per wave compounding, speed +2%/wave, cap x1.30; loot tier Normal -> Hard -> Hard+ -> Legend
-  every 3 waves with that tier's own boss HP/ATK/speed boost divided back out, datamine Normal->Hard boss mults per chapter). Wave rides in the Boss Rush state packet (extras type 4, former `reserved` field), each client
+  = a wave: enemy HP x1.10, damage x1.05 per wave compounding, speed +2%/wave, cap x1.30, on top of the run's start tier = the Boss Rush
+  Difficulty pick (wave 1 = that tier's regular game); loot tier climbs one step every 3 waves from the start tier up to Legend, with the
+  loaded tier's boss HP/ATK/speed boost over the start tier divided back out, datamine Normal->Hard boss mults per chapter). Wave rides in
+  the Boss Rush state packet (extras type 4, former `reserved` field; start tier = byte appended at the end, v3.1.1), each client
   rescales its own enemy copies (HP +152/+156 in the `sub_825BEF78` loop, damage in the TakeDamage hook `sub_8244BF10`).
   Run ends on a failed stage (not a mod restart) or the host's End button; scoreboard card sums the MVP card + run_stats rows.
   Offline test: `g++ -std=c++20 -I mod_workspace/recomp_build/pkg/src/src mod_workspace/tools/tests/endless_core_test.cpp`.

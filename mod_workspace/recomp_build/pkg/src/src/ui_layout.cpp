@@ -127,6 +127,7 @@ void SaveLocked(State& s) {
   }
   if (n == 0) {
     std::filesystem::remove(s.path, ec);
+    s.status.clear();
     REXLOG_INFO("[layout] layout reset to defaults");
     return;
   }
@@ -148,6 +149,7 @@ void SaveLocked(State& s) {
     s.status = "Could not save the layout file.";
     return;
   }
+  s.status.clear();  // an earlier "could not save" no longer applies
   REXLOG_INFO("[layout] saved {} customised overlay(s)", n);
 }
 

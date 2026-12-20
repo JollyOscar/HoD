@@ -4020,15 +4020,12 @@ REX_HOOK_RAW(sub_823A8F78) {
       auto* anim_p = mem->TranslateVirtual<uint8_t*>(chest + 316u);
       auto* timer_p = mem->TranslateVirtual<uint8_t*>(chest + 248u);
       auto* dn_p = mem->TranslateVirtual<uint8_t*>(chest + 320u);
-      auto* local_p = mem->TranslateVirtual<uint8_t*>(chest + 312u);
       if (st_p && anim_p && timer_p && dn_p) {
         const uint32_t saved_state = rex::memory::load_and_swap<uint32_t>(st_p);
         const uint32_t saved_anim = rex::memory::load_and_swap<uint32_t>(anim_p);
         const uint32_t saved_timer = rex::memory::load_and_swap<uint32_t>(timer_p);
         rex::memory::store_and_swap<uint32_t>(st_p, 6u);
         *dn_p = 1u;
-        // Blue chests never get bonus rolls (one Water of Life per player who pressed in time).
-        if (chest_type == 3u && local_p) *local_p = 1u;
 
         const PPCContext saved_ctx = ctx;
         __imp__sub_823A8F78(ctx, base);
