@@ -304,10 +304,25 @@ void Draw(ImGuiIO& io) {
       g_entries.pop_front();
     }
     if (g_entries.empty()) return;
-    for (auto& e : g_entries) {
-      if (e.name.empty()) e.name = harmony::extras::ItemName(e.gid);
-    }
     shown = g_entries;
+  }
+  // Names are looked up outside g_mutex: ItemName takes the extras mutex, and the extras code
+  // calls SetEnabled (which takes g_mutex) while holding it (F6 > HUD, loading its TOML).
+  bool named = false;
+  for (auto& e : shown) {
+    if (e.name.empty()) {
+      e.name = harmony::extras::ItemName(e.gid);
+      named = true;
+    }
+  }
+  if (named) {
+    std::lock_guard lock(g_mutex);
+    for (auto& e : g_entries) {
+      if (!e.name.empty()) continue;
+      for (const auto& n : shown) {
+        if (n.gid == e.gid) e.name = n.name;
+      }
+    }
   }
 
   constexpr ImGuiWindowFlags kFlags =
