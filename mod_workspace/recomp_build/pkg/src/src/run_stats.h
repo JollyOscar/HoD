@@ -2,8 +2,8 @@
 //
 // Each client measures only its own player during a stage: character, deaths (Skeleton form),
 // damage taken (HP lost through ModifyHP), healing items used (the equipped consumable's count
-// going down), clear time and how long the boss fight took (from the game's boss BGM slot until
-// the boss chest leaves its idle state). When the stage ends the numbers go to the party over the
+// going down), clear time and how long the boss fight took (the damage meter's first boss hit
+// until the boss goes down). When the stage ends the numbers go to the party over the
 // extras sideband (UDP 47662, packet type 8; type 7 is the damage meter): once when the boss goes
 // down, so the MVP card (damage_meter.cpp) can show them next to the damage dealt, and again with
 // the final numbers when the stage ends. A stage that ends without an MVP card (wipe, time-out)
@@ -42,8 +42,6 @@ void OnStageEnded(int result);
 // The boss went down: boss_hud.cpp (last form at 0 HP, same moment as the MVP card) or
 // mod_tiers.cpp (the boss chest left its idle state), whichever comes first.
 void OnBossDown();
-// jukebox.cpp (UpdateBGM), every frame: the game's boss BGM slot is active.
-void OnBgmTick(bool boss_music);
 // jukebox.cpp (UpdateBGM), every frame in menus and stages: resends and finalizes results.
 void Tick();
 // mod_tiers.cpp (sub_82446AD8 hook), every frame for the local player.

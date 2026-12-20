@@ -4313,8 +4313,6 @@ REX_HOOK_RAW(sub_825994D0) {
     ctx_now.is_jingle = ctx_now.in_stage && (bgm_state >= 7u && bgm_state <= 13u);
     ctx_now.is_boss = ctx_now.in_stage && (active_slot >= 0);
     ctx_now.chapter = ctx_now.in_stage ? harmony::jukebox::ReadCurrentStageChapter(mem) : 0;
-    // Run stats: the boss fight starts when the game's boss BGM slot goes live.
-    harmony::run_stats::OnBgmTick(ctx_now.in_stage && ctx_now.is_boss && !ctx_now.is_jingle);
 
     bool do_apply_mute_music = false;
     bool target_mute_music = false;

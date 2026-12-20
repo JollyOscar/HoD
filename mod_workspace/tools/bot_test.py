@@ -1721,7 +1721,7 @@ def results_card_check(logs: dict[str, str], args: argparse.Namespace) -> list[t
         results.append((bool(me["clear"]) and float(me["clear"]) > 0,
                         f"{name}: clear time {me['clear'] or '-'} s"))
         results.append((me["boss"] not in ("", "-") and float(me["boss"]) > 0,
-                        f"{name}: boss fight time {me['boss'] or '-'} s (boss music -> boss down)"))
+                        f"{name}: boss fight time {me['boss'] or '-'} s (first boss hit -> boss down)"))
     for k, (name, text) in enumerate(logs.items()):
         found = list(RS_PARTY.finditer(text))
         m = found[-1] if found else None

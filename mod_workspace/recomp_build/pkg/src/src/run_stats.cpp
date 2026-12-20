@@ -143,7 +143,6 @@ struct State {
   // The running stage (local measurements).
   bool active = false;
   Clock::time_point stage_start{};
-  Clock::time_point boss_start{};
   Clock::time_point boss_end{};
   int deaths = 0;
   double damage = 0.0;
@@ -305,7 +304,7 @@ void FinalizeLocked(State& s) {
     return;
   }
   if (fresh) {
-    out << "date\tmod_version\tchapter\tstage\tdifficulty\ttier\tmode\tresult\tclear_s\tboss_s\tfight_s\tplayers";
+    out << "date\tmod_version\tchapter\tstage\tdifficulty\ttier\tmode\tresult\tclear_s\tboss_s\tplayers";
     for (int i = 1; i <= kMaxPlayers; ++i) {
       out << "\tp" << i << "_name\tp" << i << "_character\tp" << i << "_deaths\tp" << i
           << "_damage_taken\tp" << i << "_heals\tp" << i << "_boss_damage\tp" << i << "_total_damage\tp" << i
@@ -318,7 +317,7 @@ void FinalizeLocked(State& s) {
       << (r.is_hard ? "Hard" : "Normal") << '\t' << kTierNames[std::clamp(r.tier_mode, 0, 3)]
       << '\t' << (r.solo ? "solo" : "co-op") << '\t' << kResultNames[std::clamp(r.result, 0, 3)]
       << '\t' << Seconds(r.clear_ms) << '\t' << (r.boss_seen ? Seconds(r.boss_ms) : "") << '\t'
-      << Seconds(r.fight_ms) << '\t' << r.players.size();
+      << r.players.size();
   for (int i = 0; i < kMaxPlayers; ++i) {
     if (i < static_cast<int>(r.players.size())) {
       const auto& p = r.players[i];
@@ -352,8 +351,10 @@ PlayerStats LocalRowLocked(const State& s, Clock::time_point now) {
   me.damage = static_cast<uint32_t>(std::lround(std::max(0.0, s.damage)));
   me.heals = s.heals;
   me.clear_ms = MsBetween(s.stage_start, now);
-  me.boss_seen = s.boss_start != Clock::time_point{};
-  me.boss_ms = me.boss_seen ? MsBetween(s.boss_start, s.boss_end != Clock::time_point{} ? s.boss_end : now) : 0u;
+  // Boss fight: the damage meter's first boss hit (by anyone) -> boss down. The boss BGM slot was
+  // tried first, but it reads as live from the stage start, so it timed the whole stage.
+  me.boss_ms = harmony::damage_meter::FightMs();
+  me.boss_seen = me.boss_ms > 0;
   return me;
 }
 
@@ -459,7 +460,7 @@ class ResultsCardDialog final : public rex::ui::ImGuiDialog {
       ImGui::SameLine(0.0f, 10.0f);
       ImGui::TextColored(ImVec4(0.85f, 0.88f, 0.95f, 1.0f), "%s  |  %s", StageLabel(r).c_str(),
                          kTierNames[std::clamp(r.tier_mode, 0, 3)]);
-      // Boss fight: the meter's first hit -> kill when it has one, else boss music -> boss down.
+      // Boss fight: the damage meter's first boss hit -> boss down.
       const uint32_t fight = r.fight_ms ? r.fight_ms : (r.boss_seen ? r.boss_ms : 0u);
       ImGui::TextColored(ImVec4(0.70f, 0.92f, 1.0f, 1.0f), "%s time %s    Boss fight %s",
                          r.result == 1 ? "Clear" : "Stage", FormatTime(r.clear_ms).c_str(),
@@ -564,7 +565,6 @@ void OnStageStarted(int chapter, bool is_hard, bool is_solo, bool is_survival) {
   const auto now = Clock::now();
   s.active = true;
   s.stage_start = now;
-  s.boss_start = {};
   s.boss_end = {};
   s.deaths = 0;
   s.damage = 0.0;
@@ -605,9 +605,8 @@ void OnStageEnded(int result) {
     r.result = result;
     r.date = LocalDate();
     r.clear_ms = MsBetween(s.stage_start, now);
-    r.boss_seen = s.boss_start != Clock::time_point{};
-    r.boss_ms = r.boss_seen ? MsBetween(s.boss_start, s.boss_end != Clock::time_point{} ? s.boss_end : now)
-                            : 0u;
+    r.boss_ms = harmony::damage_meter::FightMs();
+    r.boss_seen = r.boss_ms > 0;
     if (s.char_id == 0) s.char_id = ReadLocalCharId();
 
     PlayerStats me = LocalRowLocked(s, now);
@@ -653,12 +652,9 @@ void OnBossDown() {
     auto& s = S();
     if (!s.active || s.boss_end != Clock::time_point{}) return;
     s.boss_end = Clock::now();
-    if (s.boss_start == Clock::time_point{}) {
-      REXLOG_INFO("[run_stats] Boss down (no boss music seen: boss fight time unknown)");
-    } else {
-      REXLOG_INFO("[run_stats] Boss down after a {} s fight",
-                  Seconds(MsBetween(s.boss_start, s.boss_end)));
-    }
+    const uint32_t fight = harmony::damage_meter::FightMs();
+    REXLOG_INFO("[run_stats] Boss down {} s into the stage, fight {} s", Seconds(MsBetween(s.stage_start, s.boss_end)),
+                fight ? Seconds(fight) : std::string("unknown (damage meter off)"));
     // The MVP card opens now: share the numbers so far so it can show the party's deaths, damage
     // taken and heals next to the damage dealt. The stage end sends the final numbers.
     if (!s.rec.solo) {
@@ -700,16 +696,6 @@ std::vector<PartyRow> PartySnapshot() {
     add(p);
   }
   return out;
-}
-
-void OnBgmTick(bool boss_music) {
-  if (!boss_music || !g_active.load(std::memory_order_relaxed)) return;
-  std::lock_guard lock(S().mutex);
-  auto& s = S();
-  if (!s.active || s.boss_start != Clock::time_point{}) return;
-  s.boss_start = Clock::now();
-  REXLOG_INFO("[run_stats] Boss fight started (boss music) {} s into the stage",
-              Seconds(MsBetween(s.stage_start, s.boss_start)));
 }
 
 void Tick() {
