@@ -29,6 +29,7 @@
 #include "boss_hud.h"
 #include "damage_meter.h"
 #include "map_ping.h"
+#include "teammates.h"
 #include "pity.h"
 #include "netplay/online.h"
 #include "netplay/sessions.h"
@@ -530,6 +531,12 @@ bool RunStep(size_t index, const Step& step) {
     const bool sent = harmony::map_ping::SendPing();
     TEST_LOG("ping sent={}", sent ? 1 : 0);
     return SleepMs(200);
+  }
+  if (act == "teammates") {
+    // Teammate locator arrows: who this bot hears from, where, and whether an arrow shows.
+    TEST_LOG("teammates {}: {}", Arg<std::string>(a, "label", ""),
+             harmony::teammates::DescribeForTest());
+    return true;
   }
   if (act == "pings") {
     TEST_LOG("pings {}: {}", Arg<std::string>(a, "label", ""), harmony::map_ping::DescribeForTest());

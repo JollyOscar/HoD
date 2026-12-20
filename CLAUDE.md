@@ -99,6 +99,9 @@ PowerShell session. First full build (extract, codegen, compile; 10-30 min, ~10 
   Boss Rush / boss warp (F3), loot feed player switch (F1), lobby Party Loot panel, Loot History. P2P sideband UDP port **47662**.
   Wishlist & farm planner (F6 > Loot, Wish column; ranking math in `wishlist_core.h`, offline test `tools/tests/wishlist_core_test.cpp`):
   local only, list in `mod_extras.toml` as `[type, id]` pairs; wished drops always toast in the loot feed (`[test] wishlist drop` in test builds).
+- `teammates.{h,cpp}` + `teammate_core.h` — teammate locator arrows: each client sends its own position 4x/s in a stage (extras type 10),
+  far teammates in the same chapter get an edge arrow (placement = `map_ping_core.h`), red DOWN when a skeleton. Display only,
+  toggle `teammate_arrows` (F6 > HUD). Offline test `tools/tests/teammate_core_test.cpp`; bot action `teammates` logs what a bot sees.
 - `stage_flow.{h,cpp}` — mid-stage restart, return to lobby, post-boss quick farm (F5). Port **47661**.
 - `endless.{h,cpp}` + `endless_core.h` — Endless mode (random boss of the Boss Rush route each wave, always auto-warped in; each boss
   = a wave: enemy HP x1.10, damage x1.05 per wave compounding, speed +2%/wave, cap x1.30, on top of the run's start tier = the Boss Rush
