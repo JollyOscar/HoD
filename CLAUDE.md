@@ -116,6 +116,9 @@ PowerShell session. First full build (extract, codegen, compile; 10-30 min, ~10 
   soul drops (`sub_82239560` r6). Classes come from `hrmod/rando_classes.tsv` (`patchers/randomizer.py`, which is the reference
   shuffle; the exe logs `[rando] self-test ... fingerprint` = build report `rando.fingerprint_seed1_balanced`).
   `tools/rando_spoiler.py --seed N [--chapter C]` prints a seed's map.
+- `ui_layout.{h,cpp}` — movable/resizable overlays (F6 > HUD > Unlock layout): every mod overlay opens its window with
+  `ui_layout::Begin(id, default_pos, pivot, flags)` instead of SetNextWindowPos + Begin (ids listed in `kOverlays`); drag to
+  move, wheel to resize, placeholders for overlays not on screen, Lock in saves `user_data/mod_ui_layout.toml`. Local only.
 - `jukebox.{h,cpp}` — BGM switching + custom music (miniaudio/stb_vorbis), P2P sync/streaming. Port **47659**.
 - Modified upstream files: `graphics_menu.*` (F6 tabs), `harmonyrecomp_app.h` (hooks/hotkeys/build tag), `netplay/{lobby,netplay,sessions}.*`,
   `notice.cpp`, `saves.cpp`, `CMakeLists.txt`, `scripts/build.py` (pre-applied TU in `assets/default.xexp`).

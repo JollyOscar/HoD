@@ -70,6 +70,7 @@ class GraphicsMenuDialog final : public rex::ui::ImGuiDialog {
   GraphicsMenuDialog(rex::ui::ImGuiDrawer* drawer, std::filesystem::path config_path,
                      ToggleFps toggle_fps, ToggleTierHud toggle_tier_hud = {},
                      CloseMenu request_close = {});
+  ~GraphicsMenuDialog() override;
 
  protected:
   void OnDraw(ImGuiIO& io) override;

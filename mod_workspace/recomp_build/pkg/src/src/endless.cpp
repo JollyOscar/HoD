@@ -16,6 +16,7 @@
 
 #include <rex/logging.h>
 
+#include "ui_layout.h"
 #include "damage_meter.h"
 #include "endless_core.h"
 #include "run_stats.h"
@@ -340,14 +341,14 @@ void Draw(ImGuiIO& io) {
   constexpr ImGuiWindowFlags kFlags = ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_AlwaysAutoResize |
                                       ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoFocusOnAppearing |
                                       ImGuiWindowFlags_NoNav | ImGuiWindowFlags_NoInputs;
-  ImGui::SetNextWindowPos(ImVec2(io.DisplaySize.x * 0.5f, io.DisplaySize.y * 0.22f), ImGuiCond_Always,
-                          ImVec2(0.5f, 0.0f));
   ImGui::SetNextWindowBgAlpha(0.90f);
   ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 8.0f);
   ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(16.0f, 12.0f));
   ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 1.5f);
   ImGui::PushStyleColor(ImGuiCol_Border, ImVec4(0.80f, 0.35f, 0.95f, 0.9f));
-  if (ImGui::Begin("##hrmod_endless_card", nullptr, kFlags)) {
+  if (harmony::ui_layout::Begin("##hrmod_endless_card",
+                                ImVec2(io.DisplaySize.x * 0.5f, io.DisplaySize.y * 0.22f),
+                                ImVec2(0.5f, 0.0f), kFlags)) {
     ImGui::TextColored(ImVec4(0.85f, 0.55f, 1.0f, 1.0f), "ENDLESS RUN OVER");
     if (m.new_best) {
       ImGui::SameLine();

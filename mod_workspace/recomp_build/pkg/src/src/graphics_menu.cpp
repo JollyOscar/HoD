@@ -2,6 +2,7 @@
 
 #include "graphics_menu.h"
 
+#include "ui_layout.h"
 #include "netplay/online.h"
 #include "saves.h"
 
@@ -179,13 +180,12 @@ void FpsCounterDialog::OnDraw(ImGuiIO& io) {
     }
   }
 
-  ImGui::SetNextWindowPos(ImVec2(8.0f, 8.0f), ImGuiCond_Always);
   ImGui::SetNextWindowBgAlpha(0.5f);
   constexpr ImGuiWindowFlags kFlags =
       ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_AlwaysAutoResize |
       ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoFocusOnAppearing |
       ImGuiWindowFlags_NoNav | ImGuiWindowFlags_NoInputs;
-  if (ImGui::Begin("##harmony_fps", nullptr, kFlags)) {
+  if (harmony::ui_layout::Begin("##harmony_fps", ImVec2(8.0f, 8.0f), ImVec2(0.0f, 0.0f), kFlags)) {
     ImGui::Text("%.0f FPS", fps_);
     ImGui::TextDisabled("%.1f ms", fps_ > 0.0 ? 1000.0 / fps_ : 0.0);
     // Online: the round trip to each player (F6 > Online has the details).
@@ -270,7 +270,17 @@ void GraphicsMenuDialog::DrawTabContent(int tab_index) {
   }
 }
 
+GraphicsMenuDialog::~GraphicsMenuDialog() {
+  // F6 closed while the overlay layout was unlocked: keep what the player arranged.
+  ui_layout::FinishEditing();
+}
+
 void GraphicsMenuDialog::OnDraw(ImGuiIO& io) {
+  // Layout editing: only a small toolbar, so the settings window does not cover the overlays.
+  if (ui_layout::Editing()) {
+    ui_layout::DrawEditor(io);
+    return;
+  }
   ImGui::SetNextWindowPos(ImVec2(io.DisplaySize.x * 0.5f, io.DisplaySize.y * 0.5f),
                           ImGuiCond_FirstUseEver, ImVec2(0.5f, 0.5f));
   ImGui::SetNextWindowSize(ImVec2(695.0f, 625.0f), ImGuiCond_FirstUseEver);
@@ -433,6 +443,8 @@ void GraphicsMenuDialog::DrawHud() {
   if (ImGui::IsItemHovered()) ImGui::SetTooltip("F9 opens the patch notes any time.");
   ImGui::Spacing();
   extras::DrawHudToggles();
+  ImGui::Spacing();
+  ui_layout::DrawHudSection();
 }
 
 void GraphicsMenuDialog::DrawSaves() {

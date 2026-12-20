@@ -15,6 +15,7 @@
 
 #include <rex/logging.h>
 
+#include "ui_layout.h"
 #include "damage_meter.h"
 #include "run_stats.h"
 #include "stage_flow.h"
@@ -309,21 +310,23 @@ void Draw(ImGuiIO& io) {
   }
   const float frac = std::clamp(b.e.hp / b.e.max_hp, 0.0f, 1.0f);
 
-  const float w = std::clamp(io.DisplaySize.x * 0.5f, 320.0f, 900.0f);
-  const float bar_h = std::max(10.0f, io.DisplaySize.y * 0.018f);
+  // F6 > HUD > Unlock layout: the player's size for the bar.
+  const float ui_scale = ui_layout::Scale("##hrmod_boss_hp");
+  const float w = std::clamp(io.DisplaySize.x * 0.5f, 320.0f, 900.0f) * ui_scale;
+  const float bar_h = std::max(10.0f, io.DisplaySize.y * 0.018f) * ui_scale;
   constexpr ImGuiWindowFlags kFlags =
       ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoSavedSettings |
       ImGuiWindowFlags_NoFocusOnAppearing | ImGuiWindowFlags_NoNav | ImGuiWindowFlags_NoInputs;
   constexpr float kBottomGap = 10.0f;
-  ImGui::SetNextWindowPos(ImVec2(io.DisplaySize.x * 0.5f, io.DisplaySize.y - kBottomGap), ImGuiCond_Always,
-                          ImVec2(0.5f, 1.0f));
   ImGui::SetNextWindowSize(ImVec2(w + 16.0f, 0.0f), ImGuiCond_Always);
   // A translucent dark panel behind the name and numbers keeps them readable on light stages.
   ImGui::SetNextWindowBgAlpha(0.55f);
   ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 4.0f);
   ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 0.0f);
   ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(8.0f, 4.0f));
-  if (ImGui::Begin("##hrmod_boss_hp", nullptr, kFlags | ImGuiWindowFlags_AlwaysAutoResize)) {
+  if (harmony::ui_layout::Begin("##hrmod_boss_hp",
+                                ImVec2(io.DisplaySize.x * 0.5f, io.DisplaySize.y - kBottomGap),
+                                ImVec2(0.5f, 1.0f), kFlags | ImGuiWindowFlags_AlwaysAutoResize)) {
     ImGui::TextColored(ImVec4(0.98f, 0.88f, 0.60f, 1.0f), "%s", boss_name.c_str());
     if (numbers) {
       const std::string txt = fmt::format("{:.0f} / {:.0f}", std::ceil(b.e.hp), b.e.max_hp);
@@ -350,8 +353,9 @@ void Draw(ImGuiIO& io) {
     }
     dl->AddRect(ImVec2(p0.x - 1, p0.y - 1), ImVec2(p1.x + 1, p1.y + 1), IM_COL32(200, 170, 110, 200), 2.0f);
     ImGui::Dummy(ImVec2(w, bar_h + 2.0f));
-    // Notices (bottom centre) stack above the bar instead of covering it.
-    g_reserved_bottom.store(ImGui::GetWindowHeight() + kBottomGap + 4.0f, std::memory_order_relaxed);
+    // Notices (bottom centre) stack above the bar instead of covering it, unless the player moved it.
+    g_reserved_bottom.store(ui_layout::IsMoved("##hrmod_boss_hp") ? 0.0f : ImGui::GetWindowHeight() + kBottomGap + 4.0f,
+                            std::memory_order_relaxed);
   }
   ImGui::End();
   ImGui::PopStyleVar(3);

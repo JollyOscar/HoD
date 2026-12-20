@@ -1,6 +1,7 @@
 // harmonyrecomp - short messages for the player.
 
 #include "notice.h"
+#include "ui_layout.h"
 #include "boss_hud.h"
 
 #include <algorithm>
@@ -62,15 +63,14 @@ class NoticeDialog final : public rex::ui::ImGuiDialog {
       Close();
       return;
     }
-    ImGui::SetNextWindowPos(ImVec2(io.DisplaySize.x * 0.5f,
-                                   io.DisplaySize.y - std::max(24.0f, harmony::boss_hud::ReservedBottom())),
-                            ImGuiCond_Always, ImVec2(0.5f, 1.0f));
     ImGui::SetNextWindowBgAlpha(0.75f);
     constexpr ImGuiWindowFlags kFlags =
         ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_AlwaysAutoResize |
         ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoFocusOnAppearing |
         ImGuiWindowFlags_NoNav | ImGuiWindowFlags_NoInputs;
-    if (ImGui::Begin("##harmony_notice", nullptr, kFlags)) {
+    if (harmony::ui_layout::Begin("##harmony_notice",
+                                  ImVec2(io.DisplaySize.x * 0.5f, io.DisplaySize.y - std::max(24.0f, harmony::boss_hud::ReservedBottom())),
+                                  ImVec2(0.5f, 1.0f), kFlags)) {
       ImGui::PushTextWrapPos(ImGui::GetFontSize() * 36.0f);
       for (const auto& m : messages) {
         ImGui::TextUnformatted(m.text.c_str());
