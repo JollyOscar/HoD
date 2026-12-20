@@ -41,6 +41,7 @@
 #include "crash_log.h"
 #include "dlc.h"
 #include "game_fixes.h"
+#include "game_dialog_nav.h"
 #include "graphics_menu.h"
 #include "jukebox.h"
 #include "map_ping.h"
@@ -201,6 +202,8 @@ class HarmonyrecompApp : public rex::ReXApp {
   void OnCreateDialogs(rex::ui::ImGuiDrawer* drawer) override {
     drawer_ = drawer;
     HideLauncherConsole();
+    // Before any game dialog in the draw order, so it can fix the box's selection each frame.
+    game_dialog_nav_ = std::make_unique<harmony::GameDialogNavDialog>(drawer);
     harmony::notice::Init(drawer, &app_context());
     harmony::mod_tiers::InitPatchNotesUi(drawer, &app_context());
     harmony::stage_flow::InitUi(drawer, &app_context());
@@ -283,6 +286,7 @@ class HarmonyrecompApp : public rex::ReXApp {
     graphics_menu_.reset();
     fps_counter_.reset();
     tier_hud_.reset();
+    game_dialog_nav_.reset();
     harmony::run_stats::Shutdown();
     harmony::level_up::Shutdown();
     harmony::extras::Shutdown();
@@ -461,4 +465,5 @@ class HarmonyrecompApp : public rex::ReXApp {
   std::unique_ptr<harmony::GraphicsMenuDialog> graphics_menu_;
   std::unique_ptr<harmony::FpsCounterDialog> fps_counter_;
   std::unique_ptr<harmony::mod_tiers::TierHudDialog> tier_hud_;
+  std::unique_ptr<harmony::GameDialogNavDialog> game_dialog_nav_;
 };

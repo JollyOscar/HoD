@@ -30,6 +30,7 @@ set(HARMONYRECOMP_SOURCES
     src/stage_flow.cpp
     src/boss_hud.cpp
     src/level_up.cpp
+    src/game_dialog_nav.cpp
     src/damage_meter.cpp
     src/endless.cpp
     src/map_ping.cpp
