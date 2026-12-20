@@ -2150,12 +2150,20 @@ def palette_sync_check(logs: dict[str, str], args: argparse.Namespace) -> list[t
                          rf"with palette (\S+)", htext)
         results.append((bool(seen), f"{host}: {guest}'s palette "
                                     f"{'arrived (Color ' + seen.group(1) + ', ' + seen.group(2) + ')' if seen else 'never arrived'}"))
+        rest = htext[seen.end():] if seen else ""
         upd = re.search(r"\[extras\] palette: updated Soma Cruz colours in game \(custom outfit "
-                        r"colours: yours ([0-9A-F]{2}), teammates ([0-9A-F]{2})\)",
-                        htext[seen.end():] if seen else "")
-        ok = bool(upd) and upd.group(2) != "00"
-        results.append((ok, f"{host}: rewrote Soma's teammate palettes in game after it arrived "
-                            f"({'yours ' + upd.group(1) + ', teammates ' + upd.group(2) if upd else 'no'})"))
+                        r"colours ([0-9A-F]{2}) / ([0-9A-F]{2})\)", rest)
+        ok = bool(upd) and upd.group(1) != "00"
+        results.append((ok, f"{host}: rewrote Soma's palettes in game after it arrived "
+                            f"({'outfits ' + upd.group(1) if upd else 'no'})"))
+        tex = re.search(r"\[extras\] palette: refreshed Soma Cruz's colour texture", rest)
+        results.append((bool(tex), f"{host}: re-filled Soma's colour texture "
+                                   f"({'yes' if tex else 'no'})"))
+    for name, text in logs.items():
+        made = "palette: Soma Cruz colour texture" in text
+        results.append((made, f"{name}: found Soma's colour texture at boot ({'yes' if made else 'no'})"))
+        gone = "colour texture" in text and "is gone" in text
+        results.append((not gone, f"{name}: texture handle still valid ({'NO' if gone else 'ok'})"))
     return results
 
 

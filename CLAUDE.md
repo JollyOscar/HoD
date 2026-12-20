@@ -164,7 +164,7 @@ python mod_workspace\tools\bot_test.py run boss_rush --rush-tier 1
 python mod_workspace\tools\bot_test.py run endless --room endless   # Ch1 from wave 3: boss HP on the 1.1x curve, wave 4 on Hard (loot step), scoreboard
 python mod_workspace\tools\bot_test.py run chest_colours --difficulty legend   # blue = Water of Life, brown = its vanilla list
 python mod_workspace\tools\bot_test.py run results_card   # God Mode off: hits, guest deaths, boss kill; MVP card + run_stats.tsv carry the party
-python mod_workspace\tools\bot_test.py run palette_sync   # guest wears a green Soma palette: host receives it and rewrites the game's colour copy live
+python mod_workspace\tools\bot_test.py run palette_sync   # guest wears a green Soma palette: host rewrites its .COL copy + re-fills the palette texture (--pal-slot N, --pal-scan)
 python mod_workspace\tools\bot_test.py run chest_dupe --delay-ms 120   # +120 ms one-way on every packet
 python mod_workspace\tools\bot_test.py menu --keep-open           # one bot to the main menu (menu calibration)
 python mod_workspace\tools\bot_test.py stop | clean
