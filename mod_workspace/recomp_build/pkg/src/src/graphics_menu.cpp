@@ -209,14 +209,13 @@ void FpsCounterDialog::OnDraw(ImGuiIO& io) {
 //=============================================================================
 
 namespace {
-constexpr int kModuleCount = 9;
+constexpr int kModuleCount = 10;
 constexpr const char* kModuleNames[kModuleCount] = {
     "Graphics", "Controls", "Online", "Saves", "Expansion", "Loot", "Builds", "Boss Rush",
-    "Jukebox",
+    "Jukebox", "HUD",
 };
 // Remember which modular panels are popped out across F6 opens in this session.
-bool g_module_popped[kModuleCount] = {false, false, false, false, false,
-                                      false, false, false, false};
+bool g_module_popped[kModuleCount] = {};
 }  // namespace
 
 GraphicsMenuDialog::GraphicsMenuDialog(rex::ui::ImGuiDrawer* drawer,
@@ -225,6 +224,7 @@ GraphicsMenuDialog::GraphicsMenuDialog(rex::ui::ImGuiDrawer* drawer,
     : ImGuiDialog(drawer),
       config_path_(std::move(config_path)),
       toggle_fps_(std::move(toggle_fps)),
+      toggle_tier_hud_(toggle_tier_hud),
       request_close_(std::move(request_close)),
       start_scale_(Get("resolution_scale")),
       start_aa_(Get("swap_post_effect")),
@@ -261,6 +261,9 @@ void GraphicsMenuDialog::DrawTabContent(int tab_index) {
       break;
     case 8:
       jukebox_.Draw();
+      break;
+    case 9:
+      DrawHud();
       break;
     default:
       break;
@@ -404,6 +407,32 @@ void GraphicsMenuDialog::OnDraw(ImGuiIO& io) {
     close_requested_ = true;
     if (request_close_) request_close_();
   }
+}
+
+// Every on-screen overlay in one place. All local: nothing here is sent to the party.
+void GraphicsMenuDialog::DrawHud() {
+  ImGui::TextDisabled("On-screen overlays. Only your screen; saved between sessions.");
+  ImGui::Spacing();
+  ImGui::TextDisabled("General");
+  bool fps = ShowFps();
+  if (ImGui::Checkbox("FPS counter (F2)##hud", &fps) && toggle_fps_) {
+    toggle_fps_(fps);
+  }
+  bool tier = mod_tiers::ShowTierHud();
+  if (ImGui::Checkbox("Difficulty tier badge (F8)##hud", &tier)) {
+    if (toggle_tier_hud_) {
+      toggle_tier_hud_(tier);
+    } else {
+      mod_tiers::SetShowTierHud(tier);
+    }
+  }
+  bool notes = mod_tiers::AutoPatchNotes();
+  if (ImGui::Checkbox("Patch notes card after an update##hud", &notes)) {
+    mod_tiers::SetAutoPatchNotes(notes);
+  }
+  if (ImGui::IsItemHovered()) ImGui::SetTooltip("F9 opens the patch notes any time.");
+  ImGui::Spacing();
+  extras::DrawHudToggles();
 }
 
 void GraphicsMenuDialog::DrawSaves() {

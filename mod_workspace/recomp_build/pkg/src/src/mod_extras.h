@@ -120,4 +120,8 @@ std::pair<int, int> ItemFromGlobalId(uint32_t global_item_id);
 // Cycles the loot feed / lobby Party Loot panel between all players and each player.
 void CycleLootFeedPlayerHotkey();
 
+// F6 > HUD tab: on/off checkboxes for the extras overlays (boss HP bar, MVP card, loot feed,
+// lobby loot panel, Boss Rush timer, skeleton revive, Quick Farm banner). UI thread.
+void DrawHudToggles();
+
 }  // namespace harmony::extras
