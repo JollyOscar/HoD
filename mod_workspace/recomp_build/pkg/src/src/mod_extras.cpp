@@ -2023,12 +2023,11 @@ class ExtrasHudDialog final : public rex::ui::ImGuiDialog {
         total_items += l.sell;
       }
       const std::string key = SellHotkeyName();
-      ImGui::SetNextWindowPos(ImVec2(12.0f, io.DisplaySize.y * 0.22f), ImGuiCond_Always,
-                              ImVec2(0.0f, 0.0f));
       ImGui::SetNextWindowBgAlpha(0.82f);
       ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 5.0f);
       ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(10.0f, 7.0f));
-      if (ImGui::Begin("##hrmod_shop_sell", nullptr, kHudFlags)) {
+      if (harmony::ui_layout::Begin("##hrmod_shop_sell", ImVec2(12.0f, io.DisplaySize.y * 0.22f),
+                                    ImVec2(0.0f, 0.0f), kHudFlags)) {
         ImGui::TextColored(ImVec4(0.98f, 0.85f, 0.35f, 1.0f), "SELL EXTRAS");
         ImGui::SameLine(0.0f, 8.0f);
         ImGui::TextColored(ImVec4(0.75f, 0.75f, 0.78f, 1.0f), "keeps %d of each + equipped", shop_keep);
