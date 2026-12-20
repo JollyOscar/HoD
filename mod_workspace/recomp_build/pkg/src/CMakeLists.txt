@@ -29,6 +29,7 @@ set(HARMONYRECOMP_SOURCES
     src/mod_tiers.cpp
     src/stage_flow.cpp
     src/boss_hud.cpp
+    src/level_up.cpp
     src/damage_meter.cpp
     src/endless.cpp
     src/map_ping.cpp

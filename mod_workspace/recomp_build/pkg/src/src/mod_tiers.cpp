@@ -50,6 +50,7 @@
 #include "netplay/sessions.h"
 #include "notice.h"
 #include "randomizer.h"
+#include "level_up.h"
 #include "pity.h"
 #include "pity_core.h"
 #include "stage_flow.h"
@@ -3030,7 +3031,56 @@ REX_HOOK_RAW(sub_822252D0) {
 // Central hit-based mastery XP function for Jonathan, Julius, Richter, Simon, Maria,
 // Yoko, Shanoa, and Getsu Fuma. Scales XP by EffectiveMasteryExpMultiplier() (5x default),
 // plus an extra 2x Underdog Kit boost for Jonathan Morris (char_id == 3, 19+ subweapons).
+namespace {
+
+// Use-based mastery level (sub_823CA6D8 for categories 5/9/10/11): 0 when the item is not owned,
+// else 1 + the number of the 8 shared XP thresholds (guest table 0x821D4878 +72) reached, max 9.
+// XP is a u32 per (character, slot) at SaveManager + 4120 + (2446 + (char-1)*50 + slot)*4.
+// -1 when something can't be read.
+int ReadUseMasteryLevel(uint32_t category, uint32_t sub_id, int char_id) {
+  auto* mem = REX_KERNEL_MEMORY();
+  if (!mem || char_id < 1 || char_id > 16 || sub_id >= 50u || category > 15u) return -1;
+  const auto* bp = mem->TranslateVirtual<const uint8_t*>(0x821D4878u + category * 4u);
+  if (!bp) return -1;
+  const uint32_t gid = rex::memory::load_and_swap<uint32_t>(bp) + sub_id;
+  if (gid >= 8331u) return -1;
+  const auto* cnt = mem->TranslateVirtual<const uint8_t*>(0x82933588u + 4120u + 1000u + gid);
+  if (!cnt) return -1;
+  if ((*cnt >> 4) == 0u) return 0;
+  const uint32_t idx = 2446u + static_cast<uint32_t>(char_id - 1) * 50u + sub_id;
+  const auto* xp_p = mem->TranslateVirtual<const uint8_t*>(0x82933588u + 4120u + idx * 4u);
+  if (!xp_p) return -1;
+  const uint32_t xp = rex::memory::load_and_swap<uint32_t>(xp_p);
+  int level = 1;
+  for (uint32_t i = 0; i < 8u; ++i) {
+    const auto* tp = mem->TranslateVirtual<const uint8_t*>(0x821D4878u + 72u + i * 4u);
+    if (!tp || xp < rex::memory::load_and_swap<uint32_t>(tp)) break;
+    ++level;
+  }
+  return std::min(level, 9);
+}
+
+uint32_t MasteryCategory(int32_t skill_type) {
+  switch (skill_type) {
+    case 1: return 5u;   // SWPN subweapons
+    case 3: return 9u;   // GLYP Shanoa
+    case 6: return 10u;  // SPRT Yoko
+    case 7: return 11u;  // BST4 Maria
+    default: return 0u;
+  }
+}
+
+void AddMasteryExpTimes(PPCContext& ctx, uint8_t* base, int times);
+
+}  // namespace
+
+// Level-up popup (level_up.h): compare the level before and after the game adds the XP, so only
+// use-based level ups show (duplicates raise levels elsewhere).
 REX_HOOK_RAW(sub_8245D008) {
+  const uint32_t category = MasteryCategory(ctx.r4.s32);
+  const uint32_t sub_id = ctx.r5.u32;
+  const int char_id = harmony::extras::ActiveCharId();
+  const int before = category != 0u ? ReadUseMasteryLevel(category, sub_id, char_id) : -1;
   int mult = harmony::mod_tiers::EffectiveMasteryExpMultiplier();
   const int32_t skill_type = ctx.r4.s32;
   if (skill_type == 1 && harmony::mod_tiers::EffectiveJonathanMasteryBoost()) {
@@ -3042,8 +3092,21 @@ REX_HOOK_RAW(sub_8245D008) {
       }
     }
   }
-  if (mult <= 1 ||
-      (skill_type != 1 && skill_type != 3 && skill_type != 6 && skill_type != 7)) {
+  if (skill_type != 1 && skill_type != 3 && skill_type != 6 && skill_type != 7) mult = 1;
+  AddMasteryExpTimes(ctx, base, std::max(1, mult));
+  if (before >= 1) {
+    const int after = ReadUseMasteryLevel(category, sub_id, char_id);
+    if (after > before) {
+      const auto* bp = REX_KERNEL_MEMORY()->TranslateVirtual<const uint8_t*>(0x821D4878u + category * 4u);
+      harmony::level_up::OnMasteryLevelUp(rex::memory::load_and_swap<uint32_t>(bp) + sub_id, after);
+    }
+  }
+}
+
+namespace {
+// Runs the original XP add `times` times with the same arguments.
+void AddMasteryExpTimes(PPCContext& ctx, uint8_t* base, int times) {
+  if (times <= 1) {
     __imp__sub_8245D008(ctx, base);
     return;
   }
@@ -3051,7 +3114,7 @@ REX_HOOK_RAW(sub_8245D008) {
   const uint64_t saved_r4 = ctx.r4.u64;
   const uint64_t saved_r5 = ctx.r5.u64;
   const uint64_t saved_lr = ctx.lr;
-  for (int i = 0; i < mult; ++i) {
+  for (int i = 0; i < times; ++i) {
     ctx.r3.u64 = saved_r3;
     ctx.r4.u64 = saved_r4;
     ctx.r5.u64 = saved_r5;
@@ -3059,6 +3122,7 @@ REX_HOOK_RAW(sub_8245D008) {
     __imp__sub_8245D008(ctx, base);
   }
 }
+}  // namespace
 
 // sub_823CA1E8(global_item_id, rng_val, player_lck) -> RollSpellOrGlyphAbsorb
 // Category 8 (1861..2060) is Charlotte's LERN spells (vanilla 1x base rate).
