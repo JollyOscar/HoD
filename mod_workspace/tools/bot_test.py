@@ -1234,7 +1234,7 @@ def boss_rush_check(logs: dict[str, str], args: argparse.Namespace) -> list[tupl
 def endless_steps(i: int, role: str, args: argparse.Namespace) -> list[dict]:
     """Endless on a one-chapter route (Ch1 Normal): wave 1 at the tier's own numbers, the party
     kills the boss (a cheat drops each copy to 100 HP after both hit it) and opens the boss chest;
-    Boss Rush auto-advance relaunches Ch1 as wave 2, where every bot logs the boss's HP (x1.15) and
+    Boss Rush auto-advance relaunches Ch1 as wave 2, where every bot logs the boss's HP (x1.10) and
     the enemy clock (x1.02). Then the host ends the run and every bot logs the scoreboard."""
     steps = into_room(role, args.bots)
     if role == "host":
@@ -1301,14 +1301,14 @@ def endless_check(logs: dict[str, str], args: argparse.Namespace) -> list[tuple[
     for k, (name, text) in enumerate(logs.items()):
         role = "host" if k == 0 else "guest"
         states = {m.group(1): m for m in RUSH_STATE.finditer(text)}
-        for label, want_wave, want_hp in (("wave1", 1, 1.0), ("wave2", 2, 1.15)):
+        for label, want_wave, want_hp in (("wave1", 1, 1.0), ("wave2", 2, 1.10)):
             m = states.get(label)
             ok = bool(m) and m.group(5) == "true" and m.group(2) == "true" and int(m.group(6)) == want_wave \
                 and int(m.group(7)) == want_wave and abs(float(m.group(8)) - want_hp) < 0.005
             results.append((ok, f"{name}: {label} rush state {m.group(0)[len('[test] rush_state '):] if m else 'missing'}"
                                 f"; want an active Endless run on wave {want_wave}, enemy HP x{want_hp:.2f}"))
         bars = {m.group(1): (int(m.group(2)), int(m.group(3))) for m in BAR_FAFNI.finditer(text)}
-        for label, mult in (("wave1", 1.0), ("wave2", 1.15)):
+        for label, mult in (("wave1", 1.0), ("wave2", 1.10)):
             want = GERGOTH_NORMAL_HP * mult
             got = bars.get(label)
             ok = bool(got) and abs(got[1] - want) <= 2 and got[0] >= got[1] - 2
@@ -2136,7 +2136,7 @@ SCENARIOS = {
         extras_settings={"rush_auto_warp": True, "rush_auto_advance": False}),
     "endless": Scenario(
         "endless", "Endless on a Ch1-only route: wave 1 boss kill + chest, auto-advance relaunches Ch1 "
-                   "as wave 2 (boss HP x1.15, enemy clock x1.02 on every bot), then the host ends the run "
+                   "as wave 2 (boss HP x1.10, enemy clock x1.02 on every bot), then the host ends the run "
                    "and every bot's scoreboard carries the whole party",
         2, endless_steps, endless_check, timeout_s=3600,
         mod_settings={"god_mode": True, "boss_chest_sync_mode": 1, "selected_tier": 0,

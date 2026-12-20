@@ -25,11 +25,11 @@ int main() {
     CHECK(core::AtkMult(w) == 1.0f);
     CHECK(core::SpeedMult(w) == 1.0f);
   }
-  CHECK(Near(core::HpMult(2), 1.15f));
-  CHECK(Near(core::AtkMult(2), 1.08f));
+  CHECK(Near(core::HpMult(2), 1.10f));
+  CHECK(Near(core::AtkMult(2), 1.05f));
   CHECK(Near(core::SpeedMult(2), 1.02f));
-  CHECK(Near(core::HpMult(12), 2.65f));   // second loop of the 11-boss route
-  CHECK(Near(core::AtkMult(12), 1.88f));
+  CHECK(Near(core::HpMult(12), 2.8531f));   // second loop of the 11-boss route
+  CHECK(Near(core::AtkMult(12), 1.7103f));
   CHECK(Near(core::SpeedMult(12), 1.22f));
   CHECK(Near(core::SpeedMult(16), 1.30f));
   CHECK(Near(core::SpeedMult(100), 1.30f));  // capped
@@ -39,6 +39,10 @@ int main() {
     CHECK(core::SpeedMult(w + 1) >= core::SpeedMult(w));
   }
   CHECK(std::isfinite(core::HpMult(1 << 30)));
+  CHECK(Near(core::HpMult(23), 8.1403f));
+  CHECK(core::HpMult(9999) == core::kHpCap);
+  CHECK(core::AtkMult(9999) == core::kAtkCap);
+  CHECK(core::HpMult(12) / core::HpMult(11) > 1.099f);  // compounding: every wave +10% of the last
 
   // Route loops.
   CHECK(core::NextChapter(1, 1, 11) == 2);

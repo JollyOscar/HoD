@@ -4614,11 +4614,13 @@ void BossRushTab::Draw() {
           ImGui::SetTooltip(
               "The route (Start Ch -> End Ch) repeats until the party fails a stage (wipe, time-out,\n"
               "quitting it) or the host ends the run. Every boss beaten is a wave: from then on,\n"
-              "per wave, enemy HP +%.0f%%, enemy damage +%.0f%%, enemy speed +%.0f%% (speed at most x%.2f),\n"
+              "enemy HP x%.2f and enemy damage x%.2f, compounding (wave 12: HP x%.2f), and enemy speed\n"
+              "+%.0f%% per wave (at most x%.2f),\n"
               "on top of the difficulty picked here. Every player's game scales the same way.\n"
               "When the run ends, a scoreboard sums up each player's whole run.",
-              harmony::endless::core::kHpPerWave * 100.0f, harmony::endless::core::kAtkPerWave * 100.0f,
-              harmony::endless::core::kSpeedPerWave * 100.0f, harmony::endless::core::kSpeedCap);
+              1.0f + harmony::endless::core::kHpPerWave, 1.0f + harmony::endless::core::kAtkPerWave,
+              harmony::endless::core::HpMult(12), harmony::endless::core::kSpeedPerWave * 100.0f,
+              harmony::endless::core::kSpeedCap);
         }
         if (dirty) SaveExtrasConfigLocked(E());
 

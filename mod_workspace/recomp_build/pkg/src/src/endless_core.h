@@ -2,12 +2,14 @@
 // offline (mod_workspace/tools/tests/endless_core_test.cpp, plain g++).
 //
 // A wave is one boss. Wave 1 is the route's first boss at the tier's own numbers; every boss
-// beaten makes everything that follows stronger, on top of the tier (Normal..Legend):
-//   enemy HP      x (1 + 0.15 * (wave - 1))
-//   enemy damage  x (1 + 0.08 * (wave - 1))
+// beaten makes everything that follows stronger, on top of the tier (Normal..Legend). HP and
+// damage compound per wave (Alex, 2026-12-20: "a small exponential increase to each boss"), so a
+// run always ends somewhere; speed grows linearly and stops at x1.30 (it changes how fights feel):
+//   enemy HP      x 1.10 ^ (wave - 1)   (wave 12 x2.85, wave 23 x8.14; at most x1000)
+//   enemy damage  x 1.05 ^ (wave - 1)   (wave 12 x1.71, wave 23 x2.93; at most x100)
 //   enemy speed   x (1 + 0.02 * (wave - 1)), at most x1.30
 // For scale: vanilla Hard is boss HP x2..2.75 over Normal (Dennis's datamine,
-// difficulty_multipliers.tsv), which endless reaches at wave 8..13.
+// difficulty_multipliers.tsv), which endless reaches at wave 9..12.
 #pragma once
 
 #include <algorithm>
@@ -16,8 +18,10 @@
 
 namespace harmony::endless::core {
 
-constexpr float kHpPerWave = 0.15f;
-constexpr float kAtkPerWave = 0.08f;
+constexpr float kHpPerWave = 0.10f;   // compounding
+constexpr float kAtkPerWave = 0.05f;  // compounding
+constexpr float kHpCap = 1000.0f;
+constexpr float kAtkCap = 100.0f;
 constexpr float kSpeedPerWave = 0.02f;
 constexpr float kSpeedCap = 1.30f;
 constexpr int kMaxWave = 9999;
@@ -27,11 +31,13 @@ inline int ClampWave(int wave) { return std::clamp(wave, 0, kMaxWave); }
 // wave 0 = endless is off: every multiplier is 1.
 inline float HpMult(int wave) {
   wave = ClampWave(wave);
-  return wave <= 1 ? 1.0f : 1.0f + kHpPerWave * static_cast<float>(wave - 1);
+  return wave <= 1 ? 1.0f
+                   : std::min(kHpCap, std::pow(1.0f + kHpPerWave, static_cast<float>(wave - 1)));
 }
 inline float AtkMult(int wave) {
   wave = ClampWave(wave);
-  return wave <= 1 ? 1.0f : 1.0f + kAtkPerWave * static_cast<float>(wave - 1);
+  return wave <= 1 ? 1.0f
+                   : std::min(kAtkCap, std::pow(1.0f + kAtkPerWave, static_cast<float>(wave - 1)));
 }
 inline float SpeedMult(int wave) {
   wave = ClampWave(wave);
