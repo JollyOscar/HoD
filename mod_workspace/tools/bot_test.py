@@ -61,6 +61,7 @@ Script steps (TOML [[step]] tables, `do = "<action>"`), see src/testbot.cpp:
   boss_hp_set [hp=1]                           cheat: the bar's boss (current form) drops to hp
   meter [label]                                log the damage meter (own + party totals)
   dump_enemies [label name len follow]         log enemy objects as hex (RE probe)
+  enemy_clock [op=start|stop label]            measure the dt the update loop gives enemies vs everything else
   track_enemy name | warp_enemy [dx dy]        follow one enemy's live position, warp next to it
 
 Limits: all bots share one PC and loopback, so real internet latency/loss is not tested;
@@ -1588,11 +1589,31 @@ def sell_extras_check(logs: dict[str, str], args: argparse.Namespace) -> list[tu
 
 
 def results_card_steps(i: int, role: str, args: argparse.Namespace) -> list[dict]:
-    """Ch1 Normal with God Mode off: every bot takes two 30 HP hits, the party warps to the boss,
-    the guests die (Skeleton), the host kills the boss (a cheat drops each copy to 100 HP) so the
-    MVP card opens with the party's run stats, everyone opens the boss chest (stage clear) and then
-    waits for the final stats and the run_stats.tsv line."""
+    """Two stages. First Ch1 Legend (the host picks the tier): every bot measures the dt the update
+    loop gives enemies and everything else for 10 s (enemy speed), then the host returns the party
+    to the lobby. Then Ch1 Normal with God Mode off (enemy clock again as the 1.00x control): every
+    bot takes two 30 HP hits, the party warps to the boss, the guests die (Skeleton), the host
+    kills the boss (a cheat drops each copy to 100 HP) so the MVP card opens with the party's run
+    stats, everyone opens the boss chest (stage clear) and then waits for the final stats and the
+    run_stats.tsv line."""
     steps = into_room(role, args.bots)
+    if role == "host":
+        steps += [{"do": "tier", "tier": 2},
+                  {"do": "wait", "ms": 4000},
+                  {"do": "launch", "chapter": 1, "hard": True}]
+    steps += [{"do": "wait_for", "state": "chapter", "n": 1, "timeout_ms": 360000},
+              {"do": "wait_for", "state": "player", "timeout_ms": 120000},
+              {"do": "wait", "ms": 2000},
+              {"do": "enemy_clock", "op": "start", "label": "legend"},
+              {"do": "wait", "ms": 10000},
+              {"do": "enemy_clock", "op": "stop", "label": "legend"},
+              {"do": "sync", "name": "clock_legend", "timeout_ms": 120000}]
+    if role == "host":
+        steps.append({"do": "return_lobby"})
+    steps += [{"do": "wait_for", "state": "host_lobby" if role == "host" else "guest_lobby",
+               "timeout_ms": 120000},
+              {"do": "wait", "ms": 4000},
+              {"do": "sync", "name": "lobby", "timeout_ms": 120000}]
     if role == "host":
         steps += [{"do": "wait", "ms": 2000},
                   {"do": "launch", "chapter": 1, "hard": False}]
@@ -1600,11 +1621,13 @@ def results_card_steps(i: int, role: str, args: argparse.Namespace) -> list[dict
     steps += [{"do": "wait_for", "state": "chapter", "n": 1, "timeout_ms": 360000},
               {"do": "wait_for", "state": "player", "timeout_ms": 120000},
               {"do": "track_enemy", "name": BOSS_CODE[1]},
+              {"do": "enemy_clock", "op": "start", "label": "normal"},
               {"do": "wait", "ms": 3000},
               {"do": "hp", "delta": -30},
               {"do": "wait", "ms": 1500},
               {"do": "hp", "delta": -30},
               {"do": "wait", "ms": 1500},
+              {"do": "enemy_clock", "op": "stop", "label": "normal"},
               {"do": "sync", "name": "to_boss", "timeout_ms": 120000},
               {"do": "warp_boss", "chapter": 1},
               {"do": "wait", "ms": 4000},
@@ -1636,6 +1659,9 @@ RS_PARTY = re.compile(r"\[run_stats\] Party stats: (.+?) \| (\d+)/(\d+) players 
 RS_PLAYER = re.compile(r"^(.+?): char=(.+?) deaths=(\d+) damage=(\d+) heals=(\d+) clear=(\S*) "
                        r"boss=(\S*)(?: dealt_boss=(\d+) dealt_total=(\d+) kills=(\d+))?$")
 PARTY_ROW = re.compile(r"\[([^\]]*?)(\*?) deaths=(\d+) taken=(\d+) heals=(\d+)\]")
+CLOCK = re.compile(r"\[test\] enemy_clock (legend|normal): enemies (\d+) ratio ([\d.]+) others (\d+) "
+                   r"ratio ([\d.]+) speed ([\d.]+) \|(.*)")
+CLOCK_WANT = {"legend": 1.30, "normal": 1.00}  # TierEnemySpeed in mod_tiers.cpp
 
 
 def parse_rs_player(text: str) -> dict | None:
@@ -1651,6 +1677,17 @@ def results_card_check(logs: dict[str, str], args: argparse.Namespace) -> list[t
     results = []
     names = list(logs)
     local: dict[str, dict] = {}
+    for name, text in logs.items():
+        clocks = {m.group(1): m for m in CLOCK.finditer(text)}
+        for label, want in CLOCK_WANT.items():
+            m = clocks.get(label)
+            if not m:
+                results.append((False, f"{name}: no enemy_clock {label} line"))
+                continue
+            n, ratio, others, oratio = int(m.group(2)), float(m.group(3)), int(m.group(4)), float(m.group(5))
+            ok = n > 0 and abs(ratio - want) < 0.005 and others > 0 and abs(oratio - 1.0) < 0.001
+            results.append((ok, f"{name}: Ch1 {label}: {n} enemy object(s) at x{ratio:.3f} (want x{want:.2f}), "
+                                f"{others} other object(s) at x{oratio:.3f} (want x1.000); per enemy:{m.group(7)}"))
     for k, (name, text) in enumerate(logs.items()):
         role = "host" if k == 0 else "guest"
         want_deaths = 1 if role == "guest" else 0
@@ -1665,7 +1702,9 @@ def results_card_check(logs: dict[str, str], args: argparse.Namespace) -> list[t
             ok = int(r[2]) >= dead and int(r[3]) >= 60
             results.append((ok, f"{name}: MVP card row {who}: deaths {r[2]}, taken {r[3]}, heals {r[4]}; "
                                 f"want deaths >= {dead}, taken >= 60"))
-        m = RS_LOCAL.search(text)
+        # The last stage (the Legend clock stage before it ends as an abort).
+        found = list(RS_LOCAL.finditer(text))
+        m = found[-1] if found else None
         me = parse_rs_player(m.group(2)) if m else None
         if not me:
             results.append((False, f"{name}: no '[run_stats] Stage stats (local)' line"))
@@ -1684,7 +1723,8 @@ def results_card_check(logs: dict[str, str], args: argparse.Namespace) -> list[t
         results.append((me["boss"] not in ("", "-") and float(me["boss"]) > 0,
                         f"{name}: boss fight time {me['boss'] or '-'} s (boss music -> boss down)"))
     for k, (name, text) in enumerate(logs.items()):
-        m = RS_PARTY.search(text)
+        found = list(RS_PARTY.finditer(text))
+        m = found[-1] if found else None
         if not m:
             results.append((False, f"{name}: no '[run_stats] Party stats' line"))
             continue
@@ -1780,7 +1820,8 @@ SCENARIOS = {
         mod_settings={"god_mode": True, "selected_tier": 0, "free_play_unlock_all": True},
         extras_settings={"boss_hp_bar": True}),
     "results_card": Scenario(
-        "results_card", "Ch1 Normal with God Mode off: 2 hits each, boss warp, guests die, the boss "
+        "results_card", "Ch1 Legend then Ch1 Normal: enemy clock (Legend enemies x1.30, Normal and "
+                        "everything else x1.00), then God Mode off: 2 hits each, boss warp, guests die, the boss "
                         "dies; checks the MVP card carries every bot's deaths / damage taken, every "
                         "bot logs the whole party's final run stats (each row equal to that bot's own "
                         "numbers) and writes run_stats.tsv with damage dealt",

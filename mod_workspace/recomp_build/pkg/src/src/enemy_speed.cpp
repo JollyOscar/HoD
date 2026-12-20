@@ -247,9 +247,59 @@ void TrackEnemy(uint8_t* base, uint32_t obj) {
   g_track_valid = true;
 }
 
+// Test bed: enemy clock (see EnemyClockStart). Off unless the test driver arms it.
+struct ClockStat {
+  std::vector<uint32_t> objs;
+  uint64_t frames = 0;
+  double real = 0.0, given = 0.0;
+};
+std::atomic<bool> g_clock_armed{false};
+std::mutex g_clock_mutex;
+std::unordered_map<std::string, ClockStat> g_clock;  // by enemy codename, "" = everything else
+
+void RecordClock(uint8_t* base, uint32_t obj, bool enemy, double real, double given) {
+  std::string name;
+  if (enemy && !EnemyName(base, obj, &name)) name = "?";
+  std::lock_guard lock(g_clock_mutex);
+  auto& st = g_clock[name];
+  if (st.objs.size() < 256 && std::find(st.objs.begin(), st.objs.end(), obj) == st.objs.end()) {
+    st.objs.push_back(obj);
+  }
+  ++st.frames;
+  st.real += real;
+  st.given += given;
+}
+
 }  // namespace
 
 namespace harmony::world {
+
+void EnemyClockStart() {
+  std::lock_guard lock(g_clock_mutex);
+  g_clock.clear();
+  g_clock_armed.store(true);
+}
+
+std::string EnemyClockStop() {
+  g_clock_armed.store(false);
+  std::lock_guard lock(g_clock_mutex);
+  std::string out;
+  double er = 0.0, eg = 0.0;
+  size_t eobjs = 0;
+  for (const auto& [name, st] : g_clock) {
+    if (name.empty()) continue;
+    er += st.real;
+    eg += st.given;
+    eobjs += st.objs.size();
+    out += fmt::format(" {}:{}obj/{}f/x{:.3f}", name, st.objs.size(), st.frames,
+                       st.real > 0.0 ? st.given / st.real : 0.0);
+  }
+  const auto it = g_clock.find("");
+  const double orat = (it != g_clock.end() && it->second.real > 0.0) ? it->second.given / it->second.real : 0.0;
+  const size_t oobjs = it != g_clock.end() ? it->second.objs.size() : 0;
+  return fmt::format("enemies {} ratio {:.3f} others {} ratio {:.3f} speed {:.2f} |{}", eobjs,
+                     er > 0.0 ? eg / er : 0.0, oobjs, orat, harmony::mod_tiers::TierEnemySpeed(), out);
+}
 
 void DebugDumpEnemies(const std::string& filter, uint32_t len, bool follow) {
   {
@@ -395,9 +445,12 @@ loc_825BF008:
   if (g_tracking.load(std::memory_order_relaxed) && IsEnemy(base, ctx.r3.u32, ctx.r11.u32)) {
     TrackEnemy(base, ctx.r3.u32);
   }
-  if (speed != 1.0f && IsEnemy(base, ctx.r3.u32, ctx.r11.u32)) {
+  const bool clock = g_clock_armed.load(std::memory_order_relaxed);
+  const bool enemy = (speed != 1.0f || clock) && IsEnemy(base, ctx.r3.u32, ctx.r11.u32);
+  if (speed != 1.0f && enemy) {
     ctx.f1.f64 = static_cast<double>(static_cast<float>(ctx.f31.f64) * speed);
   }
+  if (clock) RecordClock(base, ctx.r3.u32, enemy, ctx.f31.f64, ctx.f1.f64);
   ctx.r11.u64 = REX_LOAD_U32(ctx.r11.u32 + 16);
   ctx.ctr.u64 = ctx.r11.u64;
   ctx.lr = 0x825BF040;
