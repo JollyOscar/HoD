@@ -532,6 +532,31 @@ struct PaletteSpec {
   uint8_t override_rgb[16][3] = {};  // 5-bit (0..31) channels
 };
 
+// Skins: hand-made palettes for one character, every entry 1..15 set exactly (5-bit R,G,B).
+// Picking one is the Custom theme with all 15 entries picked, so it works on any outfit slot and
+// reaches co-op peers through the normal palette packet (no wire change).
+struct SkinPreset {
+  int char_id;
+  const char* name;
+  const char* note;
+  uint8_t rgb[16][3];  // [0] unused (transparent)
+};
+// Soma entries (from c_soma.col Color 1): 1 outline, 2..8 coat + hair ramp (light -> dark, shared,
+// so hair can't differ from the coat), 9/11/13 skin, 10 coat lining, 12 small highlights,
+// 14 lining + face shadow, 15 shirt.
+constexpr SkinPreset kSkinPresets[] = {
+    {1, "Yuki Terumi (BlazBlue, Color 1)",
+     "Black coat with a green sheen (hair shares the coat colors), yellow lining, gold accents.",
+     {{0, 0, 0}, {3, 3, 3}, {10, 14, 9}, {7, 10, 7}, {5, 7, 6}, {4, 5, 5}, {3, 4, 4}, {2, 3, 3},
+      {1, 2, 2}, {29, 26, 22}, {30, 25, 4}, {27, 23, 19}, {31, 29, 12}, {22, 17, 15}, {16, 13, 6},
+      {4, 4, 5}}},
+    {1, "Yuki Terumi (BlazBlue, Color 1, black coat)",
+     "Same, with a near-black coat and only a faint green tint.",
+     {{0, 0, 0}, {3, 3, 3}, {9, 10, 10}, {6, 8, 7}, {5, 6, 6}, {4, 5, 5}, {3, 4, 4}, {2, 3, 3},
+      {1, 2, 2}, {29, 26, 22}, {30, 25, 4}, {27, 23, 19}, {31, 29, 12}, {22, 17, 15}, {16, 13, 6},
+      {4, 4, 5}}},
+};
+
 // One sprite sheet (.CSR: 4bpp 128x128 indices after a 560-byte header) for the live preview
 struct SpritePreview {
   bool ok = false;
@@ -986,6 +1011,32 @@ void HsvToRgb(float h, float s, float v, float* r, float* g, float* b) {
 }
 
 // Effective transform parameters for built-in curated themes vs custom sliders.
+constexpr int kCustomThemeId = kThemeCount - 1;  // "Custom (pick any colors)"
+
+bool SkinPresetActive(const PaletteSpec& spec, const SkinPreset& sk) {
+  if (spec.theme_id != kCustomThemeId || spec.override_mask != 0xFFFEu || spec.lock_mask != 0u) {
+    return false;
+  }
+  for (int i = 1; i < 16; ++i) {
+    for (int c = 0; c < 3; ++c) {
+      if (spec.override_rgb[i][c] != sk.rgb[i][c]) return false;
+    }
+  }
+  return true;
+}
+
+// Keeps the outfit slot the player chose; everything else becomes the skin's exact colors.
+void ApplySkinPreset(PaletteSpec& spec, const SkinPreset& sk) {
+  const int slot = spec.target_slot;
+  spec = PaletteSpec{};
+  spec.target_slot = slot;
+  spec.theme_id = kCustomThemeId;
+  spec.override_mask = 0xFFFEu;
+  for (int i = 1; i < 16; ++i) {
+    for (int c = 0; c < 3; ++c) spec.override_rgb[i][c] = std::min<uint8_t>(sk.rgb[i][c], 31);
+  }
+}
+
 PaletteSpec ResolveThemeParams(const PaletteSpec& raw) {
   if (raw.theme_id <= 0 || raw.theme_id == 12) return raw;
   PaletteSpec p = raw;
@@ -4135,6 +4186,44 @@ void BuildsTab::Draw() {
       const int cid = E().palette_ui_char;
       EnsureOrigColLoadedLocked(E(), cid);
       auto& spec = E().palettes[cid];
+
+      // ---- Skins: ready-made exact palettes for this character ----
+      if (ImGui::CollapsingHeader("Skins##pal_skins", ImGuiTreeNodeFlags_DefaultOpen)) {
+        int shown = 0;
+        bool any_active = false;
+        for (const auto& sk : kSkinPresets) {
+          if (sk.char_id == cid && SkinPresetActive(spec, sk)) any_active = true;
+        }
+        if (ImGui::RadioButton("None##skin_none", spec.theme_id == 0)) {
+          if (spec.theme_id != 0) {
+            const int slot = spec.target_slot;
+            spec = PaletteSpec{};
+            spec.target_slot = slot;
+            dirty = true;
+            should_bcast = true;
+          }
+        }
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip("Vanilla colors.");
+        for (const auto& sk : kSkinPresets) {
+          if (sk.char_id != cid) continue;
+          ++shown;
+          ImGui::PushID(sk.name);
+          if (ImGui::RadioButton(sk.name, SkinPresetActive(spec, sk))) {
+            ApplySkinPreset(spec, sk);
+            dirty = true;
+            should_bcast = true;
+          }
+          if (ImGui::IsItemHovered() && sk.note && *sk.note) ImGui::SetTooltip("%s", sk.note);
+          ImGui::PopID();
+        }
+        if (shown == 0) {
+          ImGui::TextDisabled("No skins for %s yet.", kCharNames[cid]);
+        } else if (spec.theme_id != 0 && !any_active) {
+          ImGui::TextDisabled("Your own colors are active (pick a skin to replace them).");
+        }
+        ImGui::TextDisabled("A skin fills in every color exactly; tweak single colors below.");
+        ImGui::Separator();
+      }
 
       ImGui::SetNextItemWidth(220.0f);
       if (ImGui::Combo("Color Theme", &spec.theme_id, kThemeNames, kThemeCount)) {
