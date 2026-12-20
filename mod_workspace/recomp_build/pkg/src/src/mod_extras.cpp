@@ -4932,7 +4932,7 @@ void BuildsTab::Draw() {
       ImGui::TextColored(ImVec4(0.55f, 0.95f, 0.65f, 1.0f), "%s", E().loadout_status.c_str());
     }
 
-    // Quick-name buttons + Save Current
+    // Preset name + Save Current
     ImGui::SetNextItemWidth(200.0f);
     ImGui::InputTextWithHint("##lo_name", "Preset name (e.g. Speedrun)...", E().loadout_new_name,
                              sizeof(E().loadout_new_name));
