@@ -4932,7 +4932,7 @@ void BuildsTab::Draw() {
       ImGui::TextColored(ImVec4(0.55f, 0.95f, 0.65f, 1.0f), "%s", E().loadout_status.c_str());
     }
 
-    // Quick-name buttons + Save Current
+    // Preset name + Save Current
     ImGui::SetNextItemWidth(200.0f);
     ImGui::InputTextWithHint("##lo_name", "Preset name (e.g. Speedrun)...", E().loadout_new_name,
                              sizeof(E().loadout_new_name));
@@ -4970,14 +4970,6 @@ void BuildsTab::Draw() {
                            kCharNames[cid] + "!";
     }
     if (!have_save) ImGui::EndDisabled();
-
-    ImGui::TextDisabled("Quick names:");
-    for (const char* qn : {"Speedrun", "Berserker DPS", "Luck Farm", "Survival"}) {
-      ImGui::SameLine(0.0f, 5.0f);
-      if (ImGui::SmallButton(qn)) {
-        std::snprintf(E().loadout_new_name, sizeof(E().loadout_new_name), "%s", qn);
-      }
-    }
 
     ImGui::Separator();
 

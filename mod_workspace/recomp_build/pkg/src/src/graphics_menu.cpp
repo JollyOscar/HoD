@@ -212,7 +212,7 @@ void FpsCounterDialog::OnDraw(ImGuiIO& io) {
 namespace {
 constexpr int kModuleCount = 10;
 constexpr const char* kModuleNames[kModuleCount] = {
-    "Graphics", "Controls", "Online", "Saves", "Expansion", "Loot", "Builds", "Boss Rush",
+    "Graphics", "Controls", "Online", "Saves", "Expansion", "Loot", "Character", "Boss Rush",
     "Jukebox", "HUD",
 };
 // Remember which modular panels are popped out across F6 opens in this session.

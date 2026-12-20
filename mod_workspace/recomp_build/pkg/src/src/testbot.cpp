@@ -456,7 +456,7 @@ bool RunStep(size_t index, const Step& step) {
     return true;
   }
   if (act == "sell_extras") {
-    // Same path as F6 > Builds > Sell Extras "Yes, sell"; seed=true first gives 9 of a few
+    // Same path as the old F6 > Builds > Sell Extras "Yes, sell"; seed=true first gives 9 of a few
     // sellable and protected items. Waits for the game thread to finish the sale.
     const int keep = static_cast<int>(ArgNum(a, "keep", 2));
     const bool seed = Arg<bool>(a, "seed", true);
