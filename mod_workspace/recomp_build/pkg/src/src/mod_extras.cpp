@@ -31,6 +31,7 @@
 #include <string>
 #include <string_view>
 #include <random>
+#include <set>
 #include <thread>
 #include <unordered_map>
 #include <vector>
@@ -68,10 +69,12 @@
 #include "damage_meter.h"
 #include "level_up.h"
 #include "map_ping.h"
+#include "teammates.h"
 #include "run_stats.h"
 #include "stage_flow.h"
 #include "testbot.h"
 #include "skin_fx.h"
+#include "wishlist_core.h"
 
 // Native TU2 2.04 guest functions used by Loadouts (#3), Loot Feed (#1), and Skeleton Revive (#9).
 extern "C" REX_FUNC(__imp__sub_82223E70);  // AddEnemyKillCount(delta)
@@ -226,6 +229,7 @@ enum ExtrasPktType : uint8_t {
   kPktDamageStats = 7,  // damage_meter.cpp
   kPktRunStats = 8,     // run_stats.cpp (stage results)
   kPktMapPing = 9,      // map_ping.cpp
+  kPktTeammatePos = 10, // teammates.cpp (locator arrows)
 };
 
 #pragma pack(push, 1)
@@ -486,6 +490,7 @@ struct LootToast {
   int new_count = 0;
   bool is_absorb = false;
   bool is_remote = false;
+  bool wished = false;  // on the player's wishlist: always shown, marked WISHLIST
   Clock::time_point created{};
 };
 
@@ -782,6 +787,10 @@ struct ExtrasState {
   bool rush_timer_hud = true;                    // Boss Rush timer (top left)
   bool skeleton_revive_hud = true;               // Skeleton self-revive progress (bottom centre)
   int loot_hist_min_rarity = 1;
+  // Wishlist & farm planner (v3.2, local only): items ticked in the Loot viewer, as ItemKey.
+  std::set<uint64_t> wishlist;
+  bool wishlist_online = true;         // plan for online co-op (blue chests give Water of Life)
+  bool wishlist_locked_tiers = false;  // also rank tiers this profile hasn't unlocked
 
   // #3 Per-Character Loadout Presets (index 1..11)
   std::array<std::vector<LoadoutPreset>, kCharCount + 1> loadouts;
@@ -1703,6 +1712,7 @@ void SaveExtrasConfigLocked(const ExtrasState& s) {
   out << "mvp_card = " << (harmony::damage_meter::CardEnabled() ? "true" : "false") << "\n";
   out << "damage_share = " << (harmony::damage_meter::ShareEnabled() ? "true" : "false") << "\n";
   out << "map_pings = " << (harmony::map_ping::Enabled() ? "true" : "false") << "\n";
+  out << "teammate_arrows = " << (harmony::teammates::Enabled() ? "true" : "false") << "\n";
   out << "map_ping_pad = " << (harmony::map_ping::PadCombo() ? "true" : "false") << "\n";
   out << "rush_warp_into_arena = " << (s.rush.warp_into_arena ? "true" : "false") << "\n";
   out << "rush_endless = " << (s.rush.endless ? "true" : "false") << "\n";
@@ -1711,6 +1721,18 @@ void SaveExtrasConfigLocked(const ExtrasState& s) {
   out << "level_up_popup = " << (harmony::level_up::Enabled() ? "true" : "false") << "\n";
   out << "level_up_sound = " << (harmony::level_up::SoundEnabled() ? "true" : "false") << "\n";
   out << "level_up_volume = " << harmony::level_up::SoundVolume() << "\n";
+  out << "wishlist_online = " << (s.wishlist_online ? "true" : "false") << "\n";
+  out << "wishlist_locked_tiers = " << (s.wishlist_locked_tiers ? "true" : "false") << "\n";
+  // [item type, id] pairs (catalog numbering), so the list survives item id table changes.
+  out << "wishlist = [";
+  {
+    bool first = true;
+    for (const uint64_t k : s.wishlist) {
+      out << (first ? "" : ", ") << "[" << (k >> 32) << ", " << (k & 0xFFFFFFFFull) << "]";
+      first = false;
+    }
+  }
+  out << "]\n";
 
   out << "\n[boss_rush_pbs]\n";
   for (int t = 0; t < 4; ++t) {
@@ -1745,6 +1767,7 @@ void LoadExtrasConfigLocked(ExtrasState& s) {
     if (auto v = tbl["damage_share"].value<bool>()) harmony::damage_meter::SetShareEnabled(*v);
     if (auto v = tbl["map_pings"].value<bool>()) harmony::map_ping::SetEnabled(*v);
     if (auto v = tbl["map_ping_pad"].value<bool>()) harmony::map_ping::SetPadCombo(*v);
+    if (auto v = tbl["teammate_arrows"].value<bool>()) harmony::teammates::SetEnabled(*v);
     if (auto v = tbl["level_up_popup"].value<bool>()) harmony::level_up::SetEnabled(*v);
     if (auto v = tbl["level_up_sound"].value<bool>()) harmony::level_up::SetSoundEnabled(*v);
     if (auto v = tbl["level_up_volume"].value<int64_t>()) harmony::level_up::SetSoundVolume(static_cast<int>(*v));
@@ -1773,6 +1796,19 @@ void LoadExtrasConfigLocked(ExtrasState& s) {
     }
     s.rush.tier_mode = s.rush.tier_pick;
     if (auto v = tbl["endless_card"].value<bool>()) harmony::endless::SetCardEnabled(*v);
+    if (auto v = tbl["wishlist_online"].value<bool>()) s.wishlist_online = *v;
+    if (auto v = tbl["wishlist_locked_tiers"].value<bool>()) s.wishlist_locked_tiers = *v;
+    if (auto* wl = tbl["wishlist"].as_array()) {
+      s.wishlist.clear();
+      for (const auto& node : *wl) {
+        const auto* pair = node.as_array();
+        if (!pair || pair->size() != 2) continue;
+        const auto t = (*pair)[0].value<int64_t>();
+        const auto i = (*pair)[1].value<int64_t>();
+        if (!t || !i || *t < 2 || *t > 15 || *i < 0 || *i > 0xFFFF) continue;
+        s.wishlist.insert(ItemKey(static_cast<int>(*t), static_cast<int>(*i)));
+      }
+    }
 
     if (auto* pbs = tbl["boss_rush_pbs"].as_table()) {
       for (int t = 0; t < 4; ++t) {
@@ -2036,6 +2072,10 @@ void OnNetPacket(uint32_t from_vip, uint16_t /*from_port*/, const uint8_t* data,
     harmony::map_ping::OnNetPacket(from_vip, data, len);
     return;
   }
+  if (type == kPktTeammatePos) {
+    harmony::teammates::OnNetPacket(from_vip, data, len);
+    return;
+  }
   if (type == kPktRunStats) {
     harmony::run_stats::OnNetPacket(from_vip, data, len);
     return;
@@ -2054,9 +2094,15 @@ void OnNetPacket(uint32_t from_vip, uint16_t /*from_port*/, const uint8_t* data,
     const std::string item_name = LookupItemNameByGidLocked(E(), pkt.global_item_id, nullptr);
     RecordLootLocked(E(), pkt.player_name[0] ? std::string(pkt.player_name) : "Teammate", item_name,
                      rarity, pkt.new_count, pkt.chapter, (pkt.flags & 0x01u) != 0, true);
+    const auto [w_type, w_id] = FromGlobalItemId(pkt.global_item_id);
+    const bool wished = E().wishlist.count(ItemKey(w_type, w_id)) != 0;
+    if (wished && harmony::testbot::Active()) {
+      REXLOG_INFO("[test] wishlist drop: {} got {} (remote)", pkt.player_name, item_name);
+    }
     if (!E().loot_feed_enabled) return;
-    if (rarity < E().loot_feed_min_rarity) return;
+    if (rarity < E().loot_feed_min_rarity && !wished) return;
     LootToast toast;
+    toast.wished = wished;
     toast.player = pkt.player_name[0] ? std::string(pkt.player_name) : "Teammate";
     toast.item_name = item_name;
     toast.rarity = rarity;
@@ -2290,6 +2336,10 @@ class ExtrasHudDialog final : public rex::ui::ImGuiDialog {
           col.w = alpha;
           ImVec4 nm_col = t.is_remote ? ImVec4(0.60f, 0.88f, 1.0f, alpha)
                                       : ImVec4(0.65f, 0.96f, 0.65f, alpha);
+          if (t.wished) {
+            ImGui::TextColored(ImVec4(1.0f, 0.82f, 0.2f, alpha), "WISHLIST");
+            ImGui::SameLine(0.0f, 6.0f);
+          }
           ImGui::TextColored(nm_col, "%s", t.player.c_str());
           ImGui::SameLine(0.0f, 4.0f);
           ImGui::TextColored(ImVec4(0.8f, 0.8f, 0.8f, alpha), t.is_absorb ? "absorbed" : "pulled");
@@ -2520,6 +2570,7 @@ class ExtrasHudDialog final : public rex::ui::ImGuiDialog {
     harmony::boss_hud::Draw(io);
     harmony::damage_meter::Draw(io);
     harmony::endless::Draw(io);
+    harmony::teammates::Draw(io);
     harmony::map_ping::Draw(io);
     harmony::level_up::Draw(io);
   }
@@ -3083,8 +3134,13 @@ void OnLocalItemObtained(uint32_t global_item_id, uint32_t /*count*/, bool is_ab
                        cur_ch, is_absorb, false);
     }
 
-    if (E().loot_feed_enabled && rarity >= E().loot_feed_min_rarity) {
+    const bool wished = E().wishlist.count(ItemKey(itype, iid)) != 0;
+    if (wished && harmony::testbot::Active()) {
+      REXLOG_INFO("[test] wishlist drop: You got {} (local, {}/9)", item_name, new_cnt);
+    }
+    if (E().loot_feed_enabled && (rarity >= E().loot_feed_min_rarity || wished)) {
       LootToast toast;
+      toast.wished = wished;
       const std::string tag = harmony::netplay::Gamertag();
       toast.player = tag.empty() ? "You" : tag;
       toast.item_name = item_name;
@@ -3148,6 +3204,7 @@ void OnLocalPlayerTick(PPCContext& ctx, uint8_t* base, uint32_t game_player, uin
   const bool in_skl = (opd_cur != 0u && opd_skl != 0u && opd_cur == opd_skl);
   if (auto* gp_pos = mem->TranslateVirtual<const uint8_t*>(game_player + 2260u)) {
     harmony::map_ping::SetLocalState(LoadGuestFloat(gp_pos + 0u), LoadGuestFloat(gp_pos + 4u), in_skl);
+    harmony::teammates::SetLocalState(LoadGuestFloat(gp_pos + 0u), LoadGuestFloat(gp_pos + 4u), in_skl);
   }
 
   // 2. Bonus Water of Life charges (when alive, replenish game_player+2684 up to Host's N charges)
@@ -4244,6 +4301,213 @@ void WarpToBossHotkey() {
 // F6 Tab #1: LootTab (In-Game Drop Table Viewer + Live Co-op Loot Feed)
 // ================================================================================
 
+// ---- Wishlist & farm planner (v3.2, local only) ---------------------------------
+// Items ticked in the Loot viewer's Wish column. The planner ranks where to farm them for one
+// character from the catalog's per-character chest rows (wishlist_core.h); drops of a wished item
+// (yours or a teammate's from the loot feed) always pop up in the feed, marked WISHLIST.
+
+// Highest tier the planner ranks: the tiers this profile can start (or all with the option on).
+int WishlistMaxModeLocked(const ExtrasState& s) {
+  if (s.wishlist_locked_tiers || harmony::mod_tiers::FreePlayUnlockAll()) return 3;
+  if (harmony::mod_tiers::IsLegendUnlocked()) return 3;
+  if (harmony::mod_tiers::IsHardPlusUnlocked()) return 2;
+  if (harmony::mod_tiers::IsHardUnlockedInSave()) return 1;
+  return 0;
+}
+
+// The character the planner and the viewer plan for (the viewer's Character pick).
+int WishlistCharLocked(const ExtrasState& s) {
+  if (s.loot_viewer_char >= 1 && s.loot_viewer_char <= kCharCount) return s.loot_viewer_char;
+  const int live = ReadActiveCharId();
+  return (live >= 1 && live <= kCharCount) ? live : 1;
+}
+
+std::vector<harmony::wishlist::SourceRow> WishlistRowsLocked(const ExtrasState& s, int char_id) {
+  std::vector<harmony::wishlist::SourceRow> rows;
+  for (const auto& d : s.char_drops) {
+    if (d.char_id != char_id) continue;
+    const uint64_t key = ItemKey(d.item_type, d.item_id);
+    if (!s.wishlist.count(key)) continue;
+    rows.push_back({d.chapter, d.mode, d.chest_class, key, d.chests_with_item, d.c_min, d.c_max});
+  }
+  return rows;
+}
+
+std::string FormatSourceShort(const harmony::wishlist::SourceRow& r) {
+  char buf[160];
+  const double per_clear = harmony::wishlist::ExpectedPerRun(r);
+  const double clears = harmony::wishlist::ClearsForOne(per_clear);
+  const std::string chance = (r.c_min == r.c_max)
+                                 ? fmt::format("{:.2f}%", r.c_max / 100.0)
+                                 : fmt::format("{:.2f}-{:.2f}%", r.c_min / 100.0, r.c_max / 100.0);
+  std::snprintf(buf, sizeof(buf), "Ch%d %s, %s chest%s: %s each, about 1 per %.0f clear%s", r.chapter,
+                kTierModeNames[std::clamp(r.mode, 0, 3)], ChestClassName(r.chest_class),
+                r.chests == 1 ? "" : fmt::format(" x{}", r.chests).c_str(), chance.c_str(),
+                std::max(1.0, clears), clears <= 1.0 ? "" : "s");
+  return buf;
+}
+
+// The tick box in the Loot viewer's Wish column. Returns true when the list changed.
+bool WishCell(ExtrasState& s, int item_type, int item_id, int row) {
+  if (item_type <= 1) return false;  // gold
+  const uint64_t key = ItemKey(item_type, item_id);
+  bool on = s.wishlist.count(key) != 0;
+  ImGui::PushID(row);
+  const bool changed = ImGui::Checkbox("##wish", &on);
+  ImGui::PopID();
+  if (ImGui::IsItemHovered()) {
+    ImGui::SetTooltip(on ? "On your wishlist (F6 > Loot > Wishlist & Farm Planner)"
+                         : "Add to your wishlist: the planner shows where to farm it, and the loot\n"
+                           "feed always pops it up, marked WISHLIST, when you or a teammate gets it.");
+  }
+  if (!changed) return false;
+  if (on) {
+    s.wishlist.insert(key);
+  } else {
+    s.wishlist.erase(key);
+  }
+  return true;
+}
+
+void DrawWishlistPlannerLocked() {
+  auto& s = E();
+  char header[96];
+  std::snprintf(header, sizeof(header), "Wishlist & Farm Planner (%zu item%s)###wishlist_hdr",
+                s.wishlist.size(), s.wishlist.size() == 1 ? "" : "s");
+  if (!ImGui::CollapsingHeader(header, s.wishlist.empty() ? 0 : ImGuiTreeNodeFlags_DefaultOpen)) {
+    return;
+  }
+  if (!s.catalog_loaded || s.char_drops.empty()) {
+    ImGui::TextDisabled("Needs the loot catalog (game/assets/data/hrmod/loot_catalog.tsv).");
+    return;
+  }
+  if (s.wishlist.empty()) {
+    ImGui::TextWrapped(
+        "Tick the Wish box next to any item in the Drop Table Viewer below. The planner then shows "
+        "the best chapter, tier and chest to farm each one for your character, ranks the stages "
+        "for your whole list, and the loot feed always pops up a wished item (yours or a "
+        "teammate's) marked WISHLIST.");
+    return;
+  }
+
+  // The catalog lists the unshuffled game: with the Loot Randomizer on, its chests hand out other
+  // items, so the planner would point at the wrong places. Wished drops still pop up in the feed.
+  {
+    int rando_mode = 0;
+    uint32_t rando_seed = 0;
+    harmony::mod_tiers::EffectiveRando(&rando_mode, &rando_seed);
+    if (rando_mode != 0) {
+      ImGui::TextWrapped(
+          "The Loot Randomizer is on, so chests give shuffled items and the farm planner is paused "
+          "(the loot feed still marks wished drops WISHLIST). Turn the randomizer off to plan.");
+      return;
+    }
+  }
+
+  bool dirty = false;
+  if (ImGui::Checkbox("Plan for online co-op##wl", &s.wishlist_online)) dirty = true;
+  if (ImGui::IsItemHovered()) {
+    ImGui::SetTooltip("Online every blue chest gives Water of Life (base game rule), so blue chests\n"
+                      "are left out. Untick to plan solo runs.");
+  }
+  ImGui::SameLine();
+  if (ImGui::Checkbox("Include locked tiers##wl", &s.wishlist_locked_tiers)) dirty = true;
+  if (ImGui::IsItemHovered()) {
+    ImGui::SetTooltip("Also rank Hard / Hard+ / Legend before you have unlocked them\n"
+                      "(a host with the tier can still take you there).");
+  }
+
+  const int char_id = WishlistCharLocked(s);
+  const int max_mode = WishlistMaxModeLocked(s);
+  const auto rows = WishlistRowsLocked(s, char_id);
+  ImGui::TextDisabled("For %s (the Character pick below), chests only, solo luck. Up to %s.",
+                      kCharNames[char_id], kTierModeNames[max_mode]);
+
+  std::set<uint64_t> still_needed;
+  uint64_t remove_key = 0;
+  if (ImGui::BeginTable("##wish_tbl", 4,
+                        ImGuiTableFlags_Borders | ImGuiTableFlags_RowBg | ImGuiTableFlags_Resizable)) {
+    ImGui::TableSetupColumn("Item", ImGuiTableColumnFlags_WidthFixed, 170.0f);
+    ImGui::TableSetupColumn("Owned", ImGuiTableColumnFlags_WidthFixed, 56.0f);
+    ImGui::TableSetupColumn("Best place to farm", ImGuiTableColumnFlags_WidthStretch);
+    ImGui::TableSetupColumn("", ImGuiTableColumnFlags_WidthFixed, 74.0f);
+    ImGui::TableHeadersRow();
+    int row = 0;
+    for (const uint64_t key : s.wishlist) {
+      const int itype = static_cast<int>(key >> 32);
+      const int iid = static_cast<int>(key & 0xFFFFFFFFull);
+      int rarity = 2;
+      const std::string name = LookupItemNameLocked(s, itype, iid, &rarity);
+      const int owned = ReadOwnedCountByGid(ToGlobalItemId(itype, iid));
+      if (owned < 9) still_needed.insert(key);
+      const auto best = harmony::wishlist::BestSources(rows, key, s.wishlist_online, max_mode, 3);
+
+      ImGui::PushID(row++);
+      ImGui::TableNextRow();
+      ImGui::TableNextColumn();
+      ImGui::TextColored(RarityColor(rarity), "%s", name.c_str());
+      ImGui::TableNextColumn();
+      if (owned >= 9) {
+        ImGui::TextColored(ImVec4(0.38f, 0.96f, 0.48f, 1.0f), "9/9 MAX");
+      } else if (owned >= 0) {
+        ImGui::Text("%d/9", owned);
+      } else {
+        ImGui::TextDisabled("--");
+      }
+      ImGui::TableNextColumn();
+      if (best.empty()) {
+        ImGui::TextDisabled("No chest gives %s this item%s", kCharNames[char_id],
+                            max_mode < 3 ? " on the tiers you have" : "");
+        if (ImGui::IsItemHovered()) {
+          ImGui::SetTooltip("Enemy drops aren't planned here. Pick another Character below, tick\n"
+                            "Include locked tiers, or untick Plan for online co-op for solo blue chests.");
+        }
+      } else {
+        ImGui::TextUnformatted(FormatSourceShort(best[0]).c_str());
+        if (best.size() > 1 && ImGui::IsItemHovered()) {
+          std::string tip = "Next best:";
+          for (size_t i = 1; i < best.size(); ++i) tip += "\n" + FormatSourceShort(best[i]);
+          ImGui::SetTooltip("%s", tip.c_str());
+        }
+      }
+      ImGui::TableNextColumn();
+      if (!best.empty() && ImGui::SmallButton("Show")) {
+        s.loot_viewer_follow_stage = false;
+        s.loot_viewer_chapter = best[0].chapter;
+        s.loot_viewer_mode = best[0].mode;
+        s.loot_viewer_class_filter = -1;
+        s.loot_viewer_missing_only = false;  // a 9/9 item would stay hidden
+        std::snprintf(s.loot_viewer_search, sizeof(s.loot_viewer_search), "%s", name.c_str());
+      }
+      ImGui::SameLine(0.0f, 4.0f);
+      if (ImGui::SmallButton("x")) remove_key = key;
+      if (ImGui::IsItemHovered()) ImGui::SetTooltip("Remove from the wishlist");
+      ImGui::PopID();
+    }
+    ImGui::EndTable();
+  }
+  if (remove_key != 0) {
+    s.wishlist.erase(remove_key);
+    dirty = true;
+  }
+
+  const auto stages = harmony::wishlist::RankStages(rows, still_needed, s.wishlist_online, max_mode, 5);
+  if (still_needed.empty()) {
+    ImGui::TextColored(ImVec4(0.38f, 0.96f, 0.48f, 1.0f), "Every wished item is at 9/9.");
+  } else if (stages.empty()) {
+    ImGui::TextDisabled("No stage has a chest with the items you still need for %s.", kCharNames[char_id]);
+  } else {
+    ImGui::TextColored(ImVec4(0.98f, 0.85f, 0.38f, 1.0f), "Best stages for what you still need:");
+    for (size_t i = 0; i < stages.size(); ++i) {
+      const auto& st = stages[i];
+      ImGui::Text("%zu. %s on %s: %.2f wished drops per clear (%d of %zu item%s)", i + 1,
+                  kChapterNames[std::clamp(st.chapter, 0, 11)], kTierModeNames[std::clamp(st.mode, 0, 3)],
+                  st.expected, st.items, still_needed.size(), still_needed.size() == 1 ? "" : "s");
+    }
+  }
+  if (dirty) SaveExtrasConfigLocked(s);
+}
+
 void LootTab::Draw() {
   std::lock_guard lock(E().mutex);
 
@@ -4386,6 +4650,8 @@ void LootTab::Draw() {
     }
   }
 
+  DrawWishlistPlannerLocked();
+
   ImGui::Separator();
 
   // ---- Drop Table Viewer Filters ----
@@ -4480,7 +4746,8 @@ void LootTab::Draw() {
 
   // Drop Table Scroll Region
   const float tbl_h = std::max(180.0f, ImGui::GetContentRegionAvail().y - 6.0f);
-  if (ImGui::BeginTable("##loot_tbl", 4,
+  bool wish_dirty = false;
+  if (ImGui::BeginTable("##loot_tbl", 5,
                         ImGuiTableFlags_Borders | ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY |
                             ImGuiTableFlags_Resizable,
                         ImVec2(0.0f, tbl_h))) {
@@ -4490,6 +4757,7 @@ void LootTab::Draw() {
     ImGui::TableSetupColumn(per_char ? "Chance" : "Base Rate", ImGuiTableColumnFlags_WidthFixed,
                             per_char ? 96.0f : 82.0f);
     ImGui::TableSetupColumn("Owned", ImGuiTableColumnFlags_WidthFixed, 68.0f);
+    ImGui::TableSetupColumn("Wish", ImGuiTableColumnFlags_WidthFixed, 36.0f);
     ImGui::TableHeadersRow();
 
     int shown = 0;
@@ -4548,6 +4816,8 @@ void LootTab::Draw() {
       }
       ImGui::TableNextColumn();
       owned_cell(d.item_type, owned);
+      ImGui::TableNextColumn();
+      if (WishCell(E(), d.item_type, d.item_id, shown)) wish_dirty = true;
       ++shown;
     }
     for (const auto& d : E().drops) {
@@ -4590,6 +4860,8 @@ void LootTab::Draw() {
       } else {
         ImGui::TextDisabled("0/9");
       }
+      ImGui::TableNextColumn();
+      if (WishCell(E(), d.item_type, d.item_id, shown)) wish_dirty = true;
       ++shown;
     }
     if (shown == 0) {
@@ -4601,6 +4873,7 @@ void LootTab::Draw() {
     }
     ImGui::EndTable();
   }
+  if (wish_dirty) SaveExtrasConfigLocked(E());
 }
 
 // ================================================================================
@@ -5489,6 +5762,14 @@ void DrawHudToggles() {
 
   ImGui::Spacing();
   ImGui::TextDisabled("Other");
+  bool mates = harmony::teammates::Enabled();
+  if (ImGui::Checkbox("Teammate arrows##hud", &mates)) {
+    harmony::teammates::SetEnabled(mates);
+    dirty = true;
+  }
+  tip("Co-op: a small arrow at the screen edge for each teammate who is far away in the stage,\n"
+      "with their name and distance; red DOWN when they are a skeleton waiting for a revive.\n"
+      "Your own position is still sent, so teammates keep their arrow to you.");
   if (ImGui::Checkbox("Skeleton self-revive progress##hud", &E().skeleton_revive_hud)) dirty = true;
   tip("Bottom centre while you are a skeleton. Reviving still works when hidden.");
   if (harmony::level_up::DrawSettings()) dirty = true;
@@ -6001,6 +6282,18 @@ void TestPaletteScan(int char_id) {
 void TestAdjustHp(float delta) {
   std::lock_guard lock(E().mutex);
   E().test_hp_delta += delta;
+}
+
+size_t TestSetWish(int item_type, int item_id, bool on) {
+  std::lock_guard lock(E().mutex);
+  const uint64_t key = ItemKey(item_type, item_id);
+  if (on) {
+    E().wishlist.insert(key);
+  } else {
+    E().wishlist.erase(key);
+  }
+  SaveExtrasConfigLocked(E());  // same path as ticking the Wish box in F6 > Loot
+  return E().wishlist.size();
 }
 
 void TestRequestWarp(float x, float y, const std::string& label) {
