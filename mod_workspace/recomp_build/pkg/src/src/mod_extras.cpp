@@ -26,6 +26,7 @@
 #include <fstream>
 #include <map>
 #include <mutex>
+#include <optional>
 #include <sstream>
 #include <string>
 #include <string_view>
@@ -554,7 +555,72 @@ struct SkinPreset {
   uint8_t rgb[16][3];      // [0] unused (transparent)
   int sheet_fx;            // 0 = palette only, else a SheetFx
 };
-enum SheetFx : int { kSheetFxNone = 0, kSheetFxSomaGreenHair = 1 };
+enum SheetFx : int {
+  kSheetFxNone = skin_fx::kNone,
+  kSheetFxSomaGreenHair = skin_fx::kSomaGreenHair,
+  kSheetFxJonathanHair = skin_fx::kJonathanHair,
+  kSheetFxRichterHair = skin_fx::kRichterHair,
+  kSheetFxShanoaHair = skin_fx::kShanoaHair,
+};
+
+// "Separate hair" in the palette editor: characters whose hair shares its shades with another
+// part get a sheet fx that moves the hair onto entries of its own (see skin_fx.h). `entry[k]`
+// starts as (and, for outfits without the split, shows) the color of original entry `from[k]`;
+// entry[0] is the lightest hair shade. Julius and Alucard are left out: their hair is drawn in
+// exactly their coat/cape shades and couldn't be told apart reliably (2026-12-20).
+struct HairSplitUi {
+  int char_id;
+  int fx;
+  int n;
+  uint8_t entry[3];
+  uint8_t from[3];
+  const char* label;
+  const char* merged;  // what gives up its own color to make room
+};
+constexpr HairSplitUi kHairSplitUi[] = {
+    {1, kSheetFxSomaGreenHair, 2, {12, 11, 0}, {2, 5, 0}, "Separate hair from coat",
+     "color 11 (a skin tone) merges into 9 and color 12 (small white highlights) into 2"},
+    {3, kSheetFxJonathanHair, 3, {10, 14, 7}, {10, 9, 8}, "Separate hair from skin",
+     "color 7 (lightest grey) merges into 6 and color 14 (coat highlight) into 13"},
+    {5, kSheetFxRichterHair, 2, {4, 15, 0}, {14, 7, 0}, "Separate hair from tunic",
+     "color 4 (a trouser grey) merges into 3 and color 15 (a rare red) into 13"},
+    {6, kSheetFxShanoaHair, 2, {8, 10, 0}, {12, 11, 0}, "Separate hair from legs",
+     "color 8 (dress highlight) merges into 7 and color 10 (lining orange) into 9"},
+};
+const HairSplitUi* HairSplitForChar(int char_id) {
+  for (const auto& h : kHairSplitUi) {
+    if (h.char_id == char_id) return &h;
+  }
+  return nullptr;
+}
+const HairSplitUi* HairSplitForFx(int fx) {
+  for (const auto& h : kHairSplitUi) {
+    if (h.fx == fx) return &h;
+  }
+  return nullptr;
+}
+uint16_t HairSplitMask(const HairSplitUi& h) {
+  uint16_t m = 0;
+  for (int k = 0; k < h.n; ++k) m = static_cast<uint16_t>(m | (1u << h.entry[k]));
+  return m;
+}
+// True when a and b are the same palette apart from the hair entries (and the outfit slot).
+bool SameOutsideHair(const PaletteSpec& a, const PaletteSpec& b, uint16_t hair_mask) {
+  if (a.theme_id != b.theme_id || a.hue_deg != b.hue_deg || a.sat_pct != b.sat_pct ||
+      a.bri_pct != b.bri_pct || a.tint_pct != b.tint_pct || a.preserve_skin != b.preserve_skin ||
+      a.tint_rgb[0] != b.tint_rgb[0] || a.tint_rgb[1] != b.tint_rgb[1] || a.tint_rgb[2] != b.tint_rgb[2]) {
+    return false;
+  }
+  const uint16_t keep = static_cast<uint16_t>(~hair_mask);
+  if ((a.override_mask & keep) != (b.override_mask & keep) || (a.lock_mask & keep) != (b.lock_mask & keep)) {
+    return false;
+  }
+  for (int i = 0; i < 16; ++i) {
+    if ((hair_mask >> i) & 1u) continue;
+    if (std::memcmp(a.override_rgb[i], b.override_rgb[i], 3) != 0) return false;
+  }
+  return true;
+}
 // Soma entries (from c_soma.col Color 1): 1 outline, 2..8 coat + hair ramp (light -> dark, shared,
 // so hair can't differ from the coat), 9/11/13 skin, 10 coat lining, 12 small highlights,
 // 14 lining + face shadow, 15 shirt.
@@ -778,6 +844,11 @@ struct ExtrasState {
   Clock::time_point disk_save_checked{};
   uint16_t part_sel_mask = 0;          // shades ticked in the editor's "Part" row
   float part_rgb[3] = {0.8f, 0.2f, 0.2f};  // color last picked for the ticked part
+  // The palette as it was before "Separate hair" was ticked, so unticking gives it back exactly.
+  std::array<std::optional<PaletteSpec>, kCharCount + 1> hair_split_undo;
+  // The palette right after the tick: unticking only goes back to hair_split_undo while nothing
+  // but the hair changed since, so later edits to other colors (or a loaded palette) are kept.
+  std::array<std::optional<PaletteSpec>, kCharCount + 1> hair_split_after;
 
   // #9 Skeleton Self-Revive runtime
   bool in_skeleton = false;
@@ -1099,15 +1170,18 @@ constexpr int kCustomThemeId = kThemeCount - 1;  // "Custom (pick any colors)"
 // goes over the existing palette packet, is kept in saved palettes and survives single-color
 // tweaks. Builds without skins ignore entry 0 (it is the transparent color). Only the Custom
 // theme carries one, and only on the character the fx was made for.
-int FxCharId(int fx) { return fx == kSheetFxSomaGreenHair ? 1 : 0; }
+int FxCharId(int fx) {
+  const HairSplitUi* h = HairSplitForFx(fx);
+  return h ? h->char_id : 0;
+}
 
 int SpecSheetFx(int char_id, const PaletteSpec& spec) {
   if (spec.theme_id != kCustomThemeId) return kSheetFxNone;
   const int fx = spec.override_rgb[0][0];
   if (fx == kSheetFxNone || FxCharId(fx) != char_id) return kSheetFxNone;
-  // The retouch gives entries 11 and 12 to the hair: only use it while both are picked colors.
-  constexpr uint16_t kHairEntries = (1u << 11) | (1u << 12);
-  return ((spec.override_mask & kHairEntries) == kHairEntries) ? fx : kSheetFxNone;
+  // The retouch gives the hair entries of its own: only use it while all of them are picked.
+  const uint16_t hair = HairSplitMask(*HairSplitForFx(fx));
+  return ((spec.override_mask & hair) == hair) ? fx : kSheetFxNone;
 }
 
 bool SkinPresetActive(const PaletteSpec& spec, const SkinPreset& sk) {
@@ -2729,13 +2803,13 @@ int IdentifyPlayerCsrCharId(const std::string& path) {
 
 namespace {
 
-// The sheet fx in use for a character: the local player's skin while they play it (or before a
-// character is loaded), else a co-op peer's skin on that character (from their synced palette).
+// The sheet fx in use for a character: the local player's skin/hair split on it, else a co-op
+// peer's on that character (from their synced palette). The game reads every player sheet once,
+// when Single Player opens, before the character is picked, so the local palette counts for every
+// character, not only the one the save had selected (sandbox test 2026-12-20: switching to
+// Richter in the menu left his sheets unsplit).
 int ActiveSheetFxLocked(int char_id) {
-  const int live = ReadActiveCharId();
-  if (live == char_id || live == 0) {
-    if (const int fx = SpecSheetFx(char_id, E().palettes[char_id]); fx != kSheetFxNone) return fx;
-  }
+  if (const int fx = SpecSheetFx(char_id, E().palettes[char_id]); fx != kSheetFxNone) return fx;
   const auto now = Clock::now();
   for (const auto& [vip, rp] : E().remote_palettes) {
     if (rp.char_id != char_id ||
@@ -2821,14 +2895,16 @@ void BuildColBlockLocked(int char_id, int sheet_fx, const uint8_t* pristine, uin
     std::memcpy(out + slot * 64, tmp, 64);
   }
   // The sheets are shared by every player on this character. When they are retouched for a
-  // skin (Soma's hair on entries 11/12), outfits without that skin give the hair their own coat
-  // shades back (12 = light shade 2, 11 = mid shade 5), so they look like vanilla hair.
-  if (sheet_fx == kSheetFxSomaGreenHair) {
+  // hair split (Soma's hair on entries 11/12...), outfits without the split give the hair entries
+  // the shades they came from (Soma: 12 = light coat shade 2, 11 = mid shade 5), so they look
+  // like vanilla hair.
+  if (const HairSplitUi* hs = HairSplitForFx(sheet_fx)) {
     for (int slot = 0; slot < 8; ++slot) {
       if (slot_active[slot] && SpecSheetFx(char_id, slot_specs[slot]) == sheet_fx) continue;
       uint8_t* ptr = out + slot * 64;
-      std::memcpy(ptr + 12 * 4, ptr + 2 * 4, 3);
-      std::memcpy(ptr + 11 * 4, ptr + 5 * 4, 3);
+      for (int k = 0; k < hs->n; ++k) {
+        if (hs->entry[k] != hs->from[k]) std::memcpy(ptr + hs->entry[k] * 4, ptr + hs->from[k] * 4, 3);
+      }
     }
   }
 }
@@ -4953,7 +5029,11 @@ void BuildsTab::Draw() {
           SpritePreview fxp = E().sprites[cid];
           std::array<uint8_t, skin_fx::kDim * skin_fx::kDim> tmp{};
           std::copy(fxp.idx.begin(), fxp.idx.end(), tmp.begin());
-          if (sfx == kSheetFxSomaGreenHair) skin_fx::detail::SomaGreenHair(tmp);
+          if (sfx == kSheetFxSomaGreenHair) {
+            skin_fx::detail::SomaGreenHair(tmp);
+          } else if (const skin_fx::HairSplit* hsp = skin_fx::FindHairSplit(sfx)) {
+            skin_fx::detail::ApplyHairSplit(*hsp, tmp);
+          }
           std::copy(tmp.begin(), tmp.end(), fxp.idx.begin());
           E().sprites_fx[cid] = std::move(fxp);
           E().sprites_fx_id[cid] = sfx;
@@ -5019,6 +5099,97 @@ void BuildsTab::Draw() {
         ImGui::EndGroup();
       } else {
         ImGui::TextDisabled("(Sprite preview unavailable for %s - is its DLC installed?)", kCharNames[cid]);
+      }
+
+      // ---- Split shared colors: hair that shares its shades with another part gets its own ----
+      // The hair split (a sheet fx, see kHairSplitUi / skin_fx.h) moves the hair onto entries of
+      // its own as the sprites load, merging two near-identical shades elsewhere to make room.
+      if (const HairSplitUi* hs = HairSplitForChar(cid)) {
+        ImGui::Spacing();
+        const uint16_t hair_mask = HairSplitMask(*hs);
+        bool split = SpecSheetFx(cid, spec) == hs->fx;
+        if (ImGui::Checkbox(hs->label, &split)) {
+          if (split) {
+            E().hair_split_undo[cid] = spec;
+            if (spec.theme_id != kCustomThemeId) {
+              // Keep the current look: bake every shown color in before switching to Custom.
+              for (int i = 1; i < 16; ++i) {
+                if ((spec.lock_mask >> i) & 1u) continue;
+                for (int c = 0; c < 3; ++c) spec.override_rgb[i][c] = custom64[i * 4 + c];
+                spec.override_mask |= static_cast<uint16_t>(1u << i);
+              }
+              spec.theme_id = kCustomThemeId;
+            }
+            // The hair starts as it looks now: each hair entry takes its source shade's color.
+            uint8_t start[3][3];
+            for (int k = 0; k < hs->n; ++k) {
+              for (int c = 0; c < 3; ++c) start[k][c] = custom64[hs->from[k] * 4 + c];
+            }
+            for (int k = 0; k < hs->n; ++k) {
+              for (int c = 0; c < 3; ++c) spec.override_rgb[hs->entry[k]][c] = start[k][c];
+            }
+            spec.override_mask |= hair_mask;
+            spec.lock_mask &= static_cast<uint16_t>(~hair_mask);
+            spec.override_rgb[0][0] = static_cast<uint8_t>(hs->fx);
+            E().hair_split_after[cid] = spec;
+          } else if (auto& undo = E().hair_split_undo[cid];
+                     undo && undo->override_rgb[0][0] != hs->fx && E().hair_split_after[cid] &&
+                     SameOutsideHair(spec, *E().hair_split_after[cid], hair_mask)) {
+            // Back to the palette from before the tick (theme, picks and slot), so a vanilla
+            // character goes back to vanilla. Only while nothing but the hair changed since the tick;
+            // otherwise the else branch just takes the split out and keeps the other edits.
+            const int slot = spec.target_slot;
+            spec = *undo;
+            spec.target_slot = slot;
+            undo.reset();
+            E().hair_split_after[cid].reset();
+          } else {
+            E().hair_split_undo[cid].reset();
+            E().hair_split_after[cid].reset();
+            spec.override_rgb[0][0] = kSheetFxNone;
+            spec.override_mask &= static_cast<uint16_t>(~hair_mask);
+          }
+          dirty = true;
+          should_bcast = true;
+        }
+        if (ImGui::IsItemHovered()) {
+          char shades[32] = {};
+          size_t at = 0;
+          for (int k = 0; k < hs->n && at + 4 < sizeof(shades); ++k) {
+            at += std::snprintf(shades + at, sizeof(shades) - at, k ? (k + 1 == hs->n ? " and %d" : ", %d") : "%d", hs->entry[k]);
+          }
+          ImGui::SetTooltip(
+              "%s's hair shares colors with another part. This moves the hair onto colors %s\n"
+              "so you can color it on its own. To make room, %s.\n"
+              "The sprites change from the next stage you start from the menu (an F5 restart keeps\n"
+              "the old ones). In some moves a few hair pixels may keep the old colors.\n"
+              "Teammates on this build see it too.",
+              kCharNames[cid], shades, hs->merged);
+        }
+        if (split) {
+          ImGui::SameLine(0.0f, 16.0f);
+          // One pick colors every hair shade: the lightest gets it exactly, the others keep their
+          // original brightness relative to it, so the hair keeps its shading.
+          const uint8_t e0 = hs->entry[0];
+          float hair[3] = {spec.override_rgb[e0][0] / 31.0f, spec.override_rgb[e0][1] / 31.0f, spec.override_rgb[e0][2] / 31.0f};
+          if (ImGui::ColorEdit3("Hair color", hair, ImGuiColorEditFlags_NoInputs | ImGuiColorEditFlags_NoOptions)) {
+            float h = 0.0f, sat = 0.0f, v = 0.0f;
+            RgbToHsv(hair[0], hair[1], hair[2], &h, &sat, &v);
+            auto bright = [&](int e) { return std::max({orig64[e * 4], orig64[e * 4 + 1], orig64[e * 4 + 2]}) / 31.0f; };
+            const float v0 = std::max(bright(hs->from[0]), 1.0f / 31.0f);
+            for (int k = 0; k < hs->n; ++k) {
+              float rgb[3] = {hair[0], hair[1], hair[2]};
+              if (k > 0) HsvToRgb(h, sat, std::clamp(v * bright(hs->from[k]) / v0, 0.0f, 1.0f), &rgb[0], &rgb[1], &rgb[2]);
+              for (int c = 0; c < 3; ++c) {
+                spec.override_rgb[hs->entry[k]][c] = static_cast<uint8_t>(std::clamp(static_cast<int>(std::lround(rgb[c] * 31.0f)), 0, 31));
+              }
+            }
+            dirty = true;
+          }
+          if (ImGui::IsItemHovered() || ImGui::IsItemActive()) hover_mask = hair_mask;
+          ImGui::SameLine();
+          ImGui::TextDisabled("(or pick the hair shades one by one below)");
+        }
       }
 
       // ---- Per-color editor: exact picks + keep-original locks ----

@@ -5,6 +5,7 @@ skin can be previewed (and checked against the C++ with --hash) without launchin
 
   python mod_workspace/tools/skin_sheet_fx.py soma-green-hair --png out.png [--target sandbox]
   python mod_workspace/tools/skin_sheet_fx.py soma-green-hair --hash      # per-sheet FNV-1a
+  python mod_workspace/tools/skin_sheet_fx.py jonathan-hair --hash        # also richter-hair, shanoa-hair
 The C++ side: tools/tests/skin_fx_test.cpp prints the same hashes. Output is game art: never commit.
 """
 from __future__ import annotations
@@ -23,7 +24,19 @@ DIM = 128
 DIO_GREEN = [(0, 0, 0), (3, 3, 3), (31, 25, 8), (29, 19, 4), (23, 13, 2), (11, 10, 10), (8, 7, 8),
              (5, 5, 6), (3, 3, 4), (30, 27, 24), (9, 6, 3), (7, 16, 5), (14, 25, 9), (22, 17, 15),
              (6, 4, 2), (7, 7, 8)]
-FX = {"soma-green-hair": (1, DIO_GREEN)}
+# Hair splits (skin_fx.h kHairSplits): fx name -> (char id, fx id). Previews show the hair magenta.
+HAIR_SPLITS = {
+    "jonathan-hair": dict(cid=3, fx=2, face={11}, src={8, 9, 10}, excl_hair={10}, excl_other={11}, anchor=1,
+                          score={10}, r2=144, below=99, hair_to={8: 7, 9: 14}, other_to={7: 6, 14: 13},
+                          piece_px=300, piece_score=2),
+    "richter-hair": dict(cid=5, fx=3, face={9, 10, 11, 12}, src={6, 7, 14}, excl_hair=None, excl_other=None,
+                         anchor=0, score=set(), r2=64, below=1, hair_to={6: 4, 7: 15, 14: 4},
+                         other_to={4: 3, 15: 13}, piece_px=0, piece_score=0),
+    "shanoa-hair": dict(cid=6, fx=4, face={14, 15}, src={11, 12, 13}, excl_hair=None, excl_other=None,
+                        anchor=0, score=set(), r2=400, below=6, hair_to={11: 10, 12: 8, 13: 8},
+                        other_to={10: 9, 8: 7}, piece_px=0, piece_score=0),
+}
+FX = {"soma-green-hair": (1, DIO_GREEN), **{k: (v["cid"], None) for k, v in HAIR_SPLITS.items()}}
 
 
 def components(idx, pred):
@@ -89,6 +102,109 @@ def soma_green_hair(idx):
     return out
 
 
+def nearest_label(idx, a, b, shared):
+    """Shared pixels take the label (1 = a, 2 = b) of the nearest a/b pixel (8-neighbour BFS)."""
+    from collections import deque
+    lab = [0] * (DIM * DIM)
+    dist = [1 << 30] * (DIM * DIM)
+    q = deque()
+    for i, v in enumerate(idx):
+        if v in a:
+            lab[i], dist[i] = 1, 0
+            q.append(i)
+        elif v in b:
+            lab[i], dist[i] = 2, 0
+            q.append(i)
+    while q:
+        p = q.popleft()
+        x, y = p % DIM, p // DIM
+        for dy in (-1, 0, 1):
+            for dx in (-1, 0, 1):
+                nx, ny = x + dx, y + dy
+                if 0 <= nx < DIM and 0 <= ny < DIM:
+                    r = ny * DIM + nx
+                    if idx[r] in shared and dist[r] > dist[p] + 1:
+                        dist[r] = dist[p] + 1
+                        lab[r] = lab[p]
+                        q.append(r)
+    return lab
+
+
+def hair_split_mask(idx, h):
+    figs = components(idx, lambda v: v != 0)
+    fig_of = [-1] * (DIM * DIM)
+    fig_any = [-1] * (DIM * DIM)  # every blob, also the small ones
+    for f, c in enumerate(figs):
+        for p in c:
+            fig_any[p] = f
+            if len(c) >= 150:
+                fig_of[p] = f
+    score_px = [i for i, v in enumerate(idx) if v in h["score"]] if h["anchor"] == 1 else []
+    anchor = {}  # fig -> (x, y, key)
+    # Anchor 1 + piece_px: a blob under piece_px pixels is a loose body part (frames like the
+    # double-jump somersault draw the head as its own piece, sometimes two heads in one blob), so
+    # every face cluster in it with >= piece_score score pixels within sqrt(r2) anchors hair too.
+    # A piece under 150 px with no face pixel, >= piece_score score pixels and at least half its
+    # pixels in hair shades is the back of the head: all its hair-side shades are hair.
+    pieces = {}  # fig -> [(x, y)]
+    for c in components(idx, lambda v: v in h["face"]):
+        if h["anchor"] == 1 and h["piece_px"] and len(figs[fig_any[c[0]]]) < h["piece_px"]:
+            fa = fig_any[c[0]]
+            cx = sum(p % DIM for p in c) / len(c)
+            cy = sum(p // DIM for p in c) / len(c)
+            sc = sum(1 for i in score_px if fig_any[i] == fa and (i % DIM - cx) ** 2 + (i // DIM - cy) ** 2 <= h["r2"])
+            if sc >= h["piece_score"]:
+                pieces.setdefault(fa, []).append((cx, cy))
+        f = fig_of[c[0]]
+        if f < 0:
+            continue
+        if h["anchor"] == 0:
+            if len(c) < 3:
+                continue
+            my = min(p // DIM for p in c)
+            if f in anchor and my >= anchor[f][2]:
+                continue
+            xs = [p % DIM for p in c if p // DIM <= my + 3]
+            anchor[f] = (sum(xs) / len(xs), my + 2, my)
+        else:
+            cx = sum(p % DIM for p in c) / len(c)
+            cy = sum(p // DIM for p in c) / len(c)
+            sc = sum(1 for i in score_px if fig_of[i] == f and (i % DIM - cx) ** 2 + (i // DIM - cy) ** 2 <= h["r2"])
+            if f in anchor and sc <= anchor[f][2]:
+                continue
+            anchor[f] = (cx, cy, sc)
+    base = nearest_label(idx, h["excl_hair"], h["excl_other"], h["src"]) if h["excl_hair"] else None
+    back = set()
+    if h["anchor"] == 1 and h["piece_px"] and base is not None:
+        for f, c in enumerate(figs):
+            if (len(c) < 150 and not any(idx[p] in h["face"] for p in c)
+                    and sum(1 for p in c if idx[p] in h["score"]) >= h["piece_score"]
+                    and 2 * sum(1 for p in c if idx[p] in h["src"]) >= len(c)):
+                back.add(f)
+    mask = [0] * (DIM * DIM)
+    for i, v in enumerate(idx):
+        if v not in h["src"]:
+            continue
+        if base is not None and base[i] != 1:
+            continue
+        if fig_any[i] in back:
+            mask[i] = 1
+            continue
+        f = fig_of[i]
+        pts = list(pieces.get(fig_any[i], []))
+        if f >= 0 and f in anchor:
+            pts.append(anchor[f][:2])
+        if any((i % DIM - ax) ** 2 + (i // DIM - ay) ** 2 <= h["r2"] and i // DIM <= ay + h["below"]
+               for ax, ay in pts):
+            mask[i] = 1
+    return mask
+
+
+def hair_split(idx, h):
+    mask = hair_split_mask(idx, h)
+    return bytearray((h["hair_to"].get(v, v) if mask[i] else h["other_to"].get(v, v)) for i, v in enumerate(idx))
+
+
 def fnv1a(data: bytes) -> int:
     h = 0xCBF29CE484222325
     for b in data:
@@ -114,13 +230,20 @@ def main() -> int:
     results = []
     for s in sheets:
         raw = s.read_bytes()
-        new = soma_green_hair(skin_tool.csr_to_idx(raw))
+        idx = skin_tool.csr_to_idx(raw)
+        new = hair_split(idx, HAIR_SPLITS[args.fx]) if args.fx in HAIR_SPLITS else soma_green_hair(idx)
         data = skin_tool.idx_to_csr(raw, new)
         results.append((s.name, new))
         if args.hash:
             print(f"{s.name} {fnv1a(data):016x}")
     if args.png:
-        pal = [(r * 255 // 31, g * 255 // 31, b * 255 // 31) for r, g, b in pal5]
+        if pal5 is None:  # hair split: grey by index, the hair's entries green
+            h = HAIR_SPLITS[args.fx]
+            pal = [(40 + i * 12,) * 3 for i in range(16)]
+            for e in set(h["hair_to"].values()) | (h["excl_hair"] or set()):
+                pal[e] = (0, 255, 0)
+        else:
+            pal = [(r * 255 // 31, g * 255 // 31, b * 255 // 31) for r, g, b in pal5]
         pal[0] = skin_tool.KEY_RGB
         cols = 8
         w, h = cols * DIM, ((len(results) + cols - 1) // cols) * DIM

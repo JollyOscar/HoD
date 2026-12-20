@@ -14,6 +14,8 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <deque>
+#include <utility>
 #include <vector>
 
 namespace harmony::skin_fx {
@@ -23,7 +25,72 @@ constexpr size_t kCsrHeader = 560;
 constexpr size_t kCsrPixelBytes = kDim * kDim / 2;
 constexpr size_t kCsrFileSize = kCsrHeader + kCsrPixelBytes;
 
-enum Fx : int { kNone = 0, kSomaGreenHair = 1 };
+// Hair splits: the hair moves onto entries of its own so it can be recolored apart from the part
+// it shares shades with. kSomaGreenHair is Soma's (also used by the Yuki Terumi skin).
+enum Fx : int { kNone = 0, kSomaGreenHair = 1, kJonathanHair = 2, kRichterHair = 3, kShanoaHair = 4 };
+
+// A generic hair split. Per figure (8-connected blob of >= 150 px), an anchor is taken from the
+// face entries; hair = `hair_src` pixels within sqrt(r2) px of it and no more than `below` rows
+// under it. Hair pixels are renumbered by hair_to (0 = keep), all other pixels by other_to (which
+// merges two near-identical shades to free the entries the hair now uses).
+struct HairSplit {
+  int fx;
+  int char_id;
+  uint16_t face;        // entries of the face (anchor)
+  uint16_t hair_src;    // entries the hair is drawn with
+  uint16_t excl_hair;   // optional: entries only the hair uses ...
+  uint16_t excl_other;  // ... and only the other part uses; shared pixels go to the nearer one
+  // 0: centre of the face cluster that starts highest, at its top rows (a face over a bare chest).
+  // 1: centre of the face cluster with the most `score` pixels within sqrt(r2) (skips raised fists).
+  int anchor;
+  uint16_t score;
+  int r2;
+  int below;
+  // Anchor 1 only: a blob under piece_px pixels is a loose body part (the double-jump somersault
+  // draws the head as its own piece, sometimes two heads in one blob), so every face cluster in it
+  // with >= piece_score score pixels within sqrt(r2) anchors hair too. A piece under 150 px with
+  // no face pixel, >= piece_score score pixels and at least half its pixels in hair_src is the back
+  // of the head: all its hair-side shades are hair. 0 = off.
+  int piece_px;
+  int piece_score;
+  uint8_t hair_to[16];
+  uint8_t other_to[16];
+  // The entries the hair ends up on, each with the original entry whose color it starts from
+  // (and keeps for outfits that don't use the split). Up to 3, 0 = unused.
+  uint8_t hair_entry[3];
+  uint8_t hair_from[3];
+};
+
+// Mapped from every sprite sheet of each character (2026-12-20): see tools/skin_sheet_fx.py.
+constexpr HairSplit kHairSplits[] = {
+    // Jonathan: hair and skin share 8/9 (10 = hair only, 11 = skin only). 7 -> 6 and 14 -> 13 free
+    // two entries: hair 8 -> 7, hair 9 -> 14.
+    {kJonathanHair, 3, 1u << 11, (1u << 8) | (1u << 9) | (1u << 10), 1u << 10, 1u << 11, 1, 1u << 10, 144, 99,
+     300, 2,
+     {0, 0, 0, 0, 0, 0, 0, 0, 7, 14, 0, 0, 0, 0, 0, 0},
+     {0, 0, 0, 0, 0, 0, 0, 6, 0, 0, 0, 0, 0, 0, 13, 0},
+     {7, 14, 10}, {8, 9, 10}},
+    // Richter: hair is the tunic's dark navy 7 with 6/14 highlights. 15 -> 13 and 4 -> 3 free two
+    // entries: hair 7 -> 15, hair 6/14 -> 4.
+    {kRichterHair, 5, (1u << 9) | (1u << 10) | (1u << 11) | (1u << 12), (1u << 6) | (1u << 7) | (1u << 14), 0, 0,
+     0, 0, 64, 1, 0, 0,
+     {0, 0, 0, 0, 0, 0, 4, 15, 0, 0, 0, 0, 0, 0, 4, 0},
+     {0, 0, 0, 0, 3, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 13},
+     {15, 4, 0}, {7, 14, 0}},
+    // Shanoa: hair and legs share 11/12/13. 10 -> 9 and 8 -> 7 free two entries: hair 11 -> 10,
+    // hair 12/13 -> 8.
+    {kShanoaHair, 6, (1u << 14) | (1u << 15), (1u << 11) | (1u << 12) | (1u << 13), 0, 0, 0, 0, 400, 6, 0, 0,
+     {0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 10, 8, 8, 0, 0},
+     {0, 0, 0, 0, 0, 0, 0, 0, 7, 0, 9, 0, 0, 0, 0, 0},
+     {10, 8, 0}, {11, 12, 0}},
+};
+
+inline const HairSplit* FindHairSplit(int fx) {
+  for (const auto& h : kHairSplits) {
+    if (h.fx == fx) return &h;
+  }
+  return nullptr;
+}
 
 namespace detail {
 
@@ -116,6 +183,163 @@ inline void SomaGreenHair(std::array<uint8_t, kDim * kDim>& idx) {
   }
 }
 
+// Shared pixels (in `shared`) take the label of the nearest pixel of `a` (1) or `b` (2), by an
+// 8-neighbour breadth-first walk through shared pixels; a/b pixels themselves get their label.
+inline std::vector<uint8_t> NearestLabel(const std::array<uint8_t, kDim * kDim>& idx, uint16_t a,
+                                         uint16_t b, uint16_t shared) {
+  std::vector<uint8_t> lab(kDim * kDim, 0);
+  std::vector<int> dist(kDim * kDim, 1 << 30);
+  std::deque<int> q;
+  for (int i = 0; i < kDim * kDim; ++i) {
+    if ((a >> idx[i]) & 1u) {
+      lab[i] = 1;
+      dist[i] = 0;
+      q.push_back(i);
+    } else if ((b >> idx[i]) & 1u) {
+      lab[i] = 2;
+      dist[i] = 0;
+      q.push_back(i);
+    }
+  }
+  while (!q.empty()) {
+    const int p = q.front();
+    q.pop_front();
+    const int x = p % kDim, y = p / kDim;
+    for (int dy = -1; dy <= 1; ++dy) {
+      for (int dx = -1; dx <= 1; ++dx) {
+        const int nx = x + dx, ny = y + dy;
+        if (nx < 0 || ny < 0 || nx >= kDim || ny >= kDim) continue;
+        const int r = ny * kDim + nx;
+        if (((shared >> idx[r]) & 1u) && dist[r] > dist[p] + 1) {
+          dist[r] = dist[p] + 1;
+          lab[r] = lab[p];
+          q.push_back(r);
+        }
+      }
+    }
+  }
+  return lab;
+}
+
+inline void ApplyHairSplit(const HairSplit& h, std::array<uint8_t, kDim * kDim>& idx) {
+  const auto figs = Components(idx, [](uint8_t v) { return v != 0; });
+  std::vector<int> fig_of(kDim * kDim, -1);
+  std::vector<int> fig_any(kDim * kDim, -1);  // every blob, also the small ones
+  for (size_t f = 0; f < figs.size(); ++f) {
+    for (int p : figs[f]) {
+      fig_any[p] = static_cast<int>(f);
+      if (figs[f].size() >= 150) fig_of[p] = static_cast<int>(f);
+    }
+  }
+  // Anchor per figure (see HairSplit::anchor), plus head-piece anchors (HairSplit::piece_px).
+  std::vector<int> best_key(figs.size(), 0);
+  std::vector<double> ax(figs.size(), 0.0), ay(figs.size(), 0.0);
+  std::vector<uint8_t> has(figs.size(), 0);
+  std::vector<int> score_px;
+  if (h.anchor == 1) {
+    for (int i = 0; i < kDim * kDim; ++i) {
+      if ((h.score >> idx[i]) & 1u) score_px.push_back(i);
+    }
+  }
+  const auto faces = Components(idx, [&](uint8_t v) { return ((h.face >> v) & 1u) != 0; });
+  std::vector<std::vector<std::pair<double, double>>> pieces(figs.size());
+  for (const auto& c : faces) {
+    if (h.anchor == 1 && h.piece_px > 0 &&
+        figs[fig_any[c.front()]].size() < static_cast<size_t>(h.piece_px)) {
+      const int fa = fig_any[c.front()];
+      double sx = 0.0, sy = 0.0;
+      for (int p : c) {
+        sx += p % kDim;
+        sy += p / kDim;
+      }
+      const double cx = sx / static_cast<double>(c.size()), cy = sy / static_cast<double>(c.size());
+      int sc = 0;
+      for (int i : score_px) {
+        if (fig_any[i] != fa) continue;
+        const double ddx = i % kDim - cx, ddy = i / kDim - cy;
+        if (ddx * ddx + ddy * ddy <= h.r2) ++sc;
+      }
+      if (sc >= h.piece_score) pieces[fa].emplace_back(cx, cy);
+    }
+    const int f = fig_of[c.front()];
+    if (f < 0) continue;
+    if (h.anchor == 0) {
+      if (c.size() < 3) continue;
+      int my = kDim;
+      for (int p : c) my = std::min(my, p / kDim);
+      if (has[f] && my >= best_key[f]) continue;
+      double sx = 0.0;
+      int n = 0;
+      for (int p : c) {
+        if (p / kDim <= my + 3) {
+          sx += p % kDim;
+          ++n;
+        }
+      }
+      has[f] = 1;
+      best_key[f] = my;
+      ax[f] = sx / n;
+      ay[f] = my + 2;
+    } else {
+      double sx = 0.0, sy = 0.0;
+      for (int p : c) {
+        sx += p % kDim;
+        sy += p / kDim;
+      }
+      const double cx = sx / static_cast<double>(c.size()), cy = sy / static_cast<double>(c.size());
+      int sc = 0;
+      for (int i : score_px) {
+        if (fig_of[i] != f) continue;
+        const double ddx = i % kDim - cx, ddy = i / kDim - cy;
+        if (ddx * ddx + ddy * ddy <= h.r2) ++sc;
+      }
+      if (has[f] && sc <= best_key[f]) continue;
+      has[f] = 1;
+      best_key[f] = sc;
+      ax[f] = cx;
+      ay[f] = cy;
+    }
+  }
+  std::vector<uint8_t> base;
+  if (h.excl_hair) base = NearestLabel(idx, h.excl_hair, h.excl_other, h.hair_src);
+  std::vector<uint8_t> back(figs.size(), 0);
+  if (h.anchor == 1 && h.piece_px > 0 && h.excl_hair) {
+    for (size_t f = 0; f < figs.size(); ++f) {
+      if (figs[f].size() >= 150) continue;
+      int n_face = 0, n_score = 0, n_src = 0;
+      for (int p : figs[f]) {
+        n_face += (h.face >> idx[p]) & 1u;
+        n_score += (h.score >> idx[p]) & 1u;
+        n_src += (h.hair_src >> idx[p]) & 1u;
+      }
+      back[f] = n_face == 0 && n_score >= h.piece_score && 2 * n_src >= static_cast<int>(figs[f].size());
+    }
+  }
+  for (int i = 0; i < kDim * kDim; ++i) {
+    uint8_t& v = idx[i];
+    bool hair = false;
+    if ((h.hair_src >> v) & 1u) {
+      const int f = fig_of[i];
+      const bool cand = h.excl_hair ? base[i] == 1 : true;
+      auto within = [&](double x0, double y0) {
+        const double ddx = i % kDim - x0, ddy = i / kDim - y0;
+        return ddx * ddx + ddy * ddy <= h.r2 && i / kDim <= y0 + h.below;
+      };
+      if (cand && back[fig_any[i]]) {
+        hair = true;
+      } else if (cand) {
+        for (const auto& [px, py] : pieces[fig_any[i]]) hair = hair || within(px, py);
+        if (f >= 0 && has[f]) hair = hair || within(ax[f], ay[f]);
+      }
+    }
+    if (hair) {
+      if (h.hair_to[v]) v = h.hair_to[v];
+    } else if (h.other_to[v]) {
+      v = h.other_to[v];
+    }
+  }
+}
+
 }  // namespace detail
 
 // Applies `fx` to a sheet's 8192 pixel bytes in place.
@@ -128,7 +352,12 @@ inline void ApplyToPixels(int fx, uint8_t* px) {
   }
   switch (fx) {
     case kSomaGreenHair: detail::SomaGreenHair(idx); break;
-    default: return;
+    default:
+      if (const HairSplit* h = FindHairSplit(fx)) {
+        detail::ApplyHairSplit(*h, idx);
+        break;
+      }
+      return;
   }
   for (size_t i = 0; i < kCsrPixelBytes; ++i) {
     px[i] = static_cast<uint8_t>(((idx[2 * i] & 15u) << 4) | (idx[2 * i + 1] & 15u));
