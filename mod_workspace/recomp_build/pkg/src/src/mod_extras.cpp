@@ -564,8 +564,8 @@ constexpr SkinPreset kSkinPresets[] = {
       {5, 5, 6}, {3, 3, 4}, {30, 27, 24}, {9, 6, 3}, {27, 22, 18}, {20, 29, 28}, {22, 17, 15},
       {6, 4, 2}, {7, 7, 8}},
      kSheetFxNone},
-    {1, "Dio (green hair)",
-     "Dio with Terumi's green hair. Soma's hair pixels are recolored as the sprites load, so\n"
+    {1, "Yuki Terumi",
+     "Dio's colors with Terumi's green hair. Soma's hair is recolored as his sprites load, so\n"
      "the change shows from the next stage you load; teammates on this build see it too.",
      {{0, 0, 0}, {3, 3, 3}, {31, 25, 8}, {29, 19, 4}, {23, 13, 2}, {11, 10, 10}, {8, 7, 8},
       {5, 5, 6}, {3, 3, 4}, {30, 27, 24}, {9, 6, 3}, {7, 16, 5}, {14, 25, 9}, {22, 17, 15},
@@ -4289,39 +4289,49 @@ void BuildsTab::Draw() {
 
       // ---- Skins: ready-made exact palettes for this character ----
       if (ImGui::CollapsingHeader("Skins##pal_skins", ImGuiTreeNodeFlags_DefaultOpen)) {
+        const SkinPreset* active = MatchSkinPreset(cid, spec);
         int shown = 0;
-        bool any_active = false;
         for (const auto& sk : kSkinPresets) {
-          if (sk.char_id == cid && SkinPresetActive(spec, sk)) any_active = true;
+          if (sk.char_id == cid) ++shown;
         }
-        if (ImGui::RadioButton("None##skin_none", spec.theme_id == 0)) {
-          if (spec.theme_id != 0) {
+        const char* preview = active                 ? active->name
+                              : (spec.theme_id == 0) ? "None"
+                                                     : "Your own colors";
+        ImGui::SetNextItemWidth(260.0f);
+        if (shown == 0) ImGui::BeginDisabled();
+        if (ImGui::BeginCombo("Skin##pal_skin", preview)) {
+          if (ImGui::Selectable("None##skin_none", spec.theme_id == 0) && spec.theme_id != 0) {
             const int slot = spec.target_slot;
             spec = PaletteSpec{};
             spec.target_slot = slot;
             dirty = true;
             should_bcast = true;
           }
-        }
-        if (ImGui::IsItemHovered()) ImGui::SetTooltip("Vanilla colors.");
-        for (const auto& sk : kSkinPresets) {
-          if (sk.char_id != cid) continue;
-          ++shown;
-          ImGui::PushID(sk.name);
-          if (ImGui::RadioButton(sk.name, SkinPresetActive(spec, sk))) {
-            ApplySkinPreset(spec, sk);
-            dirty = true;
-            should_bcast = true;
+          if (ImGui::IsItemHovered()) ImGui::SetTooltip("Vanilla colors.");
+          for (const auto& sk : kSkinPresets) {
+            if (sk.char_id != cid) continue;
+            ImGui::PushID(sk.name);
+            const bool sel = (active == &sk);
+            if (ImGui::Selectable(sk.name, sel) && !sel) {
+              ApplySkinPreset(spec, sk);
+              dirty = true;
+              should_bcast = true;
+            }
+            if (sel) ImGui::SetItemDefaultFocus();
+            if (ImGui::IsItemHovered() && sk.note && *sk.note) ImGui::SetTooltip("%s", sk.note);
+            ImGui::PopID();
           }
-          if (ImGui::IsItemHovered() && sk.note && *sk.note) ImGui::SetTooltip("%s", sk.note);
-          ImGui::PopID();
+          ImGui::EndCombo();
+        }
+        if (shown == 0) ImGui::EndDisabled();
+        if (active && active->note && *active->note && ImGui::IsItemHovered()) {
+          ImGui::SetTooltip("%s", active->note);
         }
         if (shown == 0) {
           ImGui::TextDisabled("No skins for %s yet.", kCharNames[cid]);
-        } else if (spec.theme_id != 0 && !any_active) {
-          ImGui::TextDisabled("Your own colors are active (pick a skin to replace them).");
+        } else {
+          ImGui::TextDisabled("A skin fills in every color exactly; tweak single colors below.");
         }
-        ImGui::TextDisabled("A skin fills in every color exactly; tweak single colors below.");
         ImGui::Separator();
       }
 
