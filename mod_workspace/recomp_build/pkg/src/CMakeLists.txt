@@ -33,6 +33,7 @@ set(HARMONYRECOMP_SOURCES
     src/map_ping.cpp
     src/pity.cpp
     src/enemy_speed.cpp
+    src/randomizer.cpp
     src/mod_extras.cpp
     src/run_stats.cpp
     src/testbot.cpp

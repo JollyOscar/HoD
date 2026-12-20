@@ -47,6 +47,7 @@
 #include "mod_extras.h"
 #include "run_stats.h"
 #include "mod_tiers.h"
+#include "randomizer.h"
 #include "stage_flow.h"
 #include "testbot.h"
 #include "saves.h"
@@ -103,6 +104,7 @@ class HarmonyrecompApp : public rex::ReXApp {
     harmony::stage_flow::Init(paths.user_data_root);
     harmony::jukebox::Init(paths.user_data_root, rex::filesystem::GetExecutableFolder());
     harmony::extras::Init(paths.user_data_root, paths.game_data_root);
+    harmony::rando::Init(paths.user_data_root, paths.game_data_root);
     harmony::run_stats::Init(paths.user_data_root);
   }
 
@@ -151,6 +153,7 @@ class HarmonyrecompApp : public rex::ReXApp {
     harmony::InstallControllerRemap(runtime());
     harmony::mod_tiers::LogStatus();
     harmony::extras::LogStatus();
+    harmony::rando::LogStatus();
     // Other players must run the same game + expansion mod version; DLC differences
     // are only pointed out (see netplay/lobby.cpp).
     harmony::netplay::SetBuildInfo(title_update_ ? "2.04-ExMod3.0.14" : "1.04-ExMod3.0.14",

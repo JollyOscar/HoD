@@ -4659,6 +4659,12 @@ std::string TestDescribeItem(uint32_t global_item_id) {
          LookupItemNameLocked(E(), itype, iid, nullptr);
 }
 
+uint32_t ItemGlobalId(int item_type, int local_id) { return ToGlobalItemId(item_type, local_id); }
+
+std::pair<int, int> ItemFromGlobalId(uint32_t global_item_id) {
+  return FromGlobalItemId(global_item_id);
+}
+
 bool TestLocalPlayerPos(float* x, float* y) {
   const int64_t at = g_test_pos_at.load(std::memory_order_relaxed);
   if (at == 0) return false;

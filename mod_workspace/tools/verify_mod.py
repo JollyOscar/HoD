@@ -496,6 +496,42 @@ def verify_enemies():
     print(f"[PASS] All 6 EnemyParam tables byte-identical to vanilla ({mob_souls} mob soul rates; Hard+/Legend add Soul Eater stacks in the exe).")
 
 
+def verify_rando():
+    """Loot Randomizer class table: rebuilt from this install it is byte-identical to the shipped
+    one, every class is one category + character mask (+ rarity band in Balanced), and for a
+    spread of seeds both modes are deterministic, class-preserving permutations."""
+    from patchers import randomizer as R
+
+    R.selftest()
+    path = GAME_BASE / "hrmod" / "rando_classes.tsv"
+    assert path.exists(), f"Missing {path}"
+    shipped = path.read_text(encoding="utf-8")
+    model = ItemModel.from_install(GAME_BASE, USER_DLC)
+    items, stats = R.obtainable_items(GAME_BASE, USER_DLC, model)
+    rebuilt = R.ClassTable.build(items, model, R.read_rarities(R.install_table_paths(GAME_BASE, USER_DLC)))
+    assert rebuilt.to_tsv() == shipped, "rando_classes.tsv is stale (rebuild the data)"
+    table = R.ClassTable.from_tsv(shipped)
+    R.check_table(table)
+    expected = {k for k in items if k[0] in R.SHUFFLE_TYPES and k in model.mask} - R.custom_gear_keys()
+    assert set(table.keys) == expected, "an obtainable item is missing from the shuffle"
+    assert not any(k[0] in (1, 13) for k in table.keys), "gold / consumables must stay vanilla"
+    fps = set()
+    for mode in (R.MODE_BALANCED, R.MODE_CHAOS):
+        for seed in (1, 2, 1000, 123456, 999999, 0xFFFFFFFF):
+            m = R.build_map(table, seed, mode)
+            assert m == R.build_map(table, seed, mode)
+            R.check_map(table, m, mode)
+            for k, v in m.items():  # whoever could use the original can use the replacement
+                assert all(model.usable(k, c) == model.usable(v, c) for c in CHAR_IDS)
+            fps.add(R.fingerprint(m))
+    assert len(fps) == 12, "two seeds / modes gave the same shuffle"
+    bal = len(set(table.cls[R.MODE_BALANCED].values()))
+    print(f"[PASS] Loot Randomizer: {len(table.rows)} items ({stats['stage_files']} stage files, "
+          f"{stats['pools']} pools, {stats['enemy_tables']} enemy tables) in {bal} balanced classes; "
+          f"12 seed/mode maps are class-preserving permutations; self-test fingerprint "
+          f"{R.fingerprint(R.build_map(table, 1, R.MODE_BALANCED))}")
+
+
 def verify_zip():
     zp = DIST_DIR / "HoD_ModPack.zip"
     assert zp.exists(), f"Missing {zp}"
@@ -574,6 +610,7 @@ if __name__ == "__main__":
         verify_characters_vanilla()
     verify_stages()
     verify_enemies()
+    verify_rando()
     if TARGET == "stable":
         verify_zip()  # dist/ is always packaged from stable
     else:
