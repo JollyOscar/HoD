@@ -6284,6 +6284,18 @@ void TestAdjustHp(float delta) {
   E().test_hp_delta += delta;
 }
 
+size_t TestSetWish(int item_type, int item_id, bool on) {
+  std::lock_guard lock(E().mutex);
+  const uint64_t key = ItemKey(item_type, item_id);
+  if (on) {
+    E().wishlist.insert(key);
+  } else {
+    E().wishlist.erase(key);
+  }
+  SaveExtrasConfigLocked(E());  // same path as ticking the Wish box in F6 > Loot
+  return E().wishlist.size();
+}
+
 void TestRequestWarp(float x, float y, const std::string& label) {
   std::lock_guard lock(E().mutex);
   E().pending_warp = true;
