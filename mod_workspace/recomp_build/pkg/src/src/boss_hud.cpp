@@ -15,6 +15,7 @@
 
 #include <rex/logging.h>
 
+#include "damage_meter.h"
 #include "stage_flow.h"
 #include "testbot.h"
 
@@ -169,7 +170,8 @@ bool ShowNumbers() { return S().show_numbers.load(std::memory_order_relaxed); }
 void SetShowNumbers(bool on) { S().show_numbers.store(on, std::memory_order_relaxed); }
 
 bool Wanted() {
-  return harmony::stage_flow::IsInStage() && (Enabled() || harmony::testbot::Active());
+  return harmony::stage_flow::IsInStage() &&
+         (Enabled() || harmony::testbot::Active() || harmony::damage_meter::Wanted());
 }
 
 void OnLocalPlayerPos(float x, float y) {
@@ -199,6 +201,7 @@ void OnEnemyUpdate(uint8_t* base, uint32_t obj, const std::string& name) {
     s.enemies.clear();
     s.logged_obj = 0;
     s.reached_form = 0;
+    harmony::damage_meter::OnStageReset(chapter);
   }
   s.last_update = now;
   if (s.enemies.size() > 512) {
@@ -207,6 +210,8 @@ void OnEnemyUpdate(uint8_t* base, uint32_t obj, const std::string& name) {
     }
   }
   auto& e = s.enemies[obj];
+  const bool known = e.at != Clock::time_point{} && e.name == name;
+  const float prev_hp = e.hp;
   if (e.name != name) e.name = name;
   e.hp = std::max(hp, 0.0f);
   e.max_hp = max_hp;
@@ -214,6 +219,13 @@ void OnEnemyUpdate(uint8_t* base, uint32_t obj, const std::string& name) {
   e.y = LoadF32(p + kPosOff + 4u);
   e.at = now;
   const int form = FormIndex(chapter, name);
+  if (known && e.hp < prev_hp) {
+    harmony::damage_meter::OnEnemyHp(obj, prev_hp, e.hp, form >= 0);
+    // The boss's last form went down: the fight is over.
+    if (form >= 0 && e.hp <= 0.0f && (form == 2 || !kBosses[chapter].forms[form + 1])) {
+      harmony::damage_meter::OnBossDown(chapter, kBosses[chapter].name, max_hp);
+    }
+  }
   if (form >= 0) {
     const bool hurt = hp < max_hp - 0.01f;
     const int reached = hp <= 0.0f ? form + 1 : (hurt ? form : 0);
@@ -344,6 +356,18 @@ bool TestBossPos(float* x, float* y) {
   *x = b.e.x;
   *y = b.e.y;
   return true;
+}
+
+bool TestBossDown() {
+  auto& s = S();
+  std::lock_guard lock(s.mutex);
+  if (s.chapter < 1 || s.chapter > 11) return false;
+  int last = 0;
+  while (last < 2 && kBosses[s.chapter].forms[last + 1]) ++last;
+  for (const auto& [obj, e] : s.enemies) {
+    if (FormIndex(s.chapter, e.name) == last && e.hp <= 0.0f) return true;
+  }
+  return false;
 }
 
 int TestBossForm() {

@@ -29,6 +29,7 @@ set(HARMONYRECOMP_SOURCES
     src/mod_tiers.cpp
     src/stage_flow.cpp
     src/boss_hud.cpp
+    src/damage_meter.cpp
     src/enemy_speed.cpp
     src/mod_extras.cpp
     src/testbot.cpp

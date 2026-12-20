@@ -54,9 +54,10 @@ Script steps (TOML [[step]] tables, `do = "<action>"`), see src/testbot.cpp:
   warp_boss_chest [dx dy state timeout_ms]     warp to the boss chest once it settled (state>=5)
   hp delta | tier n | return_lobby | restart_stage | follow path
   boss_bar [label]                             log the boss HP bar state (tracked boss, HP, visible)
-  fight_boss [timeout_ms until=hurt|next_form|form form=N]  attack the tracked enemy until the
+  fight_boss [timeout_ms until=hurt|next_form|form|dead form=N]  attack the tracked enemy until the
                                                bar's boss is hurt / at form N
   boss_hp_set [hp=1]                           cheat: the bar's boss (current form) drops to hp
+  meter [label]                                log the damage meter (own + party totals)
   dump_enemies [label name len follow]         log enemy objects as hex (RE probe)
   track_enemy name | warp_enemy [dx dy]        follow one enemy's live position, warp next to it
 
@@ -1440,6 +1441,79 @@ def warp_spots_check(logs: dict[str, str], args: argparse.Namespace) -> list[tup
     return results
 
 
+def mvp_card_steps(i: int, role: str, args: argparse.Namespace) -> list[dict]:
+    """Both bots fight Ch1's boss together until it dies (the host's cheat drops it to 30% HP
+    after both have hit it), then log the damage meter. Checks every bot counted its own damage,
+    received the other's totals, and that all bots show the same MVP."""
+    steps = into_room(role, args.bots)
+    if role == "host":
+        steps += [{"do": "wait", "ms": 2000},
+                  {"do": "launch", "chapter": 1, "hard": False}]
+    steps += [{"do": "wait_for", "state": "chapter", "n": 1, "timeout_ms": 360000},
+              {"do": "wait_for", "state": "player", "timeout_ms": 120000},
+              {"do": "track_enemy", "name": BOSS_CODE[1]},
+              {"do": "wait", "ms": 3000},
+              {"do": "sync", "name": "start", "timeout_ms": 120000},
+              {"do": "warp_boss", "chapter": 1},
+              {"do": "wait", "ms": 4000},
+              {"do": "fight_boss", "timeout_ms": 60000}]
+    steps += boss_attack_round(3)
+    steps += [{"do": "wait", "ms": 2500},
+              {"do": "meter", "label": "mid"},
+              {"do": "sync", "name": "mid", "timeout_ms": 120000}]
+    if role == "host":
+        steps += [{"do": "boss_hp_set", "hp": 500}]
+    steps += [{"do": "fight_boss", "until": "dead", "timeout_ms": 180000},
+              {"do": "wait", "ms": 5000},
+              {"do": "meter", "label": "end"},
+              {"do": "state"},
+              {"do": "sync", "name": "end", "timeout_ms": 120000}]
+    return steps
+
+
+METER_LINE = re.compile(r"\[test\] meter (mid|end): chapter=\d+ boss_down=(true|false) local_player=\S+ rows=(.*)")
+METER_ROW = re.compile(r"\[([^\]]*?)(\*?) boss=(\d+) total=(\d+) kills=(\d+) hits=(\d+)\]")
+
+
+def mvp_card_check(logs: dict[str, str], args: argparse.Namespace) -> list[tuple[bool, str]]:
+    results = []
+    own: dict[str, tuple[str, int]] = {}      # bot -> (player name, own boss damage at the end)
+    views: dict[str, list[tuple[str, int]]] = {}
+    for name, text in logs.items():
+        lines = {m.group(1): m for m in METER_LINE.finditer(text)}
+        mid, end = lines.get("mid"), lines.get("end")
+        if not mid or not end:
+            results.append((False, f"{name}: meter lines missing (mid={bool(mid)} end={bool(end)})"))
+            continue
+        mid_rows = METER_ROW.findall(mid.group(3))
+        mine = [r for r in mid_rows if r[1] == "*"]
+        results.append((bool(mine) and int(mine[0][2]) > 0,
+                        f"{name}: own boss damage mid-fight {mine[0][2] if mine else '?'}; want > 0"))
+        others = [r for r in mid_rows if r[1] != "*"]
+        results.append((len(others) >= args.bots - 1 and all(int(r[2]) > 0 for r in others),
+                        f"{name}: mid-fight rows from the party: {[(r[0], r[2]) for r in others]}; "
+                        f"want {args.bots - 1} with boss damage > 0"))
+        results.append((end.group(2) == "true", f"{name}: boss_down={end.group(2)} at the end; want true"))
+        results.append(("[mod] MVP card:" in text, f"{name}: MVP card {'logged' if '[mod] MVP card:' in text else 'missing'}"))
+        end_rows = METER_ROW.findall(end.group(3))
+        views[name] = [(r[0], int(r[2])) for r in end_rows]
+        me = [r for r in end_rows if r[1] == "*"]
+        if me:
+            own[name] = (me[0][0], int(me[0][2]))
+    # Every bot's view of each player's boss damage matches that player's own count.
+    truth = {pname: dmg for pname, dmg in own.values()}
+    for name, rows in views.items():
+        for pname, dmg in rows:
+            if pname in truth:
+                ok = abs(dmg - truth[pname]) <= max(2, truth[pname] * 0.01)
+                results.append((ok, f"{name}: sees {pname} at {dmg} boss damage; {pname}'s own count {truth[pname]}"))
+    mvps = {rows[0][0] for rows in views.values() if rows}
+    results.append((len(mvps) == 1, f"MVP per bot: {sorted(mvps)}; want the same on every bot"))
+    total = sum(truth.values())
+    results.append((0 < total <= 1680 * 1.02, f"party boss damage {total}; want 1..1714 (Ch1 Gergoth 1680 HP, cheat not counted)"))
+    return results
+
+
 SCENARIOS = {
     "chest_dupe": Scenario(
         "chest_dupe", "2 bots open 3 Ch1 blue chests (guest +0/+300/+1500 ms after the host) and a "
@@ -1498,6 +1572,12 @@ SCENARIOS = {
         2, boss_hp_bar_steps, boss_hp_bar_check, timeout_s=7200,
         mod_settings={"god_mode": True, "selected_tier": 0, "free_play_unlock_all": True},
         extras_settings={"boss_hp_bar": True}),
+    "mvp_card": Scenario(
+        "mvp_card", "2 bots fight Ch1's boss to the end; checks each bot's own damage count, the totals "
+                    "shared over the sideband and that every bot shows the same MVP",
+        2, mvp_card_steps, mvp_card_check, timeout_s=3600,
+        mod_settings={"god_mode": True, "selected_tier": 0, "free_play_unlock_all": True},
+        extras_settings={"boss_hp_bar": True, "mvp_card": True, "damage_share": True}),
     "boss_rush": Scenario(
         "boss_rush", "host starts Boss Rush (Hard by default) from the lobby; checks the guest "
                      "loads the same chapter and difficulty",
