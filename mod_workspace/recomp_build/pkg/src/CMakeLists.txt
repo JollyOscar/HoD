@@ -34,6 +34,7 @@ set(HARMONYRECOMP_SOURCES
     src/damage_meter.cpp
     src/endless.cpp
     src/map_ping.cpp
+    src/teammates.cpp
     src/pity.cpp
     src/enemy_speed.cpp
     src/randomizer.cpp

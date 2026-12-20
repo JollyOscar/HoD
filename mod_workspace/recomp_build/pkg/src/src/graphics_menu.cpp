@@ -5,6 +5,7 @@
 #include "ui_layout.h"
 #include "netplay/online.h"
 #include "saves.h"
+#include "teammates.h"
 
 #include <algorithm>
 #include <cstdio>
@@ -231,7 +232,9 @@ GraphicsMenuDialog::GraphicsMenuDialog(rex::ui::ImGuiDrawer* drawer,
       start_fullscreen_(Get("fullscreen")),
       start_language_(Get("user_language")),
       start_aspect_(Get("aspect_ratio")),
-      expansion_(std::move(toggle_tier_hud)) {}
+      expansion_(std::move(toggle_tier_hud)) {
+  teammates::SetMenuOpen(true);
+}
 
 void GraphicsMenuDialog::DrawTabContent(int tab_index) {
   switch (tab_index) {
@@ -271,6 +274,7 @@ void GraphicsMenuDialog::DrawTabContent(int tab_index) {
 }
 
 GraphicsMenuDialog::~GraphicsMenuDialog() {
+  teammates::SetMenuOpen(false);
   // F6 closed while the overlay layout was unlocked: keep what the player arranged.
   ui_layout::FinishEditing();
 }

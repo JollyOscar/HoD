@@ -69,6 +69,7 @@
 #include "damage_meter.h"
 #include "level_up.h"
 #include "map_ping.h"
+#include "teammates.h"
 #include "run_stats.h"
 #include "stage_flow.h"
 #include "testbot.h"
@@ -228,6 +229,7 @@ enum ExtrasPktType : uint8_t {
   kPktDamageStats = 7,  // damage_meter.cpp
   kPktRunStats = 8,     // run_stats.cpp (stage results)
   kPktMapPing = 9,      // map_ping.cpp
+  kPktTeammatePos = 10, // teammates.cpp (locator arrows)
 };
 
 #pragma pack(push, 1)
@@ -1710,6 +1712,7 @@ void SaveExtrasConfigLocked(const ExtrasState& s) {
   out << "mvp_card = " << (harmony::damage_meter::CardEnabled() ? "true" : "false") << "\n";
   out << "damage_share = " << (harmony::damage_meter::ShareEnabled() ? "true" : "false") << "\n";
   out << "map_pings = " << (harmony::map_ping::Enabled() ? "true" : "false") << "\n";
+  out << "teammate_arrows = " << (harmony::teammates::Enabled() ? "true" : "false") << "\n";
   out << "map_ping_pad = " << (harmony::map_ping::PadCombo() ? "true" : "false") << "\n";
   out << "rush_warp_into_arena = " << (s.rush.warp_into_arena ? "true" : "false") << "\n";
   out << "rush_endless = " << (s.rush.endless ? "true" : "false") << "\n";
@@ -1764,6 +1767,7 @@ void LoadExtrasConfigLocked(ExtrasState& s) {
     if (auto v = tbl["damage_share"].value<bool>()) harmony::damage_meter::SetShareEnabled(*v);
     if (auto v = tbl["map_pings"].value<bool>()) harmony::map_ping::SetEnabled(*v);
     if (auto v = tbl["map_ping_pad"].value<bool>()) harmony::map_ping::SetPadCombo(*v);
+    if (auto v = tbl["teammate_arrows"].value<bool>()) harmony::teammates::SetEnabled(*v);
     if (auto v = tbl["level_up_popup"].value<bool>()) harmony::level_up::SetEnabled(*v);
     if (auto v = tbl["level_up_sound"].value<bool>()) harmony::level_up::SetSoundEnabled(*v);
     if (auto v = tbl["level_up_volume"].value<int64_t>()) harmony::level_up::SetSoundVolume(static_cast<int>(*v));
@@ -2066,6 +2070,10 @@ void OnNetPacket(uint32_t from_vip, uint16_t /*from_port*/, const uint8_t* data,
   }
   if (type == kPktMapPing) {
     harmony::map_ping::OnNetPacket(from_vip, data, len);
+    return;
+  }
+  if (type == kPktTeammatePos) {
+    harmony::teammates::OnNetPacket(from_vip, data, len);
     return;
   }
   if (type == kPktRunStats) {
@@ -2562,6 +2570,7 @@ class ExtrasHudDialog final : public rex::ui::ImGuiDialog {
     harmony::boss_hud::Draw(io);
     harmony::damage_meter::Draw(io);
     harmony::endless::Draw(io);
+    harmony::teammates::Draw(io);
     harmony::map_ping::Draw(io);
     harmony::level_up::Draw(io);
   }
@@ -3195,6 +3204,7 @@ void OnLocalPlayerTick(PPCContext& ctx, uint8_t* base, uint32_t game_player, uin
   const bool in_skl = (opd_cur != 0u && opd_skl != 0u && opd_cur == opd_skl);
   if (auto* gp_pos = mem->TranslateVirtual<const uint8_t*>(game_player + 2260u)) {
     harmony::map_ping::SetLocalState(LoadGuestFloat(gp_pos + 0u), LoadGuestFloat(gp_pos + 4u), in_skl);
+    harmony::teammates::SetLocalState(LoadGuestFloat(gp_pos + 0u), LoadGuestFloat(gp_pos + 4u), in_skl);
   }
 
   // 2. Bonus Water of Life charges (when alive, replenish game_player+2684 up to Host's N charges)
@@ -5752,6 +5762,14 @@ void DrawHudToggles() {
 
   ImGui::Spacing();
   ImGui::TextDisabled("Other");
+  bool mates = harmony::teammates::Enabled();
+  if (ImGui::Checkbox("Teammate arrows##hud", &mates)) {
+    harmony::teammates::SetEnabled(mates);
+    dirty = true;
+  }
+  tip("Co-op: a small arrow at the screen edge for each teammate who is far away in the stage,\n"
+      "with their name and distance; red DOWN when they are a skeleton waiting for a revive.\n"
+      "Your own position is still sent, so teammates keep their arrow to you.");
   if (ImGui::Checkbox("Skeleton self-revive progress##hud", &E().skeleton_revive_hud)) dirty = true;
   tip("Bottom centre while you are a skeleton. Reviving still works when hidden.");
   if (harmony::level_up::DrawSettings()) dirty = true;
@@ -6264,6 +6282,18 @@ void TestPaletteScan(int char_id) {
 void TestAdjustHp(float delta) {
   std::lock_guard lock(E().mutex);
   E().test_hp_delta += delta;
+}
+
+size_t TestSetWish(int item_type, int item_id, bool on) {
+  std::lock_guard lock(E().mutex);
+  const uint64_t key = ItemKey(item_type, item_id);
+  if (on) {
+    E().wishlist.insert(key);
+  } else {
+    E().wishlist.erase(key);
+  }
+  SaveExtrasConfigLocked(E());  // same path as ticking the Wish box in F6 > Loot
+  return E().wishlist.size();
 }
 
 void TestRequestWarp(float x, float y, const std::string& label) {

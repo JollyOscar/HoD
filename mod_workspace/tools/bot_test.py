@@ -65,6 +65,8 @@ Script steps (TOML [[step]] tables, `do = "<action>"`), see src/testbot.cpp:
   meter [label]                                log the damage meter (own + party totals)
   ping | pings [label]                         send a co-op map ping (G key path) / log pings shown
   pity_set dry                                 pity protection: set this character's dry streak
+  teammates [label]                            log the teammate locator view (pos, dist, down, arrow)
+  wish type id [on=true]                       tick/untick a wishlist item (saves mod_extras.toml)
   dump_enemies [label name len follow]         log enemy objects as hex (RE probe)
   enemy_clock [op=start|stop label]            measure the dt the update loop gives enemies vs everything else
   track_enemy name | warp_enemy [dx dy]        follow one enemy's live position, warp next to it
@@ -1286,7 +1288,9 @@ def endless_steps(i: int, role: str, args: argparse.Namespace) -> list[dict]:
     steps += boss_attack_round(2)
     steps += [{"do": "sync", "name": "w1_hit", "timeout_ms": 120000},
               {"do": "boss_hp_set", "hp": 100},
-              {"do": "fight_boss", "until": "dead", "timeout_ms": 180000},
+              # boss_hp_set does not hold against the Endless HP rescale: on a Hard start the fight
+              # still takes ~170 s on a quiet PC, so 180 s timed out under load (boss chest stuck at 2).
+              {"do": "fight_boss", "until": "dead", "timeout_ms": 420000},
               {"do": "wait", "ms": 4000},
               {"do": "meter", "label": "first"},
               {"do": "sync", "name": "boss_down", "timeout_ms": 120000},
@@ -2182,6 +2186,104 @@ def palette_sync_check(logs: dict[str, str], args: argparse.Namespace) -> list[t
     return results
 
 
+# ---- Teammate locator arrows + wishlist save (v3.2) ----------------------------------
+WISH_ITEM = (4, 118)  # Tough Ring (catalog type, id)
+
+
+def teammates_steps(i: int, role: str, args: argparse.Namespace) -> list[dict]:
+    """Ch1 Normal, God Mode off. Both bots log where they are; the guest warps to the boss chest
+    spot (far from the start), both log their teammate view (`teammates near` / `far`). Then the
+    guest dies (Skeleton) and both log again (`down`). The host ticks one wishlist item, which
+    saves mod_extras.toml from the game. Ends in the stage."""
+    steps = into_room(role, args.bots)
+    if role == "host":
+        steps += [{"do": "wait", "ms": 2000}, {"do": "launch", "chapter": 1, "hard": False}]
+    steps += [{"do": "wait_for", "state": "in_stage", "timeout_ms": 180000},
+              {"do": "wait_for", "state": "player", "timeout_ms": 60000},
+              {"do": "wait", "ms": 4000},
+              {"do": "sync", "name": "near"},
+              {"do": "wait", "ms": 1500},
+              {"do": "state"},
+              {"do": "teammates", "label": "near"},
+              {"do": "sync", "name": "spread"}]
+    if role != "host":
+        bx, by = chapter_chests(1, False, "boss")[0]
+        steps += [{"do": "warp", "x": bx, "y": by, "label": "boss chest spot"}]
+    steps += [{"do": "wait", "ms": 4000},
+              {"do": "sync", "name": "far"},
+              {"do": "state"},
+              {"do": "wait", "ms": 1500},
+              {"do": "teammates", "label": "far"},
+              {"do": "state"},
+              {"do": "sync", "name": "die"}]
+    if role != "host":
+        steps += [{"do": "hp", "delta": -9999}]
+    else:
+        steps += [{"do": "wish", "type": WISH_ITEM[0], "id": WISH_ITEM[1], "on": True}]
+    steps += [{"do": "wait", "ms": 5000},
+              {"do": "teammates", "label": "down"},
+              {"do": "state"},
+              {"do": "sync", "name": "end", "timeout_ms": 60000}]
+    return steps
+
+
+TEAMMATES_LOG = re.compile(r"\[test\] teammates (\w+): (.*)")
+MATE_RX = re.compile(r"(\S+) (-?\d+) (-?\d+) ch(\d+) dist (\d+)((?: \w+)*)")
+STATE_POS = re.compile(r"\[test\] state: .*? pos=\((-?\d+),(-?\d+)\)")
+
+
+def teammates_check(logs: dict[str, str], args: argparse.Namespace) -> list[tuple[bool, str]]:
+    results = []
+    names = list(logs)
+
+    def views(text: str) -> dict[str, dict[str, tuple]]:
+        out = {}
+        for label, body in TEAMMATES_LOG.findall(text):
+            out[label] = {m.group(1): (int(m.group(2)), int(m.group(3)), int(m.group(5)), m.group(6).split())
+                          for m in MATE_RX.finditer(body)}
+        return out
+
+    def pos_around(text: str, label: str) -> tuple[int, int] | None:
+        """The bot's own position: the state line just before its `teammates <label>` line."""
+        cut = text.find(f"[test] teammates {label}:")
+        found = STATE_POS.findall(text[:cut] if cut >= 0 else text)
+        return (int(found[-1][0]), int(found[-1][1])) if found else None
+
+    v = {n: views(t) for n, t in logs.items()}
+    for name in names:
+        other = next(n for n in names if n != name)
+        for label in ("near", "far"):
+            mate = v[name].get(label, {}).get(other)
+            mine, theirs = pos_around(logs[name], label), pos_around(logs[other], label)
+            if not mate or not mine or not theirs:
+                results.append((False, f"{name}: teammates {label}: {other} {'seen' if mate else 'missing'}, "
+                                       f"positions {mine} / {theirs}"))
+                continue
+            real = int(((mine[0] - theirs[0]) ** 2 + (mine[1] - theirs[1]) ** 2) ** 0.5)
+            arrow = "arrow" in mate[3]
+            ok = abs(mate[2] - real) <= max(64, real * 0.1) and arrow == (label == "far")
+            results.append((ok, f"{name}: teammates {label}: {other} at ({mate[0]},{mate[1]}) dist {mate[2]}, "
+                                f"real gap {real} (me {mine}, them {theirs}), flags {mate[3]}; "
+                                f"want {'an arrow' if label == 'far' else 'no arrow'}"))
+    host, guest = names[0], names[1]
+    seen = v[host].get("down", {}).get(guest)
+    results.append((bool(seen) and "down" in seen[3] and "arrow" in seen[3],
+                    f"{host}: sees {guest} after the guest died: {seen}; want down + arrow"))
+    wished = re.findall(r"\[test\] wish (\d+):(\d+) on=(\w+) list=(\d+)", logs[host])
+    results.append((bool(wished), f"{host}: wish step {wished}"))
+    toml = BOTS / host / "user_data" / "mod_extras.toml"
+    text = toml.read_text(encoding="utf-8") if toml.exists() else ""
+    wl = next((l for l in text.splitlines() if l.startswith("wishlist =")), "")
+    pair = f"[{WISH_ITEM[0]}, {WISH_ITEM[1]}]"
+    results.append((pair in wl, f"{host}: mod_extras.toml {wl[:90] or 'has no wishlist line'}; want {pair}"))
+    for key in ("teammate_arrows = true", "wishlist_online = true"):
+        results.append((key in text.splitlines(), f"{host}: mod_extras.toml has `{key}` (written by the game)"))
+    for name in names:
+        bad = "failed to parse mod_extras.toml" in logs[name]
+        results.append((not bad, f"{name}: no mod_extras.toml parse warning"))
+    return results
+
+
 SCENARIOS = {
     "chest_dupe": Scenario(
         "chest_dupe", "2 bots open 3 Ch1 blue chests (guest +0/+300/+1500 ms after the host) and a "
@@ -2310,6 +2412,12 @@ SCENARIOS = {
         2, warp_spots_steps, warp_spots_check,
         mod_settings={"god_mode": True, "selected_tier": 0, "free_play_unlock_all": True},
         timeout_s=3600),
+    "teammates": Scenario(
+        "teammates", "v3.2: 2 bots in Ch1, the guest warps far away; checks each bot's teammate "
+                     "locator (distance vs the real gap, arrow only when far, DOWN for the guest's "
+                     "skeleton) and that ticking a wishlist item saves mod_extras.toml",
+        2, teammates_steps, teammates_check,
+        mod_settings={"god_mode": False, "selected_tier": 0, "free_play_unlock_all": True}),
 }
 
 
