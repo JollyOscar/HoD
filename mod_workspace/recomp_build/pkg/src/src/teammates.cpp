@@ -67,6 +67,7 @@ constexpr int kColourCount = static_cast<int>(sizeof(kColours) / sizeof(kColours
 struct State {
   std::mutex mutex;
   std::atomic<bool> enabled{true};
+  std::atomic<bool> menu_open{false};
   bool have_local = false;
   float lx = 0.0f, ly = 0.0f;
   Clock::time_point last_send{};
@@ -88,6 +89,7 @@ double AgeSeconds(Clock::time_point at, Clock::time_point now) {
 
 bool Enabled() { return St().enabled.load(std::memory_order_relaxed); }
 void SetEnabled(bool on) { St().enabled.store(on, std::memory_order_relaxed); }
+void SetMenuOpen(bool open) { St().menu_open.store(open, std::memory_order_relaxed); }
 
 void SetLocalState(float x, float y, bool skeleton) {
   if (!ValidCoord(x, y)) return;
@@ -157,6 +159,7 @@ void OnNetPacket(uint32_t from_vip, const uint8_t* data, size_t len) {
 
 void Draw(ImGuiIO& io) {
   if (!Enabled() || !harmony::stage_flow::IsInStage()) return;
+  if (St().menu_open.load(std::memory_order_relaxed)) return;  // never over the F6 window
   const int chapter = harmony::stage_flow::CurrentStageChapter();
   const auto now = Clock::now();
   std::vector<Mate> live;
@@ -219,7 +222,8 @@ void Draw(ImGuiIO& io) {
 
 std::string DescribeForTest() {
   // Same conditions as Draw, so "arrow" means one is really drawn.
-  const bool drawing = Enabled() && harmony::stage_flow::IsInStage();
+  const bool drawing = Enabled() && harmony::stage_flow::IsInStage() &&
+                       !St().menu_open.load(std::memory_order_relaxed);
   const int chapter = harmony::stage_flow::CurrentStageChapter();
   auto& s = St();
   std::lock_guard lock(s.mutex);

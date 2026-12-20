@@ -2447,7 +2447,10 @@ void TierHudDialog::OnDraw(ImGuiIO& io) {
     } else {
       ImGui::TextColored(color, "Hard Tier: %s", TierName(tier));
     }
-    if (!in_game_hard && tier != HardTier::kHard) {
+    // The tier only applies to Hard stages (the game picks the Normal or Hard stage file from
+    // SaveManager+4036), so say so on Normal for every tier, Hard included: a bare "Hard Tier:
+    // Hard" on a Normal stage read as if Hard were loaded.
+    if (!in_game_hard) {
       ImGui::TextColored(ImVec4(1.0f, 0.86f, 0.45f, 0.95f),
                          "Mode: Normal (pick Hard in Stage Select)");
     }
