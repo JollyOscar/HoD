@@ -1958,6 +1958,18 @@ void OnNetPacket(uint32_t from_vip, uint16_t /*from_port*/, const uint8_t* data,
       }
     }
     rp.last_seen = Clock::now();
+    {
+      const auto it = E().remote_palettes.find(from_vip);
+      const bool changed = it == E().remote_palettes.end() || it->second.char_id != rp.char_id ||
+                           it->second.color_slot != rp.color_slot ||
+                           it->second.spec.theme_id != rp.spec.theme_id ||
+                           it->second.spec.override_mask != rp.spec.override_mask;
+      if (changed) {
+        REXLOG_INFO("[extras] palette diag: from {} char {} slot {} theme {} mask {:04X} (in stage {})",
+                    rp.player_name, rp.char_id, rp.color_slot, rp.spec.theme_id,
+                    rp.spec.override_mask, harmony::stage_flow::IsInStage());
+      }
+    }
     E().remote_palettes[from_vip] = std::move(rp);
   } else if (type == kPktBossWarp && len >= sizeof(BossWarpPacket)) {
     BossWarpPacket pkt{};
@@ -2708,6 +2720,23 @@ void OnPlayerColRead(int char_id, uint64_t file_offset, uint8_t* buf, uint32_t b
         slot_specs[target] = local_spec;
         slot_active[target] = true;
       }
+    }
+  }
+
+  {
+    static std::atomic<int> diag_lines{0};
+    if (diag_lines.fetch_add(1) < 60) {
+      int mask = 0;
+      for (int k = 0; k < 8; ++k) mask |= slot_active[k] ? (1 << k) : 0;
+      size_t peers = 0;
+      {
+        std::lock_guard lock(E().mutex);
+        peers = E().remote_palettes.size();
+      }
+      REXLOG_INFO("[extras] palette diag: .COL read char {} off {} bytes {} slots {:02X} peers {} "
+                  "in stage {} live char {} live slot {}",
+                  char_id, file_offset, bytes_read, mask, peers, harmony::stage_flow::IsInStage(),
+                  ReadActiveCharId(), ReadCharColorSlot(char_id));
     }
   }
 
