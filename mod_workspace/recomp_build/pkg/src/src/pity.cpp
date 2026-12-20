@@ -68,10 +68,10 @@ void Init(const std::filesystem::path& user_data_root) {
     const auto tbl = toml::parse_file(s.path.string());
     if (const auto* arr = tbl["dry"].as_array()) {
       for (size_t i = 0; i < arr->size() && i < static_cast<size_t>(kChars); ++i) {
-        s.dry[i] = std::clamp<int>(static_cast<int>((*arr)[i].value_or<int64_t>(0)), 0, 100000);
+        s.dry[i] = std::clamp<int>(static_cast<int>((*arr)[i].value_or(int64_t{0})), 0, 100000);
       }
     }
-    s.conversions = static_cast<int>(tbl["conversions"].value_or<int64_t>(0));
+    s.conversions = static_cast<int>(tbl["conversions"].value_or(int64_t{0}));
   } catch (...) {
     // No file yet (or unreadable): start every streak at 0.
   }
