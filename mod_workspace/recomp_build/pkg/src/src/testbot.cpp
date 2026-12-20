@@ -532,6 +532,15 @@ bool RunStep(size_t index, const Step& step) {
     TEST_LOG("ping sent={}", sent ? 1 : 0);
     return SleepMs(200);
   }
+  if (act == "wish") {
+    // Wishlist: tick (on=true) or untick an item like the Loot viewer's Wish box does, then save.
+    const int n = harmony::extras::TestSetWish(static_cast<int>(ArgNum(a, "type", 0)),
+                                               static_cast<int>(ArgNum(a, "id", 0)),
+                                               Arg<bool>(a, "on", true));
+    TEST_LOG("wish type {} id {} on {}: {} item(s)", static_cast<int>(ArgNum(a, "type", 0)),
+             static_cast<int>(ArgNum(a, "id", 0)), Arg<bool>(a, "on", true) ? 1 : 0, n);
+    return true;
+  }
   if (act == "teammates") {
     // Teammate locator arrows: who this bot hears from, where, and whether an arrow shows.
     TEST_LOG("teammates {}: {}", Arg<std::string>(a, "label", ""),

@@ -129,6 +129,9 @@ bool TestShopOpen();
 uint32_t TestLocalPlayer();
 // "type:id name" of a global item id (type 1 = gold).
 std::string TestDescribeItem(uint32_t global_item_id);
+// Dev: tick or untick an item's Wish box (same path as the Loot viewer: list + mod_extras.toml).
+// Returns the number of wished items after the change.
+int TestSetWish(int item_type, int item_id, bool on);
 // Global item id of (item type, local id), 0 if out of range; and back ({0, 0} for 0).
 uint32_t ItemGlobalId(int item_type, int local_id);
 std::pair<int, int> ItemFromGlobalId(uint32_t global_item_id);

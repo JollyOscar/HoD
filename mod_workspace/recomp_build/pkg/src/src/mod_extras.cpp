@@ -6338,6 +6338,18 @@ std::string TestStopBossRush() {
   return msg;
 }
 
+int TestSetWish(int item_type, int item_id, bool on) {
+  std::lock_guard lock(E().mutex);
+  const uint64_t key = ItemKey(item_type, item_id);
+  if (on) {
+    E().wishlist.insert(key);
+  } else {
+    E().wishlist.erase(key);
+  }
+  SaveExtrasConfigLocked(E());
+  return static_cast<int>(E().wishlist.size());
+}
+
 std::string TestDescribeRush() {
   std::lock_guard lock(E().mutex);
   const auto& r = E().rush;
