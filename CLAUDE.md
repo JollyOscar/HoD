@@ -97,6 +97,8 @@ PowerShell session. First full build (extract, codegen, compile; 10-30 min, ~10 
   all host-synced QoL sliders (`ModSettings`), lobby property `'TIER'` wire payload (v8), Expansion tab, tier HUD, patch-notes card (F9).
 - `mod_extras.{h,cpp}` — v3: Loot viewer + loot feed, Loadout presets, Color palettes (.COL patch in `NtReadFile`), Skeleton revive,
   Boss Rush / boss warp (F3), loot feed player switch (F1), lobby Party Loot panel, Loot History. P2P sideband UDP port **47662**.
+  Wishlist & farm planner (F6 > Loot, Wish column; ranking math in `wishlist_core.h`, offline test `tools/tests/wishlist_core_test.cpp`):
+  local only, list in `mod_extras.toml` as `[type, id]` pairs; wished drops always toast in the loot feed (`[test] wishlist drop` in test builds).
 - `stage_flow.{h,cpp}` — mid-stage restart, return to lobby, post-boss quick farm (F5). Port **47661**.
 - `endless.{h,cpp}` + `endless_core.h` — Endless mode (random boss of the Boss Rush route each wave, always auto-warped in; each boss
   = a wave: enemy HP x1.10, damage x1.05 per wave compounding, speed +2%/wave, cap x1.30, on top of the run's start tier = the Boss Rush
