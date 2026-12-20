@@ -1154,10 +1154,17 @@ def rando_check(logs: dict[str, str], args: argparse.Namespace) -> list[tuple[bo
         stages = STAGE_LINE.findall(text)
         results.append((bool(stages) and stages[-1] == ("1", "Normal", "co-op"),
                         f"{name}: {stages[-1] if stages else 'no stage'}; want Chapter 1 Normal co-op"))
+        pos = re.findall(r"\[test\] expect_pos .*: (ok|FAIL)", text)
         grants = items_after_presses(text)
         entries = roll_entries_after_presses(text)
+        reached = {"blue": 0, "brown": 0}
         for k, (kind, index) in enumerate(COLOUR_PLAN):
             got = grants[k] if k < len(grants) else []
+            if not (k < len(pos) and pos[k] == "ok"):
+                results.append((not got, f"{name}: {kind} chest {index} not reachable by warp, "
+                                         f"{len(got)} item(s) [{', '.join(got)}]"))
+                continue
+            reached[kind] += 1
             listed = {key(e) for e in (entries[k] if k < len(entries) else set())}
             allowed = {mapping.get(e, e) for e in listed}
             wrong = []
@@ -1170,9 +1177,13 @@ def rando_check(logs: dict[str, str], args: argparse.Namespace) -> list[tuple[bo
                         wrong.append(g)
                     elif gk not in listed:
                         moved.append(f"{name}: {g}")
-            results.append((not wrong, f"{name}: {kind} chest {index}: [{', '.join(got)}]"
-                                       + (f"; WRONG (not the seed's swap of a rolled entry) {wrong}"
-                                          if wrong else "")))
+            ok = len(got) == args.bots and not wrong
+            results.append((ok, f"{name}: {kind} chest {index}: {len(got)} item(s) [{', '.join(got)}]; "
+                                f"want {args.bots}"
+                                + (f"; WRONG (not the seed's swap of a rolled entry) {wrong}"
+                                   if wrong else "")))
+        for kind in ("blue", "brown"):
+            results.append((reached[kind] >= 2, f"{name}: {reached[kind]} {kind} chest(s) reached; want 2+"))
         remapped = len(re.findall(r"\[rando\] chest ", text))
         results.append((True, f"{name}: {remapped} chest roll(s) remapped"))
     results.append((bool(moved), f"brown chest items the shuffle changed: {moved or 'none'}"))
