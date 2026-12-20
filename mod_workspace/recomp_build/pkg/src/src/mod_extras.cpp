@@ -4196,7 +4196,7 @@ void BuildsTab::Draw() {
 // ================================================================================
 
 void DrawHudToggles() {
-  std::lock_guard lock(E().mutex);
+  std::unique_lock lock(E().mutex);
   bool dirty = false;
   auto tip = [](const char* text) {
     if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", text);
@@ -4238,13 +4238,14 @@ void DrawHudToggles() {
   ImGui::TextDisabled("Other");
   if (ImGui::Checkbox("Skeleton self-revive progress##hud", &E().skeleton_revive_hud)) dirty = true;
   tip("Bottom centre while you are a skeleton. Reviving still works when hidden.");
+  if (dirty) SaveExtrasConfigLocked(E());
+  lock.unlock();  // stage_flow takes its own lock
+
   bool prompt = harmony::stage_flow::ShowPostBossPrompt();
   if (ImGui::Checkbox("Quick Farm banner on the results screen##hud", &prompt)) {
     harmony::stage_flow::SetShowPostBossPrompt(prompt);
   }
   tip("Top centre after a boss. Quick Farm itself (F5, [Y] if allowed) still works.");
-
-  if (dirty) SaveExtrasConfigLocked(E());
 }
 
 // ================================================================================
