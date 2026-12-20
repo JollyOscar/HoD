@@ -1,8 +1,9 @@
 // Endless mode: the scaling math, kept free of game and engine headers so it can be tested
 // offline (mod_workspace/tools/tests/endless_core_test.cpp, plain g++).
 //
-// A wave is one boss. Wave 1 is the route's first boss at the tier's own numbers; every boss
-// beaten makes everything that follows stronger, on top of the tier (Normal..Legend). HP and
+// A wave is one boss. Wave 1 is a boss of the route at the start tier's own numbers (the Difficulty
+// the host picked for the run: a Hard run's wave 1 is regular Hard); every boss beaten makes
+// everything that follows stronger, on top of that start tier (Normal..Legend). HP and
 // damage compound per wave (Alex, 2026-12-20: "a small exponential increase to each boss"), so a
 // run always ends somewhere; speed grows linearly and stops at x1.30 (it changes how fights feel):
 //   enemy HP      x 1.10 ^ (wave - 1)   (wave 12 x2.85, wave 23 x8.14; at most x1000)
@@ -62,11 +63,14 @@ inline int RandomChapter(uint32_t r, int last_ch, int start_ch, int end_ch) {
 }
 
 // ---- Loot escalation ----
-// Every run starts on Normal; the stage difficulty (and with it the boss chest and drop tables)
-// steps up every kLootStepWaves waves: Normal, Hard, Hard+, Legend. tier: 0 Normal, 1 Hard,
-// 2 Hard+, 3 Legend (Boss Rush's tier_mode).
+// A run starts on the start tier (the run's Difficulty pick); the stage difficulty (and with it
+// the boss chest and drop tables) steps up one tier every kLootStepWaves waves, up to Legend:
+// a Normal run goes Normal, Hard, Hard+, Legend; a Hard+ run goes Hard+, Legend. tier: 0 Normal,
+// 1 Hard, 2 Hard+, 3 Legend (Boss Rush's tier_mode).
 constexpr int kLootStepWaves = 3;
-inline int LootTier(int wave) { return std::clamp((std::max(wave, 1) - 1) / kLootStepWaves, 0, 3); }
+inline int LootTier(int wave, int start_tier = 0) {
+  return std::clamp(std::clamp(start_tier, 0, 3) + (std::max(wave, 1) - 1) / kLootStepWaves, 0, 3);
+}
 
 // What a tier already does to a chapter's boss over Normal, so the wave curve can take it back
 // out: only the loot gets better at a step, the strength keeps following the curve.
@@ -90,16 +94,17 @@ inline float TierBossAtk(int chapter, int tier) {
 inline float TierSpeed(int tier) { return tier == 2 ? 1.15f : (tier >= 3 ? 1.30f : 1.0f); }
 
 // The multipliers Endless applies on top of the loaded stage (chapter, tier) so that wave `wave`
-// is the wave curve (HpMult...) over Normal. Below 1 after a loot step is expected.
+// is the wave curve (HpMult...) over the start tier: wave 1 on the start tier's own stage is x1
+// (exactly the regular game at that difficulty). Below 1 after a loot step is expected.
 struct StageScale {
   float hp = 1.0f, atk = 1.0f, speed = 1.0f;
 };
-inline StageScale ForStage(int wave, int chapter, int tier) {
+inline StageScale ForStage(int wave, int chapter, int tier, int start_tier = 0) {
   StageScale s;
   if (ClampWave(wave) <= 0) return s;
-  s.hp = HpMult(wave) / TierBossHp(chapter, tier);
-  s.atk = AtkMult(wave) / TierBossAtk(chapter, tier);
-  s.speed = SpeedMult(wave) / TierSpeed(tier);
+  s.hp = HpMult(wave) * TierBossHp(chapter, start_tier) / TierBossHp(chapter, tier);
+  s.atk = AtkMult(wave) * TierBossAtk(chapter, start_tier) / TierBossAtk(chapter, tier);
+  s.speed = SpeedMult(wave) * TierSpeed(start_tier) / TierSpeed(tier);
   return s;
 }
 // Which pass over the route wave `wave` is on (1-based).
