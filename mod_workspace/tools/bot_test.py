@@ -1518,6 +1518,12 @@ def mvp_card_check(logs: dict[str, str], args: argparse.Namespace) -> list[tuple
     mvps = {rows[0][0] for rows in views.values() if rows}
     results.append((len(mvps) == 1, f"MVP per bot: {sorted(mvps)}; want the same on every bot"))
     total = sum(truth.values())
+    kills = {}
+    for name, text in logs.items():
+        m = [r for r in METER_ROW.findall(METER_LINE.findall(text)[-1][2]) if r[1] == "*"] if METER_LINE.findall(text) else []
+        if m:
+            kills[name] = int(m[0][4])
+    results.append((sum(kills.values()) >= 1, f"kills per bot {kills}; want at least 1 in the party (the boss)"))
     results.append((0 < total <= 1680 * 1.02, f"party boss damage {total}; want 1..1714 (Ch1 Gergoth 1680 HP, cheat not counted)"))
     # No double counting: the party can't have dealt more than the boss HP any bot saw go
     # (the host's view leaves out the cheat; a guest's includes it as a synced drop).

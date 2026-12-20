@@ -519,7 +519,8 @@ void RecordLocalHit(uint32_t enemy, int local_attack, bool measured, float hp_dr
   // leaves it alone while HP moves is someone else's damage (a partner's hit or a synced HP change
   // landing in the window), so online the accumulator must grow. Solo it never does: use HP.
   const bool acc_grew = acc_gain > 0.0f && acc_gain < 1e6f;
-  if (!acc_grew && harmony::netplay::online::Connected()) return;
+  // Exception: our own handler taking HP to 0 is our lethal hit (the game skips the accumulator then).
+  if (!acc_grew && !(measured && lethal) && harmony::netplay::online::Connected()) return;
   if (!measured) {
     // sub_824F97A8 doesn't write HP itself: use the accumulator if it grew, else the attack's
     // scaled damage from sub_8245F3C8. Either way the credit is capped by the HP that really goes.
