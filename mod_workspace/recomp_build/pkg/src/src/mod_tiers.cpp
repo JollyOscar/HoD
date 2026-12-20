@@ -148,6 +148,7 @@ struct State {
   bool free_play_unlock_all = false;
   int normal_room_warned_chapter = 0;  // last chapter the "room is on Normal" notice was shown for
   bool show_tier_hud = true;
+  bool auto_patch_notes = true;  // show the patch notes card once after an update
 
   // Progression & Economy (Host-synced)
   int mastery_exp_mult = 5;              // 1..10x subweapon / hunter skill / spell mastery XP
@@ -252,6 +253,7 @@ void SaveProgressLocked(const State& s) {
   out << "selected_tier = " << static_cast<int>(s.selected_tier) << "\n";
   out << "free_play_unlock_all = " << (s.free_play_unlock_all ? "true" : "false") << "\n";
   out << "show_tier_hud = " << (s.show_tier_hud ? "true" : "false") << "\n";
+  out << "auto_patch_notes = " << (s.auto_patch_notes ? "true" : "false") << "\n";
   out << "stat_defaults_rev = " << kStatDefaultsRev << "\n";
   out << "mastery_exp_mult = " << s.mastery_exp_mult << "\n";
   out << "gold_mult = " << s.gold_mult << "\n";
@@ -304,6 +306,7 @@ void LoadProgressLocked(State& s) {
     }
     if (auto v = tbl["free_play_unlock_all"].value<bool>()) s.free_play_unlock_all = *v;
     if (auto v = tbl["show_tier_hud"].value<bool>()) s.show_tier_hud = *v;
+    if (auto v = tbl["auto_patch_notes"].value<bool>()) s.auto_patch_notes = *v;
     if (auto v = tbl["mastery_exp_mult"].value<int64_t>()) {
       s.mastery_exp_mult = static_cast<int>(std::clamp<int64_t>(*v, 1, 10));
     }
@@ -1957,6 +1960,17 @@ void SetShowTierHud(bool show) {
   SaveProgressLocked(S());
 }
 
+bool AutoPatchNotes() {
+  std::lock_guard lock(S().mutex);
+  return S().auto_patch_notes;
+}
+
+void SetAutoPatchNotes(bool show) {
+  std::lock_guard lock(S().mutex);
+  S().auto_patch_notes = show;
+  SaveProgressLocked(S());
+}
+
 void SetHostOverride(const ModSettings& settings, std::string host_name) {
   bool changed = false;
   std::string display_host;
@@ -2215,7 +2229,7 @@ void MaybeShowStartupPatchNotes() {
   bool should_show = false;
   {
     std::lock_guard lock(S().mutex);
-    should_show = S().pending_startup_patch_notes;
+    should_show = S().pending_startup_patch_notes && S().auto_patch_notes;
     S().pending_startup_patch_notes = false;
   }
   if (!should_show) return;
