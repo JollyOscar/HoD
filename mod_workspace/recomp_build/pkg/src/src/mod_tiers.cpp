@@ -48,6 +48,7 @@
 #include "netplay/online.h"
 #include "netplay/sessions.h"
 #include "notice.h"
+#include "randomizer.h"
 #include "stage_flow.h"
 
 using rex::X_STATUS;
@@ -184,6 +185,10 @@ struct State {
   int boss_chest_sync_mode = 1;          // 0=Off, 1=Classic (500ms), 2=Generous (1000ms)
   int tech_fps_mode = 1;                 // 0=Off, 1=Classic 60 FPS Feel, 2=30 FPS Glitch Feel
 
+  // Loot Randomizer (Host-synced): 0=Off, 1=Balanced, 2=Chaos
+  int rando_mode = 0;
+  uint32_t rando_seed = 0;
+
   bool hard_unlocked_in_save = false;
   bool hard_ch6_cleared = false;
   bool hardplus_ch6_cleared = false;
@@ -279,6 +284,8 @@ void SaveProgressLocked(const State& s) {
   out << "chest_dupe_mode = " << s.chest_dupe_mode << "\n";
   out << "boss_chest_sync_mode = " << s.boss_chest_sync_mode << "\n";
   out << "tech_fps_mode = " << s.tech_fps_mode << "\n";
+  out << "rando_mode = " << s.rando_mode << "\n";
+  out << "rando_seed = " << s.rando_seed << "\n";
   out << "hard_ch6_cleared = " << (s.hard_ch6_cleared ? "true" : "false") << "\n";
   out << "hardplus_ch6_cleared = " << (s.hardplus_ch6_cleared ? "true" : "false") << "\n";
   out << "hardplus_ch11_cleared = " << (s.hardplus_ch11_cleared ? "true" : "false") << "\n";
@@ -366,6 +373,12 @@ void LoadProgressLocked(State& s) {
     }
     if (auto v = tbl["god_mode"].value<bool>()) {
       s.god_mode = *v;
+    }
+    if (auto v = tbl["rando_mode"].value<int64_t>()) {
+      s.rando_mode = static_cast<int>(std::clamp<int64_t>(*v, 0, 2));
+    }
+    if (auto v = tbl["rando_seed"].value<int64_t>()) {
+      s.rando_seed = static_cast<uint32_t>(std::clamp<int64_t>(*v, 0, 0xFFFFFFFFll));
     }
     if (auto v = tbl["chest_dupe_mode"].value<int64_t>()) {
       s.chest_dupe_mode = static_cast<int>(std::clamp<int64_t>(*v, 0, 3));
@@ -1082,6 +1095,8 @@ ModSettings LocalSettingsLocked(const State& s) {
   out.boss_chest_sync_mode = s.boss_chest_sync_mode;
   out.tech_fps_mode = s.tech_fps_mode;
   out.free_play = s.free_play_unlock_all;
+  out.rando_mode = s.rando_mode;
+  out.rando_seed = s.rando_seed;
   return out;
 }
 
@@ -1106,7 +1121,8 @@ bool SettingsEqual(const ModSettings& a, const ModSettings& b) {
          a.infinite_mana == b.infinite_mana && a.god_mode == b.god_mode &&
          a.chest_dupe_mode == b.chest_dupe_mode &&
          a.boss_chest_sync_mode == b.boss_chest_sync_mode && a.tech_fps_mode == b.tech_fps_mode &&
-         a.free_play == b.free_play;
+         a.free_play == b.free_play && a.rando_mode == b.rando_mode &&
+         a.rando_seed == b.rando_seed;
 }
 
 const char* ChestDupeLabel(int mode) {
@@ -1167,6 +1183,10 @@ std::string FormatQolSummary(const ModSettings& ms) {
   }
   if (ms.free_play) {
     out += " | FreePlay";
+  }
+  if (ms.rando_mode > 0) {
+    out += std::string(" | Rando ") + (ms.rando_mode == 2 ? "Chaos" : "Balanced") + " #" +
+           std::to_string(ms.rando_seed);
   }
   if (ms.chest_dupe_mode == 3) {
     out += " | BlueShare";
@@ -1238,7 +1258,7 @@ std::vector<uint8_t> EncodeLocalModSettings() {
   if (ms.jonathan_mastery_boost) flags |= 0x80u;
   return {
       static_cast<uint8_t>(ms.tier),
-      8u,  // wire version 8: v7 + [20] bit0 Free Play
+      9u,  // wire version 9: v8 + [21] randomizer mode, [22..25] randomizer seed (BE)
       static_cast<uint8_t>(std::clamp(ms.mastery_exp_mult, 1, 10)),
       static_cast<uint8_t>(std::clamp(ms.charlotte_absorb_mult, 1, 10)),
       static_cast<uint8_t>(std::clamp(ms.charlotte_absorb_copies, 1, 9)),
@@ -1258,6 +1278,11 @@ std::vector<uint8_t> EncodeLocalModSettings() {
       static_cast<uint8_t>(std::clamp(ms.skeleton_revive_seconds, 10, 180)),
       static_cast<uint8_t>(std::clamp(ms.bonus_water_of_life, 0, 3)),
       static_cast<uint8_t>(ms.free_play ? 1u : 0u),
+      static_cast<uint8_t>(std::clamp(ms.rando_mode, 0, 2)),
+      static_cast<uint8_t>(ms.rando_seed >> 24),
+      static_cast<uint8_t>(ms.rando_seed >> 16),
+      static_cast<uint8_t>(ms.rando_seed >> 8),
+      static_cast<uint8_t>(ms.rando_seed),
   };
 }
 
@@ -1314,6 +1339,14 @@ bool DecodeModSettings(const std::vector<uint8_t>& payload, ModSettings* out) {
   ms.free_play = false;
   if (payload.size() >= 21 && payload[1] >= 8u) {
     ms.free_play = (payload[20] & 0x01u) != 0;
+  }
+  ms.rando_mode = 0;
+  ms.rando_seed = 0;
+  if (payload.size() >= 26 && payload[1] >= 9u) {
+    ms.rando_mode = std::clamp<int>(payload[21], 0, 2);
+    ms.rando_seed = (static_cast<uint32_t>(payload[22]) << 24) |
+                    (static_cast<uint32_t>(payload[23]) << 16) |
+                    (static_cast<uint32_t>(payload[24]) << 8) | static_cast<uint32_t>(payload[25]);
   }
   *out = ms;
   return true;
@@ -1718,6 +1751,28 @@ void SetChestDupeMode(int mode) {
   REXLOG_INFO("[mod] Co-op Blue Chest Dupe mode set to {} ({})", clamped, ChestDupeLabel(clamped));
 }
 
+int RandoMode() {
+  std::lock_guard lock(S().mutex);
+  return S().rando_mode;
+}
+
+uint32_t RandoSeed() {
+  std::lock_guard lock(S().mutex);
+  return S().rando_seed;
+}
+
+void SetRando(int mode, uint32_t seed) {
+  const int clamped = std::clamp(mode, 0, 2);
+  {
+    std::lock_guard lock(S().mutex);
+    if (S().rando_mode == clamped && S().rando_seed == seed) return;
+    S().rando_mode = clamped;
+    S().rando_seed = seed;
+    SaveProgressLocked(S());
+  }
+  REXLOG_INFO("[mod] Loot Randomizer set to mode {} seed {}", clamped, seed);
+}
+
 int BossChestSyncMode() {
   std::lock_guard lock(S().mutex);
   return S().boss_chest_sync_mode;
@@ -1933,6 +1988,13 @@ bool EffectiveGodMode() {
 int EffectiveChestDupeMode() {
   std::lock_guard lock(S().mutex);
   return S().host_override.has_value() ? S().host_override->chest_dupe_mode : S().chest_dupe_mode;
+}
+
+void EffectiveRando(int* mode, uint32_t* seed) {
+  std::lock_guard lock(S().mutex);
+  const bool host = S().host_override.has_value();
+  if (mode) *mode = host ? S().host_override->rando_mode : S().rando_mode;
+  if (seed) *seed = host ? S().host_override->rando_seed : S().rando_seed;
 }
 
 int EffectiveBossChestSyncMode() {
@@ -2386,6 +2448,9 @@ void ModTierTab::Draw() {
     }
 
     ImGui::PushItemWidth(195.0f);
+
+    // ---- Section 1b: Loot Randomizer (randomizer.cpp) ---------------------------
+    harmony::rando::DrawMenuSection();
 
     // ---- Section 2: Progression & Economy --------------------------------------
     if (ImGui::CollapsingHeader("Progression & Economy (Host)", ImGuiTreeNodeFlags_DefaultOpen)) {
@@ -3260,6 +3325,8 @@ REX_HOOK_RAW(sub_823AA6D8) {
     list_size = e > b ? (e - b) / 4u : 0u;
   }
   __imp__sub_823AA6D8(ctx, base);
+  // Loot Randomizer: the roll returns the global item id the chest hands out.
+  ctx.r3.u64 = harmony::rando::RemapGid(ctx.r3.u32, "chest");
   if (!mem || !chest) return;
   std::vector<std::pair<uint32_t, uint32_t>> after;
   SnapshotChestWeights(mem, chest, &after);

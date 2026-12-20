@@ -31,6 +31,7 @@ set(HARMONYRECOMP_SOURCES
     src/boss_hud.cpp
     src/damage_meter.cpp
     src/enemy_speed.cpp
+    src/randomizer.cpp
     src/mod_extras.cpp
     src/testbot.cpp
     third_party/stb_vorbis.c

@@ -100,6 +100,11 @@ PowerShell session. First full build (extract, codegen, compile; 10-30 min, ~10 
 - `stage_flow.{h,cpp}` — mid-stage restart, return to lobby, post-boss quick farm (F5). Port **47661**.
 - `testbot.{h,cpp}` — dev-only scripted test driver for `tools/bot_test.py`. Inert unless `HRMOD_TEST_SCRIPT` is set
   (then it owns pad 1 via hooks on the XInput wrappers `sub_82765818`/`sub_82765810`, ignores real input, and runs timed steps).
+- `randomizer.{h,cpp}` — v3.1 Loot Randomizer: one seeded permutation of items (host-synced `rando_mode`/`rando_seed`, wire v9 bytes
+  [21..25]) applied to chest rolls (`sub_823AA6D8` return, hook in mod_tiers), enemy item drops (`sub_82242F18`, enemy+62360) and
+  soul drops (`sub_82239560` r6). Classes come from `hrmod/rando_classes.tsv` (`patchers/randomizer.py`, which is the reference
+  shuffle; the exe logs `[rando] self-test ... fingerprint` = build report `rando.fingerprint_seed1_balanced`).
+  `tools/rando_spoiler.py --seed N [--chapter C]` prints a seed's map.
 - `jukebox.{h,cpp}` — BGM switching + custom music (miniaudio/stb_vorbis), P2P sync/streaming. Port **47659**.
 - Modified upstream files: `graphics_menu.*` (F6 tabs), `harmonyrecomp_app.h` (hooks/hotkeys/build tag), `netplay/{lobby,netplay,sessions}.*`,
   `notice.cpp`, `saves.cpp`, `CMakeLists.txt`, `scripts/build.py` (pre-applied TU in `assets/default.xexp`).

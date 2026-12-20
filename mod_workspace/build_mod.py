@@ -53,6 +53,7 @@ from patchers.characters import CHARACTER_TABLE_FILES, apply_character_buffs
 from patchers.charlotte import apply_charlotte_buffs
 from patchers.difficulty import DIFFICULTY_PRESETS, patch_stage_difficulty
 from patchers.drops import STAGE_CHAPTER, keep_vanilla_floors, patch_enemy_params, patch_stage_drops
+from patchers.randomizer import write_class_table
 from patchers.gear import CUSTOM_GUARDS, CUSTOM_WEAPONS, DLC04_HASH, apply_custom_gear_tables, wire_custom_gear_drops
 from patchers.ssd_editor import SsdFile
 import hod_paths
@@ -273,6 +274,10 @@ def build_mod(cfg: dict) -> dict:
                     "boss_weight_sum": boss_sum,
                     "difficulty": diff_res,
                 }
+
+    # 3b. Loot Randomizer class table (game/assets/data/hrmod/rando_classes.tsv): every item the
+    #     built game can hand out, grouped into the classes the engine shuffles within.
+    report["rando"] = write_class_table(GAME_BASE, USER_DLC, item_model)
 
     REPORT_PATH.parent.mkdir(parents=True, exist_ok=True)
     REPORT_PATH.write_text(json.dumps(report, indent=2, ensure_ascii=False), encoding="utf-8")

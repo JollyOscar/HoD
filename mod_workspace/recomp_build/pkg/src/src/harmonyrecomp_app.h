@@ -45,6 +45,7 @@
 #include "jukebox.h"
 #include "mod_extras.h"
 #include "mod_tiers.h"
+#include "randomizer.h"
 #include "stage_flow.h"
 #include "testbot.h"
 #include "saves.h"
@@ -101,6 +102,7 @@ class HarmonyrecompApp : public rex::ReXApp {
     harmony::stage_flow::Init(paths.user_data_root);
     harmony::jukebox::Init(paths.user_data_root, rex::filesystem::GetExecutableFolder());
     harmony::extras::Init(paths.user_data_root, paths.game_data_root);
+    harmony::rando::Init(paths.user_data_root, paths.game_data_root);
   }
 
   void FindGameDataRoot(rex::PathConfig& paths) {

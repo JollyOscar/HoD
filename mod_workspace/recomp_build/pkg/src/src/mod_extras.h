@@ -14,6 +14,7 @@
 #include <cstdint>
 #include <filesystem>
 #include <string>
+#include <utility>
 
 struct PPCContext;
 
@@ -113,6 +114,9 @@ uint32_t TestSellDoneSeq();
 uint32_t TestLocalPlayer();
 // "type:id name" of a global item id (type 1 = gold).
 std::string TestDescribeItem(uint32_t global_item_id);
+// Global item id of (item type, local id), 0 if out of range; and back ({0, 0} for 0).
+uint32_t ItemGlobalId(int item_type, int local_id);
+std::pair<int, int> ItemFromGlobalId(uint32_t global_item_id);
 // Cycles the loot feed / lobby Party Loot panel between all players and each player.
 void CycleLootFeedPlayerHotkey();
 
