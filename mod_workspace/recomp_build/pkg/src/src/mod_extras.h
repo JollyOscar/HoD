@@ -104,6 +104,11 @@ bool TestStartBossRush(int start_ch, int end_ch, int tier_mode);
 bool TestLocalPlayerPos(float* x, float* y);
 // Owned count of an inventory item (global item id), -1 when unreadable.
 int TestOwnedCount(uint32_t global_item_id);
+// Queues a Sell Extras run (keep >= 2 of each; seed = first give 9 of a few test items and,
+// when gold >= 0, set gold to it).
+// Returns the done counter before the run; TestSellDoneSeq() moves past it when finished.
+uint32_t TestSellExtras(int keep, bool seed, int64_t gold = -1);
+uint32_t TestSellDoneSeq();
 // Guest address of this client's own player object (0 before the first stage tick).
 uint32_t TestLocalPlayer();
 // "type:id name" of a global item id (type 1 = gold).
