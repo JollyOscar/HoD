@@ -915,6 +915,7 @@ def make_manifest(pack_files: List[Tuple[Path, str, str]], report: dict, cfg: di
         else:
             data_hasher.update(f"{arc}:{h}\n".encode("utf-8"))
     pack_hash = hasher.hexdigest()
+    vanilla_files = vanilla_restore_list(files_manifest)
     patch_notes = [str(x).strip() for x in cfg.get("changelog", []) if str(x).strip()]
     return {
         "mod_name": report.get("mod_name", cfg.get("mod_name", "HoD Custom Expansion Mod")),
@@ -929,7 +930,27 @@ def make_manifest(pack_files: List[Tuple[Path, str, str]], report: dict, cfg: di
         "file_count": len(files_manifest),
         "patch_notes": patch_notes,
         "files": files_manifest,
+        # Every pristine table this release does NOT ship, with its vanilla SHA-256 (hashes only, no game
+        # data). The updater puts each one back from the player's own clean copy when the install's file
+        # differs, e.g. the boosted Normal/Hard stage files that v3.0.9 and older shipped. Not part of
+        # pack_hash, so it never changes the sync hash.
+        "vanilla_files": vanilla_files,
     }
+
+
+def vanilla_restore_list(shipped: Dict[str, str]) -> Dict[str, str]:
+    """{archive key: vanilla sha256} for every file in vanilla_backup/ that the pack doesn't ship."""
+    out: Dict[str, str] = {}
+    for prefix, root in (("base_data", VANILLA_BASE), ("dlc_data", VANILLA_DLC)):
+        if not root.exists():
+            continue
+        for src in sorted(root.rglob("*")):
+            if not src.is_file():
+                continue
+            arc = f"{prefix}/{src.relative_to(root).as_posix()}"
+            if arc not in shipped:
+                out[arc] = _sha256_bytes(src.read_bytes())
+    return dict(sorted(out.items()))
 
 
 def install_built_exe() -> str:
