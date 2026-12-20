@@ -1261,7 +1261,7 @@ def endless_steps(i: int, role: str, args: argparse.Namespace) -> list[dict]:
               {"do": "wait", "ms": 4000},
               {"do": "meter", "label": "first"},
               {"do": "sync", "name": "boss_down", "timeout_ms": 120000},
-              {"do": "warp_boss_chest", "dx": dx, "dy": -24},
+              {"do": "warp_boss_chest", "dx": dx, "dy": args.chest_dy},
               {"do": "sync", "name": "chest"},
               {"do": "press", "button": "RT", "ms": 150, "gap_ms": 100},
               {"do": "wait_for", "state": "results", "timeout_ms": 60000, "required": False},
@@ -2445,6 +2445,9 @@ def main() -> int:
         p.add_argument("--fight-ms", type=int, default=60000,
                        help="boss_hp_bar: how long the bots attack a boss before giving up")
         p.add_argument("--rush-tier", type=int, choices=(0, 1, 2, 3), default=1)
+        p.add_argument("--chest-dy", type=int, default=0,
+                       help="endless: warp this many px off the boss chest's resting y (0 = on the ground "
+                            "where it landed; -24 left the Normal run's bots hovering over it, 2026-12-20)")
         p.add_argument("--endless-tier", type=int, choices=(0, 1, 2, 3), default=0,
                        help="endless: the Difficulty the run starts on (0 Normal .. 3 Legend)")
         p.add_argument("--tier", type=int, choices=(1, 2), default=1,
