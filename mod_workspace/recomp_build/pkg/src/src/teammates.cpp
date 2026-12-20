@@ -101,6 +101,8 @@ void SetLocalState(float x, float y, bool skeleton) {
     const auto now = Clock::now();
     if (s.last_send != Clock::time_point{} && AgeSeconds(s.last_send, now) < kSendSeconds) return;
     if (!harmony::stage_flow::IsInStage() || !harmony::netplay::online::Connected()) return;
+    const uint64_t session = harmony::netplay::sessions::CurrentSessionId();
+    if (session == 0u) return;  // not in a co-op session: nobody to show us to
     s.last_send = now;
     pkt.magic = harmony::extras::ExtrasNetMagic();
     pkt.version = harmony::extras::ExtrasNetWireVersion();
@@ -110,7 +112,7 @@ void SetLocalState(float x, float y, bool skeleton) {
     pkt.flags = skeleton ? 0x01u : 0x00u;
     pkt.x = x;
     pkt.y = y;
-    pkt.session_id = harmony::netplay::sessions::CurrentSessionId();
+    pkt.session_id = session;
     pkt.seq = ++s.seq;
     std::string n = harmony::netplay::Gamertag();
     if (n.empty()) n = "Teammate";
@@ -126,7 +128,8 @@ void OnNetPacket(uint32_t from_vip, const uint8_t* data, size_t len) {
   pkt.player_name[sizeof(pkt.player_name) - 1] = '\0';
   if (!ValidCoord(pkt.x, pkt.y)) return;
   const uint64_t my_session = harmony::netplay::sessions::CurrentSessionId();
-  if (my_session != 0u && pkt.session_id != my_session) return;
+  // Only our own party: after leaving co-op the transport can still carry old peers' packets.
+  if (my_session == 0u || pkt.session_id != my_session) return;
   const uint32_t from = from_vip ? from_vip : 1u;
   const auto now = Clock::now();
   auto& s = St();
@@ -173,6 +176,7 @@ void Draw(ImGuiIO& io) {
   ImDrawList* dl = ImGui::GetForegroundDrawList();
   const float w = io.DisplaySize.x, h = io.DisplaySize.y;
   const float t = static_cast<float>(std::chrono::duration<double>(now.time_since_epoch()).count());
+  std::vector<ImVec2> placed;  // arrow spots already used: teammates the same way get stacked
   for (const auto& m : live) {
     const float dx = m.x - lx, dy = m.y - ly;
     if (!ShouldShow(dx, dy, m.down)) continue;
@@ -185,7 +189,15 @@ void Draw(ImGuiIO& io) {
     // Smaller than a ping arrow and a little further out, so pings stay the loud ones.
     const float pulse = m.down ? 1.0f + 0.15f * std::sin(t * 6.0f) : 1.0f;
     const float sz = 11.0f * pulse;
-    const ImVec2 tip(mk.x + mk.dir_x * 10.0f, mk.y + mk.dir_y * 10.0f);
+    int stack = 0;
+    for (const auto& p : placed) {
+      if (std::hypot(p.x - mk.x, p.y - mk.y) < 30.0f) ++stack;
+    }
+    placed.push_back(ImVec2(mk.x, mk.y));
+    // Each further teammate the same way moves 30 px along the ring (sideways to the arrow) and
+    // its label one line further in, so no arrow or name hides another.
+    const float side = 30.0f * static_cast<float>(stack);
+    const ImVec2 tip(mk.x + mk.dir_x * 10.0f - mk.dir_y * side, mk.y + mk.dir_y * 10.0f + mk.dir_x * side);
     const ImVec2 back(tip.x - mk.dir_x * sz * 1.6f, tip.y - mk.dir_y * sz * 1.6f);
     const ImVec2 left(back.x - mk.dir_y * sz, back.y + mk.dir_x * sz);
     const ImVec2 right(back.x + mk.dir_y * sz, back.y - mk.dir_x * sz);
@@ -197,7 +209,7 @@ void Draw(ImGuiIO& io) {
     std::snprintf(label, sizeof(label), "%s%s %dm", m.name.c_str(), m.down ? " DOWN" : "", mk.metres);
     const ImVec2 ts = ImGui::CalcTextSize(label);
     ImVec2 tp(back.x - mk.dir_x * (ts.x * 0.5f + 8.0f) - ts.x * 0.5f,
-              back.y - mk.dir_y * (ts.y + 8.0f) - ts.y * 0.5f);
+              back.y - mk.dir_y * (ts.y + 8.0f) - ts.y * 0.5f + stack * (ts.y + 2.0f));
     tp.x = std::clamp(tp.x, 4.0f, std::max(4.0f, w - ts.x - 4.0f));
     tp.y = std::clamp(tp.y, 4.0f, std::max(4.0f, h - ts.y - 4.0f));
     dl->AddText(ImVec2(tp.x + 1, tp.y + 1), shadow, label);
@@ -206,6 +218,9 @@ void Draw(ImGuiIO& io) {
 }
 
 std::string DescribeForTest() {
+  // Same conditions as Draw, so "arrow" means one is really drawn.
+  const bool drawing = Enabled() && harmony::stage_flow::IsInStage();
+  const int chapter = harmony::stage_flow::CurrentStageChapter();
   auto& s = St();
   std::lock_guard lock(s.mutex);
   const auto now = Clock::now();
@@ -217,7 +232,7 @@ std::string DescribeForTest() {
     out += m.name + " " + std::to_string(static_cast<int>(m.x)) + " " +
            std::to_string(static_cast<int>(m.y)) + " ch" + std::to_string(m.chapter) +
            " dist " + std::to_string(static_cast<int>(std::hypot(dx, dy))) + (m.down ? " down" : "") +
-           (ShouldShow(dx, dy, m.down) ? " arrow" : "");
+           (drawing && s.have_local && m.chapter == chapter && ShouldShow(dx, dy, m.down) ? " arrow" : "");
   }
   return out;
 }
