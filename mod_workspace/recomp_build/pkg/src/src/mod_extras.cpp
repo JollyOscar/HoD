@@ -599,9 +599,12 @@ struct ExtrasState {
   bool sell_requested = false;          // UI confirmed the sale
   std::vector<SellLine> sell_plan;      // latest plan (game thread)
   bool sell_plan_valid = false;
+  bool sell_plan_capped = false;        // the gold cap stopped the plan early
+  Clock::time_point sell_plan_at{};     // when the preview was last rebuilt
   std::string sell_status;
   // Bot test bed only: seed the inventory first, and count finished sales.
   bool sell_test_seed = false;
+  int64_t sell_test_gold = -1;          // >= 0: set gold to this before the test sale
   uint32_t sell_done_seq = 0;
 
   // #5 Custom Character Color Palettes (index 1..11)
@@ -2720,8 +2723,13 @@ void GuestAddSaveItem(PPCContext& ctx, uint8_t* base, uint32_t gid, int delta) {
 
 // Copies to keep of each item: at least keep_min, and never fewer than the characters that
 // have it equipped, or than a character's consumable-slot quantity.
-std::vector<SellLine> BuildSellPlan(PPCContext& ctx, uint8_t* base, int keep_min) {
+// Stops adding items once the gold would pass the 99,999,999 G cap (the vanilla shop clamps
+// gold but still takes the item), so a sale never throws value away; *gold_capped says so.
+std::vector<SellLine> BuildSellPlan(PPCContext& ctx, uint8_t* base, int keep_min,
+                                    bool* gold_capped = nullptr) {
   std::vector<SellLine> plan;
+  if (gold_capped) *gold_capped = false;
+  uint64_t room = kGoldMax - std::min(kGoldMax, ReadGold());
   auto* mem = REX_KERNEL_MEMORY();
   if (!mem) return plan;
   std::vector<int> must_keep(8331, 0);
@@ -2753,7 +2761,12 @@ std::vector<SellLine> BuildSellPlan(PPCContext& ctx, uint8_t* base, int keep_min
       if (price <= 0) continue;  // not sellable in the vanilla shop either
       const uint32_t unit = static_cast<uint32_t>(price) >> 2;
       if (unit == 0u) continue;
-      plan.push_back({gid, owned, keep, owned - keep, unit});
+      const int n = static_cast<int>(
+          std::min<uint64_t>(static_cast<uint64_t>(owned - keep), room / unit));
+      if (n < owned - keep && gold_capped) *gold_capped = true;
+      if (n <= 0) continue;
+      room -= static_cast<uint64_t>(n) * unit;
+      plan.push_back({gid, owned, keep, n, unit});
     }
   }
   return plan;
@@ -2774,18 +2787,28 @@ void SeedSellTestInventory(PPCContext& ctx, uint8_t* base) {
   }
 }
 
-void RunSellExtras(PPCContext& ctx, uint8_t* base, int keep_min, bool test_mode) {
+void RunSellExtras(PPCContext& ctx, uint8_t* base, int keep_min, bool test_mode,
+                   int64_t test_gold) {
   std::string status;
   if (!harmony::stage_flow::IsInMenusOrLobby() || harmony::stage_flow::IsInStage()) {
     status = "Sell Extras only works in the lobby or menus, not in a stage.";
   } else {
     if (test_mode) SeedSellTestInventory(ctx, base);
+    if (test_mode && test_gold >= 0) {
+      if (auto* mem = REX_KERNEL_MEMORY()) {
+        if (auto* gp = mem->TranslateVirtual<uint8_t*>(kSaveManagerAddr + kSaveGoldOff)) {
+          rex::memory::store_and_swap<uint32_t>(
+              gp, static_cast<uint32_t>(std::min<int64_t>(test_gold, kGoldMax)));
+        }
+      }
+    }
     std::vector<int> before(8331, 0);
     const bool verify = test_mode || harmony::testbot::Active();
     if (verify) for (uint32_t g = 1; g < 8331u; ++g) before[g] = ReadOwnedCountByGid(g);
     const uint32_t gold_before = ReadGold();
 
-    const auto plan = BuildSellPlan(ctx, base, keep_min);
+    bool capped = false;
+    const auto plan = BuildSellPlan(ctx, base, keep_min, &capped);
     uint64_t gained = 0;
     int pieces = 0;
     for (const auto& line : plan) {
@@ -2817,8 +2840,10 @@ void RunSellExtras(PPCContext& ctx, uint8_t* base, int keep_min, bool test_mode)
                 pieces, plan.size(), gained, gold_before, gold_after, keep_min);
     status = pieces > 0 ? "Sold " + std::to_string(pieces) + " item(s) for " +
                               std::to_string(gold_after - gold_before) + " G."
+             : capped   ? std::string("Nothing sold: your gold is at the 99,999,999 G cap.")
                         : "Nothing to sell: you have no more than " + std::to_string(keep_min) +
                               " of any sellable item.";
+    if (pieces > 0 && capped) status += " Stopped at the 99,999,999 G gold cap; the rest was kept.";
 
     if (verify) {
       int changed = 0, bad = 0;
@@ -2836,9 +2861,13 @@ void RunSellExtras(PPCContext& ctx, uint8_t* base, int keep_min, bool test_mode)
       }
       int over = 0;  // sellable items still above keep without a reason (equipped)
       for (const auto& line : BuildSellPlan(ctx, base, keep_min)) over += line.sell;
-      REXLOG_INFO("[test] sell result changed={} bad={} left_over={} gold {} -> {} expected {}",
+      const uint64_t lost = (uint64_t{gold_before} + gained > kGoldMax)
+                                ? uint64_t{gold_before} + gained - kGoldMax
+                                : 0u;
+      REXLOG_INFO("[test] sell result changed={} bad={} left_over={} gold {} -> {} expected {} "
+                  "lost={} capped={}",
                   changed, bad, over, gold_before, ReadGold(),
-                  std::min<uint64_t>(kGoldMax, uint64_t{gold_before} + gained));
+                  std::min<uint64_t>(kGoldMax, uint64_t{gold_before} + gained), lost, capped);
     }
   }
   if (!status.empty()) harmony::notice::Post(status, 4.0);
@@ -2846,6 +2875,7 @@ void RunSellExtras(PPCContext& ctx, uint8_t* base, int keep_min, bool test_mode)
   E().sell_status = status;
   E().sell_plan_valid = false;
   E().sell_scan_requested = true;
+  E().sell_test_gold = -1;
   ++E().sell_done_seq;
 }
 
@@ -2892,23 +2922,28 @@ void OnMainLoopTick(PPCContext& ctx, uint8_t* base) {
 
   bool do_sell = false, do_scan = false, sell_seed = false;
   int sell_keep = kSellKeepMin;
+  int64_t sell_gold = -1;
   {
     std::lock_guard lock(E().mutex);
     do_sell = E().sell_requested;
     do_scan = E().sell_scan_requested;
     sell_seed = E().sell_test_seed;
+    sell_gold = E().sell_test_gold;
     sell_keep = std::max(kSellKeepMin, E().sell_keep);
     E().sell_requested = false;
     E().sell_scan_requested = false;
     E().sell_test_seed = false;
   }
   if (do_sell) {
-    RunSellExtras(ctx, base, sell_keep, sell_seed);
+    RunSellExtras(ctx, base, sell_keep, sell_seed, sell_gold);
   } else if (do_scan) {
-    auto plan = BuildSellPlan(ctx, base, sell_keep);
+    bool capped = false;
+    auto plan = BuildSellPlan(ctx, base, sell_keep, &capped);
     std::lock_guard lock(E().mutex);
     E().sell_plan = std::move(plan);
+    E().sell_plan_capped = capped;
     E().sell_plan_valid = true;
+    E().sell_plan_at = Clock::now();
   }
 
   if (validate_cid > 0) {
@@ -3665,7 +3700,10 @@ void BuildsTab::Draw() {
     std::lock_guard lock(E().mutex);
     static bool armed = false;
     const bool allowed = harmony::stage_flow::IsInMenusOrLobby() && !harmony::stage_flow::IsInStage();
-    E().sell_scan_requested = true;  // keep the preview fresh while this tab is open
+    // Keep the preview fresh while this tab is open (twice a second is plenty).
+    if (Clock::now() - E().sell_plan_at >= std::chrono::milliseconds(500)) {
+      E().sell_scan_requested = true;
+    }
 
     ImGui::TextWrapped(
         "Sells your extra weapons, armor, accessories and consumables at the shop's sell price, "
@@ -3693,6 +3731,10 @@ void BuildsTab::Draw() {
     }
     if (!E().sell_status.empty()) {
       ImGui::TextColored(ImVec4(0.55f, 0.95f, 0.65f, 1.0f), "%s", E().sell_status.c_str());
+    }
+    if (E().sell_plan_capped) {
+      ImGui::TextColored(ImVec4(1.0f, 0.78f, 0.35f, 1.0f),
+                         "Gold cap (99,999,999 G): only what still fits is sold, the rest is kept.");
     }
 
     const bool can_sell = allowed && E().sell_plan_valid && total_items > 0;
@@ -4431,10 +4473,11 @@ uint32_t TestLocalPlayer() { return g_test_local_player.load(std::memory_order_r
 
 int TestOwnedCount(uint32_t global_item_id) { return ReadOwnedCountByGid(global_item_id); }
 
-uint32_t TestSellExtras(int keep, bool seed) {
+uint32_t TestSellExtras(int keep, bool seed, int64_t gold) {
   std::lock_guard lock(E().mutex);
   E().sell_keep = std::clamp(keep, kSellKeepMin, 9);
   E().sell_test_seed = seed;
+  E().sell_test_gold = seed ? gold : -1;
   E().sell_requested = true;
   return E().sell_done_seq;
 }

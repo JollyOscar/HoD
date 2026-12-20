@@ -53,7 +53,8 @@ Script steps (TOML [[step]] tables, `do = "<action>"`), see src/testbot.cpp:
   kill_boss                                    force this client's boss chest out of idle
   warp_boss_chest [dx dy state timeout_ms]     warp to the boss chest once it settled (state>=5)
   hp delta | tier n | return_lobby | restart_stage | follow path
-  sell_extras [keep=2 seed=true]               F6 Sell Extras (seed: first give 9 of a few items)
+  sell_extras [keep=2 seed=true gold]          F6 Sell Extras (seed: first give 9 of a few items,
+                                               gold: then set gold to this)
   boss_bar [label]                             log the boss HP bar state (tracked boss, HP, visible)
   fight_boss [timeout_ms until=hurt|next_form|form form=N]  attack the tracked enemy until the
                                                bar's boss is hurt / at form N
@@ -1442,34 +1443,46 @@ def warp_spots_check(logs: dict[str, str], args: argparse.Namespace) -> list[tup
 
 
 def sell_extras_steps(i: int, role: str, args: argparse.Namespace) -> list[dict]:
-    """One bot at the main menu runs F6 > Builds > Sell Extras on a seeded inventory."""
+    """One bot at the main menu runs F6 > Builds > Sell Extras on a seeded inventory, again
+    with nothing left to sell, then once more seeded with gold 10,000 G under the cap."""
     return BOOT + [{"do": "sell_extras", "keep": 2, "seed": True},
                    {"do": "wait", "ms": 1000},
                    {"do": "sell_extras", "keep": 2, "seed": False},
+                   {"do": "wait", "ms": 1000},
+                   {"do": "sell_extras", "keep": 2, "seed": True, "gold": SELL_CAP - 10000},
                    {"do": "state"}]
 
 
+SELL_CAP = 99_999_999
+
+
 SELL_RESULT = re.compile(r"\[test\] sell result changed=(\d+) bad=(\d+) left_over=(\d+) "
-                         r"gold (\d+) -> (\d+) expected (\d+)")
+                         r"gold (\d+) -> (\d+) expected (\d+) lost=(\d+) capped=(\w+)")
 
 
 def sell_extras_check(logs: dict[str, str], args: argparse.Namespace) -> list[tuple[bool, str]]:
     results = []
     for name, text in logs.items():
         seeds = re.findall(r"\[test\] sell seed gid (\d+) type (\d+) owned (\d+)", text)
-        results.append((len(seeds) == 7, f"{name}: {len(seeds)} seeded items, want 7 "
-                                         "(weapon, armor, consumable, subweapon, soul, spell, martial art)"))
+        results.append((len(seeds) == 14, f"{name}: {len(seeds)} seeded items, want 14 (2 x weapon, "
+                                          "armor, consumable, subweapon, soul, spell, martial art)"))
         runs = SELL_RESULT.findall(text)
-        if len(runs) != 2:
-            results.append((False, f"{name}: {len(runs)} sell result line(s), want 2"))
+        if len(runs) != 3:
+            results.append((False, f"{name}: {len(runs)} sell result line(s), want 3"))
             continue
-        for k, (changed, bad, left, g0, g1, want) in enumerate(runs):
-            label = "first sale" if k == 0 else "second sale (nothing left)"
-            ok = int(bad) == 0 and int(left) == 0 and g1 == want and \
-                (int(changed) >= 3 and int(g1) > int(g0) if k == 0 else int(changed) == 0 and g1 == g0)
-            results.append((ok, f"{name}: {label}: {changed} item(s) changed, {bad} bad, {left} left "
-                                f"over keep, gold {g0} -> {g1} (expected {want})"))
-        protected = [g for g, t, _ in seeds if t not in ("3", "4", "13")]
+        labels = ["first sale", "second sale (nothing left)", "sale 10,000 G under the gold cap"]
+        for k, (changed, bad, left, g0, g1, want, lost, capped) in enumerate(runs):
+            ok = int(bad) == 0 and int(left) == 0 and g1 == want and int(lost) == 0
+            if k == 0:
+                ok = ok and int(changed) >= 3 and int(g1) > int(g0)
+            elif k == 1:
+                ok = ok and int(changed) == 0 and g1 == g0
+            else:
+                ok = ok and capped == "true" and int(g0) < int(g1) <= SELL_CAP
+            results.append((ok, f"{name}: {labels[k]}: {changed} item(s) changed, {bad} bad, {left} "
+                                f"left over keep, gold {g0} -> {g1} (expected {want}), {lost} G lost, "
+                                f"capped={capped}"))
+        protected = {g for g, t, _ in seeds if t not in ("3", "4", "13")}
         touched = [g for g in protected if re.search(rf"\[test\] sell changed gid {g} ", text)]
         results.append((not touched, f"{name}: protected seeded items changed: {touched or 'none'}"))
     return results
