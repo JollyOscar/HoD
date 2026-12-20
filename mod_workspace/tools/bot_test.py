@@ -51,6 +51,7 @@ Script steps (TOML [[step]] tables, `do = "<action>"`), see src/testbot.cpp:
   launch chapter [hard]                        host: start a chapter from the lobby (stage_flow)
   boss_rush start end tier [endless wave]      host: F6 "Start Boss Rush" (tier 0..3), or an Endless run (from wave)
   rush_stop | rush_state [label]               host: F6 Stop / End Endless Run; log Boss Rush + Endless state
+  palette_scan [char=1]                        dev: log where guest memory holds that character's palettes
   kill_boss                                    force this client's boss chest out of idle
   warp_boss_chest [dx dy state timeout_ms]     warp to the boss chest once it settled (state>=5)
   hp delta | tier n | return_lobby | restart_stage | follow path
@@ -2128,6 +2129,7 @@ def palette_sync_steps(i: int, role: str, args: argparse.Namespace) -> list[dict
               {"do": "wait", "ms": 6000},
               {"do": "mark", "name": "look_now"},
               {"do": "state"},
+              {"do": "palette_scan", "char": 1},
               {"do": "wait", "ms": 30000},
               {"do": "sync", "name": "end", "timeout_ms": 60000}]
     return steps

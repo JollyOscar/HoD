@@ -5432,6 +5432,113 @@ void MaybeStartImageDump() {
 
 // ---- Dev test driver entry points (testbot.cpp) --------------------------------
 
+// Dev probe (bot test "palette_scan"): where else does guest memory hold a character's outfit
+// palettes? Looks for entries 1..8 of slots 0 and 4 in the file's own form and in the usual
+// converted forms (8-bit channels in 4 orders and 3 expansions, 15-bit words BE/LE).
+void TestPaletteScan(int char_id) {
+#if defined(_WIN32)
+  if (char_id < 1 || char_id > kCharCount) return;
+  auto* mem = REX_KERNEL_MEMORY();
+  if (!mem) return;
+  std::array<uint8_t, kColPalBytes> pristine{};
+  uint8_t* col_ptr = nullptr;
+  {
+    std::lock_guard lock(E().mutex);
+    if (!E().live_col[char_id].ptr) {
+      REXLOG_INFO("[extras] palscan: no .COL copy known for {}", kCharNames[char_id]);
+      return;
+    }
+    pristine = E().live_col[char_id].pristine;
+    col_ptr = E().live_col[char_id].ptr;
+  }
+  struct Pat {
+    std::string name;
+    int slot;
+    std::vector<uint8_t> val, mask;
+  };
+  std::vector<Pat> pats;
+  auto expand = [](int how, int v) -> uint8_t {
+    if (how == 0) return static_cast<uint8_t>(v << 3);
+    if (how == 1) return static_cast<uint8_t>((v << 3) | (v >> 2));
+    return static_cast<uint8_t>((v * 255 + 15) / 31);
+  };
+  for (int slot : {0, 4}) {
+    const uint8_t* e = pristine.data() + slot * 64;
+    Pat raw{"file BGRA", slot, {}, {}};
+    for (int i = 1; i <= 8; ++i) {
+      for (int k = 0; k < 4; ++k) {
+        raw.val.push_back(e[i * 4 + k]);
+        raw.mask.push_back(0xFF);
+      }
+    }
+    pats.push_back(raw);
+    static constexpr const char* kOrders[4] = {"ARGB", "RGBA", "BGRA", "ABGR"};
+    for (int how = 0; how < 3; ++how) {
+      for (int o = 0; o < 4; ++o) {
+        Pat p{std::string("8bit ") + kOrders[o] + " x" + std::to_string(how), slot, {}, {}};
+        for (int i = 1; i <= 8; ++i) {
+          const uint8_t b = expand(how, e[i * 4 + 0]), g = expand(how, e[i * 4 + 1]),
+                        r = expand(how, e[i * 4 + 2]);
+          for (const char c : std::string_view(kOrders[o])) {
+            p.val.push_back(c == 'R' ? r : c == 'G' ? g : c == 'B' ? b : 0);
+            p.mask.push_back(c == 'A' ? 0x00 : 0xFF);
+          }
+        }
+        pats.push_back(p);
+      }
+    }
+    for (int swap = 0; swap < 2; ++swap) {
+      for (int be = 0; be < 2; ++be) {
+        Pat p{std::string("15bit ") + (swap ? "BGR " : "RGB ") + (be ? "BE" : "LE"), slot, {}, {}};
+        for (int i = 1; i <= 8; ++i) {
+          const int b = e[i * 4 + 0], g = e[i * 4 + 1], r = e[i * 4 + 2];
+          const uint16_t w = static_cast<uint16_t>(swap ? ((b << 10) | (g << 5) | r)
+                                                        : ((r << 10) | (g << 5) | b));
+          const uint8_t hi = static_cast<uint8_t>(w >> 8), lo = static_cast<uint8_t>(w & 0xFF);
+          p.val.push_back(be ? hi : lo);
+          p.mask.push_back(be ? 0x7F : 0xFF);
+          p.val.push_back(be ? lo : hi);
+          p.mask.push_back(be ? 0xFF : 0x7F);
+        }
+        pats.push_back(p);
+      }
+    }
+  }
+  int hits = 0;
+  const auto t0 = Clock::now();
+  for (uint64_t a = 0x10000; a < 0x100000000ull && hits < 80; a += 0x10000) {
+    const uint32_t ga = static_cast<uint32_t>(a);
+    const auto* p = mem->TranslateVirtual<const uint8_t*>(ga);
+    if (!p) continue;
+    MEMORY_BASIC_INFORMATION mbi{};
+    if (VirtualQuery(p, &mbi, sizeof(mbi)) != sizeof(mbi) || mbi.State != MEM_COMMIT ||
+        (mbi.Protect & (PAGE_NOACCESS | PAGE_GUARD)) || mbi.Protect == 0) {
+      continue;
+    }
+    const auto* region_end = static_cast<const uint8_t*>(mbi.BaseAddress) + mbi.RegionSize;
+    const size_t len = static_cast<size_t>(std::min<ptrdiff_t>(region_end - p, 0x10000));
+    for (const auto& pat : pats) {
+      const size_t n = pat.val.size();
+      if (len < n) continue;
+      for (size_t i = 0; i + n <= len && hits < 80; ++i) {
+        if ((p[i] & pat.mask[0]) != pat.val[0]) continue;
+        size_t k = 1;
+        while (k < n && (p[i + k] & pat.mask[k]) == (pat.val[k] & pat.mask[k])) ++k;
+        if (k < n) continue;
+        const bool is_col = p + i == col_ptr + kColPalOffset + pat.slot * 64 + 4;
+        REXLOG_INFO("[extras] palscan: {} slot {} [{}] at {:08X}{}", kCharNames[char_id], pat.slot,
+                    pat.name, ga + static_cast<uint32_t>(i), is_col ? " (the .COL read buffer)" : "");
+        ++hits;
+      }
+    }
+  }
+  REXLOG_INFO("[extras] palscan: done, {} hit(s) in {:.1f} s", hits,
+              std::chrono::duration<double>(Clock::now() - t0).count());
+#else
+  (void)char_id;
+#endif
+}
+
 void TestAdjustHp(float delta) {
   std::lock_guard lock(E().mutex);
   E().test_hp_delta += delta;
