@@ -54,8 +54,9 @@ Script steps (TOML [[step]] tables, `do = "<action>"`), see src/testbot.cpp:
   kill_boss                                    force this client's boss chest out of idle
   warp_boss_chest [dx dy state timeout_ms]     warp to the boss chest once it settled (state>=5)
   hp delta | tier n | return_lobby | restart_stage | follow path
-  sell_extras [keep=2 seed=true gold]          F6 Sell Extras (seed: first give 9 of a few items,
-                                               gold: then set gold to this)
+  sell_extras [keep=2 seed=true gold]          Sell Extras (F12 in the shop): runs on the next frame of
+                                               an open Buy/Sell item list (seed: first give 9 of a few
+                                               items, gold: then set gold to this)
   boss_bar [label]                             log the boss HP bar state (tracked boss, HP, visible)
   fight_boss [timeout_ms until=hurt|next_form|form|dead form=N]  attack the tracked enemy until the
                                                bar's boss is hurt / at form N
@@ -729,7 +730,7 @@ def chapter_chests(chapter: int, hard: bool, kind: str) -> list[tuple[int, int]]
 # the warp check pushes the player out of. Ch1 Normal blue chests all give Water of Life (a stage
 # item, not inventory), so the purple chest (one 100% inventory item) is the loot feed check.
 DUPE_PLAN = (("blue", 0, 0), ("blue", 1, 300), ("blue", 3, 1500), ("purple", 0, 0))
-DUPE_WINDOW_MS = {1: 500, 2: 1000}
+BOSS_SYNC_WINDOW_MS = 500   # Co-op Boss Chest Sync Bonus, Classic
 LATENCY_ALLOWANCE_MS = 400
 
 
@@ -752,11 +753,13 @@ def chest_dupe_steps(i: int, role: str, args: argparse.Namespace) -> list[dict]:
                   {"do": "expect_pos", "x": cx + dx, "y": cy - 24, "tolerance": 64,
                    "required": False},
                   {"do": "state"},
-                  {"do": "sync", "name": f"chest{k + 1}"}]
+                  {"do": "sync", "name": f"chest{k + 1}"},
+                  # Mark before the guest's delay: a late guest can get the party share of a
+                  # blue chest before its own (late) press, and that drop still counts.
+                  {"do": "mark", "name": f"chest{k + 1}_press"}]
         if role != "host" and offset:
             steps.append({"do": "wait", "ms": offset})
-        steps += [{"do": "mark", "name": f"chest{k + 1}_press"},
-                  {"do": "press", "button": "RT", "ms": 150, "gap_ms": 100},
+        steps += [{"do": "press", "button": "RT", "ms": 150, "gap_ms": 100},
                   {"do": "wait", "ms": 4500}]
     steps += [{"do": "sync", "name": "end", "timeout_ms": 60000}, {"do": "wait", "ms": 2000},
               {"do": "state"}]
@@ -789,7 +792,7 @@ def items_after_presses(text: str) -> list[list[str]]:
 
 def chest_dupe_check(logs: dict[str, str], args: argparse.Namespace) -> list[tuple[bool, str]]:
     results = []
-    window = DUPE_WINDOW_MS[args.dupe_mode]
+    window = args.dupe_window_ms
     for name, text in logs.items():
         misses = re.findall(r"\[test\] expect_pos .* FAIL", text)
         results.append((not misses, f"{name}: {len(misses)} warp(s) off target"))
@@ -804,15 +807,22 @@ def chest_dupe_check(logs: dict[str, str], args: argparse.Namespace) -> list[tup
             if m.group(1).lower() != kind:
                 results.append((False, f"{name}: chest {k + 1} logged as {m.group(1)}, want {kind}"))
             openers, extra = int(m.group(2)), int(m.group(6))
-            in_time = offset <= window + LATENCY_ALLOWANCE_MS
+            in_time = offset <= window  # a later press finds the chest already open (the hold lasts the window)
             want_openers = args.bots if in_time else 1
-            ok = openers == want_openers and extra == want_openers - 1
+            # Blue chests (Water of Life in co-op) are never duped: no extra drops.
+            want_extra = 0 if kind == "blue" else want_openers - 1
+            ok = openers == want_openers and extra == want_extra
             results.append((ok, f"{name}: {kind} chest {k + 1} (guest +{offset} ms): {openers} opener(s), "
-                                f"{extra} extra drop(s); want {want_openers} / {want_openers - 1}"))
+                                f"{extra} extra drop(s); want {want_openers} / {want_extra}"))
             got = grants[k] if k < len(grants) else []
-            results.append((len(got) == want_openers,
+            # A blue chest gives one drop to each player who pressed in time and none to a guest
+            # who pressed late (the host opened it first, so the host still gets its drop).
+            want_items = want_openers
+            if kind == "blue":
+                want_items = 1 if (in_time or name == "bot1") else 0
+            results.append((len(got) == want_items,
                             f"{name}: chest {k + 1}: {len(got)} item(s) received [{', '.join(got)}]; "
-                            f"want {want_openers}"))
+                            f"want {want_items}"))
     return results
 
 
@@ -871,7 +881,7 @@ STAGE_END = re.compile(r"\[stage_flow\] Stage ended: (boss clear|failed or abort
 
 def boss_chest_check(logs: dict[str, str], args: argparse.Namespace) -> list[tuple[bool, str]]:
     results = []
-    in_time = args.boss_offset <= DUPE_WINDOW_MS[1] + LATENCY_ALLOWANCE_MS
+    in_time = args.boss_offset <= BOSS_SYNC_WINDOW_MS + LATENCY_ALLOWANCE_MS
     want = args.bots if in_time else 1
     for name, text in logs.items():
         misses = re.findall(r"\[test\] expect_pos .* FAIL", text)
@@ -1742,15 +1752,36 @@ def mvp_card_check(logs: dict[str, str], args: argparse.Namespace) -> list[tuple
     return results
 
 
+# Main menu -> Shop (Buy / Sell / Exit Shop). Calibrated 2026-12-20 with screenshots:
+#   Single Player menu: the Shop is the 4th entry. Buy and Sell first show a Catalog
+#   (Item / Weapons / Head / ...); the item list opens after picking a category.
+MENU_SHOP = [
+    {"do": "press", "button": "A", "gap_ms": 2500},                  # Single Player
+    {"do": "press", "button": "Down", "count": 3, "gap_ms": 500},    # -> Shop
+    {"do": "press", "button": "A", "gap_ms": 2500},
+    {"do": "wait_for", "state": "shop", "timeout_ms": 10000},
+]
+
+
 def sell_extras_steps(i: int, role: str, args: argparse.Namespace) -> list[dict]:
-    """One bot at the main menu runs F6 > Builds > Sell Extras on a seeded inventory, again
-    with nothing left to sell, then once more seeded with gold 10,000 G under the cap."""
-    return BOOT + [{"do": "sell_extras", "keep": 2, "seed": True},
-                   {"do": "wait", "ms": 1000},
-                   {"do": "sell_extras", "keep": 2, "seed": False},
-                   {"do": "wait", "ms": 1000},
-                   {"do": "sell_extras", "keep": 2, "seed": True, "gold": SELL_CAP - 10000},
-                   {"do": "state"}]
+    """One bot opens the Shop from the main menu. In the Buy > Item list it runs Sell Extras on
+    a seeded inventory, then again with nothing left to sell; then it backs out to Sell > Weapons
+    and sells once more, seeded, with gold 10,000 G under the cap."""
+    return BOOT + MENU_SHOP + [
+        {"do": "press", "button": "A", "gap_ms": 2500},                  # Buy -> Catalog
+        {"do": "press", "button": "A", "gap_ms": 2500},                  # Item list
+        {"do": "sell_extras", "keep": 2, "seed": True},
+        {"do": "wait", "ms": 1000},
+        {"do": "sell_extras", "keep": 2, "seed": False},
+        {"do": "wait", "ms": 1000},
+        {"do": "press", "button": "B", "gap_ms": 1500},
+        {"do": "press", "button": "B", "gap_ms": 1500},                  # back on the Shop menu
+        {"do": "press", "button": "Down", "gap_ms": 800},                # -> Sell
+        {"do": "press", "button": "A", "gap_ms": 2500},
+        {"do": "press", "button": "Down", "gap_ms": 800},                # -> Weapons
+        {"do": "press", "button": "A", "gap_ms": 2500},
+        {"do": "sell_extras", "keep": 2, "seed": True, "gold": SELL_CAP - 10000},
+        {"do": "state"}]
 
 
 SELL_CAP = 99_999_999
@@ -1782,6 +1813,9 @@ def sell_extras_check(logs: dict[str, str], args: argparse.Namespace) -> list[tu
             results.append((ok, f"{name}: {labels[k]}: {changed} item(s) changed, {bad} bad, {left} "
                                 f"left over keep, gold {g0} -> {g1} (expected {want}), {lost} G lost, "
                                 f"capped={capped}"))
+        screens = re.findall(r"\[extras\] Sell Extras: sold \d+ item\(s\).*?, (Buy|Sell) screen", text)
+        results.append((screens == ["Buy", "Buy", "Sell"],
+                        f"{name}: sales ran on the {', '.join(screens) or 'no'} screen(s), want Buy, Buy, Sell"))
         protected = {g for g, t, _ in seeds if t not in ("3", "4", "13")}
         touched = [g for g in protected if re.search(rf"\[test\] sell changed gid {g} ", text)]
         results.append((not touched, f"{name}: protected seeded items changed: {touched or 'none'}"))
@@ -2151,7 +2185,7 @@ SCENARIOS = {
         extras_settings={"boss_hp_bar": True, "mvp_card": True, "damage_share": True, "endless_card": True,
                          "rush_auto_warp": False, "rush_auto_advance": True}),
     "sell_extras": Scenario(
-        "sell_extras", "1 bot at the main menu: seeds 9 of a weapon, armor, consumable and of protected "
+        "sell_extras", "1 bot in the main-menu Shop (Buy, then Sell list): seeds 9 of a weapon, armor, consumable and of protected "
                        "magic/subweapon/martial art items, runs Sell Extras (keep 2) twice; checks only "
                        "sellable items dropped to 2, protected ones untouched, gold = shop price / 4",
         1, sell_extras_steps, sell_extras_check, timeout_s=300),
@@ -2295,7 +2329,8 @@ def run_admitted(args: argparse.Namespace, scen: "Scenario", n: int, exe: Path, 
         b.steps = slow_steps(scen.build_steps(b.index, b.role, args), slow)
     mod_settings = dict(scen.mod_settings)
     if args.scenario in ("chest_dupe", "loot_feed"):
-        mod_settings["chest_dupe_mode"] = args.dupe_mode
+        mod_settings["chest_dupe_mode"] = 1
+        mod_settings["chest_dupe_window_ms"] = args.dupe_window_ms
     print(f"Scenario {scen.name}: {scen.about}")
     print(f"Preparing {n} bot install(s) in {BOTS} from {SANDBOX} (exe {exe})")
     print(f"Room {ROOM or '(default)'}: server 127.0.0.1:{server_port}, lobby ports "
@@ -2415,8 +2450,9 @@ def main() -> int:
 
     def scenario_opts(p):
         p.add_argument("--bots", type=int, default=0, help="number of bots (default: scenario's)")
-        p.add_argument("--dupe-mode", type=int, choices=(1, 2), default=1,
-                       help="chest_dupe_mode for chest scenarios: 1 Classic 500 ms, 2 Generous 1000 ms")
+        p.add_argument("--dupe-window-ms", type=int, choices=range(100, 501, 10), default=500,
+                       metavar="100..500",
+                       help="Co-op Chest Dupe window for chest scenarios (10 ms steps, default 500)")
         p.add_argument("--rush-chapter", type=int, default=1)
         p.add_argument("--chapters", default="1-11",
                        help="boss_hp_bar / warp_spots: chapters to visit, e.g. 1-11 or 1,3,7")

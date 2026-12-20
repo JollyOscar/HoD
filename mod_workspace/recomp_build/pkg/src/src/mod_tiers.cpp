@@ -187,7 +187,8 @@ struct State {
   int bonus_water_of_life = 0;           // 0..3 extra Water of Life charges per stage
 
   // Tech & Glitch Consistency (Host-synced)
-  int chest_dupe_mode = 1;               // 0=Off, 1=Classic (500ms), 2=Generous (1000ms), 3=Always Share
+  int chest_dupe_mode = 1;               // 0=Off, 1=Dupe; old 2 (Generous) reads as 1, old 3 (Always Share) as 0
+  int chest_dupe_window_ms = 500;        // dupe window, 100..500 ms
   int boss_chest_sync_mode = 1;          // 0=Off, 1=Classic (500ms), 2=Generous (1000ms)
   int tech_fps_mode = 1;                 // 0=Off, 1=Classic 60 FPS Feel, 2=30 FPS Glitch Feel
   int pity_mode = harmony::pity::kDefaultMode;  // 0=Off, 1=Gentle, 2=Strong
@@ -290,6 +291,7 @@ void SaveProgressLocked(const State& s) {
   out << "infinite_mana = " << (s.infinite_mana ? "true" : "false") << "\n";
   out << "god_mode = " << (s.god_mode ? "true" : "false") << "\n";
   out << "chest_dupe_mode = " << s.chest_dupe_mode << "\n";
+  out << "chest_dupe_window_ms = " << s.chest_dupe_window_ms << "\n";
   out << "boss_chest_sync_mode = " << s.boss_chest_sync_mode << "\n";
   out << "tech_fps_mode = " << s.tech_fps_mode << "\n";
   out << "rando_mode = " << s.rando_mode << "\n";
@@ -392,6 +394,10 @@ void LoadProgressLocked(State& s) {
     }
     if (auto v = tbl["chest_dupe_mode"].value<int64_t>()) {
       s.chest_dupe_mode = static_cast<int>(std::clamp<int64_t>(*v, 0, 3));
+      s.chest_dupe_mode = NormalizeChestDupeMode(s.chest_dupe_mode);
+    }
+    if (auto v = tbl["chest_dupe_window_ms"].value<int64_t>()) {
+      s.chest_dupe_window_ms = ClampDupeWindowMs(static_cast<int>(std::clamp<int64_t>(*v, 0, 10000)));
     }
     if (auto v = tbl["boss_chest_sync_mode"].value<int64_t>()) {
       s.boss_chest_sync_mode = static_cast<int>(std::clamp<int64_t>(*v, 0, 2));
@@ -1107,6 +1113,7 @@ ModSettings LocalSettingsLocked(const State& s) {
   out.skeleton_revive_seconds = s.skeleton_revive_seconds;
   out.bonus_water_of_life = s.bonus_water_of_life;
   out.chest_dupe_mode = s.chest_dupe_mode;
+  out.chest_dupe_window_ms = s.chest_dupe_window_ms;
   out.boss_chest_sync_mode = s.boss_chest_sync_mode;
   out.tech_fps_mode = s.tech_fps_mode;
   out.free_play = s.free_play_unlock_all;
@@ -1136,6 +1143,7 @@ bool SettingsEqual(const ModSettings& a, const ModSettings& b) {
          a.bonus_water_of_life == b.bonus_water_of_life &&
          a.infinite_mana == b.infinite_mana && a.god_mode == b.god_mode &&
          a.chest_dupe_mode == b.chest_dupe_mode &&
+         a.chest_dupe_window_ms == b.chest_dupe_window_ms &&
          a.boss_chest_sync_mode == b.boss_chest_sync_mode && a.tech_fps_mode == b.tech_fps_mode &&
          a.free_play == b.free_play && a.pity_mode == b.pity_mode &&
          a.rando_mode == b.rando_mode && a.rando_seed == b.rando_seed;
@@ -1144,10 +1152,9 @@ bool SettingsEqual(const ModSettings& a, const ModSettings& b) {
 const char* ChestDupeLabel(int mode) {
   switch (mode) {
     case 0: return "Off (Vanilla Ping)";
-    case 1: return "Classic (500ms)";
-    case 2: return "Generous (1000ms)";
-    case 3: return "Always Share";
-    default: return "Classic (500ms)";
+    case 1: return "Dupe (window below)";
+    case 2: return "Dupe (window below)";
+    default: return "Dupe (window below)";
   }
 }
 
@@ -1204,12 +1211,8 @@ std::string FormatQolSummary(const ModSettings& ms) {
     out += std::string(" | Rando ") + (ms.rando_mode == 2 ? "Chaos" : "Balanced") + " #" +
            std::to_string(ms.rando_seed);
   }
-  if (ms.chest_dupe_mode == 3) {
-    out += " | BlueShare";
-  } else if (ms.chest_dupe_mode == 2) {
-    out += " | Dupe 1000ms";
-  } else if (ms.chest_dupe_mode == 1) {
-    out += " | Dupe 500ms";
+  if (ms.chest_dupe_mode == 1) {
+    out += " | Dupe " + std::to_string(ClampDupeWindowMs(ms.chest_dupe_window_ms)) + "ms";
   }
   if (ms.boss_chest_sync_mode == 2) {
     out += " | BossSync 1000ms";
@@ -1279,7 +1282,7 @@ std::vector<uint8_t> EncodeLocalModSettings() {
   if (ms.jonathan_mastery_boost) flags |= 0x80u;
   return {
       static_cast<uint8_t>(ms.tier),
-      10u,  // wire version 10: v9 ([21] pity mode) + [22] randomizer mode, [23..26] seed (BE)
+      11u,  // wire version 11: v10 ([22] randomizer mode, [23..26] seed) + [27] chest dupe window / 10 ms
       static_cast<uint8_t>(std::clamp(ms.mastery_exp_mult, 1, 10)),
       static_cast<uint8_t>(std::clamp(ms.charlotte_absorb_mult, 1, 10)),
       static_cast<uint8_t>(std::clamp(ms.charlotte_absorb_copies, 1, 9)),
@@ -1305,6 +1308,7 @@ std::vector<uint8_t> EncodeLocalModSettings() {
       static_cast<uint8_t>(ms.rando_seed >> 16),
       static_cast<uint8_t>(ms.rando_seed >> 8),
       static_cast<uint8_t>(ms.rando_seed),
+      static_cast<uint8_t>(ClampDupeWindowMs(ms.chest_dupe_window_ms) / 10),
   };
 }
 
@@ -1330,6 +1334,7 @@ bool DecodeModSettings(const std::vector<uint8_t>& payload, ModSettings* out) {
   if (payload.size() >= 14 && payload[1] >= 4u) {
     ms.charlotte_dive_kick = (payload[5] & 0x04u) != 0;
     ms.chest_dupe_mode = std::clamp<int>(payload[12], 0, 3);
+    ms.chest_dupe_mode = NormalizeChestDupeMode(ms.chest_dupe_mode);
     ms.tech_fps_mode = std::clamp<int>(payload[13], 0, 2);
   }
   if (payload.size() >= 15 && payload[1] >= 5u) {
@@ -1375,6 +1380,11 @@ bool DecodeModSettings(const std::vector<uint8_t>& payload, ModSettings* out) {
     ms.rando_seed = (static_cast<uint32_t>(payload[23]) << 24) |
                     (static_cast<uint32_t>(payload[24]) << 16) |
                     (static_cast<uint32_t>(payload[25]) << 8) | static_cast<uint32_t>(payload[26]);
+  }
+  // v11: a host without the dupe window setting used 500 ms.
+  ms.chest_dupe_window_ms = kDupeWindowMaxMs;
+  if (payload.size() >= 28 && payload[1] >= 11u) {
+    ms.chest_dupe_window_ms = ClampDupeWindowMs(static_cast<int>(payload[27]) * 10);
   }
   *out = ms;
   return true;
@@ -1769,7 +1779,7 @@ int ChestDupeMode() {
 }
 
 void SetChestDupeMode(int mode) {
-  const int clamped = std::clamp(mode, 0, 3);
+  const int clamped = NormalizeChestDupeMode(mode);
   {
     std::lock_guard lock(S().mutex);
     if (S().chest_dupe_mode == clamped) return;
@@ -1777,6 +1787,22 @@ void SetChestDupeMode(int mode) {
     SaveProgressLocked(S());
   }
   REXLOG_INFO("[mod] Co-op Chest Dupe mode set to {} ({})", clamped, ChestDupeLabel(clamped));
+}
+
+int ChestDupeWindowMs() {
+  std::lock_guard lock(S().mutex);
+  return S().chest_dupe_window_ms;
+}
+
+void SetChestDupeWindowMs(int ms) {
+  const int clamped = ClampDupeWindowMs(ms);
+  {
+    std::lock_guard lock(S().mutex);
+    if (S().chest_dupe_window_ms == clamped) return;
+    S().chest_dupe_window_ms = clamped;
+    SaveProgressLocked(S());
+  }
+  REXLOG_INFO("[mod] Co-op Chest Dupe window set to {} ms", clamped);
 }
 
 int RandoMode() {
@@ -1877,6 +1903,7 @@ void ResetQolDefaults() {
     S().infinite_mana = false;
     S().god_mode = false;
     S().chest_dupe_mode = 1;
+    S().chest_dupe_window_ms = kDupeWindowMaxMs;
     S().boss_chest_sync_mode = 1;
     S().tech_fps_mode = 1;
     S().pity_mode = harmony::pity::kDefaultMode;
@@ -1885,7 +1912,7 @@ void ResetQolDefaults() {
   REXLOG_INFO(
       "[mod] QoL sliders reset to defaults (XP=5x, Gold=2x, LCK=+0, Cha=5x +1, Sha=2x, "
       "Soma=+0, MP=+0, Spd=+0%, ChaKick=ON, YokoKick=ON, Underdog=+0%, ShaFluid=OFF, Jon2x=OFF, "
-      "SklRev=Kill 5, WoL=+0, InfMP=OFF, God=OFF, Dupe=Classic, BossSync=Classic, TechFPS=60Hz)");
+      "SklRev=Kill 5, WoL=+0, InfMP=OFF, God=OFF, Dupe=500ms, BossSync=Classic, TechFPS=60Hz)");
 }
 
 int EffectiveMasteryExpMultiplier() {
@@ -2034,6 +2061,12 @@ bool EffectiveGodMode() {
 int EffectiveChestDupeMode() {
   std::lock_guard lock(S().mutex);
   return S().host_override.has_value() ? S().host_override->chest_dupe_mode : S().chest_dupe_mode;
+}
+
+int EffectiveChestDupeWindowMs() {
+  std::lock_guard lock(S().mutex);
+  return ClampDupeWindowMs(S().host_override.has_value() ? S().host_override->chest_dupe_window_ms
+                                                         : S().chest_dupe_window_ms);
 }
 
 void EffectiveRando(int* mode, uint32_t* seed) {
@@ -2795,9 +2828,9 @@ void ModTierTab::Draw() {
                                 ImGuiTreeNodeFlags_DefaultOpen)) {
       ImGui::Indent(6.0f);
 
-      int dupe_mode = ChestDupeMode();
-      if (ImGui::SliderInt("Co-op Chest Dupe", &dupe_mode, 0, 3, ChestDupeLabel(dupe_mode))) {
-        SetChestDupeMode(dupe_mode);
+      int dupe_pos = NormalizeChestDupeMode(ChestDupeMode());  // 0 Off, 1 Dupe
+      if (ImGui::SliderInt("Co-op Chest Dupe", &dupe_pos, 0, 1, ChestDupeLabel(dupe_pos))) {
+        SetChestDupeMode(dupe_pos);
       }
       if (ImGui::IsItemHovered()) {
         ImGui::SetTooltip(
@@ -2805,12 +2838,24 @@ void ModTierTab::Draw() {
             "Dupe: when several players press open (RT / R2) within the window, everyone gets\n"
             "one drop per player who pressed in time (2 in time = 2 drops each, 3 = 3 each...).\n"
             "Ping is allowed for on top of the window.\n"
-            "Blue chests are also shared: whoever opens one, the whole party gets the drop.\n"
+            "Blue chests are not duped: each player who pressed open in time gets one drop,\n"
+            "anyone who missed the window gets none.\n"
             "Online every blue chest gives Water of Life (base game rule, every difficulty).\n"
             "  Off (Vanilla Ping): raw network race (<1 frame on low-ping P2P).\n"
-            "  Classic (500ms) [Default]: open within half a second of each other.\n"
-            "  Generous (1000ms): open within a second of each other.\n"
-            "  Always Share: blue chests shared, but no dupe multiplier.");
+            "  Dupe [Default]: open within the window set below (100 to 500 ms).");
+      }
+      if (dupe_pos == 1) {
+        int window_ms = ChestDupeWindowMs();
+        if (ImGui::SliderInt("Chest Dupe Window", &window_ms, kDupeWindowMinMs, kDupeWindowMaxMs,
+                             "%d ms")) {
+          SetChestDupeWindowMs(window_ms);
+        }
+        if (ImGui::IsItemHovered()) {
+          ImGui::SetTooltip(
+              "How close together players must press open for a chest to dupe.\n"
+              "100 ms (strict) to 500 ms [Default]. Ping is allowed for on top.\n"
+              "Host-synced: the host's window applies to the whole party.");
+        }
       }
 
       int boss_sync = BossChestSyncMode();
@@ -3251,9 +3296,11 @@ bool PatchGuestU32(uint8_t* ptr, uint32_t val) {
 
 // ---- Chest sync (uniHoD-style dupe) -------------------------------------------------
 // Every chest colour (brown 0/6, green 1, red 2, blue 3, purple 5) and the boss chest (4).
-// Vanilla gives every player the roll of every chest except blue (opener only); the mod
-// shares blue too. Dupe rule: everyone who presses open within the window adds one drop, and
-// every player gets that many drops of the chest.
+// Vanilla gives every player the roll of every chest except blue (opener only). Dupe rule:
+// everyone who presses open within the window adds one drop, and every player gets that many
+// drops of the chest. A blue chest is never handed to the whole party and is not multiplied:
+// in co-op every blue chest gives Water of Life, so each player who pressed open in time gets
+// exactly one (their own open) and a player who missed the window gets none.
 //
 // A teammate's open message is held back (at most the window) so this player can still press
 // the chest themselves; it is always let through at the deadline, and at once when the stage
@@ -3319,7 +3366,7 @@ int ChestSyncWindowMs(uint32_t chest_type) {
   }
   if (IsFieldChestType(chest_type)) {
     const int mode = harmony::mod_tiers::EffectiveChestDupeMode();
-    return mode == 2 ? 1000 : (mode == 1 ? 500 : 0);
+    return (mode == 1 || mode == 2) ? harmony::mod_tiers::EffectiveChestDupeWindowMs() : 0;
   }
   return 0;
 }
@@ -3918,7 +3965,7 @@ REX_HOOK_RAW(sub_823A8F78) {
           sync_window_ms = be.window_ms;
           sync_type = be.chest_type;
           sync_first = be.first_event;
-          sync_bonus = std::clamp(sync_total - 1, 0, 5);
+          sync_bonus = be.chest_type == 3u ? 0 : std::clamp(sync_total - 1, 0, 5);
           if (sync_bonus > 0) {
             be.bonus_rolls_remaining = sync_bonus;
             be.next_bonus_time = now;
@@ -3947,7 +3994,9 @@ REX_HOOK_RAW(sub_823A8F78) {
     if (should_commit_remote) {
       if (blue_mode == 1 || blue_mode == 2 || chest_type == 4u) {
         REXLOG_INFO("[mod] Chest sync: a teammate opened the {} and you didn't press in time "
-                    "(you still get its drop)", ChestColourName(chest_type));
+                    "({})", ChestColourName(chest_type),
+                    chest_type == 3u ? "a blue chest only drops for who opened it"
+                                     : "you still get its drop");
       }
       CommitRemoteChestOpen(ctx, base);
     }
@@ -3978,7 +4027,7 @@ REX_HOOK_RAW(sub_823A8F78) {
         const uint32_t saved_timer = rex::memory::load_and_swap<uint32_t>(timer_p);
         rex::memory::store_and_swap<uint32_t>(st_p, 6u);
         *dn_p = 1u;
-        // Blue chests only roll for a local opener; the party shares them.
+        // Blue chests never get bonus rolls (one Water of Life per player who pressed in time).
         if (chest_type == 3u && local_p) *local_p = 1u;
 
         const PPCContext saved_ctx = ctx;
@@ -3992,15 +4041,8 @@ REX_HOOK_RAW(sub_823A8F78) {
       }
     }
 
-    // Share blue chests with the whole party (vanilla only rolls for whoever opened it; every
-    // other chest already rolls for everyone).
-    if (blue_mode == 1 || blue_mode == 2 || blue_mode == 3) {
-      auto* local_p = mem->TranslateVirtual<uint8_t*>(chest + 312u);
-      if (state_before == 6u && chest_type == 3u && done_before != 0u && local_p &&
-          *local_p == 0u) {
-        *local_p = 1u;
-      }
-    }
+    // Blue chests are not shared with the party: vanilla only rolls them for whoever opened
+    // the chest, and with Dupe for every player who pressed open in the window.
     if (sync_decided) ReadChestPos(mem, chest, &chest_x, &chest_y);
   }
 
@@ -4031,7 +4073,7 @@ REX_HOOK_RAW(sub_823A8F78) {
     if (!What.empty()) What[0] = static_cast<char>(std::toupper(static_cast<unsigned char>(What[0])));
     auto pressed = PressersFor(sync_type, chest_x, chest_y, sync_first, sync_window_ms);
     sync_total = std::max<int>(sync_total, static_cast<int>(pressed.size()));
-    sync_bonus = std::clamp(sync_total - 1, 0, 5);
+    sync_bonus = sync_type == 3u ? 0 : std::clamp(sync_total - 1, 0, 5);
     std::vector<std::string> missed;
     if (harmony::netplay::online::Connected()) {
       std::vector<std::string> roster;
@@ -4059,7 +4101,7 @@ REX_HOOK_RAW(sub_823A8F78) {
       }
       msg += drops > 1 ? " - " + std::to_string(drops) + " drops each." : ".";
       if (!missed.empty()) {
-        msg += " Missed: " + JoinNames(missed) + ".";
+        msg += (sync_type == 3u ? " Missed (no drop): " : " Missed: ") + JoinNames(missed) + ".";
       }
       harmony::notice::Post(msg, drops > 1 ? 6.0 : 5.0);
     }
