@@ -1,11 +1,22 @@
 # Patch Notes: Castlevania HoD Expansion Mod
 
-Latest: **v3.0.14**. Newest release first. Every note is the text published with that release on GitHub.
+Latest: **v3.1.0**. Newest release first. Every note is the text published with that release on GitHub.
 
 **Updating:** open `launch_modded.bat` as usual; it updates before the game starts. Everyone in a co-op room needs
 the same version: different versions can't join each other.
 
 New install: download [HoD_ModPack.zip](https://github.com/JollyOscar/HoD/releases/latest/download/HoD_ModPack.zip), extract it and run `install_mod.bat`.
+
+## v3.1.0 (2026-12-20)
+
+- **New:** Endless mode. F6 > Boss Rush: tick Endless mode and start: every wave is a random boss from your route (Start Ch to End Ch, never the same one twice in a row) and the party always lands in its room. Every boss beaten makes the next one stronger: enemy HP x1.10 and damage x1.05 per wave, compounding (by wave 12 bosses have x2.85 HP), and speed +2% per wave (at most x1.30). Loot climbs as you go: Normal drops for waves 1-3, then Hard, Hard+ and Legend every 3 waves (up to the highest tier you have unlocked), without the jump in enemy strength those tiers normally bring. The run ends when the party fails a stage or the host ends it; your best run is saved, and a scoreboard sums up each player's whole run (damage, boss damage, kills, deaths, damage taken, heals). Host-synced.
+- **New:** Loot Randomizer (F6 > Expansion > Loot Randomizer). Pick Balanced or Chaos and a seed, and every weapon, armour piece, subweapon, soul, spell, glyph, dark magic, spirit, beast and martial art that chests and enemies give is swapped for another one. Each item only swaps with one the same characters can use (Balanced also keeps the rarity), so nothing is wasted and every item can still be found. Gold, potions, Water of Life and the +1/+2 tier gear are not shuffled. Guests use the host's seed; friends who type the same seed get the same game, and the map code in the menu shows it matches.
+- **New:** Rare drop pity protection (F6 > Expansion > Progression & Economy, host-synced). Every chest roll that could have given a 4-star or better item (one you have fewer than 9 of) and didn't adds 1 to your dry streak. On Gentle (default), from 25 dry rolls a dry roll can turn into one of that chest's own 4-star+ items, and at 50 it always does; Strong halves both. The chest's own odds between its rare items are kept and items you don't own yet come first. Each player keeps their own streak per character.
+- **New:** Co-op map pings. Press G (rebindable) or click both sticks (L3 + R3) to mark where you stand: everyone in the same chapter sees an arrow pointing to you with your name and distance for 8 seconds, marked HELP if you're a skeleton. Turn it off in F6 > Boss Rush > Co-op Map Pings.
+- **Fix:** The F6 slider 'Co-op Blue Chest Dupe' is now 'Co-op Chest Dupe': it has covered every chest colour except the boss chest since v3.0.10, and its tooltip now says so.
+- **New:** Stage results. The MVP card now also lists each player's deaths, damage taken and healing items used, and the stage time. A stage that fails (wipe or time-out) gets a results card with the same numbers plus the damage dealt. Every stage is logged, one line each, to user_data/hrmod/run_stats.tsv (open it in a spreadsheet) with each player's damage dealt and taken, kills, deaths and heals, to help tune Hard+ and Legend. Display only: gameplay is unchanged.
+
+Sync hash `82F53A4A65B9` · [Release page](https://github.com/JollyOscar/HoD/releases/tag/v3.1.0)
 
 ## v3.0.14 (2026-12-20)
 
