@@ -154,7 +154,8 @@ def main() -> int:
         same = OUT.exists() and OUT.read_text(encoding="utf-8") == text
         print("PATCH_NOTES.md is up to date" if same else "PATCH_NOTES.md is out of date")
         return 0 if same else 1
-    OUT.write_text(text, encoding="utf-8", newline="\n")
+    with OUT.open("w", encoding="utf-8", newline="\n") as f:  # write_text(newline=) is 3.10+
+        f.write(text)
     print(f"Wrote {OUT} ({text.count(chr(10) + '## ')} releases)")
     return 0
 
