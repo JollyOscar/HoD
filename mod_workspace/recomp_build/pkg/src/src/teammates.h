@@ -25,6 +25,10 @@ void SetLocalState(float x, float y, bool skeleton);
 // Extras sideband: a type-10 packet arrived (full packet, header included).
 void OnNetPacket(uint32_t from_vip, const uint8_t* data, size_t len);
 
+// The F6 menu opened / closed: arrows and labels are hidden while it is open, so they never
+// draw over the settings window.
+void SetMenuOpen(bool open);
+
 // ImGui thread: the arrows.
 void Draw(ImGuiIO& io);
 
