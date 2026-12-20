@@ -2176,6 +2176,16 @@ void OnNetPacket(uint32_t from_vip, uint16_t /*from_port*/, const uint8_t* data,
     }
   } else if (type == kPktBossRushState && len >= sizeof(BossRushStatePacket)) {
     if (harmony::netplay::sessions::IsHosting()) return;
+    // Only our own host's run: while searching, this client is connected to other public rooms
+    // too, and their Boss Rush / Endless state would change our wave and enemy scaling.
+    if (const uint32_t host = harmony::netplay::sessions::JoinedHostIp(); host != 0u && from_vip != host) {
+      static std::atomic<int> ignored{0};
+      if (ignored.fetch_add(1) < 5) {
+        REXLOG_INFO("[extras] Boss Rush state from {:08X} ignored: not this session's host ({:08X})", from_vip,
+                    host);
+      }
+      return;
+    }
     BossRushStatePacket pkt{};
     std::memcpy(&pkt, data, sizeof(pkt));
     std::lock_guard lock(E().mutex);

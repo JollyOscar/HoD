@@ -68,6 +68,9 @@ struct PartyRow {
   uint32_t damage_taken = 0;
   int heals = 0;
   uint32_t stage_ms = 0;  // stage start -> boss down (or the stage end)
+  bool dealt_known = false;  // damage dealt / kills below are valid (teammate's packet or our meter)
+  float boss_damage = 0.0f, total_damage = 0.0f;
+  int kills = 0;
 };
 std::vector<PartyRow> PartySnapshot();
 

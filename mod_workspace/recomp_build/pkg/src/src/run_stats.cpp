@@ -688,6 +688,10 @@ std::vector<PartyRow> PartySnapshot() {
     row.damage_taken = p.damage;
     row.heals = p.heals;
     row.stage_ms = p.clear_ms;
+    row.dealt_known = p.dealt_known;
+    row.boss_damage = p.boss_damage;
+    row.total_damage = p.total_damage;
+    row.kills = p.kills;
     out.push_back(std::move(row));
   };
   if (s.active) add(me);

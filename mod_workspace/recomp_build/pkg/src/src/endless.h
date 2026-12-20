@@ -25,6 +25,9 @@ namespace harmony::endless {
 // loaded stage tier's own boost taken out (endless_core.h ForStage).
 void SetScaling(int wave, int chapter, int tier, int start_tier);
 int Wave();
+// True while the run scales enemy HP, and also afterwards while enemies scaled by it still exist:
+// the update loop keeps calling OnEnemyUpdate so a run ended mid-stage puts their HP back to x1.
+bool HpTracking();
 float EnemyHpMult();
 float EnemyAtkMult();    // mod_tiers.cpp TakeDamage hook (sub_8244BF10)
 float EnemySpeedMult();  // enemy_speed.cpp update loop, times the tier's speed

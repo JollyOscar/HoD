@@ -40,6 +40,7 @@ constexpr auto kStageSettle = std::chrono::seconds(3);
 constexpr auto kCardTime = std::chrono::seconds(30);
 
 std::atomic<int> g_wave{0};
+std::atomic<bool> g_any_scaled{false};  // s.hp holds enemies that may still carry a multiplier
 std::atomic<float> g_hp{1.0f}, g_atk{1.0f}, g_speed{1.0f};
 std::atomic<bool> g_card_enabled{true};
 
@@ -145,11 +146,18 @@ std::vector<Row> Sample() {
     r.deaths = p.deaths;
     r.taken = p.damage_taken;
     r.heals = p.heals;
+    // A teammate's own final totals (run_stats packet) beat our meter cache, which can be stale
+    // after a wipe or empty when they share no meter; numbers only grow within a stage.
+    if (p.dealt_known) {
+      r.boss_damage = p.boss_damage;
+      r.total_damage = p.total_damage;
+      r.kills = p.kills;
+    }
     harmony::damage_meter::DealtTotals d;
     if (harmony::damage_meter::LookupDealt(r.vip, &d)) {
-      r.boss_damage = d.boss_damage;
-      r.total_damage = d.total_damage;
-      r.kills = d.kills;
+      r.boss_damage = std::max(r.boss_damage, d.boss_damage);
+      r.total_damage = std::max(r.total_damage, d.total_damage);
+      r.kills = std::max(r.kills, d.kills);
     }
     rows.push_back(std::move(r));
   }
@@ -183,6 +191,7 @@ void SetScaling(int wave, int chapter, int tier, int start_tier) {
 }
 
 int Wave() { return g_wave.load(std::memory_order_relaxed); }
+bool HpTracking() { return Wave() > 0 || g_any_scaled.load(std::memory_order_relaxed); }
 float EnemyHpMult() { return g_hp.load(std::memory_order_relaxed); }
 float EnemyAtkMult() { return g_atk.load(std::memory_order_relaxed); }
 float EnemySpeedMult() { return g_speed.load(std::memory_order_relaxed); }
@@ -199,6 +208,7 @@ void OnEnemyUpdate(uint8_t* base, uint32_t obj) {
     // Entries of dead objects are harmless (a reused address shows a different max HP).
     if (s.hp.size() >= 65536) return;
     it = s.hp.emplace(obj, core::HpTrack{}).first;
+    g_any_scaled.store(true, std::memory_order_relaxed);
   }
   uint8_t* p = base + obj;
   float hp = LoadF32(p + kHpOff), max_hp = LoadF32(p + kMaxHpOff);
@@ -214,6 +224,11 @@ void OnEnemyUpdate(uint8_t* base, uint32_t obj) {
       }
     }
   }
+  // Run over (target x1): once this enemy is back at its own HP, stop tracking it.
+  if (target == 1.0f && (!it->second.valid || it->second.applied == 1.0f)) {
+    s.hp.erase(it);
+    g_any_scaled.store(!s.hp.empty(), std::memory_order_relaxed);
+  }
 }
 
 // ---- Run scoreboard ----
@@ -223,7 +238,10 @@ void OnRunStarted() {
   std::lock_guard lock(s.mutex);
   s.run_active = true;
   s.ending = false;
-  if (Wave() <= 1) s.hp.clear();  // nothing is scaled at wave 1
+  if (Wave() <= 1) {
+    s.hp.clear();  // nothing is scaled at wave 1
+    g_any_scaled.store(false, std::memory_order_relaxed);
+  }
   s.stage.clear();
   s.run.clear();
   s.stages_folded = 0;
@@ -239,6 +257,12 @@ void OnStageStarted() {
   // this event, so clearing here scaled them twice (bot run 2026-12-20: wave 2 Gergoth 2222, not
   // 1932). A reused object address is recognised by its max HP instead (core::Rescale).
   s.stage_started = Clock::now();
+  if (Wave() == 0) {
+    // No run: this stage's enemies were never scaled; entries left by a run that ended (dead or
+    // unloaded enemies) only cost a lookup per enemy update.
+    s.hp.clear();
+    g_any_scaled.store(false, std::memory_order_relaxed);
+  }
   if (!s.run_active || s.ending) return;
   FoldLocked(s);
   if (harmony::testbot::Active()) {
@@ -278,6 +302,9 @@ void Tick() {
   std::lock_guard lock(s.mutex);
   if (!s.run_active) return;
   for (auto& r : rows) {
+    // After the run ended our own numbers are final (what we did since is not part of the run);
+    // the grace period only waits for teammates' last packets.
+    if (s.ending && r.local) continue;
     auto& t = s.stage[r.vip];
     t.vip = r.vip;
     t.local = r.local;
