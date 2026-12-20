@@ -60,6 +60,8 @@ Script steps (TOML [[step]] tables, `do = "<action>"`), see src/testbot.cpp:
                                                bar's boss is hurt / at form N
   boss_hp_set [hp=1]                           cheat: the bar's boss (current form) drops to hp
   meter [label]                                log the damage meter (own + party totals)
+  ping | pings [label]                         send a co-op map ping (G key path) / log pings shown
+  pity_set dry                                 pity protection: set this character's dry streak
   dump_enemies [label name len follow]         log enemy objects as hex (RE probe)
   enemy_clock [op=start|stop label]            measure the dt the update loop gives enemies vs everything else
   track_enemy name | warp_enemy [dx dy]        follow one enemy's live position, warp next to it
@@ -1834,6 +1836,97 @@ def results_card_check(logs: dict[str, str], args: argparse.Namespace) -> list[t
     return results
 
 
+# ---- Pity protection + map pings (v3.1) ----------------------------------------------
+
+PITY_MODE = 2       # Strong: guaranteed at 25 dry rolls (pity_core.h)
+PITY_CAP = 25
+
+
+def pity_ping_steps(i: int, role: str, args: argparse.Namespace) -> list[dict]:
+    """One Ch1 Hard run for both v3.1 features. Map pings: the host pings, then the guest; each
+    bot logs the pings it shows. Pity: both bots set their dry streak to cap - 1 and open the boss
+    chest together (its list has a 4-star+ item for every character, e.g. Tough Ring), so the
+    first roll must give a 4-star+ item, by luck or by pity. --chapter N picks another stage:
+    Ch1 always runs on Hard (its Normal boss chest has a 4-star+ item only for Soma); other
+    chapters follow --hard (Ch7 Normal's boss chest has 4-star+ items for every character)."""
+    steps = into_room(role, args.bots)
+    chapter = args.chapter
+    hard = True if chapter == 1 else args.hard
+    if role == "host":
+        steps += [{"do": "wait", "ms": 2000},
+                  {"do": "launch", "chapter": chapter, "hard": hard}]
+    steps += [{"do": "wait_for", "state": "in_stage", "timeout_ms": 180000},
+              {"do": "wait_for", "state": "player", "timeout_ms": 60000},
+              {"do": "wait", "ms": 5000},
+              {"do": "sync", "name": "ping_host"}]
+    if role == "host":
+        steps.append({"do": "ping"})
+    steps += [{"do": "wait", "ms": 2000}, {"do": "pings", "label": "after_host"},
+              {"do": "sync", "name": "ping_guest"}]
+    if role != "host":
+        steps.append({"do": "ping"})
+    steps += [{"do": "wait", "ms": 2000}, {"do": "pings", "label": "after_guest"},
+              {"do": "pity_set", "dry": PITY_CAP - 1}]
+    dx = -10 if role == "host" else 10
+    steps += [{"do": "sync", "name": "boss_down"},
+              {"do": "kill_boss"},
+              {"do": "warp_boss_chest", "dx": dx, "dy": -24},
+              {"do": "state"},
+              {"do": "sync", "name": "chest1"},
+              {"do": "mark", "name": "chest1_press"},
+              {"do": "press", "button": "RT", "ms": 150, "gap_ms": 100},
+              {"do": "wait_for", "state": "results", "timeout_ms": 30000, "required": False},
+              {"do": "wait", "ms": 3000},
+              {"do": "state"},
+              {"do": "sync", "name": "end", "timeout_ms": 60000}]
+    return steps
+
+
+PITY_ROLL = re.compile(r"\[pity\] roll (\d+) \((.*?)\): (\d+) rare candidate\(s\), dry (\d+) -> (\d+), "
+                       r"mode (\d+), chance ([\d.]+)(.*)")
+PING_RX = re.compile(r"\[ping\] received from (.+?) \(")
+PINGS_LOG = re.compile(r"\[test\] pings (\w+): (.*)")
+
+
+def pity_ping_check(logs: dict[str, str], args: argparse.Namespace) -> list[tuple[bool, str]]:
+    results = []
+    names = list(logs)
+    for name, text in logs.items():
+        others = [n for n in names if n != name]
+        got = PING_RX.findall(text)
+        results.append((len(got) >= len(others),
+                        f"{name}: {len(got)} ping(s) received from {sorted(set(got))}; want one per teammate"))
+        shown = dict(PINGS_LOG.findall(text))
+        after = shown.get("after_guest", "")
+        n_shown = len([p for p in after.split("; ") if p.strip()])
+        results.append((n_shown >= len(names),
+                        f"{name}: pings shown after both pinged: [{after}]; want {len(names)} (own + teammates)"))
+        sent = re.findall(r"\[test\] ping sent=(\d)", text)
+        results.append((all(v == "1" for v in sent) and len(sent) == 1,
+                        f"{name}: ping sent flags {sent}; want ['1']"))
+        rolls = list(PITY_ROLL.finditer(text))
+        results.append((bool(rolls), f"{name}: {len(rolls)} pity roll line(s); want at least 1"))
+        if rolls:
+            m = rolls[0]
+            rolled, cand, before, after_d, rest = m.group(1), int(m.group(3)), int(m.group(4)), \
+                int(m.group(5)), m.group(8)
+            converted = "converted to" in rest
+            ok = cand > 0 and before == PITY_CAP - 1 and after_d == 0 and (converted or "(rare)" in rest)
+            results.append((ok, f"{name}: first boss chest roll {rolled} ({m.group(2)}): {cand} rare "
+                                f"candidate(s), dry {before} -> {after_d}{rest}; want dry {PITY_CAP - 1} -> 0 "
+                                f"with a 4-star+ item"))
+            if converted:
+                want_gid = re.search(r"converted to (\d+)", rest).group(1)
+                grants = items_after_presses(text)
+                got_items = grants[0] if grants else []
+                # Reached = the event for that gid raised the owned count (not just logged).
+                hit = any(mm.group(1) == want_gid and int(mm.group(4)) > int(mm.group(3))
+                          for mm in ITEM_ADD.finditer(text))
+                results.append((hit, f"{name}: converted item gid {want_gid} reached the inventory "
+                                     f"(owned count went up; chest items: {', '.join(got_items) or 'none'})"))
+    return results
+
+
 SCENARIOS = {
     "chest_dupe": Scenario(
         "chest_dupe", "2 bots open 3 Ch1 blue chests (guest +0/+300/+1500 ms after the host) and a "
@@ -1927,6 +2020,15 @@ SCENARIOS = {
                        "magic/subweapon/martial art items, runs Sell Extras (keep 2) twice; checks only "
                        "sellable items dropped to 2, protected ones untouched, gold = shop price / 4",
         1, sell_extras_steps, sell_extras_check, timeout_s=300),
+    "pity_ping": Scenario(
+        "pity_ping", "v3.1: 2 bots in Ch1 Hard (or --chapter 7 on Normal) ping each other (checks every bot shows both pings), "
+                     "then open the boss chest with their pity streak at cap - 1 (Strong); checks the "
+                     "first roll gives a 4-star+ item and a converted item really reaches the player",
+        2, pity_ping_steps, pity_ping_check,
+        mod_settings={"god_mode": True, "boss_chest_sync_mode": 1, "selected_tier": 0,
+                      "free_play_unlock_all": True, "pity_mode": PITY_MODE},
+        extras_settings={"map_pings": True, "loot_feed_enabled": True, "loot_feed_broadcast": True,
+                         "loot_feed_min_rarity": 1}),
     "warp_spots": Scenario(
         "warp_spots", "host boss-warps the party inside each boss arena and outside its door "
                       "(--chapters 1-11); checks every bot settles on the spot, not pushed out of "

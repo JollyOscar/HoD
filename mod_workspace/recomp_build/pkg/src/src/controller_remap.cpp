@@ -1,6 +1,7 @@
 // harmonyrecomp - controller button remapping.
 
 #include "controller_remap.h"
+#include "map_ping.h"
 
 #include <array>
 #include <atomic>
@@ -84,7 +85,9 @@ uint8_t IndexOf(const std::string& name) {
   return kNone;  // "None" or anything unknown: the game button is unused
 }
 
-void Filter(uint32_t /*user_index*/, rex::input::X_INPUT_GAMEPAD* pad) {
+void Filter(uint32_t user_index, rex::input::X_INPUT_GAMEPAD* pad) {
+  // Co-op map ping combo (L3 + R3) reads the physical buttons, before any remap.
+  if (user_index == 0) harmony::map_ping::OnPadButtons(pad->buttons);
   if (g_identity.load(std::memory_order_relaxed)) {
     return;
   }

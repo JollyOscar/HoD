@@ -105,8 +105,8 @@ PowerShell session. First full build (extract, codegen, compile; 10-30 min, ~10 
   (`damage_meter.cpp`, type 7) shows those columns; run_stats' own card only appears for a failed stage. Display/logging only.
 - `testbot.{h,cpp}` — dev-only scripted test driver for `tools/bot_test.py`. Inert unless `HRMOD_TEST_SCRIPT` is set
   (then it owns pad 1 via hooks on the XInput wrappers `sub_82765818`/`sub_82765810`, ignores real input, and runs timed steps).
-- `randomizer.{h,cpp}` — v3.1 Loot Randomizer: one seeded permutation of items (host-synced `rando_mode`/`rando_seed`, wire v9 bytes
-  [21..25]) applied to chest rolls (`sub_823AA6D8` return, hook in mod_tiers), enemy item drops (`sub_82242F18`, enemy+62360) and
+- `randomizer.{h,cpp}` — v3.1 Loot Randomizer: one seeded permutation of items (host-synced `rando_mode`/`rando_seed`, wire v10 bytes
+  [22..26]) applied to chest rolls (`sub_823AA6D8` return, after pity, hook in mod_tiers), enemy item drops (`sub_82242F18`, enemy+62360) and
   soul drops (`sub_82239560` r6). Classes come from `hrmod/rando_classes.tsv` (`patchers/randomizer.py`, which is the reference
   shuffle; the exe logs `[rando] self-test ... fingerprint` = build report `rando.fingerprint_seed1_balanced`).
   `tools/rando_spoiler.py --seed N [--chapter C]` prints a seed's map.

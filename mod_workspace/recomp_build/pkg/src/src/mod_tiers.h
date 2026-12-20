@@ -77,10 +77,12 @@ struct ModSettings {
   // for guests, so co-op isn't held back by one player's save.
   bool free_play = false;
 
-  // Loot Randomizer (v9, Host-synced): 0 = off, 1 = Balanced, 2 = Chaos, and its seed.
+  // Loot Randomizer (v10, Host-synced): 0 = off, 1 = Balanced, 2 = Chaos, and its seed.
   // randomizer.cpp remaps every chest / enemy / soul drop through one seeded permutation.
   int rando_mode = 0;
   uint32_t rando_seed = 0;
+  // Rare-drop pity protection (v9, Host-synced): 0=Off, 1=Gentle, 2=Strong (pity_core.h).
+  int pity_mode = 1;
 };
 
 // Initialize persistence from <user_data_root>/mod_progress.toml and scan
@@ -99,7 +101,7 @@ const char* ModVersion();
 // Local player's selected tier & QoL settings (clamped to unlocked unless Free Play is on).
 HardTier LocalTier();
 ModSettings LocalSettings();
-// Wire payload for netplay::lobby ('TIER' property, v9: [21] randomizer mode, [22..25] seed BE).
+// Wire payload for netplay::lobby ('TIER' property, v10: [21] pity, [22] randomizer mode, [23..26] seed BE).
 // v6 adds flag 0x20 (Yoko Dive Kick) and byte [15] (Underdog Kit speed %); older
 // clients ignore the extra byte/flag, newer clients treat a v5 host as both OFF.
 std::vector<uint8_t> EncodeLocalModSettings();
@@ -172,6 +174,8 @@ int BossChestSyncMode();
 void SetBossChestSyncMode(int mode);
 int TechFpsMode();
 void SetTechFpsMode(int mode);
+int PityMode();
+void SetPityMode(int mode);
 
 void ResetQolDefaults();
 
@@ -208,6 +212,7 @@ int EffectiveChestDupeMode();
 void EffectiveRando(int* mode, uint32_t* seed);
 int EffectiveBossChestSyncMode();
 int EffectiveTechFpsMode();
+int EffectivePityMode();
 
 // HUD Tier Badge visibility preference (persisted in mod_progress.toml).
 bool ShowTierHud();

@@ -43,6 +43,7 @@
 #include "game_fixes.h"
 #include "graphics_menu.h"
 #include "jukebox.h"
+#include "map_ping.h"
 #include "mod_extras.h"
 #include "run_stats.h"
 #include "mod_tiers.h"
@@ -244,6 +245,8 @@ class HarmonyrecompApp : public rex::ReXApp {
                           [] { harmony::mod_tiers::TogglePatchNotes(); });
     rex::ui::RegisterBind("bind_jukebox_next", "F10", "Jukebox next track",
                           [] { harmony::jukebox::NextTrackHotkey(); });
+    rex::ui::RegisterBind("bind_map_ping", "G", "Co-op map ping (mark where you stand)",
+                          [] { harmony::map_ping::SendPing(); });
     if (harmony::ShowFps()) {
       SetFpsCounter(true);
     }

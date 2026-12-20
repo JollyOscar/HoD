@@ -8,6 +8,7 @@
 //   #13 11-Boss Rush Gauntlet & Boss Practice Warp (verified 11-boss coords + stage_flow chaining)
 
 #include "mod_extras.h"
+#include "pity.h"
 
 #include <algorithm>
 #include <array>
@@ -59,6 +60,7 @@
 #include "enemy_speed.h"
 #include "boss_hud.h"
 #include "damage_meter.h"
+#include "map_ping.h"
 #include "run_stats.h"
 #include "stage_flow.h"
 #include "testbot.h"
@@ -205,6 +207,7 @@ enum ExtrasPktType : uint8_t {
   kPktChestPress = 6,
   kPktDamageStats = 7,  // damage_meter.cpp
   kPktRunStats = 8,     // run_stats.cpp (stage results)
+  kPktMapPing = 9,      // map_ping.cpp
 };
 
 #pragma pack(push, 1)
@@ -1299,6 +1302,8 @@ void SaveExtrasConfigLocked(const ExtrasState& s) {
   out << "boss_hp_numbers = " << (harmony::boss_hud::ShowNumbers() ? "true" : "false") << "\n";
   out << "mvp_card = " << (harmony::damage_meter::CardEnabled() ? "true" : "false") << "\n";
   out << "damage_share = " << (harmony::damage_meter::ShareEnabled() ? "true" : "false") << "\n";
+  out << "map_pings = " << (harmony::map_ping::Enabled() ? "true" : "false") << "\n";
+  out << "map_ping_pad = " << (harmony::map_ping::PadCombo() ? "true" : "false") << "\n";
   out << "rush_warp_into_arena = " << (s.rush.warp_into_arena ? "true" : "false") << "\n";
 
   out << "\n[boss_rush_pbs]\n";
@@ -1349,6 +1354,8 @@ void LoadExtrasConfigLocked(ExtrasState& s) {
     if (auto v = tbl["boss_hp_numbers"].value<bool>()) harmony::boss_hud::SetShowNumbers(*v);
     if (auto v = tbl["mvp_card"].value<bool>()) harmony::damage_meter::SetCardEnabled(*v);
     if (auto v = tbl["damage_share"].value<bool>()) harmony::damage_meter::SetShareEnabled(*v);
+    if (auto v = tbl["map_pings"].value<bool>()) harmony::map_ping::SetEnabled(*v);
+    if (auto v = tbl["map_ping_pad"].value<bool>()) harmony::map_ping::SetPadCombo(*v);
     if (auto v = tbl["loot_feed_min_rarity"].value<int64_t>()) {
       s.loot_feed_min_rarity = static_cast<int>(std::clamp<int64_t>(*v, 1, 5));
     }
@@ -1651,6 +1658,10 @@ void OnNetPacket(uint32_t from_vip, uint16_t /*from_port*/, const uint8_t* data,
   }
   if (type == kPktDamageStats) {
     harmony::damage_meter::OnNetPacket(from_vip, data, len);
+    return;
+  }
+  if (type == kPktMapPing) {
+    harmony::map_ping::OnNetPacket(from_vip, data, len);
     return;
   }
   if (type == kPktRunStats) {
@@ -2010,6 +2021,7 @@ class ExtrasHudDialog final : public rex::ui::ImGuiDialog {
     // Boss HP bar (bottom centre, local only) and the MVP card after a boss goes down.
     harmony::boss_hud::Draw(io);
     harmony::damage_meter::Draw(io);
+    harmony::map_ping::Draw(io);
   }
 };
 
@@ -2113,6 +2125,7 @@ void Init(const std::filesystem::path& user_data_root,
   LoadLoadoutsLocked(E());
   LoadLootCatalogLocked(E());
   E().initialized = true;
+  harmony::pity::Init(user_data_root);
 }
 
 void LogStatus() {
@@ -2319,6 +2332,9 @@ void OnLocalPlayerTick(PPCContext& ctx, uint8_t* base, uint32_t game_player, uin
   const uint32_t opd_cur = opd_cur_p ? rex::memory::load_and_swap<uint32_t>(opd_cur_p) : 0u;
   const uint32_t opd_skl = opd_skl_p ? rex::memory::load_and_swap<uint32_t>(opd_skl_p) : 0u;
   const bool in_skl = (opd_cur != 0u && opd_skl != 0u && opd_cur == opd_skl);
+  if (auto* gp_pos = mem->TranslateVirtual<const uint8_t*>(game_player + 2260u)) {
+    harmony::map_ping::SetLocalState(LoadGuestFloat(gp_pos + 0u), LoadGuestFloat(gp_pos + 4u), in_skl);
+  }
 
   // 2. Bonus Water of Life charges (when alive, replenish game_player+2684 up to Host's N charges)
   const int bonus_wol = harmony::mod_tiers::EffectiveBonusWaterOfLife();
@@ -4300,6 +4316,26 @@ void BossRushTab::Draw() {
     if (dirty) SaveExtrasConfigLocked(E());
   }
 
+  // ---- Co-op Map Pings (local display; the ping itself goes to the party) ----
+  if (ImGui::CollapsingHeader("Co-op Map Pings", ImGuiTreeNodeFlags_DefaultOpen)) {
+    std::lock_guard lock(E().mutex);
+    bool pings = harmony::map_ping::Enabled(), pad = harmony::map_ping::PadCombo();
+    bool dirty = false;
+    if (ImGui::Checkbox("Map pings", &pings)) {
+      harmony::map_ping::SetEnabled(pings);
+      dirty = true;
+    }
+    ImGui::SameLine();
+    if (ImGui::Checkbox("Click both sticks (L3 + R3) to ping", &pad)) {
+      harmony::map_ping::SetPadCombo(pad);
+      dirty = true;
+    }
+    ImGui::TextDisabled("Press G (rebind in Settings > Keybinds) to mark where you stand. Teammates in "
+                        "the same chapter see an arrow to it with your name and distance for 8 s; "
+                        "as a skeleton it says HELP.");
+    if (dirty) SaveExtrasConfigLocked(E());
+  }
+
   // ---- Section 1: Boss Practice Warp ----
   if (ImGui::CollapsingHeader("Boss Practice Warp (Solo & Co-op)", ImGuiTreeNodeFlags_DefaultOpen)) {
     bool do_warp = false;
@@ -4596,6 +4632,24 @@ uint32_t TestSellExtras(int keep, bool seed, int64_t gold) {
 uint32_t TestSellDoneSeq() {
   std::lock_guard lock(E().mutex);
   return E().sell_done_seq;
+}
+
+int ItemCategory(uint32_t global_item_id) { return FromGlobalItemId(global_item_id).first; }
+
+int ItemStars(uint32_t global_item_id) {
+  const auto [itype, iid] = FromGlobalItemId(global_item_id);
+  std::lock_guard lock(E().mutex);
+  const auto it = E().item_meta.find(ItemKey(itype, iid));
+  return it != E().item_meta.end() ? it->second.rarity : 0;
+}
+
+int OwnedCount(uint32_t global_item_id) { return ReadOwnedCountByGid(global_item_id); }
+
+int ActiveCharId() { return ReadActiveCharId(); }
+
+std::string ItemName(uint32_t global_item_id) {
+  std::lock_guard lock(E().mutex);
+  return LookupItemNameByGidLocked(E(), global_item_id, nullptr);
 }
 
 std::string TestDescribeItem(uint32_t global_item_id) {
