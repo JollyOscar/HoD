@@ -532,7 +532,7 @@ struct PaletteSpec {
   uint8_t override_rgb[16][3] = {};  // 5-bit (0..31) channels
 };
 
-// One sprite sheet (.CSR: 4bpp 128x128 indices after a 544-byte header) for the live preview
+// One sprite sheet (.CSR: 4bpp 128x128 indices after a 560-byte header) for the live preview
 struct SpritePreview {
   bool ok = false;
   std::vector<uint8_t> idx;                // 128*128 palette indices, 0 = transparent
@@ -1154,7 +1154,8 @@ void LoadSpritePreview(SpritePreview& sp, const std::filesystem::path& dir, cons
     return;
   }
   if (sheet.empty()) return;
-  std::vector<uint8_t> raw(544 + 8192);
+  constexpr size_t kCsrHeader = 560;  // pixels start at 560 (at 544 every row wraps by 32 px)
+  std::vector<uint8_t> raw(kCsrHeader + 8192);
   {
     std::ifstream in(sheet, std::ios::binary);
     if (!in || !in.read(reinterpret_cast<char*>(raw.data()), static_cast<std::streamsize>(raw.size()))) {
@@ -1164,7 +1165,7 @@ void LoadSpritePreview(SpritePreview& sp, const std::filesystem::path& dir, cons
   constexpr int kDim = 128;
   sp.idx.assign(kDim * kDim, 0);
   for (int i = 0; i < kDim * kDim; ++i) {
-    const uint8_t b = raw[544 + i / 2];
+    const uint8_t b = raw[kCsrHeader + i / 2];
     sp.idx[i] = (i & 1) ? static_cast<uint8_t>(b & 15u) : static_cast<uint8_t>(b >> 4);
   }
   // Connected sprite blobs (8-neighbour); keep standing-figure sized ones
