@@ -69,6 +69,7 @@
 #include "run_stats.h"
 #include "stage_flow.h"
 #include "testbot.h"
+#include "skin_fx.h"
 
 // Native TU2 2.04 guest functions used by Loadouts (#3), Loot Feed (#1), and Skeleton Revive (#9).
 extern "C" REX_FUNC(__imp__sub_82223E70);  // AddEnemyKillCount(delta)
@@ -535,15 +536,23 @@ struct PaletteSpec {
 // Skins: hand-made palettes for one character, every entry 1..15 set exactly (5-bit R,G,B).
 // Picking one is the Custom theme with all 15 entries picked, so it works on any outfit slot and
 // reaches co-op peers through the normal palette packet (no wire change).
+// A skin can also retouch the character's sprite sheets as the game reads them (`sheet_fx`),
+// computed from the player's own game files, so there is nothing extra to install or ship.
+// Every client applies it while the skin is in use, by you or by a co-op peer whose synced
+// palette matches it, so the whole party sees it.
 struct SkinPreset {
   int char_id;
   const char* name;
   const char* note;
-  uint8_t rgb[16][3];  // [0] unused (transparent)
+  uint8_t rgb[16][3];      // [0] unused (transparent)
+  int sheet_fx;            // 0 = palette only, else a SheetFx
 };
+enum SheetFx : int { kSheetFxNone = 0, kSheetFxSomaGreenHair = 1 };
 // Soma entries (from c_soma.col Color 1): 1 outline, 2..8 coat + hair ramp (light -> dark, shared,
 // so hair can't differ from the coat), 9/11/13 skin, 10 coat lining, 12 small highlights,
 // 14 lining + face shadow, 15 shirt.
+// kSheetFxSomaGreenHair moves Soma's hair onto entries 11 and 12 (their old pixels become 9 and
+// 2), so those two can be the green hair. Reference: tools/skin_sheet_fx.py.
 constexpr SkinPreset kSkinPresets[] = {
     // Reference: Terumi's Color 1 art (orange hooded coat, dark brown lining, charcoal suit,
     // teal accents). Soma's light coat shades (2..4) become the orange coat and hood (his hair
@@ -553,8 +562,20 @@ constexpr SkinPreset kSkinPresets[] = {
      "teal accents, pale skin. Soma's hair shares the coat colors, so it reads as the hood.",
      {{0, 0, 0}, {3, 3, 3}, {31, 25, 8}, {29, 19, 4}, {23, 13, 2}, {11, 10, 10}, {8, 7, 8},
       {5, 5, 6}, {3, 3, 4}, {30, 27, 24}, {9, 6, 3}, {27, 22, 18}, {20, 29, 28}, {22, 17, 15},
-      {6, 4, 2}, {7, 7, 8}}},
+      {6, 4, 2}, {7, 7, 8}},
+     kSheetFxNone},
+    {1, "Dio (green hair)",
+     "Dio with Terumi's green hair. Soma's hair pixels are recolored as the sprites load, so\n"
+     "the change shows from the next stage you load; teammates on this build see it too.",
+     {{0, 0, 0}, {3, 3, 3}, {31, 25, 8}, {29, 19, 4}, {23, 13, 2}, {11, 10, 10}, {8, 7, 8},
+      {5, 5, 6}, {3, 3, 4}, {30, 27, 24}, {9, 6, 3}, {7, 16, 5}, {14, 25, 9}, {22, 17, 15},
+      {6, 4, 2}, {7, 7, 8}},
+     kSheetFxSomaGreenHair},
 };
+
+// Sprite sheet folders under data/opd/player/ (base game or DLC package), by char id.
+constexpr const char* kCsrFolder[] = {"",    "soma",   "aru",  "tpm",   "julius", "ric",
+                                      "syanoa", "tpf", "yoko", "maria", "simon",  "fuma"};
 
 // One sprite sheet (.CSR: 4bpp 128x128 indices after a 560-byte header) for the live preview
 struct SpritePreview {
@@ -686,6 +707,8 @@ struct ExtrasState {
   std::unordered_map<uint32_t, RemotePeerPalette> remote_palettes;         // keyed by peer vip
   Clock::time_point last_palette_bcast{};
   std::array<SpritePreview, kCharCount + 1> sprites;
+  std::array<SpritePreview, kCharCount + 1> sprites_fx;  // `sprites` with a skin's sheet fx
+  std::array<int, kCharCount + 1> sprites_fx_id{};      // fx in sprites_fx (0 = not built)
   bool palette_save_pending = false;  // saved + broadcast once no widget is being dragged
   uint16_t palette_hover_mask = 0;    // palette entries hovered in the editor (preview highlight)
   // Per-character outfit colors as stored in savedata.dat on disk (re-read when the file changes),
@@ -1022,6 +1045,15 @@ bool SkinPresetActive(const PaletteSpec& spec, const SkinPreset& sk) {
     }
   }
   return true;
+}
+
+// The skin preset this palette is (all 15 picked colors equal), or nullptr.
+const SkinPreset* MatchSkinPreset(int char_id, const PaletteSpec& spec) {
+  if (spec.theme_id != kCustomThemeId) return nullptr;
+  for (const auto& sk : kSkinPresets) {
+    if (sk.char_id == char_id && SkinPresetActive(spec, sk)) return &sk;
+  }
+  return nullptr;
 }
 
 // Keeps the outfit slot the player chose; everything else becomes the skin's exact colors.
@@ -2462,6 +2494,75 @@ void Shutdown() {
     g_app_ctx = nullptr;
   }
   delete dlg;
+}
+
+// ---- #5 Palette skins: sprite sheet retouches (called from HookNtReadFile) -------
+
+int IdentifyPlayerCsrCharId(const std::string& path) {
+  const std::string lower = ToLowerStr(path);
+  if (lower.size() < 4 || lower.compare(lower.size() - 4, 4, ".csr") != 0) return 0;
+  for (int cid = 1; cid <= kCharCount; ++cid) {
+    for (const char* sep : {"\\", "/"}) {
+      const std::string dir = std::string("opd") + sep + "player" + sep + kCsrFolder[cid] + sep;
+      const auto pos = lower.rfind(dir);
+      // the sheet must sit directly in that folder
+      if (pos != std::string::npos &&
+          lower.find_first_of("\\/", pos + dir.size()) == std::string::npos) {
+        return cid;
+      }
+    }
+  }
+  return 0;
+}
+
+namespace {
+
+// The sheet fx in use for a character: the local player's skin while they play it (or before a
+// character is loaded), else a co-op peer's skin on that character (from their synced palette).
+int ActiveSheetFxLocked(int char_id) {
+  const int live = ReadActiveCharId();
+  if (live == char_id || live == 0) {
+    const auto* sk = MatchSkinPreset(char_id, E().palettes[char_id]);
+    if (sk && sk->sheet_fx != kSheetFxNone) return sk->sheet_fx;
+  }
+  const auto now = Clock::now();
+  for (const auto& [vip, rp] : E().remote_palettes) {
+    if (rp.char_id != char_id ||
+        std::chrono::duration<double>(now - rp.last_seen).count() >= 120.0) {
+      continue;
+    }
+    const auto* sk = MatchSkinPreset(char_id, rp.spec);
+    if (sk && sk->sheet_fx != kSheetFxNone) return sk->sheet_fx;
+  }
+  return kSheetFxNone;
+}
+
+}  // namespace
+
+void OnPlayerCsrRead(int char_id, uint64_t file_offset, uint8_t* buf, uint32_t bytes_read) {
+  if (!buf || bytes_read == 0u || char_id < 1 || char_id > kCharCount) return;
+  constexpr uint64_t kPixStart = skin_fx::kCsrHeader;
+  constexpr uint64_t kPixEnd = skin_fx::kCsrFileSize;
+  if (file_offset >= kPixEnd || file_offset + bytes_read <= kPixStart) return;
+  int fx = kSheetFxNone;
+  {
+    std::lock_guard lock(E().mutex);
+    fx = ActiveSheetFxLocked(char_id);
+  }
+  if (fx == kSheetFxNone) return;
+  if (file_offset > kPixStart || file_offset + bytes_read < kPixEnd) {
+    static std::atomic<bool> warned{false};
+    if (!warned.exchange(true)) {
+      REXLOG_WARN("[extras] skin: {} sheet read in pieces (offset {}, {} bytes); sprites left vanilla",
+                  kCharNames[char_id], file_offset, bytes_read);
+    }
+    return;
+  }
+  skin_fx::ApplyToPixels(fx, buf + (kPixStart - file_offset));
+  static std::atomic<int> logged{0};
+  if (logged.fetch_add(1) < 3) {
+    REXLOG_INFO("[extras] skin: retouched a {} sprite sheet (fx {})", kCharNames[char_id], fx);
+  }
 }
 
 // ---- #5 Live .COL Buffer Patcher (called from HookNtReadFile) ------------------
@@ -4272,7 +4373,21 @@ void BuildsTab::Draw() {
       const uint8_t* orig64 = E().orig_col_pal0_7[cid].data() + eff_slot * 64;
       uint8_t custom64[64];
       TransformPaletteSlot64(orig64, custom64, spec);
-      const auto& sprite = E().sprites[cid];
+      const SpritePreview* sprite_ptr = &E().sprites[cid];
+      if (const auto* sk = MatchSkinPreset(cid, spec); sk && sk->sheet_fx != kSheetFxNone &&
+                                                        E().sprites[cid].ok) {
+        if (E().sprites_fx_id[cid] != sk->sheet_fx) {
+          SpritePreview fxp = E().sprites[cid];
+          std::array<uint8_t, skin_fx::kDim * skin_fx::kDim> tmp{};
+          std::copy(fxp.idx.begin(), fxp.idx.end(), tmp.begin());
+          if (sk->sheet_fx == kSheetFxSomaGreenHair) skin_fx::detail::SomaGreenHair(tmp);
+          std::copy(tmp.begin(), tmp.end(), fxp.idx.begin());
+          E().sprites_fx[cid] = std::move(fxp);
+          E().sprites_fx_id[cid] = sk->sheet_fx;
+        }
+        sprite_ptr = &E().sprites_fx[cid];
+      }
+      const auto& sprite = *sprite_ptr;
       const uint16_t hl = (std::fmod(ImGui::GetTime(), 0.7) < 0.45) ? E().palette_hover_mask : 0;
       uint16_t hover_mask = 0;
 
@@ -4286,7 +4401,7 @@ void BuildsTab::Draw() {
         const ImU32 bg = IM_COL32(26, 26, 32, 255);
         dl->AddRectFilled(p0, ImVec2(p0.x + bw, p0.y + bh), bg, 4.0f);
         dl->AddRectFilled(ImVec2(p0.x + bw + 8.0f, p0.y), ImVec2(p0.x + 2.0f * bw + 8.0f, p0.y + bh), bg, 4.0f);
-        DrawSpriteFrame(dl, ImVec2(p0.x + 4.0f, p0.y + 4.0f), big, sprite, frame, orig64, hl);
+        DrawSpriteFrame(dl, ImVec2(p0.x + 4.0f, p0.y + 4.0f), big, E().sprites[cid], frame, orig64, hl);
         DrawSpriteFrame(dl, ImVec2(p0.x + bw + 12.0f, p0.y + 4.0f), big, sprite, frame, custom64, hl);
         dl->AddText(ImVec2(p0.x + 4.0f, p0.y + bh + 2.0f), IM_COL32(170, 170, 180, 255), "Original");
         dl->AddText(ImVec2(p0.x + bw + 12.0f, p0.y + bh + 2.0f), IM_COL32(250, 210, 90, 255), "Yours");
@@ -4319,7 +4434,7 @@ void BuildsTab::Draw() {
             dl->AddRect(q, ImVec2(q.x + tw, q.y + th),
                         slot == eff_slot ? IM_COL32(250, 205, 80, 255) : IM_COL32(150, 150, 170, 255), 3.0f, 0, 2.0f);
           }
-          DrawSpriteFrame(dl, ImVec2(q.x + 3.0f, q.y + 3.0f), sm, sprite, frame, shown, 0);
+          DrawSpriteFrame(dl, ImVec2(q.x + 3.0f, q.y + 3.0f), sm, slot == eff_slot ? sprite : E().sprites[cid], frame, shown, 0);
           if (hov) {
             ImGui::SetTooltip(slot == eff_slot ? "Color %d: your colors go here" : "Color %d: click to put your colors on this outfit", slot + 1);
           }

@@ -54,6 +54,12 @@ void MaybeStartImageDump();
 // Patches pal[0..7] in-place for local player & any synced co-op peers before GPU upload.
 void OnPlayerColRead(int char_id, uint64_t file_offset, uint8_t* buf, uint32_t bytes_read);
 
+// Player sprite sheets (.CSR in data/opd/player/<char>/): the char id (1..11) of a sheet path, or
+// 0. OnPlayerCsrRead retouches the pixels in place when a palette skin with a sheet fx is in use
+// for that character (yours, or a co-op peer's synced one); see skin_fx.h.
+int IdentifyPlayerCsrCharId(const std::string& path);
+void OnPlayerCsrRead(int char_id, uint64_t file_offset, uint8_t* buf, uint32_t bytes_read);
+
 // Called from sub_82459050 when the local player receives an in-stage item drop (lr == 0x8246112C)
 // or absorbs a spell/glyph (lr == 0x8244BA5C).
 // Chest sync: tell the party this player pressed open on a chest (type, position).
