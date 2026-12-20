@@ -125,4 +125,8 @@ int OwnedCount(uint32_t global_item_id);
 int ActiveCharId();
 std::string ItemName(uint32_t global_item_id);
 
+// F6 > HUD tab: on/off checkboxes for the extras overlays (boss HP bar, MVP card, loot feed,
+// lobby loot panel, Boss Rush timer, skeleton revive, Quick Farm banner). UI thread.
+void DrawHudToggles();
+
 }  // namespace harmony::extras

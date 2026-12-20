@@ -206,6 +206,9 @@ int EffectivePityMode();
 // HUD Tier Badge visibility preference (persisted in mod_progress.toml).
 bool ShowTierHud();
 void SetShowTierHud(bool show);
+// Show the patch notes card once after an update (persisted in mod_progress.toml; F9 always works).
+bool AutoPatchNotes();
+void SetAutoPatchNotes(bool show);
 
 // Unintrusive bottom-right "What's New" patch notes card (auto-shown once after an update,
 // toggleable/dismissible anytime with F9 or from F6 > Expansion; never steals input).

@@ -61,7 +61,7 @@ class FpsCounterDialog final : public rex::ui::ImGuiDialog {
 };
 
 // Settings window (F6) with modular, resizable, pop-out tabs (Graphics, Controls,
-// Online, Saves, Expansion, Jukebox) and a title-bar [X] close button.
+// Online, Saves, Expansion, Loot, Builds, Boss Rush, Jukebox, HUD) and a title-bar [X] close button.
 class GraphicsMenuDialog final : public rex::ui::ImGuiDialog {
  public:
   using ToggleFps = std::function<void(bool)>;
@@ -78,9 +78,11 @@ class GraphicsMenuDialog final : public rex::ui::ImGuiDialog {
   void DrawTabContent(int tab_index);
   void DrawGraphics();
   void DrawSaves();
+  void DrawHud();
 
   std::filesystem::path config_path_;
   ToggleFps toggle_fps_;
+  ToggleTierHud toggle_tier_hud_;
   CloseMenu request_close_;
   bool close_requested_ = false;
   int active_tab_ = 0;
