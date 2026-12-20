@@ -2,6 +2,7 @@
   "mod_name": "Castlevania: Harmony of Despair - Custom Expansion Mod",
   "mod_version": "3.2.0",
   "changelog": [
+    "FIX (v3.2.1): The game's own boxes (\"Any unsaved data will be lost. Are you sure?\" after Exit Game, save prompts) no longer ignore the keyboard. Enter and Space did nothing until you pressed an arrow key, and Escape (Start in keyboard and mouse play) cleared the selected button; now a button is always highlighted, Enter/Space answer it, the arrows move between buttons and Escape leaves the selection alone.",
     "CHANGE (v3.2.0): Blue chests in co-op are no longer shared with the whole party. A blue chest now only drops for the players who opened it, or who pressed open on it within the dupe window, one Water of Life each (never doubled). If you want one, open the chest together. The Always Share option is gone (a saved Always Share becomes Off). Boss chest sync is unchanged. Host-synced.",
     "CHANGE (v3.2.0): The Co-op Chest Dupe window is now a slider from 100 to 500 ms (F6 > Expansion > Tech & Glitch Consistency > Chest Dupe Window, default 500 ms, host-synced). The Generous 1000 ms option is gone; a saved Generous setting becomes 500 ms.",
     "FIX (v3.2.0): The tier badge (top right) now says Mode: Normal on every Normal stage, also when your Hard tier is Hard; before, it only read Hard Tier: Hard, which looked like Hard was loaded. Loot was never affected: the tier only changes Hard stages. Teammate arrows also hide while the F6 menu is open.",
