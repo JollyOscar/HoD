@@ -548,8 +548,9 @@ constexpr SkinPreset kSkinPresets[] = {
     // Reference: Terumi's Color 1 art (orange hooded coat, dark brown lining, charcoal suit,
     // teal accents). Soma's light coat shades (2..4) become the orange coat and hood (his hair
     // shares them, so it reads as the hood); the dark shades (5..8) become the charcoal suit.
-    {1, "Yuki Terumi (BlazBlue, Color 1)",
-     "Orange hooded coat, dark brown lining, charcoal suit, teal accents, pale skin.",
+    {1, "Dio",
+     "Yuki Terumi's Color 1 (BlazBlue): orange hooded coat, dark brown lining, charcoal suit,\n"
+     "teal accents, pale skin. Soma's hair shares the coat colors, so it reads as the hood.",
      {{0, 0, 0}, {3, 3, 3}, {31, 25, 8}, {29, 19, 4}, {23, 13, 2}, {11, 10, 10}, {8, 7, 8},
       {5, 5, 6}, {3, 3, 4}, {30, 27, 24}, {9, 6, 3}, {27, 22, 18}, {20, 29, 28}, {22, 17, 15},
       {6, 4, 2}, {7, 7, 8}}},
