@@ -2,6 +2,7 @@
   "mod_name": "Castlevania: Harmony of Despair - Custom Expansion Mod",
   "mod_version": "3.0.13",
   "changelog": [
+    "NEW (v3.0.14): F6 > HUD tab: turn each on-screen overlay on or off in one place, saved between sessions: FPS counter, difficulty tier badge, patch notes card after an update, boss HP bar (and its numbers), MVP card, Boss Rush timer, loot feed pop-ups, Party Loot panel in the lobby, skeleton self-revive progress and the Quick Farm banner. Hiding one only hides it; the feature behind it keeps working.",
     "NEW (v3.0.13): MVP card. When the boss goes down, a card shows each player's boss damage (with a share bar), total damage and kills, and crowns the MVP. Each player counts their own hits and shares the totals with the party; players on older versions just don't appear. Turn the card or sharing off in F6 > Boss Rush > Boss HP Bar.",
     "FIX (v3.0.13): Boss HP bar: on a guest, the bar now moves on to Dracula's next form even when the guest's copy of the previous form never reached 0 HP.",
     "NEW (v3.0.13): Sell Extras (F6 > Builds > Sell Extras): one button sells your spare weapons, armor, accessories and consumables at the shop price, keeping at least 2 of each (or more, your pick) and anything your characters have equipped. Subweapons, spells, souls, glyphs and other magic, and martial arts are never sold. Lobby and menus only.",

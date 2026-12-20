@@ -592,6 +592,8 @@ struct ExtrasState {
   std::string loot_hist_player;                  // "" = all players
   std::string loot_feed_player;                  // HUD feed + lobby panel filter, "" = all
   bool loot_lobby_panel = true;                  // Party Loot panel in the lobby
+  bool rush_timer_hud = true;                    // Boss Rush timer (top left)
+  bool skeleton_revive_hud = true;               // Skeleton self-revive progress (bottom centre)
   int loot_hist_min_rarity = 1;
 
   // #3 Per-Character Loadout Presets (index 1..11)
@@ -1285,6 +1287,8 @@ void SaveExtrasConfigLocked(const ExtrasState& s) {
   out << "loot_feed_min_rarity = " << s.loot_feed_min_rarity << "\n";
   out << "loot_feed_broadcast = " << (s.loot_feed_broadcast ? "true" : "false") << "\n";
   out << "loot_lobby_panel = " << (s.loot_lobby_panel ? "true" : "false") << "\n";
+  out << "rush_timer_hud = " << (s.rush_timer_hud ? "true" : "false") << "\n";
+  out << "skeleton_revive_hud = " << (s.skeleton_revive_hud ? "true" : "false") << "\n";
   out << "palettes_sync_enabled = " << (s.palettes_sync_enabled ? "true" : "false") << "\n";
   out << "rush_auto_warp = " << (s.rush.auto_warp ? "true" : "false") << "\n";
   out << "rush_auto_advance = " << (s.rush.auto_advance ? "true" : "false") << "\n";
@@ -1347,6 +1351,8 @@ void LoadExtrasConfigLocked(ExtrasState& s) {
     }
     if (auto v = tbl["loot_feed_broadcast"].value<bool>()) s.loot_feed_broadcast = *v;
     if (auto v = tbl["loot_lobby_panel"].value<bool>()) s.loot_lobby_panel = *v;
+    if (auto v = tbl["rush_timer_hud"].value<bool>()) s.rush_timer_hud = *v;
+    if (auto v = tbl["skeleton_revive_hud"].value<bool>()) s.skeleton_revive_hud = *v;
     if (auto v = tbl["palettes_sync_enabled"].value<bool>()) s.palettes_sync_enabled = *v;
     if (auto v = tbl["rush_auto_warp"].value<bool>()) s.rush.auto_warp = *v;
     if (auto v = tbl["rush_auto_advance"].value<bool>()) s.rush.auto_advance = *v;
@@ -1786,6 +1792,8 @@ class ExtrasHudDialog final : public rex::ui::ImGuiDialog {
     int skl_kills = 0;
     float skl_sec = 0.0f;
     BossRushState rush_snap;
+    bool show_rush_timer = true;
+    bool show_skl_revive = true;
     {
       std::lock_guard lock(E().mutex);
       // Prune expired loot toasts (> 8.5s)
@@ -1816,6 +1824,8 @@ class ExtrasHudDialog final : public rex::ui::ImGuiDialog {
       skl_kills = E().skeleton_kills;
       skl_sec = E().skeleton_elapsed_sec;
       rush_snap = E().rush;
+      show_rush_timer = E().rush_timer_hud;
+      show_skl_revive = E().skeleton_revive_hud;
     }
 
     constexpr ImGuiWindowFlags kHudFlags =
@@ -1909,7 +1919,7 @@ class ExtrasHudDialog final : public rex::ui::ImGuiDialog {
 
     // 2. Skeleton Self-Revive Progress HUD (bottom-center while local player is a Skeleton)
     const int skl_mode = harmony::mod_tiers::EffectiveSkeletonReviveMode();
-    if (in_skl && skl_mode > 0 && harmony::stage_flow::IsInStage()) {
+    if (show_skl_revive && in_skl && skl_mode > 0 && harmony::stage_flow::IsInStage()) {
       const int target_kills = harmony::mod_tiers::EffectiveSkeletonReviveKills();
       const int target_secs = harmony::mod_tiers::EffectiveSkeletonReviveSeconds();
       // Above the boss HP bar when it is showing.
@@ -1950,7 +1960,7 @@ class ExtrasHudDialog final : public rex::ui::ImGuiDialog {
     }
 
     // 3. 11-Boss Rush Gauntlet Timer HUD (top-left, below FPS counter)
-    if (rush_snap.active || rush_snap.finished) {
+    if (show_rush_timer && (rush_snap.active || rush_snap.finished)) {
       uint32_t total_ms = rush_snap.frozen_total_ms;
       uint32_t split_ms = rush_snap.frozen_split_ms;
       if (rush_snap.active && !rush_snap.finished && !rush_snap.is_remote_mirror) {
@@ -4179,6 +4189,63 @@ void BuildsTab::Draw() {
   }
 
   ImGui::EndTabBar();
+}
+
+// ================================================================================
+// F6 > HUD tab: on/off for every extras overlay (all local, saved in mod_extras.toml)
+// ================================================================================
+
+void DrawHudToggles() {
+  std::unique_lock lock(E().mutex);
+  bool dirty = false;
+  auto tip = [](const char* text) {
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", text);
+  };
+
+  ImGui::TextDisabled("Boss fights");
+  bool bar = harmony::boss_hud::Enabled();
+  if (ImGui::Checkbox("Boss HP bar##hud", &bar)) {
+    harmony::boss_hud::SetEnabled(bar);
+    dirty = true;
+  }
+  tip("Bottom centre, once you are near the boss or it is hit.");
+  ImGui::SameLine();
+  ImGui::BeginDisabled(!bar);
+  bool numbers = harmony::boss_hud::ShowNumbers();
+  if (ImGui::Checkbox("HP numbers##hud", &numbers)) {
+    harmony::boss_hud::SetShowNumbers(numbers);
+    dirty = true;
+  }
+  ImGui::EndDisabled();
+  bool card = harmony::damage_meter::CardEnabled();
+  if (ImGui::Checkbox("MVP card when the boss goes down##hud", &card)) {
+    harmony::damage_meter::SetCardEnabled(card);
+    dirty = true;
+  }
+  tip("Party damage card after a boss kill. Sharing your damage with the party is a\n"
+      "separate option (Boss Rush tab) and stays on even when the card is hidden.");
+  if (ImGui::Checkbox("Boss Rush timer##hud", &E().rush_timer_hud)) dirty = true;
+  tip("Top left during a Boss Rush. The run is still timed and personal bests still save.");
+
+  ImGui::Spacing();
+  ImGui::TextDisabled("Loot");
+  if (ImGui::Checkbox("Loot feed pop-ups##hud", &E().loot_feed_enabled)) dirty = true;
+  tip("Top right, when you or a teammate picks something up.\n"
+      "Minimum rarity and the feed's player are in the Loot tab.");
+  if (ImGui::Checkbox("Party Loot panel in the lobby##hud", &E().loot_lobby_panel)) dirty = true;
+
+  ImGui::Spacing();
+  ImGui::TextDisabled("Other");
+  if (ImGui::Checkbox("Skeleton self-revive progress##hud", &E().skeleton_revive_hud)) dirty = true;
+  tip("Bottom centre while you are a skeleton. Reviving still works when hidden.");
+  if (dirty) SaveExtrasConfigLocked(E());
+  lock.unlock();  // stage_flow takes its own lock
+
+  bool prompt = harmony::stage_flow::ShowPostBossPrompt();
+  if (ImGui::Checkbox("Quick Farm banner on the results screen##hud", &prompt)) {
+    harmony::stage_flow::SetShowPostBossPrompt(prompt);
+  }
+  tip("Top centre after a boss. Quick Farm itself (F5, [Y] if allowed) still works.");
 }
 
 // ================================================================================
