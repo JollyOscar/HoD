@@ -706,6 +706,7 @@ class Scenario:
     mod_settings: dict = field(default_factory=dict)
     extras_settings: dict = field(default_factory=dict)
     timeout_s: int = 900
+    host_mod_settings: dict = field(default_factory=dict)  # on top of mod_settings, host only
 
 
 def chapter_chests(chapter: int, hard: bool, kind: str) -> list[tuple[int, int]]:
@@ -1114,6 +1115,67 @@ def chest_colours_check(logs: dict[str, str], args: argparse.Namespace) -> list[
                                 + (f"; WRONG {wrong}" if wrong else "")))
         for kind in ("blue", "brown"):
             results.append((reached[kind] >= 2, f"{name}: {reached[kind]} {kind} chest(s) reached; want 2+"))
+    return results
+
+
+RANDO_SEED = 123456
+RANDO_MAP = re.compile(r"\[rando\] (Balanced|Chaos) seed (\d+): .* fingerprint ([0-9A-F]{16})")
+RANDO_SELF = re.compile(r"\[rando\] self-test Balanced seed 1: .* fingerprint ([0-9A-F]{16})")
+
+
+def rando_check(logs: dict[str, str], args: argparse.Namespace) -> list[tuple[bool, str]]:
+    """Loot Randomizer, Ch1 Normal co-op, only the host turned it on (Balanced, RANDO_SEED):
+    every bot's engine builds the same map as patchers/randomizer.py (the guest through the host's
+    synced settings), every brown chest item is the seed's replacement of an entry the game
+    rolled from, blue chests still give Water of Life, and at least one item really moved."""
+    from patchers import randomizer as R
+
+    table = R.ClassTable.from_tsv((SANDBOX / "game" / "assets" / "data" / "hrmod" /
+                                   "rando_classes.tsv").read_text(encoding="utf-8"))
+    mapping = R.build_map(table, RANDO_SEED, R.MODE_BALANCED)
+    want_fp = R.fingerprint(mapping)
+    self_fp = R.fingerprint(R.build_map(table, 1, R.MODE_BALANCED))
+
+    def key(desc: str) -> tuple[int, int]:
+        t, i = desc.split(" ", 1)[0].split(":")
+        return int(t), int(i)
+
+    results = []
+    moved = []
+    for name, text in logs.items():
+        st = RANDO_SELF.findall(text)
+        results.append((bool(st) and st[-1] == self_fp,
+                        f"{name}: engine self-test fingerprint {st[-1] if st else 'missing'}, "
+                        f"Python {self_fp}"))
+        maps = RANDO_MAP.findall(text)
+        ok = ("Balanced", str(RANDO_SEED), want_fp) in maps
+        results.append((ok, f"{name}: engine maps {maps or 'none'}; want Balanced {RANDO_SEED} "
+                            f"{want_fp}"))
+        stages = STAGE_LINE.findall(text)
+        results.append((bool(stages) and stages[-1] == ("1", "Normal", "co-op"),
+                        f"{name}: {stages[-1] if stages else 'no stage'}; want Chapter 1 Normal co-op"))
+        grants = items_after_presses(text)
+        entries = roll_entries_after_presses(text)
+        for k, (kind, index) in enumerate(COLOUR_PLAN):
+            got = grants[k] if k < len(grants) else []
+            listed = {key(e) for e in (entries[k] if k < len(entries) else set())}
+            allowed = {mapping.get(e, e) for e in listed}
+            wrong = []
+            for g in got:
+                gk = key(g)
+                if kind == "blue" and gk != (13, 22):
+                    wrong.append(g)
+                elif kind == "brown":
+                    if gk not in allowed:
+                        wrong.append(g)
+                    elif gk not in listed:
+                        moved.append(f"{name}: {g}")
+            results.append((not wrong, f"{name}: {kind} chest {index}: [{', '.join(got)}]"
+                                       + (f"; WRONG (not the seed's swap of a rolled entry) {wrong}"
+                                          if wrong else "")))
+        remapped = len(re.findall(r"\[rando\] chest ", text))
+        results.append((True, f"{name}: {remapped} chest roll(s) remapped"))
+    results.append((bool(moved), f"brown chest items the shuffle changed: {moved or 'none'}"))
     return results
 
 
@@ -1632,6 +1694,14 @@ SCENARIOS = {
         2, chest_colours_steps, chest_colours_check,
         mod_settings={"god_mode": True, "chest_dupe_mode": 1, "selected_tier": 0,
                       "free_play_unlock_all": True}),
+    "rando": Scenario(
+        "rando", "Loot Randomizer: only the host turns it on (Balanced, seed 123456); 2 bots open "
+                 "the Ch1 Normal blue and brown chests; checks both engines build the same map as "
+                 "patchers/randomizer.py and every item is the seed's swap of a rolled entry",
+        2, chest_colours_steps, rando_check,
+        mod_settings={"god_mode": True, "chest_dupe_mode": 1, "selected_tier": 0,
+                      "free_play_unlock_all": True, "bonus_luck": 50, "rando_mode": 0},
+        host_mod_settings={"rando_mode": 1, "rando_seed": RANDO_SEED}),
     "boss_hp_probe": Scenario(
         "boss_hp_probe", "RE probe (no PASS criteria beyond dumps taken): both bots dump Ch1's boss "
                          "before and after attacking it next to its live position, for finding the "
@@ -1799,7 +1869,8 @@ def run_admitted(args: argparse.Namespace, scen: "Scenario", n: int, exe: Path, 
     print(f"Room {ROOM or '(default)'}: server 127.0.0.1:{server_port}, lobby ports "
           f"{lobby_base}..{lobby_base + 2 * (n - 1)}")
     for b in bots:
-        prepare_bot(b, exe, mod_settings, scen.extras_settings, server_port, lobby_base)
+        settings = {**mod_settings, **scen.host_mod_settings} if b.role == "host" else mod_settings
+        prepare_bot(b, exe, settings, scen.extras_settings, server_port, lobby_base)
     if claim:
         claim.close()
     if args.prepare_only:
