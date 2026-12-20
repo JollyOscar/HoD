@@ -121,6 +121,17 @@ PowerShell session. First full build (extract, codegen, compile; 10-30 min, ~10 
 - `ui_layout.{h,cpp}` — movable/resizable overlays (F6 > HUD > Unlock layout): every mod overlay opens its window with
   `ui_layout::Begin(id, default_pos, pivot, flags)` instead of SetNextWindowPos + Begin (ids listed in `kOverlays`); drag to
   move, wheel to resize, placeholders for overlays not on screen, Lock in saves `user_data/mod_ui_layout.toml`. Local only.
+- `skin_fx.h` — palette skins (F6 > Color Palettes > Skins dropdown, presets in `mod_extras.cpp` `kSkinPresets`): exact 15-colour palettes that sync like
+  any palette; a skin can also retouch a character's sprite sheets (`.CSR`: 560-byte header + 128x128 4bpp) as the game reads them
+  (`OnPlayerCsrRead`, from the user's own files, nothing shipped), for every client whose party has that skin. Python reference/preview:
+  `tools/skin_sheet_fx.py` (same hashes as `tools/tests/skin_fx_test.cpp`); sheet export/import: `tools/skin_tool.py`.
+  The game reads every player `.COL` once at boot (before any lobby), so `OnPlayerColRead` remembers each copy (`live_col`) and
+  `RefreshLiveColPalettesLocked` rewrites them in place when a peer's or the local palette changes (guarded by a hash of the file).
+  A `.COL` holds 256 palettes (0..7 = the 8 outfit colours; 240..247 repeat them). The game turns each `.COL` once into a
+  4096-texel A8R8G8B8 texture (`sub_823CBD10`, entry conversion `sub_823CBC30`) and draws from that, so after a rewrite the
+  mod converts the file again and re-fills the texture with `sub_826163F0(handle,1,1,{16384,16384,buf})` (handle captured
+  from `sub_82615BE8` inside `sub_823CBD10`). `sub_82616180` releases a handle reference: never call it on its own.
+  Players can also save their own palettes under a name (Skin list, `user_data/mod_saved_palettes.toml`, local only; the colours sync like any palette).
 - `jukebox.{h,cpp}` — BGM switching + custom music (miniaudio/stb_vorbis), P2P sync/streaming. Port **47659**.
 - Modified upstream files: `graphics_menu.*` (F6 tabs), `harmonyrecomp_app.h` (hooks/hotkeys/build tag), `netplay/{lobby,netplay,sessions}.*`,
   `notice.cpp`, `saves.cpp`, `CMakeLists.txt`, `scripts/build.py` (pre-applied TU in `assets/default.xexp`).
@@ -155,6 +166,7 @@ python mod_workspace\tools\bot_test.py run boss_rush --rush-tier 1
 python mod_workspace\tools\bot_test.py run endless --room endless   # Ch1 from wave 3: boss HP on the 1.1x curve, wave 4 on Hard (loot step), scoreboard
 python mod_workspace\tools\bot_test.py run chest_colours --difficulty legend   # blue = Water of Life, brown = its vanilla list
 python mod_workspace\tools\bot_test.py run results_card   # God Mode off: hits, guest deaths, boss kill; MVP card + run_stats.tsv carry the party
+python mod_workspace\tools\bot_test.py run palette_sync   # guest wears a green Soma palette: host rewrites its .COL copy + re-fills the palette texture (--pal-slot N, --pal-scan)
 python mod_workspace\tools\bot_test.py run chest_dupe --delay-ms 120   # +120 ms one-way on every packet
 python mod_workspace\tools\bot_test.py menu --keep-open           # one bot to the main menu (menu calibration)
 python mod_workspace\tools\bot_test.py stop | clean

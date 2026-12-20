@@ -54,6 +54,12 @@ void MaybeStartImageDump();
 // Patches pal[0..7] in-place for local player & any synced co-op peers before GPU upload.
 void OnPlayerColRead(int char_id, uint64_t file_offset, uint8_t* buf, uint32_t bytes_read);
 
+// Player sprite sheets (.CSR in data/opd/player/<char>/): the char id (1..11) of a sheet path, or
+// 0. OnPlayerCsrRead retouches the pixels in place when a palette skin with a sheet fx is in use
+// for that character (yours, or a co-op peer's synced one); see skin_fx.h.
+int IdentifyPlayerCsrCharId(const std::string& path);
+void OnPlayerCsrRead(int char_id, uint64_t file_offset, uint8_t* buf, uint32_t bytes_read);
+
 // Called from sub_82459050 when the local player receives an in-stage item drop (lr == 0x8246112C)
 // or absorbs a spell/glyph (lr == 0x8244BA5C).
 // Chest sync: tell the party this player pressed open on a chest (type, position).
@@ -71,6 +77,8 @@ void OnLocalPlayerTick(PPCContext& ctx, uint8_t* base, uint32_t game_player, uin
 // Drives queued Loadout Preset validation (sub_82224DD0), Boss Rush chapter timer/splits,
 // and periodic P2P palette/rush heartbeats.
 void OnMainLoopTick(PPCContext& ctx, uint8_t* base);
+// Palette texture built for a palette object (hook on sub_82615BE8 inside sub_823CBD10).
+void OnPaletteTextureCreated(uint32_t palobj, uint32_t handle);
 
 // Called by stage_flow when a new stage begins or ends so transient per-stage counters reset.
 void OnStageLifecycleEvent(int event_type, int chapter, bool is_hard, int end_reason);
@@ -98,6 +106,7 @@ void WarpToBossHotkey();
 // Dev test driver (testbot.cpp, only while HRMOD_TEST_SCRIPT is set). Same code paths as the
 // F6 buttons: a local warp to (x, y), the party boss warp, and the Boss Rush start button.
 void TestAdjustHp(float delta);
+void TestPaletteScan(int char_id);  // dev: log where guest memory holds that character's palettes
 void TestRequestWarp(float x, float y, const std::string& label);
 bool TestBossWarp(int chapter, bool outside_door, float sink_px = 0.0f);
 bool TestStartBossRush(int start_ch, int end_ch, int tier_mode, bool endless = false, int start_wave = 1);

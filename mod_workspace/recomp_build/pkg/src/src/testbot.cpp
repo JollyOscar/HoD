@@ -499,6 +499,10 @@ bool RunStep(size_t index, const Step& step) {
     TEST_LOG("scan armed");
     return SleepMs(200);
   }
+  if (act == "palette_scan") {
+    harmony::extras::TestPaletteScan(static_cast<int>(ArgNum(a, "char", 1.0)));
+    return true;
+  }
   if (act == "enemy_clock") {
     // op = "start" arms it, "stop" logs the dt ratios per enemy codename and for everything else.
     const std::string op = Arg<std::string>(a, "op", "start");

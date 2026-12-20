@@ -227,6 +227,8 @@ struct State {
     uint64_t offset = 0;
   };
   std::unordered_map<uint32_t, ColHandleState> col_handles;
+  // ... and to player sprite sheets (.CSR), for palette skins that retouch them
+  std::unordered_map<uint32_t, ColHandleState> csr_handles;
 
   // Post-update patch notes tracking (persisted in mod_progress.toml)
   std::string last_seen_mod_version;
@@ -816,6 +818,9 @@ u32 HookNtCreateFile(mapped_u32 handle_out, u32 desired_access,
     } else if (const int cid = IdentifyPlayerColCharId(orig_path); cid > 0) {
       std::lock_guard lock(S().mutex);
       S().col_handles[handle_out.value()] = State::ColHandleState{cid, 0u};
+    } else if (const int scid = harmony::extras::IdentifyPlayerCsrCharId(orig_path); scid > 0) {
+      std::lock_guard lock(S().mutex);
+      S().csr_handles[handle_out.value()] = State::ColHandleState{scid, 0u};
     }
   }
   return status;
@@ -854,6 +859,9 @@ u32 HookNtOpenFile(mapped_u32 handle_out, u32 desired_access,
     } else if (const int cid = IdentifyPlayerColCharId(orig_path); cid > 0) {
       std::lock_guard lock(S().mutex);
       S().col_handles[handle_out.value()] = State::ColHandleState{cid, 0u};
+    } else if (const int scid = harmony::extras::IdentifyPlayerCsrCharId(orig_path); scid > 0) {
+      std::lock_guard lock(S().mutex);
+      S().csr_handles[handle_out.value()] = State::ColHandleState{scid, 0u};
     }
   }
   return status;
@@ -892,11 +900,13 @@ u32 HookNtReadFile(u32 handle, u32 event_handle, mapped_void apc_routine, mapped
         (io_status && static_cast<uint32_t>(io_status->information) > 0u)
             ? std::min<uint32_t>(buffer_length, static_cast<uint32_t>(io_status->information))
             : buffer_length;
+    int csr_char_id = 0;
     {
       std::lock_guard lock(S().mutex);
-      auto it = S().col_handles.find(handle);
-      if (it != S().col_handles.end()) {
-        col_char_id = it->second.char_id;
+      auto track = [&](std::unordered_map<uint32_t, State::ColHandleState>& map, int* cid) {
+        auto it = map.find(handle);
+        if (it == map.end()) return;
+        *cid = it->second.char_id;
         if (byte_offset) {
           const uint64_t req_off = static_cast<uint64_t>(byte_offset.value());
           if (req_off < 0xFFFFFF00ull) {
@@ -905,10 +915,15 @@ u32 HookNtReadFile(u32 handle, u32 event_handle, mapped_void apc_routine, mapped
         }
         read_off = it->second.offset;
         it->second.offset += bytes_read;
-      }
+      };
+      track(S().col_handles, &col_char_id);
+      if (col_char_id == 0) track(S().csr_handles, &csr_char_id);
     }
     if (col_char_id > 0 && bytes_read > 0u) {
       harmony::extras::OnPlayerColRead(col_char_id, read_off,
+                                       static_cast<uint8_t*>(buffer.host_address()), bytes_read);
+    } else if (csr_char_id > 0 && bytes_read > 0u) {
+      harmony::extras::OnPlayerCsrRead(csr_char_id, read_off,
                                        static_cast<uint8_t*>(buffer.host_address()), bytes_read);
     }
   }
@@ -939,6 +954,7 @@ u32 HookNtClose(u32 handle) {
     std::lock_guard lock(S().mutex);
     S().save_handles.erase(handle);
     S().col_handles.erase(handle);
+    S().csr_handles.erase(handle);
   }
   return rex::kernel::xboxkrnl::NtClose_entry(handle);
 }

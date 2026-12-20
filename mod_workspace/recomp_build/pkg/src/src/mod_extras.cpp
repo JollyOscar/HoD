@@ -69,6 +69,7 @@
 #include "run_stats.h"
 #include "stage_flow.h"
 #include "testbot.h"
+#include "skin_fx.h"
 
 // Native TU2 2.04 guest functions used by Loadouts (#3), Loot Feed (#1), and Skeleton Revive (#9).
 extern "C" REX_FUNC(__imp__sub_82223E70);  // AddEnemyKillCount(delta)
@@ -86,6 +87,10 @@ extern "C" REX_FUNC(__imp__sub_82438468);  // Shop Sell screen wrapper update (s
 extern "C" REX_FUNC(__imp__sub_824325D8);  // Shop Buy screen wrapper update (shop object at +156)
 extern "C" REX_FUNC(__imp__sub_824368B8);  // Shop menu (Buy / Sell / Exit) wrapper update
 extern "C" REX_FUNC(sub_8244E268);  // ModifyHP through the mod's hook (God Mode, run stats)
+extern "C" REX_FUNC(__imp__sub_825FC4B0);  // Alloc(allocator, size, align)
+extern "C" REX_FUNC(__imp__sub_826163F0);  // TextureFill(handle, levels, faces, {pitch, size, src}[])
+extern "C" REX_FUNC(__imp__sub_823CBD10);  // PaletteObject::BuildTexture(palobj)
+extern "C" REX_FUNC(__imp__sub_82615BE8);  // CreateTexture(...) -> handle
 
 namespace harmony::extras {
 namespace {
@@ -534,13 +539,92 @@ struct PaletteSpec {
   uint8_t override_rgb[16][3] = {};  // 5-bit (0..31) channels
 };
 
-// One sprite sheet (.CSR: 4bpp 128x128 indices after a 544-byte header) for the live preview
+// Skins: hand-made palettes for one character, every entry 1..15 set exactly (5-bit R,G,B).
+// Picking one is the Custom theme with all 15 entries picked, so it works on any outfit slot and
+// reaches co-op peers through the normal palette packet (no wire change).
+// A skin can also retouch the character's sprite sheets as the game reads them (`sheet_fx`),
+// computed from the player's own game files, so there is nothing extra to install or ship.
+// Every client applies it while the skin is in use, by you or by a co-op peer whose synced
+// palette matches it, so the whole party sees it.
+struct SkinPreset {
+  int char_id;
+  const char* name;
+  const char* note;
+  uint8_t rgb[16][3];      // [0] unused (transparent)
+  int sheet_fx;            // 0 = palette only, else a SheetFx
+};
+enum SheetFx : int { kSheetFxNone = 0, kSheetFxSomaGreenHair = 1 };
+// Soma entries (from c_soma.col Color 1): 1 outline, 2..8 coat + hair ramp (light -> dark, shared,
+// so hair can't differ from the coat), 9/11/13 skin, 10 coat lining, 12 small highlights,
+// 14 lining + face shadow, 15 shirt.
+// kSheetFxSomaGreenHair moves Soma's hair onto entries 11 and 12 (their old pixels become 9 and
+// 2), so those two can be the green hair. Reference: tools/skin_sheet_fx.py.
+constexpr SkinPreset kSkinPresets[] = {
+    // Reference: Terumi's Color 1 art (orange hooded coat, dark brown lining, charcoal suit,
+    // teal accents). Soma's light coat shades (2..4) become the orange coat and hood (his hair
+    // shares them, so it reads as the hood); the dark shades (5..8) become the charcoal suit.
+    {1, "Dio",
+     "Yuki Terumi's Color 1 (BlazBlue): orange hooded coat, dark brown lining, charcoal suit,\n"
+     "teal accents, pale skin. Soma's hair shares the coat colors, so it reads as the hood.",
+     {{0, 0, 0}, {3, 3, 3}, {31, 25, 8}, {29, 19, 4}, {23, 13, 2}, {11, 10, 10}, {8, 7, 8},
+      {5, 5, 6}, {3, 3, 4}, {30, 27, 24}, {9, 6, 3}, {27, 22, 18}, {20, 29, 28}, {22, 17, 15},
+      {6, 4, 2}, {7, 7, 8}},
+     kSheetFxNone},
+    {1, "Yuki Terumi",
+     "Dio's colors with Terumi's green hair. Soma's hair is recolored as his sprites load, so\n"
+     "it shows once you start a stage from the menu (an F5 restart keeps the old sprites);\n"
+     "teammates on this build see it too.",
+     {{0, 0, 0}, {3, 3, 3}, {31, 25, 8}, {29, 19, 4}, {23, 13, 2}, {11, 10, 10}, {8, 7, 8},
+      {5, 5, 6}, {3, 3, 4}, {30, 27, 24}, {9, 6, 3}, {7, 16, 5}, {14, 25, 9}, {22, 17, 15},
+      {6, 4, 2}, {7, 7, 8}},
+     kSheetFxSomaGreenHair},
+};
+
+// Sprite sheet folders under data/opd/player/ (base game or DLC package), by char id.
+constexpr const char* kCsrFolder[] = {"",    "soma",   "aru",  "tpm",   "julius", "ric",
+                                      "syanoa", "tpf", "yoko", "maria", "simon",  "fuma"};
+
+// One sprite sheet (.CSR: 4bpp 128x128 indices after a 560-byte header) for the live preview
 struct SpritePreview {
   bool ok = false;
   std::vector<uint8_t> idx;                // 128*128 palette indices, 0 = transparent
   std::vector<std::array<int, 4>> frames;  // x0, y0, x1, y1 (exclusive) of similar standing poses
   int frame_w = 0;
   int frame_h = 0;
+};
+
+// A palette the player saved under a name (F6 > Color Palettes > Skins), per character.
+struct SavedPalette {
+  int char_id = 0;
+  std::string name;
+  PaletteSpec spec;
+};
+constexpr size_t kSavedPaletteNameMax = 32;
+constexpr size_t kSavedPalettesPerChar = 50;
+
+// Every player .COL is 16,416 bytes: a 32-byte header and 256 palettes of 16 entries (B,G,R,A).
+// Palettes 0..7 are the 8 outfit colours every player is drawn with (bot test 2026-12-20);
+// palettes 240..247 repeat them, so both blocks get the same patch.
+constexpr uint32_t kColFileSize = 16416;
+constexpr uint32_t kColPalOffset = 32;                    // palettes 0..7
+constexpr uint32_t kColPalBytes = 512;
+constexpr uint32_t kColTeamPalOffset = 32 + 240 * 64;    // palettes 240..247 (same 8 again)
+constexpr uint32_t kColPalSetBytes = 2 * kColPalBytes;  // both blocks
+
+// Where the game keeps a character's .COL after reading it, and what the mod wrote there.
+struct LiveColFile {
+  uint8_t* ptr = nullptr;                         // the read buffer (guest memory), null = unknown
+  uint64_t hash = 0;                              // hash of all 16,416 bytes after our last write
+  std::array<uint8_t, kColPalSetBytes> pristine{};  // the file's own palettes 0..7 + 240..247
+  std::array<uint8_t, kColPalSetBytes> applied{};   // what they hold now
+  int sheet_fx = 0;                               // sprite retouch picked when the sheets loaded
+  bool gone = false;                              // the memory changed under us: stop writing
+  // The game turns the whole .COL into a 4096-texel A8R8G8B8 texture once (sub_823CBD10) and
+  // draws from that, so a rewrite only shows once the texture is filled again.
+  uint32_t tex_handle = 0;                        // from sub_82615BE8 while building it
+  uint32_t tex_mode = 2;                          // palobj+0: channel depth (2 = 5-bit)
+  uint32_t upload_buf = 0;                        // guest buffer: 16 KB texels + 12-byte desc
+  bool upload_pending = false;
 };
 
 struct RemotePeerPalette {
@@ -671,8 +755,19 @@ struct ExtrasState {
   std::array<bool, kCharCount + 1> orig_col_loaded{};
   std::array<std::array<uint8_t, 512>, kCharCount + 1> orig_col_pal0_7{};  // 8 slots * 64 bytes
   std::unordered_map<uint32_t, RemotePeerPalette> remote_palettes;         // keyed by peer vip
+  std::array<LiveColFile, kCharCount + 1> live_col{};  // the game's .COL copies (OnPlayerColRead)
+  Clock::time_point last_col_refresh{};
   Clock::time_point last_palette_bcast{};
   std::array<SpritePreview, kCharCount + 1> sprites;
+  std::vector<SavedPalette> saved_palettes;      // user_data/mod_saved_palettes.toml
+  std::filesystem::path saved_palettes_path;
+  char saved_palette_name[kSavedPaletteNameMax + 1] = {};
+  std::string saved_palette_status;
+  Clock::time_point saved_palette_status_at{};
+  int saved_palette_delete_armed = -1;            // index armed by the first Delete click
+  Clock::time_point saved_palette_delete_armed_at{};
+  std::array<SpritePreview, kCharCount + 1> sprites_fx;  // `sprites` with a skin's sheet fx
+  std::array<int, kCharCount + 1> sprites_fx_id{};      // fx in sprites_fx (0 = not built)
   bool palette_save_pending = false;  // saved + broadcast once no widget is being dragged
   uint16_t palette_hover_mask = 0;    // palette entries hovered in the editor (preview highlight)
   // Per-character outfit colors as stored in savedata.dat on disk (re-read when the file changes),
@@ -997,6 +1092,58 @@ void HsvToRgb(float h, float s, float v, float* r, float* g, float* b) {
 }
 
 // Effective transform parameters for built-in curated themes vs custom sliders.
+constexpr int kCustomThemeId = kThemeCount - 1;  // "Custom (pick any colors)"
+
+// A palette's sprite sheet fx rides in the unused entry 0 (override_rgb[0][0], 0 = none), so it
+// goes over the existing palette packet, is kept in saved palettes and survives single-color
+// tweaks. Builds without skins ignore entry 0 (it is the transparent color). Only the Custom
+// theme carries one, and only on the character the fx was made for.
+int FxCharId(int fx) { return fx == kSheetFxSomaGreenHair ? 1 : 0; }
+
+int SpecSheetFx(int char_id, const PaletteSpec& spec) {
+  if (spec.theme_id != kCustomThemeId) return kSheetFxNone;
+  const int fx = spec.override_rgb[0][0];
+  if (fx == kSheetFxNone || FxCharId(fx) != char_id) return kSheetFxNone;
+  // The retouch gives entries 11 and 12 to the hair: only use it while both are picked colors.
+  constexpr uint16_t kHairEntries = (1u << 11) | (1u << 12);
+  return ((spec.override_mask & kHairEntries) == kHairEntries) ? fx : kSheetFxNone;
+}
+
+bool SkinPresetActive(const PaletteSpec& spec, const SkinPreset& sk) {
+  if (spec.theme_id != kCustomThemeId || spec.override_mask != 0xFFFEu || spec.lock_mask != 0u) {
+    return false;
+  }
+  if (SpecSheetFx(sk.char_id, spec) != sk.sheet_fx) return false;
+  for (int i = 1; i < 16; ++i) {
+    for (int c = 0; c < 3; ++c) {
+      if (spec.override_rgb[i][c] != sk.rgb[i][c]) return false;
+    }
+  }
+  return true;
+}
+
+// The skin preset this palette is (all 15 picked colors equal), or nullptr.
+const SkinPreset* MatchSkinPreset(int char_id, const PaletteSpec& spec) {
+  if (spec.theme_id != kCustomThemeId) return nullptr;
+  for (const auto& sk : kSkinPresets) {
+    if (sk.char_id == char_id && SkinPresetActive(spec, sk)) return &sk;
+  }
+  return nullptr;
+}
+
+// Keeps the outfit slot the player chose; everything else becomes the skin's exact colors.
+void ApplySkinPreset(PaletteSpec& spec, const SkinPreset& sk) {
+  const int slot = spec.target_slot;
+  spec = PaletteSpec{};
+  spec.target_slot = slot;
+  spec.theme_id = kCustomThemeId;
+  spec.override_mask = 0xFFFEu;
+  for (int i = 1; i < 16; ++i) {
+    for (int c = 0; c < 3; ++c) spec.override_rgb[i][c] = std::min<uint8_t>(sk.rgb[i][c], 31);
+  }
+  spec.override_rgb[0][0] = static_cast<uint8_t>(sk.sheet_fx);
+}
+
 PaletteSpec ResolveThemeParams(const PaletteSpec& raw) {
   if (raw.theme_id <= 0 || raw.theme_id == 12) return raw;
   PaletteSpec p = raw;
@@ -1165,7 +1312,8 @@ void LoadSpritePreview(SpritePreview& sp, const std::filesystem::path& dir, cons
     return;
   }
   if (sheet.empty()) return;
-  std::vector<uint8_t> raw(544 + 8192);
+  constexpr size_t kCsrHeader = 560;  // pixels start at 560 (at 544 every row wraps by 32 px)
+  std::vector<uint8_t> raw(kCsrHeader + 8192);
   {
     std::ifstream in(sheet, std::ios::binary);
     if (!in || !in.read(reinterpret_cast<char*>(raw.data()), static_cast<std::streamsize>(raw.size()))) {
@@ -1175,7 +1323,7 @@ void LoadSpritePreview(SpritePreview& sp, const std::filesystem::path& dir, cons
   constexpr int kDim = 128;
   sp.idx.assign(kDim * kDim, 0);
   for (int i = 0; i < kDim * kDim; ++i) {
-    const uint8_t b = raw[544 + i / 2];
+    const uint8_t b = raw[kCsrHeader + i / 2];
     sp.idx[i] = (i & 1) ? static_cast<uint8_t>(b & 15u) : static_cast<uint8_t>(b >> 4);
   }
   // Connected sprite blobs (8-neighbour); keep standing-figure sized ones
@@ -1313,11 +1461,147 @@ std::string EscapeTomlStr(std::string_view sv) {
     if (c == '\\' || c == '"') {
       out.push_back('\\');
       out.push_back(c);
-    } else if (c >= 0x20) {
+    } else if (static_cast<unsigned char>(c) >= 0x20 && c != 0x7f) {  // keeps UTF-8 bytes
       out.push_back(c);
     }
   }
   return out;
+}
+
+void WritePaletteSpecToml(std::ostream& out, const PaletteSpec& p) {
+  out << "theme_id = " << p.theme_id << "\n";
+  out << "target_slot = " << p.target_slot << "\n";
+  out << "hue_deg = " << p.hue_deg << "\n";
+  out << "sat_pct = " << p.sat_pct << "\n";
+  out << "bri_pct = " << p.bri_pct << "\n";
+  out << "tint_r = " << static_cast<int>(std::lround(p.tint_rgb[0] * 255.0f)) << "\n";
+  out << "tint_g = " << static_cast<int>(std::lround(p.tint_rgb[1] * 255.0f)) << "\n";
+  out << "tint_b = " << static_cast<int>(std::lround(p.tint_rgb[2] * 255.0f)) << "\n";
+  out << "tint_pct = " << p.tint_pct << "\n";
+  out << "preserve_skin = " << (p.preserve_skin ? "true" : "false") << "\n";
+  out << "override_mask = " << p.override_mask << "\n";
+  out << "lock_mask = " << p.lock_mask << "\n";
+  out << "override_colors = [";
+  for (int i = 0; i < 16; ++i) {
+    for (int k = 0; k < 3; ++k) {
+      out << ((i == 0 && k == 0) ? "" : ", ") << static_cast<int>(p.override_rgb[i][k]);
+    }
+  }
+  out << "]\n";
+}
+
+void ReadPaletteSpecToml(const toml::table& pt, PaletteSpec& p) {
+  if (auto v = pt["theme_id"].value<int64_t>()) {
+    p.theme_id = static_cast<int>(std::clamp<int64_t>(*v, 0, kThemeCount - 1));
+  }
+  if (auto v = pt["target_slot"].value<int64_t>()) {
+    p.target_slot = static_cast<int>(std::clamp<int64_t>(*v, -1, 7));
+  }
+  if (auto v = pt["hue_deg"].value<int64_t>()) {
+    p.hue_deg = static_cast<int>(std::clamp<int64_t>(*v, -180, 180));
+  }
+  if (auto v = pt["sat_pct"].value<int64_t>()) {
+    p.sat_pct = static_cast<int>(std::clamp<int64_t>(*v, 0, 200));
+  }
+  if (auto v = pt["bri_pct"].value<int64_t>()) {
+    p.bri_pct = static_cast<int>(std::clamp<int64_t>(*v, 30, 180));
+  }
+  if (auto v = pt["tint_r"].value<int64_t>()) {
+    p.tint_rgb[0] = std::clamp(static_cast<float>(*v) / 255.0f, 0.0f, 1.0f);
+  }
+  if (auto v = pt["tint_g"].value<int64_t>()) {
+    p.tint_rgb[1] = std::clamp(static_cast<float>(*v) / 255.0f, 0.0f, 1.0f);
+  }
+  if (auto v = pt["tint_b"].value<int64_t>()) {
+    p.tint_rgb[2] = std::clamp(static_cast<float>(*v) / 255.0f, 0.0f, 1.0f);
+  }
+  if (auto v = pt["tint_pct"].value<int64_t>()) {
+    p.tint_pct = static_cast<int>(std::clamp<int64_t>(*v, 0, 100));
+  }
+  if (auto v = pt["preserve_skin"].value<bool>()) {
+    p.preserve_skin = *v;
+  }
+  if (auto v = pt["override_mask"].value<int64_t>()) {
+    p.override_mask = static_cast<uint16_t>(*v & 0xFFFE);
+  }
+  if (auto v = pt["lock_mask"].value<int64_t>()) {
+    p.lock_mask = static_cast<uint16_t>(*v & 0xFFFE);
+  }
+  if (auto* arr = pt["override_colors"].as_array()) {
+    for (size_t k = 0; k < arr->size() && k < 48; ++k) {
+      if (auto v = (*arr)[k].value<int64_t>()) {
+        p.override_rgb[k / 3][k % 3] = static_cast<uint8_t>(std::clamp<int64_t>(*v, 0, 31));
+      }
+    }
+  }
+}
+
+// Same colors on screen: everything but the outfit slot (a saved palette keeps your slot).
+bool SamePaletteLook(const PaletteSpec& a, const PaletteSpec& b) {
+  if (a.theme_id != b.theme_id) return false;
+  if (a.theme_id == 0) return true;
+  if (a.override_rgb[0][0] != b.override_rgb[0][0]) return false;  // sheet fx
+  if (a.hue_deg != b.hue_deg || a.sat_pct != b.sat_pct || a.bri_pct != b.bri_pct ||
+      a.tint_pct != b.tint_pct || a.preserve_skin != b.preserve_skin ||
+      a.override_mask != b.override_mask || a.lock_mask != b.lock_mask) {
+    return false;
+  }
+  for (int c = 0; c < 3; ++c) {
+    if (std::lround(a.tint_rgb[c] * 255.0f) != std::lround(b.tint_rgb[c] * 255.0f)) return false;
+  }
+  for (int i = 1; i < 16; ++i) {
+    if (!((a.override_mask >> i) & 1u)) continue;
+    for (int c = 0; c < 3; ++c) {
+      if (a.override_rgb[i][c] != b.override_rgb[i][c]) return false;
+    }
+  }
+  return true;
+}
+
+void SaveSavedPalettesLocked(const ExtrasState& s) {
+  if (s.saved_palettes_path.empty()) return;
+  std::error_code ec;
+  std::filesystem::create_directories(s.saved_palettes_path.parent_path(), ec);
+  auto tmp = s.saved_palettes_path;
+  tmp += ".tmp";
+  {
+    std::ofstream out(tmp, std::ios::trunc);
+    if (!out) return;
+    out << "# Castlevania: Harmony of Despair - palettes saved in F6 > Color Palettes\n";
+    for (const auto& sp : s.saved_palettes) {
+      out << "\n[[palette]]\n";
+      out << "char = " << sp.char_id << "\n";
+      out << "name = \"" << EscapeTomlStr(sp.name) << "\"\n";
+      WritePaletteSpecToml(out, sp.spec);
+    }
+  }
+  std::filesystem::rename(tmp, s.saved_palettes_path, ec);
+  if (ec) REXLOG_WARN("[extras] couldn't save {}: {}", PathToUtf8Safe(s.saved_palettes_path), ec.message());
+}
+
+void LoadSavedPalettesLocked(ExtrasState& s) {
+  s.saved_palettes.clear();
+  std::error_code ec;
+  if (s.saved_palettes_path.empty() || !std::filesystem::exists(s.saved_palettes_path, ec)) return;
+  try {
+    std::ifstream in(s.saved_palettes_path, std::ios::binary);
+    auto tbl = toml::parse(in, PathToUtf8Safe(s.saved_palettes_path));
+    if (auto* arr = tbl["palette"].as_array()) {
+      for (const auto& node : *arr) {
+        const auto* t = node.as_table();
+        if (!t) continue;
+        SavedPalette sp;
+        sp.char_id = static_cast<int>((*t)["char"].value_or<int64_t>(0));
+        sp.name = (*t)["name"].value_or<std::string>("");
+        if (sp.char_id < 1 || sp.char_id > kCharCount || sp.name.empty()) continue;
+        if (sp.name.size() > kSavedPaletteNameMax) sp.name.resize(kSavedPaletteNameMax);
+        ReadPaletteSpecToml(*t, sp.spec);
+        s.saved_palettes.push_back(std::move(sp));
+      }
+    }
+  } catch (const std::exception& err) {
+    REXLOG_WARN("[extras] failed to parse mod_saved_palettes.toml: {}", err.what());
+  }
 }
 
 void SaveExtrasConfigLocked(const ExtrasState& s) {
@@ -1365,25 +1649,7 @@ void SaveExtrasConfigLocked(const ExtrasState& s) {
       continue;
     }
     out << "\n[palette.c" << cid << "]\n";
-    out << "theme_id = " << p.theme_id << "\n";
-    out << "target_slot = " << p.target_slot << "\n";
-    out << "hue_deg = " << p.hue_deg << "\n";
-    out << "sat_pct = " << p.sat_pct << "\n";
-    out << "bri_pct = " << p.bri_pct << "\n";
-    out << "tint_r = " << static_cast<int>(std::lround(p.tint_rgb[0] * 255.0f)) << "\n";
-    out << "tint_g = " << static_cast<int>(std::lround(p.tint_rgb[1] * 255.0f)) << "\n";
-    out << "tint_b = " << static_cast<int>(std::lround(p.tint_rgb[2] * 255.0f)) << "\n";
-    out << "tint_pct = " << p.tint_pct << "\n";
-    out << "preserve_skin = " << (p.preserve_skin ? "true" : "false") << "\n";
-    out << "override_mask = " << p.override_mask << "\n";
-    out << "lock_mask = " << p.lock_mask << "\n";
-    out << "override_colors = [";
-    for (int i = 0; i < 16; ++i) {
-      for (int k = 0; k < 3; ++k) {
-        out << ((i == 0 && k == 0) ? "" : ", ") << static_cast<int>(p.override_rgb[i][k]);
-      }
-    }
-    out << "]\n";
+    WritePaletteSpecToml(out, p);
   }
 }
 
@@ -1451,50 +1717,7 @@ void LoadExtrasConfigLocked(ExtrasState& s) {
     if (auto* pal_root = tbl["palette"].as_table()) {
       for (int cid = 1; cid <= kCharCount; ++cid) {
         if (auto* pt = (*pal_root)["c" + std::to_string(cid)].as_table()) {
-          auto& p = s.palettes[cid];
-          if (auto v = (*pt)["theme_id"].value<int64_t>()) {
-            p.theme_id = static_cast<int>(std::clamp<int64_t>(*v, 0, kThemeCount - 1));
-          }
-          if (auto v = (*pt)["target_slot"].value<int64_t>()) {
-            p.target_slot = static_cast<int>(std::clamp<int64_t>(*v, -1, 7));
-          }
-          if (auto v = (*pt)["hue_deg"].value<int64_t>()) {
-            p.hue_deg = static_cast<int>(std::clamp<int64_t>(*v, -180, 180));
-          }
-          if (auto v = (*pt)["sat_pct"].value<int64_t>()) {
-            p.sat_pct = static_cast<int>(std::clamp<int64_t>(*v, 0, 200));
-          }
-          if (auto v = (*pt)["bri_pct"].value<int64_t>()) {
-            p.bri_pct = static_cast<int>(std::clamp<int64_t>(*v, 30, 180));
-          }
-          if (auto v = (*pt)["tint_r"].value<int64_t>()) {
-            p.tint_rgb[0] = std::clamp(static_cast<float>(*v) / 255.0f, 0.0f, 1.0f);
-          }
-          if (auto v = (*pt)["tint_g"].value<int64_t>()) {
-            p.tint_rgb[1] = std::clamp(static_cast<float>(*v) / 255.0f, 0.0f, 1.0f);
-          }
-          if (auto v = (*pt)["tint_b"].value<int64_t>()) {
-            p.tint_rgb[2] = std::clamp(static_cast<float>(*v) / 255.0f, 0.0f, 1.0f);
-          }
-          if (auto v = (*pt)["tint_pct"].value<int64_t>()) {
-            p.tint_pct = static_cast<int>(std::clamp<int64_t>(*v, 0, 100));
-          }
-          if (auto v = (*pt)["preserve_skin"].value<bool>()) {
-            p.preserve_skin = *v;
-          }
-          if (auto v = (*pt)["override_mask"].value<int64_t>()) {
-            p.override_mask = static_cast<uint16_t>(*v & 0xFFFE);
-          }
-          if (auto v = (*pt)["lock_mask"].value<int64_t>()) {
-            p.lock_mask = static_cast<uint16_t>(*v & 0xFFFE);
-          }
-          if (auto* arr = (*pt)["override_colors"].as_array()) {
-            for (size_t k = 0; k < arr->size() && k < 48; ++k) {
-              if (auto v = (*arr)[k].value<int64_t>()) {
-                p.override_rgb[k / 3][k % 3] = static_cast<uint8_t>(std::clamp<int64_t>(*v, 0, 31));
-              }
-            }
-          }
+          ReadPaletteSpecToml(*pt, s.palettes[cid]);
         }
       }
     }
@@ -1791,6 +2014,13 @@ void OnNetPacket(uint32_t from_vip, uint16_t /*from_port*/, const uint8_t* data,
       }
     }
     rp.last_seen = Clock::now();
+    const auto prev = E().remote_palettes.find(from_vip);
+    if (prev == E().remote_palettes.end() || prev->second.char_id != rp.char_id ||
+        prev->second.color_slot != rp.color_slot || prev->second.spec.theme_id != rp.spec.theme_id) {
+      REXLOG_INFO("[extras] palette: {} plays {} in Color {} with palette {}", rp.player_name,
+                  kCharNames[rp.char_id], rp.color_slot + 1,
+                  kThemeNames[std::clamp(rp.spec.theme_id, 0, kThemeCount - 1)]);
+    }
     E().remote_palettes[from_vip] = std::move(rp);
   } else if (type == kPktBossWarp && len >= sizeof(BossWarpPacket)) {
     BossWarpPacket pkt{};
@@ -2406,7 +2636,9 @@ void Init(const std::filesystem::path& user_data_root,
   E().game_data_root = game_data_root;
   E().extras_toml_path = user_data_root / "mod_extras.toml";
   E().loadouts_toml_path = user_data_root / "mod_loadouts.toml";
+  E().saved_palettes_path = user_data_root / "mod_saved_palettes.toml";
   LoadExtrasConfigLocked(E());
+  LoadSavedPalettesLocked(E());
   LoadLoadoutsLocked(E());
   LoadLootCatalogLocked(E());
   E().initialized = true;
@@ -2468,70 +2700,283 @@ void Shutdown() {
   delete dlg;
 }
 
-// ---- #5 Live .COL Buffer Patcher (called from HookNtReadFile) ------------------
+// ---- #5 Palette skins: sprite sheet retouches (called from HookNtReadFile) -------
 
-void OnPlayerColRead(int char_id, uint64_t file_offset, uint8_t* buf, uint32_t bytes_read) {
-  if (!buf || bytes_read == 0u || char_id < 1 || char_id > kCharCount) return;
-  // Player multiplayer color palettes pal[0..7] sit at bytes [32 .. 544) of every 16,416-byte .COL!
-  if (file_offset >= 544ull || file_offset + bytes_read <= 32ull) return;
-
-  // Gather active custom specs per slot 0..7 (remote peers first, local player overrides own slot)
-  std::array<PaletteSpec, 8> slot_specs{};
-  std::array<bool, 8> slot_active{};
-  {
-    std::lock_guard lock(E().mutex);
-    const auto now = Clock::now();
-    // Apply remote co-op peers' custom palettes for this character
-    for (const auto& [vip, rp] : E().remote_palettes) {
-      if (rp.char_id == char_id && rp.spec.theme_id > 0 && rp.color_slot >= 0 &&
-          rp.color_slot < 8 &&
-          std::chrono::duration<double>(now - rp.last_seen).count() < 120.0) {
-        slot_specs[rp.color_slot] = rp.spec;
-        slot_active[rp.color_slot] = true;
-      }
-    }
-    // Apply local player's custom palette for this character
-    const auto& local_spec = E().palettes[char_id];
-    if (local_spec.theme_id > 0) {
-      const int target = (local_spec.target_slot >= 0 && local_spec.target_slot < 8)
-                             ? local_spec.target_slot
-                             : ReadCharColorSlot(char_id);
-      if (target >= 0 && target < 8) {
-        slot_specs[target] = local_spec;
-        slot_active[target] = true;
+int IdentifyPlayerCsrCharId(const std::string& path) {
+  const std::string lower = ToLowerStr(path);
+  if (lower.size() < 4 || lower.compare(lower.size() - 4, 4, ".csr") != 0) return 0;
+  for (int cid = 1; cid <= kCharCount; ++cid) {
+    for (const char* sep : {"\\", "/"}) {
+      const std::string dir = std::string("opd") + sep + "player" + sep + kCsrFolder[cid] + sep;
+      const auto pos = lower.rfind(dir);
+      // the sheet must sit directly in that folder
+      if (pos != std::string::npos &&
+          lower.find_first_of("\\/", pos + dir.size()) == std::string::npos) {
+        return cid;
       }
     }
   }
+  return 0;
+}
 
-  for (int slot = 0; slot < 8; ++slot) {
-    if (!slot_active[slot]) continue;
-    const uint64_t pal_start = 32ull + static_cast<uint64_t>(slot) * 64ull;
-    const uint64_t pal_end = pal_start + 64ull;
-    // Fast path: full 64-byte palette present in this read (almost always true since .COL is 16KB!)
-    if (file_offset <= pal_start && file_offset + bytes_read >= pal_end) {
-      uint8_t* ptr = buf + (pal_start - file_offset);
-      uint8_t rgb[64], tmp[64];
-      std::memcpy(rgb, ptr, 64);
-      SwapColRedBlue(rgb, 16);  // file B,G,R -> R,G,B
-      TransformPaletteSlot64(rgb, tmp, slot_specs[slot]);
-      SwapColRedBlue(tmp, 16);  // back to the file's B,G,R
-      std::memcpy(ptr, tmp, 64);
-    } else {
-      // Partial chunk fallback (entry-aligned 4-byte colors)
-      for (int i = 1; i < 16; ++i) {
-        const uint64_t col_off = pal_start + static_cast<uint64_t>(i) * 4ull;
-        if (col_off >= file_offset && col_off + 4ull <= file_offset + bytes_read) {
-          uint8_t* p = buf + (col_off - file_offset);
-          uint8_t rr = 0, gg = 0, bb = 0;
-          TransformPaletteEntry(i, p[2], p[1], p[0], slot_specs[slot], &rr, &gg, &bb);  // B,G,R in file
-          p[0] = bb;
-          p[1] = gg;
-          p[2] = rr;
-        }
-      }
+namespace {
+
+// The sheet fx in use for a character: the local player's skin while they play it (or before a
+// character is loaded), else a co-op peer's skin on that character (from their synced palette).
+int ActiveSheetFxLocked(int char_id) {
+  const int live = ReadActiveCharId();
+  if (live == char_id || live == 0) {
+    if (const int fx = SpecSheetFx(char_id, E().palettes[char_id]); fx != kSheetFxNone) return fx;
+  }
+  const auto now = Clock::now();
+  for (const auto& [vip, rp] : E().remote_palettes) {
+    if (rp.char_id != char_id ||
+        std::chrono::duration<double>(now - rp.last_seen).count() >= 120.0) {
+      continue;
+    }
+    if (const int fx = SpecSheetFx(char_id, rp.spec); fx != kSheetFxNone) return fx;
+  }
+  return kSheetFxNone;
+}
+
+}  // namespace
+
+void OnPlayerCsrRead(int char_id, uint64_t file_offset, uint8_t* buf, uint32_t bytes_read) {
+  if (!buf || bytes_read == 0u || char_id < 1 || char_id > kCharCount) return;
+  constexpr uint64_t kPixStart = skin_fx::kCsrHeader;
+  constexpr uint64_t kPixEnd = skin_fx::kCsrFileSize;
+  if (file_offset >= kPixEnd || file_offset + bytes_read <= kPixStart) return;
+  int fx = kSheetFxNone;
+  {
+    std::lock_guard lock(E().mutex);
+    fx = ActiveSheetFxLocked(char_id);
+  }
+  if (fx == kSheetFxNone) return;
+  if (file_offset > kPixStart || file_offset + bytes_read < kPixEnd) {
+    static std::atomic<bool> warned{false};
+    if (!warned.exchange(true)) {
+      REXLOG_WARN("[extras] skin: {} sheet read in pieces (offset {}, {} bytes); sprites left vanilla",
+                  kCharNames[char_id], file_offset, bytes_read);
+    }
+    return;
+  }
+  skin_fx::ApplyToPixels(fx, buf + (kPixStart - file_offset));
+  static std::atomic<int> logged{0};
+  if (logged.fetch_add(1) < 3) {
+    REXLOG_INFO("[extras] skin: retouched a {} sprite sheet (fx {})", kCharNames[char_id], fx);
+  }
+}
+
+// ---- #5 Live .COL Buffer Patcher (called from HookNtReadFile) ------------------
+
+namespace {
+
+// The custom spec each outfit colour (0..7) of a character gets right now: co-op teammates'
+// palettes on the colour they wear, and your own palette wins its slot. Caller holds E().mutex.
+void GatherColSlotSpecsLocked(int char_id, std::array<PaletteSpec, 8>& slot_specs,
+                              std::array<bool, 8>& slot_active) {
+  slot_active.fill(false);
+  const auto now = Clock::now();
+  for (const auto& [vip, rp] : E().remote_palettes) {
+    if (rp.char_id == char_id && rp.spec.theme_id > 0 && rp.color_slot >= 0 && rp.color_slot < 8 &&
+        std::chrono::duration<double>(now - rp.last_seen).count() < 120.0) {
+      slot_specs[rp.color_slot] = rp.spec;
+      slot_active[rp.color_slot] = true;
+    }
+  }
+  const auto& local_spec = E().palettes[char_id];
+  if (local_spec.theme_id > 0) {
+    const int target = (local_spec.target_slot >= 0 && local_spec.target_slot < 8)
+                           ? local_spec.target_slot
+                           : ReadCharColorSlot(char_id);
+    if (target >= 0 && target < 8) {
+      slot_specs[target] = local_spec;
+      slot_active[target] = true;
     }
   }
 }
+
+// One block of 8 outfit palettes as the game should hold it now: `pristine` is the file's own
+// 512 bytes (B,G,R,A), `out` gets the patched bytes. Caller holds E().mutex.
+void BuildColBlockLocked(int char_id, int sheet_fx, const uint8_t* pristine, uint8_t* out) {
+  std::array<PaletteSpec, 8> slot_specs{};
+  std::array<bool, 8> slot_active{};
+  GatherColSlotSpecsLocked(char_id, slot_specs, slot_active);
+  std::memcpy(out, pristine, kColPalBytes);
+  for (int slot = 0; slot < 8; ++slot) {
+    if (!slot_active[slot]) continue;
+    uint8_t rgb[64], tmp[64];
+    std::memcpy(rgb, pristine + slot * 64, 64);
+    SwapColRedBlue(rgb, 16);  // file B,G,R -> R,G,B
+    TransformPaletteSlot64(rgb, tmp, slot_specs[slot]);
+    SwapColRedBlue(tmp, 16);  // back to the file's B,G,R
+    std::memcpy(out + slot * 64, tmp, 64);
+  }
+  // The sheets are shared by every player on this character. When they are retouched for a
+  // skin (Soma's hair on entries 11/12), outfits without that skin give the hair their own coat
+  // shades back (12 = light shade 2, 11 = mid shade 5), so they look like vanilla hair.
+  if (sheet_fx == kSheetFxSomaGreenHair) {
+    for (int slot = 0; slot < 8; ++slot) {
+      if (slot_active[slot] && SpecSheetFx(char_id, slot_specs[slot]) == sheet_fx) continue;
+      uint8_t* ptr = out + slot * 64;
+      std::memcpy(ptr + 12 * 4, ptr + 2 * 4, 3);
+      std::memcpy(ptr + 11 * 4, ptr + 5 * 4, 3);
+    }
+  }
+}
+
+// Both blocks (palettes 0..7, then their repeat at 240..247), kColPalSetBytes in and out.
+void BuildColPalettesLocked(int char_id, int sheet_fx, const uint8_t* pristine, uint8_t* out) {
+  BuildColBlockLocked(char_id, sheet_fx, pristine, out);
+  BuildColBlockLocked(char_id, sheet_fx, pristine + kColPalBytes, out + kColPalBytes);
+}
+
+void ReadColPaletteSet(const uint8_t* file, uint8_t* set) {
+  std::memcpy(set, file + kColPalOffset, kColPalBytes);
+  std::memcpy(set + kColPalBytes, file + kColTeamPalOffset, kColPalBytes);
+}
+
+void WriteColPaletteSet(uint8_t* file, const uint8_t* set) {
+  std::memcpy(file + kColPalOffset, set, kColPalBytes);
+  std::memcpy(file + kColTeamPalOffset, set + kColPalBytes, kColPalBytes);
+}
+
+uint64_t HashColFile(const uint8_t* p) {
+  uint64_t h = 0xcbf29ce484222325ull;
+  for (uint32_t i = 0; i < kColFileSize; ++i) h = (h ^ p[i]) * 0x100000001b3ull;
+  return h;
+}
+
+// Older path for a .COL read in pieces (never seen: the game reads the whole file at once).
+void PatchColPiecesLocked(int char_id, int sheet_fx, uint64_t file_offset, uint8_t* buf,
+                          uint32_t bytes_read) {
+  std::array<PaletteSpec, 8> slot_specs{};
+  std::array<bool, 8> slot_active{};
+  GatherColSlotSpecsLocked(char_id, slot_specs, slot_active);
+  for (int slot = 0; slot < 8; ++slot) {
+    if (!slot_active[slot]) continue;
+    const uint64_t pal_start = kColPalOffset + static_cast<uint64_t>(slot) * 64ull;
+    for (int i = 1; i < 16; ++i) {
+      const uint64_t col_off = pal_start + static_cast<uint64_t>(i) * 4ull;
+      if (col_off >= file_offset && col_off + 4ull <= file_offset + bytes_read) {
+        uint8_t* p = buf + (col_off - file_offset);
+        uint8_t rr = 0, gg = 0, bb = 0;
+        TransformPaletteEntry(i, p[2], p[1], p[0], slot_specs[slot], &rr, &gg, &bb);  // B,G,R in file
+        p[0] = bb;
+        p[1] = gg;
+        p[2] = rr;
+      }
+    }
+  }
+  (void)sheet_fx;
+}
+
+}  // namespace
+
+// The game reads every character's .COL once, at boot, and draws from that copy for the whole
+// session. So the palettes are patched as the file is read, and the copy is remembered: when a
+// co-op peer's palette arrives (always later, in the lobby) or the local palette changes, the
+// copy is rewritten in place (RefreshLiveColPalettes). A hash of the whole file guards the
+// rewrite: if the game ever moved or reused that memory, it is left alone.
+void OnPlayerColRead(int char_id, uint64_t file_offset, uint8_t* buf, uint32_t bytes_read) {
+  if (!buf || bytes_read == 0u || char_id < 1 || char_id > kCharCount) return;
+  // Player multiplayer color palettes pal[0..7] sit at bytes [32 .. 544) of every 16,416-byte .COL!
+  if (file_offset >= kColPalOffset + kColPalBytes || file_offset + bytes_read <= kColPalOffset) return;
+
+  std::lock_guard lock(E().mutex);
+  const int sheet_fx = ActiveSheetFxLocked(char_id);  // the retouch this character's sheets get
+  auto& live = E().live_col[char_id];
+  if (file_offset == 0u && bytes_read == kColFileSize) {
+    ReadColPaletteSet(buf, live.pristine.data());
+    BuildColPalettesLocked(char_id, sheet_fx, live.pristine.data(), live.applied.data());
+    WriteColPaletteSet(buf, live.applied.data());
+    live.ptr = buf;
+    live.hash = HashColFile(buf);
+    live.sheet_fx = sheet_fx;
+    live.gone = false;
+    return;
+  }
+  live.ptr = nullptr;
+  PatchColPiecesLocked(char_id, sheet_fx, file_offset, buf, bytes_read);
+}
+
+// The game built the texture of a palette object (sub_823CBD10 -> sub_82615BE8 returned
+// `handle`). palobj+4 points at the .COL's palettes (file + 32), palobj+0 is its channel depth.
+void OnPaletteTextureCreated(uint32_t palobj, uint32_t handle) {
+  auto* mem = REX_KERNEL_MEMORY();
+  if (!mem || !palobj || !handle) return;
+  const auto* p = mem->TranslateVirtual<const uint8_t*>(palobj);
+  if (!p) return;
+  const uint32_t mode = rex::memory::load_and_swap<uint32_t>(p);
+  const uint32_t pals = rex::memory::load_and_swap<uint32_t>(p + 4);
+  const auto* pals_host = pals ? mem->TranslateVirtual<const uint8_t*>(pals) : nullptr;
+  if (!pals_host) return;
+  std::lock_guard lock(E().mutex);
+  for (int cid = 1; cid <= kCharCount; ++cid) {
+    auto& live = E().live_col[cid];
+    if (!live.ptr || live.ptr + kColPalOffset != pals_host) continue;
+    live.tex_handle = handle;
+    live.tex_mode = mode;
+    REXLOG_INFO("[extras] palette: {} colour texture {:08X} (depth {})", kCharNames[cid], handle, mode);
+    return;
+  }
+}
+
+namespace {
+
+// Rewrites the game's .COL copies whose palettes changed (peer palettes, local edits, a peer
+// gone quiet). Caller holds E().mutex.
+void RefreshLiveColPalettesLocked() {
+  for (int cid = 1; cid <= kCharCount; ++cid) {
+    auto& live = E().live_col[cid];
+    if (!live.ptr || live.gone) continue;
+    std::array<uint8_t, kColPalSetBytes> want{};
+    BuildColPalettesLocked(cid, live.sheet_fx, live.pristine.data(), want.data());
+    if (want == live.applied) continue;
+    if (HashColFile(live.ptr) != live.hash) {
+      live.gone = true;
+      REXLOG_WARN("[extras] palette: the game no longer holds {}'s colour file where it was read; "
+                  "new colours for {} show after restarting the game", kCharNames[cid], kCharNames[cid]);
+      continue;
+    }
+    WriteColPaletteSet(live.ptr, want.data());
+    live.applied = want;
+    live.hash = HashColFile(live.ptr);
+    live.upload_pending = true;
+    int own = 0, team = 0;
+    for (int slot = 0; slot < 8; ++slot) {
+      if (std::memcmp(want.data() + slot * 64, live.pristine.data() + slot * 64, 64) != 0) {
+        own |= 1 << slot;
+      }
+      const size_t t = kColPalBytes + slot * 64;
+      if (std::memcmp(want.data() + t, live.pristine.data() + t, 64) != 0) team |= 1 << slot;
+    }
+    static std::atomic<int> logged{0};
+    if (logged.fetch_add(1) < 200) {
+      REXLOG_INFO("[extras] palette: updated {} colours in game (custom outfit colours {:02X} / {:02X})",
+                  kCharNames[cid], own, team);
+    }
+  }
+}
+
+// sub_823CBC30: one .COL entry (file B,G,R,A) -> the texel the game uploads (A,R,G,B bytes).
+void ConvertColEntry(const uint8_t* e, uint32_t mode, uint8_t* out) {
+  const int a = (255 - (static_cast<int>(e[3]) * 255) / 15) & 0xFF;
+  if (mode >= 3) {
+    out[0] = out[1] = out[2] = out[3] = 0;
+    return;
+  }
+  auto conv = [mode](int v) -> uint8_t {
+    if (mode == 0) return static_cast<uint8_t>(v);
+    return static_cast<uint8_t>((v * 255) / (mode == 1 ? 63 : 31));
+  };
+  out[0] = static_cast<uint8_t>(a);
+  out[1] = conv(e[2]);
+  out[2] = conv(e[1]);
+  out[3] = conv(e[0]);
+}
+
+}  // namespace
 
 // ---- #1 Live Co-op Loot Feed Hook (called from sub_82459050) --------------------
 
@@ -3318,6 +3763,102 @@ std::string SellHotkeyName() {
 
 // ---- Main Loop Heartbeat (called every frame in BOTH menus & stages) -----------
 
+// Fills a character's colour texture again from its (rewritten) .COL, the way sub_823CBD10 did
+// at boot: convert all 4096 entries into a 16 KB buffer, then sub_826163F0(handle, 1, 1,
+// {pitch 16384, 16384, buffer}) copies it into the texture. sub_826163F0 takes and drops its
+// own reference on the handle (sub_826153B0 / sub_82616180); sub_82616180 is a release, so it
+// is not called again here. A handle that was freed fails the table check (generation bits)
+// and is skipped. Game thread only (guest calls on the caller's stack, like loadout validation).
+void UploadColTexture(PPCContext& ctx, uint8_t* base, int cid, const uint8_t* pals, uint32_t handle,
+                      uint32_t mode, uint32_t& buf) {
+  constexpr uint32_t kTexBytes = 4096u * 4u;
+  auto* mem = REX_KERNEL_MEMORY();
+  if (!mem) return;
+  if (buf == 0u) {
+    const auto* alloc_p = mem->TranslateVirtual<const uint8_t*>(0x828F57A4u);  // lis -32113 + 22392 + 44 (sub_823CBD10)
+    const uint32_t allocator = alloc_p ? rex::memory::load_and_swap<uint32_t>(alloc_p) : 0u;
+    // Sanity: an allocator object starts with a vtable pointer into the game's image.
+    const auto* vt_p = allocator ? mem->TranslateVirtual<const uint8_t*>(allocator) : nullptr;
+    const uint32_t vtable = vt_p ? rex::memory::load_and_swap<uint32_t>(vt_p) : 0u;
+    if (vtable < 0x82000000u || vtable >= 0x83000000u) {
+      static std::atomic<bool> warned{false};
+      if (!warned.exchange(true)) {
+        REXLOG_WARN("[extras] palette: game allocator not found ({:08X} / {:08X}); colours show after a restart",
+                    allocator, vtable);
+      }
+      return;
+    }
+    const PPCContext saved = ctx;
+    ctx.r3.u64 = allocator;
+    ctx.r4.u64 = kTexBytes + 16u;
+    ctx.r5.u64 = 0;
+    __imp__sub_825FC4B0(ctx, base);
+    buf = ctx.r3.u32;
+    ctx = saved;
+    if (!buf) {
+      REXLOG_WARN("[extras] palette: no memory to refresh {}'s colours", kCharNames[cid]);
+      return;
+    }
+  }
+  // Texture table *(0x8291CF84): 116-byte entries, +0 = the handle while it is alive,
+  // +14 / +15 nonzero (sub_826163F0 checks the same before copying).
+  const auto* tbl_p = mem->TranslateVirtual<const uint8_t*>(0x8291CF84u);
+  const uint32_t tbl = tbl_p ? rex::memory::load_and_swap<uint32_t>(tbl_p) : 0u;
+  const auto* entry = tbl ? mem->TranslateVirtual<const uint8_t*>(tbl + (handle & 0x7FFFu) * 116u)
+                          : nullptr;
+  if (!entry || rex::memory::load_and_swap<uint32_t>(entry) != handle || !entry[14] || !entry[15]) {
+    static std::atomic<int> warned{0};
+    if (warned.fetch_add(1) < 20) {
+      REXLOG_WARN("[extras] palette: {}'s colour texture {:08X} is gone; colours show after a restart",
+                  kCharNames[cid], handle);
+    }
+    return;
+  }
+  auto* out = mem->TranslateVirtual<uint8_t*>(buf);
+  if (!out) return;
+  for (uint32_t i = 0; i < 4096u; ++i) ConvertColEntry(pals + i * 4u, mode, out + i * 4u);
+  rex::memory::store_and_swap<uint32_t>(out + kTexBytes + 0, kTexBytes);  // pitch
+  rex::memory::store_and_swap<uint32_t>(out + kTexBytes + 4, kTexBytes);
+  rex::memory::store_and_swap<uint32_t>(out + kTexBytes + 8, buf);        // source
+  const PPCContext saved = ctx;
+  ctx.r3.u64 = handle;
+  ctx.r4.u64 = 1;
+  ctx.r5.u64 = 1;
+  ctx.r6.u64 = buf + kTexBytes;
+  __imp__sub_826163F0(ctx, base);
+  ctx = saved;
+  static std::atomic<int> logged{0};
+  if (logged.fetch_add(1) < 200) {
+    REXLOG_INFO("[extras] palette: refreshed {}'s colour texture", kCharNames[cid]);
+  }
+}
+
+void FlushColTextures(PPCContext& ctx, uint8_t* base) {
+  struct Job {
+    int cid;
+    uint32_t handle, mode, buf;
+    std::vector<uint8_t> pals;
+  };
+  std::vector<Job> jobs;
+  {
+    std::lock_guard lock(E().mutex);
+    for (int cid = 1; cid <= kCharCount; ++cid) {
+      auto& live = E().live_col[cid];
+      if (!live.upload_pending) continue;
+      live.upload_pending = false;
+      if (!live.ptr || live.gone || !live.tex_handle) continue;
+      Job j{cid, live.tex_handle, live.tex_mode, live.upload_buf, {}};
+      j.pals.assign(live.ptr + kColPalOffset, live.ptr + kColFileSize);
+      jobs.push_back(std::move(j));
+    }
+  }
+  for (auto& j : jobs) {
+    UploadColTexture(ctx, base, j.cid, j.pals.data(), j.handle, j.mode, j.buf);
+    std::lock_guard lock(E().mutex);
+    E().live_col[j.cid].upload_buf = j.buf;
+  }
+}
+
 void OnMainLoopTick(PPCContext& ctx, uint8_t* base) {
   int validate_cid = 0;
   bool should_bcast_palette = false;
@@ -3338,6 +3879,11 @@ void OnMainLoopTick(PPCContext& ctx, uint8_t* base) {
     if (E().pending_validate_char_id >= 1 && E().pending_validate_char_id <= kCharCount) {
       validate_cid = E().pending_validate_char_id;
       E().pending_validate_char_id = 0;
+    }
+
+    if (std::chrono::duration<double>(now - E().last_col_refresh).count() >= 0.5) {
+      E().last_col_refresh = now;
+      RefreshLiveColPalettesLocked();
     }
 
     if (harmony::netplay::online::Connected()) {
@@ -3386,6 +3932,8 @@ void OnMainLoopTick(PPCContext& ctx, uint8_t* base) {
   if (should_bcast_palette) {
     BroadcastLocalPalette();
   }
+
+  FlushColTextures(ctx, base);
 
   if (should_bcast_rush) {
     std::lock_guard lock(E().mutex);
@@ -4197,6 +4745,152 @@ void BuildsTab::Draw() {
       EnsureOrigColLoadedLocked(E(), cid);
       auto& spec = E().palettes[cid];
 
+      // ---- Skins: ready-made exact palettes for this character ----
+      if (ImGui::CollapsingHeader("Skins##pal_skins", ImGuiTreeNodeFlags_DefaultOpen)) {
+        auto& ex = E();
+        const SkinPreset* active = MatchSkinPreset(cid, spec);
+        int active_saved = -1;  // index into saved_palettes
+        if (!active && spec.theme_id != 0) {
+          for (size_t i = 0; i < ex.saved_palettes.size(); ++i) {
+            if (ex.saved_palettes[i].char_id == cid && SamePaletteLook(ex.saved_palettes[i].spec, spec)) {
+              active_saved = static_cast<int>(i);
+              break;
+            }
+          }
+        }
+        int n_saved = 0;
+        for (const auto& sp : ex.saved_palettes) n_saved += (sp.char_id == cid) ? 1 : 0;
+        const std::string preview =
+            active                ? std::string(active->name)
+            : active_saved >= 0   ? ex.saved_palettes[active_saved].name
+            : spec.theme_id == 0  ? std::string("None")
+                                  : std::string("Your own colors (not saved)");
+        auto set_name_buf = [&](const std::string& n) {
+          std::snprintf(ex.saved_palette_name, sizeof(ex.saved_palette_name), "%s", n.c_str());
+        };
+        ImGui::SetNextItemWidth(260.0f);
+        if (ImGui::BeginCombo("Skin##pal_skin", preview.c_str())) {
+          if (ImGui::Selectable("None##skin_none", spec.theme_id == 0) && spec.theme_id != 0) {
+            const int slot = spec.target_slot;
+            spec = PaletteSpec{};
+            spec.target_slot = slot;
+            dirty = true;
+            should_bcast = true;
+          }
+          if (ImGui::IsItemHovered()) ImGui::SetTooltip("Vanilla colors.");
+          for (const auto& sk : kSkinPresets) {
+            if (sk.char_id != cid) continue;
+            ImGui::PushID(sk.name);
+            const bool sel = (active == &sk);
+            if (ImGui::Selectable(sk.name, sel) && !sel) {
+              ApplySkinPreset(spec, sk);
+              dirty = true;
+              should_bcast = true;
+            }
+            if (sel) ImGui::SetItemDefaultFocus();
+            if (ImGui::IsItemHovered() && sk.note && *sk.note) ImGui::SetTooltip("%s", sk.note);
+            ImGui::PopID();
+          }
+          if (n_saved > 0) {
+            ImGui::Separator();
+            ImGui::TextDisabled("Your saved palettes");
+            for (size_t i = 0; i < ex.saved_palettes.size(); ++i) {
+              const auto& sp = ex.saved_palettes[i];
+              if (sp.char_id != cid) continue;
+              ImGui::PushID(static_cast<int>(i));
+              const bool sel = (active_saved == static_cast<int>(i));
+              if (ImGui::Selectable(sp.name.c_str(), sel) && !sel) {
+                const int slot = spec.target_slot;
+                spec = sp.spec;
+                spec.target_slot = slot;
+                set_name_buf(sp.name);
+                dirty = true;
+                should_bcast = true;
+              }
+              if (sel) ImGui::SetItemDefaultFocus();
+              ImGui::PopID();
+            }
+          }
+          ImGui::EndCombo();
+        }
+        if (active && active->note && *active->note && ImGui::IsItemHovered()) {
+          ImGui::SetTooltip("%s", active->note);
+        }
+
+        // Save the colors on screen under a name (overwrites a saved palette of the same name).
+        ImGui::SetNextItemWidth(180.0f);
+        ImGui::InputTextWithHint("##pal_save_name", "Name your palette", ex.saved_palette_name,
+                                 sizeof(ex.saved_palette_name));
+        std::string want(ex.saved_palette_name);
+        while (!want.empty() && std::isspace(static_cast<unsigned char>(want.back()))) want.pop_back();
+        while (!want.empty() && std::isspace(static_cast<unsigned char>(want.front()))) want.erase(0, 1);
+        int same_name = -1;
+        for (size_t i = 0; i < ex.saved_palettes.size(); ++i) {
+          if (ex.saved_palettes[i].char_id == cid && EqualsNoCase(ex.saved_palettes[i].name, want)) {
+            same_name = static_cast<int>(i);
+          }
+        }
+        const bool can_save = !want.empty() && spec.theme_id != 0 &&
+                              (same_name >= 0 || n_saved < static_cast<int>(kSavedPalettesPerChar));
+        ImGui::SameLine();
+        ImGui::BeginDisabled(!can_save);
+        if (ImGui::Button(same_name >= 0 ? "Overwrite##pal_save" : "Save##pal_save")) {
+          SavedPalette sp;
+          sp.char_id = cid;
+          sp.name = want;
+          sp.spec = spec;
+          if (same_name >= 0) {
+            ex.saved_palettes[same_name] = std::move(sp);
+          } else {
+            ex.saved_palettes.push_back(std::move(sp));
+          }
+          SaveSavedPalettesLocked(ex);
+          ex.saved_palette_status = "Saved \"" + want + "\" for " + kCharNames[cid] + ".";
+          ex.saved_palette_status_at = Clock::now();
+          ex.saved_palette_delete_armed = -1;
+        }
+        ImGui::EndDisabled();
+        if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
+          if (spec.theme_id == 0) {
+            ImGui::SetTooltip("Pick or make some colors first (None is the vanilla look).");
+          } else if (want.empty()) {
+            ImGui::SetTooltip("Type a name to save these colors under.");
+          } else if (!can_save) {
+            ImGui::SetTooltip("50 saved palettes per character at most: delete one first.");
+          } else {
+            ImGui::SetTooltip("Saves the colors on screen for %s, so you can pick them again from\n"
+                              "the Skin list. Your outfit slot isn't part of it.",
+                              kCharNames[cid]);
+          }
+        }
+        if (active_saved >= 0) {
+          ImGui::SameLine();
+          const auto now = Clock::now();
+          const bool armed =
+              ex.saved_palette_delete_armed == active_saved &&
+              std::chrono::duration<double>(now - ex.saved_palette_delete_armed_at).count() < 4.0;
+          if (ImGui::Button(armed ? "Click again to delete##pal_del" : "Delete##pal_del")) {
+            if (armed) {
+              const std::string gone = ex.saved_palettes[active_saved].name;
+              ex.saved_palettes.erase(ex.saved_palettes.begin() + active_saved);
+              SaveSavedPalettesLocked(ex);
+              ex.saved_palette_status = "Deleted \"" + gone + "\" (the colors stay on until you pick another).";
+              ex.saved_palette_status_at = now;
+              ex.saved_palette_delete_armed = -1;
+            } else {
+              ex.saved_palette_delete_armed = active_saved;
+              ex.saved_palette_delete_armed_at = now;
+            }
+          }
+        }
+        if (!ex.saved_palette_status.empty() &&
+            std::chrono::duration<double>(Clock::now() - ex.saved_palette_status_at).count() < 6.0) {
+          ImGui::TextColored(ImVec4(0.55f, 0.9f, 0.55f, 1.0f), "%s", ex.saved_palette_status.c_str());
+        }
+        ImGui::TextDisabled("A skin fills in every color exactly; tweak single colors below, then save them.");
+        ImGui::Separator();
+      }
+
       ImGui::SetNextItemWidth(220.0f);
       if (ImGui::Combo("Color Theme", &spec.theme_id, kThemeNames, kThemeCount)) {
         dirty = true;
@@ -4245,7 +4939,20 @@ void BuildsTab::Draw() {
       const uint8_t* orig64 = E().orig_col_pal0_7[cid].data() + eff_slot * 64;
       uint8_t custom64[64];
       TransformPaletteSlot64(orig64, custom64, spec);
-      const auto& sprite = E().sprites[cid];
+      const SpritePreview* sprite_ptr = &E().sprites[cid];
+      if (const int sfx = SpecSheetFx(cid, spec); sfx != kSheetFxNone && E().sprites[cid].ok) {
+        if (E().sprites_fx_id[cid] != sfx) {
+          SpritePreview fxp = E().sprites[cid];
+          std::array<uint8_t, skin_fx::kDim * skin_fx::kDim> tmp{};
+          std::copy(fxp.idx.begin(), fxp.idx.end(), tmp.begin());
+          if (sfx == kSheetFxSomaGreenHair) skin_fx::detail::SomaGreenHair(tmp);
+          std::copy(tmp.begin(), tmp.end(), fxp.idx.begin());
+          E().sprites_fx[cid] = std::move(fxp);
+          E().sprites_fx_id[cid] = sfx;
+        }
+        sprite_ptr = &E().sprites_fx[cid];
+      }
+      const auto& sprite = *sprite_ptr;
       const uint16_t hl = (std::fmod(ImGui::GetTime(), 0.7) < 0.45) ? E().palette_hover_mask : 0;
       uint16_t hover_mask = 0;
 
@@ -4259,7 +4966,7 @@ void BuildsTab::Draw() {
         const ImU32 bg = IM_COL32(26, 26, 32, 255);
         dl->AddRectFilled(p0, ImVec2(p0.x + bw, p0.y + bh), bg, 4.0f);
         dl->AddRectFilled(ImVec2(p0.x + bw + 8.0f, p0.y), ImVec2(p0.x + 2.0f * bw + 8.0f, p0.y + bh), bg, 4.0f);
-        DrawSpriteFrame(dl, ImVec2(p0.x + 4.0f, p0.y + 4.0f), big, sprite, frame, orig64, hl);
+        DrawSpriteFrame(dl, ImVec2(p0.x + 4.0f, p0.y + 4.0f), big, E().sprites[cid], frame, orig64, hl);
         DrawSpriteFrame(dl, ImVec2(p0.x + bw + 12.0f, p0.y + 4.0f), big, sprite, frame, custom64, hl);
         dl->AddText(ImVec2(p0.x + 4.0f, p0.y + bh + 2.0f), IM_COL32(170, 170, 180, 255), "Original");
         dl->AddText(ImVec2(p0.x + bw + 12.0f, p0.y + bh + 2.0f), IM_COL32(250, 210, 90, 255), "Yours");
@@ -4292,7 +4999,7 @@ void BuildsTab::Draw() {
             dl->AddRect(q, ImVec2(q.x + tw, q.y + th),
                         slot == eff_slot ? IM_COL32(250, 205, 80, 255) : IM_COL32(150, 150, 170, 255), 3.0f, 0, 2.0f);
           }
-          DrawSpriteFrame(dl, ImVec2(q.x + 3.0f, q.y + 3.0f), sm, sprite, frame, shown, 0);
+          DrawSpriteFrame(dl, ImVec2(q.x + 3.0f, q.y + 3.0f), sm, slot == eff_slot ? sprite : E().sprites[cid], frame, shown, 0);
           if (hov) {
             ImGui::SetTooltip(slot == eff_slot ? "Color %d: your colors go here" : "Color %d: click to put your colors on this outfit", slot + 1);
           }
@@ -4500,7 +5207,7 @@ void BuildsTab::Draw() {
         spec = PaletteSpec{};
         dirty = true;
       }
-      ImGui::TextDisabled("The preview is live. In game, the new colors show the next time the stage or lobby loads.");
+      ImGui::TextDisabled("The preview is live. In game (and for your co-op party) the new colors show within a second.");
 
       // Show synced peer palettes in Co-op
       if (!E().remote_palettes.empty()) {
@@ -4966,6 +5673,151 @@ void MaybeStartImageDump() {
 
 // ---- Dev test driver entry points (testbot.cpp) --------------------------------
 
+// Dev probe (bot test "palette_scan"): where else does guest memory hold a character's outfit
+// palettes? Looks for entries 1..8 of slots 0 and 4 in the file's own form and in the usual
+// converted forms (8-bit channels in 4 orders and 3 expansions, 15-bit words BE/LE).
+void TestPaletteScan(int char_id) {
+#if defined(_WIN32)
+  if (char_id < 1 || char_id > kCharCount) return;
+  auto* mem = REX_KERNEL_MEMORY();
+  if (!mem) return;
+  std::array<uint8_t, kColPalSetBytes> pristine{};
+  uint8_t* col_ptr = nullptr;
+  {
+    std::lock_guard lock(E().mutex);
+    if (!E().live_col[char_id].ptr) {
+      REXLOG_INFO("[extras] palscan: no .COL copy known for {}", kCharNames[char_id]);
+      return;
+    }
+    pristine = E().live_col[char_id].pristine;
+    col_ptr = E().live_col[char_id].ptr;
+  }
+  struct Pat {
+    std::string name;
+    int slot;
+    std::vector<uint8_t> val, mask;
+  };
+  std::vector<Pat> pats;
+  auto expand = [](int how, int v) -> uint8_t {
+    if (how == 0) return static_cast<uint8_t>(v << 3);
+    if (how == 1) return static_cast<uint8_t>((v << 3) | (v >> 2));
+    if (how == 2) return static_cast<uint8_t>((v * 255 + 15) / 31);
+    return static_cast<uint8_t>(v);  // how 3: 5-bit value kept, any alpha
+  };
+  for (int slot : {0, 4}) {
+    const uint8_t* e = pristine.data() + slot * 64;
+    Pat raw{"file BGRA", slot, {}, {}};
+    for (int i = 1; i <= 8; ++i) {
+      for (int k = 0; k < 4; ++k) {
+        raw.val.push_back(e[i * 4 + k]);
+        raw.mask.push_back(0xFF);
+      }
+    }
+    pats.push_back(raw);
+    // Big-endian 32-bit words, i.e. the 5-bit file bytes reversed per entry (A,R,G,B).
+    Pat rev{"file ARGB(5bit)", slot, {}, {}};
+    for (int i = 1; i <= 8; ++i) {
+      for (int k = 3; k >= 0; --k) {
+        rev.val.push_back(e[i * 4 + k]);
+        rev.mask.push_back(k == 3 ? 0x00 : 0xFF);
+      }
+    }
+    pats.push_back(rev);
+    static constexpr const char* kOrders[4] = {"ARGB", "RGBA", "BGRA", "ABGR"};
+    for (int how = 0; how < 4; ++how) {
+      for (int o = 0; o < 4; ++o) {
+        Pat p{std::string("8bit ") + kOrders[o] + " x" + std::to_string(how), slot, {}, {}};
+        for (int i = 1; i <= 8; ++i) {
+          const uint8_t b = expand(how, e[i * 4 + 0]), g = expand(how, e[i * 4 + 1]),
+                        r = expand(how, e[i * 4 + 2]);
+          for (const char c : std::string_view(kOrders[o])) {
+            p.val.push_back(c == 'R' ? r : c == 'G' ? g : c == 'B' ? b : 0);
+            p.mask.push_back(c == 'A' ? 0x00 : 0xFF);
+          }
+        }
+        pats.push_back(p);
+      }
+    }
+    for (int swap = 0; swap < 2; ++swap) {
+      for (int be = 0; be < 2; ++be) {
+        Pat p{std::string("15bit ") + (swap ? "BGR " : "RGB ") + (be ? "BE" : "LE"), slot, {}, {}};
+        for (int i = 1; i <= 8; ++i) {
+          const int b = e[i * 4 + 0], g = e[i * 4 + 1], r = e[i * 4 + 2];
+          const uint16_t w = static_cast<uint16_t>(swap ? ((b << 10) | (g << 5) | r)
+                                                        : ((r << 10) | (g << 5) | b));
+          const uint8_t hi = static_cast<uint8_t>(w >> 8), lo = static_cast<uint8_t>(w & 0xFF);
+          p.val.push_back(be ? hi : lo);
+          p.mask.push_back(be ? 0x7F : 0xFF);
+          p.val.push_back(be ? lo : hi);
+          p.mask.push_back(be ? 0xFF : 0x7F);
+        }
+        pats.push_back(p);
+      }
+    }
+    // 16-bit 565 (R,B 5-bit, G 6-bit) and 4444 (top 4 bits), BE/LE, RGB and BGR order.
+    for (int fmt = 0; fmt < 2; ++fmt) {
+      for (int swap = 0; swap < 2; ++swap) {
+        for (int be = 0; be < 2; ++be) {
+          Pat p{std::string(fmt ? "4444 " : "565 ") + (swap ? "BGR " : "RGB ") + (be ? "BE" : "LE"),
+                slot, {}, {}};
+          for (int i = 1; i <= 8; ++i) {
+            const int b = e[i * 4 + 0], g = e[i * 4 + 1], r = e[i * 4 + 2];
+            const int c0 = swap ? b : r, c2 = swap ? r : b;
+            uint16_t w = 0, m = 0;
+            if (fmt == 0) {
+              w = static_cast<uint16_t>((c0 << 11) | ((g << 1) << 5) | c2);
+              m = 0xFFDF;  // ignore the low green bit
+            } else {
+              w = static_cast<uint16_t>(((c0 >> 1) << 8) | ((g >> 1) << 4) | (c2 >> 1));
+              m = 0x0FFF;
+            }
+            const uint8_t hi = static_cast<uint8_t>(w >> 8), lo = static_cast<uint8_t>(w & 0xFF);
+            const uint8_t mh = static_cast<uint8_t>(m >> 8), ml = static_cast<uint8_t>(m & 0xFF);
+            p.val.push_back(be ? hi : lo);
+            p.mask.push_back(be ? mh : ml);
+            p.val.push_back(be ? lo : hi);
+            p.mask.push_back(be ? ml : mh);
+          }
+          pats.push_back(p);
+        }
+      }
+    }
+  }
+  int hits = 0;
+  const auto t0 = Clock::now();
+  for (uint64_t a = 0x10000; a < 0x100000000ull && hits < 200; a += 0x10000) {
+    const uint32_t ga = static_cast<uint32_t>(a);
+    const auto* p = mem->TranslateVirtual<const uint8_t*>(ga);
+    if (!p) continue;
+    MEMORY_BASIC_INFORMATION mbi{};
+    if (VirtualQuery(p, &mbi, sizeof(mbi)) != sizeof(mbi) || mbi.State != MEM_COMMIT ||
+        (mbi.Protect & (PAGE_NOACCESS | PAGE_GUARD)) || mbi.Protect == 0) {
+      continue;
+    }
+    const auto* region_end = static_cast<const uint8_t*>(mbi.BaseAddress) + mbi.RegionSize;
+    const size_t len = static_cast<size_t>(std::min<ptrdiff_t>(region_end - p, 0x10000));
+    for (const auto& pat : pats) {
+      const size_t n = pat.val.size();
+      if (len < n) continue;
+      for (size_t i = 0; i + n <= len && hits < 200; ++i) {
+        if ((p[i] & pat.mask[0]) != pat.val[0]) continue;
+        size_t k = 1;
+        while (k < n && (p[i + k] & pat.mask[k]) == (pat.val[k] & pat.mask[k])) ++k;
+        if (k < n) continue;
+        const bool is_col = p + i == col_ptr + kColPalOffset + pat.slot * 64 + 4;
+        REXLOG_INFO("[extras] palscan: {} slot {} [{}] at {:08X}{}", kCharNames[char_id], pat.slot,
+                    pat.name, ga + static_cast<uint32_t>(i), is_col ? " (the .COL read buffer)" : "");
+        ++hits;
+      }
+    }
+  }
+  REXLOG_INFO("[extras] palscan: done, {} hit(s) in {:.1f} s", hits,
+              std::chrono::duration<double>(Clock::now() - t0).count());
+#else
+  (void)char_id;
+#endif
+}
+
 void TestAdjustHp(float delta) {
   std::lock_guard lock(E().mutex);
   E().test_hp_delta += delta;
@@ -5127,6 +5979,28 @@ bool TestLocalPlayerPos(float* x, float* y) {
 }
 
 }  // namespace harmony::extras
+
+// ---- Guest PPC Hooks: palette textures (co-op palette sync) ------------------------
+// sub_823CBD10(palobj) builds a .COL's 4096-texel texture once; the handle comes back from
+// sub_82615BE8 inside it. Remembered so changed palettes can be uploaded again later.
+namespace {
+thread_local uint32_t t_building_palobj = 0;
+}
+
+REX_HOOK_RAW(sub_823CBD10) {
+  const uint32_t prev = t_building_palobj;
+  t_building_palobj = ctx.r3.u32;
+  __imp__sub_823CBD10(ctx, base);
+  t_building_palobj = prev;
+}
+
+REX_HOOK_RAW(sub_82615BE8) {
+  const uint32_t palobj = t_building_palobj;
+  t_building_palobj = 0;  // only the call made by sub_823CBD10 itself
+  __imp__sub_82615BE8(ctx, base);
+  t_building_palobj = palobj;
+  if (palobj) harmony::extras::OnPaletteTextureCreated(palobj, ctx.r3.u32);
+}
 
 // ---- Guest PPC Hook: sub_82223E70(delta) -> AddEnemyKillCount (#9) -------------
 // Increments local Skeleton kill counter whenever local player kills an enemy while in Skeleton form.

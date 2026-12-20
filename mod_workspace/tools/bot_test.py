@@ -51,6 +51,7 @@ Script steps (TOML [[step]] tables, `do = "<action>"`), see src/testbot.cpp:
   launch chapter [hard]                        host: start a chapter from the lobby (stage_flow)
   boss_rush start end tier [endless wave]      host: F6 "Start Boss Rush" (tier 0..3), or an Endless run (from wave)
   rush_stop | rush_state [label]               host: F6 Stop / End Endless Run; log Boss Rush + Endless state
+  palette_scan [char=1]                        dev: log where guest memory holds that character's palettes
   kill_boss                                    force this client's boss chest out of idle
   warp_boss_chest [dx dy state timeout_ms]     warp to the boss chest once it settled (state>=5)
   hp delta | tier n | return_lobby | restart_stage | follow path
@@ -484,8 +485,20 @@ class Bot:
         return self.dir / "script.toml"
 
 
+def replace_palette_tables(text: str, tables: str) -> str:
+    """Drops every [palette.cN] table of a mod_extras.toml and appends `tables` instead."""
+    out, skip = [], False
+    for line in text.splitlines():
+        if line.strip().startswith("["):
+            skip = line.strip().startswith("[palette.")
+        if not skip:
+            out.append(line)
+    return "\n".join(out).rstrip() + "\n\n" + tables.strip() + "\n"
+
+
 def prepare_bot(bot: Bot, exe: Path, mod_settings: dict, extras_settings: dict,
-                server_port: int = SERVER_PORT, lobby_port_base: int = LOBBY_PORT_BASE) -> None:
+                server_port: int = SERVER_PORT, lobby_port_base: int = LOBBY_PORT_BASE,
+                palette_tables: str | None = None) -> None:
     src_game, src_ud = SANDBOX / "game", SANDBOX / "user_data"
     must_be_bot_path(bot.dir).mkdir(parents=True, exist_ok=True)
     bot.game.mkdir(exist_ok=True)
@@ -523,8 +536,11 @@ def prepare_bot(bot: Bot, exe: Path, mod_settings: dict, extras_settings: dict,
     prog.write_text(set_toml_keys(prog.read_text(encoding="utf-8") if prog.exists() else "",
                                   mod_settings), encoding="utf-8")
     extras = ud / "mod_extras.toml"
-    extras.write_text(set_toml_keys(extras.read_text(encoding="utf-8") if extras.exists() else "",
-                                    extras_settings), encoding="utf-8")
+    extras_text = set_toml_keys(extras.read_text(encoding="utf-8") if extras.exists() else "",
+                                extras_settings)
+    if palette_tables is not None:
+        extras_text = replace_palette_tables(extras_text, palette_tables)
+    extras.write_text(extras_text, encoding="utf-8")
 
     cfg_src = src_game / "harmonyrecomp.toml"
     cfg = cfg_src.read_text(encoding="utf-8") if cfg_src.exists() else ""
@@ -712,6 +728,7 @@ class Scenario:
     extras_settings: dict = field(default_factory=dict)
     timeout_s: int = 900
     host_mod_settings: dict = field(default_factory=dict)  # on top of mod_settings, host only
+    palettes: Callable[[str, argparse.Namespace], str] | None = None  # (role, args) -> palette tables
 
 
 def chapter_chests(chapter: int, hard: bool, kind: str) -> list[tuple[int, int]]:
@@ -2099,6 +2116,70 @@ def pity_ping_check(logs: dict[str, str], args: argparse.Namespace) -> list[tupl
     return results
 
 
+def palette_tables(role: str, args: argparse.Namespace) -> str:
+    """Host: every character vanilla. Guests: the bots' character (Soma, char 1) in a loud custom
+    green on whatever outfit colour they wear (--pal-slot N: pinned to Color N+1 instead), so the
+    host's screen shows whether it applied."""
+    if role == "host":
+        return "[palette.c1]\ntheme_id = 0\ntarget_slot = -1\noverride_mask = 0\n"
+    colours = [0, 0, 0, 2, 2, 2] + [4, 31, 6] * 14
+    return ("[palette.c1]\ntheme_id = 12\n"
+            f"target_slot = {getattr(args, 'pal_slot', -1)}\nhue_deg = 0\nsat_pct = 100\n"
+            "bri_pct = 100\ntint_r = 255\ntint_g = 255\ntint_b = 255\ntint_pct = 0\n"
+            "preserve_skin = false\noverride_mask = 65534\nlock_mask = 0\n"
+            f"override_colors = {colours}\n")
+
+
+def palette_sync_steps(i: int, role: str, args: argparse.Namespace) -> list[dict]:
+    """Guests wear a custom green palette, the host none. Both sit in Ch1 for a while so the
+    windows can be looked at (the host's guest player should be green)."""
+    steps = into_room(role, args.bots)
+    steps += [{"do": "wait", "ms": 8000}, {"do": "sync", "name": "lobby_palettes"}]
+    if role == "host":
+        steps += [{"do": "launch", "chapter": 1, "hard": False}]
+    steps += [{"do": "wait_for", "state": "in_stage", "timeout_ms": 180000},
+              {"do": "wait_for", "state": "player", "timeout_ms": 60000},
+              {"do": "wait", "ms": 6000},
+              {"do": "mark", "name": "look_now"},
+              {"do": "state"}]
+    if getattr(args, "pal_scan", False):
+        steps.append({"do": "palette_scan", "char": 1})
+    steps += [{"do": "wait", "ms": 30000},
+              {"do": "sync", "name": "end", "timeout_ms": 60000}]
+    return steps
+
+
+def palette_sync_check(logs: dict[str, str], args: argparse.Namespace) -> list[tuple[bool, str]]:
+    results = []
+    names = list(logs)
+    host = names[0]
+    for name, text in logs.items():
+        gone = "no longer holds" in text
+        results.append((not gone, f"{name}: game kept its colour file copy "
+                                  f"({'NO: rewrite refused' if gone else 'ok'})"))
+    htext = logs[host]
+    for guest in names[1:]:
+        seen = re.search(rf"\[extras\] palette: {re.escape(guest)} plays Soma Cruz in Color (\d) "
+                         rf"with palette (\S+)", htext)
+        results.append((bool(seen), f"{host}: {guest}'s palette "
+                                    f"{'arrived (Color ' + seen.group(1) + ', ' + seen.group(2) + ')' if seen else 'never arrived'}"))
+        rest = htext[seen.end():] if seen else ""
+        upd = re.search(r"\[extras\] palette: updated Soma Cruz colours in game \(custom outfit "
+                        r"colours ([0-9A-F]{2}) / ([0-9A-F]{2})\)", rest)
+        ok = bool(upd) and upd.group(1) != "00"
+        results.append((ok, f"{host}: rewrote Soma's palettes in game after it arrived "
+                            f"({'outfits ' + upd.group(1) if upd else 'no'})"))
+        tex = re.search(r"\[extras\] palette: refreshed Soma Cruz's colour texture", rest)
+        results.append((bool(tex), f"{host}: re-filled Soma's colour texture "
+                                   f"({'yes' if tex else 'no'})"))
+    for name, text in logs.items():
+        made = "palette: Soma Cruz colour texture" in text
+        results.append((made, f"{name}: found Soma's colour texture at boot ({'yes' if made else 'no'})"))
+        gone = "colour texture" in text and "is gone" in text
+        results.append((not gone, f"{name}: texture handle still valid ({'NO' if gone else 'ok'})"))
+    return results
+
+
 SCENARIOS = {
     "chest_dupe": Scenario(
         "chest_dupe", "2 bots open 3 Ch1 blue chests (guest +0/+300/+1500 ms after the host) and a "
@@ -2204,6 +2285,13 @@ SCENARIOS = {
                        "magic/subweapon/martial art items, runs Sell Extras (keep 2) twice; checks only "
                        "sellable items dropped to 2, protected ones untouched, gold = shop price / 4",
         1, sell_extras_steps, sell_extras_check, timeout_s=300),
+    "palette_sync": Scenario(
+        "palette_sync", "guests wear a custom green Soma palette, the host none; checks the host "
+                        "receives it in the lobby and rewrites the game's colour data live (the "
+                        "game reads every .COL once at boot)",
+        2, palette_sync_steps, palette_sync_check,
+        mod_settings={"god_mode": True, "selected_tier": 0, "free_play_unlock_all": True},
+        extras_settings={"palettes_sync_enabled": True}, palettes=palette_tables),
     "pity_ping": Scenario(
         "pity_ping", "v3.1: 2 bots in Ch1 Hard (or --chapter 7 on Normal) ping each other (checks every bot shows both pings), "
                      "then open the boss chest with their pity streak at cap - 1 (Strong); checks the "
@@ -2352,7 +2440,8 @@ def run_admitted(args: argparse.Namespace, scen: "Scenario", n: int, exe: Path, 
           f"{lobby_base}..{lobby_base + 2 * (n - 1)}")
     for b in bots:
         settings = {**mod_settings, **scen.host_mod_settings} if b.role == "host" else mod_settings
-        prepare_bot(b, exe, settings, scen.extras_settings, server_port, lobby_base)
+        prepare_bot(b, exe, settings, scen.extras_settings, server_port, lobby_base,
+                    scen.palettes(b.role, args) if scen.palettes else None)
     if claim:
         claim.close()
     if args.prepare_only:
@@ -2469,6 +2558,10 @@ def main() -> int:
                        metavar="100..500",
                        help="Co-op Chest Dupe window for chest scenarios (10 ms steps, default 500)")
         p.add_argument("--rush-chapter", type=int, default=1)
+        p.add_argument("--pal-slot", type=int, choices=range(-1, 8), default=-1,
+                       help="palette_sync: pin the guests' green palette to this outfit colour (0..7, -1 = worn)")
+        p.add_argument("--pal-scan", action="store_true",
+                       help="palette_sync: log where guest memory holds Soma's palettes (dev, ~40 s)")
         p.add_argument("--chapters", default="1-11",
                        help="boss_hp_bar / warp_spots: chapters to visit, e.g. 1-11 or 1,3,7")
         p.add_argument("--warp-after-ms", type=int, default=5000,
