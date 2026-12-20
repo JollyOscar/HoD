@@ -440,6 +440,8 @@ def set_toml_keys(text: str, values: dict[str, object]) -> str:
             return "true" if v else "false"
         if isinstance(v, (int, float)):
             return str(v)
+        if isinstance(v, (list, tuple)):
+            return "[" + ", ".join(fmt(x) for x in v) + "]"
         return "'" + str(v) + "'" if "\\" in str(v) else json.dumps(str(v))
 
     lines = text.splitlines()
@@ -2438,9 +2440,13 @@ def run_admitted(args: argparse.Namespace, scen: "Scenario", n: int, exe: Path, 
     print(f"Preparing {n} bot install(s) in {BOTS} from {SANDBOX} (exe {exe})")
     print(f"Room {ROOM or '(default)'}: server 127.0.0.1:{server_port}, lobby ports "
           f"{lobby_base}..{lobby_base + 2 * (n - 1)}")
+    extras_settings = dict(scen.extras_settings)
+    if getattr(args, "wishlist", ""):
+        extras_settings["wishlist"] = wishlist_pairs(args)
+        print(f"  wishlist: {len(extras_settings['wishlist'])} item(s) {extras_settings['wishlist']}")
     for b in bots:
         settings = {**mod_settings, **scen.host_mod_settings} if b.role == "host" else mod_settings
-        prepare_bot(b, exe, settings, scen.extras_settings, server_port, lobby_base,
+        prepare_bot(b, exe, settings, extras_settings, server_port, lobby_base,
                     scen.palettes(b.role, args) if scen.palettes else None)
     if claim:
         claim.close()
@@ -2506,6 +2512,50 @@ def run_admitted(args: argparse.Namespace, scen: "Scenario", n: int, exe: Path, 
     return report(scen, bots, status, args)
 
 
+def wishlist_pairs(args) -> list[list[int]]:
+    """--wishlist: 'boss' = every item of --chapter's boss chest (any character) from the loot
+    catalog, on Hard when --hard or pity_ping's Ch1 (always Hard), else Normal; or 'T:ID,T:ID'."""
+    spec = args.wishlist.strip()
+    if spec != "boss":
+        return [[int(t), int(i)] for t, i in (p.split(":") for p in spec.split(",") if p.strip())]
+    mode = 1 if args.hard or (args.scenario == "pity_ping" and args.chapter == 1) else 0
+    tsv = SANDBOX / "game" / "assets" / "data" / "hrmod" / "loot_catalog.tsv"
+    pairs: set[tuple[int, int]] = set()
+    for line in tsv.read_text(encoding="utf-8").splitlines():
+        f = line.split("\t")
+        if len(f) >= 8 and f[0] == "C" and f[1] == str(args.chapter) and f[2] == str(mode) \
+                and f[3] == "boss" and 2 <= int(f[6]) <= 15:
+            pairs.add((int(f[6]), int(f[7])))
+    return [list(p) for p in sorted(pairs)]
+
+
+WISH_LOCAL = re.compile(r"\[test\] wishlist drop: You got (.+?) \(local")
+WISH_REMOTE = re.compile(r"\[test\] wishlist drop: (.+?) got (.+?) \(remote\)")
+
+
+def wishlist_check(bots: list[Bot], logs: dict[str, str]) -> list[tuple[bool, str]]:
+    """With --wishlist: each bot logs its own wished drop, the other bots log it as a remote
+    drop from the loot feed, the wishlist survives in mod_extras.toml and parses cleanly."""
+    results = []
+    local = {n: WISH_LOCAL.findall(t) for n, t in logs.items()}
+    for b in bots:
+        text = logs[b.name]
+        results.append((bool(local[b.name]), f"{b.name}: local wishlist drop(s) {local[b.name]}"))
+        remote = WISH_REMOTE.findall(text)
+        others = {n: items for n, items in local.items() if n != b.name and items}
+        want = {(n, i) for n, items in others.items() for i in items}
+        got = {(n, i) for n, i in remote}
+        results.append((want <= got, f"{b.name}: remote wishlist drop(s) {sorted(got)}; want {sorted(want)}"))
+        toml = b.user_data / "mod_extras.toml"
+        wl = [l for l in toml.read_text(encoding="utf-8").splitlines() if l.startswith("wishlist =")] \
+            if toml.exists() else []
+        results.append((bool(wl) and wl[0] != "wishlist = []",
+                        f"{b.name}: mod_extras.toml wishlist line after the run: {wl[0][:80] if wl else 'missing'}"))
+        bad = "failed to parse mod_extras.toml" in text
+        results.append((not bad, f"{b.name}: no mod_extras.toml parse warning"))
+    return results
+
+
 def report(scen: Scenario, bots: list[Bot], status: dict | None, args) -> int:
     logs = {b.name: (b.log.read_text(encoding="utf-8", errors="replace") if b.log.exists() else "")
             for b in bots}
@@ -2521,6 +2571,8 @@ def report(scen: Scenario, bots: list[Bot], status: dict | None, args) -> int:
             if "[test] FAIL" in line:
                 checks.append((False, f"{b.name}: {line.split('[test]', 1)[1].strip()}"))
     checks += scen.check(logs, args)
+    if getattr(args, "wishlist", ""):
+        checks += wishlist_check(bots, logs)
     lines = [f"Scenario {scen.name}  ({time.strftime('%Y-%m-%d %H:%M:%S')}, {len(bots)} bots, "
              f"delay {args.delay_ms} ms)"]
     for ok, msg in checks:
@@ -2591,6 +2643,9 @@ def main() -> int:
                        help="boss_chest: guest's RT press after the host's, ms")
         p.add_argument("--delay-ms", type=int, default=0,
                        help="one-way delay on every relayed packet (forces relay)")
+        p.add_argument("--wishlist", default="",
+                       help="start every bot with this wishlist and check its drops: 'boss' = every item "
+                            "of --chapter's boss chest, or 'T:ID,T:ID' (catalog type:id)")
 
     p_run = sub.add_parser("run", help="run a scenario", parents=[room_opts])
     p_run.add_argument("scenario", choices=sorted(SCENARIOS))
