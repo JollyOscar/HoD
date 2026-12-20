@@ -54,7 +54,7 @@ Script steps (TOML [[step]] tables, `do = "<action>"`), see src/testbot.cpp:
   kill_boss                                    force this client's boss chest out of idle
   warp_boss_chest [dx dy state timeout_ms]     warp to the boss chest once it settled (state>=5)
   hp delta | tier n | return_lobby | restart_stage | follow path
-  sell_extras [keep=2 seed=true gold]          Sell Extras (F4 in the shop): runs on the next frame of
+  sell_extras [keep=2 seed=true gold]          Sell Extras (F12 in the shop): runs on the next frame of
                                                an open Buy/Sell item list (seed: first give 9 of a few
                                                items, gold: then set gold to this)
   boss_bar [label]                             log the boss HP bar state (tracked boss, HP, visible)

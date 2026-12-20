@@ -3256,7 +3256,7 @@ bool ShopOpenLocked() {
 
 std::string SellHotkeyName() {
   std::string k = rex::cvar::GetFlagByName("bind_sell_extras");
-  return k.empty() ? std::string("F4") : k;
+  return k.empty() ? std::string("F12") : k;
 }
 
 // ---- Main Loop Heartbeat (called every frame in BOTH menus & stages) -----------

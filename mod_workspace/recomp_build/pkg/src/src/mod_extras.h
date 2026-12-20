@@ -125,7 +125,7 @@ uint32_t ItemGlobalId(int item_type, int local_id);
 std::pair<int, int> ItemFromGlobalId(uint32_t global_item_id);
 // Cycles the loot feed / lobby Party Loot panel between all players and each player.
 void CycleLootFeedPlayerHotkey();
-// Sell Extras (F4 by default): in the shop, first press arms, second press within 5 s sells.
+// Sell Extras (F12 by default; F4 is the SDK settings overlay): in the shop, first press arms, second press within 5 s sells.
 void SellExtrasHotkey();
 // Called from the Shop menu / Buy / Sell screen update on the game thread (kind 0/1/2).
 void OnShopTick(PPCContext& ctx, uint8_t* base, uint32_t shop_obj, int kind);
