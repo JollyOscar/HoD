@@ -444,7 +444,8 @@ bool RunStep(size_t index, const Step& step) {
     // sellable and protected items. Waits for the game thread to finish the sale.
     const int keep = static_cast<int>(ArgNum(a, "keep", 2));
     const bool seed = Arg<bool>(a, "seed", true);
-    const uint32_t seq = harmony::extras::TestSellExtras(keep, seed);
+    const int64_t gold = static_cast<int64_t>(ArgNum(a, "gold", -1));
+    const uint32_t seq = harmony::extras::TestSellExtras(keep, seed, gold);
     const int64_t timeout = static_cast<int64_t>(ArgNum(a, "timeout_ms", 10000));
     const auto t0 = Clock::now();
     while (harmony::extras::TestSellDoneSeq() == seq) {
