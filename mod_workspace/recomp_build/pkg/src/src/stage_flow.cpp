@@ -255,6 +255,7 @@ struct State {
   // Host: how often the host's own Ready was re-pressed after flipping back off.
   int host_reready_count = 0;
   bool pending_stage_abort = false;     // Waiting for sub_8247C050 to inject reason=0
+  bool abort_fired = false;             // the mod injected that abort for the stage now ending
   bool auto_exit_results = false;       // Advance/skip Page 38 Results automatically
   bool save_before_lobby = true;        // True = native SaveTask; False = skip Results (only when stage_result==0)
   bool relaunch_after_lobby = false;    // Auto-ready & auto-launch once back in Lobby / Solo Prep
@@ -1402,6 +1403,7 @@ REX_HOOK_RAW(sub_82479998) {
           ResetTransitionLocked(S());
         }
         S().was_in_stage_gameplay = false;
+        S().abort_fired = false;
       } else if (st == 11) {
         if (!S().was_in_stage_gameplay) {
           lifecycle_ev = 1;
@@ -1431,7 +1433,9 @@ REX_HOOK_RAW(sub_82479998) {
         // have to land (it is cleared when the next stage starts instead).
         if (S().was_in_stage_gameplay) {
           lifecycle_ev = (end_reason == 1) ? 2 : 3;
-          ended_by_mod = S().pending_stage_abort ||
+          // abort_fired: a mid-stage Boss Rush / Endless advance (kQuickFarmReplay) already cleared
+          // pending_stage_abort when it injected the abort, but the stage still ended by the mod.
+          ended_by_mod = S().pending_stage_abort || S().abort_fired ||
                          (S().mode != FlowMode::kIdle && S().mode != FlowMode::kQuickFarmReplay);
           S().last_end_by_mod = ended_by_mod;
           S().was_in_stage_gameplay = false;
@@ -1439,6 +1443,7 @@ REX_HOOK_RAW(sub_82479998) {
                       end_reason == 1 ? "boss clear" : "failed or aborted", end_reason);
         }
         S().pending_stage_abort = false;
+        S().abort_fired = false;
         // If Boss Clear happened naturally while an abort wasn't active, ensure we don't accidentally
         // treat it as a Return/Restart!
         if (end_reason == 1 && S().mode != FlowMode::kIdle && S().mode != FlowMode::kQuickFarmReplay) {
@@ -1521,6 +1526,10 @@ REX_HOOK_RAW(sub_8247C050) {
       WriteGuestU32(base, scene_game + 148u, 0u);  // reason = 0 (clean exit, keep room)
       WriteGuestU8(base, scene_game + 140u, 1u);   // ending_flag = 1
       ctx.r3.u64 = 1u;
+      {
+        std::lock_guard lock(S().mutex);
+        S().abort_fired = true;
+      }
       REXLOG_INFO("[stage_flow] Injected clean mid-stage exit (reason=0) into CSceneGame");
     }
   }

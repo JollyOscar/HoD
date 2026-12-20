@@ -595,6 +595,11 @@ int HostedMemberCount() {
   return 0;
 }
 
+uint32_t JoinedHostIp() {
+  std::lock_guard lock(g_mutex);
+  return g_joined_guest_session ? g_joined_guest_host_ip : 0u;
+}
+
 void SyncHostTierBeforeStageLoad() {
   uint64_t sid = 0;
   uint32_t host_ip = 0;
