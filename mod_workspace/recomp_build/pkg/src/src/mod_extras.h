@@ -10,6 +10,7 @@
 
 #pragma once
 
+#include <cstddef>
 #include <cstdint>
 #include <filesystem>
 #include <string>
@@ -22,6 +23,12 @@ class WindowedAppContext;
 }  // namespace rex::ui
 
 namespace harmony::extras {
+
+// Extras sideband (port 47662) for other modules: header constants and a send to every reachable
+// peer. Receivers dispatch on the type byte; types they don't know are ignored.
+uint32_t ExtrasNetMagic();
+uint8_t ExtrasNetWireVersion();
+void BroadcastExtrasPacket(const void* data, size_t len);
 
 // Loads persisted v3 preferences (<user_data_root>/mod_extras.toml), loadout presets
 // (<user_data_root>/mod_loadouts.toml), and the build-time loot catalog

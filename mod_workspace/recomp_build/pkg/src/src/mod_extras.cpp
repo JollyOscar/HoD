@@ -58,6 +58,7 @@
 #include "notice.h"
 #include "enemy_speed.h"
 #include "boss_hud.h"
+#include "damage_meter.h"
 #include "stage_flow.h"
 #include "testbot.h"
 
@@ -200,6 +201,7 @@ enum ExtrasPktType : uint8_t {
   kPktBossRushState = 4,
   kPktSkeletonReviveToast = 5,
   kPktChestPress = 6,
+  kPktDamageStats = 7,  // damage_meter.cpp
 };
 
 #pragma pack(push, 1)
@@ -401,6 +403,14 @@ void BroadcastNetBytes(const void* data, size_t len) {
     }
   }
 }
+
+}  // namespace
+
+uint32_t ExtrasNetMagic() { return kExtrasMagic; }
+uint8_t ExtrasNetWireVersion() { return kExtrasWireVer; }
+void BroadcastExtrasPacket(const void* data, size_t len) { BroadcastNetBytes(data, len); }
+
+namespace {
 
 // ---- Data Structures -----------------------------------------------------------
 
@@ -1280,6 +1290,8 @@ void SaveExtrasConfigLocked(const ExtrasState& s) {
   out << "rush_auto_advance = " << (s.rush.auto_advance ? "true" : "false") << "\n";
   out << "boss_hp_bar = " << (harmony::boss_hud::Enabled() ? "true" : "false") << "\n";
   out << "boss_hp_numbers = " << (harmony::boss_hud::ShowNumbers() ? "true" : "false") << "\n";
+  out << "mvp_card = " << (harmony::damage_meter::CardEnabled() ? "true" : "false") << "\n";
+  out << "damage_share = " << (harmony::damage_meter::ShareEnabled() ? "true" : "false") << "\n";
   out << "rush_warp_into_arena = " << (s.rush.warp_into_arena ? "true" : "false") << "\n";
 
   out << "\n[boss_rush_pbs]\n";
@@ -1328,6 +1340,8 @@ void LoadExtrasConfigLocked(ExtrasState& s) {
     if (auto v = tbl["loot_feed_enabled"].value<bool>()) s.loot_feed_enabled = *v;
     if (auto v = tbl["boss_hp_bar"].value<bool>()) harmony::boss_hud::SetEnabled(*v);
     if (auto v = tbl["boss_hp_numbers"].value<bool>()) harmony::boss_hud::SetShowNumbers(*v);
+    if (auto v = tbl["mvp_card"].value<bool>()) harmony::damage_meter::SetCardEnabled(*v);
+    if (auto v = tbl["damage_share"].value<bool>()) harmony::damage_meter::SetShareEnabled(*v);
     if (auto v = tbl["loot_feed_min_rarity"].value<int64_t>()) {
       s.loot_feed_min_rarity = static_cast<int>(std::clamp<int64_t>(*v, 1, 5));
     }
@@ -1625,6 +1639,10 @@ void OnNetPacket(uint32_t from_vip, uint16_t /*from_port*/, const uint8_t* data,
   const uint8_t type = data[5];
   if (harmony::testbot::Active()) {
     REXLOG_INFO("[test] extras packet type {} ({} bytes) from {:08X}", type, len, from_vip);
+  }
+  if (type == kPktDamageStats) {
+    harmony::damage_meter::OnNetPacket(from_vip, data, len);
+    return;
   }
 
   if (type == kPktLootPull && len >= sizeof(LootPullPacket)) {
@@ -1972,8 +1990,9 @@ class ExtrasHudDialog final : public rex::ui::ImGuiDialog {
       ImGui::PopStyleColor();
     }
 
-    // Boss HP bar (bottom centre, local only).
+    // Boss HP bar (bottom centre, local only) and the MVP card after a boss goes down.
     harmony::boss_hud::Draw(io);
+    harmony::damage_meter::Draw(io);
   }
 };
 
@@ -2261,6 +2280,8 @@ void OnLocalPlayerTick(PPCContext& ctx, uint8_t* base, uint32_t game_player, uin
   auto* mem = REX_KERNEL_MEMORY();
   if (!mem || !game_player || !player_dll) return;
   if (!std::isfinite(dt) || dt < 0.0f || dt > 0.5f) dt = 1.0f / 60.0f;
+  harmony::damage_meter::SetLocalPlayer(game_player);
+  harmony::damage_meter::Tick();
   if (auto* gp_pos = mem->TranslateVirtual<const uint8_t*>(game_player + 2260u)) {
     harmony::boss_hud::OnLocalPlayerPos(LoadGuestFloat(gp_pos + 0u), LoadGuestFloat(gp_pos + 4u));
   }
@@ -4186,6 +4207,16 @@ void BossRushTab::Draw() {
       dirty = true;
     }
     ImGui::TextDisabled("Appears near the boss or once it is hit. Only on your screen; nothing is sent to the party.");
+    bool card = harmony::damage_meter::CardEnabled(), share = harmony::damage_meter::ShareEnabled();
+    if (ImGui::Checkbox("MVP card when the boss goes down", &card)) {
+      harmony::damage_meter::SetCardEnabled(card);
+      dirty = true;
+    }
+    ImGui::SameLine();
+    if (ImGui::Checkbox("Share my damage with the party", &share)) {
+      harmony::damage_meter::SetShareEnabled(share);
+      dirty = true;
+    }
     if (dirty) SaveExtrasConfigLocked(E());
   }
 

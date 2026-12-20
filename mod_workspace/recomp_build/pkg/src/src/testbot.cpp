@@ -27,6 +27,7 @@
 #include "mod_tiers.h"
 #include "enemy_speed.h"
 #include "boss_hud.h"
+#include "damage_meter.h"
 #include "netplay/online.h"
 #include "netplay/sessions.h"
 #include "stage_flow.h"
@@ -495,6 +496,10 @@ bool RunStep(size_t index, const Step& step) {
     TEST_LOG("boss_bar {}: {}", Arg<std::string>(a, "label", ""), harmony::boss_hud::DescribeForTest());
     return true;
   }
+  if (act == "meter") {
+    TEST_LOG("meter {}: {}", Arg<std::string>(a, "label", ""), harmony::damage_meter::DescribeForTest());
+    return true;
+  }
   if (act == "boss_hp_set") {
     // Cheat for tests: the bar's boss (current form) drops to `hp` (default 1) on its next update.
     harmony::boss_hud::TestSetBossHp(static_cast<float>(ArgNum(a, "hp", 1.0)));
@@ -514,10 +519,12 @@ bool RunStep(size_t index, const Step& step) {
     ParseButtons("X", &x_bit, &no_lt, &no_rt);
     // until = "hurt" (default) or "next_form" (keep fighting until a multi-form boss changes form).
     // until="form" with form=N: keep fighting until the bar's boss is form N (0-based) or later.
+    // until="dead": until the boss's last form is at 0 HP.
     const std::string until = Arg<std::string>(a, "until", "hurt");
     const bool next_form = until == "next_form" || until == "form";
     const int want_form = until == "form" ? static_cast<int>(ArgNum(a, "form", 1)) : 1;
     auto done = [&] {
+      if (until == "dead") return harmony::boss_hud::TestBossDown();
       return next_form ? harmony::boss_hud::TestBossForm() >= want_form : harmony::boss_hud::TestBossHurt();
     };
     while (!done() && WallMs() - start < timeout) {
@@ -546,7 +553,7 @@ bool RunStep(size_t index, const Step& step) {
       side ^= 1;
       ++tries;
     }
-    TEST_LOG("fight_boss {} {} after {} ms", next_form ? "next_form" : "hurt", done() ? "reached" : "NOT reached",
+    TEST_LOG("fight_boss {} {} after {} ms", until, done() ? "reached" : "NOT reached",
              WallMs() - start);
     return true;
   }

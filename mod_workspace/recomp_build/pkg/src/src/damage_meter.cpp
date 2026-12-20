@@ -1,0 +1,624 @@
+// Party damage meter + MVP card: see damage_meter.h.
+
+#include "generated/default/harmonyrecomp_init.h"
+
+#include "damage_meter.h"
+
+#include <algorithm>
+#include <atomic>
+#include <chrono>
+#include <cmath>
+#include <cstring>
+#include <mutex>
+#include <unordered_map>
+#include <vector>
+
+#include <imgui.h>
+
+#include <rex/hook.h>
+#include <rex/logging.h>
+
+#include "mod_extras.h"
+#include "netplay/netplay.h"
+#include "netplay/online.h"
+#include "netplay/sessions.h"
+#include "stage_flow.h"
+#include "testbot.h"
+
+extern "C" REX_FUNC(__imp__sub_82246DF0);  // enemy hit handler (generic)
+extern "C" REX_FUNC(__imp__sub_8229CEB8);  // enemy hit handler
+extern "C" REX_FUNC(__imp__sub_822BB528);  // enemy hit handler
+extern "C" REX_FUNC(__imp__sub_824F97A8);  // enemy hit handler
+extern "C" REX_FUNC(__imp__sub_8245F3C8);  // ScaleDamageByAttacker(f1 dmg, r4 attack handle)
+
+namespace harmony::damage_meter {
+namespace {
+
+using Clock = std::chrono::steady_clock;
+
+constexpr uint8_t kPktDamageStats = 7;  // extras sideband packet type
+constexpr uint32_t kWorldPtrAddr = 0x8291D9F0u;  // *(this): world; world+172 = handle table
+constexpr uint32_t kPlayerListPtrAddr = 0x8291D968u;  // *(this)+20: the 6 player handles (sub_8245CD58)
+
+#pragma pack(push, 1)
+struct DamageStatsPacket {
+  uint32_t magic;
+  uint8_t version;
+  uint8_t type;
+  uint8_t chapter;
+  uint8_t flags;  // bit 0 = final (boss down)
+  float boss_damage;
+  float total_damage;
+  float boss_max_hp;
+  uint16_t kills;
+  uint16_t hits;
+  uint32_t fight_ms;
+  uint64_t session_id;  // the sender's XSession: packets from another party are dropped
+  uint32_t epoch;       // the sender's stage attempt counter (bumps at every stage start)
+  uint32_t seq;         // per sender, increasing: UDP can reorder, older totals are dropped
+  char player_name[28];
+};
+#pragma pack(pop)
+
+struct Stats {
+  std::string name;
+  float boss_damage = 0.0f;
+  float total_damage = 0.0f;
+  int kills = 0;
+  int hits = 0;
+  bool local = false;
+  Clock::time_point seen{};
+};
+
+struct Attackers {
+  uint32_t p0 = 0, p1 = 0;
+};
+
+// HP the local player's own hits took off one enemy that the update loop has not credited yet.
+// Only the local player's hits are recorded, so HP lost to other players (or synced from the host)
+// is never credited here, even when it lands in the same frame.
+struct PendingHit {
+  float amount = 0.0f;  // damage of the local hits (already halved for a dual crush)
+  bool lethal = false;  // a local hit took the enemy to 0 inside its handler
+  Clock::time_point at{};
+};
+
+// What this machine knows of one peer's packets (kept across stage starts).
+struct PeerSeq {
+  uint32_t epoch = 0, seq = 0;
+  bool any = false;
+  uint32_t stale_epoch = 0;  // right after our own stage start: the attempt that just ended
+  bool stale_valid = false;
+  Clock::time_point stale_until{};
+};
+
+struct State {
+  std::mutex mutex;
+  std::atomic<bool> card_enabled{true};
+  std::atomic<bool> share_enabled{true};
+  std::atomic<uint32_t> local_player{0};
+  int chapter = 0;
+  Stats mine;
+  std::unordered_map<uint32_t, Stats> remote;  // by peer address (names can repeat)
+  std::unordered_map<uint32_t, PeerSeq> peers;
+  uint32_t epoch = 0, seq = 0;  // our own stage attempt counter and packet counter
+  std::unordered_map<uint32_t, PendingHit> pending;  // enemy -> local hits not yet credited
+  bool dirty = false;
+  Clock::time_point last_send{};
+  Clock::time_point first_boss_hit{};  // first boss HP drop by anyone
+  float boss_drop_seen = 0.0f;          // boss HP lost to anyone, as this machine saw it
+  // MVP card.
+  bool boss_down = false;
+  std::string boss_name;
+  float boss_max_hp = 0.0f;
+  uint32_t fight_ms = 0;
+  Clock::time_point card_at{};
+  Clock::time_point final_resend{};
+  int final_resends = 0;
+};
+
+State& S() {
+  static State s;
+  return s;
+}
+
+// Game thread: the enemy whose hit handler is running.
+thread_local uint32_t t_hit_enemy = 0;
+// Set by the sub_8245F3C8 hook while that handler runs: 1 = the local player's attack, 2 = a dual crush with them.
+thread_local int t_local_attack = 0;
+thread_local float t_attack_dmg = 0.0f;  // sub_8245F3C8's result (the attack's scaled damage)
+// HP the hit handlers nested inside the running one took off that same enemy (so it isn't counted twice).
+thread_local float t_nested_hp = 0.0f;
+thread_local float t_nested_acc = 0.0f;
+
+uint32_t LoadU32(uint8_t* base, uint32_t addr) {
+  if (addr < 0x40000000u || addr >= 0xA0000000u) return 0;
+  uint32_t v;
+  std::memcpy(&v, base + addr, 4);
+  return __builtin_bswap32(v);
+}
+
+// sub_8245CD58 / handle table: object for a world handle, or 0.
+uint32_t ObjectForHandle(uint8_t* base, uint32_t handle) {
+  if (handle == 0) return 0;
+  const uint32_t world = LoadU32(base, kWorldPtrAddr);
+  if (!world) return 0;
+  const uint32_t table = LoadU32(base, world + 172u);
+  if (!table) return 0;
+  const uint32_t entry = table + ((handle << 4) & 0xFFFF0u);
+  if (LoadU32(base, entry) != handle) return 0;
+  return LoadU32(base, entry + 4u);
+}
+
+// sub_8245CD58: the player object for a handle, or 0 unless the handle is one of the 6 player slots.
+uint32_t PlayerForHandle(uint8_t* base, uint32_t handle) {
+  if (handle == 0) return 0;
+  const uint32_t players = LoadU32(base, kPlayerListPtrAddr);
+  if (!players) return 0;
+  const uint32_t slots = LoadU32(base, players + 20u);
+  bool found = false;
+  for (uint32_t i = 0; i < 6 && !found; ++i) found = LoadU32(base, slots + 4u * i) == handle;
+  return found ? ObjectForHandle(base, handle) : 0;
+}
+
+// sub_8245F328: the player(s) behind an attack handle. Flags at +8 (rlwinm in the original):
+// 0x2 = the player itself, 0x20 = a shot/weapon (owner handle +164), 0x8 = dual crush (owners +164/+168).
+Attackers ResolveAttack(uint8_t* base, uint32_t handle) {
+  Attackers a;
+  const uint32_t obj = ObjectForHandle(base, handle);
+  if (!obj) return a;
+  const uint32_t flags = LoadU32(base, obj + 8u);
+  if (flags & 0x2u) {
+    a.p0 = obj;  // the player itself
+  } else if (flags & 0x20u) {
+    a.p0 = PlayerForHandle(base, LoadU32(base, obj + 164u));  // a shot or weapon: its owner
+  } else if (flags & 0x8u) {
+    a.p0 = PlayerForHandle(base, LoadU32(base, obj + 164u));  // dual crush: both owners
+    a.p1 = PlayerForHandle(base, LoadU32(base, obj + 168u));
+  }
+  return a;
+}
+
+std::string LocalName() {
+  std::string n = harmony::netplay::Gamertag();
+  return n.empty() ? std::string("You") : n;
+}
+
+void SendLocked(State& s, bool final_pkt) {
+  if (!s.share_enabled.load(std::memory_order_relaxed)) return;
+  if (!harmony::netplay::online::Connected()) return;
+  DamageStatsPacket pkt{};
+  pkt.magic = harmony::extras::ExtrasNetMagic();
+  pkt.version = harmony::extras::ExtrasNetWireVersion();
+  pkt.type = kPktDamageStats;
+  pkt.chapter = static_cast<uint8_t>(std::clamp(s.chapter, 0, 255));
+  pkt.flags = final_pkt ? 1u : 0u;
+  pkt.boss_damage = s.mine.boss_damage;
+  pkt.total_damage = s.mine.total_damage;
+  pkt.boss_max_hp = s.boss_max_hp;
+  pkt.kills = static_cast<uint16_t>(std::clamp(s.mine.kills, 0, 65535));
+  pkt.hits = static_cast<uint16_t>(std::clamp(s.mine.hits, 0, 65535));
+  pkt.fight_ms = s.fight_ms;
+  pkt.session_id = harmony::netplay::sessions::CurrentSessionId();
+  pkt.epoch = s.epoch;
+  pkt.seq = ++s.seq;
+  const std::string n = LocalName();
+  std::memcpy(pkt.player_name, n.data(), std::min(n.size(), sizeof(pkt.player_name) - 1));
+  harmony::extras::BroadcastExtrasPacket(&pkt, sizeof(pkt));
+  s.last_send = Clock::now();
+  s.dirty = false;
+}
+
+std::vector<Stats> RowsLocked(State& s) {
+  std::vector<Stats> rows;
+  Stats me = s.mine;
+  me.name = LocalName();
+  me.local = true;
+  rows.push_back(me);
+  const auto now = Clock::now();
+  for (const auto& [vip, st] : s.remote) {
+    if (now - st.seen > std::chrono::minutes(2)) continue;
+    rows.push_back(st);
+  }
+  std::sort(rows.begin(), rows.end(), [](const Stats& a, const Stats& b) {
+    if (a.boss_damage != b.boss_damage) return a.boss_damage > b.boss_damage;
+    if (a.total_damage != b.total_damage) return a.total_damage > b.total_damage;
+    return a.name < b.name;  // same order on every machine
+  });
+  return rows;
+}
+
+}  // namespace
+
+bool CardEnabled() { return S().card_enabled.load(std::memory_order_relaxed); }
+void SetCardEnabled(bool on) { S().card_enabled.store(on, std::memory_order_relaxed); }
+bool ShareEnabled() { return S().share_enabled.load(std::memory_order_relaxed); }
+void SetShareEnabled(bool on) { S().share_enabled.store(on, std::memory_order_relaxed); }
+
+bool Wanted() {
+  return harmony::stage_flow::IsInStage() &&
+         (CardEnabled() || ShareEnabled() || harmony::testbot::Active());
+}
+
+void SetLocalPlayer(uint32_t game_player) { S().local_player.store(game_player, std::memory_order_relaxed); }
+
+void OnStageReset(int chapter) {
+  auto& s = S();
+  std::lock_guard lock(s.mutex);
+  s.chapter = chapter;
+  s.mine = Stats{};
+  s.remote.clear();
+  ++s.epoch;
+  // A packet of the attempt that just ended can still be on its way: drop it for a few seconds.
+  const auto now = Clock::now();
+  for (auto& [vip, ps] : s.peers) {
+    if (!ps.any) continue;
+    ps.stale_epoch = ps.epoch;
+    ps.stale_valid = true;
+    ps.stale_until = now + std::chrono::seconds(10);
+  }
+  s.pending.clear();
+  s.dirty = false;
+  s.first_boss_hit = {};
+  s.boss_drop_seen = 0.0f;
+  s.boss_down = false;
+  s.boss_name.clear();
+  s.boss_max_hp = 0.0f;
+  s.fight_ms = 0;
+  s.final_resends = 0;
+}
+
+void OnEnemyHp(uint32_t obj, float prev_hp, float hp, bool is_boss) {
+  const float drop = prev_hp - std::max(hp, 0.0f);
+  if (!(drop > 0.0f) || drop > 1e6f) return;
+  auto& s = S();
+  const uint32_t me = s.local_player.load(std::memory_order_relaxed);
+  if (!me) return;
+  std::lock_guard lock(s.mutex);
+  if (s.boss_down) return;  // the card's numbers are final once the boss is down
+  if (is_boss) {
+    s.boss_drop_seen += drop;
+    if (s.first_boss_hit == Clock::time_point{}) s.first_boss_hit = Clock::now();
+  }
+  auto it = s.pending.find(obj);
+  if (it == s.pending.end()) return;
+  PendingHit& ph = it->second;
+  if (Clock::now() - ph.at > std::chrono::seconds(2)) {
+    s.pending.erase(it);
+    return;
+  }
+  // Never more than this drop, never more than the local hits' own damage.
+  const float share = std::min(drop, ph.amount);
+  // The kill goes to whoever landed the lethal hit: ours if our handler saw HP reach 0, or if
+  // our own damage covers the whole final drop.
+  const bool kill = hp <= 0.0f && prev_hp > 0.0f && (ph.lethal || share >= drop - 0.5f);
+  ph.amount -= share;
+  if (ph.amount <= 0.01f || hp <= 0.0f) s.pending.erase(it);
+  if (!(share > 0.0f)) return;
+  s.mine.total_damage += share;
+  ++s.mine.hits;
+  if (is_boss) s.mine.boss_damage += share;
+  if (kill) ++s.mine.kills;
+  s.dirty = true;
+  if (harmony::testbot::Active() && is_boss) {
+    REXLOG_INFO("[test] meter hit boss {:.0f} (total boss {:.0f})", share, s.mine.boss_damage);
+  }
+}
+
+void OnBossDown(int chapter, const std::string& boss_name, float boss_max_hp) {
+  auto& s = S();
+  std::lock_guard lock(s.mutex);
+  if (s.boss_down) return;
+  s.boss_down = true;
+  s.chapter = chapter;
+  s.boss_name = boss_name;
+  s.boss_max_hp = boss_max_hp;
+  const auto now = Clock::now();
+  s.fight_ms = s.first_boss_hit == Clock::time_point{}
+                   ? 0u
+                   : static_cast<uint32_t>(
+                         std::chrono::duration_cast<std::chrono::milliseconds>(now - s.first_boss_hit).count());
+  s.card_at = now;
+  s.final_resend = now;
+  s.final_resends = 0;
+  SendLocked(s, true);
+  REXLOG_INFO("[mod] MVP card: {} down in {:.1f} s, my boss damage {:.0f}, total {:.0f}, kills {}", boss_name,
+              s.fight_ms / 1000.0, s.mine.boss_damage, s.mine.total_damage, s.mine.kills);
+}
+
+void Tick() {
+  auto& s = S();
+  std::lock_guard lock(s.mutex);
+  const auto now = Clock::now();
+  if (s.boss_down) {
+    // Re-send the final totals a few times so a late or lossy peer still fills its card.
+    if (s.final_resends < 3 && now - s.final_resend > std::chrono::seconds(1)) {
+      s.final_resend = now;
+      ++s.final_resends;
+      SendLocked(s, true);
+    }
+    return;
+  }
+  if (s.dirty && now - s.last_send > std::chrono::seconds(2)) SendLocked(s, false);
+}
+
+void OnNetPacket(uint32_t from_vip, const uint8_t* data, size_t len) {
+  if (!data || len < sizeof(DamageStatsPacket)) return;
+  DamageStatsPacket pkt{};
+  std::memcpy(&pkt, data, sizeof(pkt));
+  pkt.player_name[sizeof(pkt.player_name) - 1] = '\0';
+  if (!std::isfinite(pkt.boss_damage) || !std::isfinite(pkt.total_damage) || pkt.boss_damage < 0.0f ||
+      pkt.total_damage < 0.0f || pkt.boss_damage > 1e7f || pkt.total_damage > 1e8f) {
+    return;
+  }
+  auto& s = S();
+  std::lock_guard lock(s.mutex);
+  if (pkt.chapter != s.chapter) return;  // another stage's leftovers
+  // Another party (public room search reaches other hosts too), like stage_flow does.
+  const uint64_t my_session = harmony::netplay::sessions::CurrentSessionId();
+  if (my_session != 0u && pkt.session_id != 0u && pkt.session_id != my_session) return;
+  auto& ps = s.peers[from_vip];
+  const auto now = Clock::now();
+  if (ps.stale_valid && now < ps.stale_until && pkt.epoch == ps.stale_epoch) return;  // last attempt
+  if (ps.any) {
+    if (pkt.epoch < ps.epoch) return;                           // an older attempt
+    if (pkt.epoch == ps.epoch && pkt.seq <= ps.seq) return;     // reordered: older totals
+  }
+  if (!ps.any || pkt.epoch != ps.epoch) ps.stale_valid = false;  // the peer's new attempt
+  ps.any = true;
+  ps.epoch = pkt.epoch;
+  ps.seq = pkt.seq;
+  auto& st = s.remote[from_vip];
+  st.name = pkt.player_name;
+  st.boss_damage = pkt.boss_damage;
+  st.total_damage = pkt.total_damage;
+  st.kills = pkt.kills;
+  st.hits = pkt.hits;
+  st.seen = Clock::now();
+  if (harmony::testbot::Active()) {
+    REXLOG_INFO("[test] meter received {} boss {:.0f} total {:.0f} kills {}{}", st.name, st.boss_damage,
+                st.total_damage, st.kills, (pkt.flags & 1u) ? " (final)" : "");
+  }
+}
+
+void Draw(ImGuiIO& io) {
+  auto& s = S();
+  std::vector<Stats> rows;
+  std::string boss_name;
+  float boss_seen = 0.0f;
+  uint32_t fight_ms = 0;
+  {
+    std::lock_guard lock(s.mutex);
+    if (!CardEnabled() || !s.boss_down) return;
+    if (Clock::now() - s.card_at > std::chrono::seconds(12)) return;
+    rows = RowsLocked(s);
+    boss_name = s.boss_name;
+    boss_seen = s.boss_drop_seen;
+    fight_ms = s.fight_ms;
+  }
+  float party_boss = 0.0f;
+  for (const auto& r : rows) party_boss += r.boss_damage;
+  const float denom = std::max(party_boss, 1.0f);
+  int top_kills = 0;
+  for (const auto& r : rows) top_kills = std::max(top_kills, r.kills);
+
+  constexpr ImGuiWindowFlags kFlags = ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_AlwaysAutoResize |
+                                      ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoFocusOnAppearing |
+                                      ImGuiWindowFlags_NoNav | ImGuiWindowFlags_NoInputs;
+  ImGui::SetNextWindowPos(ImVec2(io.DisplaySize.x * 0.5f, io.DisplaySize.y * 0.30f), ImGuiCond_Always,
+                          ImVec2(0.5f, 0.0f));
+  ImGui::SetNextWindowBgAlpha(0.86f);
+  ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 8.0f);
+  ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(16.0f, 12.0f));
+  ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 1.5f);
+  ImGui::PushStyleColor(ImGuiCol_Border, ImVec4(0.95f, 0.78f, 0.28f, 0.9f));
+  if (ImGui::Begin("##hrmod_mvp_card", nullptr, kFlags)) {
+    ImGui::TextColored(ImVec4(1.0f, 0.85f, 0.35f, 1.0f), "%s DEFEATED", boss_name.c_str());
+    if (fight_ms > 0) {
+      ImGui::SameLine();
+      ImGui::TextDisabled("  in %u:%02u.%u", fight_ms / 60000u, (fight_ms / 1000u) % 60u, (fight_ms % 1000u) / 100u);
+    }
+    ImGui::Separator();
+    constexpr float kBarW = 160.0f;
+    if (ImGui::BeginTable("##mvp_rows", 5, ImGuiTableFlags_SizingFixedFit)) {
+      ImGui::TableSetupColumn("Player");
+      ImGui::TableSetupColumn("Boss damage");
+      ImGui::TableSetupColumn("");
+      ImGui::TableSetupColumn("Total");
+      ImGui::TableSetupColumn("Kills");
+      ImGui::TableHeadersRow();
+      for (size_t i = 0; i < rows.size(); ++i) {
+        const auto& r = rows[i];
+        ImGui::TableNextRow();
+        ImGui::TableNextColumn();
+        const ImVec4 col = r.local ? ImVec4(0.55f, 0.85f, 1.0f, 1.0f) : ImVec4(0.92f, 0.92f, 0.92f, 1.0f);
+        if (i == 0 && r.boss_damage > 0.0f) {
+          ImGui::TextColored(ImVec4(1.0f, 0.82f, 0.25f, 1.0f), "MVP");
+          ImGui::SameLine();
+        }
+        ImGui::TextColored(col, "%s", r.name.c_str());
+        if (r.kills > 0 && r.kills == top_kills && rows.size() > 1) {
+          ImGui::SameLine();
+          ImGui::TextDisabled("(Slayer)");
+        }
+        ImGui::TableNextColumn();
+        ImGui::Text("%.0f", r.boss_damage);
+        ImGui::TableNextColumn();
+        const float frac = r.boss_damage / denom;
+        const ImVec2 p0 = ImGui::GetCursorScreenPos();
+        auto* dl = ImGui::GetWindowDrawList();
+        const float h = ImGui::GetTextLineHeight() * 0.7f;
+        const float y = p0.y + (ImGui::GetTextLineHeight() - h) * 0.5f;
+        dl->AddRectFilled(ImVec2(p0.x, y), ImVec2(p0.x + kBarW, y + h), IM_COL32(50, 40, 40, 220), 2.0f);
+        dl->AddRectFilled(ImVec2(p0.x, y), ImVec2(p0.x + kBarW * frac, y + h),
+                          r.local ? IM_COL32(90, 170, 240, 255) : IM_COL32(220, 70, 60, 255), 2.0f);
+        ImGui::Dummy(ImVec2(kBarW + 6.0f, ImGui::GetTextLineHeight()));
+        ImGui::SameLine();
+        ImGui::Text("%3.0f%%", frac * 100.0f);
+        ImGui::TableNextColumn();
+        ImGui::Text("%.0f", r.total_damage);
+        ImGui::TableNextColumn();
+        ImGui::Text("%d", r.kills);
+      }
+      ImGui::EndTable();
+    }
+    // Only when some of the boss HP this machine saw go was reported by nobody (an older build or sharing off).
+    if (boss_seen > 0.0f && party_boss < boss_seen * 0.8f) {
+      ImGui::TextDisabled("Some players didn't report their damage (older build or sharing off).");
+    }
+  }
+  ImGui::End();
+  ImGui::PopStyleColor();
+  ImGui::PopStyleVar(3);
+}
+
+std::string DescribeForTest() {
+  auto& s = S();
+  std::lock_guard lock(s.mutex);
+  std::string out = fmt::format("chapter={} boss_down={} local_player={:#x} rows=", s.chapter, s.boss_down,
+                                s.local_player.load());
+  const auto rows = RowsLocked(s);
+  for (size_t i = 0; i < rows.size(); ++i) {
+    out += fmt::format("{}[{}{} boss={:.0f} total={:.0f} kills={} hits={}]", i ? ";" : "", rows[i].name,
+                       rows[i].local ? "*" : "", rows[i].boss_damage, rows[i].total_damage, rows[i].kills,
+                       rows[i].hits);
+  }
+  out += fmt::format(" boss_seen={:.0f}", s.boss_drop_seen);  // boss HP this machine saw go, by anyone
+  return out;
+}
+
+}  // namespace harmony::damage_meter
+
+// ---- Hooks ----------------------------------------------------------------------------
+
+namespace dm = harmony::damage_meter;
+
+namespace harmony::damage_meter {
+namespace {
+
+float LoadF32At(uint8_t* base, uint32_t addr) {
+  const uint32_t bits = LoadU32(base, addr);
+  float f;
+  std::memcpy(&f, &bits, 4);
+  return std::isfinite(f) ? f : 0.0f;
+}
+float LoadHp(uint8_t* base, uint32_t enemy) { return LoadF32At(base, enemy + 152u); }
+// Damage-taken accumulator: online, sub_82246DF0 adds each hit's final damage here (also when the
+// HP itself is left to the host), so it is the game's own number for the hit.
+float LoadAcc(uint8_t* base, uint32_t enemy) { return LoadF32At(base, enemy + 556u); }
+
+// After a hit handler ran: remember how much HP the local player's attack took off this enemy.
+// The first three handlers write HP (+152) themselves right after sub_8245F3C8, so the drop is
+// measured exactly; sub_824F97A8 doesn't, so its next drop is credited once.
+void RecordLocalHit(uint32_t enemy, int local_attack, bool measured, float hp_drop, float acc_gain,
+                    float attack_dmg, bool lethal) {
+  if (local_attack == 0) return;
+  const bool dual = local_attack == 2;
+  float amount = 0.0f;
+  // Online, sub_82246DF0 adds every hit that lands to the accumulator (+556). A local hit that
+  // leaves it alone while HP moves is someone else's damage (a partner's hit or a synced HP change
+  // landing in the window), so online the accumulator must grow. Solo it never does: use HP.
+  const bool acc_grew = acc_gain > 0.0f && acc_gain < 1e6f;
+  if (lethal && harmony::testbot::Active()) {
+    REXLOG_INFO("[test] meter lethal hit on {:#x}: hp drop {:.1f}, acc +{:.1f}, measured {}, counted {}", enemy,
+                hp_drop, acc_gain, measured, acc_grew || measured || !harmony::netplay::online::Connected());
+  }
+  // Exception: our own handler taking HP to 0 is our lethal hit (the game skips the accumulator then).
+  if (!acc_grew && !(measured && lethal) && harmony::netplay::online::Connected()) return;
+  if (!measured) {
+    // sub_824F97A8 doesn't write HP itself: use the accumulator if it grew, else the attack's
+    // scaled damage from sub_8245F3C8. Either way the credit is capped by the HP that really goes.
+    const float d = acc_grew ? acc_gain : attack_dmg;
+    if (!(d > 0.0f) || d > 1e6f) return;
+    amount = dual ? d * 0.5f : d;
+  } else {
+    // Both read inside the handler. Seen in co-op: the accumulator can grow on a hit that leaves HP
+    // alone (no damage landed), and HP can drop by more than the hit (another write in the window),
+    // so take the smaller of the two, and nothing when HP didn't move.
+    const float d = acc_grew ? std::min(acc_gain, hp_drop) : hp_drop;
+    if (!(d > 0.0f) || d > 1e6f) return;  // no damage (guard, invulnerable)
+    amount = dual ? d * 0.5f : d;
+  }
+  if (harmony::testbot::Active()) {
+    static int logged = 0;
+    if (logged < 40) {
+      ++logged;
+      REXLOG_INFO("[test] meter local hit on {:#x}: hp drop {:.1f}, acc +{:.1f}, measured {}, dual {}", enemy,
+                  hp_drop, acc_gain, measured, dual);
+    }
+  }
+  auto& s = S();
+  std::lock_guard lock(s.mutex);
+  if (s.pending.size() > 1024) s.pending.clear();
+  auto& ph = s.pending[enemy];
+  const auto now = Clock::now();
+  if (now - ph.at > std::chrono::seconds(2)) ph = PendingHit{};
+  ph.amount += amount;
+  ph.lethal = ph.lethal || (measured && lethal);
+  ph.at = now;
+}
+
+}  // namespace
+}  // namespace harmony::damage_meter
+
+// Enemy hit handlers (r3 = the enemy being hit): remember the enemy while the original runs and
+// measure the HP the local player's attack took off it.
+#define HRMOD_ENEMY_HIT_HOOK(fn, measured)                                              \
+  REX_HOOK_RAW(fn) {                                                                    \
+    const uint32_t enemy = ctx.r3.u32;                                                  \
+    const uint32_t prev_enemy = dm::t_hit_enemy;                                        \
+    const int prev_local = dm::t_local_attack;                                          \
+    const float prev_dmg = dm::t_attack_dmg;                                            \
+    dm::t_hit_enemy = enemy;                                                            \
+    dm::t_local_attack = 0;                                                             \
+    dm::t_attack_dmg = 0.0f;                                                            \
+    const float prev_nested_hp = dm::t_nested_hp, prev_nested_acc = dm::t_nested_acc;   \
+    dm::t_nested_hp = 0.0f;                                                             \
+    dm::t_nested_acc = 0.0f;                                                            \
+    const bool want = dm::Wanted();                                                     \
+    const float hp_before = want ? dm::LoadHp(base, enemy) : 0.0f;                      \
+    const float acc_before = want ? dm::LoadAcc(base, enemy) : 0.0f;                    \
+    __imp__##fn(ctx, base);                                                             \
+    float hp_drop = 0.0f, acc_gain = 0.0f;                                              \
+    if (want) {                                                                         \
+      const float hp_after = dm::LoadHp(base, enemy);                                   \
+      hp_drop = std::max(hp_before, 0.0f) - std::max(hp_after, 0.0f);                   \
+      acc_gain = dm::LoadAcc(base, enemy) - acc_before;                                 \
+      dm::RecordLocalHit(enemy, dm::t_local_attack, measured, hp_drop - dm::t_nested_hp, \
+                         acc_gain - dm::t_nested_acc, dm::t_attack_dmg,                 \
+                         hp_before > 0.0f && hp_after <= 0.0f);                         \
+    }                                                                                   \
+    dm::t_hit_enemy = prev_enemy;                                                       \
+    dm::t_local_attack = prev_local;                                                    \
+    dm::t_attack_dmg = prev_dmg;                                                        \
+    dm::t_nested_hp = prev_nested_hp + (prev_enemy == enemy ? hp_drop : 0.0f);          \
+    dm::t_nested_acc = prev_nested_acc + (prev_enemy == enemy ? acc_gain : 0.0f);       \
+  }
+
+HRMOD_ENEMY_HIT_HOOK(sub_82246DF0, true)
+HRMOD_ENEMY_HIT_HOOK(sub_8229CEB8, true)
+HRMOD_ENEMY_HIT_HOOK(sub_822BB528, true)
+HRMOD_ENEMY_HIT_HOOK(sub_824F97A8, false)
+
+// sub_8245F3C8(f1 = damage, r4 = attack handle) -> damage scaled by the attacker's effect 41.
+// Called by the hit handlers above; records who is behind the attack on the enemy being hit.
+REX_HOOK_RAW(sub_8245F3C8) {
+  const uint32_t enemy = dm::t_hit_enemy;
+  if (enemy != 0 && dm::Wanted()) {
+    const dm::Attackers a = dm::ResolveAttack(base, ctx.r4.u32);
+    const uint32_t me = dm::S().local_player.load(std::memory_order_relaxed);
+    if (me && (a.p0 == me || a.p1 == me)) dm::t_local_attack = (a.p0 && a.p1) ? 2 : 1;
+    if (harmony::testbot::Active()) {
+      static int logged = 0;
+      if (logged < 20) {
+        ++logged;
+        const uint32_t src = dm::ObjectForHandle(base, ctx.r4.u32);
+        REXLOG_INFO("[test] meter attack on {:#x}: handle {:#x} obj {:#x} flags {:#x} -> players {:#x} {:#x}, local {:#x}",
+                    enemy, ctx.r4.u32, src, src ? dm::LoadU32(base, src + 8u) : 0u, a.p0, a.p1,
+                    dm::S().local_player.load());
+      }
+    }
+  }
+  __imp__sub_8245F3C8(ctx, base);
+  if (enemy != 0 && dm::t_local_attack != 0) dm::t_attack_dmg = static_cast<float>(ctx.f1.f64);
+}
