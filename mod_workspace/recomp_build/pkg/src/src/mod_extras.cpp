@@ -545,16 +545,14 @@ struct SkinPreset {
 // so hair can't differ from the coat), 9/11/13 skin, 10 coat lining, 12 small highlights,
 // 14 lining + face shadow, 15 shirt.
 constexpr SkinPreset kSkinPresets[] = {
+    // Reference: Terumi's Color 1 art (orange hooded coat, dark brown lining, charcoal suit,
+    // teal accents). Soma's light coat shades (2..4) become the orange coat and hood (his hair
+    // shares them, so it reads as the hood); the dark shades (5..8) become the charcoal suit.
     {1, "Yuki Terumi (BlazBlue, Color 1)",
-     "Black coat with a green sheen (hair shares the coat colors), yellow lining, gold accents.",
-     {{0, 0, 0}, {3, 3, 3}, {10, 14, 9}, {7, 10, 7}, {5, 7, 6}, {4, 5, 5}, {3, 4, 4}, {2, 3, 3},
-      {1, 2, 2}, {29, 26, 22}, {30, 25, 4}, {27, 23, 19}, {31, 29, 12}, {22, 17, 15}, {16, 13, 6},
-      {4, 4, 5}}},
-    {1, "Yuki Terumi (BlazBlue, Color 1, black coat)",
-     "Same, with a near-black coat and only a faint green tint.",
-     {{0, 0, 0}, {3, 3, 3}, {9, 10, 10}, {6, 8, 7}, {5, 6, 6}, {4, 5, 5}, {3, 4, 4}, {2, 3, 3},
-      {1, 2, 2}, {29, 26, 22}, {30, 25, 4}, {27, 23, 19}, {31, 29, 12}, {22, 17, 15}, {16, 13, 6},
-      {4, 4, 5}}},
+     "Orange hooded coat, dark brown lining, charcoal suit, teal accents, pale skin.",
+     {{0, 0, 0}, {3, 3, 3}, {31, 25, 8}, {29, 19, 4}, {23, 13, 2}, {11, 10, 10}, {8, 7, 8},
+      {5, 5, 6}, {3, 3, 4}, {30, 27, 24}, {9, 6, 3}, {27, 22, 18}, {20, 29, 28}, {22, 17, 15},
+      {6, 4, 2}, {7, 7, 8}}},
 };
 
 // One sprite sheet (.CSR: 4bpp 128x128 indices after a 560-byte header) for the live preview
