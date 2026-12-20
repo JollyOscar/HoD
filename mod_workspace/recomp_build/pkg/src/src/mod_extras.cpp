@@ -59,6 +59,7 @@
 #include "enemy_speed.h"
 #include "boss_hud.h"
 #include "damage_meter.h"
+#include "run_stats.h"
 #include "stage_flow.h"
 #include "testbot.h"
 
@@ -71,6 +72,7 @@ extern "C" REX_FUNC(__imp__sub_8244E268);  // ModifyHP(game_player, f1=delta_hp)
 extern "C" REX_FUNC(__imp__sub_82224B48);  // SaveAddItemCount(save_buf, gid, delta) (clamps 0..max)
 extern "C" REX_FUNC(__imp__sub_823C9C98);  // GetItemPrice(gid): buy price, gold bag value for gold
 extern "C" REX_FUNC(__imp__sub_82227480);  // UnlockAward(id): the shop calls it with 10 at >= 1,000,000 G
+extern "C" REX_FUNC(sub_8244E268);  // ModifyHP through the mod's hook (God Mode, run stats)
 
 namespace harmony::extras {
 namespace {
@@ -202,6 +204,7 @@ enum ExtrasPktType : uint8_t {
   kPktSkeletonReviveToast = 5,
   kPktChestPress = 6,
   kPktDamageStats = 7,  // damage_meter.cpp
+  kPktRunStats = 8,     // run_stats.cpp (stage results)
 };
 
 #pragma pack(push, 1)
@@ -1650,6 +1653,10 @@ void OnNetPacket(uint32_t from_vip, uint16_t /*from_port*/, const uint8_t* data,
     harmony::damage_meter::OnNetPacket(from_vip, data, len);
     return;
   }
+  if (type == kPktRunStats) {
+    harmony::run_stats::OnNetPacket(from_vip, data, len);
+    return;
+  }
 
   if (type == kPktLootPull && len >= sizeof(LootPullPacket)) {
     LootPullPacket pkt{};
@@ -2535,10 +2542,11 @@ void OnLocalPlayerTick(PPCContext& ctx, uint8_t* base, uint32_t game_player, uin
     E().test_hp_delta = 0.0f;
   }
   if (hp_delta != 0.0f) {
+    // Test bed: through the hook, like a real hit (God Mode blocks it; run stats measures it).
     const PPCContext saved_ctx = ctx;
     ctx.r3.u64 = game_player;
     ctx.f1.f64 = hp_delta;
-    __imp__sub_8244E268(ctx, base);
+    sub_8244E268(ctx, base);
     ctx = saved_ctx;
     REXLOG_INFO("[extras] Test: HP changed by {:.0f}", hp_delta);
   }
@@ -4275,9 +4283,14 @@ void BossRushTab::Draw() {
     }
     ImGui::TextDisabled("Appears near the boss or once it is hit. Only on your screen; nothing is sent to the party.");
     bool card = harmony::damage_meter::CardEnabled(), share = harmony::damage_meter::ShareEnabled();
-    if (ImGui::Checkbox("MVP card when the boss goes down", &card)) {
+    if (ImGui::Checkbox("MVP / results card when a stage ends", &card)) {
       harmony::damage_meter::SetCardEnabled(card);
       dirty = true;
+    }
+    if (ImGui::IsItemHovered()) {
+      ImGui::SetTooltip("Boss down: the MVP card (damage dealt, kills, deaths, damage taken, heals).\n"
+                        "Failed stage (wipe or time-out): a results card with the same numbers.\n"
+                        "Every stage is logged to hrmod/run_stats.tsv either way.");
     }
     ImGui::SameLine();
     if (ImGui::Checkbox("Share my damage with the party", &share)) {

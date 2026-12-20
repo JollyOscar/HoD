@@ -485,6 +485,17 @@ bool RunStep(size_t index, const Step& step) {
     TEST_LOG("scan armed");
     return SleepMs(200);
   }
+  if (act == "enemy_clock") {
+    // op = "start" arms it, "stop" logs the dt ratios per enemy codename and for everything else.
+    const std::string op = Arg<std::string>(a, "op", "start");
+    if (op == "stop") {
+      TEST_LOG("enemy_clock {}: {}", Arg<std::string>(a, "label", ""), harmony::world::EnemyClockStop());
+    } else {
+      harmony::world::EnemyClockStart();
+      TEST_LOG("enemy_clock armed {} t={}", Arg<std::string>(a, "label", ""), WallMs());
+    }
+    return true;
+  }
   if (act == "dump_enemies") {
     harmony::world::DebugDumpEnemies(Arg<std::string>(a, "name", ""),
                                       static_cast<uint32_t>(ArgNum(a, "len", 0x800)),

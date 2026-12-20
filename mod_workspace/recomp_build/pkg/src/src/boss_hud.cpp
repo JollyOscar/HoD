@@ -16,6 +16,7 @@
 #include <rex/logging.h>
 
 #include "damage_meter.h"
+#include "run_stats.h"
 #include "stage_flow.h"
 #include "testbot.h"
 
@@ -236,6 +237,7 @@ void OnEnemyUpdate(uint8_t* base, uint32_t obj, const std::string& name) {
     // The boss's last form went down: the fight is over.
     if (form >= 0 && e.hp <= 0.0f && (form == 2 || !kBosses[chapter].forms[form + 1])) {
       harmony::damage_meter::OnBossDown(chapter, kBosses[chapter].name, max_hp);
+      harmony::run_stats::OnBossDown();
     }
   }
   if (form >= 0) {

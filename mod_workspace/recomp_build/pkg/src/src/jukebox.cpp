@@ -69,6 +69,7 @@
 #include "netplay/online.h"
 #include "netplay/sessions.h"
 #include "notice.h"
+#include "run_stats.h"
 
 // ReXGlue strong guest audio symbols (TU2 2.04)
 extern "C" REX_FUNC(__imp__sub_82599E00);  // PlayStageBGM(stage_id, boss1_id, boss2_id, clear, over)
@@ -4579,5 +4580,6 @@ REX_HOOK_RAW(sub_825994D0) {
   }
 
   harmony::extras::OnMainLoopTick(ctx, base);
+  harmony::run_stats::Tick();
   __imp__sub_825994D0(ctx, base);
 }

@@ -48,7 +48,7 @@
 #include "netplay/online.h"
 #include "netplay/sessions.h"
 #include "notice.h"
-#include "stage_flow.h"
+#include "run_stats.h"
 
 using rex::X_STATUS;
 
@@ -1037,6 +1037,8 @@ void LogStatus() {
       S().tech_fps_mode, S().show_tier_hud ? "on" : "off");
 }
 
+const char* ModVersion() { return kCurrentModVersion; }
+
 const char* TierName(HardTier tier) {
   switch (tier) {
     case HardTier::kHard: return "Hard";
@@ -1718,7 +1720,7 @@ void SetChestDupeMode(int mode) {
     S().chest_dupe_mode = clamped;
     SaveProgressLocked(S());
   }
-  REXLOG_INFO("[mod] Co-op Blue Chest Dupe mode set to {} ({})", clamped, ChestDupeLabel(clamped));
+  REXLOG_INFO("[mod] Co-op Chest Dupe mode set to {} ({})", clamped, ChestDupeLabel(clamped));
 }
 
 int BossChestSyncMode() {
@@ -2349,6 +2351,8 @@ void ModTierTab::Draw() {
   if (ImGui::BeginChild("##exp_host_sections", ImVec2(0.0f, max_panel_h), false)) {
     // ---- Section 0: Stage Control & Quick Farm (Solo & Co-op) ------------------
     harmony::stage_flow::DrawMenuSection();
+    // ---- Stage results card & run log (local display, never host-locked) ----------
+    harmony::run_stats::DrawMenuSection();
 
     if (is_guest) ImGui::BeginDisabled();
 
@@ -2653,20 +2657,21 @@ void ModTierTab::Draw() {
       ImGui::Indent(6.0f);
 
       int dupe_mode = ChestDupeMode();
-      if (ImGui::SliderInt("Co-op Blue Chest Dupe", &dupe_mode, 0, 3, ChestDupeLabel(dupe_mode))) {
+      if (ImGui::SliderInt("Co-op Chest Dupe", &dupe_mode, 0, 3, ChestDupeLabel(dupe_mode))) {
         SetChestDupeMode(dupe_mode);
       }
       if (ImGui::IsItemHovered()) {
         ImGui::SetTooltip(
-            "Blue Chests are shared: whoever opens one, the whole party gets the drop.\n"
-            "Online every blue chest gives Water of Life (base game rule, every difficulty).\n"
-            "Dupe: when several players press open within the window, everyone gets one\n"
-            "drop per player who pressed in time (2 in time = 2 drops each, 3 = 3 each...).\n"
+            "Every chest colour except the boss chest (brown, green, red, blue, purple).\n"
+            "Dupe: when several players press open (RT / R2) within the window, everyone gets\n"
+            "one drop per player who pressed in time (2 in time = 2 drops each, 3 = 3 each...).\n"
             "Ping is allowed for on top of the window.\n"
+            "Blue chests are also shared: whoever opens one, the whole party gets the drop.\n"
+            "Online every blue chest gives Water of Life (base game rule, every difficulty).\n"
             "  Off (Vanilla Ping): raw network race (<1 frame on low-ping P2P).\n"
             "  Classic (500ms) [Default]: open within half a second of each other.\n"
             "  Generous (1000ms): open within a second of each other.\n"
-            "  Always Share: shared, but no dupe multiplier.");
+            "  Always Share: blue chests shared, but no dupe multiplier.");
       }
 
       int boss_sync = BossChestSyncMode();
@@ -3866,6 +3871,7 @@ REX_HOOK_RAW(sub_823A8F78) {
 
   if (signal_boss_down) {
     REXLOG_INFO("[mod] Boss down (boss chest appeared): reviving a skeleton player");
+    harmony::run_stats::OnBossDown();
     harmony::extras::RequestBossDownRevive();
   }
 
@@ -4085,11 +4091,19 @@ REX_HOOK_RAW(sub_8244BF10) {
 // sub_8244E268(game_player, f1=delta_hp) -> ModifyHP
 // When God Mode is enabled, blocks any direct HP drain (Astral Ring, Berserker, hazards)
 // while allowing positive heals cleanly.
+// Run stats: for the local player in a stage, reads HP before and after to count the HP really lost.
 REX_HOOK_RAW(sub_8244E268) {
   if (harmony::mod_tiers::EffectiveGodMode() && ctx.f1.f64 < 0.0) {
     return;
   }
+  const uint32_t game_player = ctx.r3.u32;
+  if (ctx.f1.f64 >= 0.0 || !harmony::run_stats::WantsHpChange(game_player)) {
+    __imp__sub_8244E268(ctx, base);
+    return;
+  }
+  const float before = harmony::run_stats::ReadPlayerHp(ctx, base, game_player);
   __imp__sub_8244E268(ctx, base);
+  harmony::run_stats::OnHpChanged(before, harmony::run_stats::ReadPlayerHp(ctx, base, game_player));
 }
 
 // sub_8244E3C8(game_player, f1=delta_mp, r4, r5=show_popup, r6=no_sfx) -> ModifyMP
@@ -4213,6 +4227,7 @@ REX_HOOK_RAW(sub_82446AD8) {
   }
 
   if (is_local && mem && player_dll) {
+    harmony::run_stats::OnLocalPlayerTick(game_player);
     harmony::extras::OnLocalPlayerTick(ctx, base, game_player, player_dll, dt);
   }
 

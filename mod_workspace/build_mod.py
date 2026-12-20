@@ -709,9 +709,9 @@ Open **F6 → Expansion** anytime (or press **F8** to toggle the HUD badge) to c
 - **Combat & Mobility QoL (Host):**
   - **Bonus MP Recovery (`+0..+5` tiers, default `Off`):** Optional MP recovery boost for all 11 characters (`+1` = Sage Ring, `+2` = Chaos Ring, `+3` = Bishamon Raiment).
   - **Bonus Move Speed (`+0%..+35%`, default `Off`):** Smooth movement boost for all 11 characters (stacks with boots up to `+85%` cap).
-  - **Charlotte Dive Kick (`ON` by default):** Enables Charlotte's native Jump Kick (`Down + Jump` after Double Jump) with straight-down & diagonal dive kicks, enemy/teammate bounce combos, Corner Boosts, and Acceleration Glitch!
+  - **Dive kicks (always on):** Charlotte and Yoko get a dive kick (`Down + Jump` after a double jump), straight down or diagonal, with enemy/teammate bounce combos, Corner Boosts and the Acceleration Glitch. Not a setting.
 - **Tech & Glitch Consistency (Host):**
-  - **Co-op Blue Chest Dupe (`Off / Classic 500ms [Default] / Generous 1000ms / Always Share`):** Blue chests are shared with the whole party. When several players open the same chest (RT / R2) within the window (plus 0.4 s for ping), everyone gets one drop per player who opened it in time. Always Share = shared, no dupe.
+  - **Co-op Chest Dupe (`Off / Classic 500ms [Default] / Generous 1000ms / Always Share`):** Every chest colour except the boss chest. When several players open the same chest (RT / R2) within the window (plus 0.4 s for ping), everyone gets one drop per player who opened it in time. Blue chests are also shared with the whole party (online every blue chest gives Water of Life). Always Share = blue chests shared, no dupe.
   - **Co-op Boss Chest Sync (`Off / Classic 500ms [Default] / Generous 1000ms`):** Same rule for the boss (gold) chest: the whole party gets one drop per player who opened it in time.
   - **High-FPS Tech Consistency (`Off / Classic 60 FPS Feel [Default] / 30 FPS Glitch Feel`):** Keeps BDC, Ledge Cancels, Landing Cancels, Corner Boosts, Acceleration Glitch, and Jump Apex height consistent at 90/120/144/240+ FPS.
   - **Smart `F7` 30-FPS Glitch Toggle:** Toggles 30 FPS for console frame-drop skips and remembers/restores your previous FPS limit (`90/120/144/Unlocked/60`) when pressed again.
