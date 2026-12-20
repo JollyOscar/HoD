@@ -3,6 +3,7 @@
 #include "generated/default/harmonyrecomp_init.h"
 
 #include "run_stats.h"
+#include "ui_layout.h"
 
 #include <algorithm>
 #include <atomic>
@@ -441,8 +442,6 @@ class ResultsCardDialog final : public rex::ui::ImGuiDialog {
 
     // Left side, vertically centred: clear of the FPS counter (top-left), the tier badge and loot
     // feed (top-right), notices (bottom-centre) and the game's own results table (centre).
-    ImGui::SetNextWindowPos(ImVec2(14.0f, io.DisplaySize.y * 0.42f), ImGuiCond_Always,
-                            ImVec2(0.0f, 0.5f));
     ImGui::SetNextWindowBgAlpha(0.86f);
     ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 6.0f);
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(12.0f, 9.0f));
@@ -454,7 +453,8 @@ class ResultsCardDialog final : public rex::ui::ImGuiDialog {
         ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_AlwaysAutoResize |
         ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoFocusOnAppearing |
         ImGuiWindowFlags_NoNav | ImGuiWindowFlags_NoInputs;
-    if (ImGui::Begin("##hrmod_results_card", nullptr, kFlags)) {
+    if (harmony::ui_layout::Begin("##hrmod_results_card",
+                                  ImVec2(14.0f, io.DisplaySize.y * 0.42f), ImVec2(0.0f, 0.5f), kFlags)) {
       ImGui::TextColored(accent, "STAGE RESULTS  %s",
                          r.result == 1 ? "CLEAR" : (r.result == 3 ? "ENDED" : "FAILED"));
       ImGui::SameLine(0.0f, 10.0f);

@@ -41,6 +41,7 @@
 #include <rex/types.h>
 #include <rex/ui/windowed_app_context.h>
 
+#include "ui_layout.h"
 #include "mod_extras.h"
 #include "stage_flow.h"
 #include "testbot.h"
@@ -2199,9 +2200,8 @@ class PatchNotesDialog final : public rex::ui::ImGuiDialog {
     const float alpha =
         remaining < kPatchNotesFadeSec ? static_cast<float>(remaining / kPatchNotesFadeSec) : 1.0f;
 
-    ImGui::SetNextWindowPos(ImVec2(io.DisplaySize.x - 14.0f, io.DisplaySize.y - 14.0f),
-                            ImGuiCond_Always, ImVec2(1.0f, 1.0f));
-    ImGui::SetNextWindowSizeConstraints(ImVec2(390.0f, 0.0f), ImVec2(455.0f, 360.0f));
+    const float ui_scale = harmony::ui_layout::Scale("##harmony_mod_patch_notes");
+    ImGui::SetNextWindowSizeConstraints(ImVec2(390.0f * ui_scale, 0.0f), ImVec2(455.0f * ui_scale, 360.0f * ui_scale));
     ImGui::SetNextWindowBgAlpha(0.84f * alpha);
 
     ImGui::PushStyleVar(ImGuiStyleVar_Alpha, alpha);
@@ -2215,7 +2215,9 @@ class PatchNotesDialog final : public rex::ui::ImGuiDialog {
         ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoFocusOnAppearing |
         ImGuiWindowFlags_NoNav | ImGuiWindowFlags_NoInputs;
 
-    if (ImGui::Begin("##harmony_mod_patch_notes", nullptr, kFlags)) {
+    if (harmony::ui_layout::Begin("##harmony_mod_patch_notes",
+                                  ImVec2(io.DisplaySize.x - 14.0f, io.DisplaySize.y - 14.0f),
+                                  ImVec2(1.0f, 1.0f), kFlags)) {
       std::string header = "Expansion Mod Updated -> v" + data_.version;
       if (!data_.prev_version.empty() && data_.prev_version != data_.version) {
         header = "Expansion Mod Updated (v" + data_.prev_version + " -> v" + data_.version + ")";
@@ -2381,14 +2383,13 @@ void TierHudDialog::OnDraw(ImGuiIO& io) {
     color = ImVec4(1.0f, 0.38f, 0.45f, 1.0f);  // Legend: crimson
   }
 
-  ImGui::SetNextWindowPos(ImVec2(io.DisplaySize.x - 8.0f, 8.0f), ImGuiCond_Always,
-                          ImVec2(1.0f, 0.0f));
   ImGui::SetNextWindowBgAlpha(0.58f);
   constexpr ImGuiWindowFlags kFlags =
       ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_AlwaysAutoResize |
       ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoFocusOnAppearing |
       ImGuiWindowFlags_NoNav | ImGuiWindowFlags_NoInputs;
-  if (ImGui::Begin("##harmony_mod_tier", nullptr, kFlags)) {
+  if (harmony::ui_layout::Begin("##harmony_mod_tier",
+                                ImVec2(io.DisplaySize.x - 8.0f, 8.0f), ImVec2(1.0f, 0.0f), kFlags)) {
     if (host_override.has_value()) {
       ImGui::TextColored(color, "Host Tier: %s", TierName(tier));
     } else if (in_game_hard) {

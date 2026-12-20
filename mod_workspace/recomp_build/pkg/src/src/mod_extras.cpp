@@ -8,6 +8,7 @@
 //   #13 11-Boss Rush Gauntlet & Boss Practice Warp (verified 11-boss coords + stage_flow chaining)
 
 #include "mod_extras.h"
+#include "ui_layout.h"
 #include "pity.h"
 
 #include <algorithm>
@@ -1887,12 +1888,11 @@ class ExtrasHudDialog final : public rex::ui::ImGuiDialog {
 
     // 1. Live Co-op Loot Feed HUD (top-right, below Tier Badge)
     if (!toasts.empty()) {
-      ImGui::SetNextWindowPos(ImVec2(io.DisplaySize.x - 12.0f, 62.0f), ImGuiCond_Always,
-                              ImVec2(1.0f, 0.0f));
       ImGui::SetNextWindowBgAlpha(0.76f);
       ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 5.0f);
       ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(10.0f, 7.0f));
-      if (ImGui::Begin("##hrmod_loot_feed", nullptr, kHudFlags)) {
+      if (harmony::ui_layout::Begin("##hrmod_loot_feed",
+                                    ImVec2(io.DisplaySize.x - 12.0f, 62.0f), ImVec2(1.0f, 0.0f), kHudFlags)) {
         ImGui::TextColored(ImVec4(0.98f, 0.85f, 0.35f, 1.0f), "LOOT FEED");
         ImGui::SameLine(0.0f, 8.0f);
         ImGui::TextColored(ImVec4(0.75f, 0.75f, 0.78f, 1.0f), "%s  [F1]",
@@ -1928,12 +1928,11 @@ class ExtrasHudDialog final : public rex::ui::ImGuiDialog {
 
     // 1b. Party Loot panel in the lobby (what everyone pulled this session)
     if (show_lobby_loot) {
-      ImGui::SetNextWindowPos(ImVec2(io.DisplaySize.x - 12.0f, 62.0f), ImGuiCond_Always,
-                              ImVec2(1.0f, 0.0f));
       ImGui::SetNextWindowBgAlpha(0.80f);
       ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 5.0f);
       ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(10.0f, 7.0f));
-      if (ImGui::Begin("##hrmod_lobby_loot", nullptr, kHudFlags)) {
+      if (harmony::ui_layout::Begin("##hrmod_lobby_loot",
+                                    ImVec2(io.DisplaySize.x - 12.0f, 62.0f), ImVec2(1.0f, 0.0f), kHudFlags)) {
         ImGui::TextColored(ImVec4(0.98f, 0.85f, 0.35f, 1.0f), "PARTY LOOT");
         ImGui::SameLine(0.0f, 8.0f);
         ImGui::TextColored(ImVec4(0.75f, 0.75f, 0.78f, 1.0f), "%s  [F1 switch]",
@@ -1975,15 +1974,14 @@ class ExtrasHudDialog final : public rex::ui::ImGuiDialog {
       const int target_kills = harmony::mod_tiers::EffectiveSkeletonReviveKills();
       const int target_secs = harmony::mod_tiers::EffectiveSkeletonReviveSeconds();
       // Above the boss HP bar when it is showing.
-      ImGui::SetNextWindowPos(ImVec2(io.DisplaySize.x * 0.5f,
-                                     io.DisplaySize.y - std::max(34.0f, harmony::boss_hud::ReservedBottom())),
-                              ImGuiCond_Always, ImVec2(0.5f, 1.0f));
       ImGui::SetNextWindowBgAlpha(0.82f);
       ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 6.0f);
       ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(12.0f, 8.0f));
       ImGui::PushStyleColor(ImGuiCol_Border, ImVec4(0.95f, 0.50f, 0.25f, 0.90f));
       ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 1.5f);
-      if (ImGui::Begin("##hrmod_skl_revive", nullptr, kHudFlags)) {
+      if (harmony::ui_layout::Begin("##hrmod_skl_revive",
+                                    ImVec2(io.DisplaySize.x * 0.5f, io.DisplaySize.y - std::max(34.0f, harmony::boss_hud::ReservedBottom())),
+                                    ImVec2(0.5f, 1.0f), kHudFlags)) {
         ImGui::TextColored(ImVec4(1.0f, 0.65f, 0.35f, 1.0f), "SKELETON CURSE - SELF-REVIVE");
         float frac = 0.0f;
         char status[128] = {};
@@ -2003,7 +2001,8 @@ class ExtrasHudDialog final : public rex::ui::ImGuiDialog {
                         target_kills, left);
         }
         ImGui::PushStyleColor(ImGuiCol_PlotHistogram, ImVec4(0.95f, 0.55f, 0.20f, 1.0f));
-        ImGui::ProgressBar(frac, ImVec2(240.0f, 18.0f), status);
+        const float ui_scale = harmony::ui_layout::Scale("##hrmod_skl_revive");
+        ImGui::ProgressBar(frac, ImVec2(240.0f * ui_scale, 18.0f * ui_scale), status);
         ImGui::PopStyleColor();
       }
       ImGui::End();
@@ -2023,7 +2022,6 @@ class ExtrasHudDialog final : public rex::ui::ImGuiDialog {
             std::chrono::duration_cast<std::chrono::milliseconds>(now - rush_snap.split_start)
                 .count());
       }
-      ImGui::SetNextWindowPos(ImVec2(10.0f, 78.0f), ImGuiCond_Always, ImVec2(0.0f, 0.0f));
       ImGui::SetNextWindowBgAlpha(0.80f);
       ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 6.0f);
       ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(10.0f, 8.0f));
@@ -2032,7 +2030,8 @@ class ExtrasHudDialog final : public rex::ui::ImGuiDialog {
           rush_snap.finished ? ImVec4(0.35f, 0.95f, 0.45f, 0.90f)
                              : ImVec4(0.95f, 0.78f, 0.28f, 0.85f));
       ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 1.5f);
-      if (ImGui::Begin("##hrmod_boss_rush", nullptr, kHudFlags)) {
+      if (harmony::ui_layout::Begin("##hrmod_boss_rush",
+                                    ImVec2(10.0f, 78.0f), ImVec2(0.0f, 0.0f), kHudFlags)) {
         const int total_bosses = std::max(1, rush_snap.end_ch - rush_snap.start_ch + 1);
         const int cur_idx = std::clamp(rush_snap.current_ch - rush_snap.start_ch + 1, 1, total_bosses);
         if (rush_snap.endless) {

@@ -53,6 +53,7 @@
 #include "saves.h"
 #include "netplay/netplay.h"
 #include "notice.h"
+#include "ui_layout.h"
 #include "update_check.h"
 
 class HarmonyrecompApp : public rex::ReXApp {
@@ -106,6 +107,7 @@ class HarmonyrecompApp : public rex::ReXApp {
     harmony::extras::Init(paths.user_data_root, paths.game_data_root);
     harmony::rando::Init(paths.user_data_root, paths.game_data_root);
     harmony::run_stats::Init(paths.user_data_root);
+    harmony::ui_layout::Init(paths.user_data_root);
   }
 
   void FindGameDataRoot(rex::PathConfig& paths) {

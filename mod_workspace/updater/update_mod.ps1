@@ -69,7 +69,7 @@ if (Test-Path (Join-Path $RootDir "game\harmonyrecomp.exe")) {
 $DlcDst = Join-Path $UserRoot "0000000000000000\58410A7A\00000002"
 $DlcHeaders = Join-Path $UserRoot "0000000000000000\58410A7A\Headers\00000002"
 $OverlayRoot = Join-Path $UserRoot "hrmod\dlc_overlay"
-$ModSettingsFiles = @("mod_progress.toml", "mod_extras.toml", "mod_loadouts.toml", "stage_flow.toml", "jukebox.toml")
+$ModSettingsFiles = @("mod_progress.toml", "mod_extras.toml", "mod_loadouts.toml", "stage_flow.toml", "jukebox.toml", "mod_ui_layout.toml")
 $SaveRel = "58410A7A\00000001\dchd_savedata\savedata.dat"
 $script:PendingDlc = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
 

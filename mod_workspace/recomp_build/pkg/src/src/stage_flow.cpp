@@ -1,6 +1,7 @@
 // harmonyrecomp - Stage Flow Control (Mid-Stage Restart, Return to Lobby, Post-Boss Quick Farm)
 
 #include "stage_flow.h"
+#include "ui_layout.h"
 #include "testbot.h"
 
 #include <algorithm>
@@ -446,8 +447,6 @@ class StageFlowHudDialog final : public rex::ui::ImGuiDialog {
 
     // Anchored top-center: clear of FPS (top-left), Tier HUD (top-right),
     // Notices (bottom-center), Patch Notes (bottom-right), and Results table (center).
-    ImGui::SetNextWindowPos(ImVec2(io.DisplaySize.x * 0.5f, 14.0f), ImGuiCond_Always,
-                            ImVec2(0.5f, 0.0f));
     ImGui::SetNextWindowBgAlpha(0.84f);
     ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 6.0f);
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(14.0f, 8.0f));
@@ -463,7 +462,8 @@ class StageFlowHudDialog final : public rex::ui::ImGuiDialog {
         ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoFocusOnAppearing |
         ImGuiWindowFlags_NoNav | ImGuiWindowFlags_NoInputs;
 
-    if (ImGui::Begin("##harmony_stage_flow_hud", nullptr, kFlags)) {
+    if (harmony::ui_layout::Begin("##harmony_stage_flow_hud",
+                                  ImVec2(io.DisplaySize.x * 0.5f, 14.0f), ImVec2(0.5f, 0.0f), kFlags)) {
       const std::string ch_label = FormatChapterDifficulty(snap.chapter, snap.is_hard);
 
       if (snap.show_transition_banner) {
