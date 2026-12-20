@@ -566,7 +566,8 @@ constexpr SkinPreset kSkinPresets[] = {
      kSheetFxNone},
     {1, "Yuki Terumi",
      "Dio's colors with Terumi's green hair. Soma's hair is recolored as his sprites load, so\n"
-     "the change shows from the next stage you load; teammates on this build see it too.",
+     "it shows once you start a stage from the menu (an F5 restart keeps the old sprites);\n"
+     "teammates on this build see it too.",
      {{0, 0, 0}, {3, 3, 3}, {31, 25, 8}, {29, 19, 4}, {23, 13, 2}, {11, 10, 10}, {8, 7, 8},
       {5, 5, 6}, {3, 3, 4}, {30, 27, 24}, {9, 6, 3}, {7, 16, 5}, {14, 25, 9}, {22, 17, 15},
       {6, 4, 2}, {7, 7, 8}},
