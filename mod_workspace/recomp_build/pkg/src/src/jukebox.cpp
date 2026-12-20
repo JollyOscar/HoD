@@ -63,6 +63,7 @@
 #include <rex/system/xmemory.h>
 #include <rex/types.h>
 
+#include "level_up.h"
 #include "mod_extras.h"
 #include "mod_tiers.h"
 #include "netplay/netplay.h"
@@ -4580,6 +4581,7 @@ REX_HOOK_RAW(sub_825994D0) {
   }
 
   harmony::extras::OnMainLoopTick(ctx, base);
+  harmony::level_up::OnMainLoopTick(ctx, base);
   harmony::run_stats::Tick();
   __imp__sub_825994D0(ctx, base);
 }

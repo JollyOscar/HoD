@@ -1635,6 +1635,8 @@ void SaveExtrasConfigLocked(const ExtrasState& s) {
   out << "rush_tier_mode = " << std::clamp(s.rush.tier_pick, 0, 3) << "\n";
   out << "endless_card = " << (harmony::endless::CardEnabled() ? "true" : "false") << "\n";
   out << "level_up_popup = " << (harmony::level_up::Enabled() ? "true" : "false") << "\n";
+  out << "level_up_sound = " << (harmony::level_up::SoundEnabled() ? "true" : "false") << "\n";
+  out << "level_up_volume = " << harmony::level_up::SoundVolume() << "\n";
 
   out << "\n[boss_rush_pbs]\n";
   for (int t = 0; t < 4; ++t) {
@@ -1670,6 +1672,8 @@ void LoadExtrasConfigLocked(ExtrasState& s) {
     if (auto v = tbl["map_pings"].value<bool>()) harmony::map_ping::SetEnabled(*v);
     if (auto v = tbl["map_ping_pad"].value<bool>()) harmony::map_ping::SetPadCombo(*v);
     if (auto v = tbl["level_up_popup"].value<bool>()) harmony::level_up::SetEnabled(*v);
+    if (auto v = tbl["level_up_sound"].value<bool>()) harmony::level_up::SetSoundEnabled(*v);
+    if (auto v = tbl["level_up_volume"].value<int64_t>()) harmony::level_up::SetSoundVolume(static_cast<int>(*v));
     if (auto v = tbl["loot_feed_min_rarity"].value<int64_t>()) {
       s.loot_feed_min_rarity = static_cast<int>(std::clamp<int64_t>(*v, 1, 5));
     }
@@ -5316,13 +5320,7 @@ void DrawHudToggles() {
   ImGui::TextDisabled("Other");
   if (ImGui::Checkbox("Skeleton self-revive progress##hud", &E().skeleton_revive_hud)) dirty = true;
   tip("Bottom centre while you are a skeleton. Reviving still works when hidden.");
-  bool level_up = harmony::level_up::Enabled();
-  if (ImGui::Checkbox("Level-up pop-ups for subweapons and spells##hud", &level_up)) {
-    harmony::level_up::SetEnabled(level_up);
-    dirty = true;
-  }
-  tip("Upper middle, when one of your subweapons, glyphs, spirits or beasts levels up from use.\n"
-      "Level ups from a duplicate copy don't show. Only your own, not your teammates'.");
+  if (harmony::level_up::DrawSettings()) dirty = true;
   if (dirty) SaveExtrasConfigLocked(E());
   lock.unlock();  // stage_flow takes its own lock
 
