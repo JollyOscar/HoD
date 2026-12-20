@@ -1286,7 +1286,9 @@ def endless_steps(i: int, role: str, args: argparse.Namespace) -> list[dict]:
     steps += boss_attack_round(2)
     steps += [{"do": "sync", "name": "w1_hit", "timeout_ms": 120000},
               {"do": "boss_hp_set", "hp": 100},
-              {"do": "fight_boss", "until": "dead", "timeout_ms": 180000},
+              # boss_hp_set does not hold against the Endless HP rescale: on a Hard start the fight
+              # still takes ~170 s on a quiet PC, so 180 s timed out under load (boss chest stuck at 2).
+              {"do": "fight_boss", "until": "dead", "timeout_ms": 420000},
               {"do": "wait", "ms": 4000},
               {"do": "meter", "label": "first"},
               {"do": "sync", "name": "boss_down", "timeout_ms": 120000},
