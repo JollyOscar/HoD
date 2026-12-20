@@ -425,9 +425,10 @@ bool RunStep(size_t index, const Step& step) {
     const int end_ch = static_cast<int>(ArgNum(a, "end", start_ch));
     const int tier = static_cast<int>(ArgNum(a, "tier", 1));
     const bool endless = Arg<bool>(a, "endless", false);
-    const bool launched = harmony::extras::TestStartBossRush(start_ch, end_ch, tier, endless);
-    TEST_LOG("boss_rush start={} end={} tier={} endless={} launched={} t={}", start_ch, end_ch, tier, endless,
-             launched, WallMs());
+    const int wave = static_cast<int>(ArgNum(a, "wave", 1));
+    const bool launched = harmony::extras::TestStartBossRush(start_ch, end_ch, tier, endless, wave);
+    TEST_LOG("boss_rush start={} end={} tier={} endless={} wave={} launched={} t={}", start_ch, end_ch, tier,
+             endless, wave, launched, WallMs());
     return true;
   }
   if (act == "rush_stop") {

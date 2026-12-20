@@ -19,8 +19,10 @@ struct ImGuiIO;
 namespace harmony::endless {
 
 // ---- Scaling (read by the game-thread hooks; lock-free) ----
-// wave 0 = off. Set every frame by mod_extras from the (host's or mirrored) Boss Rush state.
-void SetWave(int wave);
+// wave 0 = off. Set every frame by mod_extras from the (host's or mirrored) Boss Rush state and
+// the stage this machine has loaded (chapter, tier 0 Normal .. 3 Legend): the multipliers below
+// are the wave curve with the stage tier's own boost taken out (endless_core.h ForStage).
+void SetScaling(int wave, int chapter, int tier);
 int Wave();
 float EnemyHpMult();
 float EnemyAtkMult();    // mod_tiers.cpp TakeDamage hook (sub_8244BF10)

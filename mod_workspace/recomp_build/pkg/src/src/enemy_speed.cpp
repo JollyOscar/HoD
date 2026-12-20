@@ -371,7 +371,7 @@ REX_HOOK_RAW(sub_825BEF78) {
   REX_FUNC_PROLOGUE();
   uint32_t ea{};
   const float speed = harmony::mod_tiers::TierEnemySpeed() * harmony::endless::EnemySpeedMult();
-  const bool endless_hp = harmony::endless::Wave() > 1;  // wave 1 is the tier's own numbers
+  const bool endless_hp = harmony::endless::Wave() > 0;
   bool scan = false;
   if (g_scan_armed.load(std::memory_order_relaxed) > 0) scan = g_scan_armed.fetch_sub(1) > 0;
   const bool boss_hp = harmony::boss_hud::Wanted();

@@ -56,6 +56,50 @@ int main() {
   CHECK(core::LoopOf(3, 1, 1) == 3);
   CHECK(core::LoopOf(0, 1, 11) == 0);
 
+  // Random boss: always in the route, never the one just beaten, every other one reachable.
+  for (int last = 1; last <= 11; ++last) {
+    bool seen[12] = {};
+    for (uint32_t r = 0; r < 200; ++r) {
+      const int ch = core::RandomChapter(r * 2654435761u, last, 1, 11);
+      CHECK(ch >= 1 && ch <= 11 && ch != last);
+      seen[ch] = true;
+    }
+    for (int c = 1; c <= 11; ++c) CHECK(seen[c] == (c != last));
+  }
+  CHECK(core::RandomChapter(12345u, 1, 1, 1) == 1);  // one-chapter route
+  for (uint32_t r = 0; r < 50; ++r) {
+    const int ch = core::RandomChapter(r, 0, 7, 11);  // first wave: any of the route
+    CHECK(ch >= 7 && ch <= 11);
+  }
+
+  // Loot steps: Normal 1-3, Hard 4-6, Hard+ 7-9, Legend from 10.
+  CHECK(core::LootTier(0) == 0 && core::LootTier(1) == 0 && core::LootTier(3) == 0);
+  CHECK(core::LootTier(4) == 1 && core::LootTier(6) == 1);
+  CHECK(core::LootTier(7) == 2 && core::LootTier(9) == 2);
+  CHECK(core::LootTier(10) == 3 && core::LootTier(500) == 3);
+
+  // On top of the stage: the tier's own boost comes back out, so the total follows the curve.
+  for (int ch = 1; ch <= 11; ++ch) {
+    for (int w : {1, 2, 4, 7, 10, 30}) {
+      for (int tier = 0; tier <= 3; ++tier) {
+        const auto sc = core::ForStage(w, ch, tier);
+        CHECK(Near(sc.hp * core::TierBossHp(ch, tier), core::HpMult(w)));
+        CHECK(Near(sc.atk * core::TierBossAtk(ch, tier), core::AtkMult(w)));
+        CHECK(Near(sc.speed * core::TierSpeed(tier), core::SpeedMult(w)));
+      }
+    }
+  }
+  {
+    const auto sc = core::ForStage(4, 1, 1);  // bot scenario: wave 4, Ch1 Hard
+    CHECK(Near(sc.hp, 1.331f / 2.75f));
+    CHECK(Near(1680.0f * 2.75f * sc.hp, 1680.0f * 1.331f));
+    CHECK(Near(sc.speed, 1.06f));
+    const auto off = core::ForStage(0, 5, 3);
+    CHECK(off.hp == 1.0f && off.atk == 1.0f && off.speed == 1.0f);
+    CHECK(Near(core::TierBossHp(11, 3), 8.0f));
+    CHECK(Near(core::TierBossAtk(1, 2), 6.0f));
+  }
+
   // HP rescaling.
   {
     core::HpTrack t;

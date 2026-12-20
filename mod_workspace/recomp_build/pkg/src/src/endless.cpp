@@ -159,14 +159,24 @@ std::vector<Row> Sample() {
 
 // ---- Scaling ----
 
-void SetWave(int wave) {
+void SetScaling(int wave, int chapter, int tier) {
   wave = core::ClampWave(wave);
-  if (g_wave.exchange(wave, std::memory_order_relaxed) == wave) return;
-  g_hp.store(core::HpMult(wave), std::memory_order_relaxed);
-  g_atk.store(core::AtkMult(wave), std::memory_order_relaxed);
-  g_speed.store(core::SpeedMult(wave), std::memory_order_relaxed);
-  REXLOG_INFO("[mod] Endless: wave {} -> enemy HP x{:.2f}, damage x{:.2f}, speed x{:.2f}", wave,
-              core::HpMult(wave), core::AtkMult(wave), core::SpeedMult(wave));
+  static std::atomic<int> s_key{-1};
+  const int key = wave * 64 + std::clamp(chapter, 0, 11) * 4 + std::clamp(tier, 0, 3);
+  g_wave.store(wave, std::memory_order_relaxed);
+  if (s_key.exchange(key, std::memory_order_relaxed) == key) return;
+  const core::StageScale sc = core::ForStage(wave, chapter, tier);
+  g_hp.store(sc.hp, std::memory_order_relaxed);
+  g_atk.store(sc.atk, std::memory_order_relaxed);
+  g_speed.store(sc.speed, std::memory_order_relaxed);
+  if (wave > 0) {
+    REXLOG_INFO("[mod] Endless: wave {} (curve HP x{:.2f}, damage x{:.2f}, speed x{:.2f}) on Chapter {} {} -> "
+                "on top of the stage: HP x{:.3f}, damage x{:.3f}, speed x{:.3f}",
+                wave, core::HpMult(wave), core::AtkMult(wave), core::SpeedMult(wave), chapter,
+                kTierNames[std::clamp(tier, 0, 3)], sc.hp, sc.atk, sc.speed);
+  } else {
+    REXLOG_INFO("[mod] Endless: off");
+  }
 }
 
 int Wave() { return g_wave.load(std::memory_order_relaxed); }

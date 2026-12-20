@@ -44,9 +44,63 @@ inline float SpeedMult(int wave) {
   return wave <= 1 ? 1.0f : std::min(kSpeedCap, 1.0f + kSpeedPerWave * static_cast<float>(wave - 1));
 }
 
-// The route loops: after its last chapter comes its first again.
+// The route loops: after its last chapter comes its first again (Skip in the F6 menu).
 inline int NextChapter(int chapter, int start_ch, int end_ch) {
   return chapter >= end_ch ? start_ch : chapter + 1;
+}
+
+// The next wave's boss: a random chapter of the route, never the one just beaten (when the route
+// has more than one). r is any random number (the host's RNG); guests follow the host's pick.
+inline int RandomChapter(uint32_t r, int last_ch, int start_ch, int end_ch) {
+  const int n = end_ch - start_ch + 1;
+  if (n <= 1) return start_ch;
+  const bool skip = last_ch >= start_ch && last_ch <= end_ch;
+  int k = static_cast<int>(r % static_cast<uint32_t>(skip ? n - 1 : n));
+  int ch = start_ch + k;
+  if (skip && ch >= last_ch) ++ch;
+  return ch;
+}
+
+// ---- Loot escalation ----
+// Every run starts on Normal; the stage difficulty (and with it the boss chest and drop tables)
+// steps up every kLootStepWaves waves: Normal, Hard, Hard+, Legend. tier: 0 Normal, 1 Hard,
+// 2 Hard+, 3 Legend (Boss Rush's tier_mode).
+constexpr int kLootStepWaves = 3;
+inline int LootTier(int wave) { return std::clamp((std::max(wave, 1) - 1) / kLootStepWaves, 0, 3); }
+
+// What a tier already does to a chapter's boss over Normal, so the wave curve can take it back
+// out: only the loot gets better at a step, the strength keeps following the curve.
+//  * Normal -> Hard per chapter: vanilla stage-file boss multipliers (Dennis's datamine,
+//    difficulty_multipliers.tsv: boss_hp / boss_atk).
+//  * Hard+ / Legend over Hard: patchers/difficulty.py (HP x2 / x4, ATK x1.5 / x2.25) and
+//    enemy_speed (x1.15 / x1.30). Boss DEF (Hard x2, Hard+ x1.2, Legend x1.44) is not taken out:
+//    a step still makes the boss a little tougher.
+constexpr float kHardBossHp[12] = {1.0f, 2.75f, 2.5f, 2.5f, 2.25f, 2.0f, 2.0f, 2.0f, 2.0f, 2.0f, 2.0f, 2.0f};
+constexpr float kHardBossAtk[12] = {1.0f, 4.0f, 3.0f, 2.5f, 2.5f, 2.5f, 2.0f, 2.0f, 2.0f, 2.0f, 2.0f, 2.0f};
+inline float TierBossHp(int chapter, int tier) {
+  if (tier <= 0) return 1.0f;
+  const float hard = kHardBossHp[std::clamp(chapter, 0, 11)];
+  return tier == 1 ? hard : hard * (tier == 2 ? 2.0f : 4.0f);
+}
+inline float TierBossAtk(int chapter, int tier) {
+  if (tier <= 0) return 1.0f;
+  const float hard = kHardBossAtk[std::clamp(chapter, 0, 11)];
+  return tier == 1 ? hard : hard * (tier == 2 ? 1.5f : 2.25f);
+}
+inline float TierSpeed(int tier) { return tier == 2 ? 1.15f : (tier >= 3 ? 1.30f : 1.0f); }
+
+// The multipliers Endless applies on top of the loaded stage (chapter, tier) so that wave `wave`
+// is the wave curve (HpMult...) over Normal. Below 1 after a loot step is expected.
+struct StageScale {
+  float hp = 1.0f, atk = 1.0f, speed = 1.0f;
+};
+inline StageScale ForStage(int wave, int chapter, int tier) {
+  StageScale s;
+  if (ClampWave(wave) <= 0) return s;
+  s.hp = HpMult(wave) / TierBossHp(chapter, tier);
+  s.atk = AtkMult(wave) / TierBossAtk(chapter, tier);
+  s.speed = SpeedMult(wave) / TierSpeed(tier);
+  return s;
 }
 // Which pass over the route wave `wave` is on (1-based).
 inline int LoopOf(int wave, int start_ch, int end_ch) {
