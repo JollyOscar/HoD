@@ -809,15 +809,17 @@ def chest_dupe_check(logs: dict[str, str], args: argparse.Namespace) -> list[tup
             openers, extra = int(m.group(2)), int(m.group(6))
             in_time = offset <= window  # a later press finds the chest already open (the hold lasts the window)
             want_openers = args.bots if in_time else 1
-            ok = openers == want_openers and extra == want_openers - 1
+            # Blue chests (Water of Life in co-op) are never duped: no extra drops.
+            want_extra = 0 if kind == "blue" else want_openers - 1
+            ok = openers == want_openers and extra == want_extra
             results.append((ok, f"{name}: {kind} chest {k + 1} (guest +{offset} ms): {openers} opener(s), "
-                                f"{extra} extra drop(s); want {want_openers} / {want_openers - 1}"))
+                                f"{extra} extra drop(s); want {want_openers} / {want_extra}"))
             got = grants[k] if k < len(grants) else []
-            # A blue chest only drops for the players who pressed in time: a guest who pressed
-            # late gets nothing (the host opened it first, so the host still gets its drop).
+            # A blue chest gives one drop to each player who pressed in time and none to a guest
+            # who pressed late (the host opened it first, so the host still gets its drop).
             want_items = want_openers
-            if kind == "blue" and not in_time and name != "bot1":
-                want_items = 0
+            if kind == "blue":
+                want_items = 1 if (in_time or name == "bot1") else 0
             results.append((len(got) == want_items,
                             f"{name}: chest {k + 1}: {len(got)} item(s) received [{', '.join(got)}]; "
                             f"want {want_items}"))

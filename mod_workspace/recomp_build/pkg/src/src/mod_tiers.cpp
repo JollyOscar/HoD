@@ -2838,7 +2838,8 @@ void ModTierTab::Draw() {
             "Dupe: when several players press open (RT / R2) within the window, everyone gets\n"
             "one drop per player who pressed in time (2 in time = 2 drops each, 3 = 3 each...).\n"
             "Ping is allowed for on top of the window.\n"
-            "Blue chests only drop for the players who pressed open in time.\n"
+            "Blue chests are not duped: each player who pressed open in time gets one drop,\n"
+            "anyone who missed the window gets none.\n"
             "Online every blue chest gives Water of Life (base game rule, every difficulty).\n"
             "  Off (Vanilla Ping): raw network race (<1 frame on low-ping P2P).\n"
             "  Dupe [Default]: open within the window set below (100 to 500 ms).");
@@ -3297,8 +3298,9 @@ bool PatchGuestU32(uint8_t* ptr, uint32_t val) {
 // Every chest colour (brown 0/6, green 1, red 2, blue 3, purple 5) and the boss chest (4).
 // Vanilla gives every player the roll of every chest except blue (opener only). Dupe rule:
 // everyone who presses open within the window adds one drop, and every player gets that many
-// drops of the chest; a blue chest only gives them to the players who pressed in time (it is
-// never handed to the whole party).
+// drops of the chest. A blue chest is never handed to the whole party and is not multiplied:
+// in co-op every blue chest gives Water of Life, so each player who pressed open in time gets
+// exactly one (their own open) and a player who missed the window gets none.
 //
 // A teammate's open message is held back (at most the window) so this player can still press
 // the chest themselves; it is always let through at the deadline, and at once when the stage
@@ -3963,15 +3965,11 @@ REX_HOOK_RAW(sub_823A8F78) {
           sync_window_ms = be.window_ms;
           sync_type = be.chest_type;
           sync_first = be.first_event;
-          sync_bonus = std::clamp(sync_total - 1, 0, 5);
+          sync_bonus = be.chest_type == 3u ? 0 : std::clamp(sync_total - 1, 0, 5);
           if (sync_bonus > 0) {
             be.bonus_rolls_remaining = sync_bonus;
             be.next_bonus_time = now;
           }
-        }
-        // Blue chest: only players who pressed in time get it, so no extra rolls for the rest.
-        if (sync_chest && be.committed_bonus && be.chest_type == 3u && !be.local_opened) {
-          be.bonus_rolls_remaining = 0;
         }
         if (sync_chest && state_before >= 7u && be.committed_bonus &&
             be.bonus_rolls_remaining > 0 && now >= be.next_bonus_time) {
@@ -4029,7 +4027,7 @@ REX_HOOK_RAW(sub_823A8F78) {
         const uint32_t saved_timer = rex::memory::load_and_swap<uint32_t>(timer_p);
         rex::memory::store_and_swap<uint32_t>(st_p, 6u);
         *dn_p = 1u;
-        // Blue chests only roll for a local opener (bonus rolls only fire if this player pressed).
+        // Blue chests never get bonus rolls (one Water of Life per player who pressed in time).
         if (chest_type == 3u && local_p) *local_p = 1u;
 
         const PPCContext saved_ctx = ctx;
@@ -4075,7 +4073,7 @@ REX_HOOK_RAW(sub_823A8F78) {
     if (!What.empty()) What[0] = static_cast<char>(std::toupper(static_cast<unsigned char>(What[0])));
     auto pressed = PressersFor(sync_type, chest_x, chest_y, sync_first, sync_window_ms);
     sync_total = std::max<int>(sync_total, static_cast<int>(pressed.size()));
-    sync_bonus = std::clamp(sync_total - 1, 0, 5);
+    sync_bonus = sync_type == 3u ? 0 : std::clamp(sync_total - 1, 0, 5);
     std::vector<std::string> missed;
     if (harmony::netplay::online::Connected()) {
       std::vector<std::string> roster;
