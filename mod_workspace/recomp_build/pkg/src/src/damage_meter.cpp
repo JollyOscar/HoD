@@ -515,17 +515,22 @@ void RecordLocalHit(uint32_t enemy, int local_attack, bool measured, float hp_dr
   if (local_attack == 0) return;
   const bool dual = local_attack == 2;
   float amount = 0.0f;
+  // Online, sub_82246DF0 adds every hit that lands to the accumulator (+556). A local hit that
+  // leaves it alone while HP moves is someone else's damage (a partner's hit or a synced HP change
+  // landing in the window), so online the accumulator must grow. Solo it never does: use HP.
+  const bool acc_grew = acc_gain > 0.0f && acc_gain < 1e6f;
+  if (!acc_grew && harmony::netplay::online::Connected()) return;
   if (!measured) {
     // sub_824F97A8 doesn't write HP itself: use the accumulator if it grew, else the attack's
     // scaled damage from sub_8245F3C8. Either way the credit is capped by the HP that really goes.
-    const float d = (acc_gain > 0.0f && acc_gain < 1e6f) ? acc_gain : attack_dmg;
+    const float d = acc_grew ? acc_gain : attack_dmg;
     if (!(d > 0.0f) || d > 1e6f) return;
     amount = dual ? d * 0.5f : d;
   } else {
     // Both read inside the handler. Seen in co-op: the accumulator can grow on a hit that leaves HP
     // alone (no damage landed), and HP can drop by more than the hit (another write in the window),
     // so take the smaller of the two, and nothing when HP didn't move.
-    const float d = (acc_gain > 0.0f && acc_gain < 1e6f) ? std::min(acc_gain, hp_drop) : hp_drop;
+    const float d = acc_grew ? std::min(acc_gain, hp_drop) : hp_drop;
     if (!(d > 0.0f) || d > 1e6f) return;  // no damage (guard, invulnerable)
     amount = dual ? d * 0.5f : d;
   }
