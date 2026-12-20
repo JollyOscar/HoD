@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstdint>
+#include <string>
 
 namespace harmony::world {
 
@@ -15,5 +16,11 @@ constexpr uint32_t kLeverVtable = 0x821E7658u;    // "switch": box top-left at +
 // Test bed: during the next frame, logs every updated object that holds the float pair (x, y)
 // (within r) at any offset.
 void DebugScanNear(float x, float y, float r);
+
+// Test bed: measures the game time the update loop hands out. Start, wait, then Stop returns
+// one line: per enemy codename the objects, frames and given/real dt ratio, plus the same for
+// every other object (players, shots, chests), which must stay 1.00.
+void EnemyClockStart();
+std::string EnemyClockStop();
 
 }  // namespace harmony::world

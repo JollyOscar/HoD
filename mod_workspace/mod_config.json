@@ -2,6 +2,7 @@
   "mod_name": "Castlevania: Harmony of Despair - Custom Expansion Mod",
   "mod_version": "3.0.11",
   "changelog": [
+    "FIX (v3.0.11): The F6 slider 'Co-op Blue Chest Dupe' is now 'Co-op Chest Dupe': since v3.0.10 it covers every chest colour except the boss chest, and its tooltip says so.",
     "CHANGE (v3.0.11): Charlotte's and Yoko's dive kicks (Down + Jump after a double jump) are always on. The F6 toggles are gone and the rules line no longer lists them.",
     "FIX (v3.0.11): Hard+ and Legend made some unique drops rarer than on plain Hard: Alucard's dark magic, subweapons and martial arts in boss and purple chests (Ch5 Legend boss chest: Cross, Soul Steal, Guardian Knuckle and Omnia Vanitas fell from 10% to 2.6%). No drop is ever rarer on Hard+ or Legend than on Hard now; only the mod's own additions shrink to fit. The +1/+2 gear still drops only on Hard+ and Legend.",
     "FIX (v3.0.11): Online, the game itself turns every blue chest into a Water of Life chest, on every difficulty, and the mod keeps that rule. The Loot viewer and the chest dupe tooltip now say so: Hard+ and Legend's better blue chest tables only apply when you play solo.",

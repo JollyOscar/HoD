@@ -1715,7 +1715,7 @@ void SetChestDupeMode(int mode) {
     S().chest_dupe_mode = clamped;
     SaveProgressLocked(S());
   }
-  REXLOG_INFO("[mod] Co-op Blue Chest Dupe mode set to {} ({})", clamped, ChestDupeLabel(clamped));
+  REXLOG_INFO("[mod] Co-op Chest Dupe mode set to {} ({})", clamped, ChestDupeLabel(clamped));
 }
 
 int BossChestSyncMode() {
@@ -2639,20 +2639,21 @@ void ModTierTab::Draw() {
       ImGui::Indent(6.0f);
 
       int dupe_mode = ChestDupeMode();
-      if (ImGui::SliderInt("Co-op Blue Chest Dupe", &dupe_mode, 0, 3, ChestDupeLabel(dupe_mode))) {
+      if (ImGui::SliderInt("Co-op Chest Dupe", &dupe_mode, 0, 3, ChestDupeLabel(dupe_mode))) {
         SetChestDupeMode(dupe_mode);
       }
       if (ImGui::IsItemHovered()) {
         ImGui::SetTooltip(
-            "Blue Chests are shared: whoever opens one, the whole party gets the drop.\n"
-            "Online every blue chest gives Water of Life (base game rule, every difficulty).\n"
-            "Dupe: when several players press open within the window, everyone gets one\n"
-            "drop per player who pressed in time (2 in time = 2 drops each, 3 = 3 each...).\n"
+            "Every chest colour except the boss chest (brown, green, red, blue, purple).\n"
+            "Dupe: when several players press open (RT / R2) within the window, everyone gets\n"
+            "one drop per player who pressed in time (2 in time = 2 drops each, 3 = 3 each...).\n"
             "Ping is allowed for on top of the window.\n"
+            "Blue chests are also shared: whoever opens one, the whole party gets the drop.\n"
+            "Online every blue chest gives Water of Life (base game rule, every difficulty).\n"
             "  Off (Vanilla Ping): raw network race (<1 frame on low-ping P2P).\n"
             "  Classic (500ms) [Default]: open within half a second of each other.\n"
             "  Generous (1000ms): open within a second of each other.\n"
-            "  Always Share: shared, but no dupe multiplier.");
+            "  Always Share: blue chests shared, but no dupe multiplier.");
       }
 
       int boss_sync = BossChestSyncMode();
