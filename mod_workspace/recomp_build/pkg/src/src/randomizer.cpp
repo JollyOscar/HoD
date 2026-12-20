@@ -70,6 +70,9 @@ struct State {
   std::string map_fp;
   int map_classes = 0;
   int map_moved = 0;
+  // Self-test result of Init, logged by LogStatus (Init runs before the log file is open).
+  std::string self_fp;
+  int self_classes = 0;
 };
 
 State& S() {
@@ -147,6 +150,13 @@ const char* ModeName(int mode) {
   }
 }
 
+// Caller holds the mutex.
+void LogMapLocked(const State& s) {
+  REXLOG_INFO("[rando] {} seed {}: {} items in {} classes, {} moved, fingerprint {}",
+              ModeName(s.map_mode), s.map_seed, s.items.size(), s.map_classes, s.map_moved,
+              s.map_fp);
+}
+
 // Rebuilds the cached map when the effective mode / seed changed. Caller holds the mutex.
 void EnsureMapLocked(State& s, int mode, uint32_t seed) {
   if (s.map_mode == mode && (mode == 0 || s.map_seed == seed)) return;
@@ -160,8 +170,7 @@ void EnsureMapLocked(State& s, int mode, uint32_t seed) {
   s.map = BuildMap(s.items, mode, seed, &s.map_classes);
   s.map_fp = Fingerprint(s.items, s.map);
   for (const auto& [k, v] : s.map) s.map_moved += (k != v) ? 1 : 0;
-  REXLOG_INFO("[rando] {} seed {}: {} items in {} classes, {} moved, fingerprint {}",
-              ModeName(mode), seed, s.items.size(), s.map_classes, s.map_moved, s.map_fp);
+  LogMapLocked(s);
 }
 
 bool LoadTable(State& s, const std::filesystem::path& path) {
@@ -232,14 +241,22 @@ void Init(const std::filesystem::path& user_data_root, const std::filesystem::pa
   }
   if (!S().loaded) {
     if (S().load_error.empty()) S().load_error = "hrmod/rando_classes.tsv not found";
+    return;
+  }
+  const auto self = BuildMap(S().items, 1, 1u, &S().self_classes);
+  S().self_fp = Fingerprint(S().items, self);
+  EnsureMapLocked(S(), mode, seed);
+}
+
+void LogStatus() {
+  std::lock_guard lock(S().mutex);
+  if (!S().loaded) {
     REXLOG_WARN("[rando] Loot Randomizer unavailable: {}", S().load_error);
     return;
   }
-  int classes = 0;
-  const auto self = BuildMap(S().items, 1, 1u, &classes);
   REXLOG_INFO("[rando] self-test Balanced seed 1: {} items in {} classes, fingerprint {}",
-              S().items.size(), classes, Fingerprint(S().items, self));
-  EnsureMapLocked(S(), mode, seed);
+              S().items.size(), S().self_classes, S().self_fp);
+  if (S().map_mode > 0) LogMapLocked(S());
 }
 
 uint32_t RemapGid(uint32_t gid, const char* source) {
