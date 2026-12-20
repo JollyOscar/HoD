@@ -4380,6 +4380,20 @@ void DrawWishlistPlannerLocked() {
     return;
   }
 
+  // The catalog lists the unshuffled game: with the Loot Randomizer on, its chests hand out other
+  // items, so the planner would point at the wrong places. Wished drops still pop up in the feed.
+  {
+    int rando_mode = 0;
+    uint32_t rando_seed = 0;
+    harmony::mod_tiers::EffectiveRando(&rando_mode, &rando_seed);
+    if (rando_mode != 0) {
+      ImGui::TextWrapped(
+          "The Loot Randomizer is on, so chests give shuffled items and the farm planner is paused "
+          "(the loot feed still marks wished drops WISHLIST). Turn the randomizer off to plan.");
+      return;
+    }
+  }
+
   bool dirty = false;
   if (ImGui::Checkbox("Plan for online co-op##wl", &s.wishlist_online)) dirty = true;
   if (ImGui::IsItemHovered()) {
@@ -4452,6 +4466,7 @@ void DrawWishlistPlannerLocked() {
         s.loot_viewer_chapter = best[0].chapter;
         s.loot_viewer_mode = best[0].mode;
         s.loot_viewer_class_filter = -1;
+        s.loot_viewer_missing_only = false;  // a 9/9 item would stay hidden
         std::snprintf(s.loot_viewer_search, sizeof(s.loot_viewer_search), "%s", name.c_str());
       }
       ImGui::SameLine(0.0f, 4.0f);
