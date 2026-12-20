@@ -1265,8 +1265,12 @@ def boss_hp_bar_steps(i: int, role: str, args: argparse.Namespace) -> list[dict]
                       {"do": "fight_boss", "until": "form", "form": 1, "timeout_ms": args.fight_ms * 3},
                       {"do": "wait", "ms": 1500},
                       {"do": "boss_bar", "label": f"ch{c}_form2"},
-                      {"do": "fight_boss", "until": "hurt", "timeout_ms": args.fight_ms},
-                      {"do": "boss_hp_set", "hp": 1},
+                      {"do": "fight_boss", "until": "hurt", "timeout_ms": args.fight_ms}]
+            # The host cheats form 2 a moment later, so a guest's copy dies first (the case where its
+            # bar used to stay on a stale form-2 copy at 1 HP).
+            if role == "host":
+                steps.append({"do": "wait", "ms": 2000})
+            steps += [{"do": "boss_hp_set", "hp": 1},
                       {"do": "fight_boss", "until": "form", "form": 2, "timeout_ms": args.fight_ms * 3},
                       {"do": "wait", "ms": 1500},
                       {"do": "boss_bar", "label": f"ch{c}_form3"}]
