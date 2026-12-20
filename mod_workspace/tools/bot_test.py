@@ -1668,10 +1668,11 @@ def pity_ping_check(logs: dict[str, str], args: argparse.Namespace) -> list[tupl
                 want_gid = re.search(r"converted to (\d+)", rest).group(1)
                 grants = items_after_presses(text)
                 got_items = grants[0] if grants else []
-                hit = any(re.search(rf"\b{want_gid}\b", g) for g in
-                          [mm.group(1) for mm in ITEM_ADD.finditer(text)])
-                results.append((hit, f"{name}: converted item gid {want_gid} reached the player "
-                                     f"(chest items: {', '.join(got_items) or 'none'})"))
+                # Reached = the event for that gid raised the owned count (not just logged).
+                hit = any(mm.group(1) == want_gid and int(mm.group(4)) > int(mm.group(3))
+                          for mm in ITEM_ADD.finditer(text))
+                results.append((hit, f"{name}: converted item gid {want_gid} reached the inventory "
+                                     f"(owned count went up; chest items: {', '.join(got_items) or 'none'})"))
     return results
 
 

@@ -29,6 +29,12 @@ int main() {
   CHECK(m.here && m.metres == 1, "close ping is 'here' (%d m)", m.metres);
   m = PlaceMarker(std::numeric_limits<float>::quiet_NaN(), 0.0f, w, h);
   CHECK(m.here, "NaN offset falls back to 'here'");
+  // Huge but finite offsets must not overflow into NaN vertices.
+  m = PlaceMarker(1e30f, -1e30f, w, h);
+  CHECK(!m.here && std::isfinite(m.x) && std::isfinite(m.y) && m.metres == 99999,
+        "huge offset: (%.1f, %.1f) %d m", m.x, m.y, m.metres);
+  m = PlaceMarker(std::numeric_limits<float>::infinity(), 0.0f, w, h);
+  CHECK(m.here, "infinite offset falls back to 'here'");
   // Straight right / left / up / down land on the ellipse's axes.
   m = PlaceMarker(800.0f, 0.0f, w, h);
   CHECK(!m.here && std::fabs(m.x - (w * 0.5f + w * kRingX)) < 0.5f && std::fabs(m.y - h * 0.5f) < 0.5f,

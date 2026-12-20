@@ -25,9 +25,11 @@ struct Marker {
 // dx, dy: ping position minus local player position (world units, y grows downwards).
 inline Marker PlaceMarker(float dx, float dy, float screen_w, float screen_h) {
   Marker m;
-  const float dist = std::sqrt(dx * dx + dy * dy);
-  m.metres = static_cast<int>(std::lround(dist / kPixelsPerMetre));
-  if (!(dist >= kHereRadius)) {  // also catches NaN
+  const float dist = std::hypot(dx, dy);  // no overflow for large offsets
+  if (std::isfinite(dist)) {
+    m.metres = static_cast<int>(std::min(dist / kPixelsPerMetre, 99999.0f) + 0.5f);
+  }
+  if (!std::isfinite(dist) || dist < kHereRadius) {  // also catches NaN
     m.here = true;
     m.x = screen_w * 0.5f;
     m.y = screen_h * 0.5f;

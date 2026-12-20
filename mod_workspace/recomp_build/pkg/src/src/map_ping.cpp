@@ -34,6 +34,7 @@ constexpr uint8_t kPktMapPing = 8;  // extras sideband packet type
 constexpr double kShowSeconds = 8.0;
 constexpr double kFadeSeconds = 2.0;
 constexpr auto kSendGap = std::chrono::milliseconds(1000);
+constexpr float kMaxCoord = 1.0e6f;  // castle maps are a few thousand units; anything past this is junk
 
 #pragma pack(push, 1)
 struct MapPingPacket {
@@ -56,6 +57,7 @@ struct Ping {
   float x = 0.0f, y = 0.0f;
   int chapter = 0;
   int kind = 0;
+  uint32_t seq = 0;
   Clock::time_point at{};
 };
 
@@ -134,7 +136,7 @@ bool SendPing() {
     const std::string n = LocalName();
     std::memcpy(pkt.player_name, n.data(), std::min(n.size(), sizeof(pkt.player_name) - 1));
     // Your own ping shows too, so you see what the party sees.
-    StoreLocked(s, Ping{0u, n, pkt.x, pkt.y, pkt.chapter, pkt.kind, now});
+    StoreLocked(s, Ping{0u, n, pkt.x, pkt.y, pkt.chapter, pkt.kind, pkt.seq, now});
   }
   if (harmony::netplay::online::Connected()) {
     harmony::extras::BroadcastExtrasPacket(&pkt, sizeof(pkt));
@@ -158,17 +160,30 @@ void OnNetPacket(uint32_t from_vip, const uint8_t* data, size_t len) {
   MapPingPacket pkt{};
   std::memcpy(&pkt, data, sizeof(pkt));
   pkt.player_name[sizeof(pkt.player_name) - 1] = '\0';
-  if (!std::isfinite(pkt.x) || !std::isfinite(pkt.y)) return;
+  if (!std::isfinite(pkt.x) || !std::isfinite(pkt.y) || std::fabs(pkt.x) > kMaxCoord ||
+      std::fabs(pkt.y) > kMaxCoord) {
+    return;
+  }
+  // Only pings from our own party: once we are in a session the sender must be in the same one.
   const uint64_t my_session = harmony::netplay::sessions::CurrentSessionId();
-  if (my_session != 0u && pkt.session_id != 0u && pkt.session_id != my_session) return;
+  if (my_session != 0u && pkt.session_id != my_session) return;
   const std::string name = pkt.player_name[0] ? std::string(pkt.player_name) : "Teammate";
   REXLOG_INFO("[ping] received from {} ({:08X}) {} at ({:.0f}, {:.0f}) ch {}", name, from_vip,
               pkt.kind ? "help" : "here", pkt.x, pkt.y, pkt.chapter);
   if (!Enabled()) return;
   auto& s = St();
   std::lock_guard lock(s.mutex);
-  StoreLocked(s, Ping{from_vip ? from_vip : 1u, name, pkt.x, pkt.y, pkt.chapter, pkt.kind,
-                      Clock::now()});
+  const uint32_t from = from_vip ? from_vip : 1u;
+  // UDP can reorder: a ping older than (or the same as) the one still shown is dropped, so the
+  // marker never jumps back or restarts its timer. Expired markers are gone, so a sender whose
+  // counter restarted (new game) is accepted again after 8 s at most.
+  for (const auto& p : s.pings) {
+    if (p.from == from && pkt.seq <= p.seq &&
+        std::chrono::duration<double>(Clock::now() - p.at).count() <= kShowSeconds) {
+      return;
+    }
+  }
+  StoreLocked(s, Ping{from, name, pkt.x, pkt.y, pkt.chapter, pkt.kind, pkt.seq, Clock::now()});
 }
 
 void Draw(ImGuiIO& io) {
