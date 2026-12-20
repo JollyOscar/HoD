@@ -1658,6 +1658,30 @@ def run(args: argparse.Namespace) -> int:
             ticket.release()
 
 
+def wait_for_server(server: subprocess.Popen, server_log: Path, port: int,
+                    timeout_s: float = 60.0) -> None:
+    """Blocks until the room's server has bound its socket (it logs that line right
+    after bind). A blind sleep was not enough: with several rooms starting at once
+    Python took over 5 s to start, the bots' first HELLO hit a closed port and the
+    host stayed offline ("no answer from server")."""
+    deadline = time.monotonic() + timeout_s
+    started = time.monotonic()
+    while time.monotonic() < deadline:
+        if server.poll() is not None:
+            raise SystemExit(f"[ERROR] room server exited (code {server.returncode}); see {server_log}")
+        try:
+            if "bot test server on" in server_log.read_text(encoding="utf-8", errors="replace"):
+                waited = time.monotonic() - started
+                if waited > 2.0:
+                    print(f"  room server took {waited:.1f} s to start listening on {port}")
+                return
+        except OSError:
+            pass
+        time.sleep(0.1)
+    subprocess.run(["taskkill", "/PID", str(server.pid), "/T", "/F"], capture_output=True)
+    raise SystemExit(f"[ERROR] room server did not start listening on {port} within {timeout_s:.0f} s")
+
+
 def run_admitted(args: argparse.Namespace, scen: "Scenario", n: int, exe: Path, others: int) -> int:
     server_port, lobby_base, claim = pick_ports(args, n)
     slow = args.slow if args.slow > 0 else (1.0 if others == 0 else 1.5)
@@ -1697,7 +1721,7 @@ def run_admitted(args: argparse.Namespace, scen: "Scenario", n: int, exe: Path, 
     entries.append({"kind": "server", "pid": server.pid, "port": server_port,
                     "lobby_port_base": lobby_base})
     record_running(entries)
-    time.sleep(1.0)
+    wait_for_server(server, server_log, server_port)
 
     procs: dict[str, subprocess.Popen] = {}
     try:
