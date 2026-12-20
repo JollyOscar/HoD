@@ -1,9 +1,9 @@
 // Party-size boss scaling (v3.2.1): the pure math (no engine, no globals), so it can be tested
 // offline (tools/tests/party_scale_core_test.cpp) and used by the enemy update hook.
 //
-// Vanilla HoD gives a boss the same HP whether 1 or 6 players fight it (EnemyParam.dat and the
-// chapter difficulty table have no player-count factor; the bots see the vanilla max HP with 2 and
-// 3 players), so a full party melts bosses. Co-op games usually add boss HP per extra player and
+// Vanilla HoD already raises a boss's HP in co-op (Ch1 Gergoth: record 1200, 1680 with 2 players,
+// x1.4; same x1.4 on every chapter's boss in the boss_hp_bar bot runs), but a full party still
+// beats bosses far faster than a small one. Co-op games usually add boss HP per extra player and
 // leave damage alone (Diablo II adds +50% monster HP per player, Diablo III dropped its co-op
 // damage boost in patch 1.0.4 and kept HP scaling). This mod keeps it gentle and optional:
 //   Off (default)  x1.00 at any party size (vanilla)
