@@ -444,7 +444,12 @@ void Tick() {
   std::lock_guard lock(s.mutex);
   auto now = Clock::now();
   if (now >= s.next_ping) {
-    s.next_ping = now + kPingInterval;
+    // Test bed only: until the server has answered, say HELLO every 500 ms. The
+    // bots' private server can still be starting when a bot boots, and a single
+    // lost HELLO would otherwise leave Start() waiting for the 10 s keepalive.
+    s.next_ping = now + ((harmony::testbot::Active() && s.vip == 0)
+                             ? std::chrono::duration_cast<Clock::duration>(std::chrono::milliseconds(500))
+                             : std::chrono::duration_cast<Clock::duration>(kPingInterval));
     // HELLO doubles as keepalive: it also refreshes our public address if the
     // router changed the port.
     SendHello();
@@ -536,7 +541,10 @@ bool Start(const Config& config, std::string* error) {
   s.running = true;
   s.thread = std::thread(Loop);
   std::unique_lock lock(s.mutex);
-  if (!s.cv.wait_for(lock, std::chrono::seconds(3), [&] { return s.vip != 0; })) {
+  // Test bed: several rooms can start at once on one loaded PC, so allow the
+  // private server more time to come up (HELLO is re-sent every 500 ms meanwhile).
+  const auto answer_wait = std::chrono::seconds(harmony::testbot::Active() ? 20 : 3);
+  if (!s.cv.wait_for(lock, answer_wait, [&] { return s.vip != 0; })) {
     if (error) *error = "no answer from server " + udp::ToString(s.server);
     lock.unlock();
     Stop();
