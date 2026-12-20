@@ -18,6 +18,9 @@ namespace harmony::boss_hud {
 // `name` is its EnemyParam codename. Cheap; does nothing outside a stage.
 void OnEnemyUpdate(uint8_t* base, uint32_t obj, const std::string& name);
 
+// True when `name` (EnemyParam codename) is one of chapter `chapter`'s boss forms (1..11).
+bool IsBossForm(int chapter, const std::string& name);
+
 // True while enemy updates are wanted (in a stage with the bar enabled or the test driver on).
 bool Wanted();
 

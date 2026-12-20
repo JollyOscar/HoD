@@ -19,6 +19,7 @@
 #include "ui_layout.h"
 #include "damage_meter.h"
 #include "endless_core.h"
+#include "party_scale.h"
 #include "run_stats.h"
 #include "stage_flow.h"
 #include "testbot.h"
@@ -191,18 +192,21 @@ void SetScaling(int wave, int chapter, int tier, int start_tier) {
 }
 
 int Wave() { return g_wave.load(std::memory_order_relaxed); }
-bool HpTracking() { return Wave() > 0 || g_any_scaled.load(std::memory_order_relaxed); }
+bool HpTracking() {
+  return Wave() > 0 || g_any_scaled.load(std::memory_order_relaxed) ||
+         harmony::party_scale::BossMult() != 1.0f;
+}
 float EnemyHpMult() { return g_hp.load(std::memory_order_relaxed); }
 float EnemyAtkMult() { return g_atk.load(std::memory_order_relaxed); }
 float EnemySpeedMult() { return g_speed.load(std::memory_order_relaxed); }
 
-void OnEnemyUpdate(uint8_t* base, uint32_t obj) {
-  const float target = EnemyHpMult();
+void OnEnemyUpdate(uint8_t* base, uint32_t obj, float extra) {
+  const float target = EnemyHpMult() * extra;
   auto& s = S();
   std::lock_guard lock(s.mutex);
   auto it = s.hp.find(obj);
   if (it == s.hp.end()) {
-    // Endless off and never scaled: nothing to keep track of.
+    // Endless off, not a scaled boss and never scaled: nothing to keep track of.
     if (target == 1.0f) return;
     // Never cleared while a run can scale: forgetting a scaled enemy would scale it again.
     // Entries of dead objects are harmless (a reused address shows a different max HP).
@@ -219,8 +223,8 @@ void OnEnemyUpdate(uint8_t* base, uint32_t obj) {
       static int logged = 0;
       if (logged < 30) {
         ++logged;
-        REXLOG_INFO("[test] endless scaled enemy {:#x}: {:.0f}/{:.0f} (base max {:.0f}, x{:.2f})", obj, hp,
-                    max_hp, it->second.base_max, target);
+        REXLOG_INFO("[test] endless scaled enemy {:#x}: {:.0f}/{:.0f} (base max {:.0f}, x{:.2f}, party x{:.2f})",
+                    obj, hp, max_hp, it->second.base_max, target, extra);
       }
     }
   }
@@ -238,8 +242,8 @@ void OnRunStarted() {
   std::lock_guard lock(s.mutex);
   s.run_active = true;
   s.ending = false;
-  if (Wave() <= 1) {
-    s.hp.clear();  // nothing is scaled at wave 1
+  if (Wave() <= 1 && harmony::party_scale::BossMult() == 1.0f) {
+    s.hp.clear();  // nothing is scaled at wave 1 (unless party-size boss scaling is on)
     g_any_scaled.store(false, std::memory_order_relaxed);
   }
   s.stage.clear();
@@ -257,9 +261,11 @@ void OnStageStarted() {
   // this event, so clearing here scaled them twice (bot run 2026-12-20: wave 2 Gergoth 2222, not
   // 1932). A reused object address is recognised by its max HP instead (core::Rescale).
   s.stage_started = Clock::now();
-  if (Wave() == 0) {
-    // No run: this stage's enemies were never scaled; entries left by a run that ended (dead or
-    // unloaded enemies) only cost a lookup per enemy update.
+  if (Wave() == 0 && harmony::party_scale::BossMult() == 1.0f) {
+    // No run and no party boss scaling: this stage's enemies were never scaled; entries left by a
+    // run that ended (dead or unloaded enemies) only cost a lookup per enemy update. With party
+    // scaling on, the boss may already be scaled while the stage loads: forgetting it would scale it
+    // twice.
     s.hp.clear();
     g_any_scaled.store(false, std::memory_order_relaxed);
   }

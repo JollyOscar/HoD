@@ -27,6 +27,7 @@
 #include "mod_tiers.h"
 #include "enemy_speed.h"
 #include "boss_hud.h"
+#include "party_scale.h"
 #include "damage_meter.h"
 #include "map_ping.h"
 #include "teammates.h"
@@ -521,6 +522,10 @@ bool RunStep(size_t index, const Step& step) {
                                       Arg<bool>(a, "follow", false));
     TEST_LOG("dump_enemies armed {} t={}", Arg<std::string>(a, "label", ""), WallMs());
     return SleepMs(300);
+  }
+  if (act == "party_scale") {
+    TEST_LOG("party_scale {}: {}", Arg<std::string>(a, "label", ""), harmony::party_scale::DescribeForTest());
+    return true;
   }
   if (act == "boss_bar") {
     TEST_LOG("boss_bar {}: {}", Arg<std::string>(a, "label", ""), harmony::boss_hud::DescribeForTest());

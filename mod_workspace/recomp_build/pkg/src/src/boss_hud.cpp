@@ -420,4 +420,6 @@ std::string DescribeForTest() {
                      b.e.hp, b.e.max_hp, b.visible, s.px, s.py, top);
 }
 
+bool IsBossForm(int chapter, const std::string& name) { return FormIndex(chapter, name) >= 0; }
+
 }  // namespace harmony::boss_hud
