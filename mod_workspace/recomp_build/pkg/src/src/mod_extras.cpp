@@ -67,6 +67,9 @@ extern "C" REX_FUNC(__imp__sub_82224DD0);  // ValidateCharacterLoadout(save_buf,
 extern "C" REX_FUNC(__imp__sub_8244ECE0);  // SetSkeletonState(game_player, is_skeleton)
 extern "C" REX_FUNC(__imp__sub_8244E608);  // ReviveFromSkeletonEffect(game_player)
 extern "C" REX_FUNC(__imp__sub_8244E268);  // ModifyHP(game_player, f1=delta_hp)
+extern "C" REX_FUNC(__imp__sub_82224B48);  // SaveAddItemCount(save_buf, gid, delta) (clamps 0..max)
+extern "C" REX_FUNC(__imp__sub_823C9C98);  // GetItemPrice(gid): buy price, gold bag value for gold
+extern "C" REX_FUNC(__imp__sub_82227480);  // UnlockAward(id): the shop calls it with 10 at >= 1,000,000 G
 
 namespace harmony::extras {
 namespace {
@@ -89,6 +92,24 @@ constexpr uint32_t kSaveCharIdOff = 4033u;          // SaveManager + 4033 (u8, 1
 constexpr uint32_t kSaveColorSlotOff = 4034u;       // SaveManager + 4034 (u8, 0..7)
 constexpr uint32_t kSaveCharColorBaseOff = 17120u;  // SaveManager + 17120 + char_id (u8, 0..7)
 constexpr uint32_t kItemBoundsTableAddr = 0x821D4878u;
+constexpr uint32_t kSaveGoldOff = 13452u;           // SaveManager + 13452 (u32 BE gold, max 99,999,999)
+constexpr uint32_t kGoldMax = 99999999u;
+
+// ---- Sell Extras ------------------------------------------------------------------
+// Only these item categories are ever sold (FromGlobalItemId types): 3 Weapon, 4 Armor /
+// Accessory, 13 Consumable. Never touched: 5 Subweapon, 6 Soul, 7 Dark Magic, 8 Spell,
+// 9 Glyph, 10 Spirit, 11 Beast, 12 Martial Art, gold and the unknown categories 14/15.
+constexpr int kSellKeepMin = 2;
+inline bool IsSellableCategory(int item_type) {
+  return item_type == 3 || item_type == 4 || item_type == 13;
+}
+struct SellLine {
+  uint32_t gid = 0;
+  int owned = 0;
+  int keep = 0;
+  int sell = 0;
+  uint32_t unit_gold = 0;  // vanilla shop sell price: buy price / 4 (sub_82438A78)
+};
 
 // Verified TU2 item category lower bounds (fallback before guest memory is active).
 constexpr std::array<uint32_t, 17> kFallbackBounds = {
@@ -570,6 +591,18 @@ struct ExtrasState {
   std::string loadout_status;
   // Queued game-thread validation for Loadout Apply
   int pending_validate_char_id = 0;
+
+  // Sell Extras: sells weapons, armor and consumables down to `sell_keep` copies each.
+  // The plan is built and the sale run on the game thread (OnMainLoopTick); the UI only shows them.
+  int sell_keep = 2;                    // never below kSellKeepMin
+  bool sell_scan_requested = false;     // UI wants a fresh plan
+  bool sell_requested = false;          // UI confirmed the sale
+  std::vector<SellLine> sell_plan;      // latest plan (game thread)
+  bool sell_plan_valid = false;
+  std::string sell_status;
+  // Bot test bed only: seed the inventory first, and count finished sales.
+  bool sell_test_seed = false;
+  uint32_t sell_done_seq = 0;
 
   // #5 Custom Character Color Palettes (index 1..11)
   std::array<PaletteSpec, kCharCount + 1> palettes;
@@ -2655,6 +2688,167 @@ void OnLocalPlayerTick(PPCContext& ctx, uint8_t* base, uint32_t game_player, uin
   }
 }
 
+// ---- Sell Extras (game thread only: calls guest functions) ----------------------
+// Sells the same way the vanilla shop's Sell does (sub_82438A78): the item count in the save
+// goes down through sub_82224B48 and gold goes up by buy price / 4 per item, capped at
+// 99,999,999. Runs only in menus / the lobby, where the save is the only copy of the
+// inventory (in a stage the player also holds a runtime copy at player +2508).
+
+uint32_t ReadGold() {
+  auto* mem = REX_KERNEL_MEMORY();
+  const auto* p = mem ? mem->TranslateVirtual<const uint8_t*>(kSaveManagerAddr + kSaveGoldOff) : nullptr;
+  return p ? rex::memory::load_and_swap<uint32_t>(p) : 0u;
+}
+
+int32_t GuestItemPrice(PPCContext& ctx, uint8_t* base, uint32_t gid) {
+  const PPCContext saved = ctx;
+  ctx.r3.u64 = gid;
+  __imp__sub_823C9C98(ctx, base);
+  const int32_t price = ctx.r3.s32;
+  ctx = saved;
+  return price;
+}
+
+void GuestAddSaveItem(PPCContext& ctx, uint8_t* base, uint32_t gid, int delta) {
+  const PPCContext saved = ctx;
+  ctx.r3.u64 = kSaveManagerAddr + kSaveBufOff;
+  ctx.r4.u64 = gid;
+  ctx.r5.u64 = static_cast<uint64_t>(static_cast<int64_t>(delta));
+  __imp__sub_82224B48(ctx, base);
+  ctx = saved;
+}
+
+// Copies to keep of each item: at least keep_min, and never fewer than the characters that
+// have it equipped, or than a character's consumable-slot quantity.
+std::vector<SellLine> BuildSellPlan(PPCContext& ctx, uint8_t* base, int keep_min) {
+  std::vector<SellLine> plan;
+  auto* mem = REX_KERNEL_MEMORY();
+  if (!mem) return plan;
+  std::vector<int> must_keep(8331, 0);
+  for (int cid = 1; cid <= kCharCount; ++cid) {
+    const uint32_t base_off = kSaveEquipBaseOff + static_cast<uint32_t>(cid - 1) * 60u;
+    for (uint32_t s = 0; s < 15; ++s) {
+      const auto* sp = mem->TranslateVirtual<const uint8_t*>(kSaveManagerAddr + base_off + s * 4u);
+      const uint32_t gid = sp ? rex::memory::load_and_swap<uint32_t>(sp) : 0u;
+      if (gid == 0u || gid >= 8331u) continue;
+      int need = 1;
+      if (s == 14) {
+        if (const auto* qp = mem->TranslateVirtual<const uint8_t*>(
+                kSaveManagerAddr + kSaveSlot14QtyOff + static_cast<uint32_t>(cid - 1))) {
+          need = std::max<int>(1, *qp);
+        }
+      }
+      must_keep[gid] += need;
+    }
+  }
+  const auto b = ReadCategoryBounds();
+  for (int t = 0; t < 16; ++t) {
+    if (!IsSellableCategory(t)) continue;
+    for (uint32_t gid = b[static_cast<size_t>(t)];
+         gid < b[static_cast<size_t>(t + 1)] && gid < 8331u; ++gid) {
+      const int owned = ReadOwnedCountByGid(gid);
+      const int keep = std::max(keep_min, must_keep[gid]);
+      if (owned <= keep) continue;
+      const int32_t price = GuestItemPrice(ctx, base, gid);
+      if (price <= 0) continue;  // not sellable in the vanilla shop either
+      const uint32_t unit = static_cast<uint32_t>(price) >> 2;
+      if (unit == 0u) continue;
+      plan.push_back({gid, owned, keep, owned - keep, unit});
+    }
+  }
+  return plan;
+}
+
+// Bot test bed only: gives 9 of one sellable item of each category and of protected ones.
+void SeedSellTestInventory(PPCContext& ctx, uint8_t* base) {
+  const auto b = ReadCategoryBounds();
+  for (int t : {3, 4, 13, 5, 6, 8, 12}) {
+    for (uint32_t gid = b[static_cast<size_t>(t)];
+         gid < b[static_cast<size_t>(t + 1)] && gid < 8331u; ++gid) {
+      if (IsSellableCategory(t) && GuestItemPrice(ctx, base, gid) < 4) continue;
+      if (!IsSellableCategory(t) && gid == b[static_cast<size_t>(t)]) continue;  // skip id 0
+      GuestAddSaveItem(ctx, base, gid, 9);
+      REXLOG_INFO("[test] sell seed gid {} type {} owned {}", gid, t, ReadOwnedCountByGid(gid));
+      break;
+    }
+  }
+}
+
+void RunSellExtras(PPCContext& ctx, uint8_t* base, int keep_min, bool test_mode) {
+  std::string status;
+  if (!harmony::stage_flow::IsInMenusOrLobby() || harmony::stage_flow::IsInStage()) {
+    status = "Sell Extras only works in the lobby or menus, not in a stage.";
+  } else {
+    if (test_mode) SeedSellTestInventory(ctx, base);
+    std::vector<int> before(8331, 0);
+    const bool verify = test_mode || harmony::testbot::Active();
+    if (verify) for (uint32_t g = 1; g < 8331u; ++g) before[g] = ReadOwnedCountByGid(g);
+    const uint32_t gold_before = ReadGold();
+
+    const auto plan = BuildSellPlan(ctx, base, keep_min);
+    uint64_t gained = 0;
+    int pieces = 0;
+    for (const auto& line : plan) {
+      const int had = ReadOwnedCountByGid(line.gid);
+      GuestAddSaveItem(ctx, base, line.gid, -line.sell);
+      const int now = ReadOwnedCountByGid(line.gid);
+      const int sold = std::max(0, had - now);
+      pieces += sold;
+      gained += static_cast<uint64_t>(line.unit_gold) * static_cast<uint64_t>(sold);
+      REXLOG_INFO("[extras] Sell Extras: gid {} {} -> {} (+{} G each)", line.gid, had, now,
+                  line.unit_gold);
+    }
+    const uint64_t gold_after64 = std::min<uint64_t>(kGoldMax, uint64_t{gold_before} + gained);
+    const uint32_t gold_after = static_cast<uint32_t>(gold_after64);
+    if (gained > 0u) {
+      if (auto* mem = REX_KERNEL_MEMORY()) {
+        if (auto* gp = mem->TranslateVirtual<uint8_t*>(kSaveManagerAddr + kSaveGoldOff)) {
+          rex::memory::store_and_swap<uint32_t>(gp, gold_after);
+        }
+      }
+      if (gold_after >= 1000000u) {
+        const PPCContext saved = ctx;
+        ctx.r3.u64 = 10;
+        __imp__sub_82227480(ctx, base);
+        ctx = saved;
+      }
+    }
+    REXLOG_INFO("[extras] Sell Extras: sold {} item(s) of {} kind(s) for {} G (gold {} -> {}), keep {}",
+                pieces, plan.size(), gained, gold_before, gold_after, keep_min);
+    status = pieces > 0 ? "Sold " + std::to_string(pieces) + " item(s) for " +
+                              std::to_string(gold_after - gold_before) + " G."
+                        : "Nothing to sell: you have no more than " + std::to_string(keep_min) +
+                              " of any sellable item.";
+
+    if (verify) {
+      int changed = 0, bad = 0;
+      const auto bnd = ReadCategoryBounds();
+      for (uint32_t g = 1; g < 8331u; ++g) {
+        const int now = ReadOwnedCountByGid(g);
+        if (now == before[g]) continue;
+        ++changed;
+        int t = 0;
+        while (t < 16 && g >= bnd[static_cast<size_t>(t + 1)]) ++t;
+        const bool ok = IsSellableCategory(t) && now >= keep_min && now < before[g];
+        if (!ok) ++bad;
+        REXLOG_INFO("[test] sell changed gid {} type {} {} -> {} {}", g, t, before[g], now,
+                    ok ? "ok" : "BAD");
+      }
+      int over = 0;  // sellable items still above keep without a reason (equipped)
+      for (const auto& line : BuildSellPlan(ctx, base, keep_min)) over += line.sell;
+      REXLOG_INFO("[test] sell result changed={} bad={} left_over={} gold {} -> {} expected {}",
+                  changed, bad, over, gold_before, ReadGold(),
+                  std::min<uint64_t>(kGoldMax, uint64_t{gold_before} + gained));
+    }
+  }
+  if (!status.empty()) harmony::notice::Post(status, 4.0);
+  std::lock_guard lock(E().mutex);
+  E().sell_status = status;
+  E().sell_plan_valid = false;
+  E().sell_scan_requested = true;
+  ++E().sell_done_seq;
+}
+
 // ---- Main Loop Heartbeat (called every frame in BOTH menus & stages) -----------
 
 void OnMainLoopTick(PPCContext& ctx, uint8_t* base) {
@@ -2694,6 +2888,27 @@ void OnMainLoopTick(PPCContext& ctx, uint8_t* base) {
       advance_ch = E().rush.current_ch;
       advance_hard = (E().rush.tier_mode > 0);
     }
+  }
+
+  bool do_sell = false, do_scan = false, sell_seed = false;
+  int sell_keep = kSellKeepMin;
+  {
+    std::lock_guard lock(E().mutex);
+    do_sell = E().sell_requested;
+    do_scan = E().sell_scan_requested;
+    sell_seed = E().sell_test_seed;
+    sell_keep = std::max(kSellKeepMin, E().sell_keep);
+    E().sell_requested = false;
+    E().sell_scan_requested = false;
+    E().sell_test_seed = false;
+  }
+  if (do_sell) {
+    RunSellExtras(ctx, base, sell_keep, sell_seed);
+  } else if (do_scan) {
+    auto plan = BuildSellPlan(ctx, base, sell_keep);
+    std::lock_guard lock(E().mutex);
+    E().sell_plan = std::move(plan);
+    E().sell_plan_valid = true;
   }
 
   if (validate_cid > 0) {
@@ -3445,6 +3660,95 @@ void BuildsTab::Draw() {
     ImGui::EndTabItem();
   }
 
+  // ---- Sub-Tab: Sell Extras (sell duplicates, keep at least 2 of each) ----
+  if (ImGui::BeginTabItem("Sell Extras")) {
+    std::lock_guard lock(E().mutex);
+    static bool armed = false;
+    const bool allowed = harmony::stage_flow::IsInMenusOrLobby() && !harmony::stage_flow::IsInStage();
+    E().sell_scan_requested = true;  // keep the preview fresh while this tab is open
+
+    ImGui::TextWrapped(
+        "Sells your extra weapons, armor, accessories and consumables at the shop's sell price, "
+        "keeping at least the number below of each item. Subweapons, spells, souls, glyphs, dark "
+        "magic, spirits, beasts and martial arts are never sold. Items your characters have "
+        "equipped are always kept.");
+    ImGui::SetNextItemWidth(120.0f);
+    if (ImGui::SliderInt("Keep at least##sell_keep", &E().sell_keep, kSellKeepMin, 9)) {
+      E().sell_keep = std::clamp(E().sell_keep, kSellKeepMin, 9);
+      armed = false;
+    }
+
+    uint64_t total_gold = 0;
+    int total_items = 0;
+    for (const auto& l : E().sell_plan) {
+      total_gold += static_cast<uint64_t>(l.unit_gold) * static_cast<uint64_t>(l.sell);
+      total_items += l.sell;
+    }
+
+    if (!allowed) {
+      ImGui::TextColored(ImVec4(1.0f, 0.78f, 0.35f, 1.0f),
+                         "Selling only works in the lobby or menus (not in a stage).");
+    } else {
+      ImGui::TextDisabled("Close the in-game Shop screen first so it doesn't show old counts.");
+    }
+    if (!E().sell_status.empty()) {
+      ImGui::TextColored(ImVec4(0.55f, 0.95f, 0.65f, 1.0f), "%s", E().sell_status.c_str());
+    }
+
+    const bool can_sell = allowed && E().sell_plan_valid && total_items > 0;
+    if (!can_sell) {
+      armed = false;
+      ImGui::BeginDisabled();
+    }
+    if (!armed) {
+      const std::string lbl = "Sell " + std::to_string(total_items) + " item(s) for " +
+                              std::to_string(total_gold) + " G##sell_go";
+      if (ImGui::Button(lbl.c_str())) armed = true;
+    } else {
+      ImGui::TextColored(ImVec4(1.0f, 0.55f, 0.45f, 1.0f), "Sell %d item(s) for %llu G?",
+                         total_items, static_cast<unsigned long long>(total_gold));
+      ImGui::SameLine();
+      if (ImGui::Button("Yes, sell##sell_yes")) {
+        E().sell_requested = true;
+        E().sell_status = "Selling...";
+        armed = false;
+      }
+      ImGui::SameLine();
+      if (ImGui::Button("Cancel##sell_no")) armed = false;
+    }
+    if (!can_sell) ImGui::EndDisabled();
+
+    if (ImGui::BeginTable("##sell_plan", 4,
+                          ImGuiTableFlags_RowBg | ImGuiTableFlags_BordersInnerH |
+                              ImGuiTableFlags_ScrollY,
+                          ImVec2(0.0f, 300.0f))) {
+      ImGui::TableSetupColumn("Item");
+      ImGui::TableSetupColumn("Owned", ImGuiTableColumnFlags_WidthFixed, 60.0f);
+      ImGui::TableSetupColumn("Sell", ImGuiTableColumnFlags_WidthFixed, 50.0f);
+      ImGui::TableSetupColumn("Gold", ImGuiTableColumnFlags_WidthFixed, 90.0f);
+      ImGui::TableHeadersRow();
+      for (const auto& l : E().sell_plan) {
+        ImGui::TableNextRow();
+        ImGui::TableNextColumn();
+        const std::string nm = LookupItemNameByGidLocked(E(), l.gid);
+        ImGui::TextUnformatted(nm.c_str());
+        ImGui::TableNextColumn();
+        ImGui::Text("%d", l.owned);
+        ImGui::TableNextColumn();
+        ImGui::Text("%d", l.sell);
+        ImGui::TableNextColumn();
+        ImGui::Text("%llu", static_cast<unsigned long long>(l.unit_gold) * l.sell);
+      }
+      if (E().sell_plan.empty()) {
+        ImGui::TableNextRow();
+        ImGui::TableNextColumn();
+        ImGui::TextDisabled(E().sell_plan_valid ? "Nothing to sell." : "Reading inventory...");
+      }
+      ImGui::EndTable();
+    }
+    ImGui::EndTabItem();
+  }
+
   // ---- Sub-Tab B: Custom Character Color Palettes (#5) ----
   if (ImGui::BeginTabItem("Color Palettes (P2P)")) {
     bool should_bcast = false;
@@ -4126,6 +4430,19 @@ bool TestStartBossRush(int start_ch, int end_ch, int tier_mode) {
 uint32_t TestLocalPlayer() { return g_test_local_player.load(std::memory_order_relaxed); }
 
 int TestOwnedCount(uint32_t global_item_id) { return ReadOwnedCountByGid(global_item_id); }
+
+uint32_t TestSellExtras(int keep, bool seed) {
+  std::lock_guard lock(E().mutex);
+  E().sell_keep = std::clamp(keep, kSellKeepMin, 9);
+  E().sell_test_seed = seed;
+  E().sell_requested = true;
+  return E().sell_done_seq;
+}
+
+uint32_t TestSellDoneSeq() {
+  std::lock_guard lock(E().mutex);
+  return E().sell_done_seq;
+}
 
 std::string TestDescribeItem(uint32_t global_item_id) {
   const auto [itype, iid] = FromGlobalItemId(global_item_id);
