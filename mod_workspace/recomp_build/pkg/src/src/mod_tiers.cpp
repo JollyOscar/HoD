@@ -48,6 +48,9 @@
 #include "netplay/online.h"
 #include "netplay/sessions.h"
 #include "notice.h"
+#include "pity.h"
+#include "pity_core.h"
+#include "stage_flow.h"
 #include "run_stats.h"
 
 using rex::X_STATUS;
@@ -184,6 +187,7 @@ struct State {
   int chest_dupe_mode = 1;               // 0=Off, 1=Classic (500ms), 2=Generous (1000ms), 3=Always Share
   int boss_chest_sync_mode = 1;          // 0=Off, 1=Classic (500ms), 2=Generous (1000ms)
   int tech_fps_mode = 1;                 // 0=Off, 1=Classic 60 FPS Feel, 2=30 FPS Glitch Feel
+  int pity_mode = harmony::pity::kDefaultMode;  // 0=Off, 1=Gentle, 2=Strong
 
   bool hard_unlocked_in_save = false;
   bool hard_ch6_cleared = false;
@@ -281,6 +285,7 @@ void SaveProgressLocked(const State& s) {
   out << "chest_dupe_mode = " << s.chest_dupe_mode << "\n";
   out << "boss_chest_sync_mode = " << s.boss_chest_sync_mode << "\n";
   out << "tech_fps_mode = " << s.tech_fps_mode << "\n";
+  out << "pity_mode = " << s.pity_mode << "\n";
   out << "hard_ch6_cleared = " << (s.hard_ch6_cleared ? "true" : "false") << "\n";
   out << "hardplus_ch6_cleared = " << (s.hardplus_ch6_cleared ? "true" : "false") << "\n";
   out << "hardplus_ch11_cleared = " << (s.hardplus_ch11_cleared ? "true" : "false") << "\n";
@@ -378,6 +383,9 @@ void LoadProgressLocked(State& s) {
     }
     if (auto v = tbl["tech_fps_mode"].value<int64_t>()) {
       s.tech_fps_mode = static_cast<int>(std::clamp<int64_t>(*v, 0, 2));
+    }
+    if (auto v = tbl["pity_mode"].value<int64_t>()) {
+      s.pity_mode = static_cast<int>(std::clamp<int64_t>(*v, 0, harmony::pity::kModeCount - 1));
     }
     if (auto v = tbl["hard_ch6_cleared"].value<bool>()) s.hard_ch6_cleared = *v;
     if (auto v = tbl["hardplus_ch6_cleared"].value<bool>()) s.hardplus_ch6_cleared = *v;
@@ -1087,6 +1095,7 @@ ModSettings LocalSettingsLocked(const State& s) {
   out.boss_chest_sync_mode = s.boss_chest_sync_mode;
   out.tech_fps_mode = s.tech_fps_mode;
   out.free_play = s.free_play_unlock_all;
+  out.pity_mode = s.pity_mode;
   return out;
 }
 
@@ -1111,7 +1120,7 @@ bool SettingsEqual(const ModSettings& a, const ModSettings& b) {
          a.infinite_mana == b.infinite_mana && a.god_mode == b.god_mode &&
          a.chest_dupe_mode == b.chest_dupe_mode &&
          a.boss_chest_sync_mode == b.boss_chest_sync_mode && a.tech_fps_mode == b.tech_fps_mode &&
-         a.free_play == b.free_play;
+         a.free_play == b.free_play && a.pity_mode == b.pity_mode;
 }
 
 const char* ChestDupeLabel(int mode) {
@@ -1216,6 +1225,11 @@ std::string FormatQolSummary(const ModSettings& ms) {
   if (ms.god_mode) {
     out += " | GOD";
   }
+  if (ms.pity_mode == 1) {
+    out += " | Pity";
+  } else if (ms.pity_mode == 2) {
+    out += " | Pity+";
+  }
   return out;
 }
 }  // namespace
@@ -1243,7 +1257,7 @@ std::vector<uint8_t> EncodeLocalModSettings() {
   if (ms.jonathan_mastery_boost) flags |= 0x80u;
   return {
       static_cast<uint8_t>(ms.tier),
-      8u,  // wire version 8: v7 + [20] bit0 Free Play
+      9u,  // wire version 9: v8 + [21] pity protection mode
       static_cast<uint8_t>(std::clamp(ms.mastery_exp_mult, 1, 10)),
       static_cast<uint8_t>(std::clamp(ms.charlotte_absorb_mult, 1, 10)),
       static_cast<uint8_t>(std::clamp(ms.charlotte_absorb_copies, 1, 9)),
@@ -1263,6 +1277,7 @@ std::vector<uint8_t> EncodeLocalModSettings() {
       static_cast<uint8_t>(std::clamp(ms.skeleton_revive_seconds, 10, 180)),
       static_cast<uint8_t>(std::clamp(ms.bonus_water_of_life, 0, 3)),
       static_cast<uint8_t>(ms.free_play ? 1u : 0u),
+      static_cast<uint8_t>(std::clamp(ms.pity_mode, 0, harmony::pity::kModeCount - 1)),
   };
 }
 
@@ -1319,6 +1334,11 @@ bool DecodeModSettings(const std::vector<uint8_t>& payload, ModSettings* out) {
   ms.free_play = false;
   if (payload.size() >= 21 && payload[1] >= 8u) {
     ms.free_play = (payload[20] & 0x01u) != 0;
+  }
+  // v9: a pre-3.1 host has no pity protection.
+  ms.pity_mode = 0;
+  if (payload.size() >= 22 && payload[1] >= 9u) {
+    ms.pity_mode = std::clamp<int>(payload[21], 0, harmony::pity::kModeCount - 1);
   }
   *out = ms;
   return true;
@@ -1723,6 +1743,23 @@ void SetChestDupeMode(int mode) {
   REXLOG_INFO("[mod] Co-op Chest Dupe mode set to {} ({})", clamped, ChestDupeLabel(clamped));
 }
 
+int PityMode() {
+  std::lock_guard lock(S().mutex);
+  return S().pity_mode;
+}
+
+void SetPityMode(int mode) {
+  const int clamped = std::clamp(mode, 0, harmony::pity::kModeCount - 1);
+  {
+    std::lock_guard lock(S().mutex);
+    if (S().pity_mode == clamped) return;
+    S().pity_mode = clamped;
+    SaveProgressLocked(S());
+  }
+  REXLOG_INFO("[mod] Rare-drop pity protection set to {} ({})", clamped,
+              harmony::pity::ModeLabel(clamped));
+}
+
 int BossChestSyncMode() {
   std::lock_guard lock(S().mutex);
   return S().boss_chest_sync_mode;
@@ -1784,6 +1821,7 @@ void ResetQolDefaults() {
     S().chest_dupe_mode = 1;
     S().boss_chest_sync_mode = 1;
     S().tech_fps_mode = 1;
+    S().pity_mode = harmony::pity::kDefaultMode;
     SaveProgressLocked(S());
   }
   REXLOG_INFO(
@@ -1949,6 +1987,11 @@ int EffectiveBossChestSyncMode() {
 int EffectiveTechFpsMode() {
   std::lock_guard lock(S().mutex);
   return S().host_override.has_value() ? S().host_override->tech_fps_mode : S().tech_fps_mode;
+}
+
+int EffectivePityMode() {
+  std::lock_guard lock(S().mutex);
+  return S().host_override.has_value() ? S().host_override->pity_mode : S().pity_mode;
 }
 
 bool ShowTierHud() {
@@ -2438,6 +2481,34 @@ void ModTierTab::Draw() {
         ImGui::SetTooltip("Adds flat bonus Luck to ALL 11 characters.\n"
                           "Boosts chest drops, enemy item/soul drops, spell/glyph absorb, and crits.\n"
                           "0 = Vanilla default.");
+      }
+
+      int pity_mode = PityMode();
+      if (ImGui::SliderInt("Rare Drop Pity Protection", &pity_mode, 0,
+                           harmony::pity::kModeCount - 1, harmony::pity::ModeLabel(pity_mode))) {
+        SetPityMode(pity_mode);
+      }
+      if (ImGui::IsItemHovered()) {
+        ImGui::SetTooltip(
+            "Long dry streaks on chests eventually pay out. Every chest roll that could have\n"
+            "given a 4-star+ item (one you have fewer than 9 of) and didn't adds 1 to your\n"
+            "streak; a 4-star+ item resets it. Past half the cap, a dry roll can turn into one\n"
+            "of that chest's own 4-star+ items, with the chest's own odds between them and items\n"
+            "you don't own yet first. At the cap it always does.\n"
+            "  Off (Vanilla): chests roll exactly as the base game.\n"
+            "  Gentle [Default]: from 25 dry rolls, guaranteed by 50.\n"
+            "  Strong: from 12 dry rolls, guaranteed by 25.\n"
+            "Each player keeps their own streak per character. Host-synced.");
+      }
+      {
+        const int cap = harmony::pity::CurrentCap();
+        if (cap > 0) {
+          ImGui::TextDisabled("Your dry streak (this character): %d / %d",
+                              harmony::pity::CurrentDryStreak(), cap);
+        } else {
+          ImGui::TextDisabled("Your dry streak (this character): %d (pity off)",
+                              harmony::pity::CurrentDryStreak());
+        }
       }
 
       ImGui::Unindent(6.0f);
@@ -3280,6 +3351,11 @@ REX_HOOK_RAW(sub_823AA6D8) {
   }
   __imp__sub_823AA6D8(ctx, base);
   if (!mem || !chest) return;
+  // Rare-drop pity protection (pity.cpp): may turn a dry roll into one of this chest's 4-star+
+  // items. The roll is always the local player's (every client rolls for its own player).
+  const uint32_t rolled_gid = ctx.r3.u32;
+  const uint32_t given_gid = harmony::pity::OnChestRoll(mem, chest, rolled_gid);
+  if (given_gid != rolled_gid) ctx.r3.u64 = given_gid;
   std::vector<std::pair<uint32_t, uint32_t>> after;
   SnapshotChestWeights(mem, chest, &after);
   std::string bw, aw;

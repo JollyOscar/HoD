@@ -76,6 +76,9 @@ struct ModSettings {
   // Free Play (v8, Host-synced): the host's Free Play also unlocks every chapter / Hard mode
   // for guests, so co-op isn't held back by one player's save.
   bool free_play = false;
+
+  // Rare-drop pity protection (v9, Host-synced): 0=Off, 1=Gentle, 2=Strong (pity_core.h).
+  int pity_mode = 1;
 };
 
 // Initialize persistence from <user_data_root>/mod_progress.toml and scan
@@ -164,6 +167,8 @@ int BossChestSyncMode();
 void SetBossChestSyncMode(int mode);
 int TechFpsMode();
 void SetTechFpsMode(int mode);
+int PityMode();
+void SetPityMode(int mode);
 
 void ResetQolDefaults();
 
@@ -198,6 +203,7 @@ bool EffectiveGodMode();
 int EffectiveChestDupeMode();
 int EffectiveBossChestSyncMode();
 int EffectiveTechFpsMode();
+int EffectivePityMode();
 
 // HUD Tier Badge visibility preference (persisted in mod_progress.toml).
 bool ShowTierHud();
