@@ -1,11 +1,19 @@
 # Patch Notes: Castlevania HoD Expansion Mod
 
-Latest: **v3.0.12**. Newest release first. Every note is the text published with that release on GitHub.
+Latest: **v3.0.13**. Newest release first. Every note is the text published with that release on GitHub.
 
 **Updating:** open `launch_modded.bat` as usual; it updates before the game starts. Everyone in a co-op room needs
 the same version: different versions can't join each other.
 
 New install: download [HoD_ModPack.zip](https://github.com/JollyOscar/HoD/releases/latest/download/HoD_ModPack.zip), extract it and run `install_mod.bat`.
+
+## v3.0.13 (2026-12-20)
+
+- **New:** MVP card. When the boss goes down, a card shows each player's boss damage (with a share bar), total damage and kills, and crowns the MVP. Each player counts their own hits and shares the totals with the party; players on older versions just don't appear. Turn the card or sharing off in F6 > Boss Rush > Boss HP Bar.
+- **Fix:** Boss HP bar: on a guest, the bar now moves on to Dracula's next form even when the guest's copy of the previous form never reached 0 HP.
+- **New:** Sell Extras (F6 > Builds > Sell Extras): one button sells your spare weapons, armor, accessories and consumables at the shop price, keeping at least 2 of each (or more, your pick) and anything your characters have equipped. Subweapons, spells, souls, glyphs and other magic, and martial arts are never sold. Lobby and menus only.
+
+Sync hash `227AC346D73B` · [Release page](https://github.com/JollyOscar/HoD/releases/tag/v3.0.13)
 
 ## v3.0.12 (2026-12-19)
 
