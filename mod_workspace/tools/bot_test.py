@@ -1475,7 +1475,8 @@ def sell_extras_check(logs: dict[str, str], args: argparse.Namespace) -> list[tu
     return results
 
 
-SCENARIOS = {    "chest_dupe": Scenario(
+SCENARIOS = {
+    "chest_dupe": Scenario(
         "chest_dupe", "2 bots open 3 Ch1 blue chests (guest +0/+300/+1500 ms after the host) and a "
                       "purple one; checks opener counts, extra drops, items each bot really receives "
                       "and that loot feed packets arrive",
@@ -1543,7 +1544,8 @@ SCENARIOS = {    "chest_dupe": Scenario(
                        "magic/subweapon/martial art items, runs Sell Extras (keep 2) twice; checks only "
                        "sellable items dropped to 2, protected ones untouched, gold = shop price / 4",
         1, sell_extras_steps, sell_extras_check, timeout_s=300),
-    "warp_spots": Scenario(        "warp_spots", "host boss-warps the party inside each boss arena and outside its door "
+    "warp_spots": Scenario(
+        "warp_spots", "host boss-warps the party inside each boss arena and outside its door "
                       "(--chapters 1-11); checks every bot settles on the spot, not pushed out of "
                       "the floor or a wall",
         2, warp_spots_steps, warp_spots_check,
