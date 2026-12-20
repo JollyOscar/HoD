@@ -54,8 +54,9 @@ Script steps (TOML [[step]] tables, `do = "<action>"`), see src/testbot.cpp:
   kill_boss                                    force this client's boss chest out of idle
   warp_boss_chest [dx dy state timeout_ms]     warp to the boss chest once it settled (state>=5)
   hp delta | tier n | return_lobby | restart_stage | follow path
-  sell_extras [keep=2 seed=true gold]          F6 Sell Extras (seed: first give 9 of a few items,
-                                               gold: then set gold to this)
+  sell_extras [keep=2 seed=true gold]          Sell Extras (F4 in the shop): runs on the next frame of
+                                               an open Buy/Sell item list (seed: first give 9 of a few
+                                               items, gold: then set gold to this)
   boss_bar [label]                             log the boss HP bar state (tracked boss, HP, visible)
   fight_boss [timeout_ms until=hurt|next_form|form|dead form=N]  attack the tracked enemy until the
                                                bar's boss is hurt / at form N
@@ -1742,15 +1743,36 @@ def mvp_card_check(logs: dict[str, str], args: argparse.Namespace) -> list[tuple
     return results
 
 
+# Main menu -> Shop (Buy / Sell / Exit Shop). Calibrated 2026-12-20 with screenshots:
+#   Single Player menu: the Shop is the 4th entry. Buy and Sell first show a Catalog
+#   (Item / Weapons / Head / ...); the item list opens after picking a category.
+MENU_SHOP = [
+    {"do": "press", "button": "A", "gap_ms": 2500},                  # Single Player
+    {"do": "press", "button": "Down", "count": 3, "gap_ms": 500},    # -> Shop
+    {"do": "press", "button": "A", "gap_ms": 2500},
+    {"do": "wait_for", "state": "shop", "timeout_ms": 10000},
+]
+
+
 def sell_extras_steps(i: int, role: str, args: argparse.Namespace) -> list[dict]:
-    """One bot at the main menu runs F6 > Builds > Sell Extras on a seeded inventory, again
-    with nothing left to sell, then once more seeded with gold 10,000 G under the cap."""
-    return BOOT + [{"do": "sell_extras", "keep": 2, "seed": True},
-                   {"do": "wait", "ms": 1000},
-                   {"do": "sell_extras", "keep": 2, "seed": False},
-                   {"do": "wait", "ms": 1000},
-                   {"do": "sell_extras", "keep": 2, "seed": True, "gold": SELL_CAP - 10000},
-                   {"do": "state"}]
+    """One bot opens the Shop from the main menu. In the Buy > Item list it runs Sell Extras on
+    a seeded inventory, then again with nothing left to sell; then it backs out to Sell > Weapons
+    and sells once more, seeded, with gold 10,000 G under the cap."""
+    return BOOT + MENU_SHOP + [
+        {"do": "press", "button": "A", "gap_ms": 2500},                  # Buy -> Catalog
+        {"do": "press", "button": "A", "gap_ms": 2500},                  # Item list
+        {"do": "sell_extras", "keep": 2, "seed": True},
+        {"do": "wait", "ms": 1000},
+        {"do": "sell_extras", "keep": 2, "seed": False},
+        {"do": "wait", "ms": 1000},
+        {"do": "press", "button": "B", "gap_ms": 1500},
+        {"do": "press", "button": "B", "gap_ms": 1500},                  # back on the Shop menu
+        {"do": "press", "button": "Down", "gap_ms": 800},                # -> Sell
+        {"do": "press", "button": "A", "gap_ms": 2500},
+        {"do": "press", "button": "Down", "gap_ms": 800},                # -> Weapons
+        {"do": "press", "button": "A", "gap_ms": 2500},
+        {"do": "sell_extras", "keep": 2, "seed": True, "gold": SELL_CAP - 10000},
+        {"do": "state"}]
 
 
 SELL_CAP = 99_999_999
@@ -1782,6 +1804,9 @@ def sell_extras_check(logs: dict[str, str], args: argparse.Namespace) -> list[tu
             results.append((ok, f"{name}: {labels[k]}: {changed} item(s) changed, {bad} bad, {left} "
                                 f"left over keep, gold {g0} -> {g1} (expected {want}), {lost} G lost, "
                                 f"capped={capped}"))
+        screens = re.findall(r"\[extras\] Sell Extras: sold \d+ item\(s\).*?, (Buy|Sell) screen", text)
+        results.append((screens == ["Buy", "Buy", "Sell"],
+                        f"{name}: sales ran on the {', '.join(screens) or 'no'} screen(s), want Buy, Buy, Sell"))
         protected = {g for g, t, _ in seeds if t not in ("3", "4", "13")}
         touched = [g for g in protected if re.search(rf"\[test\] sell changed gid {g} ", text)]
         results.append((not touched, f"{name}: protected seeded items changed: {touched or 'none'}"))
@@ -2151,7 +2176,7 @@ SCENARIOS = {
         extras_settings={"boss_hp_bar": True, "mvp_card": True, "damage_share": True, "endless_card": True,
                          "rush_auto_warp": False, "rush_auto_advance": True}),
     "sell_extras": Scenario(
-        "sell_extras", "1 bot at the main menu: seeds 9 of a weapon, armor, consumable and of protected "
+        "sell_extras", "1 bot in the main-menu Shop (Buy, then Sell list): seeds 9 of a weapon, armor, consumable and of protected "
                        "magic/subweapon/martial art items, runs Sell Extras (keep 2) twice; checks only "
                        "sellable items dropped to 2, protected ones untouched, gold = shop price / 4",
         1, sell_extras_steps, sell_extras_check, timeout_s=300),

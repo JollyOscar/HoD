@@ -247,6 +247,8 @@ class HarmonyrecompApp : public rex::ReXApp {
                           [] { harmony::mod_tiers::TogglePatchNotes(); });
     rex::ui::RegisterBind("bind_jukebox_next", "F10", "Jukebox next track",
                           [] { harmony::jukebox::NextTrackHotkey(); });
+    rex::ui::RegisterBind("bind_sell_extras", "F4", "Sell Extras in the shop (press twice)",
+                          [] { harmony::extras::SellExtrasHotkey(); });
     rex::ui::RegisterBind("bind_map_ping", "G", "Co-op map ping (mark where you stand)",
                           [] { harmony::map_ping::SendPing(); });
     if (harmony::ShowFps()) {
@@ -275,6 +277,7 @@ class HarmonyrecompApp : public rex::ReXApp {
     rex::ui::UnregisterBind("bind_tier_hud");
     rex::ui::UnregisterBind("bind_patch_notes");
     rex::ui::UnregisterBind("bind_jukebox_next");
+    rex::ui::UnregisterBind("bind_sell_extras");
     graphics_menu_.reset();
     fps_counter_.reset();
     tier_hud_.reset();
