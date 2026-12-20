@@ -3719,7 +3719,17 @@ void UploadColTexture(PPCContext& ctx, uint8_t* base, int cid, const uint8_t* pa
   if (buf == 0u) {
     const auto* alloc_p = mem->TranslateVirtual<const uint8_t*>(0x828F57A4u);  // lis -32113 + 22392 + 44 (sub_823CBD10)
     const uint32_t allocator = alloc_p ? rex::memory::load_and_swap<uint32_t>(alloc_p) : 0u;
-    if (!allocator) return;
+    // Sanity: an allocator object starts with a vtable pointer into the game's image.
+    const auto* vt_p = allocator ? mem->TranslateVirtual<const uint8_t*>(allocator) : nullptr;
+    const uint32_t vtable = vt_p ? rex::memory::load_and_swap<uint32_t>(vt_p) : 0u;
+    if (vtable < 0x82000000u || vtable >= 0x83000000u) {
+      static std::atomic<bool> warned{false};
+      if (!warned.exchange(true)) {
+        REXLOG_WARN("[extras] palette: game allocator not found ({:08X} / {:08X}); colours show after a restart",
+                    allocator, vtable);
+      }
+      return;
+    }
     const PPCContext saved = ctx;
     ctx.r3.u64 = allocator;
     ctx.r4.u64 = kTexBytes + 16u;
