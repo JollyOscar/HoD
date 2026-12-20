@@ -2445,9 +2445,9 @@ def main() -> int:
         p.add_argument("--fight-ms", type=int, default=60000,
                        help="boss_hp_bar: how long the bots attack a boss before giving up")
         p.add_argument("--rush-tier", type=int, choices=(0, 1, 2, 3), default=1)
-        p.add_argument("--chest-dy", type=int, default=0,
-                       help="endless: warp this many px off the boss chest's resting y (0 = on the ground "
-                            "where it landed; -24 left the Normal run's bots hovering over it, 2026-12-20)")
+        p.add_argument("--chest-dy", type=int, default=-24,
+                       help="endless: warp this many px off the boss chest's resting y (untried: 0 = the "
+                            "chest's own y; at -24 the bots sometimes press RT and the chest never opens)")
         p.add_argument("--endless-tier", type=int, choices=(0, 1, 2, 3), default=0,
                        help="endless: the Difficulty the run starts on (0 Normal .. 3 Legend)")
         p.add_argument("--tier", type=int, choices=(1, 2), default=1,
