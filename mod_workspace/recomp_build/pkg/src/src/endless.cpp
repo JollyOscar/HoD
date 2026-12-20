@@ -182,7 +182,9 @@ void OnEnemyUpdate(uint8_t* base, uint32_t obj) {
   if (it == s.hp.end()) {
     // Endless off and never scaled: nothing to keep track of.
     if (target == 1.0f) return;
-    if (s.hp.size() > 4096) s.hp.clear();
+    // Never cleared while a run can scale: forgetting a scaled enemy would scale it again.
+    // Entries of dead objects are harmless (a reused address shows a different max HP).
+    if (s.hp.size() >= 65536) return;
     it = s.hp.emplace(obj, core::HpTrack{}).first;
   }
   uint8_t* p = base + obj;
@@ -208,6 +210,7 @@ void OnRunStarted() {
   std::lock_guard lock(s.mutex);
   s.run_active = true;
   s.ending = false;
+  if (Wave() <= 1) s.hp.clear();  // nothing is scaled at wave 1
   s.stage.clear();
   s.run.clear();
   s.stages_folded = 0;
@@ -219,7 +222,9 @@ void OnRunStarted() {
 void OnStageStarted() {
   auto& s = S();
   std::lock_guard lock(s.mutex);
-  s.hp.clear();  // object addresses get reused by the next stage
+  // s.hp is kept: the next stage's enemies already update (and get scaled) while it loads, before
+  // this event, so clearing here scaled them twice (bot run 2026-12-20: wave 2 Gergoth 2222, not
+  // 1932). A reused object address is recognised by its max HP instead (core::Rescale).
   s.stage_started = Clock::now();
   if (!s.run_active || s.ending) return;
   FoldLocked(s);
