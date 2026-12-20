@@ -1852,7 +1852,7 @@ def sell_extras_check(logs: dict[str, str], args: argparse.Namespace) -> list[tu
         screens = re.findall(r"\[extras\] Sell Extras: sold \d+ item\(s\).*?, (Buy|Sell) screen", text)
         results.append((screens == ["Buy", "Buy", "Sell"],
                         f"{name}: sales ran on the {', '.join(screens) or 'no'} screen(s), want Buy, Buy, Sell"))
-        protected = {g for g, t, _ in seeds if t not in ("3", "4", "13")}
+        protected = {g for g, t, _ in seeds if t not in ("3", "4")}
         touched = [g for g in protected if re.search(rf"\[test\] sell changed gid {g} ", text)]
         results.append((not touched, f"{name}: protected seeded items changed: {touched or 'none'}"))
     return results
@@ -2385,7 +2385,7 @@ SCENARIOS = {
         extras_settings={"boss_hp_bar": True, "mvp_card": True, "damage_share": True, "endless_card": True,
                          "rush_auto_warp": False, "rush_auto_advance": True}),
     "sell_extras": Scenario(
-        "sell_extras", "1 bot in the main-menu Shop (Buy, then Sell list): seeds 9 of a weapon, armor, consumable and of protected "
+        "sell_extras", "1 bot in the main-menu Shop (Buy, then Sell list): seeds 9 of a weapon and armor and of protected consumable/"
                        "magic/subweapon/martial art items, runs Sell Extras (keep 2) twice; checks only "
                        "sellable items dropped to 2, protected ones untouched, gold = shop price / 4",
         1, sell_extras_steps, sell_extras_check, timeout_s=300),
