@@ -62,8 +62,15 @@ int FormIndex(int chapter, const std::string& name) {
 struct Seen {
   std::string name;
   float hp = 0.0f, max_hp = 0.0f, x = 0.0f, y = 0.0f;
+  float first_x = 0.0f, first_y = 0.0f;  // where it was first seen (later Ch6 forms start parked)
+  bool have_first = false;
   Clock::time_point at{};
 };
+
+// A later boss form waits parked near the map origin (Ch6: (0,0) and (0,-183)) until it takes over.
+bool NearParkingSpot(float x, float y) {
+  return std::fabs(x) < 40.0f && (std::fabs(y) < 40.0f || std::fabs(y + 183.0f) < 40.0f);
+}
 
 struct State {
   std::mutex mutex;
@@ -218,6 +225,11 @@ void OnEnemyUpdate(uint8_t* base, uint32_t obj, const std::string& name) {
   e.x = LoadF32(p + kPosOff);
   e.y = LoadF32(p + kPosOff + 4u);
   e.at = now;
+  if (!e.have_first) {
+    e.have_first = true;
+    e.first_x = e.x;
+    e.first_y = e.y;
+  }
   const int form = FormIndex(chapter, name);
   if (known && e.hp < prev_hp) {
     harmony::damage_meter::OnEnemyHp(obj, prev_hp, e.hp, form >= 0);
@@ -228,7 +240,11 @@ void OnEnemyUpdate(uint8_t* base, uint32_t obj, const std::string& name) {
   }
   if (form >= 0) {
     const bool hurt = hp < max_hp - 0.01f;
-    const int reached = hp <= 0.0f ? form + 1 : (hurt ? form : 0);
+    // A later form that left its parking spot has taken over, even if this machine never saw the
+    // earlier form die (a guest whose copy of form 2 still shows HP after the host's killing hit).
+    const bool moved_in = form > 0 && hp > 0.0f && !NearParkingSpot(e.x, e.y) &&
+                          (std::fabs(e.x - e.first_x) > 16.0f || std::fabs(e.y - e.first_y) > 16.0f);
+    const int reached = hp <= 0.0f ? form + 1 : ((hurt || moved_in) ? form : 0);
     if (reached > s.reached_form && reached < 3 && kBosses[chapter].forms[reached]) {
       s.reached_form = reached;
       REXLOG_INFO("[mod] Boss HP bar: Chapter {} boss form {} reached", chapter, reached + 1);
