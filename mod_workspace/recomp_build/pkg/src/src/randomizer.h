@@ -12,8 +12,13 @@
 
 namespace harmony::rando {
 
-// Loads the class table (game data hrmod/rando_classes.tsv) and logs the self-test fingerprint.
+// Loads the class table (game data hrmod/rando_classes.tsv) and runs the self-test. Runs in
+// OnConfigurePaths, before the log file is open, so it logs nothing itself.
 void Init(const std::filesystem::path& user_data_root, const std::filesystem::path& game_data_root);
+
+// Logs the self-test fingerprint (or why the randomizer is unavailable) and the startup map.
+// Called from OnPostSetup, once the log file is open.
+void LogStatus();
 
 // The item the randomizer hands out instead of `gid` (global item id), or `gid` itself when the
 // randomizer is off or the item is not shuffled. `source` is only for the log line.
