@@ -20,9 +20,10 @@ namespace harmony::endless {
 
 // ---- Scaling (read by the game-thread hooks; lock-free) ----
 // wave 0 = off. Set every frame by mod_extras from the (host's or mirrored) Boss Rush state and
-// the stage this machine has loaded (chapter, tier 0 Normal .. 3 Legend): the multipliers below
-// are the wave curve with the stage tier's own boost taken out (endless_core.h ForStage).
-void SetScaling(int wave, int chapter, int tier);
+// the stage this machine has loaded (chapter, tier 0 Normal .. 3 Legend) and the run's start tier
+// (its Difficulty pick): the multipliers below are the wave curve over the start tier, with the
+// loaded stage tier's own boost taken out (endless_core.h ForStage).
+void SetScaling(int wave, int chapter, int tier, int start_tier);
 int Wave();
 float EnemyHpMult();
 float EnemyAtkMult();    // mod_tiers.cpp TakeDamage hook (sub_8244BF10)
@@ -36,7 +37,8 @@ struct RunSummary {
   int waves_cleared = 0;  // bosses beaten
   int wave = 0;           // the wave the run ended on
   int loop = 0;
-  int tier_mode = 0;      // 0 Normal .. 3 Legend
+  int tier_mode = 0;      // loot tier the run ended on, 0 Normal .. 3 Legend
+  int start_tier = 0;     // the Difficulty the run started on
   uint32_t total_ms = 0;
   int last_chapter = 0;
   bool new_best = false;

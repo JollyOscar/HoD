@@ -276,6 +276,8 @@ struct BossRushStatePacket {
   uint32_t total_elapsed_ms;
   uint32_t split_elapsed_ms;
   uint32_t completed_splits_ms[11];
+  uint8_t endless_start_tier;  // Endless: the Difficulty the run started on (0 Normal .. 3 Legend)
+  uint8_t endless_pad[3];
 };
 
 struct SkeletonReviveToastPacket {
@@ -570,7 +572,10 @@ struct BossRushState {
   // Endless (v3.1): the route loops, every boss beaten is a wave (endless_core.h).
   bool endless = false;       // this run (or the next one, while setting up) is Endless
   int wave = 0;               // 1-based while an Endless run is on
-  std::array<int, 4> endless_best{};  // most bosses beaten in one Endless run, per tier
+  // The Difficulty the run started on (tier_mode at the start; wave 1 is that tier's regular game).
+  // tier_mode is the current loot tier during the run and goes back to this when it ends.
+  int endless_start_tier = 0;
+  std::array<int, 4> endless_best{};  // most bosses beaten in one Endless run, per start tier
 };
 
 // ---- Central Module State ------------------------------------------------------
@@ -1321,7 +1326,7 @@ void SaveExtrasConfigLocked(const ExtrasState& s) {
     out << "full_" << t << " = " << s.rush.pb_full_ms[t] << "\n";
     out << "base_" << t << " = " << s.rush.pb_base_ms[t] << "\n";
     out << "dlc_" << t << " = " << s.rush.pb_dlc_ms[t] << "\n";
-    out << "endless_" << t << " = " << s.rush.endless_best[t] << "\n";
+    out << "endless_start_" << t << " = " << s.rush.endless_best[t] << "\n";
   }
 
   for (int cid = 1; cid <= kCharCount; ++cid) {
@@ -1392,8 +1397,12 @@ void LoadExtrasConfigLocked(ExtrasState& s) {
         if (auto v = (*pbs)["dlc_" + std::to_string(t)].value<int64_t>()) {
           s.rush.pb_dlc_ms[t] = static_cast<uint32_t>(std::max<int64_t>(0, *v));
         }
+        if (auto v = (*pbs)["endless_start_" + std::to_string(t)].value<int64_t>()) {
+          s.rush.endless_best[t] = std::max(s.rush.endless_best[t], static_cast<int>(std::clamp<int64_t>(*v, 0, 99999)));
+        }
+        // v3.1.0 kept the best per final loot tier, and every run then started on Normal.
         if (auto v = (*pbs)["endless_" + std::to_string(t)].value<int64_t>()) {
-          s.rush.endless_best[t] = static_cast<int>(std::clamp<int64_t>(*v, 0, 99999));
+          s.rush.endless_best[0] = std::max(s.rush.endless_best[0], static_cast<int>(std::clamp<int64_t>(*v, 0, 99999)));
         }
       }
     }
@@ -1564,6 +1573,7 @@ void BroadcastBossRushStateLocked(const ExtrasState& s) {
   pkt.finished = s.rush.finished ? 1u : 0u;
   pkt.deaths = static_cast<uint16_t>(std::min(s.rush.deaths, 65535));
   pkt.endless_wave = s.rush.endless ? static_cast<uint16_t>(std::clamp(s.rush.wave, 0, 65535)) : 0u;
+  pkt.endless_start_tier = static_cast<uint8_t>(std::clamp(s.rush.endless_start_tier, 0, 3));
   const auto now = Clock::now();
   if (s.rush.active && !s.rush.finished) {
     pkt.total_elapsed_ms = static_cast<uint32_t>(
@@ -1781,7 +1791,9 @@ void OnNetPacket(uint32_t from_vip, uint16_t /*from_port*/, const uint8_t* data,
       sum.waves_cleared = sum.wave - 1;
       sum.loop = harmony::endless::core::LoopOf(sum.wave, std::clamp<int>(pkt.start_ch, 1, 11),
                                                 std::clamp<int>(pkt.end_ch, 1, 11));
-      sum.tier_mode = std::clamp<int>(pkt.tier_mode, 0, 3);
+      // The host puts tier_mode back to the start tier when the run ends: the last loot tier is ours.
+      sum.tier_mode = std::clamp<int>(E().rush.tier_mode, 0, 3);
+      sum.start_tier = std::clamp<int>(pkt.endless_start_tier, 0, 3);
       sum.total_ms = pkt.total_elapsed_ms;
       sum.last_chapter = std::clamp<int>(pkt.current_ch, 1, 11);
       sum.reason = pkt.finished ? "ended on the host" : "stopped by the host";
@@ -1789,6 +1801,7 @@ void OnNetPacket(uint32_t from_vip, uint16_t /*from_port*/, const uint8_t* data,
     }
     E().rush.endless = pkt.endless_wave > 0;
     E().rush.wave = pkt.endless_wave;
+    E().rush.endless_start_tier = std::clamp<int>(pkt.endless_start_tier, 0, 3);
     E().rush.is_remote_mirror = true;
     E().rush.active = (pkt.active != 0);
     E().rush.finished = (pkt.finished != 0);
@@ -2037,8 +2050,8 @@ class ExtrasHudDialog final : public rex::ui::ImGuiDialog {
         if (rush_snap.endless) {
           const int wave = std::max(1, rush_snap.wave);
           if (rush_snap.finished) {
-            ImGui::TextColored(ImVec4(0.85f, 0.55f, 1.0f, 1.0f), "ENDLESS OVER: WAVE %d  [%s]", wave,
-                               kTierModeNames[std::clamp(rush_snap.tier_mode, 0, 3)]);
+            ImGui::TextColored(ImVec4(0.85f, 0.55f, 1.0f, 1.0f), "ENDLESS OVER: WAVE %d  [from %s]", wave,
+                               kTierModeNames[std::clamp(rush_snap.endless_start_tier, 0, 3)]);
           } else {
             ImGui::TextColored(ImVec4(0.85f, 0.55f, 1.0f, 1.0f), "ENDLESS WAVE %d  (loop %d)  [%s]", wave,
                                harmony::endless::core::LoopOf(wave, rush_snap.start_ch, rush_snap.end_ch),
@@ -2047,10 +2060,11 @@ class ExtrasHudDialog final : public rex::ui::ImGuiDialog {
           }
           ImGui::TextDisabled("Loot: %s%s", kTierModeNames[std::clamp(rush_snap.tier_mode, 0, 3)],
                               rush_snap.tier_mode >= 3 ? " (max)" : "");
-          ImGui::TextDisabled("Enemies: HP x%.2f  damage x%.2f  speed x%.2f   Best: %d",
-                              harmony::endless::core::HpMult(wave), harmony::endless::core::AtkMult(wave),
-                              harmony::endless::core::SpeedMult(wave),
-                              rush_snap.endless_best[std::clamp(rush_snap.tier_mode, 0, 3)]);
+          const int start_tier = std::clamp(rush_snap.endless_start_tier, 0, 3);
+          ImGui::TextDisabled("Enemies over %s: HP x%.2f  damage x%.2f  speed x%.2f   Best: %d",
+                              kTierModeNames[start_tier], harmony::endless::core::HpMult(wave),
+                              harmony::endless::core::AtkMult(wave), harmony::endless::core::SpeedMult(wave),
+                              rush_snap.endless_best[start_tier]);
         } else if (rush_snap.finished) {
           ImGui::TextColored(ImVec4(0.45f, 1.0f, 0.55f, 1.0f), "BOSS RUSH COMPLETE! (%s)",
                              kTierModeNames[std::clamp(rush_snap.tier_mode, 0, 3)]);
@@ -2157,8 +2171,10 @@ void BeginBossRushLocked(ExtrasState& e) {
   r.pending_auto_advance = false;
   r.wave = r.endless ? 1 : 0;
   if (r.endless) {
-    // Every Endless run starts on Normal loot at a random boss of the route.
-    r.tier_mode = harmony::endless::core::LootTier(1);
+    // An Endless run starts on the picked Difficulty (enemies and loot as in the regular game at
+    // that difficulty) at a random boss of the route, and climbs from there.
+    r.endless_start_tier = std::clamp(r.tier_mode, 0, 3);
+    r.tier_mode = harmony::endless::core::LootTier(1, r.endless_start_tier);
     r.current_ch = harmony::endless::core::RandomChapter(RushRng()(), 0, r.start_ch, r.end_ch);
     harmony::endless::OnRunStarted();
   }
@@ -2184,11 +2200,14 @@ std::string EndEndlessRunLocked(ExtrasState& e, const std::string& reason) {
   sum.waves_cleared = sum.wave - 1;
   sum.loop = harmony::endless::core::LoopOf(sum.wave, r.start_ch, r.end_ch);
   sum.tier_mode = std::clamp(r.tier_mode, 0, 3);
+  sum.start_tier = std::clamp(r.endless_start_tier, 0, 3);
   sum.total_ms = r.frozen_total_ms;
   sum.last_chapter = r.current_ch;
   sum.reason = reason;
-  if (sum.waves_cleared > r.endless_best[sum.tier_mode]) {
-    r.endless_best[sum.tier_mode] = sum.waves_cleared;
+  // The Difficulty pick goes back to what the run started on (the loot steps don't stick).
+  r.tier_mode = sum.start_tier;
+  if (sum.waves_cleared > r.endless_best[sum.start_tier]) {
+    r.endless_best[sum.start_tier] = sum.waves_cleared;
     sum.new_best = true;
     SaveExtrasConfigLocked(e);
   }
@@ -2230,6 +2249,21 @@ bool LaunchBossRush(int start_ch, bool is_hard, int tier_mode) {
   harmony::notice::Post(
       "Boss Rush armed! Enter Solo Chapter Select or Host a Co-op Lobby to launch.", 5.0);
   return false;
+}
+
+// After an Endless launch on Hard+ / Legend: a tier the host hasn't unlocked falls back to the
+// highest unlocked one (mod_tiers), so the run's start tier and loot tier follow what applied.
+// Called outside our lock (LocalTier takes the mod_tiers lock).
+void SyncEndlessStartTier(int requested_tier) {
+  if (requested_tier <= 0) return;
+  const int applied = 1 + static_cast<int>(harmony::mod_tiers::LocalTier());
+  if (applied == requested_tier) return;
+  std::lock_guard lock(E().mutex);
+  auto& r = E().rush;
+  if (!r.endless || !r.active || r.is_remote_mirror || r.wave > 1) return;
+  r.endless_start_tier = applied;
+  r.tier_mode = applied;
+  BroadcastBossRushStateLocked(E());
 }
 
 }  // namespace
@@ -3099,7 +3133,7 @@ void OnMainLoopTick(PPCContext& ctx, uint8_t* base) {
       const auto& r = E().rush;
       const bool live = r.endless && r.active && !r.finished &&
                         (!r.is_remote_mirror || harmony::netplay::online::Connected());
-      harmony::endless::SetScaling(live ? std::max(1, r.wave) : 0, stage_ch, stage_tier);
+      harmony::endless::SetScaling(live ? std::max(1, r.wave) : 0, stage_ch, stage_tier, r.endless_start_tier);
     }
 
     // Boss Rush auto-advance on Results screen
@@ -3244,7 +3278,8 @@ void OnStageLifecycleEvent(int event_type, int chapter, bool /*is_hard*/, int en
           E().rush.current_ch = harmony::endless::core::RandomChapter(RushRng()(), chapter, E().rush.start_ch,
                                                                        E().rush.end_ch);
           const int prev_tier = E().rush.tier_mode;
-          E().rush.tier_mode = std::max(prev_tier, harmony::endless::core::LootTier(E().rush.wave));
+          E().rush.tier_mode =
+              std::max(prev_tier, harmony::endless::core::LootTier(E().rush.wave, E().rush.endless_start_tier));
           char mult[96];
           std::snprintf(mult, sizeof(mult), " (enemies x%.2f HP, x%.2f damage)",
                         harmony::endless::core::HpMult(E().rush.wave),
@@ -4598,10 +4633,12 @@ void BossRushTab::Draw() {
         if (r.endless) {
           const int wave = std::max(1, r.wave);
           ImGui::TextColored(ImVec4(0.85f, 0.55f, 1.0f, 1.0f),
-                             "ENDLESS: wave %d (loop %d), %d boss%s beaten. Enemies HP x%.2f, damage x%.2f, speed x%.2f",
+                             "ENDLESS: wave %d (loop %d), %d boss%s beaten. Enemies over %s: HP x%.2f, damage x%.2f, "
+                             "speed x%.2f",
                              wave, harmony::endless::core::LoopOf(wave, r.start_ch, r.end_ch), wave - 1,
-                             wave == 2 ? "" : "es", harmony::endless::core::HpMult(wave),
-                             harmony::endless::core::AtkMult(wave), harmony::endless::core::SpeedMult(wave));
+                             wave == 2 ? "" : "es", kTierModeNames[std::clamp(r.endless_start_tier, 0, 3)],
+                             harmony::endless::core::HpMult(wave), harmony::endless::core::AtkMult(wave),
+                             harmony::endless::core::SpeedMult(wave));
         }
         if (!is_guest) {
           if (ImGui::Button(r.endless ? "End Endless Run (show scoreboard)" : "Stop / Abandon Gauntlet")) {
@@ -4652,23 +4689,24 @@ void BossRushTab::Draw() {
         if (ImGui::Checkbox("Auto-Warp to the Boss on Stage Start", &r.auto_warp)) dirty = true;
         ImGui::SameLine();
         if (ImGui::Checkbox("Auto-Advance on Boss Clear", &r.auto_advance)) dirty = true;
-        if (ImGui::Checkbox("Endless mode: random bosses, each one stronger, loot climbs to Legend", &r.endless)) {
+        if (ImGui::Checkbox("Endless mode: random bosses, each one stronger, from the Difficulty above to Legend",
+                            &r.endless)) {
           dirty = true;
         }
         if (ImGui::IsItemHovered()) {
           ImGui::SetTooltip(
               "Random bosses from the route (Start Ch -> End Ch), never the same one twice in a row, until\n"
               "the party fails a stage (wipe, time-out, quitting it) or the host ends the run. The party\n"
-              "always lands in the boss room. Every boss beaten is a wave: enemies get HP x%.2f and damage\n"
-              "x%.2f per wave, compounding (wave 12: HP x%.2f), and speed +%.0f%% per wave (at most x%.2f).\n"
-              "Loot climbs: Normal drops for waves 1-%d, then Hard, Hard+ and Legend every %d waves\n"
-              "(up to the highest tier you have unlocked). A step only upgrades the loot: the enemies\n"
-              "keep following the wave curve. The Difficulty pick above is ignored for Endless.\n"
+              "always lands in the boss room. Wave 1 plays like the regular game on the Difficulty picked\n"
+              "above (enemies and loot). Every boss beaten is a wave: enemies get HP x%.2f and damage\n"
+              "x%.2f per wave on top of that, compounding (wave 12: HP x%.2f), and speed +%.0f%% per wave\n"
+              "(at most x%.2f). Loot climbs one tier every %d waves (Normal, Hard, Hard+, Legend; up to the\n"
+              "highest tier you have unlocked). A step only upgrades the loot: the enemies keep following\n"
+              "the wave curve.\n"
               "When the run ends, a scoreboard sums up each player's whole run.",
               1.0f + harmony::endless::core::kHpPerWave, 1.0f + harmony::endless::core::kAtkPerWave,
               harmony::endless::core::HpMult(12), harmony::endless::core::kSpeedPerWave * 100.0f,
-              harmony::endless::core::kSpeedCap, harmony::endless::core::kLootStepWaves,
-              harmony::endless::core::kLootStepWaves);
+              harmony::endless::core::kSpeedCap, harmony::endless::core::kLootStepWaves);
         }
         if (dirty) SaveExtrasConfigLocked(E());
 
@@ -4706,8 +4744,10 @@ void BossRushTab::Draw() {
                           r.pb_full_ms[tm] ? FormatTimerMs(r.pb_full_ms[tm]).c_str() : "--:--.-",
                           r.pb_base_ms[tm] ? FormatTimerMs(r.pb_base_ms[tm]).c_str() : "--:--.-",
                           r.pb_dlc_ms[tm] ? FormatTimerMs(r.pb_dlc_ms[tm]).c_str() : "--:--.-");
-      ImGui::TextDisabled("Endless best (%s): %d boss%s beaten", kTierModeNames[tm], r.endless_best[tm],
-                          r.endless_best[tm] == 1 ? "" : "es");
+      // Endless bests are kept per start Difficulty (during a run tier_mode is the loot tier).
+      const int etm = r.endless && r.active ? std::clamp(r.endless_start_tier, 0, 3) : tm;
+      ImGui::TextDisabled("Endless best (from %s): %d boss%s beaten", kTierModeNames[etm], r.endless_best[etm],
+                          r.endless_best[etm] == 1 ? "" : "es");
       if (harmony::endless::HaveLastCard()) {
         ImGui::SameLine();
         if (ImGui::SmallButton("Show last Endless scoreboard")) harmony::endless::ShowLastCard();
@@ -4752,6 +4792,7 @@ void BossRushTab::Draw() {
 
     if (start_rush) {
       LaunchBossRush(start_ch_req, start_hard_req, start_tier_mode);
+      SyncEndlessStartTier(start_tier_mode);
     }
   }
 }
@@ -4834,13 +4875,15 @@ bool TestStartBossRush(int start_ch, int end_ch, int tier_mode, bool endless, in
     if (endless && start_wave > 1) {
       // Test bed: start further into a run (that wave's curve and loot tier).
       E().rush.wave = start_wave;
-      E().rush.tier_mode = harmony::endless::core::LootTier(start_wave);
+      E().rush.tier_mode = harmony::endless::core::LootTier(start_wave, E().rush.endless_start_tier);
       BroadcastBossRushStateLocked(E());
     }
-    start_ch = E().rush.current_ch;  // Endless: a random boss of the route, on Normal
+    start_ch = E().rush.current_ch;  // Endless: a random boss of the route
     tier_mode = E().rush.tier_mode;
   }
-  return LaunchBossRush(start_ch, tier_mode > 0, tier_mode);
+  const bool launched = LaunchBossRush(start_ch, tier_mode > 0, tier_mode);
+  if (endless) SyncEndlessStartTier(tier_mode);
+  return launched;
 }
 
 std::string TestStopBossRush() {

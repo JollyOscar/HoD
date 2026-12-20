@@ -2,6 +2,7 @@
 //   g++ -std=c++20 -I mod_workspace/recomp_build/pkg/src/src mod_workspace/tools/tests/endless_core_test.cpp -o /tmp/t && /tmp/t
 #include "endless_core.h"
 
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
 
@@ -77,6 +78,39 @@ int main() {
   CHECK(core::LootTier(4) == 1 && core::LootTier(6) == 1);
   CHECK(core::LootTier(7) == 2 && core::LootTier(9) == 2);
   CHECK(core::LootTier(10) == 3 && core::LootTier(500) == 3);
+
+  // Start tier: the run begins on the picked Difficulty and steps up one tier every 3 waves.
+  for (int st = 0; st <= 3; ++st) {
+    CHECK(core::LootTier(1, st) == st);
+    CHECK(core::LootTier(3, st) == st);
+    CHECK(core::LootTier(4, st) == std::min(3, st + 1));
+    CHECK(core::LootTier(500, st) == 3);
+    CHECK(core::LootTier(1, st) == core::LootTier(1) + st);  // Normal start unchanged
+  }
+  CHECK(core::LootTier(7, 1) == 3);  // Hard run: Hard 1-3, Hard+ 4-6, Legend from 7
+  CHECK(core::LootTier(4, 2) == 3);  // Hard+ run: Legend from 4
+  // Wave 1 on the start tier's own stage is the regular game: nothing on top.
+  for (int ch = 1; ch <= 11; ++ch) {
+    for (int st = 0; st <= 3; ++st) {
+      const auto sc = core::ForStage(1, ch, st, st);
+      CHECK(sc.hp == 1.0f && sc.atk == 1.0f && sc.speed == 1.0f);
+      // Any wave / loaded tier: the total over Normal is the start tier times the curve.
+      for (int w : {2, 4, 9, 30}) {
+        for (int tier = st; tier <= 3; ++tier) {
+          const auto s2 = core::ForStage(w, ch, tier, st);
+          CHECK(Near(s2.hp * core::TierBossHp(ch, tier), core::TierBossHp(ch, st) * core::HpMult(w)));
+          CHECK(Near(s2.atk * core::TierBossAtk(ch, tier), core::TierBossAtk(ch, st) * core::AtkMult(w)));
+          CHECK(Near(s2.speed * core::TierSpeed(tier), core::TierSpeed(st) * core::SpeedMult(w)));
+        }
+      }
+    }
+  }
+  {
+    // Hard run, Ch1, wave 4 lands on a Hard+ stage: Hard+ HP x2 over Hard is taken back out.
+    const auto sc = core::ForStage(4, 1, 2, 1);
+    CHECK(Near(sc.hp, 1.331f / 2.0f));
+    CHECK(Near(sc.speed, 1.06f / 1.15f));
+  }
 
   // On top of the stage: the tier's own boost comes back out, so the total follows the curve.
   for (int ch = 1; ch <= 11; ++ch) {
