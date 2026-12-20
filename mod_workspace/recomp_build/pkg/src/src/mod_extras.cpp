@@ -596,17 +596,22 @@ struct SavedPalette {
 constexpr size_t kSavedPaletteNameMax = 32;
 constexpr size_t kSavedPalettesPerChar = 50;
 
-// Every player .COL is 16,416 bytes; the 8 outfit palettes (16 entries B,G,R,A) sit at [32, 544).
+// Every player .COL is 16,416 bytes: a 32-byte header and 256 palettes of 16 entries (B,G,R,A).
+// The 8 outfit colours are in it twice: palettes 0..7 draw your own player, palettes 240..247
+// draw co-op teammates on that character (bot test 2026-12-20: a teammate's Color 1 stays
+// vanilla on your screen when only 0..7 are patched, and the file holds 0..7 again at 240).
 constexpr uint32_t kColFileSize = 16416;
-constexpr uint32_t kColPalOffset = 32;
+constexpr uint32_t kColPalOffset = 32;                    // palettes 0..7: your own player
 constexpr uint32_t kColPalBytes = 512;
+constexpr uint32_t kColTeamPalOffset = 32 + 240 * 64;    // palettes 240..247: teammates
+constexpr uint32_t kColPalSetBytes = 2 * kColPalBytes;  // both blocks, own first
 
 // Where the game keeps a character's .COL after reading it, and what the mod wrote there.
 struct LiveColFile {
   uint8_t* ptr = nullptr;                         // the read buffer (guest memory), null = unknown
   uint64_t hash = 0;                              // hash of all 16,416 bytes after our last write
-  std::array<uint8_t, kColPalBytes> pristine{};   // the file's own pal[0..7]
-  std::array<uint8_t, kColPalBytes> applied{};    // what pal[0..7] hold now
+  std::array<uint8_t, kColPalSetBytes> pristine{};  // the file's own palettes 0..7 + 240..247
+  std::array<uint8_t, kColPalSetBytes> applied{};   // what they hold now
   int sheet_fx = 0;                               // sprite retouch picked when the sheets loaded
   bool gone = false;                              // the memory changed under us: stop writing
 };
@@ -2702,11 +2707,28 @@ void OnPlayerCsrRead(int char_id, uint64_t file_offset, uint8_t* buf, uint32_t b
 
 namespace {
 
-// The custom spec each outfit colour (0..7) of a character gets right now: remote co-op peers
-// first, the local player's own palette wins its slot. Caller holds E().mutex.
+// The custom spec each outfit colour (0..7) of a character gets right now. Your own player's
+// palettes (teammates=false) get your palette; teammates' palettes (teammates=true) get theirs,
+// so a teammate in the same outfit colour as you keeps the palette they picked.
+// Caller holds E().mutex.
 void GatherColSlotSpecsLocked(int char_id, std::array<PaletteSpec, 8>& slot_specs,
-                              std::array<bool, 8>& slot_active) {
+                              std::array<bool, 8>& slot_active, bool teammates = false) {
   slot_active.fill(false);
+  auto add_local = [&] {
+    const auto& local_spec = E().palettes[char_id];
+    if (local_spec.theme_id <= 0) return;
+    const int target = (local_spec.target_slot >= 0 && local_spec.target_slot < 8)
+                           ? local_spec.target_slot
+                           : ReadCharColorSlot(char_id);
+    if (target >= 0 && target < 8) {
+      slot_specs[target] = local_spec;
+      slot_active[target] = true;
+    }
+  };
+  if (!teammates) {
+    add_local();
+    return;
+  }
   const auto now = Clock::now();
   for (const auto& [vip, rp] : E().remote_palettes) {
     if (rp.char_id == char_id && rp.spec.theme_id > 0 && rp.color_slot >= 0 && rp.color_slot < 8 &&
@@ -2715,24 +2737,15 @@ void GatherColSlotSpecsLocked(int char_id, std::array<PaletteSpec, 8>& slot_spec
       slot_active[rp.color_slot] = true;
     }
   }
-  const auto& local_spec = E().palettes[char_id];
-  if (local_spec.theme_id > 0) {
-    const int target = (local_spec.target_slot >= 0 && local_spec.target_slot < 8)
-                           ? local_spec.target_slot
-                           : ReadCharColorSlot(char_id);
-    if (target >= 0 && target < 8) {
-      slot_specs[target] = local_spec;
-      slot_active[target] = true;
-    }
-  }
 }
 
-// pal[0..7] of a character's .COL as the game should hold them now: `pristine` is the file's
-// own 512 bytes (B,G,R,A), `out` gets the patched bytes. Caller holds E().mutex.
-void BuildColPalettesLocked(int char_id, int sheet_fx, const uint8_t* pristine, uint8_t* out) {
+// One block of 8 outfit palettes as the game should hold it now: `pristine` is the file's own
+// 512 bytes (B,G,R,A), `out` gets the patched bytes. Caller holds E().mutex.
+void BuildColBlockLocked(int char_id, int sheet_fx, bool teammates, const uint8_t* pristine,
+                         uint8_t* out) {
   std::array<PaletteSpec, 8> slot_specs{};
   std::array<bool, 8> slot_active{};
-  GatherColSlotSpecsLocked(char_id, slot_specs, slot_active);
+  GatherColSlotSpecsLocked(char_id, slot_specs, slot_active, teammates);
   std::memcpy(out, pristine, kColPalBytes);
   for (int slot = 0; slot < 8; ++slot) {
     if (!slot_active[slot]) continue;
@@ -2754,6 +2767,22 @@ void BuildColPalettesLocked(int char_id, int sheet_fx, const uint8_t* pristine, 
       std::memcpy(ptr + 11 * 4, ptr + 5 * 4, 3);
     }
   }
+}
+
+// Both blocks (own player's palettes, then teammates'), kColPalSetBytes in and out.
+void BuildColPalettesLocked(int char_id, int sheet_fx, const uint8_t* pristine, uint8_t* out) {
+  BuildColBlockLocked(char_id, sheet_fx, false, pristine, out);
+  BuildColBlockLocked(char_id, sheet_fx, true, pristine + kColPalBytes, out + kColPalBytes);
+}
+
+void ReadColPaletteSet(const uint8_t* file, uint8_t* set) {
+  std::memcpy(set, file + kColPalOffset, kColPalBytes);
+  std::memcpy(set + kColPalBytes, file + kColTeamPalOffset, kColPalBytes);
+}
+
+void WriteColPaletteSet(uint8_t* file, const uint8_t* set) {
+  std::memcpy(file + kColPalOffset, set, kColPalBytes);
+  std::memcpy(file + kColTeamPalOffset, set + kColPalBytes, kColPalBytes);
 }
 
 uint64_t HashColFile(const uint8_t* p) {
@@ -2802,9 +2831,9 @@ void OnPlayerColRead(int char_id, uint64_t file_offset, uint8_t* buf, uint32_t b
   const int sheet_fx = ActiveSheetFxLocked(char_id);  // the retouch this character's sheets get
   auto& live = E().live_col[char_id];
   if (file_offset == 0u && bytes_read == kColFileSize) {
-    std::memcpy(live.pristine.data(), buf + kColPalOffset, kColPalBytes);
+    ReadColPaletteSet(buf, live.pristine.data());
     BuildColPalettesLocked(char_id, sheet_fx, live.pristine.data(), live.applied.data());
-    std::memcpy(buf + kColPalOffset, live.applied.data(), kColPalBytes);
+    WriteColPaletteSet(buf, live.applied.data());
     live.ptr = buf;
     live.hash = HashColFile(buf);
     live.sheet_fx = sheet_fx;
@@ -2823,7 +2852,7 @@ void RefreshLiveColPalettesLocked() {
   for (int cid = 1; cid <= kCharCount; ++cid) {
     auto& live = E().live_col[cid];
     if (!live.ptr || live.gone) continue;
-    std::array<uint8_t, kColPalBytes> want{};
+    std::array<uint8_t, kColPalSetBytes> want{};
     BuildColPalettesLocked(cid, live.sheet_fx, live.pristine.data(), want.data());
     if (want == live.applied) continue;
     if (HashColFile(live.ptr) != live.hash) {
@@ -2832,19 +2861,21 @@ void RefreshLiveColPalettesLocked() {
                   "new colours for {} show after restarting the game", kCharNames[cid], kCharNames[cid]);
       continue;
     }
-    std::memcpy(live.ptr + kColPalOffset, want.data(), kColPalBytes);
+    WriteColPaletteSet(live.ptr, want.data());
     live.applied = want;
     live.hash = HashColFile(live.ptr);
-    int changed = 0;
+    int own = 0, team = 0;
     for (int slot = 0; slot < 8; ++slot) {
       if (std::memcmp(want.data() + slot * 64, live.pristine.data() + slot * 64, 64) != 0) {
-        changed |= 1 << slot;
+        own |= 1 << slot;
       }
+      const size_t t = kColPalBytes + slot * 64;
+      if (std::memcmp(want.data() + t, live.pristine.data() + t, 64) != 0) team |= 1 << slot;
     }
     static std::atomic<int> logged{0};
     if (logged.fetch_add(1) < 200) {
-      REXLOG_INFO("[extras] palette: updated {} colours in game (custom outfit colours {:02X})",
-                  kCharNames[cid], changed);
+      REXLOG_INFO("[extras] palette: updated {} colours in game (custom outfit colours: yours {:02X}, "
+                  "teammates {:02X})", kCharNames[cid], own, team);
     }
   }
 }
@@ -5440,7 +5471,7 @@ void TestPaletteScan(int char_id) {
   if (char_id < 1 || char_id > kCharCount) return;
   auto* mem = REX_KERNEL_MEMORY();
   if (!mem) return;
-  std::array<uint8_t, kColPalBytes> pristine{};
+  std::array<uint8_t, kColPalSetBytes> pristine{};
   uint8_t* col_ptr = nullptr;
   {
     std::lock_guard lock(E().mutex);

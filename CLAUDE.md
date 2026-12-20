@@ -124,7 +124,8 @@ PowerShell session. First full build (extract, codegen, compile; 10-30 min, ~10 
   (`OnPlayerCsrRead`, from the user's own files, nothing shipped), for every client whose party has that skin. Python reference/preview:
   `tools/skin_sheet_fx.py` (same hashes as `tools/tests/skin_fx_test.cpp`); sheet export/import: `tools/skin_tool.py`.
   The game reads every player `.COL` once at boot (before any lobby), so `OnPlayerColRead` remembers each copy (`live_col`) and
-  `RefreshLiveColPalettesLocked` rewrites pal[0..7] in place when a peer's or the local palette changes (guarded by a hash of the file).
+  `RefreshLiveColPalettesLocked` rewrites them in place when a peer's or the local palette changes (guarded by a hash of the file).
+  A `.COL` holds 256 palettes: 0..7 draw your own player, 240..247 (the same 8 outfit colours again) draw co-op teammates.
   Players can also save their own palettes under a name (Skin list, `user_data/mod_saved_palettes.toml`, local only; the colours sync like any palette).
 - `jukebox.{h,cpp}` — BGM switching + custom music (miniaudio/stb_vorbis), P2P sync/streaming. Port **47659**.
 - Modified upstream files: `graphics_menu.*` (F6 tabs), `harmonyrecomp_app.h` (hooks/hotkeys/build tag), `netplay/{lobby,netplay,sessions}.*`,

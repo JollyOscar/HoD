@@ -2129,7 +2129,6 @@ def palette_sync_steps(i: int, role: str, args: argparse.Namespace) -> list[dict
               {"do": "wait", "ms": 6000},
               {"do": "mark", "name": "look_now"},
               {"do": "state"},
-              {"do": "palette_scan", "char": 1},
               {"do": "wait", "ms": 30000},
               {"do": "sync", "name": "end", "timeout_ms": 60000}]
     return steps
@@ -2149,10 +2148,12 @@ def palette_sync_check(logs: dict[str, str], args: argparse.Namespace) -> list[t
                          rf"with palette (\S+)", htext)
         results.append((bool(seen), f"{host}: {guest}'s palette "
                                     f"{'arrived (Color ' + seen.group(1) + ', ' + seen.group(2) + ')' if seen else 'never arrived'}"))
-        upd = re.search(r"\[extras\] palette: updated Soma Cruz colours in game \(custom outfit colours ([0-9A-F]{2})\)",
+        upd = re.search(r"\[extras\] palette: updated Soma Cruz colours in game \(custom outfit "
+                        r"colours: yours ([0-9A-F]{2}), teammates ([0-9A-F]{2})\)",
                         htext[seen.end():] if seen else "")
-        results.append((bool(upd), f"{host}: rewrote Soma's palettes in game after it arrived "
-                                   f"({'outfits ' + upd.group(1) if upd else 'no'})"))
+        ok = bool(upd) and upd.group(2) != "00"
+        results.append((ok, f"{host}: rewrote Soma's teammate palettes in game after it arrived "
+                            f"({'yours ' + upd.group(1) + ', teammates ' + upd.group(2) if upd else 'no'})"))
     return results
 
 
