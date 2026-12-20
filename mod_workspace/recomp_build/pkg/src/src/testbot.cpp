@@ -424,9 +424,19 @@ bool RunStep(size_t index, const Step& step) {
     const int start_ch = static_cast<int>(ArgNum(a, "start", 1));
     const int end_ch = static_cast<int>(ArgNum(a, "end", start_ch));
     const int tier = static_cast<int>(ArgNum(a, "tier", 1));
-    const bool launched = harmony::extras::TestStartBossRush(start_ch, end_ch, tier);
-    TEST_LOG("boss_rush start={} end={} tier={} launched={} t={}", start_ch, end_ch, tier, launched,
-             WallMs());
+    const bool endless = Arg<bool>(a, "endless", false);
+    const bool launched = harmony::extras::TestStartBossRush(start_ch, end_ch, tier, endless);
+    TEST_LOG("boss_rush start={} end={} tier={} endless={} launched={} t={}", start_ch, end_ch, tier, endless,
+             launched, WallMs());
+    return true;
+  }
+  if (act == "rush_stop") {
+    // F6 "Stop" / "End Endless Run": an Endless run ends with its scoreboard.
+    TEST_LOG("rush_stop: {} t={}", harmony::extras::TestStopBossRush(), WallMs());
+    return true;
+  }
+  if (act == "rush_state") {
+    TEST_LOG("rush_state {}: {}", Arg<std::string>(a, "label", ""), harmony::extras::TestDescribeRush());
     return true;
   }
   if (act == "launch") {

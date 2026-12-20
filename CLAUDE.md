@@ -98,6 +98,11 @@ PowerShell session. First full build (extract, codegen, compile; 10-30 min, ~10 
 - `mod_extras.{h,cpp}` — v3: Loot viewer + loot feed, Loadout presets, Color palettes (.COL patch in `NtReadFile`), Skeleton revive,
   Boss Rush / boss warp (F3), loot feed player switch (F1), lobby Party Loot panel, Loot History. P2P sideband UDP port **47662**.
 - `stage_flow.{h,cpp}` — mid-stage restart, return to lobby, post-boss quick farm (F5). Port **47661**.
+- `endless.{h,cpp}` + `endless_core.h` — Endless mode (Boss Rush route loops, each boss = a wave: enemy HP +15%, damage +8%,
+  speed +2%/wave, cap x1.30). Wave rides in the Boss Rush state packet (extras type 4, former `reserved` field), each client
+  rescales its own enemy copies (HP +152/+156 in the `sub_825BEF78` loop, damage in the TakeDamage hook `sub_8244BF10`).
+  Run ends on a failed stage (not a mod restart) or the host's End button; scoreboard card sums the MVP card + run_stats rows.
+  Offline test: `g++ -std=c++20 -I mod_workspace/recomp_build/pkg/src/src mod_workspace/tools/tests/endless_core_test.cpp`.
 - `run_stats.{h,cpp}` — stage results + `user_data/hrmod/run_stats.tsv` (one line per stage, damage dealt from the meter included).
   Each client measures only its own player (damage taken = HP lost around ModifyHP `sub_8244E268` via the character's GetHP
   vtable +660; deaths = Skeleton OPD rising edge; heals = slot-14 consumable count drop in `sub_8245B100`; boss time = the damage
@@ -141,6 +146,7 @@ python mod_workspace\tools\bot_test.py run boss_chest --boss-offset 1500   # bos
 python mod_workspace\tools\bot_test.py run stage_flow --bots 3   # F5 mid-stage restart + return to lobby with the party
 python mod_workspace\tools\bot_test.py run hard_plus --tier 2   # host-only tier pick; every bot loads the tier's stage file
 python mod_workspace\tools\bot_test.py run boss_rush --rush-tier 1
+python mod_workspace\tools\bot_test.py run endless --room endless   # Ch1 loop: wave 2 boss HP x1.15, enemy clock x1.02, scoreboard
 python mod_workspace\tools\bot_test.py run chest_colours --difficulty legend   # blue = Water of Life, brown = its vanilla list
 python mod_workspace\tools\bot_test.py run results_card   # God Mode off: hits, guest deaths, boss kill; MVP card + run_stats.tsv carry the party
 python mod_workspace\tools\bot_test.py run chest_dupe --delay-ms 120   # +120 ms one-way on every packet

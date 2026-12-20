@@ -30,6 +30,7 @@
 
 #include "enemy_speed.h"
 #include "boss_hud.h"
+#include "endless.h"
 #include "mod_tiers.h"
 
 namespace {
@@ -369,7 +370,8 @@ uint32_t FindObject(uint32_t vt, uint32_t pos_off, float x, float y) {
 REX_HOOK_RAW(sub_825BEF78) {
   REX_FUNC_PROLOGUE();
   uint32_t ea{};
-  const float speed = harmony::mod_tiers::TierEnemySpeed();
+  const float speed = harmony::mod_tiers::TierEnemySpeed() * harmony::endless::EnemySpeedMult();
+  const bool endless_hp = harmony::endless::Wave() > 1;  // wave 1 is the tier's own numbers
   bool scan = false;
   if (g_scan_armed.load(std::memory_order_relaxed) > 0) scan = g_scan_armed.fetch_sub(1) > 0;
   const bool boss_hp = harmony::boss_hud::Wanted();
@@ -437,6 +439,8 @@ loc_825BF008:
   if (g_find_pending.load(std::memory_order_relaxed)) MatchFindRequests(base, ctx.r3.u32, ctx.r11.u32);
   if (scan && Readable(base + ctx.r3.u32, 0x600)) ScanObject(base, ctx.r3.u32, ctx.r11.u32);
   if (dump && IsEnemy(base, ctx.r3.u32, ctx.r11.u32)) DumpEnemy(base, ctx.r3.u32, ctx.r11.u32, dump_seq);
+  // Endless: scale this enemy's HP before anything reads it (the boss bar, the damage meter).
+  if (endless_hp && IsEnemy(base, ctx.r3.u32, ctx.r11.u32)) harmony::endless::OnEnemyUpdate(base, ctx.r3.u32);
   if (boss_hp && IsEnemy(base, ctx.r3.u32, ctx.r11.u32)) {
     if (const std::string* name = CachedEnemyName(base, ctx.r3.u32)) {
       harmony::boss_hud::OnEnemyUpdate(base, ctx.r3.u32, *name);
