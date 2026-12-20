@@ -202,6 +202,7 @@ struct State {
   bool stage_is_solo = true;
   bool stage_is_survival = false;
   bool was_in_stage_gameplay = false;
+  bool last_end_by_mod = false;  // see LastStageEndedByMod()
 
   Clock::time_point last_results_tick{};
   Clock::time_point entered_results_at{};
@@ -994,6 +995,11 @@ bool IsOnResultsScreen() {
   return IsFresh(S().last_results_tick, Clock::now());
 }
 
+bool LastStageEndedByMod() {
+  std::lock_guard lock(S().mutex);
+  return S().last_end_by_mod;
+}
+
 bool IsOnMainMenu() {
   std::lock_guard lock(S().mutex);
   return IsFresh(S().last_main_menu_tick, Clock::now());
@@ -1427,6 +1433,7 @@ REX_HOOK_RAW(sub_82479998) {
           lifecycle_ev = (end_reason == 1) ? 2 : 3;
           ended_by_mod = S().pending_stage_abort ||
                          (S().mode != FlowMode::kIdle && S().mode != FlowMode::kQuickFarmReplay);
+          S().last_end_by_mod = ended_by_mod;
           S().was_in_stage_gameplay = false;
           REXLOG_INFO("[stage_flow] Stage ended: {} (reason {})",
                       end_reason == 1 ? "boss clear" : "failed or aborted", end_reason);

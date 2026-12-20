@@ -60,6 +60,9 @@ bool CurrentStageIsSolo();
 // Guest only: the chapter/difficulty the host's Boss Rush asked for, from the moment the command
 // arrives until the next stage reaches gameplay (90 s max). False when there is none.
 bool GuestRushTarget(int* chapter, bool* is_hard);
+// The last stage that ended was ended by the mod itself (restart, return to lobby, Boss Rush
+// skip), not failed by the party. Valid from the stage-end lifecycle event on.
+bool LastStageEndedByMod();
 
 // Hotkey handler for F5: triggers Post-Boss Quick Farm ONLY when on the Post-Boss Results screen.
 void QuickFarmHotkey();

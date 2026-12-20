@@ -100,7 +100,11 @@ void WarpToBossHotkey();
 void TestAdjustHp(float delta);
 void TestRequestWarp(float x, float y, const std::string& label);
 bool TestBossWarp(int chapter, bool outside_door, float sink_px = 0.0f);
-bool TestStartBossRush(int start_ch, int end_ch, int tier_mode);
+bool TestStartBossRush(int start_ch, int end_ch, int tier_mode, bool endless = false, int start_wave = 1);
+// F6 "Stop" (an Endless run ends with its scoreboard); returns the toast.
+std::string TestStopBossRush();
+// One line: the Boss Rush / Endless state and the scoreboard so far.
+std::string TestDescribeRush();
 // Last local player position; false when not in a stage (or older than 1 s).
 bool TestLocalPlayerPos(float* x, float* y);
 // Owned count of an inventory item (global item id), -1 when unreadable.

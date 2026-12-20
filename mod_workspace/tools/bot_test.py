@@ -49,7 +49,8 @@ Script steps (TOML [[step]] tables, `do = "<action>"`), see src/testbot.cpp:
   sync name [bots timeout_ms]                  file barrier shared by all bots
   warp x y [label] | warp_boss [chapter outside_door] | expect_pos x y [tolerance]
   launch chapter [hard]                        host: start a chapter from the lobby (stage_flow)
-  boss_rush start end tier                     host: F6 "Start Boss Rush" (tier 0..3)
+  boss_rush start end tier [endless wave]      host: F6 "Start Boss Rush" (tier 0..3), or an Endless run (from wave)
+  rush_stop | rush_state [label]               host: F6 Stop / End Endless Run; log Boss Rush + Endless state
   kill_boss                                    force this client's boss chest out of idle
   warp_boss_chest [dx dy state timeout_ms]     warp to the boss chest once it settled (state>=5)
   hp delta | tier n | return_lobby | restart_stage | follow path
@@ -1230,6 +1231,130 @@ def boss_rush_check(logs: dict[str, str], args: argparse.Namespace) -> list[tupl
     return results
 
 
+def endless_steps(i: int, role: str, args: argparse.Namespace) -> list[dict]:
+    """Endless on a one-chapter route (Ch1), started at wave 3 (the last Normal-loot wave): every
+    bot logs the boss's HP (1680 x 1.1^2), the party kills it (a cheat drops each copy to 100 HP
+    after both hit it) and opens the boss chest; auto-advance relaunches Ch1 as wave 4 on Hard (the
+    first loot step), where every bot checks the stage loaded on Hard, the boss's HP still follows
+    the curve (1680 x 1.1^3: Hard's own x2.75 taken back out) and the enemy clock (x1.06). Then the
+    host ends the run and every bot logs the scoreboard."""
+    steps = into_room(role, args.bots)
+    if role == "host":
+        steps += [{"do": "wait", "ms": 2000},
+                  {"do": "boss_rush", "start": 1, "end": 1, "tier": 0, "endless": True, "wave": 3}]
+    dx = -10 if role == "host" else 10
+    steps += [{"do": "wait_for", "state": "chapter", "n": 1, "timeout_ms": 360000},
+              {"do": "wait_for", "state": "player", "timeout_ms": 120000},
+              {"do": "track_enemy", "name": BOSS_CODE[1]},
+              {"do": "wait", "ms": 4000},
+              {"do": "rush_state", "label": "first"},
+              {"do": "sync", "name": "w1", "timeout_ms": 120000},
+              {"do": "warp_boss", "chapter": 1},
+              {"do": "wait", "ms": 3000},
+              {"do": "boss_bar", "label": "first"},
+              {"do": "fight_boss", "timeout_ms": 60000}]
+    steps += boss_attack_round(2)
+    steps += [{"do": "sync", "name": "w1_hit", "timeout_ms": 120000},
+              {"do": "boss_hp_set", "hp": 100},
+              {"do": "fight_boss", "until": "dead", "timeout_ms": 180000},
+              {"do": "wait", "ms": 4000},
+              {"do": "meter", "label": "first"},
+              {"do": "sync", "name": "boss_down", "timeout_ms": 120000},
+              {"do": "warp_boss_chest", "dx": dx, "dy": -24},
+              {"do": "sync", "name": "chest"},
+              {"do": "press", "button": "RT", "ms": 150, "gap_ms": 100},
+              {"do": "wait_for", "state": "results", "timeout_ms": 60000, "required": False},
+              {"do": "rush_state", "label": "results"},
+              # Auto-advance: the host's game saves, sets Hard (loot step) and relaunches Ch1.
+              {"do": "wait_for", "state": "in_stage", "not": True, "timeout_ms": 120000},
+              {"do": "wait_for", "state": "in_stage", "timeout_ms": 360000},
+              {"do": "wait_for", "state": "player", "timeout_ms": 120000},
+              {"do": "track_enemy", "name": BOSS_CODE[1]},
+              {"do": "enemy_clock", "op": "start", "label": "second"},
+              {"do": "wait", "ms": 6000},
+              {"do": "enemy_clock", "op": "stop", "label": "second"},
+              {"do": "rush_state", "label": "second"},
+              {"do": "sync", "name": "w2_in", "timeout_ms": 180000},
+              {"do": "warp_boss", "chapter": 1},
+              {"do": "wait", "ms": 3000},
+              {"do": "boss_bar", "label": "second"},
+              {"do": "sync", "name": "w2", "timeout_ms": 120000}]
+    if role == "host":
+        steps += [{"do": "rush_stop"}]
+    steps += [{"do": "wait", "ms": 10000},
+              {"do": "rush_state", "label": "end"},
+              {"do": "sync", "name": "end", "timeout_ms": 120000}]
+    return steps
+
+
+RUSH_STATE = re.compile(r"\[test\] rush_state (\w+): active=(\w+) finished=(\w+) mirror=(\w+) endless=(\w+) "
+                        r"wave=(\d+) ch=\d+ route=\S+ tier=(\d+) \| wave=(\d+) hp=([\d.]+) atk=([\d.]+) speed=([\d.]+)")
+BAR_FAFNI = re.compile(r"\[test\] boss_bar (\w+): .*?fafni@\S+ (\d+)/(\d+)")
+ENDLESS_CLOCK = re.compile(r"\[test\] enemy_clock second: enemies (\d+) ratio ([\d.]+) others (\d+) ratio ([\d.]+)")
+ENDLESS_OVER = re.compile(r"\[mod\] Endless run over \(([^)]*)\): wave (\d+) \((\d+) bosses beaten.*?\| rows=(.*)")
+ENDLESS_ROW = re.compile(r"\[([^\]]*?)(\*?) boss=(\d+) total=(\d+) kills=(\d+) deaths=(\d+) taken=(\d+) heals=(\d+)\]")
+GERGOTH_NORMAL_HP = 1680  # Ch1 Normal, 2 players (mvp_card scenario)
+# label -> (wave, loot tier, stage difficulty, Endless HP multiplier on top of the stage, boss HP)
+# Wave 4 is Hard: Endless takes Hard's boss HP x2.75 (datamine, Ch1) back out of 1.1^3.
+ENDLESS_WANT = {"first": (3, 0, "Normal", 1.21, GERGOTH_NORMAL_HP * 1.21),
+                "second": (4, 1, "Hard", 1.331 / 2.75, GERGOTH_NORMAL_HP * 1.331)}
+
+
+def endless_check(logs: dict[str, str], args: argparse.Namespace) -> list[tuple[bool, str]]:
+    results = []
+    own: dict[str, tuple[str, int]] = {}
+    views: dict[str, dict[str, int]] = {}
+    for k, (name, text) in enumerate(logs.items()):
+        role = "host" if k == 0 else "guest"
+        states = {m.group(1): m for m in RUSH_STATE.finditer(text)}
+        bars = {m.group(1): (int(m.group(2)), int(m.group(3))) for m in BAR_FAFNI.finditer(text)}
+        stages = STAGE_LINE.findall(text)
+        for idx, (label, (wave, tier, diff, hp_mult, boss_hp)) in enumerate(ENDLESS_WANT.items()):
+            m = states.get(label)
+            ok = bool(m) and m.group(5) == "true" and m.group(2) == "true" and int(m.group(6)) == wave \
+                and int(m.group(7)) == tier and int(m.group(8)) == wave and abs(float(m.group(9)) - hp_mult) < 0.006
+            results.append((ok, f"{name}: {label} rush state {m.group(0)[len('[test] rush_state '):] if m else 'missing'}"
+                                f"; want an active Endless run on wave {wave}, loot tier {tier}, enemy HP x{hp_mult:.3f} on the stage"))
+            got_diff = stages[idx][1] if idx < len(stages) else "?"
+            results.append((got_diff == diff, f"{name}: {label} stage loaded on {got_diff}; want {diff}"))
+            got = bars.get(label)
+            ok = bool(got) and abs(got[1] - boss_hp) <= 3 and got[0] >= got[1] - 3
+            results.append((ok, f"{name}: {label} Gergoth HP {got[0] if got else '?'}/{got[1] if got else '?'}; "
+                                f"want full at {boss_hp:.0f}"))
+        c = ENDLESS_CLOCK.search(text)
+        ok = bool(c) and int(c.group(1)) > 0 and abs(float(c.group(2)) - 1.06) < 0.005 and abs(float(c.group(4)) - 1.0) < 0.001
+        results.append((ok, f"{name}: wave 4 enemy clock {c.group(0)[len('[test] enemy_clock second: '):] if c else 'missing'}"
+                            f"; want enemies x1.06, everything else x1.000"))
+        over = ENDLESS_OVER.search(text)
+        if not over:
+            results.append((False, f"{name}: no 'Endless run over' line"))
+            continue
+        ok = int(over.group(2)) == 4
+        if role == "host":
+            ok = ok and over.group(1) == "stopped by the host"
+        results.append((ok, f"{name}: run over ({over.group(1)}) at wave {over.group(2)}; want wave 4"))
+        rows = ENDLESS_ROW.findall(over.group(4))
+        results.append((len(rows) == args.bots, f"{name}: scoreboard rows {[r[0] for r in rows]}; want {args.bots}"))
+        views[name] = {r[0]: int(r[2]) for r in rows}
+        me = [r for r in rows if r[1] == "*"]
+        if me:
+            own[name] = (me[0][0], int(me[0][2]))
+            results.append((int(me[0][2]) > 0, f"{name}: own boss damage over the run {me[0][2]}; want > 0"))
+        if role == "host":
+            mid = "[mod] Endless: wave 3 cleared" in text
+            results.append((mid, f"{name}: {'logged' if mid else 'no'} 'wave 3 cleared'"))
+    truth = {p: d for p, d in own.values()}
+    for name, rows in views.items():
+        for pname, dmg in rows.items():
+            if pname in truth:
+                ok = abs(dmg - truth[pname]) <= max(2, truth[pname] * 0.01)
+                results.append((ok, f"{name}: sees {pname} at {dmg} run boss damage; {pname}'s own {truth[pname]}"))
+    total = sum(truth.values())
+    cap = ENDLESS_WANT["first"][4] * 1.02
+    results.append((0 < total <= cap, f"party run boss damage {total}; want 1..{cap:.0f} (one boss kill, cheat not counted)"))
+    return results
+
+
 def boss_hp_probe_steps(i: int, role: str, args: argparse.Namespace) -> list[dict]:
     """RE probe for the boss HP bar: both bots go to Ch1's boss (fafni), dump it (0x1000 bytes and
     0x200 behind every pointer it holds) before the fight and after each round of attacks. Both
@@ -2015,6 +2140,16 @@ SCENARIOS = {
         2, boss_rush_steps, boss_rush_check,
         mod_settings={"god_mode": True, "selected_tier": 0, "free_play_unlock_all": True},
         extras_settings={"rush_auto_warp": True, "rush_auto_advance": False}),
+    "endless": Scenario(
+        "endless", "Endless on a Ch1-only route from wave 3: boss HP on the 1.1x curve, kill + chest, "
+                   "auto-advance relaunches Ch1 as wave 4 on Hard (loot step; boss HP still on the curve, "
+                   "enemy clock x1.06 on every bot), then the host ends the run and every bot's scoreboard "
+                   "carries the whole party",
+        2, endless_steps, endless_check, timeout_s=3600,
+        mod_settings={"god_mode": True, "boss_chest_sync_mode": 1, "selected_tier": 0,
+                      "free_play_unlock_all": True},
+        extras_settings={"boss_hp_bar": True, "mvp_card": True, "damage_share": True, "endless_card": True,
+                         "rush_auto_warp": False, "rush_auto_advance": True}),
     "sell_extras": Scenario(
         "sell_extras", "1 bot at the main menu: seeds 9 of a weapon, armor, consumable and of protected "
                        "magic/subweapon/martial art items, runs Sell Extras (keep 2) twice; checks only "

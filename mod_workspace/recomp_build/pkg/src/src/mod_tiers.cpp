@@ -53,6 +53,7 @@
 #include "pity_core.h"
 #include "stage_flow.h"
 #include "run_stats.h"
+#include "endless.h"
 
 using rex::X_STATUS;
 
@@ -4232,6 +4233,11 @@ REX_HOOK_RAW(sub_8244BF10) {
   if (harmony::mod_tiers::EffectiveGodMode() && ctx.f1.f64 >= 0.0) {
     ctx.r3.u64 = 0u;
     return;
+  }
+  // Endless (v3.1): enemies hit harder every wave (1.0 outside an Endless run).
+  if (ctx.f1.f64 > 0.0) {
+    const float m = harmony::endless::EnemyAtkMult();
+    if (m != 1.0f) ctx.f1.f64 *= static_cast<double>(m);
   }
   __imp__sub_8244BF10(ctx, base);
 }
