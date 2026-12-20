@@ -26,6 +26,7 @@
 #include <fstream>
 #include <map>
 #include <mutex>
+#include <optional>
 #include <sstream>
 #include <string>
 #include <string_view>
@@ -825,6 +826,8 @@ struct ExtrasState {
   Clock::time_point disk_save_checked{};
   uint16_t part_sel_mask = 0;          // shades ticked in the editor's "Part" row
   float part_rgb[3] = {0.8f, 0.2f, 0.2f};  // color last picked for the ticked part
+  // The palette as it was before "Separate hair" was ticked, so unticking gives it back exactly.
+  std::array<std::optional<PaletteSpec>, kCharCount + 1> hair_split_undo;
 
   // #9 Skeleton Self-Revive runtime
   bool in_skeleton = false;
@@ -5079,6 +5082,7 @@ void BuildsTab::Draw() {
         bool split = SpecSheetFx(cid, spec) == hs->fx;
         if (ImGui::Checkbox(hs->label, &split)) {
           if (split) {
+            E().hair_split_undo[cid] = spec;
             if (spec.theme_id != kCustomThemeId) {
               // Keep the current look: bake every shown color in before switching to Custom.
               for (int i = 1; i < 16; ++i) {
@@ -5099,6 +5103,13 @@ void BuildsTab::Draw() {
             spec.override_mask |= hair_mask;
             spec.lock_mask &= static_cast<uint16_t>(~hair_mask);
             spec.override_rgb[0][0] = static_cast<uint8_t>(hs->fx);
+          } else if (auto& undo = E().hair_split_undo[cid]; undo && undo->override_rgb[0][0] != hs->fx) {
+            // Back to the palette from before the tick (theme, picks and slot), so a vanilla
+            // character goes back to vanilla. Colors edited meanwhile outside the hair are lost.
+            const int slot = spec.target_slot;
+            spec = *undo;
+            spec.target_slot = slot;
+            undo.reset();
           } else {
             spec.override_rgb[0][0] = kSheetFxNone;
             spec.override_mask &= static_cast<uint16_t>(~hair_mask);
