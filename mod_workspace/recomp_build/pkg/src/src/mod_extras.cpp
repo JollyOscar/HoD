@@ -596,6 +596,21 @@ struct SavedPalette {
 constexpr size_t kSavedPaletteNameMax = 32;
 constexpr size_t kSavedPalettesPerChar = 50;
 
+// Every player .COL is 16,416 bytes; the 8 outfit palettes (16 entries B,G,R,A) sit at [32, 544).
+constexpr uint32_t kColFileSize = 16416;
+constexpr uint32_t kColPalOffset = 32;
+constexpr uint32_t kColPalBytes = 512;
+
+// Where the game keeps a character's .COL after reading it, and what the mod wrote there.
+struct LiveColFile {
+  uint8_t* ptr = nullptr;                         // the read buffer (guest memory), null = unknown
+  uint64_t hash = 0;                              // hash of all 16,416 bytes after our last write
+  std::array<uint8_t, kColPalBytes> pristine{};   // the file's own pal[0..7]
+  std::array<uint8_t, kColPalBytes> applied{};    // what pal[0..7] hold now
+  int sheet_fx = 0;                               // sprite retouch picked when the sheets loaded
+  bool gone = false;                              // the memory changed under us: stop writing
+};
+
 struct RemotePeerPalette {
   uint32_t vip = 0;
   std::string player_name;
@@ -715,6 +730,8 @@ struct ExtrasState {
   std::array<bool, kCharCount + 1> orig_col_loaded{};
   std::array<std::array<uint8_t, 512>, kCharCount + 1> orig_col_pal0_7{};  // 8 slots * 64 bytes
   std::unordered_map<uint32_t, RemotePeerPalette> remote_palettes;         // keyed by peer vip
+  std::array<LiveColFile, kCharCount + 1> live_col{};  // the game's .COL copies (OnPlayerColRead)
+  Clock::time_point last_col_refresh{};
   Clock::time_point last_palette_bcast{};
   std::array<SpritePreview, kCharCount + 1> sprites;
   std::vector<SavedPalette> saved_palettes;      // user_data/mod_saved_palettes.toml
@@ -1958,17 +1975,12 @@ void OnNetPacket(uint32_t from_vip, uint16_t /*from_port*/, const uint8_t* data,
       }
     }
     rp.last_seen = Clock::now();
-    {
-      const auto it = E().remote_palettes.find(from_vip);
-      const bool changed = it == E().remote_palettes.end() || it->second.char_id != rp.char_id ||
-                           it->second.color_slot != rp.color_slot ||
-                           it->second.spec.theme_id != rp.spec.theme_id ||
-                           it->second.spec.override_mask != rp.spec.override_mask;
-      if (changed) {
-        REXLOG_INFO("[extras] palette diag: from {} char {} slot {} theme {} mask {:04X} (in stage {})",
-                    rp.player_name, rp.char_id, rp.color_slot, rp.spec.theme_id,
-                    rp.spec.override_mask, harmony::stage_flow::IsInStage());
-      }
+    const auto prev = E().remote_palettes.find(from_vip);
+    if (prev == E().remote_palettes.end() || prev->second.char_id != rp.char_id ||
+        prev->second.color_slot != rp.color_slot || prev->second.spec.theme_id != rp.spec.theme_id) {
+      REXLOG_INFO("[extras] palette: {} plays {} in Color {} with palette {}", rp.player_name,
+                  kCharNames[rp.char_id], rp.color_slot + 1,
+                  kThemeNames[std::clamp(rp.spec.theme_id, 0, kThemeCount - 1)]);
     }
     E().remote_palettes[from_vip] = std::move(rp);
   } else if (type == kPktBossWarp && len >= sizeof(BossWarpPacket)) {
@@ -2688,101 +2700,156 @@ void OnPlayerCsrRead(int char_id, uint64_t file_offset, uint8_t* buf, uint32_t b
 
 // ---- #5 Live .COL Buffer Patcher (called from HookNtReadFile) ------------------
 
-void OnPlayerColRead(int char_id, uint64_t file_offset, uint8_t* buf, uint32_t bytes_read) {
-  if (!buf || bytes_read == 0u || char_id < 1 || char_id > kCharCount) return;
-  // Player multiplayer color palettes pal[0..7] sit at bytes [32 .. 544) of every 16,416-byte .COL!
-  if (file_offset >= 544ull || file_offset + bytes_read <= 32ull) return;
+namespace {
 
-  // Gather active custom specs per slot 0..7 (remote peers first, local player overrides own slot)
+// The custom spec each outfit colour (0..7) of a character gets right now: remote co-op peers
+// first, the local player's own palette wins its slot. Caller holds E().mutex.
+void GatherColSlotSpecsLocked(int char_id, std::array<PaletteSpec, 8>& slot_specs,
+                              std::array<bool, 8>& slot_active) {
+  slot_active.fill(false);
+  const auto now = Clock::now();
+  for (const auto& [vip, rp] : E().remote_palettes) {
+    if (rp.char_id == char_id && rp.spec.theme_id > 0 && rp.color_slot >= 0 && rp.color_slot < 8 &&
+        std::chrono::duration<double>(now - rp.last_seen).count() < 120.0) {
+      slot_specs[rp.color_slot] = rp.spec;
+      slot_active[rp.color_slot] = true;
+    }
+  }
+  const auto& local_spec = E().palettes[char_id];
+  if (local_spec.theme_id > 0) {
+    const int target = (local_spec.target_slot >= 0 && local_spec.target_slot < 8)
+                           ? local_spec.target_slot
+                           : ReadCharColorSlot(char_id);
+    if (target >= 0 && target < 8) {
+      slot_specs[target] = local_spec;
+      slot_active[target] = true;
+    }
+  }
+}
+
+// pal[0..7] of a character's .COL as the game should hold them now: `pristine` is the file's
+// own 512 bytes (B,G,R,A), `out` gets the patched bytes. Caller holds E().mutex.
+void BuildColPalettesLocked(int char_id, int sheet_fx, const uint8_t* pristine, uint8_t* out) {
   std::array<PaletteSpec, 8> slot_specs{};
   std::array<bool, 8> slot_active{};
-  int sheet_fx = kSheetFxNone;  // the retouch this character's sheets get in this load
-  {
-    std::lock_guard lock(E().mutex);
-    sheet_fx = ActiveSheetFxLocked(char_id);
-    const auto now = Clock::now();
-    // Apply remote co-op peers' custom palettes for this character
-    for (const auto& [vip, rp] : E().remote_palettes) {
-      if (rp.char_id == char_id && rp.spec.theme_id > 0 && rp.color_slot >= 0 &&
-          rp.color_slot < 8 &&
-          std::chrono::duration<double>(now - rp.last_seen).count() < 120.0) {
-        slot_specs[rp.color_slot] = rp.spec;
-        slot_active[rp.color_slot] = true;
-      }
-    }
-    // Apply local player's custom palette for this character
-    const auto& local_spec = E().palettes[char_id];
-    if (local_spec.theme_id > 0) {
-      const int target = (local_spec.target_slot >= 0 && local_spec.target_slot < 8)
-                             ? local_spec.target_slot
-                             : ReadCharColorSlot(char_id);
-      if (target >= 0 && target < 8) {
-        slot_specs[target] = local_spec;
-        slot_active[target] = true;
-      }
-    }
-  }
-
-  {
-    static std::atomic<int> diag_lines{0};
-    if (diag_lines.fetch_add(1) < 60) {
-      int mask = 0;
-      for (int k = 0; k < 8; ++k) mask |= slot_active[k] ? (1 << k) : 0;
-      size_t peers = 0;
-      {
-        std::lock_guard lock(E().mutex);
-        peers = E().remote_palettes.size();
-      }
-      REXLOG_INFO("[extras] palette diag: .COL read char {} off {} bytes {} slots {:02X} peers {} "
-                  "in stage {} live char {} live slot {}",
-                  char_id, file_offset, bytes_read, mask, peers, harmony::stage_flow::IsInStage(),
-                  ReadActiveCharId(), ReadCharColorSlot(char_id));
-    }
-  }
-
+  GatherColSlotSpecsLocked(char_id, slot_specs, slot_active);
+  std::memcpy(out, pristine, kColPalBytes);
   for (int slot = 0; slot < 8; ++slot) {
     if (!slot_active[slot]) continue;
-    const uint64_t pal_start = 32ull + static_cast<uint64_t>(slot) * 64ull;
-    const uint64_t pal_end = pal_start + 64ull;
-    // Fast path: full 64-byte palette present in this read (almost always true since .COL is 16KB!)
-    if (file_offset <= pal_start && file_offset + bytes_read >= pal_end) {
-      uint8_t* ptr = buf + (pal_start - file_offset);
-      uint8_t rgb[64], tmp[64];
-      std::memcpy(rgb, ptr, 64);
-      SwapColRedBlue(rgb, 16);  // file B,G,R -> R,G,B
-      TransformPaletteSlot64(rgb, tmp, slot_specs[slot]);
-      SwapColRedBlue(tmp, 16);  // back to the file's B,G,R
-      std::memcpy(ptr, tmp, 64);
-    } else {
-      // Partial chunk fallback (entry-aligned 4-byte colors)
-      for (int i = 1; i < 16; ++i) {
-        const uint64_t col_off = pal_start + static_cast<uint64_t>(i) * 4ull;
-        if (col_off >= file_offset && col_off + 4ull <= file_offset + bytes_read) {
-          uint8_t* p = buf + (col_off - file_offset);
-          uint8_t rr = 0, gg = 0, bb = 0;
-          TransformPaletteEntry(i, p[2], p[1], p[0], slot_specs[slot], &rr, &gg, &bb);  // B,G,R in file
-          p[0] = bb;
-          p[1] = gg;
-          p[2] = rr;
-        }
-      }
-    }
+    uint8_t rgb[64], tmp[64];
+    std::memcpy(rgb, pristine + slot * 64, 64);
+    SwapColRedBlue(rgb, 16);  // file B,G,R -> R,G,B
+    TransformPaletteSlot64(rgb, tmp, slot_specs[slot]);
+    SwapColRedBlue(tmp, 16);  // back to the file's B,G,R
+    std::memcpy(out + slot * 64, tmp, 64);
   }
-
   // The sheets are shared by every player on this character. When they are retouched for a
   // skin (Soma's hair on entries 11/12), outfits without that skin give the hair their own coat
   // shades back (12 = light shade 2, 11 = mid shade 5), so they look like vanilla hair.
   if (sheet_fx == kSheetFxSomaGreenHair) {
     for (int slot = 0; slot < 8; ++slot) {
       if (slot_active[slot] && SpecSheetFx(char_id, slot_specs[slot]) == sheet_fx) continue;
-      const uint64_t pal_start = 32ull + static_cast<uint64_t>(slot) * 64ull;
-      if (file_offset > pal_start || file_offset + bytes_read < pal_start + 64ull) continue;
-      uint8_t* ptr = buf + (pal_start - file_offset);
+      uint8_t* ptr = out + slot * 64;
       std::memcpy(ptr + 12 * 4, ptr + 2 * 4, 3);
       std::memcpy(ptr + 11 * 4, ptr + 5 * 4, 3);
     }
   }
 }
+
+uint64_t HashColFile(const uint8_t* p) {
+  uint64_t h = 0xcbf29ce484222325ull;
+  for (uint32_t i = 0; i < kColFileSize; ++i) h = (h ^ p[i]) * 0x100000001b3ull;
+  return h;
+}
+
+// Older path for a .COL read in pieces (never seen: the game reads the whole file at once).
+void PatchColPiecesLocked(int char_id, int sheet_fx, uint64_t file_offset, uint8_t* buf,
+                          uint32_t bytes_read) {
+  std::array<PaletteSpec, 8> slot_specs{};
+  std::array<bool, 8> slot_active{};
+  GatherColSlotSpecsLocked(char_id, slot_specs, slot_active);
+  for (int slot = 0; slot < 8; ++slot) {
+    if (!slot_active[slot]) continue;
+    const uint64_t pal_start = kColPalOffset + static_cast<uint64_t>(slot) * 64ull;
+    for (int i = 1; i < 16; ++i) {
+      const uint64_t col_off = pal_start + static_cast<uint64_t>(i) * 4ull;
+      if (col_off >= file_offset && col_off + 4ull <= file_offset + bytes_read) {
+        uint8_t* p = buf + (col_off - file_offset);
+        uint8_t rr = 0, gg = 0, bb = 0;
+        TransformPaletteEntry(i, p[2], p[1], p[0], slot_specs[slot], &rr, &gg, &bb);  // B,G,R in file
+        p[0] = bb;
+        p[1] = gg;
+        p[2] = rr;
+      }
+    }
+  }
+  (void)sheet_fx;
+}
+
+}  // namespace
+
+// The game reads every character's .COL once, at boot, and draws from that copy for the whole
+// session. So the palettes are patched as the file is read, and the copy is remembered: when a
+// co-op peer's palette arrives (always later, in the lobby) or the local palette changes, the
+// copy is rewritten in place (RefreshLiveColPalettes). A hash of the whole file guards the
+// rewrite: if the game ever moved or reused that memory, it is left alone.
+void OnPlayerColRead(int char_id, uint64_t file_offset, uint8_t* buf, uint32_t bytes_read) {
+  if (!buf || bytes_read == 0u || char_id < 1 || char_id > kCharCount) return;
+  // Player multiplayer color palettes pal[0..7] sit at bytes [32 .. 544) of every 16,416-byte .COL!
+  if (file_offset >= kColPalOffset + kColPalBytes || file_offset + bytes_read <= kColPalOffset) return;
+
+  std::lock_guard lock(E().mutex);
+  const int sheet_fx = ActiveSheetFxLocked(char_id);  // the retouch this character's sheets get
+  auto& live = E().live_col[char_id];
+  if (file_offset == 0u && bytes_read == kColFileSize) {
+    std::memcpy(live.pristine.data(), buf + kColPalOffset, kColPalBytes);
+    BuildColPalettesLocked(char_id, sheet_fx, live.pristine.data(), live.applied.data());
+    std::memcpy(buf + kColPalOffset, live.applied.data(), kColPalBytes);
+    live.ptr = buf;
+    live.hash = HashColFile(buf);
+    live.sheet_fx = sheet_fx;
+    live.gone = false;
+    return;
+  }
+  live.ptr = nullptr;
+  PatchColPiecesLocked(char_id, sheet_fx, file_offset, buf, bytes_read);
+}
+
+namespace {
+
+// Rewrites the game's .COL copies whose palettes changed (peer palettes, local edits, a peer
+// gone quiet). Caller holds E().mutex.
+void RefreshLiveColPalettesLocked() {
+  for (int cid = 1; cid <= kCharCount; ++cid) {
+    auto& live = E().live_col[cid];
+    if (!live.ptr || live.gone) continue;
+    std::array<uint8_t, kColPalBytes> want{};
+    BuildColPalettesLocked(cid, live.sheet_fx, live.pristine.data(), want.data());
+    if (want == live.applied) continue;
+    if (HashColFile(live.ptr) != live.hash) {
+      live.gone = true;
+      REXLOG_WARN("[extras] palette: the game no longer holds {}'s colour file where it was read; "
+                  "new colours for {} show after restarting the game", kCharNames[cid], kCharNames[cid]);
+      continue;
+    }
+    std::memcpy(live.ptr + kColPalOffset, want.data(), kColPalBytes);
+    live.applied = want;
+    live.hash = HashColFile(live.ptr);
+    int changed = 0;
+    for (int slot = 0; slot < 8; ++slot) {
+      if (std::memcmp(want.data() + slot * 64, live.pristine.data() + slot * 64, 64) != 0) {
+        changed |= 1 << slot;
+      }
+    }
+    static std::atomic<int> logged{0};
+    if (logged.fetch_add(1) < 200) {
+      REXLOG_INFO("[extras] palette: updated {} colours in game (custom outfit colours {:02X})",
+                  kCharNames[cid], changed);
+    }
+  }
+}
+
+}  // namespace
 
 // ---- #1 Live Co-op Loot Feed Hook (called from sub_82459050) --------------------
 
@@ -3586,6 +3653,11 @@ void OnMainLoopTick(PPCContext& ctx, uint8_t* base) {
     if (E().pending_validate_char_id >= 1 && E().pending_validate_char_id <= kCharCount) {
       validate_cid = E().pending_validate_char_id;
       E().pending_validate_char_id = 0;
+    }
+
+    if (std::chrono::duration<double>(now - E().last_col_refresh).count() >= 0.5) {
+      E().last_col_refresh = now;
+      RefreshLiveColPalettesLocked();
     }
 
     if (harmony::netplay::online::Connected()) {
@@ -4903,7 +4975,7 @@ void BuildsTab::Draw() {
         spec = PaletteSpec{};
         dirty = true;
       }
-      ImGui::TextDisabled("The preview is live. In game, the new colors show the next time the stage or lobby loads.");
+      ImGui::TextDisabled("The preview is live. In game (and for your co-op party) the new colors show within a second.");
 
       // Show synced peer palettes in Co-op
       if (!E().remote_palettes.empty()) {

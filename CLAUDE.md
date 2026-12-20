@@ -123,6 +123,8 @@ PowerShell session. First full build (extract, codegen, compile; 10-30 min, ~10 
   any palette; a skin can also retouch a character's sprite sheets (`.CSR`: 560-byte header + 128x128 4bpp) as the game reads them
   (`OnPlayerCsrRead`, from the user's own files, nothing shipped), for every client whose party has that skin. Python reference/preview:
   `tools/skin_sheet_fx.py` (same hashes as `tools/tests/skin_fx_test.cpp`); sheet export/import: `tools/skin_tool.py`.
+  The game reads every player `.COL` once at boot (before any lobby), so `OnPlayerColRead` remembers each copy (`live_col`) and
+  `RefreshLiveColPalettesLocked` rewrites pal[0..7] in place when a peer's or the local palette changes (guarded by a hash of the file).
   Players can also save their own palettes under a name (Skin list, `user_data/mod_saved_palettes.toml`, local only; the colours sync like any palette).
 - `jukebox.{h,cpp}` — BGM switching + custom music (miniaudio/stb_vorbis), P2P sync/streaming. Port **47659**.
 - Modified upstream files: `graphics_menu.*` (F6 tabs), `harmonyrecomp_app.h` (hooks/hotkeys/build tag), `netplay/{lobby,netplay,sessions}.*`,
@@ -158,6 +160,7 @@ python mod_workspace\tools\bot_test.py run boss_rush --rush-tier 1
 python mod_workspace\tools\bot_test.py run endless --room endless   # Ch1 from wave 3: boss HP on the 1.1x curve, wave 4 on Hard (loot step), scoreboard
 python mod_workspace\tools\bot_test.py run chest_colours --difficulty legend   # blue = Water of Life, brown = its vanilla list
 python mod_workspace\tools\bot_test.py run results_card   # God Mode off: hits, guest deaths, boss kill; MVP card + run_stats.tsv carry the party
+python mod_workspace\tools\bot_test.py run palette_sync   # guest wears a green Soma palette: host receives it and rewrites the game's colour copy live
 python mod_workspace\tools\bot_test.py run chest_dupe --delay-ms 120   # +120 ms one-way on every packet
 python mod_workspace\tools\bot_test.py menu --keep-open           # one bot to the main menu (menu calibration)
 python mod_workspace\tools\bot_test.py stop | clean
