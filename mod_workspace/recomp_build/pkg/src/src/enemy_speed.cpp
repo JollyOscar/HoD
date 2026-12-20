@@ -445,12 +445,14 @@ loc_825BF008:
   if (g_tracking.load(std::memory_order_relaxed) && IsEnemy(base, ctx.r3.u32, ctx.r11.u32)) {
     TrackEnemy(base, ctx.r3.u32);
   }
-  const bool clock = g_clock_armed.load(std::memory_order_relaxed);
-  const bool enemy = (speed != 1.0f || clock) && IsEnemy(base, ctx.r3.u32, ctx.r11.u32);
-  if (speed != 1.0f && enemy) {
-    ctx.f1.f64 = static_cast<double>(static_cast<float>(ctx.f31.f64) * speed);
+  {  // own scope: the gotos to loc_825BF044 / loc_825BF05C must not cross these initializations
+    const bool clock = g_clock_armed.load(std::memory_order_relaxed);
+    const bool enemy = (speed != 1.0f || clock) && IsEnemy(base, ctx.r3.u32, ctx.r11.u32);
+    if (speed != 1.0f && enemy) {
+      ctx.f1.f64 = static_cast<double>(static_cast<float>(ctx.f31.f64) * speed);
+    }
+    if (clock) RecordClock(base, ctx.r3.u32, enemy, ctx.f31.f64, ctx.f1.f64);
   }
-  if (clock) RecordClock(base, ctx.r3.u32, enemy, ctx.f31.f64, ctx.f1.f64);
   ctx.r11.u64 = REX_LOAD_U32(ctx.r11.u32 + 16);
   ctx.ctr.u64 = ctx.r11.u64;
   ctx.lr = 0x825BF040;

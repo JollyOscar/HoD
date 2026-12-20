@@ -31,6 +31,7 @@
 #include "mod_tiers.h"
 #include "netplay/netplay.h"
 #include "netplay/online.h"
+#include "netplay/sessions.h"
 #include "stage_flow.h"
 #include "testbot.h"
 
@@ -86,9 +87,16 @@ struct RunStatsPacket {
   uint32_t boss_ms;
   uint32_t stage_nonce;  // the sender's stage counter (resends carry the same one)
   char player_name[28];
+  uint64_t session_id;   // the sender's XSession: packets from another party are dropped
+  // The sender's own damage dealt (damage meter), so the log never waits on the type-7 packets.
+  float dealt_boss;
+  float dealt_total;
+  uint16_t kills;
+  uint8_t dealt_known;   // 0 = the sender's meter was off
+  uint8_t pad;
 };
 #pragma pack(pop)
-static_assert(sizeof(RunStatsPacket) == 60, "RunStatsPacket wire layout mismatch");
+static_assert(sizeof(RunStatsPacket) == 80, "RunStatsPacket wire layout mismatch");
 
 struct PlayerStats {
   uint32_t vip = 0;  // 0 = this client
@@ -144,6 +152,9 @@ struct State {
   bool was_skeleton = false;
   uint32_t stage_nonce = 0;
   std::unordered_map<uint32_t, uint32_t> peer_nonce;  // newest stage nonce seen per peer
+  // Lowest nonce accepted per peer for the running record: set past the peer's last attempt at
+  // every stage start, so a late resend of a same-chapter attempt can't land in the new record.
+  std::unordered_map<uint32_t, uint32_t> peer_nonce_floor;
 
   StageRecord rec;  // the running stage, then the last ended one
 
@@ -245,8 +256,10 @@ std::string DescribePlayer(const PlayerStats& p) {
   return out;
 }
 
-// Damage dealt per player, from the damage meter (rows keyed by the same sideband address).
+// Damage dealt per player: the local meter for this client; for a teammate the totals its own
+// run stats packet carried, else the meter's latest type-7 totals for that address.
 void FillDealt(PlayerStats& p) {
+  if (!p.local && p.dealt_known) return;  // from the teammate's packet
   harmony::damage_meter::DealtTotals d;
   p.dealt_known = harmony::damage_meter::LookupDealt(p.local ? 0u : p.vip, &d);
   if (!p.dealt_known) return;
@@ -363,6 +376,14 @@ RunStatsPacket BuildPacketLocked(const State& s, const PlayerStats& me, int resu
   pkt.boss_ms = me.boss_ms;
   pkt.stage_nonce = s.stage_nonce;
   std::snprintf(pkt.player_name, sizeof(pkt.player_name), "%s", me.name.c_str());
+  pkt.session_id = harmony::netplay::sessions::CurrentSessionId();
+  harmony::damage_meter::DealtTotals d;
+  if (harmony::damage_meter::LookupDealt(0u, &d)) {
+    pkt.dealt_known = 1u;
+    pkt.dealt_boss = d.boss_damage;
+    pkt.dealt_total = d.total_damage;
+    pkt.kills = static_cast<uint16_t>(std::clamp(d.kills, 0, 65535));
+  }
   return pkt;
 }
 
@@ -551,6 +572,7 @@ void OnStageStarted(int chapter, bool is_hard, bool is_solo, bool is_survival) {
   s.char_id = cid;
   s.was_skeleton = false;
   ++s.stage_nonce;
+  for (const auto& [vip, n] : s.peer_nonce) s.peer_nonce_floor[vip] = n + 1;
   s.resends_left = 0;
   s.card_until = {};
   s.manual_until = {};
@@ -602,7 +624,9 @@ void OnStageEnded(int result) {
         if (p.vip != 0u && p.vip != self && p.reachable) ++peers;
       }
     }
-    r.expected = std::min(kMaxPlayers, 1 + peers);
+    // The host knows its session's roster; a guest counts the room's reachable peers.
+    const int members = harmony::netplay::sessions::HostedMemberCount();
+    r.expected = std::min(kMaxPlayers, members > 0 ? members : 1 + peers);
     s.card_until = now + std::chrono::seconds(20);
 
     REXLOG_INFO("[run_stats] Stage stats (local): {} {} {} | {}", StageLabel(r),
@@ -640,6 +664,10 @@ void OnBossDown() {
     if (!s.rec.solo) {
       if (s.char_id == 0) s.char_id = ReadLocalCharId();
       pkt = BuildPacketLocked(s, LocalRowLocked(s, s.boss_end), 0);
+      // Resent like the final packet (UDP may drop one); OnStageEnded replaces it with the final.
+      s.last_pkt = pkt;
+      s.resends_left = 2;
+      s.next_resend = s.boss_end + std::chrono::milliseconds(1500);
       send = true;
     }
   }
@@ -760,8 +788,15 @@ void OnNetPacket(uint32_t from_vip, const uint8_t* data, size_t len) {
   auto& s = S();
   auto& r = s.rec;
   // A resend of the peer's previous stage (a quick-farm replay is the same chapter).
+  // Another party (public room search reaches other hosts too), like damage_meter does.
+  const uint64_t my_session = harmony::netplay::sessions::CurrentSessionId();
+  if (my_session != 0u && pkt.session_id != 0u && pkt.session_id != my_session) return;
   auto& known_nonce = s.peer_nonce[from_vip];
   if (pkt.stage_nonce < known_nonce) return;
+  if (auto f = s.peer_nonce_floor.find(from_vip); f != s.peer_nonce_floor.end() && pkt.stage_nonce < f->second) {
+    known_nonce = std::max(known_nonce, pkt.stage_nonce);
+    return;  // the attempt before this stage started
+  }
   const bool new_attempt = pkt.stage_nonce > known_nonce;
   known_nonce = pkt.stage_nonce;
   const int want_ch = r.survival ? 0 : r.chapter;
@@ -781,6 +816,13 @@ void OnNetPacket(uint32_t from_vip, const uint8_t* data, size_t len) {
   p.boss_ms = pkt.boss_ms;
   p.boss_seen = (pkt.flags & 1u) != 0;
   p.result = std::min<int>(pkt.result, 3);
+  if (pkt.dealt_known && std::isfinite(pkt.dealt_boss) && std::isfinite(pkt.dealt_total) && pkt.dealt_boss >= 0.0f &&
+      pkt.dealt_total >= 0.0f && pkt.dealt_total < 1e8f) {
+    p.dealt_known = true;
+    p.boss_damage = pkt.dealt_boss;
+    p.total_damage = pkt.dealt_total;
+    p.kills = pkt.kills;
+  }
   auto it = std::find_if(r.players.begin(), r.players.end(),
                          [&](const PlayerStats& e) { return !e.local && e.vip == from_vip; });
   // A boss-down snapshot never replaces the final numbers of the same attempt (UDP can reorder).
