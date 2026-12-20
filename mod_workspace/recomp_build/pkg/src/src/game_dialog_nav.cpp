@@ -43,13 +43,21 @@ void GameDialogNavDialog::OnDraw(ImGuiIO&) {
     g_frames_unselected = 0;
     return;
   }
+  // Escape (Start in keyboard+mouse play) and B are Dear ImGui's "nav cancel",
+  // which clears the selected button. Owning them while the box has focus turns
+  // that off: the box never answers to them anyway, so they now do nothing and
+  // the selection stays where the player left it (a re-selection would land on
+  // the first button, Yes on the Exit Game box, so Escape + Space would leave).
+  ImGui::SetKeyOwner(ImGuiKey_Escape, modal->ID);
+  ImGui::SetKeyOwner(ImGuiKey_GamepadFaceRight, modal->ID);
+
   // A selection is pending (init or a move/focus request that lands this frame).
   const bool pending = ctx->NavInitRequest || ctx->NavMoveSubmitted || ctx->NavMoveScoringItems;
   const bool selected = ctx->NavWindow == modal && ctx->NavId != 0;
   // Dear ImGui only lets Enter/Space press the selected button while its
-  // keyboard highlight is shown, and any mouse click (a button, the title bar,
-  // the box's background) hides it: after a click the keys did nothing until an
-  // arrow key was pressed. Escape clears the selection itself.
+  // keyboard highlight is shown. It is hidden when the box opens and after any
+  // mouse click on the box (title bar, background): the keys then did nothing
+  // until an arrow key was pressed.
   if ((selected && ctx->NavCursorVisible) || pending) {
     g_frames_unselected = 0;
     return;
@@ -70,7 +78,7 @@ void GameDialogNavDialog::OnDraw(ImGuiIO&) {
   if (g_logged_modal_id != modal->ID) {
     g_logged_modal_id = modal->ID;
     REXLOG_INFO("[ui] game dialog lost its keyboard selection ({}); selected a button again",
-                selected ? "highlight hidden by a click" : "no button selected");
+                selected ? "keyboard highlight hidden" : "no button selected");
   }
 }
 
