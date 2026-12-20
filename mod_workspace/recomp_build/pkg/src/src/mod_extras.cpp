@@ -2775,13 +2775,13 @@ int IdentifyPlayerCsrCharId(const std::string& path) {
 
 namespace {
 
-// The sheet fx in use for a character: the local player's skin while they play it (or before a
-// character is loaded), else a co-op peer's skin on that character (from their synced palette).
+// The sheet fx in use for a character: the local player's skin/hair split on it, else a co-op
+// peer's on that character (from their synced palette). The game reads every player sheet once,
+// when Single Player opens, before the character is picked, so the local palette counts for every
+// character, not only the one the save had selected (sandbox test 2026-12-20: switching to
+// Richter in the menu left his sheets unsplit).
 int ActiveSheetFxLocked(int char_id) {
-  const int live = ReadActiveCharId();
-  if (live == char_id || live == 0) {
-    if (const int fx = SpecSheetFx(char_id, E().palettes[char_id]); fx != kSheetFxNone) return fx;
-  }
+  if (const int fx = SpecSheetFx(char_id, E().palettes[char_id]); fx != kSheetFxNone) return fx;
   const auto now = Clock::now();
   for (const auto& [vip, rp] : E().remote_palettes) {
     if (rp.char_id != char_id ||
