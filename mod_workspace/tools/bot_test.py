@@ -1532,6 +1532,9 @@ def mvp_card_check(logs: dict[str, str], args: argparse.Namespace) -> list[tuple
                         f"party boss damage {total} vs boss HP seen going {seen}; want <= the smallest (no double count)"))
         results.append((total >= low * 0.7,
                         f"party boss damage {total} covers >= 70% of the smallest boss HP seen going ({low})"))
+    return results
+
+
 def sell_extras_steps(i: int, role: str, args: argparse.Namespace) -> list[dict]:
     """One bot at the main menu runs F6 > Builds > Sell Extras on a seeded inventory, again
     with nothing left to sell, then once more seeded with gold 10,000 G under the cap."""

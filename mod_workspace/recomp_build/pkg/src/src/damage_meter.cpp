@@ -21,6 +21,7 @@
 #include "mod_extras.h"
 #include "netplay/netplay.h"
 #include "netplay/online.h"
+#include "netplay/sessions.h"
 #include "stage_flow.h"
 #include "testbot.h"
 
@@ -52,6 +53,9 @@ struct DamageStatsPacket {
   uint16_t kills;
   uint16_t hits;
   uint32_t fight_ms;
+  uint64_t session_id;  // the sender's XSession: packets from another party are dropped
+  uint32_t epoch;       // the sender's stage attempt counter (bumps at every stage start)
+  uint32_t seq;         // per sender, increasing: UDP can reorder, older totals are dropped
   char player_name[28];
 };
 #pragma pack(pop)
@@ -74,10 +78,18 @@ struct Attackers {
 // Only the local player's hits are recorded, so HP lost to other players (or synced from the host)
 // is never credited here, even when it lands in the same frame.
 struct PendingHit {
-  float amount = 0.0f;  // measured inside the hit handler (already halved for a dual crush)
-  bool unmeasured = false;  // a handler that doesn't write HP itself: credit the next drop once
-  bool dual = false;
+  float amount = 0.0f;  // damage of the local hits (already halved for a dual crush)
+  bool lethal = false;  // a local hit took the enemy to 0 inside its handler
   Clock::time_point at{};
+};
+
+// What this machine knows of one peer's packets (kept across stage starts).
+struct PeerSeq {
+  uint32_t epoch = 0, seq = 0;
+  bool any = false;
+  uint32_t stale_epoch = 0;  // right after our own stage start: the attempt that just ended
+  bool stale_valid = false;
+  Clock::time_point stale_until{};
 };
 
 struct State {
@@ -87,7 +99,9 @@ struct State {
   std::atomic<uint32_t> local_player{0};
   int chapter = 0;
   Stats mine;
-  std::unordered_map<std::string, Stats> remote;  // by player name
+  std::unordered_map<uint32_t, Stats> remote;  // by peer address (names can repeat)
+  std::unordered_map<uint32_t, PeerSeq> peers;
+  uint32_t epoch = 0, seq = 0;  // our own stage attempt counter and packet counter
   std::unordered_map<uint32_t, PendingHit> pending;  // enemy -> local hits not yet credited
   bool dirty = false;
   Clock::time_point last_send{};
@@ -112,6 +126,7 @@ State& S() {
 thread_local uint32_t t_hit_enemy = 0;
 // Set by the sub_8245F3C8 hook while that handler runs: 1 = the local player's attack, 2 = a dual crush with them.
 thread_local int t_local_attack = 0;
+thread_local float t_attack_dmg = 0.0f;  // sub_8245F3C8's result (the attack's scaled damage)
 // HP the hit handlers nested inside the running one took off that same enemy (so it isn't counted twice).
 thread_local float t_nested_hp = 0.0f;
 thread_local float t_nested_acc = 0.0f;
@@ -184,6 +199,9 @@ void SendLocked(State& s, bool final_pkt) {
   pkt.kills = static_cast<uint16_t>(std::clamp(s.mine.kills, 0, 65535));
   pkt.hits = static_cast<uint16_t>(std::clamp(s.mine.hits, 0, 65535));
   pkt.fight_ms = s.fight_ms;
+  pkt.session_id = harmony::netplay::sessions::CurrentSessionId();
+  pkt.epoch = s.epoch;
+  pkt.seq = ++s.seq;
   const std::string n = LocalName();
   std::memcpy(pkt.player_name, n.data(), std::min(n.size(), sizeof(pkt.player_name) - 1));
   harmony::extras::BroadcastExtrasPacket(&pkt, sizeof(pkt));
@@ -198,8 +216,8 @@ std::vector<Stats> RowsLocked(State& s) {
   me.local = true;
   rows.push_back(me);
   const auto now = Clock::now();
-  for (const auto& [name, st] : s.remote) {
-    if (name == me.name || now - st.seen > std::chrono::minutes(2)) continue;
+  for (const auto& [vip, st] : s.remote) {
+    if (now - st.seen > std::chrono::minutes(2)) continue;
     rows.push_back(st);
   }
   std::sort(rows.begin(), rows.end(), [](const Stats& a, const Stats& b) {
@@ -230,6 +248,15 @@ void OnStageReset(int chapter) {
   s.chapter = chapter;
   s.mine = Stats{};
   s.remote.clear();
+  ++s.epoch;
+  // A packet of the attempt that just ended can still be on its way: drop it for a few seconds.
+  const auto now = Clock::now();
+  for (auto& [vip, ps] : s.peers) {
+    if (!ps.any) continue;
+    ps.stale_epoch = ps.epoch;
+    ps.stale_valid = true;
+    ps.stale_until = now + std::chrono::seconds(10);
+  }
   s.pending.clear();
   s.dirty = false;
   s.first_boss_hit = {};
@@ -260,16 +287,18 @@ void OnEnemyHp(uint32_t obj, float prev_hp, float hp, bool is_boss) {
     s.pending.erase(it);
     return;
   }
-  float share = std::min(drop, ph.amount);
-  if (ph.unmeasured) share = std::max(share, ph.dual ? drop * 0.5f : drop);
-  ph.amount -= std::min(ph.amount, share);
-  ph.unmeasured = false;
-  if (ph.amount <= 0.0f) s.pending.erase(it);
+  // Never more than this drop, never more than the local hits' own damage.
+  const float share = std::min(drop, ph.amount);
+  // The kill goes to whoever landed the lethal hit: ours if our handler saw HP reach 0, or if
+  // our own damage covers the whole final drop.
+  const bool kill = hp <= 0.0f && prev_hp > 0.0f && (ph.lethal || share >= drop - 0.5f);
+  ph.amount -= share;
+  if (ph.amount <= 0.01f || hp <= 0.0f) s.pending.erase(it);
   if (!(share > 0.0f)) return;
   s.mine.total_damage += share;
   ++s.mine.hits;
   if (is_boss) s.mine.boss_damage += share;
-  if (hp <= 0.0f && prev_hp > 0.0f) ++s.mine.kills;
+  if (kill) ++s.mine.kills;
   s.dirty = true;
   if (harmony::testbot::Active() && is_boss) {
     REXLOG_INFO("[test] meter hit boss {:.0f} (total boss {:.0f})", share, s.mine.boss_damage);
@@ -313,7 +342,7 @@ void Tick() {
   if (s.dirty && now - s.last_send > std::chrono::seconds(2)) SendLocked(s, false);
 }
 
-void OnNetPacket(const uint8_t* data, size_t len) {
+void OnNetPacket(uint32_t from_vip, const uint8_t* data, size_t len) {
   if (!data || len < sizeof(DamageStatsPacket)) return;
   DamageStatsPacket pkt{};
   std::memcpy(&pkt, data, sizeof(pkt));
@@ -325,7 +354,21 @@ void OnNetPacket(const uint8_t* data, size_t len) {
   auto& s = S();
   std::lock_guard lock(s.mutex);
   if (pkt.chapter != s.chapter) return;  // another stage's leftovers
-  auto& st = s.remote[pkt.player_name];
+  // Another party (public room search reaches other hosts too), like stage_flow does.
+  const uint64_t my_session = harmony::netplay::sessions::CurrentSessionId();
+  if (my_session != 0u && pkt.session_id != 0u && pkt.session_id != my_session) return;
+  auto& ps = s.peers[from_vip];
+  const auto now = Clock::now();
+  if (ps.stale_valid && now < ps.stale_until && pkt.epoch == ps.stale_epoch) return;  // last attempt
+  if (ps.any) {
+    if (pkt.epoch < ps.epoch) return;                           // an older attempt
+    if (pkt.epoch == ps.epoch && pkt.seq <= ps.seq) return;     // reordered: older totals
+  }
+  if (!ps.any || pkt.epoch != ps.epoch) ps.stale_valid = false;  // the peer's new attempt
+  ps.any = true;
+  ps.epoch = pkt.epoch;
+  ps.seq = pkt.seq;
+  auto& st = s.remote[from_vip];
   st.name = pkt.player_name;
   st.boss_damage = pkt.boss_damage;
   st.total_damage = pkt.total_damage;
@@ -467,11 +510,18 @@ float LoadAcc(uint8_t* base, uint32_t enemy) { return LoadF32At(base, enemy + 55
 // After a hit handler ran: remember how much HP the local player's attack took off this enemy.
 // The first three handlers write HP (+152) themselves right after sub_8245F3C8, so the drop is
 // measured exactly; sub_824F97A8 doesn't, so its next drop is credited once.
-void RecordLocalHit(uint32_t enemy, int local_attack, bool measured, float hp_drop, float acc_gain) {
+void RecordLocalHit(uint32_t enemy, int local_attack, bool measured, float hp_drop, float acc_gain,
+                    float attack_dmg, bool lethal) {
   if (local_attack == 0) return;
   const bool dual = local_attack == 2;
   float amount = 0.0f;
-  if (measured) {
+  if (!measured) {
+    // sub_824F97A8 doesn't write HP itself: use the accumulator if it grew, else the attack's
+    // scaled damage from sub_8245F3C8. Either way the credit is capped by the HP that really goes.
+    const float d = (acc_gain > 0.0f && acc_gain < 1e6f) ? acc_gain : attack_dmg;
+    if (!(d > 0.0f) || d > 1e6f) return;
+    amount = dual ? d * 0.5f : d;
+  } else {
     // Both read inside the handler. Seen in co-op: the accumulator can grow on a hit that leaves HP
     // alone (no damage landed), and HP can drop by more than the hit (another write in the window),
     // so take the smaller of the two, and nothing when HP didn't move.
@@ -494,10 +544,7 @@ void RecordLocalHit(uint32_t enemy, int local_attack, bool measured, float hp_dr
   const auto now = Clock::now();
   if (now - ph.at > std::chrono::seconds(2)) ph = PendingHit{};
   ph.amount += amount;
-  if (!measured) {
-    ph.unmeasured = true;
-    ph.dual = dual;
-  }
+  ph.lethal = ph.lethal || (measured && lethal);
   ph.at = now;
 }
 
@@ -511,8 +558,10 @@ void RecordLocalHit(uint32_t enemy, int local_attack, bool measured, float hp_dr
     const uint32_t enemy = ctx.r3.u32;                                                  \
     const uint32_t prev_enemy = dm::t_hit_enemy;                                        \
     const int prev_local = dm::t_local_attack;                                          \
+    const float prev_dmg = dm::t_attack_dmg;                                            \
     dm::t_hit_enemy = enemy;                                                            \
     dm::t_local_attack = 0;                                                             \
+    dm::t_attack_dmg = 0.0f;                                                            \
     const float prev_nested_hp = dm::t_nested_hp, prev_nested_acc = dm::t_nested_acc;   \
     dm::t_nested_hp = 0.0f;                                                             \
     dm::t_nested_acc = 0.0f;                                                            \
@@ -522,13 +571,16 @@ void RecordLocalHit(uint32_t enemy, int local_attack, bool measured, float hp_dr
     __imp__##fn(ctx, base);                                                             \
     float hp_drop = 0.0f, acc_gain = 0.0f;                                              \
     if (want) {                                                                         \
-      hp_drop = std::max(hp_before, 0.0f) - std::max(dm::LoadHp(base, enemy), 0.0f);    \
+      const float hp_after = dm::LoadHp(base, enemy);                                   \
+      hp_drop = std::max(hp_before, 0.0f) - std::max(hp_after, 0.0f);                   \
       acc_gain = dm::LoadAcc(base, enemy) - acc_before;                                 \
       dm::RecordLocalHit(enemy, dm::t_local_attack, measured, hp_drop - dm::t_nested_hp, \
-                         acc_gain - dm::t_nested_acc);                                  \
+                         acc_gain - dm::t_nested_acc, dm::t_attack_dmg,                 \
+                         hp_before > 0.0f && hp_after <= 0.0f);                         \
     }                                                                                   \
     dm::t_hit_enemy = prev_enemy;                                                       \
     dm::t_local_attack = prev_local;                                                    \
+    dm::t_attack_dmg = prev_dmg;                                                        \
     dm::t_nested_hp = prev_nested_hp + (prev_enemy == enemy ? hp_drop : 0.0f);          \
     dm::t_nested_acc = prev_nested_acc + (prev_enemy == enemy ? acc_gain : 0.0f);       \
   }
@@ -558,4 +610,5 @@ REX_HOOK_RAW(sub_8245F3C8) {
     }
   }
   __imp__sub_8245F3C8(ctx, base);
+  if (enemy != 0 && dm::t_local_attack != 0) dm::t_attack_dmg = static_cast<float>(ctx.f1.f64);
 }

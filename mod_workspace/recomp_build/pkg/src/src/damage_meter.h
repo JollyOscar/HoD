@@ -43,7 +43,7 @@ void OnBossDown(int chapter, const std::string& boss_name, float boss_max_hp);
 void Tick();
 
 // Extras sideband: a type-7 packet arrived (full packet, header included).
-void OnNetPacket(const uint8_t* data, size_t len);
+void OnNetPacket(uint32_t from_vip, const uint8_t* data, size_t len);  // from_vip: the sender (rows are keyed by it)
 
 // ImGui thread: the MVP card after a boss goes down.
 void Draw(ImGuiIO& io);

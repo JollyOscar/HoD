@@ -1641,7 +1641,7 @@ void OnNetPacket(uint32_t from_vip, uint16_t /*from_port*/, const uint8_t* data,
     REXLOG_INFO("[test] extras packet type {} ({} bytes) from {:08X}", type, len, from_vip);
   }
   if (type == kPktDamageStats) {
-    harmony::damage_meter::OnNetPacket(data, len);
+    harmony::damage_meter::OnNetPacket(from_vip, data, len);
     return;
   }
 
