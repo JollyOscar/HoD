@@ -603,6 +603,23 @@ uint16_t HairSplitMask(const HairSplitUi& h) {
   for (int k = 0; k < h.n; ++k) m = static_cast<uint16_t>(m | (1u << h.entry[k]));
   return m;
 }
+// True when a and b are the same palette apart from the hair entries (and the outfit slot).
+bool SameOutsideHair(const PaletteSpec& a, const PaletteSpec& b, uint16_t hair_mask) {
+  if (a.theme_id != b.theme_id || a.hue_deg != b.hue_deg || a.sat_pct != b.sat_pct ||
+      a.bri_pct != b.bri_pct || a.tint_pct != b.tint_pct || a.preserve_skin != b.preserve_skin ||
+      a.tint_rgb[0] != b.tint_rgb[0] || a.tint_rgb[1] != b.tint_rgb[1] || a.tint_rgb[2] != b.tint_rgb[2]) {
+    return false;
+  }
+  const uint16_t keep = static_cast<uint16_t>(~hair_mask);
+  if ((a.override_mask & keep) != (b.override_mask & keep) || (a.lock_mask & keep) != (b.lock_mask & keep)) {
+    return false;
+  }
+  for (int i = 0; i < 16; ++i) {
+    if ((hair_mask >> i) & 1u) continue;
+    if (std::memcmp(a.override_rgb[i], b.override_rgb[i], 3) != 0) return false;
+  }
+  return true;
+}
 // Soma entries (from c_soma.col Color 1): 1 outline, 2..8 coat + hair ramp (light -> dark, shared,
 // so hair can't differ from the coat), 9/11/13 skin, 10 coat lining, 12 small highlights,
 // 14 lining + face shadow, 15 shirt.
@@ -828,6 +845,9 @@ struct ExtrasState {
   float part_rgb[3] = {0.8f, 0.2f, 0.2f};  // color last picked for the ticked part
   // The palette as it was before "Separate hair" was ticked, so unticking gives it back exactly.
   std::array<std::optional<PaletteSpec>, kCharCount + 1> hair_split_undo;
+  // The palette right after the tick: unticking only goes back to hair_split_undo while nothing
+  // but the hair changed since, so later edits to other colors (or a loaded palette) are kept.
+  std::array<std::optional<PaletteSpec>, kCharCount + 1> hair_split_after;
 
   // #9 Skeleton Self-Revive runtime
   bool in_skeleton = false;
@@ -5103,14 +5123,21 @@ void BuildsTab::Draw() {
             spec.override_mask |= hair_mask;
             spec.lock_mask &= static_cast<uint16_t>(~hair_mask);
             spec.override_rgb[0][0] = static_cast<uint8_t>(hs->fx);
-          } else if (auto& undo = E().hair_split_undo[cid]; undo && undo->override_rgb[0][0] != hs->fx) {
+            E().hair_split_after[cid] = spec;
+          } else if (auto& undo = E().hair_split_undo[cid];
+                     undo && undo->override_rgb[0][0] != hs->fx && E().hair_split_after[cid] &&
+                     SameOutsideHair(spec, *E().hair_split_after[cid], hair_mask)) {
             // Back to the palette from before the tick (theme, picks and slot), so a vanilla
-            // character goes back to vanilla. Colors edited meanwhile outside the hair are lost.
+            // character goes back to vanilla. Only while nothing but the hair changed since the tick;
+            // otherwise the else branch just takes the split out and keeps the other edits.
             const int slot = spec.target_slot;
             spec = *undo;
             spec.target_slot = slot;
             undo.reset();
+            E().hair_split_after[cid].reset();
           } else {
+            E().hair_split_undo[cid].reset();
+            E().hair_split_after[cid].reset();
             spec.override_rgb[0][0] = kSheetFxNone;
             spec.override_mask &= static_cast<uint16_t>(~hair_mask);
           }
