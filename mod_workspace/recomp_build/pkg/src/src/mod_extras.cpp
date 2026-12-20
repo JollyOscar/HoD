@@ -87,6 +87,10 @@ extern "C" REX_FUNC(__imp__sub_82438468);  // Shop Sell screen wrapper update (s
 extern "C" REX_FUNC(__imp__sub_824325D8);  // Shop Buy screen wrapper update (shop object at +156)
 extern "C" REX_FUNC(__imp__sub_824368B8);  // Shop menu (Buy / Sell / Exit) wrapper update
 extern "C" REX_FUNC(sub_8244E268);  // ModifyHP through the mod's hook (God Mode, run stats)
+extern "C" REX_FUNC(__imp__sub_825FC4B0);  // Alloc(allocator, size, align)
+extern "C" REX_FUNC(__imp__sub_826163F0);  // TextureFill(handle, levels, faces, {pitch, size, src}[])
+extern "C" REX_FUNC(__imp__sub_823CBD10);  // PaletteObject::BuildTexture(palobj)
+extern "C" REX_FUNC(__imp__sub_82615BE8);  // CreateTexture(...) -> handle
 
 namespace harmony::extras {
 namespace {
@@ -614,6 +618,12 @@ struct LiveColFile {
   std::array<uint8_t, kColPalSetBytes> applied{};   // what they hold now
   int sheet_fx = 0;                               // sprite retouch picked when the sheets loaded
   bool gone = false;                              // the memory changed under us: stop writing
+  // The game turns the whole .COL into a 4096-texel A8R8G8B8 texture once (sub_823CBD10) and
+  // draws from that, so a rewrite only shows once the texture is filled again.
+  uint32_t tex_handle = 0;                        // from sub_82615BE8 while building it
+  uint32_t tex_mode = 2;                          // palobj+0: channel depth (2 = 5-bit)
+  uint32_t upload_buf = 0;                        // guest buffer: 16 KB texels + 12-byte desc
+  bool upload_pending = false;
 };
 
 struct RemotePeerPalette {
@@ -2844,6 +2854,28 @@ void OnPlayerColRead(int char_id, uint64_t file_offset, uint8_t* buf, uint32_t b
   PatchColPiecesLocked(char_id, sheet_fx, file_offset, buf, bytes_read);
 }
 
+// The game built the texture of a palette object (sub_823CBD10 -> sub_82615BE8 returned
+// `handle`). palobj+4 points at the .COL's palettes (file + 32), palobj+0 is its channel depth.
+void OnPaletteTextureCreated(uint32_t palobj, uint32_t handle) {
+  auto* mem = REX_KERNEL_MEMORY();
+  if (!mem || !palobj || !handle) return;
+  const auto* p = mem->TranslateVirtual<const uint8_t*>(palobj);
+  if (!p) return;
+  const uint32_t mode = rex::memory::load_and_swap<uint32_t>(p);
+  const uint32_t pals = rex::memory::load_and_swap<uint32_t>(p + 4);
+  const auto* pals_host = pals ? mem->TranslateVirtual<const uint8_t*>(pals) : nullptr;
+  if (!pals_host) return;
+  std::lock_guard lock(E().mutex);
+  for (int cid = 1; cid <= kCharCount; ++cid) {
+    auto& live = E().live_col[cid];
+    if (!live.ptr || live.ptr + kColPalOffset != pals_host) continue;
+    live.tex_handle = handle;
+    live.tex_mode = mode;
+    REXLOG_INFO("[extras] palette: {} colour texture {:08X} (depth {})", kCharNames[cid], handle, mode);
+    return;
+  }
+}
+
 namespace {
 
 // Rewrites the game's .COL copies whose palettes changed (peer palettes, local edits, a peer
@@ -2864,6 +2896,7 @@ void RefreshLiveColPalettesLocked() {
     WriteColPaletteSet(live.ptr, want.data());
     live.applied = want;
     live.hash = HashColFile(live.ptr);
+    live.upload_pending = true;
     int own = 0, team = 0;
     for (int slot = 0; slot < 8; ++slot) {
       if (std::memcmp(want.data() + slot * 64, live.pristine.data() + slot * 64, 64) != 0) {
@@ -2878,6 +2911,23 @@ void RefreshLiveColPalettesLocked() {
                   "teammates {:02X})", kCharNames[cid], own, team);
     }
   }
+}
+
+// sub_823CBC30: one .COL entry (file B,G,R,A) -> the texel the game uploads (A,R,G,B bytes).
+void ConvertColEntry(const uint8_t* e, uint32_t mode, uint8_t* out) {
+  const int a = (255 - (static_cast<int>(e[3]) * 255) / 15) & 0xFF;
+  if (mode >= 3) {
+    out[0] = out[1] = out[2] = out[3] = 0;
+    return;
+  }
+  auto conv = [mode](int v) -> uint8_t {
+    if (mode == 0) return static_cast<uint8_t>(v);
+    return static_cast<uint8_t>((v * 255) / (mode == 1 ? 63 : 31));
+  };
+  out[0] = static_cast<uint8_t>(a);
+  out[1] = conv(e[2]);
+  out[2] = conv(e[1]);
+  out[3] = conv(e[0]);
 }
 
 }  // namespace
@@ -3664,6 +3714,92 @@ std::string SellHotkeyName() {
 
 // ---- Main Loop Heartbeat (called every frame in BOTH menus & stages) -----------
 
+// Fills a character's colour texture again from its (rewritten) .COL, the way sub_823CBD10 did
+// at boot: convert all 4096 entries into a 16 KB buffer, then sub_826163F0(handle, 1, 1,
+// {pitch 16384, 16384, buffer}) copies it into the texture. sub_826163F0 takes and drops its
+// own reference on the handle (sub_826153B0 / sub_82616180); sub_82616180 is a release, so it
+// is not called again here. A handle that was freed fails the table check (generation bits)
+// and is skipped. Game thread only (guest calls on the caller's stack, like loadout validation).
+void UploadColTexture(PPCContext& ctx, uint8_t* base, int cid, const uint8_t* pals, uint32_t handle,
+                      uint32_t mode, uint32_t& buf) {
+  constexpr uint32_t kTexBytes = 4096u * 4u;
+  auto* mem = REX_KERNEL_MEMORY();
+  if (!mem) return;
+  if (buf == 0u) {
+    const auto* alloc_p = mem->TranslateVirtual<const uint8_t*>(0x828C57A4u);  // *(0x828C5778 + 44)
+    const uint32_t allocator = alloc_p ? rex::memory::load_and_swap<uint32_t>(alloc_p) : 0u;
+    if (!allocator) return;
+    const PPCContext saved = ctx;
+    ctx.r3.u64 = allocator;
+    ctx.r4.u64 = kTexBytes + 16u;
+    ctx.r5.u64 = 0;
+    __imp__sub_825FC4B0(ctx, base);
+    buf = ctx.r3.u32;
+    ctx = saved;
+    if (!buf) {
+      REXLOG_WARN("[extras] palette: no memory to refresh {}'s colours", kCharNames[cid]);
+      return;
+    }
+  }
+  // Texture table *(0x8291CF84): 116-byte entries, +0 = the handle while it is alive,
+  // +14 / +15 nonzero (sub_826163F0 checks the same before copying).
+  const auto* tbl_p = mem->TranslateVirtual<const uint8_t*>(0x8291CF84u);
+  const uint32_t tbl = tbl_p ? rex::memory::load_and_swap<uint32_t>(tbl_p) : 0u;
+  const auto* entry = tbl ? mem->TranslateVirtual<const uint8_t*>(tbl + (handle & 0x7FFFu) * 116u)
+                          : nullptr;
+  if (!entry || rex::memory::load_and_swap<uint32_t>(entry) != handle || !entry[14] || !entry[15]) {
+    static std::atomic<int> warned{0};
+    if (warned.fetch_add(1) < 20) {
+      REXLOG_WARN("[extras] palette: {}'s colour texture {:08X} is gone; colours show after a restart",
+                  kCharNames[cid], handle);
+    }
+    return;
+  }
+  auto* out = mem->TranslateVirtual<uint8_t*>(buf);
+  if (!out) return;
+  for (uint32_t i = 0; i < 4096u; ++i) ConvertColEntry(pals + i * 4u, mode, out + i * 4u);
+  rex::memory::store_and_swap<uint32_t>(out + kTexBytes + 0, kTexBytes);  // pitch
+  rex::memory::store_and_swap<uint32_t>(out + kTexBytes + 4, kTexBytes);
+  rex::memory::store_and_swap<uint32_t>(out + kTexBytes + 8, buf);        // source
+  const PPCContext saved = ctx;
+  ctx.r3.u64 = handle;
+  ctx.r4.u64 = 1;
+  ctx.r5.u64 = 1;
+  ctx.r6.u64 = buf + kTexBytes;
+  __imp__sub_826163F0(ctx, base);
+  ctx = saved;
+  static std::atomic<int> logged{0};
+  if (logged.fetch_add(1) < 200) {
+    REXLOG_INFO("[extras] palette: refreshed {}'s colour texture", kCharNames[cid]);
+  }
+}
+
+void FlushColTextures(PPCContext& ctx, uint8_t* base) {
+  struct Job {
+    int cid;
+    uint32_t handle, mode, buf;
+    std::vector<uint8_t> pals;
+  };
+  std::vector<Job> jobs;
+  {
+    std::lock_guard lock(E().mutex);
+    for (int cid = 1; cid <= kCharCount; ++cid) {
+      auto& live = E().live_col[cid];
+      if (!live.upload_pending) continue;
+      live.upload_pending = false;
+      if (!live.ptr || live.gone || !live.tex_handle) continue;
+      Job j{cid, live.tex_handle, live.tex_mode, live.upload_buf, {}};
+      j.pals.assign(live.ptr + kColPalOffset, live.ptr + kColFileSize);
+      jobs.push_back(std::move(j));
+    }
+  }
+  for (auto& j : jobs) {
+    UploadColTexture(ctx, base, j.cid, j.pals.data(), j.handle, j.mode, j.buf);
+    std::lock_guard lock(E().mutex);
+    E().live_col[j.cid].upload_buf = j.buf;
+  }
+}
+
 void OnMainLoopTick(PPCContext& ctx, uint8_t* base) {
   int validate_cid = 0;
   bool should_bcast_palette = false;
@@ -3737,6 +3873,8 @@ void OnMainLoopTick(PPCContext& ctx, uint8_t* base) {
   if (should_bcast_palette) {
     BroadcastLocalPalette();
   }
+
+  FlushColTextures(ctx, base);
 
   if (should_bcast_rush) {
     std::lock_guard lock(E().mutex);
@@ -5767,6 +5905,28 @@ bool TestLocalPlayerPos(float* x, float* y) {
 }
 
 }  // namespace harmony::extras
+
+// ---- Guest PPC Hooks: palette textures (co-op palette sync) ------------------------
+// sub_823CBD10(palobj) builds a .COL's 4096-texel texture once; the handle comes back from
+// sub_82615BE8 inside it. Remembered so changed palettes can be uploaded again later.
+namespace {
+thread_local uint32_t t_building_palobj = 0;
+}
+
+REX_HOOK_RAW(sub_823CBD10) {
+  const uint32_t prev = t_building_palobj;
+  t_building_palobj = ctx.r3.u32;
+  __imp__sub_823CBD10(ctx, base);
+  t_building_palobj = prev;
+}
+
+REX_HOOK_RAW(sub_82615BE8) {
+  const uint32_t palobj = t_building_palobj;
+  t_building_palobj = 0;  // only the call made by sub_823CBD10 itself
+  __imp__sub_82615BE8(ctx, base);
+  t_building_palobj = palobj;
+  if (palobj) harmony::extras::OnPaletteTextureCreated(palobj, ctx.r3.u32);
+}
 
 // ---- Guest PPC Hook: sub_82223E70(delta) -> AddEnemyKillCount (#9) -------------
 // Increments local Skeleton kill counter whenever local player kills an enemy while in Skeleton form.

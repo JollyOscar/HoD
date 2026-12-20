@@ -77,6 +77,8 @@ void OnLocalPlayerTick(PPCContext& ctx, uint8_t* base, uint32_t game_player, uin
 // Drives queued Loadout Preset validation (sub_82224DD0), Boss Rush chapter timer/splits,
 // and periodic P2P palette/rush heartbeats.
 void OnMainLoopTick(PPCContext& ctx, uint8_t* base);
+// Palette texture built for a palette object (hook on sub_82615BE8 inside sub_823CBD10).
+void OnPaletteTextureCreated(uint32_t palobj, uint32_t handle);
 
 // Called by stage_flow when a new stage begins or ends so transient per-stage counters reset.
 void OnStageLifecycleEvent(int event_type, int chapter, bool is_hard, int end_reason);
