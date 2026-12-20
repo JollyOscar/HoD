@@ -5491,7 +5491,8 @@ void TestPaletteScan(int char_id) {
   auto expand = [](int how, int v) -> uint8_t {
     if (how == 0) return static_cast<uint8_t>(v << 3);
     if (how == 1) return static_cast<uint8_t>((v << 3) | (v >> 2));
-    return static_cast<uint8_t>((v * 255 + 15) / 31);
+    if (how == 2) return static_cast<uint8_t>((v * 255 + 15) / 31);
+    return static_cast<uint8_t>(v);  // how 3: 5-bit value kept, any alpha
   };
   for (int slot : {0, 4}) {
     const uint8_t* e = pristine.data() + slot * 64;
@@ -5503,8 +5504,17 @@ void TestPaletteScan(int char_id) {
       }
     }
     pats.push_back(raw);
+    // Big-endian 32-bit words, i.e. the 5-bit file bytes reversed per entry (A,R,G,B).
+    Pat rev{"file ARGB(5bit)", slot, {}, {}};
+    for (int i = 1; i <= 8; ++i) {
+      for (int k = 3; k >= 0; --k) {
+        rev.val.push_back(e[i * 4 + k]);
+        rev.mask.push_back(k == 3 ? 0x00 : 0xFF);
+      }
+    }
+    pats.push_back(rev);
     static constexpr const char* kOrders[4] = {"ARGB", "RGBA", "BGRA", "ABGR"};
-    for (int how = 0; how < 3; ++how) {
+    for (int how = 0; how < 4; ++how) {
       for (int o = 0; o < 4; ++o) {
         Pat p{std::string("8bit ") + kOrders[o] + " x" + std::to_string(how), slot, {}, {}};
         for (int i = 1; i <= 8; ++i) {
@@ -5534,10 +5544,38 @@ void TestPaletteScan(int char_id) {
         pats.push_back(p);
       }
     }
+    // 16-bit 565 (R,B 5-bit, G 6-bit) and 4444 (top 4 bits), BE/LE, RGB and BGR order.
+    for (int fmt = 0; fmt < 2; ++fmt) {
+      for (int swap = 0; swap < 2; ++swap) {
+        for (int be = 0; be < 2; ++be) {
+          Pat p{std::string(fmt ? "4444 " : "565 ") + (swap ? "BGR " : "RGB ") + (be ? "BE" : "LE"),
+                slot, {}, {}};
+          for (int i = 1; i <= 8; ++i) {
+            const int b = e[i * 4 + 0], g = e[i * 4 + 1], r = e[i * 4 + 2];
+            const int c0 = swap ? b : r, c2 = swap ? r : b;
+            uint16_t w = 0, m = 0;
+            if (fmt == 0) {
+              w = static_cast<uint16_t>((c0 << 11) | ((g << 1) << 5) | c2);
+              m = 0xFFDF;  // ignore the low green bit
+            } else {
+              w = static_cast<uint16_t>(((c0 >> 1) << 8) | ((g >> 1) << 4) | (c2 >> 1));
+              m = 0x0FFF;
+            }
+            const uint8_t hi = static_cast<uint8_t>(w >> 8), lo = static_cast<uint8_t>(w & 0xFF);
+            const uint8_t mh = static_cast<uint8_t>(m >> 8), ml = static_cast<uint8_t>(m & 0xFF);
+            p.val.push_back(be ? hi : lo);
+            p.mask.push_back(be ? mh : ml);
+            p.val.push_back(be ? lo : hi);
+            p.mask.push_back(be ? ml : mh);
+          }
+          pats.push_back(p);
+        }
+      }
+    }
   }
   int hits = 0;
   const auto t0 = Clock::now();
-  for (uint64_t a = 0x10000; a < 0x100000000ull && hits < 80; a += 0x10000) {
+  for (uint64_t a = 0x10000; a < 0x100000000ull && hits < 200; a += 0x10000) {
     const uint32_t ga = static_cast<uint32_t>(a);
     const auto* p = mem->TranslateVirtual<const uint8_t*>(ga);
     if (!p) continue;
@@ -5551,7 +5589,7 @@ void TestPaletteScan(int char_id) {
     for (const auto& pat : pats) {
       const size_t n = pat.val.size();
       if (len < n) continue;
-      for (size_t i = 0; i + n <= len && hits < 80; ++i) {
+      for (size_t i = 0; i + n <= len && hits < 200; ++i) {
         if ((p[i] & pat.mask[0]) != pat.val[0]) continue;
         size_t k = 1;
         while (k < n && (p[i + k] & pat.mask[k]) == (pat.val[k] & pat.mask[k])) ++k;

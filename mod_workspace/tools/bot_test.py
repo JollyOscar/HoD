@@ -2128,8 +2128,10 @@ def palette_sync_steps(i: int, role: str, args: argparse.Namespace) -> list[dict
               {"do": "wait_for", "state": "player", "timeout_ms": 60000},
               {"do": "wait", "ms": 6000},
               {"do": "mark", "name": "look_now"},
-              {"do": "state"},
-              {"do": "wait", "ms": 30000},
+              {"do": "state"}]
+    if getattr(args, "pal_scan", False):
+        steps.append({"do": "palette_scan", "char": 1})
+    steps += [{"do": "wait", "ms": 30000},
               {"do": "sync", "name": "end", "timeout_ms": 60000}]
     return steps
 
@@ -2535,6 +2537,8 @@ def main() -> int:
         p.add_argument("--rush-chapter", type=int, default=1)
         p.add_argument("--pal-slot", type=int, choices=range(-1, 8), default=-1,
                        help="palette_sync: pin the guests' green palette to this outfit colour (0..7, -1 = worn)")
+        p.add_argument("--pal-scan", action="store_true",
+                       help="palette_sync: log where guest memory holds Soma's palettes (dev, ~40 s)")
         p.add_argument("--chapters", default="1-11",
                        help="boss_hp_bar / warp_spots: chapters to visit, e.g. 1-11 or 1,3,7")
         p.add_argument("--warp-after-ms", type=int, default=5000,
