@@ -472,7 +472,10 @@ void RecordLocalHit(uint32_t enemy, int local_attack, bool measured, float hp_dr
   const bool dual = local_attack == 2;
   float amount = 0.0f;
   if (measured) {
-    const float d = (acc_gain > 0.0f && acc_gain < 1e6f) ? acc_gain : hp_drop;
+    // Both read inside the handler. Seen in co-op: the accumulator can grow on a hit that leaves HP
+    // alone (no damage landed), and HP can drop by more than the hit (another write in the window),
+    // so take the smaller of the two, and nothing when HP didn't move.
+    const float d = (acc_gain > 0.0f && acc_gain < 1e6f) ? std::min(acc_gain, hp_drop) : hp_drop;
     if (!(d > 0.0f) || d > 1e6f) return;  // no damage (guard, invulnerable)
     amount = dual ? d * 0.5f : d;
   }

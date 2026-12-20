@@ -1461,8 +1461,9 @@ def mvp_card_steps(i: int, role: str, args: argparse.Namespace) -> list[dict]:
     steps += [{"do": "wait", "ms": 2500},
               {"do": "meter", "label": "mid"},
               {"do": "sync", "name": "mid", "timeout_ms": 120000}]
-    if role == "host":
-        steps += [{"do": "boss_hp_set", "hp": 500}]
+    # Every bot sets its own copy: each machine keeps its own boss HP, and a host-only cheat leaves
+    # the guest fighting a full-HP copy (its damage would then dwarf the HP the host saw go).
+    steps += [{"do": "boss_hp_set", "hp": 500}]
     steps += [{"do": "fight_boss", "until": "dead", "timeout_ms": 180000},
               {"do": "wait", "ms": 5000},
               {"do": "meter", "label": "end"},
