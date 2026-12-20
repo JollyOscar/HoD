@@ -116,4 +116,13 @@ std::string TestDescribeItem(uint32_t global_item_id);
 // Cycles the loot feed / lobby Party Loot panel between all players and each player.
 void CycleLootFeedPlayerHotkey();
 
+// Item facts for pity protection (pity.cpp), any thread: global item category (1 gold,
+// 3 weapon ... 13 consumable), rarity stars from the loot catalog (0 = not in it), copies the
+// local save owns (-1 unreadable), the active character (1..11, 0 unknown) and display name.
+int ItemCategory(uint32_t global_item_id);
+int ItemStars(uint32_t global_item_id);
+int OwnedCount(uint32_t global_item_id);
+int ActiveCharId();
+std::string ItemName(uint32_t global_item_id);
+
 }  // namespace harmony::extras

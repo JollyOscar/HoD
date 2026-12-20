@@ -28,6 +28,8 @@
 #include "enemy_speed.h"
 #include "boss_hud.h"
 #include "damage_meter.h"
+#include "map_ping.h"
+#include "pity.h"
 #include "netplay/online.h"
 #include "netplay/sessions.h"
 #include "stage_flow.h"
@@ -494,6 +496,22 @@ bool RunStep(size_t index, const Step& step) {
   }
   if (act == "boss_bar") {
     TEST_LOG("boss_bar {}: {}", Arg<std::string>(a, "label", ""), harmony::boss_hud::DescribeForTest());
+    return true;
+  }
+  if (act == "ping") {
+    // Same path as the G key / L3 + R3: ping the local player's position to the party.
+    const bool sent = harmony::map_ping::SendPing();
+    TEST_LOG("ping sent={}", sent ? 1 : 0);
+    return SleepMs(200);
+  }
+  if (act == "pings") {
+    TEST_LOG("pings {}: {}", Arg<std::string>(a, "label", ""), harmony::map_ping::DescribeForTest());
+    return true;
+  }
+  if (act == "pity_set") {
+    // Pity protection: this character's dry streak (cap - 1 forces the next eligible roll).
+    harmony::pity::TestSetDryStreak(static_cast<int>(ArgNum(a, "dry", 0)));
+    TEST_LOG("pity_set dry={} cap={}", harmony::pity::CurrentDryStreak(), harmony::pity::CurrentCap());
     return true;
   }
   if (act == "meter") {

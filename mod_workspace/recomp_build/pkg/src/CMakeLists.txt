@@ -30,6 +30,8 @@ set(HARMONYRECOMP_SOURCES
     src/stage_flow.cpp
     src/boss_hud.cpp
     src/damage_meter.cpp
+    src/map_ping.cpp
+    src/pity.cpp
     src/enemy_speed.cpp
     src/mod_extras.cpp
     src/testbot.cpp
