@@ -586,6 +586,12 @@ struct BossRushState {
   // The Difficulty the run started on (tier_mode at the start; wave 1 is that tier's regular game).
   // tier_mode is the current loot tier during the run and goes back to this when it ends.
   int endless_start_tier = 0;
+  // Highest loot tier this run can reach: lowered when a launch falls back because the host
+  // hasn't unlocked Hard+ / Legend, so the wave toast never announces a loot step that can't apply.
+  int endless_tier_cap = 3;
+  // The Difficulty pick as last set in F6 (saved). tier_mode is the live value: the loot tier
+  // during an Endless run and the host's tier on a guest, so it is never written to the file.
+  int tier_pick = 2;
   std::array<int, 4> endless_best{};  // most bosses beaten in one Endless run, per start tier
 };
 
@@ -1341,6 +1347,7 @@ void SaveExtrasConfigLocked(const ExtrasState& s) {
   out << "map_ping_pad = " << (harmony::map_ping::PadCombo() ? "true" : "false") << "\n";
   out << "rush_warp_into_arena = " << (s.rush.warp_into_arena ? "true" : "false") << "\n";
   out << "rush_endless = " << (s.rush.endless ? "true" : "false") << "\n";
+  out << "rush_tier_mode = " << std::clamp(s.rush.tier_pick, 0, 3) << "\n";
   out << "endless_card = " << (harmony::endless::CardEnabled() ? "true" : "false") << "\n";
 
   out << "\n[boss_rush_pbs]\n";
@@ -1410,6 +1417,14 @@ void LoadExtrasConfigLocked(ExtrasState& s) {
     if (auto v = tbl["rush_auto_advance"].value<bool>()) s.rush.auto_advance = *v;
     if (auto v = tbl["rush_warp_into_arena"].value<bool>()) s.rush.warp_into_arena = *v;
     if (auto v = tbl["rush_endless"].value<bool>()) s.rush.endless = *v;
+    if (auto v = tbl["rush_tier_mode"].value<int64_t>()) {
+      s.rush.tier_pick = static_cast<int>(std::clamp<int64_t>(*v, 0, 3));
+    } else if (s.rush.endless) {
+      // Saved before the pick was kept: an Endless player had every run start on Normal (v3.1.0),
+      // so their first run after the update still does instead of the Hard+ default.
+      s.rush.tier_pick = 0;
+    }
+    s.rush.tier_mode = s.rush.tier_pick;
     if (auto v = tbl["endless_card"].value<bool>()) harmony::endless::SetCardEnabled(*v);
 
     if (auto* pbs = tbl["boss_rush_pbs"].as_table()) {
@@ -2282,6 +2297,7 @@ void BeginBossRushLocked(ExtrasState& e) {
     // An Endless run starts on the picked Difficulty (enemies and loot as in the regular game at
     // that difficulty) at a random boss of the route, and climbs from there.
     r.endless_start_tier = std::clamp(r.tier_mode, 0, 3);
+    r.endless_tier_cap = 3;
     r.tier_mode = harmony::endless::core::LootTier(1, r.endless_start_tier);
     r.current_ch = harmony::endless::core::RandomChapter(RushRng()(), 0, r.start_ch, r.end_ch);
     harmony::endless::OnRunStarted();
@@ -2359,17 +2375,22 @@ bool LaunchBossRush(int start_ch, bool is_hard, int tier_mode) {
   return false;
 }
 
-// After an Endless launch on Hard+ / Legend: a tier the host hasn't unlocked falls back to the
-// highest unlocked one (mod_tiers), so the run's start tier and loot tier follow what applied.
-// Called outside our lock (LocalTier takes the mod_tiers lock).
+// After an Endless launch: a tier the host hasn't unlocked falls back to the highest unlocked one
+// (mod_tiers), so the run's start tier and loot tier follow what applied, and the loot steps stop
+// at the highest unlocked tier. Called outside our lock (mod_tiers takes its own lock).
 void SyncEndlessStartTier(int requested_tier) {
-  if (requested_tier <= 0) return;
-  const int applied = 1 + static_cast<int>(harmony::mod_tiers::LocalTier());
-  if (applied == requested_tier) return;
+  using harmony::mod_tiers::HardTier;
+  const int cap = harmony::mod_tiers::IsTierSelectable(HardTier::kLegend)     ? 3
+                  : harmony::mod_tiers::IsTierSelectable(HardTier::kHardPlus) ? 2
+                                                                              : 1;
+  const int applied = requested_tier <= 0 ? 0 : 1 + static_cast<int>(harmony::mod_tiers::LocalTier());
   std::lock_guard lock(E().mutex);
   auto& r = E().rush;
   if (!r.endless || !r.active || r.is_remote_mirror || r.wave > 1) return;
+  r.endless_tier_cap = std::max(cap, applied);
+  if (requested_tier <= 0 || applied == requested_tier) return;
   r.endless_start_tier = applied;
+  r.endless_tier_cap = std::max(cap, applied);
   r.tier_mode = applied;
   BroadcastBossRushStateLocked(E());
 }
@@ -3251,6 +3272,9 @@ void OnShopTick(PPCContext& ctx, uint8_t* base, uint32_t shop_obj, int kind) {
                   shop_obj);
       E().sell_scan_requested = true;
       if (kind == 0) E().sell_armed = false;
+      // A confirm press that never reached a Buy / Sell list (the shop closed in the 300 ms grace
+      // or the player backed out to the Shop menu) must not sell later without a new confirm.
+      E().sell_requested = false;
     }
     E().shop_obj = shop_obj;
     E().shop_kind = kind;
@@ -3376,6 +3400,8 @@ void OnMainLoopTick(PPCContext& ctx, uint8_t* base) {
       if (applied != advance_tier) {
         std::lock_guard lock(E().mutex);
         E().rush.tier_mode = applied;
+        E().rush.endless_tier_cap = std::min(E().rush.endless_tier_cap, applied);
+        BroadcastBossRushStateLocked(E());
       }
     }
     harmony::stage_flow::RequestAdvanceToChapter(advance_ch, advance_hard);
@@ -3454,8 +3480,9 @@ void OnStageLifecycleEvent(int event_type, int chapter, bool /*is_hard*/, int en
           E().rush.current_ch = harmony::endless::core::RandomChapter(RushRng()(), chapter, E().rush.start_ch,
                                                                        E().rush.end_ch);
           const int prev_tier = E().rush.tier_mode;
-          E().rush.tier_mode =
-              std::max(prev_tier, harmony::endless::core::LootTier(E().rush.wave, E().rush.endless_start_tier));
+          E().rush.tier_mode = std::max(
+              prev_tier, std::min(E().rush.endless_tier_cap,
+                                  harmony::endless::core::LootTier(E().rush.wave, E().rush.endless_start_tier)));
           char mult[96];
           std::snprintf(mult, sizeof(mult), " (enemies x%.2f HP, x%.2f damage)",
                         harmony::endless::core::HpMult(E().rush.wave),
@@ -4774,7 +4801,10 @@ void BossRushTab::Draw() {
         if (ImGui::SmallButton("DLC Gauntlet (7-11)")) { r.start_ch = 7; r.end_ch = 11; }
 
         ImGui::SetNextItemWidth(130.0f);
-        ImGui::Combo("Difficulty##br_tier", &r.tier_mode, kTierModeNames, 4);
+        if (ImGui::Combo("Difficulty##br_tier", &r.tier_mode, kTierModeNames, 4)) {
+          r.tier_pick = std::clamp(r.tier_mode, 0, 3);
+          SaveExtrasConfigLocked(E());
+        }
         ImGui::SameLine();
         ImGui::SetNextItemWidth(90.0f);
         if (ImGui::SliderInt("Start Ch", &r.start_ch, 1, 11)) {
