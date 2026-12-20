@@ -65,6 +65,7 @@
 #include "endless.h"
 #include "endless_core.h"
 #include "damage_meter.h"
+#include "level_up.h"
 #include "map_ping.h"
 #include "run_stats.h"
 #include "stage_flow.h"
@@ -1633,6 +1634,7 @@ void SaveExtrasConfigLocked(const ExtrasState& s) {
   out << "rush_endless = " << (s.rush.endless ? "true" : "false") << "\n";
   out << "rush_tier_mode = " << std::clamp(s.rush.tier_pick, 0, 3) << "\n";
   out << "endless_card = " << (harmony::endless::CardEnabled() ? "true" : "false") << "\n";
+  out << "level_up_popup = " << (harmony::level_up::Enabled() ? "true" : "false") << "\n";
 
   out << "\n[boss_rush_pbs]\n";
   for (int t = 0; t < 4; ++t) {
@@ -1667,6 +1669,7 @@ void LoadExtrasConfigLocked(ExtrasState& s) {
     if (auto v = tbl["damage_share"].value<bool>()) harmony::damage_meter::SetShareEnabled(*v);
     if (auto v = tbl["map_pings"].value<bool>()) harmony::map_ping::SetEnabled(*v);
     if (auto v = tbl["map_ping_pad"].value<bool>()) harmony::map_ping::SetPadCombo(*v);
+    if (auto v = tbl["level_up_popup"].value<bool>()) harmony::level_up::SetEnabled(*v);
     if (auto v = tbl["loot_feed_min_rarity"].value<int64_t>()) {
       s.loot_feed_min_rarity = static_cast<int>(std::clamp<int64_t>(*v, 1, 5));
     }
@@ -2440,6 +2443,7 @@ class ExtrasHudDialog final : public rex::ui::ImGuiDialog {
     harmony::damage_meter::Draw(io);
     harmony::endless::Draw(io);
     harmony::map_ping::Draw(io);
+    harmony::level_up::Draw(io);
   }
 };
 
@@ -5312,6 +5316,13 @@ void DrawHudToggles() {
   ImGui::TextDisabled("Other");
   if (ImGui::Checkbox("Skeleton self-revive progress##hud", &E().skeleton_revive_hud)) dirty = true;
   tip("Bottom centre while you are a skeleton. Reviving still works when hidden.");
+  bool level_up = harmony::level_up::Enabled();
+  if (ImGui::Checkbox("Level-up pop-ups for subweapons and spells##hud", &level_up)) {
+    harmony::level_up::SetEnabled(level_up);
+    dirty = true;
+  }
+  tip("Upper middle, when one of your subweapons, glyphs, spirits or beasts levels up from use.\n"
+      "Level ups from a duplicate copy don't show. Only your own, not your teammates'.");
   if (dirty) SaveExtrasConfigLocked(E());
   lock.unlock();  // stage_flow takes its own lock
 
