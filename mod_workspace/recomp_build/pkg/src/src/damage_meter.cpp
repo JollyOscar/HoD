@@ -519,6 +519,10 @@ void RecordLocalHit(uint32_t enemy, int local_attack, bool measured, float hp_dr
   // leaves it alone while HP moves is someone else's damage (a partner's hit or a synced HP change
   // landing in the window), so online the accumulator must grow. Solo it never does: use HP.
   const bool acc_grew = acc_gain > 0.0f && acc_gain < 1e6f;
+  if (lethal && harmony::testbot::Active()) {
+    REXLOG_INFO("[test] meter lethal hit on {:#x}: hp drop {:.1f}, acc +{:.1f}, measured {}, counted {}", enemy,
+                hp_drop, acc_gain, measured, acc_grew || measured || !harmony::netplay::online::Connected());
+  }
   // Exception: our own handler taking HP to 0 is our lethal hit (the game skips the accumulator then).
   if (!acc_grew && !(measured && lethal) && harmony::netplay::online::Connected()) return;
   if (!measured) {
