@@ -123,11 +123,11 @@ constexpr uint32_t kGoldMax = 99999999u;
 
 // ---- Sell Extras ------------------------------------------------------------------
 // Only these item categories are ever sold (FromGlobalItemId types): 3 Weapon, 4 Armor /
-// Accessory, 13 Consumable. Never touched: 5 Subweapon, 6 Soul, 7 Dark Magic, 8 Spell,
-// 9 Glyph, 10 Spirit, 11 Beast, 12 Martial Art, gold and the unknown categories 14/15.
+// Accessory. Never touched: 13 Consumable (potions, food...), 5 Subweapon, 6 Soul, 7 Dark Magic,
+// 8 Spell, 9 Glyph, 10 Spirit, 11 Beast, 12 Martial Art, gold and the unknown categories 14/15.
 constexpr int kSellKeepMin = 2;
 inline bool IsSellableCategory(int item_type) {
-  return item_type == 3 || item_type == 4 || item_type == 13;
+  return item_type == 3 || item_type == 4;
 }
 struct SellLine {
   uint32_t gid = 0;
@@ -800,7 +800,7 @@ struct ExtrasState {
   // Queued game-thread validation for Loadout Apply
   int pending_validate_char_id = 0;
 
-  // Sell Extras: sells weapons, armor and consumables down to `sell_keep` copies each, from a
+  // Sell Extras: sells weapons and armor down to `sell_keep` copies each, from a
   // panel that shows while the in-game Shop (Buy or Sell screen) is open. The plan is built and
   // the sale run on the game thread inside the shop's own update (OnShopTick); the panel and the
   // hotkey only show it and ask for it.
@@ -2431,7 +2431,7 @@ class ExtrasHudDialog final : public rex::ui::ImGuiDialog {
         ImGui::SameLine(0.0f, 8.0f);
         ImGui::TextColored(ImVec4(0.75f, 0.75f, 0.78f, 1.0f), "keeps %d of each + equipped", shop_keep);
         ImGui::TextColored(ImVec4(0.6f, 0.6f, 0.65f, 1.0f),
-                           "Weapons, armor, consumables only. Never magic,\nsubweapons or martial arts.");
+                           "Weapons and armor only. Never consumables, magic,\nsubweapons or martial arts.");
         ImGui::Separator();
         if (!shop_plan_valid) {
           ImGui::TextColored(ImVec4(0.6f, 0.6f, 0.65f, 1.0f), "Reading inventory...");
@@ -5758,8 +5758,8 @@ void DrawHudToggles() {
     if (ImGui::Checkbox(lbl.c_str(), &E().shop_panel)) dirty = true;
   }
   tip("Shows while you are in the Shop: what Sell Extras would sell and the gold.\n"
-      "On the Buy or Sell screen, press the key twice to sell. It sells spare weapons, armor, accessories and consumables;\n"
-      "subweapons, spells, souls, glyphs, other magic and martial arts are never sold, and\n"
+      "On the Buy or Sell screen, press the key twice to sell. It sells spare weapons, armor and accessories;\n"
+      "consumables, subweapons, spells, souls, glyphs, other magic and martial arts are never sold, and\n"
       "equipped items are always kept. The key works even when the panel is hidden.");
   ImGui::SetNextItemWidth(120.0f);
   if (ImGui::SliderInt("Sell Extras: keep at least##hud", &E().sell_keep, kSellKeepMin, 9)) {
