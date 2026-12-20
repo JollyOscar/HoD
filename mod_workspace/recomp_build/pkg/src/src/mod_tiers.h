@@ -69,7 +69,7 @@ struct ModSettings {
   int bonus_water_of_life = 0;           // 0..3 extra Water of Life charges per stage (default 0)
 
   // Tech & Glitch Consistency (Host-synced)
-  int chest_dupe_mode = 1;               // 0=Off (Vanilla), 1=Dupe, 2=(old Generous 1000ms, read as 1), 3=Always Share
+  int chest_dupe_mode = 1;               // 0=Off (Vanilla), 1=Dupe, 2=(old Generous 1000ms, read as 1), 3=(old Always Share, read as 0)
   int chest_dupe_window_ms = 500;        // Dupe window: 100..500 ms (wire v11 byte [27] = ms / 10)
   int boss_chest_sync_mode = 1;          // 0=Off (Vanilla 1 drop), 1=Classic (500ms), 2=Generous (1000ms)
   int tech_fps_mode = 1;                 // 0=Off (Vanilla), 1=Classic 60 FPS Feel, 2=30 FPS Glitch Feel
@@ -216,6 +216,10 @@ inline int ClampDupeWindowMs(int ms) {
   const int c = ms < kDupeWindowMinMs ? kDupeWindowMinMs : (ms > kDupeWindowMaxMs ? kDupeWindowMaxMs : ms);
   return (c + 5) / 10 * 10;
 }
+// Stored / received chest_dupe_mode -> 0 Off or 1 Dupe. Old 2 (Generous 1000 ms) is Dupe; old 3
+// (Always Share: blue chests for the whole party, no dupe) is Off, since blue chests are no
+// longer shared.
+inline int NormalizeChestDupeMode(int mode) { return mode == 1 || mode == 2 ? 1 : 0; }
 int ChestDupeWindowMs();
 void SetChestDupeWindowMs(int ms);
 int EffectiveChestDupeWindowMs();

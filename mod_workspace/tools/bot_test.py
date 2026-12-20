@@ -813,9 +813,14 @@ def chest_dupe_check(logs: dict[str, str], args: argparse.Namespace) -> list[tup
             results.append((ok, f"{name}: {kind} chest {k + 1} (guest +{offset} ms): {openers} opener(s), "
                                 f"{extra} extra drop(s); want {want_openers} / {want_openers - 1}"))
             got = grants[k] if k < len(grants) else []
-            results.append((len(got) == want_openers,
+            # A blue chest only drops for the players who pressed in time: a guest who pressed
+            # late gets nothing (the host opened it first, so the host still gets its drop).
+            want_items = want_openers
+            if kind == "blue" and not in_time and name != "bot1":
+                want_items = 0
+            results.append((len(got) == want_items,
                             f"{name}: chest {k + 1}: {len(got)} item(s) received [{', '.join(got)}]; "
-                            f"want {want_openers}"))
+                            f"want {want_items}"))
     return results
 
 
