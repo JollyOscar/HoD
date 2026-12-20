@@ -112,6 +112,9 @@ State& S() {
 thread_local uint32_t t_hit_enemy = 0;
 // Set by the sub_8245F3C8 hook while that handler runs: 1 = the local player's attack, 2 = a dual crush with them.
 thread_local int t_local_attack = 0;
+// HP the hit handlers nested inside the running one took off that same enemy (so it isn't counted twice).
+thread_local float t_nested_hp = 0.0f;
+thread_local float t_nested_acc = 0.0f;
 
 uint32_t LoadU32(uint8_t* base, uint32_t addr) {
   if (addr < 0x40000000u || addr >= 0xA0000000u) return 0;
@@ -245,7 +248,8 @@ void OnEnemyHp(uint32_t obj, float prev_hp, float hp, bool is_boss) {
   const uint32_t me = s.local_player.load(std::memory_order_relaxed);
   if (!me) return;
   std::lock_guard lock(s.mutex);
-  if (is_boss && !s.boss_down) {
+  if (s.boss_down) return;  // the card's numbers are final once the boss is down
+  if (is_boss) {
     s.boss_drop_seen += drop;
     if (s.first_boss_hit == Clock::time_point{}) s.first_boss_hit = Clock::now();
   }
@@ -405,7 +409,7 @@ void Draw(ImGuiIO& io) {
         dl->AddRectFilled(ImVec2(p0.x, y), ImVec2(p0.x + kBarW, y + h), IM_COL32(50, 40, 40, 220), 2.0f);
         dl->AddRectFilled(ImVec2(p0.x, y), ImVec2(p0.x + kBarW * frac, y + h),
                           r.local ? IM_COL32(90, 170, 240, 255) : IM_COL32(220, 70, 60, 255), 2.0f);
-        ImGui::Dummy(ImVec2(kBarW, ImGui::GetTextLineHeight()));
+        ImGui::Dummy(ImVec2(kBarW + 6.0f, ImGui::GetTextLineHeight()));
         ImGui::SameLine();
         ImGui::Text("%3.0f%%", frac * 100.0f);
         ImGui::TableNextColumn();
@@ -449,24 +453,36 @@ namespace dm = harmony::damage_meter;
 namespace harmony::damage_meter {
 namespace {
 
-float LoadHp(uint8_t* base, uint32_t enemy) {
-  const uint32_t bits = LoadU32(base, enemy + 152u);
+float LoadF32At(uint8_t* base, uint32_t addr) {
+  const uint32_t bits = LoadU32(base, addr);
   float f;
   std::memcpy(&f, &bits, 4);
-  return f;
+  return std::isfinite(f) ? f : 0.0f;
 }
+float LoadHp(uint8_t* base, uint32_t enemy) { return LoadF32At(base, enemy + 152u); }
+// Damage-taken accumulator: online, sub_82246DF0 adds each hit's final damage here (also when the
+// HP itself is left to the host), so it is the game's own number for the hit.
+float LoadAcc(uint8_t* base, uint32_t enemy) { return LoadF32At(base, enemy + 556u); }
 
 // After a hit handler ran: remember how much HP the local player's attack took off this enemy.
 // The first three handlers write HP (+152) themselves right after sub_8245F3C8, so the drop is
 // measured exactly; sub_824F97A8 doesn't, so its next drop is credited once.
-void RecordLocalHit(uint32_t enemy, int local_attack, bool measured, float hp_before, float hp_after) {
+void RecordLocalHit(uint32_t enemy, int local_attack, bool measured, float hp_drop, float acc_gain) {
   if (local_attack == 0) return;
   const bool dual = local_attack == 2;
   float amount = 0.0f;
   if (measured) {
-    const float d = std::max(hp_before, 0.0f) - std::max(hp_after, 0.0f);
+    const float d = (acc_gain > 0.0f && acc_gain < 1e6f) ? acc_gain : hp_drop;
     if (!(d > 0.0f) || d > 1e6f) return;  // no damage (guard, invulnerable)
     amount = dual ? d * 0.5f : d;
+  }
+  if (harmony::testbot::Active()) {
+    static int logged = 0;
+    if (logged < 40) {
+      ++logged;
+      REXLOG_INFO("[test] meter local hit on {:#x}: hp drop {:.1f}, acc +{:.1f}, measured {}, dual {}", enemy,
+                  hp_drop, acc_gain, measured, dual);
+    }
   }
   auto& s = S();
   std::lock_guard lock(s.mutex);
@@ -494,13 +510,24 @@ void RecordLocalHit(uint32_t enemy, int local_attack, bool measured, float hp_be
     const int prev_local = dm::t_local_attack;                                          \
     dm::t_hit_enemy = enemy;                                                            \
     dm::t_local_attack = 0;                                                             \
+    const float prev_nested_hp = dm::t_nested_hp, prev_nested_acc = dm::t_nested_acc;   \
+    dm::t_nested_hp = 0.0f;                                                             \
+    dm::t_nested_acc = 0.0f;                                                            \
     const bool want = dm::Wanted();                                                     \
     const float hp_before = want ? dm::LoadHp(base, enemy) : 0.0f;                      \
+    const float acc_before = want ? dm::LoadAcc(base, enemy) : 0.0f;                    \
     __imp__##fn(ctx, base);                                                             \
-    if (want) dm::RecordLocalHit(enemy, dm::t_local_attack, measured, hp_before,        \
-                                 dm::LoadHp(base, enemy));                              \
+    float hp_drop = 0.0f, acc_gain = 0.0f;                                              \
+    if (want) {                                                                         \
+      hp_drop = std::max(hp_before, 0.0f) - std::max(dm::LoadHp(base, enemy), 0.0f);    \
+      acc_gain = dm::LoadAcc(base, enemy) - acc_before;                                 \
+      dm::RecordLocalHit(enemy, dm::t_local_attack, measured, hp_drop - dm::t_nested_hp, \
+                         acc_gain - dm::t_nested_acc);                                  \
+    }                                                                                   \
     dm::t_hit_enemy = prev_enemy;                                                       \
     dm::t_local_attack = prev_local;                                                    \
+    dm::t_nested_hp = prev_nested_hp + (prev_enemy == enemy ? hp_drop : 0.0f);          \
+    dm::t_nested_acc = prev_nested_acc + (prev_enemy == enemy ? acc_gain : 0.0f);       \
   }
 
 HRMOD_ENEMY_HIT_HOOK(sub_82246DF0, true)
