@@ -448,13 +448,17 @@ function Repair-BrokenDlcFolder([string]$pkg, $ourRels) {
 }
 
 function Write-InstalledManifest([string]$text) {
+    $obj = $text | ConvertFrom-Json
     if ($script:PendingDlc.Count -gt 0) {
-        $obj = $text | ConvertFrom-Json
         $obj | Add-Member -NotePropertyName pending_dlc -NotePropertyValue ([string[]]@($script:PendingDlc | Sort-Object)) -Force
-        Set-Content -Path $InstalledManifestPath -Value ($obj | ConvertTo-Json -Depth 10) -Encoding UTF8
-    } else {
-        Set-Content -Path $InstalledManifestPath -Value $text -Encoding UTF8
     }
+    # Which release's vanilla_files this install was checked against; the launch fast path runs the
+    # check again whenever this doesn't match (first launch after an update, or files still unrestored).
+    if ($obj.vanilla_files) {
+        $mark = if ($script:VanillaUnrestored.Count -eq 0 -and $script:VanillaChecked) { [string]$obj.pack_hash_short } else { "" }
+        $obj | Add-Member -NotePropertyName vanilla_checked -NotePropertyValue $mark -Force
+    }
+    Set-Content -Path $InstalledManifestPath -Value ($obj | ConvertTo-Json -Depth 10) -Encoding UTF8
 }
 
 function Clear-AppliedOverlays($packages) {
@@ -463,6 +467,82 @@ function Clear-AppliedOverlays($packages) {
         $dir = Join-Path $OverlayRoot $pkg
         if (Test-Path $dir) { Remove-Item -Recurse -Force -ErrorAction SilentlyContinue $dir }
     }
+}
+
+# ---- Files a release no longer ships go back to vanilla ----------------------------------
+# The manifest's "vanilla_files" lists every game table the current release does NOT change, with the
+# SHA-256 of the clean vanilla file. Older releases shipped some of them modded (v3.0.9 and older:
+# boosted Normal/Hard stage files and enemy tables), and the updater only writes files a release
+# lists, so those old copies stayed. Each one that differs is replaced by a clean copy from this PC
+# (only a file whose hash matches vanilla is used): the backup made before the mod first replaced it,
+# the dev vanilla_backup folder, or for DLC the vanilla HarmonyRecomp's unpacked DLC.
+# Nothing is downloaded: game data never comes from the mod's host.
+$script:VanillaUnrestored = @()
+$script:VanillaRootsCache = $null
+
+function Get-VanillaCandidates([string]$arcKey) {
+    $out = New-Object System.Collections.Generic.List[string]
+    $rel = $null
+    if ($arcKey.StartsWith("base_data/")) {
+        $rel = $arcKey.Substring(10) -replace "/", "\"
+        $out.Add((Join-Path $BackupDir ("base_data\" + $rel)))
+        $out.Add((Join-Path $RootDir ("vanilla_backup\base_data\" + $rel)))
+    } elseif ($arcKey.StartsWith("dlc_data/")) {
+        $rel = $arcKey.Substring(9) -replace "/", "\"
+        $out.Add((Join-Path $BackupDir ("dlc_data\" + $rel)))
+        $out.Add((Join-Path $RootDir ("vanilla_backup\dlc_data\" + $rel)))
+        if ($null -eq $script:VanillaRootsCache) { $script:VanillaRootsCache = @(Find-VanillaUserRoots) }
+        foreach ($r in $script:VanillaRootsCache) {
+            $out.Add((Join-Path $r ("0000000000000000\58410A7A\00000002\" + $rel)))
+        }
+    }
+    return $out.ToArray()
+}
+
+function Restore-VanillaFiles($vanillaFiles) {
+    $restored = 0
+    $missing = New-Object System.Collections.Generic.List[string]
+    if (-not $vanillaFiles) { $script:VanillaUnrestored = @(); return 0 }
+    $hashCache = @{}
+    foreach ($prop in $vanillaFiles.PSObject.Properties) {
+        $arc = [string]$prop.Name
+        $want = ([string]$prop.Value).ToLowerInvariant()
+        if (-not (Test-SafeArc $arc)) { continue }
+        $pkg = Get-DlcPackage $arc
+        if ($pkg) {
+            # An old staged copy would be copied in when the game unpacks the package: drop it.
+            $ov = Get-OverlayPath $arc
+            if (Test-Path -LiteralPath $ov) { Remove-Item -Force -LiteralPath $ov -ErrorAction SilentlyContinue }
+            # DLC the game hasn't unpacked yet comes out of the package clean.
+            if (-not (Test-DlcUnpacked $pkg)) { continue }
+        }
+        $dst = Resolve-TargetPath $arc
+        if (-not $dst -or -not (Test-Path -LiteralPath $dst)) { continue }
+        if ((Get-FileSha256 $dst) -eq $want) { continue }
+        $src = $null
+        foreach ($c in Get-VanillaCandidates $arc) {
+            if (-not (Test-Path -LiteralPath $c -PathType Leaf)) { continue }
+            if (-not $hashCache.ContainsKey($c)) { $hashCache[$c] = Get-FileSha256 $c }
+            if ($hashCache[$c] -eq $want) { $src = $c; break }
+        }
+        if (-not $src) { $missing.Add($arc); continue }
+        $tmp = "$dst.hrmod_vanilla.tmp"
+        Copy-Item -Force -LiteralPath $src -Destination $tmp
+        Atomic-ReplaceFile $tmp $dst $want
+        $restored++
+    }
+    $script:VanillaUnrestored = [string[]]@($missing)
+    if ($restored -gt 0) {
+        Write-Host ("  [Vanilla] Put back {0} game file(s) that an older mod version had changed and this version leaves vanilla (e.g. old boosted Normal/Hard chest tables)." -f $restored) -ForegroundColor Green
+    }
+    if ($missing.Count -gt 0) {
+        Write-Host ("  [Vanilla] {0} game file(s) still hold changes from an older mod version, and no clean copy was found on this PC:" -f $missing.Count) -ForegroundColor Yellow
+        foreach ($m in ($missing | Select-Object -First 8)) { Write-Host "            $m" -ForegroundColor Yellow }
+        if ($missing.Count -gt 8) { Write-Host ("            ... and {0} more" -f ($missing.Count - 8)) -ForegroundColor Yellow }
+        Write-Host "          Copy those files from your normal (vanilla) HarmonyRecomp folder over the ones in this folder," -ForegroundColor Yellow
+        Write-Host "          or reinstall the mod into a fresh copy of it. The updater checks again on every launch." -ForegroundColor Yellow
+    }
+    return $restored
 }
 
 # ---- Handle -SetUrl configuration mode ----------------------------------------
@@ -584,7 +664,8 @@ foreach ($pkg in $dlcRels.Keys) {
 # Fast path during AutoLaunch: same release installed, exe present, no DLC changed state -> launch now.
 if ($AutoLaunch -and -not $Force -and $localMan) {
     $samePending = (@($recordedPending | Sort-Object) -join ",") -eq (@($script:PendingDlc | Sort-Object) -join ",")
-    if ($localMan.pack_hash_short -eq $remoteHash -and (Test-Path (Join-Path $GameDir "harmonyrecomp.exe")) -and $samePending) {
+    $vanillaOk = (-not $remote.vanilla_files) -or ([string]$localMan.vanilla_checked -eq $remoteHash)
+    if ($localMan.pack_hash_short -eq $remoteHash -and (Test-Path (Join-Path $GameDir "harmonyrecomp.exe")) -and $samePending -and $vanillaOk) {
         Write-Host "[Updater] Up to date! (v$remoteVer | Sync Hash: $remoteHash) - Launching game..." -ForegroundColor Green
         exit 0
     }
@@ -648,6 +729,17 @@ if ($noSource.Count -gt 0 -and -not $gameRunning) {
             Write-Host "        Copy the file named $pkg from your normal HarmonyRecomp's dlc folder into" -ForegroundColor Yellow
             Write-Host "        $(Join-Path (Split-Path -Parent (Split-Path -Parent $BaseDst)) 'dlc'), then start the game once and run update_mod.bat." -ForegroundColor Yellow
         }
+    }
+}
+
+# ---- Files this release no longer ships: back to vanilla (from this PC's own clean copies) ----
+$script:VanillaChecked = $false
+if ($remote.vanilla_files -and -not $gameRunning) {
+    try {
+        [void](Restore-VanillaFiles $remote.vanilla_files)
+        $script:VanillaChecked = $true
+    } catch {
+        Write-Host "  [Vanilla] Could not check old mod files ($($_.Exception.Message)); trying again next launch." -ForegroundColor Yellow
     }
 }
 

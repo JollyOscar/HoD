@@ -714,9 +714,9 @@ Open **F6 → Expansion** anytime (or press **F8** to toggle the HUD badge) to c
 - **Combat & Mobility QoL (Host):**
   - **Bonus MP Recovery (`+0..+5` tiers, default `Off`):** Optional MP recovery boost for all 11 characters (`+1` = Sage Ring, `+2` = Chaos Ring, `+3` = Bishamon Raiment).
   - **Bonus Move Speed (`+0%..+35%`, default `Off`):** Smooth movement boost for all 11 characters (stacks with boots up to `+85%` cap).
-  - **Charlotte Dive Kick (`ON` by default):** Enables Charlotte's native Jump Kick (`Down + Jump` after Double Jump) with straight-down & diagonal dive kicks, enemy/teammate bounce combos, Corner Boosts, and Acceleration Glitch!
+  - **Dive kicks (always on):** Charlotte and Yoko get a dive kick (`Down + Jump` after a double jump), straight down or diagonal, with enemy/teammate bounce combos, Corner Boosts and the Acceleration Glitch. Not a setting.
 - **Tech & Glitch Consistency (Host):**
-  - **Co-op Blue Chest Dupe (`Off / Classic 500ms [Default] / Generous 1000ms / Always Share`):** Blue chests are shared with the whole party. When several players open the same chest (RT / R2) within the window (plus 0.4 s for ping), everyone gets one drop per player who opened it in time. Always Share = shared, no dupe.
+  - **Co-op Chest Dupe (`Off / Classic 500ms [Default] / Generous 1000ms / Always Share`):** Every chest colour except the boss chest. When several players open the same chest (RT / R2) within the window (plus 0.4 s for ping), everyone gets one drop per player who opened it in time. Blue chests are also shared with the whole party (online every blue chest gives Water of Life). Always Share = blue chests shared, no dupe.
   - **Co-op Boss Chest Sync (`Off / Classic 500ms [Default] / Generous 1000ms`):** Same rule for the boss (gold) chest: the whole party gets one drop per player who opened it in time.
   - **High-FPS Tech Consistency (`Off / Classic 60 FPS Feel [Default] / 30 FPS Glitch Feel`):** Keeps BDC, Ledge Cancels, Landing Cancels, Corner Boosts, Acceleration Glitch, and Jump Apex height consistent at 90/120/144/240+ FPS.
   - **Smart `F7` 30-FPS Glitch Toggle:** Toggles 30 FPS for console frame-drop skips and remembers/restores your previous FPS limit (`90/120/144/Unlocked/60`) when pressed again.
@@ -920,6 +920,7 @@ def make_manifest(pack_files: List[Tuple[Path, str, str]], report: dict, cfg: di
         else:
             data_hasher.update(f"{arc}:{h}\n".encode("utf-8"))
     pack_hash = hasher.hexdigest()
+    vanilla_files = vanilla_restore_list(files_manifest)
     patch_notes = [str(x).strip() for x in cfg.get("changelog", []) if str(x).strip()]
     return {
         "mod_name": report.get("mod_name", cfg.get("mod_name", "HoD Custom Expansion Mod")),
@@ -934,7 +935,27 @@ def make_manifest(pack_files: List[Tuple[Path, str, str]], report: dict, cfg: di
         "file_count": len(files_manifest),
         "patch_notes": patch_notes,
         "files": files_manifest,
+        # Every pristine table this release does NOT ship, with its vanilla SHA-256 (hashes only, no game
+        # data). The updater puts each one back from the player's own clean copy when the install's file
+        # differs, e.g. the boosted Normal/Hard stage files that v3.0.9 and older shipped. Not part of
+        # pack_hash, so it never changes the sync hash.
+        "vanilla_files": vanilla_files,
     }
+
+
+def vanilla_restore_list(shipped: Dict[str, str]) -> Dict[str, str]:
+    """{archive key: vanilla sha256} for every file in vanilla_backup/ that the pack doesn't ship."""
+    out: Dict[str, str] = {}
+    for prefix, root in (("base_data", VANILLA_BASE), ("dlc_data", VANILLA_DLC)):
+        if not root.exists():
+            continue
+        for src in sorted(root.rglob("*")):
+            if not src.is_file():
+                continue
+            arc = f"{prefix}/{src.relative_to(root).as_posix()}"
+            if arc not in shipped:
+                out[arc] = _sha256_bytes(src.read_bytes())
+    return dict(sorted(out.items()))
 
 
 def install_built_exe() -> str:

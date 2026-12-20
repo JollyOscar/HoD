@@ -1,11 +1,18 @@
 # Patch Notes: Castlevania HoD Expansion Mod
 
-Latest: **v3.0.13**. Newest release first. Every note is the text published with that release on GitHub.
+Latest: **v3.0.14**. Newest release first. Every note is the text published with that release on GitHub.
 
 **Updating:** open `launch_modded.bat` as usual; it updates before the game starts. Everyone in a co-op room needs
 the same version: different versions can't join each other.
 
 New install: download [HoD_ModPack.zip](https://github.com/JollyOscar/HoD/releases/latest/download/HoD_ModPack.zip), extract it and run `install_mod.bat`.
+
+## v3.0.14 (2026-12-20)
+
+- **New:** F6 > HUD tab: turn each on-screen overlay on or off in one place, saved between sessions: FPS counter, difficulty tier badge, patch notes card after an update, boss HP bar (and its numbers), MVP card, Boss Rush timer, loot feed pop-ups, Party Loot panel in the lobby, skeleton self-revive progress and the Quick Farm banner. Hiding one only hides it; the feature behind it keeps working.
+- **Fix:** Updating from v3.0.9 or older left that version's boosted Normal/Hard chest and enemy tables in place (e.g. extra Retro gear in Ch10 Hard purple chests), because newer versions stopped shipping those files. The updater now puts back every game file the mod no longer changes, copying it from your own clean game files on your PC. It runs once on the launch after this update.
+
+Sync hash `5F045C8B677B` · [Release page](https://github.com/JollyOscar/HoD/releases/tag/v3.0.14)
 
 ## v3.0.13 (2026-12-20)
 

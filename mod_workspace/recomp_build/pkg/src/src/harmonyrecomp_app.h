@@ -44,6 +44,7 @@
 #include "graphics_menu.h"
 #include "jukebox.h"
 #include "mod_extras.h"
+#include "run_stats.h"
 #include "mod_tiers.h"
 #include "randomizer.h"
 #include "stage_flow.h"
@@ -103,6 +104,7 @@ class HarmonyrecompApp : public rex::ReXApp {
     harmony::jukebox::Init(paths.user_data_root, rex::filesystem::GetExecutableFolder());
     harmony::extras::Init(paths.user_data_root, paths.game_data_root);
     harmony::rando::Init(paths.user_data_root, paths.game_data_root);
+    harmony::run_stats::Init(paths.user_data_root);
   }
 
   void FindGameDataRoot(rex::PathConfig& paths) {
@@ -153,7 +155,7 @@ class HarmonyrecompApp : public rex::ReXApp {
     harmony::rando::LogStatus();
     // Other players must run the same game + expansion mod version; DLC differences
     // are only pointed out (see netplay/lobby.cpp).
-    harmony::netplay::SetBuildInfo(title_update_ ? "2.04-ExMod3.0.13" : "1.04-ExMod3.0.13",
+    harmony::netplay::SetBuildInfo(title_update_ ? "2.04-ExMod3.0.14" : "1.04-ExMod3.0.14",
                                    harmony::BuiltDlcPackages());
     harmony::netplay::Startup();
     harmony::jukebox::StartNetSync();
@@ -198,6 +200,7 @@ class HarmonyrecompApp : public rex::ReXApp {
     harmony::mod_tiers::InitPatchNotesUi(drawer, &app_context());
     harmony::stage_flow::InitUi(drawer, &app_context());
     harmony::extras::InitUi(drawer, &app_context());
+    harmony::run_stats::InitUi(drawer, &app_context());
     rex::ui::RegisterBind("bind_boss_warp", "F3", "Boss Practice Warp (Host / Solo)",
                           [] { harmony::extras::WarpToBossHotkey(); });
     rex::ui::RegisterBind("bind_loot_feed_player", "F1", "Loot feed: switch player",
@@ -270,6 +273,7 @@ class HarmonyrecompApp : public rex::ReXApp {
     graphics_menu_.reset();
     fps_counter_.reset();
     tier_hud_.reset();
+    harmony::run_stats::Shutdown();
     harmony::extras::Shutdown();
     harmony::stage_flow::Shutdown();
     harmony::jukebox::Shutdown();
