@@ -2159,8 +2159,10 @@ SCENARIOS = {
                    "enemy clock x1.06 on every bot), then the host ends the run and every bot's scoreboard "
                    "carries the whole party",
         2, endless_steps, endless_check, timeout_s=3600,
+        # infinite_mana off: with the sandbox's float soul on RB and endless MP the bots hover over the
+        # boss chest and never land to open it (Frank, 2026-12-20).
         mod_settings={"god_mode": True, "boss_chest_sync_mode": 1, "selected_tier": 0,
-                      "free_play_unlock_all": True},
+                      "free_play_unlock_all": True, "infinite_mana": False},
         extras_settings={"boss_hp_bar": True, "mvp_card": True, "damage_share": True, "endless_card": True,
                          "rush_auto_warp": False, "rush_auto_advance": True}),
     "sell_extras": Scenario(
