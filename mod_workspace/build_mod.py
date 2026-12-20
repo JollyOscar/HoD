@@ -730,14 +730,14 @@ Open **F6 → Expansion** anytime (or press **F8** to toggle the HUD badge) to c
 | `F1` | Loot feed: switch between all players and each player |
 | `F3` | Warp to the boss (host / solo, inside a chapter) |
 | `F5` | Post-boss Quick Farm replay |
-| `F6` | Settings menu (Expansion, Loot, Builds, Boss Rush, Jukebox tabs) |
+| `F6` | Settings menu (Expansion, Loot, Character, Boss Rush, Jukebox tabs) |
 | `F7` | Toggle the 30 FPS glitch limit |
 | `F8` | Toggle the tier HUD badge |
 | `F9` | Patch notes |
 | `F10` | Jukebox: next track |
 | `F11` | Fullscreen |
 
-### Extras (**F6 → Loot / Builds / Boss Rush / Jukebox**)
+### Extras (**F6 → Loot / Character / Boss Rush / Jukebox**)
 - **Loot feed + Loot History:** everyone's pickups pop up on screen; F6 → Loot keeps the whole session's list, and the lobby shows a Party Loot panel.
 - **Loadout presets and Color Palettes** per character (palettes sync to the party).
 - **Boss Rush / boss warp** and **Jukebox** (custom music, synced to the party).
