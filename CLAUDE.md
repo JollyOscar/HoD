@@ -123,6 +123,7 @@ PowerShell session. First full build (extract, codegen, compile; 10-30 min, ~10 
   any palette; a skin can also retouch a character's sprite sheets (`.CSR`: 560-byte header + 128x128 4bpp) as the game reads them
   (`OnPlayerCsrRead`, from the user's own files, nothing shipped), for every client whose party has that skin. Python reference/preview:
   `tools/skin_sheet_fx.py` (same hashes as `tools/tests/skin_fx_test.cpp`); sheet export/import: `tools/skin_tool.py`.
+  Players can also save their own palettes under a name (Skin list, `user_data/mod_saved_palettes.toml`, local only; the colours sync like any palette).
 - `jukebox.{h,cpp}` — BGM switching + custom music (miniaudio/stb_vorbis), P2P sync/streaming. Port **47659**.
 - Modified upstream files: `graphics_menu.*` (F6 tabs), `harmonyrecomp_app.h` (hooks/hotkeys/build tag), `netplay/{lobby,netplay,sessions}.*`,
   `notice.cpp`, `saves.cpp`, `CMakeLists.txt`, `scripts/build.py` (pre-applied TU in `assets/default.xexp`).

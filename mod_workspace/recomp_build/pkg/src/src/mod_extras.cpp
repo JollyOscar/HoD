@@ -586,6 +586,15 @@ struct SpritePreview {
   int frame_h = 0;
 };
 
+// A palette the player saved under a name (F6 > Color Palettes > Skins), per character.
+struct SavedPalette {
+  int char_id = 0;
+  std::string name;
+  PaletteSpec spec;
+};
+constexpr size_t kSavedPaletteNameMax = 32;
+constexpr size_t kSavedPalettesPerChar = 50;
+
 struct RemotePeerPalette {
   uint32_t vip = 0;
   std::string player_name;
@@ -707,6 +716,13 @@ struct ExtrasState {
   std::unordered_map<uint32_t, RemotePeerPalette> remote_palettes;         // keyed by peer vip
   Clock::time_point last_palette_bcast{};
   std::array<SpritePreview, kCharCount + 1> sprites;
+  std::vector<SavedPalette> saved_palettes;      // user_data/mod_saved_palettes.toml
+  std::filesystem::path saved_palettes_path;
+  char saved_palette_name[kSavedPaletteNameMax + 1] = {};
+  std::string saved_palette_status;
+  Clock::time_point saved_palette_status_at{};
+  int saved_palette_delete_armed = -1;            // index armed by the first Delete click
+  Clock::time_point saved_palette_delete_armed_at{};
   std::array<SpritePreview, kCharCount + 1> sprites_fx;  // `sprites` with a skin's sheet fx
   std::array<int, kCharCount + 1> sprites_fx_id{};      // fx in sprites_fx (0 = not built)
   bool palette_save_pending = false;  // saved + broadcast once no widget is being dragged
@@ -1392,6 +1408,140 @@ std::string EscapeTomlStr(std::string_view sv) {
   return out;
 }
 
+void WritePaletteSpecToml(std::ostream& out, const PaletteSpec& p) {
+  out << "theme_id = " << p.theme_id << "\n";
+  out << "target_slot = " << p.target_slot << "\n";
+  out << "hue_deg = " << p.hue_deg << "\n";
+  out << "sat_pct = " << p.sat_pct << "\n";
+  out << "bri_pct = " << p.bri_pct << "\n";
+  out << "tint_r = " << static_cast<int>(std::lround(p.tint_rgb[0] * 255.0f)) << "\n";
+  out << "tint_g = " << static_cast<int>(std::lround(p.tint_rgb[1] * 255.0f)) << "\n";
+  out << "tint_b = " << static_cast<int>(std::lround(p.tint_rgb[2] * 255.0f)) << "\n";
+  out << "tint_pct = " << p.tint_pct << "\n";
+  out << "preserve_skin = " << (p.preserve_skin ? "true" : "false") << "\n";
+  out << "override_mask = " << p.override_mask << "\n";
+  out << "lock_mask = " << p.lock_mask << "\n";
+  out << "override_colors = [";
+  for (int i = 0; i < 16; ++i) {
+    for (int k = 0; k < 3; ++k) {
+      out << ((i == 0 && k == 0) ? "" : ", ") << static_cast<int>(p.override_rgb[i][k]);
+    }
+  }
+  out << "]\n";
+}
+
+void ReadPaletteSpecToml(const toml::table& pt, PaletteSpec& p) {
+  if (auto v = pt["theme_id"].value<int64_t>()) {
+    p.theme_id = static_cast<int>(std::clamp<int64_t>(*v, 0, kThemeCount - 1));
+  }
+  if (auto v = pt["target_slot"].value<int64_t>()) {
+    p.target_slot = static_cast<int>(std::clamp<int64_t>(*v, -1, 7));
+  }
+  if (auto v = pt["hue_deg"].value<int64_t>()) {
+    p.hue_deg = static_cast<int>(std::clamp<int64_t>(*v, -180, 180));
+  }
+  if (auto v = pt["sat_pct"].value<int64_t>()) {
+    p.sat_pct = static_cast<int>(std::clamp<int64_t>(*v, 0, 200));
+  }
+  if (auto v = pt["bri_pct"].value<int64_t>()) {
+    p.bri_pct = static_cast<int>(std::clamp<int64_t>(*v, 30, 180));
+  }
+  if (auto v = pt["tint_r"].value<int64_t>()) {
+    p.tint_rgb[0] = std::clamp(static_cast<float>(*v) / 255.0f, 0.0f, 1.0f);
+  }
+  if (auto v = pt["tint_g"].value<int64_t>()) {
+    p.tint_rgb[1] = std::clamp(static_cast<float>(*v) / 255.0f, 0.0f, 1.0f);
+  }
+  if (auto v = pt["tint_b"].value<int64_t>()) {
+    p.tint_rgb[2] = std::clamp(static_cast<float>(*v) / 255.0f, 0.0f, 1.0f);
+  }
+  if (auto v = pt["tint_pct"].value<int64_t>()) {
+    p.tint_pct = static_cast<int>(std::clamp<int64_t>(*v, 0, 100));
+  }
+  if (auto v = pt["preserve_skin"].value<bool>()) {
+    p.preserve_skin = *v;
+  }
+  if (auto v = pt["override_mask"].value<int64_t>()) {
+    p.override_mask = static_cast<uint16_t>(*v & 0xFFFE);
+  }
+  if (auto v = pt["lock_mask"].value<int64_t>()) {
+    p.lock_mask = static_cast<uint16_t>(*v & 0xFFFE);
+  }
+  if (auto* arr = pt["override_colors"].as_array()) {
+    for (size_t k = 0; k < arr->size() && k < 48; ++k) {
+      if (auto v = (*arr)[k].value<int64_t>()) {
+        p.override_rgb[k / 3][k % 3] = static_cast<uint8_t>(std::clamp<int64_t>(*v, 0, 31));
+      }
+    }
+  }
+}
+
+// Same colors on screen: everything but the outfit slot (a saved palette keeps your slot).
+bool SamePaletteLook(const PaletteSpec& a, const PaletteSpec& b) {
+  if (a.theme_id != b.theme_id) return false;
+  if (a.theme_id == 0) return true;
+  if (a.hue_deg != b.hue_deg || a.sat_pct != b.sat_pct || a.bri_pct != b.bri_pct ||
+      a.tint_pct != b.tint_pct || a.preserve_skin != b.preserve_skin ||
+      a.override_mask != b.override_mask || a.lock_mask != b.lock_mask) {
+    return false;
+  }
+  for (int c = 0; c < 3; ++c) {
+    if (std::lround(a.tint_rgb[c] * 255.0f) != std::lround(b.tint_rgb[c] * 255.0f)) return false;
+  }
+  for (int i = 1; i < 16; ++i) {
+    if (!((a.override_mask >> i) & 1u)) continue;
+    for (int c = 0; c < 3; ++c) {
+      if (a.override_rgb[i][c] != b.override_rgb[i][c]) return false;
+    }
+  }
+  return true;
+}
+
+void SaveSavedPalettesLocked(const ExtrasState& s) {
+  if (s.saved_palettes_path.empty()) return;
+  std::error_code ec;
+  std::filesystem::create_directories(s.saved_palettes_path.parent_path(), ec);
+  const auto tmp = s.saved_palettes_path.string() + ".tmp";
+  {
+    std::ofstream out(tmp, std::ios::trunc);
+    if (!out) return;
+    out << "# Castlevania: Harmony of Despair - palettes saved in F6 > Color Palettes\n";
+    for (const auto& sp : s.saved_palettes) {
+      out << "\n[[palette]]\n";
+      out << "char = " << sp.char_id << "\n";
+      out << "name = \"" << EscapeTomlStr(sp.name) << "\"\n";
+      WritePaletteSpecToml(out, sp.spec);
+    }
+  }
+  std::filesystem::rename(tmp, s.saved_palettes_path, ec);
+  if (ec) REXLOG_WARN("[extras] couldn't save {}: {}", PathToUtf8Safe(s.saved_palettes_path), ec.message());
+}
+
+void LoadSavedPalettesLocked(ExtrasState& s) {
+  s.saved_palettes.clear();
+  std::error_code ec;
+  if (s.saved_palettes_path.empty() || !std::filesystem::exists(s.saved_palettes_path, ec)) return;
+  try {
+    std::ifstream in(s.saved_palettes_path, std::ios::binary);
+    auto tbl = toml::parse(in, PathToUtf8Safe(s.saved_palettes_path));
+    if (auto* arr = tbl["palette"].as_array()) {
+      for (const auto& node : *arr) {
+        const auto* t = node.as_table();
+        if (!t) continue;
+        SavedPalette sp;
+        sp.char_id = static_cast<int>((*t)["char"].value_or<int64_t>(0));
+        sp.name = (*t)["name"].value_or<std::string>("");
+        if (sp.char_id < 1 || sp.char_id > kCharCount || sp.name.empty()) continue;
+        if (sp.name.size() > kSavedPaletteNameMax) sp.name.resize(kSavedPaletteNameMax);
+        ReadPaletteSpecToml(*t, sp.spec);
+        s.saved_palettes.push_back(std::move(sp));
+      }
+    }
+  } catch (const std::exception& err) {
+    REXLOG_WARN("[extras] failed to parse mod_saved_palettes.toml: {}", err.what());
+  }
+}
+
 void SaveExtrasConfigLocked(const ExtrasState& s) {
   if (s.extras_toml_path.empty()) return;
   std::error_code ec;
@@ -1436,25 +1586,7 @@ void SaveExtrasConfigLocked(const ExtrasState& s) {
       continue;
     }
     out << "\n[palette.c" << cid << "]\n";
-    out << "theme_id = " << p.theme_id << "\n";
-    out << "target_slot = " << p.target_slot << "\n";
-    out << "hue_deg = " << p.hue_deg << "\n";
-    out << "sat_pct = " << p.sat_pct << "\n";
-    out << "bri_pct = " << p.bri_pct << "\n";
-    out << "tint_r = " << static_cast<int>(std::lround(p.tint_rgb[0] * 255.0f)) << "\n";
-    out << "tint_g = " << static_cast<int>(std::lround(p.tint_rgb[1] * 255.0f)) << "\n";
-    out << "tint_b = " << static_cast<int>(std::lround(p.tint_rgb[2] * 255.0f)) << "\n";
-    out << "tint_pct = " << p.tint_pct << "\n";
-    out << "preserve_skin = " << (p.preserve_skin ? "true" : "false") << "\n";
-    out << "override_mask = " << p.override_mask << "\n";
-    out << "lock_mask = " << p.lock_mask << "\n";
-    out << "override_colors = [";
-    for (int i = 0; i < 16; ++i) {
-      for (int k = 0; k < 3; ++k) {
-        out << ((i == 0 && k == 0) ? "" : ", ") << static_cast<int>(p.override_rgb[i][k]);
-      }
-    }
-    out << "]\n";
+    WritePaletteSpecToml(out, p);
   }
 }
 
@@ -1510,50 +1642,7 @@ void LoadExtrasConfigLocked(ExtrasState& s) {
     if (auto* pal_root = tbl["palette"].as_table()) {
       for (int cid = 1; cid <= kCharCount; ++cid) {
         if (auto* pt = (*pal_root)["c" + std::to_string(cid)].as_table()) {
-          auto& p = s.palettes[cid];
-          if (auto v = (*pt)["theme_id"].value<int64_t>()) {
-            p.theme_id = static_cast<int>(std::clamp<int64_t>(*v, 0, kThemeCount - 1));
-          }
-          if (auto v = (*pt)["target_slot"].value<int64_t>()) {
-            p.target_slot = static_cast<int>(std::clamp<int64_t>(*v, -1, 7));
-          }
-          if (auto v = (*pt)["hue_deg"].value<int64_t>()) {
-            p.hue_deg = static_cast<int>(std::clamp<int64_t>(*v, -180, 180));
-          }
-          if (auto v = (*pt)["sat_pct"].value<int64_t>()) {
-            p.sat_pct = static_cast<int>(std::clamp<int64_t>(*v, 0, 200));
-          }
-          if (auto v = (*pt)["bri_pct"].value<int64_t>()) {
-            p.bri_pct = static_cast<int>(std::clamp<int64_t>(*v, 30, 180));
-          }
-          if (auto v = (*pt)["tint_r"].value<int64_t>()) {
-            p.tint_rgb[0] = std::clamp(static_cast<float>(*v) / 255.0f, 0.0f, 1.0f);
-          }
-          if (auto v = (*pt)["tint_g"].value<int64_t>()) {
-            p.tint_rgb[1] = std::clamp(static_cast<float>(*v) / 255.0f, 0.0f, 1.0f);
-          }
-          if (auto v = (*pt)["tint_b"].value<int64_t>()) {
-            p.tint_rgb[2] = std::clamp(static_cast<float>(*v) / 255.0f, 0.0f, 1.0f);
-          }
-          if (auto v = (*pt)["tint_pct"].value<int64_t>()) {
-            p.tint_pct = static_cast<int>(std::clamp<int64_t>(*v, 0, 100));
-          }
-          if (auto v = (*pt)["preserve_skin"].value<bool>()) {
-            p.preserve_skin = *v;
-          }
-          if (auto v = (*pt)["override_mask"].value<int64_t>()) {
-            p.override_mask = static_cast<uint16_t>(*v & 0xFFFE);
-          }
-          if (auto v = (*pt)["lock_mask"].value<int64_t>()) {
-            p.lock_mask = static_cast<uint16_t>(*v & 0xFFFE);
-          }
-          if (auto* arr = (*pt)["override_colors"].as_array()) {
-            for (size_t k = 0; k < arr->size() && k < 48; ++k) {
-              if (auto v = (*arr)[k].value<int64_t>()) {
-                p.override_rgb[k / 3][k % 3] = static_cast<uint8_t>(std::clamp<int64_t>(*v, 0, 31));
-              }
-            }
-          }
+          ReadPaletteSpecToml(*pt, s.palettes[cid]);
         }
       }
     }
@@ -2434,7 +2523,9 @@ void Init(const std::filesystem::path& user_data_root,
   E().game_data_root = game_data_root;
   E().extras_toml_path = user_data_root / "mod_extras.toml";
   E().loadouts_toml_path = user_data_root / "mod_loadouts.toml";
+  E().saved_palettes_path = user_data_root / "mod_saved_palettes.toml";
   LoadExtrasConfigLocked(E());
+  LoadSavedPalettesLocked(E());
   LoadLoadoutsLocked(E());
   LoadLootCatalogLocked(E());
   E().initialized = true;
@@ -4289,17 +4380,30 @@ void BuildsTab::Draw() {
 
       // ---- Skins: ready-made exact palettes for this character ----
       if (ImGui::CollapsingHeader("Skins##pal_skins", ImGuiTreeNodeFlags_DefaultOpen)) {
+        auto& ex = E();
         const SkinPreset* active = MatchSkinPreset(cid, spec);
-        int shown = 0;
-        for (const auto& sk : kSkinPresets) {
-          if (sk.char_id == cid) ++shown;
+        int active_saved = -1;  // index into saved_palettes
+        if (!active && spec.theme_id != 0) {
+          for (size_t i = 0; i < ex.saved_palettes.size(); ++i) {
+            if (ex.saved_palettes[i].char_id == cid && SamePaletteLook(ex.saved_palettes[i].spec, spec)) {
+              active_saved = static_cast<int>(i);
+              break;
+            }
+          }
         }
-        const char* preview = active                 ? active->name
-                              : (spec.theme_id == 0) ? "None"
-                                                     : "Your own colors";
+        int n_presets = 0, n_saved = 0;
+        for (const auto& sk : kSkinPresets) n_presets += (sk.char_id == cid) ? 1 : 0;
+        for (const auto& sp : ex.saved_palettes) n_saved += (sp.char_id == cid) ? 1 : 0;
+        const std::string preview =
+            active                ? std::string(active->name)
+            : active_saved >= 0   ? ex.saved_palettes[active_saved].name
+            : spec.theme_id == 0  ? std::string("None")
+                                  : std::string("Your own colors (not saved)");
+        auto set_name_buf = [&](const std::string& n) {
+          std::snprintf(ex.saved_palette_name, sizeof(ex.saved_palette_name), "%s", n.c_str());
+        };
         ImGui::SetNextItemWidth(260.0f);
-        if (shown == 0) ImGui::BeginDisabled();
-        if (ImGui::BeginCombo("Skin##pal_skin", preview)) {
+        if (ImGui::BeginCombo("Skin##pal_skin", preview.c_str())) {
           if (ImGui::Selectable("None##skin_none", spec.theme_id == 0) && spec.theme_id != 0) {
             const int slot = spec.target_slot;
             spec = PaletteSpec{};
@@ -4321,17 +4425,103 @@ void BuildsTab::Draw() {
             if (ImGui::IsItemHovered() && sk.note && *sk.note) ImGui::SetTooltip("%s", sk.note);
             ImGui::PopID();
           }
+          if (n_saved > 0) {
+            ImGui::Separator();
+            ImGui::TextDisabled("Your saved palettes");
+            for (size_t i = 0; i < ex.saved_palettes.size(); ++i) {
+              const auto& sp = ex.saved_palettes[i];
+              if (sp.char_id != cid) continue;
+              ImGui::PushID(static_cast<int>(i));
+              const bool sel = (active_saved == static_cast<int>(i));
+              if (ImGui::Selectable(sp.name.c_str(), sel) && !sel) {
+                const int slot = spec.target_slot;
+                spec = sp.spec;
+                spec.target_slot = slot;
+                set_name_buf(sp.name);
+                dirty = true;
+                should_bcast = true;
+              }
+              if (sel) ImGui::SetItemDefaultFocus();
+              ImGui::PopID();
+            }
+          }
           ImGui::EndCombo();
         }
-        if (shown == 0) ImGui::EndDisabled();
         if (active && active->note && *active->note && ImGui::IsItemHovered()) {
           ImGui::SetTooltip("%s", active->note);
         }
-        if (shown == 0) {
-          ImGui::TextDisabled("No skins for %s yet.", kCharNames[cid]);
-        } else {
-          ImGui::TextDisabled("A skin fills in every color exactly; tweak single colors below.");
+
+        // Save the colors on screen under a name (overwrites a saved palette of the same name).
+        ImGui::SetNextItemWidth(180.0f);
+        ImGui::InputTextWithHint("##pal_save_name", "Name your palette", ex.saved_palette_name,
+                                 sizeof(ex.saved_palette_name));
+        std::string want(ex.saved_palette_name);
+        while (!want.empty() && std::isspace(static_cast<unsigned char>(want.back()))) want.pop_back();
+        while (!want.empty() && std::isspace(static_cast<unsigned char>(want.front()))) want.erase(0, 1);
+        int same_name = -1;
+        for (size_t i = 0; i < ex.saved_palettes.size(); ++i) {
+          if (ex.saved_palettes[i].char_id == cid && EqualsNoCase(ex.saved_palettes[i].name, want)) {
+            same_name = static_cast<int>(i);
+          }
         }
+        const bool can_save = !want.empty() && spec.theme_id != 0 &&
+                              (same_name >= 0 || n_saved < static_cast<int>(kSavedPalettesPerChar));
+        ImGui::SameLine();
+        ImGui::BeginDisabled(!can_save);
+        if (ImGui::Button(same_name >= 0 ? "Overwrite##pal_save" : "Save##pal_save")) {
+          SavedPalette sp;
+          sp.char_id = cid;
+          sp.name = want;
+          sp.spec = spec;
+          if (same_name >= 0) {
+            ex.saved_palettes[same_name] = std::move(sp);
+          } else {
+            ex.saved_palettes.push_back(std::move(sp));
+          }
+          SaveSavedPalettesLocked(ex);
+          ex.saved_palette_status = "Saved \"" + want + "\" for " + kCharNames[cid] + ".";
+          ex.saved_palette_status_at = Clock::now();
+          ex.saved_palette_delete_armed = -1;
+        }
+        ImGui::EndDisabled();
+        if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
+          if (spec.theme_id == 0) {
+            ImGui::SetTooltip("Pick or make some colors first (None is the vanilla look).");
+          } else if (want.empty()) {
+            ImGui::SetTooltip("Type a name to save these colors under.");
+          } else if (!can_save) {
+            ImGui::SetTooltip("50 saved palettes per character at most: delete one first.");
+          } else {
+            ImGui::SetTooltip("Saves the colors on screen for %s, so you can pick them again from\n"
+                              "the Skin list. Your outfit slot isn't part of it.",
+                              kCharNames[cid]);
+          }
+        }
+        if (active_saved >= 0) {
+          ImGui::SameLine();
+          const auto now = Clock::now();
+          const bool armed =
+              ex.saved_palette_delete_armed == active_saved &&
+              std::chrono::duration<double>(now - ex.saved_palette_delete_armed_at).count() < 4.0;
+          if (ImGui::Button(armed ? "Click again to delete##pal_del" : "Delete##pal_del")) {
+            if (armed) {
+              const std::string gone = ex.saved_palettes[active_saved].name;
+              ex.saved_palettes.erase(ex.saved_palettes.begin() + active_saved);
+              SaveSavedPalettesLocked(ex);
+              ex.saved_palette_status = "Deleted \"" + gone + "\" (the colors stay on until you pick another).";
+              ex.saved_palette_status_at = now;
+              ex.saved_palette_delete_armed = -1;
+            } else {
+              ex.saved_palette_delete_armed = active_saved;
+              ex.saved_palette_delete_armed_at = now;
+            }
+          }
+        }
+        if (!ex.saved_palette_status.empty() &&
+            std::chrono::duration<double>(Clock::now() - ex.saved_palette_status_at).count() < 6.0) {
+          ImGui::TextColored(ImVec4(0.55f, 0.9f, 0.55f, 1.0f), "%s", ex.saved_palette_status.c_str());
+        }
+        ImGui::TextDisabled("A skin fills in every color exactly; tweak single colors below, then save them.");
         ImGui::Separator();
       }
 
