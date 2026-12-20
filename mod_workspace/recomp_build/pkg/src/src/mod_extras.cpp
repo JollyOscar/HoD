@@ -1051,10 +1051,26 @@ void HsvToRgb(float h, float s, float v, float* r, float* g, float* b) {
 // Effective transform parameters for built-in curated themes vs custom sliders.
 constexpr int kCustomThemeId = kThemeCount - 1;  // "Custom (pick any colors)"
 
+// A palette's sprite sheet fx rides in the unused entry 0 (override_rgb[0][0], 0 = none), so it
+// goes over the existing palette packet, is kept in saved palettes and survives single-color
+// tweaks. Builds without skins ignore entry 0 (it is the transparent color). Only the Custom
+// theme carries one, and only on the character the fx was made for.
+int FxCharId(int fx) { return fx == kSheetFxSomaGreenHair ? 1 : 0; }
+
+int SpecSheetFx(int char_id, const PaletteSpec& spec) {
+  if (spec.theme_id != kCustomThemeId) return kSheetFxNone;
+  const int fx = spec.override_rgb[0][0];
+  if (fx == kSheetFxNone || FxCharId(fx) != char_id) return kSheetFxNone;
+  // The retouch gives entries 11 and 12 to the hair: only use it while both are picked colors.
+  constexpr uint16_t kHairEntries = (1u << 11) | (1u << 12);
+  return ((spec.override_mask & kHairEntries) == kHairEntries) ? fx : kSheetFxNone;
+}
+
 bool SkinPresetActive(const PaletteSpec& spec, const SkinPreset& sk) {
   if (spec.theme_id != kCustomThemeId || spec.override_mask != 0xFFFEu || spec.lock_mask != 0u) {
     return false;
   }
+  if (SpecSheetFx(sk.char_id, spec) != sk.sheet_fx) return false;
   for (int i = 1; i < 16; ++i) {
     for (int c = 0; c < 3; ++c) {
       if (spec.override_rgb[i][c] != sk.rgb[i][c]) return false;
@@ -1082,6 +1098,7 @@ void ApplySkinPreset(PaletteSpec& spec, const SkinPreset& sk) {
   for (int i = 1; i < 16; ++i) {
     for (int c = 0; c < 3; ++c) spec.override_rgb[i][c] = std::min<uint8_t>(sk.rgb[i][c], 31);
   }
+  spec.override_rgb[0][0] = static_cast<uint8_t>(sk.sheet_fx);
 }
 
 PaletteSpec ResolveThemeParams(const PaletteSpec& raw) {
@@ -1401,7 +1418,7 @@ std::string EscapeTomlStr(std::string_view sv) {
     if (c == '\\' || c == '"') {
       out.push_back('\\');
       out.push_back(c);
-    } else if (c >= 0x20) {
+    } else if (static_cast<unsigned char>(c) >= 0x20 && c != 0x7f) {  // keeps UTF-8 bytes
       out.push_back(c);
     }
   }
@@ -1480,6 +1497,7 @@ void ReadPaletteSpecToml(const toml::table& pt, PaletteSpec& p) {
 bool SamePaletteLook(const PaletteSpec& a, const PaletteSpec& b) {
   if (a.theme_id != b.theme_id) return false;
   if (a.theme_id == 0) return true;
+  if (a.override_rgb[0][0] != b.override_rgb[0][0]) return false;  // sheet fx
   if (a.hue_deg != b.hue_deg || a.sat_pct != b.sat_pct || a.bri_pct != b.bri_pct ||
       a.tint_pct != b.tint_pct || a.preserve_skin != b.preserve_skin ||
       a.override_mask != b.override_mask || a.lock_mask != b.lock_mask) {
@@ -1501,7 +1519,8 @@ void SaveSavedPalettesLocked(const ExtrasState& s) {
   if (s.saved_palettes_path.empty()) return;
   std::error_code ec;
   std::filesystem::create_directories(s.saved_palettes_path.parent_path(), ec);
-  const auto tmp = s.saved_palettes_path.string() + ".tmp";
+  auto tmp = s.saved_palettes_path;
+  tmp += ".tmp";
   {
     std::ofstream out(tmp, std::ios::trunc);
     if (!out) return;
@@ -2613,8 +2632,7 @@ namespace {
 int ActiveSheetFxLocked(int char_id) {
   const int live = ReadActiveCharId();
   if (live == char_id || live == 0) {
-    const auto* sk = MatchSkinPreset(char_id, E().palettes[char_id]);
-    if (sk && sk->sheet_fx != kSheetFxNone) return sk->sheet_fx;
+    if (const int fx = SpecSheetFx(char_id, E().palettes[char_id]); fx != kSheetFxNone) return fx;
   }
   const auto now = Clock::now();
   for (const auto& [vip, rp] : E().remote_palettes) {
@@ -2622,8 +2640,7 @@ int ActiveSheetFxLocked(int char_id) {
         std::chrono::duration<double>(now - rp.last_seen).count() >= 120.0) {
       continue;
     }
-    const auto* sk = MatchSkinPreset(char_id, rp.spec);
-    if (sk && sk->sheet_fx != kSheetFxNone) return sk->sheet_fx;
+    if (const int fx = SpecSheetFx(char_id, rp.spec); fx != kSheetFxNone) return fx;
   }
   return kSheetFxNone;
 }
@@ -2666,8 +2683,10 @@ void OnPlayerColRead(int char_id, uint64_t file_offset, uint8_t* buf, uint32_t b
   // Gather active custom specs per slot 0..7 (remote peers first, local player overrides own slot)
   std::array<PaletteSpec, 8> slot_specs{};
   std::array<bool, 8> slot_active{};
+  int sheet_fx = kSheetFxNone;  // the retouch this character's sheets get in this load
   {
     std::lock_guard lock(E().mutex);
+    sheet_fx = ActiveSheetFxLocked(char_id);
     const auto now = Clock::now();
     // Apply remote co-op peers' custom palettes for this character
     for (const auto& [vip, rp] : E().remote_palettes) {
@@ -2717,6 +2736,20 @@ void OnPlayerColRead(int char_id, uint64_t file_offset, uint8_t* buf, uint32_t b
           p[2] = rr;
         }
       }
+    }
+  }
+
+  // The sheets are shared by every player on this character. When they are retouched for a
+  // skin (Soma's hair on entries 11/12), outfits without that skin give the hair their own coat
+  // shades back (12 = light shade 2, 11 = mid shade 5), so they look like vanilla hair.
+  if (sheet_fx == kSheetFxSomaGreenHair) {
+    for (int slot = 0; slot < 8; ++slot) {
+      if (slot_active[slot] && SpecSheetFx(char_id, slot_specs[slot]) == sheet_fx) continue;
+      const uint64_t pal_start = 32ull + static_cast<uint64_t>(slot) * 64ull;
+      if (file_offset > pal_start || file_offset + bytes_read < pal_start + 64ull) continue;
+      uint8_t* ptr = buf + (pal_start - file_offset);
+      std::memcpy(ptr + 12 * 4, ptr + 2 * 4, 3);
+      std::memcpy(ptr + 11 * 4, ptr + 5 * 4, 3);
     }
   }
 }
@@ -4391,8 +4424,7 @@ void BuildsTab::Draw() {
             }
           }
         }
-        int n_presets = 0, n_saved = 0;
-        for (const auto& sk : kSkinPresets) n_presets += (sk.char_id == cid) ? 1 : 0;
+        int n_saved = 0;
         for (const auto& sp : ex.saved_palettes) n_saved += (sp.char_id == cid) ? 1 : 0;
         const std::string preview =
             active                ? std::string(active->name)
@@ -4574,16 +4606,15 @@ void BuildsTab::Draw() {
       uint8_t custom64[64];
       TransformPaletteSlot64(orig64, custom64, spec);
       const SpritePreview* sprite_ptr = &E().sprites[cid];
-      if (const auto* sk = MatchSkinPreset(cid, spec); sk && sk->sheet_fx != kSheetFxNone &&
-                                                        E().sprites[cid].ok) {
-        if (E().sprites_fx_id[cid] != sk->sheet_fx) {
+      if (const int sfx = SpecSheetFx(cid, spec); sfx != kSheetFxNone && E().sprites[cid].ok) {
+        if (E().sprites_fx_id[cid] != sfx) {
           SpritePreview fxp = E().sprites[cid];
           std::array<uint8_t, skin_fx::kDim * skin_fx::kDim> tmp{};
           std::copy(fxp.idx.begin(), fxp.idx.end(), tmp.begin());
-          if (sk->sheet_fx == kSheetFxSomaGreenHair) skin_fx::detail::SomaGreenHair(tmp);
+          if (sfx == kSheetFxSomaGreenHair) skin_fx::detail::SomaGreenHair(tmp);
           std::copy(tmp.begin(), tmp.end(), fxp.idx.begin());
           E().sprites_fx[cid] = std::move(fxp);
-          E().sprites_fx_id[cid] = sk->sheet_fx;
+          E().sprites_fx_id[cid] = sfx;
         }
         sprite_ptr = &E().sprites_fx[cid];
       }
