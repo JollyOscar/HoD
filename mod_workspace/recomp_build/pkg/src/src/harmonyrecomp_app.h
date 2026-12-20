@@ -27,6 +27,8 @@
 
 #include <toml++/toml.hpp>
 
+#include <imgui.h>
+
 #include <rex/cvar.h>
 #include <rex/filesystem.h>
 #include <rex/graphics/command_processor.h>
@@ -251,8 +253,12 @@ class HarmonyrecompApp : public rex::ReXApp {
                           [] { harmony::jukebox::NextTrackHotkey(); });
     rex::ui::RegisterBind("bind_sell_extras", "F12", "Sell Extras in the shop (press twice)",
                           [] { harmony::extras::SellExtrasHotkey(); });
-    rex::ui::RegisterBind("bind_map_ping", "G", "Co-op map ping (mark where you stand)",
-                          [] { harmony::map_ping::SendPing(); });
+    rex::ui::RegisterBind("bind_map_ping", "G", "Co-op map ping (mark where you stand)", [] {
+      // The bind is a letter key: typing a "g" into a text box (Loot viewer search, loadout or
+      // palette name, jukebox search, player name) must not ping the party.
+      if (ImGui::GetCurrentContext() && ImGui::GetIO().WantTextInput) return;
+      harmony::map_ping::SendPing();
+    });
     if (harmony::ShowFps()) {
       SetFpsCounter(true);
     }
