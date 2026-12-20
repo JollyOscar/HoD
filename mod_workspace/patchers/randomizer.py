@@ -271,7 +271,8 @@ def write_class_table(game_base: Path, user_dlc: Path, model) -> dict:
     table = ClassTable.build(items, model, rarities)
     out = Path(game_base) / "hrmod" / "rando_classes.tsv"
     out.parent.mkdir(parents=True, exist_ok=True)
-    out.write_text(table.to_tsv(), encoding="utf-8", newline="\n")
+    with out.open("w", encoding="utf-8", newline="\n") as f:  # write_text(newline=) is 3.10+
+        f.write(table.to_tsv())
     by_type = defaultdict(int)
     for t, *_ in table.rows:
         by_type[t] += 1
