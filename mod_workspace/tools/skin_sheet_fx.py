@@ -27,13 +27,14 @@ DIO_GREEN = [(0, 0, 0), (3, 3, 3), (31, 25, 8), (29, 19, 4), (23, 13, 2), (11, 1
 # Hair splits (skin_fx.h kHairSplits): fx name -> (char id, fx id). Previews show the hair magenta.
 HAIR_SPLITS = {
     "jonathan-hair": dict(cid=3, fx=2, face={11}, src={8, 9, 10}, excl_hair={10}, excl_other={11}, anchor=1,
-                          score={10}, r2=144, below=99, hair_to={8: 7, 9: 14}, other_to={7: 6, 14: 13}),
+                          score={10}, r2=144, below=99, hair_to={8: 7, 9: 14}, other_to={7: 6, 14: 13},
+                          piece_px=300, piece_score=2),
     "richter-hair": dict(cid=5, fx=3, face={9, 10, 11, 12}, src={6, 7, 14}, excl_hair=None, excl_other=None,
                          anchor=0, score=set(), r2=64, below=1, hair_to={6: 4, 7: 15, 14: 4},
-                         other_to={4: 3, 15: 13}),
+                         other_to={4: 3, 15: 13}, piece_px=0, piece_score=0),
     "shanoa-hair": dict(cid=6, fx=4, face={14, 15}, src={11, 12, 13}, excl_hair=None, excl_other=None,
                         anchor=0, score=set(), r2=400, below=6, hair_to={11: 10, 12: 8, 13: 8},
-                        other_to={10: 9, 8: 7}),
+                        other_to={10: 9, 8: 7}, piece_px=0, piece_score=0),
 }
 FX = {"soma-green-hair": (1, DIO_GREEN), **{k: (v["cid"], None) for k, v in HAIR_SPLITS.items()}}
 
@@ -132,13 +133,28 @@ def nearest_label(idx, a, b, shared):
 def hair_split_mask(idx, h):
     figs = components(idx, lambda v: v != 0)
     fig_of = [-1] * (DIM * DIM)
+    fig_any = [-1] * (DIM * DIM)  # every blob, also the small ones
     for f, c in enumerate(figs):
-        if len(c) >= 150:
-            for p in c:
+        for p in c:
+            fig_any[p] = f
+            if len(c) >= 150:
                 fig_of[p] = f
     score_px = [i for i, v in enumerate(idx) if v in h["score"]] if h["anchor"] == 1 else []
     anchor = {}  # fig -> (x, y, key)
+    # Anchor 1 + piece_px: a blob under piece_px pixels is a loose body part (frames like the
+    # double-jump somersault draw the head as its own piece, sometimes two heads in one blob), so
+    # every face cluster in it with >= piece_score score pixels within sqrt(r2) anchors hair too.
+    # A piece under 150 px with no face pixel, >= piece_score score pixels and at least half its
+    # pixels in hair shades is the back of the head: all its hair-side shades are hair.
+    pieces = {}  # fig -> [(x, y)]
     for c in components(idx, lambda v: v in h["face"]):
+        if h["anchor"] == 1 and h["piece_px"] and len(figs[fig_any[c[0]]]) < h["piece_px"]:
+            fa = fig_any[c[0]]
+            cx = sum(p % DIM for p in c) / len(c)
+            cy = sum(p // DIM for p in c) / len(c)
+            sc = sum(1 for i in score_px if fig_any[i] == fa and (i % DIM - cx) ** 2 + (i // DIM - cy) ** 2 <= h["r2"])
+            if sc >= h["piece_score"]:
+                pieces.setdefault(fa, []).append((cx, cy))
         f = fig_of[c[0]]
         if f < 0:
             continue
@@ -158,15 +174,28 @@ def hair_split_mask(idx, h):
                 continue
             anchor[f] = (cx, cy, sc)
     base = nearest_label(idx, h["excl_hair"], h["excl_other"], h["src"]) if h["excl_hair"] else None
+    back = set()
+    if h["anchor"] == 1 and h["piece_px"] and base is not None:
+        for f, c in enumerate(figs):
+            if (len(c) < 150 and not any(idx[p] in h["face"] for p in c)
+                    and sum(1 for p in c if idx[p] in h["score"]) >= h["piece_score"]
+                    and 2 * sum(1 for p in c if idx[p] in h["src"]) >= len(c)):
+                back.add(f)
     mask = [0] * (DIM * DIM)
     for i, v in enumerate(idx):
         if v not in h["src"]:
             continue
-        f = fig_of[i]
-        if f < 0 or f not in anchor or (base is not None and base[i] != 1):
+        if base is not None and base[i] != 1:
             continue
-        ax, ay, _ = anchor[f]
-        if (i % DIM - ax) ** 2 + (i // DIM - ay) ** 2 <= h["r2"] and i // DIM <= ay + h["below"]:
+        if fig_any[i] in back:
+            mask[i] = 1
+            continue
+        f = fig_of[i]
+        pts = list(pieces.get(fig_any[i], []))
+        if f >= 0 and f in anchor:
+            pts.append(anchor[f][:2])
+        if any((i % DIM - ax) ** 2 + (i // DIM - ay) ** 2 <= h["r2"] and i // DIM <= ay + h["below"]
+               for ax, ay in pts):
             mask[i] = 1
     return mask
 
