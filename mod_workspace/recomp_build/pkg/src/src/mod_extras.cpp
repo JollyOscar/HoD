@@ -3717,7 +3717,7 @@ void UploadColTexture(PPCContext& ctx, uint8_t* base, int cid, const uint8_t* pa
   auto* mem = REX_KERNEL_MEMORY();
   if (!mem) return;
   if (buf == 0u) {
-    const auto* alloc_p = mem->TranslateVirtual<const uint8_t*>(0x828C57A4u);  // *(0x828C5778 + 44)
+    const auto* alloc_p = mem->TranslateVirtual<const uint8_t*>(0x828F57A4u);  // lis -32113 + 22392 + 44 (sub_823CBD10)
     const uint32_t allocator = alloc_p ? rex::memory::load_and_swap<uint32_t>(alloc_p) : 0u;
     if (!allocator) return;
     const PPCContext saved = ctx;
