@@ -30,7 +30,7 @@ namespace {
 
 using Clock = std::chrono::steady_clock;
 
-constexpr uint8_t kPktMapPing = 8;  // extras sideband packet type
+constexpr uint8_t kPktMapPing = 9;  // extras sideband packet type (8 = run_stats)
 constexpr double kShowSeconds = 8.0;
 constexpr double kFadeSeconds = 2.0;
 constexpr auto kSendGap = std::chrono::milliseconds(1000);

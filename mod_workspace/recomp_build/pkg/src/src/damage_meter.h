@@ -48,6 +48,17 @@ void OnNetPacket(uint32_t from_vip, const uint8_t* data, size_t len);  // from_v
 // ImGui thread: the MVP card after a boss goes down.
 void Draw(ImGuiIO& io);
 
+// Damage dealt this stage by one player (vip 0 = this client), for run_stats' log and card.
+struct DealtTotals {
+  float boss_damage = 0.0f, total_damage = 0.0f;
+  int kills = 0;
+};
+bool LookupDealt(uint32_t vip, DealtTotals* out);
+// First boss hit -> boss down of the last boss kill (0 = none this stage).
+uint32_t FightMs();
+// The boss went down this stage (the MVP card was shown, or would have been with the card on).
+bool BossDownSeen();
+
 // Test bed.
 std::string DescribeForTest();
 

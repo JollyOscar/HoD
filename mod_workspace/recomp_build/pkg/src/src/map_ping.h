@@ -1,7 +1,7 @@
 // Co-op map pings (v3.1): press G (rebindable, F6 settings > Keybinds) or click both sticks
 // (L3 + R3) to mark where you stand. Every teammate in the same chapter sees an arrow at the edge
 // of the screen pointing at the spot, with your name and the distance, for 8 seconds; pinging as
-// a skeleton marks the arrow HELP. Carried on the extras sideband (port 47662, packet type 8)
+// a skeleton marks the arrow HELP. Carried on the extras sideband (port 47662, packet type 9)
 // like the loot feed; older builds ignore the packet type. Only drawing changes, nothing in the
 // game, so this is not host-synced.
 
