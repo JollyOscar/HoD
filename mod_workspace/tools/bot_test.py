@@ -727,7 +727,7 @@ class Scenario:
     extras_settings: dict = field(default_factory=dict)
     timeout_s: int = 900
     host_mod_settings: dict = field(default_factory=dict)  # on top of mod_settings, host only
-    palettes: Callable[[str], str] | None = None  # role -> mod_extras.toml palette tables to use
+    palettes: Callable[[str, argparse.Namespace], str] | None = None  # (role, args) -> palette tables
 
 
 def chapter_chests(chapter: int, hard: bool, kind: str) -> list[tuple[int, int]]:
@@ -2102,13 +2102,15 @@ def pity_ping_check(logs: dict[str, str], args: argparse.Namespace) -> list[tupl
     return results
 
 
-def palette_tables(role: str) -> str:
+def palette_tables(role: str, args: argparse.Namespace) -> str:
     """Host: every character vanilla. Guests: the bots' character (Soma, char 1) in a loud custom
-    green on whatever outfit colour they wear, so the host's screen shows whether it applied."""
+    green on whatever outfit colour they wear (--pal-slot N: pinned to Color N+1 instead), so the
+    host's screen shows whether it applied."""
     if role == "host":
         return "[palette.c1]\ntheme_id = 0\ntarget_slot = -1\noverride_mask = 0\n"
     colours = [0, 0, 0, 2, 2, 2] + [4, 31, 6] * 14
-    return ("[palette.c1]\ntheme_id = 12\ntarget_slot = -1\nhue_deg = 0\nsat_pct = 100\n"
+    return ("[palette.c1]\ntheme_id = 12\n"
+            f"target_slot = {getattr(args, 'pal_slot', -1)}\nhue_deg = 0\nsat_pct = 100\n"
             "bri_pct = 100\ntint_r = 255\ntint_g = 255\ntint_b = 255\ntint_pct = 0\n"
             "preserve_skin = false\noverride_mask = 65534\nlock_mask = 0\n"
             f"override_colors = {colours}\n")
@@ -2411,7 +2413,7 @@ def run_admitted(args: argparse.Namespace, scen: "Scenario", n: int, exe: Path, 
     for b in bots:
         settings = {**mod_settings, **scen.host_mod_settings} if b.role == "host" else mod_settings
         prepare_bot(b, exe, settings, scen.extras_settings, server_port, lobby_base,
-                    scen.palettes(b.role) if scen.palettes else None)
+                    scen.palettes(b.role, args) if scen.palettes else None)
     if claim:
         claim.close()
     if args.prepare_only:
@@ -2528,6 +2530,8 @@ def main() -> int:
                        metavar="100..500",
                        help="Co-op Chest Dupe window for chest scenarios (10 ms steps, default 500)")
         p.add_argument("--rush-chapter", type=int, default=1)
+        p.add_argument("--pal-slot", type=int, choices=range(-1, 8), default=-1,
+                       help="palette_sync: pin the guests' green palette to this outfit colour (0..7, -1 = worn)")
         p.add_argument("--chapters", default="1-11",
                        help="boss_hp_bar / warp_spots: chapters to visit, e.g. 1-11 or 1,3,7")
         p.add_argument("--warp-after-ms", type=int, default=5000,
