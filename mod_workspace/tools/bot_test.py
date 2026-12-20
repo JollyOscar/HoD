@@ -1599,11 +1599,15 @@ def pity_ping_steps(i: int, role: str, args: argparse.Namespace) -> list[dict]:
     """One Ch1 Hard run for both v3.1 features. Map pings: the host pings, then the guest; each
     bot logs the pings it shows. Pity: both bots set their dry streak to cap - 1 and open the boss
     chest together (its list has a 4-star+ item for every character, e.g. Tough Ring), so the
-    first roll must give a 4-star+ item, by luck or by pity."""
+    first roll must give a 4-star+ item, by luck or by pity. --chapter N picks another stage:
+    Ch1 always runs on Hard (its Normal boss chest has a 4-star+ item only for Soma); other
+    chapters follow --hard (Ch7 Normal's boss chest has 4-star+ items for every character)."""
     steps = into_room(role, args.bots)
+    chapter = args.chapter
+    hard = True if chapter == 1 else args.hard
     if role == "host":
         steps += [{"do": "wait", "ms": 2000},
-                  {"do": "launch", "chapter": 1, "hard": True}]
+                  {"do": "launch", "chapter": chapter, "hard": hard}]
     steps += [{"do": "wait_for", "state": "in_stage", "timeout_ms": 180000},
               {"do": "wait_for", "state": "player", "timeout_ms": 60000},
               {"do": "wait", "ms": 5000},
@@ -1752,7 +1756,7 @@ SCENARIOS = {
                        "sellable items dropped to 2, protected ones untouched, gold = shop price / 4",
         1, sell_extras_steps, sell_extras_check, timeout_s=300),
     "pity_ping": Scenario(
-        "pity_ping", "v3.1: 2 bots in Ch1 Hard ping each other (checks every bot shows both pings), "
+        "pity_ping", "v3.1: 2 bots in Ch1 Hard (or --chapter 7 on Normal) ping each other (checks every bot shows both pings), "
                      "then open the boss chest with their pity streak at cap - 1 (Strong); checks the "
                      "first roll gives a 4-star+ item and a converted item really reaches the player",
         2, pity_ping_steps, pity_ping_check,
