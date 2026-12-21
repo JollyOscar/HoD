@@ -595,7 +595,7 @@ bool RunStep(size_t index, const Step& step) {
       return next_form ? harmony::boss_hud::TestBossForm() >= want_form : harmony::boss_hud::TestBossHurt();
     };
     // A boss that takes no damage for a while (Gergoth from his 50% HP lock until his floor-break
-    // fall is over: more than a minute) isn't chased with a warp every 1.6 s: the bot waits 4 s
+    // fall is over: up to a few minutes) isn't chased with a warp every 1.6 s: the bot waits 1.5 s
     // between tries until the bar's HP moves again.
     float last_frac = harmony::boss_hud::TestBossHpFrac();
     int still_tries = 0;
@@ -610,7 +610,7 @@ bool RunStep(size_t index, const Step& step) {
       } else if (++still_tries > 4) {
         if (!idle_logged) TEST_LOG("fight_boss: boss HP not moving, slowing down after {} ms", WallMs() - start);
         idle_logged = true;
-        if (!SleepMs(4000)) return false;
+        if (!SleepMs(1500)) return false;
         if (done()) break;
       }
       float x = 0.0f, y = 0.0f;
