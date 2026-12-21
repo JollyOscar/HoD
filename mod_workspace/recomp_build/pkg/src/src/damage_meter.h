@@ -36,7 +36,8 @@ void SetLocalPlayer(uint32_t game_player);
 
 // Game thread, from boss_hud's per-frame enemy HP read.
 void OnStageReset(int chapter);
-void OnEnemyHp(uint32_t obj, float prev_hp, float hp, bool is_boss);
+// max_hp: the enemy's max HP now (a jump back to full = a new enemy or boss form, counted afresh).
+void OnEnemyHp(uint32_t obj, float prev_hp, float hp, bool is_boss, float max_hp);
 void OnBossDown(int chapter, const std::string& boss_name, float boss_max_hp);
 
 // Game thread or UI: periodic broadcast (call often; it rate-limits itself).

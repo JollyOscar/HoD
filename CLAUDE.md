@@ -135,6 +135,7 @@ PowerShell session. First full build (extract, codegen, compile; 10-30 min, ~10 
 - `ui_layout.{h,cpp}` — movable/resizable overlays (F6 > HUD > Unlock layout): every mod overlay opens its window with
   `ui_layout::Begin(id, default_pos, pivot, flags)` instead of SetNextWindowPos + Begin (ids listed in `kOverlays`); drag to
   move, wheel to resize, placeholders for overlays not on screen, Lock in saves `user_data/mod_ui_layout.toml`. Local only.
+  Every overlay is kept fully on screen (`ui_layout_core.h` ClampAxis, from its last drawn size; offline test `tools/tests/ui_layout_core_test.cpp`).
 - `skin_fx.h` — palette skins (F6 > Color Palettes > Skins dropdown, presets in `mod_extras.cpp` `kSkinPresets`): exact 15-colour palettes that sync like
   any palette; a skin can also retouch a character's sprite sheets (`.CSR`: 560-byte header + 128x128 4bpp) as the game reads them
   (`OnPlayerCsrRead`, from the user's own files, nothing shipped), for every client whose party has that skin. Python reference/preview:
@@ -182,6 +183,7 @@ python mod_workspace\tools\bot_test.py run stage_flow --bots 3   # F5 mid-stage 
 python mod_workspace\tools\bot_test.py run hard_plus --tier 2   # host-only tier pick; every bot loads the tier's stage file
 python mod_workspace\tools\bot_test.py run boss_rush --rush-tier 1
 python mod_workspace\tools\bot_test.py run endless --room endless   # Ch1 from wave 3: boss HP on the 1.1x curve, wave 4 on Hard (loot step), scoreboard
+python mod_workspace\tools\bot_test.py run endless_over --room endless   # end of a Legend run in co-op: ENDLESS OVER HUD + scoreboard card gone after 10 s, host's Expansion tier back to its pre-run value
 python mod_workspace\tools\bot_test.py run chest_colours --difficulty legend   # blue = Water of Life, brown = its vanilla list
 python mod_workspace\tools\bot_test.py run results_card   # God Mode off: hits, guest deaths, boss kill; MVP card + run_stats.tsv carry the party
 python mod_workspace\tools\bot_test.py run palette_sync   # guest wears a green Soma palette: host rewrites its .COL copy + re-fills the palette texture (--pal-slot N, --pal-scan)
