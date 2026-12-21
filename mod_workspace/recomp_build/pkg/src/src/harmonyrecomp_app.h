@@ -254,6 +254,26 @@ class HarmonyrecompApp : public rex::ReXApp {
                           [] { harmony::mod_tiers::TogglePatchNotes(); });
     rex::ui::RegisterBind("bind_jukebox_next", "F10", "Jukebox next track",
                           [] { harmony::jukebox::NextTrackHotkey(); });
+    // Mini music player keys: the numpad is free in the game's keyboard layout.
+    rex::ui::RegisterBind("bind_music_play_pause", "Numpad5", "Jukebox play / pause",
+                          [] { harmony::jukebox::TogglePlayPauseHotkey(); });
+    rex::ui::RegisterBind("bind_music_prev", "Numpad4", "Jukebox previous song",
+                          [] { harmony::jukebox::PrevTrackHotkey(); });
+    rex::ui::RegisterBind("bind_music_next", "Numpad6", "Jukebox next song",
+                          [] { harmony::jukebox::NextTrackHotkey(); });
+    rex::ui::RegisterBind("bind_music_vol_up", "Numpad8", "Jukebox volume up",
+                          [] { harmony::jukebox::VolumeStepHotkey(+5); });
+    rex::ui::RegisterBind("bind_music_vol_down", "Numpad2", "Jukebox volume down",
+                          [] { harmony::jukebox::VolumeStepHotkey(-5); });
+    rex::ui::RegisterBind("bind_music_shuffle", "Numpad7", "Jukebox shuffle on/off",
+                          [] { harmony::jukebox::ToggleShuffleHotkey(); });
+    rex::ui::RegisterBind("bind_music_repeat", "Numpad9", "Jukebox repeat song on/off",
+                          [] { harmony::jukebox::ToggleRepeatHotkey(); });
+    rex::ui::RegisterBind("bind_music_player", "Numpad0", "Show / hide the mini music player",
+                          [] { harmony::jukebox::ToggleMiniPlayerHotkey(); });
+    rex::ui::RegisterBind("bind_music_mouse", "NumpadPlus",
+                          "Mouse to the mini music player and back (keyboard/mouse mode)",
+                          [this] { SetMusicMouse(!music_mouse_); });
     rex::ui::RegisterBind("bind_sell_extras", "F12", "Sell Extras in the shop (press twice)",
                           [] { harmony::extras::SellExtrasHotkey(); });
     rex::ui::RegisterBind("bind_map_ping", "G", "Co-op map ping (mark where you stand)", [] {
@@ -288,8 +308,14 @@ class HarmonyrecompApp : public rex::ReXApp {
     rex::ui::UnregisterBind("bind_tier_hud");
     rex::ui::UnregisterBind("bind_patch_notes");
     rex::ui::UnregisterBind("bind_jukebox_next");
+    for (const char* b : {"bind_music_play_pause", "bind_music_prev", "bind_music_next",
+                          "bind_music_vol_up", "bind_music_vol_down", "bind_music_shuffle",
+                          "bind_music_repeat", "bind_music_player", "bind_music_mouse"}) {
+      rex::ui::UnregisterBind(b);
+    }
     rex::ui::UnregisterBind("bind_sell_extras");
     graphics_menu_.reset();
+    music_mouse_.reset();
     fps_counter_.reset();
     tier_hud_.reset();
     game_dialog_nav_.reset();
@@ -444,6 +470,29 @@ class HarmonyrecompApp : public rex::ReXApp {
     }
   }
 
+  // Keyboard/mouse mode holds the mouse for the game; a dialog that wants the mouse makes the SDK
+  // let go of it (SDK change 14), so the mini music player's buttons can be clicked. The game gets
+  // no keyboard/mouse input meanwhile (a controller still works).
+  class MusicMouseDialog final : public rex::ui::ImGuiDialog {
+   public:
+    explicit MusicMouseDialog(rex::ui::ImGuiDrawer* drawer) : ImGuiDialog(drawer) {}
+
+   protected:
+    void OnDraw(ImGuiIO&) override {}
+  };
+
+  void SetMusicMouse(bool on) {
+    if (!on) {
+      music_mouse_.reset();
+      harmony::jukebox::SetMouseMode(false);
+      harmony::notice::Post("Mouse back to the game", 2.0);
+    } else if (!music_mouse_ && drawer_) {
+      music_mouse_ = std::make_unique<MusicMouseDialog>(drawer_);
+      harmony::jukebox::SetMouseMode(true);
+      harmony::notice::Post("Mouse on the music player (Numpad + gives it back to the game)", 3.0);
+    }
+  }
+
   void SetFpsCounter(bool on) {
     harmony::SetShowFps(on);
     if (!on) {
@@ -470,6 +519,7 @@ class HarmonyrecompApp : public rex::ReXApp {
   rex::ui::ImGuiDrawer* drawer_ = nullptr;
   std::unique_ptr<harmony::GraphicsMenuDialog> graphics_menu_;
   std::unique_ptr<harmony::FpsCounterDialog> fps_counter_;
+  std::unique_ptr<MusicMouseDialog> music_mouse_;
   std::unique_ptr<harmony::mod_tiers::TierHudDialog> tier_hud_;
   std::unique_ptr<harmony::GameDialogNavDialog> game_dialog_nav_;
 };

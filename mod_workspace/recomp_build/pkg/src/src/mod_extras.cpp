@@ -67,6 +67,7 @@
 #include "endless.h"
 #include "endless_core.h"
 #include "damage_meter.h"
+#include "jukebox.h"
 #include "level_up.h"
 #include "map_ping.h"
 #include "teammates.h"
@@ -2587,6 +2588,7 @@ class ExtrasHudDialog final : public rex::ui::ImGuiDialog {
     harmony::teammates::Draw(io);
     harmony::map_ping::Draw(io);
     harmony::level_up::Draw(io);
+    harmony::jukebox::DrawMiniPlayer(io);
   }
 };
 
