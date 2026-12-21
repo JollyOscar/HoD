@@ -59,9 +59,10 @@ Script steps (TOML [[step]] tables, `do = "<action>"`), see src/testbot.cpp:
                                                Single Player prep / lobby frame (seed: first give 9 of a few items, gold:
                                                then set gold to this)
   boss_bar [label]                             log the boss HP bar state (tracked boss, HP, visible)
-  fight_boss [timeout_ms until=hurt|next_form|form|dead form=N]  attack the tracked enemy until the
-                                               bar's boss is hurt / at form N
-  boss_hp_set [hp=1]                           cheat: the bar's boss (current form) drops to hp
+  fight_boss [timeout_ms until=hurt|next_form|form|dead|below|landed form=N frac=0.5 min_y=1700]
+                                               attack the tracked enemy until the bar's boss is hurt / at
+                                               form N / dead / at frac x max HP or less / at y >= min_y
+  boss_hp_set [hp=1 | frac=F]                  cheat: the bar's boss (current form) drops to hp (or F x max HP)
   meter [label]                                log the damage meter (own + party totals)
   ping | pings [label]                         send a co-op map ping (G key path) / log pings shown
   pity_set dry                                 pity protection: set this character's dry streak
@@ -2016,9 +2017,17 @@ def results_card_steps(i: int, role: str, args: argparse.Namespace) -> list[dict
               {"do": "fight_boss", "timeout_ms": 60000}]
     if role != "host":
         steps += [{"do": "hp", "delta": -9999}, {"do": "wait", "ms": 3000}]
-    # Gergoth has an HP lock at 50%: after the cheat he ignores hits until his floor-break fall is
-    # over, which took from 35 s to over 3 min in bot runs (2026-12-21), so allow 7 min.
+    # Gergoth can't be killed until he lands on the bottom floor after his floor-break fall (Frank,
+    # 2026-12-21). He breaks the floor at his 50% HP lock; a cheat straight to 100 HP before that left
+    # him untouchable for minutes. So: drop him to just above the lock, break it with real hits, keep
+    # attacking until he is down on the bottom floor (Ch1: y ~1840-1940, the top floor is ~370),
+    # then cheat him to 100 HP and finish him.
     steps += [{"do": "sync", "name": "fight", "timeout_ms": 120000},
+              {"do": "boss_hp_set", "frac": 0.52},
+              {"do": "fight_boss", "until": "below", "frac": 0.5, "timeout_ms": 120000},
+              {"do": "fight_boss", "until": "landed", "min_y": 1700, "timeout_ms": 240000},
+              {"do": "wait", "ms": 5000},  # let him finish landing
+              {"do": "boss_bar", "label": "landed"},
               {"do": "boss_hp_set", "hp": 100},
               {"do": "fight_boss", "until": "dead", "timeout_ms": 420000},
               # Teammates' boss-down snapshots arrive within a second.
