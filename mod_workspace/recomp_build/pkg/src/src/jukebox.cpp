@@ -69,6 +69,7 @@
 #include "netplay/netplay.h"
 #include "netplay/online.h"
 #include "netplay/sessions.h"
+#include "ui_layout.h"
 #include "notice.h"
 #include "run_stats.h"
 
@@ -343,7 +344,11 @@ struct State {
   // Persisted settings
   PlayMode play_mode = PlayMode::kDefaultAndOverrides;
   int custom_volume = 75;
-  bool loop_single_custom = true;
+  // After a custom song ends: false = play the next one (in order, or random with `shuffle`),
+  // true = repeat it. Songs set by a Stage/Boss override or "Lock Selected" always repeat.
+  bool repeat_one = false;
+  bool shuffle = false;  // Next / Prev / end of song pick a random song (shuffle pool)
+  int mini_player_mode = 2;  // MiniPlayerMode
   bool lobby_sync = false;          // Opt-in Lobby Jukebox Sync (OFF by default)
   bool lobby_share_custom = true;   // Receive/stream friends' custom songs when opted in
   std::string locked_spec;
@@ -469,6 +474,14 @@ struct State {
 
   // Cached file count for UI display
   int cached_shared_count = 0;
+
+  // Mini player + transport
+  bool active_is_pinned = false;    // current custom song came from an override / lock (loops)
+  bool next_play_pinned = false;    // set around ApplyTrackSpecLocked's play call
+  bool navigating_back = false;     // Prev is replaying history: don't push it again
+  std::deque<int> custom_history;   // previously played local song indices (Prev in shuffle)
+  SteadyClock::time_point poked_at{};  // last song change / transport action (pop-up mode)
+  std::atomic<bool> menu_open{false};  // F6 open: the mini player takes clicks
 
   // RNG for shuffle & action IDs
   std::mt19937_64 rng{std::random_device{}()};
@@ -771,7 +784,9 @@ void SaveConfigLocked(const State& s) {
   out << "# HarmonyRecomp Expansion Mod - Local Jukebox Settings\n";
   out << "play_mode = " << static_cast<int>(s.play_mode) << "\n";
   out << "custom_volume = " << s.custom_volume << "\n";
-  out << "loop_single_custom = " << (s.loop_single_custom ? "true" : "false") << "\n";
+  out << "repeat_one = " << (s.repeat_one ? "true" : "false") << "\n";
+  out << "shuffle = " << (s.shuffle ? "true" : "false") << "\n";
+  out << "mini_player = " << s.mini_player_mode << "\n";
   out << "lobby_sync = " << (s.lobby_sync ? "true" : "false") << "\n";
   out << "lobby_share_custom = " << (s.lobby_share_custom ? "true" : "false") << "\n";
   out << "locked_spec = \"" << EscapeTomlString(s.locked_spec) << "\"\n";
@@ -811,7 +826,13 @@ void LoadConfigLocked(State& s) {
     if (auto v = tbl["custom_volume"].value<int64_t>()) {
       s.custom_volume = static_cast<int>(std::clamp<int64_t>(*v, 0, 100));
     }
-    if (auto v = tbl["loop_single_custom"].value<bool>()) s.loop_single_custom = *v;
+    // loop_single_custom (before v3.2) defaulted to true, which made every song loop forever;
+    // it is not carried over: songs now move on unless "Repeat song" is on.
+    if (auto v = tbl["repeat_one"].value<bool>()) s.repeat_one = *v;
+    if (auto v = tbl["shuffle"].value<bool>()) s.shuffle = *v;
+    if (auto v = tbl["mini_player"].value<int64_t>()) {
+      s.mini_player_mode = static_cast<int>(std::clamp<int64_t>(*v, 0, 3));
+    }
     if (auto v = tbl["lobby_sync"].value<bool>()) s.lobby_sync = *v;
     if (auto v = tbl["lobby_share_custom"].value<bool>()) s.lobby_share_custom = *v;
     if (auto v = tbl["locked_spec"].value<std::string>()) s.locked_spec = *v;
@@ -1293,7 +1314,7 @@ void AudioWorkerMain() {
             std::lock_guard lock(S().mutex);
             PruneSharedCacheLocked(S());
             still_wanted = (cmd.play_gen == S().play_gen && S().lobby_sync);
-            should_loop = S().loop_single_custom;
+            should_loop = S().repeat_one;
             vol = static_cast<float>(S().custom_volume) / 100.0f;
           }
           if (still_wanted) {
@@ -1420,6 +1441,7 @@ void StopCustomLocked(State& s) {
   s.active_custom_ext.clear();
   s.active_custom_path.clear();
   s.active_custom_is_shared_cache = false;
+  s.active_is_pinned = false;
   s.want_mute_music.store(false, std::memory_order_release);
 }
 
@@ -1494,10 +1516,15 @@ bool PlayCustomFileDirectLocked(State& s, const std::filesystem::path& full_path
   ++s.play_gen;
   const uint64_t gen = s.play_gen;
 
-  const bool should_loop = (s.play_mode != PlayMode::kShuffleCustom &&
-                            s.play_mode != PlayMode::kShuffleCombined ||
-                            !shared_sender.empty()) &&
-                           s.loop_single_custom;
+  // Prev/Next history of local songs (Prev in shuffle goes back to what really played).
+  if (!s.navigating_back && s.active_source == ActiveSource::kCustomFile &&
+      s.active_custom_index >= 0 && s.active_custom_index != local_index) {
+    s.custom_history.push_back(s.active_custom_index);
+    while (s.custom_history.size() > 50) s.custom_history.pop_front();
+  }
+  s.active_is_pinned = s.next_play_pinned;
+  s.poked_at = SteadyClock::now();
+  const bool should_loop = s.repeat_one || s.active_is_pinned;
 
   s.ma_sound_loaded = true;
   s.cached_cursor_sec = static_cast<float>(anchor_pos_ms) / 1000.0f;
@@ -1609,6 +1636,7 @@ void QueueBuiltinIndexLocked(State& s, int builtin_idx, bool show_toast, bool br
   s.shared_from_sender = std::string(shared_sender);
   s.pending_builtin_switch_idx = bt.vec_index;
   s.pending_restore_game_music = false;
+  s.poked_at = SteadyClock::now();
 
   if (broadcast_to_lobby) {
     CancelDownloadLocked(s);
@@ -2929,7 +2957,10 @@ void ApplyTrackSpecLocked(State& s, const std::string& spec, bool allow_same_cus
     }
     const int idx = FindCustomByKeyLocked(s, key);
     if (idx >= 0) {
+      // An override / locked song is that place's theme: it repeats like the game's own music.
+      s.next_play_pinned = true;
       PlayCustomIndexLocked(s, idx, /*show_toast=*/false, /*broadcast=*/false);
+      s.next_play_pinned = false;
     } else if (s.active_source != ActiveSource::kGameDefault) {
       ReturnToGameMusicLocked(s, /*broadcast=*/false);
     }
@@ -3256,7 +3287,7 @@ void StepTrackLocked(State& s, int delta, bool show_toast) {
   if (use_custom && !s.custom_tracks.empty()) {
     const int n = static_cast<int>(s.custom_tracks.size());
     int next_idx = 0;
-    if (s.play_mode == PlayMode::kShuffleCustom) {
+    if (s.play_mode == PlayMode::kShuffleCustom || s.shuffle) {
       next_idx = PickShuffledCustomIndexLocked(s, s.active_custom_index);
     } else if (s.active_custom_index >= 0) {
       next_idx = (s.active_custom_index + delta + n) % n;
@@ -3274,7 +3305,7 @@ void StepTrackLocked(State& s, int delta, bool show_toast) {
     const int n = static_cast<int>(s.builtin_tracks.size());
     const int cur = FindBuiltinByCueLocked(s, s.active_builtin_cue);
     int next_idx = 0;
-    if (s.play_mode == PlayMode::kShuffleBuiltin) {
+    if (s.play_mode == PlayMode::kShuffleBuiltin || s.shuffle) {
       next_idx = PickShuffledBuiltinIndexLocked(s, cur);
     } else if (cur >= 0) {
       next_idx = (cur + delta + n) % n;
@@ -3288,6 +3319,194 @@ void StepTrackLocked(State& s, int delta, bool show_toast) {
     harmony::notice::Post("Jukebox: No tracks available yet (wait for title screen or add music/)",
                           3.0);
   }
+}
+
+
+// ---- Transport shared by the F6 tab, the mini player and the hotkeys ------------------------
+
+enum class MiniPlayerMode : int {
+  kOff = 0,
+  kAlways = 1,
+  kWhilePlaying = 2,  // a jukebox song (custom or picked HoD track) is on, or F6 is open
+  kPopUp = 3,         // a few seconds after each song change / button, or F6 is open
+};
+
+constexpr const char* kMiniPlayerModeLabels[] = {
+    "Off",
+    "Always",
+    "While jukebox music plays",
+    "Pop up on song change",
+};
+
+bool ShuffleOnLocked(const State& s) {
+  return s.shuffle || s.play_mode == PlayMode::kShuffleCustom ||
+         s.play_mode == PlayMode::kShuffleBuiltin || s.play_mode == PlayMode::kShuffleCombined;
+}
+
+bool LoopWantedLocked(const State& s) { return s.repeat_one || s.active_is_pinned; }
+
+void PushLoopingLocked(State& s) {
+  if (!s.ma_sound_loaded) return;
+  AudioCmd cmd;
+  cmd.kind = AudioCmdKind::kSetLooping;
+  cmd.bool_arg = LoopWantedLocked(s);
+  PushAudioCmdLocked(s, std::move(cmd));
+}
+
+// Toasts only when the mini player can't show the change itself.
+bool ToastsWantedLocked(const State& s) {
+  return s.mini_player_mode == static_cast<int>(MiniPlayerMode::kOff);
+}
+
+void SeekCustomLocked(State& s, float sec) {
+  if (!s.ma_sound_loaded) return;
+  if (s.cached_length_sec > 0.1f) sec = std::clamp(sec, 0.0f, s.cached_length_sec);
+  s.cached_cursor_sec = sec;
+  s.cached_cursor_at = SteadyClock::now();
+  AudioCmd cmd;
+  cmd.kind = AudioCmdKind::kSeek;
+  cmd.play_gen = s.play_gen;
+  cmd.float_arg = sec;
+  PushAudioCmdLocked(s, std::move(cmd));
+  if (s.lobby_sync) MarkLocalDjBroadcastLocked(s);
+}
+
+void SetCustomPausedLocked(State& s, bool paused) {
+  if (!s.ma_sound_loaded) return;
+  if (paused) s.cached_cursor_sec = CurrentCustomPosSecLocked(s);
+  s.cached_cursor_at = SteadyClock::now();
+  AudioCmd cmd;
+  cmd.kind = AudioCmdKind::kSetPaused;
+  cmd.play_gen = s.play_gen;
+  cmd.bool_arg = paused;
+  PushAudioCmdLocked(s, std::move(cmd));
+  s.custom_paused = paused;
+  s.custom_playing = !paused;
+  s.want_mute_music.store(!paused, std::memory_order_release);
+  s.poked_at = SteadyClock::now();
+  if (s.lobby_sync) MarkLocalDjBroadcastLocked(s);
+}
+
+// Play/Pause: pauses or resumes a custom song; with nothing loaded, starts one.
+void TogglePlayPauseLocked(State& s, bool show_toast) {
+  if (s.ma_sound_loaded) {
+    const bool pause = !s.custom_paused;
+    SetCustomPausedLocked(s, pause);
+    if (show_toast) {
+      harmony::notice::Post(pause ? "Jukebox: Paused (Game BGM restored)" : "Jukebox: Resumed", 2.5);
+    }
+    return;
+  }
+  if (s.play_mode == PlayMode::kShuffleCombined) {
+    PlayShuffledCombinedLocked(s, show_toast, /*broadcast=*/s.lobby_sync);
+  } else if (!s.custom_tracks.empty()) {
+    const int idx = ShuffleOnLocked(s) ? PickShuffledCustomIndexLocked(s, -1) : 0;
+    PlayCustomIndexLocked(s, idx, show_toast, /*broadcast=*/s.lobby_sync);
+  } else if (!s.builtin_tracks.empty()) {
+    const int idx = ShuffleOnLocked(s) ? PickShuffledBuiltinIndexLocked(s, -1) : 0;
+    QueueBuiltinIndexLocked(s, idx, show_toast, /*broadcast=*/s.lobby_sync);
+  } else if (show_toast) {
+    harmony::notice::Post("Jukebox: No tracks available yet (wait for title screen or add music/)",
+                          3.0);
+  }
+}
+
+// Prev: more than 3 s into a custom song restarts it (like any music player); otherwise the
+// song that played before it (shuffle history), else the previous one in the list.
+void PrevTrackLocked(State& s, bool show_toast) {
+  if (s.ma_sound_loaded && CurrentCustomPosSecLocked(s) > 3.0f) {
+    SeekCustomLocked(s, 0.0f);
+    s.poked_at = SteadyClock::now();
+    return;
+  }
+  if (s.active_source == ActiveSource::kCustomFile && ShuffleOnLocked(s)) {
+    while (!s.custom_history.empty()) {
+      const int idx = s.custom_history.back();
+      s.custom_history.pop_back();
+      if (idx < 0 || idx >= static_cast<int>(s.custom_tracks.size()) || idx == s.active_custom_index) {
+        continue;
+      }
+      s.navigating_back = true;
+      PlayCustomIndexLocked(s, idx, show_toast, /*broadcast=*/s.lobby_sync);
+      s.navigating_back = false;
+      return;
+    }
+  }
+  StepTrackLocked(s, -1, show_toast);
+}
+
+// A custom song reached its end (it only ends when it is not set to repeat).
+void AdvanceAfterSongEndLocked(State& s) {
+  const bool toast = ToastsWantedLocked(s);
+  if (s.play_mode == PlayMode::kShuffleCombined) {
+    PlayShuffledCombinedLocked(s, toast, /*broadcast=*/s.lobby_sync);
+    return;
+  }
+  if (s.custom_tracks.empty()) {
+    SeekCustomLocked(s, 0.0f);  // a shared song with no local list: play it again
+    SetCustomPausedLocked(s, false);
+    return;
+  }
+  const int n = static_cast<int>(s.custom_tracks.size());
+  const int next_idx = ShuffleOnLocked(s) ? PickShuffledCustomIndexLocked(s, s.active_custom_index)
+                       : (s.active_custom_index >= 0) ? (s.active_custom_index + 1) % n
+                                                      : 0;
+  PlayCustomIndexLocked(s, next_idx, toast, /*broadcast=*/s.lobby_sync);
+}
+
+void ToggleShuffleLocked(State& s, bool show_toast) {
+  s.shuffle = !s.shuffle;
+  s.poked_at = SteadyClock::now();
+  SaveConfigLocked(s);
+  if (show_toast) harmony::notice::Post(s.shuffle ? "Jukebox: Shuffle ON" : "Jukebox: Shuffle OFF", 2.5);
+}
+
+void ToggleRepeatLocked(State& s, bool show_toast) {
+  s.repeat_one = !s.repeat_one;
+  s.poked_at = SteadyClock::now();
+  PushLoopingLocked(s);
+  SaveConfigLocked(s);
+  if (show_toast) {
+    harmony::notice::Post(s.repeat_one ? "Jukebox: Repeat song ON" : "Jukebox: Repeat song OFF (next song plays)",
+                          2.5);
+  }
+}
+
+void SetVolumeLocked(State& s, int pct) {
+  s.custom_volume = std::clamp(pct, 0, 100);
+  s.poked_at = SteadyClock::now();
+  if (s.ma_sound_loaded) {
+    AudioCmd cmd;
+    cmd.kind = AudioCmdKind::kSetVolume;
+    cmd.float_arg = static_cast<float>(s.custom_volume) / 100.0f;
+    PushAudioCmdLocked(s, std::move(cmd));
+  }
+  SaveConfigLocked(s);
+}
+
+// F6 > Jukebox and F6 > HUD: the mini player's own settings.
+bool DrawMiniPlayerSettingsLocked(State& s, const char* id_suffix) {
+  bool changed = false;
+  int mode = std::clamp(s.mini_player_mode, 0, 3);
+  ImGui::SetNextItemWidth(220.0f);
+  const std::string label = std::string("Mini music player##mini_player") + id_suffix;
+  if (ImGui::Combo(label.c_str(), &mode, kMiniPlayerModeLabels, 4)) {
+    s.mini_player_mode = mode;
+    s.poked_at = SteadyClock::now();
+    SaveConfigLocked(s);
+    changed = true;
+  }
+  if (ImGui::IsItemHovered()) {
+    ImGui::SetTooltip(
+        "A small now-playing box: song, time, shuffle / repeat / volume.\n"
+        "While F6 is open its buttons can be clicked; in game use the keys:\n"
+        "  Numpad 5 play/pause, Numpad 4 / 6 previous / next (F10 next too),\n"
+        "  Numpad 8 / 2 volume up / down, Numpad 7 shuffle, Numpad 9 repeat song,\n"
+        "  Numpad 0 show / hide this box.\n"
+        "Keys can be changed in harmonyrecomp.toml (bind_music_*). Move or resize it with\n"
+        "F6 > HUD > Unlock layout. Only on your screen.");
+  }
+  return changed;
 }
 
 }  // namespace
@@ -3378,45 +3597,294 @@ void Shutdown() {
   }
 }
 
+namespace {
+// The music keys sit on the numpad: typing digits into a text box (Loot viewer search, palette
+// name, jukebox filter) must not change the music.
+bool TypingInUi() { return ImGui::GetCurrentContext() && ImGui::GetIO().WantTextInput; }
+}  // namespace
+
 void NextTrackHotkey() {
   std::lock_guard lock(S().mutex);
-  StepTrackLocked(S(), +1, /*show_toast=*/true);
+  StepTrackLocked(S(), +1, /*show_toast=*/ToastsWantedLocked(S()));
+}
+
+void PrevTrackHotkey() {
+  if (TypingInUi()) return;
+  std::lock_guard lock(S().mutex);
+  PrevTrackLocked(S(), /*show_toast=*/ToastsWantedLocked(S()));
 }
 
 void TogglePlayPauseHotkey() {
+  if (TypingInUi()) return;
+  std::lock_guard lock(S().mutex);
+  TogglePlayPauseLocked(S(), /*show_toast=*/ToastsWantedLocked(S()));
+}
+
+void VolumeStepHotkey(int delta_pct) {
+  if (TypingInUi()) return;
   std::lock_guard lock(S().mutex);
   auto& s = S();
-  if (s.ma_sound_loaded) {
-    if (s.custom_paused) {
-      AudioCmd cmd;
-      cmd.kind = AudioCmdKind::kSetPaused;
-      cmd.play_gen = s.play_gen;
-      cmd.bool_arg = false;
-      PushAudioCmdLocked(s, std::move(cmd));
-      s.custom_paused = false;
-      s.custom_playing = true;
-      s.cached_cursor_at = SteadyClock::now();
-      s.want_mute_music.store(true, std::memory_order_release);
-      if (s.lobby_sync) MarkLocalDjBroadcastLocked(s);
-      harmony::notice::Post("Jukebox: Resumed", 2.5);
-    } else if (s.custom_playing) {
-      s.cached_cursor_sec = CurrentCustomPosSecLocked(s);
-      s.cached_cursor_at = SteadyClock::now();
-      AudioCmd cmd;
-      cmd.kind = AudioCmdKind::kSetPaused;
-      cmd.play_gen = s.play_gen;
-      cmd.bool_arg = true;
-      PushAudioCmdLocked(s, std::move(cmd));
-      s.custom_paused = true;
-      s.custom_playing = false;
-      s.want_mute_music.store(false, std::memory_order_release);
-      if (s.lobby_sync) MarkLocalDjBroadcastLocked(s);
-      harmony::notice::Post("Jukebox: Paused (Game BGM restored)", 2.5);
-    }
-    return;
+  SetVolumeLocked(s, s.custom_volume + delta_pct);
+  if (ToastsWantedLocked(s)) {
+    harmony::notice::Post("Jukebox volume: " + std::to_string(s.custom_volume) + "%", 1.5);
   }
-  if (!s.custom_tracks.empty()) {
-    PlayCustomIndexLocked(s, 0, /*show_toast=*/true, /*broadcast=*/s.lobby_sync);
+}
+
+void ToggleShuffleHotkey() {
+  if (TypingInUi()) return;
+  std::lock_guard lock(S().mutex);
+  ToggleShuffleLocked(S(), /*show_toast=*/ToastsWantedLocked(S()));
+}
+
+void ToggleRepeatHotkey() {
+  if (TypingInUi()) return;
+  std::lock_guard lock(S().mutex);
+  ToggleRepeatLocked(S(), /*show_toast=*/ToastsWantedLocked(S()));
+}
+
+void ToggleMiniPlayerHotkey() {
+  if (TypingInUi()) return;
+  std::lock_guard lock(S().mutex);
+  auto& s = S();
+  // Off <-> the last shown mode (While jukebox music plays by default).
+  static int last_on = static_cast<int>(MiniPlayerMode::kWhilePlaying);
+  if (s.mini_player_mode != static_cast<int>(MiniPlayerMode::kOff)) {
+    last_on = s.mini_player_mode;
+    s.mini_player_mode = static_cast<int>(MiniPlayerMode::kOff);
+    harmony::notice::Post("Mini music player hidden (Numpad 0 shows it)", 2.5);
+  } else {
+    s.mini_player_mode = last_on;
+    // "While playing" with nothing playing would show nothing: show it for sure.
+    if (s.active_source == ActiveSource::kGameDefault &&
+        s.mini_player_mode == static_cast<int>(MiniPlayerMode::kWhilePlaying)) {
+      s.mini_player_mode = static_cast<int>(MiniPlayerMode::kAlways);
+    }
+  }
+  s.poked_at = SteadyClock::now();
+  SaveConfigLocked(s);
+}
+
+void SetMenuOpen(bool open) { S().menu_open.store(open, std::memory_order_relaxed); }
+
+bool DrawMiniPlayerSettings() {
+  std::lock_guard lock(S().mutex);
+  return DrawMiniPlayerSettingsLocked(S(), "_hud");
+}
+
+
+// ---- Mini music player overlay (F6 > HUD / Jukebox; movable with F6 > HUD > Unlock layout) ----
+
+namespace {
+
+constexpr const char* kMiniPlayerId = "##hrmod_music_player";
+constexpr float kMiniPopUpSec = 4.0f;
+constexpr float kMiniFadeSec = 0.6f;
+
+enum class MiniAction { kNone, kPrev, kPlayPause, kNext, kShuffle, kRepeat, kVolume, kSeek, kGameMusic };
+
+struct MiniSnapshot {
+  std::string title;
+  std::string sub;  // second line when there is no seek bar
+  ImVec4 title_col{0.75f, 0.85f, 0.95f, 1.0f};
+  bool custom = false;
+  bool paused = false;
+  bool jukebox_on = false;  // a custom song or a picked HoD track
+  float pos = 0.0f;
+  float len = 0.0f;
+  int volume = 75;
+  bool shuffle = false;
+  bool repeat = false;
+  bool pinned = false;
+  std::string sync;  // lobby sync line
+  int mode = 2;
+  float since_poke = 1e9f;
+};
+
+std::string Ellipsize(const std::string& text, size_t max_chars) {
+  if (text.size() <= max_chars) return text;
+  size_t cut = max_chars - 3;
+  while (cut > 0 && (static_cast<unsigned char>(text[cut]) & 0xC0u) == 0x80u) --cut;  // UTF-8
+  return text.substr(0, cut) + "...";
+}
+
+MiniSnapshot TakeMiniSnapshotLocked(State& s) {
+  MiniSnapshot m;
+  m.mode = s.mini_player_mode;
+  m.volume = s.custom_volume;
+  m.shuffle = ShuffleOnLocked(s);
+  m.repeat = s.repeat_one;
+  m.pinned = s.active_is_pinned;
+  if (s.poked_at != SteadyClock::time_point{}) {
+    m.since_poke = std::chrono::duration<float>(SteadyClock::now() - s.poked_at).count();
+  }
+  if (s.active_source == ActiveSource::kCustomFile && !s.active_custom_display.empty()) {
+    m.custom = true;
+    m.jukebox_on = true;
+    m.title = s.active_custom_display;
+    m.paused = s.custom_paused;
+    m.title_col = ImVec4(0.50f, 0.95f, 0.65f, 1.0f);
+    if (s.ma_sound_loaded) {
+      m.len = s.cached_length_sec;
+      m.pos = std::clamp(CurrentCustomPosSecLocked(s), 0.0f, std::max(m.len, 0.0f));
+    }
+  } else if (s.active_source == ActiveSource::kBuiltinTrack && !s.active_builtin_cue.empty()) {
+    m.jukebox_on = true;
+    const int bi = FindBuiltinByCueLocked(s, s.active_builtin_cue);
+    m.title = (bi >= 0) ? s.builtin_tracks[bi].display_label : s.active_builtin_cue;
+    m.sub = "HoD soundtrack (loops in the game's player)";
+    m.title_col = ImVec4(0.98f, 0.84f, 0.42f, 1.0f);
+  } else {
+    m.title = s.game_native_now_playing.empty() ? std::string("Game music")
+                                                : s.game_native_now_playing;
+    m.sub = "Game music (Numpad 5 starts the jukebox)";
+  }
+  if (s.lobby_sync) {
+    if (s.we_are_dj) {
+      m.sync = "Lobby sync: you are the DJ";
+    } else if (!s.shared_from_sender.empty()) {
+      m.sync = "Lobby sync: " + s.shared_from_sender + "'s music";
+    }
+  }
+  return m;
+}
+
+}  // namespace
+
+void DrawMiniPlayer(ImGuiIO& io) {
+  MiniSnapshot m;
+  {
+    std::lock_guard lock(S().mutex);
+    if (!S().initialized) return;
+    m = TakeMiniSnapshotLocked(S());
+  }
+  const bool menu_open = S().menu_open.load(std::memory_order_relaxed);
+  const auto mode = static_cast<MiniPlayerMode>(std::clamp(m.mode, 0, 3));
+  const bool poked = m.since_poke < kMiniPopUpSec + kMiniFadeSec;
+  float alpha = 1.0f;
+  switch (mode) {
+    case MiniPlayerMode::kOff:
+      return;
+    case MiniPlayerMode::kAlways:
+      break;
+    case MiniPlayerMode::kWhilePlaying:
+      if (!m.jukebox_on && !menu_open && !poked) return;
+      break;
+    case MiniPlayerMode::kPopUp:
+      if (!menu_open) {
+        if (!poked) return;
+        alpha = std::clamp(1.0f - (m.since_poke - kMiniPopUpSec) / kMiniFadeSec, 0.0f, 1.0f);
+      }
+      break;
+  }
+
+  // Clickable only while F6 is open (in game the mouse buttons are game buttons), and not while
+  // the layout editor owns the mouse for dragging.
+  const bool interactive = menu_open && !harmony::ui_layout::Editing();
+  ImGuiWindowFlags flags = ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoSavedSettings |
+                           ImGuiWindowFlags_NoFocusOnAppearing | ImGuiWindowFlags_NoNav |
+                           ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoMove;
+  if (!interactive) flags |= ImGuiWindowFlags_NoInputs;
+
+  const float scale = harmony::ui_layout::Scale(kMiniPlayerId);
+  const float width = 270.0f * scale;
+  MiniAction action = MiniAction::kNone;
+  float action_value = 0.0f;
+
+  ImGui::SetNextWindowBgAlpha(0.72f * alpha);
+  ImGui::PushStyleVar(ImGuiStyleVar_Alpha, alpha);
+  ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 6.0f);
+  ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 0.0f);
+  ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(10.0f * scale, 6.0f * scale));
+  ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(6.0f * scale, 3.0f * scale));
+  // Default: bottom-left corner, clear of the notices (bottom centre) and patch notes (bottom right).
+  if (harmony::ui_layout::Begin(kMiniPlayerId, ImVec2(14.0f, io.DisplaySize.y - 14.0f),
+                                ImVec2(0.0f, 1.0f), flags)) {
+    ImGui::Dummy(ImVec2(width, 0.0f));
+    const char* state = !m.jukebox_on ? "GAME" : (m.custom && m.paused) ? "PAUSED" : "PLAYING";
+    ImGui::TextDisabled("%s", state);
+    ImGui::SameLine();
+    ImGui::TextColored(m.title_col, "%s", Ellipsize(m.title, 34).c_str());
+
+    if (m.custom && m.len > 0.1f) {
+      const std::string overlay = FormatTimeSec(m.pos) + " / " + FormatTimeSec(m.len);
+      if (interactive) {
+        float seek = m.pos;
+        ImGui::SetNextItemWidth(width);
+        if (ImGui::SliderFloat("##mini_seek", &seek, 0.0f, m.len, overlay.c_str())) {
+          action = MiniAction::kSeek;
+          action_value = seek;
+        }
+      } else {
+        ImGui::PushStyleColor(ImGuiCol_PlotHistogram, ImVec4(0.40f, 0.80f, 0.55f, 0.90f));
+        ImGui::ProgressBar(m.pos / m.len, ImVec2(width, 14.0f * scale), overlay.c_str());
+        ImGui::PopStyleColor();
+      }
+    } else {
+      ImGui::TextDisabled("%s", m.sub.c_str());
+    }
+
+    // Status line: lit = on.
+    const ImVec4 on(0.55f, 0.92f, 1.0f, 1.0f);
+    const ImVec4 off(0.50f, 0.50f, 0.55f, 1.0f);
+    ImGui::TextColored(m.shuffle ? on : off, "Shuffle");
+    ImGui::SameLine();
+    if (m.pinned) {
+      ImGui::TextColored(on, "Repeat (override)");
+    } else {
+      ImGui::TextColored(m.repeat ? on : off, m.repeat ? "Repeat song" : "Then: next song");
+    }
+    ImGui::SameLine();
+    ImGui::TextColored(ImVec4(0.85f, 0.85f, 0.90f, 1.0f), "Vol %d%%", m.volume);
+    if (!m.sync.empty()) ImGui::TextDisabled("%s", m.sync.c_str());
+
+    if (interactive) {
+      if (ImGui::SmallButton("|<##mini")) action = MiniAction::kPrev;
+      ImGui::SameLine();
+      const char* pp = (m.custom && !m.paused) ? "Pause##mini" : "Play##mini";
+      if (ImGui::SmallButton(pp)) action = MiniAction::kPlayPause;
+      ImGui::SameLine();
+      if (ImGui::SmallButton(">|##mini")) action = MiniAction::kNext;
+      ImGui::SameLine();
+      if (ImGui::SmallButton(m.shuffle ? "Shuffle: on##mini" : "Shuffle: off##mini")) {
+        action = MiniAction::kShuffle;
+      }
+      ImGui::SameLine();
+      if (ImGui::SmallButton(m.repeat ? "Repeat: on##mini" : "Repeat: off##mini")) {
+        action = MiniAction::kRepeat;
+      }
+      int vol = m.volume;
+      ImGui::SetNextItemWidth(width * 0.62f);
+      if (ImGui::SliderInt("##mini_vol", &vol, 0, 100, "Volume %d%%")) {
+        action = MiniAction::kVolume;
+        action_value = static_cast<float>(vol);
+      }
+      if (m.jukebox_on) {
+        ImGui::SameLine();
+        if (ImGui::SmallButton("Game music##mini")) action = MiniAction::kGameMusic;
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip("Stop the jukebox and go back to HoD's own music.");
+      }
+    }
+  }
+  ImGui::End();
+  ImGui::PopStyleVar(5);
+
+  if (action == MiniAction::kNone) return;
+  std::lock_guard lock(S().mutex);
+  auto& s = S();
+  switch (action) {
+    case MiniAction::kPrev: PrevTrackLocked(s, false); break;
+    case MiniAction::kPlayPause: TogglePlayPauseLocked(s, false); break;
+    case MiniAction::kNext: StepTrackLocked(s, +1, false); break;
+    case MiniAction::kShuffle: ToggleShuffleLocked(s, false); break;
+    case MiniAction::kRepeat: ToggleRepeatLocked(s, false); break;
+    case MiniAction::kVolume: SetVolumeLocked(s, static_cast<int>(action_value)); break;
+    case MiniAction::kSeek: SeekCustomLocked(s, action_value); break;
+    case MiniAction::kGameMusic:
+      s.play_mode = PlayMode::kDefaultAndOverrides;
+      ReturnToGameMusicLocked(s, /*broadcast=*/s.lobby_sync);
+      SaveConfigLocked(s);
+      break;
+    case MiniAction::kNone: break;
   }
 }
 
@@ -3581,7 +4049,7 @@ void JukeboxTab::Draw() {
 
   // ---- Transport Controls ----------------------------------------------------
   if (ImGui::Button("|< Prev")) {
-    StepTrackLocked(s, -1, /*show_toast=*/false);
+    PrevTrackLocked(s, /*show_toast=*/false);
   }
   ImGui::SameLine();
   if (s.ma_sound_loaded && !s.custom_paused) {
@@ -3770,15 +4238,6 @@ void JukeboxTab::Draw() {
             s.locked_spec = "builtin:" + s.active_builtin_cue;
           }
         }
-        if (s.ma_sound_loaded) {
-          const bool should_loop = (s.play_mode != PlayMode::kShuffleCustom &&
-                                    s.play_mode != PlayMode::kShuffleCombined) &&
-                                   s.loop_single_custom;
-          AudioCmd cmd;
-          cmd.kind = AudioCmdKind::kSetLooping;
-          cmd.bool_arg = should_loop;
-          PushAudioCmdLocked(s, std::move(cmd));
-        }
         s.force_reapply_context = true;
         SaveConfigLocked(s);
       }
@@ -3798,18 +4257,26 @@ void JukeboxTab::Draw() {
   }
   ImGui::PopItemWidth();
   ImGui::SameLine();
-  if (ImGui::Checkbox("Loop Track", &s.loop_single_custom)) {
-    if (s.ma_sound_loaded) {
-      const bool should_loop = (s.play_mode != PlayMode::kShuffleCustom &&
-                                s.play_mode != PlayMode::kShuffleCombined) &&
-                               s.loop_single_custom;
-      AudioCmd cmd;
-      cmd.kind = AudioCmdKind::kSetLooping;
-      cmd.bool_arg = should_loop;
-      PushAudioCmdLocked(s, std::move(cmd));
-    }
+  if (ImGui::Checkbox("Shuffle", &s.shuffle)) {
+    s.poked_at = SteadyClock::now();
     SaveConfigLocked(s);
   }
+  if (ImGui::IsItemHovered()) {
+    ImGui::SetTooltip("Next / Prev and the end of a song pick a random song from the shuffle pool\n"
+                      "(the 'In shuffle' ticks in the lists). Numpad 7.");
+  }
+  ImGui::SameLine();
+  bool repeat = s.repeat_one;
+  if (ImGui::Checkbox("Repeat song", &repeat)) {
+    s.repeat_one = !repeat;  // ToggleRepeatLocked flips it back to the ticked value
+    ToggleRepeatLocked(s, /*show_toast=*/false);
+  }
+  if (ImGui::IsItemHovered()) {
+    ImGui::SetTooltip("On: a custom song plays again when it ends.\n"
+                      "Off: the next song starts (random with Shuffle). Numpad 9.\n"
+                      "Songs from a Stage/Boss override or Lock Selected always repeat.");
+  }
+  DrawMiniPlayerSettingsLocked(s, "_tab");
 
   ImGui::Separator();
 
@@ -4344,18 +4811,7 @@ REX_HOOK_RAW(sub_825994D0) {
       if (s.ma_sound_loaded && s.custom_playing && !s.custom_paused && s.worker_track_ended) {
         s.worker_track_ended = false;
         if (!s.lobby_sync || s.we_are_dj) {
-          if (s.play_mode == harmony::jukebox::PlayMode::kShuffleCombined) {
-            harmony::jukebox::PlayShuffledCombinedLocked(s, /*show_toast=*/false,
-                                                         /*broadcast=*/s.lobby_sync);
-          } else if (!s.custom_tracks.empty()) {
-            const int n = static_cast<int>(s.custom_tracks.size());
-            int next_idx = (s.play_mode == harmony::jukebox::PlayMode::kShuffleCustom)
-                               ? harmony::jukebox::PickShuffledCustomIndexLocked(
-                                     s, s.active_custom_index)
-                               : ((s.active_custom_index + 1) % n);
-            harmony::jukebox::PlayCustomIndexLocked(s, next_idx, /*show_toast=*/false,
-                                                    /*broadcast=*/s.lobby_sync);
-          }
+          harmony::jukebox::AdvanceAfterSongEndLocked(s);
         } else {
           // Remote shared track ended -> loop seamlessly until DJ changes it!
           harmony::jukebox::AudioCmd seek_cmd;

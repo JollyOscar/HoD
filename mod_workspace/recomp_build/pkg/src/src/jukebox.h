@@ -17,6 +17,8 @@
 
 #include <filesystem>
 
+struct ImGuiIO;
+
 namespace harmony::jukebox {
 
 void Init(const std::filesystem::path& user_data_root, const std::filesystem::path& exe_dir);
@@ -25,7 +27,19 @@ void Shutdown();
 
 // Hotkey actions (safe to call from UI / input threads).
 void NextTrackHotkey();
-void TogglePlayPauseHotkey();
+void PrevTrackHotkey();          // >3 s into a song: restart it; else the previous song
+void TogglePlayPauseHotkey();    // nothing playing: starts a song (random with Shuffle)
+void VolumeStepHotkey(int delta_pct);
+void ToggleShuffleHotkey();
+void ToggleRepeatHotkey();       // Repeat song on/off (off = the next song plays at the end)
+void ToggleMiniPlayerHotkey();   // mini player off <-> last mode
+
+// Mini music player overlay (id "##hrmod_music_player", movable through ui_layout). Drawn every
+// frame by the extras HUD dialog. Display only in game; its buttons work while F6 is open.
+void DrawMiniPlayer(ImGuiIO& io);
+void SetMenuOpen(bool open);  // F6 settings window opened/closed
+// F6 > HUD: the "Mini music player" mode combo. True when changed.
+bool DrawMiniPlayerSettings();
 
 // "Jukebox" tab inside the F6 Settings menu.
 class JukeboxTab {

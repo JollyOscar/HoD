@@ -254,6 +254,23 @@ class HarmonyrecompApp : public rex::ReXApp {
                           [] { harmony::mod_tiers::TogglePatchNotes(); });
     rex::ui::RegisterBind("bind_jukebox_next", "F10", "Jukebox next track",
                           [] { harmony::jukebox::NextTrackHotkey(); });
+    // Mini music player keys: the numpad is free in the game's keyboard layout.
+    rex::ui::RegisterBind("bind_music_play_pause", "Numpad5", "Jukebox play / pause",
+                          [] { harmony::jukebox::TogglePlayPauseHotkey(); });
+    rex::ui::RegisterBind("bind_music_prev", "Numpad4", "Jukebox previous song",
+                          [] { harmony::jukebox::PrevTrackHotkey(); });
+    rex::ui::RegisterBind("bind_music_next", "Numpad6", "Jukebox next song",
+                          [] { harmony::jukebox::NextTrackHotkey(); });
+    rex::ui::RegisterBind("bind_music_vol_up", "Numpad8", "Jukebox volume up",
+                          [] { harmony::jukebox::VolumeStepHotkey(+5); });
+    rex::ui::RegisterBind("bind_music_vol_down", "Numpad2", "Jukebox volume down",
+                          [] { harmony::jukebox::VolumeStepHotkey(-5); });
+    rex::ui::RegisterBind("bind_music_shuffle", "Numpad7", "Jukebox shuffle on/off",
+                          [] { harmony::jukebox::ToggleShuffleHotkey(); });
+    rex::ui::RegisterBind("bind_music_repeat", "Numpad9", "Jukebox repeat song on/off",
+                          [] { harmony::jukebox::ToggleRepeatHotkey(); });
+    rex::ui::RegisterBind("bind_music_player", "Numpad0", "Show / hide the mini music player",
+                          [] { harmony::jukebox::ToggleMiniPlayerHotkey(); });
     rex::ui::RegisterBind("bind_sell_extras", "F12", "Sell Extras in the shop (press twice)",
                           [] { harmony::extras::SellExtrasHotkey(); });
     rex::ui::RegisterBind("bind_map_ping", "G", "Co-op map ping (mark where you stand)", [] {
@@ -288,6 +305,11 @@ class HarmonyrecompApp : public rex::ReXApp {
     rex::ui::UnregisterBind("bind_tier_hud");
     rex::ui::UnregisterBind("bind_patch_notes");
     rex::ui::UnregisterBind("bind_jukebox_next");
+    for (const char* b : {"bind_music_play_pause", "bind_music_prev", "bind_music_next",
+                          "bind_music_vol_up", "bind_music_vol_down", "bind_music_shuffle",
+                          "bind_music_repeat", "bind_music_player"}) {
+      rex::ui::UnregisterBind(b);
+    }
     rex::ui::UnregisterBind("bind_sell_extras");
     graphics_menu_.reset();
     fps_counter_.reset();
