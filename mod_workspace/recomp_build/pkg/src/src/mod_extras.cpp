@@ -795,12 +795,13 @@ struct ExtrasState {
   int pending_validate_char_id = 0;
 
   // Sell Extras: sells weapons and armor down to `sell_keep` copies each, from a panel that
-  // shows on the main menu (Single Player / Multiplayer). The plan is built and the sale run on
-  // the game thread inside the main menu's own update (OnSellMenuTick); the panel and the hotkey
+  // shows on the Make preparations screen (Single Player / co-op lobby). The plan is built and the sale run on
+  // the game thread inside the prep screens' own update (OnSellMenuTick); the panel and the hotkey
   // only show it and ask for it.
   int sell_keep = 2;                    // never below kSellKeepMin
-  bool shop_panel = true;               // show the panel on the main menu (F6 > HUD; saved as shop_sell_panel)
-  Clock::time_point menu_tick{};        // last main menu update; the menu is up while this is fresh
+  bool shop_panel = true;               // show the panel on the prep screens (F6 > HUD; saved as shop_sell_panel)
+  Clock::time_point menu_tick{};        // last prep-screen update; the screen is up while this is fresh
+  int menu_page = 0;                    // 40 Single Player prep, 12 co-op host lobby, 13 co-op guest lobby
   bool sell_armed = false;              // hotkey pressed once, waiting for the confirm press
   Clock::time_point sell_armed_at{};
   Clock::time_point sell_status_at{};
@@ -2404,7 +2405,7 @@ class ExtrasHudDialog final : public rex::ui::ImGuiDialog {
       ImGui::PopStyleVar(2);
     }
 
-    // 1c. Sell Extras panel on the main menu (Single Player / Multiplayer, left side)
+    // 1c. Sell Extras panel on the Make preparations screens (Single Player prep, co-op lobby; left side)
     if (show_shop) {
       uint64_t total_gold = 0;
       int total_items = 0;
@@ -3616,10 +3617,12 @@ void OnLocalPlayerTick(PPCContext& ctx, uint8_t* base, uint32_t game_player, uin
 }
 
 // ---- Sell Extras (game thread only: calls guest functions) ----------------------
-// Runs on the main menu, where no player is loaded: the items come off the save (sub_82224B48)
-// and gold goes up by buy price / 4 per item (the vanilla shop's sell price), capped at
-// 99,999,999. Single Player, the Shop and a co-op lobby all build the player's inventory from
-// the save when they open, so they show the new counts.
+// Runs on the "Make preparations" screens (Single Player prep, co-op lobby), where no player is
+// loaded (checked: the player manager's 6 handles are all 0 there, bot test 2026-12-21): the
+// items come off the save (sub_82224B48) and gold goes up by buy price / 4 per item (the vanilla
+// shop's sell price), capped at 99,999,999. The Shop and the Preparations screen build the
+// player's inventory from the save when they open, so they show the new counts. If a player is
+// ever loaded there, the sale is refused (its inventory copy would go stale).
 
 uint32_t ReadGold() {
   auto* mem = REX_KERNEL_MEMORY();
@@ -3711,11 +3714,47 @@ void SeedSellTestInventory(PPCContext& ctx, uint8_t* base) {
   }
 }
 
+// The game's player manager (sub_8245CD58): *0x8291D968 holds 6 player handles at +20; a
+// handle's player is at (*(*0x8291D9F0 + 172) + ((handle << 4) & 0xFFFF0)) + 4 when the entry
+// there still holds that handle. A player's inventory object is at +2508 (the shop uses it).
+int LoadedPlayersForSell(bool log) {
+  auto* mem = REX_KERNEL_MEMORY();
+  if (!mem) return 0;
+  int loaded = 0;
+  auto rd = [&](uint32_t a) -> uint32_t {
+    const auto* p = a ? mem->TranslateVirtual<const uint8_t*>(a) : nullptr;
+    return p ? rex::memory::load_and_swap<uint32_t>(p) : 0u;
+  };
+  const uint32_t mgr = rd(0x8291D968u);
+  const uint32_t tblh = rd(0x8291D9F0u);
+  const uint32_t tbl = tblh ? rd(tblh + 172u) : 0u;
+  std::string s;
+  if (mgr) {
+    const uint32_t arr = rd(mgr + 20u);
+    for (uint32_t i = 0; i < 6u && arr; ++i) {
+      const uint32_t h = rd(arr + i * 4u);
+      uint32_t player = 0, inv = 0;
+      if (h && tbl) {
+        const uint32_t e = tbl + ((h << 4) & 0xFFFF0u);
+        if (rd(e) == h) player = rd(e + 4u);
+        if (player) inv = rd(player + 2508u);
+      }
+      if (player) ++loaded;
+      s += fmt::format(" [{}] h={:#x} player={:#x} inv={:#x}", i, h, player, inv);
+    }
+  }
+  if (log) REXLOG_INFO("[extras] Sell Extras: player manager {:#x} table {:#x}{}", mgr, tbl, s);
+  return loaded;
+}
+
 void RunSellExtras(PPCContext& ctx, uint8_t* base, int keep_min, bool test_mode,
                    int64_t test_gold) {
   std::string status;
   if (harmony::stage_flow::IsInStage()) {
-    status = "Sell Extras only works on the main menu.";
+    status = "Sell Extras only works on the Make preparations screen.";
+  } else if (const int loaded = LoadedPlayersForSell(true); loaded > 0) {
+    REXLOG_INFO("[extras] Sell Extras: refused, {} player(s) loaded on this screen", loaded);
+    status = "Sell Extras: can't sell right now. Go back to the main menu and open this screen again.";
   } else {
     if (test_mode) SeedSellTestInventory(ctx, base);
     if (test_mode && test_gold >= 0) {
@@ -3761,7 +3800,7 @@ void RunSellExtras(PPCContext& ctx, uint8_t* base, int keep_min, bool test_mode,
       }
     }
     REXLOG_INFO("[extras] Sell Extras: sold {} item(s) of {} kind(s) for {} G (gold {} -> {}), keep {}, "
-                "main menu",
+                "prep screen",
                 pieces, plan.size(), gained, gold_before, gold_after, keep_min);
     status = pieces > 0 ? "Sold " + std::to_string(pieces) + " item(s) for " +
                               std::to_string(gold_after - gold_before) + " G."
@@ -3805,17 +3844,20 @@ void RunSellExtras(PPCContext& ctx, uint8_t* base, int keep_min, bool test_mode,
   ++E().sell_done_seq;
 }
 
-// Called from the main menu's update (Page 39, sub_8243DEE8 in stage_flow.cpp; game thread),
-// before the menu's own update.
-void OnSellMenuTick(PPCContext& ctx, uint8_t* base) {
+// Called from the "Make preparations" screens' update (game thread, before their own update,
+// hooks in stage_flow.cpp): page 40 Single Player prep (sub_8243CE40), page 12 co-op host
+// lobby (sub_824077B8), page 13 co-op guest lobby (sub_82405AD0).
+void OnSellMenuTick(PPCContext& ctx, uint8_t* base, int page) {
   bool do_sell = false, do_scan = false, sell_seed = false;
   int sell_keep = kSellKeepMin;
   int64_t sell_gold = -1;
   {
     std::lock_guard lock(E().mutex);
     const auto now = Clock::now();
-    if (now - E().menu_tick > std::chrono::milliseconds(300)) {
-      REXLOG_INFO("[extras] Sell Extras: main menu open");
+    if (now - E().menu_tick > std::chrono::milliseconds(300) || E().menu_page != page) {
+      REXLOG_INFO("[extras] Sell Extras: preparations screen open (page {})", page);
+      LoadedPlayersForSell(true);
+      E().menu_page = page;
       E().sell_scan_requested = true;
       E().sell_armed = false;
     }
@@ -5691,10 +5733,10 @@ void DrawHudToggles() {
   ImGui::Spacing();
   ImGui::TextDisabled("Sell Extras");
   {
-    const std::string lbl = "Sell Extras panel on the main menu (" + SellHotkeyName() + ")##hud";
+    const std::string lbl = "Sell Extras panel on the Make preparations screen (" + SellHotkeyName() + ")##hud";
     if (ImGui::Checkbox(lbl.c_str(), &E().shop_panel)) dirty = true;
   }
-  tip("Shows on the main menu (Single Player / Multiplayer): what Sell Extras would sell and the gold.\n"
+  tip("Shows on the Make preparations screen (Single Player / co-op lobby): what Sell Extras would sell and the gold.\n"
       "Press the key twice there to sell. It sells spare weapons, armor and accessories;\n"
       "consumables, subweapons, spells, souls, glyphs, other magic and martial arts are never sold, and\n"
       "equipped items are always kept. The key works even when the panel is hidden.");
@@ -6331,7 +6373,7 @@ void SellExtrasHotkey() {
     int items = 0;
     for (const auto& l : E().sell_plan) items += l.sell;
     if (!SellMenuOpenLocked()) {
-      msg = "Sell Extras works on the main menu (Single Player / Multiplayer).";
+      msg = "Sell Extras works on the Make preparations screen (Single Player / co-op lobby).";
     } else if (!E().sell_plan_valid || items == 0) {
       msg = "Sell Extras: nothing to sell.";
     } else if (!E().sell_armed || now - E().sell_armed_at > std::chrono::seconds(5)) {

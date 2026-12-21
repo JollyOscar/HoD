@@ -1676,6 +1676,7 @@ REX_HOOK_RAW(sub_824077B8) {
     __imp__sub_824077B8(ctx, base);
     return;
   }
+  harmony::extras::OnSellMenuTick(ctx, base, 12);
 
   const auto now = Clock::now();
   const uint8_t exiting = ReadGuestU8(base, lobby + 110u);
@@ -1869,6 +1870,7 @@ REX_HOOK_RAW(sub_82405AD0) {
     __imp__sub_82405AD0(ctx, base);
     return;
   }
+  harmony::extras::OnSellMenuTick(ctx, base, 13);
 
   const auto now = Clock::now();
   const uint32_t modal_state = ReadGuestU32(base, lobby + 100u);
@@ -2010,6 +2012,7 @@ REX_HOOK_RAW(sub_8243CE40) {
     __imp__sub_8243CE40(ctx, base);
     return;
   }
+  harmony::extras::OnSellMenuTick(ctx, base, 40);
 
   const auto now = Clock::now();
   const uint8_t exiting = ReadGuestU8(base, prep + 86u);
@@ -2102,6 +2105,5 @@ REX_HOOK_RAW(sub_8243DEE8) {
       ResetTransitionLocked(S());
     }
   }
-  harmony::extras::OnSellMenuTick(ctx, base);
   __imp__sub_8243DEE8(ctx, base);
 }
