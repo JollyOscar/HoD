@@ -28,13 +28,13 @@ DIO_GREEN = [(0, 0, 0), (3, 3, 3), (31, 25, 8), (29, 19, 4), (23, 13, 2), (11, 1
 HAIR_SPLITS = {
     "jonathan-hair": dict(cid=3, fx=2, face={11}, src={8, 9, 10}, excl_hair={10}, excl_other={11}, anchor=1,
                           score={10}, r2=144, below=99, hair_to={8: 7, 9: 14}, other_to={7: 6, 14: 13},
-                          piece_px=300, piece_score=2),
+                          piece_px=300, piece_score=2, small_fig=0, extra_dx=0, extra_dy=0),
     "richter-hair": dict(cid=5, fx=3, face={9, 10, 11, 12}, src={6, 7, 14}, excl_hair=None, excl_other=None,
                          anchor=0, score=set(), r2=64, below=1, hair_to={6: 4, 7: 15, 14: 4},
-                         other_to={4: 3, 15: 13}, piece_px=0, piece_score=0),
+                         other_to={4: 3, 15: 13}, piece_px=0, piece_score=0, small_fig=0, extra_dx=0, extra_dy=0),
     "shanoa-hair": dict(cid=6, fx=4, face={14, 15}, src={11, 12, 13}, excl_hair=None, excl_other=None,
                         anchor=0, score=set(), r2=400, below=6, hair_to={11: 10, 12: 8, 13: 8},
-                        other_to={10: 9, 8: 7}, piece_px=0, piece_score=0),
+                        other_to={10: 9, 8: 7}, piece_px=0, piece_score=0, small_fig=100, extra_dx=20, extra_dy=3),
 }
 FX = {"soma-green-hair": (1, DIO_GREEN), **{k: (v["cid"], None) for k, v in HAIR_SPLITS.items()}}
 
@@ -134,13 +134,28 @@ def hair_split_mask(idx, h):
     figs = components(idx, lambda v: v != 0)
     fig_of = [-1] * (DIM * DIM)
     fig_any = [-1] * (DIM * DIM)  # every blob, also the small ones
+    min_fig = h["small_fig"] or 150
     for f, c in enumerate(figs):
         for p in c:
             fig_any[p] = f
-            if len(c) >= 150:
+            if len(c) >= min_fig:
                 fig_of[p] = f
     score_px = [i for i, v in enumerate(idx) if v in h["score"]] if h["anchor"] == 1 else []
     anchor = {}  # fig -> (x, y, key)
+    extra = {}  # anchor 0 + extra_dx: fig -> [(x, y, top row)] further heads in the same blob
+    tried = set()  # small_fig blobs whose topmost face was looked at
+    first_shape = {}  # fig -> pixel offsets of its topmost face (extra_dx twins)
+
+    def face_window(f, p0):  # face pixels of the blob in a 13x11 window under p0, relative to p0
+        x0, y0 = p0 % DIM, p0 // DIM
+        return {(p % DIM - x0, p // DIM - y0) for p in figs[f]
+                if idx[p] in h["face"] and abs(p % DIM - x0) <= 6 and 0 <= p // DIM - y0 <= 10}
+
+    def same_face(a, b):  # >= 80% of the face pixels around both tops line up
+        return 5 * len(a & b) >= 4 * len(a | b)
+
+    def hair_over(f, cx, my):  # a hair shade >= 2 rows over the face's top row, within 4 columns
+        return any(idx[p] in h["src"] and p // DIM <= my - 2 and abs(p % DIM - cx) <= 4 for p in figs[f])
     # Anchor 1 + piece_px: a blob under piece_px pixels is a loose body part (frames like the
     # double-jump somersault draw the head as its own piece, sometimes two heads in one blob), so
     # every face cluster in it with >= piece_score score pixels within sqrt(r2) anchors hair too.
@@ -162,10 +177,32 @@ def hair_split_mask(idx, h):
             if len(c) < 3:
                 continue
             my = min(p // DIM for p in c)
-            if f in anchor and my >= anchor[f][2]:
-                continue
             xs = [p % DIM for p in c if p // DIM <= my + 3]
-            anchor[f] = (sum(xs) / len(xs), my + 2, my)
+            cx = sum(xs) / len(xs)
+            if len(figs[f]) < 150 and f not in anchor:
+                # small_fig: a loose head piece anchors only if its topmost face is 5+ px under hair.
+                if f in tried or len(c) < 5 or not hair_over(f, cx, my):
+                    tried.add(f)
+                    continue
+            shape = face_window(f, c[0])
+            if f in anchor:
+                # Frames drawn touching make one blob. A face under hair is another head if it starts
+                # within extra_dy rows of the topmost face and extra_dx+ columns from every head so
+                # far (frames side by side), or if it is the same shape as the topmost face and
+                # extra_dx+ columns or 8+ rows from every head so far (the same pose again, also
+                # one frame stacked under another).
+                pts = [anchor[f][:2]] + [e[:2] for e in extra.get(f, [])]
+                side = my <= anchor[f][2] + h["extra_dy"] and all(abs(cx - px) >= h["extra_dx"] for px, _ in pts)
+                twin = same_face(shape, first_shape[f]) and all(
+                    abs(cx - px) >= h["extra_dx"] or abs(my + 2 - py) >= 8 for px, py in pts)
+                if h["extra_dx"] and (side or twin) and hair_over(f, cx, my):
+                    # Its hair rises no higher over its face than the topmost head's does over its own
+                    # (keeps a stacked frame's head off the feet of the frame above it).
+                    fig_top = min(q // DIM for q in figs[f])
+                    extra.setdefault(f, []).append((cx, my + 2, my - (anchor[f][2] - fig_top)))
+                continue
+            anchor[f] = (cx, my + 2, my)
+            first_shape[f] = shape
         else:
             cx = sum(p % DIM for p in c) / len(c)
             cy = sum(p // DIM for p in c) / len(c)
@@ -191,11 +228,12 @@ def hair_split_mask(idx, h):
             mask[i] = 1
             continue
         f = fig_of[i]
-        pts = list(pieces.get(fig_any[i], []))
+        pts = [(x, y, -1) for x, y in pieces.get(fig_any[i], [])]
         if f >= 0 and f in anchor:
-            pts.append(anchor[f][:2])
-        if any((i % DIM - ax) ** 2 + (i // DIM - ay) ** 2 <= h["r2"] and i // DIM <= ay + h["below"]
-               for ax, ay in pts):
+            pts.append((anchor[f][0], anchor[f][1], -1))
+            pts += extra.get(f, [])
+        if any((i % DIM - ax) ** 2 + (i // DIM - ay) ** 2 <= h["r2"] and top <= i // DIM <= ay + h["below"]
+               for ax, ay, top in pts):
             mask[i] = 1
     return mask
 

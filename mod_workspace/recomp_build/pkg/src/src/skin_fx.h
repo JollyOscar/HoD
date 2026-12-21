@@ -12,6 +12,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <deque>
@@ -53,6 +54,16 @@ struct HairSplit {
   // of the head: all its hair-side shades are hair. 0 = off.
   int piece_px;
   int piece_score;
+  // Anchor 0 only. small_fig: blobs from small_fig to 149 px anchor too (a loose head piece), but only
+  // if their topmost face cluster has >= 5 px and a hair pixel >= 2 rows over its top row within 4
+  // columns ("under hair"). extra_dx: frames drawn touching make one blob, so a face cluster under
+  // hair is another head if it starts within extra_dy rows of the topmost one and >= extra_dx
+  // columns from every head so far (side by side), or if the face pixels around its top match the
+  // topmost face's (>= 80% overlap in a 13x11 window) and it is >= extra_dx columns or >= 8 rows
+  // from every head so far (the same pose again, also stacked). 0 = off.
+  int small_fig;
+  int extra_dx;
+  int extra_dy;
   uint8_t hair_to[16];
   uint8_t other_to[16];
   // The entries the hair ends up on, each with the original entry whose color it starts from
@@ -66,20 +77,23 @@ constexpr HairSplit kHairSplits[] = {
     // Jonathan: hair and skin share 8/9 (10 = hair only, 11 = skin only). 7 -> 6 and 14 -> 13 free
     // two entries: hair 8 -> 7, hair 9 -> 14.
     {kJonathanHair, 3, 1u << 11, (1u << 8) | (1u << 9) | (1u << 10), 1u << 10, 1u << 11, 1, 1u << 10, 144, 99,
-     300, 2,
+     300, 2, 0, 0, 0,
      {0, 0, 0, 0, 0, 0, 0, 0, 7, 14, 0, 0, 0, 0, 0, 0},
      {0, 0, 0, 0, 0, 0, 0, 6, 0, 0, 0, 0, 0, 0, 13, 0},
      {7, 14, 10}, {8, 9, 10}},
     // Richter: hair is the tunic's dark navy 7 with 6/14 highlights. 15 -> 13 and 4 -> 3 free two
     // entries: hair 7 -> 15, hair 6/14 -> 4.
     {kRichterHair, 5, (1u << 9) | (1u << 10) | (1u << 11) | (1u << 12), (1u << 6) | (1u << 7) | (1u << 14), 0, 0,
-     0, 0, 64, 1, 0, 0,
+     0, 0, 64, 1, 0, 0, 0, 0, 0,
      {0, 0, 0, 0, 0, 0, 4, 15, 0, 0, 0, 0, 0, 0, 4, 0},
      {0, 0, 0, 0, 3, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 13},
      {15, 4, 0}, {7, 14, 0}},
     // Shanoa: hair and legs share 11/12/13. 10 -> 9 and 8 -> 7 free two entries: hair 11 -> 10,
-    // hair 12/13 -> 8.
+    // hair 12/13 -> 8. Her taunt, one idle frame and some attack frames are drawn touching another
+    // frame (beside or under it), and one pose has a loose head piece: small_fig/extra_dx give
+    // those heads their own anchor.
     {kShanoaHair, 6, (1u << 14) | (1u << 15), (1u << 11) | (1u << 12) | (1u << 13), 0, 0, 0, 0, 400, 6, 0, 0,
+     100, 20, 3,
      {0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 10, 8, 8, 0, 0},
      {0, 0, 0, 0, 0, 0, 0, 0, 7, 0, 9, 0, 0, 0, 0, 0},
      {10, 8, 0}, {11, 12, 0}},
@@ -225,16 +239,57 @@ inline void ApplyHairSplit(const HairSplit& h, std::array<uint8_t, kDim * kDim>&
   const auto figs = Components(idx, [](uint8_t v) { return v != 0; });
   std::vector<int> fig_of(kDim * kDim, -1);
   std::vector<int> fig_any(kDim * kDim, -1);  // every blob, also the small ones
+  const size_t min_fig = h.small_fig > 0 ? static_cast<size_t>(h.small_fig) : 150;
   for (size_t f = 0; f < figs.size(); ++f) {
     for (int p : figs[f]) {
       fig_any[p] = static_cast<int>(f);
-      if (figs[f].size() >= 150) fig_of[p] = static_cast<int>(f);
+      if (figs[f].size() >= min_fig) fig_of[p] = static_cast<int>(f);
     }
   }
   // Anchor per figure (see HairSplit::anchor), plus head-piece anchors (HairSplit::piece_px).
   std::vector<int> best_key(figs.size(), 0);
   std::vector<double> ax(figs.size(), 0.0), ay(figs.size(), 0.0);
   std::vector<uint8_t> has(figs.size(), 0);
+  std::vector<uint8_t> tried(figs.size(), 0);  // small_fig blobs whose topmost face failed
+  struct ExtraHead {
+    double x, y;
+    int top;  // its hair starts no higher than this row
+  };
+  std::vector<std::vector<ExtraHead>> extra(figs.size());  // extra_dx heads
+  std::vector<std::vector<std::pair<int, int>>> first_shape(figs.size());  // topmost face window
+  // Face pixels of figure f in a 13x11 window under p0, relative to p0, sorted.
+  auto face_window = [&](int f, int p0) {
+    std::vector<std::pair<int, int>> w;
+    const int x0 = p0 % kDim, y0 = p0 / kDim;
+    for (int p : figs[f]) {
+      const int dx = p % kDim - x0, dy = p / kDim - y0;
+      if (((h.face >> idx[p]) & 1u) && dx >= -6 && dx <= 6 && dy >= 0 && dy <= 10) w.emplace_back(dx, dy);
+    }
+    std::sort(w.begin(), w.end());
+    return w;
+  };
+  auto same_face = [](const std::vector<std::pair<int, int>>& a, const std::vector<std::pair<int, int>>& b) {
+    size_t i = 0, j = 0, both = 0;
+    while (i < a.size() && j < b.size()) {
+      if (a[i] == b[j]) {
+        ++both;
+        ++i;
+        ++j;
+      } else if (a[i] < b[j]) {
+        ++i;
+      } else {
+        ++j;
+      }
+    }
+    const size_t any = a.size() + b.size() - both;
+    return 5 * both >= 4 * any;
+  };
+  auto hair_over = [&](int f, double cx, int my) {
+    for (int p : figs[f]) {
+      if (((h.hair_src >> idx[p]) & 1u) && p / kDim <= my - 2 && std::abs(p % kDim - cx) <= 4.0) return true;
+    }
+    return false;
+  };
   std::vector<int> score_px;
   if (h.anchor == 1) {
     for (int i = 0; i < kDim * kDim; ++i) {
@@ -267,7 +322,6 @@ inline void ApplyHairSplit(const HairSplit& h, std::array<uint8_t, kDim * kDim>&
       if (c.size() < 3) continue;
       int my = kDim;
       for (int p : c) my = std::min(my, p / kDim);
-      if (has[f] && my >= best_key[f]) continue;
       double sx = 0.0;
       int n = 0;
       for (int p : c) {
@@ -276,9 +330,36 @@ inline void ApplyHairSplit(const HairSplit& h, std::array<uint8_t, kDim * kDim>&
           ++n;
         }
       }
+      const double cx = sx / n;
+      if (figs[f].size() < 150 && !has[f]) {
+        if (tried[f] || c.size() < 5 || !hair_over(f, cx, my)) {
+          tried[f] = 1;
+          continue;
+        }
+      }
+      if (h.extra_dx > 0 && has[f]) {
+        // Components come in scan order, so the first face of a figure is its topmost one.
+        bool side = my <= best_key[f] + h.extra_dy && std::abs(cx - ax[f]) >= h.extra_dx;
+        bool twin_far = std::abs(cx - ax[f]) >= h.extra_dx || std::abs(my + 2 - ay[f]) >= 8.0;
+        for (const auto& e : extra[f]) {
+          side = side && std::abs(cx - e.x) >= h.extra_dx;
+          twin_far = twin_far && (std::abs(cx - e.x) >= h.extra_dx || std::abs(my + 2 - e.y) >= 8.0);
+        }
+        const bool twin = twin_far && same_face(face_window(f, c.front()), first_shape[f]);
+        if ((side || twin) && hair_over(f, cx, my)) {
+          // Its hair rises no higher over its face than the topmost head's does over its own
+          // (keeps a stacked frame's head off the feet of the frame above it).
+          int fig_top = kDim;
+          for (int p : figs[f]) fig_top = std::min(fig_top, p / kDim);
+          extra[f].push_back({cx, my + 2.0, my - (best_key[f] - fig_top)});
+        }
+        continue;
+      }
+      if (has[f]) continue;
+      if (h.extra_dx > 0) first_shape[f] = face_window(f, c.front());
       has[f] = 1;
       best_key[f] = my;
-      ax[f] = sx / n;
+      ax[f] = cx;
       ay[f] = my + 2;
     } else {
       double sx = 0.0, sy = 0.0;
@@ -329,7 +410,10 @@ inline void ApplyHairSplit(const HairSplit& h, std::array<uint8_t, kDim * kDim>&
         hair = true;
       } else if (cand) {
         for (const auto& [px, py] : pieces[fig_any[i]]) hair = hair || within(px, py);
-        if (f >= 0 && has[f]) hair = hair || within(ax[f], ay[f]);
+        if (f >= 0 && has[f]) {
+          hair = hair || within(ax[f], ay[f]);
+          for (const auto& e : extra[f]) hair = hair || (i / kDim >= e.top && within(e.x, e.y));
+        }
       }
     }
     if (hair) {
