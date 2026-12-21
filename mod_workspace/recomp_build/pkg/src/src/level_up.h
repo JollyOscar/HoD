@@ -20,8 +20,9 @@ struct PPCContext;
 
 namespace harmony::level_up {
 
-// Startup: remembers user_data/hrmod/ for the custom jingle file.
-void Init(const std::filesystem::path& user_data_root);
+// Startup: remembers user_data/hrmod/ for the custom jingle file and the game's data/hrmod/
+// for the bundled "What!?" jingle (level_up_what.mp3, shipped in the release package, not in git).
+void Init(const std::filesystem::path& user_data_root, const std::filesystem::path& game_data_root);
 void Shutdown();
 
 // Game thread: the use-based item with global id `gid` reached `level` (2..9) through XP.
@@ -35,11 +36,14 @@ void OnMainLoopTick(PPCContext& ctx, uint8_t* base);
 // Settings (persisted by mod_extras in its extras TOML, F6 > HUD). Atomic.
 bool Enabled();
 void SetEnabled(bool on);
-// The jingle: user_data/hrmod/level_up.wav|.ogg|.mp3|.flac if present (own volume slider),
+// The jingle, first found: user_data/hrmod/level_up.wav|.ogg|.mp3|.flac (the player's own),
+// the bundled "What!?" clip when WhatEnabled() and the file was shipped (both own volume slider),
 // otherwise the game's own SE_SYS_LEVELUP sound effect (follows the game's SFX volume).
 bool SoundEnabled();
 void SetSoundEnabled(bool on);
-int SoundVolume();  // 0..100, custom file only
+bool WhatEnabled();  // use the bundled "What!?" clip (default on)
+void SetWhatEnabled(bool on);
+int SoundVolume();  // 0..100, custom file / "What!?" clip only
 void SetSoundVolume(int pct);
 // F6 > HUD: the checkboxes, the volume slider and a Test button. Returns true when changed.
 bool DrawSettings();

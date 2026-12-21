@@ -1,5 +1,7 @@
 #include "game_dialog_nav.h"
 
+#include <atomic>
+#include <chrono>
 #include <cstring>
 
 #include <imgui.h>
@@ -20,7 +22,47 @@ constexpr int kFramesWithoutSelection = 3;
 ImGuiID g_modal_id = 0;
 int g_frames_unselected = 0;
 ImGuiID g_logged_modal_id = 0;
+
+// Last time a game box was drawn (steady clock, ms); 0 = none. A stale value (the
+// window stopped drawing) counts as closed, so the pad is never held back by mistake.
+std::atomic<int64_t> g_dialog_seen_ms{0};
+constexpr int64_t kDialogFreshMs = 250;
+// Game thread only: buttons (bits 0..15) and triggers (16 = LT, 17 = RT) held back.
+uint32_t g_blocked = 0;
+bool g_logged_block = false;
+constexpr uint8_t kTriggerHeld = 30;  // XINPUT_GAMEPAD_TRIGGER_THRESHOLD
+
+int64_t NowMs() {
+  return std::chrono::duration_cast<std::chrono::milliseconds>(
+             std::chrono::steady_clock::now().time_since_epoch())
+      .count();
+}
 }  // namespace
+
+void FilterPadForGameDialog(uint8_t* state) {
+  if (!state) return;
+  const int64_t seen = g_dialog_seen_ms.load(std::memory_order_relaxed);
+  const bool open = seen != 0 && NowMs() - seen < kDialogFreshMs;
+  if (!open && g_blocked == 0) return;
+  // X_INPUT_STATE: +0 packet number, +4 wButtons (big-endian), +6 LT, +7 RT.
+  const uint16_t buttons = static_cast<uint16_t>((state[4] << 8) | state[5]);
+  uint32_t held = buttons;
+  if (state[6] > kTriggerHeld) held |= 1u << 16;
+  if (state[7] > kTriggerHeld) held |= 1u << 17;
+  if (open) g_blocked |= held;
+  g_blocked &= held;  // a released button reaches the game again
+  if (g_blocked == 0) return;
+  const uint16_t out = static_cast<uint16_t>(buttons & ~g_blocked);
+  state[4] = static_cast<uint8_t>(out >> 8);
+  state[5] = static_cast<uint8_t>(out & 0xFF);
+  if (g_blocked & (1u << 16)) state[6] = 0;
+  if (g_blocked & (1u << 17)) state[7] = 0;
+  if (!open && !g_logged_block) {
+    g_logged_block = true;
+    REXLOG_INFO("[ui] game dialog closed with a button held ({:#x}); kept from the game until released",
+                g_blocked);
+  }
+}
 
 void GameDialogNavDialog::OnDraw(ImGuiIO&) {
   ImGuiContext* ctx = ImGui::GetCurrentContext();
@@ -29,10 +71,12 @@ void GameDialogNavDialog::OnDraw(ImGuiIO&) {
   }
   ImGuiWindow* modal = ImGui::GetTopMostPopupModal();
   if (!modal || !modal->WasActive || !std::strstr(modal->Name, kGameDialogTag)) {
+    g_dialog_seen_ms.store(0, std::memory_order_relaxed);
     g_modal_id = 0;
     g_frames_unselected = 0;
     return;
   }
+  g_dialog_seen_ms.store(NowMs(), std::memory_order_relaxed);
   if (modal->ID != g_modal_id) {
     g_modal_id = modal->ID;
     g_frames_unselected = 0;

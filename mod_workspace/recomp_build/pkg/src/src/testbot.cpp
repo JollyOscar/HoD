@@ -27,9 +27,11 @@
 #include "mod_tiers.h"
 #include "enemy_speed.h"
 #include "boss_hud.h"
+#include "party_scale.h"
 #include "damage_meter.h"
 #include "map_ping.h"
 #include "teammates.h"
+#include "game_dialog_nav.h"
 #include "pity.h"
 #include "netplay/online.h"
 #include "netplay/sessions.h"
@@ -522,6 +524,10 @@ bool RunStep(size_t index, const Step& step) {
     TEST_LOG("dump_enemies armed {} t={}", Arg<std::string>(a, "label", ""), WallMs());
     return SleepMs(300);
   }
+  if (act == "party_scale") {
+    TEST_LOG("party_scale {}: {}", Arg<std::string>(a, "label", ""), harmony::party_scale::DescribeForTest());
+    return true;
+  }
   if (act == "boss_bar") {
     TEST_LOG("boss_bar {}: {}", Arg<std::string>(a, "label", ""), harmony::boss_hud::DescribeForTest());
     return true;
@@ -819,7 +825,14 @@ constexpr uint32_t kErrorDeviceNotConnected = 1167;
 
 REX_HOOK_RAW(sub_82765818) {
   if (!harmony::testbot::Active()) {
+    const uint32_t state_ptr = ctx.r4.u32;
     __imp__sub_82765818(ctx, base);
+    // A message box's answer stays out of the game (game_dialog_nav.h).
+    if (ctx.r3.u32 == kErrorSuccess && state_ptr) {
+      if (auto* mem = REX_KERNEL_MEMORY()) {
+        harmony::FilterPadForGameDialog(mem->TranslateVirtual<uint8_t*>(state_ptr));
+      }
+    }
     return;
   }
   using namespace harmony::testbot;

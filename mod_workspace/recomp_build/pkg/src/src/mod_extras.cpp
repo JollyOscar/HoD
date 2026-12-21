@@ -1723,6 +1723,7 @@ void SaveExtrasConfigLocked(const ExtrasState& s) {
   out << "endless_card = " << (harmony::endless::CardEnabled() ? "true" : "false") << "\n";
   out << "level_up_popup = " << (harmony::level_up::Enabled() ? "true" : "false") << "\n";
   out << "level_up_sound = " << (harmony::level_up::SoundEnabled() ? "true" : "false") << "\n";
+  out << "level_up_what = " << (harmony::level_up::WhatEnabled() ? "true" : "false") << "\n";
   out << "level_up_volume = " << harmony::level_up::SoundVolume() << "\n";
   out << "wishlist_online = " << (s.wishlist_online ? "true" : "false") << "\n";
   out << "wishlist_locked_tiers = " << (s.wishlist_locked_tiers ? "true" : "false") << "\n";
@@ -1773,6 +1774,7 @@ void LoadExtrasConfigLocked(ExtrasState& s) {
     if (auto v = tbl["teammate_arrows"].value<bool>()) harmony::teammates::SetEnabled(*v);
     if (auto v = tbl["level_up_popup"].value<bool>()) harmony::level_up::SetEnabled(*v);
     if (auto v = tbl["level_up_sound"].value<bool>()) harmony::level_up::SetSoundEnabled(*v);
+    if (auto v = tbl["level_up_what"].value<bool>()) harmony::level_up::SetWhatEnabled(*v);
     if (auto v = tbl["level_up_volume"].value<int64_t>()) harmony::level_up::SetSoundVolume(static_cast<int>(*v));
     if (auto v = tbl["loot_feed_min_rarity"].value<int64_t>()) {
       s.loot_feed_min_rarity = static_cast<int>(std::clamp<int64_t>(*v, 1, 5));
@@ -4071,7 +4073,11 @@ void OnMainLoopTick(PPCContext& ctx, uint8_t* base) {
       const auto& r = E().rush;
       const bool live = r.endless && r.active && !r.finished &&
                         (!r.is_remote_mirror || harmony::netplay::online::Connected());
-      harmony::endless::SetScaling(live ? std::max(1, r.wave) : 0, stage_ch, stage_tier, r.endless_start_tier);
+      // While a wave's stage loads (state < 11) it is not flagged yet, so stage_tier reads Normal and
+      // the first enemies were scaled for a Normal stage (x3.33 at wave 3 on a Hard start) until it
+      // settled. The wave launches on the run's loot tier, so scale for that until it is flagged.
+      const int tier = (live && !stage_loaded) ? std::clamp(r.tier_mode, 0, 3) : stage_tier;
+      harmony::endless::SetScaling(live ? std::max(1, r.wave) : 0, stage_ch, tier, r.endless_start_tier);
     }
 
     // Endless over: the summary HUD clears itself after kEndlessOverHudTime (the host tells the

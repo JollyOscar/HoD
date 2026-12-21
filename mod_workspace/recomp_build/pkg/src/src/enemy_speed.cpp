@@ -31,6 +31,7 @@
 #include "enemy_speed.h"
 #include "boss_hud.h"
 #include "endless.h"
+#include "party_scale.h"
 #include "mod_tiers.h"
 
 namespace {
@@ -371,6 +372,8 @@ REX_HOOK_RAW(sub_825BEF78) {
   REX_FUNC_PROLOGUE();
   uint32_t ea{};
   const float speed = harmony::mod_tiers::TierEnemySpeed() * harmony::endless::EnemySpeedMult();
+  harmony::party_scale::OnUpdateLoop(base);
+  const float party_boss = harmony::party_scale::BossMult();
   const bool endless_hp = harmony::endless::HpTracking();
   bool scan = false;
   if (g_scan_armed.load(std::memory_order_relaxed) > 0) scan = g_scan_armed.fetch_sub(1) > 0;
@@ -440,7 +443,15 @@ loc_825BF008:
   if (scan && Readable(base + ctx.r3.u32, 0x600)) ScanObject(base, ctx.r3.u32, ctx.r11.u32);
   if (dump && IsEnemy(base, ctx.r3.u32, ctx.r11.u32)) DumpEnemy(base, ctx.r3.u32, ctx.r11.u32, dump_seq);
   // Endless: scale this enemy's HP before anything reads it (the boss bar, the damage meter).
-  if (endless_hp && IsEnemy(base, ctx.r3.u32, ctx.r11.u32)) harmony::endless::OnEnemyUpdate(base, ctx.r3.u32);
+  // Party-size boss scaling rides the same tracking, bosses only (party_scale.h).
+  if (endless_hp && IsEnemy(base, ctx.r3.u32, ctx.r11.u32)) {
+    float extra = 1.0f;
+    if (party_boss != 1.0f) {
+      const std::string* name = CachedEnemyName(base, ctx.r3.u32);
+      if (name && harmony::party_scale::IsBoss(*name)) extra = party_boss;
+    }
+    harmony::endless::OnEnemyUpdate(base, ctx.r3.u32, extra);
+  }
   if (boss_hp && IsEnemy(base, ctx.r3.u32, ctx.r11.u32)) {
     if (const std::string* name = CachedEnemyName(base, ctx.r3.u32)) {
       harmony::boss_hud::OnEnemyUpdate(base, ctx.r3.u32, *name);
