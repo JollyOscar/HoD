@@ -359,6 +359,8 @@ void Draw(ImGuiIO& io) {
     // Closes on its own, or when the next run / stage gets going.
     if (Clock::now() - s.card_at > kCardTime || (s.run_active && !s.ending)) {
       s.card_open = false;
+      REXLOG_INFO("[mod] Endless scoreboard card closed after {} ms",
+                  std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now() - s.card_at).count());
       return;
     }
     rows = s.card_rows;
