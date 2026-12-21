@@ -234,7 +234,7 @@ void OnEnemyUpdate(uint8_t* base, uint32_t obj, const std::string& name) {
   }
   const int form = FormIndex(chapter, name);
   if (known && e.hp < prev_hp) {
-    harmony::damage_meter::OnEnemyHp(obj, prev_hp, e.hp, form >= 0);
+    harmony::damage_meter::OnEnemyHp(obj, prev_hp, e.hp, form >= 0, max_hp);
     // The boss's last form went down: the fight is over.
     if (form >= 0 && e.hp <= 0.0f && (form == 2 || !kBosses[chapter].forms[form + 1])) {
       harmony::damage_meter::OnBossDown(chapter, kBosses[chapter].name, max_hp);
