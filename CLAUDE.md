@@ -111,6 +111,11 @@ PowerShell session. First full build (extract, codegen, compile; 10-30 min, ~10 
   rescales its own enemy copies (HP +152/+156 in the `sub_825BEF78` loop, damage in the TakeDamage hook `sub_8244BF10`).
   Run ends on a failed stage (not a mod restart) or the host's End button; scoreboard card sums the MVP card + run_stats rows.
   Offline test: `g++ -std=c++20 -I mod_workspace/recomp_build/pkg/src/src mod_workspace/tools/tests/endless_core_test.cpp`.
+- `party_scale.{h,cpp}` + `party_scale_core.h` — Party-Size Boss HP (v3.2.1, host-synced `party_boss_scaling`, TIER wire v12 byte [28]):
+  Off / Light +5% / Standard +10% boss HP per extra player, on top of the game's own co-op HP scaling (vanilla +40% per extra
+  player: Ch1 Gergoth 1200 -> 1680 with 2 players, 2160 with 3). Players = filled slots of the game's 6-slot player list (same on every client); bosses = boss_hud's form list.
+  Rides the Endless HP tracking (`endless::OnEnemyUpdate(..., extra)`). Offline test `tools/tests/party_scale_core_test.cpp`; bot
+  scenario `party_scale` (`--bots 3` also logs the game's own 3-player scaling).
 - `run_stats.{h,cpp}` — stage results + `user_data/hrmod/run_stats.tsv` (one line per stage, damage dealt from the meter included).
   Each client measures only its own player (damage taken = HP lost around ModifyHP `sub_8244E268` via the character's GetHP
   vtable +660; deaths = Skeleton OPD rising edge; heals = slot-14 consumable count drop in `sub_8245B100`; boss time = the damage
@@ -138,6 +143,10 @@ PowerShell session. First full build (extract, codegen, compile; 10-30 min, ~10 
   mod converts the file again and re-fills the texture with `sub_826163F0(handle,1,1,{16384,16384,buf})` (handle captured
   from `sub_82615BE8` inside `sub_823CBD10`). `sub_82616180` releases a handle reference: never call it on its own.
   Players can also save their own palettes under a name (Skin list, `user_data/mod_saved_palettes.toml`, local only; the colours sync like any palette).
+- `level_up.{h,cpp}` — LEVEL UP pop-up + jingle for use-levelled items. Jingle order: the player's own `user_data/hrmod/level_up.*`,
+  then the bundled "What!?" clip `game/assets/data/hrmod/level_up_what.mp3` (toggle `level_up_what`, F6 > HUD), else the game's
+  `SE_SYS_LEVELUP`. The clip is Konami audio: never committed; the owner keeps it in `mod_workspace/local_assets/` (gitignored)
+  and `build_mod.py --build` copies it into the hrmod assets the release package ships.
 - `jukebox.{h,cpp}` — BGM switching + custom music (miniaudio/stb_vorbis), P2P sync/streaming. Port **47659**.
 - Modified upstream files: `graphics_menu.*` (F6 tabs), `harmonyrecomp_app.h` (hooks/hotkeys/build tag), `netplay/{lobby,netplay,sessions}.*`,
   `notice.cpp`, `saves.cpp`, `CMakeLists.txt`, `scripts/build.py` (pre-applied TU in `assets/default.xexp`).

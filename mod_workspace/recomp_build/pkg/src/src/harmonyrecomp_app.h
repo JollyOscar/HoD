@@ -112,7 +112,7 @@ class HarmonyrecompApp : public rex::ReXApp {
     harmony::rando::Init(paths.user_data_root, paths.game_data_root);
     harmony::run_stats::Init(paths.user_data_root);
     harmony::ui_layout::Init(paths.user_data_root);
-    harmony::level_up::Init(paths.user_data_root);
+    harmony::level_up::Init(paths.user_data_root, paths.game_data_root);
   }
 
   void FindGameDataRoot(rex::PathConfig& paths) {

@@ -64,8 +64,10 @@ struct Entry {
 
 std::atomic<bool> g_enabled{true};
 std::atomic<bool> g_sound{true};
+std::atomic<bool> g_what{true};
 std::atomic<int> g_volume{80};
-std::filesystem::path g_hrmod_dir;
+std::filesystem::path g_hrmod_dir;       // user_data/hrmod: the player's own level_up.* file
+std::filesystem::path g_game_hrmod_dir;  // <game data>/data/hrmod: the bundled "What!?" clip
 
 // Custom jingle: a small worker owns its own miniaudio engine (the jukebox's lives on the
 // jukebox thread), so the game thread never waits on audio.
@@ -80,13 +82,31 @@ Player g_player;
 
 constexpr const char* kSoundNames[] = {"level_up.wav", "level_up.ogg", "level_up.mp3", "level_up.flac"};
 
-std::filesystem::path FindCustomSound() {
+constexpr const char* kWhatName = "level_up_what.mp3";
+
+std::filesystem::path FindOwnSound() {
   if (g_hrmod_dir.empty()) return {};
   std::error_code ec;
   for (const char* n : kSoundNames) {
     auto p = g_hrmod_dir / n;
     if (std::filesystem::is_regular_file(p, ec)) return p;
   }
+  return {};
+}
+
+std::filesystem::path FindWhatSound() {
+  if (g_game_hrmod_dir.empty()) return {};
+  std::error_code ec;
+  auto p = g_game_hrmod_dir / kWhatName;
+  if (std::filesystem::is_regular_file(p, ec)) return p;
+  return {};
+}
+
+// The file the jingle plays: the player's own first, then the bundled clip (if on), else none
+// (= the game's own sound).
+std::filesystem::path FindCustomSound() {
+  if (auto p = FindOwnSound(); !p.empty()) return p;
+  if (g_what.load(std::memory_order_relaxed)) return FindWhatSound();
   return {};
 }
 
@@ -130,6 +150,7 @@ void PlayerLoop() {
     if (res == MA_SUCCESS) {
       snd_ok = true;
       ma_sound_start(&snd);
+      REXLOG_INFO("[mod] level-up jingle: playing {}", path.filename().string());
     } else {
       REXLOG_WARN("[mod] level-up jingle: could not play {} (code {})", path.filename().string(),
                   static_cast<int>(res));
@@ -191,8 +212,17 @@ std::deque<Entry> g_entries;
 
 }  // namespace
 
-void Init(const std::filesystem::path& user_data_root) {
+void Init(const std::filesystem::path& user_data_root, const std::filesystem::path& game_data_root) {
   g_hrmod_dir = user_data_root / "hrmod";
+  if (!game_data_root.empty()) {
+    g_game_hrmod_dir = game_data_root / "data" / "hrmod";
+  } else if (!user_data_root.empty()) {
+    g_game_hrmod_dir = user_data_root.parent_path() / "game" / "assets" / "data" / "hrmod";
+  }
+  {
+    const auto what = FindWhatSound();
+    REXLOG_INFO("[mod] level-up jingle: bundled {} {}", kWhatName, what.empty() ? "not found" : "found");
+  }
   std::lock_guard lock(g_player.mutex);
   if (!g_player.thread.joinable()) g_player.thread = std::thread(PlayerLoop);
 }
@@ -248,6 +278,8 @@ void SetEnabled(bool on) {
 
 bool SoundEnabled() { return g_sound.load(std::memory_order_relaxed); }
 void SetSoundEnabled(bool on) { g_sound.store(on, std::memory_order_relaxed); }
+bool WhatEnabled() { return g_what.load(std::memory_order_relaxed); }
+void SetWhatEnabled(bool on) { g_what.store(on, std::memory_order_relaxed); }
 int SoundVolume() { return g_volume.load(std::memory_order_relaxed); }
 void SetSoundVolume(int pct) { g_volume.store(std::clamp(pct, 0, 100), std::memory_order_relaxed); }
 
@@ -268,10 +300,23 @@ bool DrawSettings() {
     SetSoundEnabled(sound);
     changed = true;
   }
-  const auto custom = FindCustomSound();
   tip("Plays when the pop-up would (also when the pop-up is hidden).\n"
       "Put your own sound in user_data/hrmod/ as level_up.wav, .ogg, .mp3 or .flac to use it;\n"
-      "otherwise the game's own level-up sound plays at your game SFX volume.");
+      "otherwise the \"What!?\" clip plays (if ticked below), else the game's own level-up sound\n"
+      "at your game SFX volume.");
+  const bool have_what = !FindWhatSound().empty();
+  if (have_what) {
+    ImGui::BeginDisabled(!sound);
+    bool what = WhatEnabled();
+    if (ImGui::Checkbox("\"What!?\" jingle##hud", &what)) {
+      SetWhatEnabled(what);
+      changed = true;
+    }
+    tip("Alucard's \"What!?\" from Symphony of the Night as the level-up jingle.\n"
+        "Untick for the game's own level-up sound. Your own level_up file wins over both.");
+    ImGui::EndDisabled();
+  }
+  const auto custom = FindCustomSound();
   if (!custom.empty()) {
     ImGui::SameLine();
     ImGui::TextDisabled("(%s)", custom.filename().string().c_str());

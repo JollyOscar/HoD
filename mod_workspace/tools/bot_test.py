@@ -55,9 +55,9 @@ Script steps (TOML [[step]] tables, `do = "<action>"`), see src/testbot.cpp:
   kill_boss                                    force this client's boss chest out of idle
   warp_boss_chest [dx dy state timeout_ms]     warp to the boss chest once it settled (state>=5)
   hp delta | tier n | return_lobby | restart_stage | follow path
-  sell_extras [keep=2 seed=true gold]          Sell Extras (F12 in the shop): runs on the next frame of
-                                               an open Buy/Sell item list (seed: first give 9 of a few
-                                               items, gold: then set gold to this)
+  sell_extras [keep=2 seed=true gold]          Sell Extras (F12 on a prep screen): runs on the next
+                                               Single Player prep / lobby frame (seed: first give 9 of a few items, gold:
+                                               then set gold to this)
   boss_bar [label]                             log the boss HP bar state (tracked boss, HP, visible)
   fight_boss [timeout_ms until=hurt|next_form|form|dead form=N]  attack the tracked enemy until the
                                                bar's boss is hurt / at form N
@@ -1591,6 +1591,78 @@ def boss_hp_bar_check(logs: dict[str, str], args: argparse.Namespace) -> list[tu
     return results
 
 
+def party_scale_steps(i: int, role: str, args: argparse.Namespace) -> list[dict]:
+    """Party-size boss scaling: only the host sets Standard (+10% boss HP per extra player); the
+    host starts Ch1 Normal, every bot logs its player count and multiplier, then the boss's HP next
+    to it and after a few hits."""
+    steps = into_room(role, args.bots)
+    if role == "host":
+        steps += [{"do": "wait", "ms": 2000},
+                  {"do": "launch", "chapter": 1, "hard": False}]
+    steps += [{"do": "wait_for", "state": "chapter", "n": 1, "timeout_ms": 360000},
+              {"do": "wait_for", "state": "player", "timeout_ms": 120000},
+              {"do": "track_enemy", "name": BOSS_CODE[1]},
+              {"do": "wait", "ms": 3000},
+              {"do": "sync", "name": "in", "timeout_ms": 120000},
+              {"do": "party_scale", "label": "in"},
+              {"do": "warp_boss", "chapter": 1},
+              {"do": "wait", "ms": 5000},
+              {"do": "sync", "name": "room", "timeout_ms": 120000},
+              {"do": "party_scale", "label": "room"},
+              {"do": "boss_bar", "label": "near"},
+              {"do": "fight_boss", "timeout_ms": 60000}]
+    steps += boss_attack_round(2)
+    steps += [{"do": "wait", "ms": 500},
+              {"do": "boss_bar", "label": "hit"},
+              {"do": "sync", "name": "end", "timeout_ms": 120000},
+              {"do": "state"}]
+    return steps
+
+
+PARTY_SCALE = re.compile(r"\[test\] party_scale (\w+): mode=(\d+) players=(\d+) chapter=(\d+) mult=([\d.]+)")
+PARTY_SCALED = re.compile(r"\[test\] endless scaled enemy \S+: (\d+)/(\d+) \(base max (\d+), x([\d.]+), party x([\d.]+)\)")
+GERGOTH_RECORD_HP = 1200  # EnemyParam.dat fafni (vanilla data reference)
+
+
+def party_scale_check(logs: dict[str, str], args: argparse.Namespace) -> list[tuple[bool, str]]:
+    results = []
+    n = args.bots
+    want_mult = 1.0 + 0.10 * (n - 1)
+    maxes = {}
+    for name, text in logs.items():
+        rows = {m.group(1): m for m in PARTY_SCALE.finditer(text)}
+        room = rows.get("room")
+        if not room:
+            results.append((False, f"{name}: party_scale line missing"))
+            continue
+        mode, players, mult = int(room.group(2)), int(room.group(3)), float(room.group(5))
+        results.append((mode == 2, f"{name}: setting {mode}; want 2 (Standard, the host's: guests have it off locally)"))
+        results.append((players == n, f"{name}: {players} player(s) counted in the stage; want {n}"))
+        results.append((abs(mult - want_mult) < 1e-3, f"{name}: boss multiplier x{mult:.3f}; want x{want_mult:.3f}"))
+        scaled = [m for m in PARTY_SCALED.finditer(text) if abs(float(m.group(5)) - 1.0) > 1e-6]
+        if not scaled:
+            results.append((False, f"{name}: no boss was scaled"))
+            continue
+        base = int(scaled[0].group(3))
+        results.append((True, f"{name}: info: the game's own boss max HP with {n} players = {base} "
+                              f"(record {GERGOTH_RECORD_HP}, x{base / GERGOTH_RECORD_HP:.3f} vanilla co-op scaling)"))
+        bars = {m.group(1): m for m in BAR_FAFNI.finditer(text)}
+        near, hit = bars.get("near"), bars.get("hit")
+        if not near or not hit:
+            results.append((False, f"{name}: boss_bar lines missing"))
+            continue
+        mx = int(near.group(3))
+        want = round(base * want_mult)
+        results.append((abs(mx - want) <= 1, f"{name}: boss max HP next to it {mx}; want {want} ({base} x{want_mult:.2f})"))
+        hp_hit, mx_hit = int(hit.group(2)), int(hit.group(3))
+        results.append((0 <= hp_hit < mx_hit and mx_hit == mx,
+                        f"{name}: after hits {hp_hit}/{mx_hit}; want below max, max unchanged"))
+        maxes[name] = mx
+    results.append((len(set(maxes.values())) == 1 and len(maxes) == n,
+                    f"boss max HP per bot {maxes}; want the same on all {n}"))
+    return results
+
+
 def warp_spots_steps(i: int, role: str, args: argparse.Namespace) -> list[dict]:
     """For each chapter in --chapters, the host starts it, then boss-warps the party inside the
     arena and to the spot outside the door (the F3 / Boss Rush warp; guests get it as the host's
@@ -1788,34 +1860,17 @@ def mvp_card_check(logs: dict[str, str], args: argparse.Namespace) -> list[tuple
     return results
 
 
-# Main menu -> Shop (Buy / Sell / Exit Shop). Calibrated 2026-12-20 with screenshots:
-#   Single Player menu: the Shop is the 4th entry. Buy and Sell first show a Catalog
-#   (Item / Weapons / Head / ...); the item list opens after picking a category.
-MENU_SHOP = [
-    {"do": "press", "button": "A", "gap_ms": 2500},                  # Single Player
-    {"do": "press", "button": "Down", "count": 3, "gap_ms": 500},    # -> Shop
-    {"do": "press", "button": "A", "gap_ms": 2500},
-    {"do": "wait_for", "state": "shop", "timeout_ms": 10000},
-]
-
-
 def sell_extras_steps(i: int, role: str, args: argparse.Namespace) -> list[dict]:
-    """One bot opens the Shop from the main menu. In the Buy > Item list it runs Sell Extras on
-    a seeded inventory, then again with nothing left to sell; then it backs out to Sell > Weapons
-    and sells once more, seeded, with gold 10,000 G under the cap."""
-    return BOOT + MENU_SHOP + [
-        {"do": "press", "button": "A", "gap_ms": 2500},                  # Buy -> Catalog
-        {"do": "press", "button": "A", "gap_ms": 2500},                  # Item list
+    """One bot opens Single Player (the Make preparations screen) and runs Sell Extras on a
+    seeded inventory, then again with nothing left to sell, then once more seeded with gold
+    10,000 G under the cap."""
+    return BOOT + [
+        {"do": "press", "button": "A", "gap_ms": 3500},                  # Single Player
+        {"do": "wait_for", "state": "sell_menu", "timeout_ms": 10000},
         {"do": "sell_extras", "keep": 2, "seed": True},
         {"do": "wait", "ms": 1000},
         {"do": "sell_extras", "keep": 2, "seed": False},
         {"do": "wait", "ms": 1000},
-        {"do": "press", "button": "B", "gap_ms": 1500},
-        {"do": "press", "button": "B", "gap_ms": 1500},                  # back on the Shop menu
-        {"do": "press", "button": "Down", "gap_ms": 800},                # -> Sell
-        {"do": "press", "button": "A", "gap_ms": 2500},
-        {"do": "press", "button": "Down", "gap_ms": 800},                # -> Weapons
-        {"do": "press", "button": "A", "gap_ms": 2500},
         {"do": "sell_extras", "keep": 2, "seed": True, "gold": SELL_CAP - 10000},
         {"do": "state"}]
 
@@ -1849,9 +1904,8 @@ def sell_extras_check(logs: dict[str, str], args: argparse.Namespace) -> list[tu
             results.append((ok, f"{name}: {labels[k]}: {changed} item(s) changed, {bad} bad, {left} "
                                 f"left over keep, gold {g0} -> {g1} (expected {want}), {lost} G lost, "
                                 f"capped={capped}"))
-        screens = re.findall(r"\[extras\] Sell Extras: sold \d+ item\(s\).*?, (Buy|Sell) screen", text)
-        results.append((screens == ["Buy", "Buy", "Sell"],
-                        f"{name}: sales ran on the {', '.join(screens) or 'no'} screen(s), want Buy, Buy, Sell"))
+        where = re.findall(r"\[extras\] Sell Extras: sold \d+ item\(s\).*?, keep \d+, (prep screen)", text)
+        results.append((len(where) == 3, f"{name}: {len(where)} sale(s) ran on the prep screen, want 3"))
         protected = {g for g, t, _ in seeds if t not in ("3", "4")}
         touched = [g for g in protected if re.search(rf"\[test\] sell changed gid {g} ", text)]
         results.append((not touched, f"{name}: protected seeded items changed: {touched or 'none'}"))
@@ -2129,6 +2183,11 @@ def palette_tables(role: str, args: argparse.Namespace) -> str:
     if role == "host":
         return "[palette.c1]\ntheme_id = 0\ntarget_slot = -1\noverride_mask = 0\n"
     colours = [0, 0, 0, 2, 2, 2] + [4, 31, 6] * 14
+    if getattr(args, "pal_skin", "") == "yuki":
+        # The Yuki Terumi skin (mod_extras.cpp kSkinPresets): entry 0 carries the hair fx (1 =
+        # skin_fx::kSomaGreenHair), so teammates retouch Soma's sheets as they load.
+        colours = [1, 0, 0, 3, 3, 3, 31, 25, 8, 29, 19, 4, 23, 13, 2, 11, 10, 10, 8, 7, 8, 5, 5, 6,
+                   3, 3, 4, 30, 27, 24, 9, 6, 3, 7, 16, 5, 14, 25, 9, 22, 17, 15, 6, 4, 2, 7, 7, 8]
     return ("[palette.c1]\ntheme_id = 12\n"
             f"target_slot = {getattr(args, 'pal_slot', -1)}\nhue_deg = 0\nsat_pct = 100\n"
             "bri_pct = 100\ntint_r = 255\ntint_g = 255\ntint_b = 255\ntint_pct = 0\n"
@@ -2178,6 +2237,11 @@ def palette_sync_check(logs: dict[str, str], args: argparse.Namespace) -> list[t
         tex = re.search(r"\[extras\] palette: refreshed Soma Cruz's colour texture", rest)
         results.append((bool(tex), f"{host}: re-filled Soma's colour texture "
                                    f"({'yes' if tex else 'no'})"))
+        if getattr(args, "pal_skin", "") == "yuki":
+            # The host wears no skin: a retouch after the guest's palette came is the guest's hair.
+            hair = re.search(r"\[extras\] skin: retouched a Soma Cruz sprite sheet \(fx 1\)", rest)
+            results.append((bool(hair), f"{host}: retouched Soma's sheets for {guest}'s Yuki Terumi "
+                                        f"hair ({'yes' if hair else 'NO: no sheet was read after it arrived'})"))
     for name, text in logs.items():
         made = "palette: Soma Cruz colour texture" in text
         results.append((made, f"{name}: found Soma's colour texture at boot ({'yes' if made else 'no'})"))
@@ -2385,7 +2449,7 @@ SCENARIOS = {
         extras_settings={"boss_hp_bar": True, "mvp_card": True, "damage_share": True, "endless_card": True,
                          "rush_auto_warp": False, "rush_auto_advance": True}),
     "sell_extras": Scenario(
-        "sell_extras", "1 bot in the main-menu Shop (Buy, then Sell list): seeds 9 of a weapon and armor and of protected consumable/"
+        "sell_extras", "1 bot on the Single Player prep screen: seeds 9 of a weapon and armor and of protected consumable/"
                        "magic/subweapon/martial art items, runs Sell Extras (keep 2) twice; checks only "
                        "sellable items dropped to 2, protected ones untouched, gold = shop price / 4",
         1, sell_extras_steps, sell_extras_check, timeout_s=300),
@@ -2412,6 +2476,15 @@ SCENARIOS = {
         2, warp_spots_steps, warp_spots_check,
         mod_settings={"god_mode": True, "selected_tier": 0, "free_play_unlock_all": True},
         timeout_s=3600),
+    "party_scale": Scenario(
+        "party_scale", "v3.2.1: only the host sets Party-Size Boss HP to Standard; every bot in Ch1 "
+                       "counts the party, and the boss's max HP is the game's own x(1 + 0.1 per extra "
+                       "player) on every bot (also logs the game's own co-op HP scaling; try --bots 3)",
+        2, party_scale_steps, party_scale_check,
+        mod_settings={"god_mode": True, "selected_tier": 0, "free_play_unlock_all": True,
+                      "party_boss_scaling": 0},
+        host_mod_settings={"party_boss_scaling": 2},
+        extras_settings={"boss_hp_bar": True}),
     "teammates": Scenario(
         "teammates", "v3.2: 2 bots in Ch1, the guest warps far away; checks each bot's teammate "
                      "locator (distance vs the real gap, arrow only when far, DOWN for the guest's "
@@ -2720,6 +2793,9 @@ def main() -> int:
         p.add_argument("--rush-chapter", type=int, default=1)
         p.add_argument("--pal-slot", type=int, choices=range(-1, 8), default=-1,
                        help="palette_sync: pin the guests' green palette to this outfit colour (0..7, -1 = worn)")
+        p.add_argument("--pal-skin", choices=["", "yuki"], default="",
+                       help="palette_sync: guests wear the Yuki Terumi skin (green hair sheet fx) "
+                            "instead of the plain green palette")
         p.add_argument("--pal-scan", action="store_true",
                        help="palette_sync: log where guest memory holds Soma's palettes (dev, ~40 s)")
         p.add_argument("--chapters", default="1-11",

@@ -46,3 +46,6 @@ mod_workspace/re_dump/
 /bots/
 /bots-*/
 mod_workspace/tools/re/probe_logs/
+
+# Owner-only audio that ships in the release package but never in git (e.g. level_up_what.mp3)
+/mod_workspace/local_assets/
