@@ -39,6 +39,7 @@ set(HARMONYRECOMP_SOURCES
     src/pity.cpp
     src/enemy_speed.cpp
     src/randomizer.cpp
+    src/custom_gear_gfx.cpp
     src/mod_extras.cpp
     src/run_stats.cpp
     src/ui_layout.cpp
