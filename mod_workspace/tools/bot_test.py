@@ -1592,7 +1592,7 @@ def boss_hp_bar_check(logs: dict[str, str], args: argparse.Namespace) -> list[tu
 
 
 def party_scale_steps(i: int, role: str, args: argparse.Namespace) -> list[dict]:
-    """Party-size boss scaling: only the host sets Standard (+20% boss HP per extra player); the
+    """Party-size boss scaling: only the host sets Standard (+10% boss HP per extra player); the
     host starts Ch1 Normal, every bot logs its player count and multiplier, then the boss's HP next
     to it and after a few hits."""
     steps = into_room(role, args.bots)
@@ -1627,7 +1627,7 @@ GERGOTH_RECORD_HP = 1200  # EnemyParam.dat fafni (vanilla data reference)
 def party_scale_check(logs: dict[str, str], args: argparse.Namespace) -> list[tuple[bool, str]]:
     results = []
     n = args.bots
-    want_mult = 1.0 + 0.20 * (n - 1)
+    want_mult = 1.0 + 0.10 * (n - 1)
     maxes = {}
     for name, text in logs.items():
         rows = {m.group(1): m for m in PARTY_SCALE.finditer(text)}
@@ -2486,7 +2486,7 @@ SCENARIOS = {
         timeout_s=3600),
     "party_scale": Scenario(
         "party_scale", "v3.2.1: only the host sets Party-Size Boss HP to Standard; every bot in Ch1 "
-                       "counts the party, and the boss's max HP is the game's own x(1 + 0.2 per extra "
+                       "counts the party, and the boss's max HP is the game's own x(1 + 0.1 per extra "
                        "player) on every bot (also logs the game's own co-op HP scaling; try --bots 3)",
         2, party_scale_steps, party_scale_check,
         mod_settings={"god_mode": True, "selected_tier": 0, "free_play_unlock_all": True,

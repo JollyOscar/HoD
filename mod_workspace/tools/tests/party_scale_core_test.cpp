@@ -17,12 +17,12 @@ int main() {
   for (int n = 0; n <= 8; ++n) Check(Near(BossHpMult(0, n), 1.0f), "Off is x1 at every party size");
   Check(Near(BossHpMult(1, 1), 1.0f) && Near(BossHpMult(2, 1), 1.0f), "solo is never scaled");
   Check(Near(BossHpMult(1, 0), 1.0f), "0 players (loading) counts as solo");
-  Check(Near(BossHpMult(1, 2), 1.1f) && Near(BossHpMult(1, 4), 1.3f) && Near(BossHpMult(1, 6), 1.5f),
-        "Light: 2p x1.1, 4p x1.3, 6p x1.5");
-  Check(Near(BossHpMult(2, 2), 1.2f) && Near(BossHpMult(2, 3), 1.4f) && Near(BossHpMult(2, 6), 2.0f),
-        "Standard: 2p x1.2, 3p x1.4, 6p x2.0");
-  Check(Near(BossHpMult(2, 9), 2.0f), "more than 6 players is capped at 6");
-  Check(Near(BossHpMult(7, 2), 1.2f) && Near(BossHpMult(-1, 4), 1.0f), "modes are clamped");
+  Check(Near(BossHpMult(1, 2), 1.05f) && Near(BossHpMult(1, 4), 1.15f) && Near(BossHpMult(1, 6), 1.25f),
+        "Light: 2p x1.05, 4p x1.15, 6p x1.25");
+  Check(Near(BossHpMult(2, 2), 1.1f) && Near(BossHpMult(2, 3), 1.2f) && Near(BossHpMult(2, 6), 1.5f),
+        "Standard: 2p x1.1, 3p x1.2, 6p x1.5");
+  Check(Near(BossHpMult(2, 9), 1.5f), "more than 6 players is capped at 6");
+  Check(Near(BossHpMult(7, 2), 1.1f) && Near(BossHpMult(-1, 4), 1.0f), "modes are clamped");
   // Gentle: a bigger party always beats the boss faster (time ~ mult / players keeps falling).
   for (int m = 0; m < kModeCount; ++m) {
     bool faster = true;

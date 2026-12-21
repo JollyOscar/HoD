@@ -112,8 +112,8 @@ PowerShell session. First full build (extract, codegen, compile; 10-30 min, ~10 
   Run ends on a failed stage (not a mod restart) or the host's End button; scoreboard card sums the MVP card + run_stats rows.
   Offline test: `g++ -std=c++20 -I mod_workspace/recomp_build/pkg/src/src mod_workspace/tools/tests/endless_core_test.cpp`.
 - `party_scale.{h,cpp}` + `party_scale_core.h` — Party-Size Boss HP (v3.2.1, host-synced `party_boss_scaling`, TIER wire v12 byte [28]):
-  Off / Light +10% / Standard +20% boss HP per extra player, on top of the game's own co-op HP scaling (Ch1 Gergoth 1200 -> 1680 with
-  2 players in vanilla). Players = filled slots of the game's 6-slot player list (same on every client); bosses = boss_hud's form list.
+  Off / Light +5% / Standard +10% boss HP per extra player, on top of the game's own co-op HP scaling (vanilla +40% per extra
+  player: Ch1 Gergoth 1200 -> 1680 with 2 players, 2160 with 3). Players = filled slots of the game's 6-slot player list (same on every client); bosses = boss_hud's form list.
   Rides the Endless HP tracking (`endless::OnEnemyUpdate(..., extra)`). Offline test `tools/tests/party_scale_core_test.cpp`; bot
   scenario `party_scale` (`--bots 3` also logs the game's own 3-player scaling).
 - `run_stats.{h,cpp}` — stage results + `user_data/hrmod/run_stats.tsv` (one line per stage, damage dealt from the meter included).

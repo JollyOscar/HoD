@@ -2759,11 +2759,11 @@ void ModTierTab::Draw() {
       if (ImGui::IsItemHovered()) {
         ImGui::SetTooltip(
             "Gives bosses a little more HP per extra player in the stage, on top of the game's own\n"
-            "co-op HP boost, so a full party doesn't melt them. Bosses only (every form); regular\n"
+            "co-op boost (+40%% per extra player), so a full party doesn't melt them. Bosses only (every form); regular\n"
             "enemies and boss damage stay as they are. Solo is never affected.\n"
             "  Off (Vanilla) [Default]\n"
-            "  Light: +10%% per extra player (2p x1.10, 4p x1.30, 6p x1.50)\n"
-            "  Standard: +20%% per extra player (2p x1.20, 4p x1.60, 6p x2.00)\n"
+            "  Light: +5%% per extra player (2p x1.05, 4p x1.15, 6p x1.25)\n"
+            "  Standard: +10%% per extra player (2p x1.10, 4p x1.30, 6p x1.50)\n"
             "Even on Standard every extra player still makes the fight shorter. Host-synced.");
       }
       {
