@@ -35,9 +35,12 @@ void ToggleRepeatHotkey();       // Repeat song on/off (off = the next song play
 void ToggleMiniPlayerHotkey();   // mini player off <-> last mode
 
 // Mini music player overlay (id "##hrmod_music_player", movable through ui_layout). Drawn every
-// frame by the extras HUD dialog. Display only in game; its buttons work while F6 is open.
+// frame by the extras HUD dialog. Its buttons take mouse clicks (not while the layout is unlocked).
 void DrawMiniPlayer(ImGuiIO& io);
 void SetMenuOpen(bool open);  // F6 settings window opened/closed
+// Numpad +: keyboard/mouse mode hands the mouse to the player (the game gets no keyboard/mouse
+// input meanwhile; the app owns the dialog that does that). Shows the player and a hint.
+void SetMouseMode(bool on);
 // F6 > HUD: the "Mini music player" mode combo. True when changed.
 bool DrawMiniPlayerSettings();
 

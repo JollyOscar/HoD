@@ -481,7 +481,8 @@ struct State {
   bool navigating_back = false;     // Prev is replaying history: don't push it again
   std::deque<int> custom_history;   // previously played local song indices (Prev in shuffle)
   SteadyClock::time_point poked_at{};  // last song change / transport action (pop-up mode)
-  std::atomic<bool> menu_open{false};  // F6 open: the mini player takes clicks
+  std::atomic<bool> menu_open{false};   // F6 open: the mini player always shows
+  std::atomic<bool> mouse_mode{false};  // Numpad +: the mouse is handed to the mini player
 
   // RNG for shuffle & action IDs
   std::mt19937_64 rng{std::random_device{}()};
@@ -1239,6 +1240,13 @@ void AudioWorkerMain() {
             float cur = 0.0f;
             ma_sound_get_cursor_in_seconds(&snd, &cur);
             std::lock_guard lock(S().mutex);
+            // A song that is not set to repeat stops for good once it reaches its end; seeking it
+            // back (dragging the time bar to the end and back) left it silent while the player
+            // still said PLAYING. Start it again unless it is meant to be paused.
+            if (loaded_gen == S().play_gen && S().custom_playing && !S().custom_paused &&
+                ma_sound_is_playing(&snd) == MA_FALSE) {
+              ma_sound_start(&snd);
+            }
             if (cmd.play_gen == 0 || loaded_gen == S().play_gen) {
               S().cached_cursor_sec = std::isfinite(cur) ? cur : cmd.float_arg;
               S().cached_cursor_at = SteadyClock::now();
@@ -3360,7 +3368,9 @@ bool ToastsWantedLocked(const State& s) {
 
 void SeekCustomLocked(State& s, float sec) {
   if (!s.ma_sound_loaded) return;
-  if (s.cached_length_sec > 0.1f) sec = std::clamp(sec, 0.0f, s.cached_length_sec);
+  // Never exactly at the end: the worker wraps the length to 0:00, and a song's last frame ends it.
+  if (s.cached_length_sec > 1.0f) sec = std::clamp(sec, 0.0f, s.cached_length_sec - 0.5f);
+  sec = std::max(sec, 0.0f);
   s.cached_cursor_sec = sec;
   s.cached_cursor_at = SteadyClock::now();
   AudioCmd cmd;
@@ -3499,10 +3509,11 @@ bool DrawMiniPlayerSettingsLocked(State& s, const char* id_suffix) {
   if (ImGui::IsItemHovered()) {
     ImGui::SetTooltip(
         "A small now-playing box: song, time, shuffle / repeat / volume.\n"
-        "While F6 is open its buttons can be clicked; in game use the keys:\n"
+        "Click its buttons with the mouse (keyboard/mouse players: Numpad + hands the mouse\n"
+        "to the player and back, or open F6). Keys:\n"
         "  Numpad 5 play/pause, Numpad 4 / 6 previous / next (F10 next too),\n"
         "  Numpad 8 / 2 volume up / down, Numpad 7 shuffle, Numpad 9 repeat song,\n"
-        "  Numpad 0 show / hide this box.\n"
+        "  Numpad 0 show / hide this box, Numpad + mouse to the player.\n"
         "Keys can be changed in harmonyrecomp.toml (bind_music_*). Move or resize it with\n"
         "F6 > HUD > Unlock layout. Only on your screen.");
   }
@@ -3666,6 +3677,12 @@ void ToggleMiniPlayerHotkey() {
 
 void SetMenuOpen(bool open) { S().menu_open.store(open, std::memory_order_relaxed); }
 
+void SetMouseMode(bool on) {
+  S().mouse_mode.store(on, std::memory_order_relaxed);
+  std::lock_guard lock(S().mutex);
+  S().poked_at = SteadyClock::now();
+}
+
 bool DrawMiniPlayerSettings() {
   std::lock_guard lock(S().mutex);
   return DrawMiniPlayerSettingsLocked(S(), "_hud");
@@ -3757,7 +3774,8 @@ void DrawMiniPlayer(ImGuiIO& io) {
     if (!S().initialized) return;
     m = TakeMiniSnapshotLocked(S());
   }
-  const bool menu_open = S().menu_open.load(std::memory_order_relaxed);
+  const bool menu_open = S().menu_open.load(std::memory_order_relaxed) ||
+                         S().mouse_mode.load(std::memory_order_relaxed);
   const auto mode = static_cast<MiniPlayerMode>(std::clamp(m.mode, 0, 3));
   const bool poked = m.since_poke < kMiniPopUpSec + kMiniFadeSec;
   float alpha = 1.0f;
@@ -3777,9 +3795,11 @@ void DrawMiniPlayer(ImGuiIO& io) {
       break;
   }
 
-  // Clickable only while F6 is open (in game the mouse buttons are game buttons), and not while
-  // the layout editor owns the mouse for dragging.
-  const bool interactive = menu_open && !harmony::ui_layout::Editing();
+  // Always clickable (a controller player's mouse is free; in keyboard/mouse mode the game holds
+  // the mouse until F6 is open or Numpad + hands it to the player), except while the layout
+  // editor owns the mouse for dragging.
+  const bool mouse_mode = S().mouse_mode.load(std::memory_order_relaxed);
+  const bool interactive = !harmony::ui_layout::Editing();
   ImGuiWindowFlags flags = ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoSavedSettings |
                            ImGuiWindowFlags_NoFocusOnAppearing | ImGuiWindowFlags_NoNav |
                            ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoMove;
@@ -3808,11 +3828,22 @@ void DrawMiniPlayer(ImGuiIO& io) {
     if (m.custom && m.len > 0.1f) {
       const std::string overlay = FormatTimeSec(m.pos) + " / " + FormatTimeSec(m.len);
       if (interactive) {
-        float seek = m.pos;
+        // The song only jumps when the bar is let go: no burst of seeks (and lobby sync packets)
+        // while dragging.
+        static bool dragging = false;
+        static float drag_pos = 0.0f;
+        float seek = dragging ? drag_pos : m.pos;
+        const std::string shown =
+            dragging ? FormatTimeSec(seek) + " / " + FormatTimeSec(m.len) : overlay;
         ImGui::SetNextItemWidth(width);
-        if (ImGui::SliderFloat("##mini_seek", &seek, 0.0f, m.len, overlay.c_str())) {
+        ImGui::SliderFloat("##mini_seek", &seek, 0.0f, m.len, shown.c_str());
+        if (ImGui::IsItemActive()) {
+          dragging = true;
+          drag_pos = seek;
+        } else if (dragging) {
+          dragging = false;
           action = MiniAction::kSeek;
-          action_value = seek;
+          action_value = drag_pos;
         }
       } else {
         ImGui::PushStyleColor(ImGuiCol_PlotHistogram, ImVec4(0.40f, 0.80f, 0.55f, 0.90f));
@@ -3836,6 +3867,9 @@ void DrawMiniPlayer(ImGuiIO& io) {
     ImGui::SameLine();
     ImGui::TextColored(ImVec4(0.85f, 0.85f, 0.90f, 1.0f), "Vol %d%%", m.volume);
     if (!m.sync.empty()) ImGui::TextDisabled("%s", m.sync.c_str());
+    if (mouse_mode) {
+      ImGui::TextColored(ImVec4(1.0f, 0.80f, 0.35f, 1.0f), "Mouse on the player (Numpad + gives it back)");
+    }
 
     if (interactive) {
       if (ImGui::SmallButton("|<##mini")) action = MiniAction::kPrev;
