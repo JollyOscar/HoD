@@ -37,7 +37,8 @@ HAIR_SPLITS = {
                         other_to={10: 9, 8: 7}, piece_px=0, piece_score=0, small_fig=100, extra_dx=20, extra_dy=3),
 }
 # Hand-mapped hair (skin_fx.h kHairRects): fx name -> [(FNV-1a of the vanilla sheet's 16384 pixel
-# indices, x0, y0, x1, y1)]. Hair-source pixels inside a rect are hair, on top of the anchor rule.
+# indices, x0, y0, x1, y1[, False])]. Hair-source pixels inside a rect are hair, on top of the anchor
+# rule; a rect ending in False is never hair (it wins over every other rule).
 # Only Shanoa's swept-hair slashes need it: a raised hand or the blade is her topmost face-coloured
 # piece, the hair streams 20-30 px from her face, or a frame is drawn touching the one above.
 HAIR_RECTS = {
@@ -56,13 +57,27 @@ HAIR_RECTS = {
         (0x44F043E91CEA8D70, 100, 116, 127, 127),
         (0x44F043E91CEA8D70, 64, 3, 76, 17), (0x44F043E91CEA8D70, 103, 2, 116, 16),
         (0x44F043E91CEA8D70, 68, 39, 71, 41), (0x44F043E91CEA8D70, 106, 43, 109, 45),
+        # f_rplay0d: the top row of a frame's hair (drawn touching the feet above it); in the unused
+        # lower half (no frame of p_rplay.opd draws rows 64-100) two loose strands, and the lying-down
+        # frame whose legs the anchor rule took for hair
+        (0x44F043E91CEA8D70, 95, 33, 100, 33), (0x44F043E91CEA8D70, 70, 71, 70, 72),
+        (0x44F043E91CEA8D70, 95, 75, 95, 78), (0x44F043E91CEA8D70, 44, 83, 75, 95, False),
         # f_rplay10: two head pieces at the bottom edge (arms raised)
         (0xFD01FDAF8CD4E643, 86, 110, 96, 124), (0xFD01FDAF8CD4E643, 104, 110, 127, 124),
+        # f_rplay10: the first frame's hair below the anchor's reach (the mass falling down her back, the
+        # inner loop's strand down her spine, the outer loops), two swept tips
+        (0xFD01FDAF8CD4E643, 10, 21, 18, 29), (0xFD01FDAF8CD4E643, 26, 21, 27, 23),
+        (0xFD01FDAF8CD4E643, 21, 24, 24, 29), (0xFD01FDAF8CD4E643, 31, 21, 32, 26),
+        (0xFD01FDAF8CD4E643, 86, 12, 86, 12), (0xFD01FDAF8CD4E643, 124, 7, 124, 7),
         # f_rplay12: hair swept straight up (under the feet of the frame above), a front-facing frame
         # under hair, two arms-up frames with the hair hanging beside the face
         (0xF5A9D4E01F6A3DFC, 40, 40, 60, 63), (0xF5A9D4E01F6A3DFC, 60, 63, 65, 65),
         (0xF5A9D4E01F6A3DFC, 80, 40, 98, 56), (0xF5A9D4E01F6A3DFC, 80, 57, 87, 59),
         (0xF5A9D4E01F6A3DFC, 44, 86, 69, 102), (0xF5A9D4E01F6A3DFC, 78, 86, 101, 102),
+        # f_rplay12: a swept tip, a strand beside a face down to the neck, the hair over the shoulder of
+        # the front-facing standing frame, the top of a frame's hair (under the feet of the one above)
+        (0xF5A9D4E01F6A3DFC, 23, 1, 24, 1), (0xF5A9D4E01F6A3DFC, 88, 22, 91, 23),
+        (0xF5A9D4E01F6A3DFC, 109, 57, 117, 61), (0xF5A9D4E01F6A3DFC, 8, 85, 20, 88),
     ],
 }
 FX = {"soma-green-hair": (1, DIO_GREEN), **{k: (v["cid"], None) for k, v in HAIR_SPLITS.items()}}
@@ -249,11 +264,14 @@ def hair_split_mask(idx, h):
                 back.add(f)
     mask = [0] * (DIM * DIM)
     sheet = fnv1a(bytes(idx))
-    rects = [r[1:] for r in HAIR_RECTS.get(h.get("name"), []) if r[0] == sheet]
+    rects = [r[1:5] for r in HAIR_RECTS.get(h.get("name"), []) if r[0] == sheet and r[5:] != (False,)]
+    no_hair = [r[1:5] for r in HAIR_RECTS.get(h.get("name"), []) if r[0] == sheet and r[5:] == (False,)]
     for i, v in enumerate(idx):
         if v not in h["src"]:
             continue
         if base is not None and base[i] != 1:
+            continue
+        if any(x0 <= i % DIM <= x1 and y0 <= i // DIM <= y1 for x0, y0, x1, y1 in no_hair):
             continue
         if fig_any[i] in back or any(x0 <= i % DIM <= x1 and y0 <= i // DIM <= y1 for x0, y0, x1, y1 in rects):
             mask[i] = 1
