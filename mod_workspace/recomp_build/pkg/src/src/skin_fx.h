@@ -99,6 +99,49 @@ constexpr HairSplit kHairSplits[] = {
      {10, 8, 0}, {11, 12, 0}},
 };
 
+// Hand-mapped hair, on top of the anchor rule: hair_src pixels inside a rect are hair, on the one
+// vanilla sheet whose 16384 pixel indices hash (FNV-1a 64) to `sheet` (any other sheet is untouched).
+// Only Shanoa's swept-hair slashes (f_rplay0a/0d/10/12) need it: a raised hand or the blade is her
+// topmost face-coloured piece, the hair streams 20-30 px from her face, or a frame is drawn touching
+// the one above. Same list as HAIR_RECTS in tools/skin_sheet_fx.py.
+struct HairRect {
+  int fx;
+  uint64_t sheet;
+  int x0, y0, x1, y1;  // inclusive
+};
+constexpr HairRect kHairRects[] = {
+    // f_rplay0a
+    {kShanoaHair, 0x9D214E260C4CA4BEull, 4, 5, 30, 21},
+    {kShanoaHair, 0x9D214E260C4CA4BEull, 21, 48, 47, 61},
+    {kShanoaHair, 0x9D214E260C4CA4BEull, 35, 62, 41, 64},
+    {kShanoaHair, 0x9D214E260C4CA4BEull, 100, 116, 127, 127},
+    {kShanoaHair, 0x9D214E260C4CA4BEull, 64, 3, 76, 17},
+    {kShanoaHair, 0x9D214E260C4CA4BEull, 103, 2, 116, 16},
+    {kShanoaHair, 0x9D214E260C4CA4BEull, 76, 55, 79, 57},
+    {kShanoaHair, 0x9D214E260C4CA4BEull, 115, 59, 118, 61},
+    {kShanoaHair, 0x9D214E260C4CA4BEull, 102, 49, 109, 49},
+    // f_rplay0d
+    {kShanoaHair, 0x44F043E91CEA8D70ull, 4, 5, 30, 21},
+    {kShanoaHair, 0x44F043E91CEA8D70ull, 5, 64, 31, 77},
+    {kShanoaHair, 0x44F043E91CEA8D70ull, 20, 78, 25, 80},
+    {kShanoaHair, 0x44F043E91CEA8D70ull, 105, 79, 119, 82},
+    {kShanoaHair, 0x44F043E91CEA8D70ull, 100, 116, 127, 127},
+    {kShanoaHair, 0x44F043E91CEA8D70ull, 64, 3, 76, 17},
+    {kShanoaHair, 0x44F043E91CEA8D70ull, 103, 2, 116, 16},
+    {kShanoaHair, 0x44F043E91CEA8D70ull, 68, 39, 71, 41},
+    {kShanoaHair, 0x44F043E91CEA8D70ull, 106, 43, 109, 45},
+    // f_rplay10
+    {kShanoaHair, 0xFD01FDAF8CD4E643ull, 86, 110, 96, 124},
+    {kShanoaHair, 0xFD01FDAF8CD4E643ull, 104, 110, 127, 124},
+    // f_rplay12
+    {kShanoaHair, 0xF5A9D4E01F6A3DFCull, 40, 40, 60, 63},
+    {kShanoaHair, 0xF5A9D4E01F6A3DFCull, 60, 63, 65, 65},
+    {kShanoaHair, 0xF5A9D4E01F6A3DFCull, 80, 40, 98, 56},
+    {kShanoaHair, 0xF5A9D4E01F6A3DFCull, 80, 57, 87, 59},
+    {kShanoaHair, 0xF5A9D4E01F6A3DFCull, 44, 86, 69, 102},
+    {kShanoaHair, 0xF5A9D4E01F6A3DFCull, 78, 86, 101, 102},
+};
+
 inline const HairSplit* FindHairSplit(int fx) {
   for (const auto& h : kHairSplits) {
     if (h.fx == fx) return &h;
@@ -396,6 +439,12 @@ inline void ApplyHairSplit(const HairSplit& h, std::array<uint8_t, kDim * kDim>&
       back[f] = n_face == 0 && n_score >= h.piece_score && 2 * n_src >= static_cast<int>(figs[f].size());
     }
   }
+  uint64_t sheet = 0xCBF29CE484222325ull;
+  for (uint8_t v : idx) sheet = (sheet ^ v) * 0x100000001B3ull;
+  std::vector<const HairRect*> rects;
+  for (const auto& r : kHairRects) {
+    if (r.fx == h.fx && r.sheet == sheet) rects.push_back(&r);
+  }
   for (int i = 0; i < kDim * kDim; ++i) {
     uint8_t& v = idx[i];
     bool hair = false;
@@ -406,7 +455,12 @@ inline void ApplyHairSplit(const HairSplit& h, std::array<uint8_t, kDim * kDim>&
         const double ddx = i % kDim - x0, ddy = i / kDim - y0;
         return ddx * ddx + ddy * ddy <= h.r2 && i / kDim <= y0 + h.below;
       };
-      if (cand && back[fig_any[i]]) {
+      bool in_rect = false;
+      for (const HairRect* r : rects) {
+        const int x = i % kDim, y = i / kDim;
+        in_rect = in_rect || (x >= r->x0 && x <= r->x1 && y >= r->y0 && y <= r->y1);
+      }
+      if (cand && (back[fig_any[i]] || in_rect)) {
         hair = true;
       } else if (cand) {
         for (const auto& [px, py] : pieces[fig_any[i]]) hair = hair || within(px, py);
