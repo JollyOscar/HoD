@@ -125,8 +125,8 @@ int TestOwnedCount(uint32_t global_item_id);
 // Returns the done counter before the run; TestSellDoneSeq() moves past it when finished.
 uint32_t TestSellExtras(int keep, bool seed, int64_t gold = -1);
 uint32_t TestSellDoneSeq();
-// True while the shop's Buy or Sell screen is open.
-bool TestShopOpen();
+// True while a Make preparations screen (Single Player prep, co-op lobby) is up.
+bool TestSellMenuOpen();
 // Guest address of this client's own player object (0 before the first stage tick).
 uint32_t TestLocalPlayer();
 // "type:id name" of a global item id (type 1 = gold).
@@ -136,10 +136,10 @@ uint32_t ItemGlobalId(int item_type, int local_id);
 std::pair<int, int> ItemFromGlobalId(uint32_t global_item_id);
 // Cycles the loot feed / lobby Party Loot panel between all players and each player.
 void CycleLootFeedPlayerHotkey();
-// Sell Extras (F12 by default; F4 is the SDK settings overlay): in the shop, first press arms, second press within 5 s sells.
+// Sell Extras (F12 by default; F4 is the SDK settings overlay): on the Make preparations screen (Single Player / co-op lobby), first press arms, second press within 5 s sells.
 void SellExtrasHotkey();
-// Called from the Shop menu / Buy / Sell screen update on the game thread (kind 0/1/2).
-void OnShopTick(PPCContext& ctx, uint8_t* base, uint32_t shop_obj, int kind);
+// Called from the prep screens' update on the game thread: page 40 Single Player, 12/13 co-op host/guest lobby.
+void OnSellMenuTick(PPCContext& ctx, uint8_t* base, int page);
 
 // Item facts for pity protection (pity.cpp), any thread: global item category (1 gold,
 // 3 weapon ... 13 consumable), rarity stars from the loot catalog (0 = not in it), copies the
