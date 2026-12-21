@@ -708,6 +708,9 @@ struct RemotePeerPalette {
   Clock::time_point last_seen{};
 };
 
+// The "ENDLESS OVER" Boss Rush HUD goes away this long after the run ends (Frank, 2026-12-21).
+constexpr auto kEndlessOverHudTime = std::chrono::seconds(10);
+
 // #13 Boss Rush State
 struct BossRushState {
   bool active = false;
@@ -738,6 +741,11 @@ struct BossRushState {
   std::array<uint32_t, 4> pb_dlc_ms{};   // Ch 7..11 per tier
   // Endless (v3.1): the route loops, every boss beaten is a wave (endless_core.h).
   bool endless = false;       // this run (or the next one, while setting up) is Endless
+  // When this machine saw the Endless run end: the "ENDLESS OVER" HUD hides kEndlessOverHudTime later.
+  Clock::time_point endless_over_at{};
+  // Host/solo: after the run the F6 Difficulty and the Expansion tier go back to Hard (Frank,
+  // 2026-12-21). SetSelectedTier takes the mod_tiers lock, so OnMainLoopTick applies it outside ours.
+  bool pending_reset_hard = false;
   int wave = 0;               // 1-based while an Endless run is on
   // The Difficulty the run started on (tier_mode at the start; wave 1 is that tier's regular game).
   // tier_mode is the current loot tier during the run and goes back to this when it ends.
@@ -2199,13 +2207,14 @@ void OnNetPacket(uint32_t from_vip, uint16_t /*from_port*/, const uint8_t* data,
       sum.waves_cleared = sum.wave - 1;
       sum.loop = harmony::endless::core::LoopOf(sum.wave, std::clamp<int>(pkt.start_ch, 1, 11),
                                                 std::clamp<int>(pkt.end_ch, 1, 11));
-      // The host puts tier_mode back to the start tier when the run ends: the last loot tier is ours.
+      // The host puts tier_mode back to Hard when the run ends: the last loot tier is ours.
       sum.tier_mode = std::clamp<int>(E().rush.tier_mode, 0, 3);
       sum.start_tier = std::clamp<int>(pkt.endless_start_tier, 0, 3);
       sum.total_ms = pkt.total_elapsed_ms;
       sum.last_chapter = std::clamp<int>(pkt.current_ch, 1, 11);
       sum.reason = pkt.finished ? "ended on the host" : "stopped by the host";
       harmony::endless::OnRunEnded(sum);
+      E().rush.endless_over_at = Clock::now();
     }
     E().rush.endless = pkt.endless_wave > 0;
     E().rush.wave = pkt.endless_wave;
@@ -2518,7 +2527,9 @@ class ExtrasHudDialog final : public rex::ui::ImGuiDialog {
     }
 
     // 3. 11-Boss Rush Gauntlet Timer HUD (top-left, below FPS counter)
-    if (show_rush_timer && (rush_snap.active || rush_snap.finished)) {
+    const bool endless_over_hidden = rush_snap.endless && rush_snap.finished && !rush_snap.active &&
+                                     now - rush_snap.endless_over_at >= kEndlessOverHudTime;
+    if (show_rush_timer && (rush_snap.active || rush_snap.finished) && !endless_over_hidden) {
       uint32_t total_ms = rush_snap.frozen_total_ms;
       uint32_t split_ms = rush_snap.frozen_split_ms;
       if (rush_snap.active && !rush_snap.finished && !rush_snap.is_remote_mirror) {
@@ -2701,8 +2712,10 @@ std::string EndEndlessRunLocked(ExtrasState& e, const std::string& reason) {
   sum.total_ms = r.frozen_total_ms;
   sum.last_chapter = r.current_ch;
   sum.reason = reason;
-  // The Difficulty pick goes back to what the run started on (the loot steps don't stick).
-  r.tier_mode = sum.start_tier;
+  // The Difficulty pick goes back to Hard after a run (the loot steps don't stick).
+  r.tier_mode = 1;
+  r.endless_over_at = now;
+  r.pending_reset_hard = true;
   if (sum.waves_cleared > r.endless_best[sum.start_tier]) {
     r.endless_best[sum.start_tier] = sum.waves_cleared;
     sum.new_best = true;
@@ -4017,6 +4030,7 @@ void OnMainLoopTick(PPCContext& ctx, uint8_t* base) {
   int advance_ch = 0;
   bool advance_hard = false;
   int advance_tier = -1;  // Endless: the tier (loot) the next wave launches on
+  bool reset_hard = false;  // an Endless run just ended here: Expansion tier back to Hard
   // The loaded stage, for Endless scaling (read outside our lock: mod_tiers/stage_flow locks).
   const bool stage_loaded = harmony::stage_flow::IsInStage();
   const int stage_ch = harmony::stage_flow::CurrentStageChapter();
@@ -4059,6 +4073,18 @@ void OnMainLoopTick(PPCContext& ctx, uint8_t* base) {
       harmony::endless::SetScaling(live ? std::max(1, r.wave) : 0, stage_ch, stage_tier, r.endless_start_tier);
     }
 
+    // Endless over: the summary HUD clears itself after kEndlessOverHudTime (the host tells the
+    // party, which also hides it on its own clock), and the Difficulty goes back to Hard.
+    if (E().rush.endless && E().rush.finished && !E().rush.active && !E().rush.is_remote_mirror &&
+        now - E().rush.endless_over_at >= kEndlessOverHudTime) {
+      E().rush.finished = false;
+      should_bcast_rush = true;
+    }
+    if (E().rush.pending_reset_hard) {
+      E().rush.pending_reset_hard = false;
+      reset_hard = true;
+    }
+
     // Boss Rush auto-advance on Results screen
     if (E().rush.active && !E().rush.finished && !E().rush.is_remote_mirror &&
         E().rush.pending_auto_advance && now >= E().rush.auto_advance_at &&
@@ -4089,6 +4115,10 @@ void OnMainLoopTick(PPCContext& ctx, uint8_t* base) {
   if (should_bcast_rush) {
     std::lock_guard lock(E().mutex);
     BroadcastBossRushStateLocked(E());
+  }
+
+  if (reset_hard) {
+    harmony::mod_tiers::SetSelectedTier(harmony::mod_tiers::HardTier::kHard);
   }
 
   if (advance_ch >= 1 && advance_ch <= 11) {
