@@ -133,8 +133,12 @@ thread_local float t_attack_dmg = 0.0f;  // sub_8245F3C8's result (the attack's 
 // Every attack sub_8245F3C8 scaled inside the running handler, the local player's and anyone else's.
 // Online one handler call can apply a partner's hit in the same pass as ours (bot logs 2026-12-21:
 // two 32 hits measured as one local 64 on both bots), so the measured drop is split by these.
+// Boss hits come back from sub_8245F3C8 with 0 (bot logs 2026-12-21), so the attacks are also
+// counted: with no damage to weigh by, the drop is split by the number of attacks.
 thread_local float t_local_dmg = 0.0f;
 thread_local float t_other_dmg = 0.0f;
+thread_local int t_local_n = 0;
+thread_local int t_other_n = 0;
 // HP the hit handlers nested inside the running one took off that same enemy (so it isn't counted twice).
 thread_local float t_nested_hp = 0.0f;
 thread_local float t_nested_acc = 0.0f;
@@ -604,7 +608,8 @@ float LoadAcc(uint8_t* base, uint32_t enemy) { return LoadF32At(base, enemy + 55
 // The first three handlers write HP (+152) themselves right after sub_8245F3C8, so the drop is
 // measured exactly; sub_824F97A8 doesn't, so its next drop is credited once.
 void RecordLocalHit(uint32_t enemy, int local_attack, bool measured, float hp_drop, float acc_gain,
-                    float attack_dmg, bool lethal, float local_dmg, float other_dmg) {
+                    float attack_dmg, bool lethal, float local_dmg, float other_dmg, int local_n,
+                    int other_n) {
   if (local_attack == 0) return;
   const bool dual = local_attack == 2;
   float amount = 0.0f;
@@ -633,15 +638,21 @@ void RecordLocalHit(uint32_t enemy, int local_attack, bool measured, float hp_dr
     amount = dual ? d * 0.5f : d;
   }
   // Someone else's attack landed in the same handler pass: only our part of the drop is ours.
-  const bool split = other_dmg > 0.0f && local_dmg > 0.0f && other_dmg < 1e6f && local_dmg < 1e6f;
-  if (split) amount *= local_dmg / (local_dmg + other_dmg);
+  const bool by_dmg = other_dmg > 0.0f && local_dmg > 0.0f && other_dmg < 1e6f && local_dmg < 1e6f;
+  const bool by_count = !by_dmg && other_n > 0 && local_n > 0;
+  const bool split = by_dmg || by_count;
+  if (by_dmg) {
+    amount *= local_dmg / (local_dmg + other_dmg);
+  } else if (by_count) {
+    amount *= static_cast<float>(local_n) / static_cast<float>(local_n + other_n);
+  }
   if (harmony::testbot::Active()) {
     static int logged = 0;
     if (logged < 80 || split) {
       ++logged;
       REXLOG_INFO("[test] meter local hit on {:#x}: hp drop {:.1f}, acc +{:.1f}, measured {}, dual {}, "
-                  "attacks local {:.1f} other {:.1f} -> credit {:.1f}",
-                  enemy, hp_drop, acc_gain, measured, dual, local_dmg, other_dmg, amount);
+                  "attacks local {:.1f} other {:.1f} (count {}/{}) -> credit {:.1f}",
+                  enemy, hp_drop, acc_gain, measured, dual, local_dmg, other_dmg, local_n, other_n, amount);
     }
   }
   auto& s = S();
@@ -667,8 +678,11 @@ void RecordLocalHit(uint32_t enemy, int local_attack, bool measured, float hp_dr
     const int prev_local = dm::t_local_attack;                                          \
     const float prev_dmg = dm::t_attack_dmg;                                            \
     const float prev_local_dmg = dm::t_local_dmg, prev_other_dmg = dm::t_other_dmg;    \
+    const int prev_local_n = dm::t_local_n, prev_other_n = dm::t_other_n;               \
     dm::t_local_dmg = 0.0f;                                                             \
     dm::t_other_dmg = 0.0f;                                                             \
+    dm::t_local_n = 0;                                                                  \
+    dm::t_other_n = 0;                                                                  \
     dm::t_hit_enemy = enemy;                                                            \
     dm::t_local_attack = 0;                                                             \
     dm::t_attack_dmg = 0.0f;                                                            \
@@ -687,13 +701,15 @@ void RecordLocalHit(uint32_t enemy, int local_attack, bool measured, float hp_dr
       dm::RecordLocalHit(enemy, dm::t_local_attack, measured, hp_drop - dm::t_nested_hp, \
                          acc_gain - dm::t_nested_acc, dm::t_attack_dmg,                 \
                          hp_before > 0.0f && hp_after <= 0.0f, dm::t_local_dmg,         \
-                         dm::t_other_dmg);                                              \
+                         dm::t_other_dmg, dm::t_local_n, dm::t_other_n);                \
     }                                                                                   \
     dm::t_hit_enemy = prev_enemy;                                                       \
     dm::t_local_attack = prev_local;                                                    \
     dm::t_attack_dmg = prev_dmg;                                                        \
     dm::t_local_dmg = prev_local_dmg;                                                   \
     dm::t_other_dmg = prev_other_dmg;                                                   \
+    dm::t_local_n = prev_local_n;                                                       \
+    dm::t_other_n = prev_other_n;                                                       \
     dm::t_nested_hp = prev_nested_hp + (prev_enemy == enemy ? hp_drop : 0.0f);          \
     dm::t_nested_acc = prev_nested_acc + (prev_enemy == enemy ? acc_gain : 0.0f);       \
   }
@@ -716,7 +732,7 @@ REX_HOOK_RAW(sub_8245F3C8) {
     if (mine) dm::t_local_attack = (a.p0 && a.p1) ? 2 : 1;
     if (harmony::testbot::Active()) {
       static int logged = 0;
-      if (logged < 20) {
+      if (logged < 20 || (!mine && logged < 60)) {
         ++logged;
         const uint32_t src = dm::ObjectForHandle(base, ctx.r4.u32);
         REXLOG_INFO("[test] meter attack on {:#x}: handle {:#x} obj {:#x} flags {:#x} -> players {:#x} {:#x}, local {:#x}",
@@ -727,6 +743,11 @@ REX_HOOK_RAW(sub_8245F3C8) {
   }
   __imp__sub_8245F3C8(ctx, base);
   if (!wanted) return;
+  if (mine) {
+    ++dm::t_local_n;
+  } else {
+    ++dm::t_other_n;
+  }
   const float dmg = static_cast<float>(ctx.f1.f64);
   if (!(dmg > 0.0f) || dmg > 1e6f) return;
   if (mine) {
