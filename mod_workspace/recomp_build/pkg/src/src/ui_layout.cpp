@@ -30,7 +30,7 @@ struct OverlayDef {
   ImVec2 placeholder;  // placeholder size (px at scale 1) until the overlay was seen
 };
 
-constexpr std::array<OverlayDef, 15> kOverlays = {{
+constexpr std::array<OverlayDef, 16> kOverlays = {{
     {"##harmony_mod_tier", "Difficulty tier / host settings", {1.0f, 0.0f}, {-8.0f, 8.0f}, {1.0f, 0.0f}, {230.0f, 64.0f}},
     {"##hrmod_boss_hp", "Boss HP bar", {0.5f, 1.0f}, {0.0f, -10.0f}, {0.5f, 1.0f}, {640.0f, 48.0f}},
     {"##hrmod_loot_feed", "Loot feed", {1.0f, 0.0f}, {-12.0f, 62.0f}, {1.0f, 0.0f}, {300.0f, 120.0f}},
@@ -45,6 +45,7 @@ constexpr std::array<OverlayDef, 15> kOverlays = {{
     {"##hrmod_level_up", "Level-up popup", {0.5f, 0.14f}, {0.0f, 0.0f}, {0.5f, 0.0f}, {260.0f, 34.0f}},
     {"##harmony_notice", "Notices", {0.5f, 1.0f}, {0.0f, -24.0f}, {0.5f, 1.0f}, {360.0f, 40.0f}},
     {"##harmony_mod_patch_notes", "Patch notes card", {1.0f, 1.0f}, {-14.0f, -14.0f}, {1.0f, 1.0f}, {420.0f, 240.0f}},
+    {"##hrmod_music_player", "Mini music player", {0.0f, 1.0f}, {14.0f, -14.0f}, {0.0f, 1.0f}, {290.0f, 70.0f}},
     {"##harmony_fps", "FPS counter", {0.0f, 0.0f}, {8.0f, 8.0f}, {0.0f, 0.0f}, {110.0f, 40.0f}},
 }};
 constexpr size_t kCount = kOverlays.size();
