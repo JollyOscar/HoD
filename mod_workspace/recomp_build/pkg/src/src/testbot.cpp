@@ -29,6 +29,7 @@
 #include "boss_hud.h"
 #include "party_scale.h"
 #include "damage_meter.h"
+#include "run_stats.h"
 #include "map_ping.h"
 #include "teammates.h"
 #include "game_dialog_nav.h"
@@ -405,6 +406,38 @@ bool RunStep(size_t index, const Step& step) {
              ok ? "ok" : "FAIL");
     return true;
   }
+  if (act == "open_boss_chest") {
+    // Warps onto the settled boss chest and presses RT, again from a slightly different spot until
+    // the stage reaches the results screen: one RT press at y-24 sometimes does nothing and a
+    // teammate's warp can push the player off the chest (bot logs 2026-12-21).
+    const int tries = std::max(1, static_cast<int>(ArgNum(a, "tries", 6)));
+    const float dx = static_cast<float>(ArgNum(a, "dx", 0.0));
+    static constexpr float kDy[3] = {-24.0f, 0.0f, -48.0f};
+    static constexpr float kDx[3] = {0.0f, 16.0f, -16.0f};
+    for (int i = 0; i < tries; ++i) {
+      if (harmony::stage_flow::IsOnResultsScreen() || !harmony::stage_flow::IsInStage()) break;
+      int cx = 0, cy = 0, st = -1;
+      if (!harmony::mod_tiers::TestBossChest(&cx, &cy, &st) || st < 5) {
+        if (!SleepMs(1000)) return false;
+        continue;
+      }
+      const float tx = static_cast<float>(cx) + dx + kDx[i % 3], ty = static_cast<float>(cy) + kDy[i % 3];
+      harmony::extras::TestRequestWarp(tx, ty, "boss chest");
+      if (!SleepMs(1500)) return false;
+      float px = 0.0f, py = 0.0f;
+      harmony::extras::TestLocalPlayerPos(&px, &py);
+      TEST_LOG("open_boss_chest try {}: chest ({}, {}) state {}, player ({:.0f}, {:.0f}), press RT t={}", i + 1, cx,
+               cy, st, px, py, WallMs());
+      SetPressed(0, false, true, true);
+      if (!SleepMs(150)) return false;
+      SetPressed(0, false, true, false);
+      for (int k = 0; k < 40 && !harmony::stage_flow::IsOnResultsScreen(); ++k) {
+        if (!SleepMs(100)) return false;
+      }
+    }
+    TEST_LOG("open_boss_chest: results={}", harmony::stage_flow::IsOnResultsScreen());
+    return true;
+  }
   if (act == "warp") {
     const float x = static_cast<float>(ArgNum(a, "x", 0.0));
     const float y = static_cast<float>(ArgNum(a, "y", 0.0));
@@ -569,8 +602,16 @@ bool RunStep(size_t index, const Step& step) {
   }
   if (act == "boss_hp_set") {
     // Cheat for tests: the bar's boss (current form) drops to `hp` (default 1) on its next update.
-    harmony::boss_hud::TestSetBossHp(static_cast<float>(ArgNum(a, "hp", 1.0)));
-    TEST_LOG("boss_hp_set {}", ArgNum(a, "hp", 1.0));
+    // frac=F: F x the form's max HP instead (a cheat that skips an HP lock, like Gergoth's at 50%,
+    // can leave the boss untouchable for minutes after its floor-break fall).
+    const double frac = ArgNum(a, "frac", -1.0);
+    if (frac >= 0.0) {
+      harmony::boss_hud::TestSetBossHpFrac(static_cast<float>(frac));
+      TEST_LOG("boss_hp_set frac {}", frac);
+    } else {
+      harmony::boss_hud::TestSetBossHp(static_cast<float>(ArgNum(a, "hp", 1.0)));
+      TEST_LOG("boss_hp_set {}", ArgNum(a, "hp", 1.0));
+    }
     return SleepMs(200);
   }
   if (act == "fight_boss") {
@@ -587,11 +628,21 @@ bool RunStep(size_t index, const Step& step) {
     // until = "hurt" (default) or "next_form" (keep fighting until a multi-form boss changes form).
     // until="form" with form=N: keep fighting until the bar's boss is form N (0-based) or later.
     // until="dead": until the boss's last form is at 0 HP.
+    // until="below" with frac=F: until the bar's boss is at F x its max HP or less (past an HP lock).
     const std::string until = Arg<std::string>(a, "until", "hurt");
+    const float below = static_cast<float>(ArgNum(a, "frac", 0.5));
+    // until="landed" with min_y=Y: until the bar's boss is at y >= Y (Gergoth down on the bottom floor
+    // after his floor-break fall; he can't be killed before that).
+    const float min_y = static_cast<float>(ArgNum(a, "min_y", 1700.0));
     const bool next_form = until == "next_form" || until == "form";
     const int want_form = until == "form" ? static_cast<int>(ArgNum(a, "form", 1)) : 1;
     auto done = [&] {
       if (until == "dead") return harmony::boss_hud::TestBossDown();
+      if (until == "below") return harmony::boss_hud::TestBossHpFrac() <= below;
+      if (until == "landed") {
+        float bx = 0.0f, by = 0.0f;
+        return harmony::boss_hud::TestBossPos(&bx, &by) && by >= min_y;
+      }
       return next_form ? harmony::boss_hud::TestBossForm() >= want_form : harmony::boss_hud::TestBossHurt();
     };
     // A boss that takes no damage for a while (Gergoth from his 50% HP lock until his floor-break
@@ -689,6 +740,30 @@ bool RunStep(size_t index, const Step& step) {
   }
   if (act == "hp") {
     const float delta = static_cast<float>(ArgNum(a, "delta", -9999.0));
+    // until="dead": repeat until run_stats counts a new death (Skeleton). A hit while the player
+    // still has i-frames from the last one is ignored by the game: a guest's -9999 right after a
+    // Gergoth hit left HP at 256/319 and the death was never counted (bot logs 2026-12-21).
+    if (Arg<std::string>(a, "until", "") == "dead") {
+      auto local_deaths = [] {
+        for (const auto& p : harmony::run_stats::PartySnapshot()) {
+          if (p.local) return p.deaths;
+        }
+        return 0;
+      };
+      const int before = local_deaths();
+      const int tries = std::max(1, static_cast<int>(ArgNum(a, "tries", 10)));
+      for (int i = 1; i <= tries; ++i) {
+        harmony::extras::TestAdjustHp(delta);
+        TEST_LOG("hp delta {:.0f} try {} t={}", delta, i, WallMs());
+        if (!SleepMs(1500)) return false;
+        if (local_deaths() > before) {
+          TEST_LOG("hp: dead after {} tries (deaths {} -> {})", i, before, local_deaths());
+          return true;
+        }
+      }
+      TEST_LOG("hp: still alive after {} tries (deaths {})", tries, local_deaths());
+      return true;
+    }
     harmony::extras::TestAdjustHp(delta);
     TEST_LOG("hp delta {:.0f} t={}", delta, WallMs());
     return true;
