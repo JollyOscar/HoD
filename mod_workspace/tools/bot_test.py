@@ -59,10 +59,9 @@ Script steps (TOML [[step]] tables, `do = "<action>"`), see src/testbot.cpp:
                                                Single Player prep / lobby frame (seed: first give 9 of a few items, gold:
                                                then set gold to this)
   boss_bar [label]                             log the boss HP bar state (tracked boss, HP, visible)
-  fight_boss [timeout_ms until=hurt|next_form|form|dead|below form=N frac=0.5]  attack the tracked
-                                               enemy until the bar's boss is hurt / at form N / dead / at
-                                               frac x max HP or less
-  boss_hp_set [hp=1 | frac=F]                  cheat: the bar's boss (current form) drops to hp (or F x max HP)
+  fight_boss [timeout_ms until=hurt|next_form|form|dead form=N]  attack the tracked enemy until the
+                                               bar's boss is hurt / at form N
+  boss_hp_set [hp=1]                           cheat: the bar's boss (current form) drops to hp
   meter [label]                                log the damage meter (own + party totals)
   ping | pings [label]                         send a co-op map ping (G key path) / log pings shown
   pity_set dry                                 pity protection: set this character's dry streak
@@ -1959,13 +1958,7 @@ def results_card_steps(i: int, role: str, args: argparse.Namespace) -> list[dict
               {"do": "fight_boss", "timeout_ms": 60000}]
     if role != "host":
         steps += [{"do": "hp", "delta": -9999}, {"do": "wait", "ms": 3000}]
-    # Gergoth has an HP lock at 50%: a cheat straight to 100 HP skips it, and after his floor-break
-    # fall he stayed untouchable for 2.5 min while the host kept warping onto him (2026-12-21). So
-    # drop him to just above the lock, break it with real hits, let the fall play out, then cheat.
     steps += [{"do": "sync", "name": "fight", "timeout_ms": 120000},
-              {"do": "boss_hp_set", "frac": 0.52},
-              {"do": "fight_boss", "until": "below", "frac": 0.5, "timeout_ms": 120000},
-              {"do": "wait", "ms": 6000},
               {"do": "boss_hp_set", "hp": 100},
               {"do": "fight_boss", "until": "dead", "timeout_ms": 180000},
               # Teammates' boss-down snapshots arrive within a second.

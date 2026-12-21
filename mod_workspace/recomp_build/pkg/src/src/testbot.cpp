@@ -569,16 +569,8 @@ bool RunStep(size_t index, const Step& step) {
   }
   if (act == "boss_hp_set") {
     // Cheat for tests: the bar's boss (current form) drops to `hp` (default 1) on its next update.
-    // frac=F: F x the form's max HP instead (a cheat that skips an HP lock, like Gergoth's at 50%,
-    // can leave the boss untouchable for minutes after its floor-break fall).
-    const double frac = ArgNum(a, "frac", -1.0);
-    if (frac >= 0.0) {
-      harmony::boss_hud::TestSetBossHpFrac(static_cast<float>(frac));
-      TEST_LOG("boss_hp_set frac {}", frac);
-    } else {
-      harmony::boss_hud::TestSetBossHp(static_cast<float>(ArgNum(a, "hp", 1.0)));
-      TEST_LOG("boss_hp_set {}", ArgNum(a, "hp", 1.0));
-    }
+    harmony::boss_hud::TestSetBossHp(static_cast<float>(ArgNum(a, "hp", 1.0)));
+    TEST_LOG("boss_hp_set {}", ArgNum(a, "hp", 1.0));
     return SleepMs(200);
   }
   if (act == "fight_boss") {
@@ -595,14 +587,11 @@ bool RunStep(size_t index, const Step& step) {
     // until = "hurt" (default) or "next_form" (keep fighting until a multi-form boss changes form).
     // until="form" with form=N: keep fighting until the bar's boss is form N (0-based) or later.
     // until="dead": until the boss's last form is at 0 HP.
-    // until="below" with frac=F: until the bar's boss is at F x its max HP or less (past an HP lock).
     const std::string until = Arg<std::string>(a, "until", "hurt");
-    const float below = static_cast<float>(ArgNum(a, "frac", 0.5));
     const bool next_form = until == "next_form" || until == "form";
     const int want_form = until == "form" ? static_cast<int>(ArgNum(a, "form", 1)) : 1;
     auto done = [&] {
       if (until == "dead") return harmony::boss_hud::TestBossDown();
-      if (until == "below") return harmony::boss_hud::TestBossHpFrac() <= below;
       return next_form ? harmony::boss_hud::TestBossForm() >= want_form : harmony::boss_hud::TestBossHurt();
     };
     // A boss that takes no damage for a while (Gergoth from his 50% HP lock until his floor-break
