@@ -44,6 +44,10 @@ void Draw(ImGuiIO& io);
 bool TestBossHurt();
 // Test bed: on the next update, sets the tracked boss's current HP (only while the driver is on).
 void TestSetBossHp(float hp);
+// Test bed: same, as a fraction of the boss form's max HP (0.52 = just above Gergoth's 50% HP lock).
+void TestSetBossHpFrac(float frac);
+// Test bed: the tracked boss's HP / max HP (1 when no boss is tracked).
+float TestBossHpFrac();
 // Test bed: the tracked boss's form (0 = first, -1 = none alive).
 int TestBossForm();
 // Test bed: the boss's last form is at 0 HP.
