@@ -186,7 +186,7 @@ std::optional<bool> StateReached(const std::string& state, int64_t n) {
   if (state == "guest_lobby") return sf::LobbyKind() == 2;
   if (state == "solo_prep") return sf::LobbyKind() == 3;
   if (state == "in_stage") return sf::IsInStage();
-  if (state == "shop") return harmony::extras::TestShopOpen();
+  if (state == "sell_menu") return harmony::extras::TestSellMenuOpen();
   if (state == "results") return sf::IsOnResultsScreen();
   if (state == "online") return harmony::netplay::online::Connected();
   if (state == "hosting") return harmony::netplay::sessions::IsHosting();

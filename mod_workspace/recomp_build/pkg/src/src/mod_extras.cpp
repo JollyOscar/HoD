@@ -85,12 +85,6 @@ extern "C" REX_FUNC(__imp__sub_8244E268);  // ModifyHP(game_player, f1=delta_hp)
 extern "C" REX_FUNC(__imp__sub_82224B48);  // SaveAddItemCount(save_buf, gid, delta) (clamps 0..max)
 extern "C" REX_FUNC(__imp__sub_823C9C98);  // GetItemPrice(gid): buy price, gold bag value for gold
 extern "C" REX_FUNC(__imp__sub_82227480);  // UnlockAward(id): the shop calls it with 10 at >= 1,000,000 G
-extern "C" REX_FUNC(__imp__sub_82459188);  // InventoryRemove(inventory, gid, count): runtime map + save
-extern "C" REX_FUNC(__imp__sub_8243B5A0);  // Shop Sell screen: rebuild its item list (after a sale)
-extern "C" REX_FUNC(__imp__sub_82434480);  // Shop Buy screen: rebuild its item list (after a purchase)
-extern "C" REX_FUNC(__imp__sub_82438468);  // Shop Sell screen wrapper update (shop object at +156)
-extern "C" REX_FUNC(__imp__sub_824325D8);  // Shop Buy screen wrapper update (shop object at +156)
-extern "C" REX_FUNC(__imp__sub_824368B8);  // Shop menu (Buy / Sell / Exit) wrapper update
 extern "C" REX_FUNC(sub_8244E268);  // ModifyHP through the mod's hook (God Mode, run stats)
 extern "C" REX_FUNC(__imp__sub_825FC4B0);  // Alloc(allocator, size, align)
 extern "C" REX_FUNC(__imp__sub_826163F0);  // TextureFill(handle, levels, faces, {pitch, size, src}[])
@@ -440,8 +434,8 @@ uint32_t ExtrasNetMagic() { return kExtrasMagic; }
 uint8_t ExtrasNetWireVersion() { return kExtrasWireVer; }
 void BroadcastExtrasPacket(const void* data, size_t len) { BroadcastNetBytes(data, len); }
 
-// Sell Extras (defined further down). ShopOpenLocked: E().mutex must be held.
-bool ShopOpenLocked();
+// Sell Extras (defined further down). SellMenuOpenLocked: E().mutex must be held.
+bool SellMenuOpenLocked();
 std::string SellHotkeyName();
 
 namespace {
@@ -800,15 +794,13 @@ struct ExtrasState {
   // Queued game-thread validation for Loadout Apply
   int pending_validate_char_id = 0;
 
-  // Sell Extras: sells weapons and armor down to `sell_keep` copies each, from a
-  // panel that shows while the in-game Shop (Buy or Sell screen) is open. The plan is built and
-  // the sale run on the game thread inside the shop's own update (OnShopTick); the panel and the
-  // hotkey only show it and ask for it.
+  // Sell Extras: sells weapons and armor down to `sell_keep` copies each, from a panel that
+  // shows on the main menu (Single Player / Multiplayer). The plan is built and the sale run on
+  // the game thread inside the main menu's own update (OnSellMenuTick); the panel and the hotkey
+  // only show it and ask for it.
   int sell_keep = 2;                    // never below kSellKeepMin
-  bool shop_panel = true;               // show the panel in the shop (F6 > HUD)
-  uint32_t shop_obj = 0;                // the open Buy / Sell screen object (0 on the Shop menu)
-  int shop_kind = 0;                    // 0 Shop menu (Buy / Sell / Exit), 1 Buy, 2 Sell
-  Clock::time_point shop_tick{};        // last shop update; the shop is open while this is fresh
+  bool shop_panel = true;               // show the panel on the main menu (F6 > HUD; saved as shop_sell_panel)
+  Clock::time_point menu_tick{};        // last main menu update; the menu is up while this is fresh
   bool sell_armed = false;              // hotkey pressed once, waiting for the confirm press
   Clock::time_point sell_armed_at{};
   Clock::time_point sell_status_at{};
@@ -2270,20 +2262,19 @@ class ExtrasHudDialog final : public rex::ui::ImGuiDialog {
     bool show_skl_revive = true;
     bool show_shop = false;
     std::vector<SellLine> shop_plan;
-    bool shop_plan_valid = false, shop_capped = false, shop_armed = false, shop_menu = false;
+    bool shop_plan_valid = false, shop_capped = false, shop_armed = false;
     int shop_keep = kSellKeepMin;
     std::string shop_status;
     std::vector<std::string> shop_names;
     {
       std::lock_guard lock(E().mutex);
-      show_shop = E().shop_panel && ShopOpenLocked();
+      show_shop = E().shop_panel && SellMenuOpenLocked();
       if (show_shop) {
         shop_plan = E().sell_plan;
         shop_plan_valid = E().sell_plan_valid;
         shop_capped = E().sell_plan_capped;
         if (E().sell_armed && now - E().sell_armed_at > std::chrono::seconds(5)) E().sell_armed = false;
         shop_armed = E().sell_armed;
-        shop_menu = (E().shop_kind == 0);
         shop_keep = E().sell_keep;
         if (now - E().sell_status_at < std::chrono::seconds(6)) shop_status = E().sell_status;
         for (size_t i = 0; i < shop_plan.size() && i < 8; ++i) {
@@ -2413,7 +2404,7 @@ class ExtrasHudDialog final : public rex::ui::ImGuiDialog {
       ImGui::PopStyleVar(2);
     }
 
-    // 1c. Sell Extras panel while the Shop's Buy or Sell screen is open (left side)
+    // 1c. Sell Extras panel on the main menu (Single Player / Multiplayer, left side)
     if (show_shop) {
       uint64_t total_gold = 0;
       int total_items = 0;
@@ -2457,10 +2448,7 @@ class ExtrasHudDialog final : public rex::ui::ImGuiDialog {
           if (shop_capped) {
             ImGui::TextColored(ImVec4(1.0f, 0.78f, 0.35f, 1.0f), "Stops at the 99,999,999 G cap.");
           }
-          if (shop_menu) {
-            ImGui::TextColored(ImVec4(0.98f, 0.85f, 0.35f, 1.0f), "Open a Buy or Sell list, then press %s",
-                               key.c_str());
-          } else if (shop_armed) {
+          if (shop_armed) {
             ImGui::TextColored(ImVec4(1.0f, 0.55f, 0.45f, 1.0f), "Press %s again to sell", key.c_str());
           } else {
             ImGui::TextColored(ImVec4(0.98f, 0.85f, 0.35f, 1.0f), "Press %s to sell", key.c_str());
@@ -3628,11 +3616,10 @@ void OnLocalPlayerTick(PPCContext& ctx, uint8_t* base, uint32_t game_player, uin
 }
 
 // ---- Sell Extras (game thread only: calls guest functions) ----------------------
-// Sells the same way the vanilla shop's Sell does (sub_82438A78): the shop's inventory
-// (shop +444, the player's or one the shop built from the save) loses the items through
-// sub_82459188, which also lowers the count in the save, and gold goes up by buy price / 4 per
-// item, capped at 99,999,999. Then, like the vanilla sale, the shop keeps the old gold at +536,
-// sets +540 and rebuilds its list, so the open Buy or Sell screen shows the new counts.
+// Runs on the main menu, where no player is loaded: the items come off the save (sub_82224B48)
+// and gold goes up by buy price / 4 per item (the vanilla shop's sell price), capped at
+// 99,999,999. Single Player, the Shop and a co-op lobby all build the player's inventory from
+// the save when they open, so they show the new counts.
 
 uint32_t ReadGold() {
   auto* mem = REX_KERNEL_MEMORY();
@@ -3724,23 +3711,11 @@ void SeedSellTestInventory(PPCContext& ctx, uint8_t* base) {
   }
 }
 
-void GuestShopRemove(PPCContext& ctx, uint8_t* base, uint32_t inventory, uint32_t gid, int n) {
-  const PPCContext saved = ctx;
-  ctx.r3.u64 = inventory;
-  ctx.r4.u64 = gid;
-  ctx.r5.u64 = static_cast<uint64_t>(n);
-  __imp__sub_82459188(ctx, base);
-  ctx = saved;
-}
-
 void RunSellExtras(PPCContext& ctx, uint8_t* base, int keep_min, bool test_mode,
-                   int64_t test_gold, uint32_t shop_obj, bool shop_is_sell) {
+                   int64_t test_gold) {
   std::string status;
-  auto* mem = REX_KERNEL_MEMORY();
-  const auto* invp = (mem && shop_obj) ? mem->TranslateVirtual<const uint8_t*>(shop_obj + 444u) : nullptr;
-  const uint32_t inventory = invp ? rex::memory::load_and_swap<uint32_t>(invp) : 0u;
-  if (!shop_obj || harmony::stage_flow::IsInStage()) {
-    status = "Sell Extras only works in the shop.";
+  if (harmony::stage_flow::IsInStage()) {
+    status = "Sell Extras only works on the main menu.";
   } else {
     if (test_mode) SeedSellTestInventory(ctx, base);
     if (test_mode && test_gold >= 0) {
@@ -3762,11 +3737,7 @@ void RunSellExtras(PPCContext& ctx, uint8_t* base, int keep_min, bool test_mode,
     int pieces = 0;
     for (const auto& line : plan) {
       const int had = ReadOwnedCountByGid(line.gid);
-      if (inventory) {
-        GuestShopRemove(ctx, base, inventory, line.gid, line.sell);
-      } else {
-        GuestAddSaveItem(ctx, base, line.gid, -line.sell);
-      }
+      GuestAddSaveItem(ctx, base, line.gid, -line.sell);
       const int now = ReadOwnedCountByGid(line.gid);
       const int sold = std::max(0, had - now);
       pieces += sold;
@@ -3789,24 +3760,9 @@ void RunSellExtras(PPCContext& ctx, uint8_t* base, int keep_min, bool test_mode,
         ctx = saved;
       }
     }
-    if (pieces > 0) {
-      if (auto* p = mem ? mem->TranslateVirtual<uint8_t*>(shop_obj + 536u) : nullptr) {
-        rex::memory::store_and_swap<uint32_t>(p, gold_before);
-      }
-      if (auto* p = mem ? mem->TranslateVirtual<uint8_t*>(shop_obj + 540u) : nullptr) *p = 1;
-      const PPCContext saved = ctx;
-      ctx.r3.u64 = shop_obj;
-      if (shop_is_sell) {
-        __imp__sub_8243B5A0(ctx, base);
-      } else {
-        __imp__sub_82434480(ctx, base);
-      }
-      ctx = saved;
-    }
     REXLOG_INFO("[extras] Sell Extras: sold {} item(s) of {} kind(s) for {} G (gold {} -> {}), keep {}, "
-                "{} screen, inventory {:#010x}",
-                pieces, plan.size(), gained, gold_before, gold_after, keep_min,
-                shop_is_sell ? "Sell" : "Buy", inventory);
+                "main menu",
+                pieces, plan.size(), gained, gold_before, gold_after, keep_min);
     status = pieces > 0 ? "Sold " + std::to_string(pieces) + " item(s) for " +
                               std::to_string(gold_after - gold_before) + " G."
              : capped   ? std::string("Nothing sold: your gold is at the 99,999,999 G cap.")
@@ -3849,34 +3805,23 @@ void RunSellExtras(PPCContext& ctx, uint8_t* base, int keep_min, bool test_mode,
   ++E().sell_done_seq;
 }
 
-// Called from the Shop menu's and its Buy / Sell screens' update (game thread), before the
-// screen's own update. kind: 0 Shop menu, 1 Buy, 2 Sell (shop_obj = that screen's object).
-// Sales only run on Buy / Sell: those screens hold the shop's inventory (+444) and show gold
-// and counts that the sale refreshes; the Shop menu's gold line is only drawn when it opens.
-void OnShopTick(PPCContext& ctx, uint8_t* base, uint32_t shop_obj, int kind) {
-  const bool is_sell = (kind == 2);
+// Called from the main menu's update (Page 39, sub_8243DEE8 in stage_flow.cpp; game thread),
+// before the menu's own update.
+void OnSellMenuTick(PPCContext& ctx, uint8_t* base) {
   bool do_sell = false, do_scan = false, sell_seed = false;
   int sell_keep = kSellKeepMin;
   int64_t sell_gold = -1;
   {
     std::lock_guard lock(E().mutex);
     const auto now = Clock::now();
-    if (E().shop_kind != kind || E().shop_obj != shop_obj ||
-        now - E().shop_tick > std::chrono::milliseconds(300)) {
-      static constexpr const char* kKinds[] = {"Shop menu", "Buy", "Sell"};
-      REXLOG_INFO("[extras] Shop screen: {} (object {:#010x})", kKinds[std::clamp(kind, 0, 2)],
-                  shop_obj);
+    if (now - E().menu_tick > std::chrono::milliseconds(300)) {
+      REXLOG_INFO("[extras] Sell Extras: main menu open");
       E().sell_scan_requested = true;
-      if (kind == 0) E().sell_armed = false;
-      // A confirm press that never reached a Buy / Sell list (the shop closed in the 300 ms grace
-      // or the player backed out to the Shop menu) must not sell later without a new confirm.
-      E().sell_requested = false;
+      E().sell_armed = false;
     }
-    E().shop_obj = shop_obj;
-    E().shop_kind = kind;
-    E().shop_tick = now;
+    E().menu_tick = now;
     if (now - E().sell_plan_at >= std::chrono::milliseconds(500)) E().sell_scan_requested = true;
-    do_sell = E().sell_requested && kind != 0 && shop_obj != 0u;
+    do_sell = E().sell_requested;
     do_scan = E().sell_scan_requested;
     sell_seed = E().sell_test_seed && do_sell;
     sell_gold = E().sell_test_gold;
@@ -3888,7 +3833,7 @@ void OnShopTick(PPCContext& ctx, uint8_t* base, uint32_t shop_obj, int kind) {
     E().sell_scan_requested = false;
   }
   if (do_sell) {
-    RunSellExtras(ctx, base, sell_keep, sell_seed, sell_gold, shop_obj, is_sell);
+    RunSellExtras(ctx, base, sell_keep, sell_seed, sell_gold);
     do_scan = true;
   }
   if (do_scan) {
@@ -3902,9 +3847,9 @@ void OnShopTick(PPCContext& ctx, uint8_t* base, uint32_t shop_obj, int kind) {
   }
 }
 
-bool ShopOpenLocked() {
-  return E().shop_tick != Clock::time_point{} &&
-         Clock::now() - E().shop_tick <= std::chrono::milliseconds(300);
+bool SellMenuOpenLocked() {
+  return E().menu_tick != Clock::time_point{} &&
+         Clock::now() - E().menu_tick <= std::chrono::milliseconds(300);
 }
 
 std::string SellHotkeyName() {
@@ -5744,13 +5689,13 @@ void DrawHudToggles() {
   if (ImGui::Checkbox("Party Loot panel in the lobby##hud", &E().loot_lobby_panel)) dirty = true;
 
   ImGui::Spacing();
-  ImGui::TextDisabled("Shop");
+  ImGui::TextDisabled("Sell Extras");
   {
-    const std::string lbl = "Sell Extras panel in the shop (" + SellHotkeyName() + ")##hud";
+    const std::string lbl = "Sell Extras panel on the main menu (" + SellHotkeyName() + ")##hud";
     if (ImGui::Checkbox(lbl.c_str(), &E().shop_panel)) dirty = true;
   }
-  tip("Shows while you are in the Shop: what Sell Extras would sell and the gold.\n"
-      "On the Buy or Sell screen, press the key twice to sell. It sells spare weapons, armor and accessories;\n"
+  tip("Shows on the main menu (Single Player / Multiplayer): what Sell Extras would sell and the gold.\n"
+      "Press the key twice there to sell. It sells spare weapons, armor and accessories;\n"
       "consumables, subweapons, spells, souls, glyphs, other magic and martial arts are never sold, and\n"
       "equipped items are always kept. The key works even when the panel is hidden.");
   ImGui::SetNextItemWidth(120.0f);
@@ -6373,9 +6318,9 @@ uint32_t TestSellExtras(int keep, bool seed, int64_t gold) {
   return E().sell_done_seq;
 }
 
-bool TestShopOpen() {
+bool TestSellMenuOpen() {
   std::lock_guard lock(E().mutex);
-  return ShopOpenLocked();
+  return SellMenuOpenLocked();
 }
 
 void SellExtrasHotkey() {
@@ -6385,10 +6330,8 @@ void SellExtrasHotkey() {
     const auto now = Clock::now();
     int items = 0;
     for (const auto& l : E().sell_plan) items += l.sell;
-    if (!ShopOpenLocked()) {
-      msg = "Sell Extras works in the Shop.";
-    } else if (E().shop_kind == 0) {
-      msg = "Sell Extras: open a Buy or Sell item list first, then press " + SellHotkeyName() + ".";
+    if (!SellMenuOpenLocked()) {
+      msg = "Sell Extras works on the main menu (Single Player / Multiplayer).";
     } else if (!E().sell_plan_valid || items == 0) {
       msg = "Sell Extras: nothing to sell.";
     } else if (!E().sell_armed || now - E().sell_armed_at > std::chrono::seconds(5)) {
@@ -6488,31 +6431,4 @@ REX_HOOK_RAW(sub_82223E70) {
     }
   }
   __imp__sub_82223E70(ctx, base);
-}
-
-// ---- Guest PPC Hooks: the Shop's Buy / Sell screens (Sell Extras panel) ------------
-// sub_82417E48 opens both as one class (sub_82438580, 552 bytes) inside a wrapper whose +156
-// holds it: Buy = init sub_824326F0, update wrapper sub_824325D8; Sell = init sub_824386E8,
-// update wrapper sub_82438468. Each update runs once a frame while its screen is up.
-REX_HOOK_RAW(sub_82438468) {
-  auto* mem = REX_KERNEL_MEMORY();
-  const auto* p = mem ? mem->TranslateVirtual<const uint8_t*>(ctx.r3.u32 + 156u) : nullptr;
-  const uint32_t shop = p ? rex::memory::load_and_swap<uint32_t>(p) : 0u;
-  if (shop) harmony::extras::OnShopTick(ctx, base, shop, 2);
-  __imp__sub_82438468(ctx, base);
-}
-
-REX_HOOK_RAW(sub_824325D8) {
-  auto* mem = REX_KERNEL_MEMORY();
-  const auto* p = mem ? mem->TranslateVirtual<const uint8_t*>(ctx.r3.u32 + 156u) : nullptr;
-  const uint32_t shop = p ? rex::memory::load_and_swap<uint32_t>(p) : 0u;
-  if (shop) harmony::extras::OnShopTick(ctx, base, shop, 1);
-  __imp__sub_824325D8(ctx, base);
-}
-
-// The Shop menu (Buy / Sell / Exit, sub_82436990 object, init sub_82436A88): the panel shows here
-// too, so it pops up as soon as the player enters the shop.
-REX_HOOK_RAW(sub_824368B8) {
-  harmony::extras::OnShopTick(ctx, base, 0u, 0);
-  __imp__sub_824368B8(ctx, base);
 }

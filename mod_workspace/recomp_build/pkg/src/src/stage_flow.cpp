@@ -2102,5 +2102,6 @@ REX_HOOK_RAW(sub_8243DEE8) {
       ResetTransitionLocked(S());
     }
   }
+  harmony::extras::OnSellMenuTick(ctx, base);
   __imp__sub_8243DEE8(ctx, base);
 }
