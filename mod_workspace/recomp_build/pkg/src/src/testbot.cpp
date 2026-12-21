@@ -605,7 +605,25 @@ bool RunStep(size_t index, const Step& step) {
       if (until == "below") return harmony::boss_hud::TestBossHpFrac() <= below;
       return next_form ? harmony::boss_hud::TestBossForm() >= want_form : harmony::boss_hud::TestBossHurt();
     };
+    // A boss that takes no damage for a while (Gergoth from his 50% HP lock until his floor-break
+    // fall is over: more than a minute) isn't chased with a warp every 1.6 s: the bot waits 4 s
+    // between tries until the bar's HP moves again.
+    float last_frac = harmony::boss_hud::TestBossHpFrac();
+    int still_tries = 0;
+    bool idle_logged = false;
     while (!done() && WallMs() - start < timeout) {
+      const float frac_now = harmony::boss_hud::TestBossHpFrac();
+      if (frac_now != last_frac) {
+        last_frac = frac_now;
+        still_tries = 0;
+        if (idle_logged) TEST_LOG("fight_boss: boss HP moving again after {} ms", WallMs() - start);
+        idle_logged = false;
+      } else if (++still_tries > 4) {
+        if (!idle_logged) TEST_LOG("fight_boss: boss HP not moving, slowing down after {} ms", WallMs() - start);
+        idle_logged = true;
+        if (!SleepMs(4000)) return false;
+        if (done()) break;
+      }
       float x = 0.0f, y = 0.0f;
       // The bar's boss (follows multi-form bosses), else the track_enemy target.
       if (harmony::boss_hud::TestBossPos(&x, &y) || harmony::world::DebugTrackedEnemyPos(&x, &y)) {
