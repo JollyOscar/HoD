@@ -216,16 +216,44 @@ void SendLocked(State& s, bool final_pkt) {
   s.dirty = false;
 }
 
+// Each machine's copy of a boss only loses HP to its own player's hits until the game syncs it, so
+// every hit is credited in full, also the part the boss never lost: hits into an HP lock (Gergoth
+// stops at 50% until his floor-break fall; bot logs 2026-12-21: from 1411 the two players' hits
+// came to 576 while the boss lost 395) and a killing blow's overkill. The party's sum is therefore
+// held to the boss HP this machine saw go (low_hp rule): when the reported damage is more, every
+// player's boss damage is scaled down by the same factor. Packets carry the raw numbers, so all
+// machines scale from the same rows.
+float BossScaleLocked(const State& s) {
+  float sum = s.mine.boss_damage;
+  const auto now = Clock::now();
+  for (const auto& [vip, st] : s.remote) {
+    if (now - st.seen > std::chrono::minutes(2)) continue;
+    sum += st.boss_damage;
+  }
+  if (!(s.boss_drop_seen > 0.0f) || !(sum > s.boss_drop_seen)) return 1.0f;
+  return s.boss_drop_seen / sum;
+}
+
+void ApplyBossScale(Stats& st, float k) {
+  if (!(k < 1.0f)) return;
+  const float cut = st.boss_damage * (1.0f - k);
+  st.boss_damage -= cut;
+  st.total_damage = std::max(0.0f, st.total_damage - cut);
+}
+
 std::vector<Stats> RowsLocked(State& s) {
   std::vector<Stats> rows;
+  const float k = BossScaleLocked(s);
   Stats me = s.mine;
   me.name = LocalName();
   me.local = true;
+  ApplyBossScale(me, k);
   rows.push_back(me);
   const auto now = Clock::now();
   for (const auto& [vip, st] : s.remote) {
     if (now - st.seen > std::chrono::minutes(2)) continue;
     rows.push_back(st);
+    ApplyBossScale(rows.back(), k);
   }
   std::sort(rows.begin(), rows.end(), [](const Stats& a, const Stats& b) {
     if (a.boss_damage != b.boss_damage) return a.boss_damage > b.boss_damage;
@@ -255,8 +283,10 @@ bool LookupDealt(uint32_t vip, DealtTotals* out) {
     if (it == s.remote.end()) return false;
     st = &it->second;
   }
-  out->boss_damage = st->boss_damage;
-  out->total_damage = st->total_damage;
+  Stats scaled = *st;
+  ApplyBossScale(scaled, BossScaleLocked(s));
+  out->boss_damage = scaled.boss_damage;
+  out->total_damage = scaled.total_damage;
   out->kills = st->kills;
   return true;
 }
@@ -583,7 +613,7 @@ std::string DescribeForTest() {
                        rows[i].local ? "*" : "", rows[i].boss_damage, rows[i].total_damage, rows[i].kills,
                        rows[i].hits);
   }
-  out += fmt::format(" boss_seen={:.0f}", s.boss_drop_seen);  // boss HP this machine saw go, by anyone
+  out += fmt::format(" boss_seen={:.0f} scale={:.3f}", s.boss_drop_seen, BossScaleLocked(s));  // boss HP this machine saw go, by anyone; party boss damage scale
   out += " party=" + party;  // run_stats rows the MVP card shows next to the damage
   return out;
 }
