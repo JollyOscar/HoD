@@ -2,7 +2,7 @@
   "mod_name": "Castlevania: Harmony of Despair - Custom Expansion Mod",
   "mod_version": "3.2.0",
   "changelog": [
-    "CHANGE (v3.2.1): When an Endless run ends, the ENDLESS OVER box in the corner goes away after 10 seconds instead of staying up, the run scoreboard card closes after 10 seconds (was 30), and the difficulty goes back to Hard (the F6 Boss Rush Difficulty and the Expansion tier), so the next game does not start on Legend by accident.",
+    "CHANGE (v3.2.1): When an Endless run ends, the ENDLESS OVER box in the corner goes away after 10 seconds instead of staying up, the run scoreboard card closes after 10 seconds (was 30), and the Expansion tier goes back to what it was before the run, so the loot steps (up to Legend) no longer leave your next game on a higher tier. The F6 Boss Rush Difficulty keeps the pick the run started on.",
     "CHANGE (v3.2.1): Sell Extras moved out of the Shop to the Make preparations screen: Single Player, and the Multiplayer co-op lobby. The panel shows there; press F12 twice to sell. F6 > HUD > Sell Extras hides the panel or sets how many to keep.",
     "CHANGE (v3.2.1): Sell Extras no longer sells consumables (potions, food and the like). It sells only spare weapons, armor and accessories.",
     "CHANGE (v3.2.1): The F6 Builds tab is now called Character (loadout presets and Color Palettes live there), and the loadout Quick names buttons are gone.",

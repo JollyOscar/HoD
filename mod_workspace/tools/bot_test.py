@@ -1405,7 +1405,8 @@ def endless_over_steps(i: int, role: str, args: argparse.Namespace) -> list[dict
     """The end of an Endless run in co-op: the host starts Endless on Legend (Ch1), every bot waits in
     the stage, the host ends the run, and every bot logs the Boss Rush state 3 s and 14 s later (the
     ENDLESS OVER HUD is up, then gone after 10 s) and waits for the scoreboard card to close (10 s
-    after it opens). The host's Difficulty and Expansion tier go back to Hard; a guest's don't move."""
+    after it opens). The host's Difficulty goes back to the run's start pick (Legend) and its Expansion
+    tier to what it was before the run (Hard, from the scenario's selected_tier 0); a guest's doesn't move."""
     steps = into_room(role, args.bots)
     if role == "host":
         steps += [{"do": "wait", "ms": 2000},
@@ -1436,7 +1437,7 @@ def endless_over_check(logs: dict[str, str], args: argparse.Namespace) -> list[t
     for k, (name, text) in enumerate(logs.items()):
         host = k == 0
         st = {m.group(1): m for m in ENDLESS_OVER_STATE.finditer(text)}
-        want = {"running": ("true", "false", "3"), "over": ("false", "true", "1"), "later": ("false", "false", "1")}
+        want = {"running": ("true", "false", "3"), "over": ("false", "true", "3"), "later": ("false", "false", "3")}
         for label, (active, finished, tier) in want.items():
             m = st.get(label)
             ok = bool(m) and m.group(2) == active and m.group(3) == finished and m.group(5) == "true"
@@ -1446,7 +1447,8 @@ def endless_over_check(logs: dict[str, str], args: argparse.Namespace) -> list[t
                                 f"want active={active} finished={finished} tier={tier}"))
         reset = "[mod] Active Hard tier set to Hard" in text[text.find("rush_state running"):]
         if host:
-            results.append((reset, f"{name}: {'logged' if reset else 'no'} 'Active Hard tier set to Hard' after the run"))
+            results.append((reset, f"{name}: {'logged' if reset else 'no'} 'Active Hard tier set to Hard' after the run "
+                                   f"(Expansion tier back to its pre-run Hard)"))
         else:
             results.append((not reset, f"{name}: guest's own tier {'changed to Hard (should not)' if reset else 'untouched'}"))
         c = CARD_CLOSED.search(text)
@@ -2412,8 +2414,8 @@ SCENARIOS = {
         extras_settings={"rush_auto_warp": True, "rush_auto_advance": False}),
     "endless_over": Scenario(
         "endless_over", "End of an Endless run in co-op (Legend, Ch1): the ENDLESS OVER HUD hides after 10 s on "
-                        "every bot, the scoreboard card closes after 10 s, the host's Difficulty and Expansion tier "
-                        "go back to Hard and the guest's tier is left alone",
+                        "every bot, the scoreboard card closes after 10 s, the host's Difficulty stays on its Legend "
+                        "pick, its Expansion tier goes back to its pre-run Hard and the guest's tier is left alone",
         2, endless_over_steps, endless_over_check, timeout_s=1800,
         mod_settings={"god_mode": True, "selected_tier": 0, "free_play_unlock_all": True},
         extras_settings={"endless_card": True, "rush_auto_warp": False, "rush_auto_advance": False}),

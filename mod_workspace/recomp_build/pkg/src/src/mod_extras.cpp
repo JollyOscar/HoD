@@ -737,9 +737,11 @@ struct BossRushState {
   bool endless = false;       // this run (or the next one, while setting up) is Endless
   // When this machine saw the Endless run end: the "ENDLESS OVER" HUD hides kEndlessOverHudTime later.
   Clock::time_point endless_over_at{};
-  // Host/solo: after the run the F6 Difficulty and the Expansion tier go back to Hard (Frank,
-  // 2026-12-21). SetSelectedTier takes the mod_tiers lock, so OnMainLoopTick applies it outside ours.
-  bool pending_reset_hard = false;
+  // Host/solo: the Expansion tier (mod_tiers selected tier, 0 Hard .. 2 Legend) from before the run,
+  // put back when it ends so the loot steps don't leave it on Legend (-1 = not taken yet). Read and
+  // set outside our lock (mod_tiers lock): RememberPreRunTier / OnMainLoopTick.
+  int pre_run_hard_tier = -1;
+  bool pending_restore_tier = false;
   int wave = 0;               // 1-based while an Endless run is on
   // The Difficulty the run started on (tier_mode at the start; wave 1 is that tier's regular game).
   // tier_mode is the current loot tier during the run and goes back to this when it ends.
@@ -2200,7 +2202,7 @@ void OnNetPacket(uint32_t from_vip, uint16_t /*from_port*/, const uint8_t* data,
       sum.waves_cleared = sum.wave - 1;
       sum.loop = harmony::endless::core::LoopOf(sum.wave, std::clamp<int>(pkt.start_ch, 1, 11),
                                                 std::clamp<int>(pkt.end_ch, 1, 11));
-      // The host puts tier_mode back to Hard when the run ends: the last loot tier is ours.
+      // The host puts tier_mode back to the start tier when the run ends: the last loot tier is ours.
       sum.tier_mode = std::clamp<int>(E().rush.tier_mode, 0, 3);
       sum.start_tier = std::clamp<int>(pkt.endless_start_tier, 0, 3);
       sum.total_ms = pkt.total_elapsed_ms;
@@ -2671,6 +2673,7 @@ void BeginBossRushLocked(ExtrasState& e) {
     // that difficulty) at a random boss of the route, and climbs from there.
     r.endless_start_tier = std::clamp(r.tier_mode, 0, 3);
     r.endless_tier_cap = 3;
+    r.pre_run_hard_tier = -1;  // RememberPreRunTier takes it right before the launch sets the tier
     r.tier_mode = harmony::endless::core::LootTier(1, r.endless_start_tier);
     r.current_ch = harmony::endless::core::RandomChapter(RushRng()(), 0, r.start_ch, r.end_ch);
     harmony::endless::OnRunStarted();
@@ -2701,10 +2704,11 @@ std::string EndEndlessRunLocked(ExtrasState& e, const std::string& reason) {
   sum.total_ms = r.frozen_total_ms;
   sum.last_chapter = r.current_ch;
   sum.reason = reason;
-  // The Difficulty pick goes back to Hard after a run (the loot steps don't stick).
-  r.tier_mode = 1;
+  // The Difficulty pick and the Expansion tier go back to what they were before the run (the loot
+  // steps don't stick): a run started from Hard ends on Hard, a Legend player stays on Legend.
+  r.tier_mode = sum.start_tier;
   r.endless_over_at = now;
-  r.pending_reset_hard = true;
+  r.pending_restore_tier = r.pre_run_hard_tier >= 0;
   if (sum.waves_cleared > r.endless_best[sum.start_tier]) {
     r.endless_best[sum.start_tier] = sum.waves_cleared;
     sum.new_best = true;
@@ -2753,6 +2757,16 @@ bool LaunchBossRush(int start_ch, bool is_hard, int tier_mode) {
 // After an Endless launch: a tier the host hasn't unlocked falls back to the highest unlocked one
 // (mod_tiers), so the run's start tier and loot tier follow what applied, and the loot steps stop
 // at the highest unlocked tier. Called outside our lock (mod_tiers takes its own lock).
+// Before an Endless launch sets the Expansion tier: remember the one the host/solo player had, once
+// per run (a Skip mid-run launches again and must not overwrite it). Outside our lock.
+void RememberPreRunTier() {
+  const int tier = static_cast<int>(harmony::mod_tiers::LocalTier());
+  std::lock_guard lock(E().mutex);
+  auto& r = E().rush;
+  if (!r.endless || !r.active || r.is_remote_mirror || r.pre_run_hard_tier >= 0) return;
+  r.pre_run_hard_tier = std::clamp(tier, 0, 2);
+}
+
 void SyncEndlessStartTier(int requested_tier) {
   using harmony::mod_tiers::HardTier;
   const int cap = harmony::mod_tiers::IsTierSelectable(HardTier::kLegend)     ? 3
@@ -4017,7 +4031,7 @@ void OnMainLoopTick(PPCContext& ctx, uint8_t* base) {
   int advance_ch = 0;
   bool advance_hard = false;
   int advance_tier = -1;  // Endless: the tier (loot) the next wave launches on
-  bool reset_hard = false;  // an Endless run just ended here: Expansion tier back to Hard
+  int restore_tier = -1;  // an Endless run just ended here: Expansion tier back to its pre-run value
   // The loaded stage, for Endless scaling (read outside our lock: mod_tiers/stage_flow locks).
   const bool stage_loaded = harmony::stage_flow::IsInStage();
   const int stage_ch = harmony::stage_flow::CurrentStageChapter();
@@ -4067,9 +4081,10 @@ void OnMainLoopTick(PPCContext& ctx, uint8_t* base) {
       E().rush.finished = false;
       should_bcast_rush = true;
     }
-    if (E().rush.pending_reset_hard) {
-      E().rush.pending_reset_hard = false;
-      reset_hard = true;
+    if (E().rush.pending_restore_tier) {
+      E().rush.pending_restore_tier = false;
+      restore_tier = E().rush.pre_run_hard_tier;
+      E().rush.pre_run_hard_tier = -1;
     }
 
     // Boss Rush auto-advance on Results screen
@@ -4104,8 +4119,8 @@ void OnMainLoopTick(PPCContext& ctx, uint8_t* base) {
     BroadcastBossRushStateLocked(E());
   }
 
-  if (reset_hard) {
-    harmony::mod_tiers::SetSelectedTier(harmony::mod_tiers::HardTier::kHard);
+  if (restore_tier >= 0 && restore_tier <= 2) {
+    harmony::mod_tiers::SetSelectedTier(static_cast<harmony::mod_tiers::HardTier>(restore_tier));
   }
 
   if (advance_ch >= 1 && advance_ch <= 11) {
@@ -6107,6 +6122,7 @@ void BossRushTab::Draw() {
     }
 
     if (start_rush) {
+      RememberPreRunTier();
       LaunchBossRush(start_ch_req, start_hard_req, start_tier_mode);
       SyncEndlessStartTier(start_tier_mode);
     }
@@ -6354,6 +6370,7 @@ bool TestStartBossRush(int start_ch, int end_ch, int tier_mode, bool endless, in
     start_ch = E().rush.current_ch;  // Endless: a random boss of the route
     tier_mode = E().rush.tier_mode;
   }
+  if (endless) RememberPreRunTier();
   const bool launched = LaunchBossRush(start_ch, tier_mode > 0, tier_mode);
   if (endless) SyncEndlessStartTier(tier_mode);
   return launched;
