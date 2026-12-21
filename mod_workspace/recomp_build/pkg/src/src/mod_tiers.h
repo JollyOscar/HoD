@@ -84,6 +84,8 @@ struct ModSettings {
   uint32_t rando_seed = 0;
   // Rare-drop pity protection (v9, Host-synced): 0=Off, 1=Gentle, 2=Strong (pity_core.h).
   int pity_mode = 1;
+  // Party-size boss scaling (v12, Host-synced): 0=Off, 1=Light, 2=Standard (party_scale_core.h).
+  int party_boss_scaling = 0;
 };
 
 // Initialize persistence from <user_data_root>/mod_progress.toml and scan
@@ -177,6 +179,8 @@ int TechFpsMode();
 void SetTechFpsMode(int mode);
 int PityMode();
 void SetPityMode(int mode);
+int PartyBossScaling();
+void SetPartyBossScaling(int mode);
 
 void ResetQolDefaults();
 
@@ -228,6 +232,7 @@ void EffectiveRando(int* mode, uint32_t* seed);
 int EffectiveBossChestSyncMode();
 int EffectiveTechFpsMode();
 int EffectivePityMode();
+int EffectivePartyBossScaling();
 
 // HUD Tier Badge visibility preference (persisted in mod_progress.toml).
 bool ShowTierHud();
