@@ -54,7 +54,8 @@ Script steps (TOML [[step]] tables, `do = "<action>"`), see src/testbot.cpp:
   palette_scan [char=1]                        dev: log where guest memory holds that character's palettes
   kill_boss                                    force this client's boss chest out of idle
   warp_boss_chest [dx dy state timeout_ms]     warp to the boss chest once it settled (state>=5)
-  hp delta | tier n | return_lobby | restart_stage | follow path
+  hp delta [until=dead tries=10] | tier n | return_lobby | restart_stage | follow path
+  open_boss_chest [dx tries=6]                 warp onto the settled boss chest + RT, retried until results
   sell_extras [keep=2 seed=true gold]          Sell Extras (F12 on a prep screen): runs on the next
                                                Single Player prep / lobby frame (seed: first give 9 of a few items, gold:
                                                then set gold to this)
@@ -2016,7 +2017,9 @@ def results_card_steps(i: int, role: str, args: argparse.Namespace) -> list[dict
               {"do": "wait", "ms": 4000},
               {"do": "fight_boss", "timeout_ms": 60000}]
     if role != "host":
-        steps += [{"do": "hp", "delta": -9999}, {"do": "wait", "ms": 3000}]
+        # Retried until run_stats counts the death: a -9999 during the i-frames after a boss hit
+        # is ignored by the game.
+        steps += [{"do": "hp", "delta": -9999, "until": "dead"}, {"do": "wait", "ms": 3000}]
     # Gergoth can't be killed until he lands on the bottom floor after his floor-break fall (Frank,
     # 2026-12-21). He breaks the floor at his 50% HP lock; a cheat straight to 100 HP before that left
     # him untouchable for minutes. So: drop him to just above the lock, break it with real hits, keep
@@ -2037,7 +2040,9 @@ def results_card_steps(i: int, role: str, args: argparse.Namespace) -> list[dict
               {"do": "sync", "name": "boss_down", "timeout_ms": 120000},
               {"do": "warp_boss_chest", "dx": dx, "dy": -24},
               {"do": "sync", "name": "chest"},
-              {"do": "press", "button": "RT", "ms": 150, "gap_ms": 100},
+              # One RT press sometimes doesn't open the chest: re-warp and press again until the
+              # results screen shows.
+              {"do": "open_boss_chest", "dx": dx, "tries": 6},
               {"do": "wait_for", "state": "results", "timeout_ms": 30000, "required": False},
               # The line is written once every teammate's final stats are in, at the latest 12 s
               # after the stage ended.
