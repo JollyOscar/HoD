@@ -1,6 +1,7 @@
 // Movable, resizable mod overlays. See ui_layout.h.
 
 #include "ui_layout.h"
+#include "ui_layout_core.h"
 
 #include <algorithm>
 #include <array>
@@ -106,10 +107,18 @@ ImVec2 DefaultPos(const State& s, size_t i, const ImVec2& display) {
 
 ImVec2 Pivot(const State& s, size_t i) { return s.live[i].have_default ? s.live[i].pivot : kOverlays[i].pivot; }
 
+// Where the overlay's anchor goes this frame: its saved or default spot, moved just enough that the
+// whole window stays on screen (a centred card saved near an edge used to hang half off it). Its size
+// is the last size it drew at (scaled), or the placeholder size before it was seen.
 ImVec2 TargetPos(const State& s, size_t i, const ImVec2& display) {
   const Saved& v = s.saved[i];
-  if (v.moved) return ImVec2(v.fx * display.x, v.fy * display.y);
-  return DefaultPos(s, i, display);
+  const ImVec2 p = v.moved ? ImVec2(v.fx * display.x, v.fy * display.y) : DefaultPos(s, i, display);
+  const Live& l = s.live[i];
+  const ImVec2 base = (l.size.x > 0.0f && l.size.y > 0.0f) ? l.size : kOverlays[i].placeholder;
+  const float sc = v.scale > 0.0f ? v.scale : 1.0f;
+  const ImVec2 pivot = Pivot(s, i);
+  return ImVec2(core::ClampAxis(p.x, base.x * sc, pivot.x, display.x),
+                core::ClampAxis(p.y, base.y * sc, pivot.y, display.y));
 }
 
 void SaveLocked(State& s) {
@@ -234,10 +243,13 @@ bool BeginEntry(size_t i, const char* window_id, ImGuiWindowFlags flags, bool pl
   }
   const bool open = ImGui::Begin(window_id, nullptr, flags);
   ImGui::SetWindowFontScale(scale);
-  if (editing) {
-    lock.lock();
-    EditFrameLocked(s, i, placeholder);
+  const ImVec2 drawn = ImGui::GetWindowSize();
+  lock.lock();
+  // Remember the real size (at scale 1) for keeping it on screen; a placeholder's size isn't real.
+  if (!placeholder && scale > 0.0f && drawn.x > 1.0f && drawn.y > 1.0f) {
+    s.live[i].size = ImVec2(drawn.x / scale, drawn.y / scale);
   }
+  if (editing) EditFrameLocked(s, i, placeholder);
   return open;
 }
 

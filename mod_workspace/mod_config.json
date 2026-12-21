@@ -2,6 +2,7 @@
   "mod_name": "Castlevania: Harmony of Despair - Custom Expansion Mod",
   "mod_version": "3.2.0",
   "changelog": [
+    "FIX (v3.2.1): Moved overlays always stay fully on screen. An overlay saved near an edge (for example the Endless scoreboard dragged to the left) used to hang half off the screen; it now slides in just far enough to show all of it. Your saved layout is not changed.",
     "CHANGE (v3.2.1): When an Endless run ends, the ENDLESS OVER box in the corner goes away after 10 seconds instead of staying up, the run scoreboard card closes after 10 seconds (was 30), and the Expansion tier goes back to what it was before the run, so the loot steps (up to Legend) no longer leave your next game on a higher tier. The F6 Boss Rush Difficulty keeps the pick the run started on.",
     "NEW (v3.2.1): The level-up jingle is now Alucard's \"What!?\" from Symphony of the Night. Untick F6 > HUD > \"What!?\" jingle to get the game's own level-up sound back; a level_up file of your own in user_data/hrmod/ still wins over both.",
     "NEW (v3.2.1): Party-Size Boss HP (F6 > Expansion > Combat & Mobility, host). Bosses get a little more HP per extra player in the stage, on top of the game's own co-op boost (+40% per extra player), so a full party doesn't melt them. Off by default; Light = +5% per extra player (4 players x1.15), Standard = +10% (4 players x1.3). Bosses only, every form; regular enemies and boss damage are unchanged, solo is never affected. Host-synced.",
