@@ -3,6 +3,7 @@
   "mod_version": "3.2.0",
   "changelog": [
     "NEW (v3.2.1): Party-Size Boss HP (F6 > Expansion > Combat & Mobility, host). Bosses get a little more HP per extra player in the stage, on top of the game's own co-op boost (+40% per extra player), so a full party doesn't melt them. Off by default; Light = +5% per extra player (4 players x1.15), Standard = +10% (4 players x1.3). Bosses only, every form; regular enemies and boss damage are unchanged, solo is never affected. Host-synced.",
+    "CHANGE (v3.2.1): Sell Extras moved out of the Shop to the Make preparations screen: Single Player, and the Multiplayer co-op lobby. The panel shows there; press F12 twice to sell. F6 > HUD > Sell Extras hides the panel or sets how many to keep.",
     "CHANGE (v3.2.1): Sell Extras no longer sells consumables (potions, food and the like). It sells only spare weapons, armor and accessories.",
     "CHANGE (v3.2.1): The F6 Builds tab is now called Character (loadout presets and Color Palettes live there), and the loadout Quick names buttons are gone.",
     "FIX (v3.2.1): Endless co-op fixes. Boss Rush and Endless only follow your own host: while searching for rooms a guest could pick up another room's wave and enemy strength. Ending an Endless run mid-stage now puts enemies' HP back to normal along with their damage and speed. Skipping to the next boss mid-stage no longer ends the Endless run as a failure. The run scoreboard uses each teammate's own final damage and kills, and stops counting your numbers once the run is over.",
