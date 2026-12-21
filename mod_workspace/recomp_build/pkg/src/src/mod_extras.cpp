@@ -1713,6 +1713,7 @@ void SaveExtrasConfigLocked(const ExtrasState& s) {
   out << "endless_card = " << (harmony::endless::CardEnabled() ? "true" : "false") << "\n";
   out << "level_up_popup = " << (harmony::level_up::Enabled() ? "true" : "false") << "\n";
   out << "level_up_sound = " << (harmony::level_up::SoundEnabled() ? "true" : "false") << "\n";
+  out << "level_up_what = " << (harmony::level_up::WhatEnabled() ? "true" : "false") << "\n";
   out << "level_up_volume = " << harmony::level_up::SoundVolume() << "\n";
   out << "wishlist_online = " << (s.wishlist_online ? "true" : "false") << "\n";
   out << "wishlist_locked_tiers = " << (s.wishlist_locked_tiers ? "true" : "false") << "\n";
@@ -1763,6 +1764,7 @@ void LoadExtrasConfigLocked(ExtrasState& s) {
     if (auto v = tbl["teammate_arrows"].value<bool>()) harmony::teammates::SetEnabled(*v);
     if (auto v = tbl["level_up_popup"].value<bool>()) harmony::level_up::SetEnabled(*v);
     if (auto v = tbl["level_up_sound"].value<bool>()) harmony::level_up::SetSoundEnabled(*v);
+    if (auto v = tbl["level_up_what"].value<bool>()) harmony::level_up::SetWhatEnabled(*v);
     if (auto v = tbl["level_up_volume"].value<int64_t>()) harmony::level_up::SetSoundVolume(static_cast<int>(*v));
     if (auto v = tbl["loot_feed_min_rarity"].value<int64_t>()) {
       s.loot_feed_min_rarity = static_cast<int>(std::clamp<int64_t>(*v, 1, 5));
