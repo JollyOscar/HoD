@@ -1401,6 +1401,64 @@ def endless_check(logs: dict[str, str], args: argparse.Namespace) -> list[tuple[
     return results
 
 
+def endless_over_steps(i: int, role: str, args: argparse.Namespace) -> list[dict]:
+    """The end of an Endless run in co-op: the host starts Endless on Legend (Ch1), every bot waits in
+    the stage, the host ends the run, and every bot logs the Boss Rush state 3 s and 14 s later (the
+    ENDLESS OVER HUD is up, then gone after 10 s) and waits for the scoreboard card to close (10 s
+    after it opens). The host's Difficulty goes back to the run's start pick (Legend) and its Expansion
+    tier to what it was before the run (Hard, from the scenario's selected_tier 0); a guest's doesn't move."""
+    steps = into_room(role, args.bots)
+    if role == "host":
+        steps += [{"do": "wait", "ms": 2000},
+                  {"do": "boss_rush", "start": 1, "end": 1, "tier": 3, "endless": True}]
+    steps += [{"do": "wait_for", "state": "chapter", "n": 1, "timeout_ms": 360000},
+              {"do": "wait_for", "state": "player", "timeout_ms": 120000},
+              {"do": "wait", "ms": 3000},
+              {"do": "rush_state", "label": "running"},
+              {"do": "sync", "name": "in_stage", "timeout_ms": 180000}]
+    if role == "host":
+        steps += [{"do": "rush_stop"}]
+    steps += [{"do": "wait", "ms": 3000},
+              {"do": "rush_state", "label": "over"},
+              {"do": "wait", "ms": 11000},
+              {"do": "rush_state", "label": "later"},
+              {"do": "wait", "ms": 8000},
+              {"do": "sync", "name": "end", "timeout_ms": 120000}]
+    return steps
+
+
+ENDLESS_OVER_STATE = re.compile(r"\[test\] rush_state (\w+): active=(\w+) finished=(\w+) mirror=(\w+) endless=(\w+) "
+                                r"wave=(\d+) ch=\d+ route=\S+ tier=(\d+)")
+CARD_CLOSED = re.compile(r"\[mod\] Endless scoreboard card closed after (\d+) ms")
+
+
+def endless_over_check(logs: dict[str, str], args: argparse.Namespace) -> list[tuple[bool, str]]:
+    results = []
+    for k, (name, text) in enumerate(logs.items()):
+        host = k == 0
+        st = {m.group(1): m for m in ENDLESS_OVER_STATE.finditer(text)}
+        want = {"running": ("true", "false", "3"), "over": ("false", "true", "3"), "later": ("false", "false", "3")}
+        for label, (active, finished, tier) in want.items():
+            m = st.get(label)
+            ok = bool(m) and m.group(2) == active and m.group(3) == finished and m.group(5) == "true"
+            if host or label == "running":
+                ok = ok and m.group(7) == tier  # a guest mirrors the host's tier once the host sends it
+            results.append((ok, f"{name}: {label} {m.group(0)[len('[test] rush_state '):] if m else 'missing'}; "
+                                f"want active={active} finished={finished} tier={tier}"))
+        reset = "[mod] Active Hard tier set to Hard" in text[text.find("rush_state running"):]
+        if host:
+            results.append((reset, f"{name}: {'logged' if reset else 'no'} 'Active Hard tier set to Hard' after the run "
+                                   f"(Expansion tier back to its pre-run Hard)"))
+        else:
+            results.append((not reset, f"{name}: guest's own tier {'changed to Hard (should not)' if reset else 'untouched'}"))
+        c = CARD_CLOSED.search(text)
+        ok = bool(c) and 9500 <= int(c.group(1)) <= 11500
+        results.append((ok, f"{name}: scoreboard card closed after {c.group(1) + ' ms' if c else '?'}; want about 10000"))
+        over = "[mod] Endless run over" in text
+        results.append((over, f"{name}: {'logged' if over else 'no'} 'Endless run over'"))
+    return results
+
+
 def boss_hp_probe_steps(i: int, role: str, args: argparse.Namespace) -> list[dict]:
     """RE probe for the boss HP bar: both bots go to Ch1's boss (fafni), dump it (0x1000 bytes and
     0x200 behind every pointer it holds) before the fight and after each round of attacks. Both
@@ -2438,6 +2496,13 @@ SCENARIOS = {
         2, boss_rush_steps, boss_rush_check,
         mod_settings={"god_mode": True, "selected_tier": 0, "free_play_unlock_all": True},
         extras_settings={"rush_auto_warp": True, "rush_auto_advance": False}),
+    "endless_over": Scenario(
+        "endless_over", "End of an Endless run in co-op (Legend, Ch1): the ENDLESS OVER HUD hides after 10 s on "
+                        "every bot, the scoreboard card closes after 10 s, the host's Difficulty stays on its Legend "
+                        "pick, its Expansion tier goes back to its pre-run Hard and the guest's tier is left alone",
+        2, endless_over_steps, endless_over_check, timeout_s=1800,
+        mod_settings={"god_mode": True, "selected_tier": 0, "free_play_unlock_all": True},
+        extras_settings={"endless_card": True, "rush_auto_warp": False, "rush_auto_advance": False}),
     "endless": Scenario(
         "endless", "Endless on a Ch1-only route from wave 3: boss HP on the 1.1x curve, kill + chest, "
                    "auto-advance relaunches Ch1 as wave 4 on Hard (loot step; boss HP still on the curve, "
