@@ -693,6 +693,20 @@ struct LiveColFile {
   bool upload_pending = false;
 };
 
+// A player sprite sheet (.CSR) as the game keeps it after reading it. The game reads every sheet
+// once, at boot (before any lobby), into a buffer of its own and keeps it all session; it composes
+// each sprite frame's texture from that buffer when it draws the frame (sub_823D42B0 and its two
+// siblings; sub_823CBF98 reads a sheet pixel) and caches the frame for a while. So a hair split
+// that a co-op peer's palette asks for later (always in the lobby) is written into these buffers
+// (RefreshLiveCsrSheetsLocked) and shows in every frame composed afterwards: the stage's.
+struct LiveCsrSheet {
+  uint8_t* px = nullptr;        // the sheet's 8192 pixel bytes in the read buffer (guest memory)
+  uint64_t hash = 0;            // hash of those bytes after our last write
+  std::vector<uint8_t> pristine;  // the file's own pixels
+  int fx = 0;                   // the sheet fx they hold now
+  bool gone = false;            // the memory changed under us: stop writing
+};
+
 struct RemotePeerPalette {
   uint32_t vip = 0;
   std::string player_name;
@@ -835,6 +849,7 @@ struct ExtrasState {
   std::array<std::array<uint8_t, 512>, kCharCount + 1> orig_col_pal0_7{};  // 8 slots * 64 bytes
   std::unordered_map<uint32_t, RemotePeerPalette> remote_palettes;         // keyed by peer vip
   std::array<LiveColFile, kCharCount + 1> live_col{};  // the game's .COL copies (OnPlayerColRead)
+  std::array<std::vector<LiveCsrSheet>, kCharCount + 1> live_csr{};  // its .CSR copies (OnPlayerCsrRead)
   Clock::time_point last_col_refresh{};
   Clock::time_point last_palette_bcast{};
   std::array<SpritePreview, kCharCount + 1> sprites;
@@ -2902,17 +2917,63 @@ int ActiveSheetFxLocked(int char_id) {
 
 }  // namespace
 
+namespace {
+
+uint64_t HashSheetPixels(const uint8_t* px) {
+  uint64_t h = 0xcbf29ce484222325ull;
+  for (size_t i = 0; i < skin_fx::kCsrPixelBytes; ++i) h = (h ^ px[i]) * 0x100000001b3ull;
+  return h;
+}
+
+// Characters some sheet fx (hair split) applies to: only their sheets are remembered.
+bool CharHasSheetFx(int char_id) {
+  if (char_id == 1) return true;  // Soma (kSomaGreenHair)
+  for (const auto& h : skin_fx::kHairSplits) {
+    if (h.char_id == char_id) return true;
+  }
+  return false;
+}
+
+// Rewrites the remembered sheets of every character whose sheet fx changed since they were read
+// (a co-op peer's hair split arrived or went quiet, or the local palette changed). Keeps the .COL
+// rewrite in step: outfits without the split give the hair entries their original shades.
+// Caller holds E().mutex.
+void RefreshLiveCsrSheetsLocked() {
+  for (int cid = 1; cid <= kCharCount; ++cid) {
+    auto& sheets = E().live_csr[cid];
+    if (sheets.empty()) continue;
+    const int want = ActiveSheetFxLocked(cid);
+    int changed = 0;
+    for (auto& sh : sheets) {
+      if (sh.gone || sh.fx == want) continue;
+      if (HashSheetPixels(sh.px) != sh.hash) {
+        sh.gone = true;
+        REXLOG_WARN("[extras] skin: the game no longer holds a {} sprite sheet where it was read; "
+                    "it stays as it was until the game restarts", kCharNames[cid]);
+        continue;
+      }
+      std::memcpy(sh.px, sh.pristine.data(), skin_fx::kCsrPixelBytes);
+      skin_fx::ApplyToPixels(want, sh.px);
+      sh.hash = HashSheetPixels(sh.px);
+      sh.fx = want;
+      ++changed;
+    }
+    E().live_col[cid].sheet_fx = want;
+    if (changed > 0) {
+      REXLOG_INFO("[extras] skin: retouched {} {} sprite sheets in game (fx {})", changed,
+                  kCharNames[cid], want);
+    }
+  }
+}
+
+}  // namespace
+
 void OnPlayerCsrRead(int char_id, uint64_t file_offset, uint8_t* buf, uint32_t bytes_read) {
   if (!buf || bytes_read == 0u || char_id < 1 || char_id > kCharCount) return;
   constexpr uint64_t kPixStart = skin_fx::kCsrHeader;
   constexpr uint64_t kPixEnd = skin_fx::kCsrFileSize;
   if (file_offset >= kPixEnd || file_offset + bytes_read <= kPixStart) return;
-  int fx = kSheetFxNone;
-  {
-    std::lock_guard lock(E().mutex);
-    fx = ActiveSheetFxLocked(char_id);
-  }
-  if (fx == kSheetFxNone) return;
+  if (!CharHasSheetFx(char_id)) return;
   if (file_offset > kPixStart || file_offset + bytes_read < kPixEnd) {
     static std::atomic<bool> warned{false};
     if (!warned.exchange(true)) {
@@ -2921,9 +2982,21 @@ void OnPlayerCsrRead(int char_id, uint64_t file_offset, uint8_t* buf, uint32_t b
     }
     return;
   }
-  skin_fx::ApplyToPixels(fx, buf + (kPixStart - file_offset));
+  std::lock_guard lock(E().mutex);
+  const int fx = ActiveSheetFxLocked(char_id);
+  uint8_t* px = buf + (kPixStart - file_offset);
+  auto& sheets = E().live_csr[char_id];
+  auto it = std::find_if(sheets.begin(), sheets.end(),
+                         [px](const LiveCsrSheet& sh) { return sh.px == px; });
+  if (it == sheets.end()) it = sheets.insert(sheets.end(), LiveCsrSheet{});
+  it->px = px;
+  it->pristine.assign(px, px + skin_fx::kCsrPixelBytes);
+  skin_fx::ApplyToPixels(fx, px);
+  it->hash = HashSheetPixels(px);
+  it->fx = fx;
+  it->gone = false;
   static std::atomic<int> logged{0};
-  if (logged.fetch_add(1) < 3) {
+  if (fx != kSheetFxNone && logged.fetch_add(1) < 3) {
     REXLOG_INFO("[extras] skin: retouched a {} sprite sheet (fx {})", kCharNames[char_id], fx);
   }
 }
@@ -4051,6 +4124,7 @@ void OnMainLoopTick(PPCContext& ctx, uint8_t* base) {
 
     if (std::chrono::duration<double>(now - E().last_col_refresh).count() >= 0.5) {
       E().last_col_refresh = now;
+      RefreshLiveCsrSheetsLocked();
       RefreshLiveColPalettesLocked();
     }
 
