@@ -106,6 +106,10 @@ struct State {
   std::unordered_map<uint32_t, PeerSeq> peers;
   uint32_t epoch = 0, seq = 0;  // our own stage attempt counter and packet counter
   std::unordered_map<uint32_t, PendingHit> pending;  // enemy -> local hits not yet credited
+  // enemy -> the lowest HP this machine has seen it at this stage. Only HP lost below that counts:
+  // when HP goes back up (Gergoth's lock at 50%, a host HP sync landing over a local hit) and drops
+  // again, the same HP was credited twice (bot logs 2026-12-21: Normal Gergoth 2033 HP, party 2316).
+  std::unordered_map<uint32_t, float> low_hp;
   bool dirty = false;
   Clock::time_point last_send{};
   Clock::time_point first_boss_hit{};  // first boss HP drop by anyone
@@ -212,16 +216,44 @@ void SendLocked(State& s, bool final_pkt) {
   s.dirty = false;
 }
 
+// Each machine's copy of a boss only loses HP to its own player's hits until the game syncs it, so
+// every hit is credited in full, also the part the boss never lost: hits into an HP lock (Gergoth
+// stops at 50% until his floor-break fall; bot logs 2026-12-21: from 1411 the two players' hits
+// came to 576 while the boss lost 395) and a killing blow's overkill. The party's sum is therefore
+// held to the boss HP this machine saw go (low_hp rule): when the reported damage is more, every
+// player's boss damage is scaled down by the same factor. Packets carry the raw numbers, so all
+// machines scale from the same rows.
+float BossScaleLocked(const State& s) {
+  float sum = s.mine.boss_damage;
+  const auto now = Clock::now();
+  for (const auto& [vip, st] : s.remote) {
+    if (now - st.seen > std::chrono::minutes(2)) continue;
+    sum += st.boss_damage;
+  }
+  if (!(s.boss_drop_seen > 0.0f) || !(sum > s.boss_drop_seen)) return 1.0f;
+  return s.boss_drop_seen / sum;
+}
+
+void ApplyBossScale(Stats& st, float k) {
+  if (!(k < 1.0f)) return;
+  const float cut = st.boss_damage * (1.0f - k);
+  st.boss_damage -= cut;
+  st.total_damage = std::max(0.0f, st.total_damage - cut);
+}
+
 std::vector<Stats> RowsLocked(State& s) {
   std::vector<Stats> rows;
+  const float k = BossScaleLocked(s);
   Stats me = s.mine;
   me.name = LocalName();
   me.local = true;
+  ApplyBossScale(me, k);
   rows.push_back(me);
   const auto now = Clock::now();
   for (const auto& [vip, st] : s.remote) {
     if (now - st.seen > std::chrono::minutes(2)) continue;
     rows.push_back(st);
+    ApplyBossScale(rows.back(), k);
   }
   std::sort(rows.begin(), rows.end(), [](const Stats& a, const Stats& b) {
     if (a.boss_damage != b.boss_damage) return a.boss_damage > b.boss_damage;
@@ -251,8 +283,10 @@ bool LookupDealt(uint32_t vip, DealtTotals* out) {
     if (it == s.remote.end()) return false;
     st = &it->second;
   }
-  out->boss_damage = st->boss_damage;
-  out->total_damage = st->total_damage;
+  Stats scaled = *st;
+  ApplyBossScale(scaled, BossScaleLocked(s));
+  out->boss_damage = scaled.boss_damage;
+  out->total_damage = scaled.total_damage;
   out->kills = st->kills;
   return true;
 }
@@ -292,6 +326,7 @@ void OnStageReset(int chapter) {
     ps.stale_until = now + std::chrono::seconds(10);
   }
   s.pending.clear();
+  s.low_hp.clear();
   s.dirty = false;
   s.first_boss_hit = {};
   s.boss_drop_seen = 0.0f;
@@ -302,14 +337,22 @@ void OnStageReset(int chapter) {
   s.final_resends = 0;
 }
 
-void OnEnemyHp(uint32_t obj, float prev_hp, float hp, bool is_boss) {
-  const float drop = prev_hp - std::max(hp, 0.0f);
-  if (!(drop > 0.0f) || drop > 1e6f) return;
+void OnEnemyHp(uint32_t obj, float prev_hp, float hp, bool is_boss, float max_hp) {
+  if (!(prev_hp - std::max(hp, 0.0f) > 0.0f)) return;
   auto& s = S();
   const uint32_t me = s.local_player.load(std::memory_order_relaxed);
   if (!me) return;
   std::lock_guard lock(s.mutex);
   if (s.boss_down) return;  // the card's numbers are final once the boss is down
+  // Count only HP lost below the lowest point seen so far (see low_hp).
+  if (s.low_hp.size() > 4096) s.low_hp.clear();
+  auto low_it = s.low_hp.find(obj);
+  // Back at full HP (a new enemy in a reused slot, the next boss form): its drops count from the top.
+  const bool fresh = low_it == s.low_hp.end() || (max_hp > 0.0f && prev_hp >= max_hp - 0.5f);
+  const float low = fresh ? prev_hp : std::min(low_it->second, prev_hp);
+  const float drop = low - std::max(hp, 0.0f);
+  s.low_hp[obj] = std::min(low, std::max(hp, 0.0f));
+  if (!(drop > 0.0f) || drop > 1e6f) return;
   if (is_boss) {
     s.boss_drop_seen += drop;
     if (s.first_boss_hit == Clock::time_point{}) s.first_boss_hit = Clock::now();
@@ -570,7 +613,7 @@ std::string DescribeForTest() {
                        rows[i].local ? "*" : "", rows[i].boss_damage, rows[i].total_damage, rows[i].kills,
                        rows[i].hits);
   }
-  out += fmt::format(" boss_seen={:.0f}", s.boss_drop_seen);  // boss HP this machine saw go, by anyone
+  out += fmt::format(" boss_seen={:.0f} scale={:.3f}", s.boss_drop_seen, BossScaleLocked(s));  // boss HP this machine saw go, by anyone; party boss damage scale
   out += " party=" + party;  // run_stats rows the MVP card shows next to the damage
   return out;
 }

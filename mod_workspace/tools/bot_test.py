@@ -2016,9 +2016,11 @@ def results_card_steps(i: int, role: str, args: argparse.Namespace) -> list[dict
               {"do": "fight_boss", "timeout_ms": 60000}]
     if role != "host":
         steps += [{"do": "hp", "delta": -9999}, {"do": "wait", "ms": 3000}]
+    # Gergoth has an HP lock at 50%: after the cheat he ignores hits until his floor-break fall is
+    # over, which took from 35 s to over 3 min in bot runs (2026-12-21), so allow 7 min.
     steps += [{"do": "sync", "name": "fight", "timeout_ms": 120000},
               {"do": "boss_hp_set", "hp": 100},
-              {"do": "fight_boss", "until": "dead", "timeout_ms": 180000},
+              {"do": "fight_boss", "until": "dead", "timeout_ms": 420000},
               # Teammates' boss-down snapshots arrive within a second.
               {"do": "wait", "ms": 4000},
               {"do": "meter", "label": "end"},
