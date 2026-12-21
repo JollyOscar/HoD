@@ -2111,6 +2111,11 @@ def palette_tables(role: str, args: argparse.Namespace) -> str:
     if role == "host":
         return "[palette.c1]\ntheme_id = 0\ntarget_slot = -1\noverride_mask = 0\n"
     colours = [0, 0, 0, 2, 2, 2] + [4, 31, 6] * 14
+    if getattr(args, "pal_skin", "") == "yuki":
+        # The Yuki Terumi skin (mod_extras.cpp kSkinPresets): entry 0 carries the hair fx (1 =
+        # skin_fx::kSomaGreenHair), so teammates retouch Soma's sheets as they load.
+        colours = [1, 0, 0, 3, 3, 3, 31, 25, 8, 29, 19, 4, 23, 13, 2, 11, 10, 10, 8, 7, 8, 5, 5, 6,
+                   3, 3, 4, 30, 27, 24, 9, 6, 3, 7, 16, 5, 14, 25, 9, 22, 17, 15, 6, 4, 2, 7, 7, 8]
     return ("[palette.c1]\ntheme_id = 12\n"
             f"target_slot = {getattr(args, 'pal_slot', -1)}\nhue_deg = 0\nsat_pct = 100\n"
             "bri_pct = 100\ntint_r = 255\ntint_g = 255\ntint_b = 255\ntint_pct = 0\n"
@@ -2160,6 +2165,11 @@ def palette_sync_check(logs: dict[str, str], args: argparse.Namespace) -> list[t
         tex = re.search(r"\[extras\] palette: refreshed Soma Cruz's colour texture", rest)
         results.append((bool(tex), f"{host}: re-filled Soma's colour texture "
                                    f"({'yes' if tex else 'no'})"))
+        if getattr(args, "pal_skin", "") == "yuki":
+            # The host wears no skin: a retouch after the guest's palette came is the guest's hair.
+            hair = re.search(r"\[extras\] skin: retouched a Soma Cruz sprite sheet \(fx 1\)", rest)
+            results.append((bool(hair), f"{host}: retouched Soma's sheets for {guest}'s Yuki Terumi "
+                                        f"hair ({'yes' if hair else 'NO: no sheet was read after it arrived'})"))
     for name, text in logs.items():
         made = "palette: Soma Cruz colour texture" in text
         results.append((made, f"{name}: found Soma's colour texture at boot ({'yes' if made else 'no'})"))
@@ -2702,6 +2712,9 @@ def main() -> int:
         p.add_argument("--rush-chapter", type=int, default=1)
         p.add_argument("--pal-slot", type=int, choices=range(-1, 8), default=-1,
                        help="palette_sync: pin the guests' green palette to this outfit colour (0..7, -1 = worn)")
+        p.add_argument("--pal-skin", choices=["", "yuki"], default="",
+                       help="palette_sync: guests wear the Yuki Terumi skin (green hair sheet fx) "
+                            "instead of the plain green palette")
         p.add_argument("--pal-scan", action="store_true",
                        help="palette_sync: log where guest memory holds Soma's palettes (dev, ~40 s)")
         p.add_argument("--chapters", default="1-11",

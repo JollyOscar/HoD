@@ -30,6 +30,7 @@
 #include "damage_meter.h"
 #include "map_ping.h"
 #include "teammates.h"
+#include "game_dialog_nav.h"
 #include "pity.h"
 #include "netplay/online.h"
 #include "netplay/sessions.h"
@@ -819,7 +820,14 @@ constexpr uint32_t kErrorDeviceNotConnected = 1167;
 
 REX_HOOK_RAW(sub_82765818) {
   if (!harmony::testbot::Active()) {
+    const uint32_t state_ptr = ctx.r4.u32;
     __imp__sub_82765818(ctx, base);
+    // A message box's answer stays out of the game (game_dialog_nav.h).
+    if (ctx.r3.u32 == kErrorSuccess && state_ptr) {
+      if (auto* mem = REX_KERNEL_MEMORY()) {
+        harmony::FilterPadForGameDialog(mem->TranslateVirtual<uint8_t*>(state_ptr));
+      }
+    }
     return;
   }
   using namespace harmony::testbot;
