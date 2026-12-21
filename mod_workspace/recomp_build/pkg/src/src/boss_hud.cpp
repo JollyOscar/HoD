@@ -370,6 +370,14 @@ bool TestBossHurt() {
 
 void TestSetBossHp(float hp) { g_test_set_hp.store(hp, std::memory_order_relaxed); }
 
+float TestBossHpFrac() {
+  auto& s = S();
+  std::lock_guard lock(s.mutex);
+  const Boss b = PickLocked(s, Clock::now());
+  if (!b.obj || !(b.e.max_hp > 0.0f)) return 1.0f;
+  return b.e.hp / b.e.max_hp;
+}
+
 bool TestBossPos(float* x, float* y) {
   auto& s = S();
   std::lock_guard lock(s.mutex);
