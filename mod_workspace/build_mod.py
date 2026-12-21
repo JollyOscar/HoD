@@ -300,6 +300,17 @@ def build_mod(cfg: dict) -> dict:
     notes = [" ".join(str(x).split()) for x in cfg.get("changelog", []) if str(x).strip()]
     (GAME_BASE / "hrmod" / "patch_notes.txt").write_text("\n".join(notes) + "\n", encoding="utf-8")
 
+    # 6. Bundled level-up jingle (Alucard's "What!?", SotN). Konami audio, so it never goes into
+    #    git: the owner keeps it in mod_workspace/local_assets/ (gitignored) and the build copies it
+    #    into game/assets/data/hrmod/, which the release package ships like every hrmod asset.
+    #    Without the file the build still works; the F6 > HUD "What!?" box just doesn't show.
+    what_src = Path(__file__).resolve().parent / "local_assets" / "level_up_what.mp3"
+    if what_src.is_file():
+        shutil.copyfile(what_src, GAME_BASE / "hrmod" / "level_up_what.mp3")
+        print(f"[OK] Bundled level-up jingle: {what_src.name}")
+    else:
+        print(f"[WARN] {what_src} not found: release would ship without the \"What!?\" jingle")
+
     ct = report.get("character_tlc", {})
     print(
         f"Built unified 4-tier expansion mod v{report['mod_version']}: "

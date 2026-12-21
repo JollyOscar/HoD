@@ -39,7 +39,7 @@ constexpr std::array<OverlayDef, 15> kOverlays = {{
     {"##hrmod_endless_card", "Endless scoreboard", {0.5f, 0.22f}, {0.0f, 0.0f}, {0.5f, 0.0f}, {520.0f, 220.0f}},
     {"##hrmod_boss_rush", "Boss Rush / Endless timer", {0.0f, 0.0f}, {10.0f, 78.0f}, {0.0f, 0.0f}, {250.0f, 80.0f}},
     {"##hrmod_skl_revive", "Skeleton self-revive", {0.5f, 1.0f}, {0.0f, -34.0f}, {0.5f, 1.0f}, {270.0f, 60.0f}},
-    {"##hrmod_shop_sell", "Sell Extras (shop)", {0.0f, 0.22f}, {12.0f, 0.0f}, {0.0f, 0.0f}, {310.0f, 170.0f}},
+    {"##hrmod_shop_sell", "Sell Extras (prep screen)", {0.0f, 0.22f}, {12.0f, 0.0f}, {0.0f, 0.0f}, {310.0f, 170.0f}},
     {"##harmony_stage_flow_hud", "Stage flow banner", {0.5f, 0.0f}, {0.0f, 14.0f}, {0.5f, 0.0f}, {320.0f, 60.0f}},
     {"##hrmod_level_up", "Level-up popup", {0.5f, 0.14f}, {0.0f, 0.0f}, {0.5f, 0.0f}, {260.0f, 34.0f}},
     {"##harmony_notice", "Notices", {0.5f, 1.0f}, {0.0f, -24.0f}, {0.5f, 1.0f}, {360.0f, 40.0f}},
