@@ -1591,6 +1591,78 @@ def boss_hp_bar_check(logs: dict[str, str], args: argparse.Namespace) -> list[tu
     return results
 
 
+def party_scale_steps(i: int, role: str, args: argparse.Namespace) -> list[dict]:
+    """Party-size boss scaling: only the host sets Standard (+10% boss HP per extra player); the
+    host starts Ch1 Normal, every bot logs its player count and multiplier, then the boss's HP next
+    to it and after a few hits."""
+    steps = into_room(role, args.bots)
+    if role == "host":
+        steps += [{"do": "wait", "ms": 2000},
+                  {"do": "launch", "chapter": 1, "hard": False}]
+    steps += [{"do": "wait_for", "state": "chapter", "n": 1, "timeout_ms": 360000},
+              {"do": "wait_for", "state": "player", "timeout_ms": 120000},
+              {"do": "track_enemy", "name": BOSS_CODE[1]},
+              {"do": "wait", "ms": 3000},
+              {"do": "sync", "name": "in", "timeout_ms": 120000},
+              {"do": "party_scale", "label": "in"},
+              {"do": "warp_boss", "chapter": 1},
+              {"do": "wait", "ms": 5000},
+              {"do": "sync", "name": "room", "timeout_ms": 120000},
+              {"do": "party_scale", "label": "room"},
+              {"do": "boss_bar", "label": "near"},
+              {"do": "fight_boss", "timeout_ms": 60000}]
+    steps += boss_attack_round(2)
+    steps += [{"do": "wait", "ms": 500},
+              {"do": "boss_bar", "label": "hit"},
+              {"do": "sync", "name": "end", "timeout_ms": 120000},
+              {"do": "state"}]
+    return steps
+
+
+PARTY_SCALE = re.compile(r"\[test\] party_scale (\w+): mode=(\d+) players=(\d+) chapter=(\d+) mult=([\d.]+)")
+PARTY_SCALED = re.compile(r"\[test\] endless scaled enemy \S+: (\d+)/(\d+) \(base max (\d+), x([\d.]+), party x([\d.]+)\)")
+GERGOTH_RECORD_HP = 1200  # EnemyParam.dat fafni (vanilla data reference)
+
+
+def party_scale_check(logs: dict[str, str], args: argparse.Namespace) -> list[tuple[bool, str]]:
+    results = []
+    n = args.bots
+    want_mult = 1.0 + 0.10 * (n - 1)
+    maxes = {}
+    for name, text in logs.items():
+        rows = {m.group(1): m for m in PARTY_SCALE.finditer(text)}
+        room = rows.get("room")
+        if not room:
+            results.append((False, f"{name}: party_scale line missing"))
+            continue
+        mode, players, mult = int(room.group(2)), int(room.group(3)), float(room.group(5))
+        results.append((mode == 2, f"{name}: setting {mode}; want 2 (Standard, the host's: guests have it off locally)"))
+        results.append((players == n, f"{name}: {players} player(s) counted in the stage; want {n}"))
+        results.append((abs(mult - want_mult) < 1e-3, f"{name}: boss multiplier x{mult:.3f}; want x{want_mult:.3f}"))
+        scaled = [m for m in PARTY_SCALED.finditer(text) if abs(float(m.group(5)) - 1.0) > 1e-6]
+        if not scaled:
+            results.append((False, f"{name}: no boss was scaled"))
+            continue
+        base = int(scaled[0].group(3))
+        results.append((True, f"{name}: info: the game's own boss max HP with {n} players = {base} "
+                              f"(record {GERGOTH_RECORD_HP}, x{base / GERGOTH_RECORD_HP:.3f} vanilla co-op scaling)"))
+        bars = {m.group(1): m for m in BAR_FAFNI.finditer(text)}
+        near, hit = bars.get("near"), bars.get("hit")
+        if not near or not hit:
+            results.append((False, f"{name}: boss_bar lines missing"))
+            continue
+        mx = int(near.group(3))
+        want = round(base * want_mult)
+        results.append((abs(mx - want) <= 1, f"{name}: boss max HP next to it {mx}; want {want} ({base} x{want_mult:.2f})"))
+        hp_hit, mx_hit = int(hit.group(2)), int(hit.group(3))
+        results.append((0 <= hp_hit < mx_hit and mx_hit == mx,
+                        f"{name}: after hits {hp_hit}/{mx_hit}; want below max, max unchanged"))
+        maxes[name] = mx
+    results.append((len(set(maxes.values())) == 1 and len(maxes) == n,
+                    f"boss max HP per bot {maxes}; want the same on all {n}"))
+    return results
+
+
 def warp_spots_steps(i: int, role: str, args: argparse.Namespace) -> list[dict]:
     """For each chapter in --chapters, the host starts it, then boss-warps the party inside the
     arena and to the spot outside the door (the F3 / Boss Rush warp; guests get it as the host's
@@ -2394,6 +2466,15 @@ SCENARIOS = {
         2, warp_spots_steps, warp_spots_check,
         mod_settings={"god_mode": True, "selected_tier": 0, "free_play_unlock_all": True},
         timeout_s=3600),
+    "party_scale": Scenario(
+        "party_scale", "v3.2.1: only the host sets Party-Size Boss HP to Standard; every bot in Ch1 "
+                       "counts the party, and the boss's max HP is the game's own x(1 + 0.1 per extra "
+                       "player) on every bot (also logs the game's own co-op HP scaling; try --bots 3)",
+        2, party_scale_steps, party_scale_check,
+        mod_settings={"god_mode": True, "selected_tier": 0, "free_play_unlock_all": True,
+                      "party_boss_scaling": 0},
+        host_mod_settings={"party_boss_scaling": 2},
+        extras_settings={"boss_hp_bar": True}),
     "teammates": Scenario(
         "teammates", "v3.2: 2 bots in Ch1, the guest warps far away; checks each bot's teammate "
                      "locator (distance vs the real gap, arrow only when far, DOWN for the guest's "

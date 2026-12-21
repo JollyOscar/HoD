@@ -33,6 +33,7 @@ set(HARMONYRECOMP_SOURCES
     src/game_dialog_nav.cpp
     src/damage_meter.cpp
     src/endless.cpp
+    src/party_scale.cpp
     src/map_ping.cpp
     src/teammates.cpp
     src/pity.cpp

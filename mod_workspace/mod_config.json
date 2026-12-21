@@ -3,6 +3,7 @@
   "mod_version": "3.2.0",
   "changelog": [
     "NEW (v3.2.1): The level-up jingle is now Alucard's \"What!?\" from Symphony of the Night. Untick F6 > HUD > \"What!?\" jingle to get the game's own level-up sound back; a level_up file of your own in user_data/hrmod/ still wins over both.",
+    "NEW (v3.2.1): Party-Size Boss HP (F6 > Expansion > Combat & Mobility, host). Bosses get a little more HP per extra player in the stage, on top of the game's own co-op boost (+40% per extra player), so a full party doesn't melt them. Off by default; Light = +5% per extra player (4 players x1.15), Standard = +10% (4 players x1.3). Bosses only, every form; regular enemies and boss damage are unchanged, solo is never affected. Host-synced.",
     "CHANGE (v3.2.1): Sell Extras moved out of the Shop to the Make preparations screen: Single Player, and the Multiplayer co-op lobby. The panel shows there; press F12 twice to sell. F6 > HUD > Sell Extras hides the panel or sets how many to keep.",
     "CHANGE (v3.2.1): Sell Extras no longer sells consumables (potions, food and the like). It sells only spare weapons, armor and accessories.",
     "CHANGE (v3.2.1): The F6 Builds tab is now called Character (loadout presets and Color Palettes live there), and the loadout Quick names buttons are gone.",

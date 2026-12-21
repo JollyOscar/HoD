@@ -52,6 +52,8 @@
 #include "randomizer.h"
 #include "level_up.h"
 #include "pity.h"
+#include "party_scale.h"
+#include "party_scale_core.h"
 #include "pity_core.h"
 #include "stage_flow.h"
 #include "run_stats.h"
@@ -193,6 +195,7 @@ struct State {
   int boss_chest_sync_mode = 1;          // 0=Off, 1=Classic (500ms), 2=Generous (1000ms)
   int tech_fps_mode = 1;                 // 0=Off, 1=Classic 60 FPS Feel, 2=30 FPS Glitch Feel
   int pity_mode = harmony::pity::kDefaultMode;  // 0=Off, 1=Gentle, 2=Strong
+  int party_boss_scaling = harmony::party_scale::kDefaultMode;  // 0=Off, 1=Light, 2=Standard
 
   // Loot Randomizer (Host-synced): 0=Off, 1=Balanced, 2=Chaos
   int rando_mode = 0;
@@ -300,6 +303,7 @@ void SaveProgressLocked(const State& s) {
   out << "rando_mode = " << s.rando_mode << "\n";
   out << "rando_seed = " << s.rando_seed << "\n";
   out << "pity_mode = " << s.pity_mode << "\n";
+  out << "party_boss_scaling = " << s.party_boss_scaling << "\n";
   out << "hard_ch6_cleared = " << (s.hard_ch6_cleared ? "true" : "false") << "\n";
   out << "hardplus_ch6_cleared = " << (s.hardplus_ch6_cleared ? "true" : "false") << "\n";
   out << "hardplus_ch11_cleared = " << (s.hardplus_ch11_cleared ? "true" : "false") << "\n";
@@ -410,6 +414,10 @@ void LoadProgressLocked(State& s) {
     }
     if (auto v = tbl["pity_mode"].value<int64_t>()) {
       s.pity_mode = static_cast<int>(std::clamp<int64_t>(*v, 0, harmony::pity::kModeCount - 1));
+    }
+    if (auto v = tbl["party_boss_scaling"].value<int64_t>()) {
+      s.party_boss_scaling =
+          static_cast<int>(std::clamp<int64_t>(*v, 0, harmony::party_scale::kModeCount - 1));
     }
     if (auto v = tbl["hard_ch6_cleared"].value<bool>()) s.hard_ch6_cleared = *v;
     if (auto v = tbl["hardplus_ch6_cleared"].value<bool>()) s.hardplus_ch6_cleared = *v;
@@ -1137,6 +1145,7 @@ ModSettings LocalSettingsLocked(const State& s) {
   out.rando_mode = s.rando_mode;
   out.rando_seed = s.rando_seed;
   out.pity_mode = s.pity_mode;
+  out.party_boss_scaling = s.party_boss_scaling;
   return out;
 }
 
@@ -1163,7 +1172,8 @@ bool SettingsEqual(const ModSettings& a, const ModSettings& b) {
          a.chest_dupe_window_ms == b.chest_dupe_window_ms &&
          a.boss_chest_sync_mode == b.boss_chest_sync_mode && a.tech_fps_mode == b.tech_fps_mode &&
          a.free_play == b.free_play && a.pity_mode == b.pity_mode &&
-         a.rando_mode == b.rando_mode && a.rando_seed == b.rando_seed;
+         a.rando_mode == b.rando_mode && a.rando_seed == b.rando_seed &&
+         a.party_boss_scaling == b.party_boss_scaling;
 }
 
 const char* ChestDupeLabel(int mode) {
@@ -1267,6 +1277,10 @@ std::string FormatQolSummary(const ModSettings& ms) {
   if (ms.god_mode) {
     out += " | GOD";
   }
+  if (ms.party_boss_scaling > 0) {
+    out += " | BossHP +" + std::to_string(harmony::party_scale::PercentPerPlayer(ms.party_boss_scaling)) +
+           "%/player";
+  }
   if (ms.pity_mode == 1) {
     out += " | Pity";
   } else if (ms.pity_mode == 2) {
@@ -1299,7 +1313,7 @@ std::vector<uint8_t> EncodeLocalModSettings() {
   if (ms.jonathan_mastery_boost) flags |= 0x80u;
   return {
       static_cast<uint8_t>(ms.tier),
-      11u,  // wire version 11: v10 ([22] randomizer mode, [23..26] seed) + [27] chest dupe window / 10 ms
+      12u,  // wire version 12: v11 ([27] chest dupe window / 10 ms) + [28] party boss scaling
       static_cast<uint8_t>(std::clamp(ms.mastery_exp_mult, 1, 10)),
       static_cast<uint8_t>(std::clamp(ms.charlotte_absorb_mult, 1, 10)),
       static_cast<uint8_t>(std::clamp(ms.charlotte_absorb_copies, 1, 9)),
@@ -1326,6 +1340,7 @@ std::vector<uint8_t> EncodeLocalModSettings() {
       static_cast<uint8_t>(ms.rando_seed >> 8),
       static_cast<uint8_t>(ms.rando_seed),
       static_cast<uint8_t>(ClampDupeWindowMs(ms.chest_dupe_window_ms) / 10),
+      static_cast<uint8_t>(harmony::party_scale::ClampMode(ms.party_boss_scaling)),
   };
 }
 
@@ -1402,6 +1417,11 @@ bool DecodeModSettings(const std::vector<uint8_t>& payload, ModSettings* out) {
   ms.chest_dupe_window_ms = kDupeWindowMaxMs;
   if (payload.size() >= 28 && payload[1] >= 11u) {
     ms.chest_dupe_window_ms = ClampDupeWindowMs(static_cast<int>(payload[27]) * 10);
+  }
+  // v12: a host without party boss scaling plays bosses at vanilla HP.
+  ms.party_boss_scaling = 0;
+  if (payload.size() >= 29 && payload[1] >= 12u) {
+    ms.party_boss_scaling = harmony::party_scale::ClampMode(payload[28]);
   }
   *out = ms;
   return true;
@@ -1861,6 +1881,23 @@ void SetPityMode(int mode) {
               harmony::pity::ModeLabel(clamped));
 }
 
+int PartyBossScaling() {
+  std::lock_guard lock(S().mutex);
+  return S().party_boss_scaling;
+}
+
+void SetPartyBossScaling(int mode) {
+  const int clamped = harmony::party_scale::ClampMode(mode);
+  {
+    std::lock_guard lock(S().mutex);
+    if (S().party_boss_scaling == clamped) return;
+    S().party_boss_scaling = clamped;
+    SaveProgressLocked(S());
+  }
+  REXLOG_INFO("[mod] Party-size boss scaling set to {} ({})", clamped,
+              harmony::party_scale::ModeLabel(clamped));
+}
+
 int BossChestSyncMode() {
   std::lock_guard lock(S().mutex);
   return S().boss_chest_sync_mode;
@@ -1924,6 +1961,7 @@ void ResetQolDefaults() {
     S().boss_chest_sync_mode = 1;
     S().tech_fps_mode = 1;
     S().pity_mode = harmony::pity::kDefaultMode;
+    S().party_boss_scaling = harmony::party_scale::kDefaultMode;
     SaveProgressLocked(S());
   }
   REXLOG_INFO(
@@ -2107,6 +2145,11 @@ int EffectiveTechFpsMode() {
 int EffectivePityMode() {
   std::lock_guard lock(S().mutex);
   return S().host_override.has_value() ? S().host_override->pity_mode : S().pity_mode;
+}
+
+int EffectivePartyBossScaling() {
+  std::lock_guard lock(S().mutex);
+  return S().host_override.has_value() ? S().host_override->party_boss_scaling : S().party_boss_scaling;
 }
 
 bool ShowTierHud() {
@@ -2707,6 +2750,29 @@ void ModTierTab::Draw() {
     // ---- Section 4: Combat & Mobility QoL --------------------------------------
     if (ImGui::CollapsingHeader("Combat & Mobility QoL (Host)", ImGuiTreeNodeFlags_DefaultOpen)) {
       ImGui::Indent(6.0f);
+
+      int party_scaling = PartyBossScaling();
+      if (ImGui::SliderInt("Party-Size Boss HP", &party_scaling, 0, harmony::party_scale::kModeCount - 1,
+                           harmony::party_scale::ModeLabel(party_scaling))) {
+        SetPartyBossScaling(party_scaling);
+      }
+      if (ImGui::IsItemHovered()) {
+        ImGui::SetTooltip(
+            "Gives bosses a little more HP per extra player in the stage, on top of the game's own\n"
+            "co-op boost (+40%% per extra player), so a full party doesn't melt them. Bosses only (every form); regular\n"
+            "enemies and boss damage stay as they are. Solo is never affected.\n"
+            "  Off (Vanilla) [Default]\n"
+            "  Light: +5%% per extra player (2p x1.05, 4p x1.15, 6p x1.25)\n"
+            "  Standard: +10%% per extra player (2p x1.10, 4p x1.30, 6p x1.50)\n"
+            "Even on Standard every extra player still makes the fight shorter. Host-synced.");
+      }
+      {
+        const int players = harmony::party_scale::PlayersInStage();
+        if (players > 0) {
+          ImGui::TextDisabled("This stage: %d player(s) -> boss HP x%.2f", players,
+                              harmony::party_scale::BossMult());
+        }
+      }
 
       int mp_regen = BonusMpRegen();
       if (ImGui::SliderInt("Bonus MP Recovery", &mp_regen, 0, 5,
