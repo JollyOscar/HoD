@@ -1,8 +1,19 @@
 #pragma once
 
+#include <cstdint>
+
 #include <rex/ui/imgui_dialog.h>
 
 namespace harmony {
+
+// The button that answers a game message box must not reach the game too. The box
+// answers on key down (Space = A in keyboard+mouse play, or the pad's A), and the
+// game, which got no new input while the box was up, then saw A still held on its
+// own menu: answering No on the Exit Game box opened it again at once. While a game
+// box is open every held button is kept from the game, and after it closes each one
+// stays hidden until it is released. Called from the XInputGetState hook
+// (testbot.cpp) with the X_INPUT_STATE the game reads (big-endian, guest memory).
+void FilterPadForGameDialog(uint8_t* x_input_state);
 
 // Keeps a button selected in the game's own message boxes ("Any unsaved data
 // will be lost. Are you sure?" after Exit Game, save prompts...).

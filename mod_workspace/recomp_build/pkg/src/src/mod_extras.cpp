@@ -4045,7 +4045,11 @@ void OnMainLoopTick(PPCContext& ctx, uint8_t* base) {
       const auto& r = E().rush;
       const bool live = r.endless && r.active && !r.finished &&
                         (!r.is_remote_mirror || harmony::netplay::online::Connected());
-      harmony::endless::SetScaling(live ? std::max(1, r.wave) : 0, stage_ch, stage_tier, r.endless_start_tier);
+      // While a wave's stage loads (state < 11) it is not flagged yet, so stage_tier reads Normal and
+      // the first enemies were scaled for a Normal stage (x3.33 at wave 3 on a Hard start) until it
+      // settled. The wave launches on the run's loot tier, so scale for that until it is flagged.
+      const int tier = (live && !stage_loaded) ? std::clamp(r.tier_mode, 0, 3) : stage_tier;
+      harmony::endless::SetScaling(live ? std::max(1, r.wave) : 0, stage_ch, tier, r.endless_start_tier);
     }
 
     // Boss Rush auto-advance on Results screen
