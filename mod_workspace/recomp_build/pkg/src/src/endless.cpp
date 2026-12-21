@@ -38,7 +38,7 @@ constexpr auto kEndGrace = std::chrono::seconds(6);
 // A new stage's first seconds can still show the previous stage (the meter resets on the first
 // enemy update), so sampling starts this long after the stage starts.
 constexpr auto kStageSettle = std::chrono::seconds(3);
-constexpr auto kCardTime = std::chrono::seconds(30);
+constexpr auto kCardTime = std::chrono::seconds(10);  // Frank, 2026-12-21: 30 s felt like it never left
 
 std::atomic<int> g_wave{0};
 std::atomic<bool> g_any_scaled{false};  // s.hp holds enemies that may still carry a multiplier
@@ -365,6 +365,8 @@ void Draw(ImGuiIO& io) {
     // Closes on its own, or when the next run / stage gets going.
     if (Clock::now() - s.card_at > kCardTime || (s.run_active && !s.ending)) {
       s.card_open = false;
+      REXLOG_INFO("[mod] Endless scoreboard card closed after {} ms",
+                  std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now() - s.card_at).count());
       return;
     }
     rows = s.card_rows;

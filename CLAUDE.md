@@ -178,6 +178,7 @@ python mod_workspace\tools\bot_test.py run stage_flow --bots 3   # F5 mid-stage 
 python mod_workspace\tools\bot_test.py run hard_plus --tier 2   # host-only tier pick; every bot loads the tier's stage file
 python mod_workspace\tools\bot_test.py run boss_rush --rush-tier 1
 python mod_workspace\tools\bot_test.py run endless --room endless   # Ch1 from wave 3: boss HP on the 1.1x curve, wave 4 on Hard (loot step), scoreboard
+python mod_workspace\tools\bot_test.py run endless_over --room endless   # end of a Legend run in co-op: ENDLESS OVER HUD + scoreboard card gone after 10 s, host's Expansion tier back to its pre-run value
 python mod_workspace\tools\bot_test.py run chest_colours --difficulty legend   # blue = Water of Life, brown = its vanilla list
 python mod_workspace\tools\bot_test.py run results_card   # God Mode off: hits, guest deaths, boss kill; MVP card + run_stats.tsv carry the party
 python mod_workspace\tools\bot_test.py run palette_sync   # guest wears a green Soma palette: host rewrites its .COL copy + re-fills the palette texture (--pal-slot N, --pal-scan)
