@@ -219,12 +219,16 @@ void Init(const std::filesystem::path& user_data_root, const std::filesystem::pa
   } else if (!user_data_root.empty()) {
     g_game_hrmod_dir = user_data_root.parent_path() / "game" / "assets" / "data" / "hrmod";
   }
-  {
-    const auto what = FindWhatSound();
-    REXLOG_INFO("[mod] level-up jingle: bundled {} {}", kWhatName, what.empty() ? "not found" : "found");
-  }
   std::lock_guard lock(g_player.mutex);
   if (!g_player.thread.joinable()) g_player.thread = std::thread(PlayerLoop);
+}
+
+void LogStatus() {
+  const auto what = FindWhatSound();
+  const auto own = FindOwnSound();
+  REXLOG_INFO("[mod] level-up jingle: bundled {} {} ({}), own file {}", kWhatName,
+              what.empty() ? "not found" : "found", WhatEnabled() ? "on" : "off",
+              own.empty() ? std::string("none") : own.filename().string());
 }
 
 void Shutdown() {

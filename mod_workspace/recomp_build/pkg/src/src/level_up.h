@@ -24,6 +24,9 @@ namespace harmony::level_up {
 // for the bundled "What!?" jingle (level_up_what.mp3, shipped in the release package, not in git).
 void Init(const std::filesystem::path& user_data_root, const std::filesystem::path& game_data_root);
 void Shutdown();
+// Startup, once logging is up (OnPostSetup): which jingle files were found. Init runs before
+// the log file exists, so anything it logged would be lost.
+void LogStatus();
 
 // Game thread: the use-based item with global id `gid` reached `level` (2..9) through XP.
 // Queues the jingle (custom file, or the game's SE_SYS_LEVELUP on the next main loop tick).

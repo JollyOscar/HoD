@@ -161,6 +161,7 @@ class HarmonyrecompApp : public rex::ReXApp {
     harmony::mod_tiers::LogStatus();
     harmony::extras::LogStatus();
     harmony::rando::LogStatus();
+    harmony::level_up::LogStatus();
     // Other players must run the same game + expansion mod version; DLC differences
     // are only pointed out (see netplay/lobby.cpp).
     harmony::netplay::SetBuildInfo(title_update_ ? "2.04-ExMod3.2.0" : "1.04-ExMod3.2.0",
