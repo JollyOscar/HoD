@@ -1933,6 +1933,22 @@ def sell_extras_steps(i: int, role: str, args: argparse.Namespace) -> list[dict]
         {"do": "state"}]
 
 
+def sell_extras_lobby_steps(i: int, role: str, args: argparse.Namespace) -> list[dict]:
+    """Every bot (host and guests) reaches the Multiplayer co-op lobby (the team's Make
+    preparations screen) and runs the same three sales as sell_extras there. Guests sell after
+    they pressed Ready."""
+    sales = [
+        {"do": "wait_for", "state": "sell_menu", "timeout_ms": 15000},
+        {"do": "sell_extras", "keep": 2, "seed": True},
+        {"do": "wait", "ms": 1000},
+        {"do": "sell_extras", "keep": 2, "seed": False},
+        {"do": "wait", "ms": 1000},
+        {"do": "sell_extras", "keep": 2, "seed": True, "gold": SELL_CAP - 10000},
+        {"do": "sync", "name": "sold", "timeout_ms": 120000},
+        {"do": "state"}]
+    return into_room(role, args.bots) + sales
+
+
 SELL_CAP = 99_999_999
 
 
@@ -2520,6 +2536,11 @@ SCENARIOS = {
                        "magic/subweapon/martial art items, runs Sell Extras (keep 2) twice; checks only "
                        "sellable items dropped to 2, protected ones untouched, gold = shop price / 4",
         1, sell_extras_steps, sell_extras_check, timeout_s=300),
+    "sell_extras_lobby": Scenario(
+        "sell_extras_lobby", "same sales as sell_extras, but every bot (host and guests) runs them in the "
+                             "Multiplayer co-op lobby; checks each bot's sales",
+        2, sell_extras_lobby_steps, sell_extras_check, timeout_s=600,
+        mod_settings={"god_mode": True, "selected_tier": 0, "free_play_unlock_all": True}),
     "palette_sync": Scenario(
         "palette_sync", "guests wear a custom green Soma palette, the host none; checks the host "
                         "receives it in the lobby and rewrites the game's colour data live (the "
