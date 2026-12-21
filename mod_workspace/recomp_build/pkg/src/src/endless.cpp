@@ -147,17 +147,22 @@ std::vector<Row> Sample() {
     r.deaths = p.deaths;
     r.taken = p.damage_taken;
     r.heals = p.heals;
-    // A teammate's own final totals (run_stats packet) beat our meter cache, which can be stale
-    // after a wipe or empty when they share no meter; numbers only grow within a stage.
+    // A teammate's own totals (run_stats packet): used when the meter has nothing for them (it
+    // was reset after a wipe, or they share no meter).
     if (p.dealt_known) {
       r.boss_damage = p.boss_damage;
       r.total_damage = p.total_damage;
       r.kills = p.kills;
     }
+    // The meter's numbers come first when it has them: it holds the party's boss damage to the boss
+    // HP really lost (hits into Gergoth's 50% lock don't count), so they can be a little lower than
+    // a teammate's earlier run_stats packet. Same rows on every machine -> same numbers.
     harmony::damage_meter::DealtTotals d;
     if (harmony::damage_meter::LookupDealt(r.vip, &d)) {
-      r.boss_damage = std::max(r.boss_damage, d.boss_damage);
-      r.total_damage = std::max(r.total_damage, d.total_damage);
+      if (d.boss_damage > 0.0f || d.total_damage > 0.0f) {
+        r.boss_damage = d.boss_damage;
+        r.total_damage = d.total_damage;
+      }
       r.kills = std::max(r.kills, d.kills);
     }
     rows.push_back(std::move(r));
@@ -315,8 +320,12 @@ void Tick() {
     t.vip = r.vip;
     t.local = r.local;
     if (!r.name.empty()) t.name = r.name;
-    t.boss_damage = std::max(t.boss_damage, r.boss_damage);
-    t.total_damage = std::max(t.total_damage, r.total_damage);
+    // Latest numbers, not the highest: the meter's party scaling can lower a row a little once a
+    // teammate's damage arrives. An empty sample (meter just reset) keeps what we had.
+    if (r.boss_damage > 0.0f || r.total_damage > 0.0f) {
+      t.boss_damage = r.boss_damage;
+      t.total_damage = r.total_damage;
+    }
     t.kills = std::max(t.kills, r.kills);
     t.deaths = std::max(t.deaths, r.deaths);
     t.heals = std::max(t.heals, r.heals);
