@@ -4,8 +4,8 @@
 //   #1  In-Game Drop Table Viewer + Live Co-op Loot Feed (P2P synced)
 //   #3  Per-Character Loadout Presets (SaveManager 15-slot + slot 14 count, TOML persisted)
 //   #5  Custom Character Color Palettes (NtReadFile .COL live patching + P2P synced)
-//   #7  Yoko Dive Kick & Underdog Character Kit Pass (in mod_tiers.cpp, host-synced)
-//   #9  Skeleton Self-Revive / Death Rework (kill counter + timer + bonus Water of Life)
+//   #7  Yoko Dive Kick (in mod_tiers.cpp, host-synced)
+//   #9  Skeleton Self-Revive / Death Rework (kill counter + timer)
 //   #13 11-Boss Rush Gauntlet & Boss Practice Warp (P2P synced party warp & chapter chain)
 
 #pragma once
@@ -69,7 +69,7 @@ void RequestBossDownRevive();
 void OnLocalItemObtained(uint32_t global_item_id, uint32_t count, bool is_absorb);
 
 // Called from sub_82446AD8 on the game thread every frame for the local active player.
-// Drives Skeleton Self-Revive, Bonus Water of Life, and Boss Practice Warp / Boss Rush auto-warp.
+// Drives Skeleton Self-Revive and Boss Practice Warp / Boss Rush auto-warp.
 void OnLocalPlayerTick(PPCContext& ctx, uint8_t* base, uint32_t game_player, uint32_t player_dll,
                        float dt);
 
