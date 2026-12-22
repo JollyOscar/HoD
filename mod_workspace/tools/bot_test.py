@@ -3099,7 +3099,17 @@ def sorin_colours_steps(i: int, role: str, args: argparse.Namespace) -> list[dic
         steps += [{"do": "sorin", "label": "taunt"}, {"do": "stick", "x": 0, "y": 1}, {"do": "wait", "ms": 5500},
                   {"do": "press", "button": "Y", "ms": 200, "gap_ms": 700}, {"do": "sorin", "label": "taunt_cut"},
                   {"do": "stick", "x": 0, "y": 0}, {"do": "wait", "ms": 1500}]
+        # Awakened: the taunt, then back to his awakened stance.
+        steps += [{"do": "sorin", "focus": 5, "label": "awake_taunt"}, {"do": "press", "button": "Up+B", "ms": 200, "gap_ms": 2600},
+                  {"do": "stick", "x": 0, "y": 1}, {"do": "wait", "ms": 3500}, {"do": "stick", "x": 0, "y": 0},
+                  {"do": "wait", "ms": 2500}, {"do": "sorin", "label": "awake_after"},
+                  {"do": "press", "button": "Up+B", "ms": 200, "gap_ms": 2500}]
         steps += [{"do": "sorin", "look": -1, "label": "look_off"}]
+    if args.sorin == "all":  # both at once, the guest a moment longer
+        steps += [{"do": "sync", "name": "taunt_all", "timeout_ms": 240000}, {"do": "log", "text": "both taunt"},
+                  {"do": "stick", "x": 0, "y": 1}, {"do": "wait", "ms": 4000 if role == "host" else 5500},
+                  {"do": "stick", "x": 0, "y": 0}, {"do": "wait", "ms": 3500 if role == "host" else 2000},
+                  {"do": "log", "text": "both taunts over"}]
     return steps + [{"do": "sync", "name": "end", "timeout_ms": 240000}, {"do": "state"}]
 
 
