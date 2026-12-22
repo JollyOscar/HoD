@@ -202,6 +202,19 @@ LOOK = json.loads((Path(__file__).with_name("look.json")).read_text(encoding="ut
 _SHEET = np.asarray(Image.open(Path(__file__).with_name("look.png")))
 
 
+# finished pictures (body, sword and slash in one), made with takes_build: they replace a set of the same name
+TAKES = json.loads((Path(__file__).with_name("takes.json")).read_text(encoding="utf-8"))
+_TAKES = np.asarray(Image.open(Path(__file__).with_name("takes.png")))
+
+
+def take(P: Pose) -> dict | None:
+    """The finished picture for this pose, None when it is put together from the art sheet and a sword."""
+    s = TAKES["pictures"].get(P.pic[0])
+    if s is None or not P.sheath or P.blade is not None or not P.hilt:
+        return None
+    return s[min(s, key=lambda k: (abs(int(k) - P.pic[1]), int(k)))]
+
+
 HOME, GRIP = 1001.0, 1002.0                        # blade "angles": back in the sheath, held in both hands
 
 
@@ -219,6 +232,14 @@ def hand(P: Pose) -> np.ndarray:
 
 def draw(P: Pose, outline: bool = True) -> np.ndarray:
     """Palette-index picture (H x W) of one pose."""
+    e = take(P)
+    if e:
+        x, y, w, h = e["box"]
+        img = np.zeros((H, W), np.uint8)
+        img[OY + e["at"][1]:OY + e["at"][1] + h, OX + e["at"][0]:OX + e["at"][0] + w] = _TAKES[y:y + h, x:x + w]
+        for f in P.fx:
+            img = f(img, P, np.zeros(2), np.zeros(2))
+        return img
     e = entry(P)
     x, y, w, h = e["box"]
     img = np.zeros((H, W), np.uint8)

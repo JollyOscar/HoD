@@ -560,6 +560,40 @@ MORE: list[tuple[str, bool, list]] = [
 ]
 
 
+# awakened: a pale rim around his body, part of what friends see (the flame behind him is drawn by the game code)
+RIM = {121: lambda t: [aura(t * 0.8, min(1.4, (t - 4) * 0.12))] if t >= 6 else [],
+       122: lambda t: [aura(t / 3 * 1.3)],
+       123: lambda t: [aura(1 + t, 1.0 - t * 0.12)] if t < 7 else []}
+
+
+def finished(number: int) -> list:
+    """Steps of one of his moves from the finished pictures; damage boxes stay the tested ones, tick by tick."""
+    hits, out, t = rig.TAKES["hits"].get(str(number), {}), [], 0
+    for name, i, ticks in rig.TAKES["moves"][str(number)]:
+        for k in range(ticks):
+            box = hits.get(str(t))
+            if out and k and out[-1][2] == box:
+                out[-1] = (out[-1][0], out[-1][1] + 1, box)
+            else:
+                out.append((P(name, i), 1, box))
+            t += 1
+    out = [(p, n, tuple(b) if b else None) for p, n, b in out]
+    if number not in RIM:
+        return out
+    lit, t = [], 0
+    for p, n, b in out:                                          # the outline moves, so a new picture every 2-3 ticks
+        while n > 0:
+            k = min(n, 3 if number == 122 else 2)
+            lit.append((fxp(p, *RIM[number](t)), k, b))
+            t, n = t + k, n - k
+    return lit
+
+
+FIRST = 104                                                      # his own animations follow the base ones
+MOVES = [(name, loops, finished(FIRST + i)) for i, (name, loops, _) in enumerate(MOVES)]
+MORE = [(name, loops, finished(FIRST + len(MOVES) + 5 + i)) for i, (name, loops, _) in enumerate(MORE)]
+
+
 # ---------------------------------------------------------------- effects without the body (for moves that place them in the room)
 def _blank(img, P, wf, wb):
     return np.zeros_like(img)
