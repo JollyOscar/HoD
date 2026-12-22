@@ -83,6 +83,7 @@ Already parsed and verified in `mod_workspace\specs\vanilla_catalog.json` via `m
 - Contiguous ID ranges across Base + DLCs:
   - **Weapons (`WEPN`, 150 B/record):** Base `0..134` + DLC03 `135..136` + DLC04 `137..140` + DLC07 `141..142` + DLC15 `143` + DLC16 `144` (**145 total**)
     - Verified fields in 150B record: `u16[14..15]` = ATK, `u16[20]` = attribute flags (low byte 0xFF on nearly every weapon), `u16[27]` = character equip bitmask (0x1 Soma, 0x2 Alucard, 0x3 both, 0x20 Shanoa; custom +1/+2 gear copies its base item's mask), `u32 @ byte 48` = shop price, `u16[72]` = rarity stars (1..5), `u16[74]` = sort order.
+    - Bytes 80..143 = weapon graphic per character slot (16 x u32, slot = char-1: 0 Soma, 1 Alucard, 9 Simon, 10 Fuma; each byte a graphic number, 0xFF none). `sub_8246CA28` turns it into `data/opd/weapon/wp/p_wp%.2x.opd` (Alucard `ar/P_ARSW%.2X.OPD`, shields `ar/P_ARSH`, slot 6 `wp/p_rap`). Ids 137..138 and >142 that sit in a DLC table get that DLC package's root in front, so a new weapon appended to a DLC table needs its sprites in that package, or the mod's `custom_gear_gfx.cpp` hook (ids 145+ use base data).
   - **Armor/Accessories (`GURD`, 78 B/record):** Base `0..230` + DLC02 `231..235` + DLC03 `236..239` + DLC04 `240..244` + DLC07 `245..249` (**250 total**)
     - Verified fields in 78B record: `u16[6]` = slot/category, `u16[9]` = equip bitmask, `u32 @ byte 66` = shop price, `u16[36]` = rarity stars, `u16[38]` = sort order.
   - **Souls (`SOUL`, 60 B/record):** `0..89` (90 total)
