@@ -69,6 +69,17 @@ int SlotOf(const uint8_t* base, uint32_t player) {
   return -1;
 }
 
+Worn WornBy(const uint8_t* base, int slot) {
+  const uint32_t players = LoadU32(base, kPlayerListPtrAddr);
+  const uint32_t slots = players ? LoadU32(base, players + 20u) : 0u;
+  if (!slots || slot < 0 || slot >= kMaxPlayers) return {};
+  const uint32_t player = ObjectForHandle(base, LoadU32(base, slots + 4u * static_cast<uint32_t>(slot)));
+  if (!player) return {};
+  const uint32_t row = LoadU32(base, player + 88u) >> 16;  // palette row of his sprite (u16)
+  if (row > 7u) return {};
+  return {static_cast<int>(LoadU32(base, player + 2328u)), static_cast<int>(row), LoadU32(base, player + 2352u) == 1u};
+}
+
 void OnUpdateLoop(uint8_t* base) {
   const int chapter = harmony::stage_flow::CurrentStageChapter();
   const int players = chapter > 0 ? CountPlayers(base) : 0;

@@ -2362,6 +2362,8 @@ def palette_sync_steps(i: int, role: str, args: argparse.Namespace) -> list[dict
     windows can be looked at (the host's guest player should be green)."""
     steps = into_room(role, args.bots)
     steps.insert(len(BOOT), {"do": "set_char", "char": 1})  # Soma, whoever the save played last
+    if args.pal_same:
+        steps.insert(len(BOOT) + 1, {"do": "outfit", "char": 1, "slot": 3})  # everyone asks for Color 4
     steps += [{"do": "wait", "ms": 8000}, {"do": "sync", "name": "lobby_palettes"}]
     if role == "host":
         steps += [{"do": "launch", "chapter": 1, "hard": False}]
@@ -2408,6 +2410,16 @@ def palette_sync_check(logs: dict[str, str], args: argparse.Namespace) -> list[t
             what = "Yuki Terumi hair" if getattr(args, "pal_skin", "") == "yuki" else "red hair"
             results.append((bool(hair), f"{host}: retouched Soma's sheets for {guest}'s {what} "
                                         f"({hair.group(1) + ' sheets' if hair else 'NO'})"))
+    if args.pal_same:
+        # The game gives the second Soma another outfit: the green has to be on that one, on both screens.
+        for name, text in logs.items():
+            worn = {(w[2] == "true"): int(w[1]) for w in
+                    re.findall(r"\[test\] worn slot \d+: character (\d+) outfit (\d) local (\w+)", text) if w[0] == "1"}
+            masks = re.findall(r"updated Soma Cruz colours in game \(custom outfit colours ([0-9A-F]{2})", text)
+            guest, other = worn.get(name != host), worn.get(name == host)
+            ok = guest is not None and other is not None and guest != other and bool(masks) and int(masks[-1], 16) == 1 << guest
+            results.append((ok, f"{name}: the green is on the guest's outfit only (guest drawn in {guest}, host in {other}, "
+                                f"green on {masks[-1] if masks else 'none'} as a bit mask)"))
     for name, text in logs.items():
         made = "palette: Soma Cruz colour texture" in text
         results.append((made, f"{name}: found Soma's colour texture at boot ({'yes' if made else 'no'})"))
@@ -4298,6 +4310,8 @@ def main() -> int:
         p.add_argument("--pal-hair", action="store_true",
                        help="palette_sync: guests also split Soma's hair from the coat (red hair); "
                             "checks the host rewrites Soma's sprite sheets for it")
+        p.add_argument("--pal-same", action="store_true",
+                       help="palette_sync: host and guest pick the same Soma outfit")
         p.add_argument("--pal-scan", action="store_true",
                        help="palette_sync: log where guest memory holds Soma's palettes (dev, ~40 s)")
         p.add_argument("--chapters", default="1-11",
