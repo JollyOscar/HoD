@@ -124,6 +124,7 @@ struct RemoteState {
   uint32_t seq = 0;
   float blade_age = 0;
   Clock::time_point at{};
+  int outfit = 0;
 };
 
 #pragma pack(push, 1)
@@ -138,7 +139,7 @@ struct SorinPacket {
   int8_t dir;
   uint8_t flags;  // low half: his sword (0..14); high half: kState 1 = blades, 2 = awake; kShot blade number
   uint16_t pose;  // his sprite animation for this move, 0 = none
-  float x0, y0, x1, y1;  // kState: x0, y0 = where he is, x1 = blade age
+  float x0, y0, x1, y1;  // kState: x0, y0 = where he is, x1 = blade age, y1 = outfit 0..7
   float ox, oy;          // where he stands
 };
 #pragma pack(pop)
@@ -210,6 +211,7 @@ struct Shared {
   std::vector<FxItem> remote_sounds;
   std::unordered_map<uint32_t, RemoteState> remotes;
   std::unordered_map<uint32_t, std::pair<ImVec2, Clock::time_point>> remote_bodies;
+  std::unordered_map<uint32_t, Aura> auras;  // 0 = you, else the friend's address (drawing thread)
   std::unordered_map<uint32_t, Enemy> enemies;
   View view;
   std::vector<Rect> boxes;  // live damage boxes (test overlay)
@@ -955,7 +957,7 @@ void AfterPlayerStep(PPCContext& ctx, uint8_t* base, uint32_t player, uint32_t d
   if ((live && L.state_send <= 0.0f) || live != L.state_was_live) {
     L.state_send = 0.1f;
     L.state_was_live = live;
-    Send(Fx::kState, cx, cy, L.blade_age, 0.0f, dir,
+    Send(Fx::kState, cx, cy, L.blade_age, static_cast<float>(harmony::extras::OutfitOf(kSorinId)), dir,
          static_cast<uint8_t>((L.blades ? 1 : 0) | (L.focus.awake ? 2 : 0)));
   }
 
@@ -1101,6 +1103,19 @@ bool OnTakeDamage(uint32_t player, double damage) {
   return false;
 }
 
+uint32_t AwakeOutfits() {
+  if (!harmony::stage_flow::IsInStage()) return 0;
+  const auto now = Clock::now();
+  auto& s = S();
+  std::lock_guard lock(s.mutex);
+  uint32_t mask = 0;
+  if (s.show && s.awake && now - s.at < std::chrono::seconds(2)) mask |= 1u << (harmony::extras::OutfitOf(kSorinId) & 7);
+  for (const auto& [vip, r] : s.remotes) {
+    if (r.awake && now - r.at < std::chrono::milliseconds(1500)) mask |= 1u << r.outfit;
+  }
+  return mask;
+}
+
 bool WantsEnemies() { return g_local_sorin.load(std::memory_order_relaxed); }
 
 void OnEnemyUpdate(uint32_t obj) {
@@ -1136,7 +1151,8 @@ void OnNetPacket(uint32_t from_vip, const uint8_t* data, size_t len) {
   if (p.kind == static_cast<uint8_t>(Fx::kState)) {
     auto& r = s.remotes[from_vip];
     if (r.at != Clock::time_point{} && now - r.at < std::chrono::seconds(3) && p.seq <= r.seq) return;
-    r = {p.x0, p.y0, (p.flags & 16) != 0, (p.flags & 32) != 0, p.flags & 15, p.seq, p.x1, now};
+    r = {p.x0, p.y0, (p.flags & 16) != 0, (p.flags & 32) != 0, p.flags & 15, p.seq, p.x1, now,
+         static_cast<int>(std::clamp(p.y1, 0.0f, 7.0f))};
     return;
   }
   if (s.fx.size() > 64 || s.remote_sounds.size() > 64) return;
@@ -1181,8 +1197,16 @@ void Draw(ImGuiIO& io) {
     }
   }
 
+  const auto aura = [&](uint32_t who, float x, float y, bool on) {
+    if (!on && !s.auras.contains(who)) return;
+    Aura& a = s.auras[who];
+    a.Step(x, y, on, io.DeltaTime);
+    DrawAura(dl, v, a);
+    if (!on && a.level <= 0.0f) s.auras.erase(who);
+  };
   for (const auto& [vip, r] : s.remotes) {
-    if ((!r.blades && !r.awake) || age(r.at) > 0.6f) continue;
+    const bool fresh = age(r.at) <= 0.6f;
+    if ((!fresh || (!r.blades && !r.awake)) && !s.auras.contains(vip)) continue;
     float x = r.x, y = r.y, best = 250.0f;  // follow his body here: smoother than the packets
     for (const auto& [obj, b] : s.remote_bodies) {
       const float d = std::hypot(b.first.x - r.x, b.first.y - r.y);
@@ -1192,10 +1216,15 @@ void Draw(ImGuiIO& io) {
         y = b.first.y;
       }
     }
-    DrawLasting(dl, v, x, y, r.blades, r.blade_age + age(r.at), r.awake, now_s, r.sword);
+    aura(vip, x, y, fresh && r.awake);
+    if (fresh) DrawLasting(dl, v, x, y, r.blades, r.blade_age + age(r.at), r.awake, now_s, r.sword);
   }
 
-  if (!s.show || age(s.at) > 0.25f) return;
+  if (!s.show || age(s.at) > 0.25f) {
+    s.auras.erase(0u);
+    return;
+  }
+  aura(0u, s.cx, s.cy, s.awake);
   DrawLasting(dl, v, s.cx, s.cy, s.blades, s.blade_age, s.awake, now_s, s.sword);
   const float k = v.Scale();
   // Focus pips under his feet, the charge as a line that fills above them.
