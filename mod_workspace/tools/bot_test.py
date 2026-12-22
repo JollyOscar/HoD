@@ -3505,7 +3505,8 @@ def custom_gear_check(logs: dict[str, str], args: argparse.Namespace) -> list[tu
             by_move = {k: moves.get(w, {}).get(k, {}).get("attacks", []) for k, _ in gear_moves(cid, wid)}
             atk = [a for v in by_move.values() for a in v]
             box = [f(a["box"][k] for a in atk) for k, f in enumerate((min, min, max, max))] if atk else [0] * 4
-            sides.append(({k for k, v in by_move.items() if v}, max((a["dmg"] for a in atk), default=0), box))
+            # tap and tap2 are the same press: a crowded PC sometimes drops one
+            sides.append(({"tap" if k == "tap2" else k for k, v in by_move.items() if v}, max((a["dmg"] for a in atk), default=0), box))
         (used, dmg, box), (used0, dmg0, box0) = sides
         # Sorin's 171..174 have their own reach on purpose
         edges = (0,) if base_id in GEAR_SCATTER or (cid == 12 and 171 <= wid <= 174) else range(4)
@@ -3558,7 +3559,7 @@ def custom_gear_coop_check(logs: dict[str, str], args: argparse.Namespace) -> li
     results = []
 
     def summary(wid: int, side: str) -> tuple[int, int, int]:
-        atk = got.get(f"gear#{wid}", {}).get(side, {}).get("attacks", [])
+        atk = [a for a in got.get(f"gear#{wid}", {}).get(side, {}).get("attacks", []) if a["dmg"] > 0]  # 0 = the body
         return (len(atk), max((a["box"][2] - a["box"][0] for a in atk), default=0),
                 max((a["box"][3] - a["box"][1] for a in atk), default=0))
     for n in range(0, len(COOP_GEAR), 2):

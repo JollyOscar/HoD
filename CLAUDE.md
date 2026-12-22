@@ -257,6 +257,8 @@ python mod_workspace\tools\bot_test.py run stage_flow --room b   # parallel room
   scores the cast (and a new character) per tier from your own tables. Its output is derived from game data: never commit it.
 - **Custom gear**: `bot_test.py run custom_gear --room gear --cast 1,2,6` (add `--weapons 146,155` for a few): logs the game's own stat
   totals for each custom item (`gear_stats`), then plays each custom weapon and its base weapon: same hitboxes, more damage, boss hits.
+  `--cast 12` does the same for Sorin's items (needs a `HOD_SORIN=1` sandbox, ~40 min). `run custom_gear_coop` = two players take turns
+  attacking; the probe's `peers` mode checks the friend's game plays the same special attack with the same hitboxes.
 - Safety: refuses to start while the stable game or the same room's bots run (other rooms/sandbox allowed), launches windows with
   SW_SHOWNOACTIVATE, never sends input to other windows, stops only its own pids. Friends' builds never set the env vars, the
   build tag is unchanged and nothing host-synced changes.
