@@ -3065,6 +3065,8 @@ def sorin_body_steps(i: int, role: str, args: argparse.Namespace) -> list[dict]:
             ("backdash", tap("LB")),
             ("crouch", low + up),
             ("hold_up", [{"do": "stick", "x": 0, "y": 1, "ms": 5000}, {"do": "wait", "ms": 1200}]),
+            ("taunt_blades", [{"do": "stick", "x": 0, "y": 1}, {"do": "wait", "ms": 2500}] + tap("Y") + tap("Y") +
+             [{"do": "stick", "x": 0, "y": 0}, {"do": "wait", "ms": 1200}]),
             ("slide", low + tap("A") + up),
             ("swing", tap("X")), ("swing_low", low + tap("X") + up), ("swing_air", jump + tap("X")),
             ("charge", hold(2.0)), ("chain", hold(0.8, 500) * 3 + [{"do": "wait", "ms": 1200}]),
@@ -3072,6 +3074,9 @@ def sorin_body_steps(i: int, role: str, args: argparse.Namespace) -> list[dict]:
             ("charge_low", low + hold(1.5) + up),
             ("draw_air", [{"do": "hold", "button": "X"}, {"do": "sorin", "charge": 0.8}] + jump +
              [{"do": "release", "button": "X"}, {"do": "wait", "ms": 1800}]),
+            ("perfect_air", ([{"do": "hold", "button": "X"}, {"do": "sorin", "charge": 0.3}, {"do": "hold", "button": "A"},
+                              {"do": "sorin", "charge": 0.56}, {"do": "release", "button": "X"}, {"do": "wait", "ms": 200},
+                              {"do": "release", "button": "A"}, {"do": "wait", "ms": 1800}]) * 2),
             ("far", tap("Y") * 2), ("dash", tap("B") + tap("B")),
             ("blades", tap("Up+Y") + tap("Up+Y")),
             ("awake", [{"do": "sorin", "focus": 5}, {"do": "wait", "ms": 200}] + tap("Up+B", 2500) + hold(0.42, 2500) + tap("Up+B")),
@@ -3108,6 +3113,10 @@ def sorin_body_check(logs: dict[str, str], args: argparse.Namespace) -> list[tup
         spots = [tuple(map(int, m)) for m in re.findall(r"on screen \((-?\d+), (-?\d+)\) show true", text)]
         out.append((bool(spots) and all(0 < x < 1920 and 0 < y < 1080 for x, y in spots),
                     f"{name}: his effects are drawn where he is on screen ({len(spots)} looks, x {min(spots)[0] if spots else '-'}..{max(spots)[0] if spots else '-'})"))
+        out.append(("sorin ghost dances for him" in text, f"{name}: holding Up brings out the taunt's ghost"))
+        out.append((any(a == 124 for _, a, _ in boxes), f"{name}: he looks bored while he taunts (animation 124)"))
+        part = text.partition("sorin stance perfect_air")[2].partition("sorin stance far")[0]
+        out.append(("sorin perfect sound" in part and "pose 112" in part, f"{name}: a perfect draw in the air"))
         best = {}
         for m in SORIN_ANIM.finditer(text):
             n, ticks, total, steps, all_steps = (int(m.group(k)) for k in (2, 3, 4, 5, 6))
