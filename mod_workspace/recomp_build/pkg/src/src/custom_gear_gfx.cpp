@@ -12,7 +12,8 @@
 // weapons (Death Scythe = wp67, Alucard's swords = ar/P_ARSWxx...), so the game looked for
 // e.g. <Fuma DLC>/data/opd/weapon/wp/p_wp67.opd, which does not exist: no weapon sprite and no
 // hitbox, the character only swings their arms. Shanoa's glyph-based ones (Lapiste/Pneuma/Custos
-// +1) have no graphic bytes and were not affected.
+// +1) have no graphic bytes. How the custom weapons attack is in custom_gear_moves.cpp; since that one
+// creates ids 145..164 as their base weapon, this hook matters for the other new weapons (165+).
 //
 // Fix: for a custom weapon id, report the base table (index 0) so the path stays in the base
 // data, where every graphic the custom records use exists. sub_8246CA28 is the only caller of

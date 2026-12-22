@@ -77,6 +77,7 @@ Script steps (TOML [[step]] tables, `do = "<action>"`), see src/testbot.cpp:
   sorin [act_as focus boxes label]              Sorin's moves: give them to this bot, set focus, log counters
   probe op=start|stop [label]                  balance harness: record every attack the player makes, then log it
   set_char char | set_equip char slot gid      bot's own save, in memory: character for the next stage / one gear slot
+  gear_stats char slot gid                     in a stage: log that character's stat totals wearing only this item
   set_mastery char category first [count level]  bot's own save: own these use-levelled skills at that level
   track_enemy name | warp_enemy [dx dy]        follow one enemy's live position, warp next to it
 
@@ -2763,6 +2764,13 @@ def jukebox_sync_check(logs: dict[str, str], args: argparse.Namespace) -> list[t
 
 # (label, x offset from the boss, buttons, counter the move must raise, sorin effect number a friend sees)
 CH1_ROOM = {"min_x": 3110, "face": True}  # inside the boss room, turned to the boss
+# A plain swing is small: held in some poses the boss is out of its reach. Let it move on, then swing again.
+SECOND_TRY = [{"do": "wait", "ms": 1500}, {"do": "meter", "label": "try1"},
+              {"do": "enemy_hold", "on": False}, {"do": "wait", "ms": 1500}, {"do": "enemy_hold"},
+              {"do": "warp_enemy", "dx": -70, "dy": -20, **CH1_ROOM}, {"do": "wait", "ms": 200}]
+SWING_AIR = [{"do": "press", "button": "A", "ms": 200}, {"do": "press", "button": "X", "ms": 200}]
+SWING_LOW = [{"do": "hold", "button": "Down"}, {"do": "wait", "ms": 400}, {"do": "press", "button": "X", "ms": 200},
+             {"do": "wait", "ms": 900}, {"do": "release", "button": "Down"}]
 SORIN_MOVES = [
     ("tap", -70, [{"do": "press", "button": "X", "ms": 200}], None, None),
     ("early", -70, [{"do": "hold", "button": "X"}, {"do": "sorin", "charge": 0.2}, {"do": "release", "button": "X"}], None, None),
@@ -2776,9 +2784,8 @@ SORIN_MOVES = [
     ("crouch", -110, [{"do": "hold", "button": "Down"}, {"do": "wait", "ms": 400}, {"do": "hold", "button": "X"},
                       {"do": "sorin", "charge": 0.8}, {"do": "release", "button": "X"}, {"do": "wait", "ms": 900},
                       {"do": "release", "button": "Down"}], "draws", 0),
-    ("swing_air", -70, [{"do": "press", "button": "A", "ms": 200}, {"do": "press", "button": "X", "ms": 200}], None, None),
-    ("swing_low", -70, [{"do": "hold", "button": "Down"}, {"do": "wait", "ms": 400}, {"do": "press", "button": "X", "ms": 200},
-                        {"do": "wait", "ms": 900}, {"do": "release", "button": "Down"}], None, None),
+    ("swing_air", -70, SWING_AIR + SECOND_TRY + SWING_AIR, None, None),
+    ("swing_low", -70, SWING_LOW + SECOND_TRY + SWING_LOW, None, None),
     ("far", -110, [{"do": "press", "button": "Y", "ms": 200}], "far", 2),
     ("dash", -110, [{"do": "press", "button": "B", "ms": 200}], "dash", 3),
     ("blades", -80, [{"do": "press", "button": "Up+Y", "ms": 200}, {"do": "wait", "ms": 5200}], "blades", 4),
@@ -2817,6 +2824,7 @@ def sorin_moves_steps(i: int, role: str, args: argparse.Namespace) -> list[dict]
                   {"do": "warp_boss", "chapter": 1}, {"do": "wait", "ms": 5000},
                   {"do": "fight_boss", "timeout_ms": 60000},
                   {"do": "wait", "ms": 1500}]
+        slow = SORIN_CHARGE.get(args.sorin_sword, 1.0)
         for label, dx, acts, _, _ in SORIN_MOVES:
             # Full HP every time: this boss takes no damage for a while once it is down to half.
             steps += [{"do": "boss_hp_set", "frac": 1.0},
@@ -2825,7 +2833,8 @@ def sorin_moves_steps(i: int, role: str, args: argparse.Namespace) -> list[dict]
                       {"do": "wait", "ms": 200},
                       {"do": "sorin", "label": "pre_" + label},
                       {"do": "meter", "label": "pre_" + label}]
-            steps += acts
+            # the charge times are the starting sword's
+            steps += [{**a, "charge": round(a["charge"] * slow, 3)} if "charge" in a else a for a in acts]
             steps += [{"do": "wait", "ms": 2200},  # crowded test PCs run the game slower than real time
                       {"do": "meter", "label": "post_" + label},
                       {"do": "sorin", "label": "post_" + label},
@@ -3205,14 +3214,16 @@ def probe(label: str, steps: list[dict], settle_ms: int = 700) -> list[dict]:
 
 
 # Charge time of each of his swords (kSwords in sorin_gear_core.h), x the 0.55 s of a plain draw.
-SORIN_CHARGE = {165: 1.0, 166: 0.85, 167: 1.25, 168: 0.9, 169: 1.05, 170: 0.95, 171: 0.85, 172: 1.0, 173: 0.9, 174: 0.85}
+SORIN_CHARGE = {165: 1.0, 166: 0.85, 167: 1.25, 168: 0.9, 169: 1.05, 170: 0.95, 171: 0.85, 172: 1.0, 173: 0.9, 174: 0.85,
+                175: 0.85, 176: 1.05, 177: 1.2, 178: 0.9, 179: 1.05}
+SORIN_CHARGE |= {i + k: SORIN_CHARGE[i] for i in range(175, 180) for k in (5, 10)}  # their +1 / +2
 
 
 def sorin_loops(weapon: int, n: int, gap: int = 50) -> list[tuple[str, list[dict], list[dict], int]]:
     """[(name, steps before, the loop, settle ms)]: Sorin's skills used over and over, n draws each.
     gap: real ms between presses; a crowded room runs slower and needs more to see each one."""
     tap = {"do": "press", "ms": gap + 10, "gap_ms": gap + 10}
-    ready = 0.55 * SORIN_CHARGE[weapon]
+    ready = 0.55 * SORIN_CHARGE.get(weapon, 1.0)  # the game's own swords: plain draw
 
     def draw(charge: float) -> list[dict]:
         return [{"do": "hold", "button": "X"}, {"do": "sorin", "charge": round(charge, 3)},
@@ -3502,6 +3513,160 @@ def mastery_growth_check(logs: dict[str, str], args: argparse.Namespace) -> list
     return results
 
 
+# ---- Custom gear ------------------------------------------------------------------------
+
+GEAR_TAPS = (("tap", [{"do": "press", "button": "X", "ms": 80, "gap_ms": 1700}]),
+             ("tap2", [{"do": "press", "button": "X", "ms": 80, "gap_ms": 1700}]),  # glyph hands take turns
+             ("low", [{"do": "hold", "button": "Down"}, {"do": "wait", "ms": 400},
+                      {"do": "press", "button": "X", "ms": 80, "gap_ms": 1500}, {"do": "release", "button": "Down"}]),
+             ("air", [{"do": "press", "button": "A", "ms": 200, "gap_ms": 50},
+                      {"do": "press", "button": "X", "ms": 80, "gap_ms": 1500}]))
+GEAR_SCATTER = {68, 134}  # RPG, Pneuma
+GEAR_STATS = re.compile(r"\[gear-stats\] char=(\d+) slot=(\d+) gid=(\d+)((?: \d+=\S+)*)")
+# stat block offset of the totals (sub_8245D9A0) -> name; 48..95 = resistances, 96 and up = armour effects
+STAT_BLOCK = {8: "hp", 12: "mp", 24: "def", 28: "str", 32: "int", 36: "con", 40: "mnd", 44: "lck"}
+
+
+def custom_gear_tables() -> tuple[dict, dict, dict, dict]:
+    """(custom weapon id -> base id, custom armour id -> base id, weapon records, armour records)."""
+    sys.path[:0] = [str(Path(__file__).resolve().parent), str(Path(__file__).resolve().parent.parent)]
+    from balance_model import read_table
+    from patchers.gear import CUSTOM_GUARDS, CUSTOM_WEAPONS
+    recs: dict = {"WEPN": {}, "GURD": {}}
+    dlc = SANDBOX / "user_data" / "0000000000000000" / "58410A7A" / "00000002"
+    for path in [*(SANDBOX / "game" / "assets" / "data" / "player").glob("*.dat"), *dlc.glob("*/data/item/*.dat")]:
+        if path.stat().st_size >= 20:
+            magic, start, rows = read_table(path)
+            if magic in recs:
+                recs[magic].update({start + i: r for i, r in enumerate(rows)})
+    return ({c["id"]: c["base_id"] for c in CUSTOM_WEAPONS}, {c["id"]: c["base_id"] for c in CUSTOM_GUARDS},
+            recs["WEPN"], recs["GURD"])
+
+
+def custom_gear_runs(args: argparse.Namespace) -> list[tuple[int, int]]:
+    """[(character id, weapon id)], each base weapon right before its custom one. --weapons picks custom ids."""
+    weapons, _, recs, _ = custom_gear_tables()
+    only = {int(w) for w in args.weapons.replace(";", ",").split(",") if w}
+    out = []
+    for cid in parse_chapters(args.cast, 11):
+        for wid, base in weapons.items():
+            if int.from_bytes(recs[base][52:56], "big") >> (cid - 1) & 1 and (not only or wid in only):
+                out += [(cid, base), (cid, wid)]
+    return out
+
+
+def custom_gear_steps(i: int, role: str, args: argparse.Namespace) -> list[dict]:
+    """One solo bot. First the game's own stat totals for every custom item and its base item, then each
+    custom weapon and its base weapon on the same moves in an empty room and on the Ch1 boss held still."""
+    weapons, guards, _, grec = custom_gear_tables()
+    steps = list(BOOT)
+    for n, (cid, wid) in enumerate(custom_gear_runs(args)):
+        steps += [{"do": "set_char", "char": cid}, {"do": "set_equip", "char": cid, "slot": 0, "gid": 51 + wid},
+                  {"do": "set_equip", "char": cid, "slot": 1, "gid": 0},
+                  {"do": "press_until", "button": "A", "state": "solo_prep", "every_ms": 2500, "timeout_ms": 60000},
+                  {"do": "wait", "ms": 2500},
+                  {"do": "launch", "chapter": 1, "hard": False},
+                  {"do": "wait_for", "state": "chapter", "n": 1, "timeout_ms": 120000},
+                  {"do": "wait_for", "state": "player", "timeout_ms": 60000},
+                  {"do": "wait", "ms": 5000}]
+        if n == 0 and not args.weapons:
+            steps += [{"do": "gear_stats", "char": cid, "slot": 0, "gid": 0}]
+            for wid2, base in weapons.items():
+                steps += [{"do": "gear_stats", "char": cid, "slot": 0, "gid": 51 + w} for w in (base, wid2)]
+            for gid2, base in guards.items():
+                slot = int.from_bytes(grec[base][12:14], "big") + 1
+                steps += [{"do": "gear_stats", "char": cid, "slot": slot, "gid": 551 + g} for g in (base, gid2)]
+            steps += [{"do": "wait", "ms": 1000}]
+        who = f"{BALANCE_CHARS[cid]}#{wid}"
+        for name, acts in GEAR_TAPS:
+            steps += probe(f"{who} {name}", acts)
+        steps += [{"do": "track_enemy", "name": BOSS_CODE[1]}, {"do": "warp_boss", "chapter": 1}, {"do": "wait", "ms": 4000},
+                  {"do": "enemy_hold"}]
+        for dx in (-40, -90):
+            steps += [{"do": "boss_hp_set", "frac": 1.0}, {"do": "warp_enemy", "dx": dx, "dy": -20, "face": True},
+                      {"do": "wait", "ms": 700}]
+            steps += probe(f"{who} boss{-dx}", [{"do": "press", "button": "X", "ms": 80, "gap_ms": 700, "count": 4}])
+        steps += [{"do": "enemy_hold", "on": False}, {"do": "return_lobby"},
+                  {"do": "wait_for", "state": "solo_prep", "timeout_ms": 90000}, {"do": "wait", "ms": 2500},
+                  {"do": "press_until", "button": "B", "state": "main_menu", "every_ms": 2500, "timeout_ms": 60000},
+                  {"do": "wait", "ms": 1500}]
+    return steps + [{"do": "state"}]
+
+
+def custom_gear_check(logs: dict[str, str], args: argparse.Namespace) -> list[tuple[bool, str]]:
+    weapons, guards, wrec, grec = custom_gear_tables()
+    text = "\n".join(logs.values())
+    results = []
+
+    def s16(rec: bytes, off: int) -> int:
+        return int.from_bytes(rec[off:off + 2], "big", signed=True)
+
+    block = {}
+    for m in GEAR_STATS.finditer(text):
+        block[int(m.group(3))] = {int(k): float(v) if not v.startswith("0x") else int(v, 16)
+                                  for k, v in (kv.split("=") for kv in m.group(4).split())}
+    bare = block.get(0, {})
+    fields_w = {"hp": 24, "mp": 26, "def": 32, "str": 14, "int": 16, "con": 18, "mnd": 20, "lck": 22}
+    fields_g = {"str": 46, "int": 48, "con": 50, "mnd": 52, "lck": 54, "hp": 56, "mp": 58, "def": 60}
+    for items, recs, first, fields in ((weapons, wrec, 51, fields_w), (guards, grec, 551, fields_g)) if not args.weapons else ():
+        for iid, base in items.items():
+            got, old = block.get(first + iid), block.get(first + base)
+            if got is None or old is None:
+                results.append((False, f"item {first + iid}: no stats logged"))
+                continue
+            bad, shown = [], []
+            # Sun / moon rings (effect 24 / 25): their value on all five stats while the PC clock says day / night.
+            sun_moon = s16(recs[iid], 14) if first == 551 and s16(recs[iid], 14) in (24, 25) else 0
+            on = s16(recs[iid], 44) if sun_moon and got.get(44, 0) - bare.get(44, 0) > s16(recs[iid], 54) else 0
+            if sun_moon:
+                shown.append(f"{'day' if sun_moon == 24 else 'night'} bonus {on} now")
+            for off, name in STAT_BLOCK.items():
+                want = s16(recs[iid], fields[name]) + ((s16(recs[iid], fields["con"]) + on) / 2 if name == "def" else 0)
+                want += on if name in ("str", "int", "con", "mnd", "lck") else 0
+                have = got.get(off, 0) - bare.get(off, 0)
+                if want:
+                    shown.append(f"{name}{have:+g}")
+                if abs(want - have) > 0.51:
+                    bad.append(f"{name} {have:+g}, table {want:+g}")
+            if first == 51 and not got.get(16, 0) > old.get(16, 0):
+                bad.append(f"attack {got.get(16, 0):g} not above the base weapon's {old.get(16, 0):g}")
+            if first == 551:
+                lines = lambda b, lo, hi: {k: v for k, v in b.items() if lo <= k < hi and v != bare.get(k, 0)}
+                if not sun_moon and (s16(recs[iid], 14), s16(recs[iid], 44)) != (s16(recs[base], 14), s16(recs[base], 44)):
+                    if lines(got, 96, 320) == lines(old, 96, 320):
+                        bad.append(f"effect {s16(recs[iid], 14)} value {s16(recs[iid], 44)} changes nothing")
+                if recs[iid][20:44] != recs[base][20:44] and lines(got, 48, 96) == lines(old, 48, 96):
+                    bad.append("resistances change nothing")
+                shown.append(f"effects {lines(got, 96, 320)} (base {lines(old, 96, 320)})")
+            else:
+                shown.append(f"attack {old.get(16, 0):g} -> {got.get(16, 0):g}")
+            results.append((not bad, f"item {first + iid} {' '.join(shown)}" + (f"; WRONG: {', '.join(bad)}" if bad else "")))
+
+    moves = balance_parse(text)
+    for cid, wid in custom_gear_runs(args):
+        if wid not in weapons:
+            continue
+        who, old = (f"{BALANCE_CHARS[cid]}#{w}" for w in (wid, weapons[wid]))
+        # Per weapon, not per move: Nebula's chain swings high or low from one press to the next. The RPG's blasts
+        # and Pneuma's whirl scatter at random, so for those only the presence, the damage and the start count.
+        sides = []
+        for w in (who, old):
+            by_move = {k: moves.get(w, {}).get(k, {}).get("attacks", []) for k, _ in GEAR_TAPS}
+            atk = [a for v in by_move.values() for a in v]
+            box = [f(a["box"][k] for a in atk) for k, f in enumerate((min, min, max, max))] if atk else [0] * 4
+            sides.append(({k for k, v in by_move.items() if v}, max((a["dmg"] for a in atk), default=0), box))
+        (used, dmg, box), (used0, dmg0, box0) = sides
+        edges = (0,) if weapons[wid] in GEAR_SCATTER else range(4)
+        ok = bool(used) and used == used0 and dmg > dmg0 and all(abs(box[k] - box0[k]) <= 14 for k in edges)
+        results.append((ok, f"{who}: hitboxes on {sorted(used)}, damage {dmg}, area {box} "
+                            f"(base #{weapons[wid]}: {sorted(used0)}, {dmg0}, {box0})"))
+        hits = {w: [h[1] for k in ("boss40", "boss90") for h in moves.get(w, {}).get(k, {}).get("real_hits", [])]
+                for w in (who, old)}
+        results.append((bool(hits[who]), f"{who} boss: {len(hits[who])} hits {sorted(set(hits[who]))} "
+                                         f"(base {len(hits[old])} {sorted(set(hits[old]))})"))
+    return results
+
+
 SCENARIOS = {
     "sorin_moves": Scenario(
         "sorin_moves", "the host plays Sorin and uses each of his skills on the Ch1 boss (--sorin none: "
@@ -3535,6 +3700,12 @@ SCENARIOS = {
         "mastery_growth", "1 solo bot plays Julius, Shanoa, Maria, Jonathan, Richter and Simon with every skill at level 9: the "
                           "extra skills raise the weapon's maximum attack, and each one that does damage gains XP on the Ch1 boss",
         1, mastery_growth_steps, mastery_growth_check, timeout_s=2700,
+        mod_settings={"god_mode": True, "infinite_mana": True, "selected_tier": 0, "free_play_unlock_all": True}),
+    "custom_gear": Scenario(
+        "custom_gear", "1 solo bot: the game's own stat totals for every custom +1/+2 item, then every custom weapon "
+                       "against the vanilla weapon it is made from: same hitboxes, more damage, real boss hits "
+                       "(--cast 1,2,6; --weapons 146,155 = only these weapons, no stat totals)",
+        1, custom_gear_steps, custom_gear_check, timeout_s=5400,
         mod_settings={"god_mode": True, "infinite_mana": True, "selected_tier": 0, "free_play_unlock_all": True}),
     "balance": Scenario(
         "balance", "1 solo bot plays every character in --cast in Ch1's first room and records each attack's real "
@@ -4008,7 +4179,7 @@ def main() -> int:
                        help="Co-op Chest Dupe window for chest scenarios (10 ms steps, default 500)")
         p.add_argument("--rush-chapter", type=int, default=1)
         p.add_argument("--sorin-sword", type=int, default=0, metavar="ID",
-                       help="sorin_moves: weapon id he holds, 165..174 (0: what the save has)")
+                       help="sorin_moves: weapon id he holds, 165..189 (0: what the save has)")
         p.add_argument("--sorin-outfit", type=int, default=0, help="sorin_moves: his outfit colour, 0..7")
         p.add_argument("--sorin-custom", action="store_true",
                        help="sorin_awake: the host wears its own colours, the guest the next outfit")

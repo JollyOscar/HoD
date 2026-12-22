@@ -131,7 +131,7 @@ PowerShell session. First full build (extract, codegen, compile; 10-30 min, ~10 
   `sorin_moves_fx.h` draws every effect (colours per sword: `kLooks`). Damage follows the picture: a draw hits with the attack boxes of the
   sprite frame on screen (read live from the loaded `.opd`), then with the flying edge (`WaveRect`, shared by drawing and damage).
   Offline test `tools/tests/sorin_moves_core_test.cpp`; bot scenario `sorin_moves` (needs a `HOD_SORIN=1` sandbox, else `--sorin none`)
-  `--sorin-boxes` outlines the live damage boxes, `--sorin-sword 165..174`, `--sorin-outfit 0..7`).
+  `--sorin-boxes` outlines the live damage boxes, `--sorin-sword 165..189`, `--sorin-outfit 0..7`).
   Awakened colours: rows 16..23 of his `.COL`. The hook on `sub_82449C30` (copies the player's outfit row, player +88, to his sprite) adds 16
   for an awakened Sorin only, so nobody else in the same colours changes; a player's own custom colours stay.
   Multi-hit skills: `kFarBeats` / `kDashBeats` / `kPerfectBeats` (time and share of the damage per hit; shares sum to a little over 1 because
@@ -162,9 +162,18 @@ PowerShell session. First full build (extract, codegen, compile; 10-30 min, ~10 
   never gain XP, so they count at the average level of the listed skills) also raise weapon attack, past the old maximum (hook on
   `sub_8245D178`). Each client computes its own player's attack. Offline test `tools/tests/mastery_growth_core_test.cpp`; bot scenario `mastery_growth`.
 - `sorin_gear.cpp` + `sorin_gear_core.h` — Sorin Valcrest (character 12): which items he can use (hook on `sub_823C98B0`, the
-  game's only character-mask check) and the per-sword quickdraw traits. His swords (weapons 165..174), armour (guards 282..292),
+  game's only character-mask check) and the per-sword quickdraw traits. His swords (weapons 165..189; the +1 / +2 of the five legendary blades reuse their pictures), armour (guards 282..292),
   name/bio, stats and drops are in `patchers/sorin_gear.py`, off unless `mod_config.json` → `sorin.enabled` (or `HOD_SORIN=1` for a
   test build of both `build_mod.py` and `verify_mod.py`). Offline test `tools/tests/sorin_gear_core_test.cpp`.
+  He can also hold the one-handed swords and katanas of Soma and Alucard (`kBorrowedSwords` / `BORROWED_SWORDS`, checked against the tables
+  by `verify_mod`): in his hands the class reads as katana (`sub_8246C3E8`) and the record in memory gets one of his own sword pictures
+  (`sub_8246E108`, `BorrowedLook`), so swing, timing and boxes are his. `sorin_slot.cpp` undoes the 20 px lift Soma's module gives weapons 16 / 135.
+- `custom_gear_moves.cpp` + `custom_gear_core.h` — the game keys special attacks to a weapon's **id** (Nebula homes, RPG rocket,
+  Mjollnjr/Gungner/Heaven's Sword/Valmanway slashes, knuckle pose, Shanoa's glyph shots), so a weapon with a new id loses them. The
+  held-weapon object (`sub_8246C4B0`) is created with the base weapon's id; stats and damage still use the equipped item (shots ask
+  by id: `sub_82533878` / `sub_824519C8` map it back). `kBaseWeapon` must match `base_id` in `gear.py` (verify_mod checks it).
+  Offline test `tools/tests/custom_gear_core_test.cpp`; bot scenario `custom_gear` (stat totals of every custom item + each weapon
+  against its base weapon). Each client works out its own hits; both need it to see the other's special attack.
 - `ui_layout.{h,cpp}` — movable/resizable overlays (F6 > HUD > Unlock layout): every mod overlay opens its window with
   `ui_layout::Begin(id, default_pos, pivot, flags)` instead of SetNextWindowPos + Begin (ids listed in `kOverlays`); drag to
   move, wheel to resize, placeholders for overlays not on screen, Lock in saves `user_data/mod_ui_layout.toml`. Local only.
@@ -251,6 +260,8 @@ python mod_workspace\tools\bot_test.py run stage_flow --room b   # parallel room
   `--weapons "12:170" --gear end` also runs Sorin's skill loops (`sorin_loops`), and with `--vs-boss` the same loops on a boss held still.
   `--probe-chapter 7 --vs-boss` checks real boss hits. `tools/balance_model.py --timing <room>/balance_timing.json [--draft FILE]`
   scores the cast (and a new character) per tier from your own tables. Its output is derived from game data: never commit it.
+- **Custom gear**: `bot_test.py run custom_gear --room gear --cast 1,2,6` (add `--weapons 146,155` for a few): logs the game's own stat
+  totals for each custom item (`gear_stats`), then plays each custom weapon and its base weapon: same hitboxes, more damage, boss hits.
 - Safety: refuses to start while the stable game or the same room's bots run (other rooms/sandbox allowed), launches windows with
   SW_SHOWNOACTIVATE, never sends input to other windows, stops only its own pids. Friends' builds never set the env vars, the
   build tag is unchanged and nothing host-synced changes.

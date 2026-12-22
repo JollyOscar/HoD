@@ -782,6 +782,10 @@ bool RunStep(size_t index, const Step& step) {
     TEST_LOG("set_equip char {} slot {} gid {} ok={}", c, slot, gid, ok);
     return ok;
   }
+  if (act == "gear_stats") {
+    return harmony::balance_probe::TestGearStats(static_cast<int>(ArgNum(a, "char", 0)), static_cast<int>(ArgNum(a, "slot", 0)),
+                                                 static_cast<uint32_t>(ArgNum(a, "gid", 0)));
+  }
   if (act == "set_mastery") {
     const int c = static_cast<int>(ArgNum(a, "char", 0)), level = static_cast<int>(ArgNum(a, "level", 1));
     const uint32_t cat = static_cast<uint32_t>(ArgNum(a, "category", 5)), first = static_cast<uint32_t>(ArgNum(a, "first", 0));
