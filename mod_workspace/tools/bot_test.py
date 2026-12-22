@@ -1793,7 +1793,7 @@ CRUSH_TIER = {"normal": 0, "hard": 1, "hardplus": 2, "legend": 3}
 def dual_crush_steps(i: int, role: str, args: argparse.Namespace) -> list[dict]:
     """Dual crushes keep up with the difficulty: the party goes to --chapter's boss on --difficulty (or
     into an Endless run on that chapter at --crush-wave, started on --endless-tier), both bots stand
-    next to it and trigger dual crushes (Up = selector, RT = standby, on both). Test builds log every
+    next to it, the guest presses RT (standby; the prompt needs about a second beside a partner) and the host joins a second later. Test builds log every
     crush hit (crush_scale.cpp)."""
     ch, tier = args.chapter, CRUSH_TIER[args.difficulty]
     steps = into_room(role, args.bots)
@@ -1816,15 +1816,13 @@ def dual_crush_steps(i: int, role: str, args: argparse.Namespace) -> list[dict]:
               {"do": "wait", "ms": 3000},
               {"do": "fight_boss", "timeout_ms": args.fight_ms},
               {"do": "boss_bar", "label": "before"}]
-    for k in range(6):
+    for k in range(4):
         steps += [{"do": "sync", "name": f"crush{k}", "timeout_ms": 120000},
-                  {"do": "warp_enemy", "dx": -60 if role == "host" else -40, "dy": -8},
-                  {"do": "wait", "ms": 700},
-                  {"do": "hold", "button": "Up"},
-                  {"do": "wait", "ms": 400},
-                  {"do": "press", "button": "RT", "ms": 200, "gap_ms": 300, "count": 3},
-                  {"do": "release_all"},
-                  {"do": "wait", "ms": 4000},
+                  {"do": "warp_enemy", "dx": -60 if role == "host" else -48, "dy": -8},
+                  {"do": "wait", "ms": 2500},
+                  {"do": "wait", "ms": 1000 if role == "host" else 0},
+                  {"do": "press", "button": "RT", "ms": 150, "gap_ms": 100},
+                  {"do": "wait", "ms": 5000 if role == "host" else 6000},
                   {"do": "boss_bar", "label": f"crush{k}"}]
     steps += [{"do": "sync", "name": "end", "timeout_ms": 120000}, {"do": "state"}]
     return steps

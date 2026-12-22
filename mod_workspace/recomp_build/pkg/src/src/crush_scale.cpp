@@ -168,7 +168,8 @@ REX_HOOK_RAW(sub_82533878) {
   }
   const float power = static_cast<float>(ctx.f1.f64);
   ctx.f1.f64 = cs::core::UndoubledPower(power, avg_int);
-  if (harmony::testbot::Active()) {
+  static int logged = 0;
+  if (harmony::testbot::Active() && logged++ < 10) {
     REXLOG_INFO("[test] crush power {:.1f} -> {:.1f} (Normal start, INT {:.1f})", power, ctx.f1.f64, avg_int);
   }
 }
