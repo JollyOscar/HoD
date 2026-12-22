@@ -113,6 +113,9 @@
     "enabled": true,
     "drop_weight_scale": 1.0
   },
+  "sorin": {
+    "enabled": false
+  },
   "charlotte_buffs": {
     "enabled": true
   },

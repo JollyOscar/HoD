@@ -1,0 +1,341 @@
+#!/usr/bin/env python3
+"""Sorin Valcrest (character 12): stats, starting equipment, text, his own gear and its drops.
+
+Off unless mod_config.json has "sorin": {"enabled": true} (env HOD_SORIN=1/0 overrides it for a
+test build). With it off the build writes nothing from this file.
+
+What it adds when on
+  * weapons 165..174 at the end of the Fuma DLC weapon table (weaponset_dlc16.dat) and armour /
+    accessories 282..292 at the end of the Ch11 DLC guard table (guardset_dlc07.dat), right after
+    patchers/gear.py's items, with their text in all six languages (English, like the other
+    custom gear). IDs are save data: append only, never renumber;
+  * his full name, bio and short name in textres16 (categories 6/7/8, next to Fuma's), which the
+    character record points at (TEXT_IDS);
+  * drops. Nobody else can use any of these items, and the game leaves unusable entries out of a
+    character's roll, so every other character's chests stay exactly as they were:
+      - the base line joins the game's own random chest pools (pool id + switch on the record), on
+        every difficulty. The Normal and Hard stage files stay byte-identical to vanilla;
+      - the +1 / +2 versions follow the mod's tier rule: Hard+ / Legend boss chests only, appended
+        after every other drop step so nothing else is rescaled.
+
+Who can use what: each item's character mask is SORIN_BIT only. Vanilla records have no bit for a
+12th character, so sorin_can_use() is the rule for the rest, and src/sorin_gear.cpp applies the
+same rule in the game's own check (sub_823C98B0):
+  * weapons: only his own (vanilla's Badelaire happens to have his bit set; it stays out);
+  * armour: his own, plus anything both Alucard and Jonathan can wear;
+  * consumables and gold: like everyone. Subweapons, spells, souls, glyphs...: none.
+"""
+
+from __future__ import annotations
+
+import os
+import struct
+from pathlib import Path
+from typing import Dict, Iterable, List, Tuple
+
+from .gear import (
+    CUSTOM_GUARDS,
+    CUSTOM_WEAPONS,
+    DLC07_HASH,
+    DLC16_HASH,
+    LANGS,
+    _load_all_guard_records,
+    _load_all_weapon_records,
+)
+from .ssd_editor import ChestDrop, SsdFile
+from txrc_tool import TxrcFile  # tools/ is on sys.path (patchers/gear.py adds it)
+
+Key = Tuple[int, int]
+
+SORIN_ID = 12
+SORIN_BIT = 1 << (SORIN_ID - 1)  # 0x800
+SHARED_ARMOUR_MASK = 0x2 | 0x4   # Alucard and Jonathan
+
+FIRST_WEAPON = 165
+FIRST_GUARD = 282
+WEAPON_GID = 51   # global item id = base + id
+GUARD_GID = 551
+
+GFX_OFF = 80            # weapon record: 16 per-character graphic slots x 4 bytes
+GFX_FIRST = 0xB0         # his swords' own picture files p_wpb0..b9.opd (tools/build_sorin_swords.py)
+GFX_SOURCE_SLOT = 0     # Soma's slot: the base records are katanas he can hold
+
+# ---- the character record (patchers/sorin.py writes it into player_default.def) ---------------
+
+STATS = {"str": 7, "int": 4, "con": 4, "mnd": 4, "lck": 8}  # total 27, like Simon and Fuma
+BASE_HP, BASE_MP = 300, 100                                 # the same for every character
+
+FULL_NAME = "Sorin Valcrest"
+SHORT_NAME = "Sorin"
+BIO = (
+    "Last heir of the Valcrests, a \n"
+    "hunter family whose hall burned \n"
+    "in a single night. He took the \n"
+    "sword, left the portraits, and \n"
+    "has not discussed it since.\n"
+    "Sorin fights with the sword \n"
+    "alone. He draws once, expects it \n"
+    "to be enough, and is insulted \n"
+    "when it is not."
+)
+# Text id = package << 26 | category << 16 | index. Package 16 (Fuma) holds one entry in each of
+# the name / bio / short name categories, so his are index 1 (asserted when they are written).
+TEXT_CATS = (6, 7, 8)
+TEXT_INDEX = 1
+TEXT_IDS = tuple((16 << 26) | (c << 16) | TEXT_INDEX for c in TEXT_CATS)
+
+# 15 equipment slots of the .def: [0] weapon, [3] body armour (Leather Plate, as Simon starts).
+STARTING_GIDS = (WEAPON_GID + 165, 0, 0, GUARD_GID + 163) + (0,) * 11
+
+
+# ---- items ------------------------------------------------------------------------------------
+# base_id: the vanilla record copied (katana moves and sprite; armour icon). pool: random chest
+# pool (10 = lowest ... 0 = highest; no stage's chests use the 404..411 boss pool ids), None =
+# never. On Normal, chapters 1-6 reach pools 10..6, the rest comes with Hard and the DLC chapters.
+# drops: (stage stem, per-mille weight) boss chest entries for Hard+ (min_tier 1) / Legend.
+
+SORIN_WEAPONS: List[dict] = [
+    {"id": 165, "base_id": 12, "name": "Threadbare Edge", "rarity": 1, "atk": 10,
+     "desc": "The last blade in a looted hall.\nIt will do. It has to.",
+     "pool": None},
+    {"id": 166, "base_id": 11, "name": "Ashen Reed", "rarity": 2, "atk": 16, "stats": {"lck": 1},
+     "desc": "Thin, grey and underestimated.\nSorin approves of the disguise.",
+     "pool": 8},
+    {"id": 167, "base_id": 10, "name": "Widow's Hour", "rarity": 3, "atk": 24, "stats": {"str": 1},
+     "desc": "Drawn once an hour, they say.\nSorin never had the patience.",
+     "pool": 6},
+    {"id": 168, "base_id": 8, "name": "Cold Courtesy", "rarity": 3, "atk": 34,
+     "stats": {"str": 1, "lck": 1},
+     "desc": "A bow, a draw, a body.\nManners cost nothing.",
+     "pool": 4},
+    {"id": 169, "base_id": 7, "name": "Last Argument", "rarity": 4, "atk": 44, "stats": {"str": 2},
+     "desc": "Every debate needs a closing line.\nThis one is three feet long.",
+     "pool": 2},
+    {"id": 170, "base_id": 7, "name": "Valcrest Unbowed", "rarity": 5, "atk": 54,
+     "stats": {"str": 2, "lck": 2},
+     "desc": "The heirloom the fire left alone.\nIt knew who was coming back.",
+     "pool": 0},
+    # Hard+ / Legend
+    {"id": 171, "base_id": 8, "name": "Cold Courtesy +1", "rarity": 5, "atk": 48,
+     "stats": {"str": 3, "lck": 3},
+     "desc": "Reforged. The courtesy is colder,\nthe apology still absent.",
+     "min_tier": 1, "drops": [("stage00_01_set_hard", 36), ("stage00_03_set_hard", 34)]},
+    {"id": 172, "base_id": 7, "name": "Last Argument +1", "rarity": 5, "atk": 58,
+     "stats": {"str": 5},
+     "desc": "Rehoned for louder opponents.\nIt still gets the final word.",
+     "min_tier": 1, "drops": [("stage00_07_set_hard", 34), ("stage00_09_set_hard", 34)]},
+    {"id": 173, "base_id": 7, "name": "Valcrest Unbowed +1", "rarity": 5, "atk": 70,
+     "stats": {"str": 4, "lck": 4},
+     "desc": "The family seal, cut anew.\nA house of one is still a house.",
+     "min_tier": 1, "drops": [("stage00_08_set_hard", 32), ("stage00_10_set_hard", 32)]},
+    {"id": 174, "base_id": 7, "name": "Valcrest Unbowed +2", "rarity": 5, "atk": 86,
+     "stats": {"str": 6, "lck": 6},
+     "desc": "Nobody is left to impress.\nIt is perfect anyway.",
+     "min_tier": 2, "drops": [("stage00_11_set_hard", 32)]},
+]
+
+# Effects used (read from the vanilla items that carry them): 6 = MP recovery (Sage Ring 1),
+# 36 = back dash (Moonwalkers 20, +1 version 40), 0 = none.
+SORIN_GUARDS: List[dict] = [
+    {"id": 282, "base_id": 189, "name": "Valcrest Greatcoat", "rarity": 4,
+     "desc": "Black, dark green, gold at the hem.\nTailored for funerals. Not his.",
+     "effect": (0, 0), "stats": {"str": 4, "lck": 4, "hp": 10, "mp": 10, "def": 22}, "pool": 1},
+    {"id": 283, "base_id": 59, "name": "Silver Hair Cord", "rarity": 3,
+     "desc": "Keeps his hair out of his eyes\nand everyone else out of reach.",
+     "effect": (0, 0), "stats": {"mnd": 2, "lck": 4, "mp": 5, "def": 5}, "pool": 3},
+    {"id": 284, "base_id": 218, "name": "Mourning Half-Cape", "rarity": 3,
+     "desc": "Half a cape for half a household.\nHe wears it on the good side.",
+     "effect": (0, 0), "stats": {"str": 1, "mnd": 1, "hp": 6, "mp": 6, "def": 4}, "pool": 4},
+    {"id": 285, "base_id": 26, "name": "Measured Steps", "rarity": 3,
+     "desc": "Boots that lengthen the back dash.\nRetreating is for other people.",
+     "effect": (36, 30), "stats": {"lck": 1, "def": 5}, "pool": 6},
+    {"id": 286, "base_id": 101, "name": "Valcrest Signet", "rarity": 4,
+     "desc": "The seal of a house of ashes.\nIt still opens a few doors.",
+     "effect": (0, 0), "stats": {"str": 3, "lck": 5, "def": 1}, "pool": 2},
+    {"id": 287, "base_id": 84, "name": "Broken Sheath", "rarity": 3,
+     "desc": "Split by one draw too fast.\nHolding it slowly restores MP.",
+     "effect": (6, 1), "stats": {"lck": 2, "def": 1}, "pool": 5},
+    # Hard+ / Legend
+    {"id": 288, "base_id": 189, "name": "Valcrest Greatcoat +1", "rarity": 5,
+     "desc": "Restitched in gold. The mourning\nis over; the tailoring is not.",
+     "effect": (0, 0),
+     "stats": {"str": 10, "int": 4, "con": 4, "mnd": 6, "lck": 9, "hp": 30, "mp": 30, "def": 34},
+     "min_tier": 1, "drops": [("stage00_08_set_hard", 32), ("stage00_09_set_hard", 34)]},
+    {"id": 289, "base_id": 59, "name": "Silver Hair Cord +1", "rarity": 5,
+     "desc": "Spun from better silver.\nThe hair was always this good.",
+     "effect": (0, 0),
+     "stats": {"str": 4, "mnd": 6, "lck": 9, "hp": 15, "mp": 25, "def": 15},
+     "min_tier": 1, "drops": [("stage00_02_set_hard", 35), ("stage00_05_set_hard", 34)]},
+    {"id": 290, "base_id": 218, "name": "Mourning Half-Cape +1", "rarity": 5,
+     "desc": "Grief, relined.\nIt hangs better than it used to.",
+     "effect": (0, 0),
+     "stats": {"str": 5, "con": 3, "mnd": 4, "lck": 3, "hp": 25, "mp": 25, "def": 12},
+     "min_tier": 1, "drops": [("stage00_05_set_hard", 34), ("stage00_03_set_hard", 34)]},
+    {"id": 291, "base_id": 26, "name": "Measured Steps +1", "rarity": 5,
+     "desc": "An even longer back dash.\nThe exit was always part of it.",
+     "effect": (36, 45), "stats": {"str": 4, "lck": 6, "hp": 10, "mp": 10, "def": 13},
+     "min_tier": 1, "drops": [("stage00_00_set_hard", 38), ("stage00_10_set_hard", 32)]},
+    {"id": 292, "base_id": 101, "name": "Valcrest Signet +1", "rarity": 5,
+     "desc": "Recut with a single name.\nThe seal now answers to one man.",
+     "effect": (0, 0), "stats": {"str": 7, "lck": 10, "def": 4},
+     "min_tier": 1, "drops": [("stage00_04_set_hard", 34), ("stage00_11_set_hard", 32)]},
+]
+
+
+def enabled(cfg: dict) -> bool:
+    env = os.environ.get("HOD_SORIN", "").strip()
+    if env in ("0", "1"):
+        return env == "1"
+    # His items continue the custom gear's ids, so they need it.
+    return bool(cfg.get("sorin", {}).get("enabled", False)
+                and cfg.get("custom_gear", {}).get("enabled", True))
+
+
+def item_keys() -> set:
+    return {(3, w["id"]) for w in SORIN_WEAPONS} | {(4, g["id"]) for g in SORIN_GUARDS}
+
+
+def tier_gear() -> Dict[Key, int]:
+    """{item: lowest tier it drops on} for the +1 / +2 versions (1 = Hard+, 2 = Legend)."""
+    return {(t, s["id"]): s["min_tier"] for t, lst in ((3, SORIN_WEAPONS), (4, SORIN_GUARDS))
+            for s in lst if "min_tier" in s}
+
+
+def sorin_can_use(key: Key, raw_mask: int) -> bool:
+    """The rule src/sorin_gear.cpp applies in the game. raw_mask: the item's full character mask."""
+    itype, iid = key
+    if itype in (1, 13):
+        return key != (13, 62)  # Philosopher's Stone: Yoko and Maria only
+    if itype == 3:
+        return iid >= FIRST_WEAPON and bool(raw_mask & SORIN_BIT)
+    if itype == 4:
+        return bool(raw_mask & SORIN_BIT) or (raw_mask & SHARED_ARMOUR_MASK) == SHARED_ARMOUR_MASK
+    return False
+
+
+# ---- records ----------------------------------------------------------------------------------
+
+def _pool_fields(spec: dict) -> Tuple[int, int]:
+    """(chest pool id, pool switch). +1 / +2 and the starting sword stay out of the pools."""
+    pool = spec.get("pool")
+    return (99, 0) if pool is None else (pool, 1)
+
+
+def build_weapon(base_rec: bytes, spec: dict, tx_idx: int, gfx: int) -> bytes:
+    rec = bytearray(base_rec)
+    assert len(rec) == 150
+    struct.pack_into(">hH", rec, 0, *_pool_fields(spec))
+    stats = spec.get("stats", {})
+    assert set(stats) <= {"str", "int", "con", "mnd", "lck"}
+    for k, off in (("str", 14), ("int", 16), ("con", 18), ("mnd", 20), ("lck", 22)):
+        struct.pack_into(">h", rec, off, stats.get(k, 0))
+    struct.pack_into(">HH", rec, 28, spec["atk"], spec["atk"])
+    struct.pack_into(">I", rec, 48, 0)          # not sold in the shop
+    struct.pack_into(">I", rec, 52, SORIN_BIT)  # only he can hold it
+    struct.pack_into(">II", rec, 56, tx_idx, tx_idx)
+    struct.pack_into(">3H", rec, 66, 0, 0, 0)   # no command special: his skills are the mod's own
+    src = GFX_OFF + 4 * GFX_SOURCE_SLOT
+    rec[GFX_OFF + 4 * (SORIN_ID - 1): GFX_OFF + 4 * SORIN_ID] = rec[src: src + 3] + bytes([gfx])
+    struct.pack_into(">H", rec, 144, spec["rarity"])
+    struct.pack_into(">H", rec, 148, 0)
+    return bytes(rec)
+
+
+def build_guard(base_rec: bytes, spec: dict, tx_idx: int) -> bytes:
+    rec = bytearray(base_rec)
+    assert len(rec) == 78
+    struct.pack_into(">II", rec, 0, tx_idx, tx_idx)
+    struct.pack_into(">hH", rec, 8, *_pool_fields(spec))
+    struct.pack_into(">H", rec, 14, spec["effect"][0])
+    struct.pack_into(">I", rec, 16, SORIN_BIT)
+    struct.pack_into(">h", rec, 44, spec["effect"][1])
+    stats = spec["stats"]
+    names = ("str", "int", "con", "mnd", "lck", "hp", "mp", "def")
+    assert set(stats) <= set(names)
+    for n, k in enumerate(names):
+        struct.pack_into(">h", rec, 46 + 2 * n, stats.get(k, 0))
+    struct.pack_into(">I", rec, 66, 0)
+    struct.pack_into(">H", rec, 72, spec["rarity"])
+    struct.pack_into(">H", rec, 76, 0)
+    return bytes(rec)
+
+
+def _append(table: Path, magic: bytes, rec_size: int, first_id: int, recs: Iterable[bytes]) -> None:
+    buf = bytearray(table.read_bytes())
+    m, _ver, cnt, sid, _res = struct.unpack(">4s4I", buf[:20])
+    assert m == magic and sid + cnt == first_id and len(buf) == 20 + cnt * rec_size, (
+        f"{table.name}: ends at id {sid + cnt - 1}, expected {first_id - 1}")
+    recs = list(recs)
+    for r in recs:
+        buf += r
+    struct.pack_into(">I", buf, 8, cnt + len(recs))
+    table.write_bytes(buf)
+
+
+def _append_text(pkg: Path, num: str, cats: Tuple[int, int], specs: List[dict],
+                 names: Tuple[str, str, str] | None = None) -> int:
+    """Append name + description pairs to a package's six text files; returns the first index."""
+    first = set()
+    for lang in LANGS:
+        path = pkg / "data" / "text" / f"textres{num}_{lang}.txrc"
+        tx = TxrcFile.load(path)
+        idx = [tx.append_pair(cats[0], cats[1], s["name"], s["desc"]) for s in specs]
+        assert idx == list(range(idx[0], idx[0] + len(specs)))
+        first.add(idx[0])
+        for cat, text in zip(TEXT_CATS, names or ()):
+            assert tx.append(cat, text) == TEXT_INDEX, f"{path.name} category {cat}: unexpected size"
+        tx.save(path)
+    assert len(first) == 1, f"text index differs between languages: {first}"
+    return first.pop()
+
+
+def apply_tables(vb_root: Path, user_dlc: Path, cfg: dict) -> dict:
+    """Run after apply_custom_gear_tables: appends to the tables and text files it wrote."""
+    if not enabled(cfg):
+        return {"enabled": False}
+    assert [w["id"] for w in SORIN_WEAPONS] == list(range(FIRST_WEAPON, FIRST_WEAPON + len(SORIN_WEAPONS)))
+    assert [g["id"] for g in SORIN_GUARDS] == list(range(FIRST_GUARD, FIRST_GUARD + len(SORIN_GUARDS)))
+    assert FIRST_WEAPON == CUSTOM_WEAPONS[-1]["id"] + 1 and FIRST_GUARD == CUSTOM_GUARDS[-1]["id"] + 1
+
+    weps, grds = _load_all_weapon_records(vb_root), _load_all_guard_records(vb_root)
+    p16, p07 = user_dlc / DLC16_HASH, user_dlc / DLC07_HASH
+    w0 = _append_text(p16, "16", (0, 1), SORIN_WEAPONS, (FULL_NAME, BIO, SHORT_NAME))
+    _append(p16 / "data" / "item" / "weaponset_dlc16.dat", b"WEPN", 150, FIRST_WEAPON,
+            (build_weapon(weps[s["base_id"]], s, w0 + n, GFX_FIRST + n) for n, s in enumerate(SORIN_WEAPONS)))
+    g0 = _append_text(p07, "07", (2, 3), SORIN_GUARDS)
+    _append(p07 / "data" / "item" / "guardset_dlc07.dat", b"GURD", 78, FIRST_GUARD,
+            (build_guard(grds[s["base_id"]], s, g0 + n) for n, s in enumerate(SORIN_GUARDS)))
+    return {"enabled": True, "weapons_added": len(SORIN_WEAPONS), "guards_added": len(SORIN_GUARDS),
+            "text_ids": [f"{t:#010x}" for t in TEXT_IDS], "starting_gids": list(STARTING_GIDS)}
+
+
+# ---- Hard+ / Legend boss chests ---------------------------------------------------------------
+
+def wire_drops(ssd: SsdFile, stage_stem: str, cfg: dict, tier_level: int) -> int:
+    """Append his +1 / +2 gear to the boss chest. Run last: only he can roll these entries, so
+    they need no room in the other characters' budgets and must not rescale anything."""
+    if tier_level < 1 or not enabled(cfg):
+        return 0
+    scale = float(cfg.get("custom_gear", {}).get("drop_weight_scale", 1.0))
+    scale *= {1: 1.08, 2: 1.15}[tier_level]  # same lift as wire_custom_gear_drops
+    adds = [ChestDrop(t, s["id"], max(10, int(round(w * scale))))
+            for t, lst in ((3, SORIN_WEAPONS), (4, SORIN_GUARDS)) for s in lst
+            if s.get("min_tier", 99) <= tier_level
+            for stem, w in s["drops"] if stem == stage_stem]
+    if not adds:
+        return 0
+    chest = ssd.boss_chest(stage_stem)
+    assert chest is not None, f"no boss chest on {stage_stem}"
+    chest.set_chest_drops(chest.get_chest_drops() + adds)
+    return len(adds)
+
+
+def patch_character_record(rec: bytes) -> bytes:
+    """Fill name / bio, stats and starting equipment of his player_default.def record."""
+    out = bytearray(rec)
+    assert struct.unpack_from(">I", out, 0)[0] == SORIN_ID
+    struct.pack_into(">3I", out, 4, *TEXT_IDS)
+    struct.pack_into(">HH", out, 28, BASE_HP, BASE_MP)
+    out[34:39] = bytes(STATS[k] for k in ("str", "int", "con", "mnd", "lck"))
+    struct.pack_into(">15I", out, 44, *STARTING_GIDS)
+    return bytes(out)

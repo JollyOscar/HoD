@@ -137,7 +137,7 @@ def mod_root() -> Path:
 
 
 ROOT = mod_root()
-SANDBOX = ROOT / "sandbox"
+SANDBOX = Path(os.environ.get("HOD_BOT_SANDBOX") or ROOT / "sandbox")  # e.g. a worktree's private one
 BOTS = ROOT / "bots"            # set per room by use_room()
 ROOM = ""
 STABLE_GAME = (ROOT / "game").resolve()
@@ -507,7 +507,7 @@ def replace_palette_tables(text: str, tables: str) -> str:
 
 def prepare_bot(bot: Bot, exe: Path, mod_settings: dict, extras_settings: dict,
                 server_port: int = SERVER_PORT, lobby_port_base: int = LOBBY_PORT_BASE,
-                palette_tables: str | None = None) -> None:
+                palette_tables: str | None = None, keep_save: bool = False) -> None:
     src_game, src_ud = SANDBOX / "game", SANDBOX / "user_data"
     must_be_bot_path(bot.dir).mkdir(parents=True, exist_ok=True)
     bot.game.mkdir(exist_ok=True)
@@ -529,9 +529,22 @@ def prepare_bot(bot: Bot, exe: Path, mod_settings: dict, extras_settings: dict,
         if item.name in ("cache", "jukebox_cache", "logs"):
             continue
         dst = ud / item.name
+        # --keep-save: go on with what this bot saved in its last run (never the sandbox's own saves)
+        if keep_save and dst.exists() and item.name != "0000000000000000" and \
+                re.fullmatch(r"[0-9A-F]{16}", item.name):
+            continue
         if item.name == "0000000000000000":
             if not dst.exists():
                 shutil.copytree(item, dst)
+                continue
+            # the mod's data build rewrites some DLC tables: refresh what differs from the sandbox
+            for f in (*item.rglob("*.dat"), *item.rglob("*.txrc")):
+                d = dst / f.relative_to(item)
+                a = f.stat()
+                b = d.stat() if d.exists() else None
+                if b is None or b.st_size != a.st_size or b.st_mtime != a.st_mtime:
+                    d.parent.mkdir(parents=True, exist_ok=True)
+                    shutil.copy2(f, d)
             continue
         if dst.is_dir():
             shutil.rmtree(must_be_bot_path(dst))
@@ -565,8 +578,8 @@ def prepare_bot(bot: Bot, exe: Path, mod_settings: dict, extras_settings: dict,
         "netplay_peers": "",
         "netplay_ip": "",
         "fullscreen": False,
-        "window_width": 800,
-        "window_height": 450,
+        "window_width": int(os.environ.get("HOD_BOT_WINDOW", "800x450").split("x")[0]),
+        "window_height": int(os.environ.get("HOD_BOT_WINDOW", "800x450").split("x")[1]),
         "resolution_scale": 1,
         "vsync_rate": 60,
         "check_for_updates": False,
@@ -2692,6 +2705,9 @@ def sorin_moves_steps(i: int, role: str, args: argparse.Namespace) -> list[dict]
     """The host gets Sorin's moves (whoever it plays) and uses each one on the Ch1 boss; the
     damage meter and the move counters are logged around every move. The guest only watches."""
     steps = into_room(role, args.bots)
+    if args.sorin == "all" or (role == "host" and args.sorin == "host"):
+        at = len(BOOT)
+        steps[at:at] = [{"do": "roster", "select": 12}, {"do": "wait", "ms": 1500}, {"do": "roster"}]
     if role == "host":
         steps += [{"do": "wait", "ms": 2000}, {"do": "launch", "chapter": 1, "hard": False}]
     steps += [{"do": "wait_for", "state": "in_stage", "timeout_ms": 180000},
@@ -2700,7 +2716,7 @@ def sorin_moves_steps(i: int, role: str, args: argparse.Namespace) -> list[dict]
               {"do": "wait", "ms": 4000},
               {"do": "sync", "name": "start", "timeout_ms": 120000}]
     if role == "host":
-        steps += [{"do": "sorin", "act_as": True, "label": "on"},
+        steps += [{"do": "sorin", "act_as": args.sorin == "none", "label": "on"},
                   {"do": "warp_boss", "chapter": 1}, {"do": "wait", "ms": 5000},
                   {"do": "fight_boss", "timeout_ms": 60000},
                   {"do": "wait", "ms": 1500}]
@@ -2754,12 +2770,67 @@ def sorin_moves_check(logs: dict[str, str], args: argparse.Namespace) -> list[tu
     return out
 
 
+def sorin_steps(i: int, role: str, args: argparse.Namespace) -> list[dict]:
+    """Every --sorin bot picks character 12 at the main menu, then the room plays Ch1."""
+    pick = args.sorin == "all" or (role == "host" and args.sorin == "host")
+    steps = into_room(role, args.bots or 2)
+    at = len(BOOT)
+    steps[at:at] = [{"do": "roster", "select": 12 if pick else 0}, {"do": "wait", "ms": 1500},
+                    {"do": "roster"}]
+    if role == "host":
+        steps += [{"do": "launch", "chapter": 1}]
+    steps += [{"do": "wait_for", "state": "in_stage", "timeout_ms": 180000},
+              {"do": "wait_for", "state": "player", "timeout_ms": 60000},
+              {"do": "wait", "ms": 4000}, {"do": "state"},
+              {"do": "press", "button": "RS", "gap_ms": 1500},      # camera zoom, for screenshots
+              {"do": "hold", "button": "Right"}, {"do": "wait", "ms": 1200},
+              {"do": "release", "button": "Right"},
+              {"do": "press", "button": "X", "count": 4, "gap_ms": 500},
+              {"do": "press", "button": "A", "gap_ms": 900},
+              {"do": "press", "button": "Y", "count": 2, "gap_ms": 900},
+              {"do": "press", "button": "B", "gap_ms": 900},
+              {"do": "hold", "button": "Down"}, {"do": "wait", "ms": 1200},
+              {"do": "release", "button": "Down"},
+              {"do": "hold", "button": "Left"}, {"do": "wait", "ms": 1200},
+              {"do": "release", "button": "Left"},
+              {"do": "wait", "ms": 8000}, {"do": "state"},
+              {"do": "log", "text": "sorin done"},
+              {"do": "sync", "name": "sorin_done", "timeout_ms": 120000},
+              # clear the stage: the game writes the save on the way back
+              {"do": "kill_boss"},
+              {"do": "warp_boss_chest", "dx": -10 if role == "host" else 10, "dy": -24},
+              {"do": "sync", "name": "chest"},
+              {"do": "open_boss_chest", "dx": -10 if role == "host" else 10, "tries": 6},
+              {"do": "wait_for", "state": "results", "timeout_ms": 30000, "required": False},
+              {"do": "wait", "ms": 6000},
+              {"do": "press", "button": "A", "count": 6, "gap_ms": 1500},
+              {"do": "wait", "ms": 6000}, {"do": "state"},
+              {"do": "sync", "name": "end", "timeout_ms": 60000}]
+    return steps
+
+
+def sorin_check(logs: dict[str, str], args: argparse.Namespace) -> list[tuple[bool, str]]:
+    out = []
+    for bot, text in logs.items():
+        out.append(("id 12 module" in text, f"{bot}: roster has character 12"))
+        out.append(("ID 12" in text and "[sorin] character object" in text,
+                    f"{bot}: created Sorin's character object"))
+        out.append(("-> data/opd/player/sorin/p_sorin.opd" in text, f"{bot}: drawn with his own sprites"))
+        out.append(("sorin done" in text, f"{bot}: still running after moving and attacking"))
+    return out
+
+
 SCENARIOS = {
     "sorin_moves": Scenario(
-        "sorin_moves", "the host uses each of Sorin's skills on the Ch1 boss (needs no Sorin slot: "
-                       "the test gives his moves to the host's character); checks damage dealt, "
+        "sorin_moves", "the host plays Sorin and uses each of his skills on the Ch1 boss (--sorin none: "
+                       "no Sorin slot needed, its character gets his moves); checks damage dealt, "
                        "counters and that the guest receives the effects",
         2, sorin_moves_steps, sorin_moves_check,
+        mod_settings={"god_mode": True, "selected_tier": 0, "free_play_unlock_all": True}),
+    "sorin": Scenario(
+        "sorin", "character 12 (Sorin) in a co-op room: the host picks him (--sorin all: everyone), "
+                 "every bot loads him in Ch1, moves, attacks and stays connected",
+        2, sorin_steps, sorin_check,
         mod_settings={"god_mode": True, "selected_tier": 0, "free_play_unlock_all": True}),
     "chest_dupe": Scenario(
         "chest_dupe", "2 bots open 3 Ch1 blue chests (guest +0/+300/+1500 ms after the host) and a "
@@ -3061,7 +3132,8 @@ def run_admitted(args: argparse.Namespace, scen: "Scenario", n: int, exe: Path, 
     for b in bots:
         settings = {**mod_settings, **scen.host_mod_settings} if b.role == "host" else mod_settings
         prepare_bot(b, exe, settings, extras_settings, server_port, lobby_base,
-                    scen.palettes(b.role, args) if scen.palettes else None)
+                    scen.palettes(b.role, args) if scen.palettes else None,
+                    keep_save=getattr(args, "keep_save", False))
         if scen.prepare:
             scen.prepare(b, args)
     if claim:
@@ -3226,6 +3298,10 @@ def main() -> int:
                        metavar="100..500",
                        help="Co-op Chest Dupe window for chest scenarios (10 ms steps, default 500)")
         p.add_argument("--rush-chapter", type=int, default=1)
+        p.add_argument("--sorin", choices=("host", "all", "none"), default="host",
+                       help="sorin: who picks character 12 (none: whatever the save holds)")
+        p.add_argument("--keep-save", action="store_true",
+                       help="bots keep the profile and save of their last run instead of a fresh sandbox copy")
         p.add_argument("--pal-slot", type=int, choices=range(-1, 8), default=-1,
                        help="palette_sync: pin the guests' green palette to this outfit colour (0..7, -1 = worn)")
         p.add_argument("--pal-skin", choices=["", "yuki"], default="",

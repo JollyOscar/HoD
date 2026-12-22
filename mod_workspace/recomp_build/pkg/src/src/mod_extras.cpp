@@ -139,7 +139,7 @@ constexpr std::array<uint32_t, 17> kFallbackBounds = {
     2061u, 2161u, 2211u, 2221u, 2321u, 7321u, 8321u, 8331u,
 };
 
-constexpr int kCharCount = 11;
+constexpr int kCharCount = 12;  // 12 = the mod's own character (sorin_slot.cpp)
 constexpr const char* kCharNames[kCharCount + 1] = {
     "Unknown",
     "Soma Cruz",        // 1
@@ -153,6 +153,7 @@ constexpr const char* kCharNames[kCharCount + 1] = {
     "Maria Renard",     // 9
     "Simon Belmont",    // 10
     "Getsu Fuma",       // 11
+    "Sorin Valcrest",   // 12
 };
 
 constexpr const char* kSlotLabels[15] = {
@@ -650,7 +651,9 @@ constexpr SkinPreset kSkinPresets[] = {
 
 // Sprite sheet folders under data/opd/player/ (base game or DLC package), by char id.
 constexpr const char* kCsrFolder[] = {"",    "soma",   "aru",  "tpm",   "julius", "ric",
-                                      "syanoa", "tpf", "yoko", "maria", "simon",  "fuma"};
+                                      "syanoa", "tpf", "yoko", "maria", "simon",  "fuma",
+                                      "sorin"};
+static_assert(std::size(kCsrFolder) == kCharCount + 1);
 
 // One sprite sheet (.CSR: 4bpp 128x128 indices after a 560-byte header) for the live preview
 struct SpritePreview {
@@ -1537,6 +1540,7 @@ void EnsureOrigColLoadedLocked(ExtrasState& s, int char_id) {
     case 9: p = find_dlc_col("maria/C_2PLAY.COL"); break;
     case 10: p = find_dlc_col("simon/c_simon.col"); break;
     case 11: p = find_dlc_col("fuma/c_fuma.col"); break;
+    case 12: p = base_opd / "sorin" / "c_sorin.col"; break;
     default: break;
   }
   if (p.empty() || !std::filesystem::exists(p, ec)) return;
@@ -1550,7 +1554,8 @@ void EnsureOrigColLoadedLocked(ExtrasState& s, int char_id) {
   // A standing-pose sprite sheet from the same folder, for the live preview
   static constexpr const char* kPreviewSheets[kCharCount + 1] = {
       "", "f_soma00.csr", "T_ARU_02.CSR", "f_tpm00.csr", "f_juli00.csr", "s0_ri_00.csr",
-      "f_rplay00.csr", "f_tpf00.csr", "f_yoko00.csr", "F_2P_1.CSR", "f_simon00.csr", "f_fuma00.csr"};
+      "f_rplay00.csr", "f_tpf00.csr", "f_yoko00.csr", "F_2P_1.CSR", "f_simon00.csr", "f_fuma00.csr",
+      "f_sorin00.csr"};
   LoadSpritePreview(s.sprites[char_id], p.parent_path(), kPreviewSheets[char_id]);
 }
 
@@ -6229,6 +6234,49 @@ void MaybeStartImageDump() {
 // Dev probe (bot test "palette_scan"): where else does guest memory hold a character's outfit
 // palettes? Looks for entries 1..8 of slots 0 and 4 in the file's own form and in the usual
 // converted forms (8-bit channels in 4 orders and 3 expansions, 15-bit words BE/LE).
+// The roster the game built at boot: a vector of 808-byte records, sorted by ID.
+constexpr uint32_t kRosterPtrAddr = 0x8291D968u;
+constexpr uint32_t kRosterStride = 808u;
+
+void TestRoster(int select_id) {
+  auto* mem = REX_KERNEL_MEMORY();
+  if (!mem) return;
+  auto rd = [&](uint32_t addr) {
+    return rex::memory::load_and_swap<uint32_t>(mem->TranslateVirtual<const uint8_t*>(addr));
+  };
+  const uint32_t mgr = rd(kRosterPtrAddr);
+  if (!mgr) {
+    REXLOG_WARN("[test] roster: not built yet");
+    return;
+  }
+  const uint32_t begin = rd(mgr + 4u), end = rd(mgr + 8u);
+  const uint32_t count = end > begin ? (end - begin) / kRosterStride : 0u;
+  int index = -1;
+  for (uint32_t i = 0; i < count && i < 32u; ++i) {
+    const uint32_t rec = begin + i * kRosterStride;
+    const uint32_t id = rd(rec);
+    if (static_cast<int>(id) == select_id) index = static_cast<int>(i);
+    REXLOG_INFO("[test] roster {}: id {} module '{}' sprite '{}'", i, id,
+                mem->TranslateVirtual<const char*>(rec + 5u),
+                mem->TranslateVirtual<const char*>(rec + 517u));
+  }
+  if (select_id <= 0) return;
+  if (index < 0 || select_id > kCharCount) {
+    REXLOG_WARN("[test] roster: character {} is not in the roster", select_id);
+    return;
+  }
+  // What the select screen stores when a character is confirmed (sub_82411980)
+  auto* sm = mem->TranslateVirtual<uint8_t*>(kSaveManagerAddr);
+  sm[4032] = static_cast<uint8_t>(index);
+  sm[kSaveCharIdOff] = static_cast<uint8_t>(select_id);
+  sm[kSaveColorSlotOff] = 0;
+  sm[17120] = static_cast<uint8_t>(select_id);
+  sm[kSaveCharColorBaseOff + select_id] = 0;
+  std::lock_guard lock(E().mutex);
+  E().pending_validate_char_id = select_id;  // default equipment, on the game's own thread
+  REXLOG_INFO("[test] roster: selected character {} (entry {})", select_id, index);
+}
+
 void TestPaletteScan(int char_id) {
 #if defined(_WIN32)
   if (char_id < 1 || char_id > kCharCount) return;

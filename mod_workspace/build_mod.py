@@ -55,6 +55,7 @@ from patchers.difficulty import DIFFICULTY_PRESETS, patch_stage_difficulty
 from patchers.drops import STAGE_CHAPTER, keep_vanilla_floors, patch_enemy_params, patch_stage_drops
 from patchers.randomizer import write_class_table
 from patchers.gear import CUSTOM_GUARDS, CUSTOM_WEAPONS, DLC04_HASH, apply_custom_gear_tables, wire_custom_gear_drops
+from patchers import sorin, sorin_gear
 from patchers.ssd_editor import SsdFile
 import hod_paths
 from chest_model import ItemModel
@@ -120,6 +121,7 @@ def reset_to_vanilla(quiet: bool = False) -> int:
     hrmod_dir = GAME_BASE / "hrmod"
     if hrmod_dir.exists():
         shutil.rmtree(hrmod_dir)
+    sorin.remove(GAME_BASE)
 
     restored = 0
     for src in VANILLA_BASE.rglob("*"):
@@ -170,6 +172,11 @@ def build_mod(cfg: dict) -> dict:
     # 1c. All-character QoL TLC (fixed weapons, Dark Magic, Spirits, Beasts, Glyphs, Subweapons, Martial Arts, Souls)
     # Runs AFTER gear.py and charlotte.py so weaponset.dat and weaponset_dlc16.dat compose cleanly.
     report["character_tlc"] = apply_character_buffs(VANILLA_ROOT, GAME_BASE, USER_DLC, cfg)
+
+    # 1d. Sorin Valcrest's own gear and text ("sorin" in mod_config.json; writes nothing when off)
+    report["sorin"] = sorin_gear.apply_tables(VANILLA_ROOT, USER_DLC, cfg)
+    #     and his roster record, sprites and menu pictures (generated from this install's own files)
+    report["sorin_character"] = sorin.apply(VANILLA_BASE, GAME_BASE, cfg)
 
     # Chest pools as the game builds them from the item tables just written (custom gear
     # included): Hard+ / Legend additions may cost each character's random pool at most
@@ -252,13 +259,16 @@ def build_mod(cfg: dict) -> dict:
                     # Last: no vanilla entry (unique drops included) below its vanilla chance.
                     drop_res = {**drop_res, **keep_vanilla_floors(ssd, SsdFile.load(src), stem,
                                                                   item_model, max_pool_loss)}
+                # After every shared budget: only Sorin can roll these entries.
+                sorin_added = sorin_gear.wire_drops(ssd, stem, cfg, tier_level)
                 diff_res = patch_stage_difficulty(ssd, stem, preset_name, cfg)
 
                 out_bytes = ssd.to_bytes()
                 verify_ssd = SsdFile.from_bytes(out_bytes)
                 bc = verify_ssd.boss_chest(stem)
                 assert bc is not None, f"Missing boss chest on {out_name}"
-                boss_sum = sum(d.weight for d in bc.get_chest_drops())
+                boss_sum = sum(d.weight for d in bc.get_chest_drops()
+                               if (d.item_type, d.item_id) not in sorin_gear.item_keys())
                 assert boss_sum <= 950, f"Boss chest weight overflow on {out_name}: {boss_sum}"
 
                 out_dst.parent.mkdir(parents=True, exist_ok=True)
@@ -270,6 +280,7 @@ def build_mod(cfg: dict) -> dict:
                     "preset": preset_name,
                     "drops": drop_res,
                     "custom_gear_entries_added": gear_added,
+                    "sorin_entries_added": sorin_added,
                     "boss_drop_count": len(bc.get_chest_drops()),
                     "boss_weight_sum": boss_sum,
                     "difficulty": diff_res,
@@ -692,6 +703,19 @@ def _render_p2p_guide(pack_hash_short: str, report: dict) -> str:
     t2_wep_cnt = sum(1 for x in CUSTOM_WEAPONS if x.get("min_tier", 0) == 2)
     t2_grd_cnt = sum(1 for x in CUSTOM_GUARDS if x.get("min_tier", 0) == 2)
 
+    sorin_section = ""
+    if report.get("sorin", {}).get("enabled"):
+        def where(spec):
+            if "min_tier" in spec:
+                chapters = ", ".join(stage_labels[s] for s, _ in spec["drops"])
+                return f"{tier_names[spec['min_tier']]}: {chapters} boss chest"
+            return "Starting sword" if spec["pool"] is None else "Random chest drops"
+
+        rows = "\n".join(f"| `{s['id']}` | **{s['name']}** | {where(s)} |"
+                         for s in sorin_gear.SORIN_WEAPONS + sorin_gear.SORIN_GUARDS)
+        sorin_section = (f"\n### {sorin_gear.FULL_NAME}'s gear (only he can use it)\n"
+                         f"| ID | Name | Where |\n|---:|---|---|\n{rows}\n")
+
     mod_ver = report.get("mod_version", "?")
     return f"""# Castlevania: Harmony of Despair (HarmonyRecomp v0.6.0) — Unified 4-Tier Expansion Mod (v{mod_ver})
 
@@ -815,7 +839,7 @@ netplay_port = 47658
 | ID | Name | Minimum Tier | Drop Location |
 |---:|---|---|---|
 {grd_lines}
-"""
+{sorin_section}"""
 
 
 def package_mod(
@@ -881,7 +905,8 @@ def collect_pack_files(include_exe: bool = True) -> List[Tuple[Path, str, str]]:
         rel = cur.relative_to(GAME_BASE)
         van = VANILLA_BASE / rel
         is_new_tier = cur.name.endswith("_set_hardplus.dat") or cur.name.endswith("_set_legend.dat")
-        is_mod_asset = bool(rel.parts) and rel.parts[0] == "hrmod"  # v3 loot catalog etc.
+        is_mod_asset = (bool(rel.parts) and rel.parts[0] == "hrmod"  # v3 loot catalog etc.
+                        or sorin.is_own_file(rel.as_posix()))
         is_retired = (Path("base_data") / rel).as_posix() in RETIRED_MOD_FILES
         if is_new_tier or is_mod_asset or is_retired:
             cur_b = cur.read_bytes()
