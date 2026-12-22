@@ -1125,6 +1125,34 @@ def roll_entries_after_presses(text: str) -> list[set[str]]:
     return out
 
 
+def mimics_after_presses(text: str) -> list[bool]:
+    """Per chest press mark: True when the game turned the chest into a mimic (no loot roll)."""
+    out: list[bool] = []
+    open_ = False
+    for line in text.splitlines():
+        if re.search(r"\[test\] mark chest\d+_press", line):
+            out.append(False)
+            open_ = True
+        elif re.search(r"\[test\] (warp to|sync end)", line):
+            open_ = False
+        elif open_ and "[test] chest is a mimic:" in line:
+            out[-1] = True
+    return out
+
+
+def mimic_result(name: str, kind: str, index: int, k: int, logs: dict[str, str],
+                 got: list[str]) -> tuple[bool, str] | None:
+    """Brown chests can be mimics (vanilla): the chest wakes an enemy and gives nothing. Returns the
+    check for such a chest (every bot must see the mimic, nobody gets an item), else None."""
+    seen = {n: (m := mimics_after_presses(t)) and k < len(m) and m[k] for n, t in logs.items()}
+    if kind != "brown" or not seen[name]:
+        return None
+    others = [n for n, s in seen.items() if not s]
+    return (not got and not others,
+            f"{name}: {kind} chest {index} is a mimic: {len(got)} item(s) [{', '.join(got)}]; want 0"
+            + (f"; NOT a mimic for {', '.join(others)}" if others else ""))
+
+
 def chest_colours_check(logs: dict[str, str], args: argparse.Namespace) -> list[tuple[bool, str]]:
     results = []
     for name, text in logs.items():
@@ -1145,6 +1173,9 @@ def chest_colours_check(logs: dict[str, str], args: argparse.Namespace) -> list[
                                          f"{len(got)} item(s) [{', '.join(got)}]"))
                 continue
             reached[kind] += 1
+            if (mimic := mimic_result(name, kind, index, k, logs, got)) is not None:
+                results.append(mimic)
+                continue
             listed = entries[k] if k < len(entries) else set()
             wrong = []
             for g in got:
@@ -1213,6 +1244,9 @@ def rando_check(logs: dict[str, str], args: argparse.Namespace) -> list[tuple[bo
                                          f"{len(got)} item(s) [{', '.join(got)}]"))
                 continue
             reached[kind] += 1
+            if (mimic := mimic_result(name, kind, index, k, logs, got)) is not None:
+                results.append(mimic)
+                continue
             listed = {key(e) for e in (entries[k] if k < len(entries) else set())}
             allowed = {mapping.get(e, e) for e in listed}
             wrong = []

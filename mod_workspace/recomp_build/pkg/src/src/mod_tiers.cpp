@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <array>
 #include <atomic>
+#include <bit>
 #include <cctype>
 #include <chrono>
 #include <cmath>
@@ -3906,6 +3907,26 @@ REX_HOOK_RAW(sub_823A8F78) {
   }
 
   __imp__sub_823A8F78(ctx, base);
+
+  // Test bed only: an opened chest linked to a live object (+352) wakes it (a mimic) and goes to
+  // state 8 instead of rolling its loot in state 6.
+  if (mem && chest && state_before < 8u && harmony::testbot::Active()) {
+    auto rd = [&](uint32_t addr) {
+      const auto* p = mem->TranslateVirtual<const uint8_t*>(addr);
+      return p ? rex::memory::load_and_swap<uint32_t>(p) : 0u;
+    };
+    if (rd(chest + 228u) == 8u) {
+      // +352 is an object handle: look it up like the game's chest code does (kind 4 = enemy).
+      const uint32_t handle = rd(chest + 352u);
+      const uint32_t slot = rd(rd(0x8291D9F0u) + 172u) + ((handle << 4) & 0xFFFF0u);
+      const uint32_t object = handle && rd(slot) == handle ? rd(slot + 4u) : 0u;
+      const uint32_t mimic = object && rd(object + 8u) == 4u ? object : 0u;
+      const float hp = mimic ? std::bit_cast<float>(rd(mimic + 152u)) : 0.0f;
+      const float hp_max = mimic ? std::bit_cast<float>(rd(mimic + 156u)) : 0.0f;
+      REXLOG_INFO("[test] chest is a mimic: type {}, enemy {:08X} hp {}/{}", chest_type, mimic, hp,
+                  hp_max);
+    }
+  }
 
   // The chest's own roll is done when State 6 becomes State 7; the opener count is decided later
   // (above) once the sync window has passed.
