@@ -2763,6 +2763,13 @@ def jukebox_sync_check(logs: dict[str, str], args: argparse.Namespace) -> list[t
 
 # (label, x offset from the boss, buttons, counter the move must raise, sorin effect number a friend sees)
 CH1_ROOM = {"min_x": 3110, "face": True}  # inside the boss room, turned to the boss
+# A plain swing is small: held in some poses the boss is out of its reach. Let it move on, then swing again.
+SECOND_TRY = [{"do": "wait", "ms": 1500}, {"do": "meter", "label": "try1"},
+              {"do": "enemy_hold", "on": False}, {"do": "wait", "ms": 1500}, {"do": "enemy_hold"},
+              {"do": "warp_enemy", "dx": -70, "dy": -20, **CH1_ROOM}, {"do": "wait", "ms": 200}]
+SWING_AIR = [{"do": "press", "button": "A", "ms": 200}, {"do": "press", "button": "X", "ms": 200}]
+SWING_LOW = [{"do": "hold", "button": "Down"}, {"do": "wait", "ms": 400}, {"do": "press", "button": "X", "ms": 200},
+             {"do": "wait", "ms": 900}, {"do": "release", "button": "Down"}]
 SORIN_MOVES = [
     ("tap", -70, [{"do": "press", "button": "X", "ms": 200}], None, None),
     ("early", -70, [{"do": "hold", "button": "X"}, {"do": "sorin", "charge": 0.2}, {"do": "release", "button": "X"}], None, None),
@@ -2776,9 +2783,8 @@ SORIN_MOVES = [
     ("crouch", -110, [{"do": "hold", "button": "Down"}, {"do": "wait", "ms": 400}, {"do": "hold", "button": "X"},
                       {"do": "sorin", "charge": 0.8}, {"do": "release", "button": "X"}, {"do": "wait", "ms": 900},
                       {"do": "release", "button": "Down"}], "draws", 0),
-    ("swing_air", -70, [{"do": "press", "button": "A", "ms": 200}, {"do": "press", "button": "X", "ms": 200}], None, None),
-    ("swing_low", -70, [{"do": "hold", "button": "Down"}, {"do": "wait", "ms": 400}, {"do": "press", "button": "X", "ms": 200},
-                        {"do": "wait", "ms": 900}, {"do": "release", "button": "Down"}], None, None),
+    ("swing_air", -70, SWING_AIR + SECOND_TRY + SWING_AIR, None, None),
+    ("swing_low", -70, SWING_LOW + SECOND_TRY + SWING_LOW, None, None),
     ("far", -110, [{"do": "press", "button": "Y", "ms": 200}], "far", 2),
     ("dash", -110, [{"do": "press", "button": "B", "ms": 200}], "dash", 3),
     ("blades", -80, [{"do": "press", "button": "Up+Y", "ms": 200}, {"do": "wait", "ms": 5200}], "blades", 4),
@@ -3028,7 +3034,7 @@ def sorin_loops(weapon: int, n: int, gap: int = 50) -> list[tuple[str, list[dict
     """[(name, steps before, the loop, settle ms)]: Sorin's skills used over and over, n draws each.
     gap: real ms between presses; a crowded room runs slower and needs more to see each one."""
     tap = {"do": "press", "ms": gap + 10, "gap_ms": gap + 10}
-    ready = 0.55 * SORIN_CHARGE[weapon]
+    ready = 0.55 * SORIN_CHARGE.get(weapon, 1.0)  # the game's own swords: plain draw
 
     def draw(charge: float) -> list[dict]:
         return [{"do": "hold", "button": "X"}, {"do": "sorin", "charge": round(charge, 3)},
