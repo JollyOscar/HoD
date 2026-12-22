@@ -3323,6 +3323,7 @@ GEAR_TAPS = (("tap", [{"do": "press", "button": "X", "ms": 80, "gap_ms": 1700}])
                       {"do": "press", "button": "X", "ms": 80, "gap_ms": 1500}, {"do": "release", "button": "Down"}]),
              ("air", [{"do": "press", "button": "A", "ms": 200, "gap_ms": 50},
                       {"do": "press", "button": "X", "ms": 80, "gap_ms": 1500}]))
+GEAR_SCATTER = {68, 134}  # RPG, Pneuma
 GEAR_STATS = re.compile(r"\[gear-stats\] char=(\d+) slot=(\d+) gid=(\d+)((?: \d+=\S+)*)")
 # stat block offset of the totals (sub_8245D9A0) -> name; 48..95 = resistances, 96 and up = armour effects
 STAT_BLOCK = {8: "hp", 12: "mp", 24: "def", 28: "str", 32: "int", 36: "con", 40: "mnd", 44: "lck"}
@@ -3448,17 +3449,19 @@ def custom_gear_check(logs: dict[str, str], args: argparse.Namespace) -> list[tu
         if wid not in weapons:
             continue
         who, old = (f"{BALANCE_CHARS[cid]}#{w}" for w in (wid, weapons[wid]))
-        for name, _ in GEAR_TAPS:
-            sides = []
-            for w in (who, old):
-                atk = moves.get(w, {}).get(name, {}).get("attacks", [])
-                box = [f(a["box"][k] for a in atk) for k, f in enumerate((min, min, max, max))] if atk else [0] * 4
-                sides.append((len(atk), max((a["dmg"] for a in atk), default=0), box,
-                              round(sum(a["active"] for a in atk), 2)))
-            (n, dmg, box, active), (n0, dmg0, box0, active0) = sides
-            ok = n == n0 and (n > 0 or name in ("low", "air")) and all(abs(a - b) <= 14 for a, b in zip(box, box0)) and (dmg > dmg0 or not n0)
-            results.append((ok, f"{who} {name}: {n} attacks, damage {dmg}, box {box}, {active} s "
-                                f"(base #{weapons[wid]}: {n0}, {dmg0}, {box0}, {active0} s)"))
+        # Per weapon, not per move: Nebula's chain swings high or low from one press to the next. The RPG's blasts
+        # and Pneuma's whirl scatter at random, so for those only the presence, the damage and the start count.
+        sides = []
+        for w in (who, old):
+            by_move = {k: moves.get(w, {}).get(k, {}).get("attacks", []) for k, _ in GEAR_TAPS}
+            atk = [a for v in by_move.values() for a in v]
+            box = [f(a["box"][k] for a in atk) for k, f in enumerate((min, min, max, max))] if atk else [0] * 4
+            sides.append(({k for k, v in by_move.items() if v}, max((a["dmg"] for a in atk), default=0), box))
+        (used, dmg, box), (used0, dmg0, box0) = sides
+        edges = (0,) if weapons[wid] in GEAR_SCATTER else range(4)
+        ok = bool(used) and used == used0 and dmg > dmg0 and all(abs(box[k] - box0[k]) <= 14 for k in edges)
+        results.append((ok, f"{who}: hitboxes on {sorted(used)}, damage {dmg}, area {box} "
+                            f"(base #{weapons[wid]}: {sorted(used0)}, {dmg0}, {box0})"))
         hits = {w: [h[1] for k in ("boss40", "boss90") for h in moves.get(w, {}).get(k, {}).get("real_hits", [])]
                 for w in (who, old)}
         results.append((bool(hits[who]), f"{who} boss: {len(hits[who])} hits {sorted(set(hits[who]))} "
