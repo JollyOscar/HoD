@@ -124,6 +124,7 @@ struct RemoteState {
   uint32_t seq = 0;
   float blade_age = 0;
   Clock::time_point at{};
+  int outfit = 0;
 };
 
 #pragma pack(push, 1)
@@ -138,7 +139,7 @@ struct SorinPacket {
   int8_t dir;
   uint8_t flags;  // low half: his sword (0..9); high half: kState 1 = blades, 2 = awake; kShot blade number
   uint16_t pose;  // his sprite animation for this move, 0 = none
-  float x0, y0, x1, y1;  // kState: x0, y0 = where he is, x1 = blade age
+  float x0, y0, x1, y1;  // kState: x0, y0 = where he is, x1 = blade age, y1 = outfit 0..7
   float ox, oy;          // where he stands
 };
 #pragma pack(pop)
@@ -954,7 +955,7 @@ void AfterPlayerStep(PPCContext& ctx, uint8_t* base, uint32_t player, uint32_t d
   if ((live && L.state_send <= 0.0f) || live != L.state_was_live) {
     L.state_send = 0.1f;
     L.state_was_live = live;
-    Send(Fx::kState, cx, cy, L.blade_age, 0.0f, dir,
+    Send(Fx::kState, cx, cy, L.blade_age, static_cast<float>(harmony::extras::OutfitOf(kSorinId)), dir,
          static_cast<uint8_t>((L.blades ? 1 : 0) | (L.focus.awake ? 2 : 0)));
   }
 
@@ -1100,6 +1101,19 @@ bool OnTakeDamage(uint32_t player, double damage) {
   return false;
 }
 
+uint32_t AwakeOutfits() {
+  if (!harmony::stage_flow::IsInStage()) return 0;
+  const auto now = Clock::now();
+  auto& s = S();
+  std::lock_guard lock(s.mutex);
+  uint32_t mask = 0;
+  if (s.show && s.awake && now - s.at < std::chrono::seconds(2)) mask |= 1u << (harmony::extras::OutfitOf(kSorinId) & 7);
+  for (const auto& [vip, r] : s.remotes) {
+    if (r.awake && now - r.at < std::chrono::milliseconds(1500)) mask |= 1u << r.outfit;
+  }
+  return mask;
+}
+
 bool WantsEnemies() { return g_local_sorin.load(std::memory_order_relaxed); }
 
 void OnEnemyUpdate(uint32_t obj) {
@@ -1135,7 +1149,8 @@ void OnNetPacket(uint32_t from_vip, const uint8_t* data, size_t len) {
   if (p.kind == static_cast<uint8_t>(Fx::kState)) {
     auto& r = s.remotes[from_vip];
     if (r.at != Clock::time_point{} && now - r.at < std::chrono::seconds(3) && p.seq <= r.seq) return;
-    r = {p.x0, p.y0, (p.flags & 16) != 0, (p.flags & 32) != 0, p.flags & 15, p.seq, p.x1, now};
+    r = {p.x0, p.y0, (p.flags & 16) != 0, (p.flags & 32) != 0, p.flags & 15, p.seq, p.x1, now,
+         static_cast<int>(std::clamp(p.y1, 0.0f, 7.0f))};
     return;
   }
   if (s.fx.size() > 64 || s.remote_sounds.size() > 64) return;

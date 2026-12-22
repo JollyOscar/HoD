@@ -39,6 +39,8 @@ void AfterHitboxes(PPCContext& ctx, uint8_t* base, uint32_t player);
 uint32_t PoseAnim(uint32_t player, uint32_t anim);
 bool OnlyBodyBox(uint32_t player);
 // A hit on a player (sub_8244BF10). True = ignore it (he is dashing).
+// Bit n: a Sorin in outfit colour n (you or a friend) is in his awakened form right now.
+uint32_t AwakeOutfits();
 bool OnTakeDamage(uint32_t player, double damage);
 
 // Enemy positions for aiming, from the enemy update loop.

@@ -132,6 +132,8 @@ PowerShell session. First full build (extract, codegen, compile; 10-30 min, ~10 
   sprite frame on screen (read live from the loaded `.opd`), then with the flying edge (`WaveRect`, shared by drawing and damage).
   Offline test `tools/tests/sorin_moves_core_test.cpp`; bot scenario `sorin_moves` (needs a `HOD_SORIN=1` sandbox, else `--sorin none`)
   `--sorin-boxes` outlines the live damage boxes, `--sorin-sword 165..174`, `--sorin-outfit 0..7`).
+  Awakened colours: rows 16..23 of his `.COL`, copied over the outfit he wears by the palette refresh in `mod_extras.cpp`
+  (`AwakeOutfits()`; a player's own custom colours stay; two Sorins in the same outfit change together).
 - `randomizer.{h,cpp}` — v3.1 Loot Randomizer: one seeded permutation of items (host-synced `rando_mode`/`rando_seed`, wire v10 bytes
   [22..26]) applied to chest rolls (`sub_823AA6D8` return, after pity, hook in mod_tiers), enemy item drops (`sub_82242F18`, enemy+62360) and
   soul drops (`sub_82239560` r6). Classes come from `hrmod/rando_classes.tsv` (`patchers/randomizer.py`, which is the reference

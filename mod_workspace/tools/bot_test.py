@@ -2824,6 +2824,7 @@ def sorin_moves_steps(i: int, role: str, args: argparse.Namespace) -> list[dict]
                       {"do": "meter", "label": "post_" + label},
                       {"do": "sorin", "label": "post_" + label},
                       {"do": "enemy_hold", "on": False}, {"do": "wait", "ms": 700}]
+        steps += [{"do": "press", "button": "Up+B", "ms": 200}, {"do": "wait", "ms": 3000}]  # back to normal
     steps += [{"do": "sync", "name": "end", "timeout_ms": 240000}, {"do": "state"}]
     return steps
 
@@ -2862,6 +2863,12 @@ def sorin_moves_check(logs: dict[str, str], args: argparse.Namespace) -> list[tu
             if name != host and effect is not None:
                 out.append((f"[test] sorin effect {effect} received" in other,
                             f"{name}: saw effect {effect} ({label})"))
+    if args.sorin != "none":
+        for name, text in logs.items():
+            seen = re.findall(r"sorin awakened outfits (\w+)|(refreshed) \S+(?: \S+)?'s colour texture", text)
+            got = [a or "drawn" for a, b in seen]
+            want = [f"{1 << args.sorin_outfit:02X}", "drawn", "00", "drawn"]
+            out.append((got[-4:] == want, f"{name}: awakened colours on and off again ({got[-4:]}, want {want})"))
     return out
 
 
