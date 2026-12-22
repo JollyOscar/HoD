@@ -68,6 +68,7 @@ Script steps (TOML [[step]] tables, `do = "<action>"`), see src/testbot.cpp:
   meter [label]                                log the damage meter (own + party totals)
   ping | pings [label]                         send a co-op map ping (G key path) / log pings shown
   pity_set dry                                 pity protection: set this character's dry streak
+  aura [id] [colour] [rainbow] [show_team] [label]  wear a card aura (id 0 = none) as if every card were owned; logs what is drawn
   teammates [label]                            log the teammate locator view (pos, dist, down, arrow)
   jukebox [op arg label]                       jukebox/mini player: op play N|play_pause|next|prev|seek S|
                                                shuffle|repeat|volume P|source N|rescan, then log its state
@@ -2680,6 +2681,71 @@ def teammates_steps(i: int, role: str, args: argparse.Namespace) -> list[dict]:
     return steps
 
 
+AURA_IDS = [1, 2, 4, 5, 9, *range(14, 23), *range(24, 34)]
+
+
+def aura_steps(i: int, role: str, args: argparse.Namespace) -> list[dict]:
+    """Ch1 Normal, side by side. The host wears all 24 auras one after the other, the guest a green Frost. Then the host
+    hides teammates' auras, jumps and walks in its own, wears a rainbow, takes it off, and dies in one (Skeleton)."""
+    steps = into_room(role, args.bots)
+    if role == "host":
+        steps += [{"do": "aura", "id": 2, "label": "lobby"}, {"do": "wait", "ms": 4000}, {"do": "aura", "label": "lobby"},
+                  {"do": "launch", "chapter": 1, "hard": False}]
+    steps += [{"do": "wait_for", "state": "in_stage", "timeout_ms": 180000},
+              {"do": "wait_for", "state": "player", "timeout_ms": 60000},
+              {"do": "wait", "ms": 4000},
+              {"do": "press", "button": "RS", "gap_ms": 1500},      # camera zoom, for screenshots
+              {"do": "sync", "name": "wear"}]
+    if role != "host":
+        steps += [{"do": "aura", "id": 17, "colour": "20E060", "label": "guest"},
+                  {"do": "sync", "name": "looks", "timeout_ms": 240000},
+                  {"do": "wait", "ms": 1500}, {"do": "aura", "label": "sees_host"},
+                  {"do": "sync", "name": "off", "timeout_ms": 60000},
+                  {"do": "wait", "ms": 1500}, {"do": "aura", "label": "host_off"},
+                  {"do": "sync", "name": "dead", "timeout_ms": 60000},
+                  {"do": "aura", "label": "host_dead"}]
+        return steps + [{"do": "sync", "name": "end", "timeout_ms": 60000}]
+    steps += [{"do": "wait", "ms": 1500}]
+    for a in AURA_IDS:
+        steps += [{"do": "aura", "id": a, "label": f"look{a}"}, {"do": "wait", "ms": 2200}]
+    steps += [{"do": "sync", "name": "looks", "timeout_ms": 240000}, {"do": "wait", "ms": 3000},
+              {"do": "aura", "id": 32, "show_team": False, "label": "alone"},
+              {"do": "press", "button": "Right", "ms": 700}, {"do": "press", "button": "A", "gap_ms": 200},
+              {"do": "aura", "label": "jump"}, {"do": "wait", "ms": 1500},
+              {"do": "aura", "id": 1, "rainbow": True, "label": "rainbow"}, {"do": "wait", "ms": 2500},
+              {"do": "aura", "id": 0, "label": "none"},
+              {"do": "sync", "name": "off", "timeout_ms": 60000}, {"do": "wait", "ms": 3000},
+              {"do": "aura", "id": 5, "label": "again"}, {"do": "wait", "ms": 1000},
+              {"do": "hp", "delta": -9999}, {"do": "wait", "ms": 5000},
+              {"do": "aura", "label": "dead"},
+              {"do": "sync", "name": "dead", "timeout_ms": 60000},
+              {"do": "sync", "name": "end", "timeout_ms": 60000}]
+    return steps
+
+
+AURA_LOG = re.compile(r"\[test\] aura (\w+): (.*)")
+AURA_RX = re.compile(r"place (\d+)( own)? aura (\d+) strips (\d+) at \((-?\d+), (-?\d+)\)")
+
+
+def aura_check(logs: dict[str, str], args: argparse.Namespace) -> list[tuple[bool, str]]:
+    host, guest = list(logs)[:2]
+    seen = {n: {label: {("own" if m[1] else "mate"): (int(m[2]), int(m[3])) for m in AURA_RX.findall(body)}
+                for label, body in AURA_LOG.findall(text)} for n, text in logs.items()}
+
+    def want(name: str, label: str, own: int | None, mate: int | None) -> tuple[bool, str]:
+        got = seen[name].get(label)
+        expect = {k: v for k, v in (("own", own), ("mate", mate)) if v}
+        # Sparks pause now and then, so an aura without strips is still one that is worn.
+        return got is not None and {k: v[0] for k, v in got.items()} == expect, f"{name}: aura {label}: {got}; want {expect}"
+
+    out = [want(host, "lobby", None, None)]
+    out += [want(host, f"look{a}", a, 17) for a in AURA_IDS]
+    return out + [want(host, "alone", 32, None), want(host, "jump", 32, None), want(host, "rainbow", 1, None),
+                  want(host, "none", None, None), want(host, "again", 5, None), want(host, "dead", None, None),
+                  want(guest, "sees_host", 17, AURA_IDS[-1]), want(guest, "host_off", 17, None),
+                  want(guest, "host_dead", 17, None)]
+
+
 TEAMMATES_LOG = re.compile(r"\[test\] teammates (\w+): (.*)")
 MATE_RX = re.compile(r"(\S+) (-?\d+) (-?\d+) ch(\d+) dist (\d+)((?: \w+)*)")
 STATE_POS = re.compile(r"\[test\] state: .*? pos=\((-?\d+),(-?\d+)\)")
@@ -4834,6 +4900,11 @@ SCENARIOS = {
                         "1 s of the host); --jb-shuffle with shuffle on",
         2, jukebox_sync_steps, jukebox_sync_check, timeout_s=600, prepare=jukebox_prepare,
         mod_settings={"god_mode": True, "selected_tier": 0, "free_play_unlock_all": True}),
+    "aura": Scenario(
+        "aura", "Card auras: 2 bots in Ch1, the host wears all 24 one after the other, the guest a green one; checks what "
+        "each draws, nothing in the lobby, the teammates switch, taking it off and dying in one",
+        2, aura_steps, aura_check, timeout_s=600,
+        mod_settings={"god_mode": False, "selected_tier": 0, "free_play_unlock_all": True}),
     "teammates": Scenario(
         "teammates", "v3.2: 2 bots in Ch1, the guest warps far away; checks each bot's teammate "
                      "locator (distance vs the real gap, arrow only when far, DOWN for the guest's "
