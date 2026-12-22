@@ -37,6 +37,7 @@
 #include "sorin_moves_fx.h"
 #include "stage_flow.h"
 #include "testbot.h"
+#include "weapon_sound.h"
 
 extern "C" REX_FUNC(__imp__sub_82449C30);  // UpdateSprite(player)
 extern "C" REX_FUNC(__imp__sub_824495E8);  // ReadPlayerInput(player, dt)
@@ -224,6 +225,7 @@ struct Shared {
   // what the local overlay shows
   bool show = false, blades = false, awake = false, ready = false;
   float cx = 0, cy = 0, feet = 0, charge = 0, blade_age = 0;
+  int stance = 109, dir = 1;  // for the glint at his sheath
   int pips = 0, sword = 0;
   Clock::time_point at{};
   // test counters
@@ -384,10 +386,17 @@ void PlayAt(PPCContext& ctx, uint8_t* base, uint32_t se, float x, float y) {
     sub_82250AD8(ctx, base);
   });
 }
+// A perfect draw has a sound of its own; without the file it is one of the game's.
+void PlayPerfect(PPCContext& ctx, uint8_t* base, uint32_t player, float x, float y) {
+  const bool own = harmony::weapon_sound::Ready(harmony::weapon_sound::kSorinPerfect);
+  if (own) harmony::weapon_sound::PlayAt(harmony::weapon_sound::kSorinPerfect, player, x, y);
+  else PlayAt(ctx, base, kSeHeavy, x, y);
+  if (harmony::testbot::Active()) REXLOG_INFO("[test] sorin perfect sound: {}", own ? "his own" : "the game's");
+}
+
 uint32_t FxSound(Fx kind) {
   switch (kind) {
     case Fx::kDraw: return kSeSwing;
-    case Fx::kPerfect: return kSeHeavy;
     case Fx::kFar: return kSeCut;
     case Fx::kDash: return kSeDash;
     case Fx::kShot: return kSeThrow;
@@ -519,6 +528,7 @@ void Show(PPCContext& ctx, uint8_t* base, Fx kind, float x0, float y0, float x1,
       L.swing_frames = 1;
     }
   }
+  if (kind == Fx::kPerfect) PlayPerfect(ctx, base, L.player, x0, y0);
   if (const uint32_t se = FxSound(kind)) PlayAt(ctx, base, se, (x0 + x1) * 0.5f, (y0 + y1) * 0.5f);
   FxItem f{kind, x0, y0, x1, y1, dir};
   f.sword = L.sword;
@@ -549,7 +559,7 @@ void AddBeats(Hit h, float delay, float atk, float power, const SwordTraits& tra
   for (const Beat& b : beats) {
     h.delay = delay + b.at;
     h.left = kBeatActive;
-    h.strong = b.share >= 0.5f;
+    h.strong = b.share >= kStrongShare;
     h.damage = MoveDamage(atk, power * b.share, traits, L.focus);
     h.attack_id = NewAttackId();
     L.hits.push_back(h);
@@ -663,8 +673,8 @@ void PlayRemoteSounds(PPCContext& ctx, uint8_t* base) {
     list.swap(S().remote_sounds);
   }
   for (const auto& f : list) {
+    uint32_t who = 0;
     if (f.pose) {  // the friend's Sorin this came from is the body nearest to where he stood
-      uint32_t who = 0;
       float best = 300.0f;
       {
         std::lock_guard lock(S().mutex);
@@ -678,6 +688,7 @@ void PlayRemoteSounds(PPCContext& ctx, uint8_t* base) {
       }
       if (who) PlayPose(who, f.pose);
     }
+    if (f.kind == Fx::kPerfect) PlayPerfect(ctx, base, who ? who : 1u, f.x0, f.y0);
     if (const uint32_t se = FxSound(f.kind)) {
       PlayAt(ctx, base, se, (f.x0 + f.x1) * 0.5f, (f.y0 + f.y1) * 0.5f);
     }
@@ -1057,6 +1068,8 @@ void AfterPlayerStep(PPCContext& ctx, uint8_t* base, uint32_t player, uint32_t d
   s.pips = L.focus.pips;
   s.sword = L.sword;
   s.ready = L.draw.ready;
+  s.stance = !grounded ? 112 : crouching ? 114 : 109;
+  s.dir = dir;
   s.charge = L.draw.charging
                  ? std::min(1.0f, L.draw.held / DrawCharge::ChargeTime(w.traits, L.focus.awake))
                  : 0.0f;
@@ -1377,11 +1390,9 @@ void Draw(ImGuiIO& io) {
     }
   }
   if (s.ready) {  // the glint: release now
-    const ImVec2 c(v.X(s.cx), v.Y(s.cy));
-    const float g = (15 + 4 * std::sin(now_s * 40.0f)) * k;
-    dl->AddCircleFilled(c, 7 * k, Col(LookOf(s.sword).mid, 0.45f));
-    dl->AddLine(ImVec2(c.x - g, c.y), ImVec2(c.x + g, c.y), White(0.95f), 2 * k);
-    dl->AddLine(ImVec2(c.x, c.y - g), ImVec2(c.x, c.y + g), White(0.95f), 2 * k);
+    const Spot at = SheathOf(s.stance);
+    const ImVec2 c(v.X(s.cx + static_cast<float>(s.dir) * at.x), v.Y(s.cy + at.y));
+    Shine(dl, c, 0.6f + 0.08f * std::sin(now_s * 40.0f), k, 0.12f * static_cast<float>(s.dir), LookOf(s.sword), 0.95f);
   }
 }
 
