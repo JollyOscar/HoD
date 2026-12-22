@@ -73,22 +73,36 @@ int main() {
     CHECK(ch >= 7 && ch <= 11);
   }
 
-  // Loot steps: Normal 1-3, Hard 4-6, Hard+ 7-9, Legend from 10.
-  CHECK(core::LootTier(0) == 0 && core::LootTier(1) == 0 && core::LootTier(3) == 0);
-  CHECK(core::LootTier(4) == 1 && core::LootTier(6) == 1);
-  CHECK(core::LootTier(7) == 2 && core::LootTier(9) == 2);
-  CHECK(core::LootTier(10) == 3 && core::LootTier(500) == 3);
+  // Loot steps: Normal 1-8, Hard 9-15, Hard+ 16-22, Legend from 23.
+  CHECK(core::LootTier(0) == 0 && core::LootTier(1) == 0 && core::LootTier(8) == 0);
+  CHECK(core::LootTier(9) == 1 && core::LootTier(15) == 1);
+  CHECK(core::LootTier(16) == 2 && core::LootTier(22) == 2);
+  CHECK(core::LootTier(23) == 3 && core::LootTier(500) == 3 && core::LootTier(1 << 30) == 3);
+  CHECK(core::LootStepWave(0) == 1 && core::LootStepWave(1) == 9);
+  CHECK(core::LootStepWave(2) == 16 && core::LootStepWave(3) == 23);
+  // A tier's loot never comes before the boss has that tier's regular HP, and comes on the first
+  // wave that does (Ch5..11, where Hard is x2 Normal; from Hard up it holds for every chapter).
+  for (int ch = 1; ch <= 11; ++ch) {
+    for (int st = ch >= 5 ? 0 : 1; st <= 3; ++st) {
+      for (int w = 1; w <= 60; ++w) {
+        const float hp = core::TierBossHp(ch, st) * core::HpMult(w);
+        const int tier = core::LootTier(w, st);
+        CHECK(hp >= core::TierBossHp(ch, tier));
+        CHECK(tier == 3 || hp < core::TierBossHp(ch, tier + 1));
+      }
+    }
+  }
 
-  // Start tier: the run begins on the picked Difficulty and steps up one tier every 3 waves.
+  // Start tier: the run begins on the picked Difficulty and steps up from there.
   for (int st = 0; st <= 3; ++st) {
     CHECK(core::LootTier(1, st) == st);
-    CHECK(core::LootTier(3, st) == st);
-    CHECK(core::LootTier(4, st) == std::min(3, st + 1));
+    CHECK(core::LootTier(8, st) == st);
+    CHECK(core::LootTier(9, st) == std::min(3, st + 1));
     CHECK(core::LootTier(500, st) == 3);
     CHECK(core::LootTier(1, st) == core::LootTier(1) + st);  // Normal start unchanged
   }
-  CHECK(core::LootTier(7, 1) == 3);  // Hard run: Hard 1-3, Hard+ 4-6, Legend from 7
-  CHECK(core::LootTier(4, 2) == 3);  // Hard+ run: Legend from 4
+  CHECK(core::LootTier(15, 1) == 2 && core::LootTier(16, 1) == 3);  // Hard run: Hard+ 9-15, Legend from 16
+  CHECK(core::LootTier(8, 2) == 2 && core::LootTier(9, 2) == 3);    // Hard+ run: Legend from 9
   // Wave 1 on the start tier's own stage is the regular game: nothing on top.
   for (int ch = 1; ch <= 11; ++ch) {
     for (int st = 0; st <= 3; ++st) {
@@ -106,10 +120,10 @@ int main() {
     }
   }
   {
-    // Hard run, Ch1, wave 4 lands on a Hard+ stage: Hard+ HP x2 over Hard is taken back out.
-    const auto sc = core::ForStage(4, 1, 2, 1);
-    CHECK(Near(sc.hp, 1.331f / 2.0f));
-    CHECK(Near(sc.speed, 1.06f / 1.15f));
+    // Hard run, Ch1, wave 9 lands on a Hard+ stage: Hard+ HP x2 over Hard is taken back out.
+    const auto sc = core::ForStage(9, 1, 2, 1);
+    CHECK(Near(sc.hp, 2.14359f / 2.0f));
+    CHECK(Near(sc.speed, 1.16f / 1.15f));
   }
 
   // On top of the stage: the tier's own boost comes back out, so the total follows the curve.
@@ -124,10 +138,10 @@ int main() {
     }
   }
   {
-    const auto sc = core::ForStage(4, 1, 1);  // bot scenario: wave 4, Ch1 Hard
-    CHECK(Near(sc.hp, 1.331f / 2.75f));
-    CHECK(Near(1680.0f * 2.75f * sc.hp, 1680.0f * 1.331f));
-    CHECK(Near(sc.speed, 1.06f));
+    const auto sc = core::ForStage(9, 1, 1);  // bot scenario: wave 9, Ch1 Hard
+    CHECK(Near(sc.hp, 2.14359f / 2.75f));
+    CHECK(std::fabs(1680.0f * 2.75f * sc.hp - 1680.0f * 2.14359f) < 0.1f);
+    CHECK(Near(sc.speed, 1.16f));
     const auto off = core::ForStage(0, 5, 3);
     CHECK(off.hp == 1.0f && off.atk == 1.0f && off.speed == 1.0f);
     CHECK(Near(core::TierBossHp(11, 3), 8.0f));

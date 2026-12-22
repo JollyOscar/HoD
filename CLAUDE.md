@@ -105,7 +105,7 @@ PowerShell session. First full build (extract, codegen, compile; 10-30 min, ~10 
 - `stage_flow.{h,cpp}` — mid-stage restart, return to lobby, post-boss quick farm (F5). Port **47661**.
 - `endless.{h,cpp}` + `endless_core.h` — Endless mode (random boss of the Boss Rush route each wave, always auto-warped in; each boss
   = a wave: enemy HP x1.10, damage x1.05 per wave compounding, speed +2%/wave, cap x1.30, on top of the run's start tier = the Boss Rush
-  Difficulty pick (wave 1 = that tier's regular game); loot tier climbs one step every 3 waves from the start tier up to Legend, with the
+  Difficulty pick (wave 1 = that tier's regular game); loot tier climbs one step each time the wave curve doubles boss HP (waves 9, 16, 23: `LootTier`), from the start tier up to Legend, with the
   loaded tier's boss HP/ATK/speed boost over the start tier divided back out, datamine Normal->Hard boss mults per chapter). Wave rides in
   the Boss Rush state packet (extras type 4, former `reserved` field; start tier = byte appended at the end, v3.1.1), each client
   rescales its own enemy copies (HP +152/+156 in the `sub_825BEF78` loop, damage in the TakeDamage hook `sub_8244BF10`).
@@ -210,7 +210,7 @@ python mod_workspace\tools\bot_test.py run boss_chest --boss-offset 1500   # bos
 python mod_workspace\tools\bot_test.py run stage_flow --bots 3   # F5 mid-stage restart + return to lobby with the party
 python mod_workspace\tools\bot_test.py run hard_plus --tier 2   # host-only tier pick; every bot loads the tier's stage file
 python mod_workspace\tools\bot_test.py run boss_rush --rush-tier 1
-python mod_workspace\tools\bot_test.py run endless --room endless   # Ch1 from wave 3: boss HP on the 1.1x curve, wave 4 on Hard (loot step), scoreboard
+python mod_workspace\tools\bot_test.py run endless --room endless   # Ch1 from wave 8: boss HP on the 1.1x curve, wave 9 on Hard (loot step), scoreboard
 python mod_workspace\tools\bot_test.py run endless_over --room endless   # end of a Legend run in co-op: ENDLESS OVER HUD + scoreboard card gone after 10 s, host's Expansion tier back to its pre-run value
 python mod_workspace\tools\bot_test.py run chest_colours --difficulty legend   # blue = Water of Life, brown = its vanilla list
 python mod_workspace\tools\bot_test.py run results_card   # God Mode off: hits, guest deaths, boss kill; MVP card + run_stats.tsv carry the party

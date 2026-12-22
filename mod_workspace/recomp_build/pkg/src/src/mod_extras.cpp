@@ -6155,13 +6155,14 @@ void BossRushTab::Draw() {
               "always lands in the boss room. Wave 1 plays like the regular game on the Difficulty picked\n"
               "above (enemies and loot). Every boss beaten is a wave: enemies get HP x%.2f and damage\n"
               "x%.2f per wave on top of that, compounding (wave 12: HP x%.2f), and speed +%.0f%% per wave\n"
-              "(at most x%.2f). Loot climbs one tier every %d waves (Normal, Hard, Hard+, Legend; up to the\n"
-              "highest tier you have unlocked). A step only upgrades the loot: the enemies keep following\n"
-              "the wave curve.\n"
+              "(at most x%.2f). Loot climbs a tier (Normal, Hard, Hard+, Legend; up to the highest one you\n"
+              "have unlocked) once boss HP has caught up with that tier: at waves %d, %d and %d until it is\n"
+              "Legend. A step only upgrades the loot: the enemies keep following the wave curve.\n"
               "When the run ends, a scoreboard sums up each player's whole run.",
               1.0f + harmony::endless::core::kHpPerWave, 1.0f + harmony::endless::core::kAtkPerWave,
               harmony::endless::core::HpMult(12), harmony::endless::core::kSpeedPerWave * 100.0f,
-              harmony::endless::core::kSpeedCap, harmony::endless::core::kLootStepWaves);
+              harmony::endless::core::kSpeedCap, harmony::endless::core::LootStepWave(1),
+              harmony::endless::core::LootStepWave(2), harmony::endless::core::LootStepWave(3));
         }
         if (dirty) SaveExtrasConfigLocked(E());
 
