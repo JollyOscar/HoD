@@ -26,8 +26,8 @@ import opd_tool as opd  # noqa: E402
 import poses  # noqa: E402
 import rig  # noqa: E402
 
-SHEET = "f_sori%02x.csr"
-COL = "c_sori.col"
+SHEET = "f_sorin%02x.csr"
+COL = "c_sorin.col"
 BODY = (-6, -38, 12, 36)          # hurt box of his own moves
 AWAKE_ROW = 16                    # palette rows 16..23 = awakened look of outfits 0..7
 
@@ -160,8 +160,8 @@ def build(base_path: Path, out: Path) -> dict:
     for i, (pose, hits) in enumerate(todo):
         frames.append(opd.Frame([], [tuple(map(int, b)) for b in hits], hdr))
         pieces += [(i, x, y, p) for x, y, p in tiles(rig.draw(pose))]
-    pk, seen = Packer(), {}
-    for i, x, y, p in sorted(pieces, key=lambda t: (-max(t[3].shape), -t[3].size, t[0])):
+    pk, seen = Packer(), {}                           # frame 1 (standing) goes first: sheet 0, top left
+    for i, x, y, p in sorted(pieces, key=lambda t: (t[0] != 1, -max(t[3].shape), -t[3].size, t[0])):
         key = (p.shape, p.tobytes())
         if key not in seen:
             seen[key] = pk.add(p)
@@ -170,15 +170,14 @@ def build(base_path: Path, out: Path) -> dict:
     if len(pk.sheets) > 256:
         raise SystemExit("[ERROR] too many sheets")
     e0 = base.sheets[0]
-    keep = e0[1 + e0[0]:]
     entries = []
     for i in range(len(pk.sheets)):
         n = (SHEET % i).encode()
-        assert len(n) == e0[0]
-        entries.append(bytes([len(n)]) + n + keep)
+        entries.append((bytes([len(n)]) + n).ljust(34, b"\0") + e0[34:])
     pre = bytearray(base.prefix)
-    assert pre[0x119] == len(COL)
-    pre[0x11A:0x11A + len(COL)] = COL.encode()
+    room = 14                                        # longest vanilla name uses 12, the loader reads the length
+    pre[0x119] = len(COL)
+    pre[0x11A:0x11A + room] = COL.encode().ljust(room, b"\0")
     res = opd.Opd(bytes(pre), base.sheet_hdr, entries, base.frame_hdr, frames, base.anim_hdr, anims)
     raw = res.build()
     assert opd.Opd.parse(raw).build() == raw
@@ -187,7 +186,7 @@ def build(base_path: Path, out: Path) -> dict:
     n = base.prefix[0x119]
     col = opd.find_ci(d, base.prefix[0x11A:0x11A + n].decode()).read_bytes()
     out.mkdir(parents=True, exist_ok=True)
-    for f in out.glob("f_sori*.csr"):
+    for f in out.glob("f_sor*.csr"):
         f.unlink()
     (out / "p_sorin.opd").write_bytes(raw)
     (out / COL).write_bytes(build_col(col))
