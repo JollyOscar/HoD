@@ -7,14 +7,99 @@
 // lives in sorin_gear_core.h (same rule as sorin_can_use() in patchers/sorin_gear.py, which the
 // data build and verify_mod use to work out his drops). Every other character id goes straight
 // to the game's code.
+//
+// Existing swords (IsBorrowedSword) have no picture in his slot of the weapon record, and the
+// one-handed swords swing with Soma's sword attack, which Sorin has no picture for. So:
+//  * sub_8246E108 (r3 held weapon) loads the pictures its record lists for the holder: before it
+//    runs, his unused slot of the record in memory gets one of his own swords' files. Nobody else
+//    reads that slot;
+//  * sub_8246C3E8 (r3 held weapon) reports the weapon's class: in his hands a sword is a katana,
+//    so he uses the same swing, timing and attack boxes with every sword.
 
 #include "generated/default/harmonyrecomp_init.h"
 
 #include <rex/hook.h>
 
+#include <rex/logging.h>
+#include <rex/memory/utils.h>
+#include <rex/system/kernel_state.h>
+
 #include "sorin_gear_core.h"
 
 extern "C" REX_FUNC(__imp__sub_823C98B0);
+extern "C" REX_FUNC(__imp__sub_8246C3E8);
+extern "C" REX_FUNC(__imp__sub_8246E108);
+extern "C" REX_FUNC(sub_8246D8E8);
+
+namespace {
+using namespace harmony::sorin;
+
+constexpr uint32_t kObjectTablePtr = 0x8291D9F0u;  // -> +172: 16-byte entries {handle, object}
+constexpr uint32_t kWeaponTablePtr = 0x8291D970u;  // -> +4 record data, +12 table list
+constexpr uint32_t kWeaponRecordSize = 150u;
+constexpr uint32_t kRecordElements = 8u;
+constexpr uint32_t kRecordGraphics = 80u + 4u * (kCharId - 1u);
+constexpr uint32_t kOwnPictures = 0xFFFFFFB0u;  // p_wpb0..be.opd
+constexpr uint32_t kPlayerDllOff = 2340u;
+constexpr uint32_t kGetCharIdSlot = 576u;
+
+bool Ok(uint32_t p) { return p >= 0x10000u && p < 0xF0000000u; }
+uint8_t* At(uint32_t a) { return REX_KERNEL_MEMORY()->TranslateVirtual<uint8_t*>(a); }
+uint32_t U32(uint32_t a) { return rex::memory::load_and_swap<uint32_t>(At(a)); }
+
+// The player's own answer (the call the game makes for the same question): it is there before the
+// id field of the player is filled in.
+bool HeldBySorin(PPCContext& ctx, uint8_t* base, uint32_t handle) {
+  const uint32_t table = U32(kObjectTablePtr);
+  const uint32_t list = Ok(table) ? U32(table + 172u) : 0u;
+  if (!Ok(list)) return false;
+  const uint32_t entry = list + ((handle & 0xFFFFu) << 4);
+  if (U32(entry) != handle) return false;
+  const uint32_t player = U32(entry + 4u);
+  const uint32_t dll = Ok(player) ? U32(player + kPlayerDllOff) : 0u;
+  const uint32_t vt = Ok(dll) ? U32(dll) : 0u;
+  const uint32_t fn = Ok(vt) ? U32(vt + kGetCharIdSlot) : 0u;
+  if (!Ok(fn)) return false;
+  const PPCContext saved = ctx;
+  ctx.r3.u64 = dll;
+  REX_CALL_INDIRECT_FUNC(fn);
+  const uint32_t id = ctx.r3.u32;
+  ctx = saved;
+  return id == kCharId;
+}
+}  // namespace
+
+REX_HOOK_RAW(sub_8246C3E8) {
+  const uint32_t weapon = ctx.r3.u32;
+  __imp__sub_8246C3E8(ctx, base);
+  if (ctx.r3.u32 != kClassSword || !IsBorrowedSword(U32(weapon + 136u))) return;
+  if (HeldBySorin(ctx, base, U32(weapon + 44u))) ctx.r3.u64 = kClassKatana;
+}
+
+REX_HOOK_RAW(sub_8246E108) {
+  const uint32_t id = U32(ctx.r3.u32 + 388u);
+  if (IsBorrowedSword(id) && HeldBySorin(ctx, base, U32(ctx.r3.u32 + 392u))) {
+    const uint32_t table = U32(kWeaponTablePtr);
+    const uint32_t data = Ok(table) ? U32(table + 4u) : 0u;
+    if (Ok(data)) {
+      const PPCContext saved = ctx;
+      ctx.r3.u64 = data;
+      ctx.r4.u64 = table + 12u;
+      ctx.r5.u64 = id;
+      ctx.r6.u64 = kWeaponRecordSize;
+      sub_8246D8E8(ctx, base);
+      const uint32_t rec = ctx.r3.u32;
+      ctx = saved;
+      const uint32_t look = Ok(rec) ? BorrowedLook(id, U32(rec + kRecordElements)) : 0u;
+      // vanilla records hold 0 here (= the plain sword wp00, four times), not "none"
+      if (Ok(rec) && U32(rec + kRecordGraphics) != kOwnPictures + look) {
+        rex::memory::store_and_swap<uint32_t>(At(rec + kRecordGraphics), kOwnPictures + look);
+        REXLOG_INFO("[mod] Sorin holds weapon {}: drawn as his sword {}", id, look);
+      }
+    }
+  }
+  __imp__sub_8246E108(ctx, base);
+}
 
 REX_HOOK_RAW(sub_823C98B0) {
   if (ctx.r4.u32 != harmony::sorin::kCharId) {

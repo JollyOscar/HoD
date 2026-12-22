@@ -67,7 +67,7 @@ def main() -> int:
             if x1 - bx1 > TOL:
                 bad.append(f"{name} tick {t}: slash leaves the box by {x1 - bx1} px in front")
     if n.weapons:
-        for p in sorted(n.weapons.glob("p_wpb[0-9].opd")):
+        for p in sorted(n.weapons.glob("p_wpb[0-9a-e].opd")):
             r = opd.Renderer(p)
             for a in range(len(r.opd.anims)):
                 live = None
@@ -111,7 +111,7 @@ def main() -> int:
         im.save(n.png)
     for b in bad:
         print("  FAIL", b)
-    print(f"[sorin-boxes] {'FAIL' if bad else 'PASS'}: {len(CUTS)} cuts" + (", ten swords" if n.weapons else ""))
+    print(f"[sorin-boxes] {'FAIL' if bad else 'PASS'}: {len(CUTS)} cuts" + (f", {len(list(n.weapons.glob('p_wpb[0-9a-e].opd')))} swords" if n.weapons else ""))
     return 1 if bad else 0
 
 

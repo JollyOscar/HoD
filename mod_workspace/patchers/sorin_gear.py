@@ -5,7 +5,7 @@ Off unless mod_config.json has "sorin": {"enabled": true} (env HOD_SORIN=1/0 ove
 test build). With it off the build writes nothing from this file.
 
 What it adds when on
-  * weapons 165..174 at the end of the Fuma DLC weapon table (weaponset_dlc16.dat) and armour /
+  * weapons 165..179 at the end of the Fuma DLC weapon table (weaponset_dlc16.dat) and armour /
     accessories 282..292 at the end of the Ch11 DLC guard table (guardset_dlc07.dat), right after
     patchers/gear.py's items, with their text in all six languages (English, like the other
     custom gear). IDs are save data: append only, never renumber;
@@ -21,7 +21,8 @@ What it adds when on
 Who can use what: each item's character mask is SORIN_BIT only. Vanilla records have no bit for a
 12th character, so sorin_can_use() is the rule for the rest, and src/sorin_gear.cpp applies the
 same rule in the game's own check (sub_823C98B0):
-  * weapons: only his own (vanilla's Badelaire happens to have his bit set; it stays out);
+  * weapons: his own, plus the one-handed swords and katanas of Soma and Alucard (BORROWED_SWORDS),
+    which he swings like his own (src/sorin_gear.cpp);
   * armour: his own, plus anything both Alucard and Jonathan can wear;
   * consumables and gold: like everyone. Subweapons, spells, souls, glyphs...: none.
 """
@@ -52,13 +53,16 @@ SORIN_BIT = 1 << (SORIN_ID - 1)  # 0x800
 SHARED_ARMOUR_MASK = 0x2 | 0x4   # Alucard and Jonathan
 
 FIRST_WEAPON = 165
+# The game's own swords he can hold (same list as kBorrowedSwords in src/sorin_gear_core.h; verify_mod
+# checks both against is_borrowed_sword()).
+BORROWED_SWORDS = frozenset((*range(6, 15), 16, *range(18, 34), *range(35, 50), 135, 141, 142, 149, 161, 162, 163))
 BARE_KNUCKLES = 121  # what an empty hand holds: "Unequip" equips it; in no chest pool
 FIRST_GUARD = 282
 WEAPON_GID = 51   # global item id = base + id
 GUARD_GID = 551
 
 GFX_OFF = 80            # weapon record: 16 per-character graphic slots x 4 bytes
-GFX_FIRST = 0xB0         # his swords' own picture files p_wpb0..b9.opd (tools/build_sorin_swords.py)
+GFX_FIRST = 0xB0         # his swords' own picture files p_wpb0..be.opd (tools/build_sorin_swords.py)
 GFX_SOURCE_SLOT = 0     # Soma's slot: the base records are katanas he can hold
 
 # ---- the character record (patchers/sorin.py writes it into player_default.def) ---------------
@@ -133,7 +137,31 @@ SORIN_WEAPONS: List[dict] = [
      "stats": {"str": 6, "lck": 6},
      "desc": "Nobody is left to impress.\nIt is perfect anyway.",
      "min_tier": 2, "drops": [("stage00_11_set_hard", 32)]},
+    # Legendary blades (public legend and folklore) and his signature katana. element: see ELEMENTS.
+    {"id": 175, "base_id": 8, "name": "Murasame", "rarity": 4, "atk": 29, "element": "ice",
+     "stats": {"mnd": 2, "lck": 1},
+     "desc": "The blade weeps cold dew as it\ncuts. Sorin does not join in.",
+     "pool": 5},
+    {"id": 176, "base_id": 8, "name": "Onimaru", "rarity": 4, "atk": 38, "element": "holy",
+     "stats": {"con": 2},
+     "desc": "It once fell on a demon by itself.\nSorin respects the initiative.",
+     "pool": 3},
+    {"id": 177, "base_id": 7, "name": "Dojigiri", "rarity": 5, "atk": 48, "stats": {"str": 4},
+     "desc": "Took the head of an ogre king.\nIt is not here to negotiate.",
+     "pool": 1},
+    {"id": 178, "base_id": 7, "name": "Kusanagi", "rarity": 5, "atk": 46, "element": "lightning",
+     "stats": {"str": 1, "lck": 3},
+     "desc": "The storm serpent carried it.\nThe grass still bows to it.",
+     "pool": 1},
+    {"id": 179, "base_id": 7, "name": "Starless Meridian", "rarity": 5, "atk": 52, "element": "dark",
+     "stats": {"str": 3, "mnd": 3},
+     "desc": "Long, slim, and black as midnight.\nThe air parts, then the enemy.",
+     "pool": 0},
 ]
+
+# Attack element bits of a weapon record (u16 at +10), as on Laevatain, Ice Brand, Indra's Light,
+# Holy Sword and Mormegil.
+ELEMENTS = {"fire": 0x08, "ice": 0x10, "lightning": 0x20, "holy": 0x40, "dark": 0x80}
 
 # Effects used (read from the vanilla items that carry them): 6 = MP recovery (Sage Ring 1),
 # 36 = back dash (Moonwalkers 20, +1 version 40), 0 = none.
@@ -202,13 +230,19 @@ def tier_gear() -> Dict[Key, int]:
             for s in lst if "min_tier" in s}
 
 
+def is_borrowed_sword(rec: bytes) -> bool:
+    """The rule behind BORROWED_SWORDS: a one-handed sword (class 4) or katana (class 8) of Soma or Alucard."""
+    cls, flags = struct.unpack_from(">I", rec, 4)[0], struct.unpack_from(">H", rec, 10)[0]
+    return cls in (4, 8) and bool(flags & 0x4000) and bool(struct.unpack_from(">I", rec, 52)[0] & 0x3)
+
+
 def sorin_can_use(key: Key, raw_mask: int) -> bool:
     """The rule src/sorin_gear.cpp applies in the game. raw_mask: the item's full character mask."""
     itype, iid = key
     if itype in (1, 13):
         return key != (13, 62)  # Philosopher's Stone: Yoko and Maria only
     if itype == 3:
-        if iid == BARE_KNUCKLES:
+        if iid == BARE_KNUCKLES or iid in BORROWED_SWORDS:
             return True
         return iid >= FIRST_WEAPON and bool(raw_mask & SORIN_BIT)
     if itype == 4:
@@ -233,6 +267,8 @@ def build_weapon(base_rec: bytes, spec: dict, tx_idx: int, gfx: int) -> bytes:
     for k, off in (("str", 14), ("int", 16), ("con", 18), ("mnd", 20), ("lck", 22)):
         struct.pack_into(">h", rec, off, stats.get(k, 0))
     struct.pack_into(">HH", rec, 28, spec["atk"], spec["atk"])
+    if "element" in spec:
+        struct.pack_into(">H", rec, 10, struct.unpack_from(">H", rec, 10)[0] | ELEMENTS[spec["element"]])
     struct.pack_into(">I", rec, 48, 0)          # not sold in the shop
     struct.pack_into(">I", rec, 52, SORIN_BIT)  # only he can hold it
     struct.pack_into(">II", rec, 56, tx_idx, tx_idx)

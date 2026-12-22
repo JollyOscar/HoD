@@ -63,7 +63,7 @@ def add_sorin(data: bytes, sprite: bytes | None = None) -> bytes:
 
 def pack_files() -> List[str]:
     """Glob patterns (below data/) of the files that exist only because of him."""
-    return ["player_dll/" + MODULE_FILE, "opd/player/sorin/*", "opd/weapon/wp/?_wpb[0-9]*"] + ["menu/" + n for n in MENU_FILES]
+    return ["player_dll/" + MODULE_FILE, "opd/player/sorin/*", "opd/weapon/wp/?_wpb[0-9a-e]*"] + ["menu/" + n for n in MENU_FILES]
 
 
 def is_own_file(rel: str) -> bool:
