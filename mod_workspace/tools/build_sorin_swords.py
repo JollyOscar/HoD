@@ -1,0 +1,144 @@
+"""Draw Sorin's swords: the overlay the game puts over his swing (blade, slash and attack boxes).
+
+  python mod_workspace/tools/build_sorin_swords.py --weapons <game/assets/data/opd/weapon/wp> --out <folder>
+writes p_wpb0..b9.opd, c_wpb0..b9.col and f_wpb0..b9*.csr, one set per sword (weapon ids 165..174 in order). A
+weapon record picks its file with the graphic byte (0xb0 + n) in the character's slot. Step times and attack
+boxes come from the katana each record is copied from, so damage and reach stay as they were; only the
+picture is new. The output holds the local game's numbers and headers: never commit it.
+"""
+from __future__ import annotations
+
+import argparse
+import sys
+from dataclasses import replace
+from pathlib import Path
+
+import numpy as np
+
+HERE = Path(__file__).resolve().parent
+sys.path[:0] = [str(HERE), str(HERE / "sorin_art")]
+
+import opd_tool as opd  # noqa: E402
+import poses  # noqa: E402
+import rig  # noqa: E402
+from build_sorin_art import Packer, tiles  # noqa: E402
+
+FIRST = 0xB0
+# (katana file the record is copied from, edge glow, middle, core, guard, blade back, blade length, slash size)
+SWORDS = [
+    ("10", (92, 84, 78), (150, 140, 128), (214, 206, 192), (120, 92, 64), (84, 76, 72), 25.0, 0.90),      # Threadbare Edge
+    ("56", (96, 104, 112), (168, 178, 184), (228, 236, 238), (132, 128, 120), (92, 98, 106), 27.0, 0.94), # Ashen Reed
+    ("57", (98, 58, 140), (172, 118, 214), (240, 222, 255), (130, 100, 150), (78, 58, 104), 27.0, 0.97),  # Widow's Hour
+    ("58", (48, 104, 164), (116, 190, 232), (234, 250, 255), (150, 170, 190), (62, 92, 128), 28.0, 1.0),  # Cold Courtesy
+    ("69", (142, 30, 44), (226, 84, 72), (255, 228, 214), (170, 120, 60), (96, 42, 50), 29.0, 1.03),      # Last Argument
+    ("69", (44, 122, 86), (226, 200, 112), (255, 252, 230), (196, 152, 76), (70, 104, 92), 30.0, 1.06),   # Valcrest Unbowed
+    ("58", (60, 90, 206), (140, 214, 255), (255, 255, 255), (196, 208, 226), (66, 84, 156), 28.0, 1.05),  # Cold Courtesy +1
+    ("69", (186, 24, 30), (255, 132, 66), (255, 244, 214), (214, 150, 70), (120, 36, 44), 29.0, 1.08),    # Last Argument +1
+    ("69", (40, 164, 104), (250, 222, 120), (255, 255, 240), (226, 180, 90), (66, 128, 104), 30.0, 1.10), # Valcrest Unbowed +1
+    ("69", (236, 150, 40), (255, 236, 150), (255, 255, 255), (250, 206, 110), (150, 104, 60), 31.0, 1.14),# Valcrest Unbowed +2
+]
+C = (4.0, -31.0)
+
+
+def hand(pose: rig.Pose) -> np.ndarray:
+    """Where the near hand of a body pose ends up."""
+    got = []
+
+    def grab(img, P, wf, wb):
+        got.append(np.array(wf, float))
+        return img
+    rig.draw(replace(pose, fx=[*(pose.fx or []), grab]))
+    return got[0]
+
+
+def roles(n: int) -> list[str]:
+    """What each step of a katana overlay shows (7 steps, or the two 8 and 9 step swings)."""
+    return {7: ["flash", "cut0", "cut1", "cut2", "hold", "back0", "back1"],
+            8: ["flash", "cut0", "cut1", "cut2", "cut3", "hold", "back0", "back1"],
+            9: ["flash", "cut0", "cut1", "cut2", "rise0", "rise1", "back0", "back1", "none"]}[n]
+
+
+def picture(role: str, length: float, k: float, out, hilt) -> np.ndarray:
+    img = np.zeros((rig.H, rig.W), np.uint8)
+    fx = []
+
+    def blade(p, deg, ln):
+        fx.append(lambda im, P, a, b: poses._over(im, rig._blade(np.asarray(p, float), deg, ln)))
+    if role == "flash":
+        fx.append(poses.glint(hilt, 6.0))
+    elif role.startswith("cut"):
+        i = int(role[3])
+        fx.append(poses.arc(C, (50 + 2 * i) * k, 160, 38, 13 - 2 * i, 0.5, (0.0, 0.25, 0.5, 0.75)[i]))
+        blade(out, 96.0 + 4 * i, length)
+    elif role.startswith("rise"):
+        i = int(role[4])
+        fx.append(poses.arc((4.0, -30.0), (50 + 3 * i) * k, 118, 22, 10 - 3 * i, 0.72, (0.0, 0.5)[i]))
+        blade(out, (72.0, 84.0)[i], length)
+    elif role == "hold":
+        blade(out, 104.0, length)
+    elif role == "back0":                                   # blade sliding home, still half out
+        blade(hilt + rig.vec(100.0) * 8.0, -80.0, 9.0)
+    elif role == "back1":
+        fx.append(poses.glint(hilt, 3.0))
+    for f in fx:
+        img = f(img, None, None, None)
+    return img
+
+
+def build(weapons: Path, out: Path) -> list[str]:
+    out.mkdir(parents=True, exist_ok=True)
+    grip_out, grip_in = hand(poses.IAI_OUT), hand(poses.IAI_A)
+    done = []
+    for n, (src, edge, mid, core, guard, back, length, k) in enumerate(SWORDS):
+        tag = f"wp{FIRST + n:02x}"
+        path = opd.find_ci(weapons, f"p_wp{src}.opd")
+        base = opd.Opd.parse(path.read_bytes())
+        pk, frames, anims, cache = Packer(), [], [], {}
+        for a in base.anims:
+            steps = []
+            for s, role in zip(a.steps, roles(len(a.steps)), strict=True):
+                b = base.frames[s.frame]
+                key = (role, tuple(b.hits))
+                if key not in cache:
+                    parts = []
+                    for x, y, p in tiles(picture(role, length, k, grip_out, grip_in)):
+                        sh, u, v = pk.add(p)
+                        parts.append(opd.Part(int(x), int(y), sh, u, v, p.shape[1], p.shape[0]))
+                    cache[key] = len(frames)
+                    frames.append(opd.Frame(parts, list(b.hits), b.header))
+                steps.append(replace(s, frame=cache[key]))
+            anims.append(opd.Anim(steps, a.header))
+        names = [f"f_{tag}.csr"] if len(pk.sheets) == 1 else [f"f_{tag}_{i:02d}.csr" for i in range(len(pk.sheets))]
+        e0 = base.sheets[0]
+        entries = [(bytes([len(m)]) + m.encode()).ljust(34, b"\0") + e0[34:] for m in names]
+        col = f"c_{tag}.col"
+        old = base.prefix[0x119]
+        pre = bytearray(base.prefix)
+        assert len(col) == old
+        pre[0x11A:0x11A + old] = col.encode()
+        raw = opd.Opd(bytes(pre), base.sheet_hdr, entries, base.frame_hdr, frames, base.anim_hdr, anims).build()
+        assert opd.Opd.parse(raw).build() == raw
+        (out / f"p_{tag}.opd").write_bytes(raw)
+        pal = list(rig.PALETTE)
+        pal[rig.C4], pal[rig.G2], pal[rig.WHT], pal[rig.G1], pal[rig.D2] = edge, mid, core, guard, back
+        data = bytearray(opd.find_ci(weapons, base.prefix[0x11A:0x11A + old].decode()).read_bytes())
+        row = b"".join(bytes((b >> 3, g >> 3, r >> 3, 0)) for r, g, b in pal)
+        for i in [*range(8), *range(240, 248)]:
+            data[32 + i * 64: 96 + i * 64] = row
+        (out / col).write_bytes(data)
+        hdr = opd.find_ci(weapons, base.sheet_name(0)).read_bytes()
+        for m, s in zip(names, pk.sheets):
+            (out / m).write_bytes(opd.pack_sheet(hdr, s))
+        # the attack boxes and times must be the katana's own
+        for a, b in zip(base.anims, anims, strict=True):
+            assert [(s.time, base.frames[s.frame].hits) for s in a.steps] == [(s.time, frames[s.frame].hits) for s in b.steps]
+        done.append(tag)
+    return done
+
+
+if __name__ == "__main__":
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--weapons", type=Path, required=True)
+    ap.add_argument("--out", type=Path, required=True)
+    n = ap.parse_args()
+    print("[sorin-art] swords:", " ".join(build(n.weapons, n.out)))
