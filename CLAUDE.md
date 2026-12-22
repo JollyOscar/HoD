@@ -184,6 +184,8 @@ PowerShell session. First full build (extract, codegen, compile; 10-30 min, ~10 
   `tools/skin_sheet_fx.py` (same hashes as `tools/tests/skin_fx_test.cpp`); sheet export/import: `tools/skin_tool.py`.
   The game reads every player `.COL` once at boot (before any lobby), so `OnPlayerColRead` remembers each copy (`live_col`) and
   `RefreshLiveColPalettesLocked` rewrites them in place when a peer's or the local palette changes (guarded by a hash of the file).
+  Online the game never lets two players of one character wear the same outfit: in a stage the worn one is player +88
+  (`party_scale::WornBy`), not the save's, and custom colours follow it (test: `palette_sync --pal-same`).
   A `.COL` holds 256 palettes (0..7 = the 8 outfit colours; 240..247 repeat them). The game turns each `.COL` once into a
   4096-texel A8R8G8B8 texture (`sub_823CBD10`, entry conversion `sub_823CBC30`) and draws from that, so after a rewrite the
   mod converts the file again and re-fills the texture with `sub_826163F0(handle,1,1,{16384,16384,buf})` (handle captured
