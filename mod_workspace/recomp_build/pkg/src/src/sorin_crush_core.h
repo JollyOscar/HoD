@@ -179,14 +179,14 @@ inline Glass Break(uint32_t seed, float aspect) {
         next.push_back(p);
         continue;
       }
-      size_t far = 0;
+      size_t tip = 0;
       const P c = Centre(p);
       float best = -1;
       for (size_t i = 0; i < p.size(); ++i) {
         const float d2 = (p[i].x - c.x) * (p[i].x - c.x) + (p[i].y - c.y) * (p[i].y - c.y);
-        if (d2 > best) best = d2, far = i;
+        if (d2 > best) best = d2, tip = i;
       }
-      const float turn = std::atan2(p[far].y - c.y, p[far].x - c.x) + rng.Range(-0.6f, 0.6f);
+      const float turn = std::atan2(p[tip].y - c.y, p[tip].x - c.x) + rng.Range(-0.6f, 0.6f);
       const float nx = std::cos(turn), ny = std::sin(turn);
       Split(p, nx, ny, c.x * nx + c.y * ny, &a, &b);
       if (!a.empty()) next.push_back(a);

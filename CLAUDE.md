@@ -158,6 +158,11 @@ PowerShell session. First full build (extract, codegen, compile; 10-30 min, ~10 
   (1 bot: every stance and move, animations play to their end, hurt box per stance, effects on screen).
   Awakened aura: a pale blue flame on a column of springs (`Aura` in the core header, `DrawAura` in `sorin_moves_fx.h`), drawing only,
   run by each client from where it sees him.
+- `sorin_crush.{h,cpp}` + `sorin_crush_core.h` — Sorin's dual crush with any partner: six cuts, then the screen breaks like glass. The game gives every pair with a
+  character above 9 its Aura Blast (crush id 8, object vtable 0x821EDF60); that object, its id and the 60 MP stay, its shockwaves become seven hit boxes (540 power in all,
+  Sorin counts with STR if that beats his INT). The game's own picture (`Presenter::CaptureGuestOutput`) only stands still and breaks for a player who is in the crush;
+  anyone who can be hit gets clear glass. `sorin_crush_effect` (F6 > HUD), sound `mod_assets/sorin_shatter.wav` (`tools/gen_sorin_shatter.py`).
+  Offline test `tools/tests/sorin_crush_core_test.cpp`; bot scenarios `sorin_crush` (`--sorin host|all`, `--bots 3`) and `sorin_crush_hurt`.
 - `randomizer.{h,cpp}` — v3.1 Loot Randomizer: one seeded permutation of items (host-synced `rando_mode`/`rando_seed`, wire v10 bytes
   [22..26]) applied to chest rolls (`sub_823AA6D8` return, after pity, hook in mod_tiers), enemy item drops (`sub_82242F18`, enemy+62360) and
   soul drops (`sub_82239560` r6). Classes come from `hrmod/rando_classes.tsv` (`patchers/randomizer.py`, which is the reference
