@@ -704,7 +704,7 @@ bool IsSaveDataPath(const std::string& path) {
          lower.compare(lower.size() - kSaveName.size(), kSaveName.size(), kSaveName) == 0;
 }
 
-// Identifies playable character .COL palette files (returns char_id 1..11, or 0 if not a player .COL).
+// Identifies playable character .COL palette files (returns char_id 1..12, or 0 if not a player .COL).
 int IdentifyPlayerColCharId(const std::string& path) {
   const std::string lower = ToLower(path);
   if (lower.size() < 4 || lower.compare(lower.size() - 4, 4, ".col") != 0) return 0;
@@ -727,6 +727,7 @@ int IdentifyPlayerColCharId(const std::string& path) {
   if (ends("c_2play.col")) return 9;    // Maria Renard
   if (ends("c_simon.col")) return 10;   // Simon Belmont
   if (ends("c_fuma.col")) return 11;    // Getsu Fuma
+  if (ends("c_sorin.col")) return 12;   // Sorin Valcrest
   return 0;
 }
 

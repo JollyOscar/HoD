@@ -536,6 +536,10 @@ bool RunStep(size_t index, const Step& step) {
     TEST_LOG("scan armed");
     return SleepMs(200);
   }
+  if (act == "roster") {
+    harmony::extras::TestRoster(static_cast<int>(ArgNum(a, "select", 0.0)));
+    return SleepMs(500);
+  }
   if (act == "palette_scan") {
     harmony::extras::TestPaletteScan(static_cast<int>(ArgNum(a, "char", 1.0)));
     return true;

@@ -2658,7 +2658,44 @@ def jukebox_sync_check(logs: dict[str, str], args: argparse.Namespace) -> list[t
     return res
 
 
+def sorin_steps(i: int, role: str, args: argparse.Namespace) -> list[dict]:
+    """Every --sorin bot picks character 12 at the main menu, then the room plays Ch1."""
+    pick = role == "host" or args.sorin == "all"
+    steps = into_room(role, args.bots or 2)
+    at = len(BOOT)
+    steps[at:at] = [{"do": "roster", "select": 12 if pick else 0}, {"do": "wait", "ms": 1500},
+                    {"do": "roster"}]
+    if role == "host":
+        steps += [{"do": "launch", "chapter": 1}]
+    steps += [{"do": "wait_for", "state": "in_stage", "timeout_ms": 180000},
+              {"do": "wait_for", "state": "player", "timeout_ms": 60000},
+              {"do": "wait", "ms": 4000}, {"do": "state"},
+              {"do": "hold", "button": "Right"}, {"do": "wait", "ms": 1200},
+              {"do": "release", "button": "Right"},
+              {"do": "press", "button": "X", "count": 4, "gap_ms": 500},
+              {"do": "press", "button": "A", "gap_ms": 900},
+              {"do": "wait", "ms": 15000}, {"do": "state"},
+              {"do": "log", "text": "sorin done"},
+              {"do": "sync", "name": "sorin_done", "timeout_ms": 120000}]
+    return steps
+
+
+def sorin_check(logs: dict[str, str], args: argparse.Namespace) -> list[tuple[bool, str]]:
+    out = []
+    for bot, text in logs.items():
+        out.append(("id 12 module" in text, f"{bot}: roster has character 12"))
+        out.append(("ID 12" in text and "[sorin] character object" in text,
+                    f"{bot}: created Sorin's character object"))
+        out.append(("sorin done" in text, f"{bot}: still running after moving and attacking"))
+    return out
+
+
 SCENARIOS = {
+    "sorin": Scenario(
+        "sorin", "character 12 (Sorin) in a co-op room: the host picks him (--sorin all: everyone), "
+                 "every bot loads him in Ch1, moves, attacks and stays connected",
+        2, sorin_steps, sorin_check,
+        mod_settings={"god_mode": True, "selected_tier": 0, "free_play_unlock_all": True}),
     "chest_dupe": Scenario(
         "chest_dupe", "2 bots open 3 Ch1 blue chests (guest +0/+300/+1500 ms after the host) and a "
                       "purple one; checks opener counts, extra drops, items each bot really receives "
@@ -3124,6 +3161,8 @@ def main() -> int:
                        metavar="100..500",
                        help="Co-op Chest Dupe window for chest scenarios (10 ms steps, default 500)")
         p.add_argument("--rush-chapter", type=int, default=1)
+        p.add_argument("--sorin", choices=("host", "all"), default="host",
+                       help="sorin: who picks character 12")
         p.add_argument("--pal-slot", type=int, choices=range(-1, 8), default=-1,
                        help="palette_sync: pin the guests' green palette to this outfit colour (0..7, -1 = worn)")
         p.add_argument("--pal-skin", choices=["", "yuki"], default="",

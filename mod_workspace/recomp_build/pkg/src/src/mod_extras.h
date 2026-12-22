@@ -108,6 +108,7 @@ void WarpToBossHotkey();
 void TestAdjustHp(float delta);
 // dev: tick/untick an item (catalog type, id) on the wishlist and save mod_extras.toml; returns the list size.
 size_t TestSetWish(int item_type, int item_id, bool on);
+void TestRoster(int select_id);  // dev: log the game's roster; select_id > 0 also picks that character
 void TestPaletteScan(int char_id);  // dev: log where guest memory holds that character's palettes
 void TestRequestWarp(float x, float y, const std::string& label);
 bool TestBossWarp(int chapter, bool outside_door, float sink_px = 0.0f);

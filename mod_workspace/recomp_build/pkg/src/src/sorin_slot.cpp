@@ -9,6 +9,11 @@
 // own: a second copy of an existing one would want the same load address. This hook loads the
 // base character's module instead (the loader counts references, so both can be in a party);
 // everything that makes him different is keyed on ID 12 in the mod's own code.
+//
+// The module object answers "which character am I" through its method table (+576), and chest
+// rolls, equipment and damage code ask it. Sorin's object gets its own copy of the table with
+// that slot pointing at sub_82466700, a function in the game that returns 12. Other methods can
+// be replaced in the same copy without touching the base character.
 
 #include "generated/default/harmonyrecomp_init.h"
 
@@ -18,29 +23,43 @@
 
 #include <rex/hook.h>
 #include <rex/logging.h>
+#include <rex/memory/utils.h>
 #include <rex/system/kernel_state.h>
 
 extern "C" REX_FUNC(__imp__sub_826565F0);
+extern "C" REX_FUNC(__imp__sub_824457B8);
 
 namespace {
 constexpr char kSorinModule[] = "dllSorin.dll";
 constexpr char kBaseModule[] = "dllSoma.dll";  // shorter than kSorinModule: fits in place
 static_assert(sizeof(kBaseModule) <= sizeof(kSorinModule));
 constexpr size_t kMaxPath = 256;
+
+constexpr uint32_t kSorinId = 12u;
+constexpr uint32_t kPlayerIdOff = 2328u;      // player object: cached character ID
+constexpr uint32_t kPlayerModuleOff = 2340u;  // player object: the module's character object
+constexpr uint32_t kVtableGetId = 576u;
+constexpr uint32_t kReturns12 = 0x82466700u;  // li r3,12; blr
+constexpr uint32_t kVtableHead = 16u;         // type info in front of the table
+constexpr uint32_t kVtableBytes = 2048u;      // highest slot the game uses is below 1200
+
+// Points at the module name inside a path that ends in dllSorin.dll, else null.
+char* SorinModuleName(char* path) {
+  if (!path) return nullptr;
+  const size_t len = strnlen(path, kMaxPath);
+  if (len >= kMaxPath || len + 1 < sizeof(kSorinModule)) return nullptr;
+  char* tail = path + len - (sizeof(kSorinModule) - 1);
+  return std::memcmp(tail, kSorinModule, sizeof(kSorinModule)) == 0 ? tail : nullptr;
+}
+
+uint32_t g_vtable_block = 0;  // guest copy, allocated once and refreshed for every new object
 }  // namespace
 
 // sub_826565F0(r3 module path, r4 flags) -> module handle, 0 = failed (LoadLibraryEx)
 REX_HOOK_RAW(sub_826565F0) {
   auto* mem = REX_KERNEL_MEMORY();
   char* path = (mem && ctx.r3.u32) ? mem->TranslateVirtual<char*>(ctx.r3.u32) : nullptr;
-  char* name = nullptr;
-  if (path) {
-    const size_t len = strnlen(path, kMaxPath);
-    if (len < kMaxPath && len + 1 >= sizeof(kSorinModule)) {
-      char* tail = path + len - (sizeof(kSorinModule) - 1);
-      if (std::memcmp(tail, kSorinModule, sizeof(kSorinModule)) == 0) name = tail;
-    }
-  }
+  char* name = SorinModuleName(path);
   if (!name) {
     __imp__sub_826565F0(ctx, base);
     return;
@@ -54,4 +73,33 @@ REX_HOOK_RAW(sub_826565F0) {
   } else {
     REXLOG_WARN("[sorin] character module: {} did not load", kBaseModule);
   }
+}
+
+// sub_824457B8(r3 player object, r4 module path, r5 player slot): player object constructor
+REX_HOOK_RAW(sub_824457B8) {
+  auto* mem = REX_KERNEL_MEMORY();
+  const bool sorin =
+      mem && ctx.r4.u32 && SorinModuleName(mem->TranslateVirtual<char*>(ctx.r4.u32)) != nullptr;
+  __imp__sub_824457B8(ctx, base);
+  const uint32_t player = ctx.r3.u32;
+  if (!sorin || !player) return;
+  auto word = [&](uint32_t addr) { return mem->TranslateVirtual<uint8_t*>(addr); };
+  const uint32_t object = rex::memory::load_and_swap<uint32_t>(word(player + kPlayerModuleOff));
+  if (!object) {
+    REXLOG_WARN("[sorin] no character object was created");
+    return;
+  }
+  const uint32_t vtable = rex::memory::load_and_swap<uint32_t>(word(object));
+  if (!g_vtable_block) g_vtable_block = mem->SystemHeapAlloc(kVtableHead + kVtableBytes);
+  if (!g_vtable_block) {
+    REXLOG_WARN("[sorin] no memory for his method table");
+    return;
+  }
+  const uint32_t copy = g_vtable_block + kVtableHead;
+  std::memcpy(word(g_vtable_block), word(vtable - kVtableHead), kVtableHead + kVtableBytes);
+  rex::memory::store_and_swap<uint32_t>(word(copy + kVtableGetId), kReturns12);
+  rex::memory::store_and_swap<uint32_t>(word(object), copy);
+  rex::memory::store_and_swap<uint32_t>(word(player + kPlayerIdOff), kSorinId);
+  REXLOG_INFO("[sorin] character object {:08X}: method table {:08X} -> {:08X}, ID {}", object,
+              vtable, copy, kSorinId);
 }
