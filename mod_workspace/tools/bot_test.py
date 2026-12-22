@@ -2686,7 +2686,7 @@ AURA_IDS = [1, 2, 4, 5, 9, *range(14, 23), *range(24, 34)]
 
 def aura_steps(i: int, role: str, args: argparse.Namespace) -> list[dict]:
     """Ch1 Normal, side by side. The host wears all 24 auras one after the other, the guest a green Frost. Then the host
-    hides teammates' auras, jumps and walks in its own, wears a rainbow, takes it off, and dies in one (Skeleton)."""
+    hides teammates' auras, jumps, walks and attacks in its own, wears a rainbow, takes it off, and dies in one (Skeleton)."""
     steps = into_room(role, args.bots)
     if role == "host":
         steps += [{"do": "aura", "id": 2, "label": "lobby"}, {"do": "wait", "ms": 4000}, {"do": "aura", "label": "lobby"},
@@ -2712,6 +2712,7 @@ def aura_steps(i: int, role: str, args: argparse.Namespace) -> list[dict]:
               {"do": "aura", "id": 32, "show_team": False, "label": "alone"},
               {"do": "press", "button": "Right", "ms": 700}, {"do": "press", "button": "A", "gap_ms": 200},
               {"do": "aura", "label": "jump"}, {"do": "wait", "ms": 1500},
+              {"do": "press", "button": "X", "gap_ms": 60}, {"do": "aura", "label": "attack"}, {"do": "wait", "ms": 1500},
               {"do": "aura", "id": 1, "rainbow": True, "label": "rainbow"}, {"do": "wait", "ms": 2500},
               {"do": "aura", "id": 0, "label": "none"},
               {"do": "sync", "name": "off", "timeout_ms": 60000}, {"do": "wait", "ms": 3000},
@@ -2740,8 +2741,10 @@ def aura_check(logs: dict[str, str], args: argparse.Namespace) -> list[tuple[boo
 
     out = [want(host, "lobby", None, None)]
     out += [want(host, f"look{a}", a, 17) for a in AURA_IDS]
-    return out + [want(host, "alone", 32, None), want(host, "jump", 32, None), want(host, "rainbow", 1, None),
-                  want(host, "none", None, None), want(host, "again", 5, None), want(host, "dead", None, None),
+    # "alone" and "jump" with teammates' auras hidden, from "rainbow" on shown again.
+    return out + [want(host, "alone", 32, None), want(host, "jump", 32, None), want(host, "attack", 32, None),
+                  want(host, "rainbow", 1, 17),
+                  want(host, "none", None, 17), want(host, "again", 5, 17), want(host, "dead", None, 17),
                   want(guest, "sees_host", 17, AURA_IDS[-1]), want(guest, "host_off", 17, None),
                   want(guest, "host_dead", 17, None)]
 
