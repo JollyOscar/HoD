@@ -4092,6 +4092,7 @@ constexpr const char* kMusicSourceLabels[] = {"Custom", "HoD + DLC", "Both"};
 // plays now keeps playing; the next one comes from the new source.
 void SetMusicSourceLocked(State& s, int src, bool show_toast) {
   src = std::clamp(src, 0, 2);
+  const bool changed = (src != s.music_source);
   s.music_source = src;
   // A shuffle Play Mode (F6) follows the buttons too.
   if (s.play_mode == PlayMode::kShuffleCustom || s.play_mode == PlayMode::kShuffleBuiltin ||
@@ -4111,13 +4112,12 @@ void SetMusicSourceLocked(State& s, int src, bool show_toast) {
   if (show_toast) {
     harmony::notice::Post(std::string("Jukebox: playing from ") + kMusicSourceLabels[src], 2.5);
   }
-  // Music starts at once: a song that already belongs to the new source keeps playing (or
-  // resumes if paused); anything else (game music, the other list) gives way to the source's
-  // first song (a random one with Shuffle).
+  // A new source changes the song at once (its next song, or a random one with Shuffle).
+  // Pressing the source already lit only starts music when none of it is playing (or resumes it).
   const bool on_custom = s.active_source == ActiveSource::kCustomFile && s.ma_sound_loaded;
   const bool on_hod = s.active_source == ActiveSource::kBuiltinTrack;
   const bool fits = (on_custom && src != kSrcBuiltin) || (on_hod && src != kSrcCustom);
-  if (fits) {
+  if (!changed && fits) {
     if (on_custom && s.custom_paused) SetCustomPausedLocked(s, false);
     return;
   }

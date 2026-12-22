@@ -2547,15 +2547,16 @@ def jukebox_sync_steps(i: int, role: str, args: argparse.Namespace) -> list[dict
     steps += host_does("next")
     steps += point("next", 9000)
     if not getattr(args, "jb_shuffle", False):
-        # Source buttons: HoD + DLC starts a HoD song at once (built-in songs move on after
-        # builtin_song_sec = 8 s here); Both keeps that HoD song (Prev from the first HoD song
-        # goes back to the last custom song); Custom keeps the custom song, Next wraps.
+        # Source buttons change the song at once: HoD + DLC starts the first HoD song (built-in
+        # songs move on after builtin_song_sec = 8 s here); Both moves on to the next HoD song,
+        # 3x Prev goes back past the first HoD song to the last custom song; Custom plays the
+        # custom song after it (wraps to the first).
         steps += host_does("source", 1)  # pressing a source starts its music at once
         steps += point("src_hod", 3000)
         steps += point("hod_auto", 9000)
-        steps += host_does("source", 2) + [{"do": "wait", "ms": 500}] * host + host_does("prev") + host_does("prev")
+        steps += host_does("source", 2) + [{"do": "wait", "ms": 500}] * host + host_does("prev") * 3
         steps += point("both_prev", 3000)
-        steps += host_does("source", 0) + [{"do": "wait", "ms": 500}] * host + host_does("next")
+        steps += host_does("source", 0)
         steps += point("custom_next", 3000)
     steps += [{"do": "sync", "name": "end", "timeout_ms": 60000}]
     return steps
@@ -2691,11 +2692,11 @@ def jukebox_sync_check(logs: dict[str, str], args: argparse.Namespace) -> list[t
                     f"{host} hod_auto: next_hod={hs.get('hod_auto', {}).get('next_hod')} (the next song is queued "
                     f"while a HoD song plays)"))
         res.append((title(host, "both_prev") == "Bot_Tone_D",
-                    f"{host} both_prev: plays {title(host, 'both_prev')}, want Bot_Tone_D (Both: Prev from the first "
-                    f"HoD song goes back to the last custom song)"))
+                    f"{host} both_prev: plays {title(host, 'both_prev')}, want Bot_Tone_D (Both changed the song; Prev "
+                    f"from the first HoD song goes back to the last custom song)"))
         res.append((title(host, "custom_next") == "Bot_Tone_A",
-                    f"{host} custom_next: plays {title(host, 'custom_next')}, want Bot_Tone_A (Custom: Next wraps to the "
-                    f"first custom song)"))
+                    f"{host} custom_next: plays {title(host, 'custom_next')}, want Bot_Tone_A (pressing Custom changed the "
+                    f"song: after Tone D it wraps to the first custom song)"))
         for g in guests:
             for label in ("src_hod", "hod_auto", "both_prev", "custom_next"):
                 res.append((title(g, label) == title(host, label) and title(g, label) != "?",
