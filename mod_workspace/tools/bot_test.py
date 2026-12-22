@@ -56,6 +56,7 @@ Script steps (TOML [[step]] tables, `do = "<action>"`), see src/testbot.cpp:
   warp_boss_chest [dx dy state timeout_ms]     warp to the boss chest once it settled (state>=5)
   hp delta [until=dead tries=10] | tier n | return_lobby | restart_stage | follow path
   open_boss_chest [dx tries=6]                 warp onto the settled boss chest + RT, retried until results
+  give gid [last count=1]                      add global item ids gid..last on the next prep screen
   sell_extras [keep=2 seed=true gold]          Sell Extras (F12 on a prep screen): runs on the next
                                                Single Player prep / lobby frame (seed: first give 9 of a few items, gold:
                                                then set gold to this)
@@ -2805,7 +2806,90 @@ def sorin_check(logs: dict[str, str], args: argparse.Namespace) -> list[tuple[bo
     return out
 
 
+# Ch1 chests whose list the sorin_gear scenario compares with the chest model.
+SORIN_CHESTS = (("brown", 0), ("brown", 1), ("purple", 0), ("purple", 1))
+
+
+def sorin_gear_steps(i: int, role: str, args: argparse.Namespace) -> list[dict]:
+    """The host plays Sorin, the guest Alucard; both open the same Ch1 chests."""
+    hard, tier = DIFFICULTY[args.difficulty]
+    steps = into_room(role, args.bots or 2)
+    at = len(BOOT)
+    steps[at:at] = [{"do": "roster", "select": 12 if role == "host" else 2},
+                    {"do": "wait", "ms": 1500}]
+    if role == "host":
+        if tier:
+            steps += [{"do": "tier", "tier": tier}, {"do": "wait", "ms": 4000}]
+        steps += [{"do": "wait", "ms": 2000}, {"do": "launch", "chapter": 1, "hard": hard}]
+    steps += [{"do": "wait_for", "state": "in_stage", "timeout_ms": 180000},
+              {"do": "wait_for", "state": "player", "timeout_ms": 60000},
+              {"do": "wait", "ms": 5000}]
+    dx = -10 if role == "host" else 10
+    for k, (kind, index) in enumerate(SORIN_CHESTS):
+        cx, cy = chapter_chests(1, hard, kind)[index]
+        steps += [{"do": "warp", "x": cx + dx, "y": cy - 24, "label": f"{kind} chest {k + 1}"},
+                  {"do": "wait", "ms": 2500},
+                  {"do": "sync", "name": f"chest{k + 1}"},
+                  {"do": "mark", "name": f"chest{k + 1}_press"},
+                  {"do": "press", "button": "RT", "ms": 150, "gap_ms": 100},
+                  {"do": "wait", "ms": 4500}]
+    k = len(SORIN_CHESTS) + 1
+    steps += [{"do": "warp", "x": cx + dx, "y": cy - 24, "label": "clear of the boss"},
+              {"do": "kill_boss"}, {"do": "warp_boss_chest", "dx": dx, "dy": -24},
+              {"do": "sync", "name": f"chest{k}"}, {"do": "mark", "name": f"chest{k}_press"},
+              {"do": "open_boss_chest", "dx": dx, "tries": 6},
+              {"do": "wait_for", "state": "results", "timeout_ms": 30000, "required": False},
+              {"do": "wait", "ms": 5000}, {"do": "state"},
+              {"do": "sync", "name": "end", "timeout_ms": 60000}]
+    return steps
+
+
+def sorin_gear_check(logs: dict[str, str], args: argparse.Namespace) -> list[tuple[bool, str]]:
+    """Every chest list the game built = the one tools/chest_model.py predicts for that bot's
+    character (12 for the host), so the sub_823C98B0 hook and the data build agree."""
+    from chest_model import ItemModel
+    from patchers import sorin_gear as S
+    from patchers.drops import classify_chest
+    from patchers.ssd_editor import SsdFile
+
+    data = SANDBOX / "game" / "assets" / "data"
+    model = ItemModel.from_install(data, next((SANDBOX / "user_data").glob("*/58410A7A/00000002")))
+    suffix = {"normal": "", "hard": "_hard", "hardplus": "_hardplus", "legend": "_legend"}[args.difficulty]
+    stem = "stage00_00_set" + ("" if args.difficulty == "normal" else "_hard")
+    ssd = SsdFile.load(data / "stage" / f"stage00_00_set{suffix}.dat")
+    boss = ssd.boss_chest(stem)
+    chests = [[c for c in ssd.chests() if classify_chest(stem, c, boss) == kind][index]
+              for kind, index in SORIN_CHESTS] + [boss]
+    out = []
+    for n, (bot, text) in enumerate(logs.items()):
+        cid = 12 if n == 0 else 2
+        out.append((f"selected character {cid} " in text, f"{bot}: plays character {cid}"))
+        rolls = roll_entries_after_presses(text)
+        checked = 0
+        for k, chest in enumerate(chests):
+            name = f"{SORIN_CHESTS[k][0]} chest {SORIN_CHESTS[k][1]}" if k < len(SORIN_CHESTS) else "boss chest"
+            got = {tuple(map(int, e.split(" ", 1)[0].split(":"))) for e in (rolls[k] if k < len(rolls) else set())}
+            if not got:
+                out.append((name != "boss chest", f"{bot}: {name} gave no roll (mimic or not reached)"))
+                continue
+            _, _, pa, pb = chest.get_chest_header()
+            want = set(model.roll(chest.get_chest_drops(), pa, pb, cid))
+            checked += 1
+            mine = len(got & S.item_keys())
+            out.append((got == want, f"{bot}: {name} lists {len(got)} items for character {cid}, "
+                                     f"{mine} of them Sorin's; model {len(want)}"
+                                     + (f"; only in game {sorted(got - want)}, only in model "
+                                        f"{sorted(want - got)}" if got != want else "")))
+        out.append((checked >= 3, f"{bot}: {checked} chest lists compared; want 3+"))
+    return out
+
+
 SCENARIOS = {
+    "sorin_gear": Scenario(
+        "sorin_gear", "the host plays Sorin, the guest Alucard: every Ch1 brown / purple / boss chest list "
+                      "the game builds is the one the data build predicts (--difficulty)",
+        2, sorin_gear_steps, sorin_gear_check,
+        mod_settings={"god_mode": True, "selected_tier": 0, "free_play_unlock_all": True}),
     "sorin": Scenario(
         "sorin", "character 12 (Sorin) in a co-op room: the host picks him (--sorin all: everyone), "
                  "every bot loads him in Ch1, moves, attacks and stays connected",

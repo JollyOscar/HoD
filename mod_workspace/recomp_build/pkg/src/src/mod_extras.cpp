@@ -865,6 +865,7 @@ struct ExtrasState {
   bool sell_test_seed = false;
   int64_t sell_test_gold = -1;          // >= 0: set gold to this before the test sale
   uint32_t sell_done_seq = 0;
+  std::vector<std::pair<uint32_t, int>> test_give;  // bot test "give": {global item id, count}
 
   // #5 Custom Character Color Palettes (index 1..11)
   std::array<PaletteSpec, kCharCount + 1> palettes;
@@ -3949,6 +3950,7 @@ void RunSellExtras(PPCContext& ctx, uint8_t* base, int keep_min, bool test_mode,
 // lobby (sub_824077B8), page 13 co-op guest lobby (sub_82405AD0).
 void OnSellMenuTick(PPCContext& ctx, uint8_t* base, int page) {
   bool do_sell = false, do_scan = false, sell_seed = false;
+  std::vector<std::pair<uint32_t, int>> give;
   int sell_keep = kSellKeepMin;
   int64_t sell_gold = -1;
   {
@@ -3962,6 +3964,7 @@ void OnSellMenuTick(PPCContext& ctx, uint8_t* base, int page) {
       E().sell_armed = false;
     }
     E().menu_tick = now;
+    give.swap(E().test_give);
     if (now - E().sell_plan_at >= std::chrono::milliseconds(500)) E().sell_scan_requested = true;
     do_sell = E().sell_requested;
     do_scan = E().sell_scan_requested;
@@ -3973,6 +3976,10 @@ void OnSellMenuTick(PPCContext& ctx, uint8_t* base, int page) {
       E().sell_test_seed = false;
     }
     E().sell_scan_requested = false;
+  }
+  for (const auto& [gid, count] : give) {
+    GuestAddSaveItem(ctx, base, gid, count);
+    REXLOG_INFO("[test] give gid {} ({}): owned {}", gid, TestDescribeItem(gid), ReadOwnedCountByGid(gid));
   }
   if (do_sell) {
     RunSellExtras(ctx, base, sell_keep, sell_seed, sell_gold);
@@ -6522,6 +6529,13 @@ uint32_t TestSellExtras(int keep, bool seed, int64_t gold) {
   E().sell_test_gold = seed ? gold : -1;
   E().sell_requested = true;
   return E().sell_done_seq;
+}
+
+void TestGiveItems(uint32_t first_gid, uint32_t last_gid, int count) {
+  std::lock_guard lock(E().mutex);
+  for (uint32_t gid = first_gid; gid <= last_gid && gid < 8331u; ++gid) {
+    E().test_give.emplace_back(gid, count);
+  }
 }
 
 bool TestSellMenuOpen() {

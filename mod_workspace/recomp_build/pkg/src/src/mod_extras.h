@@ -125,6 +125,8 @@ int TestOwnedCount(uint32_t global_item_id);
 // when gold >= 0, set gold to it).
 // Returns the done counter before the run; TestSellDoneSeq() moves past it when finished.
 uint32_t TestSellExtras(int keep, bool seed, int64_t gold = -1);
+// Adds `count` of global item ids first..last to the save on the next preparations-screen frame.
+void TestGiveItems(uint32_t first_gid, uint32_t last_gid, int count);
 uint32_t TestSellDoneSeq();
 // True while a Make preparations screen (Single Player prep, co-op lobby) is up.
 bool TestSellMenuOpen();
