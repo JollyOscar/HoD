@@ -67,6 +67,7 @@
 #include "endless.h"
 #include "endless_core.h"
 #include "damage_meter.h"
+#include "balance_probe.h"
 #include "jukebox.h"
 #include "level_up.h"
 #include "map_ping.h"
@@ -3291,6 +3292,8 @@ void OnLocalPlayerTick(PPCContext& ctx, uint8_t* base, uint32_t game_player, uin
     if (auto* gp_pos = mem->TranslateVirtual<const uint8_t*>(game_player + 2260u)) {
       g_test_pos_x.store(LoadGuestFloat(gp_pos + 0u), std::memory_order_relaxed);
       g_test_pos_y.store(LoadGuestFloat(gp_pos + 4u), std::memory_order_relaxed);
+      harmony::balance_probe::OnPlayerStep(ctx, base, game_player, LoadGuestFloat(gp_pos + 0u),
+                                           LoadGuestFloat(gp_pos + 4u), dt);
       g_test_pos_at.store(std::chrono::duration_cast<std::chrono::milliseconds>(
                               Clock::now().time_since_epoch()).count(),
                           std::memory_order_relaxed);
