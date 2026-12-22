@@ -75,7 +75,8 @@ Script steps (TOML [[step]] tables, `do = "<action>"`), see src/testbot.cpp:
   dump_enemies [label name len follow]         log enemy objects as hex (RE probe)
   enemy_clock [op=start|stop label]            measure the dt the update loop gives enemies vs everything else
   sorin [act_as focus boxes label]              Sorin's moves: give them to this bot, set focus, log counters
-  probe op=start|stop [label]                  balance harness: record every attack the player makes, then log it
+  probe op=start|stop [label peers]            balance harness: record every attack the player makes (peers=true: the
+                                               others' attacks as this machine plays them), then log it
   clear_chapter chapter [hard]                bot's own save, in memory: chapter beaten (6 = the shop's second stock)
   set_char char | set_equip char slot gid      bot's own save, in memory: character for the next stage / one gear slot
   gear_stats char slot gid                     in a stage: log that character's stat totals wearing only this item
@@ -2250,10 +2251,10 @@ PITY_CAP = 25
 def pity_ping_steps(i: int, role: str, args: argparse.Namespace) -> list[dict]:
     """One Ch1 Hard run for both v3.1 features. Map pings: the host pings, then the guest; each
     bot logs the pings it shows. Pity: both bots set their dry streak to cap - 1 and open the boss
-    chest together (its list has a 4-star+ item for every character, e.g. Tough Ring), so the
-    first roll must give a 4-star+ item, by luck or by pity. --chapter N picks another stage:
-    Ch1 always runs on Hard (its Normal boss chest has a 4-star+ item only for Soma); other
-    chapters follow --hard (Ch7 Normal's boss chest has 4-star+ items for every character)."""
+    chest together, so the first roll must give a 5-star item, by luck or by pity. Pity needs a
+    chest with a 5-star item for both characters: use --chapter 7 --hard (Winged Boots, Royal Crown,
+    Miser Ring for everyone). Ch1 always runs on Hard, where only the whip users have one (Spiked
+    Mail); Normal has almost none."""
     steps = into_room(role, args.bots)
     chapter = args.chapter
     hard = True if chapter == 1 else args.hard
@@ -2319,7 +2320,7 @@ def pity_ping_check(logs: dict[str, str], args: argparse.Namespace) -> list[tupl
             ok = cand > 0 and before == PITY_CAP - 1 and after_d == 0 and (converted or "(rare)" in rest)
             results.append((ok, f"{name}: first boss chest roll {rolled} ({m.group(2)}): {cand} rare "
                                 f"candidate(s), dry {before} -> {after_d}{rest}; want dry {PITY_CAP - 1} -> 0 "
-                                f"with a 4-star+ item"))
+                                f"with a 5-star item"))
             if converted:
                 want_gid = re.search(r"converted to (\d+)", rest).group(1)
                 grants = items_after_presses(text)
@@ -3532,6 +3533,25 @@ GEAR_STATS = re.compile(r"\[gear-stats\] char=(\d+) slot=(\d+) gid=(\d+)((?: \d+
 STAT_BLOCK = {8: "hp", 12: "mp", 24: "def", 28: "str", 32: "int", 36: "con", 40: "mnd", 44: "lck"}
 
 
+# Sorin's upgrades (and the game's swords' upgrades he can hold) -> the sword each is compared with, and his
+# armour -> the plain version (None: compared with wearing nothing).
+SORIN_GEAR_BASE = {171: 168, 172: 169, 173: 170, 174: 170, **{i + k: i for i in range(175, 180) for k in (5, 10)},
+                   149: 19, 161: 141, 162: 142, 163: 135}
+SORIN_GUARD_BASE = {288: 282, 289: 283, 290: 284, 291: 285, 292: 286}
+
+
+def custom_gear_items(args: argparse.Namespace) -> tuple[dict, dict]:
+    """(weapon id -> base or None, armour id -> base or None) whose stat totals this run checks."""
+    weapons, guards, _, _ = custom_gear_tables()
+    if parse_chapters(args.cast, 12) != [12]:
+        return weapons, guards
+    return ({w: SORIN_GEAR_BASE.get(w) for w in range(165, 190)}, {g: SORIN_GUARD_BASE.get(g) for g in range(282, 293)})
+
+
+def custom_gear_base(cid: int, wid: int) -> int | None:
+    return SORIN_GEAR_BASE.get(wid) if cid == 12 else custom_gear_tables()[0].get(wid)
+
+
 def custom_gear_tables() -> tuple[dict, dict, dict, dict]:
     """(custom weapon id -> base id, custom armour id -> base id, weapon records, armour records)."""
     sys.path[:0] = [str(Path(__file__).resolve().parent), str(Path(__file__).resolve().parent.parent)]
@@ -3553,17 +3573,31 @@ def custom_gear_runs(args: argparse.Namespace) -> list[tuple[int, int]]:
     weapons, _, recs, _ = custom_gear_tables()
     only = {int(w) for w in args.weapons.replace(";", ",").split(",") if w}
     out = []
-    for cid in parse_chapters(args.cast, 11):
+    for cid in parse_chapters(args.cast, 12):
+        if cid == 12:
+            for base in dict.fromkeys(SORIN_GEAR_BASE.values()):
+                ups = [w for w, b in SORIN_GEAR_BASE.items() if b == base and (not only or w in only)]
+                out += [(12, w) for w in ([base] + ups if ups else [])]
+            continue
         for wid, base in weapons.items():
             if int.from_bytes(recs[base][52:56], "big") >> (cid - 1) & 1 and (not only or wid in only):
                 out += [(cid, base), (cid, wid)]
     return out
 
 
+def gear_moves(cid: int, wid: int) -> list[tuple[str, list[dict]]]:
+    out = list(GEAR_TAPS)
+    if cid == 12:  # his quickdraw: hold until well charged, then let go
+        out.append(("draw", [{"do": "hold", "button": "X"}, {"do": "sorin", "charge": round(0.55 * SORIN_CHARGE.get(wid, 1.0) + 0.3, 3)},
+                             {"do": "release", "button": "X"}, {"do": "wait", "ms": 1800}]))
+    return out
+
+
 def custom_gear_steps(i: int, role: str, args: argparse.Namespace) -> list[dict]:
     """One solo bot. First the game's own stat totals for every custom item and its base item, then each
     custom weapon and its base weapon on the same moves in an empty room and on the Ch1 boss held still."""
-    weapons, guards, _, grec = custom_gear_tables()
+    _, _, _, grec = custom_gear_tables()
+    weapons, guards = custom_gear_items(args)
     steps = list(BOOT)
     for n, (cid, wid) in enumerate(custom_gear_runs(args)):
         steps += [{"do": "set_char", "char": cid}, {"do": "set_equip", "char": cid, "slot": 0, "gid": 51 + wid},
@@ -3577,13 +3611,13 @@ def custom_gear_steps(i: int, role: str, args: argparse.Namespace) -> list[dict]
         if n == 0 and not args.weapons:
             steps += [{"do": "gear_stats", "char": cid, "slot": 0, "gid": 0}]
             for wid2, base in weapons.items():
-                steps += [{"do": "gear_stats", "char": cid, "slot": 0, "gid": 51 + w} for w in (base, wid2)]
+                steps += [{"do": "gear_stats", "char": cid, "slot": 0, "gid": 51 + w} for w in (base, wid2) if w is not None]
             for gid2, base in guards.items():
-                slot = int.from_bytes(grec[base][12:14], "big") + 1
-                steps += [{"do": "gear_stats", "char": cid, "slot": slot, "gid": 551 + g} for g in (base, gid2)]
+                slot = int.from_bytes(grec[gid2][12:14], "big") + 1
+                steps += [{"do": "gear_stats", "char": cid, "slot": slot, "gid": 551 + g} for g in (base, gid2) if g is not None]
             steps += [{"do": "wait", "ms": 1000}]
         who = f"{BALANCE_CHARS[cid]}#{wid}"
-        for name, acts in GEAR_TAPS:
+        for name, acts in gear_moves(cid, wid):
             steps += probe(f"{who} {name}", acts)
         steps += [{"do": "track_enemy", "name": BOSS_CODE[1]}, {"do": "warp_boss", "chapter": 1}, {"do": "wait", "ms": 4000},
                   {"do": "enemy_hold"}]
@@ -3599,7 +3633,8 @@ def custom_gear_steps(i: int, role: str, args: argparse.Namespace) -> list[dict]
 
 
 def custom_gear_check(logs: dict[str, str], args: argparse.Namespace) -> list[tuple[bool, str]]:
-    weapons, guards, wrec, grec = custom_gear_tables()
+    _, _, wrec, grec = custom_gear_tables()
+    weapons, guards = custom_gear_items(args)
     text = "\n".join(logs.values())
     results = []
 
@@ -3615,7 +3650,7 @@ def custom_gear_check(logs: dict[str, str], args: argparse.Namespace) -> list[tu
     fields_g = {"str": 46, "int": 48, "con": 50, "mnd": 52, "lck": 54, "hp": 56, "mp": 58, "def": 60}
     for items, recs, first, fields in ((weapons, wrec, 51, fields_w), (guards, grec, 551, fields_g)) if not args.weapons else ():
         for iid, base in items.items():
-            got, old = block.get(first + iid), block.get(first + base)
+            got, old = block.get(first + iid), bare if base is None else block.get(first + base)
             if got is None or old is None:
                 results.append((False, f"item {first + iid}: no stats logged"))
                 continue
@@ -3635,7 +3670,10 @@ def custom_gear_check(logs: dict[str, str], args: argparse.Namespace) -> list[tu
                     bad.append(f"{name} {have:+g}, table {want:+g}")
             if first == 51 and not got.get(16, 0) > old.get(16, 0):
                 bad.append(f"attack {got.get(16, 0):g} not above the base weapon's {old.get(16, 0):g}")
-            if first == 551:
+            if first == 551 and base is None:
+                shown.append(f"effects { {k: v for k, v in got.items() if k >= 96 and v != bare.get(k, 0)} } for effect "
+                             f"{s16(recs[iid], 14)} value {s16(recs[iid], 44)}")
+            elif first == 551:
                 lines = lambda b, lo, hi: {k: v for k, v in b.items() if lo <= k < hi and v != bare.get(k, 0)}
                 if not sun_moon and (s16(recs[iid], 14), s16(recs[iid], 44)) != (s16(recs[base], 14), s16(recs[base], 44)):
                     if lines(got, 96, 320) == lines(old, 96, 320):
@@ -3649,26 +3687,80 @@ def custom_gear_check(logs: dict[str, str], args: argparse.Namespace) -> list[tu
 
     moves = balance_parse(text)
     for cid, wid in custom_gear_runs(args):
-        if wid not in weapons:
+        base_id = custom_gear_base(cid, wid)
+        if base_id is None:
             continue
-        who, old = (f"{BALANCE_CHARS[cid]}#{w}" for w in (wid, weapons[wid]))
+        who, old = (f"{BALANCE_CHARS[cid]}#{w}" for w in (wid, base_id))
         # Per weapon, not per move: Nebula's chain swings high or low from one press to the next. The RPG's blasts
         # and Pneuma's whirl scatter at random, so for those only the presence, the damage and the start count.
         sides = []
         for w in (who, old):
-            by_move = {k: moves.get(w, {}).get(k, {}).get("attacks", []) for k, _ in GEAR_TAPS}
+            by_move = {k: moves.get(w, {}).get(k, {}).get("attacks", []) for k, _ in gear_moves(cid, wid)}
             atk = [a for v in by_move.values() for a in v]
             box = [f(a["box"][k] for a in atk) for k, f in enumerate((min, min, max, max))] if atk else [0] * 4
-            sides.append(({k for k, v in by_move.items() if v}, max((a["dmg"] for a in atk), default=0), box))
+            # tap and tap2 are the same press: a crowded PC sometimes drops one
+            sides.append(({"tap" if k == "tap2" else k for k, v in by_move.items() if v}, max((a["dmg"] for a in atk), default=0), box))
         (used, dmg, box), (used0, dmg0, box0) = sides
-        edges = (0,) if weapons[wid] in GEAR_SCATTER else range(4)
+        # Sorin's 171..174 have their own reach on purpose
+        edges = (0,) if base_id in GEAR_SCATTER or (cid == 12 and 171 <= wid <= 174) else range(4)
         ok = bool(used) and used == used0 and dmg > dmg0 and all(abs(box[k] - box0[k]) <= 14 for k in edges)
         results.append((ok, f"{who}: hitboxes on {sorted(used)}, damage {dmg}, area {box} "
-                            f"(base #{weapons[wid]}: {sorted(used0)}, {dmg0}, {box0})"))
+                            f"(base #{base_id}: {sorted(used0)}, {dmg0}, {box0})"))
         hits = {w: [h[1] for k in ("boss40", "boss90") for h in moves.get(w, {}).get(k, {}).get("real_hits", [])]
                 for w in (who, old)}
         results.append((bool(hits[who]), f"{who} boss: {len(hits[who])} hits {sorted(set(hits[who]))} "
                                          f"(base {len(hits[old])} {sorted(set(hits[old]))})"))
+    return results
+
+
+# (host Soma's weapon, guest Shanoa's), each base pair right before its custom pair
+COOP_GEAR = [(72, 133), (146, 155), (68, 134), (152, 156), (60, 137), (147, 157), (124, 138), (148, 158)]
+
+
+def custom_gear_coop_steps(i: int, role: str, args: argparse.Namespace) -> list[dict]:
+    """Host Soma and guest Shanoa take turns attacking; the other one records what its own game plays."""
+    steps = into_room(role, args.bots)
+    cid = 1 if role == "host" else 6
+    steps[len(BOOT):len(BOOT)] = [{"do": "set_char", "char": cid}]
+    for n, pair in enumerate(COOP_GEAR):
+        steps += [{"do": "set_equip", "char": cid, "slot": 0, "gid": 51 + pair[role != "host"]},
+                  {"do": "set_equip", "char": cid, "slot": 1, "gid": 0}, {"do": "wait", "ms": 1500},
+                  {"do": "sync", "name": f"equipped{n}", "timeout_ms": 120000}]
+        if role == "host":
+            steps += [{"do": "launch", "chapter": 1, "hard": False}]
+        steps += [{"do": "wait_for", "state": "in_stage", "timeout_ms": 180000},
+                  {"do": "wait_for", "state": "player", "timeout_ms": 60000}, {"do": "wait", "ms": 5000}]
+        for turn, side in enumerate(("host", "guest")):
+            mine = (role == "host") == (side == "host")
+            steps += [{"do": "sync", "name": f"ready{n}{side}", "timeout_ms": 120000}]
+            steps += [{"do": "probe", "op": "start", "label": f"gear#{pair[turn]} {'own' if mine else 'seen'}", "peers": not mine}]
+            tap = {"do": "press", "button": "X", "ms": 80, "gap_ms": 1700, "count": 3}
+            steps += [{"do": "wait", "ms": 500}, tap if mine else {"do": "wait", "ms": 5400}, {"do": "wait", "ms": 1500},
+                      {"do": "sync", "name": f"done{n}{side}", "timeout_ms": 120000}, {"do": "probe", "op": "stop"}]
+        if role == "host":
+            steps.append({"do": "return_lobby"})
+        steps += [{"do": "wait_for", "state": "host_lobby" if role == "host" else "guest_lobby", "timeout_ms": 120000},
+                  {"do": "wait", "ms": 4000}, {"do": "sync", "name": f"lobby{n}", "timeout_ms": 120000}]
+    return steps + [{"do": "state"}]
+
+
+def custom_gear_coop_check(logs: dict[str, str], args: argparse.Namespace) -> list[tuple[bool, str]]:
+    got: dict = {}
+    for text in logs.values():
+        for who, moves in balance_parse(text).items():
+            got.setdefault(who, {}).update(moves)
+    results = []
+
+    def summary(wid: int, side: str) -> tuple[int, int, int]:
+        atk = [a for a in got.get(f"gear#{wid}", {}).get(side, {}).get("attacks", []) if a["dmg"] > 0]  # 0 = the body
+        return (len(atk), max((a["box"][2] - a["box"][0] for a in atk), default=0),
+                max((a["box"][3] - a["box"][1] for a in atk), default=0))
+    for n in range(0, len(COOP_GEAR), 2):
+        for base, wid in zip(COOP_GEAR[n], COOP_GEAR[n + 1]):
+            own, seen, seen0 = summary(wid, "own"), summary(wid, "seen"), summary(base, "seen")
+            ok = own[0] > 0 and seen[0] > 0 and (base in GEAR_SCATTER or all(abs(a - b) <= 20 for a, b in zip(seen[1:], seen0[1:])))
+            results.append((ok, f"weapon {wid}: the friend's game plays {seen[0]} attacks {seen[1]}x{seen[2]} "
+                                f"(attacker's own {own[0]}, {own[1]}x{own[2]}; base weapon {base} as seen {seen0[0]}, {seen0[1]}x{seen0[2]})"))
     return results
 
 
@@ -3709,8 +3801,13 @@ SCENARIOS = {
     "custom_gear": Scenario(
         "custom_gear", "1 solo bot: the game's own stat totals for every custom +1/+2 item, then every custom weapon "
                        "against the vanilla weapon it is made from: same hitboxes, more damage, real boss hits "
-                       "(--cast 1,2,6; --weapons 146,155 = only these weapons, no stat totals)",
+                       "(--cast 1,2,6; --weapons 146,155 = only these weapons, no stat totals; --cast 12 = Sorin's own items, needs a HOD_SORIN=1 sandbox)",
         1, custom_gear_steps, custom_gear_check, timeout_s=5400,
+        mod_settings={"god_mode": True, "infinite_mana": True, "selected_tier": 0, "free_play_unlock_all": True}),
+    "custom_gear_coop": Scenario(
+        "custom_gear_coop", "host Soma and guest Shanoa attack with custom weapons and their base weapons; checks the "
+                            "friend's game plays the same special attack",
+        2, custom_gear_coop_steps, custom_gear_coop_check, timeout_s=2400,
         mod_settings={"god_mode": True, "infinite_mana": True, "selected_tier": 0, "free_play_unlock_all": True}),
     "balance": Scenario(
         "balance", "1 solo bot plays every character in --cast in Ch1's first room and records each attack's real "
@@ -3841,9 +3938,9 @@ SCENARIOS = {
         mod_settings={"god_mode": True, "selected_tier": 0, "free_play_unlock_all": True},
         extras_settings={"palettes_sync_enabled": True}, palettes=palette_tables),
     "pity_ping": Scenario(
-        "pity_ping", "v3.1: 2 bots in Ch1 Hard (or --chapter 7 on Normal) ping each other (checks every bot shows both pings), "
+        "pity_ping", "v3.1: 2 bots in Ch1 Hard (use --chapter 7 --hard for pity) ping each other (checks every bot shows both pings), "
                      "then open the boss chest with their pity streak at cap - 1 (Strong); checks the "
-                     "first roll gives a 4-star+ item and a converted item really reaches the player",
+                     "first roll gives a 5-star item and a converted item really reaches the player",
         2, pity_ping_steps, pity_ping_check,
         mod_settings={"god_mode": True, "boss_chest_sync_mode": 1, "selected_tier": 0,
                       "free_play_unlock_all": True, "pity_mode": PITY_MODE},

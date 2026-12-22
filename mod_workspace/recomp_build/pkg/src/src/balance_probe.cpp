@@ -66,6 +66,7 @@ struct State {
 };
 
 std::atomic<bool> g_armed{false};
+std::atomic<bool> g_peers{false};
 
 struct StatsJob {
   int char_id, slot;
@@ -122,7 +123,10 @@ float ReadMp(PPCContext& ctx, uint8_t* base, uint32_t player) {
 
 void OnCollider(PPCContext& ctx, uint8_t* base) {
   const int32_t damage = ctx.r8.s32;
-  if (damage <= 0 || !harmony::damage_meter::TestIsLocalAttack(base, ctx.r6.u32)) return;
+  if (g_peers.load(std::memory_order_relaxed) ? !harmony::damage_meter::TestIsPeerAttack(base, ctx.r6.u32)
+                                               : damage <= 0 || !harmony::damage_meter::TestIsLocalAttack(base, ctx.r6.u32)) {
+    return;
+  }
   const uint32_t shape = ctx.r3.u32, flags = ctx.r4.u32;
   const uint32_t id = LoadU32(base, ctx.r1.u32 + 84u);
   const uint32_t kind = LoadU32(base, shape + 4u);
@@ -230,7 +234,7 @@ void OnLocalHit(uint32_t enemy, float hp_drop, bool lethal) {
   if (s.hits.size() < 400) s.hits.push_back({s.time, enemy, hp_drop, lethal});
 }
 
-void Start(const std::string& label) {
+void Start(const std::string& label, bool peers) {
   if (!harmony::testbot::Active()) return;
   auto& s = S();
   std::lock_guard lock(s.mutex);
@@ -243,6 +247,7 @@ void Start(const std::string& label) {
   s.mp0 = s.mp = -1.0f;
   s.mp_min = 1e9f;
   s.have_pos = false;
+  g_peers = peers;
   g_armed = true;
 }
 
