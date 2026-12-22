@@ -2,6 +2,7 @@
   "mod_name": "Castlevania: Harmony of Despair - Custom Expansion Mod",
   "mod_version": "3.2.2",
   "changelog": [
+    "NEW (v3.2.3): Sorin's taunt: hold Up while he stands and a pale ghost of him steps out and dances around him, while he looks unimpressed. Friends see it too.",
     "NEW (v3.2.3): Sorin's perfect draw: his sheath glints when the timing is right and flashes when you hit it, the draw has its own sound, and its three hits land one after the other, the last one hardest. The total damage is the same.",
     "NEW (v3.2.3): Sorin's effects show which sword he holds: every sword has its own clear color, and Kusanagi crackles, Onimaru gives off holy light and Starless Meridian throws stars. A teammate's Sorin has fainter effects, so your screen stays clear.",
     "NEW (v3.2.2): Sorin Valcrest, a new playable character: a swordsman who fights with quick draws. Pick him under Change Characters; he is there from the start. Hold X and let go for a quickdraw. Let go right when the blade glints for a perfect draw: it hits much harder and builds focus. Y is a distant cut and B a dash cut. Up + Y puts blades around you (again to fire them). Up + B awakens him once you have 3 focus, which drains your MP while it lasts. His own swords and armor only drop for him, with +1 and +2 versions on Hard+ and Legend, and he can also use most one-handed swords and katanas of Soma and Alucard. His animations are stand-ins that are still being redone.",

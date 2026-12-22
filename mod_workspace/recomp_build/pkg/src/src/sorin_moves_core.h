@@ -433,6 +433,8 @@ struct Anim {
   int next = 0;       // plays after it while he stands still (0 = none)
 };
 inline constexpr int kAnimCount = 135;
+inline constexpr int kTauntAnim = 124;       // he looks bored while his ghost dances
+inline constexpr float kTauntWait = 0.35f;  // seconds of holding Up; Up + Y and Up + B are quicker
 inline constexpr Anim kAnims[] = {
     {104, 5, false, 105}, {105, 24, true, 0},   {107, 16, false, 0},  {109, 21, false, 110},
     {110, 33, false, 0},  {111, 10, true, 0},   {112, 13, false, 0},  {113, 12, true, 0},
@@ -440,6 +442,7 @@ inline constexpr Anim kAnims[] = {
     {119, 23, false, 0},  {120, 18, false, 0},  {121, 34, false, 0},  {122, 36, true, 0},
     {123, 19, false, 0},  {106, 7, false, 131}, {108, 16, false, 0},  {130, 18, false, 0},
     {131, 24, true, 0},   {132, 40, false, 0},  {133, 34, false, 0},  {134, 31, false, 0},
+    {124, 182, true, 0},
 };
 // What he is doing, from the game's own animation (it runs on underneath his poses): the ground flag
 // and the logical animation lag behind while a swing or a jump is on.

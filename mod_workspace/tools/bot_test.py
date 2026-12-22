@@ -2968,6 +2968,10 @@ def sorin_colours_steps(i: int, role: str, args: argparse.Namespace) -> list[dic
                       {"do": "press", "button": "Up+Y", "ms": 200, "gap_ms": 900},
                       {"do": "press", "button": "Up+B", "ms": 200, "gap_ms": 2600},
                       {"do": "press", "button": "Up+B", "ms": 200, "gap_ms": 6000}]
+        # The taunt: long enough for two dances, then a skill breaks it off.
+        steps += [{"do": "sorin", "label": "taunt"}, {"do": "stick", "x": 0, "y": 1}, {"do": "wait", "ms": 5500},
+                  {"do": "press", "button": "Y", "ms": 200, "gap_ms": 700}, {"do": "sorin", "label": "taunt_cut"},
+                  {"do": "stick", "x": 0, "y": 0}, {"do": "wait", "ms": 1500}]
         steps += [{"do": "sorin", "look": -1, "label": "look_off"}]
     return steps + [{"do": "sync", "name": "end", "timeout_ms": 240000}, {"do": "state"}]
 
@@ -2981,6 +2985,12 @@ def sorin_colours_check(logs: dict[str, str], args: argparse.Namespace) -> list[
         own = len(re.findall(r"sorin perfect sound: his own", text))
         out.append((own >= SORIN_LOOKS and "perfect sound: the game's" not in text,
                     f"{name}: perfect draws play their own sound ({own} times)"))
+    for n, (name, text) in enumerate(logs.items()):
+        who = "a friend" if n else "him"
+        times = text.count(f"sorin ghost dances for {who}")
+        out.append((times >= 1, f"{name}: the taunt's ghost dances for {who} ({times} time(s))"))
+        bored = [int(m.group(7)) for m in SORIN_ANIM.finditer(text) if m.group(2) == "124" and int(m.group(3)) >= 60]
+        out.append((bool(bored), f"{name}: he looks bored while he taunts (then animation {bored})"))
     return out
 
 
@@ -3054,6 +3064,7 @@ def sorin_body_steps(i: int, role: str, args: argparse.Namespace) -> list[dict]:
             ("double_jump", jump + [{"do": "wait", "ms": 60}] + jump + [{"do": "wait", "ms": 1500}]),
             ("backdash", tap("LB")),
             ("crouch", low + up),
+            ("hold_up", [{"do": "stick", "x": 0, "y": 1, "ms": 5000}, {"do": "wait", "ms": 1200}]),
             ("slide", low + tap("A") + up),
             ("swing", tap("X")), ("swing_low", low + tap("X") + up), ("swing_air", jump + tap("X")),
             ("charge", hold(2.0)), ("chain", hold(0.8, 500) * 3 + [{"do": "wait", "ms": 1200}]),
