@@ -3079,7 +3079,9 @@ def sorin_body_steps(i: int, role: str, args: argparse.Namespace) -> list[dict]:
                               {"do": "release", "button": "A"}, {"do": "wait", "ms": 1800}]) * 2),
             ("far", tap("Y") * 2), ("dash", tap("B") + tap("B")),
             ("blades", tap("Up+Y") + tap("Up+Y")),
-            ("awake", [{"do": "sorin", "focus": 5}, {"do": "wait", "ms": 200}] + tap("Up+B", 2500) + hold(0.42, 2500) + tap("Up+B")),
+            ("awake", [{"do": "sorin", "focus": 5}, {"do": "wait", "ms": 200}] + tap("Up+B", 2500) + hold(0.42, 2500) +
+             [{"do": "stick", "x": 0, "y": 1}, {"do": "wait", "ms": 2500}, {"do": "stick", "x": 0, "y": 0}, {"do": "wait", "ms": 1500}] +
+             tap("Up+B")),
             ("hurt", [{"do": "hp", "delta": -30}, {"do": "wait", "ms": 1800}])]
     steps = list(BOOT) + [{"do": "roster", "select": 12}, {"do": "wait", "ms": 1500},
                           {"do": "press_until", "button": "A", "state": "solo_prep", "every_ms": 2500, "timeout_ms": 60000},
@@ -3113,6 +3115,8 @@ def sorin_body_check(logs: dict[str, str], args: argparse.Namespace) -> list[tup
         spots = [tuple(map(int, m)) for m in re.findall(r"on screen \((-?\d+), (-?\d+)\) show true", text)]
         out.append((bool(spots) and all(0 < x < 1920 and 0 < y < 1080 for x, y in spots),
                     f"{name}: his effects are drawn where he is on screen ({len(spots)} looks, x {min(spots)[0] if spots else '-'}..{max(spots)[0] if spots else '-'})"))
+        awake = [int(m.group(7)) for m in SORIN_ANIM.finditer(text.partition("sorin stance awake")[2]) if m.group(2) == "124"]
+        out.append((122 in awake, f"{name}: the awakened pose comes back after a taunt (then animation {awake})"))
         out.append(("sorin ghost dances for him" in text, f"{name}: holding Up brings out the taunt's ghost"))
         out.append((any(a == 124 for _, a, _ in boxes), f"{name}: he looks bored while he taunts (animation 124)"))
         part = text.partition("sorin stance perfect_air")[2].partition("sorin stance far")[0]

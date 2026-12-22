@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Pack the frames of Sorin's taunt ghost (our own drawings) into mod_assets/sorin_ghost.bin.
 
-Usage: python build_sorin_ghost.py FRAMES_DIR   (ghost_NN.png + taunt.json: {"feet": [x, y], "ghost": [[file, ticks], ...]})
+Usage: python build_sorin_ghost.py [FRAMES_DIR]   (ghost_NN.png + taunt.json: {"feet": [x, y], "ghost": [[file, ticks], ...]})
 
 The ghost is drawn as pale see-through pixels (GhostArt in sorin_ghost_core.h), so a pixel only keeps how
 bright it is. File: "SGH1", u8 frames, then per frame u8 ticks (1/60 s), u16 runs (little endian) and per run
@@ -49,4 +49,4 @@ def main(folder: Path) -> None:
 
 
 if __name__ == "__main__":
-    main(Path(sys.argv[1]))
+    main(Path(sys.argv[1]) if len(sys.argv) > 1 else Path(__file__).resolve().parent / "sorin_art" / "taunt_frames")
