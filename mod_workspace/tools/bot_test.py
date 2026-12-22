@@ -75,6 +75,7 @@ Script steps (TOML [[step]] tables, `do = "<action>"`), see src/testbot.cpp:
   enemy_clock [op=start|stop label]            measure the dt the update loop gives enemies vs everything else
   probe op=start|stop [label]                  balance harness: record every attack the player makes, then log it
   set_char char | set_equip char slot gid      bot's own save, in memory: character for the next stage / one gear slot
+  set_mastery char category first [count level]  bot's own save: own these use-levelled skills at that level
   track_enemy name | warp_enemy [dx dy]        follow one enemy's live position, warp next to it
 
 Limits: all bots share one PC and loopback, so real internet latency/loss is not tested;
@@ -2927,7 +2928,101 @@ def balance_check(logs: dict[str, str], args: argparse.Namespace) -> list[tuple[
     return results
 
 
+# mastery_growth: (label, character id, listed (category, sub ids), extra (category, first, count),
+# weapon growth part all extras add, skill slot (8 = the B button), skills to hit the boss with one by one)
+GROWTH_RUNS = [
+    ("Julius", 4, (5, range(6)), (5, 12, 5), 30 / 57, 8, [1563, 1564, 1565, 1566, 1567]),
+    ("Shanoa", 6, (9, range(4)), (9, 4, 4), 0.25, 8, [2066, 2067, 2068]),  # Magnes: always on its own slot
+    ("Maria", 9, (11, (0, 1, 2, 4)), (11, 3, 1), 9 / 36, 8, [2211]),  # Xuan Wu: always on its own slot
+    ("Jonathan", 3, (5, range(12)), (5, 12, 5), 30 / 57, 8, [1563]),
+    ("Richter", 5, (5, range(6)), (5, 12, 5), 30 / 57, 8, [1563]),
+    ("Simon", 10, (5, (0, 1, 2, 3, 5)), (5, 12, 5), 30 / 50, 8, [1563]),  # Vampire Killer 10..60
+]
+# Do no damage, so they never gain XP: once owned they count at the average level of the listed skills.
+GROWTH_NO_XP = {(9, 4), (11, 3)}  # Magnes, Xuan Wu
+# character id -> (weapon, extra levels, vanilla attack, attack now) with the listed skills at level 5, the
+# no-XP skill owned at level 1 and the other extras not owned
+GROWTH_MID = {6: (15, 5.0, 23.111, 24.431), 9: (77, 5.0, 21.556, 26.694)}
+
+
+def growth_runs(args: argparse.Namespace) -> list:
+    """The characters in --cast (default: all), so two rooms can share the run."""
+    return [r for r in GROWTH_RUNS if r[1] in parse_chapters(args.cast, 12)]
+
+
+def mastery_growth_steps(i: int, role: str, args: argparse.Namespace) -> list[dict]:
+    """One solo bot per character: every skill at level 9, then each extra skill used on the Ch1 boss."""
+    steps = list(BOOT)
+    for who, cid, (cat, subs), (xcat, first, count), _, slot, skills in growth_runs(args):
+        for gid in (["mid"] if cid in GROWTH_MID else []) + skills:
+            mid = gid == "mid"
+            steps += [{"do": "set_char", "char": cid}]
+            steps += [{"do": "set_mastery", "char": cid, "category": cat, "first": s, "level": 5 if mid else 9} for s in subs]
+            steps += [{"do": "set_mastery", "char": cid, "category": xcat, "first": s,
+                       "level": 9 if not mid else 1 if (xcat, s) in GROWTH_NO_XP else 0}
+                      for s in range(first, first + count)]
+            if not mid:
+                steps += [{"do": "set_equip", "char": cid, "slot": slot, "gid": gid}]
+            steps += [{"do": "mark", "name": f"growth_{who}_{gid}"},
+                      {"do": "press_until", "button": "A", "state": "solo_prep", "every_ms": 2500, "timeout_ms": 60000},
+                      {"do": "wait", "ms": 2500},
+                      {"do": "launch", "chapter": 1, "hard": False},
+                      {"do": "wait_for", "state": "chapter", "n": 1, "timeout_ms": 120000},
+                      {"do": "wait_for", "state": "player", "timeout_ms": 60000},
+                      {"do": "wait", "ms": 5000},
+                      {"do": "track_enemy", "name": BOSS_CODE[1]}, {"do": "warp_boss", "chapter": 1},
+                      {"do": "wait", "ms": 4000}]
+            for b in ("Y", "RB", "X") if mid else ("Y", "B", "LB", "RB", "LT", "RT", "Up+Y", "Down+Y", "Up+B", "Down+B",
+                                              "Up+X", "X"):
+                steps += [{"do": "warp_enemy", "dx": -40, "dy": -48}, {"do": "stick", "x": 1, "y": 0, "ms": 80},
+                          {"do": "log", "text": f"growth button {b}"},
+                          {"do": "press", "button": b, "ms": 80, "gap_ms": 900, "count": 2}]
+            steps += [{"do": "return_lobby"},
+                      {"do": "wait_for", "state": "solo_prep", "timeout_ms": 90000},
+                      {"do": "wait", "ms": 2500},
+                      {"do": "press_until", "button": "B", "state": "main_menu", "every_ms": 2500, "timeout_ms": 60000},
+                      {"do": "wait", "ms": 1500}]
+    return steps + [{"do": "state"}]
+
+
+GROWTH_ATK = re.compile(r"\[test\] weapon attack char=(\d+) weapon=(\d+) atk=(-?\d+)\.\.(-?\d+) extra_levels=([\d.]+) "
+                        r"vanilla=([\d.]+) now=([\d.]+)")
+GROWTH_XP = re.compile(r"\[test\] mastery xp char=(\d+) category=(\d+) sub=(\d+)")
+
+
+def mastery_growth_check(logs: dict[str, str], args: argparse.Namespace) -> list[tuple[bool, str]]:
+    results = []
+    for text in logs.values():
+        for who, cid, _, (xcat, first, count), part, _, _ in growth_runs(args):
+            atk = [m for m in GROWTH_ATK.finditer(text) if int(m.group(1)) == cid]
+            if cid in GROWTH_MID:
+                want_mid = GROWTH_MID[cid]
+                got = [tuple(float(m.group(g)) for g in (2, 5, 6, 7)) for m in atk]
+                results.append((any(all(abs(a - b) < 0.002 for a, b in zip(g, want_mid)) for g in got),
+                                f"{who}: listed skills at level 5, no-XP skill owned at level 1: want (weapon, extra "
+                                f"levels, vanilla, now) {want_mid}, seen {sorted(set(got))}"))
+            rows = [m for m in atk if abs(float(m.group(5)) - 9 * count) < 0.01]
+            if not rows:
+                results.append((False, f"{who}: no weapon attack logged with every extra skill at level 9"))
+                continue
+            weapon, lo, hi, _, vanilla, now = (float(x) for x in rows[-1].groups()[1:])
+            want = hi + (hi - lo) * part
+            results.append((abs(vanilla - hi) < 0.01 and abs(now - want) < 0.02,
+                            f"{who}: weapon {weapon:.0f} attack {lo:.0f}..{hi:.0f}, maximum now {now:.2f} (want {want:.2f})"))
+            hit = {int(m.group(3)) for m in GROWTH_XP.finditer(text) if (int(m.group(1)), int(m.group(2))) == (cid, xcat)}
+            if who not in ("Jonathan", "Richter", "Simon"):  # same subweapon code as Julius
+                missing = [s for s in range(first, first + count) if s not in hit and (xcat, s) not in GROWTH_NO_XP]
+                results.append((not missing, f"{who}: extra skills that gained XP on the boss: "
+                                             f"{sorted(s for s in hit if s >= first)}, not seen: {missing}"))
+    return results
+
+
 SCENARIOS = {
+    "mastery_growth": Scenario(
+        "mastery_growth", "1 solo bot plays Julius, Shanoa, Maria, Jonathan, Richter and Simon with every skill at level 9: the "
+                          "extra skills raise the weapon's maximum attack, and each one that does damage gains XP on the Ch1 boss",
+        1, mastery_growth_steps, mastery_growth_check, timeout_s=2700,
+        mod_settings={"god_mode": True, "infinite_mana": True, "selected_tier": 0, "free_play_unlock_all": True}),
     "balance": Scenario(
         "balance", "1 solo bot plays every character in --cast in Ch1's first room and records each attack's real "
                    "speed, reach, damage and MP cost (--gear save|start|mid|end|plus|plus2); feeds balance_model.py",
@@ -3437,7 +3532,7 @@ def main() -> int:
                        help="boss_chest: play the chapter on vanilla Hard (tier 0)")
         p.add_argument("--boss-offset", type=int, default=300,
                        help="boss_chest: guest's RT press after the host's, ms")
-        p.add_argument("--cast", default="1-11", help="balance: character ids to measure, e.g. 1-11 or 4,12")
+        p.add_argument("--cast", default="1-11", help="balance, mastery_growth: character ids, e.g. 1-11 or 4,12")
         p.add_argument("--weapons", default="",
                        help='balance: only the attack button, one run per weapon id, e.g. "1:18,6;2:16"; '
                             '"auto" = the strongest of every class for each --cast character ("auto;1:17" adds more)')

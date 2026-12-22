@@ -132,6 +132,10 @@ PowerShell session. First full build (extract, codegen, compile; 10-30 min, ~10 
   `.opd` path in `sub_8246CA28` from the record's graphic bytes (+80, 16 per-character slots x 4 bytes) and, for ids >142 in a DLC
   table, prefixes that DLC package's root (only Simon/Fuma ship sprites there). The hook on `sub_8246D800` reports the base table for
   ids >=145. Without it most custom weapons had no sprite or hitbox. Display only.
+- `mastery_growth.cpp` + `mastery_growth_core.h` — skills missing from the game's weapon growth lists (Javelin, R. Boomerang, R. Fire Bomb, R. Axe,
+  R. Dagger: the Vampire Killer tops out at 90; Shanoa's Magnes/Globus/Acerbatus/Luminatio, 25% in total; Maria's Xuan Wu; Magnes and Xuan Wu
+  never gain XP, so they count at the average level of the listed skills) also raise weapon attack, past the old maximum (hook on
+  `sub_8245D178`). Each client computes its own player's attack. Offline test `tools/tests/mastery_growth_core_test.cpp`; bot scenario `mastery_growth`.
 - `sorin_gear.cpp` + `sorin_gear_core.h` — Sorin Valcrest (character 12): which items he can use (hook on `sub_823C98B0`, the
   game's only character-mask check) and the per-sword quickdraw traits. His swords (weapons 165..174), armour (guards 282..292),
   name/bio, stats and drops are in `patchers/sorin_gear.py`, off unless `mod_config.json` → `sorin.enabled` (or `HOD_SORIN=1` for a

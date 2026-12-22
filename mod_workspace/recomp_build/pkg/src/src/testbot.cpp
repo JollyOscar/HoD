@@ -727,6 +727,15 @@ bool RunStep(size_t index, const Step& step) {
     TEST_LOG("set_equip char {} slot {} gid {} ok={}", c, slot, gid, ok);
     return ok;
   }
+  if (act == "set_mastery") {
+    const int c = static_cast<int>(ArgNum(a, "char", 0)), level = static_cast<int>(ArgNum(a, "level", 1));
+    const uint32_t cat = static_cast<uint32_t>(ArgNum(a, "category", 5)), first = static_cast<uint32_t>(ArgNum(a, "first", 0));
+    const uint32_t count = static_cast<uint32_t>(ArgNum(a, "count", 1));
+    bool ok = true;
+    for (uint32_t i = 0; i < count; ++i) ok = harmony::balance_probe::TestSetMastery(c, cat, first + i, level) && ok;
+    TEST_LOG("set_mastery char {} category {} subs {}..{} level {} ok={}", c, cat, first, first + count - 1, level, ok);
+    return ok;
+  }
   if (act == "track_enemy") {
     harmony::world::DebugTrackEnemy(Arg<std::string>(a, "name", ""));
     TEST_LOG("track_enemy {}", Arg<std::string>(a, "name", ""));

@@ -249,6 +249,23 @@ bool TestSetEquip(int char_id, int slot, uint32_t gid) {
   return true;
 }
 
+bool TestSetMastery(int char_id, uint32_t category, uint32_t sub_id, int level) {
+  auto* mem = REX_KERNEL_MEMORY();
+  if (!harmony::testbot::Active() || !mem || char_id < 1 || char_id > 12 || category > 15u || sub_id >= 50u ||
+      level < 0 || level > 9) {
+    return false;
+  }
+  constexpr uint32_t kItemRanges = 0x821D4878u;  // first global id per category, then the 8 XP thresholds at +72
+  uint8_t* base = mem->TranslateVirtual<uint8_t*>(0u);
+  uint8_t* own = SaveByte(5120u + LoadU32(base, kItemRanges + category * 4u) + sub_id);
+  uint8_t* xp = SaveByte(4120u + (2446u + static_cast<uint32_t>(char_id - 1) * 50u + sub_id) * 4u);
+  if (!own || !xp) return false;
+  *own = static_cast<uint8_t>((level > 0 ? 0x10u : 0u) | (*own & 0x0Fu));
+  rex::memory::store_and_swap<uint32_t>(
+      xp, level > 1 ? LoadU32(base, kItemRanges + 72u + static_cast<uint32_t>(level - 2) * 4u) : 0u);
+  return true;
+}
+
 }  // namespace harmony::balance_probe
 
 REX_HOOK_RAW(sub_823C4C40) {
