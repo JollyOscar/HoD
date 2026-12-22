@@ -55,9 +55,10 @@ from patchers.gear import (
     DLC16_HASH,
     LANGS,
 )
+from patchers import sorin_gear
 from patchers.ssd_editor import SsdFile
 from txrc_tool import TxrcFile
-from chest_model import CHAR_IDS, ItemModel
+from chest_model import CHAR_IDS, SORIN_ID, ItemModel
 
 VB_BASE = MOD_ROOT / "vanilla_backup" / "base_data"
 VB_DLC = MOD_ROOT / "vanilla_backup" / "dlc_data"
@@ -69,13 +70,18 @@ TARGET = hod_paths.current_target()
 GAME_BASE = hod_paths.game_base()
 USER_DLC = hod_paths.user_dlc()
 DIST_DIR = MOD_ROOT / "dist"
+CFG = json.loads((WORKSPACE / "mod_config.json").read_text(encoding="utf-8"))
+SORIN_ON = sorin_gear.enabled(CFG)
+SORIN_KEYS = sorin_gear.item_keys()
+N_SORIN_WEAPONS = len(sorin_gear.SORIN_WEAPONS) if SORIN_ON else 0
+N_SORIN_GUARDS = len(sorin_gear.SORIN_GUARDS) if SORIN_ON else 0
 
 
 def verify_tables_and_txrc():
     # 1. Verify WEPN DLC16 + 6-language TXRCs
     w16 = (USER_DLC / DLC16_HASH / "data" / "item" / "weaponset_dlc16.dat").read_bytes()
     magic, ver, cnt, sid, res = struct.unpack(">4s4I", w16[:20])
-    assert magic == b"WEPN" and sid == 144 and cnt == 1 + len(CUSTOM_WEAPONS)
+    assert magic == b"WEPN" and sid == 144 and cnt == 1 + len(CUSTOM_WEAPONS) + N_SORIN_WEAPONS
     assert len(w16) == 20 + cnt * 150
     for lang in LANGS:
         tx = TxrcFile.load(USER_DLC / DLC16_HASH / "data" / "text" / f"textres16_{lang}.txrc")
@@ -97,7 +103,7 @@ def verify_tables_and_txrc():
     # 2. Verify GURD DLC07 + 6-language TXRCs
     g07 = (USER_DLC / DLC07_HASH / "data" / "item" / "guardset_dlc07.dat").read_bytes()
     magic, ver, cnt, sid, res = struct.unpack(">4s4I", g07[:20])
-    assert magic == b"GURD" and sid == 245 and cnt == 5 + len(CUSTOM_GUARDS)
+    assert magic == b"GURD" and sid == 245 and cnt == 5 + len(CUSTOM_GUARDS) + N_SORIN_GUARDS
     assert len(g07) == 20 + cnt * 78
     for lang in LANGS:
         tx = TxrcFile.load(USER_DLC / DLC07_HASH / "data" / "text" / f"textres07_{lang}.txrc")
@@ -294,7 +300,8 @@ def verify_stages():
     model = ItemModel.from_install(GAME_BASE, USER_DLC)
     cfg = json.loads((WORKSPACE / "mod_config.json").read_text(encoding="utf-8"))
     max_pool_loss = float(cfg.get("drops", {}).get("max_pool_loss", 0.10))
-    custom_keys = {(3, w["id"]) for w in CUSTOM_WEAPONS} | {(4, g["id"]) for g in CUSTOM_GUARDS}
+    custom_keys = ({(3, w["id"]) for w in CUSTOM_WEAPONS} | {(4, g["id"]) for g in CUSTOM_GUARDS}
+                   | set(sorin_gear.tier_gear()))
     rolls_checked = 0
     pool_checked = 0
     worst_pool_ratio = 1.0
@@ -303,7 +310,7 @@ def verify_stages():
         nonlocal rolls_checked
         for c in ssd.chests():
             _, _, pa, pb = c.get_chest_header()
-            for cid in CHAR_IDS:
+            for cid in [*CHAR_IDS, SORIN_ID]:
                 leaked = custom_keys & set(model.roll(c.get_chest_drops(), pa, pb, cid))
                 assert not leaked, f"Custom gear {sorted(leaked)} in a {fname} chest roll (char {cid})"
                 rolls_checked += 1
@@ -413,8 +420,12 @@ def verify_stages():
                     tot = sum(d.weight for d in drops)
                     assert tot <= 1000, f"Chest weight > 1000 on {fname}: {tot}"
                     if c is bc:
-                        assert tot <= 950, f"Boss chest weight > 950 on {fname}: {tot}"
+                        shared = sum(d.weight for d in drops if (d.item_type, d.item_id) not in SORIN_KEYS)
+                        assert shared <= 950, f"Boss chest weight > 950 on {fname}: {shared}"
                     for d in drops:
+                        if (d.item_type, d.item_id) in SORIN_KEYS:
+                            assert SORIN_ON and c is bc, f"Sorin's gear in {fname}"  # see verify_sorin
+                            continue
                         if d.item_type == 3 and d.item_id >= 145:
                             assert d.item_id <= 164
                             assert wep_tier[d.item_id] <= t_lvl, (
@@ -469,6 +480,96 @@ def verify_stages():
         f"{pool_checked} Hard+/Legend random pools within {max_pool_loss:.0%} of Hard "
         f"(worst {1 - worst_pool_ratio:.1%} rarer)."
     )
+
+
+def verify_sorin():
+    """Sorin's gear: records and text as specified, usable by nobody else, no other character's
+    chest changed by it, and every item obtainable by him on the tiers it belongs to."""
+    if not SORIN_ON:
+        w16 = (USER_DLC / DLC16_HASH / "data" / "item" / "weaponset_dlc16.dat").read_bytes()
+        assert len(w16) == 20 + (1 + len(CUSTOM_WEAPONS)) * 150
+        print("[SKIP] Sorin's gear is off (mod_config.json sorin.enabled); nothing of it was built")
+        return
+    S = sorin_gear
+    for pkg, num, table, magic, size, cats, specs, name_off in (
+        (DLC16_HASH, "16", "weaponset", b"WEPN", 150, (0, 1), S.SORIN_WEAPONS, 56),
+        (DLC07_HASH, "07", "guardset", b"GURD", 78, (2, 3), S.SORIN_GUARDS, 0),
+    ):
+        raw = (USER_DLC / pkg / "data" / "item" / f"{table}_dlc{num}.dat").read_bytes()
+        m, _, cnt, sid, _ = struct.unpack(">4s4I", raw[:20])
+        assert m == magic and sid + cnt == specs[-1]["id"] + 1 and len(raw) == 20 + cnt * size
+        for lang in LANGS:
+            tx = TxrcFile.load(USER_DLC / pkg / "data" / "text" / f"textres{num}_{lang}.txrc")
+            for spec in specs:
+                rec = raw[20 + (spec["id"] - sid) * size:][:size]
+                nid, did = struct.unpack_from(">II", rec, name_off)
+                assert tx.get(cats[0], nid) == spec["name"] and tx.get(cats[1], did) == spec["desc"]
+                assert len(spec["name"]) <= 22 and all(len(x) <= 36 for x in spec["desc"].split("\n"))
+            if num == "16":
+                got = tuple(tx.get(c, S.TEXT_INDEX) for c in S.TEXT_CATS)
+                assert got == (S.FULL_NAME, S.BIO, S.SHORT_NAME)
+        for spec in specs:
+            rec = raw[20 + (spec["id"] - sid) * size:][:size]
+            mask = struct.unpack_from(">I", rec, 52 if size == 150 else 16)[0]
+            switch = struct.unpack_from(">H", rec, 2 if size == 150 else 10)[0]
+            assert mask == S.SORIN_BIT, f"{spec['name']} mask {mask:#x}"
+            assert bool(switch) == (spec.get("pool") is not None), f"{spec['name']} pool switch"
+            assert not (switch and "min_tier" in spec), f"{spec['name']}: tier gear in a pool"
+
+    model = ItemModel.from_install(GAME_BASE, USER_DLC)
+    vanilla = ItemModel.from_tables(
+        list((VB_BASE / "player").glob("*.dat")) + list(VB_DLC.glob("*/data/item/*.dat")))
+    assert not any(model.usable(k, c) for k in SORIN_KEYS for c in CHAR_IDS)
+    assert all(model.usable(k, SORIN_ID) for k in SORIN_KEYS)
+    # He never gets another character's weapon or skill.
+    others = [k for k in model.raw_mask if model.usable(k, SORIN_ID) and k not in SORIN_KEYS]
+    assert {k[0] for k in others if k != (3, sorin_gear.BARE_KNUCKLES)} == {4, 13}, "Sorin can use another character's weapon or skill"
+
+    seen = {m: set() for m in range(4)}
+    best = {}
+    compared = 0
+    worst_sum = 0
+    from gen_loot_catalog import stage_files
+    for path, _stem, chapter, mode in stage_files():
+        for c in SsdFile.load(path).chests():
+            _, _, pa, pb = c.get_chest_header()
+            drops = c.get_chest_drops()
+            rest = [d for d in drops if (d.item_type, d.item_id) not in SORIN_KEYS]
+            for cid in CHAR_IDS:
+                # Same roll whether his entries and pool items exist or not.
+                roll = model.roll(drops, pa, pb, cid)
+                assert roll == model.roll(rest, pa, pb, cid)
+                assert not SORIN_KEYS & set(roll)
+                assert model.pool_items(pa, pb, cid) == [
+                    k for k in model.pool_items(pa, pb, cid) if k not in SORIN_KEYS]
+                if mode < 2:
+                    assert roll == vanilla.roll(drops, pa, pb, cid), f"{path.name}: char {cid} changed"
+                compared += 1
+            mine = model.roll(drops, pa, pb, SORIN_ID)
+            listed = sum(d.weight for d in drops if model.usable((d.item_type, d.item_id), SORIN_ID))
+            assert listed <= 1000, f"{path.name}: Sorin's list sums to {listed}"
+            if SORIN_KEYS & {(d.item_type, d.item_id) for d in drops}:
+                worst_sum = max(worst_sum, listed)  # a boss chest his +1 / +2 gear is in
+                assert listed <= 920, f"{path.name}: Sorin's list sums to {listed}"
+            for k in SORIN_KEYS & set(mine):
+                seen[mode].add(k)
+                if mine[k][0] > best.get(k, (0,))[0]:
+                    best[k] = (mine[k][0], chapter, mode)
+    tier = S.tier_gear()
+    base_line = {(t, s["id"]) for t, lst in ((3, S.SORIN_WEAPONS), (4, S.SORIN_GUARDS))
+                 for s in lst if s.get("pool") is not None}
+    for mode in range(4):
+        want = {k for k, t in tier.items() if t <= mode - 1}
+        got = seen[mode] & set(tier)
+        assert got == want, f"mode {mode}: Sorin tier gear {sorted(got ^ want)}"
+        # Normal's chapters 1-6 only reach the low pools: the first two swords must be there.
+        missing = (base_line if mode else {(3, 166), (3, 167)}) - seen[mode]
+        assert not missing, f"mode {mode}: Sorin cannot find {sorted(missing)}"
+    lowest = min(best.items(), key=lambda kv: kv[1][0])
+    print(f"[PASS] Sorin: {len(S.SORIN_WEAPONS)} swords + {len(S.SORIN_GUARDS)} armour pieces, text in "
+          f"{len(LANGS)} languages; {compared} rolls of the other characters unchanged by them; base line "
+          f"obtainable from Hard on (first two swords on Normal), +1/+2 on Hard+/Legend only (his boss list sums to {worst_sum} at most; "
+          f"rarest item {lowest[0]} {lowest[1][0] / 10:.1f}% at its best chest).")
 
 
 def verify_enemies():
@@ -609,6 +710,7 @@ if __name__ == "__main__":
     else:
         verify_characters_vanilla()
     verify_stages()
+    verify_sorin()
     verify_enemies()
     verify_rando()
     if TARGET == "stable":

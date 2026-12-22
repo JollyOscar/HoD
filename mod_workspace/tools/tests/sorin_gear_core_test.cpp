@@ -1,0 +1,43 @@
+// g++ -std=c++20 -I mod_workspace/recomp_build/pkg/src/src mod_workspace/tools/tests/sorin_gear_core_test.cpp
+#include "sorin_gear_core.h"
+
+#include <cstdio>
+
+using namespace harmony::sorin;
+
+static int failures = 0;
+#define CHECK(x) do { if (!(x)) { std::printf("FAIL line %d: %s\n", __LINE__, #x); ++failures; } } while (0)
+
+static bool Can(uint32_t gid, uint32_t mask) {
+  return CanUse(gid, [&](uint32_t cid) { return ((mask >> (cid - 1u)) & 1u) != 0u; });
+}
+
+int main() {
+  CHECK(Can(51 + 165, 0x800));    // his swords
+  CHECK(Can(51 + 174, 0x800));
+  CHECK(Can(51 + 121, 0x023));    // Bare Knuckles: an empty hand
+  CHECK(!Can(51 + 19, 0x802));    // Badelaire
+  CHECK(!Can(51 + 149, 0x802));   // Badelaire +1
+  CHECK(!Can(51 + 6, 0x003));     // Muramasa
+  CHECK(Can(551 + 282, 0x800));   // his coat
+  CHECK(Can(551 + 161, 0x7FF));   // Cloth Tunic (everyone)
+  CHECK(Can(551 + 163, 0x63F));   // Leather Plate, his starting armour
+  CHECK(!Can(551 + 142, 0x61C));  // Chain Mail (no Alucard)
+  CHECK(!Can(551 + 134, 0x003));  // Dracula's Tunic (no Jonathan)
+  CHECK(!Can(551 + 0, 0x1E0));    // women's gear
+  CHECK(!Can(1551, 0x61C));       // subweapon
+  CHECK(!Can(1674, 0x001));       // soul
+  CHECK(Can(7321, 0xFFF));        // no mask test in the game: its own answer stands
+  CHECK(&TraitsForWeapon(0) == &kDrawTraits[0]);
+  CHECK(&TraitsForWeapon(165) == &kDrawTraits[0]);
+  CHECK(&TraitsForWeapon(174) == &kDrawTraits[9]);
+  CHECK(&TraitsForWeapon(175) == &kDrawTraits[0]);
+  for (const auto& t : kDrawTraits) {
+    CHECK(t.power_pct >= 90 && t.power_pct <= 125);
+    CHECK(t.charge_pct >= 80 && t.charge_pct <= 130);
+    CHECK(t.reach_pct >= 100 && t.reach_pct <= 135);
+    CHECK(t.perfect_mp >= 0 && t.perfect_mp <= 10);
+  }
+  std::printf(failures ? "%d FAILED\n" : "sorin_gear_core_test: all passed\n", failures);
+  return failures != 0;
+}
