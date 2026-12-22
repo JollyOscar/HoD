@@ -1,6 +1,7 @@
 // Offline test of Sorin's move rules:
 //   g++ -std=c++20 -I mod_workspace/recomp_build/pkg/src/src mod_workspace/tools/tests/sorin_moves_core_test.cpp
 #include <cstdio>
+#include <cstdlib>
 
 #include "sorin_moves_core.h"
 
@@ -49,6 +50,20 @@ int main() {
   DrawCharge idle;
   CHECK(idle.Step(false, true, 0.1f, {}, false) == DrawResult::kNone);  // held without a press: nothing
   CHECK(!idle.charging);
+
+  // Every sword's colours can be told apart from every other's.
+  const auto apart = [](Rgb a, Rgb b) { return std::abs(a.r - b.r) + std::abs(a.g - b.g) + std::abs(a.b - b.b); };
+  for (int i = 0; i < kSwords; ++i) {
+    for (int j = 0; j < i; ++j) {
+      CHECK(apart(kLooks[i].edge, kLooks[j].edge) + apart(kLooks[i].mid, kLooks[j].mid) >= 150);
+    }
+  }
+
+  for (int look = 0; look < 64; ++look) {
+    for (int extra = 0; extra < 4; ++extra) {
+      CHECK(PackedLook(PackLook(look, extra)) == look && PackedExtra(PackLook(look, extra)) == extra);
+    }
+  }
 
   Focus f;
   CHECK(!f.Awaken());
