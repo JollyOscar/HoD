@@ -2249,10 +2249,10 @@ PITY_CAP = 25
 def pity_ping_steps(i: int, role: str, args: argparse.Namespace) -> list[dict]:
     """One Ch1 Hard run for both v3.1 features. Map pings: the host pings, then the guest; each
     bot logs the pings it shows. Pity: both bots set their dry streak to cap - 1 and open the boss
-    chest together (its list has a 4-star+ item for every character, e.g. Tough Ring), so the
-    first roll must give a 4-star+ item, by luck or by pity. --chapter N picks another stage:
-    Ch1 always runs on Hard (its Normal boss chest has a 4-star+ item only for Soma); other
-    chapters follow --hard (Ch7 Normal's boss chest has 4-star+ items for every character)."""
+    chest together, so the first roll must give a 5-star item, by luck or by pity. Pity needs a
+    chest with a 5-star item for both characters: use --chapter 7 --hard (Winged Boots, Royal Crown,
+    Miser Ring for everyone). Ch1 always runs on Hard, where only the whip users have one (Spiked
+    Mail); Normal has almost none."""
     steps = into_room(role, args.bots)
     chapter = args.chapter
     hard = True if chapter == 1 else args.hard
@@ -2318,7 +2318,7 @@ def pity_ping_check(logs: dict[str, str], args: argparse.Namespace) -> list[tupl
             ok = cand > 0 and before == PITY_CAP - 1 and after_d == 0 and (converted or "(rare)" in rest)
             results.append((ok, f"{name}: first boss chest roll {rolled} ({m.group(2)}): {cand} rare "
                                 f"candidate(s), dry {before} -> {after_d}{rest}; want dry {PITY_CAP - 1} -> 0 "
-                                f"with a 4-star+ item"))
+                                f"with a 5-star item"))
             if converted:
                 want_gid = re.search(r"converted to (\d+)", rest).group(1)
                 grants = items_after_presses(text)
@@ -3840,9 +3840,9 @@ SCENARIOS = {
         mod_settings={"god_mode": True, "selected_tier": 0, "free_play_unlock_all": True},
         extras_settings={"palettes_sync_enabled": True}, palettes=palette_tables),
     "pity_ping": Scenario(
-        "pity_ping", "v3.1: 2 bots in Ch1 Hard (or --chapter 7 on Normal) ping each other (checks every bot shows both pings), "
+        "pity_ping", "v3.1: 2 bots in Ch1 Hard (use --chapter 7 --hard for pity) ping each other (checks every bot shows both pings), "
                      "then open the boss chest with their pity streak at cap - 1 (Strong); checks the "
-                     "first roll gives a 4-star+ item and a converted item really reaches the player",
+                     "first roll gives a 5-star item and a converted item really reaches the player",
         2, pity_ping_steps, pity_ping_check,
         mod_settings={"god_mode": True, "boss_chest_sync_mode": 1, "selected_tier": 0,
                       "free_play_unlock_all": True, "pity_mode": PITY_MODE},

@@ -4,15 +4,16 @@
 // What counts:
 //   * A chest roll is "eligible" when its runtime list (the chest's own listed drops plus the
 //     pool the game adds for the opener's character, see docs/HOD_MECHANICS_AND_TECH.md) holds
-//     at least one rare candidate: an item of 4 stars or more (game rarity, as in the loot
+//     at least one rare candidate: an item of 5 stars or more (game rarity, as in the loot
 //     catalog / Loot viewer), not gold or a consumable, that this player owns fewer than 9 of.
 //   * Every eligible roll that gives something else adds 1 to the player's dry streak; a rare
-//     candidate resets it to 0. Ineligible rolls (food-and-gold chests, Water of Life) don't
-//     count either way.
+//     candidate resets it to 0. A 4-star item is a dry roll like any other. Ineligible rolls
+//     (chests with no 5-star item for this character: nearly all of Normal, all but the boss
+//     chest on most of Hard) don't count either way.
 // What it does:
 //   * From `soft_start` dry rolls on, a dry result is turned into a rare candidate with a chance
 //     that rises in a straight line, reaching 100% at `hard_cap` dry rolls. So a player never
-//     goes more than `hard_cap` eligible rolls without a 4-star+ item.
+//     goes more than `hard_cap` eligible rolls without a 5-star item.
 //   * The replacement is picked among the chest's own rare candidates with the odds the chest
 //     already gives them (listed weight, or the even pool share), preferring items the player
 //     owns none of. Nothing outside the chest's list can ever drop.
@@ -28,7 +29,7 @@ namespace harmony::pity {
 // 0 = Off (vanilla), 1 = Gentle, 2 = Strong.
 constexpr int kModeCount = 3;
 constexpr int kDefaultMode = 1;
-constexpr int kRareMinStars = 4;
+constexpr int kRareMinStars = 5;
 constexpr int kMaxOwned = 9;
 
 struct Params {

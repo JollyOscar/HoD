@@ -1,4 +1,4 @@
-// Rare-drop pity protection (v3.1): a long dry streak of chest rolls without a 4-star+ item
+// Rare-drop pity protection (v3.1): a long dry streak of chest rolls without a 5-star item
 // eventually pays out. Rules and numbers: pity_core.h. Host-synced mode (ModSettings::pity_mode,
 // F6 > Expansion > Loot & Economy); each player's own streak per character is local and kept in
 // <user_data>/mod_pity.toml. Every client rolls chests for its own player only, so the streak
