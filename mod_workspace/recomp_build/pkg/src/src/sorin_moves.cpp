@@ -1317,11 +1317,11 @@ void Draw(ImGuiIO& io) {
     }
   }
 
-  const auto aura = [&](uint32_t who, float x, float y, bool on) {
+  const auto aura = [&](uint32_t who, float x, float y, bool on, int sword) {
     if (!on && !s.auras.contains(who)) return;
     Aura& a = s.auras[who];
     a.Step(x, y, on, io.DeltaTime);
-    DrawAura(dl, v, a);
+    DrawAura(dl, v, a, LookOf(sword));
     if (!on && a.level <= 0.0f) s.auras.erase(who);
   };
   for (const auto& [vip, r] : s.remotes) {
@@ -1343,7 +1343,7 @@ void Draw(ImGuiIO& io) {
         y = b.first.y;
       }
     }
-    aura(vip, x, y, fresh && r.awake);
+    aura(vip, x, y, fresh && r.awake, r.sword);
     if (fresh) DrawLasting(dl, v, x, y, r.blades, r.blade_age + age(r.at), r.awake, now_s, r.sword);
   }
 
@@ -1351,7 +1351,7 @@ void Draw(ImGuiIO& io) {
     s.auras.erase(0u);
     return;
   }
-  aura(0u, s.cx, s.cy, s.awake);
+  aura(0u, s.cx, s.cy, s.awake, s.sword);
   DrawLasting(dl, v, s.cx, s.cy, s.blades, s.blade_age, s.awake, now_s, s.sword);
   const float k = v.Scale();
   // Focus pips under his feet, the charge as a line that fills above them.

@@ -56,12 +56,12 @@ inline void Crescent(ImDrawList* dl, ImVec2 a, ImVec2 b, float bow, float w, ImU
   dl->Flags = flags;
 }
 
-// A cut: soft glow, coloured body, white-hot edge. Its outer edge bulges by bow + w.
+// A cut: soft glow, coloured body, thin white-hot edge (a wide one makes every sword look white). Its outer edge bulges by bow + w.
 inline void Cut(ImDrawList* dl, ImVec2 a, ImVec2 b, float bow, float w, const SwordLook& l, float alpha) {
   Crescent(dl, a, b, bow - w * 0.5f, w * 1.5f, Col(l.edge, 0.22f * alpha));
   Crescent(dl, a, b, bow, w, Col(l.edge, 0.7f * alpha));
   Crescent(dl, a, b, bow + w * 0.35f, w * 0.65f, Col(l.mid, 0.85f * alpha));
-  Crescent(dl, a, b, bow + w * 0.65f, w * 0.35f, Col(l.core, alpha));
+  Crescent(dl, a, b, bow + w * 0.75f, w * 0.25f, Col(l.core, alpha));
 }
 
 inline void Blade(ImDrawList* dl, ImVec2 c, float ang, float len, float a, const SwordLook& l) {
@@ -322,11 +322,11 @@ inline void DrawFx(ImDrawList* dl, const View& v, const FxItem& f) {
 }
 
 // Orbiting blades and the awakened aura.
-constexpr Rgb kAuraEdge{128, 196, 255}, kAuraMid{168, 216, 255}, kAuraCore{232, 247, 255};  // pale blue, whatever the sword
+constexpr Rgb kAuraEdge{128, 196, 255}, kAuraMid{168, 216, 255}, kAuraCore{232, 247, 255};
 
-// The awakened aura (Aura in sorin_moves_core.h). It is drawn over him, so it is thin in the
-// middle and bright along its edge.
-inline void DrawAura(ImDrawList* dl, const View& v, const Aura& a) {
+// The awakened aura (Aura in sorin_moves_core.h): a pale blue flame whose licks and sparks take the
+// sword's colour. It is drawn over him, so it is thin in the middle and bright along its edge.
+inline void DrawAura(ImDrawList* dl, const View& v, const Aura& a, const SwordLook& l) {
   if (a.level <= 0.0f) return;
   const float k = v.Scale(), lv = a.level, breathe = 0.88f + 0.12f * std::sin(a.time * 4.2f);
   constexpr int kRows = 30, kCols = 7;
@@ -370,7 +370,7 @@ inline void DrawAura(ImDrawList* dl, const View& v, const Aura& a) {
       const float e = a.Half(std::min(t, 1.0f), side) + out * std::sin(u * 2.4f), w = 3.4f * (1.0f - u) * std::min(1.0f, u * 3.0f + 0.3f);
       const ImVec2 in(v.X(x + side * (e - w)), v.Y(y)), ou(v.X(x + side * (e + w)), v.Y(y));
       if (q) {
-        const ImU32 c = Col(i % 3 ? kAuraMid : kAuraCore, 0.85f * al * (1.0f - u * 0.7f));
+        const ImU32 c = Col(i % 3 ? l.mid : kAuraCore, 0.85f * al * (1.0f - u * 0.7f));
         dl->AddTriangleFilled(last_in, last_out, ou, c);
         dl->AddTriangleFilled(last_in, ou, in, c);
       }
@@ -384,7 +384,7 @@ inline void DrawAura(ImDrawList* dl, const View& v, const Aura& a) {
     float x, y;
     a.At(ph, &x, &y);
     x += std::sin(n * 2.4f + a.time * 2.0f) * (24.0f - 12.0f * ph);
-    dl->AddCircleFilled(ImVec2(v.X(x), v.Y(y - 14.0f * ph)), (2.2f - 1.6f * ph) * k, Col(i % 2 ? kAuraCore : kAuraMid, lv * (1 - ph)));
+    dl->AddCircleFilled(ImVec2(v.X(x), v.Y(y - 14.0f * ph)), (2.2f - 1.6f * ph) * k, Col(i % 2 ? kAuraCore : l.mid, lv * (1 - ph)));
   }
 }
 
@@ -393,7 +393,7 @@ inline void DrawLasting(ImDrawList* dl, const View& v, float x, float y, bool bl
   const float k = v.Scale();
   const SwordLook& l = LookOf(sword);
   if (awake) {
-    dl->AddEllipse(ImVec2(v.X(x), v.Y(y + 26)), ImVec2((26 + 2 * std::sin(now_s * 5)) * k, 5 * k), Col(kAuraMid, 0.35f), 0.0f,
+    dl->AddEllipse(ImVec2(v.X(x), v.Y(y + 26)), ImVec2((26 + 2 * std::sin(now_s * 5)) * k, 5 * k), Col(l.mid, 0.45f), 0.0f,
                    32, 1.5f * k);
   }
   if (!blades) return;

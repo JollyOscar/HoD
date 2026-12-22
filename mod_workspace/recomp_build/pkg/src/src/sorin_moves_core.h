@@ -168,21 +168,21 @@ struct SwordLook {
 };
 inline constexpr int kSwords = 15;
 inline constexpr SwordLook kLooks[kSwords] = {
-    {{112, 106, 100}, {176, 166, 150}, {232, 226, 214}, Spark::kSteel, 0.9f},   // Threadbare Edge
-    {{120, 132, 142}, {182, 194, 202}, {236, 243, 245}, Spark::kAsh, 1.0f},     // Ashen Reed
-    {{112, 62, 164}, {182, 124, 226}, {242, 226, 255}, Spark::kPetal, 1.0f},    // Widow's Hour
-    {{52, 114, 182}, {116, 190, 232}, {234, 250, 255}, Spark::kFrost, 1.0f},    // Cold Courtesy
-    {{172, 34, 44}, {238, 92, 72}, {255, 228, 214}, Spark::kEmber, 1.05f},      // Last Argument
-    {{44, 140, 96}, {226, 200, 112}, {255, 252, 230}, Spark::kLeaf, 1.1f},      // Valcrest Unbowed
-    {{60, 98, 224}, {140, 214, 255}, {255, 255, 255}, Spark::kFrost, 1.15f},    // Cold Courtesy +1
-    {{206, 28, 30}, {255, 132, 66}, {255, 244, 214}, Spark::kEmber, 1.2f},      // Last Argument +1
-    {{40, 176, 110}, {250, 222, 120}, {255, 255, 240}, Spark::kLeaf, 1.2f},     // Valcrest Unbowed +1
-    {{236, 150, 40}, {255, 236, 150}, {255, 255, 255}, Spark::kLeaf, 1.3f},     // Valcrest Unbowed +2
-    {{58, 132, 150}, {150, 226, 228}, {240, 255, 255}, Spark::kFrost, 1.1f},    // Murasame
-    {{150, 104, 30}, {246, 196, 84}, {255, 248, 214}, Spark::kEmber, 1.1f},     // Onimaru
-    {{128, 40, 24}, {214, 120, 72}, {250, 232, 214}, Spark::kEmber, 1.15f},     // Dojigiri
-    {{70, 110, 40}, {190, 240, 90}, {252, 255, 220}, Spark::kLeaf, 1.15f},      // Kusanagi
-    {{34, 26, 110}, {112, 104, 236}, {236, 232, 255}, Spark::kSteel, 1.3f},     // Starless Meridian
+    {{112, 80, 58}, {178, 146, 116}, {236, 224, 206}, Spark::kSteel, 0.9f},     // Threadbare Edge
+    {{112, 126, 140}, {188, 202, 214}, {240, 246, 250}, Spark::kAsh, 1.0f},     // Ashen Reed
+    {{116, 40, 176}, {190, 104, 240}, {246, 222, 255}, Spark::kPetal, 1.0f},    // Widow's Hour
+    {{36, 132, 206}, {124, 210, 248}, {232, 250, 255}, Spark::kFrost, 1.0f},    // Cold Courtesy
+    {{170, 14, 44}, {238, 52, 74}, {255, 206, 206}, Spark::kEmber, 1.05f},      // Last Argument
+    {{18, 124, 72}, {70, 206, 128}, {226, 255, 226}, Spark::kLeaf, 1.1f},       // Valcrest Unbowed
+    {{26, 66, 232}, {78, 142, 255}, {222, 236, 255}, Spark::kFrost, 1.15f},     // Cold Courtesy +1
+    {{216, 52, 8}, {255, 140, 30}, {255, 240, 196}, Spark::kEmber, 1.2f},       // Last Argument +1
+    {{24, 164, 92}, {232, 226, 96}, {255, 255, 228}, Spark::kLeaf, 1.2f},       // Valcrest Unbowed +1
+    {{240, 146, 16}, {255, 214, 64}, {255, 252, 226}, Spark::kLeaf, 1.3f},      // Valcrest Unbowed +2
+    {{0, 124, 130}, {52, 220, 208}, {222, 255, 250}, Spark::kFrost, 1.1f},      // Murasame
+    {{190, 162, 96}, {255, 240, 194}, {255, 255, 250}, Spark::kEmber, 1.1f},    // Onimaru
+    {{112, 48, 22}, {196, 112, 66}, {250, 222, 196}, Spark::kEmber, 1.15f},     // Dojigiri
+    {{112, 140, 0}, {214, 255, 40}, {250, 255, 206}, Spark::kLeaf, 1.15f},      // Kusanagi
+    {{34, 18, 132}, {92, 72, 232}, {222, 214, 255}, Spark::kSteel, 1.3f},       // Starless Meridian
 };
 inline constexpr const SwordLook& LookOf(int sword) {
   return kLooks[sword >= 0 && sword < kSwords ? sword : 0];
