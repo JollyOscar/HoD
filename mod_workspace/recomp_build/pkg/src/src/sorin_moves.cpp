@@ -147,6 +147,7 @@ struct SorinPacket {
 struct Local {
   uint32_t player = 0;
   float x = 0, y = 0;
+  float dt = 1.0f / 60.0f;  // the last step's game time
   DrawCharge draw;
   Focus focus;
   std::vector<Hit> hits;
@@ -646,6 +647,7 @@ void AfterPlayerStep(PPCContext& ctx, uint8_t* base, uint32_t player, uint32_t d
   }
   L.x = cx;
   L.y = cy;
+  L.dt = dt;
   StepPose(player, dll, dt);
   const uint32_t state = U32(dll + kStateOff);
   const bool grounded = U32(dll + kGroundOff) == 1u;
@@ -855,12 +857,7 @@ void AfterPlayerStep(PPCContext& ctx, uint8_t* base, uint32_t player, uint32_t d
 void AfterHitboxes(PPCContext& ctx, uint8_t* base, uint32_t player) {
   if (!player || player != L.player || (L.hits.empty() && !L.blades)) return;
   if (!IsSorin(player) || !IsLocal(player)) return;
-  // The step time isn't an argument here: measure it, so boxes live equally long at any FPS.
-  static Clock::time_point s_last{};
-  const auto now = Clock::now();
-  const float dt = std::clamp(std::chrono::duration<float>(now - s_last).count(), 0.001f, 0.05f);
-  s_last = now;
-
+  const float dt = L.dt;
   const Weapon w = ReadWeapon(ctx, base, player);
   int boxes = 0;
   for (auto& h : L.hits) {
@@ -1020,8 +1017,10 @@ void DrawFx(ImDrawList* dl, const View& v, const FxItem& f, float age) {
     case Fx::kDraw:
     case Fx::kPerfect: {
       const float d = static_cast<float>(f.dir), h = (f.kind == Fx::kPerfect ? 62.0f : 45.0f) * k;
-      const ImVec2 top(p.x - d * 10 * k, p.y - h), low(p.x + d * 10 * k, p.y + h * 0.7f);
-      const float bow = -d * std::fabs(q.x - p.x) * (0.75f + 0.25f * t);
+      // His sprite swings the sword; this is the edge of the cut flying on to its full reach.
+      const float reach = std::fabs(q.x - p.x), back = p.x + d * reach * (0.45f + 0.2f * t);
+      const ImVec2 top(back - d * 8 * k, p.y - h), low(back + d * 8 * k, p.y + h * 0.7f);
+      const float bow = -d * reach * 0.35f;
       Crescent(dl, top, low, bow, d * 26 * k * a, Green(0.55f * a));
       Crescent(dl, top, low, bow, d * 10 * k * a, White(0.9f * a));
       if (f.kind == Fx::kPerfect) {
@@ -1047,7 +1046,13 @@ void DrawFx(ImDrawList* dl, const View& v, const FxItem& f, float age) {
       break;
     }
     case Fx::kDash:
-      dl->AddLine(p, q, Green(0.45f * a), 26 * k * (1.0f - t));
+      for (int i = -1; i <= 1; ++i) {  // three streaks, thin at both ends
+        const float y = static_cast<float>(i) * 13 * k, w = (i ? 5.0f : 9.0f) * k * (1.0f - t);
+        const float in = i ? (q.x - p.x) * 0.12f : 0.0f;
+        const ImVec2 from(p.x + in, p.y + y), to(q.x - in * 0.5f, q.y + y);
+        Crescent(dl, from, to, 0.0f, w, Green(0.6f * a));
+        Crescent(dl, from, to, 0.0f, -w * 0.5f, Gold(0.5f * a));
+      }
       if (age >= kTune.dash_delay) {
         dl->AddLine(ImVec2(p.x, p.y - 16 * k), ImVec2(q.x, q.y + 10 * k), White(a), 3 * k);
         dl->AddLine(ImVec2(p.x, p.y + 14 * k), ImVec2(q.x, q.y - 12 * k), Gold(a), 2 * k);

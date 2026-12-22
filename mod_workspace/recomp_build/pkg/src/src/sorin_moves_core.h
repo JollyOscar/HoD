@@ -187,7 +187,7 @@ inline float TargetScore(float dx, float dy, int dir) {
 inline void BladePos(float cx, float cy, float age, int i, float* x, float* y) {
   const float a = age * kTune.blade_spin + 6.2831853f * static_cast<float>(i) / kBlades;
   *x = cx + std::cos(a) * kTune.blade_radius;
-  *y = cy + std::sin(a) * kTune.blade_radius * 0.75f;
+  *y = cy + std::sin(a) * kTune.blade_radius * 0.6f;
 }
 
 // His own sprite animations (p_sorin.opd, tools/build_sorin_art.py); 0..103 are the base game's.
