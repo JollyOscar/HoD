@@ -506,7 +506,7 @@ def replace_palette_tables(text: str, tables: str) -> str:
 
 def prepare_bot(bot: Bot, exe: Path, mod_settings: dict, extras_settings: dict,
                 server_port: int = SERVER_PORT, lobby_port_base: int = LOBBY_PORT_BASE,
-                palette_tables: str | None = None) -> None:
+                palette_tables: str | None = None, keep_save: bool = False) -> None:
     src_game, src_ud = SANDBOX / "game", SANDBOX / "user_data"
     must_be_bot_path(bot.dir).mkdir(parents=True, exist_ok=True)
     bot.game.mkdir(exist_ok=True)
@@ -528,6 +528,10 @@ def prepare_bot(bot: Bot, exe: Path, mod_settings: dict, extras_settings: dict,
         if item.name in ("cache", "jukebox_cache", "logs"):
             continue
         dst = ud / item.name
+        # --keep-save: go on with what this bot saved in its last run (never the sandbox's own saves)
+        if keep_save and dst.exists() and item.name != "0000000000000000" and \
+                re.fullmatch(r"[0-9A-F]{16}", item.name):
+            continue
         if item.name == "0000000000000000":
             if not dst.exists():
                 shutil.copytree(item, dst)
@@ -2674,7 +2678,7 @@ def jukebox_sync_check(logs: dict[str, str], args: argparse.Namespace) -> list[t
 
 def sorin_steps(i: int, role: str, args: argparse.Namespace) -> list[dict]:
     """Every --sorin bot picks character 12 at the main menu, then the room plays Ch1."""
-    pick = role == "host" or args.sorin == "all"
+    pick = args.sorin == "all" or (role == "host" and args.sorin == "host")
     steps = into_room(role, args.bots or 2)
     at = len(BOOT)
     steps[at:at] = [{"do": "roster", "select": 12 if pick else 0}, {"do": "wait", "ms": 1500},
@@ -2697,7 +2701,17 @@ def sorin_steps(i: int, role: str, args: argparse.Namespace) -> list[dict]:
               {"do": "release", "button": "Left"},
               {"do": "wait", "ms": 8000}, {"do": "state"},
               {"do": "log", "text": "sorin done"},
-              {"do": "sync", "name": "sorin_done", "timeout_ms": 120000}]
+              {"do": "sync", "name": "sorin_done", "timeout_ms": 120000},
+              # clear the stage: the game writes the save on the way back
+              {"do": "kill_boss"},
+              {"do": "warp_boss_chest", "dx": -10 if role == "host" else 10, "dy": -24},
+              {"do": "sync", "name": "chest"},
+              {"do": "open_boss_chest", "dx": -10 if role == "host" else 10, "tries": 6},
+              {"do": "wait_for", "state": "results", "timeout_ms": 30000, "required": False},
+              {"do": "wait", "ms": 6000},
+              {"do": "press", "button": "A", "count": 6, "gap_ms": 1500},
+              {"do": "wait", "ms": 6000}, {"do": "state"},
+              {"do": "sync", "name": "end", "timeout_ms": 60000}]
     return steps
 
 
@@ -3018,7 +3032,8 @@ def run_admitted(args: argparse.Namespace, scen: "Scenario", n: int, exe: Path, 
     for b in bots:
         settings = {**mod_settings, **scen.host_mod_settings} if b.role == "host" else mod_settings
         prepare_bot(b, exe, settings, extras_settings, server_port, lobby_base,
-                    scen.palettes(b.role, args) if scen.palettes else None)
+                    scen.palettes(b.role, args) if scen.palettes else None,
+                    keep_save=getattr(args, "keep_save", False))
         if scen.prepare:
             scen.prepare(b, args)
     if claim:
@@ -3183,8 +3198,10 @@ def main() -> int:
                        metavar="100..500",
                        help="Co-op Chest Dupe window for chest scenarios (10 ms steps, default 500)")
         p.add_argument("--rush-chapter", type=int, default=1)
-        p.add_argument("--sorin", choices=("host", "all"), default="host",
-                       help="sorin: who picks character 12")
+        p.add_argument("--sorin", choices=("host", "all", "none"), default="host",
+                       help="sorin: who picks character 12 (none: whatever the save holds)")
+        p.add_argument("--keep-save", action="store_true",
+                       help="bots keep the profile and save of their last run instead of a fresh sandbox copy")
         p.add_argument("--pal-slot", type=int, choices=range(-1, 8), default=-1,
                        help="palette_sync: pin the guests' green palette to this outfit colour (0..7, -1 = worn)")
         p.add_argument("--pal-skin", choices=["", "yuki"], default="",
