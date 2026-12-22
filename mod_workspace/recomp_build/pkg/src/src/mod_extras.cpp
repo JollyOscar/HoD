@@ -4,7 +4,7 @@
 //   #1  In-Game Drop Table Viewer + Live Co-op Loot Feed (P2P port 47662)
 //   #3  Per-Character Loadout Presets (SaveManager 15-slot + slot 14 count, TOML persisted)
 //   #5  Custom Character Color Palettes (NtReadFile .COL live patching + P2P port 47662)
-//   #9  Skeleton Self-Revive / Death Rework (sub_82223E70 kill hook + timer + Bonus Water of Life)
+//   #9  Skeleton Self-Revive / Death Rework (sub_82223E70 kill hook + timer)
 //   #13 11-Boss Rush Gauntlet & Boss Practice Warp (verified 11-boss coords + stage_flow chaining)
 
 #include "mod_extras.h"
@@ -883,11 +883,9 @@ struct ExtrasState {
   bool was_skeleton_prev = false;
   int skeleton_kills = 0;
   float skeleton_elapsed_sec = 0.0f;
-  int bonus_wol_granted_this_stage = 0;
   Clock::time_point last_revive_trigger{};
   Clock::time_point boss_down_at{};
   float test_hp_delta = 0.0f;  // test bed only: HP change to apply on the game thread  // boss went down: revive a skeleton local player
-  uint32_t last_local_player_ptr = 0u;
 
   // #13 Boss Practice Warp & 11-Boss Rush
   bool pending_warp = false;
@@ -3310,35 +3308,7 @@ void OnLocalPlayerTick(PPCContext& ctx, uint8_t* base, uint32_t game_player, uin
     harmony::teammates::SetLocalState(LoadGuestFloat(gp_pos + 0u), LoadGuestFloat(gp_pos + 4u), in_skl);
   }
 
-  // 2. Bonus Water of Life charges (when alive, replenish game_player+2684 up to Host's N charges)
-  const int bonus_wol = harmony::mod_tiers::EffectiveBonusWaterOfLife();
-  bool granted_wol_toast = false;
-  int wol_remaining = 0;
-  if (!in_skl && bonus_wol > 0 && harmony::stage_flow::IsInStage()) {
-    if (auto* wol_p = mem->TranslateVirtual<uint8_t*>(game_player + 2684u)) {
-      const uint32_t cur_wol = rex::memory::load_and_swap<uint32_t>(wol_p);
-      if (cur_wol == 0u) {
-        std::lock_guard lock(E().mutex);
-        if (E().last_local_player_ptr != game_player) {
-          E().last_local_player_ptr = game_player;
-          E().bonus_wol_granted_this_stage = 0;
-        }
-        if (E().bonus_wol_granted_this_stage < bonus_wol) {
-          rex::memory::store_and_swap<uint32_t>(wol_p, 1u);
-          E().bonus_wol_granted_this_stage++;
-          wol_remaining = bonus_wol - E().bonus_wol_granted_this_stage;
-          granted_wol_toast = true;
-        }
-      }
-    }
-  }
-  if (granted_wol_toast) {
-    harmony::notice::Post("Bonus Water of Life active! (" + std::to_string(wol_remaining) +
-                              " reserve left this stage)",
-                          3.5);
-  }
-
-  // 3. Skeleton Self-Revive state machine & Boss Rush death counter
+  // 2. Skeleton Self-Revive state machine & Boss Rush death counter
   const int skl_mode = harmony::mod_tiers::EffectiveSkeletonReviveMode();
   const int target_kills = harmony::mod_tiers::EffectiveSkeletonReviveKills();
   const int target_secs = harmony::mod_tiers::EffectiveSkeletonReviveSeconds();
@@ -4266,7 +4236,6 @@ void OnStageLifecycleEvent(int event_type, int chapter, bool /*is_hard*/, int en
       E().was_skeleton_prev = false;
       E().skeleton_kills = 0;
       E().skeleton_elapsed_sec = 0.0f;
-      E().bonus_wol_granted_this_stage = 0;
       harmony::endless::OnStageStarted();
       if (E().rush.active && !E().rush.finished && !E().rush.is_remote_mirror) {
         if (chapter >= 1 && chapter <= 11) {

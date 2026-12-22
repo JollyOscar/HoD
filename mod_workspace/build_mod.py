@@ -724,14 +724,13 @@ Open **F6 → Expansion** anytime (or press **F8** to toggle the HUD badge) to c
   - **Soma Mob Soul Boost (`+0..+3`, default `Off`):** Virtual Soul Eater Ring stacks on enemy kills (stacks on top of the mod's 5–10% base mob soul rates).
 - **Combat & Mobility QoL (Host):**
   - **Bonus MP Recovery (`+0..+5` tiers, default `Off`):** Optional MP recovery boost for all 11 characters (`+1` = Sage Ring, `+2` = Chaos Ring, `+3` = Bishamon Raiment).
-  - **Bonus Move Speed (`+0%..+35%`, default `Off`):** Smooth movement boost for all 11 characters (stacks with boots up to `+85%` cap).
   - **Dive kicks (always on):** Charlotte and Yoko get a dive kick (`Down + Jump` after a double jump), straight down or diagonal, with enemy/teammate bounce combos, Corner Boosts and the Acceleration Glitch. Not a setting.
 - **Tech & Glitch Consistency (Host):**
   - **Co-op Chest Dupe (`Off / Dupe [Default]`, window 100-500 ms, default 500):** Every chest colour except the boss chest. When several players open the same chest (RT / R2) within the window (F6: Chest Dupe Window, plus 0.4 s for ping), everyone gets one drop per player who opened it in time. A blue chest only drops for the players who opened it in time (online every blue chest gives Water of Life). Blue chests are never shared with the whole party.
   - **Co-op Boss Chest Sync (`Off / Classic 500ms [Default] / Generous 1000ms`):** Same rule for the boss (gold) chest: the whole party gets one drop per player who opened it in time.
   - **High-FPS Tech Consistency (`Off / Classic 60 FPS Feel [Default] / 30 FPS Glitch Feel`):** Keeps BDC, Ledge Cancels, Landing Cancels, Corner Boosts, Acceleration Glitch, and Jump Apex height consistent at 90/120/144/240+ FPS.
   - **Smart `F7` 30-FPS Glitch Toggle:** Toggles 30 FPS for console frame-drop skips and remembers/restores your previous FPS limit (`90/120/144/Unlocked/60`) when pressed again.
-- **Character stats are vanilla:** every character's weapons, spells, subweapons, glyphs, souls, martial arts, HP, MP and DEF are the original game's. The only character changes are the dive kicks and the faster mastery XP above. Optional host extras (Bonus MP/Move Speed, Underdog Speed, Shanoa Glyph Fluidity, Jonathan Mastery Boost) are off by default.
+- **Character stats are vanilla:** every character's weapons, spells, subweapons, glyphs, souls, martial arts, HP, MP and DEF are the original game's. The only character changes are the dive kicks and the faster mastery XP above. The optional host extra Bonus MP Recovery is off by default.
 - **Free Play Toggle:** Check **"Free Play (Unlock Hard Mode, All Chapters & All Tiers)"** to unlock Hard Mode + Chapters 1–11 immediately without modifying your save.
 
 
