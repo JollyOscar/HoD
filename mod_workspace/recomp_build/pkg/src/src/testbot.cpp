@@ -614,6 +614,13 @@ bool RunStep(size_t index, const Step& step) {
     TEST_LOG("sorin {}: {}", Arg<std::string>(a, "label", ""), harmony::sorin_moves::DescribeForTest());
     return true;
   }
+  if (act == "wear") {
+    // Shows a player (slot 0 = host) in another outfit on this PC, to look at all of them; -1 = back.
+    const int slot = static_cast<int>(ArgNum(a, "slot", 1)), outfit = static_cast<int>(ArgNum(a, "outfit", -1));
+    harmony::party_scale::TestWear(REX_KERNEL_MEMORY()->virtual_membase(), slot, outfit);
+    TEST_LOG("wear slot {} outfit {}", slot, outfit);
+    return true;
+  }
   if (act == "party_scale") {
     TEST_LOG("party_scale {}: {}", Arg<std::string>(a, "label", ""), harmony::party_scale::DescribeForTest());
     return true;

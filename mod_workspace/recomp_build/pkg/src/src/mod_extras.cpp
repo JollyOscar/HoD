@@ -73,6 +73,7 @@
 #include "map_ping.h"
 #include "teammates.h"
 #include "sorin_moves.h"
+#include "party_scale.h"
 #include "run_stats.h"
 #include "stage_flow.h"
 #include "testbot.h"
@@ -895,6 +896,7 @@ struct ExtrasState {
   // Per-character outfit colors as stored in savedata.dat on disk (re-read when the file changes),
   // so the editor knows your outfit at the title screen, before the game has loaded the save.
   std::array<int, kCharCount + 1> disk_color_slot{};  // -1 unknown
+  harmony::party_scale::Worn worn{};  // your player in the stage, as the game draws them (outfit -1 = not in one)
   std::filesystem::file_time_type disk_save_mtime{};
   Clock::time_point disk_save_checked{};
   uint16_t part_sel_mask = 0;          // shades ticked in the editor's "Part" row
@@ -997,6 +999,14 @@ void RefreshDiskColorSlotsLocked() {
   }
 }
 
+// The outfit your save picked, or the one the game gave you instead because a teammate on the same
+// character already wears it. Colours meant for your outfit follow you there; without that they
+// landed on the teammate. Caller holds E().mutex.
+int FollowWornOutfitLocked(int cid, int slot) {
+  const auto& w = E().worn;
+  return w.outfit >= 0 && w.char_id == cid && slot == ReadCharColorSlot(cid) ? w.outfit : slot;
+}
+
 // The outfit color (0..7) a palette applies to. A pinned slot wins; in a stage the game's live
 // value; otherwise the value in your savedata.dat (at the title screen the game's memory still
 // holds defaults). *how: 0 pinned, 1 live in stage, 2 from the save file, 3 unknown (Color 1).
@@ -1017,7 +1027,7 @@ int ResolvePaletteSlotLocked(const PaletteSpec& spec, int cid, int* how = nullpt
     }
   }
   if (how) *how = h;
-  return slot;
+  return FollowWornOutfitLocked(cid, slot);
 }
 
 uint64_t ItemKey(int itype, int iid) {
@@ -3054,9 +3064,9 @@ void GatherColSlotSpecsLocked(int char_id, std::array<PaletteSpec, 8>& slot_spec
   }
   const auto& local_spec = E().palettes[char_id];
   if (local_spec.theme_id > 0) {
-    const int target = (local_spec.target_slot >= 0 && local_spec.target_slot < 8)
-                           ? local_spec.target_slot
-                           : ReadCharColorSlot(char_id);
+    const int target = FollowWornOutfitLocked(char_id, (local_spec.target_slot >= 0 && local_spec.target_slot < 8)
+                                                           ? local_spec.target_slot
+                                                           : ReadCharColorSlot(char_id));
     if (target >= 0 && target < 8) {
       slot_specs[target] = local_spec;
       slot_active[target] = true;
@@ -4128,9 +4138,30 @@ void OnMainLoopTick(PPCContext& ctx, uint8_t* base) {
                              ? 0
                              : 1 + std::clamp(harmony::mod_tiers::ActiveHardTierLevel(), 0, 2);
 
+  harmony::party_scale::Worn worn{};
+  for (int slot = 0; stage_loaded && slot < 6; ++slot) {
+    const auto w = harmony::party_scale::WornBy(base, slot);
+    if (w.local) worn = w;
+    static std::array<harmony::party_scale::Worn, 6> seen{};
+    if (harmony::testbot::Active() && w.outfit >= 0 && !(w == seen[slot])) {
+      seen[slot] = w;
+      REXLOG_INFO("[test] worn slot {}: character {} outfit {} local {}", slot, w.char_id, w.outfit, w.local);
+    }
+  }
+
   {
     std::lock_guard lock(E().mutex);
     const auto now = Clock::now();
+    if (!(worn == E().worn)) {
+      E().worn = worn;
+      E().last_col_refresh = {};  // recolour now, and tell the party
+      E().last_palette_bcast = {};
+      if (worn.outfit >= 0 && worn.char_id >= 1 && worn.char_id <= kCharCount &&
+          worn.outfit != ReadCharColorSlot(worn.char_id)) {
+        REXLOG_INFO("[extras] palette: you play {} in Color {} here (your save has Color {}, a teammate wears it)",
+                    kCharNames[worn.char_id], worn.outfit + 1, ReadCharColorSlot(worn.char_id) + 1);
+      }
+    }
     if (E().pending_validate_char_id >= 1 && E().pending_validate_char_id <= kCharCount) {
       validate_cid = E().pending_validate_char_id;
       E().pending_validate_char_id = 0;
