@@ -77,6 +77,7 @@ Script steps (TOML [[step]] tables, `do = "<action>"`), see src/testbot.cpp:
   sorin [act_as focus boxes label]              Sorin's moves: give them to this bot, set focus, log counters
   probe op=start|stop [label peers]            balance harness: record every attack the player makes (peers=true: the
                                                others' attacks as this machine plays them), then log it
+  clear_chapter chapter [hard]                bot's own save, in memory: chapter beaten (6 = the shop's second stock)
   set_char char | set_equip char slot gid      bot's own save, in memory: character for the next stage / one gear slot
   gear_stats char slot gid                     in a stage: log that character's stat totals wearing only this item
   set_mastery char category first [count level]  bot's own save: own these use-levelled skills at that level
