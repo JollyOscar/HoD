@@ -545,6 +545,32 @@ bool RunStep(size_t index, const Step& step) {
     TEST_LOG("scan armed");
     return SleepMs(200);
   }
+  if (act == "enemy_hold") {
+    // on: waits (up to 6 s) until the tracked enemy stands still, then slows every enemy of this
+    // bot to 2% so it stays there. off: normal speed again.
+    if (!Arg<bool>(a, "on", true)) {
+      harmony::world::TestEnemyHold(1.0f);
+      return true;
+    }
+    const int64_t start = WallMs();
+    int64_t since = start;
+    float lx = 0, ly = 0;
+    while (WallMs() - start < 6000 && WallMs() - since < 400) {
+      float x = 0, y = 0;
+      if (harmony::world::DebugTrackedEnemyPos(&x, &y) && (std::fabs(x - lx) > 1.0f || std::fabs(y - ly) > 1.0f)) {
+        lx = x, ly = y, since = WallMs();
+      }
+      if (!SleepMs(50)) return false;
+    }
+    harmony::world::TestEnemyHold(0.02f);
+    TEST_LOG("enemy_hold at ({:.0f}, {:.0f}) after {} ms", lx, ly, WallMs() - start);
+    return true;
+  }
+  if (act == "outfit") {
+    // This bot's own copy of the save: the outfit colour (0..7) a character is played in.
+    harmony::extras::TestOutfit(static_cast<int>(ArgNum(a, "char", 1.0)), static_cast<int>(ArgNum(a, "slot", 0.0)));
+    return true;
+  }
   if (act == "roster") {
     harmony::extras::TestRoster(static_cast<int>(ArgNum(a, "select", 0.0)));
     return SleepMs(500);

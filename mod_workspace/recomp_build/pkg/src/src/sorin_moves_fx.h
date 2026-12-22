@@ -41,6 +41,9 @@ inline void Crescent(ImDrawList* dl, ImVec2 a, ImVec2 b, float bow, float w, ImU
   const float dx = b.x - a.x, dy = b.y - a.y, len = std::max(std::hypot(dx, dy), 1.0f);
   const float nx = -dy / len, ny = dx / len;
   ImVec2 p0 = a, q0 = a;
+  // Soft triangle edges would show as seams between the pieces of a see-through shape.
+  const ImDrawListFlags flags = dl->Flags;
+  dl->Flags &= ~ImDrawListFlags_AntiAliasedFill;
   for (int i = 1; i <= kSteps; ++i) {
     const float t = static_cast<float>(i) / kSteps, k = 4.0f * t * (1.0f - t);
     const ImVec2 p(a.x + dx * t + nx * (bow * k), a.y + dy * t + ny * (bow * k));
@@ -50,6 +53,7 @@ inline void Crescent(ImDrawList* dl, ImVec2 a, ImVec2 b, float bow, float w, ImU
     p0 = p;
     q0 = q;
   }
+  dl->Flags = flags;
 }
 
 // A cut: soft glow, coloured body, white-hot edge. Its outer edge bulges by bow + w.
@@ -134,6 +138,7 @@ inline void DrawDraw(ImDrawList* dl, const View& v, const FxItem& f, const Sword
   const float age = f.age, k = v.Scale(), d = static_cast<float>(f.dir), ahead = f.dir > 0 ? 0.0f : 3.1415927f;
   const float reach = std::fabs(f.x1 - f.x0), end = kTune.wave_delay + kTune.wave_time;
   const float h = perfect ? kTune.wave_perfect_half : kTune.wave_half;
+  const float mid = WaveMid(f.y0, perfect);
   const float thick = (perfect ? 16.0f : 12.0f) * k;
   // The flying edge where its damage box is (WaveAt), with two fading echoes behind it.
   for (int i = 2; i >= 0; --i) {
@@ -143,18 +148,18 @@ inline void DrawDraw(ImDrawList* dl, const View& v, const FxItem& f, const Sword
     const float root = v.X(f.x0 + d * w.back);
     const float a = (i == 0 ? 1.0f : 0.35f / static_cast<float>(i)) * (1.0f - 0.35f * w.t);
     // Crescent() bulges to the left of a -> b, so top -> bottom bulges backwards: negative = ahead.
-    Cut(dl, ImVec2(root, v.Y(f.y0 - h)), ImVec2(root, v.Y(f.y0 + h)), -d * (kTune.wave_width * k - thick), -d * thick,
+    Cut(dl, ImVec2(root, v.Y(mid - h)), ImVec2(root, v.Y(mid + h)), -d * (kTune.wave_width * k - thick), -d * thick,
         l, a);
   }
   if (age > end && age < end + 0.12f) {  // it breaks apart at its full reach
     const float a = 1.0f - (age - end) / 0.12f, root = v.X(f.x1 - d * kTune.wave_width);
-    Crescent(dl, ImVec2(root, v.Y(f.y0 - h)), ImVec2(root, v.Y(f.y0 + h)), -d * (kTune.wave_width - 3) * k,
+    Crescent(dl, ImVec2(root, v.Y(mid - h)), ImVec2(root, v.Y(mid + h)), -d * (kTune.wave_width - 3) * k,
              -d * 4 * k * a, Col(l.mid, 0.6f * a));
   }
   const float from = perfect ? kTune.wave_perfect_from : kTune.wave_from;
-  Burst(dl, v, f.x0 + d * from, f.y0, l, f.seed, perfect ? 16 : 9, age - kTune.wave_delay, ahead, 1.6f,
+  Burst(dl, v, f.x0 + d * from, mid, l, f.seed, perfect ? 16 : 9, age - kTune.wave_delay, ahead, 1.6f,
         perfect ? 520.0f : 380.0f);
-  Burst(dl, v, f.x1 - d * 8, f.y0, l, f.seed + 5000u, perfect ? 16 : 8, age - end, ahead, 2.6f, 260.0f);
+  Burst(dl, v, f.x1 - d * 8, mid, l, f.seed + 5000u, perfect ? 16 : 8, age - end, ahead, 2.6f, 260.0f);
   if (!perfect) return;
   const ImVec2 p(v.X(f.x0), v.Y(f.y0));
   const float t = std::clamp(age / 0.16f, 0.0f, 1.0f), a = 1.0f - t;

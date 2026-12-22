@@ -802,7 +802,7 @@ void AfterPlayerStep(PPCContext& ctx, uint8_t* base, uint32_t player, uint32_t d
     L.hits.push_back(h);
     h.shape = HitShape::kWave;
     h.x = cx;
-    h.y = cy;
+    h.y = WaveMid(cy, perfect);
     h.dir = dir;
     h.reach = reach;
     h.left = kTune.wave_delay + kTune.wave_time;

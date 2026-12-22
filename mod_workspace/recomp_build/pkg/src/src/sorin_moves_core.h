@@ -117,6 +117,10 @@ inline Wave WaveAt(float age, float prev, float reach, bool perfect) {
   const auto at = [&](float a) { return from + (reach - from) * way(a); };
   return {true, at(age), at(prev) - kTune.wave_width, way(age)};
 }
+// Its middle: the lower end runs along the ground he stands on.
+inline float WaveMid(float cy, bool perfect) {
+  return cy + 26.0f - (perfect ? kTune.wave_perfect_half : kTune.wave_half);
+}
 inline Rect WaveRect(const Wave& w, float x, float cy, int dir, bool perfect) {
   const float a = x + static_cast<float>(dir) * w.back, b = x + static_cast<float>(dir) * w.front;
   const float h = perfect ? kTune.wave_perfect_half : kTune.wave_half;
