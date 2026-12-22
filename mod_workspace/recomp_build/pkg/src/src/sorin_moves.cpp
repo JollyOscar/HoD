@@ -628,6 +628,31 @@ void SnapshotView() {
   S().view = v;
 }
 
+// A friend's Sorin is awakened, from the state his own PC sends.
+bool FriendAwake(uint8_t* base, uint32_t player) {
+  const int slot = harmony::party_scale::SlotOf(base, player);
+  if (slot < 0) return false;
+  const auto now = Clock::now();
+  std::lock_guard lock(S().mutex);
+  for (const auto& [vip, r] : S().remotes) {
+    if (r.slot == slot && r.awake && now - r.at < std::chrono::milliseconds(1500)) return true;
+  }
+  return false;
+}
+
+// A friend's awakened Sorin burns while he stands, as on his own PC.
+void PoseFriend(uint8_t* base, uint32_t player, uint32_t dll) {
+  Pose* pose = PoseOf(player, false);
+  if (!pose || !HasOwnAnims(player) || (pose->id != 0 && pose->id != 122)) return;
+  const bool burn = U32(dll + kStateOff) == kStateIdle && harmony::stage_flow::IsInStage() && FriendAwake(base, player);
+  if (burn) {
+    pose->Play(122);
+  } else if (pose->id == 122) {
+    pose->Stop();
+    *At(player + kAnimStartedOff) = 0;
+  }
+}
+
 void PlayRemoteSounds(PPCContext& ctx, uint8_t* base) {
   std::vector<FxItem> list;
   {
@@ -770,6 +795,7 @@ void AfterPlayerStep(PPCContext& ctx, uint8_t* base, uint32_t player, uint32_t d
   const float cx = F32(player + kCentreOff), cy = F32(player + kCentreOff + 4u);
   if (!is_local) {
     if (std::isfinite(dt) && dt > 0.0f && dt < 0.25f) StepPose(player, dll, dt);
+    PoseFriend(base, player, dll);
     WatchSwing(player, dir, ReadWeapon(ctx, base, player).sword);
     std::lock_guard lock(S().mutex);
     if (S().remote_bodies.size() > 16) S().remote_bodies.clear();
@@ -1193,16 +1219,7 @@ bool OnTakeDamage(uint32_t player, double damage) {
 uint32_t AwakenedRow(uint8_t* base, uint32_t player) {
   const uint32_t row = U16(player + kRowOff);
   if (row > 7u || U32(player + kIdOff) != kSorinId || !harmony::stage_flow::IsInStage()) return row;
-  bool awake = false;
-  if (IsLocal(player)) {
-    awake = L.player == player && L.focus.awake;
-  } else if (const int slot = harmony::party_scale::SlotOf(base, player); slot >= 0) {
-    const auto now = Clock::now();
-    std::lock_guard lock(S().mutex);
-    for (const auto& [vip, r] : S().remotes) {
-      awake |= r.slot == slot && r.awake && now - r.at < std::chrono::milliseconds(1500);
-    }
-  }
+  const bool awake = IsLocal(player) ? L.player == player && L.focus.awake : FriendAwake(base, player);
   if (!awake || harmony::extras::OutfitHasCustomColours(kSorinId, static_cast<int>(row))) return row;
   return row + 16u;
 }
