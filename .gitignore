@@ -19,9 +19,10 @@
 *.ogg
 *.flac
 *.wav
-# our own sounds, made by mod_workspace/tools/gen_card_pickup.py and gen_six_star_drop.py
+# our own sounds, made by mod_workspace/tools/gen_card_pickup.py, gen_six_star_drop.py and gen_sorin_perfect.py
 !/mod_workspace/mod_assets/card_pickup_*.wav
 !/mod_workspace/mod_assets/six_star_drop.wav
+!/mod_workspace/mod_assets/sorin_perfect.wav
 !/mod_workspace/mod_assets/sorin_shatter.wav
 __pycache__/
 *.pyc

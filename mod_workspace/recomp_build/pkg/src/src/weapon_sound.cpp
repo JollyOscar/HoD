@@ -46,6 +46,7 @@ struct Entry {
 };
 constexpr Entry kEntries[] = {
     {harmony::kYamatoWeaponId, "yamato_special.mp3"},  // Yamato
+    {kSorinPerfect, "sorin_perfect.wav"},
     {kSorinShatter, "sorin_shatter.wav"},
 };
 constexpr size_t kEntryCount = std::size(kEntries);

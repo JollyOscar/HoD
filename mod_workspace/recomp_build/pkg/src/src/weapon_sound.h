@@ -1,6 +1,7 @@
-// Own sounds for a weapon's command special (weapon_special.cpp says when they play).
+// Own sounds for a weapon's command special (weapon_special.cpp says when they play) and for Sorin's
+// perfect draw (sorin_moves.cpp; our own clip from tools/gen_sorin_perfect.py, in git).
 //
-// The clips are third-party audio: they are never in git. The owner keeps them in
+// The clips of the weapons are third-party audio: they are never in git. The owner keeps them in
 // mod_workspace/local_assets/, build_mod.py copies them to <game data>/data/hrmod/. A file of the same
 // name in user_data/hrmod/ wins. Without the file, Ready() is false and the game's own sounds play.
 #pragma once
@@ -10,6 +11,8 @@
 
 namespace harmony::weapon_sound {
 
+// Not a weapon id: the clip of Sorin's perfect draw.
+inline constexpr uint32_t kSorinPerfect = 0x10000u;
 // Clips that belong to no weapon: numbers above every weapon id.
 inline constexpr uint32_t kSorinShatter = 0x10001u;  // his dual crush (sorin_crush.cpp); ours, tools/gen_sorin_shatter.py
 

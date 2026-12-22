@@ -333,7 +333,10 @@ def build_mod(cfg: dict) -> dict:
     # 6b2. The 6-star drop chime (src/card_sound.cpp), our own too: tools/gen_six_star_drop.py.
     shutil.copyfile(Path(__file__).resolve().parent / "mod_assets" / "six_star_drop.wav", GAME_BASE / "hrmod" / "six_star_drop.wav")
 
-    # 6b3. The breaking glass of Sorin's dual crush (src/sorin_crush.cpp), our own: tools/gen_sorin_shatter.py.
+    # 6b3. Sorin's perfect draw (src/weapon_sound.cpp), our own too: tools/gen_sorin_perfect.py.
+    shutil.copyfile(Path(__file__).resolve().parent / "mod_assets" / "sorin_perfect.wav", GAME_BASE / "hrmod" / "sorin_perfect.wav")
+
+    # 6b4. The breaking glass of Sorin's dual crush (src/sorin_crush.cpp), our own: tools/gen_sorin_shatter.py.
     shutil.copyfile(Path(__file__).resolve().parent / "mod_assets" / "sorin_shatter.wav", GAME_BASE / "hrmod" / "sorin_shatter.wav")
 
     # 6c. The Yamato's special attack sound (src/weapon_sound.cpp): third-party audio too, same rules.
