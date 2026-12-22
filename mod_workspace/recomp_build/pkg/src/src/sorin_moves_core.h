@@ -72,6 +72,7 @@ struct Tuning {
   int focus_max = 5;
   int focus_awaken = 3;
   float focus_power = 0.03f;       // skill power per pip
+  float focus_perfect = 0.07f;     // on top of that, perfect draws only: the reward for keeping the meter full
   float focus_hold = 12.0f;        // a pip fades after this long without a perfect draw
 
   // Awakened form.
@@ -347,6 +348,7 @@ struct Focus {
   bool awake = false;
 
   void OnPerfect() {
+    if (awake) return;  // the awakened form burns on what is left; the meter fills again afterwards
     pips = std::min(pips + 1, kTune.focus_max);
     idle = 0.0f;
   }
@@ -371,6 +373,7 @@ struct Focus {
       idle = 0.0f;
     }
   }
+  float PerfectPower() const { return 1.0f + kTune.focus_perfect * static_cast<float>(pips); }
   float Power() const {
     return (1.0f + kTune.focus_power * static_cast<float>(pips)) * (awake ? kTune.awake_power : 1.0f);
   }
