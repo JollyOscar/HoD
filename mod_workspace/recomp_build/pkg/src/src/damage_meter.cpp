@@ -606,6 +606,13 @@ bool TestIsLocalAttack(uint8_t* base, uint32_t attack_handle) {
   return a.p0 == me || a.p1 == me;
 }
 
+bool TestIsPeerAttack(uint8_t* base, uint32_t attack_handle) {
+  const uint32_t me = S().local_player.load(std::memory_order_relaxed);
+  if (!me) return false;
+  const Attackers a = ResolveAttack(base, attack_handle);
+  return a.p0 != 0 && a.p0 != me && a.p1 != me;
+}
+
 std::string DescribeForTest() {
   // run_stats first, outside our lock (run_stats calls into us under its own lock).
   std::string party;
