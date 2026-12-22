@@ -16,9 +16,20 @@ int main() {
   CHECK(Can(51 + 165, 0x800));    // his swords
   CHECK(Can(51 + 174, 0x800));
   CHECK(Can(51 + 121, 0x023));    // Bare Knuckles: an empty hand
-  CHECK(!Can(51 + 19, 0x802));    // Badelaire
-  CHECK(!Can(51 + 149, 0x802));   // Badelaire +1
-  CHECK(!Can(51 + 6, 0x003));     // Muramasa
+  CHECK(Can(51 + 189, 0x800));
+  CHECK(Can(51 + 19, 0x802));     // Badelaire
+  CHECK(Can(51 + 6, 0x003));      // Muramasa
+  CHECK(Can(51 + 10, 0x003));     // Masamune
+  CHECK(Can(51 + 162, 0x003));    // Muramasa +2
+  CHECK(!Can(51 + 17, 0x003));    // Valmanway
+  CHECK(!Can(51 + 34, 0x002));    // Vorpal Blade
+  CHECK(!Can(51 + 115, 0x003));   // Estoc
+  CHECK(!Can(51 + 5, 0x001));
+  CHECK(!Can(51 + 0, 0x001));
+  for (uint32_t id = 0; id < 500; ++id) {
+    CHECK(!(IsBorrowedSword(id) && IsOwnSword(id)));
+    CHECK(BorrowedLook(id, id * 8u) < kSwordLooks);
+  }
   CHECK(Can(551 + 282, 0x800));   // his coat
   CHECK(Can(551 + 161, 0x7FF));   // Cloth Tunic (everyone)
   CHECK(Can(551 + 163, 0x63F));   // Leather Plate, his starting armour
@@ -31,7 +42,11 @@ int main() {
   CHECK(&TraitsForWeapon(0) == &kDrawTraits[0]);
   CHECK(&TraitsForWeapon(165) == &kDrawTraits[0]);
   CHECK(&TraitsForWeapon(174) == &kDrawTraits[9]);
-  CHECK(&TraitsForWeapon(175) == &kDrawTraits[0]);
+  CHECK(&TraitsForWeapon(180) == &kDrawTraits[10]);  // Murasame +1
+  CHECK(&TraitsForWeapon(184) == &kDrawTraits[14]);
+  CHECK(&TraitsForWeapon(185) == &kDrawTraits[10]);
+  CHECK(&TraitsForWeapon(189) == &kDrawTraits[14]);  // Starless Meridian +2
+  CHECK(&TraitsForWeapon(190) == &kDrawTraits[0]);
   for (const auto& t : kDrawTraits) {
     CHECK(t.power_pct >= 90 && t.power_pct <= 125);
     CHECK(t.charge_pct >= 80 && t.charge_pct <= 130);
