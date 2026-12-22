@@ -59,6 +59,16 @@ int CountPlayers(const uint8_t* base) {
 
 }  // namespace
 
+int SlotOf(const uint8_t* base, uint32_t player) {
+  const uint32_t players = LoadU32(base, kPlayerListPtrAddr);
+  const uint32_t slots = players && player ? LoadU32(base, players + 20u) : 0u;
+  if (!slots) return -1;
+  for (uint32_t i = 0; i < static_cast<uint32_t>(kMaxPlayers); ++i) {
+    if (ObjectForHandle(base, LoadU32(base, slots + 4u * i)) == player) return static_cast<int>(i);
+  }
+  return -1;
+}
+
 void OnUpdateLoop(uint8_t* base) {
   const int chapter = harmony::stage_flow::CurrentStageChapter();
   const int players = chapter > 0 ? CountPlayers(base) : 0;

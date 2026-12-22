@@ -132,8 +132,13 @@ PowerShell session. First full build (extract, codegen, compile; 10-30 min, ~10 
   sprite frame on screen (read live from the loaded `.opd`), then with the flying edge (`WaveRect`, shared by drawing and damage).
   Offline test `tools/tests/sorin_moves_core_test.cpp`; bot scenario `sorin_moves` (needs a `HOD_SORIN=1` sandbox, else `--sorin none`)
   `--sorin-boxes` outlines the live damage boxes, `--sorin-sword 165..189`, `--sorin-outfit 0..7`).
-  Awakened colours: rows 16..23 of his `.COL`, copied over the outfit he wears by the palette refresh in `mod_extras.cpp`
-  (`AwakeOutfits()`; a player's own custom colours stay; two Sorins in the same outfit change together).
+  Awakened colours: rows 16..23 of his `.COL`. The hook on `sub_82449C30` (copies the player's outfit row, player +88, to his sprite) adds 16
+  for an awakened Sorin only, so nobody else in the same colours changes; a player's own custom colours stay.
+  Multi-hit skills: `kFarBeats` / `kDashBeats` / `kPerfectBeats` (time and share of the damage per hit; shares sum to a little over 1 because
+  each hit pays the enemy's DEF again). Poses follow the game's own animation (`StanceOf`), which runs on underneath his.
+  The camera's corner is stored in zoomed pixels: divide by the zoom before drawing anything at a world position.
+  Bot scenarios `sorin_awake` (2 bots: who changes colour, leaving a stage and dying awakened; `--sorin-custom`) and `sorin_body`
+  (1 bot: every stance and move, animations play to their end, hurt box per stance, effects on screen).
   Awakened aura: a pale blue flame on a column of springs (`Aura` in the core header, `DrawAura` in `sorin_moves_fx.h`), drawing only,
   run by each client from where it sees him.
 - `randomizer.{h,cpp}` — v3.1 Loot Randomizer: one seeded permutation of items (host-synced `rando_mode`/`rando_seed`, wire v10 bytes
@@ -145,8 +150,8 @@ PowerShell session. First full build (extract, codegen, compile; 10-30 min, ~10 
   patcher appends record 12 to `player_default.def` and generates his sprites, menu pictures and sword pictures from the owner's files;
   the hook loads Soma's module for him and gives his object a private method table (ID 12, own sprite path via a host function thunk).
   Bot scenario `sorin` (`--sorin host|all|none`, `--keep-save`; `HOD_BOT_WINDOW=1600x900` for bigger windows).
-  His art is drawn by code in `tools/sorin_art/` (`rig.py` body, `poses.py` key poses, `motion.py` in-betweens, coat/hair springs and slash shapes,
-  `portrait.py` select-screen art). 1 sprite pixel = 1 world unit. Every box after box 0 of a frame in `p_sorin.opd` is a real attack box: after
+  His art is in `tools/sorin_art/`: `look.png` + `look.json` (every body picture; swap art here), `poses.py` (which picture each frame shows),
+  `rig.py` (sheath and blade on top), `motion.py` (timing, slash shapes), `portrait.png` (made by `cut_portrait.py <painting>`). 1 sprite pixel = 1 world unit. Every box after box 0 of a frame in `p_sorin.opd` is a real attack box: after
   changing a cut run `tools/check_sorin_boxes.py --opd <built sorin folder> --weapons <built wp folder>` (drawn slash vs hitbox, per tick).
 - `custom_gear_gfx.cpp` — custom +1/+2 weapons (145+) load base-game weapon sprites/hitboxes. The game builds a held weapon's
   `.opd` path in `sub_8246CA28` from the record's graphic bytes (+80, 16 per-character slots x 4 bytes) and, for ids >142 in a DLC

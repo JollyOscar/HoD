@@ -13,7 +13,16 @@ from pathlib import Path
 import numpy as np
 from PIL import Image
 
-ART = Path(__file__).resolve().parent / "sorin_art" / "portrait.png"
+ART = Path(__file__).resolve().parent / "sorin_art" / "portrait.png"        # made by sorin_art/cut_portrait.py
+HEAD = (432, 200)                                                             # middle of the face in it
+SCALE = {"chara_SEL": 0.50, "ui_chara": 0.80, "ui_face": 0.45, "g_face": 0.36}
+TONE = (0.84, 0.83, 0.79)                                                     # the big portraits are dim, the small face is not
+
+
+def tone(img: Image.Image) -> Image.Image:
+    a = np.asarray(img).astype(float)
+    a[..., :3] *= TONE
+    return Image.fromarray(a.round().astype(np.uint8), "RGBA")
 
 
 def load(p: Path) -> tuple[bytes, np.ndarray]:
@@ -39,15 +48,15 @@ def place(size, img: Image.Image, scale: float, at) -> np.ndarray:
 def build(menu: Path, out: Path) -> None:
     out.mkdir(parents=True, exist_ok=True)
     art = Image.open(ART).convert("RGBA")
-    head = (366, 200)
+    dim = tone(art)
 
     hdr, v = load(menu / "chara_SEL00.dds")
     size = (v.shape[1], v.shape[0])
-    a = place(size, art, 0.70, (head, (352, 150)))
+    a = place(size, dim, SCALE["chara_SEL"], (HEAD, (352, 138)))
     save(out / "chara_SEL11.dds", hdr, a)
 
     hdr, v = load(menu / "ui_chara00.dds")
-    big = place(size, art, 1.0, (head, (430, 270)))
+    big = place(size, dim, SCALE["ui_chara"], (HEAD, (430, 240)))
     big[..., 3] = (big[..., 3].astype(int) * int(v[..., 3].max()) // 255).astype(np.uint8)
     save(out / "ui_chara11.dds", hdr, big)
 
@@ -60,8 +69,9 @@ def build(menu: Path, out: Path) -> None:
         dark = f[..., 3] * np.clip(1.0 - f[..., :3].max(-1) / 90.0, 0, 1)
         line = dark if line is None else np.minimum(line, dark)
     line[25:195, 135:225] = 0                            # no ornament reaches the middle
+    line[75:150, 40:270] = 0
     line = np.clip(line / 255.0 * 1.25, 0, 1)[..., None]
-    face = place((line.shape[1], line.shape[0]), art, 0.62, (head, (165, 78))).astype(float)
+    face = place((line.shape[1], line.shape[0]), dim, SCALE["ui_face"], (HEAD, (165, 72))).astype(float)
     face[:9] = face[-9:] = 0
     face[:, :9] = face[:, -9:] = 0
     fa = face[..., 3:] / 255.0
@@ -70,7 +80,7 @@ def build(menu: Path, out: Path) -> None:
     save(out / "ui_face11.dds", hdr, face)
 
     hdr, g0 = load(menu / "g_face00.dds")
-    g = place((144, 144), art, 0.50, (head, (72, 84)))
+    g = place((144, 144), art, SCALE["g_face"], (HEAD, (72, 82)))
     yy, xx = np.mgrid[0:144, 0:144]
     r = np.hypot((xx - 72) / 45.0, (yy - 82) / 48.0)
     g[..., 3] = (g[..., 3] * np.clip((1.0 - r) * 14, 0, 1)).astype(np.uint8)
