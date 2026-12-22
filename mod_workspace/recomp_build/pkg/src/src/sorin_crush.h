@@ -6,6 +6,8 @@
 // object that crush creates behaves differently when one of the two is Sorin (sorin_crush.cpp).
 #pragma once
 
+#include <string>
+
 struct ImGuiIO;
 namespace rex::ui {
 class ImmediateDrawer;
@@ -28,5 +30,9 @@ void Preview();  // F6 menu: once, without a crush
 // their clock, else 1) and no player on this PC can be hurt.
 float EnemyClock();
 bool Shielded();
+
+// Test bed, for one player alone: everything but the crush object itself (and so its hits).
+void TestShow();
+std::string DescribeForTest();
 
 }  // namespace harmony::sorin_crush

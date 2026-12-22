@@ -230,6 +230,7 @@ Shared& S() {
 }
 std::atomic<int> g_look{0};
 std::atomic<int64_t> g_still_until{0}, g_shield_until{0};  // Clock ticks
+std::atomic<float> g_shaken{0.0f};  // test bed: the furthest the camera went, screen pixels
 std::atomic<bool> g_broke{false};  // test bed: the last show broke the game's own picture
 std::thread g_worker;
 rex::ui::ImmediateDrawer* g_drawer = nullptr;
@@ -334,6 +335,7 @@ void Tick(PPCContext& ctx, uint8_t* base, uint32_t obj, Crush& c) {
   while (c.beats_heard < core::kBeats && age >= core::BeatAt(c.beats_heard) - core::kCutDraw) {
     if (c.beats_heard == core::kCuts) {
       if (age < core::kBreak) break;
+      if (harmony::testbot::Active()) REXLOG_INFO("[test] sorin crush breaks: {}", DescribeForTest());
       if (harmony::weapon_sound::Ready(harmony::weapon_sound::kSorinShatter)) {
         harmony::weapon_sound::PlayAt(harmony::weapon_sound::kSorinShatter, U32(obj + kOwner), x, y);
       } else {
@@ -477,6 +479,15 @@ void SetScreenEffect(int look) { g_look.store(std::clamp(look, 0, 2), std::memor
 void Preview() { Begin(true, 0.0f); }
 float EnemyClock() { return Before(g_still_until) ? core::kEnemyClock : 1.0f; }
 bool Shielded() { return Before(g_shield_until); }
+void TestShow() {
+  g_broke.store(false);
+  g_shaken.store(0.0f);
+  Begin(false, 0.0f);
+}
+std::string DescribeForTest() {
+  return fmt::format("effect {} picture {} camera shake {:.1f} px enemies x{:.2f} shield {}", ScreenEffect(),
+                     g_broke.load() ? "still" : "clear", g_shaken.load(), EnemyClock(), Shielded() ? "on" : "off");
+}
 
 void Draw(ImGuiIO& io) {
   Shared& s = S();
@@ -569,6 +580,7 @@ REX_HOOK_RAW(sub_82598150) {
   }
   const uint32_t x = sc::U32(at), y = sc::U32(at + 4u);
   const float h = static_cast<float>(sc::U32(sc::kViewHeight));
+  sc::g_shaken.store(std::max(sc::g_shaken.load(), std::hypot(s.x, s.y) * h), std::memory_order_relaxed);
   sc::PutF32(at, sc::F32(at) - s.x * h);
   sc::PutF32(at + 4u, sc::F32(at + 4u) - s.y * h);
   __imp__sub_82598150(ctx, base);

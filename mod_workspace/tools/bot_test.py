@@ -1895,6 +1895,37 @@ SORIN_CRUSH = re.compile(r"\[test\] sorin crush \S+: characters (\d+) \+ (\d+), 
 SORIN_CRUSH_END = re.compile(r"\[test\] sorin crush \S+ over: boxes ([\d ]+), HP ([\d.]+) -> ([\d.]+), picture (\w+)")
 
 
+def sorin_crush_solo_steps(i: int, role: str, args: argparse.Namespace) -> list[dict]:
+    """One player: the screen shatter at each setting, in Ch1's first room (no partner, so no hits)."""
+    steps = list(BOOT) + [{"do": "roster", "select": 12}, {"do": "wait", "ms": 1500},
+                          {"do": "press_until", "button": "A", "state": "solo_prep", "every_ms": 2500, "timeout_ms": 60000},
+                          {"do": "wait", "ms": 2500}, {"do": "launch", "chapter": 1, "hard": False},
+                          {"do": "wait_for", "state": "chapter", "n": 1, "timeout_ms": 120000},
+                          {"do": "wait_for", "state": "player", "timeout_ms": 60000}, {"do": "wait", "ms": 5000}]
+    for look in (0, 0, 1, 2, 0):
+        steps += [{"do": "sorin_crush", "look": look}, {"do": "wait", "ms": 1500}]
+    return steps + [{"do": "state"}]
+
+
+SORIN_SHOW = re.compile(r"\[test\] sorin_crush (during|after): effect (\d) picture (\w+) camera shake ([\d.]+) px "
+                        r"enemies x([\d.]+) shield (\w+)")
+
+
+def sorin_crush_solo_check(logs: dict[str, str], args: argparse.Namespace) -> list[tuple[bool, str]]:
+    out = []
+    for name, text in logs.items():
+        seen = SORIN_SHOW.findall(text)
+        out.append((len(seen) == 10, f"{name}: {len(seen)} of 10 looks at the effect"))
+        for when, look, picture, shake, clock, shield in seen:
+            if when == "after":
+                out.append((clock == "1.00" and shield == "off", f"{name}: effect {look}: enemies and damage back to normal"))
+                continue
+            out.append(((picture == "still") == (look == "0"), f"{name}: effect {look}: picture {picture}"))
+            out.append(((float(shake) > 2.0) == (look != "2"), f"{name}: effect {look}: camera moved {shake} px"))
+            out.append((clock == "0.02" and shield == "on", f"{name}: effect {look}: enemies x{clock}, shield {shield}"))
+    return out
+
+
 def sorin_crush_check(logs: dict[str, str], args: argparse.Namespace) -> list[tuple[bool, str]]:
     out = []
     for n, (name, text) in enumerate(logs.items()):
@@ -1910,8 +1941,20 @@ def sorin_crush_check(logs: dict[str, str], args: argparse.Namespace) -> list[tu
         else:
             out.append((all(b[5] == "false" for b in began), f"{name}: only watches"))
         out.append((any(e[3] == "still" for e in ends), f"{name}: the game's own picture broke"))
+        for m in re.findall(r"\[test\] sorin crush breaks: .*", text):
+            out.append(("enemies x0.02 shield on" in m, f"{name}: {m[7:]}"))
         for m in re.findall(r"\[test\] boss_bar.*", text):
             out.append((True, f"{name}: info: {m}"))
+    hp = {}  # label -> boss HP on each bot, read seconds after the crush
+    for text in logs.values():
+        for label, left, most in re.findall(r"\[test\] boss_bar (\w+): .*? hp=(\d+) max=(\d+)", text):
+            hp.setdefault(label, []).append((int(left), int(most)))
+    for label, seen in hp.items():
+        left = [h for h, _ in seen]
+        out.append((len(seen) == len(logs) and max(left) - min(left) <= 0.02 * max(1, *(m for _, m in seen)),
+                    f"boss HP the same on every bot after {label}: {left}"))
+    out.append((len(hp) > 1 and min(h for h, _ in hp.get("crush0", [(1, 1)])) < max(h for h, _ in hp.get("before", [(0, 0)])),
+                "the first crush hurt the boss"))
     return out
 
 
@@ -4230,6 +4273,10 @@ SCENARIOS = {
         2, sorin_crush_steps, sorin_crush_check,
         mod_settings={"god_mode": True, "infinite_mana": True, "selected_tier": 0, "free_play_unlock_all": True},
         extras_settings={"boss_hp_bar": True}),
+    "sorin_crush_solo": Scenario(
+        "sorin_crush_solo", "one player: the screen shatter at Full, Light and Off (still picture, shake, enemies' clock, shield)",
+        1, sorin_crush_solo_steps, sorin_crush_solo_check,
+        mod_settings={"god_mode": False, "infinite_mana": True, "selected_tier": 0, "free_play_unlock_all": True}),
     "sorin_crush_hurt": Scenario(
         "sorin_crush_hurt", "the same without God Mode: the pair can't be hurt during it",
         2, sorin_crush_steps, sorin_crush_check,

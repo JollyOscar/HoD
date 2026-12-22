@@ -33,6 +33,7 @@
 #include "run_stats.h"
 #include "map_ping.h"
 #include "teammates.h"
+#include "sorin_crush.h"
 #include "sorin_moves.h"
 #include "jukebox.h"
 #include "game_dialog_nav.h"
@@ -544,6 +545,16 @@ bool RunStep(size_t index, const Step& step) {
                                   static_cast<float>(ArgNum(a, "r", 24.0)));
     TEST_LOG("scan armed");
     return SleepMs(200);
+  }
+  if (act == "sorin_crush") {
+    // The screen shatter without a partner. look: 0 full, 1 light, 2 off.
+    harmony::sorin_crush::SetScreenEffect(static_cast<int>(ArgNum(a, "look", 0.0)));
+    harmony::sorin_crush::TestShow();
+    if (!SleepMs(800)) return false;
+    TEST_LOG("sorin_crush during: {}", harmony::sorin_crush::DescribeForTest());
+    if (!SleepMs(1500)) return false;
+    TEST_LOG("sorin_crush after: {}", harmony::sorin_crush::DescribeForTest());
+    return true;
   }
   if (act == "enemy_hold") {
     // on: waits (up to 6 s) until the tracked enemy stands still, then slows every enemy of this
