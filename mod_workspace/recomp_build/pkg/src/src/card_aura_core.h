@@ -1161,20 +1161,20 @@ inline void Distance(const Shape& s, int reach, double up, double down, std::vec
 
 // Worked out once per picture of the character.
 struct Work {
-  std::vector<float> near, flame;
+  std::vector<float> dist, flame;
   uint64_t near_key = 0, flame_key = 0;
 };
 
 inline void Outline(Canvas& c, double t, const Ramp& R, Work* work) {
   const Shape& s = *c.shape;
-  if (!s.key || work->near_key != s.key || work->near.empty()) {
-    Distance(s, 4, 1.0, 1.0, &work->near);
+  if (!s.key || work->near_key != s.key || work->dist.empty()) {
+    Distance(s, 4, 1.0, 1.0, &work->dist);
     work->near_key = s.key;
   }
   const double pul = 0.5 - 0.5 * cos(kTau * t / 2);  // one slow breath every 2 s
   for (int y = 0; y < kH; ++y) {
     for (int x = 0; x < kW; ++x) {
-      const double d = work->near[static_cast<size_t>(y * kW + x)];
+      const double d = work->dist[static_cast<size_t>(y * kW + x)];
       if (d <= 0 || d > 4.3) continue;
       const double al = d <= 1 ? 0.45 + 0.5 * pul : d <= 2 ? 0.16 + 0.34 * pul : d <= 3 ? 0.07 + 0.22 * pul : 0.03 + 0.13 * pul;
       c.Put(x, y, R[d <= 1 ? 2 : 1], kBehind * al);
@@ -1216,13 +1216,13 @@ inline void Energy(Canvas& c, double t, const Rgb& col, Work* work) {
         ++count;
         if (tops[static_cast<size_t>(x)] < 0) tops[static_cast<size_t>(x)] = y;
       }
-      const double far = work->flame[static_cast<size_t>(y * kW + x)];
-      if (far <= 0 || far > 9) continue;
+      const double reach = work->flame[static_cast<size_t>(y * kW + x)];
+      if (reach <= 0 || reach > 9) continue;
       const int X = x - kCX + 56, Y = y - kFeet + 84;  // the waves are fixed to the first drawings' coordinates
       const double n = (sin(X * 0.55 + Y * 0.33 + w * 7) - sin(X * 0.31 - Y * 0.42 - w * 9 + 1.7) + 0.9 * sin(X * 0.93 + Y * 0.61 + w * 13 + 0.6) +
                         0.7 * sin(X * 1.7 - Y * 0.9 - w * 11)) / 3.6;
       const auto q = static_cast<double>((static_cast<int64_t>(X) * 73856093 ^ static_cast<int64_t>(Y) * 19349663 ^ static_cast<int64_t>(s) * 83492791) & 1023);
-      if (far < max(1.1, kReach + kRough * (n * 2.5 + (q / 1023 - 0.5)))) c.Put(x, y, col, kBehind);
+      if (reach < max(1.1, kReach + kRough * (n * 2.5 + (q / 1023 - 0.5)))) c.Put(x, y, col, kBehind);
     }
   }
   if (hi < 0) return;

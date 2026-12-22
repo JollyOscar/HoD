@@ -22,8 +22,11 @@
 #include <toml++/toml.hpp>
 
 #include <rex/hook.h>
+#include <rex/graphics/command_processor.h>
+#include <rex/graphics/graphics_system.h>
 #include <rex/logging.h>
 #include <rex/memory/utils.h>
+#include <rex/runtime.h>
 #include <rex/system/kernel_state.h>
 
 #include "card_aura_core.h"
@@ -38,6 +41,8 @@
 extern "C" REX_FUNC(__imp__sub_824476B8);
 // Draws the weapon a player holds (r3 = weapon object)
 extern "C" REX_FUNC(__imp__sub_824699B8);
+// Hands the finished picture to the graphics side (the only caller of VdSwap)
+extern "C" REX_FUNC(__imp__sub_82644C20);
 // Draws one picture of a 2D animation file: (OPD, picture, x, y, mirror bits: 1 = y, 2 = x, colour, 0)
 extern "C" REX_FUNC(__imp__sub_823D2648);
 
@@ -93,19 +98,48 @@ std::filesystem::path g_path;
 Worn g_test;
 bool g_testing = false;
 
-struct Body {  // one player as the game drew them last
+// The game works ahead of the screen: while picture n is shown it already draws n + 1. The last few pictures are
+// kept, and the aura is drawn for the one on the screen, else it would run ahead of a moving player.
+constexpr uint32_t kHistory = 8;
+std::atomic<uint32_t> g_swaps{0};  // pictures the game has finished
+
+uint32_t SwapsShown() {  // pictures that have reached the screen
+  auto* rt = rex::Runtime::instance();
+  auto* gs = rt ? static_cast<rex::graphics::GraphicsSystem*>(rt->graphics_system()) : nullptr;
+  auto* cp = gs ? gs->command_processor() : nullptr;
+  return cp ? cp->swap_count() : 0u;
+}
+
+struct Body {  // one player as the game drew them in one picture
+  uint32_t swap = 0;  // which picture
   Shape shape;
-  art::Work work;
   int x = 0, y = 0;  // their origin in the stage
   double height = 0.0;
   bool local = false, visible = false;
   Clock::time_point at{};
 };
-std::array<Body, kSlots> g_bodies;
+struct Player {
+  std::array<Body, kHistory> bodies;
+  uint32_t last = 0;  // the newest one's place
+  art::Work work;
+};
+std::array<Player, kSlots> g_players;
 struct View {
+  uint32_t swap = 0;
   float zoom = 1.0f, off_x = 0.0f, off_y = 0.0f, w = 0.0f, h = 0.0f;
 };
-View g_view;
+std::array<View, kHistory> g_views;
+
+// The one that belongs to picture `shown`: the newest that is not newer. Null when there is none.
+template <typename T>
+const T* AtSwap(const std::array<T, kHistory>& all, uint32_t shown) {
+  const T* best = nullptr;
+  for (const T& e : all) {
+    if (e.swap == 0u || static_cast<int32_t>(e.swap - shown) > 0) continue;
+    if (!best || static_cast<int32_t>(e.swap - best->swap) > 0) best = &e;
+  }
+  return best;
+}
 bool g_in_menu = false;  // the local player has one of the stage's menus open
 
 struct Mate {
@@ -117,6 +151,7 @@ std::array<Mate, kSlots> g_mates;
 Clock::time_point g_sent_at{};
 Worn g_sent;
 std::string g_last_draw;  // for the test bed
+int g_last_lead = 0;      // how many pictures the game was ahead of it
 
 const Colours* PickedColours(const Settings& s, int id) {
   const auto it = s.colours.find(id);
@@ -212,10 +247,10 @@ struct Sprite {
   uint32_t mirror = 0;
   bool held = false;
 };
-// Game thread only: set while the game draws a player.
-uint32_t t_player = 0, t_player_opd = 0;
-bool t_held = false;
-std::vector<Sprite> t_sprites;
+// Set while the game draws a player. The game's worker threads take turns at that, so each has its own.
+thread_local uint32_t t_player = 0, t_player_opd = 0;
+thread_local bool t_held = false;
+thread_local std::vector<Sprite> t_sprites;
 
 // The pixels of one picture, as sub_823D42B0 puts it together and sub_823D2648 places it. `x`, `y` = where the
 // picture's origin is, from the character's.
@@ -281,17 +316,24 @@ uint64_t Hash(uint64_t h, uint64_t v) { return (h ^ v) * 1099511628211ull; }
 void OnPlayerDrawn(uint32_t player) {
   if (!harmony::stage_flow::IsInStage()) return;
   const bool local = U32(player + kPlayerIsLocal) == 1u;
-  const uint32_t slot = SlotOf(player);
+  const uint32_t slot = SlotOf(player), swap = g_swaps.load(std::memory_order_relaxed) + 1u;
   std::lock_guard lock(g_mutex);
   if (local) {
     g_in_menu = U32(player + kPlayerControl) == 1u;
     if (const uint32_t cam = U32(kCameraPtr); Ok(cam)) {
       // In 1920x1080 view units: x on screen = world x * zoom + (+720), y = world y * zoom - (+724).
-      g_view = {F32(cam + 664u), F32(cam + 720u), -F32(cam + 724u), static_cast<float>(U32(kViewW)), static_cast<float>(U32(kViewH))};
+      g_views[swap % kHistory] = {swap, F32(cam + 664u), F32(cam + 720u), -F32(cam + 724u), static_cast<float>(U32(kViewW)), static_cast<float>(U32(kViewH))};
     }
   }
   if (slot >= kSlots) return;
-  Body& b = g_bodies[slot];
+  Player& p = g_players[slot];
+  if (p.bodies[p.last].swap != swap) {  // a new picture: goes on from the last one
+    const uint32_t next = swap % kHistory;
+    if (next != p.last) p.bodies[next] = p.bodies[p.last];
+    p.last = next;
+    p.bodies[next].swap = swap;
+  }
+  Body& b = p.bodies[p.last];
   const auto body = std::find_if(t_sprites.begin(), t_sprites.end(), [](const Sprite& s) { return !s.held; });
   // A skeleton wears no aura.
   b.visible = body != t_sprites.end() && U32(player + kOpd) != U32(player + kSkeletonOpd);
@@ -421,7 +463,10 @@ void OnNetPacket(uint32_t from_vip, const uint8_t* data, size_t len) {
 void Draw(ImGuiIO& io) {
   if (!harmony::stage_flow::IsInStage() || io.DisplaySize.x <= 0.0f) return;
   std::lock_guard lock(g_mutex);
-  const View v = g_view;
+  const uint32_t shown = SwapsShown();
+  const View* view = AtSwap(g_views, shown);
+  if (!view) return;
+  const View v = *view;
   if (g_in_menu || !(v.w > 0.0f) || !(v.h > 0.0f) || !(v.zoom > 0.0f) || !(v.zoom < 100.0f)) return;
   const float fit = std::min(io.DisplaySize.x / v.w, io.DisplaySize.y / v.h);
   const ImVec2 org((io.DisplaySize.x - v.w * fit) * 0.5f, (io.DisplaySize.y - v.h * fit) * 0.5f);
@@ -431,7 +476,9 @@ void Draw(ImGuiIO& io) {
   dl->PushClipRect(org, ImVec2(org.x + v.w * fit, org.y + v.h * fit), true);
   for (int pass = 0; pass < 2; ++pass) {  // the player's own on top
     for (uint32_t slot = 0; slot < kSlots; ++slot) {
-      Body& b = g_bodies[slot];
+      const Body* at = AtSwap(g_players[slot].bodies, shown);
+      if (!at) continue;
+      const Body& b = *at;
       if (b.local != (pass == 1) || !b.visible || now - b.at > std::chrono::milliseconds(150)) continue;
       Worn worn;
       if (b.local) worn = WornNowLocked();
@@ -441,12 +488,13 @@ void Draw(ImGuiIO& io) {
                   top = org.y + (static_cast<float>(b.y) * v.zoom + v.off_y) * fit;
       const float reach = px * static_cast<float>(kW);
       if (left < -reach || left > io.DisplaySize.x + reach || top < -reach || top > io.DisplaySize.y + reach) continue;
-      const int strips = Paint(dl, worn, b.shape, &b.work, left, top, px);
+      const int strips = Paint(dl, worn, b.shape, &g_players[slot].work, left, top, px);
       if (g_testing) {
         char buf[128];
         std::snprintf(buf, sizeof(buf), "%splace %u%s aura %d strips %d at (%.0f, %.0f) height %.0f", g_last_draw.empty() ? "" : "; ", slot,
                       b.local ? " own" : "", worn.id, strips, left, top, b.shape.height);
         g_last_draw += buf;
+        g_last_lead = static_cast<int>(g_swaps.load(std::memory_order_relaxed) - b.swap);
       }
     }
   }
@@ -607,7 +655,7 @@ void TestSet(int id, bool on, bool show_team, uint32_t colour, bool rainbow) {
 
 std::string DescribeForTest() {
   std::lock_guard lock(g_mutex);
-  return g_last_draw.empty() ? "nothing drawn" : g_last_draw;
+  return g_last_draw.empty() ? "nothing drawn" : g_last_draw + " lead " + std::to_string(g_last_lead);
 }
 
 }  // namespace harmony::card_aura
@@ -622,6 +670,14 @@ REX_HOOK_RAW(sub_824476B8) {
   __imp__sub_824476B8(ctx, base);
   t_player = 0;
   if (Ok(player)) OnPlayerDrawn(player);
+}
+
+REX_HOOK_RAW(sub_82644C20) {
+  using namespace harmony::card_aura;
+  __imp__sub_82644C20(ctx, base);
+  // In step with the graphics side's own count; out of step (never seen to be) it starts again from there.
+  const uint32_t swaps = g_swaps.load(std::memory_order_relaxed) + 1u, shown = SwapsShown();
+  g_swaps.store(swaps - shown < kHistory - 1u ? swaps : shown, std::memory_order_relaxed);
 }
 
 REX_HOOK_RAW(sub_824699B8) {
