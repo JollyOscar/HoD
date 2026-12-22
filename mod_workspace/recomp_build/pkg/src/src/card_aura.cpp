@@ -72,10 +72,20 @@ float F32(uint32_t a) {
 }
 bool Ok(uint32_t p) { return p >= 0x10000u && p < 0xF0000000u; }
 
-constexpr uint32_t kOpd = 44u, kSkeletonOpd = 52u, kPlayerIsLocal = 2352u, kPlayerControl = 2380u;
+constexpr uint32_t kOpd = 44u, kSkeletonOpd = 52u, kPlayerCharacter = 2328u, kPlayerIsLocal = 2352u, kPlayerControl = 2380u;
 constexpr uint32_t kPlayerListPtr = 0x8291D968u, kObjectsPtr = 0x8291D9F0u;
 constexpr uint32_t kCameraPtr = 0x8291D9B8u, kViewW = 0x8291CFB8u, kViewH = 0x8291CFACu;
 constexpr uint32_t kSlots = 6;
+
+// How far a character's feet are below the point their pictures hang on. Most stand right on it.
+int FeetBelow(uint32_t character) {
+  switch (character) {
+    case 2u: return 25;  // Alucard
+    case 5u: return 24;  // Richter
+    case 9u: return 22;  // Maria
+    default: return 0;
+  }
+}
 
 // ---- Settings --------------------------------------------------------------------
 
@@ -113,7 +123,7 @@ uint32_t SwapsShown() {  // pictures that have reached the screen
 struct Body {  // one player as the game drew them in one picture
   uint32_t swap = 0;  // which picture
   Shape shape;
-  int x = 0, y = 0;  // their origin in the stage
+  int x = 0, y = 0;  // their feet in the stage
   double height = 0.0;
   bool local = false, visible = false;
   Clock::time_point at{};
@@ -343,7 +353,7 @@ void OnPlayerDrawn(uint32_t player) {
   const double dt = std::chrono::duration<double>(now - b.at).count();
   b.at = now;
   b.x = body->x;
-  b.y = body->y;
+  b.y = body->y + FeetBelow(U32(player + kPlayerCharacter));
   uint64_t key = 14695981039346656037ull;
   for (const Sprite& s : t_sprites) {
     key = Hash(Hash(Hash(Hash(Hash(key, U32(s.opd + 12u)), s.frame), static_cast<uint32_t>(s.x - b.x)),
