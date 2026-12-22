@@ -3218,6 +3218,42 @@ def sorin_yamato_check(logs: dict[str, str], args: argparse.Namespace) -> list[t
     return out
 
 
+def sorin_blade_steps(i: int, role: str, args: argparse.Namespace) -> list[dict]:
+    """Sorin with one weapon (--sorin-sword), a Soma with a Muramasa beside him: swing, command special
+    (twice, then once in the air), quickdraw, distant cut. For looking at the pictures."""
+    sword = args.sorin_sword or 240
+    steps = into_room(role, args.bots or 2)
+    at = len(BOOT)
+    me = 12 if role == "host" else 1
+    steps[at:at] = [{"do": "roster", "select": me}, {"do": "wait", "ms": 1500},
+                    {"do": "set_equip", "char": me, "slot": 0, "gid": 51 + (sword if me == 12 else 6)}]
+    if role == "host":
+        steps += [{"do": "wait", "ms": 2000}, {"do": "launch", "chapter": 1, "hard": False}]
+    steps += [{"do": "wait_for", "state": "in_stage", "timeout_ms": 180000},
+              {"do": "wait_for", "state": "player", "timeout_ms": 60000}, {"do": "wait", "ms": 4000},
+              {"do": "press", "button": "RS", "gap_ms": 1000}, {"do": "sync", "name": "go", "timeout_ms": 60000}]
+    if role != "host":
+        return steps + [{"do": "wait", "ms": 3000}, {"do": "press", "button": "X", "count": 3, "gap_ms": 1200},
+                        {"do": "sync", "name": "end", "timeout_ms": 120000}]
+
+    def special() -> list[dict]:
+        return [{"do": "stick", "x": 0, "y": -1, "ms": 60}, {"do": "stick", "x": 1, "y": -1, "ms": 60},
+                {"do": "stick", "x": 1, "y": 0, "ms": 60}, {"do": "press", "button": "X", "gap_ms": 30}]
+    mark = lambda t: [{"do": "log", "text": f"blade: {t}"}]
+    steps += mark("swing") + [{"do": "press", "button": "X", "count": 3, "gap_ms": 1000}]
+    steps += mark("special") + special() + [{"do": "wait", "ms": 1800}] + special() + [{"do": "wait", "ms": 250}] + special()
+    steps += [{"do": "wait", "ms": 2000}] + mark("special in the air") + [{"do": "press", "button": "A", "ms": 200, "gap_ms": 120}] + special()
+    steps += [{"do": "wait", "ms": 2500}] + mark("quickdraw") + [{"do": "hold", "button": "X"}, {"do": "wait", "ms": int(1000 * SORIN_CHARGE.get(sword, 1.0))},
+                                                                 {"do": "release", "button": "X"}, {"do": "wait", "ms": 1500}]
+    steps += mark("distant cut") + [{"do": "press", "button": "Y", "gap_ms": 1500}]
+    steps += mark("done")
+    return steps + [{"do": "state"}, {"do": "sync", "name": "end", "timeout_ms": 120000}]
+
+
+def sorin_blade_check(logs: dict[str, str], args: argparse.Namespace) -> list[tuple[bool, str]]:
+    return [("blade: done" in logs.get("bot1", ""), "bot1: every attack was tried and the game still runs")]
+
+
 def sorin_steps(i: int, role: str, args: argparse.Namespace) -> list[dict]:
     """Every --sorin bot picks character 12 at the main menu, then the room plays Ch1."""
     pick = args.sorin == "all" or (role == "host" and args.sorin == "host")
@@ -3361,7 +3397,7 @@ def probe(label: str, steps: list[dict], settle_ms: int = 700) -> list[dict]:
 SORIN_CHARGE = {165: 1.0, 166: 0.85, 167: 1.25, 168: 0.9, 169: 1.05, 170: 0.95, 171: 0.85, 172: 1.0, 173: 0.9, 174: 0.85,
                 175: 0.85, 176: 1.05, 177: 1.2, 178: 0.9, 179: 1.05}
 SORIN_CHARGE |= {i + k: SORIN_CHARGE[i] for i in range(175, 180) for k in (5, 10)}  # their +1 / +2
-SORIN_CHARGE |= {190: 1.0, 191: 1.15, 192: 1.15, 193: 1.15, 194: 1.15}  # blunt
+SORIN_CHARGE |= {190: 1.0, 191: 1.15, 192: 1.15, 193: 1.15, 194: 1.15, 240: 0.85}  # blunt, Yamato
 
 
 def sorin_loops(weapon: int, n: int, gap: int = 50) -> list[tuple[str, list[dict], list[dict], int]]:
@@ -3919,6 +3955,11 @@ SCENARIOS = {
         "sorin_yamato", "Sorin and a Yamato swing in the same room, in three stages and a restart of one session (players swap parts for the third); "
                         "checks no bot crashes when his character object is created again",
         2, sorin_yamato_steps, sorin_yamato_check),
+    "sorin_blade": Scenario(
+        "sorin_blade", "Sorin with one weapon (--sorin-sword, default the Yamato) next to a Soma with a Muramasa: swing, command "
+                       "special on the ground and in the air, quickdraw, distant cut (take screenshots)",
+        2, sorin_blade_steps, sorin_blade_check,
+        mod_settings={"god_mode": True, "infinite_mana": True, "selected_tier": 0, "free_play_unlock_all": True}),
     "sorin_awake": Scenario(
         "sorin_awake", "two Sorins ask for the same outfit: only the one who awakens changes colour, on every "
                        "screen; also leaving the stage and dying while awakened (--sorin-custom: with the "
