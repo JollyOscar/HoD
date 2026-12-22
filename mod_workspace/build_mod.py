@@ -122,7 +122,6 @@ def reset_to_vanilla(quiet: bool = False) -> int:
     if hrmod_dir.exists():
         shutil.rmtree(hrmod_dir)
     sorin.remove(GAME_BASE)
-    late_gear.remove(GAME_BASE)
 
     restored = 0
     for src in VANILLA_BASE.rglob("*"):
@@ -179,8 +178,8 @@ def build_mod(cfg: dict) -> dict:
     #     and his roster record, sprites and menu pictures (generated from this install's own files)
     report["sorin_character"] = sorin.apply(VANILLA_BASE, GAME_BASE, cfg)
 
-    # 1e. Weapons after Sorin's reserved ids, with their recoloured sprites (Yamato)
-    report["late_gear"] = late_gear.apply(VANILLA_ROOT, GAME_BASE, USER_DLC, cfg)
+    # 1e. Weapons after Sorin's reserved ids (Yamato)
+    report["late_gear"] = late_gear.apply(VANILLA_ROOT, USER_DLC, cfg)
 
     # Chest pools as the game builds them from the item tables just written (custom gear
     # included): Hard+ / Legend additions may cost each character's random pool at most
@@ -927,8 +926,7 @@ def collect_pack_files(include_exe: bool = True) -> List[Tuple[Path, str, str]]:
         van = VANILLA_BASE / rel
         is_new_tier = cur.name.endswith("_set_hardplus.dat") or cur.name.endswith("_set_legend.dat")
         is_mod_asset = (bool(rel.parts) and rel.parts[0] == "hrmod"  # v3 loot catalog etc.
-                        or sorin.is_own_file(rel.as_posix())
-                        or late_gear.is_own_file(rel.as_posix()))  # recoloured weapon sprites
+                        or sorin.is_own_file(rel.as_posix()))
         is_retired = (Path("base_data") / rel).as_posix() in RETIRED_MOD_FILES
         if is_new_tier or is_mod_asset or is_retired:
             cur_b = cur.read_bytes()

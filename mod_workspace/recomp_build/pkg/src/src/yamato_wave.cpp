@@ -18,7 +18,9 @@
 
 #include "generated/default/harmonyrecomp_init.h"
 
+#include "asset_patch.h"
 #include "yamato_id.h"
+#include "yamato_look_core.h"
 #include "yamato_wave.h"
 
 #include <atomic>
@@ -46,10 +48,9 @@ constexpr uint32_t kRequestsEnd = 428u;
 constexpr uint32_t kRequestSize = 44u;
 
 // Palette rows are the sprite part's own number plus this value, modulo 256; the wave's parts have
-// 110. Row: LATE_WEAPONS "wave" in patchers/gear.py (verify_mod.py checks they agree).
-constexpr uint32_t kWaveRow = 200u;
+// 110. The colours: yamato_look_core.h.
 constexpr uint32_t kWavePartRow = 110u;
-constexpr uint16_t kWavePalette = static_cast<uint16_t>((kWaveRow - kWavePartRow) & 0xFFu);
+constexpr uint16_t kWavePalette = static_cast<uint16_t>((harmony::yamato_look::kWaveRow - kWavePartRow) & 0xFFu);
 constexpr uint32_t kWavePaletteOffset = 404u;  // u16 in the wave object
 
 uint32_t Load(rex::memory::Memory* mem, uint32_t addr) {
@@ -142,7 +143,7 @@ REX_HOOK_RAW(sub_825841B8) {
   const uint32_t self = ctx.r3.u32;
   const bool yamato = ctx.r7.u32 == kYamatoId;
   __imp__sub_825841B8(ctx, base);
-  if (!yamato || !self) return;
+  if (!yamato || !self || !harmony::asset_patch::HasYamatoRows()) return;
   auto* mem = REX_KERNEL_MEMORY();
   auto* palette = mem ? mem->TranslateVirtual<uint8_t*>(self + kWavePaletteOffset) : nullptr;
   if (palette) rex::memory::store_and_swap<uint16_t>(palette, kWavePalette);

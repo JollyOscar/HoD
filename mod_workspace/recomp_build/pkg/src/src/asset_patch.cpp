@@ -3,6 +3,7 @@
 #include "asset_patch.h"
 
 #include <algorithm>
+#include <atomic>
 #include <cctype>
 #include <mutex>
 #include <string_view>
@@ -11,17 +12,20 @@
 
 #include "card_icon_art.h"
 #include "icon_sheet_core.h"
+#include "yamato_look_core.h"
 
 namespace harmony::asset_patch {
 namespace {
 
 std::mutex g_mutex;
+std::atomic<bool> g_yamato_rows{false};
 
 icon_sheet::Patcher& Icons() {  // every icon of the mod on that sheet
   static icon_sheet::Patcher patcher({
       card_icons::SheetIcon(cards::Kind::kRegular),
       card_icons::SheetIcon(cards::Kind::kMiniBoss),
       card_icons::SheetIcon(cards::Kind::kBoss),
+      yamato_look::SheetIcon(),
   });
   return patcher;
 }
@@ -35,16 +39,12 @@ std::string Normal(const std::string& path) {
   return out;
 }
 
-}  // namespace
+using yamato_look::Sprite;
+File FileOf(Sprite s) { return static_cast<File>(static_cast<int>(File::kSomaOpd) + static_cast<int>(s) - 1); }
+static_assert(static_cast<int>(File::kAlucardCol) - static_cast<int>(File::kSomaOpd) ==
+              static_cast<int>(Sprite::kAlucardCol) - static_cast<int>(Sprite::kSomaOpd));
 
-File Identify(const std::string& guest_path) {
-  const std::string path = Normal(guest_path);
-  if (path.ends_with("/gimmick/icon/icon00_weapon.dds")) return File::kIconSheet;
-  return File::kNone;
-}
-
-void OnRead(File file, uint64_t offset, uint8_t* buf, uint32_t size) {
-  if (!buf || size == 0u || file != File::kIconSheet) return;
+void OnIconSheet(uint64_t offset, uint8_t* buf, uint32_t size) {
   std::lock_guard lock(g_mutex);
   auto& icons = Icons();
   icons.OnRead(offset, buf, size);
@@ -58,6 +58,61 @@ void OnRead(File file, uint64_t offset, uint8_t* buf, uint32_t size) {
                 icons.icons().size());
   }
 }
+
+// The game reads these files in one piece. If it ever did not, the Yamato would look like the Muramasa.
+bool RecolourSprite(File file, uint8_t* buf, uint32_t size) {
+  const auto& f = yamato_look::kSprites;
+  switch (file) {
+    case File::kSomaOpd: return yamato_look::PointOpdAt(buf, size, f[1]);
+    case File::kAlucardOpd: return yamato_look::PointOpdAt(buf, size, f[3]);
+    case File::kSomaCol:
+      if (size != yamato_look::kColSize) return false;
+      yamato_look::RecolourSoma(buf);
+      return true;
+    case File::kAlucardCol:
+      if (size != yamato_look::kColSize) return false;
+      yamato_look::RecolourAlucard(buf);
+      return true;
+    default: return false;
+  }
+}
+
+}  // namespace
+
+File Identify(const std::string& guest_path) {
+  const std::string path = Normal(guest_path);
+  if (path.ends_with("/gimmick/icon/icon00_weapon.dds")) return File::kIconSheet;
+  if (path.ends_with("/opd/common/c_com00.col")) return File::kSharedPalette;
+  if (const auto* sprite = yamato_look::FindSprite(path)) return FileOf(sprite->kind);
+  return File::kNone;
+}
+
+std::string Redirect(const std::string& guest_path) {
+  const auto* sprite = yamato_look::FindSprite(Normal(guest_path));
+  if (!sprite) return {};
+  const size_t slash = sprite->asked.find('/') + 1;
+  return guest_path.substr(0, guest_path.size() - (sprite->asked.size() - slash)) + std::string(sprite->real.substr(slash));
+}
+
+void OnRead(File file, uint64_t offset, uint8_t* buf, uint32_t size) {
+  if (!buf || size == 0u || file == File::kNone) return;
+  if (file == File::kIconSheet) return OnIconSheet(offset, buf, size);
+  if (file == File::kSharedPalette) {
+    const bool done = offset == 0u && yamato_look::AddWaveRows(buf, size);
+    g_yamato_rows.store(done, std::memory_order_relaxed);
+    if (!done) REXLOG_WARN("[mod] Yamato: no room in the shared palette, its wave keeps the game's colours");
+    return;
+  }
+  const bool done = offset == 0u && RecolourSprite(file, buf, size);
+  if (done) {
+    REXLOG_INFO("[mod] Yamato: sprite file {} made from the Muramasa's", static_cast<int>(file));
+  } else {
+    REXLOG_WARN("[mod] Yamato: sprite file {} is not as expected (offset {}, {} bytes), it looks like the Muramasa",
+                static_cast<int>(file), offset, size);
+  }
+}
+
+bool HasYamatoRows() { return g_yamato_rows.load(std::memory_order_relaxed); }
 
 bool HasIcon(uint32_t cell) {
   std::lock_guard lock(g_mutex);

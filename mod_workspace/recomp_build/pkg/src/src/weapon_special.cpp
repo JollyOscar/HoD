@@ -49,9 +49,11 @@
 #include <rex/system/function_dispatcher.h>
 #include <rex/system/kernel_state.h>
 
+#include "asset_patch.h"
 #include "weapon_sound.h"
 #include "weapon_special.h"
 #include "yamato_id.h"
+#include "yamato_look_core.h"
 
 extern "C" REX_FUNC(__imp__sub_82449A40);
 extern "C" REX_FUNC(__imp__sub_8244CA98);
@@ -79,7 +81,8 @@ struct Special {
 };
 
 constexpr Special kSpecials[] = {
-    {harmony::kYamatoWeaponId, 6u, 0.1f, 4u, 0.4f, 200u, 201u, true},  // Yamato: light blue (its normal attack's wave), dark blue
+    {harmony::kYamatoWeaponId, 6u, 0.1f, 4u, 0.4f, harmony::yamato_look::kWaveRow,
+     harmony::yamato_look::kDarkRow, true},  // Yamato: light blue (its normal attack's wave), dark blue
 };
 
 constexpr uint32_t kRehitOffset = 276u;   // f32
@@ -789,7 +792,7 @@ REX_HOOK_RAW(sub_82571E88) {
 // sub_822328E8(r3 result, r4 object): hands a new object to the game. A blade has its rainbow colour by
 // then and is drawn after this.
 REX_HOOK_RAW(sub_822328E8) {
-  if (t_drawing && ctx.r4.u32) {
+  if (t_drawing && ctx.r4.u32 && harmony::asset_patch::HasYamatoRows()) {
     auto* mem = REX_KERNEL_MEMORY();
     const uint32_t blade = ctx.r4.u32;
     const uint32_t row = LoadU(mem, t_drawing_self + kBladeCount) % 2u == 0u ? t_drawing->row_even : t_drawing->row_odd;

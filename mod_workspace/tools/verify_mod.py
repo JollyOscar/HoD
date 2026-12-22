@@ -496,7 +496,7 @@ def verify_stages():
 
 
 def verify_late_gear():
-    """Yamato: 10% above Muramasa +2, Soma and Alucard only, own colours on the Muramasa's animation."""
+    """Yamato: 10% above Muramasa +2, Soma and Alucard only, own graphic byte and icon cell."""
     raw = (USER_DLC / DLC16_HASH / "data" / "item" / "weaponset_dlc16.dat").read_bytes()
     first = struct.unpack_from(">I", raw, 12)[0]
 
@@ -524,65 +524,26 @@ def verify_late_gear():
             tx = TxrcFile.load(USER_DLC / DLC16_HASH / "data" / "text" / f"textres16_{lang}.txrc")
             nid, did = struct.unpack_from(">II", rec, 56)
             assert tx.get(0, nid) == spec["name"] and tx.get(1, did) == spec["desc"]
-        for char in spec["gfx"]["colours"]:
-            folder, opd_name, col_name = late_gear.NAMES[char]
-            off = late_gear.GFX_OFF + 4 * (char - 1) + 3
-            assert rec[off] == spec["gfx"]["id"]
-            folder = GAME_BASE / late_gear.WEAPON_DIR / folder
-            new = late_gear._find(folder, opd_name.format(rec[off])).read_bytes()
-            old = late_gear._find(folder, opd_name.format(record(162)[off])).read_bytes()
-            name = slice(late_gear.OPD_COL_NAME + 1, late_gear.OPD_COL_NAME + 1 + old[late_gear.OPD_COL_NAME])
-            assert new[:name.start] + new[name.stop:] == old[:name.start] + old[name.stop:]
-            assert new[name].decode() == col_name.format(rec[off])
-            assert late_gear._find(folder, new[name].decode()).stat().st_size == late_gear._find(
-                folder, old[name].decode()).stat().st_size
-            if char == 2:  # his swing uses its own palette rows: no red left in them, same transparency
-                was = late_gear._find(folder, old[name].decode()).read_bytes()
-                col = late_gear._find(folder, new[name].decode()).read_bytes()
-                first_row = struct.unpack_from(">H", rec, late_gear.ALUCARD_ROW)[0]
-                assert first_row == 14
-                for i in range(first_row, first_row + late_gear.ALUCARD_ROWS):
-                    for e in range(1, 16):
-                        at = late_gear.COL_HEADER + i * late_gear.COL_ROW + 4 * e
-                        assert col[at + 3] == was[at + 3]
-                        assert col[at + 3] == late_gear.INVISIBLE or col[at] >= col[at + 2], f"red in row {i}"
-    # Menu icon: our own drawing in a cell of its own; every other cell as in vanilla
-    cur = (GAME_BASE / late_gear.ICON_SHEET).read_bytes()
-    van = (VB_BASE / late_gear.ICON_SHEET).read_bytes()
-    icon_of = lambda rec: struct.unpack_from(">H", rec, late_gear.ICON_OFF)[0]
-    assert icon_of(muramasa2) == 6 and icon_of(yamato) == LATE_WEAPONS[0]["icon"]["cell"]
-    pixels = lambda buf, cell: [struct.unpack_from(">H", buf, o)[0] for o in late_gear.icon_offsets(cell)]
-    for w in LATE_WEAPONS:
-        cell, art = w["icon"]["cell"], late_gear.icon_pixels(w["icon"])
-        assert any(art) and not any(px & 0x8000 for px in pixels(van, cell))
-        assert pixels(cur, cell) == [a or v for a, v in zip(art, pixels(van, cell))], f"icon of {w['name']}"
-    own = {o for w in LATE_WEAPONS for o in late_gear.icon_offsets(w["icon"]["cell"])}
-    assert len(cur) == len(van)
-    assert all(cur[o:o + 2] == van[o:o + 2] for o in range(0, len(van), 2) if o not in own), "a vanilla icon changed"
-    # Wave after the slash and blades of the special: two blank rows of the shared palette are light blue
-    # to white and dark blue, nothing else changed
-    cur = (GAME_BASE / late_gear.WAVE_COL).read_bytes()
-    van = (VB_BASE / late_gear.WAVE_COL).read_bytes()
-    size, rows = late_gear.COL_ROW, {w[k]["row"] for w in LATE_WEAPONS for k in ("wave", "special")}
-    row_of = lambda buf, i: buf[late_gear.COL_HEADER + i * size:][:size]
-    assert len(cur) == len(van) and cur[:late_gear.COL_HEADER] == van[:late_gear.COL_HEADER]
-    assert {i for i in range(256) if row_of(cur, i) != row_of(van, i)} == rows, "a vanilla palette row changed"
-    for i in rows:
-        assert row_of(van, i) == late_gear.WAVE_BLANK
-        for e in range(1, 16):
-            b, g, r, a = row_of(cur, i)[4 * e:][:4]
-            assert b >= g >= r and b > 20 and a == 0, f"wave palette entry {e}"
-    cpp = (WORKSPACE / "recomp_build/pkg/src/src/yamato_wave.cpp").read_text(encoding="utf-8")
-    assert f"kWaveRow = {LATE_WEAPONS[0]['wave']['row']}u" in cpp
-    cpp = (WORKSPACE / "recomp_build/pkg/src/src/weapon_special.cpp").read_text(encoding="utf-8")
-    assert "{{harmony::kYamatoWeaponId, 6u, 0.1f, 4u, 0.4f, {}u, {}u, true}}".format(
-        *(LATE_WEAPONS[0][k]["row"] for k in ("wave", "special"))) in cpp
+        for char in range(16):  # its own sprite files for the characters who can use it, nobody else's changed
+            own = spec["char_mask"] >> char & 1
+            off = late_gear.GFX_OFF + 4 * char + 3
+            assert rec[off] == (spec["gfx"] if own else muramasa2[off]), f"{spec['name']}: graphic byte {char}"
+        assert struct.unpack_from(">H", rec, late_gear.ICON_OFF)[0] == spec["icon"]
+    # Its pictures are made by the exe from the Muramasa's files: the numbers there match both records
+    look = (WORKSPACE / "recomp_build/pkg/src/src/yamato_look_core.h").read_text(encoding="utf-8")
+    gfx = lambda rec, char: rec[late_gear.GFX_OFF + 4 * (char - 1) + 3]
+    u16 = lambda rec, off: struct.unpack_from(">H", rec, off)[0]
+    for name, value in (("kGraphic", f"0x{gfx(yamato, 1):02X}"), ("kSomaGraphic", f"0x{gfx(muramasa2, 1):02X}"),
+                        ("kAlucardGraphic", f"0x{gfx(muramasa2, 2):02X}"), ("kAlucardFirstRow", u16(yamato, 66)),
+                        ("kIconCell", u16(yamato, late_gear.ICON_OFF)),
+                        ("kMuramasaIconCell", u16(muramasa2, late_gear.ICON_OFF))):
+        assert f" {name} = {value}u;" in look, f"yamato_look_core.h: {name} should be {value}"
     cpp = (WORKSPACE / "recomp_build/pkg/src/src/special_items.cpp").read_text(encoding="utf-8")
     # its name keeps the blue outline, it shows as 6 stars, for the characters who can use it
     assert f"{{3, harmony::kYamatoWeaponId, 6, {LATE_WEAPONS[0]['char_mask']:#x}u}}" in cpp
     drops = (WORKSPACE / "recomp_build/pkg/src/src/rush_loot_core.h").read_text(encoding="utf-8")
     assert f"{{3, kYamatoWeaponId, {LATE_WEAPONS[0]['char_mask']:#x}u, 11, 3, 50}}" in drops, "Yamato: not 0.5% on Legend"
-    print("[PASS] Yamato: Muramasa +2 stats x1.1, Soma and Alucard only, own colours, own drawn icon, light blue wave, light and dark blue special, text in 6 languages")
+    print("[PASS] Yamato: Muramasa +2 stats x1.1, Soma and Alucard only, own graphic byte and icon cell, text in 6 languages (its pictures are made by the exe)")
 
 
 def verify_sorin():

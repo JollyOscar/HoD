@@ -172,9 +172,6 @@ CUSTOM_WEAPONS: List[dict] = [
 # ---------------------------------------------------------------------------
 # Weapons after the ids kept free for Sorin (165..239); written by patchers/late_gear.py
 # ---------------------------------------------------------------------------
-_WHITE, _PALE = (255, 255, 255), (216, 240, 255)
-_LIGHT_BLUE, _BLUE = (120, 208, 255), (56, 128, 208)
-
 # Save data, and one byte in the attack packets (255 = last id). Same number in src/yamato_id.h.
 YAMATO_ID = 240
 
@@ -186,47 +183,9 @@ LATE_WEAPONS: List[dict] = [
         "atk": 92, "atk2": 92, "stats": {"str": 6, "int": 6},
         "char_mask": 0x3,  # Soma and Alucard only
         "origin_tag": 411, "drops": [],  # in no chest list: Boss Rush only (src/rush_loot_core.h)
-        # Sprite colours: the blade white, the slash around it light blue. Soma: by palette entry.
-        # Alucard: his slash fades through 7 palette rows, shaded from the first colour to the second.
-        "gfx": {"id": 0xC0, "colours": {
-            1: {12: _WHITE, 2: _PALE, 3: _LIGHT_BLUE, 1: _LIGHT_BLUE, 6: _LIGHT_BLUE},
-            2: (_BLUE, _LIGHT_BLUE),
-        }},
-        # Menu icon: our own drawing (half-drawn from its sheath, blue sparks around it) in an empty
-        # cell (140..255); "." is transparent
-        "icon": {
-            "cell": 140,
-            "art": (
-                "................",
-                "............kk..",
-                "...........kngk.",
-                "......d...knhnk.",
-                "..b...d.kknwnk..",
-                "...bc..kgyhnk...",
-                "..d.bc.kswgk....",
-                "...d.bkswkgk....",
-                ".....kswk.k.....",
-                "....kswk........",
-                "...kggk.bc..d...",
-                "..kdygkd.bc..d..",
-                ".kdhnk....b.....",
-                "kghnk...d..b....",
-                "kggk............",
-                ".kk.............",
-            ),
-            "colours": {
-                "k": (16, 16, 41), "n": (24, 33, 99), "h": (49, 58, 140),        # outline, wrap and sheath
-                "g": (239, 189, 66), "y": (255, 239, 148),                       # gold fittings
-                "s": (181, 222, 247), "w": _WHITE,                               # blade
-                "d": (24, 66, 189), "b": (74, 165, 247), "c": (132, 222, 255),   # sparks
-            },
-        },
-        # The wave that follows the slash (src/yamato_wave.cpp draws it with this palette row):
-        # palette entry -> colour, the entries between them blended
-        "wave": {"row": 200, "colours": {1: _BLUE, 5: _LIGHT_BLUE, 10: _PALE, 15: _WHITE}},
-        # The command special's blades (src/weapon_special.cpp): every other one has the wave's colours,
-        # the rest this dark blue
-        "special": {"row": 201, "colours": {1: (0, 8, 92), 5: (4, 24, 132), 10: (12, 48, 184), 15: (48, 96, 232)}},
+        # Its own sprite files and menu icon: made by the exe from the game's files as it reads them
+        # (src/yamato_look_core.h, src/asset_patch.cpp); same numbers there
+        "gfx": 0xC0, "icon": 140,
     },
 ]
 ALL_WEAPONS: List[dict] = CUSTOM_WEAPONS + LATE_WEAPONS

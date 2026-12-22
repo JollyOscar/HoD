@@ -769,6 +769,19 @@ void HandleSaveWritten(const uint8_t* buf, uint32_t length) {
   }
 }
 
+// The path to open instead of the one the game asks for, else "".
+std::string RedirectedPath(const std::string& orig_path, bool is_file_open) {
+  const std::string stage = MaybeRedirectHardStage(orig_path, is_file_open);
+  return !stage.empty() ? stage : harmony::asset_patch::Redirect(orig_path);
+}
+
+void TrackAsset(uint32_t handle, const std::string& orig_path) {
+  const auto file = harmony::asset_patch::Identify(orig_path);
+  if (file == harmony::asset_patch::File::kNone) return;
+  std::lock_guard lock(S().mutex);
+  S().asset_handles[handle] = State::ColHandleState{static_cast<int>(file), 0u};
+}
+
 // ---- Kernel I/O hooks ----------------------------------------------------------
 
 u32 HookNtCreateFile(mapped_u32 handle_out, u32 desired_access,
@@ -781,7 +794,7 @@ u32 HookNtCreateFile(mapped_u32 handle_out, u32 desired_access,
   u32 status = 0;
 
   if (has_path) {
-    const std::string redirected = MaybeRedirectHardStage(orig_path, /*is_file_open=*/true);
+    const std::string redirected = RedirectedPath(orig_path, /*is_file_open=*/true);
     if (!redirected.empty()) {
       ScopedGuestObjAttr temp_attr;
       if (temp_attr.Create(obj_attr, redirected)) {
@@ -789,6 +802,7 @@ u32 HookNtCreateFile(mapped_u32 handle_out, u32 desired_access,
             handle_out, desired_access, temp_attr.ptr(), io_status, alloc_size, file_attrs,
             share_access, creation_disp, create_opts);
         if (XSUCCEEDED(status)) {
+          if (handle_out) TrackAsset(handle_out.value(), orig_path);
           return status;
         }
         REXLOG_WARN("[mod] NtCreateFile({}) failed ({:#x}), falling back to {}", redirected,
@@ -810,10 +824,8 @@ u32 HookNtCreateFile(mapped_u32 handle_out, u32 desired_access,
     } else if (const int scid = harmony::extras::IdentifyPlayerCsrCharId(orig_path); scid > 0) {
       std::lock_guard lock(S().mutex);
       S().csr_handles[handle_out.value()] = State::ColHandleState{scid, 0u};
-    } else if (const auto file = harmony::asset_patch::Identify(orig_path);
-               file != harmony::asset_patch::File::kNone) {
-      std::lock_guard lock(S().mutex);
-      S().asset_handles[handle_out.value()] = State::ColHandleState{static_cast<int>(file), 0u};
+    } else {
+      TrackAsset(handle_out.value(), orig_path);
     }
   }
   return status;
@@ -828,13 +840,14 @@ u32 HookNtOpenFile(mapped_u32 handle_out, u32 desired_access,
   u32 status = 0;
 
   if (has_path) {
-    const std::string redirected = MaybeRedirectHardStage(orig_path, /*is_file_open=*/true);
+    const std::string redirected = RedirectedPath(orig_path, /*is_file_open=*/true);
     if (!redirected.empty()) {
       ScopedGuestObjAttr temp_attr;
       if (temp_attr.Create(obj_attr, redirected)) {
         status = rex::kernel::xboxkrnl::NtOpenFile_entry(handle_out, desired_access,
                                                          temp_attr.ptr(), io_status, open_options);
         if (XSUCCEEDED(status)) {
+          if (handle_out) TrackAsset(handle_out.value(), orig_path);
           return status;
         }
         REXLOG_WARN("[mod] NtOpenFile({}) failed ({:#x}), falling back to {}", redirected, status,
@@ -855,10 +868,8 @@ u32 HookNtOpenFile(mapped_u32 handle_out, u32 desired_access,
     } else if (const int scid = harmony::extras::IdentifyPlayerCsrCharId(orig_path); scid > 0) {
       std::lock_guard lock(S().mutex);
       S().csr_handles[handle_out.value()] = State::ColHandleState{scid, 0u};
-    } else if (const auto file = harmony::asset_patch::Identify(orig_path);
-               file != harmony::asset_patch::File::kNone) {
-      std::lock_guard lock(S().mutex);
-      S().asset_handles[handle_out.value()] = State::ColHandleState{static_cast<int>(file), 0u};
+    } else {
+      TrackAsset(handle_out.value(), orig_path);
     }
   }
   return status;
@@ -869,7 +880,7 @@ u32 HookNtQueryFullAttributesFile(
     ppc_ptr_t<rex::system::X_FILE_NETWORK_OPEN_INFORMATION> file_info) {
   std::string orig_path;
   if (ReadObjectAttrPath(obj_attr, &orig_path)) {
-    const std::string redirected = MaybeRedirectHardStage(orig_path, /*is_file_open=*/false);
+    const std::string redirected = RedirectedPath(orig_path, /*is_file_open=*/false);
     if (!redirected.empty()) {
       ScopedGuestObjAttr temp_attr;
       if (temp_attr.Create(obj_attr, redirected)) {
