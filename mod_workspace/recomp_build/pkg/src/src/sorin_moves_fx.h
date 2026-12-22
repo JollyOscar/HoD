@@ -9,6 +9,7 @@
 #include <cmath>
 #include <cstdint>
 #include <cstdlib>
+#include <utility>
 
 #include <imgui.h>
 
@@ -180,6 +181,24 @@ inline float FxLife(const FxItem& f) {
   }
 }
 
+// A star of light with long level rays, like steel that catches the sun. 0 < size <= 1.
+inline void Shine(ImDrawList* dl, ImVec2 c, float size, float k, float turn, const SwordLook& l, float a) {
+  const float cs = std::cos(turn), sn = std::sin(turn);
+  const auto ray = [&](float lng, float wide, float c1, float s1) {
+    const ImVec2 u(c1 * lng * k * size, s1 * lng * k * size), w(-s1 * wide * k * size, c1 * wide * k * size);
+    for (const auto& [m, col] : {std::pair{1.0f, Col(l.mid, 0.55f * a)}, std::pair{0.55f, Col(l.core, a)}}) {
+      dl->AddQuadFilled(ImVec2(c.x + u.x * m, c.y + u.y * m), ImVec2(c.x + w.x * m, c.y + w.y * m),
+                        ImVec2(c.x - u.x * m, c.y - u.y * m), ImVec2(c.x - w.x * m, c.y - w.y * m), col);
+    }
+  };
+  dl->AddCircleFilled(c, 11 * k * size, Col(l.mid, 0.22f * a));
+  ray(34, 2.6f, cs, sn);
+  ray(17, 2.4f, -sn, cs);
+  ray(9, 1.6f, (cs - sn) * 0.707f, (cs + sn) * 0.707f);
+  ray(9, 1.6f, (cs + sn) * 0.707f, (sn - cs) * 0.707f);
+  dl->AddCircleFilled(c, 3.2f * k * size, Col(l.core, a));
+}
+
 inline void DrawDraw(ImDrawList* dl, const View& v, const FxItem& f, const SwordLook& l) {
   const bool perfect = f.kind == Fx::kPerfect;
   const float age = f.age, k = v.Scale(), d = static_cast<float>(f.dir), ahead = f.dir > 0 ? 0.0f : 3.1415927f;
@@ -215,18 +234,17 @@ inline void DrawDraw(ImDrawList* dl, const View& v, const FxItem& f, const Sword
     const float a = 1.0f - t * t, s = i == 1 ? 1.0f : -1.0f, e = (r.y1 - r.y0) * 0.44f, grow = std::min(1.0f, 0.4f + 5 * t);
     const float x0 = f.dir > 0 ? r.x0 : r.x1, x1 = f.dir > 0 ? r.x1 : r.x0;
     Cut(dl, ImVec2(v.X(x0), v.Y(mid + s * e)), ImVec2(v.X(x0 + (x1 - x0) * grow), v.Y(mid + s * e - 2 * s * e * grow)), 4 * k,
-        7 * k * a, l, a);
+        (i == 1 ? 6.0f : 11.0f) * k * a, l, a);
   }
-  const ImVec2 p(v.X(f.x0), v.Y(f.y0));
+  // The flash at the mouth of the sheath.
+  const Spot at = SheathOf(f.pose);
+  const ImVec2 p(v.X(f.x0 + d * at.x), v.Y(f.y0 + at.y));
+  if (const float s = age / 0.26f; s < 1.0f) {
+    Shine(dl, p, std::min(1.0f, 0.5f + 6.0f * s) * (1.0f - 0.5f * s), 1.25f * k, 0.12f * d + 0.5f * s, l, 1.0f - s * s);
+  }
   const float t = std::clamp(age / 0.16f, 0.0f, 1.0f), a = 1.0f - t;
   if (a <= 0.0f) return;
-  for (int i = 0; i < 10; ++i) {  // the flash of a perfect release
-    const float ang = static_cast<float>(i) * 0.628f + 0.3f, r0 = (10 + 26 * t) * k;
-    const float r1 = r0 + (i % 2 ? 16.0f : 26.0f) * k * a;
-    dl->AddLine(ImVec2(p.x + std::cos(ang) * r0, p.y + std::sin(ang) * r0),
-                ImVec2(p.x + std::cos(ang) * r1, p.y + std::sin(ang) * r1), Col(l.core, a), 1.6f * k);
-  }
-  dl->AddCircle(p, (12 + 44 * t) * k, Col(l.mid, 0.8f * a), 40, 3 * k * a + 1);
+  dl->AddCircle(p, (8 + 34 * t) * k, Col(l.mid, 0.8f * a), 40, 3 * k * a + 1);
 }
 
 inline void DrawFar(ImDrawList* dl, const View& v, const FxItem& f, const SwordLook& l) {
