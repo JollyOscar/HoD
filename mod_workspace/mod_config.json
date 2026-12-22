@@ -2,6 +2,7 @@
   "mod_name": "Castlevania: Harmony of Despair - Custom Expansion Mod",
   "mod_version": "3.2.2",
   "changelog": [
+    "NEW (v3.2.2): Sorin Valcrest, a new playable character: a swordsman who fights with quick draws. Pick him under Change Characters; he is there from the start. Hold X and let go for a quickdraw. Let go right when the blade glints for a perfect draw: it hits much harder and builds focus. Y is a distant cut and B a dash cut. Up + Y puts blades around you (again to fire them). Up + B awakens him once you have 3 focus, which drains your MP while it lasts. His own swords and armor only drop for him, with +1 and +2 versions on Hard+ and Legend, and he can also use most one-handed swords and katanas of Soma and Alucard. His animations are stand-ins that are still being redone.",
     "NEW (v3.2.2): New weapon: the Yamato, a katana only Soma and Alucard can use. It fights like the Muramasa, with a white blade, a light blue slash and stats 10% above the Muramasa +2 (ATK 92, STR +6, INT +6). It only drops in a Boss Rush on Legend: 0.5% from Ryukotsuki (Ch. 11), on top of his chest's own item. See F6 > Loot > Boss Rush.",
     "NEW (v3.2.2): A chime plays when you or a teammate gets a 6-star drop. Turn it off or test it in F6 > HUD.",
     "NEW (v3.2.2): Boss Rush tab in F6 > Loot. It lists the loot that only drops in a Boss Rush, with the chance, who can get it and how many you own.",
@@ -126,7 +127,7 @@
     "drop_weight_scale": 1.0
   },
   "sorin": {
-    "enabled": false
+    "enabled": true
   },
   "charlotte_buffs": {
     "enabled": true

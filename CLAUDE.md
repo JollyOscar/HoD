@@ -163,7 +163,7 @@ PowerShell session. First full build (extract, codegen, compile; 10-30 min, ~10 
   soul drops (`sub_82239560` r6). Classes come from `hrmod/rando_classes.tsv` (`patchers/randomizer.py`, which is the reference
   shuffle; the exe logs `[rando] self-test ... fingerprint` = build report `rando.fingerprint_seed1_balanced`).
   `tools/rando_spoiler.py --seed N [--chapter C]` prints a seed's map.
-- `sorin_slot.cpp` + `patchers/sorin.py` - Sorin Valcrest, the mod's own 12th character (off unless `sorin.enabled` / `HOD_SORIN=1`): the
+- `sorin_slot.cpp` + `patchers/sorin.py` - Sorin Valcrest, the mod's own 12th character (on since v3.2.2: `sorin.enabled`; `HOD_SORIN=0` builds without him): the
   patcher appends record 12 to `player_default.def` and generates his sprites, menu pictures and sword pictures from the owner's files;
   the hook loads Soma's module for him and gives his object a private method table (ID 12, own sprite path via a host function thunk).
   Bot scenario `sorin` (`--sorin host|all|none`, `--keep-save`; `HOD_BOT_WINDOW=1600x900` for bigger windows).
@@ -180,7 +180,7 @@ PowerShell session. First full build (extract, codegen, compile; 10-30 min, ~10 
   `sub_8245D178`). Each client computes its own player's attack. Offline test `tools/tests/mastery_growth_core_test.cpp`; bot scenario `mastery_growth`.
 - `sorin_gear.cpp` + `sorin_gear_core.h` — Sorin Valcrest (character 12): which items he can use (hook on `sub_823C98B0`, the
   game's only character-mask check) and the per-sword quickdraw traits. His swords (weapons 165..189; the +1 / +2 of the five legendary blades reuse their pictures), armour (guards 282..292),
-  name/bio, stats and drops are in `patchers/sorin_gear.py`, off unless `mod_config.json` → `sorin.enabled` (or `HOD_SORIN=1` for a
+  name/bio, stats and drops are in `patchers/sorin_gear.py`, on with `mod_config.json` → `sorin.enabled` (`HOD_SORIN=0` or `1` overrides it for a
   test build of both `build_mod.py` and `verify_mod.py`). Offline test `tools/tests/sorin_gear_core_test.cpp`.
   He can also hold the one-handed swords and katanas of Soma and Alucard (`kBorrowedSwords` / `BORROWED_SWORDS`, checked against the tables
   by `verify_mod`): in his hands the class reads as katana (`sub_8246C3E8`) and the record in memory gets one of his own sword pictures
