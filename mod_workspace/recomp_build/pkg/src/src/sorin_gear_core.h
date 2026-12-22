@@ -14,18 +14,71 @@ constexpr uint32_t kCharId = 12u;
 constexpr uint32_t kWeaponGidBase = 51u;
 constexpr uint32_t kGuardGidBase = 551u;
 constexpr uint32_t kGuardGidEnd = 1551u;
-constexpr uint32_t kFirstWeaponId = 165u;  // 165..174
-constexpr uint32_t kWeaponCount = 10u;
+constexpr uint32_t kFirstWeaponId = 165u;  // 165..189
+constexpr uint32_t kWeaponCount = 25u;
+constexpr uint32_t kSwordLooks = 15u;  // pictures and traits; at most 16: sorin_moves sends the look in 4 bits
+constexpr uint32_t kUniqueLook = 10u, kUniques = 5u;  // 175..179, then their +1 (180..184) and +2 (185..189)
 constexpr uint32_t kBareKnucklesId = 121u;  // what an empty hand holds: "Unequip" equips it
 
+// Existing swords he can hold too: the one-handed swords and katanas of Soma and Alucard (weapon
+// class 4 or 8 with the one-handed flag, patchers/sorin_gear.py is_borrowed_sword; verify_mod
+// checks this list against the tables). Inclusive id ranges. Left out: Valmanway, Vorpal Blade and
+// Tyrfing with their upgrades (no one-handed flag, their attack is not a sword swing).
+struct IdRange {
+  uint32_t first, last;
+};
+inline constexpr IdRange kBorrowedSwords[] = {
+    {6, 14}, {16, 16}, {18, 33}, {35, 49}, {135, 135}, {141, 142}, {149, 149}, {161, 163},
+};
+
+// What a held weapon of these classes does with the attack button.
+constexpr uint32_t kClassSword = 4u, kClassKatana = 8u;
+
+inline constexpr bool IsOwnSword(uint32_t weapon_id) {
+  return weapon_id >= kFirstWeaponId && weapon_id < kFirstWeaponId + kWeaponCount;
+}
+
+// Which of the 15 looks (picture, colours, traits) one of his own swords has: the +1 and +2 of the
+// legendary blades share their blade's.
+inline constexpr uint32_t OwnLook(uint32_t weapon_id) {
+  const uint32_t n = weapon_id - kFirstWeaponId;
+  return n < kSwordLooks ? n : kUniqueLook + (n - kUniqueLook) % kUniques;
+}
+
+inline constexpr bool IsBorrowedSword(uint32_t weapon_id) {
+  for (const IdRange& r : kBorrowedSwords) {
+    if (weapon_id >= r.first && weapon_id <= r.last) return true;
+  }
+  return false;
+}
+
+// The picture an existing sword has in his hands: one of his own swords (0..14), by the element bits
+// of the weapon record (u32 at +8) and, for the famous ones, by id. Only the look: attack, element
+// and stats stay the weapon's own.
+inline constexpr uint32_t BorrowedLook(uint32_t weapon_id, uint32_t elements) {
+  switch (weapon_id) {
+    case 6: case 142: case 162: return 4u;  // Muramasa: blood red
+    case 10: return 6u;                     // Masamune: clear blue
+    case 16: case 135: case 163: return 9u; // Alucard Sword: gold
+    default: break;
+  }
+  if (elements & 0x08u) return 7u;                       // fire
+  if (elements & 0x10u) return 10u;                      // ice: Murasame
+  if (elements & 0x20u) return 13u;                      // lightning: Kusanagi
+  if (elements & 0x40u) return 11u;                      // holy: Onimaru
+  if (elements & (0x80u | 0x200u | 0x400u | 0x800u)) return 2u;  // dark, curse, poison, stone
+  return (weapon_id >= 6u && weapon_id <= 14u) || weapon_id == 141u || weapon_id == 161u ? 1u : 0u;  // plain steel: katana, sword
+}
+
 // Can Sorin use this item? game_check(char_id) is the game's own mask test for the item.
-//  * weapons: only his own, and Bare Knuckles for an empty hand (vanilla's Badelaire happens to carry a 12th character's bit);
+//  * weapons: his own, the existing swords above, and Bare Knuckles for an empty hand;
 //  * armour and accessories: his own, plus what both Alucard (2) and Jonathan (3) can wear;
 //  * everything else: the game's answer for id 12 (consumables and gold yes, skills no).
 template <typename GameCheck>
 bool CanUse(uint32_t gid, GameCheck&& game_check) {
   if (gid >= kWeaponGidBase && gid < kGuardGidBase) {
     if (gid == kWeaponGidBase + kBareKnucklesId) return true;
+    if (IsBorrowedSword(gid - kWeaponGidBase)) return true;
     return gid >= kWeaponGidBase + kFirstWeaponId && game_check(kCharId);
   }
   if (gid >= kGuardGidBase && gid < kGuardGidEnd) {
@@ -43,7 +96,7 @@ struct DrawTraits {
   int perfect_mp;  // MP returned by a perfectly timed release
 };
 
-inline constexpr DrawTraits kDrawTraits[kWeaponCount] = {
+inline constexpr DrawTraits kDrawTraits[kSwordLooks] = {
     {100, 100, 100, 1},  // 165 Threadbare Edge
     {95, 85, 100, 2},    // 166 Ashen Reed: light and quick
     {120, 125, 100, 2},  // 167 Widow's Hour: slow, heavy
@@ -53,13 +106,18 @@ inline constexpr DrawTraits kDrawTraits[kWeaponCount] = {
     {105, 85, 110, 2},   // 171 Cold Courtesy +1
     {110, 100, 130, 2},  // 172 Last Argument +1
     {108, 90, 120, 2},   // 173 Valcrest Unbowed +1
-    {110, 85, 125, 3},   // 174 Valcrest Unbowed +2
+    {100, 85, 125, 3},   // 174 Valcrest Unbowed +2
+    {95, 85, 105, 3},    // 175 Murasame: quick, gives MP back
+    {110, 105, 105, 2},  // 176 Onimaru
+    {122, 120, 110, 2},  // 177 Dojigiri: the heaviest cut
+    {100, 90, 115, 3},   // 178 Kusanagi
+    {105, 105, 135, 3},  // 179 Starless Meridian: the longest reach
 };
 
 // Traits by weapon id; anything that is not one of his swords counts as the starting sword.
 inline constexpr const DrawTraits& TraitsForWeapon(uint32_t weapon_id) {
-  return (weapon_id >= kFirstWeaponId && weapon_id < kFirstWeaponId + kWeaponCount)
-             ? kDrawTraits[weapon_id - kFirstWeaponId]
+  return IsOwnSword(weapon_id)
+             ? kDrawTraits[OwnLook(weapon_id)]
              : kDrawTraits[0];
 }
 

@@ -24,10 +24,10 @@ CUTS = {107: "draw", 108: "return cut", 109: "perfect draw", 112: "air draw", 11
 
 
 def bright(r: opd.Renderer, frame: int) -> np.ndarray:
-    """Slash and blade colours of a frame (C4, G2, WHT), without his trim."""
+    """Slash and blade colours of a frame (D2, C4, WHT)."""
     a = r.frame(frame, BOX)
     m = np.zeros(a.shape[:2], bool)
-    for k in (rig.C4, rig.G2, rig.WHT):
+    for k in (rig.D2, rig.C4, rig.WHT):
         m |= (a[..., 3] > 0) & (a[..., :3] == r.pals[0][k][:3]).all(-1)
     return m
 
@@ -55,7 +55,7 @@ def main() -> int:
             if not hits:
                 continue
             m = bright(body, f)
-            m[:, :max(0, 18 - BOX[0])] = False                # his own trim; the slash is in front of him
+            m[:, :max(0, 18 - BOX[0])] = False                # his own hair and buckles; the slash is in front of him
             if m.sum() < 12:
                 bad.append(f"{name} tick {t}: hurts without a slash")
                 continue
@@ -67,7 +67,7 @@ def main() -> int:
             if x1 - bx1 > TOL:
                 bad.append(f"{name} tick {t}: slash leaves the box by {x1 - bx1} px in front")
     if n.weapons:
-        for p in sorted(n.weapons.glob("p_wpb[0-9].opd")):
+        for p in sorted(n.weapons.glob("p_wpb[0-9a-e].opd")):
             r = opd.Renderer(p)
             for a in range(len(r.opd.anims)):
                 live = None
@@ -111,7 +111,7 @@ def main() -> int:
         im.save(n.png)
     for b in bad:
         print("  FAIL", b)
-    print(f"[sorin-boxes] {'FAIL' if bad else 'PASS'}: {len(CUTS)} cuts" + (", ten swords" if n.weapons else ""))
+    print(f"[sorin-boxes] {'FAIL' if bad else 'PASS'}: {len(CUTS)} cuts" + (f", {len(list(n.weapons.glob('p_wpb[0-9a-e].opd')))} swords" if n.weapons else ""))
     return 1 if bad else 0
 
 

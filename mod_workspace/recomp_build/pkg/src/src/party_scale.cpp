@@ -59,6 +59,27 @@ int CountPlayers(const uint8_t* base) {
 
 }  // namespace
 
+int SlotOf(const uint8_t* base, uint32_t player) {
+  const uint32_t players = LoadU32(base, kPlayerListPtrAddr);
+  const uint32_t slots = players && player ? LoadU32(base, players + 20u) : 0u;
+  if (!slots) return -1;
+  for (uint32_t i = 0; i < static_cast<uint32_t>(kMaxPlayers); ++i) {
+    if (ObjectForHandle(base, LoadU32(base, slots + 4u * i)) == player) return static_cast<int>(i);
+  }
+  return -1;
+}
+
+Worn WornBy(const uint8_t* base, int slot) {
+  const uint32_t players = LoadU32(base, kPlayerListPtrAddr);
+  const uint32_t slots = players ? LoadU32(base, players + 20u) : 0u;
+  if (!slots || slot < 0 || slot >= kMaxPlayers) return {};
+  const uint32_t player = ObjectForHandle(base, LoadU32(base, slots + 4u * static_cast<uint32_t>(slot)));
+  if (!player) return {};
+  const uint32_t row = LoadU32(base, player + 88u) >> 16;  // palette row of his sprite (u16)
+  if (row > 7u) return {};
+  return {static_cast<int>(LoadU32(base, player + 2328u)), static_cast<int>(row), LoadU32(base, player + 2352u) == 1u};
+}
+
 void OnUpdateLoop(uint8_t* base) {
   const int chapter = harmony::stage_flow::CurrentStageChapter();
   const int players = chapter > 0 ? CountPlayers(base) : 0;
@@ -78,6 +99,17 @@ int PlayersInStage() { return g_players.load(std::memory_order_relaxed); }
 
 bool IsBoss(const std::string& name) {
   return harmony::boss_hud::IsBossForm(g_chapter.load(std::memory_order_relaxed), name);
+}
+
+void TestWear(uint8_t* base, int slot, int outfit) {
+  static int own[kMaxPlayers] = {-1, -1, -1, -1, -1, -1};
+  const Worn w = WornBy(base, slot);
+  if (w.outfit < 0) return;
+  if (own[slot] < 0) own[slot] = w.outfit;
+  const uint32_t players = LoadU32(base, kPlayerListPtrAddr);
+  const uint32_t player = ObjectForHandle(base, LoadU32(base, LoadU32(base, players + 20u) + 4u * static_cast<uint32_t>(slot)));
+  base[player + 88u] = 0;
+  base[player + 89u] = static_cast<uint8_t>(outfit < 0 ? own[slot] : outfit & 7);
 }
 
 std::string DescribeForTest() {

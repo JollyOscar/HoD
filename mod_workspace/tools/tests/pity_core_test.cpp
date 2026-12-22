@@ -24,7 +24,8 @@ static int g_fail = 0;
   } while (0)
 
 // Ch1 Hard boss chest for a character who can use every listed item (weights x10 as in the
-// game), followed by a 10-entry pool of 2-star gear with one 4-star accessory.
+// game), followed by a 10-entry pool of 2-star gear with one 5-star accessory. The soul and
+// Mjollnjr are 4 stars: with 5-star pity they are dry rolls.
 struct Chest {
   std::vector<Entry> entries;
 };
@@ -41,7 +42,7 @@ Chest MakeChest() {
       {2355, 300, 13, 2},   // Super Potion 3%
       {2358, 300, 13, 2},   // Mana Prism 3%
       {1652, 1000, 6, 4},   // Gergoth soul 10% (4 stars by default for souls)
-      {580, 200, 4, 4},     // Combo Boots 2%
+      {580, 200, 4, 5},     // stands in for a 5-star listed item, 2%
       {669, 300, 4, 3},     // Tough Ring 3% (3 stars: not rare)
       {111, 300, 3, 4},     // Mjollnjr 3%
   };
@@ -53,7 +54,7 @@ Chest MakeChest() {
   }
   for (int i = 0; i < 10; ++i) {
     const bool rare = i == 7;
-    c.entries.push_back(Entry{static_cast<uint32_t>(700 + i), 0.0, 4, rare ? 4 : 2, 0});
+    c.entries.push_back(Entry{static_cast<uint32_t>(700 + i), 0.0, 4, rare ? 5 : 2, 0});
     weights.push_back(0);
   }
   const auto shares = RollShares(weights, 6);
@@ -109,9 +110,23 @@ void TestDecideRules() {
   const Chest c = MakeChest();
   const Params p = ParamsForMode(2);
   // A rare roll resets the streak and is never changed.
-  Outcome o = Decide(c.entries, 111, 14, p, 0.0, 0.0);
-  CHECK(o.eligible && o.rolled_rare && !o.converted && o.gid == 111 && o.dry_after == 0,
+  Outcome o = Decide(c.entries, 580, 14, p, 0.0, 0.0);
+  CHECK(o.eligible && o.rolled_rare && !o.converted && o.gid == 580 && o.dry_after == 0,
         "rare roll kept");
+  // A 4-star roll is dry: it adds to the streak, and at the cap it is upgraded to a 5-star.
+  o = Decide(c.entries, 111, 3, p, 0.0, 0.0);
+  CHECK(o.eligible && !o.rolled_rare && !o.converted && o.gid == 111 && o.dry_after == 4,
+        "4-star roll counts as dry");
+  o = Decide(c.entries, 111, p.hard_cap - 1, p, 0.999, 0.5);
+  CHECK(o.converted && (o.gid == 580 || o.gid == 707) && o.dry_after == 0,
+        "4-star roll at the cap becomes a 5-star (got %u)", o.gid);
+  // A chest whose best item is 4 stars never counts and never converts.
+  std::vector<Entry> four = {{111, 0.5, 3, 4, 0}, {2355, 0.5, 13, 2, 0}};
+  for (uint32_t g : {111u, 2355u}) {
+    o = Decide(four, g, p.hard_cap - 1, p, 0.0, 0.0);
+    CHECK(!o.eligible && !o.converted && o.gid == g && o.dry_after == p.hard_cap - 1,
+          "4-star chest left alone (rolled %u)", g);
+  }
   // A dry roll below the soft start only counts.
   o = Decide(c.entries, 2355, 3, p, 0.0, 0.0);
   CHECK(!o.converted && o.gid == 2355 && o.dry_after == 4, "early dry roll counts");
@@ -132,7 +147,7 @@ void TestDecideRules() {
   o = Decide(maxed, 2355, 40, p, 0.0, 0.0);
   CHECK(!o.eligible && !o.converted, "maxed rare ignored");
   // Unowned rares are preferred.
-  std::vector<Entry> mix = {{111, 0.45, 3, 5, 3}, {580, 0.05, 4, 4, 0}, {2355, 0.5, 13, 2, 0}};
+  std::vector<Entry> mix = {{111, 0.45, 3, 5, 3}, {580, 0.05, 4, 5, 0}, {2355, 0.5, 13, 2, 0}};
   for (double u : {0.0, 0.3, 0.6, 0.99}) {
     o = Decide(mix, 2355, 40, p, 0.0, u);
     CHECK(o.converted && o.gid == 580, "prefers the unowned rare (u %f got %u)", u, o.gid);
@@ -149,7 +164,7 @@ void TestSimulation() {
   for (int mode = 0; mode < kModeCount; ++mode) {
     const Params p = ParamsForMode(mode);
     const int rolls = 2000000;
-    int dry = 0, longest = 0, cur = 0, rare_hits = 0, converted = 0, soul = 0, boots = 0;
+    int dry = 0, longest = 0, cur = 0, rare_hits = 0, converted = 0, listed = 0, pooled = 0;
     for (int i = 0; i < rolls; ++i) {
       const uint32_t g = GameRoll(c, rng);
       const Outcome o = Decide(c.entries, g, dry, p, u(rng), u(rng));
@@ -157,8 +172,8 @@ void TestSimulation() {
       if (o.rolled_rare || o.converted) {
         ++rare_hits;
         cur = 0;
-        if (o.gid == 1652) ++soul;
-        if (o.gid == 580) ++boots;
+        if (o.gid == 580) ++listed;
+        if (o.gid == 707) ++pooled;
       } else {
         longest = std::max(longest, ++cur);
       }
@@ -166,18 +181,19 @@ void TestSimulation() {
     }
     const double rate = static_cast<double>(rare_hits) / rolls;
     std::printf("mode %-38s base rare %.4f  with pity %.4f  converted %.4f%%  longest dry %d  "
-                "soul:boots %.2f (listed 5.00)\n",
+                "pool:listed %.2f (chest 3.80)\n",
                 ModeLabel(mode), base, rate, 100.0 * converted / rolls, longest,
-                boots ? static_cast<double>(soul) / boots : 0.0);
+                listed ? static_cast<double>(pooled) / listed : 0.0);
     if (mode == 0) {
       CHECK(converted == 0, "Off converted %d", converted);
       CHECK(std::fabs(rate - base) < 0.002, "Off rate %f vs base %f", rate, base);
     } else {
       CHECK(longest < p.hard_cap, "mode %d longest dry %d >= cap %d", mode, longest, p.hard_cap);
       CHECK(rate >= base - 0.002, "mode %d lowers the rare rate", mode);
-      // Pity is a safety net: on a chest that already has ~17% rare odds it adds little.
-      CHECK(rate - base < 0.02, "mode %d adds %.4f to the rare rate", mode, rate - base);
-      CHECK(std::fabs(static_cast<double>(soul) / boots - 5.0) < 0.5, "relative odds kept");
+      // Pity is a safety net: on a chest that already has ~10% rare odds it adds little
+      // (Strong: about 2.4 points; more than when 4-star items reset the streak too).
+      CHECK(rate - base < 0.03, "mode %d adds %.4f to the rare rate", mode, rate - base);
+      CHECK(std::fabs(static_cast<double>(pooled) / listed - 3.8) < 0.4, "relative odds kept");
     }
   }
 }

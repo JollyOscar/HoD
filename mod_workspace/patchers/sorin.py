@@ -63,7 +63,7 @@ def add_sorin(data: bytes, sprite: bytes | None = None) -> bytes:
 
 def pack_files() -> List[str]:
     """Glob patterns (below data/) of the files that exist only because of him."""
-    return ["player_dll/" + MODULE_FILE, "opd/player/sorin/*", "opd/weapon/wp/?_wpb[0-9]*"] + ["menu/" + n for n in MENU_FILES]
+    return ["player_dll/" + MODULE_FILE, "opd/player/sorin/*", "opd/weapon/wp/?_wpb[0-9a-e]*"] + ["menu/" + n for n in MENU_FILES]
 
 
 def is_own_file(rel: str) -> bool:
@@ -93,8 +93,9 @@ def apply(vanilla_data: Path, target_data: Path, cfg: dict) -> dict:
     build_sorin_menu.build(target_data / "menu", target_data / "menu")
     weapons = target_data / "opd" / "weapon" / "wp"
     swords = build_sorin_swords.build(weapons, weapons)
-    if len(swords) != len(sorin_gear.SORIN_WEAPONS):
-        raise ValueError(f"{len(swords)} sword pictures for {len(sorin_gear.SORIN_WEAPONS)} swords")
+    pictures = len(sorin_gear.SORIN_WEAPONS) - sum("look" in w for w in sorin_gear.SORIN_WEAPONS)
+    if len(swords) != pictures:
+        raise ValueError(f"{len(swords)} sword pictures for {pictures} swords")
 
     src = (vanilla_data / "player" / "player_default.def").read_bytes()
     records = split_records(add_sorin(src, SPRITE))

@@ -76,6 +76,7 @@
 #include "sorin_moves.h"
 #include "card_icons.h"
 #include "cards.h"
+#include "party_scale.h"
 #include "run_stats.h"
 #include "stage_flow.h"
 #include "testbot.h"
@@ -143,7 +144,6 @@ constexpr std::array<uint32_t, 17> kFallbackBounds = {
     2061u, 2161u, 2211u, 2221u, 2321u, 7321u, 8321u, 8331u,
 };
 
-constexpr int kSorinCharId = 12;
 constexpr int kCharCount = 12;  // 12 = the mod's own character (sorin_slot.cpp)
 constexpr const char* kCharNames[kCharCount + 1] = {
     "Unknown",
@@ -709,7 +709,6 @@ constexpr uint32_t kColPalOffset = 32;                    // palettes 0..7
 constexpr uint32_t kColPalBytes = 512;
 constexpr uint32_t kColTeamPalOffset = 32 + 240 * 64;    // palettes 240..247 (same 8 again)
 constexpr uint32_t kColPalSetBytes = 2 * kColPalBytes;  // both blocks
-constexpr uint32_t kColAwakeOffset = 32 + 16 * 64;       // c_sorin.col only: the 8 outfits, awakened
 
 // Where the game keeps a character's .COL after reading it, and what the mod wrote there.
 struct LiveColFile {
@@ -717,7 +716,6 @@ struct LiveColFile {
   uint64_t hash = 0;                              // hash of all 16,416 bytes after our last write
   std::array<uint8_t, kColPalSetBytes> pristine{};  // the file's own palettes 0..7 + 240..247
   std::array<uint8_t, kColPalSetBytes> applied{};   // what they hold now
-  std::array<uint8_t, kColPalBytes> awake{};        // rows 16..23: Sorin's outfits, awakened
   int sheet_fx = 0;                               // sprite retouch picked when the sheets loaded
   bool gone = false;                              // the memory changed under us: stop writing
   // The game turns the whole .COL into a 4096-texel A8R8G8B8 texture once (sub_823CBD10) and
@@ -884,7 +882,6 @@ struct ExtrasState {
   std::array<bool, kCharCount + 1> orig_col_loaded{};
   std::array<std::array<uint8_t, 512>, kCharCount + 1> orig_col_pal0_7{};  // 8 slots * 64 bytes
   std::unordered_map<uint32_t, RemotePeerPalette> remote_palettes;         // keyed by peer vip
-  uint32_t awake_outfits = 0;  // bit n: a Sorin in outfit n is awakened right now
   std::array<LiveColFile, kCharCount + 1> live_col{};  // the game's .COL copies (OnPlayerColRead)
   std::array<std::vector<LiveCsrSheet>, kCharCount + 1> live_csr{};  // its .CSR copies (OnPlayerCsrRead)
   Clock::time_point last_col_refresh{};
@@ -904,6 +901,7 @@ struct ExtrasState {
   // Per-character outfit colors as stored in savedata.dat on disk (re-read when the file changes),
   // so the editor knows your outfit at the title screen, before the game has loaded the save.
   std::array<int, kCharCount + 1> disk_color_slot{};  // -1 unknown
+  harmony::party_scale::Worn worn{};  // your player in the stage, as the game draws them (outfit -1 = not in one)
   std::filesystem::file_time_type disk_save_mtime{};
   Clock::time_point disk_save_checked{};
   uint16_t part_sel_mask = 0;          // shades ticked in the editor's "Part" row
@@ -1006,6 +1004,14 @@ void RefreshDiskColorSlotsLocked() {
   }
 }
 
+// The outfit your save picked, or the one the game gave you instead because a teammate on the same
+// character already wears it. Colours meant for your outfit follow you there; without that they
+// landed on the teammate. Caller holds E().mutex.
+int FollowWornOutfitLocked(int cid, int slot) {
+  const auto& w = E().worn;
+  return w.outfit >= 0 && w.char_id == cid && slot == ReadCharColorSlot(cid) ? w.outfit : slot;
+}
+
 // The outfit color (0..7) a palette applies to. A pinned slot wins; in a stage the game's live
 // value; otherwise the value in your savedata.dat (at the title screen the game's memory still
 // holds defaults). *how: 0 pinned, 1 live in stage, 2 from the save file, 3 unknown (Color 1).
@@ -1026,7 +1032,7 @@ int ResolvePaletteSlotLocked(const PaletteSpec& spec, int cid, int* how = nullpt
     }
   }
   if (how) *how = h;
-  return slot;
+  return FollowWornOutfitLocked(cid, slot);
 }
 
 uint64_t ItemKey(int itype, int iid) {
@@ -3070,9 +3076,9 @@ void GatherColSlotSpecsLocked(int char_id, std::array<PaletteSpec, 8>& slot_spec
   }
   const auto& local_spec = E().palettes[char_id];
   if (local_spec.theme_id > 0) {
-    const int target = (local_spec.target_slot >= 0 && local_spec.target_slot < 8)
-                           ? local_spec.target_slot
-                           : ReadCharColorSlot(char_id);
+    const int target = FollowWornOutfitLocked(char_id, (local_spec.target_slot >= 0 && local_spec.target_slot < 8)
+                                                           ? local_spec.target_slot
+                                                           : ReadCharColorSlot(char_id));
     if (target >= 0 && target < 8) {
       slot_specs[target] = local_spec;
       slot_active[target] = true;
@@ -3083,17 +3089,12 @@ void GatherColSlotSpecsLocked(int char_id, std::array<PaletteSpec, 8>& slot_spec
 // One block of 8 outfit palettes as the game should hold it now: `pristine` is the file's own
 // 512 bytes (B,G,R,A), `out` gets the patched bytes. Caller holds E().mutex.
 void BuildColBlockLocked(int char_id, int sheet_fx, const uint8_t* pristine, uint8_t* out) {
-  const uint32_t awake = char_id == kSorinCharId ? E().awake_outfits : 0u;
   std::array<PaletteSpec, 8> slot_specs{};
   std::array<bool, 8> slot_active{};
   GatherColSlotSpecsLocked(char_id, slot_specs, slot_active);
   std::memcpy(out, pristine, kColPalBytes);
   for (int slot = 0; slot < 8; ++slot) {
-    if (!slot_active[slot]) {
-      // An awakened Sorin; a player's own colours are left as they picked them.
-      if (awake & (1u << slot)) std::memcpy(out + slot * 64, E().live_col[char_id].awake.data() + slot * 64, 64);
-      continue;
-    }
+    if (!slot_active[slot]) continue;
     uint8_t rgb[64], tmp[64];
     std::memcpy(rgb, pristine + slot * 64, 64);
     SwapColRedBlue(rgb, 16);  // file B,G,R -> R,G,B
@@ -3179,7 +3180,6 @@ void OnPlayerColRead(int char_id, uint64_t file_offset, uint8_t* buf, uint32_t b
   auto& live = E().live_col[char_id];
   if (file_offset == 0u && bytes_read == kColFileSize) {
     ReadColPaletteSet(buf, live.pristine.data());
-    std::memcpy(live.awake.data(), buf + kColAwakeOffset, kColPalBytes);
     BuildColPalettesLocked(char_id, sheet_fx, live.pristine.data(), live.applied.data());
     WriteColPaletteSet(buf, live.applied.data());
     live.ptr = buf;
@@ -4151,15 +4151,29 @@ void OnMainLoopTick(PPCContext& ctx, uint8_t* base) {
                              ? 0
                              : 1 + std::clamp(harmony::mod_tiers::ActiveHardTierLevel(), 0, 2);
 
-  const uint32_t awake_outfits = harmony::sorin_moves::AwakeOutfits();
+  harmony::party_scale::Worn worn{};
+  for (int slot = 0; stage_loaded && slot < 6; ++slot) {
+    const auto w = harmony::party_scale::WornBy(base, slot);
+    if (w.local) worn = w;
+    static std::array<harmony::party_scale::Worn, 6> seen{};
+    if (harmony::testbot::Active() && w.outfit >= 0 && !(w == seen[slot])) {
+      seen[slot] = w;
+      REXLOG_INFO("[test] worn slot {}: character {} outfit {} local {}", slot, w.char_id, w.outfit, w.local);
+    }
+  }
 
   {
     std::lock_guard lock(E().mutex);
     const auto now = Clock::now();
-    if (E().awake_outfits != awake_outfits) {
-      E().awake_outfits = awake_outfits;
-      E().last_col_refresh = {};  // show it at once
-      if (harmony::testbot::Active()) REXLOG_INFO("[test] sorin awakened outfits {:02X}", awake_outfits);
+    if (!(worn == E().worn)) {
+      E().worn = worn;
+      E().last_col_refresh = {};  // recolour now, and tell the party
+      E().last_palette_bcast = {};
+      if (worn.outfit >= 0 && worn.char_id >= 1 && worn.char_id <= kCharCount &&
+          worn.outfit != ReadCharColorSlot(worn.char_id)) {
+        REXLOG_INFO("[extras] palette: you play {} in Color {} here (your save has Color {}, a teammate wears it)",
+                    kCharNames[worn.char_id], worn.outfit + 1, ReadCharColorSlot(worn.char_id) + 1);
+      }
     }
     if (E().pending_validate_char_id >= 1 && E().pending_validate_char_id <= kCharCount) {
       validate_cid = E().pending_validate_char_id;
@@ -6296,7 +6310,14 @@ void MaybeStartImageDump() {
 
 // ---- Dev test driver entry points (testbot.cpp) --------------------------------
 
-int OutfitOf(int char_id) { return ReadCharColorSlot(char_id); }
+bool OutfitHasCustomColours(int char_id, int outfit) {
+  if (char_id < 1 || char_id > kCharCount || outfit < 0 || outfit > 7) return false;
+  std::array<PaletteSpec, 8> specs{};
+  std::array<bool, 8> active{};
+  std::lock_guard lock(E().mutex);
+  GatherColSlotSpecsLocked(char_id, specs, active);
+  return active[outfit];
+}
 
 void TestOutfit(int char_id, int slot) {
   auto* mem = REX_KERNEL_MEMORY();

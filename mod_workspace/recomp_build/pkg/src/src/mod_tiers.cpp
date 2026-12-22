@@ -2487,10 +2487,12 @@ void ModTierTab::Draw() {
       if (ImGui::IsItemHovered()) {
         ImGui::SetTooltip(
             "Long dry streaks on chests eventually pay out. Every chest roll that could have\n"
-            "given a 4-star+ item (one you have fewer than 9 of) and didn't adds 1 to your\n"
-            "streak; a 4-star+ item resets it. Past half the cap, a dry roll can turn into one\n"
-            "of that chest's own 4-star+ items, with the chest's own odds between them and items\n"
-            "you don't own yet first. At the cap it always does.\n"
+            "given a 5-star item (one you have fewer than 9 of) and didn't adds 1 to your\n"
+            "streak; only a 5-star item resets it. Past half the cap, a dry roll can turn into\n"
+            "one of that chest's own 5-star items, with the chest's own odds between them and\n"
+            "items you don't own yet first. At the cap it always does.\n"
+            "Chests that can't give your character a 5-star item don't count: nearly all of\n"
+            "Normal, and on Hard usually everything but the boss chest.\n"
             "  Off (Vanilla): chests roll exactly as the base game.\n"
             "  Gentle [Default]: from 25 dry rolls, guaranteed by 50.\n"
             "  Strong: from 12 dry rolls, guaranteed by 25.\n"
@@ -3351,7 +3353,7 @@ REX_HOOK_RAW(sub_823AA6D8) {
     ctx.r3.u64 = harmony::rando::RemapGid(ctx.r3.u32, "chest");
     return;
   }
-  // Rare-drop pity protection (pity.cpp): may turn a dry roll into one of this chest's 4-star+
+  // Rare-drop pity protection (pity.cpp): may turn a dry roll into one of this chest's 5-star
   // items. The roll is always the local player's (every client rolls for its own player).
   const uint32_t rolled_gid = ctx.r3.u32;
   const uint32_t given_gid = harmony::pity::OnChestRoll(mem, chest, rolled_gid);

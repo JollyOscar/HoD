@@ -63,5 +63,7 @@ bool BossDownSeen();
 // Test bed.
 std::string DescribeForTest();
 bool TestIsLocalAttack(uint8_t* base, uint32_t attack_handle);  // the local player, or a shot of theirs
+// dev only: the same for another player's attack, as this machine plays it.
+bool TestIsPeerAttack(uint8_t* base, uint32_t attack_handle);
 
 }  // namespace harmony::damage_meter

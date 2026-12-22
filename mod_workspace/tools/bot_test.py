@@ -75,7 +75,8 @@ Script steps (TOML [[step]] tables, `do = "<action>"`), see src/testbot.cpp:
   dump_enemies [label name len follow]         log enemy objects as hex (RE probe)
   enemy_clock [op=start|stop label]            measure the dt the update loop gives enemies vs everything else
   sorin [act_as focus boxes label]              Sorin's moves: give them to this bot, set focus, log counters
-  probe op=start|stop [label]                  balance harness: record every attack the player makes, then log it
+  probe op=start|stop [label peers]            balance harness: record every attack the player makes (peers=true: the
+                                               others' attacks as this machine plays them), then log it
   set_char char | set_equip char slot gid      bot's own save, in memory: character for the next stage / one gear slot
   gear_stats char slot gid                     in a stage: log that character's stat totals wearing only this item
   set_mastery char category first [count level]  bot's own save: own these use-levelled skills at that level
@@ -2316,10 +2317,10 @@ PITY_CAP = 25
 def pity_ping_steps(i: int, role: str, args: argparse.Namespace) -> list[dict]:
     """One Ch1 Hard run for both v3.1 features. Map pings: the host pings, then the guest; each
     bot logs the pings it shows. Pity: both bots set their dry streak to cap - 1 and open the boss
-    chest together (its list has a 4-star+ item for every character, e.g. Tough Ring), so the
-    first roll must give a 4-star+ item, by luck or by pity. --chapter N picks another stage:
-    Ch1 always runs on Hard (its Normal boss chest has a 4-star+ item only for Soma); other
-    chapters follow --hard (Ch7 Normal's boss chest has 4-star+ items for every character)."""
+    chest together, so the first roll must give a 5-star item, by luck or by pity. Pity needs a
+    chest with a 5-star item for both characters: use --chapter 7 --hard (Winged Boots, Royal Crown,
+    Miser Ring for everyone). Ch1 always runs on Hard, where only the whip users have one (Spiked
+    Mail); Normal has almost none."""
     steps = into_room(role, args.bots)
     chapter = args.chapter
     hard = True if chapter == 1 else args.hard
@@ -2385,7 +2386,7 @@ def pity_ping_check(logs: dict[str, str], args: argparse.Namespace) -> list[tupl
             ok = cand > 0 and before == PITY_CAP - 1 and after_d == 0 and (converted or "(rare)" in rest)
             results.append((ok, f"{name}: first boss chest roll {rolled} ({m.group(2)}): {cand} rare "
                                 f"candidate(s), dry {before} -> {after_d}{rest}; want dry {PITY_CAP - 1} -> 0 "
-                                f"with a 4-star+ item"))
+                                f"with a 5-star item"))
             if converted:
                 want_gid = re.search(r"converted to (\d+)", rest).group(1)
                 grants = items_after_presses(text)
@@ -2428,6 +2429,8 @@ def palette_sync_steps(i: int, role: str, args: argparse.Namespace) -> list[dict
     windows can be looked at (the host's guest player should be green)."""
     steps = into_room(role, args.bots)
     steps.insert(len(BOOT), {"do": "set_char", "char": 1})  # Soma, whoever the save played last
+    if args.pal_same:
+        steps.insert(len(BOOT) + 1, {"do": "outfit", "char": 1, "slot": 3})  # everyone asks for Color 4
     steps += [{"do": "wait", "ms": 8000}, {"do": "sync", "name": "lobby_palettes"}]
     if role == "host":
         steps += [{"do": "launch", "chapter": 1, "hard": False}]
@@ -2474,6 +2477,16 @@ def palette_sync_check(logs: dict[str, str], args: argparse.Namespace) -> list[t
             what = "Yuki Terumi hair" if getattr(args, "pal_skin", "") == "yuki" else "red hair"
             results.append((bool(hair), f"{host}: retouched Soma's sheets for {guest}'s {what} "
                                         f"({hair.group(1) + ' sheets' if hair else 'NO'})"))
+    if args.pal_same:
+        # The game gives the second Soma another outfit: the green has to be on that one, on both screens.
+        for name, text in logs.items():
+            worn = {(w[2] == "true"): int(w[1]) for w in
+                    re.findall(r"\[test\] worn slot \d+: character (\d+) outfit (\d) local (\w+)", text) if w[0] == "1"}
+            masks = re.findall(r"updated Soma Cruz colours in game \(custom outfit colours ([0-9A-F]{2})", text)
+            guest, other = worn.get(name != host), worn.get(name == host)
+            ok = guest is not None and other is not None and guest != other and bool(masks) and int(masks[-1], 16) == 1 << guest
+            results.append((ok, f"{name}: the green is on the guest's outfit only (guest drawn in {guest}, host in {other}, "
+                                f"green on {masks[-1] if masks else 'none'} as a bit mask)"))
     for name, text in logs.items():
         made = "palette: Soma Cruz colour texture" in text
         results.append((made, f"{name}: found Soma's colour texture at boot ({'yes' if made else 'no'})"))
@@ -2831,6 +2844,13 @@ def jukebox_sync_check(logs: dict[str, str], args: argparse.Namespace) -> list[t
 
 # (label, x offset from the boss, buttons, counter the move must raise, sorin effect number a friend sees)
 CH1_ROOM = {"min_x": 3110, "face": True}  # inside the boss room, turned to the boss
+# A plain swing is small: held in some poses the boss is out of its reach. Let it move on, then swing again.
+SECOND_TRY = [{"do": "wait", "ms": 1500}, {"do": "meter", "label": "try1"},
+              {"do": "enemy_hold", "on": False}, {"do": "wait", "ms": 1500}, {"do": "enemy_hold"},
+              {"do": "warp_enemy", "dx": -70, "dy": -20, **CH1_ROOM}, {"do": "wait", "ms": 200}]
+SWING_AIR = [{"do": "press", "button": "A", "ms": 200}, {"do": "press", "button": "X", "ms": 200}]
+SWING_LOW = [{"do": "hold", "button": "Down"}, {"do": "wait", "ms": 400}, {"do": "press", "button": "X", "ms": 200},
+             {"do": "wait", "ms": 900}, {"do": "release", "button": "Down"}]
 SORIN_MOVES = [
     ("tap", -70, [{"do": "press", "button": "X", "ms": 200}], None, None),
     ("early", -70, [{"do": "hold", "button": "X"}, {"do": "sorin", "charge": 0.2}, {"do": "release", "button": "X"}], None, None),
@@ -2844,9 +2864,8 @@ SORIN_MOVES = [
     ("crouch", -110, [{"do": "hold", "button": "Down"}, {"do": "wait", "ms": 400}, {"do": "hold", "button": "X"},
                       {"do": "sorin", "charge": 0.8}, {"do": "release", "button": "X"}, {"do": "wait", "ms": 900},
                       {"do": "release", "button": "Down"}], "draws", 0),
-    ("swing_air", -70, [{"do": "press", "button": "A", "ms": 200}, {"do": "press", "button": "X", "ms": 200}], None, None),
-    ("swing_low", -70, [{"do": "hold", "button": "Down"}, {"do": "wait", "ms": 400}, {"do": "press", "button": "X", "ms": 200},
-                        {"do": "wait", "ms": 900}, {"do": "release", "button": "Down"}], None, None),
+    ("swing_air", -70, SWING_AIR + SECOND_TRY + SWING_AIR, None, None),
+    ("swing_low", -70, SWING_LOW + SECOND_TRY + SWING_LOW, None, None),
     ("far", -110, [{"do": "press", "button": "Y", "ms": 200}], "far", 2),
     ("dash", -110, [{"do": "press", "button": "B", "ms": 200}], "dash", 3),
     ("blades", -80, [{"do": "press", "button": "Up+Y", "ms": 200}, {"do": "wait", "ms": 5200}], "blades", 4),
@@ -2854,6 +2873,12 @@ SORIN_MOVES = [
                       {"do": "press", "button": "Up+B", "ms": 200}, {"do": "wait", "ms": 600}], "awakened", 5),
     ("awake_draw", -110, [{"do": "hold", "button": "X"}, {"do": "sorin", "charge": 0.4}, {"do": "release", "button": "X"}], "perfect", 1),
 ]
+
+
+# How often each move hits an enemy that stands still in it (kFarBeats and friends in sorin_moves_core.h);
+# the swing that starts every charge may reach the boss too, once per press.
+SORIN_PRESSES = {"perfect": 1, "awake_draw": 1, "late": 1, "crouch": 1, "chain": 3}
+SORIN_HITS = {"perfect": 3, "awake_draw": 3, "late": 1, "crouch": 1, "chain": 3, "far": 4, "dash": 3}
 
 
 def sorin_moves_steps(i: int, role: str, args: argparse.Namespace) -> list[dict]:
@@ -2879,6 +2904,7 @@ def sorin_moves_steps(i: int, role: str, args: argparse.Namespace) -> list[dict]
                   {"do": "warp_boss", "chapter": 1}, {"do": "wait", "ms": 5000},
                   {"do": "fight_boss", "timeout_ms": 60000},
                   {"do": "wait", "ms": 1500}]
+        slow = SORIN_CHARGE.get(args.sorin_sword, 1.0)
         for label, dx, acts, _, _ in SORIN_MOVES:
             # Full HP every time: this boss takes no damage for a while once it is down to half.
             steps += [{"do": "boss_hp_set", "frac": 1.0},
@@ -2887,7 +2913,8 @@ def sorin_moves_steps(i: int, role: str, args: argparse.Namespace) -> list[dict]
                       {"do": "wait", "ms": 200},
                       {"do": "sorin", "label": "pre_" + label},
                       {"do": "meter", "label": "pre_" + label}]
-            steps += acts
+            # the charge times are the starting sword's
+            steps += [{**a, "charge": round(a["charge"] * slow, 3)} if "charge" in a else a for a in acts]
             steps += [{"do": "wait", "ms": 2200},  # crowded test PCs run the game slower than real time
                       {"do": "meter", "label": "post_" + label},
                       {"do": "sorin", "label": "post_" + label},
@@ -2914,7 +2941,7 @@ def sorin_moves_check(logs: dict[str, str], args: argparse.Namespace) -> list[tu
     for label, text in SORIN_METER.findall(logs[host]):
         own = [m for m in METER_ROW.finditer(text) if m.group(2)]
         if own:
-            meters[label] = (int(own[0].group(4)), int(own[0].group(6)))
+            meters[label] = (int(own[0].group(4)), int(own[0].group(6)), int(own[0].group(4)) - int(own[0].group(3)))
     for label, _, _, counter, effect in SORIN_MOVES:
         text = lines.get("post_" + label, "")
         atk = re.search(r"atk ([\d.]+)", text)
@@ -2930,6 +2957,13 @@ def sorin_moves_check(logs: dict[str, str], args: argparse.Namespace) -> list[tu
             out.append((bool(n) and n.groups() == ("0", "0"), f"{host}: {label} is only the game's swing"))
         if label != "awaken":
             out.append((bool(dealt) and dealt[0] > 0, f"{host}: {info}"))
+            if label in SORIN_HITS:
+                # something else that walked into the skill counts too, so then only the lower limit is known
+                others = bool(dealt) and after[2] > before[2]
+                most = SORIN_HITS[label] + SORIN_PRESSES.get(label, 0)
+                out.append((bool(dealt) and SORIN_HITS[label] <= dealt[1] and (others or dealt[1] <= most),
+                            f"{host}: {label} hits {SORIN_HITS[label]} time(s), plus at most the swing before it"
+                            f"{' (another enemy was hit too)' if others else ''}"))
             n = re.search(r"sparks (\d+)", text)
             out.append((bool(n) and int(n.group(1)) > 0, f"{host}: {label} threw sparks where it hit"))
         for name, other in logs.items():
@@ -2938,11 +2972,195 @@ def sorin_moves_check(logs: dict[str, str], args: argparse.Namespace) -> list[tu
                             f"{name}: saw effect {effect} ({label})"))
     if args.sorin != "none":
         for name, text in logs.items():
-            seen = re.findall(r"sorin awakened outfits (\w+)|(refreshed) \S+(?: \S+)?'s colour texture", text)
-            got = [a or "drawn" for a, b in seen]
-            want = [f"{1 << args.sorin_outfit:02X}", "drawn", "00", "drawn"]
-            out.append((got[-4:] == want, f"{name}: awakened colours on and off again ({got[-4:]}, want {want})"))
+            o = args.sorin_outfit
+            got = [int(r) for r in re.findall(r"\[test\] sorin row slot 0 = (\d+)", text)]
+            want = [o, o + 16, o]
+            out.append((got[-3:] == want, f"{name}: awakened colours on and off again (rows {got}, want {want})"))
     return out
+
+
+SORIN_BODY = re.compile(r"\[test\] sorin (?:body pose (\d+) game (\d+) box (-?\d+) (-?\d+) (-?\d+) (-?\d+)|stance (\w+))")
+SORIN_ANIM = re.compile(r"\[test\] sorin anim slot (-?\d+) (\d+) played (\d+) of (\d+) ticks, (\d+) of (\d+) steps, then (\d+)")
+# His one-shot animations that a tour through every move must play to the end (anything may cut into the others).
+SORIN_WHOLE = (107, 108, 109, 110, 112, 114, 117, 118, 119, 120, 121, 123, 130, 132, 133, 134)
+
+
+def sorin_body_steps(i: int, role: str, args: argparse.Namespace) -> list[dict]:
+    """Sorin alone in Ch1's empty first room: every stance and every move once, nothing cut short. The
+    exe logs the box he can be hit in and how much of each animation was played."""
+    def hold(charge: float, after: int = 1800) -> list[dict]:
+        return [{"do": "hold", "button": "X"}, {"do": "sorin", "charge": charge}, {"do": "release", "button": "X"},
+                {"do": "wait", "ms": after}]
+
+    def tap(button: str, after: int = 1800, ms: int = 120) -> list[dict]:
+        return [{"do": "press", "button": button, "ms": ms}, {"do": "wait", "ms": after}]
+    low = [{"do": "hold", "button": "Down"}, {"do": "wait", "ms": 900}]
+    up = [{"do": "release", "button": "Down"}, {"do": "wait", "ms": 900}]
+    jump = [{"do": "press", "button": "A", "ms": 350}]
+    tour = [("stand", [{"do": "wait", "ms": 2500}]),
+            ("run", [{"do": "stick", "x": 1, "y": 0, "ms": 1100}, {"do": "wait", "ms": 700}]),
+            ("jump", jump + [{"do": "wait", "ms": 1500}]),
+            ("double_jump", jump + [{"do": "wait", "ms": 60}] + jump + [{"do": "wait", "ms": 1500}]),
+            ("backdash", tap("LB")),
+            ("crouch", low + up),
+            ("slide", low + tap("A") + up),
+            ("swing", tap("X")), ("swing_low", low + tap("X") + up), ("swing_air", jump + tap("X")),
+            ("charge", hold(2.0)), ("chain", hold(0.8, 500) * 3 + [{"do": "wait", "ms": 1200}]),
+            ("perfect", hold(0.57, 2500) * 2),
+            ("charge_low", low + hold(1.5) + up),
+            ("draw_air", [{"do": "hold", "button": "X"}, {"do": "sorin", "charge": 0.8}] + jump +
+             [{"do": "release", "button": "X"}, {"do": "wait", "ms": 1800}]),
+            ("far", tap("Y") * 2), ("dash", tap("B") + tap("B")),
+            ("blades", tap("Up+Y") + tap("Up+Y")),
+            ("awake", [{"do": "sorin", "focus": 5}, {"do": "wait", "ms": 200}] + tap("Up+B", 2500) + hold(0.42, 2500) + tap("Up+B")),
+            ("hurt", [{"do": "hp", "delta": -30}, {"do": "wait", "ms": 1800}])]
+    steps = list(BOOT) + [{"do": "roster", "select": 12}, {"do": "wait", "ms": 1500},
+                          {"do": "press_until", "button": "A", "state": "solo_prep", "every_ms": 2500, "timeout_ms": 60000},
+                          {"do": "wait", "ms": 2500}, {"do": "launch", "chapter": 1, "hard": False},
+                          {"do": "wait_for", "state": "chapter", "n": 1, "timeout_ms": 120000},
+                          {"do": "wait_for", "state": "player", "timeout_ms": 60000}, {"do": "wait", "ms": 5000},
+                          {"do": "press", "button": "RS", "gap_ms": 1500},
+                          {"do": "sorin", "label": "on", "boxes": bool(args.sorin_boxes)}]
+    for name, acts in tour:
+        steps += [{"do": "log", "text": f"sorin stance {name}"}] + acts
+    return steps + [{"do": "log", "text": "sorin stance end"}, {"do": "state"}]
+
+
+def sorin_body_check(logs: dict[str, str], args: argparse.Namespace) -> list[tuple[bool, str]]:
+    out = []
+    for name, text in logs.items():
+        boxes, stance = {}, ""
+        for m in SORIN_BODY.finditer(text):
+            if m.group(7):
+                stance = m.group(7)
+            elif stance:
+                key = (stance, int(m.group(1)) or int(m.group(2)), "own" if m.group(1) != "0" else "game")
+                boxes.setdefault(key, []).append(tuple(int(m.group(k)) for k in (3, 4, 5, 6)))
+        for (st, anim, whose), seen in boxes.items():
+            print(f"     {st:<12} {whose} animation {anim:<4} body box {' '.join(map(str, dict.fromkeys(seen)))}")
+        low = [b for (st, anim, whose), seen in boxes.items() for b in seen if anim in (113, 114)]
+        crouch = [b for (st, anim, whose), seen in boxes.items() if anim == 5 and whose == "game" for b in seen]
+        top = max((b[1] for b in crouch), default=0)
+        out.append((bool(low) and all(b[1] >= top for b in low),
+                    f"{name}: he is no taller while he charges and draws crouching than crouching (top {[b[1] for b in low][:3]}, want >= {top})"))
+        spots = [tuple(map(int, m)) for m in re.findall(r"on screen \((-?\d+), (-?\d+)\) show true", text)]
+        out.append((bool(spots) and all(0 < x < 1920 and 0 < y < 1080 for x, y in spots),
+                    f"{name}: his effects are drawn where he is on screen ({len(spots)} looks, x {min(spots)[0] if spots else '-'}..{max(spots)[0] if spots else '-'})"))
+        best = {}
+        for m in SORIN_ANIM.finditer(text):
+            n, ticks, total, steps, all_steps = (int(m.group(k)) for k in (2, 3, 4, 5, 6))
+            best[n] = max(best.get(n, (0, 0, 0, 0)), (ticks, total, steps, all_steps))
+        for n in SORIN_WHOLE:
+            t = best.get(n)
+            out.append((bool(t) and t[0] >= t[1] - 4, f"{name}: animation {n} plays to its end ({t[0]} of {t[1]} ticks, {t[2]} of {t[3]} steps shown)"
+                        if t else f"{name}: animation {n} never played"))
+    return out
+
+
+SORIN_ROW = re.compile(r"\[test\] sorin (row slot (-?\d+) = (\d+) \(local (\w+)\)|awake step (\w+))")
+
+
+def sorin_awake_steps(i: int, role: str, args: argparse.Namespace) -> list[dict]:
+    """Two Sorins who both ask for the same outfit (the game then gives the second one a free colour;
+    --sorin-custom: the host wears its own colours, the guest the next outfit). Each awakens and turns it off in turn, then the host leaves the stage awakened, and after
+    a fresh start dies awakened. Every bot logs the palette row each Sorin is really drawn with."""
+    slot = args.sorin_outfit + (1 if args.sorin_custom and role != "host" else 0)
+    steps = into_room(role, args.bots)
+    at = len(BOOT)
+    steps[at:at] = [{"do": "roster", "select": 12}, {"do": "wait", "ms": 1500},
+                    {"do": "outfit", "char": 12, "slot": slot % 8}]
+    in_stage = [{"do": "wait_for", "state": "in_stage", "timeout_ms": 180000},
+                {"do": "wait_for", "state": "player", "timeout_ms": 60000}, {"do": "wait", "ms": 5000},
+                {"do": "press", "button": "RS", "gap_ms": 1500}]  # camera zoom, for screenshots
+    awaken = [{"do": "sorin", "focus": 5, "label": "ready"}, {"do": "wait", "ms": 300},
+              {"do": "press", "button": "Up+B", "ms": 250}, {"do": "wait", "ms": 2500}]
+    if role == "host":
+        steps += [{"do": "wait", "ms": 2000}, {"do": "launch", "chapter": 1, "hard": False}]
+
+    def step(name: str) -> list[dict]:
+        return [{"do": "sync", "name": name, "timeout_ms": 120000}, {"do": "log", "text": f"sorin awake step {name}"}]
+    steps += in_stage
+    if args.sorin_custom:  # both PCs show the guest in every outfit but the host's, for a look at them
+        steps += [{"do": "sync", "name": "looks", "timeout_ms": 120000}]
+        for k in [*(n for n in range(8) if n != args.sorin_outfit), -1]:
+            steps += [{"do": "wear", "slot": 1, "outfit": k}, {"do": "wait", "ms": 1500}]
+    steps += step("host_on") + (awaken if role == "host" else [])
+    steps += step("host_off") + ([{"do": "press", "button": "Up+B", "ms": 250}, {"do": "wait", "ms": 2500}] if role == "host" else [])
+    steps += step("guest_on") + (awaken if role != "host" else [])
+    steps += step("guest_off") + ([{"do": "press", "button": "Up+B", "ms": 250}, {"do": "wait", "ms": 2500}] if role != "host" else [])
+    steps += step("leave") + (awaken + [{"do": "return_lobby"}] if role == "host" else [])
+    steps += [{"do": "wait_for", "state": "host_lobby" if role == "host" else "guest_lobby", "timeout_ms": 120000},
+              {"do": "wait", "ms": 4000}] + step("again")
+    if role == "host":
+        steps += [{"do": "wait", "ms": 2000}, {"do": "launch", "chapter": 1, "hard": False}]
+    steps += [{"do": "wait_for", "state": "chapter", "n": 1, "timeout_ms": 360000}] + in_stage + step("die")
+    if role == "host":
+        steps += awaken + [{"do": "hp", "delta": -9999, "until": "dead"}, {"do": "wait", "ms": 3000},
+                           {"do": "sorin", "label": "dead"}]
+    steps += step("end") + [{"do": "wait", "ms": 1000}, {"do": "state"}]
+    return steps
+
+
+def sorin_awake_check(logs: dict[str, str], args: argparse.Namespace) -> list[tuple[bool, str]]:
+    out, o = [], args.sorin_outfit
+    slots = {}
+    for name, text in logs.items():
+        for m in SORIN_ROW.finditer(text):
+            if m.group(4) == "true":
+                slots[name] = int(m.group(2))
+                break
+    names = list(logs)
+    host, guest = names[0], names[1]
+    out.append((len(set(slots.values())) == 2, f"each bot has its own player slot ({slots})"))
+    if len(slots) < 2:
+        return out
+    first = re.search(rf"\[test\] sorin row slot {slots[guest]} = (\d+)", logs[host])
+    own = {"host": o, "guest": int(first.group(1)) if first else -1}
+    lit = {"host": o if args.sorin_custom else o + 16, "guest": own["guest"] + 16}  # custom colours stay
+    out.append((0 <= own["guest"] < 8 and own["guest"] != o,
+                f"asked for outfit {o} twice, the game gave the guest {own['guest']}" if not args.sorin_custom
+                else f"the guest wears outfit {own['guest']}"))
+    for name, text in logs.items():
+        rows, step, seen = {}, "", {}
+        for m in SORIN_ROW.finditer(text):
+            if m.group(5):
+                step = m.group(5)
+                seen[step] = {s: [r] for s, r in rows.items()}
+            else:
+                rows[int(m.group(2))] = int(m.group(3))
+                seen.setdefault(step, {}).setdefault(int(m.group(2)), []).append(int(m.group(3)))
+        h, g = slots[host], slots[guest]
+        want = {"host_on": ([own["host"], lit["host"]], [own["guest"]]),
+                "host_off": ([lit["host"], own["host"]], [own["guest"]]),
+                "guest_on": ([own["host"]], [own["guest"], lit["guest"]]),
+                "guest_off": ([own["host"]], [lit["guest"], own["guest"]])}
+        for step, (wh, wg) in want.items():
+            wh = list(dict.fromkeys(wh))
+            got = seen.get(step, {})
+            out.append((got.get(h) == wh and got.get(g) == wg,
+                        f"{name}: {step}: palette rows host {got.get(h)} guest {got.get(g)}, want {wh} {wg}"))
+        for step, what in (("leave", "leaving the stage"), ("die", "dying")):
+            got = seen.get(step, {}).get(h, [])
+            if args.sorin_custom:
+                out.append((own["host"] in got and own["host"] + 16 not in got, f"{name}: own colours stay before {what} ({got})"))
+                continue
+            out.append((lit["host"] in got, f"{name}: awakened before {what} ({got})"))
+        after = seen.get("die", {}).get(h, [None])[0]
+        out.append((after == own["host"], f"{name}: normal colours in the next stage (row {after})"))
+        end = seen.get("end", {}).get(h, [None])[0]
+        out.append((end is not None and end < 16, f"{name}: not awakened any more once down (row {end})"))
+        last = seen.get("end", {}).get(g, [None])[0]
+        out.append((last == own["guest"], f"{name}: the guest kept its colours all along (row {last})"))
+    dead = re.search(r"\[test\] sorin dead: .*?awake (\d)", logs[host])
+    out.append((bool(dead) and dead.group(1) == "0", f"{host}: dying ended the awakened form"))
+    return out
+
+
+def sorin_custom_tables(role: str, args: argparse.Namespace) -> str:
+    """--sorin-custom: the host's Sorin in a loud green of its own."""
+    if role != "host" or not args.sorin_custom:
+        return "[palette.c12]\ntheme_id = 0\ntarget_slot = -1\noverride_mask = 0\n"
+    return palette_tables("guest", argparse.Namespace()).replace("[palette.c1]", "[palette.c12]")
 
 
 def sorin_steps(i: int, role: str, args: argparse.Namespace) -> list[dict]:
@@ -3085,14 +3303,16 @@ def probe(label: str, steps: list[dict], settle_ms: int = 700) -> list[dict]:
 
 
 # Charge time of each of his swords (kSwords in sorin_gear_core.h), x the 0.55 s of a plain draw.
-SORIN_CHARGE = {165: 1.0, 166: 0.85, 167: 1.25, 168: 0.9, 169: 1.05, 170: 0.95, 171: 0.85, 172: 1.0, 173: 0.9, 174: 0.85}
+SORIN_CHARGE = {165: 1.0, 166: 0.85, 167: 1.25, 168: 0.9, 169: 1.05, 170: 0.95, 171: 0.85, 172: 1.0, 173: 0.9, 174: 0.85,
+                175: 0.85, 176: 1.05, 177: 1.2, 178: 0.9, 179: 1.05}
+SORIN_CHARGE |= {i + k: SORIN_CHARGE[i] for i in range(175, 180) for k in (5, 10)}  # their +1 / +2
 
 
 def sorin_loops(weapon: int, n: int, gap: int = 50) -> list[tuple[str, list[dict], list[dict], int]]:
     """[(name, steps before, the loop, settle ms)]: Sorin's skills used over and over, n draws each.
     gap: real ms between presses; a crowded room runs slower and needs more to see each one."""
     tap = {"do": "press", "ms": gap + 10, "gap_ms": gap + 10}
-    ready = 0.55 * SORIN_CHARGE[weapon]
+    ready = 0.55 * SORIN_CHARGE.get(weapon, 1.0)  # the game's own swords: plain draw
 
     def draw(charge: float) -> list[dict]:
         return [{"do": "hold", "button": "X"}, {"do": "sorin", "charge": round(charge, 3)},
@@ -3396,6 +3616,25 @@ GEAR_STATS = re.compile(r"\[gear-stats\] char=(\d+) slot=(\d+) gid=(\d+)((?: \d+
 STAT_BLOCK = {8: "hp", 12: "mp", 24: "def", 28: "str", 32: "int", 36: "con", 40: "mnd", 44: "lck"}
 
 
+# Sorin's upgrades (and the game's swords' upgrades he can hold) -> the sword each is compared with, and his
+# armour -> the plain version (None: compared with wearing nothing).
+SORIN_GEAR_BASE = {171: 168, 172: 169, 173: 170, 174: 170, **{i + k: i for i in range(175, 180) for k in (5, 10)},
+                   149: 19, 161: 141, 162: 142, 163: 135}
+SORIN_GUARD_BASE = {288: 282, 289: 283, 290: 284, 291: 285, 292: 286}
+
+
+def custom_gear_items(args: argparse.Namespace) -> tuple[dict, dict]:
+    """(weapon id -> base or None, armour id -> base or None) whose stat totals this run checks."""
+    weapons, guards, _, _ = custom_gear_tables()
+    if parse_chapters(args.cast, 12) != [12]:
+        return weapons, guards
+    return ({w: SORIN_GEAR_BASE.get(w) for w in range(165, 190)}, {g: SORIN_GUARD_BASE.get(g) for g in range(282, 293)})
+
+
+def custom_gear_base(cid: int, wid: int) -> int | None:
+    return SORIN_GEAR_BASE.get(wid) if cid == 12 else custom_gear_tables()[0].get(wid)
+
+
 def custom_gear_tables() -> tuple[dict, dict, dict, dict]:
     """(custom weapon id -> base id, custom armour id -> base id, weapon records, armour records)."""
     sys.path[:0] = [str(Path(__file__).resolve().parent), str(Path(__file__).resolve().parent.parent)]
@@ -3417,17 +3656,31 @@ def custom_gear_runs(args: argparse.Namespace) -> list[tuple[int, int]]:
     weapons, _, recs, _ = custom_gear_tables()
     only = {int(w) for w in args.weapons.replace(";", ",").split(",") if w}
     out = []
-    for cid in parse_chapters(args.cast, 11):
+    for cid in parse_chapters(args.cast, 12):
+        if cid == 12:
+            for base in dict.fromkeys(SORIN_GEAR_BASE.values()):
+                ups = [w for w, b in SORIN_GEAR_BASE.items() if b == base and (not only or w in only)]
+                out += [(12, w) for w in ([base] + ups if ups else [])]
+            continue
         for wid, base in weapons.items():
             if int.from_bytes(recs[base][52:56], "big") >> (cid - 1) & 1 and (not only or wid in only):
                 out += [(cid, base), (cid, wid)]
     return out
 
 
+def gear_moves(cid: int, wid: int) -> list[tuple[str, list[dict]]]:
+    out = list(GEAR_TAPS)
+    if cid == 12:  # his quickdraw: hold until well charged, then let go
+        out.append(("draw", [{"do": "hold", "button": "X"}, {"do": "sorin", "charge": round(0.55 * SORIN_CHARGE.get(wid, 1.0) + 0.3, 3)},
+                             {"do": "release", "button": "X"}, {"do": "wait", "ms": 1800}]))
+    return out
+
+
 def custom_gear_steps(i: int, role: str, args: argparse.Namespace) -> list[dict]:
     """One solo bot. First the game's own stat totals for every custom item and its base item, then each
     custom weapon and its base weapon on the same moves in an empty room and on the Ch1 boss held still."""
-    weapons, guards, _, grec = custom_gear_tables()
+    _, _, _, grec = custom_gear_tables()
+    weapons, guards = custom_gear_items(args)
     steps = list(BOOT)
     for n, (cid, wid) in enumerate(custom_gear_runs(args)):
         steps += [{"do": "set_char", "char": cid}, {"do": "set_equip", "char": cid, "slot": 0, "gid": 51 + wid},
@@ -3441,13 +3694,13 @@ def custom_gear_steps(i: int, role: str, args: argparse.Namespace) -> list[dict]
         if n == 0 and not args.weapons:
             steps += [{"do": "gear_stats", "char": cid, "slot": 0, "gid": 0}]
             for wid2, base in weapons.items():
-                steps += [{"do": "gear_stats", "char": cid, "slot": 0, "gid": 51 + w} for w in (base, wid2)]
+                steps += [{"do": "gear_stats", "char": cid, "slot": 0, "gid": 51 + w} for w in (base, wid2) if w is not None]
             for gid2, base in guards.items():
-                slot = int.from_bytes(grec[base][12:14], "big") + 1
-                steps += [{"do": "gear_stats", "char": cid, "slot": slot, "gid": 551 + g} for g in (base, gid2)]
+                slot = int.from_bytes(grec[gid2][12:14], "big") + 1
+                steps += [{"do": "gear_stats", "char": cid, "slot": slot, "gid": 551 + g} for g in (base, gid2) if g is not None]
             steps += [{"do": "wait", "ms": 1000}]
         who = f"{BALANCE_CHARS[cid]}#{wid}"
-        for name, acts in GEAR_TAPS:
+        for name, acts in gear_moves(cid, wid):
             steps += probe(f"{who} {name}", acts)
         steps += [{"do": "track_enemy", "name": BOSS_CODE[1]}, {"do": "warp_boss", "chapter": 1}, {"do": "wait", "ms": 4000},
                   {"do": "enemy_hold"}]
@@ -3463,7 +3716,8 @@ def custom_gear_steps(i: int, role: str, args: argparse.Namespace) -> list[dict]
 
 
 def custom_gear_check(logs: dict[str, str], args: argparse.Namespace) -> list[tuple[bool, str]]:
-    weapons, guards, wrec, grec = custom_gear_tables()
+    _, _, wrec, grec = custom_gear_tables()
+    weapons, guards = custom_gear_items(args)
     text = "\n".join(logs.values())
     results = []
 
@@ -3479,7 +3733,7 @@ def custom_gear_check(logs: dict[str, str], args: argparse.Namespace) -> list[tu
     fields_g = {"str": 46, "int": 48, "con": 50, "mnd": 52, "lck": 54, "hp": 56, "mp": 58, "def": 60}
     for items, recs, first, fields in ((weapons, wrec, 51, fields_w), (guards, grec, 551, fields_g)) if not args.weapons else ():
         for iid, base in items.items():
-            got, old = block.get(first + iid), block.get(first + base)
+            got, old = block.get(first + iid), bare if base is None else block.get(first + base)
             if got is None or old is None:
                 results.append((False, f"item {first + iid}: no stats logged"))
                 continue
@@ -3499,7 +3753,10 @@ def custom_gear_check(logs: dict[str, str], args: argparse.Namespace) -> list[tu
                     bad.append(f"{name} {have:+g}, table {want:+g}")
             if first == 51 and not got.get(16, 0) > old.get(16, 0):
                 bad.append(f"attack {got.get(16, 0):g} not above the base weapon's {old.get(16, 0):g}")
-            if first == 551:
+            if first == 551 and base is None:
+                shown.append(f"effects { {k: v for k, v in got.items() if k >= 96 and v != bare.get(k, 0)} } for effect "
+                             f"{s16(recs[iid], 14)} value {s16(recs[iid], 44)}")
+            elif first == 551:
                 lines = lambda b, lo, hi: {k: v for k, v in b.items() if lo <= k < hi and v != bare.get(k, 0)}
                 if not sun_moon and (s16(recs[iid], 14), s16(recs[iid], 44)) != (s16(recs[base], 14), s16(recs[base], 44)):
                     if lines(got, 96, 320) == lines(old, 96, 320):
@@ -3513,26 +3770,80 @@ def custom_gear_check(logs: dict[str, str], args: argparse.Namespace) -> list[tu
 
     moves = balance_parse(text)
     for cid, wid in custom_gear_runs(args):
-        if wid not in weapons:
+        base_id = custom_gear_base(cid, wid)
+        if base_id is None:
             continue
-        who, old = (f"{BALANCE_CHARS[cid]}#{w}" for w in (wid, weapons[wid]))
+        who, old = (f"{BALANCE_CHARS[cid]}#{w}" for w in (wid, base_id))
         # Per weapon, not per move: Nebula's chain swings high or low from one press to the next. The RPG's blasts
         # and Pneuma's whirl scatter at random, so for those only the presence, the damage and the start count.
         sides = []
         for w in (who, old):
-            by_move = {k: moves.get(w, {}).get(k, {}).get("attacks", []) for k, _ in GEAR_TAPS}
+            by_move = {k: moves.get(w, {}).get(k, {}).get("attacks", []) for k, _ in gear_moves(cid, wid)}
             atk = [a for v in by_move.values() for a in v]
             box = [f(a["box"][k] for a in atk) for k, f in enumerate((min, min, max, max))] if atk else [0] * 4
-            sides.append(({k for k, v in by_move.items() if v}, max((a["dmg"] for a in atk), default=0), box))
+            # tap and tap2 are the same press: a crowded PC sometimes drops one
+            sides.append(({"tap" if k == "tap2" else k for k, v in by_move.items() if v}, max((a["dmg"] for a in atk), default=0), box))
         (used, dmg, box), (used0, dmg0, box0) = sides
-        edges = (0,) if weapons[wid] in GEAR_SCATTER else range(4)
+        # Sorin's 171..174 have their own reach on purpose
+        edges = (0,) if base_id in GEAR_SCATTER or (cid == 12 and 171 <= wid <= 174) else range(4)
         ok = bool(used) and used == used0 and dmg > dmg0 and all(abs(box[k] - box0[k]) <= 14 for k in edges)
         results.append((ok, f"{who}: hitboxes on {sorted(used)}, damage {dmg}, area {box} "
-                            f"(base #{weapons[wid]}: {sorted(used0)}, {dmg0}, {box0})"))
+                            f"(base #{base_id}: {sorted(used0)}, {dmg0}, {box0})"))
         hits = {w: [h[1] for k in ("boss40", "boss90") for h in moves.get(w, {}).get(k, {}).get("real_hits", [])]
                 for w in (who, old)}
         results.append((bool(hits[who]), f"{who} boss: {len(hits[who])} hits {sorted(set(hits[who]))} "
                                          f"(base {len(hits[old])} {sorted(set(hits[old]))})"))
+    return results
+
+
+# (host Soma's weapon, guest Shanoa's), each base pair right before its custom pair
+COOP_GEAR = [(72, 133), (146, 155), (68, 134), (152, 156), (60, 137), (147, 157), (124, 138), (148, 158)]
+
+
+def custom_gear_coop_steps(i: int, role: str, args: argparse.Namespace) -> list[dict]:
+    """Host Soma and guest Shanoa take turns attacking; the other one records what its own game plays."""
+    steps = into_room(role, args.bots)
+    cid = 1 if role == "host" else 6
+    steps[len(BOOT):len(BOOT)] = [{"do": "set_char", "char": cid}]
+    for n, pair in enumerate(COOP_GEAR):
+        steps += [{"do": "set_equip", "char": cid, "slot": 0, "gid": 51 + pair[role != "host"]},
+                  {"do": "set_equip", "char": cid, "slot": 1, "gid": 0}, {"do": "wait", "ms": 1500},
+                  {"do": "sync", "name": f"equipped{n}", "timeout_ms": 120000}]
+        if role == "host":
+            steps += [{"do": "launch", "chapter": 1, "hard": False}]
+        steps += [{"do": "wait_for", "state": "in_stage", "timeout_ms": 180000},
+                  {"do": "wait_for", "state": "player", "timeout_ms": 60000}, {"do": "wait", "ms": 5000}]
+        for turn, side in enumerate(("host", "guest")):
+            mine = (role == "host") == (side == "host")
+            steps += [{"do": "sync", "name": f"ready{n}{side}", "timeout_ms": 120000}]
+            steps += [{"do": "probe", "op": "start", "label": f"gear#{pair[turn]} {'own' if mine else 'seen'}", "peers": not mine}]
+            tap = {"do": "press", "button": "X", "ms": 80, "gap_ms": 1700, "count": 3}
+            steps += [{"do": "wait", "ms": 500}, tap if mine else {"do": "wait", "ms": 5400}, {"do": "wait", "ms": 1500},
+                      {"do": "sync", "name": f"done{n}{side}", "timeout_ms": 120000}, {"do": "probe", "op": "stop"}]
+        if role == "host":
+            steps.append({"do": "return_lobby"})
+        steps += [{"do": "wait_for", "state": "host_lobby" if role == "host" else "guest_lobby", "timeout_ms": 120000},
+                  {"do": "wait", "ms": 4000}, {"do": "sync", "name": f"lobby{n}", "timeout_ms": 120000}]
+    return steps + [{"do": "state"}]
+
+
+def custom_gear_coop_check(logs: dict[str, str], args: argparse.Namespace) -> list[tuple[bool, str]]:
+    got: dict = {}
+    for text in logs.values():
+        for who, moves in balance_parse(text).items():
+            got.setdefault(who, {}).update(moves)
+    results = []
+
+    def summary(wid: int, side: str) -> tuple[int, int, int]:
+        atk = [a for a in got.get(f"gear#{wid}", {}).get(side, {}).get("attacks", []) if a["dmg"] > 0]  # 0 = the body
+        return (len(atk), max((a["box"][2] - a["box"][0] for a in atk), default=0),
+                max((a["box"][3] - a["box"][1] for a in atk), default=0))
+    for n in range(0, len(COOP_GEAR), 2):
+        for base, wid in zip(COOP_GEAR[n], COOP_GEAR[n + 1]):
+            own, seen, seen0 = summary(wid, "own"), summary(wid, "seen"), summary(base, "seen")
+            ok = own[0] > 0 and seen[0] > 0 and (base in GEAR_SCATTER or all(abs(a - b) <= 20 for a, b in zip(seen[1:], seen0[1:])))
+            results.append((ok, f"weapon {wid}: the friend's game plays {seen[0]} attacks {seen[1]}x{seen[2]} "
+                                f"(attacker's own {own[0]}, {own[1]}x{own[2]}; base weapon {base} as seen {seen0[0]}, {seen0[1]}x{seen0[2]})"))
     return results
 
 
@@ -3543,6 +3854,18 @@ SCENARIOS = {
                        "counters and that the guest receives the effects",
         2, sorin_moves_steps, sorin_moves_check,
         mod_settings={"god_mode": True, "selected_tier": 0, "free_play_unlock_all": True}),
+    "sorin_body": Scenario(
+        "sorin_body", "1 solo Sorin goes through every stance and move once: the box he can be hit in, and "
+                      "whether each of his animations plays to its end (--sorin-boxes draws the boxes)",
+        1, sorin_body_steps, sorin_body_check,
+        mod_settings={"god_mode": True, "infinite_mana": True, "selected_tier": 0, "free_play_unlock_all": True}),
+    "sorin_awake": Scenario(
+        "sorin_awake", "two Sorins ask for the same outfit: only the one who awakens changes colour, on every "
+                       "screen; also leaving the stage and dying while awakened (--sorin-custom: with the "
+                       "host's own colours, which stay)",
+        2, sorin_awake_steps, sorin_awake_check,
+        mod_settings={"god_mode": False, "selected_tier": 0, "free_play_unlock_all": True},
+        palettes=sorin_custom_tables),
     "sorin_gear": Scenario(
         "sorin_gear", "the host plays Sorin, the guest Alucard: every Ch1 brown / purple / boss chest list "
                       "the game builds is the one the data build predicts (--difficulty)",
@@ -3561,8 +3884,13 @@ SCENARIOS = {
     "custom_gear": Scenario(
         "custom_gear", "1 solo bot: the game's own stat totals for every custom +1/+2 item, then every custom weapon "
                        "against the vanilla weapon it is made from: same hitboxes, more damage, real boss hits "
-                       "(--cast 1,2,6; --weapons 146,155 = only these weapons, no stat totals)",
+                       "(--cast 1,2,6; --weapons 146,155 = only these weapons, no stat totals; --cast 12 = Sorin's own items, needs a HOD_SORIN=1 sandbox)",
         1, custom_gear_steps, custom_gear_check, timeout_s=5400,
+        mod_settings={"god_mode": True, "infinite_mana": True, "selected_tier": 0, "free_play_unlock_all": True}),
+    "custom_gear_coop": Scenario(
+        "custom_gear_coop", "host Soma and guest Shanoa attack with custom weapons and their base weapons; checks the "
+                            "friend's game plays the same special attack",
+        2, custom_gear_coop_steps, custom_gear_coop_check, timeout_s=2400,
         mod_settings={"god_mode": True, "infinite_mana": True, "selected_tier": 0, "free_play_unlock_all": True}),
     "balance": Scenario(
         "balance", "1 solo bot plays every character in --cast in Ch1's first room and records each attack's real "
@@ -3693,9 +4021,9 @@ SCENARIOS = {
         mod_settings={"god_mode": True, "selected_tier": 0, "free_play_unlock_all": True},
         extras_settings={"palettes_sync_enabled": True}, palettes=palette_tables),
     "pity_ping": Scenario(
-        "pity_ping", "v3.1: 2 bots in Ch1 Hard (or --chapter 7 on Normal) ping each other (checks every bot shows both pings), "
+        "pity_ping", "v3.1: 2 bots in Ch1 Hard (use --chapter 7 --hard for pity) ping each other (checks every bot shows both pings), "
                      "then open the boss chest with their pity streak at cap - 1 (Strong); checks the "
-                     "first roll gives a 4-star+ item and a converted item really reaches the player",
+                     "first roll gives a 5-star item and a converted item really reaches the player",
         2, pity_ping_steps, pity_ping_check,
         mod_settings={"god_mode": True, "boss_chest_sync_mode": 1, "selected_tier": 0,
                       "free_play_unlock_all": True, "pity_mode": PITY_MODE},
@@ -4043,8 +4371,10 @@ def main() -> int:
                        help="Co-op Chest Dupe window for chest scenarios (10 ms steps, default 500)")
         p.add_argument("--rush-chapter", type=int, default=1)
         p.add_argument("--sorin-sword", type=int, default=0, metavar="ID",
-                       help="sorin_moves: weapon id he holds, 165..174 (0: what the save has)")
+                       help="sorin_moves: weapon id he holds, 165..189 (0: what the save has)")
         p.add_argument("--sorin-outfit", type=int, default=0, help="sorin_moves: his outfit colour, 0..7")
+        p.add_argument("--sorin-custom", action="store_true",
+                       help="sorin_awake: the host wears its own colours, the guest the next outfit")
         p.add_argument("--sorin-boxes", action="store_true",
                        help="sorin_moves: outline his live damage boxes on screen")
         p.add_argument("--sorin", choices=("host", "all", "none"), default="host",
@@ -4059,6 +4389,8 @@ def main() -> int:
         p.add_argument("--pal-hair", action="store_true",
                        help="palette_sync: guests also split Soma's hair from the coat (red hair); "
                             "checks the host rewrites Soma's sprite sheets for it")
+        p.add_argument("--pal-same", action="store_true",
+                       help="palette_sync: host and guest pick the same Soma outfit")
         p.add_argument("--pal-scan", action="store_true",
                        help="palette_sync: log where guest memory holds Soma's palettes (dev, ~40 s)")
         p.add_argument("--chapters", default="1-11",

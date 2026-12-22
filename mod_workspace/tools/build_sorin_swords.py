@@ -1,7 +1,7 @@
 """Draw Sorin's swords: the overlay the game puts over his swing (blade, slash and attack boxes).
 
   python mod_workspace/tools/build_sorin_swords.py --weapons <game/assets/data/opd/weapon/wp> --out <folder>
-writes p_wpb0..b9.opd, c_wpb0..b9.col and f_wpb0..b9*.csr, one set per sword (weapon ids 165..174 in order). A
+writes p_wpb0..be.opd, c_wpb0..be.col and f_wpb0..be*.csr, one set per sword (weapon ids 165..179 in order). A
 weapon record picks its file with the graphic byte (0xb0 + n) in the character's slot. Step times and attack
 boxes come from the katana each record is copied from, so damage and reach stay as they were; the slash is
 drawn out to that box, one picture per tick, in step with his arm (poses.SWING). The output holds the local game's numbers and headers: never commit it.
@@ -37,13 +37,17 @@ SWORDS = [
     ("69", (186, 24, 30), (255, 132, 66), (255, 244, 214), (214, 150, 70), (120, 36, 44), 29.0, 1.08),    # Last Argument +1
     ("69", (40, 164, 104), (250, 222, 120), (255, 255, 240), (226, 180, 90), (66, 128, 104), 30.0, 1.10), # Valcrest Unbowed +1
     ("69", (236, 150, 40), (255, 236, 150), (255, 255, 255), (250, 206, 110), (150, 104, 60), 31.0, 1.14),# Valcrest Unbowed +2
+    ("58", (46, 118, 138), (140, 222, 226), (240, 255, 255), (120, 150, 160), (58, 98, 112), 28.0, 1.02), # Murasame
+    ("58", (150, 104, 30), (246, 196, 84), (255, 248, 214), (176, 54, 40), (110, 84, 48), 28.0, 1.04),    # Onimaru
+    ("69", (118, 36, 22), (214, 120, 72), (250, 232, 214), (92, 88, 84), (88, 48, 40), 30.0, 1.10),       # Dojigiri
+    ("69", (66, 104, 38), (190, 240, 90), (252, 255, 220), (206, 176, 86), (78, 98, 60), 29.0, 1.06),     # Kusanagi
+    ("69", (30, 22, 104), (104, 96, 230), (236, 232, 255), (206, 206, 224), (40, 36, 84), 34.0, 1.14),    # Starless Meridian
 ]
-HILT_T, SHEATH = 17, -84.0                 # tick at which the hand is back on the hilt; where the blade points in the sheath
 
 
 def fitted(sl: motion.Slash, right: float, k: float) -> motion.Slash:
     """The swing's slash opened to the right edge of this katana's attack box."""
-    return motion.Slash(sl.c, right - sl.c[0], sl.squash, sl.thick * k, sl.a0, sl.a1, sl.start, sl.opening, sl.fade)
+    return motion.Slash(sl.c, right - sl.c[0], sl.squash, sl.thick * k, sl.a0, sl.a1, sl.start, sl.ticks, sl.tip)
 
 
 def picture(t: int, combo: bool, length: float, k: float, right: float) -> tuple[np.ndarray, np.ndarray]:
@@ -62,15 +66,15 @@ def picture(t: int, combo: bool, length: float, k: float, right: float) -> tuple
     elif t < 19:
         st = use.state(t)
         if st:
-            f = poses.arc(use.c, use.r, use.a0, st[0], use.thick, use.squash, st[1])
+            f = poses.arc(use.c, use.r, st[0], st[1], st[2], use.squash)
             slash = f(slash, None, None, None)
             fx.append(f)
-        opened = min(t, use.start + len(use.opening) - 1)
-        deg, ln = use.aim(hand, use.state(opened)[0], length)
-        if t >= 13:                                      # home: the blade turns down past his side and slides in
-            u = motion.ease(min(1.0, (t - 12) / (HILT_T - 12)))
-            deg, ln = deg + (SHEATH - deg) * u, length + (9.0 - length) * u if t < HILT_T else 9.0 - 4.0 * (t - HILT_T)
-        blade(hand, deg, ln)
+        if t < poses.SHEATHED:                           # in line with the arm for the whole cut
+            blade(hand, 94.0, min(length, right - hand[0] - 2.0))
+        else:                                            # home: along the sheath, sliding in
+            e = rig.entry(poses.IAI_A)
+            ln = 9.0 - 2.0 * (t - poses.SHEATHED)
+            blade(np.array(e["hilt"]) - rig.vec(e["sheath"]) * (ln + 3.0), e["sheath"], ln)
         if t == 18:
             fx.append(poses.glint(hand, 3.0))
     for f in fx:
@@ -123,7 +127,7 @@ def build(weapons: Path, out: Path) -> list[str]:
         assert opd.Opd.parse(raw).build() == raw
         (out / f"p_{tag}.opd").write_bytes(raw)
         pal = list(rig.PALETTE)
-        pal[rig.C4], pal[rig.G2], pal[rig.WHT], pal[rig.G1], pal[rig.D2] = edge, mid, core, guard, back
+        pal[rig.D2], pal[rig.C4], pal[rig.WHT], pal[rig.G2], pal[rig.G1] = edge, mid, core, guard, back
         data = bytearray(opd.find_ci(weapons, base.prefix[0x11A:0x11A + old].decode()).read_bytes())
         row = b"".join(bytes((b >> 3, g >> 3, r >> 3, 0)) for r, g, b in pal)
         for i in [*range(8), *range(240, 248)]:

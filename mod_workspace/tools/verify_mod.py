@@ -526,9 +526,20 @@ def verify_sorin():
         list((VB_BASE / "player").glob("*.dat")) + list(VB_DLC.glob("*/data/item/*.dat")))
     assert not any(model.usable(k, c) for k in SORIN_KEYS for c in CHAR_IDS)
     assert all(model.usable(k, SORIN_ID) for k in SORIN_KEYS)
-    # He never gets another character's weapon or skill.
+    # The game's own swords he can hold: the list in the patcher and in the exe match the rule on the
+    # tables, and he gets no other character's weapon or skill.
+    fits = set()
+    for p in [GAME_BASE / "player" / "weaponset.dat", *USER_DLC.glob("*/data/item/weaponset_dlc*.dat")]:
+        raw = p.read_bytes()
+        n, first = struct.unpack_from(">II", raw, 8)
+        fits |= {first + i for i in range(n) if S.is_borrowed_sword(raw[20 + i * 150:170 + i * 150])}
+    header = (MOD_ROOT / "mod_workspace/recomp_build/pkg/src/src/sorin_gear_core.h").read_text(encoding="utf-8")
+    ranges = re.search(r"kBorrowedSwords\[\] = \{(.*?)\};", header, re.S).group(1)
+    in_exe = {i for a, b in re.findall(r"\{(\d+), (\d+)\}", ranges) for i in range(int(a), int(b) + 1)}
+    assert fits == S.BORROWED_SWORDS == in_exe, f"swords he can borrow: {sorted(fits ^ S.BORROWED_SWORDS)} {sorted(fits ^ in_exe)}"
     others = [k for k in model.raw_mask if model.usable(k, SORIN_ID) and k not in SORIN_KEYS]
-    assert {k[0] for k in others if k != (3, sorin_gear.BARE_KNUCKLES)} == {4, 13}, "Sorin can use another character's weapon or skill"
+    assert {k[1] for k in others if k[0] == 3} == S.BORROWED_SWORDS | {S.BARE_KNUCKLES}
+    assert {k[0] for k in others} == {3, 4, 13}, "Sorin can use another character's skill"
 
     seen = {m: set() for m in range(4)}
     best = {}
