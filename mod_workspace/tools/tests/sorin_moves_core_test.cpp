@@ -123,6 +123,10 @@ int main() {
   pose.Play(109);
   for (int i = 0; i < 22; ++i) pose.Step(1 / 60.0f, false);
   CHECK(pose.id == 0);
+  pose.Play(109, 132);
+  for (int i = 0; i < 22; ++i) pose.Step(1 / 60.0f, true);
+  CHECK(pose.id == 132);
+  for (const int id : kCutChain) CHECK(FindAnim(id) && !FindAnim(id)->loop);
   pose.Play(105);
   for (int i = 0; i < 500; ++i) pose.Step(1 / 60.0f, true);
   CHECK(pose.id == 105 && pose.t < 24.0f);

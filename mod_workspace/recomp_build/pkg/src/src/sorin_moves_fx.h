@@ -62,8 +62,8 @@ inline void Cut(ImDrawList* dl, ImVec2 a, ImVec2 b, float bow, float w, const Sw
 
 inline void Blade(ImDrawList* dl, ImVec2 c, float ang, float len, float a, const SwordLook& l) {
   const float cs = std::cos(ang), sn = std::sin(ang), w = len * 0.13f;
-  const ImVec2 tip(c.x + cs * len * 0.6f, c.y + sn * len * 0.6f);
-  const ImVec2 tail(c.x - cs * len * 0.4f, c.y - sn * len * 0.4f);
+  const ImVec2 tip(c.x + cs * len * 0.5f, c.y + sn * len * 0.5f);
+  const ImVec2 tail(c.x - cs * len * 0.5f, c.y - sn * len * 0.5f);
   const ImVec2 p(c.x - sn * w, c.y + cs * w), q(c.x + sn * w, c.y - cs * w);
   dl->AddQuadFilled(ImVec2(tip.x + cs * w, tip.y + sn * w), ImVec2(p.x - sn * w, p.y + cs * w),
                     ImVec2(tail.x - cs * w, tail.y - sn * w), ImVec2(q.x + sn * w, q.y - cs * w),

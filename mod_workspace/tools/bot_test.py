@@ -2766,6 +2766,10 @@ SORIN_MOVES = [
     ("early", -70, [{"do": "hold", "button": "X"}, {"do": "sorin", "charge": 0.2}, {"do": "release", "button": "X"}], None, None),
     ("perfect", -110, [{"do": "hold", "button": "X"}, {"do": "sorin", "charge": 0.56}, {"do": "release", "button": "X"}], "perfect", 1),
     ("late", -110, [{"do": "hold", "button": "X"}, {"do": "sorin", "charge": 1.0}, {"do": "release", "button": "X"}], "draws", 0),
+    ("chain", -110, [{"do": "hold", "button": "X"}, {"do": "sorin", "charge": 0.8}, {"do": "release", "button": "X"},
+                     {"do": "wait", "ms": 700}] * 3, "draws", 0),  # three plain draws: three different cuts
+    ("air", -110, [{"do": "hold", "button": "X"}, {"do": "sorin", "charge": 0.45}, {"do": "press", "button": "A", "ms": 200},
+                   {"do": "sorin", "charge": 0.56}, {"do": "release", "button": "X"}], None, None),
     ("far", -110, [{"do": "press", "button": "Y", "ms": 200}], "far", 2),
     ("dash", -110, [{"do": "press", "button": "B", "ms": 200}], "dash", 3),
     ("blades", -80, [{"do": "press", "button": "Up+Y", "ms": 200}, {"do": "wait", "ms": 5200}], "blades", 4),
@@ -2783,6 +2787,8 @@ def sorin_moves_steps(i: int, role: str, args: argparse.Namespace) -> list[dict]
         at = len(BOOT)
         steps[at:at] = [{"do": "roster", "select": 12}, {"do": "wait", "ms": 1500}, {"do": "roster"}]
     if role == "host":
+        if args.sorin_sword and args.sorin != "none":
+            steps += [{"do": "set_equip", "char": 12, "slot": 0, "gid": 51 + args.sorin_sword}]
         steps += [{"do": "wait", "ms": 2000}, {"do": "launch", "chapter": 1, "hard": False}]
     steps += [{"do": "wait_for", "state": "in_stage", "timeout_ms": 180000},
               {"do": "wait_for", "state": "player", "timeout_ms": 60000},
@@ -2832,8 +2838,8 @@ def sorin_moves_check(logs: dict[str, str], args: argparse.Namespace) -> list[tu
         info += f", ATK {atk.group(1)}" if atk else ""
         if counter:
             n = re.search(rf"\b{counter} (\d+)", text)
-            out.append((bool(n) and int(n.group(1)) == 1, f"{host}: {label} used once ({text[:110]})"))
-        else:
+            out.append((bool(n) and int(n.group(1)) == (3 if label == "chain" else 1), f"{host}: {label} used ({text[:110]})"))
+        elif label != "air":
             n = re.search(r"draws (\d+) perfect (\d+)", text)
             out.append((bool(n) and n.groups() == ("0", "0"), f"{host}: {label} is only the game's swing"))
         if label != "awaken":
@@ -3740,6 +3746,8 @@ def main() -> int:
                        metavar="100..500",
                        help="Co-op Chest Dupe window for chest scenarios (10 ms steps, default 500)")
         p.add_argument("--rush-chapter", type=int, default=1)
+        p.add_argument("--sorin-sword", type=int, default=0, metavar="ID",
+                       help="sorin_moves: weapon id he holds, 165..174 (0: what the save has)")
         p.add_argument("--sorin-boxes", action="store_true",
                        help="sorin_moves: outline his live damage boxes on screen")
         p.add_argument("--sorin", choices=("host", "all", "none"), default="host",

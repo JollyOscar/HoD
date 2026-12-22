@@ -303,14 +303,18 @@ struct Anim {
   bool loop = false;
   int next = 0;       // plays after it while he stands still (0 = none)
 };
-inline constexpr int kAnimCount = 130;
+inline constexpr int kAnimCount = 135;
 inline constexpr Anim kAnims[] = {
     {104, 5, false, 105}, {105, 24, true, 0},   {107, 16, false, 0},  {109, 21, false, 110},
     {110, 33, false, 0},  {111, 10, true, 0},   {112, 13, false, 0},  {113, 12, true, 0},
     {114, 14, false, 0},  {116, 4, true, 0},    {117, 31, false, 0},  {118, 34, false, 0},
     {119, 23, false, 0},  {120, 18, false, 0},  {121, 34, false, 0},  {122, 36, true, 0},
-    {123, 19, false, 0},
+    {123, 19, false, 0},  {106, 7, false, 131}, {108, 16, false, 0},  {130, 18, false, 0},
+    {131, 24, true, 0},   {132, 40, false, 0},  {133, 34, false, 0},  {134, 31, false, 0},
 };
+// Normal draws on the ground follow each other as one combination.
+inline constexpr int kCutChain[] = {107, 108, 130};
+inline constexpr float kChainTime = 1.6f;  // a longer pause starts it over
 inline constexpr const Anim* FindAnim(int id) {
   for (const Anim& a : kAnims) {
     if (a.id == id) return &a;
@@ -322,13 +326,15 @@ inline constexpr const Anim* FindAnim(int id) {
 struct Pose {
   int id = 0;
   float t = 0;  // ticks
+  int follow = 0;  // plays next instead of the table's
 
-  void Play(int anim) {
+  void Play(int anim, int then = 0) {
     if (id == anim) {
       if (const Anim* a = FindAnim(anim); a && a->loop) return;  // keep looping
     }
     id = FindAnim(anim) ? anim : 0;
     t = 0;
+    follow = then;
   }
   void Stop() { *this = {}; }
   // `length` = ticks of this animation in the sprite file, 0 = the table's.
@@ -341,8 +347,9 @@ struct Pose {
     if (a->loop) {
       t = std::fmod(t, static_cast<float>(ticks));
     } else if (a->next && standing) {
-      id = a->next;
+      id = FindAnim(follow) ? follow : a->next;
       t = 0;
+      follow = 0;
     } else {
       Stop();
     }

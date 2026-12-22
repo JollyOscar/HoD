@@ -153,6 +153,9 @@ struct Local {
   std::vector<Hit> hits;
   bool attack_pressed = false, attack_held = false, sub_pressed = false, skill_pressed = false;
   bool up = false;
+  int chain = 0;  // which cut of the combination comes next
+  float chain_left = 0;
+  bool turn_far = false, turn_dash = false, turn_sheathe = false;  // alternate poses
   int swing_frames = 0;  // press attack for the game: the swing pose of a skill
   float far_wait = 0, dash_wait = 0;
   float dash_left = 0, dash_from = 0;
@@ -753,6 +756,7 @@ void AfterPlayerStep(PPCContext& ctx, uint8_t* base, uint32_t player, uint32_t d
   L.far_wait = std::max(0.0f, L.far_wait - dt);
   L.dash_wait = std::max(0.0f, L.dash_wait - dt);
   L.focus.Step(dt);
+  if ((L.chain_left -= dt) <= 0.0f && !L.draw.charging) L.chain = 0;
 
   const Weapon w = ReadWeapon(ctx, base, player);
   L.dir = dir;
@@ -773,10 +777,16 @@ void AfterPlayerStep(PPCContext& ctx, uint8_t* base, uint32_t player, uint32_t d
       L.draw.Step(L.attack_pressed && can_act, L.attack_held, dt, w.traits, L.focus.awake);
   if (d == DrawResult::kReady) {
     PlayAt(ctx, base, kSeReady, cx, cy);
+    if (grounded && !crouching && state == kStateIdle) PlayPose(player, 106);  // the hilt flashes
   } else if (d != DrawResult::kNone && can_act) {
     const bool perfect = d == DrawResult::kPerfect;
     const float reach = (perfect ? kTune.draw_perfect_reach : kTune.draw_reach) * w.traits.reach;
-    const int anim = !grounded ? 112 : crouching ? 114 : perfect ? 109 : 107;
+    int anim = !grounded ? 112 : crouching ? 114 : 109;
+    if (anim == 109 && !perfect) {
+      anim = kCutChain[L.chain];
+      L.chain = (L.chain + 1) % static_cast<int>(std::size(kCutChain));
+      L.chain_left = kChainTime;
+    }
     Hit h;  // the slash his sprite draws, then its edge flying on; one attack, so one hit per enemy
     if (HasOwnAnims(player)) {
       h.shape = HitShape::kSprite;
@@ -802,6 +812,10 @@ void AfterPlayerStep(PPCContext& ctx, uint8_t* base, uint32_t player, uint32_t d
       if (w.traits.perfect_mp > 0.0f && !L.focus.awake) AddMp(ctx, base, player, w.traits.perfect_mp);
     }
     Show(ctx, base, perfect ? Fx::kPerfect : Fx::kDraw, cx, cy, cx + dir * reach, cy, dir, anim);
+    if (anim == 109 && HasOwnAnims(player)) {  // every second perfect draw ends in a spinning sheathe
+      if (L.turn_sheathe) PoseOf(player, true)->follow = 132;
+      L.turn_sheathe = !L.turn_sheathe;
+    }
     Count(perfect ? &Shared::n_perfect : &Shared::n_draw);
   }
 
@@ -840,7 +854,7 @@ void AfterPlayerStep(PPCContext& ctx, uint8_t* base, uint32_t player, uint32_t d
       L.hits.push_back(h);
       L.far_wait = kTune.far_cooldown;
       Show(ctx, base, Fx::kFar, tx - kTune.far_width * 0.5f, ty, tx + kTune.far_width * 0.5f, ty, dir,
-           118);
+           (L.turn_far = !L.turn_far) ? 118 : 133);
       Count(&Shared::n_far);
     }
   }
@@ -890,7 +904,8 @@ void AfterPlayerStep(PPCContext& ctx, uint8_t* base, uint32_t player, uint32_t d
       h.damage = MoveDamage(w.atk, kTune.dash_power, {}, L.focus);
       h.attack_id = NewAttackId();
       L.hits.push_back(h);
-      Show(ctx, base, Fx::kDash, L.dash_from, cy, to, cy, L.dash_dir, 117);
+      Show(ctx, base, Fx::kDash, L.dash_from, cy, to, cy, L.dash_dir,
+           (L.turn_dash = !L.turn_dash) ? 117 : 134);
       Count(&Shared::n_dash);
       std::lock_guard lock(S().mutex);
       S().dash_moved = std::fabs(cx - L.dash_from);
@@ -904,7 +919,7 @@ void AfterPlayerStep(PPCContext& ctx, uint8_t* base, uint32_t player, uint32_t d
     int want = 0;
     if (stance && crouching) want = 113;
     else if (stance && !grounded) want = 111;
-    else if (stance && state == kStateIdle) want = 105;
+    else if (stance && state == kStateIdle) want = L.draw.ready ? 131 : 105;
     else if (L.focus.awake && state == kStateIdle) want = 122;
     const Anim* now_playing = FindAnim(pose->id);
     const bool standing_pose = now_playing && now_playing->loop && pose->id != 116;
