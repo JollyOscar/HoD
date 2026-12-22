@@ -599,6 +599,7 @@ void WatchSwing(uint32_t player, int dir, int sword) {
     f.y0 = F32(player + kFeetOff + 4u) - (p->game_anim == kSwingLast ? 18.0f : 31.0f);
     f.dir = dir;
     f.sword = sword;
+    f.other = player != L.player;
     AddFx(f, &Shared::n_swings);
   }
   p->swinging = on;
@@ -1268,6 +1269,7 @@ void OnNetPacket(uint32_t from_vip, const uint8_t* data, size_t len) {
   FxItem f{static_cast<Fx>(p.kind), p.x0, p.y0, p.x1, p.y1, p.dir < 0 ? -1 : 1, now,
            p.ox, p.oy, FindAnim(p.pose) ? p.pose : 0};
   f.sword = p.flags & 15;
+  f.other = true;
   if (f.kind == Fx::kShot) f.delay = kTune.blade_shot_gap * static_cast<float>(std::min(p.flags >> 4, kBlades - 1));
   f.seed = p.seq * 977u;
   s.fx.push_back(f);
@@ -1343,6 +1345,7 @@ void Draw(ImGuiIO& io) {
         y = b.first.y;
       }
     }
+    const Fade fade(true);
     aura(vip, x, y, fresh && r.awake, r.sword);
     if (fresh) DrawLasting(dl, v, x, y, r.blades, r.blade_age + age(r.at), r.awake, now_s, r.sword);
   }

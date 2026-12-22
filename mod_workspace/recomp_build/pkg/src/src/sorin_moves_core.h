@@ -157,7 +157,7 @@ inline Rect SpriteRect(float feet_x, float feet_y, int dir, int x, int y, int w,
 
 // The colours of each sword (close to its picture, tools/build_sorin_swords.py) and what flies off
 // it when it cuts.
-enum class Spark : uint8_t { kSteel, kAsh, kPetal, kFrost, kEmber, kLeaf };
+enum class Spark : uint8_t { kSteel, kAsh, kPetal, kFrost, kEmber, kLeaf, kBolt, kStar, kHoly };
 struct Rgb {
   uint8_t r = 0, g = 0, b = 0;
 };
@@ -179,10 +179,10 @@ inline constexpr SwordLook kLooks[kSwords] = {
     {{24, 164, 92}, {232, 226, 96}, {255, 255, 228}, Spark::kLeaf, 1.2f},       // Valcrest Unbowed +1
     {{240, 146, 16}, {255, 214, 64}, {255, 252, 226}, Spark::kLeaf, 1.3f},      // Valcrest Unbowed +2
     {{0, 124, 130}, {52, 220, 208}, {222, 255, 250}, Spark::kFrost, 1.1f},      // Murasame
-    {{190, 162, 96}, {255, 240, 194}, {255, 255, 250}, Spark::kEmber, 1.1f},    // Onimaru
+    {{190, 162, 96}, {255, 240, 194}, {255, 255, 250}, Spark::kHoly, 1.1f},     // Onimaru
     {{112, 48, 22}, {196, 112, 66}, {250, 222, 196}, Spark::kEmber, 1.15f},     // Dojigiri
-    {{112, 140, 0}, {214, 255, 40}, {250, 255, 206}, Spark::kLeaf, 1.15f},      // Kusanagi
-    {{34, 18, 132}, {92, 72, 232}, {222, 214, 255}, Spark::kSteel, 1.3f},       // Starless Meridian
+    {{112, 140, 0}, {214, 255, 40}, {250, 255, 206}, Spark::kBolt, 1.15f},      // Kusanagi
+    {{34, 18, 132}, {92, 72, 232}, {222, 214, 255}, Spark::kStar, 1.3f},        // Starless Meridian
 };
 inline constexpr const SwordLook& LookOf(int sword) {
   return kLooks[sword >= 0 && sword < kSwords ? sword : 0];
@@ -209,6 +209,9 @@ inline Mote MoteAt(Spark kind, uint32_t seed, float age, float aim, float spread
     case Spark::kFrost: span = 0.45f; fall = 150.0f; break;
     case Spark::kEmber: span = 0.5f; fall = -170.0f; sway = 3.0f; break;
     case Spark::kLeaf: span = 0.6f; fall = 40.0f; sway = 7.0f; break;
+    case Spark::kBolt: span = 0.22f; fall = 0.0f; break;
+    case Spark::kStar: span = 0.7f; fall = -12.0f; break;
+    case Spark::kHoly: span = 0.6f; fall = -70.0f; break;
   }
   span *= 0.7f + 0.3f * Rand01(seed + 503u);
   Mote m;

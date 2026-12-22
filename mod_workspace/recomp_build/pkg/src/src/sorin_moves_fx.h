@@ -28,11 +28,21 @@ struct FxItem {
   int sword = 0;
   float delay = 0;
   uint32_t seed = 0;
+  bool other = false;  // a teammate's: drawn fainter
   float age = 0;  // game time, so effects stay with their boxes when the game slows down or pauses
 };
 
+// Teammates' effects are fainter and throw fewer sparks, so a full party does not hide the fight.
+// Drawing thread only; set while one player's effects are drawn.
+inline constexpr float kOthersAlpha = 0.6f;
+inline float g_fade = 1.0f;
+struct Fade {
+  explicit Fade(bool other) { g_fade = other ? kOthersAlpha : 1.0f; }
+  ~Fade() { g_fade = 1.0f; }
+};
+
 inline ImU32 Col(Rgb c, float a) {
-  return IM_COL32(c.r, c.g, c.b, static_cast<int>(std::clamp(a, 0.0f, 1.0f) * 255.0f));
+  return IM_COL32(c.r, c.g, c.b, static_cast<int>(std::clamp(a, 0.0f, 1.0f) * g_fade * 255.0f));
 }
 
 // A thin crescent from a to b that bulges by `bow` pixels; `w` = thickness in the middle.
@@ -56,12 +66,29 @@ inline void Crescent(ImDrawList* dl, ImVec2 a, ImVec2 b, float bow, float w, ImU
   dl->Flags = flags;
 }
 
+// A thin crackle of lightning from a to b that jumps to a new path 25 times a second.
+inline void Bolt(ImDrawList* dl, ImVec2 a, ImVec2 b, float jump, float w, const SwordLook& l, float alpha) {
+  constexpr int kSteps = 9;
+  const uint32_t beat = static_cast<uint32_t>(ImGui::GetTime() * 25.0) * 131u;
+  const float dx = b.x - a.x, dy = b.y - a.y, len = std::max(std::hypot(dx, dy), 1.0f);
+  ImVec2 last = a;
+  for (int i = 1; i <= kSteps; ++i) {
+    const float t = static_cast<float>(i) / kSteps;
+    const float off = i == kSteps ? 0.0f : (Rand01(beat + static_cast<uint32_t>(i) * 17u) - 0.5f) * 2.0f * jump;
+    const ImVec2 p(a.x + dx * t - dy / len * off, a.y + dy * t + dx / len * off);
+    dl->AddLine(last, p, Col(l.mid, 0.45f * alpha), w * 2.6f);
+    dl->AddLine(last, p, Col(l.core, alpha), w);
+    last = p;
+  }
+}
+
 // A cut: soft glow, coloured body, thin white-hot edge (a wide one makes every sword look white). Its outer edge bulges by bow + w.
 inline void Cut(ImDrawList* dl, ImVec2 a, ImVec2 b, float bow, float w, const SwordLook& l, float alpha) {
   Crescent(dl, a, b, bow - w * 0.5f, w * 1.5f, Col(l.edge, 0.22f * alpha));
   Crescent(dl, a, b, bow, w, Col(l.edge, 0.7f * alpha));
   Crescent(dl, a, b, bow + w * 0.35f, w * 0.65f, Col(l.mid, 0.85f * alpha));
   Crescent(dl, a, b, bow + w * 0.75f, w * 0.25f, Col(l.core, alpha));
+  if (l.spark == Spark::kBolt) Bolt(dl, a, b, std::fabs(w) * 1.1f, std::max(1.0f, std::fabs(w) * 0.12f), l, alpha);
 }
 
 inline void Blade(ImDrawList* dl, ImVec2 c, float ang, float len, float a, const SwordLook& l) {
@@ -81,7 +108,7 @@ inline void Blade(ImDrawList* dl, ImVec2 c, float ang, float len, float a, const
 inline void Burst(ImDrawList* dl, const View& v, float x, float y, const SwordLook& l, uint32_t seed, int n,
                   float age, float aim, float spread, float speed) {
   const float k = v.Scale();
-  n = static_cast<int>(static_cast<float>(n) * l.size);
+  n = static_cast<int>(static_cast<float>(n) * l.size * g_fade);
   for (int i = 0; i < n; ++i) {
     const uint32_t id = seed + static_cast<uint32_t>(i) * 13u;
     const Mote m = MoteAt(l.spark, id, age, aim, spread, speed);
@@ -114,6 +141,25 @@ inline void Burst(ImDrawList* dl, const View& v, float x, float y, const SwordLo
       case Spark::kPetal:
       case Spark::kLeaf:  // turns as it falls, so its width breathes
         diamond(r * 1.5f, r * 0.8f * std::fabs(std::sin(m.turn * 0.7f)) + 0.6f, i % 2 ? hot : cool);
+        break;
+      case Spark::kBolt: {  // a short zigzag
+        const ImVec2 u(cs * r * 1.6f, sn * r * 1.6f), z(-sn * r * 0.9f, cs * r * 0.9f);
+        const ImVec2 p[4] = {ImVec2(c.x - u.x, c.y - u.y), ImVec2(c.x - u.x * 0.2f + z.x, c.y - u.y * 0.2f + z.y),
+                             ImVec2(c.x + u.x * 0.2f - z.x, c.y + u.y * 0.2f - z.y), ImVec2(c.x + u.x, c.y + u.y)};
+        dl->AddPolyline(p, 4, hot, 0, std::max(1.0f, 0.9f * k));
+        break;
+      }
+      case Spark::kStar: {  // hangs in the air and twinkles
+        const float s = r * (0.7f + 1.3f * std::fabs(std::sin(m.turn * 1.3f)));
+        dl->AddLine(ImVec2(c.x - s, c.y), ImVec2(c.x + s, c.y), hot, std::max(1.0f, 0.7f * k));
+        dl->AddLine(ImVec2(c.x, c.y - s), ImVec2(c.x, c.y + s), hot, std::max(1.0f, 0.7f * k));
+        dl->AddCircleFilled(c, r * 0.45f, Col(l.core, a));
+        break;
+      }
+      case Spark::kHoly:  // a mote of light that rises, tall and thin
+        dl->AddCircleFilled(c, r * 1.3f, Col(l.edge, 0.3f * a));
+        dl->AddLine(ImVec2(c.x, c.y - r * 1.9f), ImVec2(c.x, c.y + r * 1.9f), hot, std::max(1.0f, 0.8f * k));
+        dl->AddLine(ImVec2(c.x - r * 0.8f, c.y - r * 0.5f), ImVec2(c.x + r * 0.8f, c.y - r * 0.5f), hot, std::max(1.0f, 0.8f * k));
         break;
     }
   }
@@ -308,6 +354,7 @@ inline void DrawSwing(ImDrawList* dl, const View& v, const FxItem& f, const Swor
 
 inline void DrawFx(ImDrawList* dl, const View& v, const FxItem& f) {
   const SwordLook& l = LookOf(f.sword);
+  const Fade fade(f.other);
   switch (f.kind) {
     case Fx::kDraw:
     case Fx::kPerfect: DrawDraw(dl, v, f, l); break;
