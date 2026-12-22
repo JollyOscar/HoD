@@ -141,7 +141,7 @@ struct SorinPacket {
   uint64_t session_id;
   uint32_t seq;
   int8_t dir;
-  uint8_t flags;  // low half: his sword (0..14); high half: kState 1 = blades, 2 = awake; kShot blade number
+  uint8_t flags;  // PackLook: his sword and, for kState, 1 = blades, 2 = awake; for kShot the blade number
   uint16_t pose;  // his sprite animation for this move, 0 = none
   float x0, y0, x1, y1;  // kState: x0, y0 = where he is, x1 = blade age, y1 = his player slot
   float ox, oy;          // where he stands
@@ -238,6 +238,7 @@ Shared& S() {
 
 std::atomic<bool> g_test_act_as{false}, g_test_boxes{false};
 std::atomic<int> g_test_focus{-1};
+std::atomic<int> g_test_look{-1};  // test bed: the colours of this sword, whatever he holds
 std::atomic<bool> g_local_sorin{false};
 std::atomic<uint32_t> g_seq{0}, g_fx_seed{0};
 uint32_t g_scratch = 0;  // guest memory for the hit shape
@@ -433,6 +434,7 @@ Weapon ReadWeapon(PPCContext& ctx, uint8_t* base, uint32_t player) {
   if (IsOwnSword(id)) w.sword = static_cast<int>(OwnLook(id));
   if (IsBorrowedSword(id)) w.sword = static_cast<int>(BorrowedLook(id, elements));
 #endif
+  if (const int t = g_test_look.load(std::memory_order_relaxed); t >= 0) w.sword = t;
   return w;
 }
 
@@ -488,7 +490,7 @@ void Send(Fx kind, float x0, float y0, float x1, float y1, int dir, uint8_t flag
   p.session_id = session;
   p.seq = ++g_seq;
   p.dir = static_cast<int8_t>(dir);
-  p.flags = static_cast<uint8_t>((flags << 4) | (L.sword & 15));
+  p.flags = PackLook(L.sword, flags);
   p.x0 = x0;
   p.y0 = y0;
   p.x1 = x1;
@@ -1261,20 +1263,20 @@ void OnNetPacket(uint32_t from_vip, const uint8_t* data, size_t len) {
   if (p.kind == static_cast<uint8_t>(Fx::kState)) {
     auto& r = s.remotes[from_vip];
     if (r.at != Clock::time_point{} && now - r.at < std::chrono::seconds(3) && p.seq <= r.seq) return;
-    r = {p.x0, p.y0, (p.flags & 16) != 0, (p.flags & 32) != 0, p.flags & 15, p.seq, p.x1, now,
+    r = {p.x0, p.y0, (PackedExtra(p.flags) & 1) != 0, (PackedExtra(p.flags) & 2) != 0, PackedLook(p.flags), p.seq, p.x1, now,
          static_cast<int>(std::clamp(p.y1, -1.0f, 7.0f))};
     return;
   }
   if (s.fx.size() > 64 || s.remote_sounds.size() > 64) return;
   FxItem f{static_cast<Fx>(p.kind), p.x0, p.y0, p.x1, p.y1, p.dir < 0 ? -1 : 1, now,
            p.ox, p.oy, FindAnim(p.pose) ? p.pose : 0};
-  f.sword = p.flags & 15;
+  f.sword = PackedLook(p.flags);
   f.other = true;
-  if (f.kind == Fx::kShot) f.delay = kTune.blade_shot_gap * static_cast<float>(std::min(p.flags >> 4, kBlades - 1));
+  if (f.kind == Fx::kShot) f.delay = kTune.blade_shot_gap * static_cast<float>(PackedExtra(p.flags));
   f.seed = p.seq * 977u;
   s.fx.push_back(f);
   if (f.kind != Fx::kHit) s.remote_sounds.push_back(f);  // the game plays its own hit sound
-  if (harmony::testbot::Active()) REXLOG_INFO("[test] sorin effect {} received", p.kind);
+  if (harmony::testbot::Active()) REXLOG_INFO("[test] sorin effect {} received, look {}", p.kind, f.sword);
 }
 
 // ---- Drawing (ImGui thread): pale gold steel over deep green ----------------------------------
@@ -1386,6 +1388,7 @@ void Draw(ImGuiIO& io) {
 void TestActAs(bool on) { g_test_act_as.store(on && harmony::testbot::Active()); }
 void TestShowBoxes(bool on) { g_test_boxes.store(on && harmony::testbot::Active()); }
 void TestSetFocus(int pips) { g_test_focus.store(pips); }
+void TestSetLook(int look) { g_test_look.store(harmony::testbot::Active() ? look : -1); }
 float TestCharge() {
   std::lock_guard lock(S().mutex);
   return S().held;

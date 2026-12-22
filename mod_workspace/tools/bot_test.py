@@ -2934,6 +2934,45 @@ SORIN_LINE = re.compile(r"\[test\] sorin (\w+): (.*)")
 SORIN_METER = re.compile(r"\[test\] meter (\w+): (.*)")
 
 
+SORIN_LOOKS = 15  # kSwords in sorin_moves_core.h
+
+
+def sorin_colours_steps(i: int, role: str, args: argparse.Namespace) -> list[dict]:
+    """The host's Sorin shows a perfect draw in the colours of every sword, then the blades and the
+    awakened form in a few of them. For screenshots of both windows; the guest checks what arrives."""
+    steps = into_room(role, args.bots)
+    if args.sorin == "all" or (role == "host" and args.sorin == "host"):
+        at = len(BOOT)
+        steps[at:at] = [{"do": "roster", "select": 12}, {"do": "wait", "ms": 1500}, {"do": "roster"}]
+    if role == "host":
+        steps += [{"do": "wait", "ms": 2000}, {"do": "launch", "chapter": 1, "hard": False}]
+    steps += [{"do": "wait_for", "state": "in_stage", "timeout_ms": 180000},
+              {"do": "wait_for", "state": "player", "timeout_ms": 60000},
+              {"do": "wait", "ms": 5000},
+              {"do": "sync", "name": "start", "timeout_ms": 120000}]
+    if role == "host":
+        steps += [{"do": "stick", "x": 1, "y": 0, "ms": 100}]
+        for look in range(SORIN_LOOKS):
+            steps += [{"do": "sorin", "look": look, "label": f"look_{look}"}, {"do": "wait", "ms": 200},
+                      {"do": "hold", "button": "X"}, {"do": "sorin", "charge": 0.56}, {"do": "release", "button": "X"},
+                      {"do": "wait", "ms": 1300}]
+        for look in (3, 9, 13, 14):
+            steps += [{"do": "sorin", "look": look, "focus": 5, "label": f"lasting_{look}"},
+                      {"do": "press", "button": "Up+Y", "ms": 200, "gap_ms": 900},
+                      {"do": "press", "button": "Up+B", "ms": 200, "gap_ms": 2600},
+                      {"do": "press", "button": "Up+B", "ms": 200, "gap_ms": 6000}]
+        steps += [{"do": "sorin", "look": -1, "label": "look_off"}]
+    return steps + [{"do": "sync", "name": "end", "timeout_ms": 240000}, {"do": "state"}]
+
+
+def sorin_colours_check(logs: dict[str, str], args: argparse.Namespace) -> list[tuple[bool, str]]:
+    out = []
+    for name, text in list(logs.items())[1:]:
+        got = [int(n) for n in re.findall(r"sorin effect 1 received, look (\d+)", text)]
+        out.append((got == list(range(SORIN_LOOKS)), f"{name}: every sword's colours arrived in order ({got})"))
+    return out
+
+
 def sorin_moves_check(logs: dict[str, str], args: argparse.Namespace) -> list[tuple[bool, str]]:
     out = []
     host = next(iter(logs))
@@ -3858,6 +3897,11 @@ SCENARIOS = {
                        "no Sorin slot needed, its character gets his moves); checks damage dealt, "
                        "counters and that the guest receives the effects",
         2, sorin_moves_steps, sorin_moves_check,
+        mod_settings={"god_mode": True, "selected_tier": 0, "free_play_unlock_all": True}),
+    "sorin_colours": Scenario(
+        "sorin_colours", "the host's Sorin draws in the colours of every sword (screenshots), and the guest "
+                         "receives the right colours",
+        2, sorin_colours_steps, sorin_colours_check,
         mod_settings={"god_mode": True, "selected_tier": 0, "free_play_unlock_all": True}),
     "sorin_body": Scenario(
         "sorin_body", "1 solo Sorin goes through every stance and move once: the box he can be hit in, and "

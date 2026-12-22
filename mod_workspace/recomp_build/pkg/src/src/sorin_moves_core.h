@@ -167,6 +167,15 @@ struct SwordLook {
   float size = 1.0f;  // richer effects on the better swords
 };
 inline constexpr int kSwords = 15;
+static_assert(kSwords <= 64);  // PackLook sends 6 bits
+
+// One byte of a packet: the sword's look (low 4 bits + the top 2) and a 2-bit value of the effect.
+inline constexpr uint8_t PackLook(int look, int extra) {
+  return static_cast<uint8_t>((look & 15) | ((extra & 3) << 4) | (((look >> 4) & 3) << 6));
+}
+inline constexpr int PackedLook(uint8_t b) { return (b & 15) | ((b >> 6) << 4); }
+inline constexpr int PackedExtra(uint8_t b) { return (b >> 4) & 3; }
+
 inline constexpr SwordLook kLooks[kSwords] = {
     {{112, 80, 58}, {178, 146, 116}, {236, 224, 206}, Spark::kSteel, 0.9f},     // Threadbare Edge
     {{112, 126, 140}, {188, 202, 214}, {240, 246, 250}, Spark::kAsh, 1.0f},     // Ashen Reed

@@ -59,6 +59,12 @@ int main() {
     }
   }
 
+  for (int look = 0; look < 64; ++look) {
+    for (int extra = 0; extra < 4; ++extra) {
+      CHECK(PackedLook(PackLook(look, extra)) == look && PackedExtra(PackLook(look, extra)) == extra);
+    }
+  }
+
   Focus f;
   CHECK(!f.Awaken());
   for (int i = 0; i < 9; ++i) f.OnPerfect();
