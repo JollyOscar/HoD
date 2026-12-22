@@ -46,7 +46,7 @@ void SaveLocked(const State& s) {
   if (s.path.empty()) return;
   std::ofstream out(s.path, std::ios::trunc);
   if (!out) return;
-  out << "# Rare-drop pity protection: chest rolls in a row without a 4-star+ item, per character\n";
+  out << "# Rare-drop pity protection: chest rolls in a row without a 5-star item, per character\n";
   out << "dry = [";
   for (int i = 0; i < kChars; ++i) out << (i ? ", " : "") << s.dry[i];
   out << "]\n";
@@ -135,7 +135,7 @@ uint32_t OnChestRoll(rex::memory::Memory* mem, uint32_t chest, uint32_t rolled_g
                           : std::string(o.rolled_rare ? " (rare)" : ""));
   if (o.converted) {
     harmony::notice::Post("Pity protection: " + harmony::extras::ItemName(o.gid) + " after " +
-                              std::to_string(o.dry_before) + " chests without a rare item",
+                              std::to_string(o.dry_before) + " chests without a 5-star item",
                           6.0);
   }
   return o.gid;
