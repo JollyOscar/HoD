@@ -101,7 +101,7 @@ void OnRead(File file, uint64_t offset, uint8_t* buf, uint32_t size) {
   if (!buf || size == 0u || file == File::kNone) return;
   if (file == File::kIconSheet) return OnIconSheet(offset, buf, size);
   if (file == File::kCharacters) {
-    if (offset == 0u && !HasDlcPackage("package16") && sorin::GiveSpareSword(buf, size)) {
+    if (offset == 0u && !HasFumaDlc() && sorin::GiveSpareSword(buf, size)) {
       REXLOG_INFO("[sorin] no Fuma DLC: he starts with a sword of the base game");
     }
     return;

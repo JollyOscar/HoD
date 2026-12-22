@@ -148,7 +148,7 @@ PowerShell session. First full build (extract, codegen, compile; 10-30 min, ~10 
   `sorin_moves_fx.h` draws every effect (colours per sword: `kLooks`). Damage follows the picture: a draw hits with the attack boxes of the
   sprite frame on screen (read live from the loaded `.opd`), then with the flying edge (`WaveRect`, shared by drawing and damage).
   Offline test `tools/tests/sorin_moves_core_test.cpp`; bot scenario `sorin_moves` (needs a `HOD_SORIN=1` sandbox, else `--sorin none`)
-  `--sorin-boxes` outlines the live damage boxes, `--sorin-sword 165..189`, `--sorin-outfit 0..7`).
+  `--sorin-boxes` outlines the live damage boxes, `--sorin-sword 165..194` or 240, `--sorin-outfit 0..7`).
   Awakened colours: rows 16..23 of his `.COL`. The hook on `sub_82449C30` (copies the player's outfit row, player +88, to his sprite) adds 16
   for an awakened Sorin only, so nobody else in the same colours changes; a player's own custom colours stay.
   Multi-hit skills: `kFarBeats` / `kDashBeats` / `kPerfectBeats` (time and share of the damage per hit; shares sum to a little over 1 because
@@ -179,7 +179,7 @@ PowerShell session. First full build (extract, codegen, compile; 10-30 min, ~10 
   never gain XP, so they count at the average level of the listed skills) also raise weapon attack, past the old maximum (hook on
   `sub_8245D178`). Each client computes its own player's attack. Offline test `tools/tests/mastery_growth_core_test.cpp`; bot scenario `mastery_growth`.
 - `sorin_gear.cpp` + `sorin_gear_core.h` — Sorin Valcrest (character 12): which items he can use (hook on `sub_823C98B0`, the
-  game's only character-mask check) and the per-sword quickdraw traits. His swords (weapons 165..189; the +1 / +2 of the five legendary blades reuse their pictures), armour (guards 282..292),
+  game's only character-mask check) and the per-sword quickdraw traits. His swords (weapons 165..194; the +1 / +2 of the five legendary blades reuse their pictures), armour (guards 282..292),
   name/bio, stats and drops are in `patchers/sorin_gear.py`, on with `mod_config.json` → `sorin.enabled` (`HOD_SORIN=0` or `1` overrides it for a
   test build of both `build_mod.py` and `verify_mod.py`). Offline test `tools/tests/sorin_gear_core_test.cpp`.
   Ids 190..194 are his blunt (strike) weapons, look 15. He can hold the Yamato (240, look 16, its own picture for him `p_wpc1`, graphic byte 0xC1).

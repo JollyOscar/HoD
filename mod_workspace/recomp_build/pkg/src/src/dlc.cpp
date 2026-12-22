@@ -161,13 +161,15 @@ rex::system::xam::XCONTENT_AGGREGATE_DATA ContentData(const std::string& name) {
 }
 
 std::mutex g_installed_mutex;
-std::set<std::string> g_installed;  // package numbers
+std::set<std::string> g_installed;  // package numbers (file names with an older build's list)
 
 }  // namespace
 
-bool HasDlcPackage(const std::string& id) {
+bool HasFumaDlc() {
+  // Its number, or its file name: the lists of older builds have no numbers.
   std::lock_guard lock(g_installed_mutex);
-  return g_installed.count(id) != 0;
+  return g_installed.count("package16") != 0 ||
+         g_installed.count("4409D8560E8F59DEDB448006A29C59A848CD5EE358") != 0;
 }
 
 void InstallDlcPackages(rex::Runtime* runtime) {

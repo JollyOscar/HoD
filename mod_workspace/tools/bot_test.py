@@ -4569,7 +4569,7 @@ def main() -> int:
         p.add_argument("--rush-chapter", type=int, default=1)
         p.add_argument("--no-what", action="store_true", help="level_up: the \"What!?\" jingle switched off")
         p.add_argument("--sorin-sword", type=int, default=0, metavar="ID",
-                       help="sorin_moves: weapon id he holds, 165..189 (0: what the save has)")
+                       help="sorin_moves: weapon id he holds, 165..194 or 240 (0: what the save has)")
         p.add_argument("--sorin-outfit", type=int, default=0, help="sorin_moves: his outfit colour, 0..7")
         p.add_argument("--sorin-custom", action="store_true",
                        help="sorin_awake: the host wears its own colours, the guest the next outfit")
