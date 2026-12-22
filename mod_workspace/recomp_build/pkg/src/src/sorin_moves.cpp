@@ -762,7 +762,7 @@ static void TracePose(uint8_t* base, uint32_t player) {
   const Pose* p = PoseOf(player, true);
   Seen& s = all[player];
   if (p->id != s.id || p->t < s.t) {
-    if (const Anim* a = FindAnim(s.id); a && !a->loop) {
+    if (const Anim* a = FindAnim(s.id); a && (!a->loop || s.id == 122)) {
       int steps = 0;
       const int ticks = ForSteps(player, s.id, [&](int, int, uint32_t) { ++steps; });
       REXLOG_INFO("[test] sorin anim slot {} {} played {:.0f} of {} ticks, {} of {} steps, then {}",
