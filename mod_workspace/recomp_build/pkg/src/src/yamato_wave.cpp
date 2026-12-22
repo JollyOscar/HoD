@@ -19,6 +19,7 @@
 #include "generated/default/harmonyrecomp_init.h"
 
 #include "asset_patch.h"
+#include "sorin_slot.h"
 #include "yamato_id.h"
 #include "yamato_look_core.h"
 #include "yamato_wave.h"
@@ -62,7 +63,7 @@ void Store(rex::memory::Memory* mem, uint32_t addr, uint32_t value) {
   if (auto* p = mem->TranslateVirtual<uint8_t*>(addr)) rex::memory::store_and_swap(p, value);
 }
 
-// Attack-start functions: r3 = attack object, +4 = player_dll.
+// Attack-start functions: r3 = attack object, +4 = player_dll. Wrapped here only (see sorin_slot.h).
 constexpr uint32_t kAttackStart[] = {
     0x830A15D8u, 0x830A1BC8u, 0x830A1FF0u,  // dllsoma
     0x83011AB8u, 0x830122C8u, 0x83012740u,  // dllalucard
@@ -76,7 +77,11 @@ void AttackStart(PPCContext& ctx, uint8_t* base) {
   auto* mem = REX_KERNEL_MEMORY();
   const uint32_t player_dll = mem && ctx.r3.u32 ? Load(mem, ctx.r3.u32 + 4u) : 0u;
   if (!player_dll || Load(mem, player_dll + kWeaponId) != kYamatoId) {
+    const uint32_t state = ctx.r3.u32;
     original(ctx, base);
+    if constexpr (N < 3) {  // Soma's module: Sorin runs on it too, but never holds a Yamato
+      if (player_dll) harmony::sorin_slot::AfterAttackStart(N, state);
+    }
     return;
   }
   const uint32_t queued =

@@ -184,7 +184,7 @@ PowerShell session. First full build (extract, codegen, compile; 10-30 min, ~10 
   test build of both `build_mod.py` and `verify_mod.py`). Offline test `tools/tests/sorin_gear_core_test.cpp`.
   He can also hold the one-handed swords and katanas of Soma and Alucard (`kBorrowedSwords` / `BORROWED_SWORDS`, checked against the tables
   by `verify_mod`): in his hands the class reads as katana (`sub_8246C3E8`) and the record in memory gets one of his own sword pictures
-  (`sub_8246E108`, `BorrowedLook`), so swing, timing and boxes are his. `sorin_slot.cpp` undoes the 20 px lift Soma's module gives weapons 16 / 135.
+  (`sub_8246E108`, `BorrowedLook`), so swing, timing and boxes are his. `sorin_slot.cpp` undoes the 20 px lift Soma's module gives weapons 16 / 135 (called from `yamato_wave.cpp`, the only wrapper of those three attack functions: never wrap a DLL function twice).
 - `custom_gear_moves.cpp` + `custom_gear_core.h` — the game keys special attacks to a weapon's **id** (Nebula homes, RPG rocket,
   Mjollnjr/Gungner/Heaven's Sword/Valmanway slashes, knuckle pose, Shanoa's glyph shots), so a weapon with a new id loses them. The
   held-weapon object (`sub_8246C4B0`) is created with the base weapon's id; stats and damage still use the equipped item (shots ask

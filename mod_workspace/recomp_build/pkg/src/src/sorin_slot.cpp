@@ -20,6 +20,8 @@
 
 #include "generated/default/harmonyrecomp_init.h"
 
+#include "sorin_slot.h"
+
 #include <cstdint>
 #include <cstring>
 #include <iterator>
@@ -94,42 +96,22 @@ void SorinSpritePath(PPCContext& ctx, uint8_t* base) {
 // character object, +40 height of the sword) when the weapon is Alucard Sword or Alucard Sword +1:
 // their own pictures hang lower. In Sorin's hands every sword has his pictures, so after the
 // module's code ran he gets the height all other swords use, read from the module's own constants.
-struct SwordHeight {
-  uint32_t method, usual;
-  ::PPCFunc* original = nullptr;
-};
-SwordHeight g_sword_heights[] = {
-    {0x830A15D8u, 0x83092214u}, {0x830A1BC8u, 0x83092E38u}, {0x830A1FF0u, 0x83092214u}};
+// yamato_wave.cpp wraps these methods and calls AfterAttackStart (one wrapper: see sorin_slot.h).
+constexpr uint32_t kUsualSwordHeight[] = {0x83092214u, 0x83092E38u, 0x83092214u};  // 830A15D8, 830A1BC8, 830A1FF0
 constexpr uint32_t kObjectWeapon = 312u, kStateObject = 4u, kStateSwordHeight = 40u;
+}  // namespace
 
-template <int N>
-void SwordHeightHook(PPCContext& ctx, uint8_t* base) {
-  const SwordHeight& h = g_sword_heights[N];
-  const uint32_t state = ctx.r3.u32;
-  if (!h.original) return;
-  h.original(ctx, base);
+void harmony::sorin_slot::AfterAttackStart(size_t n, uint32_t state) {
+  if (!g_vtable_block || !state || n >= std::size(kUsualSwordHeight)) return;
   auto at = [](uint32_t a) { return REX_KERNEL_MEMORY()->TranslateVirtual<uint8_t*>(a); };
   auto u32 = [&](uint32_t a) { return rex::memory::load_and_swap<uint32_t>(at(a)); };
-  const uint32_t object = state ? u32(state + kStateObject) : 0u;
-  if (!object || !g_vtable_block || u32(object) != g_vtable_block + kVtableHead) return;
+  const uint32_t object = u32(state + kStateObject);
+  if (!object || u32(object) != g_vtable_block + kVtableHead) return;
   const uint32_t weapon = u32(object + kObjectWeapon);
   if (weapon == 16u || weapon == 135u) {
-    rex::memory::store_and_swap<uint32_t>(at(state + kStateSwordHeight), u32(h.usual));
+    rex::memory::store_and_swap<uint32_t>(at(state + kStateSwordHeight), u32(kUsualSwordHeight[n]));
   }
 }
-
-// The module fills the function table again each time it loads, so this runs for every new object.
-void InstallSwordHeights() {
-  static ::PPCFunc* const hooks[] = {&SwordHeightHook<0>, &SwordHeightHook<1>, &SwordHeightHook<2>};
-  auto* dispatcher = REX_KERNEL_STATE()->function_dispatcher();
-  for (size_t i = 0; i < std::size(hooks); ++i) {
-    ::PPCFunc* now = dispatcher->GetFunction(g_sword_heights[i].method);
-    if (!now || now == hooks[i]) continue;
-    g_sword_heights[i].original = now;
-    dispatcher->SetFunction(g_sword_heights[i].method, hooks[i]);
-  }
-}
-}  // namespace
 
 // sub_826565F0(r3 module path, r4 flags) -> module handle, 0 = failed (LoadLibraryEx)
 REX_HOOK_RAW(sub_826565F0) {
@@ -184,7 +166,6 @@ REX_HOOK_RAW(sub_824457B8) {
   } else {
     REXLOG_WARN("[sorin] no room for his sprite method: he will look like the base character");
   }
-  InstallSwordHeights();
   rex::memory::store_and_swap<uint32_t>(word(object), copy);
   rex::memory::store_and_swap<uint32_t>(word(player + kPlayerIdOff), kSorinId);
   REXLOG_INFO("[sorin] character object {:08X}: method table {:08X} -> {:08X}, ID {}", object,
