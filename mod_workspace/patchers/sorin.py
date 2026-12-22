@@ -15,13 +15,18 @@ Record layout (big endian, parser sub_8245D4A8):
 from __future__ import annotations
 
 import struct
+from fnmatch import fnmatch
 from pathlib import Path
 from typing import List
+
+from patchers import sorin_gear
 
 SORIN_ID = 12
 NAME_TAG = b"Sorin"
 MODULE_FILE = "dllSorin.dll"
 BASE_ID = 1            # record the first version starts from (module base: dllSoma)
+SPRITE = b"sorin/p_sorin"   # data/opd/player/<this>.opd
+MENU_FILES = ("chara_SEL11.dds", "ui_chara11.dds", "ui_face11.dds", "g_face11.dds")
 FIXED = 140            # bytes before the mastery list
 PLACEHOLDER = b"Sorin Valcrest: placeholder, the mod provides this character's code.\n"
 
@@ -56,14 +61,45 @@ def add_sorin(data: bytes, sprite: bytes | None = None) -> bytes:
     return struct.pack(">I", len(records)) + b"".join(records)
 
 
-def apply(vanilla_data: Path, target_data: Path, sprite: bytes | None = None) -> None:
+def pack_files() -> List[str]:
+    """Glob patterns (below data/) of the files that exist only because of him."""
+    return ["player_dll/" + MODULE_FILE, "opd/player/sorin/*"] + ["menu/" + n for n in MENU_FILES]
+
+
+def is_own_file(rel: str) -> bool:
+    return any(fnmatch(rel, pat) for pat in pack_files())
+
+
+def remove(target_data: Path) -> None:
+    """Delete his added files. The .def itself is restored by the build's reset to vanilla."""
+    for pat in pack_files():
+        for f in target_data.glob(pat):
+            if f.is_file():
+                f.unlink()
+
+
+def apply(vanilla_data: Path, target_data: Path, cfg: dict) -> dict:
+    """Roster record, module placeholder, sprites and menu pictures. Writes nothing when he is off."""
+    remove(target_data)
+    if not sorin_gear.enabled(cfg):
+        return {"enabled": False}
+    import build_sorin_art  # needs numpy / PIL: only when he is built
+
+    sprites = target_data / "opd" / "player" / "sorin"
+    info = build_sorin_art.build(target_data / "opd" / "player" / "soma" / "p_soma.opd", sprites)
+    pictures = 0
+    try:
+        import build_sorin_menu
+    except ImportError:
+        print("[WARN] Sorin's menu pictures are not in this tree")
+    else:
+        build_sorin_menu.build(target_data / "menu", target_data / "menu")
+        pictures = len(MENU_FILES)
+
     src = (vanilla_data / "player" / "player_default.def").read_bytes()
-    (target_data / "player" / "player_default.def").write_bytes(add_sorin(src, sprite))
+    records = split_records(add_sorin(src, SPRITE))
+    records[-1] = sorin_gear.patch_character_record(records[-1])
+    (target_data / "player" / "player_default.def").write_bytes(
+        struct.pack(">I", len(records)) + b"".join(records))
     (target_data / "player_dll" / MODULE_FILE).write_bytes(PLACEHOLDER)
-
-
-if __name__ == "__main__":
-    import sys
-
-    apply(Path(sys.argv[1]), Path(sys.argv[2]))
-    print("Sorin's roster record written to", sys.argv[2])
+    return {"enabled": True, "frames": info["frames"], "sheets": info["sheets"], "menu_pictures": pictures}
