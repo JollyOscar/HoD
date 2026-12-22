@@ -91,8 +91,10 @@ struct Beat {
 };
 inline constexpr Beat kFarBeats[] = {{0.0f, 0.20f}, {0.06f, 0.20f}, {0.12f, 0.20f}, {0.20f, 0.50f}};
 inline constexpr Beat kDashBeats[] = {{0.0f, 0.28f}, {0.07f, 0.28f}, {0.16f, 0.52f}};
-// A perfect draw: the draw itself, then two echoes along the whole way of its edge.
-inline constexpr Beat kPerfectBeats[] = {{0.0f, 0.66f}, {0.17f, 0.20f}, {0.24f, 0.20f}};
+// A perfect draw: the draw itself, then two echoes along the whole way of its edge, far enough apart to
+// feel each one; the last is the heavy one. Its sound has the same beats (tools/gen_sorin_perfect.py).
+inline constexpr Beat kPerfectBeats[] = {{0.0f, 0.50f}, {0.15f, 0.20f}, {0.30f, 0.36f}};
+inline constexpr float kStrongShare = 0.35f;  // a cut with this much of the power throws the big sparks
 inline constexpr float kBeatActive = 0.05f;
 inline constexpr float kEchoFrom = 18.0f;    // an echo starts this far ahead of him
 template <size_t N>
@@ -195,6 +197,16 @@ inline constexpr SwordLook kLooks[kSwords] = {
 };
 inline constexpr const SwordLook& LookOf(int sword) {
   return kLooks[sword >= 0 && sword < kSwords ? sword : 0];
+}
+
+// The mouth of his sheath in each stance, from his middle (20.5 above his feet) and facing right, y down:
+// where a perfect draw shines.
+struct Spot {
+  float x = 0, y = 0;
+};
+inline constexpr Spot kSheathStand{-4, -3.5f}, kSheathLunge{1, -2.5f}, kSheathCrouch{-3, 5.5f}, kSheathAir{-3, -5.5f};
+inline constexpr Spot SheathOf(int pose) {  // the perfect draw (109), in the air (112), crouching (114), else he waits
+  return pose == 112 ? kSheathAir : pose == 114 ? kSheathCrouch : pose == 109 ? kSheathLunge : kSheathStand;
 }
 
 // One particle of a burst, `age` seconds after it started (y down). Same seed = same path.
