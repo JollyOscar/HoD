@@ -67,7 +67,7 @@ inline constexpr uint32_t BorrowedLook(uint32_t weapon_id, uint32_t elements) {
   if (elements & 0x20u) return 13u;                      // lightning: Kusanagi
   if (elements & 0x40u) return 11u;                      // holy: Onimaru
   if (elements & (0x80u | 0x200u | 0x400u | 0x800u)) return 2u;  // dark, curse, poison, stone
-  return weapon_id >= 6u && weapon_id <= 14u ? 1u : 0u;  // plain steel
+  return (weapon_id >= 6u && weapon_id <= 14u) || weapon_id == 141u || weapon_id == 161u ? 1u : 0u;  // plain steel: katana, sword
 }
 
 // Can Sorin use this item? game_check(char_id) is the game's own mask test for the item.
