@@ -198,6 +198,78 @@ inline Mote MoteAt(Spark kind, uint32_t seed, float age, float aim, float spread
   return m;
 }
 
+// The awakened aura: a flame that hangs on a column of springs from his feet to above his head.
+// The feet follow him at once; the higher a joint, the softer its spring, so the flame leans back
+// when he runs, stretches behind a dash and swings past him when he stops. Drawing only.
+struct Aura {
+  static constexpr int kJoints = 7;
+  static constexpr float kFeet = 27.0f, kTop = -52.0f;  // from his middle (y down)
+  static constexpr float kMaxLag = 58.0f;
+  struct Joint {
+    float x = 0, y = 0, vx = 0, vy = 0;
+  };
+  Joint j[kJoints];
+  float body_x = 0, body_y = 0;
+  float level = 0;  // 0 = gone, 1 = burning
+  float time = 0;
+
+  static float RestY(int i) { return kFeet + (kTop - kFeet) * static_cast<float>(i) / (kJoints - 1); }
+
+  void Step(float x, float y, bool on, float dt) {
+    if (!(dt > 0.0f)) return;
+    dt = std::min(dt, 0.1f);
+    if (level <= 0.0f || std::fabs(x - body_x) > 260.0f || std::fabs(y - body_y) > 260.0f) {  // new, or he warped
+      for (int i = 0; i < kJoints; ++i) j[i] = {x, y + RestY(i), 0, 0};
+      body_x = x;
+      body_y = y;
+    }
+    time += dt;
+    level = std::clamp(level + (on ? dt / 0.35f : -dt / 0.45f), 0.0f, 1.0f);
+    const int n = std::max(1, static_cast<int>(std::ceil(dt * 240.0f)));
+    const float h = dt / static_cast<float>(n), x0 = body_x, y0 = body_y;
+    const float wind_x = 0.12f * (x - x0) / dt, wind_y = 0.05f * (y - y0) / dt;  // leans back the faster he goes
+    for (int s = 1; s <= n; ++s) {
+      const float k = static_cast<float>(s) / static_cast<float>(n);
+      const float bx = x0 + (x - x0) * k, by = y0 + (y - y0) * k;
+      for (int i = 0; i < kJoints; ++i) {
+        const float up = static_cast<float>(i) / (kJoints - 1);
+        const float w = 80.0f - 71.0f * std::sqrt(up), damp = 2.0f * (0.75f - 0.45f * up) * w;  // rad/s, springier on top
+        const float tx = bx, ty = by + RestY(i), bend = up * std::sqrt(up);
+        j[i].vx += ((tx - wind_x * bend - j[i].x) * w * w - j[i].vx * damp) * h;
+        j[i].vy += ((ty - wind_y * bend - j[i].y) * w * w - j[i].vy * damp) * h;
+        j[i].x += j[i].vx * h;
+        j[i].y += j[i].vy * h;
+        const float lag = 6.0f + (kMaxLag - 6.0f) * up;
+        j[i].x = std::clamp(j[i].x, tx - lag, tx + lag);
+        j[i].y = std::clamp(j[i].y, ty - lag * 0.5f, ty + lag * 0.5f);
+      }
+    }
+    body_x = x;
+    body_y = y;
+  }
+
+  // The middle of the flame at height t (0 = feet, 1 = tip), smooth between the joints.
+  void At(float t, float* x, float* y) const {
+    const float f = std::clamp(t, 0.0f, 1.0f) * (kJoints - 1);
+    const int i = std::min(static_cast<int>(f), kJoints - 2);
+    const float u = f - static_cast<float>(i);
+    const auto mix = [&](float Joint::*m) {
+      const float a = j[std::max(i - 1, 0)].*m, b = j[i].*m, c = j[i + 1].*m, d = j[std::min(i + 2, kJoints - 1)].*m;
+      return b + 0.5f * u * (c - a + u * (2 * a - 5 * b + 4 * c - d + u * (3 * (b - c) + d - a)));
+    };
+    *x = mix(&Joint::x) + 6.0f * t * t * std::sin(t * 7.0f - time * 9.0f);  // the tip licks about
+    *y = mix(&Joint::y);
+  }
+
+  // Half its width at height t: round his body, narrow above the head, the edge flickers upwards.
+  float Half(float t, int side) const {
+    const float body = 24.0f * std::pow(std::max(0.0f, 1.0f - t), 0.85f) * (0.80f + 0.60f * std::sin(std::pow(t, 0.7f) * 3.14159f));
+    const float p = side < 0 ? 0.0f : 2.1f;
+    const float flick = std::sin(t * 13.0f - time * 11.0f + p) * 3.6f + std::sin(t * 23.0f - time * 17.0f + p * 1.7f) * 2.2f;
+    return std::max(0.0f, body + flick * std::min(1.0f, 3.0f * (1.0f - t)) * (0.35f + t));
+  }
+};
+
 enum class DrawResult : uint8_t { kNone, kReady, kNormal, kPerfect };
 
 // The held attack button: a tap does nothing here (the game swings as usual).

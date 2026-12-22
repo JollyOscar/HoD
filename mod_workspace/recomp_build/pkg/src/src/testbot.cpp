@@ -797,7 +797,8 @@ bool RunStep(size_t index, const Step& step) {
     return true;
   }
   if (act == "warp_enemy") {
-    // Warps next to the tracked enemy's live position (track_enemy first).
+    // Warps next to the tracked enemy's live position (track_enemy first). min_x = the room's left
+    // wall: with less room than dx there, he goes to the enemy's other side. face = turn to it.
     float x = 0.0f, y = 0.0f;
     for (int i = 0; i < 40 && !harmony::world::DebugTrackedEnemyPos(&x, &y); ++i) {
       if (!SleepMs(50)) return false;
@@ -806,10 +807,17 @@ bool RunStep(size_t index, const Step& step) {
       TEST_LOG("warp_enemy: tracked enemy not seen");
       return true;
     }
-    const float tx = x + static_cast<float>(ArgNum(a, "dx", -40.0));
+    float tx = x + static_cast<float>(ArgNum(a, "dx", -40.0));
+    if (tx < static_cast<float>(ArgNum(a, "min_x", -1e9))) tx = 2.0f * x - tx;
     const float ty = y + static_cast<float>(ArgNum(a, "dy", 0.0));
     harmony::extras::TestRequestWarp(tx, ty, "enemy");
     TEST_LOG("warp_enemy enemy at ({:.0f}, {:.0f}) -> ({:.0f}, {:.0f})", x, y, tx, ty);
+    if (Arg<bool>(a, "face", false)) {
+      if (!SleepMs(500)) return false;
+      g_lx = tx < x ? 32767 : -32767;
+      if (!SleepMs(180)) return false;  // seen even at 10 fps
+      g_lx = 0;
+    }
     return SleepMs(150);
   }
   if (act == "probe") {

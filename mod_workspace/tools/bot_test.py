@@ -2359,6 +2359,7 @@ def palette_sync_steps(i: int, role: str, args: argparse.Namespace) -> list[dict
     """Guests wear a custom green palette, the host none. Both sit in Ch1 for a while so the
     windows can be looked at (the host's guest player should be green)."""
     steps = into_room(role, args.bots)
+    steps.insert(len(BOOT), {"do": "set_char", "char": 1})  # Soma, whoever the save played last
     steps += [{"do": "wait", "ms": 8000}, {"do": "sync", "name": "lobby_palettes"}]
     if role == "host":
         steps += [{"do": "launch", "chapter": 1, "hard": False}]
@@ -2761,6 +2762,7 @@ def jukebox_sync_check(logs: dict[str, str], args: argparse.Namespace) -> list[t
 
 
 # (label, x offset from the boss, buttons, counter the move must raise, sorin effect number a friend sees)
+CH1_ROOM = {"min_x": 3110, "face": True}  # inside the boss room, turned to the boss
 SORIN_MOVES = [
     ("tap", -70, [{"do": "press", "button": "X", "ms": 200}], None, None),
     ("early", -70, [{"do": "hold", "button": "X"}, {"do": "sorin", "charge": 0.2}, {"do": "release", "button": "X"}], None, None),
@@ -2770,7 +2772,7 @@ SORIN_MOVES = [
                      {"do": "wait", "ms": 700}] * 3, "draws", 0),  # three plain draws: three different cuts
     ("air", -110, [{"do": "hold", "button": "X"}, {"do": "sorin", "charge": 0.8}, {"do": "press", "button": "A", "ms": 200},
                    {"do": "release", "button": "X"}, {"do": "wait", "ms": 1500},
-                   {"do": "warp_enemy", "dx": -110, "dy": -20}] * 2, "draws", 0),  # twice: the boss may jump over one
+                   {"do": "warp_enemy", "dx": -110, "dy": -20, **CH1_ROOM}] * 2, "draws", 0),  # twice: the boss may jump over one
     ("crouch", -110, [{"do": "hold", "button": "Down"}, {"do": "wait", "ms": 400}, {"do": "hold", "button": "X"},
                       {"do": "sorin", "charge": 0.8}, {"do": "release", "button": "X"}, {"do": "wait", "ms": 900},
                       {"do": "release", "button": "Down"}], "draws", 0),
@@ -2813,9 +2815,7 @@ def sorin_moves_steps(i: int, role: str, args: argparse.Namespace) -> list[dict]
             # Full HP every time: this boss takes no damage for a while once it is down to half.
             steps += [{"do": "boss_hp_set", "frac": 1.0},
                       {"do": "enemy_hold"},  # a miss is then the move's fault, not the boss jumping away
-                      {"do": "warp_enemy", "dx": dx, "dy": -20},
-                      {"do": "wait", "ms": 500},
-                      {"do": "press", "button": "Right", "ms": 50},
+                      {"do": "warp_enemy", "dx": dx, "dy": -20, **CH1_ROOM},
                       {"do": "wait", "ms": 200},
                       {"do": "sorin", "label": "pre_" + label},
                       {"do": "meter", "label": "pre_" + label}]
@@ -2824,6 +2824,12 @@ def sorin_moves_steps(i: int, role: str, args: argparse.Namespace) -> list[dict]
                       {"do": "meter", "label": "post_" + label},
                       {"do": "sorin", "label": "post_" + label},
                       {"do": "enemy_hold", "on": False}, {"do": "wait", "ms": 700}]
+        steps += [{"do": "sorin", "label": "aura"},  # the aura while he runs, stops, jumps and dashes (screenshots)
+                  {"do": "stick", "x": 1, "y": 0, "ms": 2200}, {"do": "wait", "ms": 900},
+                  {"do": "stick", "x": -1, "y": 0, "ms": 1500}, {"do": "wait", "ms": 900},
+                  {"do": "press", "button": "A", "ms": 400}, {"do": "wait", "ms": 900},
+                  {"do": "press", "button": "B", "ms": 200}, {"do": "wait", "ms": 1200}]
+        steps += [{"do": "press", "button": "Up+B", "ms": 200}, {"do": "wait", "ms": 3000}]  # back to normal
     steps += [{"do": "sync", "name": "end", "timeout_ms": 240000}, {"do": "state"}]
     return steps
 
@@ -2862,6 +2868,12 @@ def sorin_moves_check(logs: dict[str, str], args: argparse.Namespace) -> list[tu
             if name != host and effect is not None:
                 out.append((f"[test] sorin effect {effect} received" in other,
                             f"{name}: saw effect {effect} ({label})"))
+    if args.sorin != "none":
+        for name, text in logs.items():
+            seen = re.findall(r"sorin awakened outfits (\w+)|(refreshed) \S+(?: \S+)?'s colour texture", text)
+            got = [a or "drawn" for a, b in seen]
+            want = [f"{1 << args.sorin_outfit:02X}", "drawn", "00", "drawn"]
+            out.append((got[-4:] == want, f"{name}: awakened colours on and off again ({got[-4:]}, want {want})"))
     return out
 
 
@@ -3004,6 +3016,30 @@ def probe(label: str, steps: list[dict], settle_ms: int = 700) -> list[dict]:
             {"do": "wait", "ms": settle_ms}, {"do": "probe", "op": "stop"}]
 
 
+# Charge time of each of his swords (kSwords in sorin_gear_core.h), x the 0.55 s of a plain draw.
+SORIN_CHARGE = {165: 1.0, 166: 0.85, 167: 1.25, 168: 0.9, 169: 1.05, 170: 0.95, 171: 0.85, 172: 1.0, 173: 0.9, 174: 0.85}
+
+
+def sorin_loops(weapon: int, n: int, gap: int = 50) -> list[tuple[str, list[dict], list[dict], int]]:
+    """[(name, steps before, the loop, settle ms)]: Sorin's skills used over and over, n draws each.
+    gap: real ms between presses; a crowded room runs slower and needs more to see each one."""
+    tap = {"do": "press", "ms": gap + 10, "gap_ms": gap + 10}
+    ready = 0.55 * SORIN_CHARGE[weapon]
+
+    def draw(charge: float) -> list[dict]:
+        return [{"do": "hold", "button": "X"}, {"do": "sorin", "charge": round(charge, 3)},
+                {"do": "release", "button": "X"}, {"do": "wait", "ms": gap}]
+    rest = [{"do": "wait", "ms": 36000}]  # MP back to full, or a loop runs dry halfway
+    return [("mash_blades", rest, [{"do": "press", "button": "Up+Y", "ms": gap * 2}, {"do": "wait", "ms": gap * 100}], 700),
+            ("mash_perfect", [], draw(ready + 0.03) * n, 700),
+            ("mash_draw", [], draw(ready + 0.3) * n, 700),
+            ("mash_far", rest, [{**tap, "button": "Y", "count": 1500 // gap - 5}], 700),
+            ("mash_dash", rest, [{**tap, "button": "B", "count": 1500 // gap - 5}], 700),
+            ("mash_awake", rest + [{"do": "sorin", "focus": 5}, {"do": "wait", "ms": 200},
+                                   {"do": "press", "button": "Up+B", "ms": gap * 2, "gap_ms": 700 + gap * 4}],
+             draw(ready * 0.7 + 0.03) * n, 700)]
+
+
 def balance_data():
     sys.path.insert(0, str(Path(__file__).resolve().parent))  # an embedded Python does not add it
     import balance_model
@@ -3052,6 +3088,10 @@ def balance_steps(i: int, role: str, args: argparse.Namespace) -> list[dict]:
                   {"do": "wait", "ms": 5000},
                   {"do": "state"}]
         steps += probe(f"{who} mash_X", [{**tap, "button": "X", "count": 60}])
+        if cid == 12:
+            for name, before, loop, settle in sorin_loops(weapon or 170, 8):
+                steps += before + probe(f"{who} {name}", loop, settle)
+            steps += [{"do": "press", "button": "Up+B", "ms": 100}, {"do": "wait", "ms": 1500}]
         if weapon is None:
             steps += probe(f"{who} mash_Y", [{**tap, "button": "Y", "count": 40}])
             steps += [{"do": "wait", "ms": 3000}]
@@ -3070,6 +3110,15 @@ def balance_steps(i: int, role: str, args: argparse.Namespace) -> list[dict]:
             for r in range(4):
                 steps += [{"do": "warp_enemy", "dx": -40, "dy": -48}, {"do": "stick", "x": 1, "y": 0, "ms": 80}]
                 steps += probe(f"{who} boss{r}", [{**tap, "button": "X", "count": 20}], 300)
+            if cid == 12:  # what really connects on a boss that stands still (weak sword: it must not reach half HP)
+                for name, before, loop, settle in sorin_loops(weapon or 170, 5, 180):
+                    if name == "mash_dash":
+                        continue  # one dash carries him past; sorin_moves checks it
+                    steps += before + [{"do": "boss_hp_set", "frac": 1.0},
+                                       {"do": "warp_enemy", "dx": -40 if name == "mash_blades" else -90, "dy": -20},
+                                       {"do": "enemy_hold"}, {"do": "stick", "x": 1, "y": 0, "ms": 60}]
+                    steps += probe(f"{who} boss_{name[5:]}", loop, settle)
+                    steps += [{"do": "enemy_hold", "on": False}]
         steps += [{"do": "return_lobby"},
                   {"do": "wait_for", "state": "solo_prep", "timeout_ms": 90000},
                   {"do": "wait", "ms": 2500},
@@ -3084,7 +3133,7 @@ def balance_gear(cid: int, args: argparse.Namespace) -> list[tuple[int, int]]:
         return []
     data = balance_data()
     import balance_model as bm
-    who = next((c for c in data.chars if c.cid == cid), None)
+    who = next((c for c in data.chars if c.cid == (2 if cid == 12 else cid)), None)  # Sorin: Alucard's armour
     return bm.loadout(data, who, args.gear, 0).slots if who else []
 
 
