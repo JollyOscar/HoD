@@ -3,8 +3,8 @@
   python mod_workspace/tools/build_sorin_swords.py --weapons <game/assets/data/opd/weapon/wp> --out <folder>
 writes p_wpb0..b9.opd, c_wpb0..b9.col and f_wpb0..b9*.csr, one set per sword (weapon ids 165..174 in order). A
 weapon record picks its file with the graphic byte (0xb0 + n) in the character's slot. Step times and attack
-boxes come from the katana each record is copied from, so damage and reach stay as they were; only the
-picture is new. The output holds the local game's numbers and headers: never commit it.
+boxes come from the katana each record is copied from, so damage and reach stay as they were; the slash is
+drawn out to that box, one picture per tick, in step with his arm (poses.SWING). The output holds the local game's numbers and headers: never commit it.
 """
 from __future__ import annotations
 
@@ -19,6 +19,7 @@ HERE = Path(__file__).resolve().parent
 sys.path[:0] = [str(HERE), str(HERE / "sorin_art")]
 
 import opd_tool as opd  # noqa: E402
+import motion  # noqa: E402
 import poses  # noqa: E402
 import rig  # noqa: E402
 from build_sorin_art import Packer, tiles  # noqa: E402
@@ -37,57 +38,53 @@ SWORDS = [
     ("69", (40, 164, 104), (250, 222, 120), (255, 255, 240), (226, 180, 90), (66, 128, 104), 30.0, 1.10), # Valcrest Unbowed +1
     ("69", (236, 150, 40), (255, 236, 150), (255, 255, 255), (250, 206, 110), (150, 104, 60), 31.0, 1.14),# Valcrest Unbowed +2
 ]
-C = (4.0, -31.0)
+HILT_T, SHEATH = 17, -84.0                 # tick at which the hand is back on the hilt; where the blade points in the sheath
 
 
-def hand(pose: rig.Pose) -> np.ndarray:
-    """Where the near hand of a body pose ends up."""
-    got = []
-
-    def grab(img, P, wf, wb):
-        got.append(np.array(wf, float))
-        return img
-    rig.draw(replace(pose, fx=[*(pose.fx or []), grab]))
-    return got[0]
+def fitted(sl: motion.Slash, right: float, k: float) -> motion.Slash:
+    """The swing's slash opened to the right edge of this katana's attack box."""
+    return motion.Slash(sl.c, right - sl.c[0], sl.squash, sl.thick * k, sl.a0, sl.a1, sl.start, sl.opening, sl.fade)
 
 
-def roles(n: int) -> list[str]:
-    """What each step of a katana overlay shows (7 steps, or the two 8 and 9 step swings)."""
-    return {7: ["flash", "cut0", "cut1", "cut2", "hold", "back0", "back1"],
-            8: ["flash", "cut0", "cut1", "cut2", "cut3", "hold", "back0", "back1"],
-            9: ["flash", "cut0", "cut1", "cut2", "rise0", "rise1", "back0", "back1", "none"]}[n]
-
-
-def picture(role: str, length: float, k: float, out, hilt) -> np.ndarray:
-    img = np.zeros((rig.H, rig.W), np.uint8)
-    fx = []
+def picture(t: int, combo: bool, length: float, k: float, right: float) -> tuple[np.ndarray, np.ndarray]:
+    """What the sword shows at a tick of the swing: (whole picture, slash alone)."""
+    img, fx = np.zeros((rig.H, rig.W), np.uint8), []
+    slash = np.zeros_like(img)
+    hand = poses.swing_hand(t)
+    cut = fitted(poses.SWING, right, k)
+    back = fitted(poses.BACKSWING, right, k)
+    use = back if combo and t >= back.start else cut
 
     def blade(p, deg, ln):
         fx.append(lambda im, P, a, b: poses._over(im, rig._blade(np.asarray(p, float), deg, ln)))
-    if role == "flash":
-        fx.append(poses.glint(hilt, 6.0))
-    elif role.startswith("cut"):
-        i = int(role[3])
-        fx.append(poses.arc(C, (50 + 2 * i) * k, 160, 38, 13 - 2 * i, 0.5, (0.0, 0.25, 0.5, 0.75)[i]))
-        blade(out, 96.0 + 4 * i, length)
-    elif role.startswith("rise"):
-        i = int(role[4])
-        fx.append(poses.arc((4.0, -30.0), (50 + 3 * i) * k, 118, 22, 10 - 3 * i, 0.72, (0.0, 0.5)[i]))
-        blade(out, (72.0, 84.0)[i], length)
-    elif role == "hold":
-        blade(out, 104.0, length)
-    elif role == "back0":                                   # blade sliding home, still half out
-        blade(hilt + rig.vec(100.0) * 8.0, -80.0, 9.0)
-    elif role == "back1":
-        fx.append(poses.glint(hilt, 3.0))
+    if t < cut.start:
+        fx.append(poses.glint(hand, 4.0 + 3.0 * t))
+    elif t < 19:
+        st = use.state(t)
+        if st:
+            f = poses.arc(use.c, use.r, use.a0, st[0], use.thick, use.squash, st[1])
+            slash = f(slash, None, None, None)
+            fx.append(f)
+        opened = min(t, use.start + len(use.opening) - 1)
+        deg, ln = use.aim(hand, use.state(opened)[0], length)
+        if t >= 13:                                      # home: the blade turns down past his side and slides in
+            u = motion.ease(min(1.0, (t - 12) / (HILT_T - 12)))
+            deg, ln = deg + (SHEATH - deg) * u, length + (9.0 - length) * u if t < HILT_T else 9.0 - 4.0 * (t - HILT_T)
+        blade(hand, deg, ln)
+        if t == 18:
+            fx.append(poses.glint(hand, 3.0))
     for f in fx:
         img = f(img, None, None, None)
-    return img
+    return img, slash
+
+
+def ticks_of(a: opd.Anim, frames) -> list:
+    """The attack boxes at every tick of an animation."""
+    return [frames[s.frame].hits for s in a.steps for _ in range(s.time)]
 
 
 def build(weapons: Path, out: Path) -> list[str]:
     out.mkdir(parents=True, exist_ok=True)
-    grip_out, grip_in = hand(poses.IAI_OUT), hand(poses.IAI_A)
     done = []
     for n, (src, edge, mid, core, guard, back, length, k) in enumerate(SWORDS):
         tag = f"wp{FIRST + n:02x}"
@@ -95,18 +92,24 @@ def build(weapons: Path, out: Path) -> list[str]:
         base = opd.Opd.parse(path.read_bytes())
         pk, frames, anims, cache = Packer(), [], [], {}
         for a in base.anims:
-            steps = []
-            for s, role in zip(a.steps, roles(len(a.steps)), strict=True):
+            steps, t = [], 0
+            combo = len(a.steps) == 9                    # the swing that cuts twice
+            for s in a.steps:
                 b = base.frames[s.frame]
-                key = (role, tuple(b.hits))
-                if key not in cache:
-                    parts = []
-                    for x, y, p in tiles(picture(role, length, k, grip_out, grip_in)):
-                        sh, u, v = pk.add(p)
-                        parts.append(opd.Part(int(x), int(y), sh, u, v, p.shape[1], p.shape[0]))
-                    cache[key] = len(frames)
-                    frames.append(opd.Frame(parts, list(b.hits), b.header))
-                steps.append(replace(s, frame=cache[key]))
+                # one picture per tick while the sword moves; the last, long step of the double cut is empty
+                for ticks in ([1] * s.time if t < 19 and s.time < 20 else [s.time]):
+                    right = max((x + w for f in base.frames for x, _, w, _ in f.hits), default=54)
+                    img, slash = picture(t, combo, length, k, right)
+                    key = (img.tobytes(), tuple(b.hits))
+                    if key not in cache:
+                        parts = []
+                        for x, y, p in tiles(img, 2):
+                            sh, u, v = pk.add(p)
+                            parts.append(opd.Part(int(x), int(y), sh, u, v, p.shape[1], p.shape[0]))
+                        cache[key] = len(frames)
+                        frames.append(opd.Frame(parts, list(b.hits), b.header))
+                    steps.append(replace(s, frame=cache[key], time=ticks))
+                    t += ticks
             anims.append(opd.Anim(steps, a.header))
         names = [f"f_{tag}.csr"] if len(pk.sheets) == 1 else [f"f_{tag}_{i:02d}.csr" for i in range(len(pk.sheets))]
         e0 = base.sheets[0]
@@ -131,7 +134,7 @@ def build(weapons: Path, out: Path) -> list[str]:
             (out / m).write_bytes(opd.pack_sheet(hdr, s))
         # the attack boxes and times must be the katana's own
         for a, b in zip(base.anims, anims, strict=True):
-            assert [(s.time, base.frames[s.frame].hits) for s in a.steps] == [(s.time, frames[s.frame].hits) for s in b.steps]
+            assert ticks_of(a, base.frames) == ticks_of(b, frames)
         done.append(tag)
     return done
 

@@ -23,6 +23,7 @@ HERE = Path(__file__).resolve().parent
 sys.path[:0] = [str(HERE), str(HERE.parent), str(HERE / "sorin_art")]
 import hod_paths  # noqa: E402
 import opd_tool as opd  # noqa: E402
+import motion  # noqa: E402
 import poses  # noqa: E402
 import rig  # noqa: E402
 
@@ -117,21 +118,47 @@ class Packer:
         return s, x, y
 
 
-def tiles(img: np.ndarray):
-    """Trim to content plus a one-pixel gap, sizes in multiples of 4, at most 124 per piece."""
-    ys, xs = np.nonzero(img)
+def _cost(m: np.ndarray, y0, y1, x0, x1):
+    """Trimmed box (with a one-pixel gap) of the content inside a window, and its area on the 4-pixel grid."""
+    w = m[y0:y1, x0:x1]
+    ys, xs = np.nonzero(w.any(1))[0], np.nonzero(w.any(0))[0]
     if not len(ys):
-        return
-    y0, y1, x0, x1 = ys.min() - 1, ys.max() + 2, xs.min() - 1, xs.max() + 2
+        return None, 0
+    b = (y0 + int(ys[0]) - 1, y0 + int(ys[-1]) + 2, x0 + int(xs[0]) - 1, x0 + int(xs[-1]) + 2)
+    return b, (-(-(b[1] - b[0]) // 4) * 4) * (-(-(b[3] - b[2]) // 4) * 4)
+
+
+def _cut_up(m: np.ndarray, win, depth: int) -> list[tuple]:
+    """Boxes that cover the content: a window is halved where that saves the most empty sheet space."""
+    b, area = _cost(m, *win)
+    if b is None:
+        return []
+    y0, y1, x0, x1 = win
+    big = b[1] - b[0] > 124 or b[3] - b[2] > 124
+    best = None
+    if depth or big:
+        for axis in (0, 1):
+            lo, hi = (b[0] + 1, b[1] - 1) if axis == 0 else (b[2] + 1, b[3] - 1)
+            for c in range(lo + 4, hi - 3, 2):
+                w = ((y0, c, x0, x1), (c, y1, x0, x1)) if axis == 0 else ((y0, y1, x0, c), (y0, y1, c, x1))
+                k = _cost(m, *w[0])[1] + _cost(m, *w[1])[1]
+                if best is None or k < best[0]:
+                    best = (k, w)
+    if best and (big or best[0] + 220 < area):
+        return _cut_up(m, best[1][0], depth - 1 if depth else 0) + _cut_up(m, best[1][1], depth - 1 if depth else 0)
+    return [(b, win)]
+
+
+def tiles(img: np.ndarray, depth: int = 0):
+    """Trim to content plus a one-pixel gap, sizes in multiples of 4, at most 124 per piece."""
     pad = np.pad(img, 8)
-    for ty in range(y0, y1, 122):
-        for tx in range(x0, x1, 122):
-            h = min(124, -(-(min(y1, ty + 124) - ty) // 4) * 4)
-            w = min(124, -(-(min(x1, tx + 124) - tx) // 4) * 4)
-            piece = pad[ty + 8:ty + 8 + h, tx + 8:tx + 8 + w]
-            piece = np.pad(piece, ((0, h - piece.shape[0]), (0, w - piece.shape[1])))
-            if piece.any():
-                yield tx - rig.OX, ty - rig.OY, piece
+    for (y0, y1, x0, x1), win in _cut_up(pad > 0, (0, pad.shape[0], 0, pad.shape[1]), depth):
+        h, w = -(-(y1 - y0) // 4) * 4, -(-(x1 - x0) // 4) * 4
+        piece = np.zeros((h, w), np.uint8)
+        # one pixel of the neighbour at a cut, so smooth scaling shows no seam there
+        a, b, c, d = max(y0, win[0] - 1), min(y1, win[1] + 1), max(x0, win[2] - 1), min(x1, win[3] + 1)
+        piece[a - y0:b - y0, c - x0:d - x0] = pad[a:b, c:d]
+        yield x0 - 8 - rig.OX, y0 - 8 - rig.OY, piece
 
 
 def build(base_path: Path, out: Path) -> dict:
@@ -141,11 +168,34 @@ def build(base_path: Path, out: Path) -> dict:
         raise SystemExit(f"[ERROR] no pose for base frames {missing}")
     hdr = base.frames[1].header
     todo: list[tuple[rig.Pose, list]] = [(poses.BASE[i], base.frames[i].hits) for i in range(len(base.frames))]
-    anims = [replace(a) for a in base.anims]
+    seen_pose: dict[tuple, int] = {}
+    anims = []
+    for n, a in enumerate(base.anims):               # same length and boxes as the base, more pictures in between
+        old = [(s.frame, s.time) for s in a.steps]
+        if n in poses.KATANA:
+            film = poses.KATANA[n]
+            hits = base.frames[old[0][0]].hits
+            assert sum(t for _, t, _ in film) == sum(t for _, t in old) and all(base.frames[f].hits == hits for f, _ in old), n
+            parts = [(None, p, t, old[0][0]) for p, t, _ in film]
+        else:
+            parts = motion.split(old, poses.BASE, lambda f: base.frames[f].hits, n in poses.LOOPS, n in poses.ARMED)
+        st = []
+        for f, p, t, box in parts:
+            if f is None:
+                key = (repr(replace(p, fx=[])), tuple(id(x) for x in p.fx), box)
+                if key not in seen_pose:
+                    seen_pose[key] = len(todo)
+                    todo.append((p, base.frames[box].hits))
+                f = seen_pose[key]
+            st.append(opd.Step(f, t, a.steps[0].tail))
+        assert sum(s.time for s in st) == sum(t for _, t in old), n
+        anims.append(opd.Anim(st, a.header))
     listing = []
-    for name, loop, steps in poses.MOVES + poses.EFFECTS:
+    for name, loop, steps in poses.MOVES + poses.EFFECTS + poses.MORE:
         st = []
         for pose, time, hit in steps:
+            if hit == "slash":                       # the drawn slash is the attack box
+                hit = motion.slash_box(rig.draw(replace(pose, fx=[poses._blank, *(f for f in pose.fx if hasattr(f, "slash"))])))
             hits = [] if name.startswith("fx_") else [BODY]
             if hit:
                 hits = hits + [hit] if hits else [(0, 0, 0, 0), hit]
@@ -155,11 +205,13 @@ def build(base_path: Path, out: Path) -> dict:
         h[0:28] = bytes([len(name)]) + name.encode()[:26].ljust(27, b"\0")
         anims.append(opd.Anim(st, bytes(h)))
         listing.append(dict(anim=len(anims) - 1, name=name, loop=loop, ticks=[s.time for s in st], frames=[s.frame for s in st],
-                            hit_steps=[k for k, s in enumerate(steps) if s[2]]))
-    frames, pieces = [], []
+                            hit_steps=[k for k, s in enumerate(steps) if s[2]],
+                            hit_boxes=[list(map(int, todo[s.frame][1][1])) for s, q in zip(st, steps) if q[2]]))
+    frames, pieces, drawn = [], [], []
     for i, (pose, hits) in enumerate(todo):
         frames.append(opd.Frame([], [tuple(map(int, b)) for b in hits], hdr))
-        pieces += [(i, x, y, p) for x, y, p in tiles(rig.draw(pose))]
+        drawn.append(rig.draw(pose))
+        pieces += [(i, x, y, p) for x, y, p in tiles(drawn[-1], 0 if i == 1 else 3)]
     pk, seen = Packer(), {}                           # frame 1 (standing) goes first: sheet 0, top left
     for i, x, y, p in sorted(pieces, key=lambda t: (t[0] != 1, -max(t[3].shape), -t[3].size, t[0])):
         key = (p.shape, p.tobytes())
@@ -168,7 +220,7 @@ def build(base_path: Path, out: Path) -> dict:
         s, u, v = seen[key]
         frames[i].parts.append(opd.Part(int(x), int(y), s, u, v, p.shape[1], p.shape[0]))
     if len(pk.sheets) > 256:
-        raise SystemExit("[ERROR] too many sheets")
+        raise SystemExit(f"[ERROR] too many sheets: {len(pk.sheets)} for {len(todo)} pictures, {sum(p.size for *_, p in pieces) // 16384} by area, {sum(int((p > 0).sum()) for *_, p in pieces) // 16384} by content")
     e0 = base.sheets[0]
     entries = []
     for i in range(len(pk.sheets)):
@@ -197,7 +249,7 @@ def build(base_path: Path, out: Path) -> dict:
     box = (-rig.OX, -rig.OY, rig.W - rig.OX, rig.H - rig.OY)
     q = np.array([(*((c >> 3) * 255 // 31 for c in k), 255) for k in P], np.uint8)
     q[0] = 0
-    bad = [i for i, (pose, _) in enumerate(todo) if not np.array_equal(r.frame(i, box), q[rig.draw(pose)])]
+    bad = [i for i, img in enumerate(drawn) if not np.array_equal(r.frame(i, box), q[img])]
     if bad:
         raise SystemExit(f"[ERROR] frames differ after packing: {bad[:20]}")
     return dict(base_anims=len(base.anims), frames=len(frames), sheets=len(pk.sheets), opd_bytes=len(raw), awakened_palette_row=AWAKE_ROW, moves=listing)
