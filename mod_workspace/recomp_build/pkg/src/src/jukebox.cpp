@@ -4100,7 +4100,7 @@ void SetMusicSourceLocked(State& s, int src, bool show_toast) {
 }
 
 // The three source buttons (lit = chosen).
-bool DrawMusicSourceButtonsLocked(State& s, const char* id_suffix, bool small) {
+bool DrawMusicSourceButtonsLocked(State& s, const char* id_suffix, bool compact) {
   const int cur = std::clamp(s.music_source, 0, 2);
   bool clicked = false;
   for (int i = 0; i < 3; ++i) {
@@ -4111,7 +4111,7 @@ bool DrawMusicSourceButtonsLocked(State& s, const char* id_suffix, bool small) {
       ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.24f, 0.65f, 0.36f, 0.95f));
     }
     const std::string lbl = std::string(kMusicSourceLabels[i]) + "##src" + std::to_string(i) + id_suffix;
-    if (small ? ImGui::SmallButton(lbl.c_str()) : ImGui::Button(lbl.c_str())) {
+    if (compact ? ImGui::SmallButton(lbl.c_str()) : ImGui::Button(lbl.c_str())) {
       if (!on) {
         SetMusicSourceLocked(s, i, /*show_toast=*/false);
         clicked = true;
@@ -5107,7 +5107,7 @@ void JukeboxTab::Draw() {
   }
   ImGui::TextUnformatted("Play from:");
   ImGui::SameLine();
-  DrawMusicSourceButtonsLocked(s, "_tab", /*small=*/false);
+  DrawMusicSourceButtonsLocked(s, "_tab", /*compact=*/false);
   DrawMiniPlayerSettingsLocked(s, "_tab");
 
   ImGui::Separator();
