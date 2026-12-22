@@ -170,6 +170,12 @@ PowerShell session. First full build (extract, codegen, compile; 10-30 min, ~10 
   game's only character-mask check) and the per-sword quickdraw traits. His swords (weapons 165..174), armour (guards 282..292),
   name/bio, stats and drops are in `patchers/sorin_gear.py`, off unless `mod_config.json` → `sorin.enabled` (or `HOD_SORIN=1` for a
   test build of both `build_mod.py` and `verify_mod.py`). Offline test `tools/tests/sorin_gear_core_test.cpp`.
+- `custom_gear_moves.cpp` + `custom_gear_core.h` — the game keys special attacks to a weapon's **id** (Nebula homes, RPG rocket,
+  Mjollnjr/Gungner/Heaven's Sword/Valmanway slashes, knuckle pose, Shanoa's glyph shots), so a weapon with a new id loses them. The
+  held-weapon object (`sub_8246C4B0`) is created with the base weapon's id; stats and damage still use the equipped item (shots ask
+  by id: `sub_82533878` / `sub_824519C8` map it back). `kBaseWeapon` must match `base_id` in `gear.py` (verify_mod checks it).
+  Offline test `tools/tests/custom_gear_core_test.cpp`; bot scenario `custom_gear` (stat totals of every custom item + each weapon
+  against its base weapon). Each client works out its own hits; both need it to see the other's special attack.
 - `ui_layout.{h,cpp}` — movable/resizable overlays (F6 > HUD > Unlock layout): every mod overlay opens its window with
   `ui_layout::Begin(id, default_pos, pivot, flags)` instead of SetNextWindowPos + Begin (ids listed in `kOverlays`); drag to
   move, wheel to resize, placeholders for overlays not on screen, Lock in saves `user_data/mod_ui_layout.toml`. Local only.
@@ -256,6 +262,8 @@ python mod_workspace\tools\bot_test.py run stage_flow --room b   # parallel room
   `--weapons "12:170" --gear end` also runs Sorin's skill loops (`sorin_loops`), and with `--vs-boss` the same loops on a boss held still.
   `--probe-chapter 7 --vs-boss` checks real boss hits. `tools/balance_model.py --timing <room>/balance_timing.json [--draft FILE]`
   scores the cast (and a new character) per tier from your own tables. Its output is derived from game data: never commit it.
+- **Custom gear**: `bot_test.py run custom_gear --room gear --cast 1,2,6` (add `--weapons 146,155` for a few): logs the game's own stat
+  totals for each custom item (`gear_stats`), then plays each custom weapon and its base weapon: same hitboxes, more damage, boss hits.
 - Safety: refuses to start while the stable game or the same room's bots run (other rooms/sandbox allowed), launches windows with
   SW_SHOWNOACTIVATE, never sends input to other windows, stops only its own pids. Friends' builds never set the env vars, the
   build tag is unchanged and nothing host-synced changes.

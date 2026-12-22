@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 import struct
 import sys
 import zipfile
@@ -122,6 +123,10 @@ def verify_tables_and_txrc():
     # 3. Verify Base textres_en.txrc keeps pristine "Hard" label (dynamic HUD shows active tier)
     tx_base = TxrcFile.load(GAME_BASE / "text" / "textres_en.txrc")
     assert tx_base.get(16, 103) == "Hard", f"Expected pristine 'Hard' UI label, got {tx_base.get(16, 103)!r}"
+    # 4. The exe's list of base weapons (custom weapons attack as their base weapon) matches gear.py.
+    core = (WORKSPACE / "recomp_build" / "pkg" / "src" / "src" / "custom_gear_core.h").read_text(encoding="utf-8")
+    bases = [int(n) for n in re.findall(r"^\s+(\d+),\s+// 1\d\d ", core, re.M)]
+    assert bases == [w["base_id"] for w in CUSTOM_WEAPONS], "custom_gear_core.h kBaseWeapon differs from gear.py base_id"
     print(
         f"[PASS] WEPN (145..{144 + len(CUSTOM_WEAPONS)}), GURD (250..{249 + len(CUSTOM_GUARDS)}), "
         "12 DLC TXRCs, and pristine base textres_en.txrc verified."

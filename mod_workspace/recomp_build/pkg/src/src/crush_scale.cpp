@@ -1,7 +1,7 @@
 // Dual crushes keep up with Hard+, Legend and Endless: see crush_scale.h / crush_scale_core.h.
 //
 // How the game does it (TU2):
-//   sub_82533878(kind, id, owner handle, level) -> a skill's power. Kind 9 = dual crush: table value,
+//   sub_82533878(kind, id, owner handle, level) -> a skill's power (hooked in custom_gear_moves.cpp). Kind 9 = dual crush: table value,
 //     x2 when the Hard flag (SaveManager+4036) is set, then P + P * INT / 64 + INT / 4 with INT =
 //     the average of the owner's and the partner's (owner+2672) sub_824526D0.
 //   A crush object (sub_82534A18) has flag 0x8 at +8, owner handle +164, partner handle +168 (0 for
@@ -25,7 +25,6 @@
 #include "endless.h"
 #include "testbot.h"
 
-extern "C" REX_FUNC(__imp__sub_82533878);  // SkillPower(kind, id, owner handle, level)
 extern "C" REX_FUNC(__imp__sub_82227B70);  // DamageFormula
 extern "C" REX_FUNC(__imp__sub_824526D0);  // PlayerInt(player)
 extern "C" REX_FUNC(__imp__sub_8245CD58);  // PlayerForHandle(handle)
@@ -154,9 +153,7 @@ void OnAttack(uint8_t* base, uint32_t enemy, uint32_t attack_handle) {
 
 namespace cs = harmony::crush_scale;
 
-REX_HOOK_RAW(sub_82533878) {
-  const uint32_t kind = ctx.r3.u32, owner_handle = ctx.r5.u32;
-  __imp__sub_82533878(ctx, base);
+void harmony::crush_scale::OnSkillPower(PPCContext& ctx, uint8_t* base, uint32_t kind, uint32_t owner_handle) {
   if (kind != cs::kCrushKind) return;
   const cs::core::Stage s = cs::LoadedStage();
   if (!cs::core::UndoHardDoubling(s)) return;

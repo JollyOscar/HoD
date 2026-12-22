@@ -45,6 +45,7 @@ set(HARMONYRECOMP_SOURCES
     src/enemy_speed.cpp
     src/randomizer.cpp
     src/custom_gear_gfx.cpp
+    src/custom_gear_moves.cpp
     src/sorin_slot.cpp
     src/mastery_growth.cpp
     src/sorin_gear.cpp
