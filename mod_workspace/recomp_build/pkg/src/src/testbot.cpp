@@ -29,6 +29,7 @@
 #include "boss_hud.h"
 #include "party_scale.h"
 #include "damage_meter.h"
+#include "balance_probe.h"
 #include "run_stats.h"
 #include "map_ping.h"
 #include "teammates.h"
@@ -714,6 +715,28 @@ bool RunStep(size_t index, const Step& step) {
     TEST_LOG("fight_boss {} {} after {} ms", until, done() ? "reached" : "NOT reached",
              WallMs() - start);
     return true;
+  }
+  if (act == "probe") {
+    // Balance harness: op = "start" (label) records every attack the local player makes, "stop" logs them.
+    if (Arg<std::string>(a, "op", "start") == "stop") {
+      harmony::balance_probe::Stop();
+    } else {
+      harmony::balance_probe::Start(Arg<std::string>(a, "label", "probe"));
+    }
+    return true;
+  }
+  if (act == "set_char") {
+    const int c = static_cast<int>(ArgNum(a, "char", 0));
+    const bool ok = harmony::balance_probe::TestSetChar(c);
+    TEST_LOG("set_char {} ok={}", c, ok);
+    return ok;
+  }
+  if (act == "set_equip") {
+    const int c = static_cast<int>(ArgNum(a, "char", 0)), slot = static_cast<int>(ArgNum(a, "slot", 0));
+    const uint32_t gid = static_cast<uint32_t>(ArgNum(a, "gid", 0));
+    const bool ok = harmony::balance_probe::TestSetEquip(c, slot, gid);
+    TEST_LOG("set_equip char {} slot {} gid {} ok={}", c, slot, gid, ok);
+    return ok;
   }
   if (act == "track_enemy") {
     harmony::world::DebugTrackEnemy(Arg<std::string>(a, "name", ""));

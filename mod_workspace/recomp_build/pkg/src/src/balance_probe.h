@@ -1,0 +1,32 @@
+// harmonyrecomp - dev-only attack probe for the balance harness (bot_test.py scenario "balance").
+//
+// Inert unless the test driver is active and a script armed it. While armed it records every
+// attack collider the local player (or their shots) creates: the damage the game put on it, its
+// re-hit time, how many frames it lived and the area it covered around the player, plus the
+// player's MP and distance moved. One line per attack is logged when the probe stops, so swing
+// speed, reach and damage are the game's own numbers. Reads only; nothing here changes the game
+// except TestSetChar / TestSetEquip, which edit the bot's own save in memory.
+
+#pragma once
+
+#include <cstdint>
+#include <string>
+
+struct PPCContext;
+
+namespace harmony::balance_probe {
+
+// Game thread, once per step of the local player.
+void OnPlayerStep(PPCContext& ctx, uint8_t* base, uint32_t game_player, float x, float y, float dt);
+// Game thread: a hit of the local player took `hp_drop` off an enemy.
+void OnLocalHit(uint32_t enemy, float hp_drop, bool lethal);
+
+void Start(const std::string& label);
+// Logs "[probe] <label> ..." lines and disarms.
+void Stop();
+
+// Character for the next stage load (1..12, if the roster has it), and one of its 15 equipment slots (global item id).
+bool TestSetChar(int char_id);
+bool TestSetEquip(int char_id, int slot, uint32_t gid);
+
+}  // namespace harmony::balance_probe

@@ -74,6 +74,8 @@ Script steps (TOML [[step]] tables, `do = "<action>"`), see src/testbot.cpp:
   wish type id [on=true]                       tick/untick a wishlist item (saves mod_extras.toml)
   dump_enemies [label name len follow]         log enemy objects as hex (RE probe)
   enemy_clock [op=start|stop label]            measure the dt the update loop gives enemies vs everything else
+  probe op=start|stop [label]                  balance harness: record every attack the player makes, then log it
+  set_char char | set_equip char slot gid      bot's own save, in memory: character for the next stage / one gear slot
   track_enemy name | warp_enemy [dx dy]        follow one enemy's live position, warp next to it
 
 Limits: all bots share one PC and loopback, so real internet latency/loss is not tested;
@@ -1579,7 +1581,7 @@ BOSS_CODE = {1: "fafni", 2: "puppet", 3: "last", 4: "brau", 5: "death", 6: "x1dr
              11: "DLL_Ryukotsu"}  # same table as stage_map.py and src/boss_hud.cpp
 
 
-def parse_chapters(spec: str) -> list[int]:
+def parse_chapters(spec: str, last: int = 11) -> list[int]:
     out = []
     for part in spec.split(","):
         if "-" in part:
@@ -1587,7 +1589,7 @@ def parse_chapters(spec: str) -> list[int]:
             out += list(range(int(a), int(b) + 1))
         elif part.strip():
             out.append(int(part))
-    return [c for c in out if 1 <= c <= 11]
+    return [c for c in out if 1 <= c <= last]
 
 
 def boss_attack_round(cycles: int) -> list[dict]:
@@ -2884,6 +2886,189 @@ def sorin_gear_check(logs: dict[str, str], args: argparse.Namespace) -> list[tup
     return out
 
 
+# ---- Balance harness -------------------------------------------------------------------
+
+BALANCE_CHARS = {1: "Soma", 2: "Alucard", 3: "Jonathan", 4: "Julius", 5: "Richter", 6: "Shanoa",
+                 7: "Charlotte", 8: "Yoko", 9: "Maria", 10: "Simon", 11: "Fuma", 12: "Sorin"}
+
+
+def probe(label: str, steps: list[dict], settle_ms: int = 700) -> list[dict]:
+    return [{"do": "probe", "op": "start", "label": label}, *steps,
+            {"do": "wait", "ms": settle_ms}, {"do": "probe", "op": "stop"}]
+
+
+def balance_data():
+    sys.path.insert(0, str(Path(__file__).resolve().parent))  # an embedded Python does not add it
+    import balance_model
+    return balance_model.Data(SANDBOX / "game" / "assets" / "data",
+                              SANDBOX / "user_data" / "0000000000000000" / "58410A7A" / "00000002")
+
+
+def balance_runs(args: argparse.Namespace) -> list[tuple[str, int, int | None]]:
+    """[(label, character id, weapon id or None)]: --cast, or one run per --weapons "char:id,id;char:id"."""
+    if not args.weapons:
+        return [(BALANCE_CHARS[c], c, None) for c in parse_chapters(args.cast, 12)]
+    out = []
+    parts = args.weapons.split(";")
+    if parts[0] == "auto":  # the strongest vanilla weapon of every class each character can hold
+        for cid in parse_chapters(args.cast, 11):
+            best: dict = {}
+            for wid, w in balance_data().weapons.items():
+                if w.mask >> (cid - 1) & 1 and not w.custom and w.atk2 > best.get(w.cls, (0,))[0]:
+                    best[w.cls] = (w.atk2, wid)
+            out += [(f"{BALANCE_CHARS[cid]}#{wid}", cid, wid) for _, wid in sorted(best.values(), reverse=True)]
+        parts = parts[1:]
+    for part in parts:
+        cid, ids = part.split(":")
+        out += [(f"{BALANCE_CHARS[int(cid)]}#{w}", int(cid), int(w)) for w in ids.split(",")]
+    return out
+
+
+def balance_steps(i: int, role: str, args: argparse.Namespace) -> list[dict]:
+    """One solo bot plays every character in --cast in the stage's empty first room and records what
+    each button does (swing speed, reach, damage, MP, movement), with the attack probe."""
+    steps = list(BOOT)
+    tap = {"do": "press", "ms": 60, "gap_ms": 60}
+    ch = args.probe_chapter
+    for who, cid, weapon in balance_runs(args):
+        steps += [{"do": "set_char", "char": cid}]
+        gear = dict(balance_gear(cid, args))
+        if weapon is not None:
+            gear[0] = 51 + weapon
+        steps += [{"do": "set_equip", "char": cid, "slot": s, "gid": g} for s, g in gear.items()]
+        # The prep screen reads the character once, when it opens, so it is set at the main menu.
+        steps += [{"do": "press_until", "button": "A", "state": "solo_prep", "every_ms": 2500, "timeout_ms": 60000},
+                  {"do": "wait", "ms": 2500},
+                  {"do": "launch", "chapter": ch, "hard": False},
+                  {"do": "wait_for", "state": "chapter", "n": ch, "timeout_ms": 120000},
+                  {"do": "wait_for", "state": "player", "timeout_ms": 60000},
+                  {"do": "wait", "ms": 5000},
+                  {"do": "state"}]
+        steps += probe(f"{who} mash_X", [{**tap, "button": "X", "count": 60}])
+        if weapon is None:
+            steps += probe(f"{who} mash_Y", [{**tap, "button": "Y", "count": 40}])
+            steps += [{"do": "wait", "ms": 3000}]
+            for b in ("X", "Y", "B", "LB", "Up+X", "Up+Y", "Down+X"):
+                steps += probe(f"{who} tap_{b}", [{"do": "press", "button": b, "ms": 80, "gap_ms": 1500}])
+            steps += probe(f"{who} mash_B", [{**tap, "button": "B", "count": 40}], 2500)
+            steps += probe(f"{who} hold_X", [{"do": "press", "button": "X", "ms": 2000, "gap_ms": 1000}])
+            steps += probe(f"{who} jump_X", [{"do": "press", "button": "A", "ms": 200, "gap_ms": 50},
+                                             {**tap, "button": "X", "count": 6}])
+            steps += probe(f"{who} jump", [{"do": "press", "button": "A", "ms": 500, "gap_ms": 700}])
+            steps += probe(f"{who} walk", [{"do": "stick", "x": 1, "y": 0, "ms": 700}], 200)
+            steps += probe(f"{who} rest", [{"do": "wait", "ms": 5000}], 0)
+        if args.vs_boss:  # the same mash on the boss: real hits, to check the numbers above
+            steps += [{"do": "track_enemy", "name": BOSS_CODE[ch]}, {"do": "warp_boss", "chapter": ch},
+                      {"do": "wait", "ms": 4000}]
+            for r in range(4):
+                steps += [{"do": "warp_enemy", "dx": -40, "dy": -48}, {"do": "stick", "x": 1, "y": 0, "ms": 80}]
+                steps += probe(f"{who} boss{r}", [{**tap, "button": "X", "count": 20}], 300)
+        steps += [{"do": "return_lobby"},
+                  {"do": "wait_for", "state": "solo_prep", "timeout_ms": 90000},
+                  {"do": "wait", "ms": 2500},
+                  {"do": "press_until", "button": "B", "state": "main_menu", "every_ms": 2500, "timeout_ms": 60000},
+                  {"do": "wait", "ms": 1500}]
+    return steps + [{"do": "state"}]
+
+
+def balance_gear(cid: int, args: argparse.Namespace) -> list[tuple[int, int]]:
+    """[(slot, global item id)] for --gear; empty = what the sandbox save wears."""
+    if args.gear == "save":
+        return []
+    data = balance_data()
+    import balance_model as bm
+    who = next((c for c in data.chars if c.cid == cid), None)
+    return bm.loadout(data, who, args.gear, 0).slots if who else []
+
+
+PROBE_HEAD = re.compile(r"\[probe\] (\S+) (\S+) attacks=(\d+) hits=(\d+) frames=(\d+) secs=([\d.]+) "
+                        r"mp=([-\d.]+)->([-\d.]+) min=([-\d.]+) moved=\((-?\d+),(-?\d+)\) char=(\d+)")
+PROBE_ATK = re.compile(r"\[probe-atk\] (\S+) (\S+) t=([\d.]+)\.\.([\d.]+) frames=(\d+) dmg=(\d+) rehit=([-\d.]+) "
+                       r"owner=(\S+) id=(\S+) flags=(\S+) shape=\d+ box=\((-?\d+),(-?\d+),(-?\d+),(-?\d+)\)")
+PROBE_HIT = re.compile(r"\[probe-hit\] (\S+) (\S+) t=([\d.]+) enemy=(\S+) drop=([-\d.]+)")
+SHOT_REHIT = 0.02  # a shot that vanishes on its first hit has a one-frame re-hit time
+
+
+def hits_on_target(attacks: list[dict]) -> list[tuple[float, int]]:
+    """[(time, damage)] one enemy standing in reach takes. After a hit, the same attack id can hit again
+    only when its re-hit time is over, also through the other boxes of the swing (seen on Astarte:
+    Muramasa's blade and its slash effect overlap and hit once per swing). Shots count one by one."""
+    last: dict = {}
+    out = []
+    for a in sorted(attacks, key=lambda a: a["t"]):
+        key, end = a["id"], a["t"] + a["active"]
+        if a["rehit"] <= SHOT_REHIT:
+            out.append((a["t"], a["dmg"]))
+            continue
+        t = max(a["t"], last.get(key, -9.0) + a["rehit"])
+        while t <= end + 1e-3:
+            out.append((round(t, 3), a["dmg"]))
+            last[key] = t
+            t += a["rehit"]
+    return sorted(out)
+
+
+def balance_parse(text: str) -> dict:
+    """{character: {move: {...measured numbers...}}} from a bot log."""
+    out: dict = {}
+    for m in PROBE_HEAD.finditer(text):
+        out.setdefault(m.group(1), {})[m.group(2)] = {
+            "secs": float(m.group(6)), "frames": int(m.group(5)), "mp": round(float(m.group(7)) - float(m.group(9)), 1),
+            "mp_end": float(m.group(8)), "moved": [int(m.group(10)), int(m.group(11))],
+            "char": int(m.group(12)), "attacks": [], "real_hits": []}
+    for m in PROBE_ATK.finditer(text):
+        mv = out.get(m.group(1), {}).get(m.group(2))
+        if mv is not None:
+            t0, t1 = float(m.group(3)), float(m.group(4))
+            mv["attacks"].append({"t": t0, "active": round(t1 - t0, 3), "dmg": int(m.group(6)),
+                                  "rehit": float(m.group(7)), "owner": m.group(8), "id": m.group(9),
+                                  "flags": m.group(10), "box": [int(m.group(k)) for k in range(11, 15)]})
+    for m in PROBE_HIT.finditer(text):
+        mv = out.get(m.group(1), {}).get(m.group(2))
+        if mv is not None:
+            mv["real_hits"].append([float(m.group(3)), float(m.group(5))])
+    for moves in out.values():
+        for name, mv in moves.items():
+            hits = hits_on_target(mv["attacks"])
+            mv["hits"], mv["damage"] = len(hits), sum(d for _, d in hits)
+            if name.startswith("mash") and hits:
+                window = mv["secs"] - 0.8 - (1.8 if name == "mash_B" else 0.0) - hits[0][0]
+                inside = [d for t, d in hits if t < hits[0][0] + window]
+                mv["hps"], mv["dps"] = round(len(inside) / window, 2), round(sum(inside) / window, 1)
+    return out
+
+
+def balance_check(logs: dict[str, str], args: argparse.Namespace) -> list[tuple[bool, str]]:
+    results = []
+    for name, text in logs.items():
+        got = balance_parse(text)
+        timing = {}
+        for who, cid, weapon in balance_runs(args):
+            moves = got.get(who, {})
+            best = max((moves.get(k, {}) for k in ("mash_X", "mash_Y")), key=lambda m: m.get("dps", 0), default={})
+            top = max((a["dmg"] for a in best.get("attacks", [])), default=0)
+            results.append((best.get("hps", 0) > 0, f"{who}: {len(moves)} moves probed, attack {top} per hit, "
+                                                    f"{best.get('hps', 0)} hits/s, {best.get('dps', 0)} damage/s"))
+            seen = {m["char"] for m in moves.values()}
+            results.append((seen == {cid}, f"{who}: the game really played character id {sorted(seen)}, want {cid}"))
+            if best.get("hps"):
+                # hits/s in units of the weapon's own attack, so weaker extra hits count for less
+                rate = {"hps": round(best["dps"] / top, 3), "reach": max(a["box"][2] for a in best["attacks"])}
+                if weapon is None:
+                    timing.setdefault(who, {})["attack_hps"] = rate["hps"]
+                else:
+                    name_ = re.sub(r" \+\d$", "", balance_data().weapons[weapon].name)
+                    timing.setdefault(BALANCE_CHARS[cid], {}).setdefault("weapons", {})[name_] = rate
+            real = [h for k, m in moves.items() if k.startswith("boss") for h in m["real_hits"]]
+            if real:
+                results.append((True, f"{who}: {len(real)} real boss hits, damage {sorted({h[1] for h in real})}"))
+        (BOTS / "balance_probe.json").write_text(json.dumps(got, indent=1), encoding="utf-8")
+        (BOTS / "balance_timing.json").write_text(json.dumps(timing, indent=1), encoding="utf-8")
+        results.append((True, f"{name}: wrote {BOTS / 'balance_probe.json'} and balance_timing.json "
+                              f"(for balance_model.py --timing)"))
+    return results
+
+
 SCENARIOS = {
     "sorin_gear": Scenario(
         "sorin_gear", "the host plays Sorin, the guest Alucard: every Ch1 brown / purple / boss chest list "
@@ -2895,6 +3080,11 @@ SCENARIOS = {
                  "every bot loads him in Ch1, moves, attacks and stays connected",
         2, sorin_steps, sorin_check,
         mod_settings={"god_mode": True, "selected_tier": 0, "free_play_unlock_all": True}),
+    "balance": Scenario(
+        "balance", "1 solo bot plays every character in --cast in Ch1's first room and records each attack's real "
+                   "speed, reach, damage and MP cost (--gear save|start|mid|end|plus|plus2); feeds balance_model.py",
+        1, balance_steps, balance_check, timeout_s=5400,
+        mod_settings={"god_mode": True, "infinite_mana": False, "selected_tier": 0, "free_play_unlock_all": True}),
     "chest_dupe": Scenario(
         "chest_dupe", "2 bots open 3 Ch1 blue chests (guest +0/+300/+1500 ms after the host) and a "
                       "purple one; checks opener counts, extra drops, items each bot really receives "
@@ -3404,6 +3594,14 @@ def main() -> int:
                        help="boss_chest: play the chapter on vanilla Hard (tier 0)")
         p.add_argument("--boss-offset", type=int, default=300,
                        help="boss_chest: guest's RT press after the host's, ms")
+        p.add_argument("--cast", default="1-11", help="balance: character ids to measure, e.g. 1-11 or 4,12")
+        p.add_argument("--weapons", default="",
+                       help='balance: only the attack button, one run per weapon id, e.g. "1:18,6;2:16"; '
+                            '"auto" = the strongest of every class for each --cast character ("auto;1:17" adds more)')
+        p.add_argument("--probe-chapter", type=int, default=1, choices=range(1, 12), help="balance: stage to use")
+        p.add_argument("--vs-boss", action="store_true", help="balance: also mash on that stage's boss (real hits)")
+        p.add_argument("--gear", choices=("save", "start", "mid", "end", "plus", "plus2"), default="save",
+                       help="balance: gear stage from balance_model.py, or what the sandbox save wears")
         p.add_argument("--delay-ms", type=int, default=0,
                        help="one-way delay on every relayed packet (forces relay)")
         p.add_argument("--wishlist", default="",
