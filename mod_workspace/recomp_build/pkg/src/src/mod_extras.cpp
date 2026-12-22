@@ -83,6 +83,7 @@
 #include "testbot.h"
 #include "skin_fx.h"
 #include "special_items.h"
+#include "card_sound.h"
 #include "yamato_id.h"
 #include "wishlist_core.h"
 
@@ -1796,6 +1797,7 @@ void SaveExtrasConfigLocked(const ExtrasState& s) {
   out << "level_up_popup = " << (harmony::level_up::Enabled() ? "true" : "false") << "\n";
   out << "level_up_sound = " << (harmony::level_up::SoundEnabled() ? "true" : "false") << "\n";
   out << "level_up_what = " << (harmony::level_up::WhatEnabled() ? "true" : "false") << "\n";
+  out << "six_star_chime = " << (harmony::card_sound::SixStarEnabled() ? "true" : "false") << "\n";
   out << "level_up_volume = " << harmony::level_up::SoundVolume() << "\n";
   out << "wishlist_online = " << (s.wishlist_online ? "true" : "false") << "\n";
   out << "wishlist_locked_tiers = " << (s.wishlist_locked_tiers ? "true" : "false") << "\n";
@@ -1847,6 +1849,7 @@ void LoadExtrasConfigLocked(ExtrasState& s) {
     if (auto v = tbl["level_up_popup"].value<bool>()) harmony::level_up::SetEnabled(*v);
     if (auto v = tbl["level_up_sound"].value<bool>()) harmony::level_up::SetSoundEnabled(*v);
     if (auto v = tbl["level_up_what"].value<bool>()) harmony::level_up::SetWhatEnabled(*v);
+    if (auto v = tbl["six_star_chime"].value<bool>()) harmony::card_sound::SetSixStarEnabled(*v);
     if (auto v = tbl["level_up_volume"].value<int64_t>()) harmony::level_up::SetSoundVolume(static_cast<int>(*v));
     if (auto v = tbl["loot_feed_min_rarity"].value<int64_t>()) {
       s.loot_feed_min_rarity = static_cast<int>(std::clamp<int64_t>(*v, 1, 6));
@@ -2132,6 +2135,13 @@ void TriggerBossWarpInternal(int chapter, bool use_alt, bool broadcast_party) {
   }
 }
 
+// A 6-star item just dropped for this player or a teammate (not bought, given or loaded).
+static void ChimeForDrop(uint32_t global_item_id, const char* whose) {
+  REXLOG_INFO("[mod] 6-star drop ({}): item {}, chime {}", whose, global_item_id,
+              harmony::card_sound::SixStarEnabled() ? "on" : "off");
+  harmony::card_sound::PlaySixStar();
+}
+
 void OnNetPacket(uint32_t from_vip, uint16_t /*from_port*/, const uint8_t* data, size_t len) {
   if (!data || len < 6) return;
   uint32_t magic = 0;
@@ -2187,6 +2197,7 @@ void OnNetPacket(uint32_t from_vip, uint16_t /*from_port*/, const uint8_t* data,
     if (wished && harmony::testbot::Active()) {
       REXLOG_INFO("[test] wishlist drop: {} got {} (remote)", pkt.player_name, item_name);
     }
+    if (rarity >= 6) ChimeForDrop(pkt.global_item_id, "teammate");
     if (!E().loot_feed_enabled) return;
     if (rarity < E().loot_feed_min_rarity && !wished) return;
     LootToast toast;
@@ -3302,6 +3313,7 @@ void OnLocalItemObtained(uint32_t global_item_id, uint32_t /*count*/, bool is_ab
   const auto [itype, iid] = FromGlobalItemId(global_item_id);
   if (itype == 1 || itype == 0) return;  // Ignore gold bags
 
+  if (harmony::special_items::Stars(itype, iid, 0) >= 6) ChimeForDrop(global_item_id, "own");
   const int new_cnt = std::max(1, ReadOwnedCountByGid(global_item_id));
   LootPullPacket pkt{};
   bool should_bcast = false;
@@ -6142,6 +6154,17 @@ void DrawHudToggles() {
   if (ImGui::Checkbox("Skeleton self-revive progress##hud", &E().skeleton_revive_hud)) dirty = true;
   tip("Bottom centre while you are a skeleton. Reviving still works when hidden.");
   if (harmony::level_up::DrawSettings()) dirty = true;
+  bool chime = harmony::card_sound::SixStarEnabled();
+  if (ImGui::Checkbox("6-star drop chime##hud", &chime)) {
+    harmony::card_sound::SetSixStarEnabled(chime);
+    dirty = true;
+  }
+  tip("Plays when you or a teammate gets a 6-star drop, at your game SFX volume.\n"
+      "It goes before the level-up jingle and the card sounds.");
+  ImGui::SameLine();
+  ImGui::BeginDisabled(!chime);
+  if (ImGui::SmallButton("Test##hud_six_star")) harmony::card_sound::PlaySixStar();
+  ImGui::EndDisabled();
   if (dirty) SaveExtrasConfigLocked(E());
   lock.unlock();  // stage_flow takes its own lock
 

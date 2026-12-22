@@ -40,6 +40,8 @@ void SetEnabled(bool on);
 // the bundled "What!?" clip when WhatEnabled() and the file was shipped (both own volume slider),
 // otherwise the game's own SE_SYS_LEVELUP sound effect (follows the game's SFX volume).
 bool SoundEnabled();
+// Any thread: the jingle that is playing fades out (the 6-star chime goes first).
+void HushJingle();
 void SetSoundEnabled(bool on);
 bool WhatEnabled();  // use the bundled "What!?" clip (default on)
 void SetWhatEnabled(bool on);

@@ -334,6 +334,9 @@ def build_mod(cfg: dict) -> dict:
         name = f"card_pickup_{kind}.wav"
         shutil.copyfile(Path(__file__).resolve().parent / "mod_assets" / name, GAME_BASE / "hrmod" / name)
 
+    # 6b2. The 6-star drop chime (src/card_sound.cpp), our own too: tools/gen_six_star_drop.py.
+    shutil.copyfile(Path(__file__).resolve().parent / "mod_assets" / "six_star_drop.wav", GAME_BASE / "hrmod" / "six_star_drop.wav")
+
     # 6c. The Yamato's special attack sound (src/weapon_sound.cpp): third-party audio too, same rules.
     #     Without the file the special keeps the game's own sounds.
     special_src = Path(__file__).resolve().parent / "local_assets" / "yamato_special.mp3"

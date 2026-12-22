@@ -200,6 +200,8 @@ PowerShell session. First full build (extract, codegen, compile; 10-30 min, ~10 
   full motion each time, also in the air (the player hangs there while it is out). Other weapons keep the game's special.
 - `weapon_sound.cpp` — own sound for that special: `data/hrmod/yamato_special.mp3`, copied by `build_mod.py --build` from `mod_workspace/local_assets/yamato_special.mp3`.
   Third-party audio, optional and never committed (gitignored). Without it the build prints a warning and the special plays the game's own opening and sword sounds.
+- 6-star drop chime (`card_sound::PlaySixStar`): plays when a 6-star item (`special_items`) drops for the local player (`OnLocalItemObtained`) or a teammate (their loot
+  packet). `mod_assets/six_star_drop.wav`, our own, made by `tools/gen_six_star_drop.py` (numpy). Goes before the card and level-up jingles; toggle `six_star_chime`, F6 > HUD.
 - `ui_layout.{h,cpp}` — movable/resizable overlays (F6 > HUD > Unlock layout): every mod overlay opens its window with
   `ui_layout::Begin(id, default_pos, pivot, flags)` instead of SetNextWindowPos + Begin (ids listed in `kOverlays`); drag to
   move, wheel to resize, placeholders for overlays not on screen, Lock in saves `user_data/mod_ui_layout.toml`. Local only.

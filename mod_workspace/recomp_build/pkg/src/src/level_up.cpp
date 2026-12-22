@@ -40,6 +40,7 @@
 
 #include "mod_extras.h"
 #include "ui_layout.h"
+#include "card_sound.h"
 
 // PlayCue(guest_cstr_cue_name, r4 = 0) -> cue handle or -1: plays any sound by name through the
 // game's global sound manager (the jukebox uses it for BGM; sub_82599310 uses it for every SE).
@@ -75,6 +76,7 @@ struct Player {
   std::mutex mutex;
   std::condition_variable cv;
   int pending = 0;
+  bool hush = false;
   bool stop = false;
   std::thread thread;
 };
@@ -119,8 +121,14 @@ void PlayerLoop() {
   for (;;) {
     {
       std::unique_lock lock(g_player.mutex);
-      g_player.cv.wait(lock, [] { return g_player.stop || g_player.pending > 0; });
+      g_player.cv.wait(lock, [] { return g_player.stop || g_player.hush || g_player.pending > 0; });
       if (g_player.stop) break;
+      if (g_player.hush) {
+        g_player.hush = false;
+        g_player.pending = 0;
+        if (snd_ok) ma_sound_stop_with_fade_in_milliseconds(&snd, 120);
+        continue;
+      }
       g_player.pending = 0;
     }
     const auto path = FindCustomSound();
@@ -239,7 +247,7 @@ void Shutdown() {
 void OnMasteryLevelUp(uint32_t gid, int level) {
   g_count.fetch_add(1, std::memory_order_relaxed);
   REXLOG_INFO("[mod] Mastery level up: item {} -> Lv {}", gid, level);
-  if (SoundEnabled()) QueueJingle();
+  if (SoundEnabled() && !harmony::card_sound::SixStarPlaying()) QueueJingle();
   if (!Enabled()) return;
   std::lock_guard lock(g_mutex);
   // Same item again while its popup is still up (a fast multi-hit at a low level): update it.
@@ -277,6 +285,12 @@ void SetEnabled(bool on) {
 }
 
 bool SoundEnabled() { return g_sound.load(std::memory_order_relaxed); }
+void HushJingle() {
+  g_game_sound_pending.store(false, std::memory_order_relaxed);
+  std::lock_guard lock(g_player.mutex);
+  g_player.hush = true;
+  g_player.cv.notify_one();
+}
 void SetSoundEnabled(bool on) { g_sound.store(on, std::memory_order_relaxed); }
 bool WhatEnabled() { return g_what.load(std::memory_order_relaxed); }
 void SetWhatEnabled(bool on) { g_what.store(on, std::memory_order_relaxed); }
