@@ -1,11 +1,32 @@
 # Patch Notes: Castlevania HoD Expansion Mod
 
-Latest: **v3.2.1**. Newest release first. Every note is the text published with that release on GitHub.
+Latest: **v3.2.2**. Newest release first. Every note is the text published with that release on GitHub.
 
 **Updating:** open `launch_modded.bat` as usual; it updates before the game starts. Everyone in a co-op room needs
 the same version: different versions can't join each other.
 
 New install: download [HoD_ModPack.zip](https://github.com/JollyOscar/HoD/releases/latest/download/HoD_ModPack.zip), extract it and run `install_mod.bat`.
+
+## v3.2.2 (2026-12-22)
+
+- NOTE (v3.2.2): Sorin needs the Fuma and Chapter 11 DLC for his name and starting gear. Without them he shows as "???" and starts bare-handed.
+- **New:** Sorin Valcrest, a new playable character: a swordsman who fights with quick draws. Pick him under Change Characters; he is there from the start. Hold X and let go for a quickdraw. Let go right when the blade glints for a perfect draw: it hits much harder and builds focus. Y is a distant cut and B a dash cut. Up + Y puts blades around you (again to fire them). Up + B awakens him once you have 3 focus, which drains your MP while it lasts. His own swords and armor only drop for him, with +1 and +2 versions on Hard+ and Legend, and he can also use most one-handed swords and katanas of Soma and Alucard. His animations are stand-ins that are still being redone.
+- **New:** New weapon: the Yamato, a katana only Soma and Alucard can use. It fights like the Muramasa, with a white blade, a light blue slash and stats 10% above the Muramasa +2 (ATK 92, STR +6, INT +6). It only drops in a Boss Rush on Legend: 0.5% from Ryukotsuki (Ch. 11), on top of his chest's own item. See F6 > Loot > Boss Rush.
+- **New:** A chime plays when you or a teammate gets a 6-star drop. Turn it off or test it in F6 > HUD.
+- **New:** Boss Rush tab in F6 > Loot. It lists the loot that only drops in a Boss Rush, with the chance, who can get it and how many you own.
+- **New:** Enemy cards. On Legend, every enemy with a page in the Monster Compendium has a 1% chance to drop its card, bosses included, until you own it. Each player rolls for themselves and only sees and gets their own cards. A card you leave lying flies to you after 3 seconds, also when you are dead. Each boss card (gold) gives all your characters +1 Luck, each Chapter 10 and 11 mini boss card (green) 1.25% faster MP recovery; the others (blue) are for the collection. The Monster Compendium shows a card next to every enemy: full when you own it, empty when you don't. In Endless, cards drop once the loot has reached Legend.
+- **Change:** Dual crushes now keep up with Hard+ and Legend. With the same INT, a crush takes the same share of an enemy's health bar there as on Hard, the extra defence included (before, about half of that on Hard+ and a quarter on Legend). In Endless a crush keeps its share as the bosses grow, and a loot step doesn't change it. Normal and Hard are the same as before.
+- **Change:** Endless mode: loot now goes up a tier only once the bosses are as strong as that tier's (by boss HP), instead of every 3 waves. A run started on Normal gets Hard loot from wave 9, Hard+ from wave 16 and Legend from wave 23; started on Hard, Hard+ from wave 9 and Legend from wave 16; started on Hard+, Legend from wave 9. A Legend run has Legend loot from the start, and how strong the bosses get is unchanged.
+- **Fix:** The shop no longer gives away five of the mod's own items for 0 gold. Once Chapter 6 was beaten, Estoc +1, RPG +1, Artemis Shoes +1, Soul Eater Ring +1 and Master Ring +1 were on sale for free. They only drop from chests now. Anything you already own stays yours.
+- **Fix:** Your custom colors now stay on you when a friend plays the same character in the same outfit color. The game gives the second player another outfit then, and your colors used to land on your friend instead.
+- **Fix:** Custom +1/+2 weapons keep the special attack of the weapon they are made from. Before, some lost it: Nebula +1 did not home, RPG +1 fired no rocket, and Shanoa's Lapiste, Pneuma and Custos +1 did not attack at all. Badelaire +1 now also grows with play time like Badelaire.
+- **Change:** Every subweapon now raises your weapon attack as it levels, on top of the old maximum. Before, Javelin, R. Boomerang, R. Fire Bomb, R. Axe and R. Dagger (Jonathan, Julius, Richter, Simon), Shanoa's Magnes, Globus, Acerbatus and Luminatio, and Maria's Xuan Wu gave nothing. With every subweapon at level 9 the Vampire Killer now reaches 90 attack instead of 60. Shanoa's four add 25% to her weapon's growth in total, and a Xuan Wu level is worth as much as a level of Maria's others. Magnes and Xuan Wu never level up, so they count at the average level of the rest.
+- **New:** Mini music player source buttons: Custom (your music/ folder), HoD + DLC (the game's own soundtrack and DLC songs) or Both. Pressing another one changes the song right away. Play, Next, Prev, Shuffle and the next song all use the chosen songs (also in F6 > Jukebox). HoD songs loop in the game's player, so the jukebox now moves on to the next song after 3:00 (change it or set it to loop in F6 > Jukebox).
+- **Change:** Five host options are gone from F6 > Expansion: Bonus Move Speed, Underdog Speed (Yoko/Simon/Fuma), Shanoa Glyph Fluidity, Jonathan Subweapon Mastery Boost and Bonus Water of Life / Stage. The game now always plays as if they were off, and an old settings file that had them on no longer has any effect. Mastery XP, Bonus MP Recovery and Skeleton Self-Revive stay.
+- **Change:** Jukebox Shuffle now plays every song once before any song repeats (before, it only avoided the song playing now, so a few songs could come back often). The jukebox tab's Random button is now a Shuffle switch, the same one as the mini player's.
+- **Change:** Rare drop pity protection now gives you a 5-star item, and only a 5-star item resets your dry streak. Before, any 4-star item reset it, and pity could pay out with a 4-star. The counts are the same: Gentle can pay out from 25 dry chests and always does by 50, Strong from 12 and by 25. Only chests that can give your character a 5-star item (one you have fewer than 9 of) count, so it works mostly on Hard+ and Legend. On Hard that is usually just the boss chest, and on Normal almost no chest has one. The streak you already have carries over.
+
+Sync hash `219F4FC3B136` · [Release page](https://github.com/JollyOscar/HoD/releases/tag/v3.2.2)
 
 ## v3.2.1 (2026-12-22)
 
