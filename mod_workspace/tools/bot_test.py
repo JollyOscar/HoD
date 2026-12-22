@@ -3074,7 +3074,7 @@ def sorin_body_steps(i: int, role: str, args: argparse.Namespace) -> list[dict]:
             ("charge_low", low + hold(1.5) + up),
             ("draw_air", [{"do": "hold", "button": "X"}, {"do": "sorin", "charge": 0.8}] + jump +
              [{"do": "release", "button": "X"}, {"do": "wait", "ms": 1800}]),
-            ("perfect_air", ([{"do": "hold", "button": "X"}, {"do": "sorin", "charge": 0.3}, {"do": "hold", "button": "A"},
+            ("perfect_air", ([{"do": "hold", "button": "A"}, {"do": "wait", "ms": 80}, {"do": "hold", "button": "X"},
                               {"do": "sorin", "charge": 0.56}, {"do": "release", "button": "X"}, {"do": "wait", "ms": 200},
                               {"do": "release", "button": "A"}, {"do": "wait", "ms": 1800}]) * 2),
             ("far", tap("Y") * 2), ("dash", tap("B") + tap("B")),

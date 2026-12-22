@@ -434,6 +434,7 @@ struct Anim {
 };
 inline constexpr int kAnimCount = 135;
 inline constexpr int kTauntAnim = 124;       // he looks bored while his ghost dances
+inline constexpr int kGameTaunt = 25;        // the game's own taunt: it plays this while Up is held
 inline constexpr float kTauntWait = 0.35f;  // seconds of holding Up; Up + Y and Up + B are quicker
 inline constexpr Anim kAnims[] = {
     {104, 5, false, 105}, {105, 24, true, 0},   {107, 16, false, 0},  {109, 21, false, 110},

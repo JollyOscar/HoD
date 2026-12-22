@@ -663,7 +663,8 @@ bool FriendAwake(uint8_t* base, uint32_t player) { return FriendState(base, play
 void PoseFriend(uint8_t* base, uint32_t player, uint32_t dll) {
   Pose* pose = PoseOf(player, false);
   if (!pose || !HasOwnAnims(player) || (pose->id != 0 && pose->id != 122 && pose->id != kTauntAnim)) return;
-  const bool idle = U32(dll + kStateOff) == kStateIdle && harmony::stage_flow::IsInStage();
+  const bool idle = (U32(dll + kStateOff) == kStateIdle || SlotOf(player)->game_anim == kGameTaunt) &&
+                    harmony::stage_flow::IsInStage();
   const int want = !idle ? 0 : FriendState(base, player, &RemoteState::taunt) ? kTauntAnim : FriendAwake(base, player) ? 122 : 0;
   if (want) {
     pose->Play(want);
@@ -852,6 +853,7 @@ void AfterPlayerStep(PPCContext& ctx, uint8_t* base, uint32_t player, uint32_t d
   const Stance body = StanceOf(game_anim);
   const bool grounded = U32(dll + kGroundOff) == 1u && body != Stance::kAir;
   const bool crouching = grounded && (body == Stance::kCrouch || U32(player + kAnimOff) == kLogicalCrouch);
+  const bool rests = state == kStateIdle || game_anim == kGameTaunt;  // his standing poses may show
   const bool hurt = state >= kHurtFirst && state <= kHurtLast;
   const bool scripted = U8(player + kScriptedOff) != 0u;
   const bool hit_stop = U32(player + kFrozenOff) != 0u;  // the pause when a swing lands
@@ -882,7 +884,7 @@ void AfterPlayerStep(PPCContext& ctx, uint8_t* base, uint32_t player, uint32_t d
       L.draw.Step(L.attack_pressed && can_act, L.attack_held, dt, w.traits, L.focus.awake);
   if (d == DrawResult::kReady) {
     PlayAt(ctx, base, kSeReady, cx, cy);
-    if (grounded && !crouching && state == kStateIdle) PlayPose(player, 106);  // the hilt flashes
+    if (grounded && !crouching && rests) PlayPose(player, 106);  // the hilt flashes
   } else if (d != DrawResult::kNone && can_act) {
     const bool perfect = d == DrawResult::kPerfect;
     const float reach = (perfect ? kTune.draw_perfect_reach : kTune.draw_reach) * w.traits.reach;
@@ -986,7 +988,7 @@ void AfterPlayerStep(PPCContext& ctx, uint8_t* base, uint32_t player, uint32_t d
       PlayPose(player, 116);
     }
   }
-  const bool still = grounded && !crouching && can_act && state == kStateIdle && !L.draw.charging && !L.attack_held;
+  const bool still = grounded && !crouching && can_act && rests && !L.draw.charging && !L.attack_held;
   L.up_time = L.up && still && !L.attack_pressed && !L.sub_pressed && !L.skill_pressed ? L.up_time + dt : 0.0f;
   L.attack_pressed = L.sub_pressed = L.skill_pressed = false;
 
@@ -1023,9 +1025,9 @@ void AfterPlayerStep(PPCContext& ctx, uint8_t* base, uint32_t player, uint32_t d
     int want = 0;
     if (stance && crouching) want = 113;
     else if (stance && !grounded) want = 111;
-    else if (stance && state == kStateIdle) want = L.draw.ready ? 131 : 105;
+    else if (stance && rests) want = L.draw.ready ? 131 : 105;
     else if (L.up_time >= kTauntWait) want = kTauntAnim;
-    else if (L.focus.awake && state == kStateIdle) want = 122;
+    else if (L.focus.awake && rests) want = 122;
     const Anim* now_playing = FindAnim(pose->id);
     const bool standing_pose = now_playing && now_playing->loop && pose->id != 116;
     if (want && (pose->id == 0 || standing_pose) && pose->id != want) {
