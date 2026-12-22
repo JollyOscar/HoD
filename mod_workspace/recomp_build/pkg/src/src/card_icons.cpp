@@ -62,10 +62,29 @@ constexpr float kDetailDy = -14.5f;
 // Half the width of "No. N" (centred on its position)
 float NumberHalfWidth(uint32_t number) { return number >= 100u ? 41.0f : number >= 10u ? 35.0f : 29.0f; }
 
+enum class Kind { kRegular, kMiniBoss, kBoss };  // blue, green, gold
+
 constexpr uint16_t kBossIds[] = {46, 47, 48, 49, 50, 51, 52, 53, 54, 69, 79, 108, 118};
-bool IsBoss(uint16_t enemy_id) {
-  return std::find(std::begin(kBossIds), std::end(kBossIds), enemy_id) != std::end(kBossIds);
+// Ch10: R. Phantom Bat, R. Queen Medusa, R. Mummy Man, R. The Creature, R. Grim Reaper;
+// Ch11: Decapiclops, Oxocutioner, Chimyriad
+constexpr uint16_t kMiniBossIds[] = {103, 104, 105, 106, 107, 115, 116, 117};
+Kind KindOf(uint16_t enemy_id) {
+  const auto in = [enemy_id](const auto& ids) { return std::find(std::begin(ids), std::end(ids), enemy_id) != std::end(ids); };
+  return in(kBossIds) ? Kind::kBoss : in(kMiniBossIds) ? Kind::kMiniBoss : Kind::kRegular;
 }
+
+struct Colours {
+  ImU32 outline, frame, light, empty_frame;
+};
+constexpr Colours kColours[] = {
+    {IM_COL32(0x09, 0x0a, 0x1a, 255), IM_COL32(0x5c, 0x76, 0xb0, 255), IM_COL32(0xf0, 0xf7, 0xfc, 255),
+     IM_COL32(0x4c, 0x62, 0x98, 225)},
+    {IM_COL32(0x08, 0x18, 0x0e, 255), IM_COL32(0x46, 0xa8, 0x5a, 255), IM_COL32(0xef, 0xfd, 0xeb, 255),
+     IM_COL32(0x36, 0x86, 0x46, 225)},
+    {IM_COL32(0x1e, 0x0e, 0x0a, 255), IM_COL32(0xec, 0xb2, 0x34, 255), IM_COL32(0xff, 0xf8, 0xce, 255),
+     IM_COL32(0xb4, 0x84, 0x2c, 225)},
+};
+constexpr ImU32 kHole = IM_COL32(0x10, 0x10, 0x18, 45);  // the paper shows through an empty card
 
 // PLACEHOLDER until cards can drop: every other enemy that was killed before.
 bool Owned(uint32_t number, bool unknown) { return !unknown && (number & 1u) != 0u; }
@@ -74,7 +93,8 @@ struct Icon {
   float x = 0.0f, y = 0.0f;  // the text's position; for Draw: middle of the card on screen
   float alpha = 1.0f;        // the text's alpha
   uint32_t number = 0;
-  bool boss = false, owned = false;
+  Kind kind = Kind::kRegular;
+  bool owned = false;
 };
 struct Screen {
   std::vector<Icon> icons;
@@ -144,7 +164,7 @@ bool ReadEntry(uint32_t entries, uint32_t index, Icon* icon) {
   const uint8_t* record = entry ? At(U32(entry)) : nullptr;
   if (!record) return false;
   const bool unknown = entry[5] != 0;
-  icon->boss = !unknown && IsBoss(rex::memory::load_and_swap<uint16_t>(record + 2));
+  icon->kind = unknown ? Kind::kRegular : KindOf(rex::memory::load_and_swap<uint16_t>(record + 2));
   icon->number = rex::memory::load_and_swap<uint16_t>(record + 78);
   icon->owned = Owned(icon->number, unknown);
   return true;
@@ -167,14 +187,13 @@ void Hide(Screen& screen) {
 }
 
 void DrawCard(ImDrawList* dl, float x, float y, float px, const Icon& icon) {
-  const auto alpha = [&](int a) { return static_cast<int>(static_cast<float>(a) * icon.alpha); };
-  const ImU32 outline = icon.boss ? IM_COL32(0x1e, 0x0e, 0x0a, alpha(255)) : IM_COL32(0x09, 0x0a, 0x1a, alpha(255));
-  const ImU32 light = icon.boss ? IM_COL32(0xff, 0xf8, 0xce, alpha(255)) : IM_COL32(0xf0, 0xf7, 0xfc, alpha(255));
-  ImU32 frame = icon.boss ? IM_COL32(0xec, 0xb2, 0x34, alpha(255)) : IM_COL32(0x5c, 0x76, 0xb0, alpha(255));
-  if (!icon.owned) {
-    frame = icon.boss ? IM_COL32(0xb4, 0x84, 0x2c, alpha(225)) : IM_COL32(0x4c, 0x62, 0x98, alpha(225));
-  }
-  const ImU32 hole = IM_COL32(0x10, 0x10, 0x18, alpha(45));
+  const auto fade = [&](ImU32 c) {
+    const auto a = static_cast<ImU32>(static_cast<float>(c >> IM_COL32_A_SHIFT) * icon.alpha);
+    return (c & ~IM_COL32_A_MASK) | (a << IM_COL32_A_SHIFT);
+  };
+  const Colours& colours = kColours[static_cast<int>(icon.kind)];
+  const ImU32 outline = fade(colours.outline), light = fade(colours.light), hole = fade(kHole);
+  const ImU32 frame = fade(icon.owned ? colours.frame : colours.empty_frame);
   const auto& art = icon.owned ? kFull : kEmpty;
   for (int row = 0; row < kArt; ++row) {
     for (int from = 0; from < kArt;) {  // runs of one colour
