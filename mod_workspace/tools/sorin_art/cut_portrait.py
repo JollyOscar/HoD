@@ -40,6 +40,14 @@ def cut(bgr: np.ndarray) -> np.ndarray:
     cv2.setRNGSeed(1)
     cv2.grabCut(s, m, None, np.zeros((1, 65)), np.zeros((1, 65)), 6, cv2.GC_INIT_WITH_MASK)
     f = np.isin(m, (cv2.GC_FGD, cv2.GC_PR_FGD)).astype(np.uint8)
+    # white hair on light paper: whatever the paper cannot reach from the margins belongs to the figure too
+    wall = (dist > max(6.0, dist[paper].mean() + 4 * dist[paper].std())) | (f > 0)
+    raw = wall
+    wall = cv2.morphologyEx(wall.astype(np.uint8), cv2.MORPH_CLOSE, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (7, 7)))
+    _, lab_ = cv2.connectedComponents(1 - wall, connectivity=4)
+    reached = np.isin(lab_, [i for i in np.unique(lab_[paper]) if i])
+    reached |= (cv2.dilate(reached.astype(np.uint8), np.ones((15, 15))) > 0) & ~raw      # paper in the corners of the outline
+    f |= cv2.morphologyEx((~reached).astype(np.uint8), cv2.MORPH_OPEN, np.ones((3, 3)))
     _, lab_, st, _ = cv2.connectedComponentsWithStats(f)
     f = (lab_ == 1 + st[1:, cv2.CC_STAT_AREA].argmax()).astype(np.uint8)
     n, lab_, st, _ = cv2.connectedComponentsWithStats(1 - f)     # holes inside the figure are highlights, not paper

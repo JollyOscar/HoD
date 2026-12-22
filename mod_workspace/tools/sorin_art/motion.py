@@ -91,33 +91,26 @@ def film(keys, marks, fx=None, live=()):
 
 
 class Slash:
-    """A cut that opens along a flat ellipse; the blade points at its leading edge.
+    """One fast cut along a flat ellipse: it snaps open, stands for a moment, then closes towards the blade tip.
 
-    a0 -> a1: angles (rig.vec degrees: 0 down, 90 ahead, 180 up); open: leading edge per tick, 0..1;
-    fade: how much of the trail is already gone per tick.
+    a0 -> a1: angles (rig.vec degrees: 0 down, 90 ahead, 180 up); start: first tick; ticks: how long it shows;
+    tip: the angle where the outstretched blade meets it. The blade itself does not turn.
     """
+    OPENS, STANDS = 0.5, 3                                       # share open on the first tick, ticks at full size
 
-    def __init__(self, c, r, squash, thick, a0, a1, start, opening, fade):
+    def __init__(self, c, r, squash, thick, a0, a1, start, ticks, tip=92.0):
         self.c, self.r, self.squash, self.thick = c, r, squash, thick
-        self.a0, self.a1, self.start, self.opening, self.fade = a0, a1, start, opening, fade
+        self.a0, self.a1, self.start, self.ticks, self.tip = a0, a1, start, ticks, tip
 
     def state(self, t):
-        """(leading angle, fade) at a tick, or None when nothing is drawn."""
+        """(tail angle, leading angle, thickness) at a tick, or None when nothing is drawn."""
         i = t - self.start
-        n = max(len(self.opening), len(self.fade))
-        if i < 0 or i >= n:
+        if not 0 <= i < self.ticks:
             return None
-        o = self.opening[min(i, len(self.opening) - 1)]
-        return self.a0 + (self.a1 - self.a0) * o, self.fade[min(i, len(self.fade) - 1)]
-
-    def edge(self, ang):
-        u = rig.vec(ang)
-        return np.array([self.c[0] + self.r * u[0], self.c[1] + self.r * self.squash * u[1]])
-
-    def aim(self, hand, ang, length):
-        """Blade direction and drawn length from the hand to the leading edge."""
-        d = self.edge(ang) - np.asarray(hand, float)
-        return math.degrees(math.atan2(d[0], d[1])), float(min(length, max(16.0, np.hypot(*d) - 5.0)))
+        if i == 0:
+            return self.a0, self.a0 + (self.a1 - self.a0) * self.OPENS, self.thick
+        k = max(0, i - self.STANDS + 1) / (self.ticks - self.STANDS + 1) * 0.8
+        return self.a0 + (self.tip - self.a0) * k, self.a1 + (self.tip - self.a1) * k, self.thick * (1 - 0.55 * k)
 
 
 def slash_box(mask: np.ndarray, body_x: int = 2) -> tuple[int, int, int, int] | None:

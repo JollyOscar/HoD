@@ -38,12 +38,11 @@ SWORDS = [
     ("69", (40, 164, 104), (250, 222, 120), (255, 255, 240), (226, 180, 90), (66, 128, 104), 30.0, 1.10), # Valcrest Unbowed +1
     ("69", (236, 150, 40), (255, 236, 150), (255, 255, 255), (250, 206, 110), (150, 104, 60), 31.0, 1.14),# Valcrest Unbowed +2
 ]
-HILT_T, SHEATH = 17, -68.0                 # tick at which the hand is back on the hilt; where the blade points in the sheath
 
 
 def fitted(sl: motion.Slash, right: float, k: float) -> motion.Slash:
     """The swing's slash opened to the right edge of this katana's attack box."""
-    return motion.Slash(sl.c, right - sl.c[0], sl.squash, sl.thick * k, sl.a0, sl.a1, sl.start, sl.opening, sl.fade)
+    return motion.Slash(sl.c, right - sl.c[0], sl.squash, sl.thick * k, sl.a0, sl.a1, sl.start, sl.ticks, sl.tip)
 
 
 def picture(t: int, combo: bool, length: float, k: float, right: float) -> tuple[np.ndarray, np.ndarray]:
@@ -62,15 +61,15 @@ def picture(t: int, combo: bool, length: float, k: float, right: float) -> tuple
     elif t < 19:
         st = use.state(t)
         if st:
-            f = poses.arc(use.c, use.r, use.a0, st[0], use.thick, use.squash, st[1])
+            f = poses.arc(use.c, use.r, st[0], st[1], st[2], use.squash)
             slash = f(slash, None, None, None)
             fx.append(f)
-        opened = min(t, use.start + len(use.opening) - 1)
-        deg, ln = use.aim(hand, use.state(opened)[0], length)
-        if t >= 13:                                      # home: the blade turns down past his side and slides in
-            u = motion.ease(min(1.0, (t - 12) / (HILT_T - 12)))
-            deg, ln = deg + (SHEATH - deg) * u, length + (9.0 - length) * u if t < HILT_T else 9.0 - 4.0 * (t - HILT_T)
-        blade(hand, deg, ln)
+        if t < poses.SHEATHED:                           # in line with the arm for the whole cut
+            blade(hand, 94.0, min(length, right - hand[0] - 2.0))
+        else:                                            # home: along the sheath, sliding in
+            e = rig.entry(poses.IAI_A)
+            ln = 9.0 - 2.0 * (t - poses.SHEATHED)
+            blade(np.array(e["hilt"]) - rig.vec(e["sheath"]) * (ln + 3.0), e["sheath"], ln)
         if t == 18:
             fx.append(poses.glint(hand, 3.0))
     for f in fx:

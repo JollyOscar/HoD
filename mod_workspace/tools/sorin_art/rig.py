@@ -43,7 +43,7 @@ def lerp(a: Pose, b: Pose, t: float) -> Pose:
     mix = lambda x, y: x + (y - x) * t
     return replace(near, pic=(a.pic[0], mix(a.pic[1], b.pic[1])) if a.pic[0] == b.pic[0] else near.pic,
                    blade_len=mix(a.blade_len, b.blade_len), roll=mix(a.roll, b.roll),
-                   blade=mix(a.blade, b.blade) if a.blade is not None and b.blade is not None else near.blade)
+                   blade=mix(a.blade, b.blade) if None not in (a.blade, b.blade) and max(a.blade, b.blade) < 1000 else near.blade)
 
 
 def vec(deg: float) -> np.ndarray:
@@ -150,7 +150,7 @@ class Layer:
         return self.line([p, p], col, only_on)
 
 
-def _blade(p, deg, length) -> Layer:
+def _blade(p, deg, length, grip: float = 5.0) -> Layer:
     """Sorin's katana out of its sheath: slightly curved, bright edge, small gold guard, pale grip."""
     L = Layer()
     L.reduce()
@@ -162,7 +162,7 @@ def _blade(p, deg, length) -> Layer:
     pts = [base + u * (length * t) + n * (1.2 - 2.4 * (t - 0.4) ** 2) for t in np.linspace(0, 1, 12)]
     L.line([q - n * 1.0 for q in pts[:-2]], C4)
     L.line(pts, WHT)
-    L.line([p - u * 5.0, p + u * 1.6], C4)
+    L.line([p - u * grip, p + u * 1.6], C4)
     L.line([base - n * 2.0, base + n * 2.0], G2)
     return _outlined(L)
 
@@ -202,6 +202,9 @@ LOOK = json.loads((Path(__file__).with_name("look.json")).read_text(encoding="ut
 _SHEET = np.asarray(Image.open(Path(__file__).with_name("look.png")))
 
 
+HOME, GRIP = 1001.0, 1002.0                        # blade "angles": back in the sheath, held in both hands
+
+
 def entry(P: Pose) -> dict:
     """The picture nearest to P.pic: box in the sheet, place on the origin, grip hand, mouth of the sheath."""
     s = LOOK[P.pic[0]]
@@ -225,12 +228,16 @@ def draw(P: Pose, outline: bool = True) -> np.ndarray:
     if P.sheath:
         layers.append(_sheath(np.array(e["hilt"], float), e["sheath"], P.hilt).px)
     if P.blade is not None:
-        k = _blade(hd, P.blade, P.blade_len).px
-        if e["hand"]:                              # fingers stay in front of the grip
-            k = np.where(np.isin(img, (K1, K2)), 0, k)
-        layers.append(k)
+        at, deg = hd, P.blade
+        if deg == HOME:                            # going back in: along the sheath, hand on the grip
+            deg = e["sheath"]
+            at = np.array(e["hilt"], float) - vec(deg) * (P.blade_len + 3.0)
+        elif deg == GRIP:                          # both hands on it: the line through the hands
+            deg = e["grip"]
+        layers.append(_blade(at, deg, P.blade_len, 10.0 if P.pic[0] == "over" and P.pic[1] < 4 else 5.0).px)
+    skin = np.isin(img, (K1, K2))                  # fingers stay in front of grip and sheath
     for px in layers:
-        img = np.where(px > 0, px, img)
+        img = np.where((px > 0) & ~skin, px, img)
     turns = round(P.roll / 90.0) % 4               # quarter turns keep every pixel
     if turns:
         c = 22                                     # about the middle of the tucked body

@@ -18,7 +18,7 @@ import numpy as np
 
 import rig
 from motion import Slash, at, film
-from rig import C4, D2, G1, G2, WHT, Pose, lerp, vec
+from rig import C4, D2, G1, G2, GRIP, HOME, WHT, Pose, lerp, vec
 
 BASE: dict[int, Pose] = {}
 
@@ -171,9 +171,14 @@ put((280, 281), P("crcut", 5, hilt=False))
 # The normal swing (base animations 62 standing, 63 in the air, 64 crouching) plays under a separate sword
 # picture (build_sorin_swords.py). Both are drawn from these ticks, so the blade stays in his hand.
 SWING_TICKS = 19                                                 # length of the sword picture
-SWING = Slash((4.0, -34.0), 50.0, 0.26, 11.0, 20.0, 146.0, 2, [0.35, 0.75, 1.0], [0.0, 0.0, 0.06, 0.12, 0.2, 0.3, 0.42, 0.56, 0.72, 0.86])
-BACKSWING = Slash((4.0, -34.0), 50.0, 0.26, 11.0, 160.0, 20.0, 9, [0.35, 0.75, 1.0], [0.0, 0.0, 0.1, 0.3, 0.55, 0.8])
-SHEATHED = 16                                                    # tick at which the hand is back at the hilt
+SWING = Slash((4.0, -34.0), 50.0, 0.26, 11.0, 20.0, 146.0, 2, 8)
+BACKSWING = Slash((4.0, -34.0), 50.0, 0.26, 11.0, 160.0, 20.0, 9, 6)
+SHEATHED = 14                                                    # tick at which he is back in the stance, sword going home
+
+
+def coat(t: float, start: int = 2) -> float:
+    """Picture of a cut at a tick: the coat streams back during the cut, drops hard when the arm stops."""
+    return float(np.interp(t - start, [0, 2, 3, 5, 6], [3, 3, 5, 7, 8]))
 
 
 def _swing(rest: Pose, name: str):
@@ -181,8 +186,8 @@ def _swing(rest: Pose, name: str):
     def fx(t, p):
         if t < 2 or t >= SHEATHED:
             return replace(rest, hilt=t >= SWING_TICKS)
-        return P(name, min(8.0, 4 + (t - 2) / 3.0), hilt=False)
-    return film([(0, rest), (35, rest)], every(36, (6, 1), (14, 2), (SHEATHED, 2), (18, 1), (20, 1), (36, 4)), fx)
+        return P(name, max(coat(t), 3.0 if name == "slash" else 4.0), hilt=False)
+    return film([(0, rest), (35, rest)], every(36, (8, 1), (14, 2), (18, 2), (20, 1), (36, 4)), fx)
 
 
 def swing_hand(t: float) -> np.ndarray:
@@ -272,7 +277,7 @@ for f, wg, y in ((329, 0.5, -24.0), (330, 0.4, -22.0), (331, 0.6, -18.0), (332, 
 # casting and signature poses
 put((337, 338), P("run", 5))
 put(range(339, 344), P("rise", 2))
-seq((344, 345, 346), [(0, STANCE), (0.6, STANCE), (1, P("slash", 3, blade=90.0, blade_len=24.0, hilt=False))])
+seq((344, 345, 346), [(0, STANCE), (0.6, STANCE), (1, P("slash", 3, blade=94.0, blade_len=20.0, hilt=False))])
 play((347, 348, 349, 350), "slash", 4, 8)
 FOCUS = P("ready", 2)
 put((351, 352, 363, 364), FOCUS)
@@ -297,9 +302,9 @@ BASE[424] = CROUCH
 
 # team attack: hand on the hilt, then the sword raised to the sky
 put(range(402, 409), STANCE)
-RAISE = P("rise", 2, hilt=False, blade=172.0, blade_len=24.0)
+RAISE = P("rise", 2, hilt=False, blade=176.0, blade_len=24.0)
 put((409, 411, 412, *range(413, 423)), RAISE)
-BASE[410] = P("slash", 4, hilt=False, blade=95.0, blade_len=22.0)
+BASE[410] = P("slash", 4, hilt=False, blade=94.0, blade_len=20.0)
 
 
 # ---------------------------------------------------------------- effects drawn with the body
@@ -411,51 +416,45 @@ def loop(p, n, ticks, fx=None, last=None):
     return out
 
 
-def cut(keys, marks, slash: Slash, live, more=None):
-    """A film with a slash: the blade follows the leading edge, the drawn slash is the attack box."""
-    rest = {}
+def cut(ready: Pose, name: str, marks, slash: Slash, live, home: int, end: Pose, blade=94.0, more=None):
+    """A draw: stance, one fast cut with the blade in line with the arm, a short hold, back into the sheath.
+
+    home = tick at which he is back in the stance `end` with the blade sliding in.
+    """
+    total = marks[-1]
 
     def fx(t, p):
-        st = slash.state(t)
-        h = rig.hand(p)
-        if t >= slash.start:
-            if st and t - slash.start < len(slash.opening):
-                rest["aim"] = slash.aim(h, st[0], 27.0)
-            d, ln = rest.get("aim", (104.0, 27.0))
-            if p.blade is not None:                        # after the cut the blade eases into the keyed finish
-                k = min(1.0, max(0.0, (t - slash.start - len(slash.opening)) / 5.0))
-                turn = (p.blade - d + 180.0) % 360.0 - 180.0       # the short way round
-                p = replace(p, blade=d + turn * k, blade_len=ln + (p.blade_len - ln) * k)
-        add = list(more(t, p)) if more else []
+        if t < slash.start:
+            p = ready
+        elif t < home:
+            p = P(name, max(coat(t, slash.start), 3.0 if name == "slash" else 4.0), hilt=False, blade=blade, blade_len=20.0)
+        else:
+            p = replace(end, hilt=False, blade=HOME, blade_len=9.0 - 4.0 * (t - home) / max(1, total - home))
+        add, st = list(more(t, p)) if more else [], slash.state(t)
         if st:
-            a = arc(slash.c, slash.r, slash.a0, st[0], slash.thick, slash.squash, st[1])
+            a = arc(slash.c, slash.r, st[0], st[1], st[2], slash.squash)
             a.slash = True
             add.append(a)
         return replace(p, fx=[*p.fx, *add])
-    return film(keys, marks, fx, live)
+    return film([(0, ready), (total, end)], marks, fx, live)
 
 
 READY = STANCE
 COIL = P("ready", 7)
 DEEP = P("ready", 6)
-CUT = P("slash", 4, hilt=False, blade=104.0)
-LOWCUT = P("slash", 3, hilt=False, blade=50.0)
-AFTER = P("slash", 5, hilt=False, blade=128.0)
-HOLD = P("slash", 8, hilt=False, blade=128.0)
-RETURN = P("ready", 6, hilt=False, blade=-68.0, blade_len=20.0)  # blade back in along the sheath
+CUT = P("slash", 4, hilt=False, blade=94.0, blade_len=20.0)
+HOLD = P("slash", 8, hilt=False, blade=94.0, blade_len=20.0)      # the cut has stopped, coat down
+RETURN = P("ready", 4, hilt=False, blade=HOME, blade_len=9.0)     # back in the stance, blade going in
 CLICK = P("ready", 6)
-HOME = replace(RETURN, blade_len=3.0)                            # blade all but in
+NEARLY = replace(RETURN, pic=("ready", 6.0), blade_len=4.0)       # all but in
 PROUD = P("ready", 2)
 GLOW = lambda i: [aura(i * 1.3)]
 AIRREADY = P("air", 2)
-AIRCUT = P("air", 5, hilt=False, blade=100.0)
-CRREADY = P("crouch", 6)
-CRCUT = P("crcut", 5, hilt=False, blade=92.0)
+CRREADY = P("crcut", 2)
 DASH = P("run", 5)
-DASHEND = P("slash", 7, hilt=False, blade=96.0)
-KNEEL = P("crouch", 4, hilt=False, blade=-84.0, blade_len=22.0)
-OVER = P("over", 2, hilt=False, blade=196.0)
-CHOP = P("over", 6, hilt=False, blade=66.0)
+KNEEL = P("crcut", 2)
+OVER = P("over", 2, hilt=False, blade=GRIP)                       # both hands on the grip, blade behind his head
+CHOP = P("over", 6, hilt=False, blade=GRIP, blade_len=20.0)
 CALL = P("rise", 2)
 REST = P("ready", 0)                                           # arms crossed, first picture of the ready set
 CROSS = REST
@@ -464,7 +463,7 @@ AWAKE = P("idle", 0)
 BURST = P("rise", 7)
 FOLD = P("ready", 3)
 SIDEON = P("ready", 5)
-HILT = (1.0, -24.0)                                             # guard of the sheathed sword in the ready stance
+HILT = (3.0, -24.0)                                             # guard of the sheathed sword in the ready stance
 
 
 def spark(times, p=HILT):
@@ -477,16 +476,18 @@ def sheathe(keys, marks, glints, at_=HILT):
     return film(keys, marks, lambda t, p: replace(p, fx=[*p.fx, *g(t, p)]))
 
 
-def spin(t0, t1, a0, a1, r=25.0):
-    """The drawn blade turning round the hand, with a faint ring behind it."""
-    def f(t, p):
-        if not t0 <= t < t1:
-            return p
-        a = a0 + (a1 - a0) * (t - t0) / (t1 - t0)
-        h = rig.hand(p)
-        back = 100.0 if a1 > a0 else -100.0
-        return replace(p, blade=(a + 180) % 360 - 180, blade_len=22.0, fx=[*p.fx, arc((float(h[0]), float(h[1])), r, a - back, a, 2.6, 1.0, 0.15)])
-    return f
+OVERCUT = Slash((6.0, -28.0), 46.0, 0.94, 13.0, 196.0, 70.0, 3, 6, 82.0)
+FAR = Slash((4.0, -28.0), 48.0, 0.9, 7.0, 40.0, 172.0, 9, 6)      # the wave that flies off starts from these
+FARFALL = Slash((6.0, -28.0), 46.0, 0.95, 7.0, 190.0, 66.0, 9, 6, 82.0)
+
+
+def _wave(sl: Slash, t):
+    st = sl.state(t)
+    if not st:
+        return []
+    a = arc(sl.c, sl.r, st[0], st[1], st[2], sl.squash)
+    a.slash = True
+    return [a]
 
 
 _dash_a, _dash_b = afterimage(DASH, -13), afterimage(DASH, -25, 0, 2, rig.C3)
@@ -494,43 +495,28 @@ MOVES: list[tuple[str, bool, list]] = [
     ("iai_ready", False, film([(0, lerp(REST, READY, 0.3)), (4, READY)], [0, 1, 2, 3, 5])),
     ("iai_hold", True, loop(READY, 8, 3)),
     ("iai_timed_flash", False, film([(0, READY), (5, DEEP)], [0, 1, 2, 3, 4, 5, 7], lambda t, p: fxp(p, glint(HILT, (3.0, 5.0, 8.0, 7.0, 4.0, 2.5, 0)[t])))),
-    ("iai_cut", False, cut([(0, READY), (1, COIL), (2, LOWCUT), (4, CUT, "out"), (7, AFTER, "out"), (15, HOLD)], every(16, (8, 1), (16, 2)),
-                           Slash((4.0, -27.0), 54.0, 0.40, 12.0, 14.0, 150.0, 2, [0.35, 0.75, 1.0], [0.0, 0.0, 0.15, 0.4, 0.62, 0.84]), (2, 7))),
-    ("iai_return_cut", False, cut([(0, AFTER), (1, AFTER), (3, CUT, "out"),
-                                   (6, replace(LOWCUT, blade=30.0), "out"), (13, replace(LOWCUT, blade=24.0))],
-                                  every(16, (8, 1), (16, 2)),
-                                  Slash((4.0, -27.0), 53.0, 0.44, 12.0, 160.0, 18.0, 2, [0.35, 0.75, 1.0], [0.0, 0.0, 0.15, 0.4, 0.62, 0.84]), (2, 7))),
-    ("iai_timed_cut", False, cut([(0, DEEP), (1, LOWCUT), (3, CUT, "out"),
-                                  (6, replace(AFTER, blade=165.0), "out"),
-                                  (20, replace(HOLD, blade=160.0))],
-                                 every(21, (9, 1), (21, 2)),
-                                 Slash((2.0, -28.0), 65.0, 0.46, 17.0, -70.0, 176.0, 1, [0.45, 0.85, 1.0], [0.0, 0.0, 0.12, 0.3, 0.5, 0.7, 0.88]), (1, 7),
-                                 lambda t, p: [afterimage(DEEP, -5), afterimage(DEEP, -11, 0, 2, rig.C3)][:max(0, 3 - t // 2)] if t < 6 else [])),
-    ("iai_sheathe", False, sheathe([(0, replace(AFTER, blade=150.0)), (4, replace(RETURN, blade=60.0, blade_len=26.0)), (8, RETURN),
-                                    (19, HOME), (20, CLICK), (26, CLICK), (33, REST)], every(33, (10, 1), (20, 2), (23, 1), (33, 2)), {20: 5.0, 21: 3.5, 22: 2.0})),
+    ("iai_cut", False, cut(READY, "slash", every(16, (8, 1), (16, 2)), Slash((4.0, -27.0), 50.0, 0.42, 12.0, 14.0, 150.0, 2, 6), (2, 7), 10, RETURN)),
+    ("iai_return_cut", False, cut(READY, "slash", every(16, (8, 1), (16, 2)), Slash((4.0, -27.0), 50.0, 0.42, 12.0, 160.0, 18.0, 2, 6), (2, 7), 10, RETURN)),
+    ("iai_timed_cut", False, cut(DEEP, "slash", every(21, (9, 1), (21, 2)), Slash((2.0, -28.0), 62.0, 0.46, 17.0, -70.0, 176.0, 1, 7), (1, 7), 11, RETURN,
+                                 more=lambda t, p: [afterimage(DEEP, -5), afterimage(DEEP, -11, 0, 2, rig.C3)][:max(0, 3 - t // 2)] if t < 6 else [])),
+    ("iai_sheathe", False, sheathe([(0, replace(NEARLY, blade_len=5.0)), (19, replace(NEARLY, blade_len=2.0)), (20, CLICK), (26, CLICK), (33, REST)],
+                                   every(33, (10, 1), (20, 2), (23, 1), (33, 2)), {20: 5.0, 21: 3.5, 22: 2.0})),
     ("air_ready", True, loop(AIRREADY, 5, 2)),
-    ("air_cut", False, cut([(0, AIRREADY), (1, AIRREADY), (2, AIRCUT), (4, AIRCUT, "out"), (7, replace(AIRCUT, blade=130.0), "out"),
-                            (12, replace(AIRCUT, blade=126.0))], every(13, (8, 1), (13, 2)),
-                           Slash((2.0, -29.0), 52.0, 0.62, 12.0, 10.0, 158.0, 2, [0.35, 0.75, 1.0], [0.0, 0.0, 0.15, 0.4, 0.62, 0.84]), (2, 7))),
+    ("air_cut", False, cut(AIRREADY, "air", every(13, (8, 1), (13, 2)), Slash((2.0, -29.0), 50.0, 0.62, 12.0, 10.0, 158.0, 2, 6), (2, 7), 10, AIRREADY)),
     ("crouch_ready", True, loop(CRREADY, 4, 3)),
-    ("crouch_cut", False, cut([(0, CRREADY), (1, CRREADY), (2, CRCUT), (4, CRCUT, "out"), (7, replace(CRCUT, blade=112.0), "out"),
-                               (13, replace(CRCUT, blade=110.0))], every(14, (8, 1), (14, 2)),
-                              Slash((4.0, -15.0), 53.0, 0.30, 11.0, 24.0, 142.0, 2, [0.35, 0.75, 1.0], [0.0, 0.0, 0.15, 0.4, 0.62, 0.84]), (2, 7))),
+    ("crouch_cut", False, cut(CRREADY, "crcut", every(14, (8, 1), (14, 2)), Slash((4.0, -15.0), 52.0, 0.30, 11.0, 24.0, 142.0, 2, 6), (2, 7), 10, CRREADY)),
     ("dash_start", False, film([(0, READY), (2, COIL), (4, DASH, "out")], [0, 1, 2, 3, 4, 5])),
     ("dash_travel", True, [(fxp(DASH, _dash_a, _dash_b,
                                 streak(-66 + 5 * i, 2, -26 + 3 * i, 1.0 + 0.3 * (i % 2)), streak(-52 - 4 * i, 0, -11 - 2 * i, 1.4 - 0.3 * (i % 2))), 1, None) for i in range(4)]),
-    ("dash_end", False, film([(0, DASHEND), (5, replace(DASHEND, blade=-74.0)), (9, replace(RETURN, blade_len=22.0)),
-                              (13, HOME), (14, CLICK), (22, CLICK), (31, REST)],
+    ("dash_end", False, film([(0, P("slash", 5, hilt=False, blade=94.0, blade_len=20.0)), (4, HOLD), (7, HOLD), (8, RETURN), (13, NEARLY), (14, CLICK), (22, CLICK), (31, REST)],
                              every(31, (17, 1), (31, 2)),
                              lambda t, p: fxp(p, *([afterimage(DASH, -12 - 3 * t)] if t < 3 else []),
                                               *([arc((0.0, -20.0), 34 + t * 0.5, -150, -40, 7 - t, 0.6, min(0.9, t * 0.16))] if t < 6 else []),
                                               *([glint(HILT, (6.5, 5.0, 3.0)[t - 14])] if 14 <= t < 17 else [])))),
-    ("far_cut", False, film([(0, READY), (6, SIDEON), (8, COIL), (9, replace(CUT, blade=80.0)),
-                             (11, replace(CUT, blade=156.0), "out"), (15, replace(AFTER, blade=160.0)),
-                             (20, RETURN), (25, HOME), (26, CLICK), (30, CLICK), (34, REST)],
+    ("far_cut", False, film([(0, READY), (6, SIDEON), (8, COIL), (9, replace(CUT, pic=("slash", 3.0))), (11, replace(CUT, pic=("slash", 3.0))), (15, HOLD), (19, HOLD),
+                             (20, RETURN), (25, NEARLY), (26, CLICK), (30, CLICK), (34, REST)],
                             every(34, (6, 2), (15, 1), (25, 2), (28, 1), (34, 2)),
-                            lambda t, p: fxp(p, *([glint(HILT, (3.0, 5.0, 6.0)[t - 6])] if 6 <= t < 9 else []),
-                                             *([arc((4.0, -28.0), 38, 40, (90, 140, 170, 172, 174, 176)[t - 9], 7, 0.9, (0, 0, 0.1, 0.35, 0.6, 0.8)[t - 9])] if 9 <= t < 15 else []),
+                            lambda t, p: fxp(p, *([glint(HILT, (3.0, 5.0, 6.0)[t - 6])] if 6 <= t < 9 else []), *_wave(FAR, t),
                                              *([glint(HILT, (4.0, 2.5)[t - 26])] if 26 <= t < 28 else [])))),
     ("call_blades", False, film([(0, REST), (4, CROSS), (7, CROSS), (10, CALL, "out"), (18, CALL), (23, REST)], every(23, (12, 1), (23, 2)),
                                 lambda t, p: fxp(p, *([glint((-2.0, -59.0), (3.0, 6.0, 8.0, 7.0, 5.0, 4.0, 3.0)[(t - 9) // 1])] if 9 <= t < 16 else [])))),
@@ -542,7 +528,7 @@ MOVES: list[tuple[str, bool, list]] = [
     ("awake_idle", True, loop(AWAKE, 12, 3, GLOW, 7)),
     ("awaken_end", False, film([(0, AWAKE), (6, HURT), (12, FOLD), (19, REST)],
                                every(19, (6, 1), (19, 2)), lambda t, p: fxp(p, *([aura(1 + t, 1.0 - t * 0.12)] if t < 7 else [])))),
-    ("taunt", False, film([(0, REST), (6, replace(CLICK, blade=-70.0, blade_len=5.0, hilt=False)), (13, replace(CLICK, blade=-70.0, blade_len=5.0, hilt=False)),
+    ("taunt", False, film([(0, REST), (6, NEARLY), (13, NEARLY),
                            (14, CLICK), (20, CLICK), (40, CLICK), (48, PROUD),
                            (68, PROUD), (78, REST)], every(78, (13, 2), (18, 1), (78, 3)),
                           lambda t, p: fxp(p, *([glint(HILT, (5.0, 6.0, 4.0, 2.0)[t - 14])] if 14 <= t < 18 else [])))),
@@ -554,23 +540,23 @@ ARMED = {14, 16, 18, *range(24, 30), 44, 45, 46, *range(48, 60), 65, 66, *range(
 
 # more of his school, numbered after the effects (130...)
 MORE: list[tuple[str, bool, list]] = [
-    ("iai_over_cut", False, cut([(0, AFTER), (2, OVER), (3, OVER), (5, CHOP, "out"), (7, CHOP, "out"),
-                                 (17, CHOP)], every(18, (9, 1), (18, 2)),
-                                Slash((6.0, -28.0), 46.0, 0.94, 13.0, 196.0, 42.0, 3, [0.35, 0.75, 1.0], [0.0, 0.0, 0.15, 0.4, 0.62, 0.84]), (3, 8))),
+    ("iai_over_cut", False, film([(0, replace(OVER, pic=("over", 1.0))), (3, replace(OVER, pic=("over", 3.0))), (4, replace(CHOP, pic=("over", 4.0))),
+                                  (5, replace(CHOP, pic=("over", 4.0))), (8, replace(CHOP, pic=("over", 8.0))), (11, CHOP), (12, RETURN), (17, NEARLY)],
+                                 every(18, (9, 1), (18, 2)), lambda t, p: fxp(p, *_wave(OVERCUT, t)), (3, 8))),
     ("iai_deep_hold", True, loop(DEEP, 8, 3, lambda i: [glint(HILT, (2.0, 3.0, 4.0, 3.0)[i % 4])])),
-    ("iai_spin_sheathe", False, film([(0, replace(AFTER, blade=150.0)), (4, replace(PROUD, hilt=False, blade=100.0)),
-                                      (16, replace(PROUD, hilt=False, blade=100.0)), (20, RETURN), (27, HOME), (28, CLICK), (33, CLICK), (40, REST)],
+    ("iai_spin_sheathe", False, film([(0, HOLD), (5, HOLD), (6, replace(RETURN, blade_len=12.0)), (14, replace(RETURN, blade_len=9.0)),
+                                      (15, replace(RETURN, pic=("ready", 2.0), blade_len=8.0)), (27, replace(RETURN, pic=("ready", 2.0), blade_len=2.0)),
+                                      (28, P("ready", 2)), (34, P("ready", 2)), (40, REST)],
                                      every(40, (22, 1), (28, 2), (31, 1), (40, 2)),
-                                     lambda t, p: spin(4, 16, 130.0, -590.0)(t, fxp(p, *([glint(HILT, (6.0, 4.0, 2.0)[t - 28])] if 28 <= t < 31 else []))))),
-    ("far_cut_fall", False, film([(0, READY), (5, OVER), (8, OVER), (9, replace(CUT, blade=120.0)), (11, replace(CHOP, blade=40.0), "out"),
-                                  (16, replace(CHOP, blade=36.0)), (21, RETURN), (26, HOME), (27, CLICK), (30, CLICK), (34, REST)],
-                                 every(34, (6, 2), (15, 1), (27, 2), (29, 1), (34, 2)),
-                                 lambda t, p: fxp(p, *([arc((6.0, -28.0), 38, 190, (120, 70, 45, 43, 41, 40)[t - 9], 7, 0.95, (0, 0, 0.1, 0.35, 0.6, 0.8)[t - 9])] if 9 <= t < 15 else [])))),
-    ("dash_end_kneel", False, film([(0, DASHEND), (1, KNEEL), (8, KNEEL), (13, replace(KNEEL, blade_len=4.0)),
-                                    (14, replace(KNEEL, blade=None, hilt=True)), (21, replace(KNEEL, blade=None, hilt=True)), (31, REST)], every(31, (17, 1), (31, 2)),
+                                     lambda t, p: fxp(p, *([glint((4.0, -31.0), (6.0, 4.0, 2.0)[t - 28])] if 28 <= t < 31 else [])))),
+    ("far_cut_fall", False, film([(0, READY), (4, READY), (5, replace(OVER, pic=("over", 1.0))), (8, replace(OVER, pic=("over", 3.0))), (9, replace(CHOP, pic=("over", 4.0))),
+                                  (13, replace(CHOP, pic=("over", 8.0))), (19, CHOP), (20, RETURN), (26, NEARLY), (27, CLICK), (30, CLICK), (34, REST)],
+                                 every(34, (6, 2), (15, 1), (27, 2), (29, 1), (34, 2)), lambda t, p: fxp(p, *_wave(FARFALL, t)))),
+    ("dash_end_kneel", False, film([(0, P("slash", 5, hilt=False, blade=94.0, blade_len=20.0)), (3, HOLD), (4, replace(KNEEL, hilt=False, blade=HOME, blade_len=9.0)),
+                                    (13, replace(KNEEL, hilt=False, blade=HOME, blade_len=2.0)), (14, KNEEL), (21, KNEEL), (31, REST)], every(31, (17, 1), (31, 2)),
                                    lambda t, p: fxp(p, *([afterimage(DASH, -12 - 3 * t)] if t < 3 else []),
                                                     *([arc((0.0, -16.0), 35 + t * 0.5, -160, -40, 7 - t, 0.5, min(0.9, t * 0.16))] if t < 6 else []),
-                                                    *([glint((0.0, -14.0), (6.5, 5.0, 3.0)[t - 14])] if 14 <= t < 17 else [])))),
+                                                    *([glint((2.0, -17.0), (6.5, 5.0, 3.0)[t - 14])] if 14 <= t < 17 else [])))),
 ]
 
 
