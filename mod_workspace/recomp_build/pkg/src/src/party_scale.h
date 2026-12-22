@@ -31,6 +31,9 @@ struct Worn {
 };
 Worn WornBy(const uint8_t* base, int slot);  // slot 0..5. Game thread.
 
+// Bot tests: shows the player in this slot in another outfit (0..7) on this PC only, -1 = back.
+void TestWear(uint8_t* base, int slot, int outfit);
+
 std::string DescribeForTest();
 
 }  // namespace harmony::party_scale

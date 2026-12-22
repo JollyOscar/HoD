@@ -101,6 +101,17 @@ bool IsBoss(const std::string& name) {
   return harmony::boss_hud::IsBossForm(g_chapter.load(std::memory_order_relaxed), name);
 }
 
+void TestWear(uint8_t* base, int slot, int outfit) {
+  static int own[kMaxPlayers] = {-1, -1, -1, -1, -1, -1};
+  const Worn w = WornBy(base, slot);
+  if (w.outfit < 0) return;
+  if (own[slot] < 0) own[slot] = w.outfit;
+  const uint32_t players = LoadU32(base, kPlayerListPtrAddr);
+  const uint32_t player = ObjectForHandle(base, LoadU32(base, LoadU32(base, players + 20u) + 4u * static_cast<uint32_t>(slot)));
+  base[player + 88u] = 0;
+  base[player + 89u] = static_cast<uint8_t>(outfit < 0 ? own[slot] : outfit & 7);
+}
+
 std::string DescribeForTest() {
   const int mode = harmony::mod_tiers::EffectivePartyBossScaling();
   return fmt::format("mode={} players={} chapter={} mult={:.3f}", mode, PlayersInStage(),

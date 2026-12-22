@@ -3012,7 +3012,12 @@ def sorin_awake_steps(i: int, role: str, args: argparse.Namespace) -> list[dict]
 
     def step(name: str) -> list[dict]:
         return [{"do": "sync", "name": name, "timeout_ms": 120000}, {"do": "log", "text": f"sorin awake step {name}"}]
-    steps += in_stage + step("host_on") + (awaken if role == "host" else [])
+    steps += in_stage
+    if args.sorin_custom:  # both PCs show the guest in every outfit but the host's, for a look at them
+        steps += [{"do": "sync", "name": "looks", "timeout_ms": 120000}]
+        for k in [*(n for n in range(8) if n != args.sorin_outfit), -1]:
+            steps += [{"do": "wear", "slot": 1, "outfit": k}, {"do": "wait", "ms": 1500}]
+    steps += step("host_on") + (awaken if role == "host" else [])
     steps += step("host_off") + ([{"do": "press", "button": "Up+B", "ms": 250}, {"do": "wait", "ms": 2500}] if role == "host" else [])
     steps += step("guest_on") + (awaken if role != "host" else [])
     steps += step("guest_off") + ([{"do": "press", "button": "Up+B", "ms": 250}, {"do": "wait", "ms": 2500}] if role != "host" else [])
