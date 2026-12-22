@@ -362,6 +362,12 @@ struct State {
   std::unordered_set<std::string> shuffle_excluded;  // "custom:<rel_key>" or "builtin:<cue>"
   // Shuffle plays every song once before any repeats: songs played this round (same keys).
   std::unordered_set<std::string> shuffle_played;
+  // Player source (mini player / F6 buttons): 0 custom music/, 1 HoD + DLC soundtrack, 2 both.
+  int music_source = 0;
+  // HoD songs loop inside the game's own player; the jukebox moves on after this many seconds
+  // (0 = keep looping). Only for songs the player picked (not overrides, Lock or a DJ's pick).
+  int builtin_song_sec = 180;
+  SteadyClock::time_point builtin_next_at{};
 
   // Discovered catalogs
   std::vector<CustomTrack> custom_tracks;
@@ -483,6 +489,7 @@ struct State {
   // Early download of the DJ's next song (kMsgNextHint).
   // DJ side: the song queued to play next, its bytes served to guests that ask for them.
   int queued_next_idx = -1;
+  int queued_next_builtin = -1;     // the queued next song is a HoD song (nothing to advertise)
   uint64_t queued_for_gen = 0;      // play_gen the queue was picked for (0 = pick again)
   bool queued_shuffle = false;      // shuffle setting the queue was picked with
   uint64_t pf_serve_hash = 0;
@@ -831,6 +838,8 @@ void SaveConfigLocked(const State& s) {
   out << "custom_volume = " << s.custom_volume << "\n";
   out << "repeat_one = " << (s.repeat_one ? "true" : "false") << "\n";
   out << "shuffle = " << (s.shuffle ? "true" : "false") << "\n";
+  out << "music_source = " << s.music_source << "\n";
+  out << "builtin_song_sec = " << s.builtin_song_sec << "\n";
   out << "mini_player = " << s.mini_player_mode << "\n";
   out << "lobby_sync = " << (s.lobby_sync ? "true" : "false") << "\n";
   out << "lobby_share_custom = " << (s.lobby_share_custom ? "true" : "false") << "\n";
@@ -875,6 +884,12 @@ void LoadConfigLocked(State& s) {
     // it is not carried over: songs now move on unless "Repeat song" is on.
     if (auto v = tbl["repeat_one"].value<bool>()) s.repeat_one = *v;
     if (auto v = tbl["shuffle"].value<bool>()) s.shuffle = *v;
+    if (auto v = tbl["music_source"].value<int64_t>()) {
+      s.music_source = static_cast<int>(std::clamp<int64_t>(*v, 0, 2));
+    }
+    if (auto v = tbl["builtin_song_sec"].value<int64_t>()) {
+      s.builtin_song_sec = static_cast<int>(std::clamp<int64_t>(*v, 0, 900));
+    }
     if (auto v = tbl["mini_player"].value<int64_t>()) {
       s.mini_player_mode = static_cast<int>(std::clamp<int64_t>(*v, 0, 3));
     }
@@ -1842,6 +1857,11 @@ void QueueBuiltinIndexLocked(State& s, int builtin_idx, bool show_toast, bool br
   s.active_source = ActiveSource::kBuiltinTrack;
   s.active_builtin_cue = bt.cue_name;
   s.shuffle_played.insert("builtin:" + bt.cue_name);
+  // The game loops HoD songs itself: move on after a while, like a custom song ending, unless
+  // an override/Lock picked it or it follows the lobby DJ.
+  s.builtin_next_at = (s.next_play_pinned || !shared_sender.empty() || s.builtin_song_sec <= 0)
+                          ? SteadyClock::time_point{}
+                          : SteadyClock::now() + std::chrono::seconds(s.builtin_song_sec);
   s.shared_from_sender = std::string(shared_sender);
   s.pending_builtin_switch_idx = bt.vec_index;
   s.pending_restore_game_music = false;
@@ -1977,34 +1997,45 @@ int PickShuffledBuiltinIndexLocked(State& s, int avoid) {
   return left[dist(s.rng)];
 }
 
-bool PlayShuffledCombinedLocked(State& s, bool show_toast, bool broadcast_to_lobby) {
-  struct Choice {
-    bool is_custom;
-    int idx;
-  };
-  std::vector<Choice> pool;
+struct MusicChoice {
+  bool valid = false;
+  bool is_custom = false;
+  int idx = -1;
+};
+
+bool PlayChoiceLocked(State& s, const MusicChoice& c, bool show_toast, bool broadcast_to_lobby) {
+  if (!c.valid) return false;
+  if (c.is_custom) return PlayCustomIndexLocked(s, c.idx, show_toast, broadcast_to_lobby);
+  if (c.idx < 0 || c.idx >= static_cast<int>(s.builtin_tracks.size())) return false;
+  QueueBuiltinIndexLocked(s, c.idx, show_toast, broadcast_to_lobby);
+  return true;
+}
+
+// Custom + HoD songs in one shuffle pool (every song once per round).
+MusicChoice PickShuffledCombinedLocked(State& s) {
+  std::vector<MusicChoice> pool;
   pool.reserve(s.custom_tracks.size() + s.builtin_tracks.size());
   for (int i = 0; i < static_cast<int>(s.custom_tracks.size()); ++i) {
-    if (IsCustomInShuffleLocked(s, i)) pool.push_back({true, i});
+    if (IsCustomInShuffleLocked(s, i)) pool.push_back({true, true, i});
   }
   for (int i = 0; i < static_cast<int>(s.builtin_tracks.size()); ++i) {
-    if (IsBuiltinInShuffleLocked(s, i)) pool.push_back({false, i});
+    if (IsBuiltinInShuffleLocked(s, i)) pool.push_back({true, false, i});
   }
   if (pool.empty()) {
-    for (int i = 0; i < static_cast<int>(s.custom_tracks.size()); ++i) pool.push_back({true, i});
-    for (int i = 0; i < static_cast<int>(s.builtin_tracks.size()); ++i) pool.push_back({false, i});
+    for (int i = 0; i < static_cast<int>(s.custom_tracks.size()); ++i) pool.push_back({true, true, i});
+    for (int i = 0; i < static_cast<int>(s.builtin_tracks.size()); ++i) pool.push_back({true, false, i});
   }
-  if (pool.empty()) return false;
+  if (pool.empty()) return MusicChoice{};
 
   const int cur_builtin = FindBuiltinByCueLocked(s, s.active_builtin_cue);
-  auto is_current = [&](const Choice& c) {
+  auto is_current = [&](const MusicChoice& c) {
     if (c.is_custom) {
       return s.active_source == ActiveSource::kCustomFile && c.idx == s.active_custom_index;
     }
     return s.active_source == ActiveSource::kBuiltinTrack && c.idx == cur_builtin;
   };
 
-  Choice chosen = pool[0];
+  MusicChoice chosen = pool[0];
   if (pool.size() > 1) {
     std::vector<int> all(pool.size());
     int cur = -1;
@@ -2013,7 +2044,7 @@ bool PlayShuffledCombinedLocked(State& s, bool show_toast, bool broadcast_to_lob
       if (is_current(pool[i])) cur = i;
     }
     const auto left = UnplayedThisRoundLocked(s, all, cur, [&](int i) {
-      const Choice& c = pool[i];
+      const MusicChoice& c = pool[i];
       return c.is_custom ? "custom:" + s.custom_tracks[c.idx].rel_key
                          : "builtin:" + s.builtin_tracks[c.idx].cue_name;
     });
@@ -2022,12 +2053,54 @@ bool PlayShuffledCombinedLocked(State& s, bool show_toast, bool broadcast_to_lob
       chosen = pool[left[dist(s.rng)]];
     }
   }
+  return chosen;
+}
 
-  if (chosen.is_custom) {
-    return PlayCustomIndexLocked(s, chosen.idx, show_toast, broadcast_to_lobby);
+bool PlayShuffledCombinedLocked(State& s, bool show_toast, bool broadcast_to_lobby) {
+  return PlayChoiceLocked(s, PickShuffledCombinedLocked(s), show_toast, broadcast_to_lobby);
+}
+
+enum : int { kSrcCustom = 0, kSrcBuiltin = 1, kSrcBoth = 2 };
+
+// Which songs Play / Next / Prev / Shuffle / auto-next use. A shuffle Play Mode in F6 decides it;
+// otherwise the player's source buttons. Falls back to the other list when the chosen one is empty.
+int EffectiveSourceLocked(const State& s) {
+  int src = s.music_source;
+  if (s.play_mode == PlayMode::kShuffleCustom) src = kSrcCustom;
+  if (s.play_mode == PlayMode::kShuffleBuiltin) src = kSrcBuiltin;
+  if (s.play_mode == PlayMode::kShuffleCombined) src = kSrcBoth;
+  if (src == kSrcCustom && s.custom_tracks.empty()) src = kSrcBuiltin;
+  if (src == kSrcBuiltin && s.builtin_tracks.empty()) src = kSrcCustom;
+  return src;
+}
+
+bool ShuffleOnLocked(const State& s);
+
+// The song after (delta > 0) or before (delta < 0) the current one in the player's source, or a
+// shuffled one. Picks only; nothing plays.
+MusicChoice PickNextLocked(State& s, int delta) {
+  const int src = EffectiveSourceLocked(s);
+  const int nc = static_cast<int>(s.custom_tracks.size());
+  const int nb = static_cast<int>(s.builtin_tracks.size());
+  const bool on_custom = s.active_source == ActiveSource::kCustomFile && s.active_custom_index >= 0;
+  const int cur_b = s.active_source == ActiveSource::kBuiltinTrack ? FindBuiltinByCueLocked(s, s.active_builtin_cue) : -1;
+  const bool shuffle = ShuffleOnLocked(s);
+  auto step = [&](int cur, int n) { return cur >= 0 ? (cur + delta % n + n) % n : (delta >= 0 ? 0 : n - 1); };
+  if (src == kSrcCustom) {
+    if (nc == 0) return MusicChoice{};
+    const int cur = on_custom ? s.active_custom_index : -1;
+    return {true, true, shuffle ? PickShuffledCustomIndexLocked(s, cur) : step(cur, nc)};
   }
-  QueueBuiltinIndexLocked(s, chosen.idx, show_toast, broadcast_to_lobby);
-  return true;
+  if (src == kSrcBuiltin) {
+    if (nb == 0) return MusicChoice{};
+    return {true, false, shuffle ? PickShuffledBuiltinIndexLocked(s, cur_b) : step(cur_b, nb)};
+  }
+  if (nc + nb == 0) return MusicChoice{};
+  if (shuffle) return PickShuffledCombinedLocked(s);
+  // Both, in order: the custom songs, then the HoD songs.
+  const int cur = on_custom ? s.active_custom_index : (cur_b >= 0 ? nc + cur_b : -1);
+  const int pos = step(cur, nc + nb);
+  return pos < nc ? MusicChoice{true, true, pos} : MusicChoice{true, false, pos - nc};
 }
 
 int64_t LookupPeerOneWayMs(const std::vector<harmony::netplay::online::PeerInfo>& peers,
@@ -3757,77 +3830,35 @@ const char* PlayModeLabel(PlayMode m) {
   return "Game Default + Stage/Boss Overrides";
 }
 
-// The song the DJ already picked (and advertised to the lobby) to play after this one, or -1.
-int TakeQueuedNextLocked(State& s) {
-  if (s.queued_for_gen == 0 || s.queued_for_gen != s.play_gen) return -1;
+// The song the DJ already picked (and advertised to the lobby) to play after this one.
+MusicChoice TakeQueuedNextLocked(State& s) {
+  if (s.queued_for_gen == 0 || s.queued_for_gen != s.play_gen) return MusicChoice{};
   const int idx = s.queued_next_idx;
+  const int bidx = s.queued_next_builtin;
   s.queued_for_gen = 0;
   s.queued_next_idx = -1;
+  s.queued_next_builtin = -1;
+  if (bidx >= 0 && bidx < static_cast<int>(s.builtin_tracks.size())) return {true, false, bidx};
   if (idx < 0 || idx >= static_cast<int>(s.custom_tracks.size()) || idx == s.active_custom_index) {
-    return -1;
+    return MusicChoice{};
   }
-  return idx;
+  return {true, true, idx};
 }
 
 void StepTrackLocked(State& s, int delta, bool show_toast) {
-  if (s.play_mode == PlayMode::kShuffleCombined) {
-    if (!PlayShuffledCombinedLocked(s, show_toast, /*broadcast=*/s.lobby_sync) && show_toast) {
+  MusicChoice c = (delta > 0) ? TakeQueuedNextLocked(s) : MusicChoice{};  // what the lobby fetched early
+  if (!c.valid) c = PickNextLocked(s, delta);
+  if (!PlayChoiceLocked(s, c, show_toast, /*broadcast=*/s.lobby_sync)) {
+    if (show_toast) {
       harmony::notice::Post("Jukebox: No tracks available yet (wait for title screen or add music/)",
                             3.0);
     }
     return;
   }
-
-  bool use_custom = false;
-  if (s.play_mode == PlayMode::kShuffleCustom) {
-    use_custom = !s.custom_tracks.empty();
-  } else if (s.play_mode == PlayMode::kShuffleBuiltin) {
-    use_custom = false;
-  } else if (s.active_source == ActiveSource::kCustomFile && !s.custom_tracks.empty()) {
-    use_custom = true;
-  } else if (s.active_source == ActiveSource::kBuiltinTrack && !s.builtin_tracks.empty()) {
-    use_custom = false;
-  } else {
-    use_custom = !s.custom_tracks.empty();
-  }
-
-  if (use_custom && !s.custom_tracks.empty()) {
-    const int n = static_cast<int>(s.custom_tracks.size());
-    int next_idx = 0;
-    const int queued = (delta > 0) ? TakeQueuedNextLocked(s) : -1;
-    if (queued >= 0) {
-      next_idx = queued;  // what the lobby already fetched early
-    } else if (s.play_mode == PlayMode::kShuffleCustom || s.shuffle) {
-      next_idx = PickShuffledCustomIndexLocked(s, s.active_custom_index);
-    } else if (s.active_custom_index >= 0) {
-      next_idx = (s.active_custom_index + delta + n) % n;
-    }
-    if (PlayCustomIndexLocked(s, next_idx, show_toast, /*broadcast=*/s.lobby_sync)) {
-      if (s.play_mode == PlayMode::kLockSelected) {
-        s.locked_spec = "custom:" + s.custom_tracks[next_idx].rel_key;
-        SaveConfigLocked(s);
-      }
-    }
-    return;
-  }
-
-  if (!s.builtin_tracks.empty()) {
-    const int n = static_cast<int>(s.builtin_tracks.size());
-    const int cur = FindBuiltinByCueLocked(s, s.active_builtin_cue);
-    int next_idx = 0;
-    if (s.play_mode == PlayMode::kShuffleBuiltin || s.shuffle) {
-      next_idx = PickShuffledBuiltinIndexLocked(s, cur);
-    } else if (cur >= 0) {
-      next_idx = (cur + delta + n) % n;
-    }
-    QueueBuiltinIndexLocked(s, next_idx, show_toast, /*broadcast=*/s.lobby_sync);
-    if (s.play_mode == PlayMode::kLockSelected) {
-      s.locked_spec = "builtin:" + s.builtin_tracks[next_idx].cue_name;
-      SaveConfigLocked(s);
-    }
-  } else if (show_toast) {
-    harmony::notice::Post("Jukebox: No tracks available yet (wait for title screen or add music/)",
-                          3.0);
+  if (s.play_mode == PlayMode::kLockSelected) {
+    s.locked_spec = c.is_custom ? "custom:" + s.custom_tracks[c.idx].rel_key
+                                : "builtin:" + s.builtin_tracks[c.idx].cue_name;
+    SaveConfigLocked(s);
   }
 }
 
@@ -3875,11 +3906,19 @@ void RefreshNextQueueLocked(State& s) {
       !s.we_are_dj && s.has_sync_lock &&
       (s.last_foreign_hint_at == SteadyClock::time_point{} ||
        now - s.last_foreign_hint_at > std::chrono::seconds(8));
-  const bool can_queue = s.lobby_sync && (s.we_are_dj || owner_listening) &&
-                         s.active_source == ActiveSource::kCustomFile &&
-                         s.ma_sound_loaded && !LoopWantedLocked(s) && s.active_custom_index >= 0 &&
-                         n > 1 && s.play_mode != PlayMode::kShuffleCombined &&
-                         s.play_mode != PlayMode::kShuffleBuiltin;
+  const bool custom_queue = s.lobby_sync && (s.we_are_dj || owner_listening) &&
+                            s.active_source == ActiveSource::kCustomFile &&
+                            s.ma_sound_loaded && !LoopWantedLocked(s) && s.active_custom_index >= 0 &&
+                            (n > 1 || !s.builtin_tracks.empty());
+  // A HoD song we picked (it moves on by itself): queue the next song too, so a custom song
+  // after it is already on the guests' side.
+  const int cur_hod = s.active_source == ActiveSource::kBuiltinTrack
+                          ? FindBuiltinByCueLocked(s, s.active_builtin_cue)
+                          : -1;
+  const bool hod_queue = s.lobby_sync && s.we_are_dj && cur_hod >= 0 && !s.repeat_one &&
+                         s.builtin_next_at != SteadyClock::time_point{} && n > 0;
+  const bool can_queue = custom_queue || hod_queue;
+  const int cur_key = custom_queue ? s.active_custom_index : -2 - cur_hod;  // what the queue follows
   auto clear_serve = [&]() {
     RememberServeLocked(s, s.pf_serve_hash, s.pf_serve_size, std::move(s.pf_serve_bytes));
     s.pf_serve_hash = 0;
@@ -3891,23 +3930,25 @@ void RefreshNextQueueLocked(State& s) {
   if (!can_queue) {
     s.queued_for_gen = 0;
     s.queued_next_idx = -1;
+    s.queued_next_builtin = -1;
     s.queued_after_idx = -1;
     if (s.pf_serve_hash != 0u) clear_serve();
     return;
   }
   if (s.queued_for_gen == s.play_gen && s.queued_shuffle == ShuffleOnLocked(s)) return;
-  if (s.queued_after_idx == s.active_custom_index && s.queued_shuffle == ShuffleOnLocked(s) &&
-      s.queued_next_idx >= 0 && s.pf_serve_hash != 0u) {
+  if (s.queued_after_idx == cur_key && s.queued_shuffle == ShuffleOnLocked(s) &&
+      ((s.queued_next_idx >= 0 && s.pf_serve_hash != 0u) || s.queued_next_builtin >= 0)) {
     s.queued_for_gen = s.play_gen;  // same song re-synced (a guest took over): keep its next song
     return;
   }
   s.queued_for_gen = s.play_gen;
-  s.queued_after_idx = s.active_custom_index;
+  s.queued_after_idx = cur_key;
   s.queued_shuffle = ShuffleOnLocked(s);
-  s.queued_next_idx = s.queued_shuffle ? PickShuffledCustomIndexLocked(s, s.active_custom_index)
-                                       : (s.active_custom_index + 1) % n;
+  const MusicChoice next = PickNextLocked(s, +1);
+  s.queued_next_idx = (next.valid && next.is_custom) ? next.idx : -1;
+  s.queued_next_builtin = (next.valid && !next.is_custom) ? next.idx : -1;
   clear_serve();
-  if (s.queued_next_idx < 0 || s.queued_next_idx == s.active_custom_index) return;
+  if (s.queued_next_idx < 0 || s.queued_next_idx == s.active_custom_index) return;  // HoD songs need no download
   auto& ct = s.custom_tracks[s.queued_next_idx];
   std::vector<uint8_t> data;
   if (!ReadWholeFileCapped(ct.full_path, kMaxSharedFileBytes, &data)) return;  // too big to share
@@ -3969,18 +4010,13 @@ void TogglePlayPauseLocked(State& s, bool show_toast) {
     }
     return;
   }
-  if (s.play_mode == PlayMode::kShuffleCombined) {
-    PlayShuffledCombinedLocked(s, show_toast, /*broadcast=*/s.lobby_sync);
-  } else if (!s.custom_tracks.empty()) {
-    const int idx = ShuffleOnLocked(s) ? PickShuffledCustomIndexLocked(s, -1) : 0;
-    PlayCustomIndexLocked(s, idx, show_toast, /*broadcast=*/s.lobby_sync);
-  } else if (!s.builtin_tracks.empty()) {
-    const int idx = ShuffleOnLocked(s) ? PickShuffledBuiltinIndexLocked(s, -1) : 0;
-    QueueBuiltinIndexLocked(s, idx, show_toast, /*broadcast=*/s.lobby_sync);
-  } else if (show_toast) {
-    harmony::notice::Post("Jukebox: No tracks available yet (wait for title screen or add music/)",
-                          3.0);
+  // Nothing of ours loaded: start the player's source (from the top, or shuffled).
+  if (s.active_source == ActiveSource::kBuiltinTrack) {
+    StepTrackLocked(s, +1, show_toast);
+    return;
   }
+  s.active_custom_index = -1;
+  StepTrackLocked(s, +1, show_toast);
 }
 
 // Prev: more than 3 s into a custom song restarts it (like any music player); otherwise the
@@ -4010,22 +4046,12 @@ void PrevTrackLocked(State& s, bool show_toast) {
 // A custom song reached its end (it only ends when it is not set to repeat).
 void AdvanceAfterSongEndLocked(State& s) {
   const bool toast = ToastsWantedLocked(s);
-  if (s.play_mode == PlayMode::kShuffleCombined) {
-    PlayShuffledCombinedLocked(s, toast, /*broadcast=*/s.lobby_sync);
-    return;
-  }
   if (s.custom_tracks.empty()) {
     SeekCustomLocked(s, 0.0f);  // a shared song with no local list: play it again
     SetCustomPausedLocked(s, false);
     return;
   }
-  const int n = static_cast<int>(s.custom_tracks.size());
-  const int queued = TakeQueuedNextLocked(s);
-  const int next_idx = queued >= 0                ? queued
-                       : ShuffleOnLocked(s)       ? PickShuffledCustomIndexLocked(s, s.active_custom_index)
-                       : (s.active_custom_index >= 0) ? (s.active_custom_index + 1) % n
-                                                      : 0;
-  PlayCustomIndexLocked(s, next_idx, toast, /*broadcast=*/s.lobby_sync);
+  StepTrackLocked(s, +1, toast);  // the queued (early-fetched) song, else the source's next one
 }
 
 // A custom song reached its end on this machine (worker flag, game thread).
@@ -4058,6 +4084,75 @@ void OnCustomSongEndedLocked(State& s) {
     return;
   }
   LoopSyncedSongLocked(s);
+}
+
+constexpr const char* kMusicSourceLabels[] = {"Custom", "HoD + DLC", "Both"};
+
+// Player source buttons: which songs Play / Next / Prev / Shuffle / auto-next use. The song that
+// plays now keeps playing; the next one comes from the new source.
+void SetMusicSourceLocked(State& s, int src, bool show_toast) {
+  src = std::clamp(src, 0, 2);
+  const bool changed = (src != s.music_source);
+  s.music_source = src;
+  // A shuffle Play Mode (F6) follows the buttons too.
+  if (s.play_mode == PlayMode::kShuffleCustom || s.play_mode == PlayMode::kShuffleBuiltin ||
+      s.play_mode == PlayMode::kShuffleCombined) {
+    s.play_mode = src == kSrcCustom ? PlayMode::kShuffleCustom
+                : src == kSrcBuiltin ? PlayMode::kShuffleBuiltin
+                                     : PlayMode::kShuffleCombined;
+  }
+  // Pick (and advertise) the next song again from the new source; the "same song re-synced"
+  // shortcut in RefreshNextQueueLocked must not keep the old pick.
+  s.queued_for_gen = 0;
+  s.queued_after_idx = -1;
+  s.queued_next_idx = -1;
+  s.queued_next_builtin = -1;
+  s.poked_at = SteadyClock::now();
+  SaveConfigLocked(s);
+  if (show_toast) {
+    harmony::notice::Post(std::string("Jukebox: playing from ") + kMusicSourceLabels[src], 2.5);
+  }
+  // A new source changes the song at once (its next song, or a random one with Shuffle).
+  // Pressing the source already lit only starts music when none of it is playing (or resumes it).
+  const bool on_custom = s.active_source == ActiveSource::kCustomFile && s.ma_sound_loaded;
+  const bool on_hod = s.active_source == ActiveSource::kBuiltinTrack;
+  const bool fits = (on_custom && src != kSrcBuiltin) || (on_hod && src != kSrcCustom);
+  if (!changed && fits) {
+    if (on_custom && s.custom_paused) SetCustomPausedLocked(s, false);
+    return;
+  }
+  StepTrackLocked(s, +1, show_toast);
+}
+
+// The three source buttons (lit = chosen).
+bool DrawMusicSourceButtonsLocked(State& s, const char* id_suffix, bool compact) {
+  const int cur = std::clamp(s.music_source, 0, 2);
+  bool clicked = false;
+  for (int i = 0; i < 3; ++i) {
+    if (i > 0) ImGui::SameLine();
+    const bool on = (i == cur);
+    if (on) {
+      ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.18f, 0.52f, 0.28f, 0.90f));
+      ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.24f, 0.65f, 0.36f, 0.95f));
+    }
+    const std::string lbl = std::string(kMusicSourceLabels[i]) + "##src" + std::to_string(i) + id_suffix;
+    if (compact ? ImGui::SmallButton(lbl.c_str()) : ImGui::Button(lbl.c_str())) {
+      SetMusicSourceLocked(s, i, /*show_toast=*/false);
+      clicked = true;
+    }
+    if (on) ImGui::PopStyleColor(2);
+    if (ImGui::IsItemHovered()) {
+      static const char* kTips[] = {
+          "Play, Next, Prev, Shuffle and the next song use only your music/ folder.",
+          "Play, Next, Prev, Shuffle and the next song use only HoD's own soundtrack + DLC songs.\n"
+          "HoD songs loop in the game's player; the jukebox moves on after the time set in\n"
+          "the mini player settings (F6 > Jukebox).",
+          "Your music/ folder and HoD's soundtrack + DLC together (in order: your songs, then\n"
+          "HoD's; with Shuffle, one mixed pool)."};
+      ImGui::SetTooltip("%s", kTips[i]);
+    }
+  }
+  return clicked;
 }
 
 void ToggleShuffleLocked(State& s, bool show_toast) {
@@ -4113,6 +4208,22 @@ bool DrawMiniPlayerSettingsLocked(State& s, const char* id_suffix) {
         "  Numpad 0 show / hide this box, Numpad + mouse to the player.\n"
         "Keys can be changed in harmonyrecomp.toml (bind_music_*). Move or resize it with\n"
         "F6 > HUD > Unlock layout. Only on your screen.");
+  }
+  int mins = s.builtin_song_sec;
+  ImGui::SetNextItemWidth(220.0f);
+  const std::string hod_label = std::string("HoD songs: next song after##hod_sec") + id_suffix;
+  const std::string hod_fmt = mins <= 0 ? std::string("never (loop)")
+                                    : std::to_string(mins / 60) + ":" + (mins % 60 < 10 ? "0" : "") +
+                                          std::to_string(mins % 60);
+  if (ImGui::SliderInt(hod_label.c_str(), &mins, 0, 600, hod_fmt.c_str())) {
+    s.builtin_song_sec = mins <= 0 ? 0 : std::max(mins / 15 * 15, 30);
+    SaveConfigLocked(s);
+    changed = true;
+  }
+  if (ImGui::IsItemHovered()) {
+    ImGui::SetTooltip("HoD's own songs loop inside the game's player and never end by themselves.\n"
+                      "The jukebox moves on to the next song after this long (0 = keep looping).\n"
+                      "Songs picked by a Stage/Boss override or Lock Selected always loop.");
   }
   return changed;
 }
@@ -4296,7 +4407,7 @@ std::string DescribeForTest() {
   return fmt::format(
       "src={} title={} playing={} paused={} pos={:.2f} len={:.2f} idx={} shared={} from={} "
       "sync={} dj={} lock={} drift_ms={} room={} dl={} dl_chunks={}/{} tracks={} repeat={} shuffle={} "
-      "next={} pf={} pf_chunks={}/{} bg={}",
+      "next={} pf={} pf_chunks={}/{} bg={} music_src={} next_hod={}",
       src, title.empty() ? "-" : title, s.custom_playing ? 1 : 0, s.custom_paused ? 1 : 0,
       CurrentCustomPosSecLocked(s), s.cached_length_sec, s.active_custom_index,
       s.active_custom_is_shared_cache ? 1 : 0, s.shared_from_sender.empty() ? "-" : s.shared_from_sender,
@@ -4304,7 +4415,7 @@ std::string DescribeForTest() {
       s.active_room_code.empty() ? "-" : s.active_room_code, s.dl.active ? 1 : 0, s.dl.chunks_received,
       s.dl.num_chunks, s.custom_tracks.size(), s.repeat_one ? 1 : 0, ShuffleOnLocked(s) ? 1 : 0,
       s.pf_serve_hash != 0u ? s.queued_next_idx : -1, s.pf.active ? 1 : 0, s.pf.chunks_received,
-      s.pf.num_chunks, s.bg.size());
+      s.pf.num_chunks, s.bg.size(), s.music_source, s.queued_next_builtin);
 }
 
 std::string TestCommand(const std::string& op, float arg) {
@@ -4324,6 +4435,8 @@ std::string TestCommand(const std::string& op, float arg) {
     SeekCustomLocked(s, arg);
   } else if (op == "shuffle") {
     ToggleShuffleLocked(s, false);
+  } else if (op == "source") {
+    SetMusicSourceLocked(s, static_cast<int>(arg), false);
   } else if (op == "repeat") {
     ToggleRepeatLocked(s, false);
   } else if (op == "volume") {
@@ -4350,7 +4463,7 @@ constexpr const char* kMiniPlayerId = "##hrmod_music_player";
 constexpr float kMiniPopUpSec = 4.0f;
 constexpr float kMiniFadeSec = 0.6f;
 
-enum class MiniAction { kNone, kPrev, kPlayPause, kNext, kShuffle, kRepeat, kVolume, kSeek, kGameMusic };
+enum class MiniAction { kNone, kPrev, kPlayPause, kNext, kShuffle, kRepeat, kVolume, kSeek, kGameMusic, kSource };
 
 struct MiniSnapshot {
   std::string title;
@@ -4365,6 +4478,7 @@ struct MiniSnapshot {
   bool shuffle = false;
   bool repeat = false;
   bool pinned = false;
+  int source = 0;
   std::string sync;  // lobby sync line
   int mode = 2;
   float since_poke = 1e9f;
@@ -4384,6 +4498,7 @@ MiniSnapshot TakeMiniSnapshotLocked(State& s) {
   m.shuffle = ShuffleOnLocked(s);
   m.repeat = s.repeat_one;
   m.pinned = s.active_is_pinned;
+  m.source = std::clamp(s.music_source, 0, 2);
   if (s.poked_at != SteadyClock::time_point{}) {
     m.since_poke = std::chrono::duration<float>(SteadyClock::now() - s.poked_at).count();
   }
@@ -4401,7 +4516,12 @@ MiniSnapshot TakeMiniSnapshotLocked(State& s) {
     m.jukebox_on = true;
     const int bi = FindBuiltinByCueLocked(s, s.active_builtin_cue);
     m.title = (bi >= 0) ? s.builtin_tracks[bi].display_label : s.active_builtin_cue;
-    m.sub = "HoD soundtrack (loops in the game's player)";
+    if (s.builtin_next_at != SteadyClock::time_point{} && !s.repeat_one) {
+      const float left = std::chrono::duration<float>(s.builtin_next_at - SteadyClock::now()).count();
+      m.sub = "HoD soundtrack (next song in " + FormatTimeSec(std::max(left, 0.0f)) + ")";
+    } else {
+      m.sub = "HoD soundtrack (loops in the game's player)";
+    }
     m.title_col = ImVec4(0.98f, 0.84f, 0.42f, 1.0f);
   } else {
     m.title = s.game_native_now_playing.empty() ? std::string("Game music")
@@ -4539,6 +4659,26 @@ void DrawMiniPlayer(ImGuiIO& io) {
       if (ImGui::SmallButton(m.repeat ? "Repeat: on##mini" : "Repeat: off##mini")) {
         action = MiniAction::kRepeat;
       }
+      // Source: which songs the buttons above play.
+      for (int i = 0; i < 3; ++i) {
+        if (i > 0) ImGui::SameLine();
+        const bool on_src = (i == m.source);
+        if (on_src) {
+          ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.18f, 0.52f, 0.28f, 0.90f));
+          ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.24f, 0.65f, 0.36f, 0.95f));
+        }
+        const std::string lbl = std::string(kMusicSourceLabels[i]) + "##mini_src" + std::to_string(i);
+        if (ImGui::SmallButton(lbl.c_str())) {
+          action = MiniAction::kSource;
+          action_value = static_cast<float>(i);
+        }
+        if (on_src) ImGui::PopStyleColor(2);
+        if (ImGui::IsItemHovered()) {
+          ImGui::SetTooltip(i == 0   ? "Play only your music/ folder."
+                            : i == 1 ? "Play only HoD's soundtrack + DLC songs."
+                                     : "Play your music/ folder and HoD's soundtrack together.");
+        }
+      }
       int vol = m.volume;
       ImGui::SetNextItemWidth(width * 0.62f);
       if (ImGui::SliderInt("##mini_vol", &vol, 0, 100, "Volume %d%%")) {
@@ -4563,6 +4703,7 @@ void DrawMiniPlayer(ImGuiIO& io) {
     case MiniAction::kPlayPause: TogglePlayPauseLocked(s, false); break;
     case MiniAction::kNext: StepTrackLocked(s, +1, false); break;
     case MiniAction::kShuffle: ToggleShuffleLocked(s, false); break;
+    case MiniAction::kSource: SetMusicSourceLocked(s, static_cast<int>(action_value), false); break;
     case MiniAction::kRepeat: ToggleRepeatLocked(s, false); break;
     case MiniAction::kVolume: SetVolumeLocked(s, static_cast<int>(action_value)); break;
     case MiniAction::kSeek: SeekCustomLocked(s, action_value); break;
@@ -4987,6 +5128,9 @@ void JukeboxTab::Draw() {
                       "Off: the next song starts (random with Shuffle). Numpad 9.\n"
                       "Songs from a Stage/Boss override or Lock Selected always repeat.");
   }
+  ImGui::TextUnformatted("Play from:");
+  ImGui::SameLine();
+  DrawMusicSourceButtonsLocked(s, "_tab", /*compact=*/false);
   DrawMiniPlayerSettingsLocked(s, "_tab");
 
   ImGui::Separator();
@@ -5522,6 +5666,18 @@ REX_HOOK_RAW(sub_825994D0) {
       if (s.ma_sound_loaded && s.custom_playing && !s.custom_paused && s.worker_track_ended) {
         s.worker_track_ended = false;
         harmony::jukebox::OnCustomSongEndedLocked(s);
+      }
+      // 1b. HoD songs loop in the game's player: after builtin_song_sec, the next song.
+      if (s.active_source == harmony::jukebox::ActiveSource::kBuiltinTrack &&
+          s.builtin_next_at != harmony::jukebox::SteadyClock::time_point{} &&
+          harmony::jukebox::SteadyClock::now() >= s.builtin_next_at) {
+        if (s.repeat_one || (s.lobby_sync && !s.we_are_dj)) {
+          s.builtin_next_at = harmony::jukebox::SteadyClock::now() + std::chrono::seconds(
+                                                                       std::max(s.builtin_song_sec, 30));
+        } else {
+          s.builtin_next_at = {};
+          harmony::jukebox::StepTrackLocked(s, +1, harmony::jukebox::ToastsWantedLocked(s));
+        }
       }
 
       // 2. Context transition detection & override policy.
