@@ -64,12 +64,30 @@ inline int RandomChapter(uint32_t r, int last_ch, int start_ch, int end_ch) {
 
 // ---- Loot escalation ----
 // A run starts on the start tier (the run's Difficulty pick); the stage difficulty (and with it
-// the boss chest and drop tables) steps up one tier every kLootStepWaves waves, up to Legend:
-// a Normal run goes Normal, Hard, Hard+, Legend; a Hard+ run goes Hard+, Legend. tier: 0 Normal,
-// 1 Hard, 2 Hard+, 3 Legend (Boss Rush's tier_mode).
-constexpr int kLootStepWaves = 3;
+// the boss chest and drop tables) steps up one tier only once the wave curve has made the bosses
+// as strong (HP) as that tier's regular ones, up to Legend (Frank, 2026-12-22; it was every 3
+// waves, long before the bosses caught up). Each tier is about x2 boss HP over the one below
+// (Hard+ and Legend exactly; Normal -> Hard is x2 for Ch5..11 and x2.25..2.75 for Ch1..4, but the
+// waves are the same for every chapter), so a step comes at every doubling of HpMult:
+//   Normal run: Hard from wave 9, Hard+ from 16, Legend from 23
+//   Hard run:   Hard+ from wave 9, Legend from 16
+//   Hard+ run:  Legend from wave 9
+// So from Ch5 on a boss is never scaled below its loaded stage's own HP. Death (Ch5) needs that: until he
+// awakens his hit handler (sub_822BB528) allows 666 damage in total, counted from a copy of his unscaled
+// full HP (+64192); scaled below it, his first hit put him at that full HP - 666 (wave 10: 21723/6599).
+// tier: 0 Normal, 1 Hard, 2 Hard+, 3 Legend (Boss Rush's tier_mode).
+constexpr float kLootStepHp = 2.0f;
 inline int LootTier(int wave, int start_tier = 0) {
-  return std::clamp(std::clamp(start_tier, 0, 3) + (std::max(wave, 1) - 1) / kLootStepWaves, 0, 3);
+  int tier = std::clamp(start_tier, 0, 3);
+  const float hp = HpMult(wave);
+  for (float need = kLootStepHp; tier < 3 && hp >= need; need *= kLootStepHp) ++tier;
+  return tier;
+}
+// The first wave whose loot is `steps` tiers above the start tier (for the F6 text).
+inline int LootStepWave(int steps) {
+  int wave = 1;
+  while (wave < kMaxWave && LootTier(wave) < std::clamp(steps, 0, 3)) ++wave;
+  return wave;
 }
 
 // What a tier already does to a chapter's boss over Normal, so the wave curve can take it back

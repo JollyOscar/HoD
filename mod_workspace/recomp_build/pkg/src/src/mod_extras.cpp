@@ -64,6 +64,7 @@
 #include "notice.h"
 #include "enemy_speed.h"
 #include "boss_hud.h"
+#include "crush_scale.h"
 #include "endless.h"
 #include "endless_core.h"
 #include "damage_meter.h"
@@ -73,6 +74,8 @@
 #include "map_ping.h"
 #include "teammates.h"
 #include "sorin_moves.h"
+#include "card_icons.h"
+#include "cards.h"
 #include "party_scale.h"
 #include "run_stats.h"
 #include "stage_flow.h"
@@ -233,6 +236,8 @@ enum ExtrasPktType : uint8_t {
   kPktRunStats = 8,     // run_stats.cpp (stage results)
   kPktMapPing = 9,      // map_ping.cpp
   kPktTeammatePos = 10, // teammates.cpp (locator arrows)
+                        // 11 = sorin_moves.h kPktSorin
+  kPktCardPickup = 12,  // cards.cpp (a teammate's card bubble)
 };
 
 #pragma pack(push, 1)
@@ -2138,6 +2143,10 @@ void OnNetPacket(uint32_t from_vip, uint16_t /*from_port*/, const uint8_t* data,
     harmony::sorin_moves::OnNetPacket(from_vip, data, len);
     return;
   }
+  if (type == kPktCardPickup) {
+    harmony::cards::OnNetPacket(from_vip, data, len);
+    return;
+  }
   if (type == kPktRunStats) {
     harmony::run_stats::OnNetPacket(from_vip, data, len);
     return;
@@ -2645,6 +2654,8 @@ class ExtrasHudDialog final : public rex::ui::ImGuiDialog {
     harmony::teammates::Draw(io);
     harmony::map_ping::Draw(io);
     harmony::level_up::Draw(io);
+    harmony::card_icons::Draw(io);
+    harmony::cards::Draw(io);
     harmony::jukebox::DrawMiniPlayer(io);
   }
 };
@@ -2863,6 +2874,7 @@ void Init(const std::filesystem::path& user_data_root,
   LoadLootCatalogLocked(E());
   E().initialized = true;
   harmony::pity::Init(user_data_root);
+  harmony::cards::Init(user_data_root);
 }
 
 void LogStatus() {
@@ -3349,6 +3361,7 @@ void OnLocalPlayerTick(PPCContext& ctx, uint8_t* base, uint32_t game_player, uin
   const uint32_t opd_cur = opd_cur_p ? rex::memory::load_and_swap<uint32_t>(opd_cur_p) : 0u;
   const uint32_t opd_skl = opd_skl_p ? rex::memory::load_and_swap<uint32_t>(opd_skl_p) : 0u;
   const bool in_skl = (opd_cur != 0u && opd_skl != 0u && opd_cur == opd_skl);
+  harmony::cards::OnLocalPlayerTick(ctx, base, game_player, dt, in_skl);
   if (auto* gp_pos = mem->TranslateVirtual<const uint8_t*>(game_player + 2260u)) {
     harmony::map_ping::SetLocalState(LoadGuestFloat(gp_pos + 0u), LoadGuestFloat(gp_pos + 4u), in_skl);
     harmony::teammates::SetLocalState(LoadGuestFloat(gp_pos + 0u), LoadGuestFloat(gp_pos + 4u), in_skl);
@@ -4197,6 +4210,7 @@ void OnMainLoopTick(PPCContext& ctx, uint8_t* base) {
       // settled. The wave launches on the run's loot tier, so scale for that until it is flagged.
       const int tier = (live && !stage_loaded) ? std::clamp(r.tier_mode, 0, 3) : stage_tier;
       harmony::endless::SetScaling(live ? std::max(1, r.wave) : 0, stage_ch, tier, r.endless_start_tier);
+      harmony::crush_scale::SetStage(stage_ch, tier, live ? std::max(1, r.wave) : 0, r.endless_start_tier);
     }
 
     // Endless over: the summary HUD clears itself after kEndlessOverHudTime (the host tells the
@@ -4263,6 +4277,7 @@ void OnMainLoopTick(PPCContext& ctx, uint8_t* base) {
     harmony::stage_flow::RequestAdvanceToChapter(advance_ch, advance_hard);
   }
   harmony::endless::Tick();
+  harmony::cards::OnMainLoopTick();
 }
 
 // ---- Stage Lifecycle Events (called from stage_flow.cpp) -----------------------
@@ -4287,6 +4302,7 @@ void RequestBossDownRevive() {
 }
 
 void OnStageLifecycleEvent(int event_type, int chapter, bool /*is_hard*/, int end_reason) {
+  harmony::cards::OnStageChange(event_type == 2 || event_type == 3);
   std::string toast;
   {
     std::lock_guard lock(E().mutex);
@@ -6155,13 +6171,14 @@ void BossRushTab::Draw() {
               "always lands in the boss room. Wave 1 plays like the regular game on the Difficulty picked\n"
               "above (enemies and loot). Every boss beaten is a wave: enemies get HP x%.2f and damage\n"
               "x%.2f per wave on top of that, compounding (wave 12: HP x%.2f), and speed +%.0f%% per wave\n"
-              "(at most x%.2f). Loot climbs one tier every %d waves (Normal, Hard, Hard+, Legend; up to the\n"
-              "highest tier you have unlocked). A step only upgrades the loot: the enemies keep following\n"
-              "the wave curve.\n"
+              "(at most x%.2f). Loot climbs a tier (Normal, Hard, Hard+, Legend; up to the highest one you\n"
+              "have unlocked) once boss HP has caught up with that tier: at waves %d, %d and %d until it is\n"
+              "Legend. A step only upgrades the loot: the enemies keep following the wave curve.\n"
               "When the run ends, a scoreboard sums up each player's whole run.",
               1.0f + harmony::endless::core::kHpPerWave, 1.0f + harmony::endless::core::kAtkPerWave,
               harmony::endless::core::HpMult(12), harmony::endless::core::kSpeedPerWave * 100.0f,
-              harmony::endless::core::kSpeedCap, harmony::endless::core::kLootStepWaves);
+              harmony::endless::core::kSpeedCap, harmony::endless::core::LootStepWave(1),
+              harmony::endless::core::LootStepWave(2), harmony::endless::core::LootStepWave(3));
         }
         if (dirty) SaveExtrasConfigLocked(E());
 

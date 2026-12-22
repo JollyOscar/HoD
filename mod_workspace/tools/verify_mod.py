@@ -593,6 +593,13 @@ def verify_sorin():
           f"rarest item {lowest[0]} {lowest[1][0] / 10:.1f}% at its best chest).")
 
 
+def verify_card_jingles():
+    """The three pickup jingles are installed. The card icons are drawn by the exe (src/asset_patch.cpp)."""
+    for kind in ("blue", "green", "gold"):
+        assert (GAME_BASE / "hrmod" / f"card_pickup_{kind}.wav").is_file(), f"no {kind} card jingle"
+    print("[OK] Enemy card pickup jingles")
+
+
 def verify_enemies():
     pairs = [(VB_BASE / "enemy" / "EnemyParam.dat", GAME_BASE / "enemy" / "EnemyParam.dat")]
     for p in sorted(VB_DLC.rglob("EnemyParam*.dat")):
@@ -732,6 +739,7 @@ if __name__ == "__main__":
         verify_characters_vanilla()
     verify_stages()
     verify_sorin()
+    verify_card_jingles()
     verify_enemies()
     verify_rando()
     if TARGET == "stable":

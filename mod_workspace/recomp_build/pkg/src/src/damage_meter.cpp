@@ -4,6 +4,7 @@
 
 #include "damage_meter.h"
 #include "balance_probe.h"
+#include "crush_scale.h"
 #include "sorin_moves.h"
 #include "ui_layout.h"
 
@@ -754,6 +755,7 @@ HRMOD_ENEMY_HIT_HOOK(sub_824F97A8, false)
 // Called by the hit handlers above; records who is behind the attack on the enemy being hit.
 REX_HOOK_RAW(sub_8245F3C8) {
   const uint32_t enemy = dm::t_hit_enemy;
+  harmony::crush_scale::OnAttack(base, enemy, ctx.r4.u32);
   if (enemy != 0 && dm::Wanted()) {
     const dm::Attackers a = dm::ResolveAttack(base, ctx.r4.u32);
     const uint32_t me = dm::S().local_player.load(std::memory_order_relaxed);

@@ -19,6 +19,8 @@
 *.ogg
 *.flac
 *.wav
+# our own sounds, made by mod_workspace/tools/gen_card_pickup.py
+!/mod_workspace/mod_assets/card_pickup_*.wav
 __pycache__/
 *.pyc
 

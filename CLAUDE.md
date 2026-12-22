@@ -105,7 +105,7 @@ PowerShell session. First full build (extract, codegen, compile; 10-30 min, ~10 
 - `stage_flow.{h,cpp}` — mid-stage restart, return to lobby, post-boss quick farm (F5). Port **47661**.
 - `endless.{h,cpp}` + `endless_core.h` — Endless mode (random boss of the Boss Rush route each wave, always auto-warped in; each boss
   = a wave: enemy HP x1.10, damage x1.05 per wave compounding, speed +2%/wave, cap x1.30, on top of the run's start tier = the Boss Rush
-  Difficulty pick (wave 1 = that tier's regular game); loot tier climbs one step every 3 waves from the start tier up to Legend, with the
+  Difficulty pick (wave 1 = that tier's regular game); loot tier climbs one step each time the wave curve doubles boss HP (waves 9, 16, 23: `LootTier`), from the start tier up to Legend, with the
   loaded tier's boss HP/ATK/speed boost over the start tier divided back out, datamine Normal->Hard boss mults per chapter). Wave rides in
   the Boss Rush state packet (extras type 4, former `reserved` field; start tier = byte appended at the end, v3.1.1), each client
   rescales its own enemy copies (HP +152/+156 in the `sub_825BEF78` loop, damage in the TakeDamage hook `sub_8244BF10`).
@@ -116,6 +116,19 @@ PowerShell session. First full build (extract, codegen, compile; 10-30 min, ~10 
   player: Ch1 Gergoth 1200 -> 1680 with 2 players, 2160 with 3). Players = filled slots of the game's 6-slot player list (same on every client); bosses = boss_hud's form list.
   Rides the Endless HP tracking (`endless::OnEnemyUpdate(..., extra)`). Offline test `tools/tests/party_scale_core_test.cpp`; bot
   scenario `party_scale` (`--bots 3` also logs the game's own 3-player scaling).
+- `cards.{h,cpp}` + `cards_core.h` — enemy cards: Legend only (`ActiveHardTierLevel() == 2`, so Endless follows its loot tier), 1% per kill,
+  one per compendium enemy, rolled by each client for itself in the kill count hook `sub_82247990`; collection in `user_data/mod_cards.toml`
+  (local). Gold (boss) = +1 Luck, green (Ch10/11 mini boss) = +1.25% MP regen, both only for the player's own character. Pickup uses the game's
+  item bubble; teammates see it through extras type 12 (display only). `card_icons.{h,cpp}` draws the cards in the Monster Compendium,
+  `card_sound.{h,cpp}` plays the three jingles (`mod_assets/card_pickup_*.wav`, made by `tools/gen_card_pickup.py`). Offline test `tools/tests/cards_core_test.cpp`.
+- `asset_patch.{h,cpp}` — changes to the game's own picture files, made in memory as the game reads them (file hooks in `mod_tiers.cpp`), so the build
+  needs none of them and no game art is shipped. The bubble's card icons go into empty cells 253..255 of `gimmick/icon/icon00_weapon.dds`
+  (`icon_sheet_core.h`, art in `card_icon_art.h`; a cell in use is left alone and the item's normal icon shows). A new icon = one more entry in `Icons()`.
+  Offline test `tools/tests/icon_sheet_core_test.cpp`. Never read such files from `vanilla_backup/`: the release PC's copy has only the tables the build patches.
+- `crush_scale.{h,cpp}` + `crush_scale_core.h` — dual crushes keep up with Hard+, Legend and Endless (host-synced): each crush hit is worked
+  out against the enemy's DEF on the reference difficulty (Hard; Normal for an Endless run started on Normal), then multiplied by how much more
+  HP it has. Damage formula hook `sub_82227B70`; the attack is recognised in damage_meter's `sub_8245F3C8` hook. Normal and Hard untouched.
+  Offline test `tools/tests/crush_scale_core_test.cpp`; bot scenario `dual_crush --difficulty legend` or `--crush-wave N`.
 - `run_stats.{h,cpp}` — stage results + `user_data/hrmod/run_stats.tsv` (one line per stage, damage dealt from the meter included).
   Each client measures only its own player (damage taken = HP lost around ModifyHP `sub_8244E268` via the character's GetHP
   vtable +660; deaths = Skeleton OPD rising edge; heals = slot-14 consumable count drop in `sub_8245B100`; boss time = the damage
@@ -226,7 +239,7 @@ python mod_workspace\tools\bot_test.py run boss_chest --boss-offset 1500   # bos
 python mod_workspace\tools\bot_test.py run stage_flow --bots 3   # F5 mid-stage restart + return to lobby with the party
 python mod_workspace\tools\bot_test.py run hard_plus --tier 2   # host-only tier pick; every bot loads the tier's stage file
 python mod_workspace\tools\bot_test.py run boss_rush --rush-tier 1
-python mod_workspace\tools\bot_test.py run endless --room endless   # Ch1 from wave 3: boss HP on the 1.1x curve, wave 4 on Hard (loot step), scoreboard
+python mod_workspace\tools\bot_test.py run endless --room endless   # Ch1 from wave 8: boss HP on the 1.1x curve, wave 9 on Hard (loot step), scoreboard
 python mod_workspace\tools\bot_test.py run endless_over --room endless   # end of a Legend run in co-op: ENDLESS OVER HUD + scoreboard card gone after 10 s, host's Expansion tier back to its pre-run value
 python mod_workspace\tools\bot_test.py run chest_colours --difficulty legend   # blue = Water of Life, brown = its vanilla list
 python mod_workspace\tools\bot_test.py run results_card   # God Mode off: hits, guest deaths, boss kill; MVP card + run_stats.tsv carry the party

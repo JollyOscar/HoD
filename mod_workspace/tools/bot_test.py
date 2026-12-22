@@ -1332,17 +1332,17 @@ def boss_rush_check(logs: dict[str, str], args: argparse.Namespace) -> list[tupl
 
 
 def endless_steps(i: int, role: str, args: argparse.Namespace) -> list[dict]:
-    """Endless on a one-chapter route (Ch1), started at wave 3 (the last Normal-loot wave): every
-    bot logs the boss's HP (1680 x 1.1^2), the party kills it (a cheat drops each copy to 100 HP
-    after both hit it) and opens the boss chest; auto-advance relaunches Ch1 as wave 4 on Hard (the
+    """Endless on a one-chapter route (Ch1), started at wave 8 (the last Normal-loot wave): every
+    bot logs the boss's HP (1680 x 1.1^7), the party kills it (a cheat drops each copy to 100 HP
+    after both hit it) and opens the boss chest; auto-advance relaunches Ch1 as wave 9 on Hard (the
     first loot step), where every bot checks the stage loaded on Hard, the boss's HP still follows
-    the curve (1680 x 1.1^3: Hard's own x2.75 taken back out) and the enemy clock (x1.06). Then the
+    the curve (1680 x 1.1^8: Hard's own x2.75 taken back out) and the enemy clock (x1.16). Then the
     host ends the run and every bot logs the scoreboard. --endless-tier S starts the run on tier S
-    (wave 1..3 = the regular game on S, wave 4 = loot S+1 with the boss still on S x the curve)."""
+    (wave 1..8 = loot S, wave 9 = loot S+1 with the boss still on S x the curve)."""
     steps = into_room(role, args.bots)
     if role == "host":
         steps += [{"do": "wait", "ms": 2000},
-                  {"do": "boss_rush", "start": 1, "end": 1, "tier": args.endless_tier, "endless": True, "wave": 3}]
+                  {"do": "boss_rush", "start": 1, "end": 1, "tier": args.endless_tier, "endless": True, "wave": 8}]
     dx = -10 if role == "host" else 10
     steps += [{"do": "wait_for", "state": "chapter", "n": 1, "timeout_ms": 360000},
               {"do": "wait_for", "state": "player", "timeout_ms": 120000},
@@ -1405,13 +1405,13 @@ TIER_SPEED = (1.0, 1.0, 1.15, 1.30)
 
 def endless_want(start: int) -> dict[str, tuple]:
     """label -> (wave, loot tier, stage difficulty, Endless HP multiplier on top of the stage, boss HP).
-    Wave 3 is the start tier's own stage on the 1.1^2 curve; wave 4 steps the loot (and the stage) up a
-    tier, and Endless takes that tier's extra boss HP back out so the boss stays at start x 1.1^3."""
+    Wave 8 is the start tier's own stage on the 1.1^7 curve; wave 9 steps the loot (and the stage) up a
+    tier, and Endless takes that tier's extra boss HP back out so the boss stays at start x 1.1^8."""
     nxt = min(3, start + 1)
     diff = lambda t: "Hard" if t else "Normal"
-    return {"first": (3, start, diff(start), 1.21, GERGOTH_NORMAL_HP * CH1_TIER_HP[start] * 1.21),
-            "second": (4, nxt, diff(nxt), 1.331 * CH1_TIER_HP[start] / CH1_TIER_HP[nxt],
-                       GERGOTH_NORMAL_HP * CH1_TIER_HP[start] * 1.331)}
+    return {"first": (8, start, diff(start), 1.1 ** 7, GERGOTH_NORMAL_HP * CH1_TIER_HP[start] * 1.1 ** 7),
+            "second": (9, nxt, diff(nxt), 1.1 ** 8 * CH1_TIER_HP[start] / CH1_TIER_HP[nxt],
+                       GERGOTH_NORMAL_HP * CH1_TIER_HP[start] * 1.1 ** 8)}
 
 
 def endless_check(logs: dict[str, str], args: argparse.Namespace) -> list[tuple[bool, str]]:
@@ -1436,18 +1436,18 @@ def endless_check(logs: dict[str, str], args: argparse.Namespace) -> list[tuple[
             results.append((ok, f"{name}: {label} Gergoth HP {got[0] if got else '?'}/{got[1] if got else '?'}; "
                                 f"want full at {boss_hp:.0f}"))
         c = ENDLESS_CLOCK.search(text)
-        want_clock = 1.06 * TIER_SPEED[args.endless_tier]
+        want_clock = 1.16 * TIER_SPEED[args.endless_tier]
         ok = bool(c) and int(c.group(1)) > 0 and abs(float(c.group(2)) - want_clock) < 0.005 and abs(float(c.group(4)) - 1.0) < 0.001
-        results.append((ok, f"{name}: wave 4 enemy clock {c.group(0)[len('[test] enemy_clock second: '):] if c else 'missing'}"
+        results.append((ok, f"{name}: wave 9 enemy clock {c.group(0)[len('[test] enemy_clock second: '):] if c else 'missing'}"
                             f"; want enemies x{want_clock:.3f}, everything else x1.000"))
         over = ENDLESS_OVER.search(text)
         if not over:
             results.append((False, f"{name}: no 'Endless run over' line"))
             continue
-        ok = int(over.group(2)) == 4
+        ok = int(over.group(2)) == 9
         if role == "host":
             ok = ok and over.group(1) == "stopped by the host"
-        results.append((ok, f"{name}: run over ({over.group(1)}) at wave {over.group(2)}; want wave 4"))
+        results.append((ok, f"{name}: run over ({over.group(1)}) at wave {over.group(2)}; want wave 9"))
         rows = ENDLESS_ROW.findall(over.group(4))
         results.append((len(rows) == args.bots, f"{name}: scoreboard rows {[r[0] for r in rows]}; want {args.bots}"))
         views[name] = {r[0]: int(r[2]) for r in rows}
@@ -1456,8 +1456,8 @@ def endless_check(logs: dict[str, str], args: argparse.Namespace) -> list[tuple[
             own[name] = (me[0][0], int(me[0][2]))
             results.append((int(me[0][2]) > 0, f"{name}: own boss damage over the run {me[0][2]}; want > 0"))
         if role == "host":
-            mid = "[mod] Endless: wave 3 cleared" in text
-            results.append((mid, f"{name}: {'logged' if mid else 'no'} 'wave 3 cleared'"))
+            mid = "[mod] Endless: wave 8 cleared" in text
+            results.append((mid, f"{name}: {'logged' if mid else 'no'} 'wave 8 cleared'"))
     truth = {p: d for p, d in own.values()}
     for name, rows in views.items():
         for pname, dmg in rows.items():
@@ -1787,6 +1787,73 @@ def party_scale_check(logs: dict[str, str], args: argparse.Namespace) -> list[tu
         maxes[name] = mx
     results.append((len(set(maxes.values())) == 1 and len(maxes) == n,
                     f"boss max HP per bot {maxes}; want the same on all {n}"))
+    return results
+
+
+CRUSH_TIER = {"normal": 0, "hard": 1, "hardplus": 2, "legend": 3}
+
+
+def dual_crush_steps(i: int, role: str, args: argparse.Namespace) -> list[dict]:
+    """Dual crushes keep up with the difficulty: the party goes to --chapter's boss on --difficulty (or
+    into an Endless run on that chapter at --crush-wave, started on --endless-tier), both bots stand
+    next to it, the guest presses RT (standby; the prompt needs about a second beside a partner) and the host joins a second later. Test builds log every
+    crush hit (crush_scale.cpp)."""
+    ch, tier = args.chapter, CRUSH_TIER[args.difficulty]
+    steps = into_room(role, args.bots)
+    if role == "host":
+        if args.crush_wave:
+            steps += [{"do": "wait", "ms": 2000},
+                      {"do": "boss_rush", "start": ch, "end": ch, "tier": args.endless_tier,
+                       "endless": True, "wave": args.crush_wave}]
+        else:
+            if tier >= 1:
+                steps += [{"do": "tier", "tier": tier - 1}, {"do": "wait", "ms": 4000}]
+            steps += [{"do": "launch", "chapter": ch, "hard": tier >= 1}]
+    steps += [{"do": "wait_for", "state": "chapter", "n": ch, "timeout_ms": 360000},
+              {"do": "wait_for", "state": "player", "timeout_ms": 120000},
+              {"do": "track_enemy", "name": BOSS_CODE[ch]},
+              {"do": "wait", "ms": 4000},
+              {"do": "rush_state", "label": "in"},
+              {"do": "sync", "name": "in", "timeout_ms": 120000},
+              {"do": "warp_boss", "chapter": ch},
+              {"do": "wait", "ms": 3000},
+              {"do": "fight_boss", "timeout_ms": args.fight_ms},
+              {"do": "boss_bar", "label": "before"}]
+    for k in range(4):
+        steps += [{"do": "sync", "name": f"crush{k}", "timeout_ms": 120000},
+                  {"do": "warp_enemy", "dx": -60 if role == "host" else -48, "dy": -8},
+                  {"do": "wait", "ms": 2500},
+                  {"do": "wait", "ms": 1000 if role == "host" else 0},
+                  {"do": "press", "button": "RT", "ms": 150, "gap_ms": 100},
+                  {"do": "wait", "ms": 5000 if role == "host" else 6000},
+                  {"do": "boss_bar", "label": f"crush{k}"}]
+    steps += [{"do": "sync", "name": "end", "timeout_ms": 120000}, {"do": "state"}]
+    return steps
+
+
+CRUSH_HIT = re.compile(r"\[test\] crush hit (\S+): ch (\d+) tier (\d+) wave (\d+) start (\d+) power ([\d.]+) "
+                       r"def ([\d.]+) -> ([\d.]+), damage ([\d.]+) x([\d.]+) = ([\d.]+)")
+CRUSH_POWER = re.compile(r"\[test\] crush power ([\d.]+) -> ([\d.]+)")
+
+
+def dual_crush_check(logs: dict[str, str], args: argparse.Namespace) -> list[tuple[bool, str]]:
+    results = []
+    for name, text in logs.items():
+        hits = [m.groups() for m in CRUSH_HIT.finditer(text)]
+        if not hits:
+            results.append((False, f"{name}: no scaled crush hit logged"))
+            continue
+        for h in dict.fromkeys(h[1:] for h in hits):
+            results.append((True, f"{name}: info: Ch{h[0]} tier {h[1]} wave {h[2]} start {h[3]}: power {h[4]}, "
+                                  f"DEF {h[5]} -> {h[6]}, damage {h[7]} x{h[8]} = {h[9]}"))
+        for m in list(CRUSH_POWER.finditer(text))[:2]:
+            results.append((True, f"{name}: info: crush power {m.group(1)} -> {m.group(2)}"))
+        if args.crush_wave:
+            want = 1.1 ** (args.crush_wave - 1) * (1, 1, 2, 4)[args.endless_tier]
+        else:
+            want = {"hardplus": 2.0, "legend": 4.0}[args.difficulty]
+        got = sorted({float(h[9]) for h in hits})
+        results.append((any(abs(g - want) < 0.005 * want for g in got), f"{name}: crush hits x{got}; want x{want:.3f} on the boss"))
     return results
 
 
@@ -3930,9 +3997,9 @@ SCENARIOS = {
         mod_settings={"god_mode": True, "selected_tier": 0, "free_play_unlock_all": True},
         extras_settings={"endless_card": True, "rush_auto_warp": False, "rush_auto_advance": False}),
     "endless": Scenario(
-        "endless", "Endless on a Ch1-only route from wave 3: boss HP on the 1.1x curve, kill + chest, "
-                   "auto-advance relaunches Ch1 as wave 4 on Hard (loot step; boss HP still on the curve, "
-                   "enemy clock x1.06 on every bot), then the host ends the run and every bot's scoreboard "
+        "endless", "Endless on a Ch1-only route from wave 8: boss HP on the 1.1x curve, kill + chest, "
+                   "auto-advance relaunches Ch1 as wave 9 on Hard (loot step; boss HP still on the curve, "
+                   "enemy clock x1.16 on every bot), then the host ends the run and every bot's scoreboard "
                    "carries the whole party",
         2, endless_steps, endless_check, timeout_s=3600,
         # infinite_mana off: with the sandbox's float soul on RB and endless MP the bots hover over the
@@ -3982,6 +4049,13 @@ SCENARIOS = {
         mod_settings={"god_mode": True, "selected_tier": 0, "free_play_unlock_all": True,
                       "party_boss_scaling": 0},
         host_mod_settings={"party_boss_scaling": 2},
+        extras_settings={"boss_hp_bar": True}),
+    "dual_crush": Scenario(
+        "dual_crush", "both bots trigger dual crushes on --chapter's boss on --difficulty hardplus|legend (or in an "
+                      "Endless run at --crush-wave N): every crush hit is x2 / x4 / the wave curve, against the DEF "
+                      "the boss has on the reference difficulty",
+        2, dual_crush_steps, dual_crush_check,
+        mod_settings={"god_mode": True, "infinite_mana": True, "selected_tier": 0, "free_play_unlock_all": True},
         extras_settings={"boss_hp_bar": True}),
     "jukebox_sync": Scenario(
         "jukebox_sync", "mini music player + Lobby Sync in the lobby: the host plays its own songs, the "
@@ -4349,6 +4423,8 @@ def main() -> int:
                        help="chest_colours: Ch1 difficulty (hardplus/legend: the host picks the tier)")
         p.add_argument("--chapter", type=int, default=1, choices=range(1, 12),
                        help="boss_chest: chapter whose boss chest the bots open")
+        p.add_argument("--crush-wave", type=int, default=0,
+                       help="dual_crush: start an Endless run at this wave instead (start tier: --endless-tier)")
         p.add_argument("--hard", action="store_true",
                        help="boss_chest: play the chapter on vanilla Hard (tier 0)")
         p.add_argument("--boss-offset", type=int, default=300,

@@ -1,6 +1,7 @@
 // harmonyrecomp - In-Game Jukebox (Built-in HoD/DLC + Local Custom Music + Opt-in Lobby Sync)
 
 #include "jukebox.h"
+#include "card_sound.h"
 
 #include <algorithm>
 #include <array>
@@ -5509,6 +5510,7 @@ REX_HOOK_RAW(sub_82591D00) {
              harmony::jukebox::S().want_mute_system_bgm.load(std::memory_order_acquire)) {
     ctx.r4.u64 = 0u;
   }
+  harmony::card_sound::OnCategoryVolume(cat, ctx.r4.u32);
   __imp__sub_82591D00(ctx, base);
 }
 

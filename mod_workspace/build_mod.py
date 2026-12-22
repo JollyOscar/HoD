@@ -322,6 +322,11 @@ def build_mod(cfg: dict) -> dict:
     else:
         print(f"[WARN] {what_src} not found: release would ship without the \"What!?\" jingle")
 
+    # 6b. The enemy card pickup jingles (src/card_sound.cpp): our own, made by tools/gen_card_pickup.py, in git.
+    for kind in ("blue", "green", "gold"):
+        name = f"card_pickup_{kind}.wav"
+        shutil.copyfile(Path(__file__).resolve().parent / "mod_assets" / name, GAME_BASE / "hrmod" / name)
+
     ct = report.get("character_tlc", {})
     print(
         f"Built unified 4-tier expansion mod v{report['mod_version']}: "
