@@ -2861,7 +2861,7 @@ def sorin_moves_check(logs: dict[str, str], args: argparse.Namespace) -> list[tu
     for label, text in SORIN_METER.findall(logs[host]):
         own = [m for m in METER_ROW.finditer(text) if m.group(2)]
         if own:
-            meters[label] = (int(own[0].group(4)), int(own[0].group(6)), int(own[0].group(5)) - int(own[0].group(4)))
+            meters[label] = (int(own[0].group(4)), int(own[0].group(6)), int(own[0].group(4)) - int(own[0].group(3)))
     for label, _, _, counter, effect in SORIN_MOVES:
         text = lines.get("post_" + label, "")
         atk = re.search(r"atk ([\d.]+)", text)
