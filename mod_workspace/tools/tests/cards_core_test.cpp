@@ -87,6 +87,42 @@ int main() {
   for (int i = 0; i < 600; ++i) Fall(1.0 / 30.0, 100.0, &y, &vy);
   CHECK(y == 100.0);
 
+  // Flight: always arrives, never faster than a soul, same time and path at every frame rate
+  for (const double dist : {60.0, 100.0, 400.0, 3000.0}) {
+    for (int dir = 0; dir < 8; ++dir) {
+      for (const double spread : {-1.0, -0.3, 0.0, 1.0}) {
+        double took[3] = {};
+        int n = 0;
+        for (const double fps : {30.0, 60.0, 144.0}) {
+          Flight f;
+          double x = 0.0, y = 0.0, t = 0.0, fastest = 0.0;
+          const double tx = dist * std::cos(dir * 0.785398), ty = dist * std::sin(dir * 0.785398);
+          while (t < 30.0 && (std::fabs(x - tx) > 18.0 || std::fabs(y - ty) > 30.0 || t == 0.0)) {
+            const double ox = x, oy = y;
+            Fly(1.0 / fps, tx, ty, spread, &f, &x, &y);
+            fastest = std::max(fastest, std::hypot(x - ox, y - oy) * fps);
+            t += 1.0 / fps;
+          }
+          CHECK(t < 1.7 + dist / 500.0 && fastest <= kFlyMax + 0.01);
+          took[n++] = t;
+        }
+        CHECK(std::fabs(took[0] - took[1]) < 0.05 && std::fabs(took[1] - took[2]) < 0.05);
+        if (dir == 0 && spread == 0.0) std::printf("flight %.0f units: %.2f / %.2f / %.2f s\n", dist, took[0], took[1], took[2]);
+      }
+    }
+  }
+  {  // a player who runs away at walking speed is caught
+    Flight f;
+    double x = 0.0, y = 0.0, tx = 200.0, t = 0.0;
+    for (; t < 10.0 && (std::fabs(x - tx) > 18.0 || std::fabs(y) > 30.0); t += 1.0 / 60.0) {
+      tx += 200.0 / 60.0;
+      Fly(1.0 / 60.0, tx, 0.0, 0.5, &f, &x, &y);
+    }
+    CHECK(t < 4.0);
+  }
+  CHECK(BubbleText(*Find(7)) == "Skeleton Card" && BubbleText(*Find(46)) == "Gergoth Card");
+  CHECK(IconCell(Kind::kRegular) == 253u && IconCell(Kind::kMiniBoss) == 254u && IconCell(Kind::kBoss) == 255u);
+
   // Art: only palette letters, nothing below row 12
   for (const auto& frame : kSpin) {
     for (int r = 0; r < kSpinSize; ++r) {

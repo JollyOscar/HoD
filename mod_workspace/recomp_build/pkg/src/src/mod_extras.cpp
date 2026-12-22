@@ -235,6 +235,8 @@ enum ExtrasPktType : uint8_t {
   kPktRunStats = 8,     // run_stats.cpp (stage results)
   kPktMapPing = 9,      // map_ping.cpp
   kPktTeammatePos = 10, // teammates.cpp (locator arrows)
+                        // 11 = sorin_moves.h kPktSorin
+  kPktCardPickup = 12,  // cards.cpp (a teammate's card bubble)
 };
 
 #pragma pack(push, 1)
@@ -2132,6 +2134,10 @@ void OnNetPacket(uint32_t from_vip, uint16_t /*from_port*/, const uint8_t* data,
   }
   if (type == harmony::sorin_moves::kPktSorin) {
     harmony::sorin_moves::OnNetPacket(from_vip, data, len);
+    return;
+  }
+  if (type == kPktCardPickup) {
+    harmony::cards::OnNetPacket(from_vip, data, len);
     return;
   }
   if (type == kPktRunStats) {
@@ -4280,7 +4286,7 @@ void RequestBossDownRevive() {
 }
 
 void OnStageLifecycleEvent(int event_type, int chapter, bool /*is_hard*/, int end_reason) {
-  harmony::cards::OnStageChange();
+  harmony::cards::OnStageChange(event_type == 2 || event_type == 3);
   std::string toast;
   {
     std::lock_guard lock(E().mutex);

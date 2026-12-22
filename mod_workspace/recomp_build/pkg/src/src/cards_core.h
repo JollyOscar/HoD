@@ -8,6 +8,7 @@
 
 #include <algorithm>
 #include <bitset>
+#include <cmath>
 #include <cstdint>
 #include <cstdlib>
 #include <iterator>
@@ -164,12 +165,11 @@ inline bool CanDrop(const Owned& owned, uint32_t enemy_id, int hard_tier) {
   return hard_tier == kLegendTier && Find(enemy_id) != nullptr && !owned.test(enemy_id);
 }
 
-inline std::string NoticeText(const Card& c) {
-  std::string s = std::string("Card: ") + c.name;
-  if (c.kind == Kind::kBoss) s += "  (+1 Luck)";
-  if (c.kind == Kind::kMiniBoss) s += "  (+1.25% MP regen)";
-  return s;
-}
+// The pickup bubble's text; the card's colour is the icon next to it.
+inline std::string BubbleText(const Card& c) { return std::string(c.name) + " Card"; }
+
+// Cells of the game's weapon icon sheet that hold the card icons (patchers/card_icons.py).
+constexpr uint32_t IconCell(Kind kind) { return 253u + static_cast<uint32_t>(kind); }
 
 // ---- mod_cards.toml --------------------------------------------------------------
 
@@ -228,6 +228,69 @@ inline void Fall(double dt, double floor_y, double* y, double* vy) {
   if (*vy > 0.0 && *y >= floor_y) {
     *y = floor_y;
     *vy = 0.0;
+  }
+}
+
+// ---- The way to the player ---------------------------------------------------------
+//
+// The motion of the soul an enemy leaves for Soma (sub_82239EB0, numbers from the game): it leaves away from the
+// player, up to 45 degrees off, and turns round while it speeds up; from full speed on it turns harder and harder.
+
+constexpr double kRestSeconds = 3.0;  // on the ground before it leaves
+constexpr double kFlyStart = 450.0, kFlyAccel = 400.0, kFlyFull = 600.0, kFlyMax = 650.0, kFlyMin = 50.0;
+constexpr double kFlyReach = 12.0;    // half the box that has to touch the player
+constexpr double kFlySpread = 45.0;   // degrees
+
+struct Flight {
+  bool started = false, homing = false;
+  double dx = 0.0, dy = 0.0;  // direction, length 1
+  double speed = 0.0, time = 0.0;
+};
+
+// Turns (dx, dy) towards the unit vector (tx, ty): by the angle to the mix of both, once every `seconds`.
+inline void Steer(double tx, double ty, double mix, double dt, double seconds, Flight* f) {
+  const double mx = f->dx + (tx - f->dx) * mix, my = f->dy + (ty - f->dy) * mix;
+  if (std::hypot(mx, my) < 1.0e-6) return;
+  const double angle =
+      std::atan2(f->dx * my - f->dy * mx, f->dx * mx + f->dy * my) * std::min(1.0, dt / seconds);
+  const double c = std::cos(angle), s = std::sin(angle), dx = f->dx * c - f->dy * s, dy = f->dx * s + f->dy * c;
+  const double len = std::hypot(dx, dy);
+  f->dx = dx / len;
+  f->dy = dy / len;
+}
+
+// `spread` -1..1: picks the first direction, used once.
+inline void Fly(double dt, double target_x, double target_y, double spread, Flight* f, double* x, double* y) {
+  constexpr double kStep = 1.0 / 60.0;  // longer frames are split, so the path is the same at any frame rate
+  while (dt > 0.0) {
+    const double h = dt > kStep * 1.001 ? kStep : dt;
+    dt -= h;
+    double tx = target_x - *x, ty = target_y - *y;
+    const double dist = std::hypot(tx, ty);
+    tx = dist > 1.0e-6 ? tx / dist : 1.0;
+    ty = dist > 1.0e-6 ? ty / dist : 0.0;
+    if (!f->started) {
+      const double a = std::clamp(spread, -1.0, 1.0) * kFlySpread * 3.14159265358979323846 / 180.0;
+      f->started = true;
+      f->dx = -(tx * std::cos(a) - ty * std::sin(a));
+      f->dy = -(tx * std::sin(a) + ty * std::cos(a));
+      f->speed = kFlyStart;
+    }
+    *x += f->dx * f->speed * h;
+    *y += f->dy * f->speed * h;
+    if (!f->homing) {
+      Steer(tx, ty, 0.5, h, 0.4, f);
+      f->speed += kFlyAccel * h;
+      if (f->speed >= kFlyFull) {
+        f->speed = kFlyFull;
+        f->homing = true;
+      }
+      continue;
+    }
+    f->time += h;
+    Steer(tx, ty, 0.5 + 0.5 * std::min(1.0, f->time / 3.0), h, 0.05, f);
+    const bool closing = f->dx * tx + f->dy * ty > 0.0;
+    f->speed = closing ? std::min(kFlyMax, f->speed + kFlyAccel * h) : std::max(kFlyMin, f->speed - kFlyAccel * h);
   }
 }
 
