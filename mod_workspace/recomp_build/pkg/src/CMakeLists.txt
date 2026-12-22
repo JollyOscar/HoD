@@ -51,6 +51,7 @@ set(HARMONYRECOMP_SOURCES
     src/yamato_wave.cpp
     src/weapon_special.cpp
     src/weapon_sound.cpp
+    src/special_items.cpp
     src/sorin_gear.cpp
     src/mod_extras.cpp
     src/run_stats.cpp

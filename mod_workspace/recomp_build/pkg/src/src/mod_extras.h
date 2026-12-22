@@ -103,6 +103,10 @@ class BossRushTab {
 // Quick hotkey actions
 void WarpToBossHotkey();
 
+// Game thread, once a boss chest has given its own item: the local player's roll for this chapter's
+// Boss Rush exclusive (rush_loot_core.h). Global item id to give on top, 0 = nothing.
+uint32_t RollBossRushExclusive();
+
 // Dev test driver (testbot.cpp, only while HRMOD_TEST_SCRIPT is set). Same code paths as the
 // F6 buttons: a local warp to (x, y), the party boss warp, and the Boss Rush start button.
 void TestAdjustHp(float delta);

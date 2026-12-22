@@ -3328,11 +3328,18 @@ void SnapshotChestWeights(rex::memory::Memory* mem, uint32_t chest,
   }
 }
 
+// Set while an opened chest hands out one item that is already decided.
+thread_local uint32_t t_chest_gives = 0;
+
 // sub_823AA6D8(chest) -> RollChestDrop. One line per roll: the chest's own list weights before
 // and after the game's LCK/ring scaling (it rewrites them in place), the scaling inputs (+300,
 // +304, +308) and the roll range, which is max(10000, sum of scaled weights); a roll past the
 // list falls through to the chest's pool.
 REX_HOOK_RAW(sub_823AA6D8) {
+  if (t_chest_gives != 0u) {  // a Boss Rush exclusive: no roll, no pity, no shuffle
+    ctx.r3.u64 = t_chest_gives;
+    return;
+  }
   auto* mem = REX_KERNEL_MEMORY();
   const uint32_t chest = ctx.r3.u32;
   std::vector<std::pair<uint32_t, uint32_t>> before;
@@ -3740,6 +3747,31 @@ REX_HOOK_RAW(sub_823A9A50) {
   __imp__sub_823A9A50(ctx, base);
 }
 
+// One more item from an opened chest: the game's own State 6 again (roll + Event 260 + broadcast),
+// without changing the open lid or the countdown.
+void RerunChestRoll(PPCContext& ctx, uint8_t* base, rex::memory::Memory* mem, uint32_t chest, double dt) {
+  auto* st_p = mem->TranslateVirtual<uint8_t*>(chest + 228u);
+  auto* anim_p = mem->TranslateVirtual<uint8_t*>(chest + 316u);
+  auto* timer_p = mem->TranslateVirtual<uint8_t*>(chest + 248u);
+  auto* dn_p = mem->TranslateVirtual<uint8_t*>(chest + 320u);
+  if (!st_p || !anim_p || !timer_p || !dn_p) return;
+  const uint32_t saved_state = rex::memory::load_and_swap<uint32_t>(st_p);
+  const uint32_t saved_anim = rex::memory::load_and_swap<uint32_t>(anim_p);
+  const uint32_t saved_timer = rex::memory::load_and_swap<uint32_t>(timer_p);
+  rex::memory::store_and_swap<uint32_t>(st_p, 6u);
+  *dn_p = 1u;
+
+  const PPCContext saved_ctx = ctx;
+  ctx.r3.u64 = chest;  // after the game's own update these registers hold something else
+  ctx.f1.f64 = dt;
+  __imp__sub_823A8F78(ctx, base);
+  ctx = saved_ctx;
+
+  rex::memory::store_and_swap<uint32_t>(anim_p, saved_anim);
+  rex::memory::store_and_swap<uint32_t>(timer_p, saved_timer);
+  rex::memory::store_and_swap<uint32_t>(st_p, saved_state);
+}
+
 // sub_823A8F78(chest, dt) -> UpdateChest
 // 1. Lets held-back teammate opens through at the deadline (or once gameplay ends).
 // 2. Shares blue chests with the party (vanilla rolls them for the opener only).
@@ -3749,6 +3781,7 @@ REX_HOOK_RAW(sub_823A9A50) {
 REX_HOOK_RAW(sub_823A8F78) {
   auto* mem = REX_KERNEL_MEMORY();
   const uint32_t chest = ctx.r3.u32;
+  const double dt = ctx.f1.f64;
   const int blue_mode = harmony::mod_tiers::EffectiveChestDupeMode();
 
   uint32_t chest_type = 0xFFu;
@@ -3763,6 +3796,7 @@ REX_HOOK_RAW(sub_823A8F78) {
   SteadyClock::time_point sync_first{};
   int chest_x = 0, chest_y = 0;
   bool signal_boss_down = false;
+  bool own_roll_done = false;
 
   if (mem && chest) {
     const auto* type_p = mem->TranslateVirtual<const uint8_t*>(chest + 240u);
@@ -3895,26 +3929,7 @@ REX_HOOK_RAW(sub_823A8F78) {
       // Restore untouched base weights so sub_823AA6D8 computes fresh LCK/Ring weights without
       // compounding, then re-run the vanilla State 6 roll (+ Event 260 + broadcast).
       RestoreChestWeights(mem, restore_weights);
-      auto* st_p = mem->TranslateVirtual<uint8_t*>(chest + 228u);
-      auto* anim_p = mem->TranslateVirtual<uint8_t*>(chest + 316u);
-      auto* timer_p = mem->TranslateVirtual<uint8_t*>(chest + 248u);
-      auto* dn_p = mem->TranslateVirtual<uint8_t*>(chest + 320u);
-      if (st_p && anim_p && timer_p && dn_p) {
-        const uint32_t saved_state = rex::memory::load_and_swap<uint32_t>(st_p);
-        const uint32_t saved_anim = rex::memory::load_and_swap<uint32_t>(anim_p);
-        const uint32_t saved_timer = rex::memory::load_and_swap<uint32_t>(timer_p);
-        rex::memory::store_and_swap<uint32_t>(st_p, 6u);
-        *dn_p = 1u;
-
-        const PPCContext saved_ctx = ctx;
-        __imp__sub_823A8F78(ctx, base);
-        ctx = saved_ctx;
-
-        // Restore the open-lid frame and the countdown so bonus rolls never change visuals/timing.
-        rex::memory::store_and_swap<uint32_t>(anim_p, saved_anim);
-        rex::memory::store_and_swap<uint32_t>(timer_p, saved_timer);
-        rex::memory::store_and_swap<uint32_t>(st_p, saved_state);
-      }
+      RerunChestRoll(ctx, base, mem, chest, dt);
     }
 
     // Blue chests are not shared with the party: vanilla only rolls them for whoever opened
@@ -3954,6 +3969,16 @@ REX_HOOK_RAW(sub_823A8F78) {
       if (bit != BlueDupe().boss_sync.end() && bit->second.chest_type == chest_type) {
         bit->second.reached_open = true;
       }
+      own_roll_done = true;
+    }
+  }
+
+  // Boss Rush exclusives: one roll of their own, whatever the chest gave (extra drops don't add more).
+  if (own_roll_done && chest_type == 4u) {
+    if (const uint32_t gid = harmony::extras::RollBossRushExclusive()) {
+      t_chest_gives = gid;
+      RerunChestRoll(ctx, base, mem, chest, dt);
+      t_chest_gives = 0u;
     }
   }
 

@@ -97,6 +97,10 @@ PowerShell session. First full build (extract, codegen, compile; 10-30 min, ~10 
   all host-synced QoL sliders (`ModSettings`), lobby property `'TIER'` wire payload (v8), Expansion tab, tier HUD, patch-notes card (F9).
 - `mod_extras.{h,cpp}` — v3: Loot viewer + loot feed, Loadout presets, Color palettes (.COL patch in `NtReadFile`), Skeleton revive,
   Boss Rush / boss warp (F3), loot feed player switch (F1), lobby Party Loot panel, Loot History. P2P sideband UDP port **47662**.
+  F6 > Loot has two sub-tabs: Drop Tables & Feed, and Boss Rush (`DrawBossRushLootLocked`: Boss Rush exclusives only).
+  Boss Rush exclusives (`rush_loot_core.h`, one table for the roll and the tab; offline test `tools/tests/rush_loot_core_test.cpp`): one flat roll per
+  player and run when that boss's chest opens, on top of the chest's own item (`RollBossRushExclusive`, given by `RerunChestRoll` in `mod_tiers.cpp`).
+  Yamato: Ryukotsuki, Legend, 0.5%, Soma/Alucard. They are in no chest list, so pity, luck, the randomizer and the loot catalog don't know them.
   Wishlist & farm planner (F6 > Loot, Wish column; ranking math in `wishlist_core.h`, offline test `tools/tests/wishlist_core_test.cpp`):
   local only, list in `mod_extras.toml` as `[type, id]` pairs; wished drops always toast in the loot feed (`[test] wishlist drop` in test builds).
 - `teammates.{h,cpp}` + `teammate_core.h` — teammate locator arrows: each client sends its own position 4x/s in a stage (extras type 10),
@@ -184,6 +188,18 @@ PowerShell session. First full build (extract, codegen, compile; 10-30 min, ~10 
   by id: `sub_82533878` / `sub_824519C8` map it back). `kBaseWeapon` must match `base_id` in `gear.py` (verify_mod checks it).
   Offline test `tools/tests/custom_gear_core_test.cpp`; bot scenario `custom_gear` (stat totals of every custom item + each weapon
   against its base weapon). Each client works out its own hits; both need it to see the other's special attack.
+- `patchers/late_gear.py` (data; the wave below is C++) — weapons after the ids kept for Sorin (165..239), from 240 (`YAMATO_ID` = `src/yamato_id.h`; attack packets hold the id in one byte, so 255 is the last; the Yamato: Muramasa +2 x1.1, Soma/Alucard only;
+  specs in `gear.py` `LATE_WEAPONS`). Ids Sorin doesn't use are blank records so ids never move. Recoloured weapons get a new graphic
+  byte (0xC0+) and generated `wp/?_wpc*` / `ar/?_ARSWC*` files: the base weapon's `.opd` pointing at a recoloured `.col`. Shipped, never committed.
+  Menu icon: a 16x16 drawing from the spec (`gear.py`) in an empty cell (140+) of `gimmick/icon/icon00_weapon.dds`, number at byte 44 of the weapon record.
+- `special_items.cpp` — items in `kSpecial` (Yamato) get a pulsing blue outline on their name and their own star rating (6*, crimson in F6 > Loot only, `LootTabColor`; the item record stays at 5 because the randomizer's table holds it, and the loot packet stays at 1-5), display only: game menus (the font's own outline, switched on per text object), the pickup bubble (blue copies behind the text) and the mod's ImGui lists (`special_items::Name`). Followed by the name's text id, so descriptions and other names stay as they are in every language.
+- `yamato_wave.cpp` — the Yamato (`kYamatoWeaponId`) throws the Muramasa's wave after its slash, light blue. The player DLLs ask for the wave by weapon id
+  (6/7/10/141/142), so their three attack-start functions are wrapped (Soma, Alucard) and see 142 only while they run; the request, the
+  packet to other players and the damage keep the Yamato's id. Colours: row 200 of `opd/common/c_com00.col`, written by `late_gear.py`.
+- `weapon_special.cpp` — the Yamato's command special (table `kSpecials`): 6 hits 0.10 s apart instead of 3, light and dark blue blades, up to 4 in a row with the
+  full motion each time, also in the air (the player hangs there while it is out). Other weapons keep the game's special.
+- `weapon_sound.cpp` — own sound for that special: `data/hrmod/yamato_special.mp3`, copied by `build_mod.py --build` from `mod_workspace/local_assets/yamato_special.mp3`.
+  Third-party audio, optional and never committed (gitignored). Without it the build prints a warning and the special plays the game's own opening and sword sounds.
 - `ui_layout.{h,cpp}` — movable/resizable overlays (F6 > HUD > Unlock layout): every mod overlay opens its window with
   `ui_layout::Begin(id, default_pos, pivot, flags)` instead of SetNextWindowPos + Begin (ids listed in `kOverlays`); drag to
   move, wheel to resize, placeholders for overlays not on screen, Lock in saves `user_data/mod_ui_layout.toml`. Local only.
