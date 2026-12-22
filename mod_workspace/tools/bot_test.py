@@ -2453,7 +2453,8 @@ def teammates_check(logs: dict[str, str], args: argparse.Namespace) -> list[tupl
 
 # ---- Jukebox lobby sync ------------------------------------------------------------------
 
-JUKEBOX_TONES = [("Bot Tone A", 330.0), ("Bot Tone B", 440.0), ("Bot Tone C", 550.0)]
+JUKEBOX_TONES = [("Bot Tone A", 330.0), ("Bot Tone B", 440.0), ("Bot Tone C", 550.0),
+                 ("Bot Tone D", 660.0)]
 JUKEBOX_TONE_SEC = 24
 AUDIO_EXTS = (".mp3", ".wav", ".flac", ".ogg")
 
@@ -2474,8 +2475,9 @@ def write_tone_wav(path: Path, freq: float, seconds: int, rate: int = 22050) -> 
 
 
 def jukebox_prepare(bot: Bot, args: argparse.Namespace) -> None:
-    """Host: 3 short tones in its music/ folder. Guests: no songs at all, so every song they hear
-    streams from the host. Both: Lobby Sync on, sharing on, no repeat, no shuffle."""
+    """Host: 4 short tones in its music/ folder. Guests: no songs at all, so every song they hear
+    streams from the host. Both: Lobby Sync on, sharing on, no repeat; shuffle only with
+    --jb-shuffle."""
     music = must_be_bot_path(bot.dir / "music")
     music.mkdir(exist_ok=True)
     for f in music.iterdir():
@@ -2490,17 +2492,22 @@ def jukebox_prepare(bot: Bot, args: argparse.Namespace) -> None:
     cfg = bot.user_data / "jukebox.toml"
     text = cfg.read_text(encoding="utf-8") if cfg.exists() else ""
     cfg.write_text(set_toml_keys(text, {"play_mode": 0, "lobby_sync": True, "lobby_share_custom": True,
-                                        "repeat_one": False, "shuffle": False, "mini_player": 2,
+                                        "repeat_one": False,
+                                        "shuffle": bool(getattr(args, "jb_shuffle", False)),
+                                        "mini_player": 2,
                                         "locked_spec": "", "menu_override": "",
                                         "global_boss_override": ""}), encoding="utf-8")
 
 
 def jukebox_sync_steps(i: int, role: str, args: argparse.Namespace) -> list[dict]:
-    """Lobby (no stage). The host plays tone A; the guest, which has no songs, must stream it and
-    play it at the host's time. Then: host seeks to 18 s (guest follows), tone A runs out and tone B
-    starts by itself on the host (guest follows), host pauses (guest pauses), the GUEST resumes
-    (any opted-in player can change the music: host resumes), host presses Next (tone C), host
-    goes back to game music (guest too). Each check point is a barrier, then both log."""
+    """Lobby (no stage). The host plays tone A and switches to tone B 0.7 s later (the guest's
+    download of A is cut off and must finish in the background). The guest, which has no songs,
+    streams B and plays it at the host's time. Then: host seeks to 18 s (guest follows), B runs
+    out and C starts by itself (guest follows), host pauses (guest pauses), the GUEST resumes (it
+    becomes DJ of the host's song; the host keeps the next song queued), C runs out while the
+    guest is DJ (the guest asks the host, which plays D for everyone), host presses Next (A, which
+    the guest must already have from the background download). Each check point is a barrier,
+    then both log. --jb-shuffle: the host shuffles; songs are compared host vs guest."""
     steps = into_room(role, args.bots)
     host = role == "host"
 
@@ -2514,7 +2521,10 @@ def jukebox_sync_steps(i: int, role: str, args: argparse.Namespace) -> list[dict
     steps += [{"do": "wait", "ms": 3000}, {"do": "jukebox", "label": "start"},
               {"do": "sync", "name": "jb_go"}]
     steps += host_does("play", 0)
-    steps += point("first", 9000)          # guest streamed ~1 MB and joined at the host's time
+    if host:
+        steps += [{"do": "wait", "ms": 700}]
+    steps += host_does("play", 1)
+    steps += point("first", 9000)          # guest streamed B and joined at the host's time
     steps += host_does("seek", 18)
     steps += point("seek", 2500)
     steps += point("auto", 7000)           # 24 s tone: ended ~2 s after the seek point + 3 s margin
@@ -2523,6 +2533,7 @@ def jukebox_sync_steps(i: int, role: str, args: argparse.Namespace) -> list[dict
     if not host:
         steps += [{"do": "jukebox", "op": "play_pause", "label": "guest_resume"}]
     steps += point("guest_dj", 3000)
+    steps += point("handback", 21000)      # the song ends ~17.5 s later while the guest is DJ
     steps += host_does("next")
     steps += point("next", 9000)
     steps += [{"do": "sync", "name": "end", "timeout_ms": 60000}]
@@ -2543,6 +2554,7 @@ def jukebox_sync_check(logs: dict[str, str], args: argparse.Namespace) -> list[t
     names = list(logs)
     host, guests = names[0], names[1:]
     st = {n: jukebox_states(t) for n, t in logs.items()}
+    shuffle = bool(getattr(args, "jb_shuffle", False))
     res = []
 
     def title(n, label):
@@ -2554,15 +2566,28 @@ def jukebox_sync_check(logs: dict[str, str], args: argparse.Namespace) -> list[t
         except ValueError:
             return float("nan")
 
-    want = {"first": "Bot_Tone_A", "seek": "Bot_Tone_A", "auto": "Bot_Tone_B", "pause": "Bot_Tone_B",
-            "guest_dj": "Bot_Tone_B", "next": "Bot_Tone_C"}
+    labels = ("first", "seek", "auto", "pause", "guest_dj", "handback", "next")
+    if shuffle:
+        res.append((st[host].get("first", {}).get("shuffle") == "1", f"{host}: shuffle on"))
+        for label in labels:
+            hs = title(host, label)
+            res.append((hs.startswith("Bot_Tone_"), f"{host} (host) {label}: plays {hs}"))
+        res.append((title(host, "auto") != title(host, "first"), f"{host}: auto moved on from "
+                    f"{title(host, 'first')} to {title(host, 'auto')}"))
+        res.append((title(host, "handback") != title(host, "auto"), f"{host}: handback moved on from "
+                    f"{title(host, 'auto')} to {title(host, 'handback')}"))
+        want = {label: title(host, label) for label in labels}
+    else:
+        want = {"first": "Bot_Tone_B", "seek": "Bot_Tone_B", "auto": "Bot_Tone_C", "pause": "Bot_Tone_C",
+                "guest_dj": "Bot_Tone_C", "handback": "Bot_Tone_D", "next": "Bot_Tone_A"}
+        for label, song in want.items():
+            res.append((title(host, label) == song, f"{host} (host) {label}: plays {title(host, label)}, want {song}"))
     for label, song in want.items():
-        res.append((title(host, label) == song, f"{host} (host) {label}: plays {title(host, label)}, want {song}"))
         for g in guests:
             ok = title(g, label) == song and st[g].get(label, {}).get("shared") == "1"
             res.append((ok, f"{g} {label}: plays {title(g, label)} (shared={st[g].get(label, {}).get('shared')}"
                             f", from={st[g].get(label, {}).get('from')}), want {song} streamed from the host"))
-    for label in ("first", "seek", "auto", "guest_dj", "next"):
+    for label in ("first", "seek", "auto", "guest_dj", "handback", "next"):
         hp = num(host, label, "pos")
         for g in guests:
             gp = num(g, label, "pos")
@@ -2580,28 +2605,52 @@ def jukebox_sync_check(logs: dict[str, str], args: argparse.Namespace) -> list[t
         res.append((num(n, "guest_dj", "pos") > num(n, "pause", "pos") + 1.0,
                     f"{n}: position moved on after the guest resumed "
                     f"({num(n, 'pause', 'pos'):.2f} -> {num(n, 'guest_dj', 'pos'):.2f} s)"))
-    # Early download: the guest fetched the next songs while the one before played, so it
-    # starts each new song (nearly) when the host does instead of after a download.
+    # A guest who took over the host's song: the host keeps the next song queued for the lobby,
+    # and when the song ends the guest hands back and the host plays that next song for everyone.
+    gd = st[host].get("guest_dj", {})
+    res.append((gd.get("dj") == "0" and gd.get("next", "-1") != "-1",
+                f"{host} guest_dj: dj={gd.get('dj')} next={gd.get('next')} (guest is DJ, host still has "
+                f"the next song queued)"))
+    if not shuffle:
+        res.append((gd.get("next") == "3", f"{host} guest_dj: queued next index {gd.get('next')}, want 3 (Tone D)"))
+    res.append((st[host].get("handback", {}).get("dj") == "1",
+                f"{host} handback: dj={st[host].get('handback', {}).get('dj')} (host plays the next song again)"))
+    for g in guests:
+        res.append(("asking its owner to play the next song" in logs[g],
+                    f"{g}: song ended while DJ -> asked the host for the next song"))
+    res.append(("ended for the lobby DJ; playing the next song for everyone" in logs[host],
+                f"{host}: played the next song when the guest DJ's song ended"))
+    # Background download: the guest's download of tone A was cut off by the switch to B and
+    # finished in the background.
+    for g in guests:
+        res.append(("keeps downloading in the background" in logs[g] and
+                    "Finished background download of 'Bot Tone A'" in logs[g],
+                    f"{g}: the cut-off download of 'Bot Tone A' finished in the background"))
+    # Early download: the guest had each new song before it started, so it starts (nearly) when
+    # the host does instead of after a download.
     clock = re.compile(r"(\d\d):(\d\d):(\d\d)[.,](\d{3})")
 
     def started(text: str, song: str) -> float | None:
+        last = None
         for line in text.splitlines():
             if f"Playing custom track: {song}" in line or f"Playing synced track: {song}" in line:
                 m = clock.search(line)
                 if m:
                     h, mi, se, ms = (int(x) for x in m.groups())
-                    return h * 3600 + mi * 60 + se + ms / 1000
-        return None
+                    last = h * 3600 + mi * 60 + se + ms / 1000
+        return last
 
-    for song in ("Bot Tone B", "Bot Tone C"):
+    for label in ("auto", "handback", "next"):
+        song = want[label].replace("_", " ")
         for g in guests:
-            pre = f"Prefetched next song '{song}'" in logs[g]
-            res.append((pre, f"{g}: fetched '{song}' early (log 'Prefetched next song')"))
+            if not shuffle and label != "next":
+                pre = f"Prefetched next song '{song}'" in logs[g]
+                res.append((pre, f"{g}: fetched '{song}' early (log 'Prefetched next song')"))
             th, tg = started(logs[host], song), started(logs[g], song)
             gap = (tg - th) if th is not None and tg is not None else None
-            res.append((gap is not None and gap <= 1.0,
-                        f"{g}: started '{song}' {'?' if gap is None else f'{gap:.2f} s'} after the host "
-                        f"(want <= 1 s; without the early download it was ~2.3 s per MB)"))
+            res.append((gap is not None and -0.5 <= gap <= 1.0,
+                        f"{g} {label}: started '{song}' {'?' if gap is None else f'{gap:.2f} s'} after the host "
+                        f"(want <= 1 s; a download in the gap takes ~2.3 s per MB)"))
     for n in names:
         errs = [l for l in logs[n].splitlines() if "[jukebox]" in l and ("WARN" in l or "fail" in l.lower()
                                                                         or "mismatch" in l)]
@@ -2761,8 +2810,10 @@ SCENARIOS = {
     "jukebox_sync": Scenario(
         "jukebox_sync", "mini music player + Lobby Sync in the lobby: the host plays its own songs, the "
                         "guest has none and streams them; checks song, time (within 1.5 s), seek, "
-                        "auto-next at a song's end, pause, a guest resuming for everyone, Next, and "
-                        "that the guest fetched the next song early (starts within 1 s of the host)",
+                        "auto-next at a song's end, pause, a guest resuming for everyone, the song "
+                        "ending while that guest is DJ, Next, a cut-off download finishing in the "
+                        "background, and that the guest fetched the next song early (starts within "
+                        "1 s of the host); --jb-shuffle with shuffle on",
         2, jukebox_sync_steps, jukebox_sync_check, timeout_s=600, prepare=jukebox_prepare,
         mod_settings={"god_mode": True, "selected_tier": 0, "free_play_unlock_all": True}),
     "teammates": Scenario(
@@ -3095,6 +3146,8 @@ def main() -> int:
         p.add_argument("--fight-ms", type=int, default=60000,
                        help="boss_hp_bar: how long the bots attack a boss before giving up")
         p.add_argument("--rush-tier", type=int, choices=(0, 1, 2, 3), default=1)
+        p.add_argument("--jb-shuffle", action="store_true",
+                       help="jukebox_sync: the host shuffles its songs (checks compare host vs guest)")
         p.add_argument("--chest-dy", type=int, default=0,
                        help="endless: warp this many px off the boss chest's resting y (0 = on the ground "
                             "where it landed; -24 left the Normal run's bots hovering over it, 2026-12-20)")
