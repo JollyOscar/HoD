@@ -300,6 +300,15 @@ bool TestSetEquip(int char_id, int slot, uint32_t gid) {
   return true;
 }
 
+bool TestClearChapter(int chapter, bool hard) {
+  // Beaten flags: {Normal, Hard} per chapter from +18132. Chapter 6 on Normal opens the shop's second stock.
+  if (!harmony::testbot::Active() || chapter < 1 || chapter > 32) return false;
+  uint8_t* flag = SaveByte(18132u + static_cast<uint32_t>(chapter - 1) * 2u + (hard ? 1u : 0u));
+  if (!flag) return false;
+  *flag = 1;
+  return true;
+}
+
 bool TestGearStats(int char_id, int slot, uint32_t gid) {
   if (!harmony::testbot::Active() || char_id < 1 || char_id > 12 || slot < 0 || slot > 14 || gid >= 8331u) return false;
   std::lock_guard lock(g_stats_mutex);
