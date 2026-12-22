@@ -151,7 +151,7 @@ def main() -> int:
     used: set = set()
     n_tables = 0
     model = ItemModel.from_install(GAME_BASE, USER_DLC)
-    has_sorin = (3, sorin_gear.FIRST_WEAPON) in model.raw_mask
+    has_sorin = bool(model.raw_mask.get((3, sorin_gear.FIRST_WEAPON), 0) & sorin_gear.SORIN_BIT)
     char_ids = list(CHAR_IDS) + ([SORIN_ID] if has_sorin else [])
     for path, stem, chapter, mode in stage_files():
         ssd = SsdFile.load(path)

@@ -55,10 +55,10 @@ GOLDEN = 0x9E3779B97F4A7C15
 
 def custom_gear_keys() -> Set[Key]:
     """The mod's tier-gated +1 / +2 gear (never shuffled in or out)."""
-    from patchers.gear import CUSTOM_GUARDS, CUSTOM_WEAPONS
+    from patchers.gear import ALL_WEAPONS, CUSTOM_GUARDS
     from patchers.sorin_gear import tier_gear
 
-    return ({(3, w["id"]) for w in CUSTOM_WEAPONS} | {(4, g["id"]) for g in CUSTOM_GUARDS}
+    return ({(3, w["id"]) for w in ALL_WEAPONS} | {(4, g["id"]) for g in CUSTOM_GUARDS}
             | set(tier_gear()))
 
 

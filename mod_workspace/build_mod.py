@@ -54,8 +54,8 @@ from patchers.charlotte import apply_charlotte_buffs
 from patchers.difficulty import DIFFICULTY_PRESETS, patch_stage_difficulty
 from patchers.drops import STAGE_CHAPTER, keep_vanilla_floors, patch_enemy_params, patch_stage_drops
 from patchers.randomizer import write_class_table
-from patchers.gear import CUSTOM_GUARDS, CUSTOM_WEAPONS, DLC04_HASH, apply_custom_gear_tables, wire_custom_gear_drops
-from patchers import card_icons, sorin, sorin_gear
+from patchers.gear import ALL_WEAPONS, CUSTOM_GUARDS, DLC04_HASH, apply_custom_gear_tables, wire_custom_gear_drops
+from patchers import card_icons, late_gear, sorin, sorin_gear
 from patchers.ssd_editor import SsdFile
 import hod_paths
 from chest_model import ItemModel
@@ -122,6 +122,7 @@ def reset_to_vanilla(quiet: bool = False) -> int:
     if hrmod_dir.exists():
         shutil.rmtree(hrmod_dir)
     sorin.remove(GAME_BASE)
+    late_gear.remove(GAME_BASE)
 
     restored = 0
     for src in VANILLA_BASE.rglob("*"):
@@ -178,7 +179,10 @@ def build_mod(cfg: dict) -> dict:
     #     and his roster record, sprites and menu pictures (generated from this install's own files)
     report["sorin_character"] = sorin.apply(VANILLA_BASE, GAME_BASE, cfg)
 
-    # 1e. Enemy card icons for the pickup bubble
+    # 1e. Weapons after Sorin's reserved ids, with their recoloured sprites (Yamato)
+    report["late_gear"] = late_gear.apply(VANILLA_ROOT, GAME_BASE, USER_DLC, cfg)
+
+    # 1f. Enemy card icons for the pickup bubble, onto the icon sheet late_gear has just written
     report["card_icons"] = card_icons.apply(VANILLA_BASE, GAME_BASE)
 
     # Chest pools as the game builds them from the item tables just written (custom gear
@@ -695,20 +699,20 @@ def _render_p2p_guide(pack_hash_short: str, report: dict) -> str:
         for s, kind, w in spec["drops"]:
             lbl = stage_labels.get(s, s)
             parts.append(f"{lbl} {kind.title()} ({w / 10:.1f}%)")
-        return ", ".join(parts)
+        return ", ".join(parts) or "Not placed yet"
 
     wep_lines = "\n".join(
         f"| `{w['id']}` | **{w['name']}** | `{tier_display[w.get('min_tier', 0)]}` | ATK `{w['atk']}` | {fmt_drops(w)} |"
-        for w in CUSTOM_WEAPONS
+        for w in ALL_WEAPONS
     )
     grd_lines = "\n".join(
         f"| `{g['id']}` | **{g['name']}** | `{tier_display[g.get('min_tier', 0)]}` | {fmt_drops(g)} |"
         for g in CUSTOM_GUARDS
     )
 
-    t0_cnt = sum(1 for x in CUSTOM_WEAPONS + CUSTOM_GUARDS if x.get("min_tier", 0) == 0)
-    t1_cnt = sum(1 for x in CUSTOM_WEAPONS + CUSTOM_GUARDS if x.get("min_tier", 0) == 1)
-    t2_wep_cnt = sum(1 for x in CUSTOM_WEAPONS if x.get("min_tier", 0) == 2)
+    t0_cnt = sum(1 for x in ALL_WEAPONS + CUSTOM_GUARDS if x.get("min_tier", 0) == 0)
+    t1_cnt = sum(1 for x in ALL_WEAPONS + CUSTOM_GUARDS if x.get("min_tier", 0) == 1)
+    t2_wep_cnt = sum(1 for x in ALL_WEAPONS if x.get("min_tier", 0) == 2)
     t2_grd_cnt = sum(1 for x in CUSTOM_GUARDS if x.get("min_tier", 0) == 2)
 
     sorin_section = ""
@@ -838,7 +842,7 @@ netplay_port = 47658
 
 ## 5. Complete Tiered `+1` / `+2` Expansion Gear Reference
 
-### Weapons (`IDs 145–{144 + len(CUSTOM_WEAPONS)}`)
+### Weapons (`IDs 145–{ALL_WEAPONS[-1]['id']}`)
 | ID | Name | Minimum Tier | Base ATK | Drop Location |
 |---:|---|---|---:|---|
 {wep_lines}
@@ -914,7 +918,8 @@ def collect_pack_files(include_exe: bool = True) -> List[Tuple[Path, str, str]]:
         van = VANILLA_BASE / rel
         is_new_tier = cur.name.endswith("_set_hardplus.dat") or cur.name.endswith("_set_legend.dat")
         is_mod_asset = (bool(rel.parts) and rel.parts[0] == "hrmod"  # v3 loot catalog etc.
-                        or sorin.is_own_file(rel.as_posix()))
+                        or sorin.is_own_file(rel.as_posix())
+                        or late_gear.is_own_file(rel.as_posix()))  # recoloured weapon sprites
         is_retired = (Path("base_data") / rel).as_posix() in RETIRED_MOD_FILES
         if is_new_tier or is_mod_asset or is_retired:
             cur_b = cur.read_bytes()
