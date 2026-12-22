@@ -19,9 +19,14 @@ void Shutdown();  // before the drawer goes
 void Draw(ImGuiIO& io);
 
 // How much of it this player sees: 0 full, 1 light (clear glass, the picture never stops), 2 faint
-// cuts only. Display only. A player who can be hit never gets more than light.
+// cuts only, no shake. Display only.
 int ScreenEffect();
 void SetScreenEffect(int look);
 void Preview();  // F6 menu: once, without a crush
+
+// Any thread, while a crush of Sorin's hides the picture: enemies all but stand still (a factor for
+// their clock, else 1) and no player on this PC can be hurt.
+float EnemyClock();
+bool Shielded();
 
 }  // namespace harmony::sorin_crush

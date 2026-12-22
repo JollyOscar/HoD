@@ -6175,9 +6175,9 @@ void DrawHudToggles() {
     harmony::sorin_crush::SetScreenEffect(shatter);
     dirty = true;
   }
-  tip("Full: your screen is cut up, stops for a moment and shatters while you are in the crush yourself.\n"
-      "When two teammates use it you can be hit, so you only see clear glass break.\n"
-      "Light: always the clear glass. Off: only faint cuts. The damage is the same.");
+  tip("Full: every player's screen shakes, is cut up, stops for a moment and shatters.\n"
+      "Light: clear glass and a little shake, the picture never stops. Off: only faint cuts.\n"
+      "The damage is the same, and nobody can be hurt while it plays.");
   ImGui::SameLine();
   if (ImGui::SmallButton("Test##hud_sorin_crush")) harmony::sorin_crush::Preview();
   if (dirty) SaveExtrasConfigLocked(E());

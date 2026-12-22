@@ -41,6 +41,7 @@
 
 extern "C" REX_FUNC(__imp__sub_8250A1A8);  // Aura Blast: sprites and sound
 extern "C" REX_FUNC(__imp__sub_8250A450);  // Aura Blast: shockwaves
+extern "C" REX_FUNC(__imp__sub_82598150);  // SetCameraCorner(float xy[2])
 extern "C" REX_FUNC(__imp__sub_824844B8);  // hit boxes of an object's sprites
 
 namespace harmony::sorin_crush {
@@ -57,6 +58,7 @@ constexpr uint32_t kHandle = 4u, kX = 44u, kY = 48u, kOwner = 164u, kPartner = 1
 constexpr uint32_t kCharId = 2328u, kDll = 2340u, kLocal = 2352u, kDllState = 572u, kStateCrush = 35u;
 constexpr uint32_t kWorldPtr = 0x8291D9F0u;  // *(this)+172: handle table
 constexpr uint32_t kMapPtr = 0x8291D918u, kRectVtable = 0x821E10C0u, kRectType = 1u;
+constexpr uint32_t kViewHeight = 0x8291CFACu;
 constexpr uint32_t kSeCut = 45u, kSeHeavy = 172u;
 constexpr uint32_t kAttackId = 0x7000u;
 
@@ -227,6 +229,7 @@ Shared& S() {
   return s;
 }
 std::atomic<int> g_look{0};
+std::atomic<int64_t> g_still_until{0}, g_shield_until{0};  // Clock ticks
 std::atomic<bool> g_broke{false};  // test bed: the last show broke the game's own picture
 std::thread g_worker;
 rex::ui::ImmediateDrawer* g_drawer = nullptr;
@@ -247,7 +250,18 @@ void Begin(bool preview, float age) {
   s.in_crush = false;
   s.seen = Clock::now();
   s.start = s.seen - std::chrono::microseconds(static_cast<int64_t>(age * 1e6f));
+  if (preview) return;
+  const auto until = [&](float t) {
+    return (s.start + std::chrono::microseconds(static_cast<int64_t>(t * 1e6f))).time_since_epoch().count();
+  };
+  g_still_until.store(until(core::kPicture), std::memory_order_relaxed);
+  g_shield_until.store(until(core::kPicture + core::kGrace), std::memory_order_relaxed);
 }
+bool Before(const std::atomic<int64_t>& until) {
+  const int64_t t = until.load(std::memory_order_relaxed);
+  return t != 0 && Clock::now().time_since_epoch().count() < t;
+}
+
 
 // With s.mutex held: ask for the game's picture once per show, if this player will see it stand still.
 void MaybeCapture(Shared& s, float t, bool still) {
@@ -310,8 +324,9 @@ void Tick(PPCContext& ctx, uint8_t* base, uint32_t obj, Crush& c) {
     }
     if (age > core::kPicture) {
       c.over = true;
-      REXLOG_INFO("[test] sorin crush {:#x} over: boxes {} {} {} {} {} {} {}, HP {:.1f} -> {:.1f}, picture {}", c.handle,
+      REXLOG_INFO("[test] sorin crush {:#x} over: boxes {} {} {} {} {} {} {} {} {}, HP {:.1f} -> {:.1f}, picture {}", c.handle,
                   c.steps[0], c.steps[1], c.steps[2], c.steps[3], c.steps[4], c.steps[5], c.steps[6],
+                  c.steps[7], c.steps[8],
                   std::max(0.0f, c.hp_first), std::max(0.0f, c.hp_last),
                   g_broke.exchange(false) ? "still" : "clear");
     }
@@ -341,6 +356,28 @@ void Tick(PPCContext& ctx, uint8_t* base, uint32_t obj, Crush& c) {
   s.in_crush = here;
 }
 
+// Game thread: how far the camera is shaken now, for this player's setting.
+core::P CameraShake() {
+  Shared& s = S();
+  float t;
+  uint32_t show;
+  {
+    std::lock_guard lock(s.mutex);
+    if (!s.active || s.preview) return {};
+    t = std::chrono::duration<float>(Clock::now() - s.start).count();
+    show = s.serial;
+  }
+  static uint32_t glass_of = 0;
+  static core::Glass glass;
+  if (glass_of != show) {
+    glass_of = show;
+    glass = core::Break(show, 16.0f / 9.0f);
+  }
+  const float k = core::StrengthFor(LookNow(), true).shake;
+  core::P p = core::ShakeAt(glass, t);
+  return {p.x * k, p.y * k};
+}
+
 // --- drawing ------------------------------------------------------------------------------------
 
 ImU32 White(float a, int r = 255, int g = 255, int b = 255) {
@@ -358,7 +395,7 @@ void DrawCuts(ImDrawList* draw, const Frame& f, float t, float strength) {
     const float a = t - core::CutAt(i);
     if (a < 0.0f || t > core::kBreak) continue;
     const float head = std::min(1.0f, a / core::kCutDraw);
-    const float fade = a < core::kCutDraw ? 1.0f : std::max(0.25f, 1.0f - (a - core::kCutDraw) / 0.22f);
+    const float fade = a < core::kCutDraw ? 1.0f : std::max(0.25f, 1.0f - (a - core::kCutDraw) / 0.18f);
     const core::Line& l = g_glass.cuts[static_cast<size_t>(i)];
     const ImVec2 p = f.Pos(l.a), end = f.Pos(l.b);
     const ImVec2 q{p.x + (end.x - p.x) * head, p.y + (end.y - p.y) * head};
@@ -370,10 +407,10 @@ void DrawCuts(ImDrawList* draw, const Frame& f, float t, float strength) {
       const ImVec2 v[4] = {p, {m.x + nx * half, m.y + ny * half}, q, {m.x - nx * half, m.y - ny * half}};
       draw->AddConvexPolyFilled(v, 4, col);
     };
-    const float w = f.size.y / 1080.0f * (0.35f + 0.65f * fade) * strength;
-    blade(15.0f * w, White(0.20f * fade * strength, 120, 180, 255));
-    blade(7.0f * w, White(0.45f * fade * strength, 190, 220, 255));
-    blade(2.6f * w, White(fade * strength));
+    const float w = f.size.y / 1080.0f * (0.25f + 0.75f * fade) * strength;
+    blade(34.0f * w, White(0.24f * fade * strength, 120, 180, 255));
+    blade(15.0f * w, White(0.50f * fade * strength, 190, 220, 255));
+    blade(5.5f * w, White(fade * strength));
   }
 }
 
@@ -438,6 +475,8 @@ void Shutdown() {
 int ScreenEffect() { return g_look.load(std::memory_order_relaxed); }
 void SetScreenEffect(int look) { g_look.store(std::clamp(look, 0, 2), std::memory_order_relaxed); }
 void Preview() { Begin(true, 0.0f); }
+float EnemyClock() { return Before(g_still_until) ? core::kEnemyClock : 1.0f; }
+bool Shielded() { return Before(g_shield_until); }
 
 void Draw(ImGuiIO& io) {
   Shared& s = S();
@@ -451,8 +490,7 @@ void Draw(ImGuiIO& io) {
     return;
   }
   // Solid and still only while the game itself keeps this player safe, and said so just now.
-  const bool safe = s.preview ? !harmony::stage_flow::IsInStage()
-                              : s.in_crush && now - s.seen < std::chrono::milliseconds(120);
+  const bool safe = s.preview ? !harmony::stage_flow::IsInStage() : Shielded();
   const core::Strength k = core::StrengthFor(LookNow(), safe);
   if (g_worker.joinable()) MaybeCapture(s, t, k.still);
   const uint32_t show = s.serial;
@@ -481,15 +519,24 @@ void Draw(ImGuiIO& io) {
   auto* draw = ImGui::GetBackgroundDrawList();
   const ImVec2 end{f.at.x + f.size.x, f.at.y + f.size.y};
   draw->PushClipRect(f.at, end, true);
+  // The still picture shakes here, a bit larger so its edge never shows; the live one through the game's camera.
+  Frame moved = f;
+  if (k.still) {
+    const core::P s = core::ShakeAt(g_glass, t);
+    const float grow = t < core::kBreak ? core::kMaxShake * 0.5f : 0.0f;
+    moved.at.x += (s.x - grow * kGame) * f.size.y;
+    moved.at.y += (s.y - grow) * f.size.y;
+    moved.size = {f.size.x * (1.0f + 2.0f * grow), f.size.y * (1.0f + 2.0f * grow)};
+  }
   const bool picture = k.still && g_texture && g_texture_of == show;
   if (picture && t >= core::kBreak) g_broke.store(true, std::memory_order_relaxed);
   if (k.still && t < core::kFreeze) {
     draw->AddRectFilled(f.at, end, White(0.30f * std::min(1.0f, t / 0.12f), 4, 6, 18));
   }
   if (t >= (picture ? core::kFreeze : core::kBreak) && k.glass > 0.0f) {
-    DrawShards(draw, f, t, k, picture ? reinterpret_cast<ImTextureID>(g_texture.get()) : ImTextureID{});
+    DrawShards(draw, moved, t, k, picture ? reinterpret_cast<ImTextureID>(g_texture.get()) : ImTextureID{});
   }
-  DrawCuts(draw, f, t, k.cuts);
+  DrawCuts(draw, moved, t, k.cuts);
   if (k.still && t >= core::kBreak) {
     draw->AddRectFilled(f.at, end, White(0.40f * (1.0f - (t - core::kBreak) / 0.14f), 230, 242, 255));
   }
@@ -509,6 +556,24 @@ REX_HOOK_RAW(sub_8250A1A8) {
   *sc::At(obj + sc::kVisible) = 0;     // no aura
   *sc::At(obj + sc::kHasSprites) = 0;  // and its clock leaves the unused sprites alone
   sc::Begin(false, sc::F32(obj + sc::kAge));
+}
+
+// The game's own picture shakes with the cuts.
+REX_HOOK_RAW(sub_82598150) {
+  const uint32_t at = ctx.r3.u32;
+  sc::core::P s;
+  if (sc::Shielded()) s = sc::CameraShake();
+  if (s.x == 0.0f && s.y == 0.0f) {
+    __imp__sub_82598150(ctx, base);
+    return;
+  }
+  const uint32_t x = sc::U32(at), y = sc::U32(at + 4u);
+  const float h = static_cast<float>(sc::U32(sc::kViewHeight));
+  sc::PutF32(at, sc::F32(at) - s.x * h);
+  sc::PutF32(at + 4u, sc::F32(at + 4u) - s.y * h);
+  __imp__sub_82598150(ctx, base);
+  sc::PutU32(at, x);
+  sc::PutU32(at + 4u, y);
 }
 
 REX_HOOK_RAW(sub_8250A450) {

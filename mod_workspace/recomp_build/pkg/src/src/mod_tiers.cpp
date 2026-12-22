@@ -60,6 +60,7 @@
 #include "pity_core.h"
 #include "stage_flow.h"
 #include "run_stats.h"
+#include "sorin_crush.h"
 #include "sorin_moves.h"
 #include "endless.h"
 #include "weapon_special.h"
@@ -4232,6 +4233,10 @@ REX_HOOK_RAW(sub_8244BF10) {
     ctx.r3.u64 = 0u;
     return;
   }
+  if (harmony::sorin_crush::Shielded() && ctx.f1.f64 >= 0.0) {  // his dual crush hides the picture
+    ctx.r3.u64 = 0u;
+    return;
+  }
   if (harmony::sorin_moves::OnTakeDamage(ctx.r3.u32, ctx.f1.f64)) {  // his dash passes through
     ctx.r3.u64 = 0u;
     return;
@@ -4277,7 +4282,7 @@ REX_HOOK_RAW(sub_8244E3C8) {
 // When God Mode is enabled, blocks inflicting Poison / Curse / Stone / Charm (r5 != 0)
 // while still permitting status cures (r5 == 0).
 REX_HOOK_RAW(sub_8244DCA0) {
-  if (harmony::mod_tiers::EffectiveGodMode() && (ctx.r5.u32 & 0xFFu) != 0u) {
+  if ((harmony::mod_tiers::EffectiveGodMode() || harmony::sorin_crush::Shielded()) && (ctx.r5.u32 & 0xFFu) != 0u) {
     return;
   }
   __imp__sub_8244DCA0(ctx, base);
@@ -4286,7 +4291,7 @@ REX_HOOK_RAW(sub_8244DCA0) {
 // sub_82451DF8(game_player) -> IsCrushImmune
 // When God Mode is enabled, grants immunity to instant-death crushers (gears, Iron Maidens).
 REX_HOOK_RAW(sub_82451DF8) {
-  if (harmony::mod_tiers::EffectiveGodMode()) {
+  if (harmony::mod_tiers::EffectiveGodMode() || harmony::sorin_crush::Shielded()) {
     ctx.r3.u64 = 1u;
     return;
   }

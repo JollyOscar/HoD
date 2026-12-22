@@ -1907,10 +1907,9 @@ def sorin_crush_check(logs: dict[str, str], args: argparse.Namespace) -> list[tu
             out.append((any(b[5] == "true" for b in began), f"{name}: is one of the pair"))
             out.append((bool(ends) and all(float(e[2]) >= float(e[1]) for e in ends),
                         f"{name}: lost no HP during it {[e[1:3] for e in ends]}"))
-            out.append((any(e[3] == "still" for e in ends), f"{name}: the game's own picture broke"))
         else:
-            out.append((all(b[5] == "false" for b in began) and all(e[3] == "clear" for e in ends),
-                        f"{name}: only watches, the picture never stops"))
+            out.append((all(b[5] == "false" for b in began), f"{name}: only watches"))
+        out.append((any(e[3] == "still" for e in ends), f"{name}: the game's own picture broke"))
         for m in re.findall(r"\[test\] boss_bar.*", text):
             out.append((True, f"{name}: info: {m}"))
     return out
@@ -4227,12 +4226,12 @@ SCENARIOS = {
         extras_settings={"boss_hp_bar": True}),
     "sorin_crush": Scenario(
         "sorin_crush", "Sorin's own dual crush (--sorin host: with Alucard, all: two Sorins; --bots 3: the third only "
-                       "watches): hit boxes of all seven beats, broken picture for the pair, clear glass for the rest",
+                       "watches): hit boxes of all nine beats, and every player's picture breaks",
         2, sorin_crush_steps, sorin_crush_check,
         mod_settings={"god_mode": True, "infinite_mana": True, "selected_tier": 0, "free_play_unlock_all": True},
         extras_settings={"boss_hp_bar": True}),
     "sorin_crush_hurt": Scenario(
-        "sorin_crush_hurt", "the same without God Mode: the pair can't be hurt while their picture stands still",
+        "sorin_crush_hurt", "the same without God Mode: the pair can't be hurt during it",
         2, sorin_crush_steps, sorin_crush_check,
         mod_settings={"god_mode": False, "infinite_mana": True, "selected_tier": 0, "free_play_unlock_all": True},
         extras_settings={"boss_hp_bar": True}),

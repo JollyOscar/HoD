@@ -41,6 +41,18 @@ int main() {
   Check(kPicture <= 80.0f / 60.0f, "over before the crush lets the pair go");
   Check(CutAt(kCuts - 1) + kCutDraw <= kFreeze && kCapture < kFreeze && kFreeze < kBreak, "steps in order");
 
+  float most = 0;
+  for (uint32_t seed = 0; seed < 300; ++seed) {
+    const Glass g = Break(seed, 16.0f / 9.0f);
+    for (float t = 0; t < 1.6f; t += 1.0f / 240) {
+      const P s = ShakeAt(g, t);
+      if (t < kBreak) most = std::max(most, std::max(std::fabs(s.x), std::fabs(s.y)));
+    }
+    const P end = ShakeAt(g, kPicture);
+    most = std::max(most, std::hypot(end.x, end.y) > 1e-3f ? 1.0f : 0.0f);
+  }
+  Check(most <= kMaxShake * 0.5f, "the shaken picture always fills the screen, and the shake ends");
+
   // Someone who can be hit never gets a still or solid picture, whatever the setting.
   bool safe = true;
   for (const Look l : {Look::kFull, Look::kLight, Look::kOff}) {

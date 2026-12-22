@@ -12,15 +12,19 @@ namespace harmony::sorin_crush::core {
 
 // --- timeline, seconds since the crush began --------------------------------------------------
 // The pair is locked in the crush for the game's own 80 ticks (1.33 s, unionset.dat record 8) and
-// can't be hurt meanwhile, so everything that hides the picture is over by kPicture.
-inline constexpr int kCuts = 6;
-inline constexpr float kFirstCut = 0.05f, kCutStep = 0.07f;
-inline constexpr float kCutDraw = 0.06f;   // a cut crosses the whole screen in this time
-inline constexpr float kCapture = 0.26f;   // the game picture is copied
-inline constexpr float kFreeze = 0.46f;    // it stands still, cut into pieces
-inline constexpr float kBreak = 0.72f;     // and breaks
-inline constexpr float kPicture = 1.30f;   // the last shard is gone
+// can't be hurt meanwhile. Everyone else sees the same, so for as long as anything hides the picture
+// (and kGrace after it) enemies stand still and no player can be hurt.
+inline constexpr int kCuts = 8;
+inline constexpr float kFirstCut = 0.04f, kCutStep = 0.045f;
+inline constexpr float kCutDraw = 0.035f;  // a cut crosses the whole screen in this time
+inline constexpr float kCapture = 0.20f;   // the game picture is copied
+inline constexpr float kFreeze = 0.42f;    // it stands still, cut into pieces
+inline constexpr float kBreak = 0.62f;     // and breaks
+inline constexpr float kPicture = 1.22f;   // the last shard is gone
 inline constexpr float kObjectEnd = 1.60f; // the game object may go
+
+inline constexpr float kGrace = 0.30f;     // nobody is hurt right after it either
+inline constexpr float kEnemyClock = 0.02f; // how fast enemies move meanwhile
 
 inline constexpr float CutAt(int i) { return kFirstCut + kCutStep * static_cast<float>(i); }
 
@@ -28,7 +32,7 @@ inline constexpr float CutAt(int i) { return kFirstCut + kCutStep * static_cast<
 // Shares in the game's own unit (Bloody Cross 130 x 4 hits, Grand Cross 45 x 13, Thor's Hammer
 // 50 x 9): one light hit per cut, the heavy one when the glass breaks.
 inline constexpr int kBeats = kCuts + 1;
-inline constexpr float kCutPower = 40.0f, kBreakPower = 300.0f;
+inline constexpr float kCutPower = 30.0f, kBreakPower = 300.0f;
 inline constexpr float kRecordPower = 80.0f;  // unionset.dat record 8, what the game worked out
 inline constexpr float kBeatLive = 0.10f;     // a hit area stays this long (at least two frames)
 inline constexpr float kBeatRehit = 1.2f;     // and hits each enemy once
@@ -145,16 +149,16 @@ inline Line MakeLine(P through, float angle, float aspect) {
   return l;
 }
 
-// The six cuts split the screen; pieces that are still big break once or twice more, across their
+// The cuts split the screen; pieces that are still big break once or twice more, across their
 // longer side. All pieces together are exactly the screen, so the still picture has no gaps.
 inline Glass Break(uint32_t seed, float aspect) {
   Glass g;
   g.aspect = std::clamp(std::isfinite(aspect) ? aspect : 1.777f, 1.0f, 4.0f);
   Rng rng(seed);
   // Alternating slants, spread over the screen: reads as sword cuts, not as a spider web.
-  constexpr float kAngle[kCuts] = {-0.50f, 0.62f, -0.16f, 1.12f, 0.24f, -0.95f};
-  constexpr float kAcross[kCuts] = {0.50f, 0.46f, 0.55f, 0.66f, 0.42f, 0.33f};
-  constexpr float kDown[kCuts] = {0.50f, 0.55f, 0.30f, 0.50f, 0.72f, 0.48f};
+  constexpr float kAngle[kCuts] = {-0.50f, 0.62f, -0.16f, 1.12f, 0.24f, -0.95f, 0.45f, -0.70f};
+  constexpr float kAcross[kCuts] = {0.50f, 0.46f, 0.55f, 0.66f, 0.42f, 0.33f, 0.78f, 0.62f};
+  constexpr float kDown[kCuts] = {0.50f, 0.55f, 0.30f, 0.50f, 0.72f, 0.48f, 0.35f, 0.62f};
   for (int i = 0; i < kCuts; ++i) {
     const P at{g.aspect * (kAcross[i] + rng.Range(-0.05f, 0.05f)), kDown[i] + rng.Range(-0.05f, 0.05f)};
     g.cuts[i] = MakeLine(at, kAngle[i] + rng.Range(-0.08f, 0.08f), g.aspect);
@@ -218,6 +222,21 @@ inline Glass Break(uint32_t seed, float aspect) {
   return g;
 }
 
+// The screen shakes: a short kick across each cut, a hard one when the glass breaks. In screen heights.
+inline P ShakeAt(const Glass& g, float t) {
+  P s;
+  const auto kick = [&](float since, float size, float nx, float ny) {
+    if (since < 0.0f || since > 0.45f) return;
+    const float k = size * std::exp(-since / 0.07f) * std::cos(since * 75.0f);
+    s.x += nx * k;
+    s.y += ny * k;
+  };
+  for (int i = 0; i < kCuts; ++i) kick(t - CutAt(i), 0.011f, g.cuts[i].nx, g.cuts[i].ny);
+  kick(t - kBreak, 0.026f, 0.45f, 0.89f);
+  return s;
+}
+inline constexpr float kMaxShake = 0.045f;
+
 inline constexpr float kGravity = 3.4f;
 
 struct Pose {
@@ -243,17 +262,17 @@ inline Pose PoseAt(const Shard& s, float t) {
 
 // --- who sees how much ------------------------------------------------------------------------
 enum class Look { kFull = 0, kLight = 1, kOff = 2 };
-// The picture only stands still and turns solid for a player who is in the crush: the game keeps
-// those two safe. Everybody else can be hit, so their glass is see-through and never stands still.
+// The picture only stands still and turns solid while this player can't be hurt.
 struct Strength {
   bool still = false;
   float glass = 0;  // of the shards
   float cuts = 1;   // of the cut lines
+  float shake = 1;
 };
-inline Strength StrengthFor(Look look, bool in_the_crush) {
-  if (look == Look::kOff) return {false, 0.0f, 0.45f};
-  if (look == Look::kFull && in_the_crush) return {true, 1.0f, 1.0f};
-  return {false, 0.38f, 0.7f};
+inline Strength StrengthFor(Look look, bool safe) {
+  if (look == Look::kOff) return {false, 0.0f, 0.45f, 0.0f};
+  if (look == Look::kFull && safe) return {true, 1.0f, 1.0f, 1.0f};
+  return {false, 0.38f, 0.7f, 0.3f};
 }
 
 }  // namespace harmony::sorin_crush::core
