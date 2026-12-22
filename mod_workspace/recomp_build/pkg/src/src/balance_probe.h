@@ -28,6 +28,9 @@ void Stop();
 // Character for the next stage load (1..12, if the roster has it), and one of its 15 equipment slots (global item id).
 bool TestSetChar(int char_id);
 bool TestSetEquip(int char_id, int slot, uint32_t gid);
+// Logs "[gear-stats] ..." = the game's own stat block for that character wearing only `gid` in `slot`
+// (0 = nothing), worked out on the game thread in a stage; the save's equipment is put back at once.
+bool TestGearStats(int char_id, int slot, uint32_t gid);
 // Own a use-levelled skill (category 5/9/10/11, sub id) at `level` (0 = not owned, 1..9).
 bool TestSetMastery(int char_id, uint32_t category, uint32_t sub_id, int level);
 
