@@ -41,6 +41,7 @@ set(HARMONYRECOMP_SOURCES
     src/asset_patch.cpp
     src/card_icons.cpp
     src/cards.cpp
+    src/card_aura.cpp
     src/card_sound.cpp
     src/pity.cpp
     src/enemy_speed.cpp
