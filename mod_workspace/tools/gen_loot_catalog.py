@@ -18,7 +18,8 @@ Line formats (tab separated, UTF-8):
 mode: 0 = Normal, 1 = Hard, 2 = Hard+, 3 = Legend
 class: boss | purple | green | blue | brown | red (colour from the chest type byte)
 D rows: the base per-mille roll weights stored in the stage file (before LCK scaling).
-C rows (catalog v3): what a chest really gives each character (char_id 1..11), the stage file's
+C rows (catalog v3): what a chest really gives each character (char_id 1..11, and 12 when the
+build has Sorin's gear), the stage file's
 list plus the random pool the game adds for that character (tools/chest_model.py), as the chance
 per chest in hundredths of a percent (base luck, solo). source: L listed, P pool, LP both.
 """
@@ -41,7 +42,8 @@ from patchers.drops import STAGE_CHAPTER, classify_chest  # noqa: E402
 from patchers.ssd_editor import SsdFile  # noqa: E402
 from txrc_tool import TxrcFile  # noqa: E402
 from hod_inspector import MAGIC_TO_ITEM_TYPE, parse_item_table  # noqa: E402
-from chest_model import CHAR_IDS, ItemModel  # noqa: E402
+from chest_model import CHAR_IDS, SORIN_ID, ItemModel  # noqa: E402
+from patchers import sorin_gear  # noqa: E402
 
 import hod_paths  # noqa: E402  (HOD_TARGET picks stable or sandbox)
 
@@ -149,6 +151,8 @@ def main() -> int:
     used: set = set()
     n_tables = 0
     model = ItemModel.from_install(GAME_BASE, USER_DLC)
+    has_sorin = (3, sorin_gear.FIRST_WEAPON) in model.raw_mask
+    char_ids = list(CHAR_IDS) + ([SORIN_ID] if has_sorin else [])
     for path, stem, chapter, mode in stage_files():
         ssd = SsdFile.load(path)
         boss = ssd.boss_chest(stem)
@@ -163,7 +167,7 @@ def main() -> int:
             chests = per_class_pools.get(kind)
             if not chests:
                 continue
-            for cid in CHAR_IDS:
+            for cid in char_ids:
                 agg_c: Dict[Tuple[int, int], List] = defaultdict(list)
                 for drops, pool_a, pool_b in chests:
                     for key, (chance, src) in model.roll(drops, pool_a, pool_b, cid).items():

@@ -13,6 +13,7 @@
 #include <cstring>
 #include <ctime>
 #include <fstream>
+#include <iterator>
 #include <mutex>
 #include <string>
 #include <unordered_map>
@@ -54,10 +55,12 @@ constexpr uint32_t kGetHpVtableOff = 660u;       // character object: float GetH
 
 constexpr int kMaxPlayers = 6;  // HoD rooms hold up to 6 players
 
-constexpr const char* kCharNames[12] = {
+constexpr const char* kCharNames[] = {
     "?",          "Soma Cruz", "Alucard",   "Jonathan Morris", "Julius Belmont", "Richter Belmont",
     "Shanoa",     "Charlotte Aulin", "Yoko Belnades", "Maria Renard", "Simon Belmont", "Getsu Fuma",
+    "Sorin Valcrest",
 };
+constexpr int kLastCharId = static_cast<int>(std::size(kCharNames)) - 1;
 constexpr const char* kStageNames[12] = {
     "Unknown",          "Ch. 1 - Gergoth",      "Ch. 2 - Puppet Master", "Ch. 3 - Menace",
     "Ch. 4 - Brauner",  "Ch. 5 - Death",        "Ch. 6 - Dracula",       "Ch. 7 - Astarte",
@@ -196,7 +199,7 @@ uint8_t LoadU8(uint32_t addr) {
 
 int ReadLocalCharId() {
   const int cid = LoadU8(kSaveManagerAddr + kSaveCharIdOff);
-  return (cid >= 1 && cid <= 11) ? cid : 0;
+  return (cid >= 1 && cid <= kLastCharId) ? cid : 0;
 }
 
 std::string LocalName() {
@@ -239,7 +242,7 @@ std::string LocalDate() {
   return buf;
 }
 
-const char* CharName(int cid) { return (cid >= 1 && cid <= 11) ? kCharNames[cid] : "?"; }
+const char* CharName(int cid) { return (cid >= 1 && cid <= kLastCharId) ? kCharNames[cid] : "?"; }
 
 std::string StageLabel(const StageRecord& r) {
   if (r.survival) return "Survival";

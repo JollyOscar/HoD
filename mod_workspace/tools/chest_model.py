@@ -28,7 +28,8 @@ from typing import Dict, Iterable, List, Tuple
 ALL_MASK = 0x7FF
 CHAR_IDS = range(1, 12)  # 1 Soma .. 11 Getsu Fuma; equip mask bit = id - 1
 CHAR_SHORT = {1: "Soma", 2: "Alucard", 3: "Jonathan", 4: "Julius", 5: "Richter", 6: "Shanoa",
-              7: "Charlotte", 8: "Yoko", 9: "Maria", 10: "Simon", 11: "Fuma"}
+              7: "Charlotte", 8: "Yoko", 9: "Maria", 10: "Simon", 11: "Fuma", 12: "Sorin"}
+SORIN_ID = 12  # the mod's own character: who-can-use-what rule in patchers/sorin_gear.py
 
 MAGIC_TYPE = {"WEPN": 3, "GURD": 4, "SWPN": 5, "SOUL": 6, "DKMG": 7, "LERN": 8, "GLYP": 9,
               "SPRT": 10, "BST4": 11, "MART": 12, "USEI": 13}
@@ -47,7 +48,8 @@ class ItemModel:
     """Character masks and pool membership of every item record in a set of tables."""
 
     def __init__(self) -> None:
-        self.mask: Dict[Key, int] = {}
+        self.mask: Dict[Key, int] = {}      # vanilla characters (bits 0..10)
+        self.raw_mask: Dict[Key, int] = {}  # as stored (bit 11 = Sorin's own items)
         self.pools: Dict[int, List[Key]] = defaultdict(list)
 
     def add_table(self, path: Path) -> None:
@@ -73,6 +75,7 @@ class ItemModel:
             if key == (13, 62):
                 m = (1 << 7) | (1 << 8)  # sub_823C98B0: Philosopher's Stone only for Yoko / Maria
             self.mask[key] = m & ALL_MASK
+            self.raw_mask[key] = m
             if magic in POOL_FIELDS:
                 a, b = POOL_FIELDS[magic]
                 pool = struct.unpack(">h", struct.pack(">H", u16[a]))[0]
@@ -97,6 +100,10 @@ class ItemModel:
     def usable(self, key: Key, char_id: int) -> bool:
         if key[0] == 1:
             return True
+        if char_id == SORIN_ID:
+            from patchers.sorin_gear import sorin_can_use  # mod_workspace is on sys.path
+
+            return sorin_can_use(key, self.raw_mask.get(key, 0))
         return bool(self.mask.get(key, ALL_MASK) & (1 << (char_id - 1)))
 
     def pool_items(self, pool_a: int, pool_b: int, char_id: int) -> List[Key]:
