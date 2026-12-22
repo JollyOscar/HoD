@@ -582,7 +582,10 @@ def finished(number: int) -> list:
 FIRST = 104                                                      # his own animations follow the base ones
 MOVES = [(name, loops, finished(FIRST + i)) for i, (name, loops, _) in enumerate(MOVES)]
 MORE = [(name, loops, finished(FIRST + len(MOVES) + 5 + i)) for i, (name, loops, _) in enumerate(MORE)]
-KATANA = {62: finished(62), 63: finished(63), 64: finished(64)}
+KATANA = {62: finished(62), 63: finished(63), 64: finished(64),
+          9: [(P("jump", i), n, None) for i, n in ((4, 3), (5, 4), (6, 5), (7, 4), (8, 7), (9, 8))]
+             + [(P("jump", i), 5, None) for _ in range(7) for i in (10, 11, 10, 9)],   # falling: the coat beats in the wind
+          25: [(P("m124", 0), 33, None)]}                       # Up held: the game's taunt, until the code starts 124
 
 
 # ---------------------------------------------------------------- effects without the body (for moves that place them in the room)
