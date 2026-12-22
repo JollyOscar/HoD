@@ -15,6 +15,7 @@ static bool Can(uint32_t gid, uint32_t mask) {
 int main() {
   CHECK(Can(51 + 165, 0x800));    // his swords
   CHECK(Can(51 + 174, 0x800));
+  CHECK(Can(51 + 121, 0x023));    // Bare Knuckles: an empty hand
   CHECK(!Can(51 + 19, 0x802));    // Badelaire
   CHECK(!Can(51 + 149, 0x802));   // Badelaire +1
   CHECK(!Can(51 + 6, 0x003));     // Muramasa
