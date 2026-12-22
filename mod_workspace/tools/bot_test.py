@@ -68,6 +68,8 @@ Script steps (TOML [[step]] tables, `do = "<action>"`), see src/testbot.cpp:
   ping | pings [label]                         send a co-op map ping (G key path) / log pings shown
   pity_set dry                                 pity protection: set this character's dry streak
   teammates [label]                            log the teammate locator view (pos, dist, down, arrow)
+  jukebox [op arg label]                       jukebox/mini player: op play N|play_pause|next|prev|seek S|
+                                               shuffle|repeat|volume P|rescan, then log its state
   wish type id [on=true]                       tick/untick a wishlist item (saves mod_extras.toml)
   dump_enemies [label name len follow]         log enemy objects as hex (RE probe)
   enemy_clock [op=start|stop label]            measure the dt the update loop gives enemies vs everything else
@@ -735,6 +737,7 @@ class Scenario:
     timeout_s: int = 900
     host_mod_settings: dict = field(default_factory=dict)  # on top of mod_settings, host only
     palettes: Callable[[str, argparse.Namespace], str] | None = None  # (role, args) -> palette tables
+    prepare: Callable[["Bot", argparse.Namespace], None] | None = None  # extra per-bot setup
 
 
 def chapter_chests(chapter: int, hard: bool, kind: str) -> list[tuple[int, int]]:
@@ -2447,6 +2450,143 @@ def teammates_check(logs: dict[str, str], args: argparse.Namespace) -> list[tupl
     return results
 
 
+
+# ---- Jukebox lobby sync ------------------------------------------------------------------
+
+JUKEBOX_TONES = [("Bot Tone A", 330.0), ("Bot Tone B", 440.0), ("Bot Tone C", 550.0)]
+JUKEBOX_TONE_SEC = 24
+AUDIO_EXTS = (".mp3", ".wav", ".flac", ".ogg")
+
+
+def write_tone_wav(path: Path, freq: float, seconds: int, rate: int = 22050) -> None:
+    """A quiet mono sine tone (made here, nothing copyrighted ships with the tool)."""
+    import math
+    import struct
+    import wave
+    frames = bytearray()
+    for n in range(seconds * rate):
+        frames += struct.pack("<h", int(2500 * math.sin(2 * math.pi * freq * n / rate)))
+    with wave.open(str(path), "wb") as w:
+        w.setnchannels(1)
+        w.setsampwidth(2)
+        w.setframerate(rate)
+        w.writeframes(bytes(frames))
+
+
+def jukebox_prepare(bot: Bot, args: argparse.Namespace) -> None:
+    """Host: 3 short tones in its music/ folder. Guests: no songs at all, so every song they hear
+    streams from the host. Both: Lobby Sync on, sharing on, no repeat, no shuffle."""
+    music = must_be_bot_path(bot.dir / "music")
+    music.mkdir(exist_ok=True)
+    for f in music.iterdir():
+        if f.is_file() and f.suffix.lower() in AUDIO_EXTS:
+            f.unlink()
+    if bot.role == "host":
+        for title, freq in JUKEBOX_TONES:
+            write_tone_wav(music / f"{title}.wav", freq, JUKEBOX_TONE_SEC)
+    cache = bot.user_data / "jukebox_cache"
+    if cache.is_dir():
+        shutil.rmtree(must_be_bot_path(cache))
+    cfg = bot.user_data / "jukebox.toml"
+    text = cfg.read_text(encoding="utf-8") if cfg.exists() else ""
+    cfg.write_text(set_toml_keys(text, {"play_mode": 0, "lobby_sync": True, "lobby_share_custom": True,
+                                        "repeat_one": False, "shuffle": False, "mini_player": 2,
+                                        "locked_spec": "", "menu_override": "",
+                                        "global_boss_override": ""}), encoding="utf-8")
+
+
+def jukebox_sync_steps(i: int, role: str, args: argparse.Namespace) -> list[dict]:
+    """Lobby (no stage). The host plays tone A; the guest, which has no songs, must stream it and
+    play it at the host's time. Then: host seeks to 18 s (guest follows), tone A runs out and tone B
+    starts by itself on the host (guest follows), host pauses (guest pauses), the GUEST resumes
+    (any opted-in player can change the music: host resumes), host presses Next (tone C), host
+    goes back to game music (guest too). Each check point is a barrier, then both log."""
+    steps = into_room(role, args.bots)
+    host = role == "host"
+
+    def point(label: str, settle_ms: int) -> list[dict]:
+        return [{"do": "wait", "ms": settle_ms}, {"do": "sync", "name": f"jb_{label}"},
+                {"do": "jukebox", "label": label}]
+
+    def host_does(op: str, arg: float = 0) -> list[dict]:
+        return [{"do": "jukebox", "op": op, "arg": arg, "label": f"after_{op}"}] if host else []
+
+    steps += [{"do": "wait", "ms": 3000}, {"do": "jukebox", "label": "start"},
+              {"do": "sync", "name": "jb_go"}]
+    steps += host_does("play", 0)
+    steps += point("first", 9000)          # guest streamed ~1 MB and joined at the host's time
+    steps += host_does("seek", 18)
+    steps += point("seek", 2500)
+    steps += point("auto", 7000)           # 24 s tone: ended ~2 s after the seek point + 3 s margin
+    steps += host_does("play_pause")
+    steps += point("pause", 2500)
+    if not host:
+        steps += [{"do": "jukebox", "op": "play_pause", "label": "guest_resume"}]
+    steps += point("guest_dj", 3000)
+    steps += host_does("next")
+    steps += point("next", 9000)
+    steps += [{"do": "sync", "name": "end", "timeout_ms": 60000}]
+    return steps
+
+
+JB_LINE = re.compile(r"\[test\] jukebox (\w+): (.*)")
+
+
+def jukebox_states(text: str) -> dict[str, dict[str, str]]:
+    out = {}
+    for label, body in JB_LINE.findall(text):
+        out[label] = dict(kv.split("=", 1) for kv in body.split() if "=" in kv)
+    return out
+
+
+def jukebox_sync_check(logs: dict[str, str], args: argparse.Namespace) -> list[tuple[bool, str]]:
+    names = list(logs)
+    host, guests = names[0], names[1:]
+    st = {n: jukebox_states(t) for n, t in logs.items()}
+    res = []
+
+    def title(n, label):
+        return st[n].get(label, {}).get("title", "?")
+
+    def num(n, label, key):
+        try:
+            return float(st[n].get(label, {}).get(key, "nan"))
+        except ValueError:
+            return float("nan")
+
+    want = {"first": "Bot_Tone_A", "seek": "Bot_Tone_A", "auto": "Bot_Tone_B", "pause": "Bot_Tone_B",
+            "guest_dj": "Bot_Tone_B", "next": "Bot_Tone_C"}
+    for label, song in want.items():
+        res.append((title(host, label) == song, f"{host} (host) {label}: plays {title(host, label)}, want {song}"))
+        for g in guests:
+            ok = title(g, label) == song and st[g].get(label, {}).get("shared") == "1"
+            res.append((ok, f"{g} {label}: plays {title(g, label)} (shared={st[g].get(label, {}).get('shared')}"
+                            f", from={st[g].get(label, {}).get('from')}), want {song} streamed from the host"))
+    for label in ("first", "seek", "auto", "guest_dj", "next"):
+        hp = num(host, label, "pos")
+        for g in guests:
+            gp = num(g, label, "pos")
+            ok = abs(hp - gp) <= 1.5
+            res.append((ok, f"{g} {label}: at {gp:.2f} s, host at {hp:.2f} s (want within 1.5 s; "
+                            f"drift {st[g].get(label, {}).get('drift_ms')} ms)"))
+    res.append((16.0 <= num(host, "seek", "pos") <= 23.0, f"{host} seek: at {num(host, 'seek', 'pos'):.2f} s after "
+                                                         f"seeking to 18 s"))
+    for n in names:
+        p = st[n].get("pause", {})
+        res.append((p.get("paused") == "1", f"{n} pause: paused={p.get('paused')} (host pressed pause)"))
+        r = st[n].get("guest_dj", {})
+        res.append((r.get("paused") == "0" and r.get("playing") == "1",
+                    f"{n} guest_dj: playing={r.get('playing')} paused={r.get('paused')} (a guest resumed)"))
+        res.append((num(n, "guest_dj", "pos") > num(n, "pause", "pos") + 1.0,
+                    f"{n}: position moved on after the guest resumed "
+                    f"({num(n, 'pause', 'pos'):.2f} -> {num(n, 'guest_dj', 'pos'):.2f} s)"))
+    for n in names:
+        errs = [l for l in logs[n].splitlines() if "[jukebox]" in l and ("WARN" in l or "fail" in l.lower()
+                                                                        or "mismatch" in l)]
+        res.append((not errs, f"{n}: no jukebox warnings{'' if not errs else ': ' + errs[0][-160:]}"))
+    return res
+
+
 SCENARIOS = {
     "chest_dupe": Scenario(
         "chest_dupe", "2 bots open 3 Ch1 blue chests (guest +0/+300/+1500 ms after the host) and a "
@@ -2596,6 +2736,12 @@ SCENARIOS = {
                       "party_boss_scaling": 0},
         host_mod_settings={"party_boss_scaling": 2},
         extras_settings={"boss_hp_bar": True}),
+    "jukebox_sync": Scenario(
+        "jukebox_sync", "mini music player + Lobby Sync in the lobby: the host plays its own songs, the "
+                        "guest has none and streams them; checks song, time (within 1.5 s), seek, "
+                        "auto-next at a song's end, pause, a guest resuming for everyone, Next",
+        2, jukebox_sync_steps, jukebox_sync_check, timeout_s=600, prepare=jukebox_prepare,
+        mod_settings={"god_mode": True, "selected_tier": 0, "free_play_unlock_all": True}),
     "teammates": Scenario(
         "teammates", "v3.2: 2 bots in Ch1, the guest warps far away; checks each bot's teammate "
                      "locator (distance vs the real gap, arrow only when far, DOWN for the guest's "
@@ -2740,6 +2886,8 @@ def run_admitted(args: argparse.Namespace, scen: "Scenario", n: int, exe: Path, 
         settings = {**mod_settings, **scen.host_mod_settings} if b.role == "host" else mod_settings
         prepare_bot(b, exe, settings, extras_settings, server_port, lobby_base,
                     scen.palettes(b.role, args) if scen.palettes else None)
+        if scen.prepare:
+            scen.prepare(b, args)
     if claim:
         claim.close()
     if args.prepare_only:

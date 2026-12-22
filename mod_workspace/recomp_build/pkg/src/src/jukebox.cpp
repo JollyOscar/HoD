@@ -3683,6 +3683,58 @@ void SetMouseMode(bool on) {
   S().poked_at = SteadyClock::now();
 }
 
+std::string DescribeForTest() {
+  std::lock_guard lock(S().mutex);
+  auto& s = S();
+  const char* src = s.active_source == ActiveSource::kCustomFile    ? "custom"
+                    : s.active_source == ActiveSource::kBuiltinTrack ? "builtin"
+                                                                     : "game";
+  std::string title = s.active_source == ActiveSource::kCustomFile ? s.active_custom_display
+                      : s.active_source == ActiveSource::kBuiltinTrack ? s.active_builtin_cue
+                                                                       : std::string("-");
+  for (auto& c : title) {
+    if (c == ' ') c = '_';
+  }
+  return fmt::format(
+      "src={} title={} playing={} paused={} pos={:.2f} len={:.2f} idx={} shared={} from={} "
+      "sync={} dj={} lock={} drift_ms={} room={} dl={} dl_chunks={}/{} tracks={} repeat={} shuffle={}",
+      src, title.empty() ? "-" : title, s.custom_playing ? 1 : 0, s.custom_paused ? 1 : 0,
+      CurrentCustomPosSecLocked(s), s.cached_length_sec, s.active_custom_index,
+      s.active_custom_is_shared_cache ? 1 : 0, s.shared_from_sender.empty() ? "-" : s.shared_from_sender,
+      s.lobby_sync ? 1 : 0, s.we_are_dj ? 1 : 0, s.has_sync_lock ? 1 : 0, s.last_drift_ms,
+      s.active_room_code.empty() ? "-" : s.active_room_code, s.dl.active ? 1 : 0, s.dl.chunks_received,
+      s.dl.num_chunks, s.custom_tracks.size(), s.repeat_one ? 1 : 0, ShuffleOnLocked(s) ? 1 : 0);
+}
+
+std::string TestCommand(const std::string& op, float arg) {
+  std::lock_guard lock(S().mutex);
+  auto& s = S();
+  // Same calls as the mini player's buttons (and the F6 sync checkbox for sync_on).
+  if (op == "play") {
+    const int idx = static_cast<int>(arg);
+    if (!PlayCustomIndexLocked(s, idx, false, /*broadcast=*/s.lobby_sync)) return "no such track";
+  } else if (op == "play_pause") {
+    TogglePlayPauseLocked(s, false);
+  } else if (op == "next") {
+    StepTrackLocked(s, +1, false);
+  } else if (op == "prev") {
+    PrevTrackLocked(s, false);
+  } else if (op == "seek") {
+    SeekCustomLocked(s, arg);
+  } else if (op == "shuffle") {
+    ToggleShuffleLocked(s, false);
+  } else if (op == "repeat") {
+    ToggleRepeatLocked(s, false);
+  } else if (op == "volume") {
+    SetVolumeLocked(s, static_cast<int>(arg));
+  } else if (op == "rescan") {
+    ScanMusicFolderLocked(s);
+  } else {
+    return "unknown op";
+  }
+  return "ok";
+}
+
 bool DrawMiniPlayerSettings() {
   std::lock_guard lock(S().mutex);
   return DrawMiniPlayerSettingsLocked(S(), "_hud");

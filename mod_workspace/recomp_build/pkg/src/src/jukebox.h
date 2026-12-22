@@ -16,6 +16,7 @@
 #pragma once
 
 #include <filesystem>
+#include <string>
 
 struct ImGuiIO;
 
@@ -43,6 +44,11 @@ void SetMenuOpen(bool open);  // F6 settings window opened/closed
 void SetMouseMode(bool on);
 // F6 > HUD: the "Mini music player" mode combo. True when changed.
 bool DrawMiniPlayerSettings();
+
+// Test driver (testbot `jukebox` action): one-line state, and the mini player's transport calls
+// (op = play <index> | play_pause | next | prev | seek <sec> | shuffle | repeat | volume <pct> | rescan).
+std::string DescribeForTest();
+std::string TestCommand(const std::string& op, float arg);
 
 // "Jukebox" tab inside the F6 Settings menu.
 class JukeboxTab {
