@@ -23,7 +23,7 @@ New characters are scored from a draft file (`--draft FILE`, repeatable):
 stage = start | mid | end | plus (Hard+ drop) | plus2 (Legend drop); a draft's gear armour comes from
 the same vanilla armour pool as "gear_like" (default Alucard).
 
-Not modelled: resistances (the game multiplies by 1 - average resistance of the elements), set and item effects, second-hand weapon stats, co-op dual crushes.
+Not modelled: resistances (the game multiplies by 1 - average resistance of the elements), set and item effects other than "damage dealt +n%" armour, resistance penalties of that armour, second-hand weapon stats, co-op dual crushes.
 
   python mod_workspace/tools/balance_model.py                       # cast summary
   python mod_workspace/tools/balance_model.py --char Julius         # one character in detail
@@ -53,6 +53,7 @@ BOSS = {1: "fafni", 2: "puppet", 4: "brau", 5: "death", 6: "x1dr01", 7: "asyu", 
         9: "DLL_PsBeel", 10: "DLL_FcDracula", 11: "DLL_Ryukotsu"}
 CUSTOM_WEAPON_FIRST = 145  # ids from here on are the mod's +1/+2 gear (Hard+/Legend drops); vanilla has a few +1s below
 CUSTOM_GUARD_FIRST = 250
+EFFECT_DAMAGE = 43  # armour effect: damage dealt +value% (Berserker Mail; checked on Astarte)
 
 # magic: (atk1, atk2, mp, character-mask) byte offsets; mask None = Soma only
 SKILL_LAYOUT = {"SWPN": (10, 12, 16, 32), "SOUL": (34, 36, 42, None), "DKMG": (28, 30, 36, 44),
@@ -104,6 +105,7 @@ class Item:
     stage: str = ""
     gid: int = 0
     cls: int = 0  # weapon class (same swing animation)
+    effect: tuple = (0, 0)  # (effect id, value)
 
 
 @dataclass
@@ -146,7 +148,7 @@ class Data:
                     self.guards[iid] = Item(
                         names.get((4, iid), f"armour {iid}"), mask=struct.unpack_from(">H", r, 18)[0],
                         stats=[h(r, 46 + 2 * k) for k in range(5)], hp=h(r, 56), defence=h(r, 60),
-                        slot=h(r, 12), rarity=h(r, 72), custom=iid >= CUSTOM_GUARD_FIRST, gid=551 + iid)
+                        slot=h(r, 12), rarity=h(r, 72), effect=(h(r, 14), h(r, 44)), custom=iid >= CUSTOM_GUARD_FIRST, gid=551 + iid)
                 elif magic in SKILL_LAYOUT:
                     a1, a2, mp, mask = SKILL_LAYOUT[magic]
                     self.skills.append(Item(
@@ -235,6 +237,10 @@ class Loadout:
     gear: list
     skills: list  # (name, power per hit, hits, mp)
     slots: list = field(default_factory=list)  # (equipment slot 0..14, global item id)
+    bonus: float = 1.0  # damage dealt, from armour effects
+
+    def hit(self, power: float, defence: float) -> float:
+        return max(damage(power, defence) * self.bonus, 1.0)
 
 
 def armour(data: Data, bit: int, stage: str, stat: int, luck: int = 0) -> list[Item]:
@@ -289,7 +295,8 @@ def loadout(data: Data, c: Char, stage: str, stat: int, timing: dict | None = No
         acc += g.slot == 5
     return Loadout(stats, c.hp + sum(g.hp for g in gear) + w.hp,
                    sum(g.defence for g in gear) + w.defence + stats[2] / 2.0, w.name, atk,
-                   [g.name for g in gear], sorted(skills, key=lambda s: -s[1] * s[2]), slots)
+                   [g.name for g in gear], sorted(skills, key=lambda s: -s[1] * s[2]), slots,
+                   1.0 + sum(g.effect[1] for g in gear if g.effect[0] == EFFECT_DAMAGE) / 100.0)
 
 
 def gear_bit(data: Data, c: Char) -> int:
@@ -337,9 +344,9 @@ def summary(data: Data, chars: list[Char], opt, timing: dict) -> dict:
         for c in chars:
             phys, magic = loadout(data, c, stage, 0, timing), loadout(data, c, stage, 1, timing)
             n = len(bosses)
-            hit = sum(damage(phys.atk, b[2]) for b in bosses) / n
-            htk = sum(b[0] / damage(phys.atk, b[2]) for b in bosses) / n
-            best = max(((nm, sum(damage(p, b[2]) for b in bosses) / n * k, mp)
+            hit = sum(phys.hit(phys.atk, b[2]) for b in bosses) / n
+            htk = sum(b[0] / phys.hit(phys.atk, b[2]) for b in bosses) / n
+            best = max(((nm, sum(lo.hit(p, b[2]) for b in bosses) / n * k, mp)
                         for lo in (phys, magic) for nm, p, k, mp in lo.skills),
                        key=lambda s: s[1], default=("-", 0.0, 0))
             taken = sum(damage(b[1], phys.defence) for b in bosses) / n
@@ -381,7 +388,7 @@ def print_char(data: Data, c: Char, opt) -> None:
         for tier in TIERS:
             b = data.boss(ch, tier, opt)
             if b:
-                d = damage(lo.atk, b[2])
+                d = lo.hit(lo.atk, b[2])
                 print(f"   Ch{ch:<3}{tier:<8} boss HP {b[0]:>7.0f} ATK {b[1]:>4.0f} DEF {b[2]:>4.0f}: "
                       f"{d:>5.0f} per hit, {b[0] / d:>5.0f} hits")
 

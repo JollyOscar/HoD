@@ -70,7 +70,7 @@ State& S() {
   return s;
 }
 
-bool IsGuestPtr(uint32_t a) { return a >= 0x40000000u && a < 0xA0000000u; }
+bool IsGuestPtr(uint32_t a) { return a >= 0x10000u && a < 0xA0000000u; }  // system heap included
 
 uint32_t LoadU32(uint8_t* base, uint32_t addr) {
   if (!IsGuestPtr(addr)) return 0;

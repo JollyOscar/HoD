@@ -25,7 +25,7 @@ void Start(const std::string& label);
 // Logs "[probe] <label> ..." lines and disarms.
 void Stop();
 
-// Character for the next stage load (1..11), and one of its 15 equipment slots (global item id).
+// Character for the next stage load (1..12, if the roster has it), and one of its 15 equipment slots (global item id).
 bool TestSetChar(int char_id);
 bool TestSetEquip(int char_id, int slot, uint32_t gid);
 

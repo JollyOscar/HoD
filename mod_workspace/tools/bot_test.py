@@ -2756,6 +2756,7 @@ def probe(label: str, steps: list[dict], settle_ms: int = 700) -> list[dict]:
 
 
 def balance_data():
+    sys.path.insert(0, str(Path(__file__).resolve().parent))  # an embedded Python does not add it
     import balance_model
     return balance_model.Data(SANDBOX / "game" / "assets" / "data",
                               SANDBOX / "user_data" / "0000000000000000" / "58410A7A" / "00000002")
@@ -2832,8 +2833,8 @@ def balance_gear(cid: int, args: argparse.Namespace) -> list[tuple[int, int]]:
     """[(slot, global item id)] for --gear; empty = what the sandbox save wears."""
     if args.gear == "save":
         return []
-    import balance_model as bm
     data = balance_data()
+    import balance_model as bm
     who = next((c for c in data.chars if c.cid == cid), None)
     return bm.loadout(data, who, args.gear, 0).slots if who else []
 
