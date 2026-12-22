@@ -145,8 +145,8 @@ PowerShell session. First full build (extract, codegen, compile; 10-30 min, ~10 
   patcher appends record 12 to `player_default.def` and generates his sprites, menu pictures and sword pictures from the owner's files;
   the hook loads Soma's module for him and gives his object a private method table (ID 12, own sprite path via a host function thunk).
   Bot scenario `sorin` (`--sorin host|all|none`, `--keep-save`; `HOD_BOT_WINDOW=1600x900` for bigger windows).
-  His art is drawn by code in `tools/sorin_art/` (`rig.py` body, `poses.py` key poses, `motion.py` in-betweens, coat/hair springs and slash shapes,
-  `portrait.py` select-screen art). 1 sprite pixel = 1 world unit. Every box after box 0 of a frame in `p_sorin.opd` is a real attack box: after
+  His art is in `tools/sorin_art/`: `look.png` + `look.json` (every body picture; swap art here), `poses.py` (which picture each frame shows),
+  `rig.py` (sheath and blade on top), `motion.py` (timing, slash shapes), `portrait.png` (made by `cut_portrait.py <painting>`). 1 sprite pixel = 1 world unit. Every box after box 0 of a frame in `p_sorin.opd` is a real attack box: after
   changing a cut run `tools/check_sorin_boxes.py --opd <built sorin folder> --weapons <built wp folder>` (drawn slash vs hitbox, per tick).
 - `custom_gear_gfx.cpp` — custom +1/+2 weapons (145+) load base-game weapon sprites/hitboxes. The game builds a held weapon's
   `.opd` path in `sub_8246CA28` from the record's graphic bytes (+80, 16 per-character slots x 4 bytes) and, for ids >142 in a DLC
