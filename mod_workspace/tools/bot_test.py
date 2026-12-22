@@ -2707,6 +2707,7 @@ def sorin_check(logs: dict[str, str], args: argparse.Namespace) -> list[tuple[bo
         out.append(("id 12 module" in text, f"{bot}: roster has character 12"))
         out.append(("ID 12" in text and "[sorin] character object" in text,
                     f"{bot}: created Sorin's character object"))
+        out.append(("-> data/opd/player/sorin/p_sorin.opd" in text, f"{bot}: drawn with his own sprites"))
         out.append(("sorin done" in text, f"{bot}: still running after moving and attacking"))
     return out
 

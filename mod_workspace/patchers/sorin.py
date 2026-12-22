@@ -63,7 +63,7 @@ def add_sorin(data: bytes, sprite: bytes | None = None) -> bytes:
 
 def pack_files() -> List[str]:
     """Glob patterns (below data/) of the files that exist only because of him."""
-    return ["player_dll/" + MODULE_FILE, "opd/player/sorin/*"] + ["menu/" + n for n in MENU_FILES]
+    return ["player_dll/" + MODULE_FILE, "opd/player/sorin/*", "opd/weapon/wp/?_wpb[0-9]*"] + ["menu/" + n for n in MENU_FILES]
 
 
 def is_own_file(rel: str) -> bool:
@@ -83,18 +83,18 @@ def apply(vanilla_data: Path, target_data: Path, cfg: dict) -> dict:
     remove(target_data)
     if not sorin_gear.enabled(cfg):
         return {"enabled": False}
-    import build_sorin_art  # needs numpy / PIL: only when he is built
+    # these need numpy / PIL: only when he is built
+    import build_sorin_art
+    import build_sorin_menu
+    import build_sorin_swords
 
     sprites = target_data / "opd" / "player" / "sorin"
     info = build_sorin_art.build(target_data / "opd" / "player" / "soma" / "p_soma.opd", sprites)
-    pictures = 0
-    try:
-        import build_sorin_menu
-    except ImportError:
-        print("[WARN] Sorin's menu pictures are not in this tree")
-    else:
-        build_sorin_menu.build(target_data / "menu", target_data / "menu")
-        pictures = len(MENU_FILES)
+    build_sorin_menu.build(target_data / "menu", target_data / "menu")
+    weapons = target_data / "opd" / "weapon" / "wp"
+    swords = build_sorin_swords.build(weapons, weapons)
+    if len(swords) != len(sorin_gear.SORIN_WEAPONS):
+        raise ValueError(f"{len(swords)} sword pictures for {len(sorin_gear.SORIN_WEAPONS)} swords")
 
     src = (vanilla_data / "player" / "player_default.def").read_bytes()
     records = split_records(add_sorin(src, SPRITE))
@@ -102,4 +102,4 @@ def apply(vanilla_data: Path, target_data: Path, cfg: dict) -> dict:
     (target_data / "player" / "player_default.def").write_bytes(
         struct.pack(">I", len(records)) + b"".join(records))
     (target_data / "player_dll" / MODULE_FILE).write_bytes(PLACEHOLDER)
-    return {"enabled": True, "frames": info["frames"], "sheets": info["sheets"], "menu_pictures": pictures}
+    return {"enabled": True, "frames": info["frames"], "sheets": info["sheets"], "menu_pictures": len(MENU_FILES), "swords": len(swords)}
