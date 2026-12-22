@@ -19,6 +19,9 @@ int PlayersInStage();
 // True for every form of the loaded chapter's boss (boss_hud's list).
 bool IsBoss(const std::string& name);
 
+// Which of the game's player slots (0..5) holds this player object, -1 = none. Game thread.
+int SlotOf(const uint8_t* base, uint32_t player);
+
 std::string DescribeForTest();
 
 }  // namespace harmony::party_scale

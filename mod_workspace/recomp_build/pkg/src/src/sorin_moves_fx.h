@@ -123,8 +123,9 @@ inline constexpr float kFxTail = 0.30f;  // sparks and light that stay after the
 
 inline float FxLife(const FxItem& f) {
   switch (f.kind) {
-    case Fx::kFar: return kTune.far_delay + kTune.far_active + kFxTail;
-    case Fx::kDash: return kTune.dash_delay + kTune.dash_active + kFxTail;
+    case Fx::kFar: return kTune.far_delay + LastBeat(kFarBeats) + kBeatActive + kFxTail;
+    case Fx::kDash: return kTune.dash_delay + LastBeat(kDashBeats) + kBeatActive + kFxTail;
+    case Fx::kPerfect: return LastBeat(kPerfectBeats) + kBeatActive + kFxTail;
     case Fx::kShot: return f.delay + kTune.blade_shot_time;
     case Fx::kAwaken: return 0.8f;
     case Fx::kHit: return 0.6f;
@@ -161,6 +162,15 @@ inline void DrawDraw(ImDrawList* dl, const View& v, const FxItem& f, const Sword
         perfect ? 520.0f : 380.0f);
   Burst(dl, v, f.x1 - d * 8, mid, l, f.seed + 5000u, perfect ? 16 : 8, age - end, ahead, 2.6f, 260.0f);
   if (!perfect) return;
+  const Rect r = EchoRect(f.x0, mid, f.dir, reach);
+  for (int i = 1; i <= 2; ++i) {  // its echoes cross the whole way once more
+    const float t = (age - kPerfectBeats[i].at) / (kBeatActive + 0.08f);
+    if (t < 0.0f || t > 1.0f) continue;
+    const float a = 1.0f - t * t, s = i == 1 ? 1.0f : -1.0f, e = (r.y1 - r.y0) * 0.44f, grow = std::min(1.0f, 0.4f + 5 * t);
+    const float x0 = f.dir > 0 ? r.x0 : r.x1, x1 = f.dir > 0 ? r.x1 : r.x0;
+    Cut(dl, ImVec2(v.X(x0), v.Y(mid + s * e)), ImVec2(v.X(x0 + (x1 - x0) * grow), v.Y(mid + s * e - 2 * s * e * grow)), 4 * k,
+        7 * k * a, l, a);
+  }
   const ImVec2 p(v.X(f.x0), v.Y(f.y0));
   const float t = std::clamp(age / 0.16f, 0.0f, 1.0f), a = 1.0f - t;
   if (a <= 0.0f) return;
@@ -188,19 +198,25 @@ inline void DrawFar(ImDrawList* dl, const View& v, const FxItem& f, const SwordL
     return;
   }
   const float on = f.age - kTune.far_delay;
-  constexpr float kEnds[5][2] = {{-1.0f, -0.75f}, {-1.0f, 0.8f}, {-1.0f, 0.05f}, {-0.45f, -1.0f}, {-0.5f, 1.0f}};
-  for (int i = 0; i < 5; ++i) {  // five cuts from edge to edge of the box they hit
-    const float t = (on - 0.012f * static_cast<float>(i)) / (kTune.far_active + 0.06f);
+  // From edge to edge of the box: one cut per light hit, then a cross of three on the heavy one.
+  constexpr float kEnds[][3] = {{-1.0f, -0.75f, 0}, {1.0f, -0.8f, 1}, {-1.0f, 0.05f, 2},
+                                {-1.0f, -0.95f, 3}, {-1.0f, 0.95f, 3}, {0.0f, -1.0f, 3}};
+  for (const auto& e : kEnds) {
+    const int beat = static_cast<int>(e[2]);
+    const float t = (on - kFarBeats[beat].at) / (kBeatActive + 0.09f);
     if (t < 0.0f || t > 1.0f) continue;
     const float a = 1.0f - t * t, grow = std::min(1.0f, 0.4f + t * 5.0f);
-    const float ex = kEnds[i][0] * hw * k, ey = kEnds[i][1] * hh * k;
+    const float ex = e[0] * hw * k, ey = e[1] * hh * k;
     const ImVec2 from(c.x + ex, c.y + ey), to(from.x - 2 * ex * grow, from.y - 2 * ey * grow);
-    Cut(dl, from, to, 3 * k, (i < 3 ? 8.0f : 5.0f) * k * a, l, a);
+    Cut(dl, from, to, 3 * k, (beat == 3 ? 12.0f : 7.0f) * k * a, l, a);
   }
-  const float rt = std::clamp(on / 0.2f, 0.0f, 1.0f);
+  const float last = on - LastBeat(kFarBeats);
+  for (int i = 0; i < 3; ++i) Burst(dl, v, cx, f.y0, l, f.seed + 900u * static_cast<uint32_t>(i), 7, on - kFarBeats[i].at, 0.0f, 6.28f, 300.0f);
+  Burst(dl, v, cx, f.y0, l, f.seed + 4000u, 26, last, 0.0f, 6.28f, 460.0f);
+  if (last < 0.0f) return;
+  const float rt = std::clamp(last / 0.2f, 0.0f, 1.0f);
   dl->AddEllipse(c, ImVec2((0.4f + 0.6f * rt) * hw * k, (0.4f + 0.6f * rt) * hh * k), Col(l.mid, 0.6f * (1 - rt)), 0.0f,
                  40, 2 * k);
-  Burst(dl, v, cx, f.y0, l, f.seed, 26, on, 0.0f, 6.28f, 420.0f);
 }
 
 inline void DrawDash(ImDrawList* dl, const View& v, const FxItem& f, const SwordLook& l) {
@@ -218,16 +234,18 @@ inline void DrawDash(ImDrawList* dl, const View& v, const FxItem& f, const Sword
   }
   const float on = f.age - kTune.dash_delay;
   const float x0 = std::min(f.x0, f.x1) - kTune.dash_past, x1 = std::max(f.x0, f.x1) + kTune.dash_past;
-  for (int i = 0; i < 4; ++i) {  // the whole path opens at once
-    const float t = (on - 0.01f * static_cast<float>(i)) / (kTune.dash_active + 0.05f);
+  for (int i = 0; i < 5; ++i) {  // the whole path opens: one way, the other way, then all across
+    const int beat = std::min(i, 2);
+    const float t = (on - kDashBeats[beat].at) / (kBeatActive + 0.09f);
     if (t < 0.0f || t > 1.0f) continue;
-    const float a = 1.0f - t * t, s = i % 2 ? 1.0f : -1.0f, e = hh * (i < 2 ? 0.9f : 0.35f);
-    Cut(dl, ImVec2(v.X(x0), v.Y(f.y0 + s * e)), ImVec2(v.X(x1), v.Y(f.y0 - s * e)), 2 * k, 7 * k * a, l, a);
+    const float a = 1.0f - t * t, e = hh * (i == 0 ? -0.9f : i == 1 ? 0.9f : 0.75f * static_cast<float>(i - 3));
+    Cut(dl, ImVec2(v.X(x0), v.Y(f.y0 + e)), ImVec2(v.X(x1), v.Y(f.y0 + (beat == 2 ? e : -e))), 2 * k,
+        (beat == 2 ? 9.0f : 6.0f) * k * a, l, a);
   }
   for (int i = 0; i < 6; ++i) {
     const float n = static_cast<float>(i);
     Burst(dl, v, x0 + (x1 - x0) * (n + 0.5f) / 6.0f, f.y0, l, f.seed + 700u * static_cast<uint32_t>(i), 5,
-          on - 0.012f * n, -1.57f, 3.4f, 260.0f);
+          on - LastBeat(kDashBeats) - 0.012f * n, -1.57f, 3.4f, 280.0f);
   }
 }
 
