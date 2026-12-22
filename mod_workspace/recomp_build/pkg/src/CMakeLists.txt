@@ -32,6 +32,7 @@ set(HARMONYRECOMP_SOURCES
     src/level_up.cpp
     src/game_dialog_nav.cpp
     src/damage_meter.cpp
+    src/balance_probe.cpp
     src/endless.cpp
     src/party_scale.cpp
     src/map_ping.cpp

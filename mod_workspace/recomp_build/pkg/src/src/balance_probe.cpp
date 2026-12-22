@@ -1,0 +1,259 @@
+// Attack probe for the balance harness: see balance_probe.h.
+
+#include "generated/default/harmonyrecomp_init.h"
+
+#include "balance_probe.h"
+
+#include <algorithm>
+#include <atomic>
+#include <cmath>
+#include <cstring>
+#include <mutex>
+#include <vector>
+
+#include <rex/hook.h>
+#include <rex/logging.h>
+#include <rex/memory/utils.h>
+#include <rex/system/kernel_state.h>
+
+#include "damage_meter.h"
+#include "testbot.h"
+
+// AddCollider(r3 shape, r4 flags, r5 room, r6 owner handle, r7, r8 damage, r10 knockback, f1 re-hit s,
+// stack +84 attack id)
+extern "C" REX_FUNC(__imp__sub_823C4C40);
+
+namespace harmony::balance_probe {
+namespace {
+
+constexpr uint32_t kSaveManagerAddr = 0x82933588u;
+constexpr uint32_t kRosterPtrAddr = 0x8291D968u;  // -> {.., first record, end}
+constexpr uint32_t kPlayerDllOff = 2340u;
+constexpr uint32_t kGetCharIdVtableOff = 576u;  // character object: int GetCharacterId() (sub_8245D9A0)
+constexpr uint32_t kGetMpVtableOff = 664u;  // character object: float GetMP() (sub_8244E3C8 calls it)
+
+struct Attack {
+  uint32_t owner = 0;  // handle of the player or of the shot, so two shots stay apart
+  uint32_t id = 0, flags = 0;
+  int32_t damage = 0;
+  float rehit = 0.0f;
+  int first = 0, last = 0, frames = 0;
+  double t0 = 0.0, t1 = 0.0;
+  float box[4] = {1e9f, 1e9f, -1e9f, -1e9f};  // left, top, right, bottom around the player
+  uint32_t shape = 0;
+};
+
+struct Hit {
+  double t;
+  uint32_t enemy;
+  float drop;
+  bool lethal;
+};
+
+struct State {
+  std::mutex mutex;
+  std::string label;
+  std::vector<Attack> attacks;
+  std::vector<Hit> hits;
+  int frame = 0;
+  int char_id = 0;  // the character really playing, from its own module
+  double time = 0.0;
+  float x = 0.0f, y = 0.0f, x0 = 0.0f, y0 = 0.0f, max_dx = 0.0f, max_dy = 0.0f;
+  float mp0 = -1.0f, mp_min = 1e9f, mp = -1.0f;
+  bool have_pos = false;
+};
+
+std::atomic<bool> g_armed{false};
+
+State& S() {
+  static State s;
+  return s;
+}
+
+bool IsGuestPtr(uint32_t a) { return a >= 0x10000u && a < 0xA0000000u; }  // system heap included
+
+uint32_t LoadU32(uint8_t* base, uint32_t addr) {
+  if (!IsGuestPtr(addr)) return 0;
+  uint32_t v;
+  std::memcpy(&v, base + addr, 4);
+  return __builtin_bswap32(v);
+}
+
+float LoadF32(uint8_t* base, uint32_t addr) {
+  const uint32_t bits = LoadU32(base, addr);
+  float f;
+  std::memcpy(&f, &bits, 4);
+  return std::isfinite(f) ? f : 0.0f;
+}
+
+int ReadCharId(PPCContext& ctx, uint8_t* base, uint32_t player) {
+  const uint32_t dll = LoadU32(base, player + kPlayerDllOff);
+  const uint32_t fn = LoadU32(base, LoadU32(base, dll) + kGetCharIdVtableOff);
+  if (!IsGuestPtr(dll) || !IsGuestPtr(fn)) return 0;
+  const PPCContext saved = ctx;
+  ctx.r3.u64 = dll;
+  REX_CALL_INDIRECT_FUNC(fn);
+  const int id = ctx.r3.s32;
+  ctx = saved;
+  return id;
+}
+
+float ReadMp(PPCContext& ctx, uint8_t* base, uint32_t player) {
+  const uint32_t dll = LoadU32(base, player + kPlayerDllOff);
+  const uint32_t fn = LoadU32(base, LoadU32(base, dll) + kGetMpVtableOff);
+  if (!IsGuestPtr(dll) || !IsGuestPtr(fn)) return -1.0f;
+  const PPCContext saved = ctx;
+  ctx.r3.u64 = dll;
+  REX_CALL_INDIRECT_FUNC(fn);
+  const double mp = ctx.f1.f64;
+  ctx = saved;
+  return std::isfinite(mp) ? static_cast<float>(mp) : -1.0f;
+}
+
+void OnCollider(PPCContext& ctx, uint8_t* base) {
+  const int32_t damage = ctx.r8.s32;
+  if (damage <= 0 || !harmony::damage_meter::TestIsLocalAttack(base, ctx.r6.u32)) return;
+  const uint32_t shape = ctx.r3.u32, flags = ctx.r4.u32;
+  const uint32_t id = LoadU32(base, ctx.r1.u32 + 84u);
+  const uint32_t kind = LoadU32(base, shape + 4u);
+  const float rehit = static_cast<float>(ctx.f1.f64);
+  float v[4];
+  for (uint32_t i = 0; i < 4; ++i) v[i] = LoadF32(base, shape + 8u + 4u * i);
+  auto& s = S();
+  std::lock_guard lock(s.mutex);
+  Attack* a = nullptr;
+  for (auto it = s.attacks.rbegin(); it != s.attacks.rend() && !a; ++it) {
+    if (it->owner == ctx.r6.u32 && it->id == id && it->flags == flags && it->damage == damage && s.frame - it->last <= 3) a = &*it;
+  }
+  if (!a) {
+    if (s.attacks.size() >= 400) return;
+    a = &s.attacks.emplace_back();
+    a->owner = ctx.r6.u32;
+    a->id = id;
+    a->flags = flags;
+    a->damage = damage;
+    a->rehit = rehit;
+    a->first = s.frame;
+    a->last = -1;
+    a->t0 = s.time;
+    a->shape = kind;
+  }
+  if (a->last != s.frame) ++a->frames;
+  a->last = s.frame;
+  a->t1 = s.time;
+  a->box[0] = std::min(a->box[0], std::min(v[0], v[2]) - s.x);
+  a->box[1] = std::min(a->box[1], std::min(v[1], v[3]) - s.y);
+  a->box[2] = std::max(a->box[2], std::max(v[0], v[2]) - s.x);
+  a->box[3] = std::max(a->box[3], std::max(v[1], v[3]) - s.y);
+}
+
+uint8_t* SaveByte(uint32_t off) {
+  auto* mem = REX_KERNEL_MEMORY();
+  return mem ? mem->TranslateVirtual<uint8_t*>(kSaveManagerAddr + off) : nullptr;
+}
+
+}  // namespace
+
+void OnPlayerStep(PPCContext& ctx, uint8_t* base, uint32_t game_player, float x, float y, float dt) {
+  if (!g_armed.load(std::memory_order_relaxed)) return;
+  const float mp = ReadMp(ctx, base, game_player);
+  const int char_id = ReadCharId(ctx, base, game_player);
+  auto& s = S();
+  std::lock_guard lock(s.mutex);
+  ++s.frame;
+  s.char_id = char_id;
+  s.time += dt;
+  if (!s.have_pos) {
+    s.have_pos = true;
+    s.x0 = x;
+    s.y0 = y;
+    s.mp0 = mp;
+  }
+  s.x = x;
+  s.y = y;
+  s.mp = mp;
+  s.mp_min = std::min(s.mp_min, mp);
+  if (std::fabs(x - s.x0) > std::fabs(s.max_dx)) s.max_dx = x - s.x0;
+  if (std::fabs(y - s.y0) > std::fabs(s.max_dy)) s.max_dy = y - s.y0;
+}
+
+void OnLocalHit(uint32_t enemy, float hp_drop, bool lethal) {
+  if (!g_armed.load(std::memory_order_relaxed)) return;
+  auto& s = S();
+  std::lock_guard lock(s.mutex);
+  if (s.hits.size() < 400) s.hits.push_back({s.time, enemy, hp_drop, lethal});
+}
+
+void Start(const std::string& label) {
+  if (!harmony::testbot::Active()) return;
+  auto& s = S();
+  std::lock_guard lock(s.mutex);
+  s.label = label;
+  s.attacks.clear();
+  s.hits.clear();
+  s.frame = 0;
+  s.time = 0.0;
+  s.max_dx = s.max_dy = 0.0f;
+  s.mp0 = s.mp = -1.0f;
+  s.mp_min = 1e9f;
+  s.have_pos = false;
+  g_armed = true;
+}
+
+void Stop() {
+  g_armed = false;
+  auto& s = S();
+  std::lock_guard lock(s.mutex);
+  REXLOG_INFO("[test] [probe] {} attacks={} hits={} frames={} secs={:.3f} mp={:.1f}->{:.1f} min={:.1f} moved=({:.0f},{:.0f}) char={}",
+              s.label, s.attacks.size(), s.hits.size(), s.frame, s.time, s.mp0, s.mp,
+              s.have_pos ? s.mp_min : -1.0f, s.max_dx, s.max_dy, s.char_id);
+  for (const auto& a : s.attacks) {
+    REXLOG_INFO("[test] [probe-atk] {} t={:.3f}..{:.3f} frames={} dmg={} rehit={:.4f} owner={:#x} id={:#x} flags={:#x} shape={} "
+                "box=({:.0f},{:.0f},{:.0f},{:.0f})",
+                s.label, a.t0, a.t1, a.frames, a.damage, a.rehit, a.owner, a.id, a.flags, a.shape, a.box[0], a.box[1],
+                a.box[2], a.box[3]);
+  }
+  for (const auto& h : s.hits) {
+    REXLOG_INFO("[test] [probe-hit] {} t={:.3f} enemy={:#x} drop={:.2f} lethal={}", s.label, h.t, h.enemy, h.drop,
+                h.lethal);
+  }
+}
+
+bool TestSetChar(int char_id) {
+  if (!harmony::testbot::Active() || char_id < 1 || char_id > 12) return false;
+  auto* mem = REX_KERNEL_MEMORY();
+  uint8_t* p = SaveByte(4032u);
+  if (!mem || !p) return false;
+  // The game keeps the roster index (+4032) next to the ID (+4033) and loads the character by the
+  // index: find the ID in the roster like sub_8245C6E8 (808-byte records, ID first).
+  uint8_t* base = mem->TranslateVirtual<uint8_t*>(0u);
+  const uint32_t roster = LoadU32(base, kRosterPtrAddr);
+  const uint32_t first = LoadU32(base, roster + 4u), end = LoadU32(base, roster + 8u);
+  if (!IsGuestPtr(first) || end <= first || (end - first) / 808u > 64u) return false;
+  for (uint32_t i = 0; i < (end - first) / 808u; ++i) {
+    if (LoadU32(base, first + i * 808u) != static_cast<uint32_t>(char_id)) continue;
+    p[0] = static_cast<uint8_t>(i);
+    p[1] = static_cast<uint8_t>(char_id);
+    return true;
+  }
+  return false;
+}
+
+bool TestSetEquip(int char_id, int slot, uint32_t gid) {
+  if (!harmony::testbot::Active() || char_id < 1 || char_id > 12 || slot < 0 || slot > 14 || gid >= 8331u) return false;
+  uint8_t* own = SaveByte(5120u + gid);
+  uint8_t* eq = SaveByte(4160u + static_cast<uint32_t>(char_id - 1) * 60u + static_cast<uint32_t>(slot) * 4u);
+  if (!own || !eq) return false;
+  if (gid != 0u && (*own >> 4) == 0) *own = static_cast<uint8_t>(0x10u | (*own & 0x0Fu));  // owned x1
+  rex::memory::store_and_swap<uint32_t>(eq, gid);
+  return true;
+}
+
+}  // namespace harmony::balance_probe
+
+REX_HOOK_RAW(sub_823C4C40) {
+  if (harmony::balance_probe::g_armed.load(std::memory_order_relaxed)) {
+    harmony::balance_probe::OnCollider(ctx, base);
+  }
+  __imp__sub_823C4C40(ctx, base);
+}

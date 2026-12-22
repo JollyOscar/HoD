@@ -123,6 +123,12 @@ PowerShell session. First full build (extract, codegen, compile; 10-30 min, ~10 
   (`damage_meter.cpp`, type 7) shows those columns; run_stats' own card only appears for a failed stage. Display/logging only.
 - `testbot.{h,cpp}` — dev-only scripted test driver for `tools/bot_test.py`. Inert unless `HRMOD_TEST_SCRIPT` is set
   (then it owns pad 1 via hooks on the XInput wrappers `sub_82765818`/`sub_82765810`, ignores real input, and runs timed steps).
+- `sorin_moves.{h,cpp}` + `sorin_moves_core.h` — Sorin's skills (ID 12, inert for everyone else): hold X + release = quickdraw (release at the
+  glint = perfect, +1 focus), Y distant cut, B dash cut, Up+Y orbiting blades (again = fire), Up+B awakened form (3 focus, drains MP). All
+  numbers are in `kTune`; per-sword traits in `sorin_gear_core.h`. Only the local Sorin adds hitboxes (`sub_823C4C40`, right after
+  `sub_8244A450`); friends get effects and poses on the extras sideband (type 11). The dash uses the engine's pending displacement (player
+  +2520) clipped by its wall probes `sub_82456280` / `sub_82456668`; writing the physics x is undone every step. His own animations are 104-129.
+  Offline test `tools/tests/sorin_moves_core_test.cpp`; bot scenario `sorin_moves` (needs a `HOD_SORIN=1` sandbox, else `--sorin none`).
 - `randomizer.{h,cpp}` — v3.1 Loot Randomizer: one seeded permutation of items (host-synced `rando_mode`/`rando_seed`, wire v10 bytes
   [22..26]) applied to chest rolls (`sub_823AA6D8` return, after pity, hook in mod_tiers), enemy item drops (`sub_82242F18`, enemy+62360) and
   soul drops (`sub_82239560` r6). Classes come from `hrmod/rando_classes.tsv` (`patchers/randomizer.py`, which is the reference
@@ -221,6 +227,10 @@ python mod_workspace\tools\bot_test.py run stage_flow --room b   # parallel room
   `press_until` / `wait_for` a state, `sync` barriers between bots, `warp`, `warp_boss`, `launch` a chapter, `boss_rush`).
   Each bot logs `[test]` lines; the runner parses `[test]`, `[mod] Blue chest opened`, `[stage_flow] Stage started` and writes
   `bots/report_<scenario>.txt`.
+- **Balance**: `bot_test.py run balance --room balance --cast 1-11 --gear end` plays each character solo and logs every attack it makes
+  (`balance_probe.cpp`, test builds only: damage, swing speed, reach, MP); `--weapons auto` measures the best weapon of every class,
+  `--probe-chapter 7 --vs-boss` checks real boss hits. `tools/balance_model.py --timing <room>/balance_timing.json [--draft FILE]`
+  scores the cast (and a new character) per tier from your own tables. Its output is derived from game data: never commit it.
 - Safety: refuses to start while the stable game or the same room's bots run (other rooms/sandbox allowed), launches windows with
   SW_SHOWNOACTIVATE, never sends input to other windows, stops only its own pids. Friends' builds never set the env vars, the
   build tag is unchanged and nothing host-synced changes.
