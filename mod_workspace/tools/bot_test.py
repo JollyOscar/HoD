@@ -2576,6 +2576,11 @@ def jukebox_sync_check(logs: dict[str, str], args: argparse.Namespace) -> list[t
                     f"{title(host, 'first')} to {title(host, 'auto')}"))
         res.append((title(host, "handback") != title(host, "auto"), f"{host}: handback moved on from "
                     f"{title(host, 'auto')} to {title(host, 'handback')}"))
+        # Every song once before a repeat: A and B already played, so the next two are C and D.
+        round2 = {title(host, "auto"), title(host, "handback")}
+        res.append((round2 == {"Bot_Tone_C", "Bot_Tone_D"},
+                    f"{host}: shuffle played the songs not heard yet first (auto {title(host, 'auto')}, "
+                    f"handback {title(host, 'handback')}; want C and D in any order after A and B)"))
         want = {label: title(host, label) for label in labels}
     else:
         want = {"first": "Bot_Tone_B", "seek": "Bot_Tone_B", "auto": "Bot_Tone_C", "pause": "Bot_Tone_C",
