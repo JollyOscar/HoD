@@ -73,6 +73,7 @@
 #include "map_ping.h"
 #include "teammates.h"
 #include "sorin_moves.h"
+#include "card_icons.h"
 #include "run_stats.h"
 #include "stage_flow.h"
 #include "testbot.h"
@@ -2639,6 +2640,7 @@ class ExtrasHudDialog final : public rex::ui::ImGuiDialog {
     harmony::teammates::Draw(io);
     harmony::map_ping::Draw(io);
     harmony::level_up::Draw(io);
+    harmony::card_icons::Draw(io);
     harmony::jukebox::DrawMiniPlayer(io);
   }
 };

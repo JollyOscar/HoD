@@ -37,6 +37,7 @@ set(HARMONYRECOMP_SOURCES
     src/party_scale.cpp
     src/map_ping.cpp
     src/teammates.cpp
+    src/card_icons.cpp
     src/pity.cpp
     src/enemy_speed.cpp
     src/randomizer.cpp
