@@ -21,7 +21,8 @@ void OnPlayerStep(PPCContext& ctx, uint8_t* base, uint32_t game_player, float x,
 // Game thread: a hit of the local player took `hp_drop` off an enemy.
 void OnLocalHit(uint32_t enemy, float hp_drop, bool lethal);
 
-void Start(const std::string& label);
+// peers: record the other players' attacks instead, as this machine plays them (no damage needed).
+void Start(const std::string& label, bool peers = false);
 // Logs "[probe] <label> ..." lines and disarms.
 void Stop();
 

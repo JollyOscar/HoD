@@ -765,7 +765,7 @@ bool RunStep(size_t index, const Step& step) {
     if (Arg<std::string>(a, "op", "start") == "stop") {
       harmony::balance_probe::Stop();
     } else {
-      harmony::balance_probe::Start(Arg<std::string>(a, "label", "probe"));
+      harmony::balance_probe::Start(Arg<std::string>(a, "label", "probe"), Arg<bool>(a, "peers", false));
     }
     return true;
   }
