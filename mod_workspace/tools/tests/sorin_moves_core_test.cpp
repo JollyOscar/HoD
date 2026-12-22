@@ -58,6 +58,10 @@ int main() {
   CHECK(f.pips == kTune.focus_max - 1);
   CHECK(f.Awaken() && f.awake && f.pips == kTune.focus_max - 1 - kTune.focus_awaken);
   CHECK(!f.Awaken());
+  const int left = f.pips;
+  f.OnPerfect();
+  CHECK(f.pips == left);  // no refill while awakened
+  CHECK(f.PerfectPower() > 1.0f && Focus{}.PerfectPower() == 1.0f);
   f.awake = false;
   f.pips = 1;
   f.Step(kTune.focus_hold + 0.1f);

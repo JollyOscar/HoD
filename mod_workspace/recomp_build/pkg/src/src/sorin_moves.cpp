@@ -881,7 +881,8 @@ void AfterPlayerStep(PPCContext& ctx, uint8_t* base, uint32_t player, uint32_t d
       h.left = 0.10f;
     }
     h.strong = perfect;
-    h.damage = MoveDamage(w.atk, perfect ? kTune.draw_perfect_power * kPerfectBeats[0].share : kTune.draw_power,
+    const float perfect_power = kTune.draw_perfect_power * L.focus.PerfectPower();
+    h.damage = MoveDamage(w.atk, perfect ? perfect_power * kPerfectBeats[0].share : kTune.draw_power,
                           w.traits, L.focus);
     h.attack_id = NewAttackId();
     L.hits.push_back(h);
@@ -895,7 +896,7 @@ void AfterPlayerStep(PPCContext& ctx, uint8_t* base, uint32_t player, uint32_t d
     if (perfect) {
       Hit e;
       e.box = EchoRect(cx, h.y, dir, reach);
-      AddBeats(e, 0.0f, w.atk, kTune.draw_perfect_power, w.traits, std::span(kPerfectBeats).subspan(1));
+      AddBeats(e, 0.0f, w.atk, perfect_power, w.traits, std::span(kPerfectBeats).subspan(1));
       L.focus.OnPerfect();
       if (w.traits.perfect_mp > 0.0f && !L.focus.awake) AddMp(ctx, base, player, w.traits.perfect_mp);
     }
