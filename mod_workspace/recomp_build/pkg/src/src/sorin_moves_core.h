@@ -199,14 +199,14 @@ inline constexpr const SwordLook& LookOf(int sword) {
   return kLooks[sword >= 0 && sword < kSwords ? sword : 0];
 }
 
-// The mouth of his sheath in each stance, from his middle (27 above his feet) and facing right, y down:
+// The mouth of his sheath in each stance, from his middle (20.5 above his feet) and facing right, y down:
 // where a perfect draw shines.
 struct Spot {
   float x = 0, y = 0;
 };
-inline constexpr Spot kSheathStand{-4, 3}, kSheathCrouch{-3, 12}, kSheathAir{-3, 1};
-inline constexpr Spot SheathOf(int pose) {  // 112 = air draw, 114 = crouching draw
-  return pose == 112 ? kSheathAir : pose == 114 ? kSheathCrouch : kSheathStand;
+inline constexpr Spot kSheathStand{-4, -3.5f}, kSheathLunge{1, -2.5f}, kSheathCrouch{-3, 5.5f}, kSheathAir{-3, -5.5f};
+inline constexpr Spot SheathOf(int pose) {  // the perfect draw (109), in the air (112), crouching (114), else he waits
+  return pose == 112 ? kSheathAir : pose == 114 ? kSheathCrouch : pose == 109 ? kSheathLunge : kSheathStand;
 }
 
 // One particle of a burst, `age` seconds after it started (y down). Same seed = same path.

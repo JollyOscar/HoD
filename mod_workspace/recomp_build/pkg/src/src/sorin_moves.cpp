@@ -225,7 +225,7 @@ struct Shared {
   // what the local overlay shows
   bool show = false, blades = false, awake = false, ready = false;
   float cx = 0, cy = 0, feet = 0, charge = 0, blade_age = 0;
-  int stance = 109, dir = 1;  // for the glint at his sheath
+  int stance = 0, dir = 1;  // for the glint at his sheath
   int pips = 0, sword = 0;
   Clock::time_point at{};
   // test counters
@@ -1068,7 +1068,7 @@ void AfterPlayerStep(PPCContext& ctx, uint8_t* base, uint32_t player, uint32_t d
   s.pips = L.focus.pips;
   s.sword = L.sword;
   s.ready = L.draw.ready;
-  s.stance = !grounded ? 112 : crouching ? 114 : 109;
+  s.stance = !grounded ? 112 : crouching ? 114 : 0;
   s.dir = dir;
   s.charge = L.draw.charging
                  ? std::min(1.0f, L.draw.held / DrawCharge::ChargeTime(w.traits, L.focus.awake))
