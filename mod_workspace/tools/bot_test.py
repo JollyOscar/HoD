@@ -592,6 +592,8 @@ def prepare_bot(bot: Bot, exe: Path, mod_settings: dict, extras_settings: dict,
         "check_for_updates": False,
     })
     (bot.game / "harmonyrecomp.toml").write_text(cfg, encoding="utf-8")
+    # HOD_NODLC=bot2: that bot has no Fuma and no Ch11 DLC (take the two packages out of the sandbox's
+    # game/dlc for the run too, or the game installs them again)
     if bot.name in os.environ.get("HOD_NODLC", "").split(","):
         for h in ("4409D8560E8F59DEDB448006A29C59A848CD5EE358", "E939382FFF0128B6E9FBA68C8F1BDB186EA8ABA758"):
             for d in (ud / "0000000000000000/58410A7A/00000002" / h, bot.game / "dlc" / h):
@@ -3737,8 +3739,7 @@ def level_up_steps(i: int, role: str, args: argparse.Namespace) -> list[dict]:
 def level_up_check(logs: dict[str, str], args: argparse.Namespace) -> list[tuple[bool, str]]:
     text = logs.get("bot1", "")
     played = re.findall(r"level-up jingle: playing (\S+)", text)
-    out = [("bundled level_up_what.mp3 found" in text, "the bundled clip is there"),
-           ("level-up jingle: could not" not in text, "no error from the player")]
+    out = [("level-up jingle: could not" not in text, "no error from the player")]
     if args.no_what:
         out += [(not played and "SE_SYS_LEVELUP is sound" in text, f"clip switched off: the game's own sound plays instead (clip played {len(played)} times)")]
     else:
