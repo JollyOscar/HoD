@@ -2962,6 +2962,13 @@ def sorin_colours_steps(i: int, role: str, args: argparse.Namespace) -> list[dic
             steps += [{"do": "sorin", "look": look, "label": f"look_{look}"}, {"do": "wait", "ms": 200},
                       {"do": "hold", "button": "X"}, {"do": "sorin", "charge": 0.56}, {"do": "release", "button": "X"},
                       {"do": "wait", "ms": 1300}]
+        # A perfect draw while crouching and in the air: is the shine at his sheath there too?
+        steps += [{"do": "sorin", "look": 5, "label": "low"}, {"do": "hold", "button": "Down"}, {"do": "wait", "ms": 400},
+                  {"do": "hold", "button": "X"}, {"do": "sorin", "charge": 0.56}, {"do": "release", "button": "X"},
+                  {"do": "wait", "ms": 1200}, {"do": "release", "button": "Down"}, {"do": "wait", "ms": 500},
+                  {"do": "sorin", "label": "air"}, {"do": "hold", "button": "X"}, {"do": "sorin", "charge": 0.4},
+                  {"do": "press", "button": "A", "ms": 100}, {"do": "sorin", "charge": 0.56},
+                  {"do": "release", "button": "X"}, {"do": "wait", "ms": 1500}]
         for look in (3, 9, 13, 14):
             steps += [{"do": "sorin", "look": look, "focus": 5, "label": f"lasting_{look}"},
                       {"do": "press", "button": "Up+Y", "ms": 200, "gap_ms": 900},
@@ -2974,8 +2981,12 @@ def sorin_colours_steps(i: int, role: str, args: argparse.Namespace) -> list[dic
 def sorin_colours_check(logs: dict[str, str], args: argparse.Namespace) -> list[tuple[bool, str]]:
     out = []
     for name, text in list(logs.items())[1:]:
-        got = [int(n) for n in re.findall(r"sorin effect 1 received, look (\d+)", text)]
+        got = [int(n) for n in re.findall(r"sorin effect 1 received, look (\d+)", text)][:SORIN_LOOKS]
         out.append((got == list(range(SORIN_LOOKS)), f"{name}: every sword's colours arrived in order ({got})"))
+    for name, text in logs.items():
+        own = len(re.findall(r"sorin perfect sound: his own", text))
+        out.append((own >= SORIN_LOOKS and "perfect sound: the game's" not in text,
+                    f"{name}: perfect draws play their own sound ({own} times)"))
     return out
 
 
