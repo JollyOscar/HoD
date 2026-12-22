@@ -31,6 +31,12 @@ inline constexpr const char* TextOf(uint32_t package, uint32_t category, uint32_
   return category == 6u ? kFullName : category == 7u ? kBio : category == 8u ? kShortName : nullptr;
 }
 
+// The same from the way the game splits a text id before it looks it up: top = id >> 22 (package * 16 +
+// a file number that is 0 for his texts), category = (id >> 16) & 63, index = id & 0xFFFF.
+inline constexpr const char* TextOfParts(uint32_t top, uint32_t category, uint32_t index) {
+  return (top & 15u) == 0u ? TextOf(top >> 4, category, index) : nullptr;
+}
+
 constexpr uint32_t kStartSwordGid = 51u + 165u;    // Threadbare Edge
 constexpr uint32_t kSpareSwordGid = 51u + 12u;     // the base game's katana it is copied from: always in the shop
 

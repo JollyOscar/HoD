@@ -174,11 +174,11 @@ REX_HOOK_RAW(sub_824457B8) {
               vtable, copy, kSorinId);
 }
 
-// sub_825B3890(r3 texts, r4 buffer, r5 its size, r6 package, r7 category, r8 index) -> 0, or an error: copies
+// sub_825B3890(r3 texts, r4 buffer, r5 its size, r6 text id >> 22, r7 category, r8 index) -> 0, or an error: copies
 // a text. His name and story are in the Fuma DLC's text file; without that DLC they come from here.
 REX_HOOK_RAW(sub_825B3890) {
   const uint32_t buffer = ctx.r4.u32, room = ctx.r5.u32;
-  const char* text = harmony::sorin::TextOf(ctx.r6.u32, ctx.r7.u32, ctx.r8.u32);
+  const char* text = harmony::sorin::TextOfParts(ctx.r6.u32, ctx.r7.u32, ctx.r8.u32);
   __imp__sub_825B3890(ctx, base);
   if (!text || !buffer || ctx.r3.u32 == 0u || std::strlen(text) >= room) return;
   if (auto* out = REX_KERNEL_MEMORY()->TranslateVirtual<char*>(buffer)) {

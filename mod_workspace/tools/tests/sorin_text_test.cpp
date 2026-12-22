@@ -18,6 +18,12 @@ int main() {
   CHECK(std::string(TextOf(16, 6, 1)) == "Sorin Valcrest" && std::string(TextOf(16, 8, 1)) == "Sorin" && TextOf(16, 7, 1) == kBio);
   CHECK(!TextOf(16, 6, 0) && !TextOf(16, 5, 1) && !TextOf(16, 9, 1) && !TextOf(7, 6, 1) && !TextOf(0, 6, 1));
 
+  for (uint32_t cat : {6u, 7u, 8u}) {  // split the way the game does it
+    const uint32_t id = 16u << 26 | cat << 16 | 1u;
+    CHECK(TextOfParts(id >> 22, id >> 16 & 63u, id & 0xFFFFu) == TextOf(16, cat, 1));
+  }
+  CHECK(!TextOfParts(16, 6, 1) && !TextOfParts(16 * 16 + 1, 6, 1));
+
   std::vector<uint8_t> def(4 + 140 + 8 + 140);  // record 1 with two mastery entries, then his
   Put(def, 0, 2);
   Put(def, 4, 1);

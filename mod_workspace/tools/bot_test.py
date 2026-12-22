@@ -592,6 +592,12 @@ def prepare_bot(bot: Bot, exe: Path, mod_settings: dict, extras_settings: dict,
         "check_for_updates": False,
     })
     (bot.game / "harmonyrecomp.toml").write_text(cfg, encoding="utf-8")
+    if bot.name in os.environ.get("HOD_NODLC", "").split(","):
+        for h in ("4409D8560E8F59DEDB448006A29C59A848CD5EE358", "E939382FFF0128B6E9FBA68C8F1BDB186EA8ABA758"):
+            for d in (ud / "0000000000000000/58410A7A/00000002" / h, bot.game / "dlc" / h):
+                must_be_bot_path(d)
+                shutil.rmtree(d) if d.is_dir() else d.unlink(missing_ok=True)
+            (ud / "0000000000000000/58410A7A/Headers/00000002" / (h + ".header")).unlink(missing_ok=True)
     bot.script.write_text(steps_to_toml(bot.steps), encoding="utf-8")
     if bot.log.exists():
         bot.log.unlink()
