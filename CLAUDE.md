@@ -241,6 +241,7 @@ python mod_workspace\tools\bot_test.py run stage_flow --room b   # parallel room
   `bots/report_<scenario>.txt`.
 - **Balance**: `bot_test.py run balance --room balance --cast 1-11 --gear end` plays each character solo and logs every attack it makes
   (`balance_probe.cpp`, test builds only: damage, swing speed, reach, MP); `--weapons auto` measures the best weapon of every class,
+  `--weapons "12:170" --gear end` also runs Sorin's skill loops (`sorin_loops`), and with `--vs-boss` the same loops on a boss held still.
   `--probe-chapter 7 --vs-boss` checks real boss hits. `tools/balance_model.py --timing <room>/balance_timing.json [--draft FILE]`
   scores the cast (and a new character) per tier from your own tables. Its output is derived from game data: never commit it.
 - Safety: refuses to start while the stable game or the same room's bots run (other rooms/sandbox allowed), launches windows with
