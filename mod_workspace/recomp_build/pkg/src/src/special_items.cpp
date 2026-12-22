@@ -44,7 +44,7 @@ namespace {
 using Clock = std::chrono::steady_clock;
 
 constexpr harmony::special_items::Item kSpecial[] = {
-    {3, harmony::kYamatoWeaponId, 6, 0x3u},  // Yamato: 6 stars, Soma and Alucard (patchers/gear.py LATE_WEAPONS)
+    {3, harmony::kYamatoWeaponId, 6, 0x803u},  // Yamato: 6 stars, Soma, Alucard and Sorin (patchers/gear.py LATE_WEAPONS)
 };
 constexpr size_t kSpecialCount = sizeof(kSpecial) / sizeof(kSpecial[0]);
 

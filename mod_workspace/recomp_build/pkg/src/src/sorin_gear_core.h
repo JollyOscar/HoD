@@ -6,6 +6,8 @@
 #include <cstddef>
 #include <cstdint>
 
+#include "yamato_id.h"
+
 namespace harmony::sorin {
 
 constexpr uint32_t kCharId = 12u;
@@ -16,10 +18,11 @@ constexpr uint32_t kGuardGidBase = 551u;
 constexpr uint32_t kGuardGidEnd = 1551u;
 constexpr uint32_t kFirstWeaponId = 165u;  // 165..194
 constexpr uint32_t kWeaponCount = 30u;
-constexpr uint32_t kSwordLooks = 16u;  // pictures and traits; at most 16: sorin_moves sends the look in 4 bits
+constexpr uint32_t kSwordLooks = 17u;  // pictures and traits; at most 64: sorin_moves sends the look in 6 bits
 constexpr uint32_t kUniqueLook = 10u, kUniques = 5u;  // 175..179, then their +1 (180..184) and +2 (185..189)
 constexpr uint32_t kFirstBluntId = 190u;  // 190 a wooden sword, 191..194 iron without an edge
 constexpr uint32_t kIronLook = 15u;
+constexpr uint32_t kYamatoLook = 16u;  // the one weapon outside his ids that is drawn as his own
 constexpr uint32_t kBareKnucklesId = 121u;  // what an empty hand holds: "Unequip" equips it
 
 // Existing weapons he can hold too: the one-handed swords and katanas of Soma and Alucard (weapon
@@ -38,12 +41,13 @@ inline constexpr IdRange kBorrowedSwords[] = {
 constexpr uint32_t kClassSword = 4u, kClassKatana = 8u, kClassMace = 11u;
 
 inline constexpr bool IsOwnSword(uint32_t weapon_id) {
-  return weapon_id >= kFirstWeaponId && weapon_id < kFirstWeaponId + kWeaponCount;
+  return (weapon_id >= kFirstWeaponId && weapon_id < kFirstWeaponId + kWeaponCount) || weapon_id == kYamatoWeaponId;
 }
 
-// Which of the 16 looks (picture, colours, traits) one of his own swords has: the +1 and +2 of the
+// Which of the looks (picture, colours, traits) one of his own swords has: the +1 and +2 of the
 // legendary blades share their blade's.
 inline constexpr uint32_t OwnLook(uint32_t weapon_id) {
+  if (weapon_id == kYamatoWeaponId) return kYamatoLook;
   if (weapon_id >= kFirstBluntId) return weapon_id == kFirstBluntId ? 0u : kIronLook;
   const uint32_t n = weapon_id - kFirstWeaponId;
   return n < kUniqueLook + kUniques ? n : kUniqueLook + (n - kUniqueLook) % kUniques;
@@ -76,7 +80,7 @@ inline constexpr uint32_t BorrowedLook(uint32_t weapon_id, uint32_t elements) {
 }
 
 // Can Sorin use this item? game_check(char_id) is the game's own mask test for the item.
-//  * weapons: his own, the existing swords above, and Bare Knuckles for an empty hand;
+//  * weapons: his own (the Yamato has his bit too), the existing swords above, and Bare Knuckles for an empty hand;
 //  * armour and accessories: his own, plus what both Alucard (2) and Jonathan (3) can wear;
 //  * everything else: the game's answer for id 12 (consumables and gold yes, skills no).
 template <typename GameCheck>
@@ -118,6 +122,7 @@ inline constexpr DrawTraits kDrawTraits[kSwordLooks] = {
     {100, 90, 115, 3},   // 178 Kusanagi
     {105, 105, 135, 3},  // 179 Starless Meridian: the longest reach
     {118, 115, 100, 2},  // 191 the iron ones: heavy, no extra reach
+    {105, 85, 125, 4},   // 240 Yamato: quick, long, gives MP back
 };
 
 // Traits by weapon id; anything that is not one of his swords counts as the starting sword.

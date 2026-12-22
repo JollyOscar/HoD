@@ -23,7 +23,7 @@ struct Exclusive {
 };
 
 inline constexpr Exclusive kExclusives[] = {
-    {3, kYamatoWeaponId, 0x3u, 11, 3, 50},  // Yamato: Soma and Alucard, Ryukotsuki, Legend, 0.5%
+    {3, kYamatoWeaponId, 0x803u, 11, 3, 50},  // Yamato: Soma, Alucard and Sorin, Ryukotsuki, Legend, 0.5%
 };
 inline constexpr int kExclusiveCount = sizeof(kExclusives) / sizeof(kExclusives[0]);
 inline constexpr int kMaxOwned = 9;

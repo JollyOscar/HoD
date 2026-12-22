@@ -54,6 +54,8 @@ int main() {
   CHECK(&TraitsForWeapon(189) == &kDrawTraits[14]);  // Starless Meridian +2
   CHECK(&TraitsForWeapon(190) == &kDrawTraits[0]);   // Ironwood Bokken
   for (uint32_t id = 191; id <= 194; ++id) CHECK(&TraitsForWeapon(id) == &kDrawTraits[kIronLook]);
+  CHECK(IsOwnSword(240) && OwnLook(240) == kYamatoLook && &TraitsForWeapon(240) == &kDrawTraits[kYamatoLook]);
+  CHECK(!IsBorrowedSword(240) && !IsOwnSword(239) && !IsOwnSword(241));
   CHECK(&TraitsForWeapon(195) == &kDrawTraits[0] && !IsOwnSword(195));
   for (const auto& t : kDrawTraits) {
     CHECK(t.power_pct >= 90 && t.power_pct <= 125);

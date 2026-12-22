@@ -496,7 +496,7 @@ def verify_stages():
 
 
 def verify_late_gear():
-    """Yamato: 10% above Muramasa +2, Soma and Alucard only, own graphic byte and icon cell."""
+    """Yamato: 10% above Muramasa +2, Soma, Alucard and Sorin only, own graphic bytes and icon cell."""
     raw = (USER_DLC / DLC16_HASH / "data" / "item" / "weaponset_dlc16.dat").read_bytes()
     first = struct.unpack_from(">I", raw, 12)[0]
 
@@ -527,7 +527,7 @@ def verify_late_gear():
         for char in range(16):  # its own sprite files for the characters who can use it, nobody else's changed
             own = spec["char_mask"] >> char & 1
             off = late_gear.GFX_OFF + 4 * char + 3
-            assert rec[off] == (spec["gfx"] if own else muramasa2[off]), f"{spec['name']}: graphic byte {char}"
+            assert rec[off] == ((spec["sorin_gfx"] if char + 1 == SORIN_ID else spec["gfx"]) if own else muramasa2[off]), f"{spec['name']}: graphic byte {char}"
         assert struct.unpack_from(">H", rec, late_gear.ICON_OFF)[0] == spec["icon"]
     # Its pictures are made by the exe from the Muramasa's files: the numbers there match both records
     look = (WORKSPACE / "recomp_build/pkg/src/src/yamato_look_core.h").read_text(encoding="utf-8")
@@ -543,7 +543,7 @@ def verify_late_gear():
     assert f"{{3, harmony::kYamatoWeaponId, 6, {LATE_WEAPONS[0]['char_mask']:#x}u}}" in cpp
     drops = (WORKSPACE / "recomp_build/pkg/src/src/rush_loot_core.h").read_text(encoding="utf-8")
     assert f"{{3, kYamatoWeaponId, {LATE_WEAPONS[0]['char_mask']:#x}u, 11, 3, 50}}" in drops, "Yamato: not 0.5% on Legend"
-    print("[PASS] Yamato: Muramasa +2 stats x1.1, Soma and Alucard only, own graphic byte and icon cell, text in 6 languages (its pictures are made by the exe)")
+    print("[PASS] Yamato: Muramasa +2 stats x1.1, Soma, Alucard and Sorin only, own graphic bytes and icon cell, text in 6 languages (its pictures are made by the exe)")
 
 
 def verify_sorin():
@@ -601,13 +601,13 @@ def verify_sorin():
         raw = p.read_bytes()
         n, first = struct.unpack_from(">II", raw, 8)
         fits |= {first + i for i in range(n) if S.is_borrowed_sword(raw[20 + i * 150:170 + i * 150])}
-    fits -= {w["id"] for w in LATE_WEAPONS}  # the Yamato stays with Soma and Alucard
+    fits -= {w["id"] for w in LATE_WEAPONS}  # these say in their own mask who can use them
     header = (MOD_ROOT / "mod_workspace/recomp_build/pkg/src/src/sorin_gear_core.h").read_text(encoding="utf-8")
     ranges = re.search(r"kBorrowedSwords\[\] = \{(.*?)\};", header, re.S).group(1)
     in_exe = {i for a, b in re.findall(r"\{(\d+), (\d+)\}", ranges) for i in range(int(a), int(b) + 1)}
     assert fits == S.BORROWED_SWORDS == in_exe, f"swords he can borrow: {sorted(fits ^ S.BORROWED_SWORDS)} {sorted(fits ^ in_exe)}"
     others = [k for k in model.raw_mask if model.usable(k, SORIN_ID) and k not in SORIN_KEYS]
-    assert {k[1] for k in others if k[0] == 3} == S.BORROWED_SWORDS | {S.BARE_KNUCKLES}
+    assert {k[1] for k in others if k[0] == 3} == S.BORROWED_SWORDS | {S.BARE_KNUCKLES} | {w["id"] for w in LATE_WEAPONS if w["char_mask"] & S.SORIN_BIT}
     assert {k[0] for k in others} == {3, 4, 13}, "Sorin can use another character's skill"
 
     seen = {m: set() for m in range(4)}

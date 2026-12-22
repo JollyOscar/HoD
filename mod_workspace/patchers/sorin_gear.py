@@ -63,6 +63,7 @@ GUARD_GID = 551
 
 GFX_OFF = 80            # weapon record: 16 per-character graphic slots x 4 bytes
 GFX_FIRST = 0xB0         # his swords' own picture files p_wpb0..bf.opd (tools/build_sorin_swords.py)
+GFX_LATE = 0xC1         # and those of weapons outside his id range (the Yamato; 0xC0 is Soma's and Alucard's)
 GFX_SOURCE_SLOT = 0     # Soma's slot: the base records are katanas he can hold
 
 # ---- the character record (patchers/sorin.py writes it into player_default.def) ---------------
@@ -215,7 +216,7 @@ SORIN_WEAPONS: List[dict] = [
     {"id": 193, "base_id": 7, "look": 15, "name": "Kabutowari +1", "rarity": 5, "atk": 62, "blunt": True,
      "stats": {"str": 5, "con": 4},
      "desc": "Heavier iron, same manners.\nHelmets are now a courtesy.",
-     "min_tier": 1, "drops": [("stage00_04_set_hard", 34), ("stage00_06_set_hard", 34)]},
+     "min_tier": 1, "drops": [("stage00_04_set_hard", 34), ("stage00_07_set_hard", 34)]},
     {"id": 194, "base_id": 7, "look": 15, "name": "Kabutowari +2", "rarity": 5, "atk": 78, "blunt": True,
      "stats": {"str": 8, "con": 7},
      "desc": "It opens armor, walls and idols.\nSorin calls that a conversation.",
