@@ -32,6 +32,7 @@
 #include "run_stats.h"
 #include "map_ping.h"
 #include "teammates.h"
+#include "jukebox.h"
 #include "game_dialog_nav.h"
 #include "pity.h"
 #include "netplay/online.h"
@@ -575,6 +576,16 @@ bool RunStep(size_t index, const Step& step) {
     // Teammate locator arrows: who this bot hears from, where, and whether an arrow shows.
     TEST_LOG("teammates {}: {}", Arg<std::string>(a, "label", ""),
              harmony::teammates::DescribeForTest());
+    return true;
+  }
+  if (act == "jukebox") {
+    // Jukebox / mini player: op (see jukebox.h) and then the one-line state.
+    const std::string op = Arg<std::string>(a, "op", "");
+    if (!op.empty()) {
+      TEST_LOG("jukebox op {} {}: {}", op, ArgNum(a, "arg", 0),
+               harmony::jukebox::TestCommand(op, static_cast<float>(ArgNum(a, "arg", 0))));
+    }
+    TEST_LOG("jukebox {}: {}", Arg<std::string>(a, "label", ""), harmony::jukebox::DescribeForTest());
     return true;
   }
   if (act == "wish") {

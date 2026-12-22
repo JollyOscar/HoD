@@ -412,6 +412,9 @@ def _load_all_guard_records(vb_root: Path) -> Dict[int, bytes]:
     return recs
 
 
+# Graphic bytes (+80..143) stay the base weapon's: they name base-game sprites (data/opd/weapon/...).
+# The game would look for them in the Fuma DLC package (the table we append to); the exe hook in
+# custom_gear_gfx.cpp makes ids 145+ load them from the base data instead.
 def _build_weapon_record(base_rec: bytes, spec: dict, tx_idx: int) -> bytes:
     rec = bytearray(base_rec)
     assert len(rec) == 150
