@@ -56,7 +56,7 @@ from patchers.gear import (
     DLC16_HASH,
     LANGS,
 )
-from patchers import card_icons, sorin_gear
+from patchers import sorin_gear
 from patchers.ssd_editor import SsdFile
 from txrc_tool import TxrcFile
 from chest_model import CHAR_IDS, SORIN_ID, ItemModel
@@ -593,20 +593,11 @@ def verify_sorin():
           f"rarest item {lowest[0]} {lowest[1][0] / 10:.1f}% at its best chest).")
 
 
-def verify_card_icons():
-    """The three card icons are on the weapon icon sheet, every other cell is vanilla; the jingles are installed."""
-    cur = (GAME_BASE / card_icons.ICON_SHEET).read_bytes()
-    van = (VB_BASE / card_icons.ICON_SHEET).read_bytes()
-    own = set()
-    for kind, cell in enumerate(card_icons.cells()):
-        offsets = card_icons.icon_offsets(cell)
-        assert [struct.unpack_from(">H", cur, o)[0] for o in offsets] == card_icons.pixels(kind), f"card icon {kind}"
-        own.update(offsets)
-    assert len(cur) == len(van)
-    assert all(cur[o:o + 2] == van[o:o + 2] for o in range(0, len(van), 2) if o not in own), "a vanilla icon changed"
+def verify_card_jingles():
+    """The three pickup jingles are installed. The card icons are drawn by the exe (src/asset_patch.cpp)."""
     for kind in ("blue", "green", "gold"):
         assert (GAME_BASE / "hrmod" / f"card_pickup_{kind}.wav").is_file(), f"no {kind} card jingle"
-    print("[OK] Enemy card icons and pickup jingles")
+    print("[OK] Enemy card pickup jingles")
 
 
 def verify_enemies():
@@ -748,7 +739,7 @@ if __name__ == "__main__":
         verify_characters_vanilla()
     verify_stages()
     verify_sorin()
-    verify_card_icons()
+    verify_card_jingles()
     verify_enemies()
     verify_rando()
     if TARGET == "stable":

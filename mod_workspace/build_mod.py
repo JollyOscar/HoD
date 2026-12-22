@@ -55,7 +55,7 @@ from patchers.difficulty import DIFFICULTY_PRESETS, patch_stage_difficulty
 from patchers.drops import STAGE_CHAPTER, keep_vanilla_floors, patch_enemy_params, patch_stage_drops
 from patchers.randomizer import write_class_table
 from patchers.gear import CUSTOM_GUARDS, CUSTOM_WEAPONS, DLC04_HASH, apply_custom_gear_tables, wire_custom_gear_drops
-from patchers import card_icons, sorin, sorin_gear
+from patchers import sorin, sorin_gear
 from patchers.ssd_editor import SsdFile
 import hod_paths
 from chest_model import ItemModel
@@ -177,9 +177,6 @@ def build_mod(cfg: dict) -> dict:
     report["sorin"] = sorin_gear.apply_tables(VANILLA_ROOT, USER_DLC, cfg)
     #     and his roster record, sprites and menu pictures (generated from this install's own files)
     report["sorin_character"] = sorin.apply(VANILLA_BASE, GAME_BASE, cfg)
-
-    # 1e. Enemy card icons for the pickup bubble
-    report["card_icons"] = card_icons.apply(VANILLA_BASE, GAME_BASE)
 
     # Chest pools as the game builds them from the item tables just written (custom gear
     # included): Hard+ / Legend additions may cost each character's random pool at most

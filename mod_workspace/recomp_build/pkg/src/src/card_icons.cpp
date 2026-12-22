@@ -32,6 +32,7 @@
 #include <rex/memory/utils.h>
 #include <rex/system/kernel_state.h>
 
+#include "card_icon_art.h"
 #include "cards.h"
 #include "cards_core.h"
 
@@ -44,12 +45,9 @@ namespace {
 
 using Clock = std::chrono::steady_clock;
 
-constexpr int kArt = 12;
-// a = outline, b = frame, c = light half, d = the hole of an empty card
-constexpr const char* kFull[kArt] = {
-    ".....aa.....", "....abba....", "...abbbba...", ".abbcaabba..", "abbccaaaba..", "abbcccacaba.",
-    ".abcacaaabba", "..abcccaabba", "..abbccabba.", "...abbbba...", "....abba....", ".....aa.....",
-};
+using harmony::card_icons::kArt;
+using harmony::card_icons::kFull;
+// As kFull (card_icon_art.h), d = the hole of an empty card
 constexpr const char* kEmpty[kArt] = {
     ".....aa.....", "....abba....", "...abbbba...", ".abbdddbba..", "abbdddddba..", "abbddddddba.",
     ".abddddddbba", "..abdddddbba", "..abbdddbba.", "...abbbba...", "....abba....", ".....aa.....",
@@ -67,17 +65,9 @@ float NumberHalfWidth(uint32_t number) { return number >= 100u ? 41.0f : number 
 
 using harmony::cards::Kind;  // blue, green, gold
 
-struct Colours {
-  ImU32 outline, frame, light, empty_frame;
-};
-constexpr Colours kColours[] = {
-    {IM_COL32(0x09, 0x0a, 0x1a, 255), IM_COL32(0x5c, 0x76, 0xb0, 255), IM_COL32(0xf0, 0xf7, 0xfc, 255),
-     IM_COL32(0x4c, 0x62, 0x98, 225)},
-    {IM_COL32(0x08, 0x18, 0x0e, 255), IM_COL32(0x46, 0xa8, 0x5a, 255), IM_COL32(0xef, 0xfd, 0xeb, 255),
-     IM_COL32(0x36, 0x86, 0x46, 225)},
-    {IM_COL32(0x1e, 0x0e, 0x0a, 255), IM_COL32(0xec, 0xb2, 0x34, 255), IM_COL32(0xff, 0xf8, 0xce, 255),
-     IM_COL32(0xb4, 0x84, 0x2c, 225)},
-};
+constexpr ImU32 Solid(const harmony::card_icons::Rgb& c) { return IM_COL32(c.r, c.g, c.b, 255); }
+constexpr ImU32 kEmptyFrame[] = {IM_COL32(0x4c, 0x62, 0x98, 225), IM_COL32(0x36, 0x86, 0x46, 225),
+                                 IM_COL32(0xb4, 0x84, 0x2c, 225)};
 constexpr ImU32 kHole = IM_COL32(0x10, 0x10, 0x18, 45);  // the paper shows through an empty card
 
 struct Icon {
@@ -183,9 +173,9 @@ void DrawCard(ImDrawList* dl, float x, float y, float px, const Icon& icon) {
     const auto a = static_cast<ImU32>(static_cast<float>(c >> IM_COL32_A_SHIFT) * icon.alpha);
     return (c & ~IM_COL32_A_MASK) | (a << IM_COL32_A_SHIFT);
   };
-  const Colours& colours = kColours[static_cast<int>(icon.kind)];
-  const ImU32 outline = fade(colours.outline), light = fade(colours.light), hole = fade(kHole);
-  const ImU32 frame = fade(icon.owned ? colours.frame : colours.empty_frame);
+  const auto& colours = harmony::card_icons::kCardColours[static_cast<int>(icon.kind)];
+  const ImU32 outline = fade(Solid(colours.outline)), light = fade(Solid(colours.light)), hole = fade(kHole);
+  const ImU32 frame = fade(icon.owned ? Solid(colours.frame) : kEmptyFrame[static_cast<int>(icon.kind)]);
   const auto& art = icon.owned ? kFull : kEmpty;
   for (int row = 0; row < kArt; ++row) {
     for (int from = 0; from < kArt;) {  // runs of one colour

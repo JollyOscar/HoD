@@ -26,6 +26,7 @@
 #include <rex/memory/utils.h>
 #include <rex/system/kernel_state.h>
 
+#include "asset_patch.h"
 #include "card_art.h"
 #include "card_sound.h"
 #include "cards_core.h"
@@ -341,7 +342,8 @@ bool ShowBubble(PPCContext& ctx, uint8_t* base, uint32_t game_player, const Card
     ctx.r3.u64 = lines;
     ctx.r4.u64 = text;
     ctx.r5.u64 = harmony::extras::ItemGlobalId(3, 1);
-    t_icon_cell = IconCell(card.kind);
+    const uint32_t cell = IconCell(card.kind);
+    t_icon_cell = harmony::asset_patch::HasIcon(cell) ? cell : 0u;
     __imp__sub_825A1AC8(ctx, base);
     t_icon_cell = 0;
   }

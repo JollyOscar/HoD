@@ -44,6 +44,7 @@
 
 #include "ui_layout.h"
 #include "mod_extras.h"
+#include "asset_patch.h"
 #include "stage_flow.h"
 #include "testbot.h"
 #include "netplay/netplay.h"
@@ -231,6 +232,8 @@ struct State {
   std::unordered_map<uint32_t, ColHandleState> col_handles;
   // ... and to player sprite sheets (.CSR), for palette skins that retouch them
   std::unordered_map<uint32_t, ColHandleState> csr_handles;
+  // ... and to the picture files asset_patch.h changes (char_id = asset_patch::File)
+  std::unordered_map<uint32_t, ColHandleState> asset_handles;
 
   // Post-update patch notes tracking (persisted in mod_progress.toml)
   std::string last_seen_mod_version;
@@ -805,6 +808,10 @@ u32 HookNtCreateFile(mapped_u32 handle_out, u32 desired_access,
     } else if (const int scid = harmony::extras::IdentifyPlayerCsrCharId(orig_path); scid > 0) {
       std::lock_guard lock(S().mutex);
       S().csr_handles[handle_out.value()] = State::ColHandleState{scid, 0u};
+    } else if (const auto file = harmony::asset_patch::Identify(orig_path);
+               file != harmony::asset_patch::File::kNone) {
+      std::lock_guard lock(S().mutex);
+      S().asset_handles[handle_out.value()] = State::ColHandleState{static_cast<int>(file), 0u};
     }
   }
   return status;
@@ -846,6 +853,10 @@ u32 HookNtOpenFile(mapped_u32 handle_out, u32 desired_access,
     } else if (const int scid = harmony::extras::IdentifyPlayerCsrCharId(orig_path); scid > 0) {
       std::lock_guard lock(S().mutex);
       S().csr_handles[handle_out.value()] = State::ColHandleState{scid, 0u};
+    } else if (const auto file = harmony::asset_patch::Identify(orig_path);
+               file != harmony::asset_patch::File::kNone) {
+      std::lock_guard lock(S().mutex);
+      S().asset_handles[handle_out.value()] = State::ColHandleState{static_cast<int>(file), 0u};
     }
   }
   return status;
@@ -885,6 +896,7 @@ u32 HookNtReadFile(u32 handle, u32 event_handle, mapped_void apc_routine, mapped
             ? std::min<uint32_t>(buffer_length, static_cast<uint32_t>(io_status->information))
             : buffer_length;
     int csr_char_id = 0;
+    int asset_file = 0;
     {
       std::lock_guard lock(S().mutex);
       auto track = [&](std::unordered_map<uint32_t, State::ColHandleState>& map, int* cid) {
@@ -902,6 +914,7 @@ u32 HookNtReadFile(u32 handle, u32 event_handle, mapped_void apc_routine, mapped
       };
       track(S().col_handles, &col_char_id);
       if (col_char_id == 0) track(S().csr_handles, &csr_char_id);
+      if (col_char_id == 0 && csr_char_id == 0) track(S().asset_handles, &asset_file);
     }
     if (col_char_id > 0 && bytes_read > 0u) {
       harmony::extras::OnPlayerColRead(col_char_id, read_off,
@@ -909,6 +922,9 @@ u32 HookNtReadFile(u32 handle, u32 event_handle, mapped_void apc_routine, mapped
     } else if (csr_char_id > 0 && bytes_read > 0u) {
       harmony::extras::OnPlayerCsrRead(csr_char_id, read_off,
                                        static_cast<uint8_t*>(buffer.host_address()), bytes_read);
+    } else if (asset_file > 0 && bytes_read > 0u) {
+      harmony::asset_patch::OnRead(static_cast<harmony::asset_patch::File>(asset_file), read_off,
+                                   static_cast<uint8_t*>(buffer.host_address()), bytes_read);
     }
   }
   return status;
@@ -939,6 +955,7 @@ u32 HookNtClose(u32 handle) {
     S().save_handles.erase(handle);
     S().col_handles.erase(handle);
     S().csr_handles.erase(handle);
+    S().asset_handles.erase(handle);
   }
   return rex::kernel::xboxkrnl::NtClose_entry(handle);
 }
