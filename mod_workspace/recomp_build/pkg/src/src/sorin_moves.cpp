@@ -32,6 +32,7 @@
 #define SORIN_HAS_GEAR 1
 #endif
 #include "sorin_moves_core.h"
+#include "sorin_moves_fx.h"
 #include "stage_flow.h"
 #include "testbot.h"
 
@@ -58,7 +59,9 @@ constexpr uint32_t kStateIdle = 1u;
 constexpr uint32_t kAnimOff = 56u, kAnimStartedOff = 113u;  // player: logical animation, 0 = restart it
 constexpr uint32_t kLogicalCrouch = 21u;
 // Sprite animation object (OPD): file data, ticks and seconds into the animation
-constexpr uint32_t kOpdData = 12u, kOpdTicks = 20u, kOpdSeconds = 104u, kOpdDataCounts = 60u;
+constexpr uint32_t kOpdData = 12u, kOpdTicks = 20u, kOpdSeconds = 104u, kOpdDataCounts = 60u,
+                   kOpdFrameCount = 56u, kOpdFrames = 68u, kOpdBoxes = 72u, kOpdAnims = 80u, kOpdSteps = 84u;
+constexpr uint32_t kSwingFirst = 62u, kSwingLast = 64u;  // sprite animations of his normal swings
 constexpr uint32_t kPhysX = 328u, kPhysVx = 336u, kPhysVy = 340u;
 constexpr uint32_t kGetMpSlot = 664u;
 constexpr uint32_t kHurtFirst = 26u, kHurtLast = 31u;
@@ -93,19 +96,15 @@ enum Se : uint32_t {
   kSeAwaken = 386,
 };
 
-enum class Fx : uint8_t { kDraw, kPerfect, kFar, kDash, kShot, kAwaken, kState, kCount };
-
-struct FxItem {
-  Fx kind = Fx::kDraw;
-  float x0 = 0, y0 = 0, x1 = 0, y1 = 0;
-  int dir = 1;
-  Clock::time_point at{};
-  float ox = 0, oy = 0;  // where he stood
-  int pose = 0;
-};
-
-// One damage box, live for a short time after a delay.
+// Damage that is live for a short time after a delay: a box in the room, the attack boxes of the
+// sprite frame being shown, or the flying edge of a draw.
+enum class HitShape : uint8_t { kBox, kSprite, kWave };
 struct Hit {
+  HitShape shape = HitShape::kBox;
+  int anim = 0, tick = -1;                 // kSprite: animation, last tick already used
+  float x = 0, y = 0, reach = 0, age = 0;  // kWave
+  int dir = 1;
+  bool strong = false;
   Rect box;
   float delay = 0, left = 0, rehit = 2.0f;
   int damage = 1;
@@ -121,6 +120,7 @@ struct Enemy {
 struct RemoteState {
   float x = 0, y = 0;
   bool blades = false, awake = false;
+  int sword = 0;
   uint32_t seq = 0;
   float blade_age = 0;
   Clock::time_point at{};
@@ -136,7 +136,7 @@ struct SorinPacket {
   uint64_t session_id;
   uint32_t seq;
   int8_t dir;
-  uint8_t flags;  // kState: bit 0 blades, bit 1 awake
+  uint8_t flags;  // low half: his sword (0..9); high half: kState 1 = blades, 2 = awake; kShot blade number
   uint16_t pose;  // his sprite animation for this move, 0 = none
   float x0, y0, x1, y1;  // kState: x0, y0 = where he is, x1 = blade age
   float ox, oy;          // where he stands
@@ -164,6 +164,9 @@ struct Local {
   float mp_debt = 0;
   float state_send = 0;
   bool state_was_live = false;
+  int dir = 1, sword = 0;
+  std::vector<std::pair<Rect, bool>> live;      // the boxes of this frame, true = a strong cut
+  std::unordered_map<uint32_t, float> sparked;  // enemy -> seconds until it may spark again
 };
 Local L;
 
@@ -171,13 +174,20 @@ Local L;
 struct PoseSlot {
   uint32_t player = 0;
   Pose pose;
+  uint32_t game_anim = 0;  // the animation the game itself wants
+  bool swinging = false;
 };
 PoseSlot g_poses[6];
 
-Pose* PoseOf(uint32_t player, bool add) {
+PoseSlot* SlotOf(uint32_t player) {
   for (auto& p : g_poses) {
-    if (p.player == player) return &p.pose;
+    if (p.player == player) return &p;
   }
+  return nullptr;
+}
+
+Pose* PoseOf(uint32_t player, bool add) {
+  if (PoseSlot* p = SlotOf(player)) return &p->pose;
   if (!add) return nullptr;
   for (auto& p : g_poses) {
     if (p.player == 0u) {
@@ -199,14 +209,15 @@ struct Shared {
   std::unordered_map<uint32_t, std::pair<ImVec2, Clock::time_point>> remote_bodies;
   std::unordered_map<uint32_t, Enemy> enemies;
   View view;
+  std::vector<Rect> boxes;  // live damage boxes (test overlay)
   // what the local overlay shows
   bool show = false, blades = false, awake = false, ready = false;
   float cx = 0, cy = 0, feet = 0, charge = 0, blade_age = 0;
-  int pips = 0;
+  int pips = 0, sword = 0;
   Clock::time_point at{};
   // test counters
   int n_draw = 0, n_perfect = 0, n_far = 0, n_dash = 0, n_blades = 0, n_shots = 0, n_awake = 0,
-      n_boxes = 0, n_iframes = 0;
+      n_boxes = 0, n_iframes = 0, n_sparks = 0, n_swings = 0;
   float dash_moved = 0, atk = 0, mp = 0, held = 0;
 };
 Shared& S() {
@@ -214,10 +225,10 @@ Shared& S() {
   return s;
 }
 
-std::atomic<bool> g_test_act_as{false};
+std::atomic<bool> g_test_act_as{false}, g_test_boxes{false};
 std::atomic<int> g_test_focus{-1};
 std::atomic<bool> g_local_sorin{false};
-std::atomic<uint32_t> g_seq{0};
+std::atomic<uint32_t> g_seq{0}, g_fx_seed{0};
 uint32_t g_scratch = 0;  // guest memory for the hit shape
 
 struct InputRead {
@@ -262,6 +273,47 @@ bool HasOwnAnims(uint32_t player) {
   return Ok(counts) && rex::memory::load_and_swap<uint16_t>(At(counts)) >= kAnimCount;
 }
 
+uint16_t U16(uint32_t a) { return rex::memory::load_and_swap<uint16_t>(At(a)); }
+
+// Walks the steps of one of his animations in the loaded sprite file: fn(first tick, end tick,
+// frame). Returns its length in ticks. Only after HasOwnAnims().
+template <typename Fn>
+int ForSteps(uint32_t player, int anim, Fn&& fn) {
+  const uint32_t data = U32(U32(player + kOpdOff) + kOpdData);
+  const uint32_t heads = U32(data + kOpdAnims), lists = U32(data + kOpdSteps);
+  if (!Ok(heads) || !Ok(lists)) return 0;
+  const uint32_t head = U32(heads + static_cast<uint32_t>(anim) * 4u);
+  const uint32_t steps = U32(lists + static_cast<uint32_t>(anim) * 4u);
+  if (!Ok(head) || !Ok(steps)) return 0;
+  const uint32_t n = std::min<uint32_t>(U16(head + 33u), 64u);
+  int tick = 0;
+  for (uint32_t i = 0; i < n; ++i) {
+    const int end = tick + U16(steps + i * 21u + 2u);
+    fn(tick, end, U16(steps + i * 21u));
+    tick = end;
+  }
+  return tick;
+}
+
+// The attack boxes (all but box 0, his body) of the frames shown after tick `prev` up to `now`.
+void SpriteBoxes(uint32_t player, int anim, int prev, int now, int dir, std::vector<Rect>* out) {
+  const uint32_t data = U32(U32(player + kOpdOff) + kOpdData);
+  const uint32_t frames = U32(data + kOpdFrames), boxes = U32(data + kOpdBoxes), count = U32(data + kOpdFrameCount);
+  if (!Ok(frames) || !Ok(boxes) || !Ok(count)) return;
+  const float fx = F32(player + kFeetOff), fy = F32(player + kFeetOff + 4u);
+  ForSteps(player, anim, [&](int first, int end, uint32_t frame) {
+    if (first > now || (end <= prev + 1 && end <= now) || frame >= U16(count)) return;
+    const uint32_t head = U32(frames + frame * 4u), list = U32(boxes + frame * 4u);
+    if (!Ok(head) || !Ok(list)) return;
+    const uint32_t n = std::min<uint32_t>(U16(head + 39u), 8u);
+    for (uint32_t i = 1; i < n; ++i) {
+      const uint32_t b = list + i * 8u;
+      out->push_back(SpriteRect(fx, fy, dir, static_cast<int16_t>(U16(b)), static_cast<int16_t>(U16(b + 2u)),
+                                U16(b + 4u), U16(b + 6u)));
+    }
+  });
+}
+
 void PlayPose(uint32_t player, int anim) {
   if (!HasOwnAnims(player)) return;
   if (Pose* p = PoseOf(player, true)) p->Play(anim);
@@ -274,7 +326,7 @@ void StepPose(uint32_t player, uint32_t dll, float dt) {
   if ((state >= kHurtFirst && state <= kHurtLast) || !HasOwnAnims(player)) {
     p->Stop();
   } else {
-    p->Step(dt, state == kStateIdle);
+    p->Step(dt, state == kStateIdle, ForSteps(player, p->id, [](int, int, uint32_t) {}));
   }
   if (p->id == 0) *At(player + kAnimStartedOff) = 0;  // the game's animation starts from its top
 }
@@ -333,6 +385,7 @@ struct Weapon {
   float atk = 1.0f;  // the game's ATK for it: STR, gear and mastery included
   uint32_t flags = kPlayerAttackFlags;
   SwordTraits traits;
+  int sword = 0;  // 0..9, see kLooks
 };
 
 Weapon ReadWeapon(PPCContext& ctx, uint8_t* base, uint32_t player) {
@@ -363,24 +416,26 @@ Weapon ReadWeapon(PPCContext& ctx, uint8_t* base, uint32_t player) {
   const DrawTraits& d = TraitsForWeapon(id);
   w.traits = {d.power_pct / 100.0f, d.charge_pct / 100.0f, d.reach_pct / 100.0f,
               static_cast<float>(d.perfect_mp)};
+  if (id >= kFirstWeaponId && id < kFirstWeaponId + kWeaponCount) w.sword = static_cast<int>(id - kFirstWeaponId);
 #endif
   return w;
 }
 
 // Puts one hit box into this frame's collision, like the game's own sword boxes.
-void AddBox(PPCContext& ctx, uint8_t* base, uint32_t player, const Hit& h, uint32_t flags) {
+void AddBox(PPCContext& ctx, uint8_t* base, uint32_t player, const Hit& h, const Rect& box,
+            uint32_t flags) {
   if (!g_scratch) g_scratch = REX_KERNEL_MEMORY()->SystemHeapAlloc(64);
   const uint32_t map = U32(kMapPtr);
   if (!g_scratch || !Ok(map)) return;
-  const float cx = (h.box.x0 + h.box.x1) * 0.5f, cy = (h.box.y0 + h.box.y1) * 0.5f;
+  const float cx = (box.x0 + box.x1) * 0.5f, cy = (box.y0 + box.y1) * 0.5f;
   if (!std::isfinite(cx) || !std::isfinite(cy)) return;
   const uint32_t shape = g_scratch, push = g_scratch + 32u;
   PutU32(shape, kRectVtable);
   PutU32(shape + 4u, kRectType);
-  PutF32(shape + 8u, h.box.x0);
-  PutF32(shape + 12u, h.box.y0);
-  PutF32(shape + 16u, h.box.x1);
-  PutF32(shape + 20u, h.box.y1);
+  PutF32(shape + 8u, box.x0);
+  PutF32(shape + 12u, box.y0);
+  PutF32(shape + 16u, box.x1);
+  PutF32(shape + 20u, box.y1);
   PutF32(push, 0.0f);
   PutF32(push + 4u, 0.0f);
   Guest(ctx, [&] {
@@ -418,7 +473,7 @@ void Send(Fx kind, float x0, float y0, float x1, float y1, int dir, uint8_t flag
   p.session_id = session;
   p.seq = ++g_seq;
   p.dir = static_cast<int8_t>(dir);
-  p.flags = flags;
+  p.flags = static_cast<uint8_t>((flags << 4) | (L.sword & 15));
   p.x0 = x0;
   p.y0 = y0;
   p.x1 = x1;
@@ -429,9 +484,17 @@ void Send(Fx kind, float x0, float y0, float x1, float y1, int dir, uint8_t flag
   harmony::extras::BroadcastExtrasPacket(&p, sizeof(p));
 }
 
+void AddFx(FxItem f, int Shared::*counter = nullptr) {
+  f.at = Clock::now();
+  f.seed = ++g_fx_seed * 977u;
+  std::lock_guard lock(S().mutex);
+  if (S().fx.size() < 96) S().fx.push_back(f);
+  if (counter) ++(S().*counter);
+}
+
 // `pose` = his sprite animation for the move; without his sprites the game's own swing stands in.
 void Show(PPCContext& ctx, uint8_t* base, Fx kind, float x0, float y0, float x1, float y1, int dir,
-          int pose) {
+          int pose, int blade = 0) {
   if (pose) {
     if (HasOwnAnims(L.player)) {
       PlayPose(L.player, pose);
@@ -440,11 +503,11 @@ void Show(PPCContext& ctx, uint8_t* base, Fx kind, float x0, float y0, float x1,
     }
   }
   if (const uint32_t se = FxSound(kind)) PlayAt(ctx, base, se, (x0 + x1) * 0.5f, (y0 + y1) * 0.5f);
-  {
-    std::lock_guard lock(S().mutex);
-    S().fx.push_back({kind, x0, y0, x1, y1, dir, Clock::now()});
-  }
-  Send(kind, x0, y0, x1, y1, dir, 0, pose);
+  FxItem f{kind, x0, y0, x1, y1, dir};
+  f.sword = L.sword;
+  f.delay = kTune.blade_shot_gap * static_cast<float>(blade);
+  AddFx(f);
+  Send(kind, x0, y0, x1, y1, dir, static_cast<uint8_t>(blade), pose);
 }
 
 // Nearest living enemy ahead (or on either side), or false.
@@ -489,11 +552,35 @@ void FireBlades(PPCContext& ctx, uint8_t* base, float cx, float cy, int dir, flo
     L.hits.push_back(h);
     const float reach = kTune.blade_shot_speed * kTune.blade_shot_time;
     Show(ctx, base, Fx::kShot, bx, by, bx + (tx - bx) / d * reach, by + (ty - by) / d * reach, dir,
-         i == 0 && send_pose ? 120 : 0);
+         i == 0 && send_pose ? 120 : 0, i);
   }
   L.blades = false;
   std::lock_guard lock(S().mutex);
   S().n_shots += kBlades;
+}
+
+// His normal swings throw off the sword's sparks too; every client sees them from the animation.
+void WatchSwing(uint32_t player, int dir, int sword) {
+  PoseSlot* p = SlotOf(player);
+  if (!p) return;
+  const bool on = p->pose.id == 0 && p->game_anim >= kSwingFirst && p->game_anim <= kSwingLast &&
+                  U32(U32(player + kOpdOff) + kOpdTicks) < 12u;
+  if (on && !p->swinging) {
+    FxItem f;
+    f.kind = Fx::kSwing;
+    f.x0 = F32(player + kFeetOff);
+    f.y0 = F32(player + kFeetOff + 4u) - (p->game_anim == kSwingLast ? 18.0f : 31.0f);
+    f.dir = dir;
+    f.sword = sword;
+    AddFx(f, &Shared::n_swings);
+  }
+  p->swinging = on;
+}
+
+void AgeEffects(float dt) {
+  if (!std::isfinite(dt) || dt <= 0.0f || dt > 0.25f) return;
+  std::lock_guard lock(S().mutex);
+  for (auto& f : S().fx) f.age += dt;
 }
 
 void SnapshotView() {
@@ -617,19 +704,24 @@ void AfterPlayerStep(PPCContext& ctx, uint8_t* base, uint32_t player, uint32_t d
     if (is_local) {
       g_local_sorin.store(false, std::memory_order_relaxed);
       SnapshotView();
+      AgeEffects(dt);
       PlayRemoteSounds(ctx, base);
     }
     return;
   }
+  const int dir = U32(dll + kFacingLeftOff) == 1u ? -1 : 1;
+  if (HasOwnAnims(player)) PoseOf(player, true);
   const float cx = F32(player + kCentreOff), cy = F32(player + kCentreOff + 4u);
   if (!is_local) {
     if (std::isfinite(dt) && dt > 0.0f && dt < 0.25f) StepPose(player, dll, dt);
+    WatchSwing(player, dir, ReadWeapon(ctx, base, player).sword);
     std::lock_guard lock(S().mutex);
     if (S().remote_bodies.size() > 16) S().remote_bodies.clear();
     S().remote_bodies[player] = {ImVec2(cx, cy), Clock::now()};
     return;
   }
   SnapshotView();
+  AgeEffects(dt);
   PlayRemoteSounds(ctx, base);
   if (L.player != player) ResetLocal(player);
   const bool in_stage = harmony::stage_flow::IsInStage();
@@ -655,7 +747,6 @@ void AfterPlayerStep(PPCContext& ctx, uint8_t* base, uint32_t player, uint32_t d
   const bool hurt = state >= kHurtFirst && state <= kHurtLast;
   const bool scripted = U8(player + kScriptedOff) != 0u;
   const bool hit_stop = U32(player + kFrozenOff) != 0u;  // the pause when a swing lands
-  const int dir = U32(dll + kFacingLeftOff) == 1u ? -1 : 1;
   const bool can_act = !hurt && !scripted && L.dash_left <= 0.0f;
   if (hurt || scripted) L.draw.Cancel();
   TraceStep(player, dll, dt, state, hit_stop, scripted);
@@ -664,6 +755,10 @@ void AfterPlayerStep(PPCContext& ctx, uint8_t* base, uint32_t player, uint32_t d
   L.focus.Step(dt);
 
   const Weapon w = ReadWeapon(ctx, base, player);
+  L.dir = dir;
+  L.sword = w.sword;
+  WatchSwing(player, dir, w.sword);
+  std::erase_if(L.sparked, [&](auto& kv) { return (kv.second -= dt) <= 0.0f; });
   const auto spend = [&](float cost) {
     if (PlayerMp(ctx, base, dll) < cost) {
       PlayAt(ctx, base, kSeNo, cx, cy);
@@ -681,18 +776,32 @@ void AfterPlayerStep(PPCContext& ctx, uint8_t* base, uint32_t player, uint32_t d
   } else if (d != DrawResult::kNone && can_act) {
     const bool perfect = d == DrawResult::kPerfect;
     const float reach = (perfect ? kTune.draw_perfect_reach : kTune.draw_reach) * w.traits.reach;
-    Hit h;
-    h.box = AheadRect(cx - dir * 20.0f, cy, dir, reach + 20.0f, kTune.draw_height);
-    h.left = kTune.draw_active;
+    const int anim = !grounded ? 112 : crouching ? 114 : perfect ? 109 : 107;
+    Hit h;  // the slash his sprite draws, then its edge flying on; one attack, so one hit per enemy
+    if (HasOwnAnims(player)) {
+      h.shape = HitShape::kSprite;
+      h.anim = anim;
+      h.left = 1.0f;
+    } else {
+      h.box = AheadRect(cx, cy, dir, kTune.wave_from, 44.0f);
+      h.left = 0.10f;
+    }
+    h.strong = perfect;
     h.damage = MoveDamage(w.atk, perfect ? kTune.draw_perfect_power : kTune.draw_power, w.traits, L.focus);
     h.attack_id = NewAttackId();
+    L.hits.push_back(h);
+    h.shape = HitShape::kWave;
+    h.x = cx;
+    h.y = cy;
+    h.dir = dir;
+    h.reach = reach;
+    h.left = kTune.wave_delay + kTune.wave_time;
     L.hits.push_back(h);
     if (perfect) {
       L.focus.OnPerfect();
       if (w.traits.perfect_mp > 0.0f && !L.focus.awake) AddMp(ctx, base, player, w.traits.perfect_mp);
     }
-    Show(ctx, base, perfect ? Fx::kPerfect : Fx::kDraw, cx, cy, cx + dir * reach, cy, dir,
-         !grounded ? 112 : crouching ? 114 : perfect ? 109 : 107);
+    Show(ctx, base, perfect ? Fx::kPerfect : Fx::kDraw, cx, cy, cx + dir * reach, cy, dir, anim);
     Count(perfect ? &Shared::n_perfect : &Shared::n_draw);
   }
 
@@ -773,8 +882,9 @@ void AfterPlayerStep(PPCContext& ctx, uint8_t* base, uint32_t player, uint32_t d
     if (L.dash_left <= 0.0f) {
       const float to = cx + L.dash_dir * kTune.dash_speed * step;
       Hit h;
-      h.box = {std::min(L.dash_from, to) - 30.0f, cy - kTune.dash_height * 0.5f,
-               std::max(L.dash_from, to) + 30.0f, cy + kTune.dash_height * 0.5f};
+      h.strong = true;
+      h.box = {std::min(L.dash_from, to) - kTune.dash_past, cy - kTune.dash_height * 0.5f,
+               std::max(L.dash_from, to) + kTune.dash_past, cy + kTune.dash_height * 0.5f};
       h.delay = kTune.dash_delay;
       h.left = kTune.dash_active;
       h.damage = MoveDamage(w.atk, kTune.dash_power, {}, L.focus);
@@ -847,6 +957,7 @@ void AfterPlayerStep(PPCContext& ctx, uint8_t* base, uint32_t player, uint32_t d
   s.blade_age = L.blade_age;
   s.awake = L.focus.awake;
   s.pips = L.focus.pips;
+  s.sword = L.sword;
   s.ready = L.draw.ready;
   s.charge = L.draw.charging
                  ? std::min(1.0f, L.draw.held / DrawCharge::ChargeTime(w.traits, L.focus.awake))
@@ -855,23 +966,51 @@ void AfterPlayerStep(PPCContext& ctx, uint8_t* base, uint32_t player, uint32_t d
 }
 
 void AfterHitboxes(PPCContext& ctx, uint8_t* base, uint32_t player) {
-  if (!player || player != L.player || (L.hits.empty() && !L.blades)) return;
+  if (!player || player != L.player) return;
+  L.live.clear();
   if (!IsSorin(player) || !IsLocal(player)) return;
+  if (L.hits.empty() && !L.blades) {
+    std::lock_guard lock(S().mutex);
+    S().boxes.clear();
+    return;
+  }
   const float dt = L.dt;
   const Weapon w = ReadWeapon(ctx, base, player);
-  int boxes = 0;
+  const auto add = [&](const Hit& h, const Rect& box) {
+    AddBox(ctx, base, player, h, box, w.flags);
+    L.live.push_back({box, h.strong});
+  };
+  std::vector<Rect> sprite;
   for (auto& h : L.hits) {
     if (h.delay > 0.0f) {
       h.delay -= dt;
       continue;
     }
-    AddBox(ctx, base, player, h, w.flags);
-    ++boxes;
     h.left -= dt;
-    h.box.x0 += h.vx * dt;
-    h.box.x1 += h.vx * dt;
-    h.box.y0 += h.vy * dt;
-    h.box.y1 += h.vy * dt;
+    if (h.shape == HitShape::kSprite) {
+      const Pose* p = PoseOf(player, false);
+      if (!p || p->id != h.anim || !HasOwnAnims(player)) {  // the cut was broken off or is over
+        h.left = 0.0f;
+        continue;
+      }
+      const int now = static_cast<int>(p->t);
+      sprite.clear();
+      SpriteBoxes(player, h.anim, h.tick, now, L.dir, &sprite);
+      h.tick = now;
+      for (const Rect& r : sprite) add(h, r);
+    } else if (h.shape == HitShape::kWave) {
+      const float prev = h.age;
+      h.age += dt;
+      if (const Wave v = WaveAt(h.age, prev, h.reach, h.strong); v.live) {
+        add(h, WaveRect(v, h.x, h.y, h.dir, h.strong));
+      }
+    } else {
+      add(h, h.box);
+      h.box.x0 += h.vx * dt;
+      h.box.x1 += h.vx * dt;
+      h.box.y0 += h.vy * dt;
+      h.box.y1 += h.vy * dt;
+    }
   }
   std::erase_if(L.hits, [](const Hit& h) { return h.left <= 0.0f; });
   if (L.blades) {
@@ -880,22 +1019,49 @@ void AfterHitboxes(PPCContext& ctx, uint8_t* base, uint32_t player) {
       float bx, by;
       BladePos(cx, cy, L.blade_age, i, &bx, &by);
       Hit h;
-      h.box = CentredRect(bx, by, kTune.blade_size, kTune.blade_size);
       h.rehit = kTune.blade_rehit;
       h.damage = MoveDamage(w.atk, kTune.blade_power, {}, L.focus);
       h.attack_id = L.blade_id + static_cast<uint32_t>(i);
-      AddBox(ctx, base, player, h, w.flags);
-      ++boxes;
+      add(h, CentredRect(bx, by, kTune.blade_size, kTune.blade_size));
     }
   }
   std::lock_guard lock(S().mutex);
-  S().n_boxes += boxes;
+  S().n_boxes += static_cast<int>(L.live.size());
+  S().boxes.clear();
+  for (const auto& b : L.live) S().boxes.push_back(b.first);
+}
+
+// Sparks where his sword meets the enemy: the point of the cut nearest to the enemy's middle.
+void OnLocalHit(uint32_t enemy) {
+  if (!g_local_sorin.load(std::memory_order_relaxed) || !L.player || !Ok(enemy)) return;
+  if (!L.sparked.emplace(enemy, 0.06f).second) return;
+  const float ex = F32(enemy + kEnemyPosOff), ey = F32(enemy + kEnemyPosOff + 4u);
+  if (!std::isfinite(ex) || !std::isfinite(ey)) return;
+  Rect best = AheadRect(L.x, L.y, L.dir, 55.0f, 40.0f);  // a normal swing: the game has its box
+  bool strong = false;
+  float nearest = -1.0f;
+  for (const auto& [box, heavy] : L.live) {
+    const float d = std::hypot(ex - std::clamp(ex, box.x0, box.x1), ey - std::clamp(ey, box.y0, box.y1));
+    if (nearest >= 0.0f && d >= nearest) continue;
+    nearest = d;
+    best = box;
+    strong = heavy;
+  }
+  const float x = std::clamp(ex, best.x0, best.x1), y = std::clamp(ey, best.y0, best.y1);
+  if (std::hypot(x - ex, y - ey) > 400.0f) return;
+  FxItem f{Fx::kHit, x, y, strong ? 1.6f : 1.0f, 0.0f, L.dir};
+  f.sword = L.sword;
+  AddFx(f, &Shared::n_sparks);
+  Send(Fx::kHit, x, y, f.x1, 0.0f, L.dir);
 }
 
 uint32_t PoseAnim(uint32_t player, uint32_t anim) {
   if (!player || !REX_KERNEL_MEMORY()) return anim;
-  const Pose* p = PoseOf(player, false);
-  if (!p || p->id == 0 || !HasOwnAnims(player)) return anim;
+  PoseSlot* slot = SlotOf(player);
+  if (!slot) return anim;
+  if (anim != 0xFFFFFFFFu) slot->game_anim = anim;
+  const Pose* p = &slot->pose;
+  if (p->id == 0 || !HasOwnAnims(player)) return anim;
   const uint32_t opd = U32(player + kOpdOff);
   const uint32_t ticks = static_cast<uint32_t>(std::max(p->t, 0.0f));
   PutU32(opd + kOpdTicks, ticks);
@@ -954,14 +1120,17 @@ void OnNetPacket(uint32_t from_vip, const uint8_t* data, size_t len) {
   if (p.kind == static_cast<uint8_t>(Fx::kState)) {
     auto& r = s.remotes[from_vip];
     if (r.at != Clock::time_point{} && now - r.at < std::chrono::seconds(3) && p.seq <= r.seq) return;
-    r = {p.x0, p.y0, (p.flags & 1) != 0, (p.flags & 2) != 0, p.seq, p.x1, now};
+    r = {p.x0, p.y0, (p.flags & 16) != 0, (p.flags & 32) != 0, p.flags & 15, p.seq, p.x1, now};
     return;
   }
   if (s.fx.size() > 64 || s.remote_sounds.size() > 64) return;
-  const FxItem f{static_cast<Fx>(p.kind), p.x0, p.y0, p.x1, p.y1, p.dir < 0 ? -1 : 1, now,
-                 p.ox, p.oy, FindAnim(p.pose) ? p.pose : 0};
+  FxItem f{static_cast<Fx>(p.kind), p.x0, p.y0, p.x1, p.y1, p.dir < 0 ? -1 : 1, now,
+           p.ox, p.oy, FindAnim(p.pose) ? p.pose : 0};
+  f.sword = p.flags & 15;
+  if (f.kind == Fx::kShot) f.delay = kTune.blade_shot_gap * static_cast<float>(std::min(p.flags >> 4, kBlades - 1));
+  f.seed = p.seq * 977u;
   s.fx.push_back(f);
-  s.remote_sounds.push_back(f);
+  if (f.kind != Fx::kHit) s.remote_sounds.push_back(f);  // the game plays its own hit sound
   if (harmony::testbot::Active()) REXLOG_INFO("[test] sorin effect {} received", p.kind);
 }
 
@@ -973,124 +1142,6 @@ ImU32 Green(float a) { return ImGui::GetColorU32(ImVec4(0.18f, 0.62f, 0.42f, a))
 ImU32 White(float a) { return ImGui::GetColorU32(ImVec4(1.0f, 1.0f, 0.96f, a)); }
 ImU32 Shade(float a) { return ImGui::GetColorU32(ImVec4(0.0f, 0.0f, 0.0f, a)); }
 
-// A thin crescent from a to b that bulges by `bow` pixels; `w` = thickness in the middle.
-void Crescent(ImDrawList* dl, ImVec2 a, ImVec2 b, float bow, float w, ImU32 col) {
-  constexpr int kSteps = 14;
-  const float dx = b.x - a.x, dy = b.y - a.y, len = std::max(std::hypot(dx, dy), 1.0f);
-  const float nx = -dy / len, ny = dx / len;
-  ImVec2 p0 = a, q0 = a;
-  for (int i = 1; i <= kSteps; ++i) {
-    const float t = static_cast<float>(i) / kSteps, k = 4.0f * t * (1.0f - t);
-    const ImVec2 p(a.x + dx * t + nx * (bow * k), a.y + dy * t + ny * (bow * k));
-    const ImVec2 q(p.x + nx * (w * k), p.y + ny * (w * k));
-    dl->AddTriangleFilled(p0, p, q, col);
-    dl->AddTriangleFilled(p0, q, q0, col);
-    p0 = p;
-    q0 = q;
-  }
-}
-
-void Blade(ImDrawList* dl, ImVec2 c, float ang, float len, float a) {
-  const float cs = std::cos(ang), sn = std::sin(ang), w = len * 0.13f;
-  const ImVec2 tip(c.x + cs * len * 0.6f, c.y + sn * len * 0.6f);
-  const ImVec2 tail(c.x - cs * len * 0.4f, c.y - sn * len * 0.4f);
-  const ImVec2 l(c.x - sn * w, c.y + cs * w), r(c.x + sn * w, c.y - cs * w);
-  dl->AddQuadFilled(tip, l, tail, r, Green(0.55f * a));
-  dl->AddLine(tail, tip, Gold(a), std::max(1.5f, w * 0.5f));
-}
-
-float FxLife(Fx k) {
-  switch (k) {
-    case Fx::kFar: return kTune.far_delay + 0.25f;
-    case Fx::kDash: return kTune.dash_delay + 0.25f;
-    case Fx::kShot: return kTune.blade_shot_time;
-    case Fx::kAwaken: return 0.6f;
-    default: return 0.24f;
-  }
-}
-
-void DrawFx(ImDrawList* dl, const View& v, const FxItem& f, float age) {
-  const float t = std::clamp(age / FxLife(f.kind), 0.0f, 1.0f), a = 1.0f - t * t;
-  const float k = v.Scale();
-  const ImVec2 p(v.X(f.x0), v.Y(f.y0)), q(v.X(f.x1), v.Y(f.y1));
-  switch (f.kind) {
-    case Fx::kDraw:
-    case Fx::kPerfect: {
-      const float d = static_cast<float>(f.dir), h = (f.kind == Fx::kPerfect ? 62.0f : 45.0f) * k;
-      // His sprite swings the sword; this is the edge of the cut flying on to its full reach.
-      const float reach = std::fabs(q.x - p.x), back = p.x + d * reach * (0.45f + 0.2f * t);
-      const ImVec2 top(back - d * 8 * k, p.y - h), low(back + d * 8 * k, p.y + h * 0.7f);
-      const float bow = -d * reach * 0.35f;
-      Crescent(dl, top, low, bow, d * 26 * k * a, Green(0.55f * a));
-      Crescent(dl, top, low, bow, d * 10 * k * a, White(0.9f * a));
-      if (f.kind == Fx::kPerfect) {
-        dl->AddLine(p, ImVec2(q.x + d * 60 * k * t, q.y), Gold(a), 3.0f * k);
-      }
-      break;
-    }
-    case Fx::kFar: {
-      const ImVec2 c((p.x + q.x) * 0.5f, p.y);
-      const float half = (q.x - p.x) * 0.5f;
-      if (age < kTune.far_delay) {  // a closing ring: where the cut will open
-        const float g = age / kTune.far_delay;
-        dl->AddCircle(c, half * (1.0f - 0.7f * g), Gold(0.25f + 0.5f * g), 32, 2.0f * k);
-        break;
-      }
-      for (int i = 0; i < 3; ++i) {
-        const float ang = -0.5f + static_cast<float>(i) * 0.55f;
-        const float ex = std::cos(ang) * half, ey = std::sin(ang) * half;
-        const ImVec2 from(c.x - ex, c.y - ey), to(c.x + ex, c.y + ey);
-        Crescent(dl, from, to, 14 * k, 12 * k * a, Green(0.5f * a));
-        dl->AddLine(from, to, White(a), 2.5f * k);
-      }
-      break;
-    }
-    case Fx::kDash:
-      for (int i = -1; i <= 1; ++i) {  // three streaks, thin at both ends
-        const float y = static_cast<float>(i) * 13 * k, w = (i ? 5.0f : 9.0f) * k * (1.0f - t);
-        const float in = i ? (q.x - p.x) * 0.12f : 0.0f;
-        const ImVec2 from(p.x + in, p.y + y), to(q.x - in * 0.5f, q.y + y);
-        Crescent(dl, from, to, 0.0f, w, Green(0.6f * a));
-        Crescent(dl, from, to, 0.0f, -w * 0.5f, Gold(0.5f * a));
-      }
-      if (age >= kTune.dash_delay) {
-        dl->AddLine(ImVec2(p.x, p.y - 16 * k), ImVec2(q.x, q.y + 10 * k), White(a), 3 * k);
-        dl->AddLine(ImVec2(p.x, p.y + 14 * k), ImVec2(q.x, q.y - 12 * k), Gold(a), 2 * k);
-      }
-      break;
-    case Fx::kShot:
-      Blade(dl, ImVec2(p.x + (q.x - p.x) * t, p.y + (q.y - p.y) * t),
-            std::atan2(q.y - p.y, q.x - p.x), 60 * k, a);
-      break;
-    case Fx::kAwaken:
-      dl->AddCircle(p, (30 + 130 * t) * k, Gold(a), 48, 5 * k * a + 1);
-      dl->AddCircle(p, (20 + 90 * t) * k, Green(a), 48, 8 * k * a + 1);
-      break;
-    default:
-      break;
-  }
-}
-
-void DrawLasting(ImDrawList* dl, const View& v, float x, float y, bool blades, float blade_age,
-                 bool awake, float now_s) {
-  const float k = v.Scale();
-  if (awake) {
-    for (int i = 0; i < 6; ++i) {  // rising motes
-      const float n = static_cast<float>(i);
-      const float ph = std::fmod(now_s * 0.9f + n * 0.167f, 1.0f);
-      const float mx = x + std::sin(n * 2.4f + now_s * 2.0f) * 30.0f, my = y + 40.0f - ph * 100.0f;
-      dl->AddCircleFilled(ImVec2(v.X(mx), v.Y(my)), (4.0f - 3.0f * ph) * k,
-                          i % 2 ? Gold(1 - ph) : Green(1 - ph));
-    }
-  }
-  if (!blades) return;
-  for (int i = 0; i < kBlades; ++i) {
-    float bx, by;
-    BladePos(x, y, blade_age, i, &bx, &by);
-    Blade(dl, ImVec2(v.X(bx), v.Y(by)), std::atan2(by - y, bx - x), 56 * k, 0.95f);
-  }
-}
-
 }  // namespace
 
 void Draw(ImGuiIO& io) {
@@ -1101,13 +1152,18 @@ void Draw(ImGuiIO& io) {
   const auto age = [&](Clock::time_point at) { return std::chrono::duration<float>(now - at).count(); };
   auto& s = S();
   std::lock_guard lock(s.mutex);
-  std::erase_if(s.fx, [&](const FxItem& f) { return age(f.at) > FxLife(f.kind); });
+  std::erase_if(s.fx, [&](const FxItem& f) { return f.age > FxLife(f) || age(f.at) > 4.0f; });
   View v = s.view;
   v.win_w = io.DisplaySize.x;
   v.win_h = io.DisplaySize.y;
   if (!v.Valid()) return;
   ImDrawList* dl = ImGui::GetBackgroundDrawList();  // under the F6 menu and the mod's own overlays
-  for (const auto& f : s.fx) DrawFx(dl, v, f, age(f.at));
+  for (const auto& f : s.fx) DrawFx(dl, v, f);
+  if (g_test_boxes.load(std::memory_order_relaxed)) {
+    for (const Rect& r : s.boxes) {
+      dl->AddRect(ImVec2(v.X(r.x0), v.Y(r.y0)), ImVec2(v.X(r.x1), v.Y(r.y1)), IM_COL32(255, 40, 40, 255), 0.0f, 0, 2.0f);
+    }
+  }
 
   for (const auto& [vip, r] : s.remotes) {
     if ((!r.blades && !r.awake) || age(r.at) > 0.6f) continue;
@@ -1120,11 +1176,11 @@ void Draw(ImGuiIO& io) {
         y = b.first.y;
       }
     }
-    DrawLasting(dl, v, x, y, r.blades, r.blade_age + age(r.at), r.awake, now_s);
+    DrawLasting(dl, v, x, y, r.blades, r.blade_age + age(r.at), r.awake, now_s, r.sword);
   }
 
   if (!s.show || age(s.at) > 0.25f) return;
-  DrawLasting(dl, v, s.cx, s.cy, s.blades, s.blade_age, s.awake, now_s);
+  DrawLasting(dl, v, s.cx, s.cy, s.blades, s.blade_age, s.awake, now_s, s.sword);
   const float k = v.Scale();
   // Focus pips under his feet, the charge as a line that fills above them.
   if (s.pips > 0 || s.charge > 0.15f || s.awake) {
@@ -1145,13 +1201,15 @@ void Draw(ImGuiIO& io) {
   }
   if (s.ready) {  // the glint: release now
     const ImVec2 c(v.X(s.cx), v.Y(s.cy));
-    const float g = 16 * k;
+    const float g = (15 + 4 * std::sin(now_s * 40.0f)) * k;
+    dl->AddCircleFilled(c, 7 * k, Col(LookOf(s.sword).mid, 0.45f));
     dl->AddLine(ImVec2(c.x - g, c.y), ImVec2(c.x + g, c.y), White(0.95f), 2 * k);
     dl->AddLine(ImVec2(c.x, c.y - g), ImVec2(c.x, c.y + g), White(0.95f), 2 * k);
   }
 }
 
 void TestActAs(bool on) { g_test_act_as.store(on && harmony::testbot::Active()); }
+void TestShowBoxes(bool on) { g_test_boxes.store(on && harmony::testbot::Active()); }
 void TestSetFocus(int pips) { g_test_focus.store(pips); }
 float TestCharge() {
   std::lock_guard lock(S().mutex);
@@ -1164,15 +1222,15 @@ std::string DescribeForTest() {
   char b[512];
   std::snprintf(b, sizeof(b),
                 "draws %d perfect %d far %d dash %d moved %.0f blades %d shots %d awakened %d "
-                "boxes %d iframes %d pips %d awake %d enemies %zu atk %.1f mp %.0f cam (%.0f, %.0f) "
+                "boxes %d iframes %d sparks %d swings %d sword %d pips %d awake %d enemies %zu atk %.1f mp %.0f cam (%.0f, %.0f) "
                 "zoom %.3f view %.0fx%.0f player (%.0f, %.0f) screen (%.2f, %.2f)",
                 s.n_draw, s.n_perfect, s.n_far, s.n_dash, s.dash_moved, s.n_blades, s.n_shots,
-                s.n_awake, s.n_boxes, s.n_iframes, s.pips, s.awake ? 1 : 0, s.enemies.size(), s.atk, s.mp,
+                s.n_awake, s.n_boxes, s.n_iframes, s.n_sparks, s.n_swings, s.sword, s.pips, s.awake ? 1 : 0, s.enemies.size(), s.atk, s.mp,
                 s.view.cam_x, s.view.cam_y, s.view.zoom, s.view.view_w, s.view.view_h, s.cx, s.cy,
                 (s.cx - s.view.cam_x) * s.view.zoom / std::max(s.view.view_w, 1.0f),
                 (s.cy - s.view.cam_y) * s.view.zoom / std::max(s.view.view_h, 1.0f));
   s.n_draw = s.n_perfect = s.n_far = s.n_dash = s.n_blades = s.n_shots = s.n_awake = 0;
-  s.n_boxes = s.n_iframes = 0;
+  s.n_boxes = s.n_iframes = s.n_sparks = s.n_swings = 0;
   return b;
 }
 

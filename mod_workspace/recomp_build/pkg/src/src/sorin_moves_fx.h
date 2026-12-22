@@ -1,0 +1,341 @@
+// How Sorin's skills look: every shape here is drawn from the same numbers as its damage box
+// (sorin_moves_core.h), in the colours of the sword he holds. Drawing only, included by
+// sorin_moves.cpp.
+
+#pragma once
+
+#include <algorithm>
+#include <chrono>
+#include <cmath>
+#include <cstdint>
+#include <cstdlib>
+
+#include <imgui.h>
+
+#include "sorin_moves_core.h"
+
+namespace harmony::sorin {
+
+enum class Fx : uint8_t { kDraw, kPerfect, kFar, kDash, kShot, kAwaken, kState, kHit, kSwing, kCount };
+
+struct FxItem {
+  Fx kind = Fx::kDraw;
+  float x0 = 0, y0 = 0, x1 = 0, y1 = 0;
+  int dir = 1;
+  std::chrono::steady_clock::time_point at{};
+  float ox = 0, oy = 0;  // where he stood
+  int pose = 0;
+  int sword = 0;
+  float delay = 0;
+  uint32_t seed = 0;
+  float age = 0;  // game time, so effects stay with their boxes when the game slows down or pauses
+};
+
+inline ImU32 Col(Rgb c, float a) {
+  return IM_COL32(c.r, c.g, c.b, static_cast<int>(std::clamp(a, 0.0f, 1.0f) * 255.0f));
+}
+
+// A thin crescent from a to b that bulges by `bow` pixels; `w` = thickness in the middle.
+inline void Crescent(ImDrawList* dl, ImVec2 a, ImVec2 b, float bow, float w, ImU32 col) {
+  constexpr int kSteps = 14;
+  const float dx = b.x - a.x, dy = b.y - a.y, len = std::max(std::hypot(dx, dy), 1.0f);
+  const float nx = -dy / len, ny = dx / len;
+  ImVec2 p0 = a, q0 = a;
+  for (int i = 1; i <= kSteps; ++i) {
+    const float t = static_cast<float>(i) / kSteps, k = 4.0f * t * (1.0f - t);
+    const ImVec2 p(a.x + dx * t + nx * (bow * k), a.y + dy * t + ny * (bow * k));
+    const ImVec2 q(p.x + nx * (w * k), p.y + ny * (w * k));
+    dl->AddTriangleFilled(p0, p, q, col);
+    dl->AddTriangleFilled(p0, q, q0, col);
+    p0 = p;
+    q0 = q;
+  }
+}
+
+// A cut: soft glow, coloured body, white-hot edge. Its outer edge bulges by bow + w.
+inline void Cut(ImDrawList* dl, ImVec2 a, ImVec2 b, float bow, float w, const SwordLook& l, float alpha) {
+  Crescent(dl, a, b, bow - w * 0.5f, w * 1.5f, Col(l.edge, 0.22f * alpha));
+  Crescent(dl, a, b, bow, w, Col(l.edge, 0.7f * alpha));
+  Crescent(dl, a, b, bow + w * 0.35f, w * 0.65f, Col(l.mid, 0.85f * alpha));
+  Crescent(dl, a, b, bow + w * 0.65f, w * 0.35f, Col(l.core, alpha));
+}
+
+inline void Blade(ImDrawList* dl, ImVec2 c, float ang, float len, float a, const SwordLook& l) {
+  const float cs = std::cos(ang), sn = std::sin(ang), w = len * 0.13f;
+  const ImVec2 tip(c.x + cs * len * 0.6f, c.y + sn * len * 0.6f);
+  const ImVec2 tail(c.x - cs * len * 0.4f, c.y - sn * len * 0.4f);
+  const ImVec2 p(c.x - sn * w, c.y + cs * w), q(c.x + sn * w, c.y - cs * w);
+  dl->AddQuadFilled(ImVec2(tip.x + cs * w, tip.y + sn * w), ImVec2(p.x - sn * w, p.y + cs * w),
+                    ImVec2(tail.x - cs * w, tail.y - sn * w), ImVec2(q.x + sn * w, q.y - cs * w),
+                    Col(l.edge, 0.25f * a));
+  dl->AddQuadFilled(tip, p, tail, q, Col(l.edge, 0.75f * a));
+  dl->AddLine(tail, tip, Col(l.mid, a), std::max(1.5f, w * 0.7f));
+  dl->AddLine(c, tip, Col(l.core, a), std::max(1.0f, w * 0.3f));
+}
+
+// What flies off the sword: sparks, ash, petals, frost, embers or leaves.
+inline void Burst(ImDrawList* dl, const View& v, float x, float y, const SwordLook& l, uint32_t seed, int n,
+                  float age, float aim, float spread, float speed) {
+  const float k = v.Scale();
+  n = static_cast<int>(static_cast<float>(n) * l.size);
+  for (int i = 0; i < n; ++i) {
+    const uint32_t id = seed + static_cast<uint32_t>(i) * 13u;
+    const Mote m = MoteAt(l.spark, id, age, aim, spread, speed);
+    if (m.life <= 0.0f) continue;
+    const ImVec2 c(v.X(x + m.x), v.Y(y + m.y));
+    const float a = std::min(1.0f, m.life * 1.6f), r = 2.6f * m.size * k;
+    const float cs = std::cos(m.turn), sn = std::sin(m.turn);
+    const ImU32 hot = Col(i % 3 == 0 ? l.core : l.mid, a), cool = Col(l.edge, 0.8f * a);
+    const auto diamond = [&](float lng, float wide, ImU32 col) {
+      const ImVec2 u(cs * lng, sn * lng), w(-sn * wide, cs * wide);
+      dl->AddQuadFilled(ImVec2(c.x + u.x, c.y + u.y), ImVec2(c.x + w.x, c.y + w.y),
+                        ImVec2(c.x - u.x, c.y - u.y), ImVec2(c.x - w.x, c.y - w.y), col);
+    };
+    switch (l.spark) {
+      case Spark::kSteel: {  // a short streak along its flight
+        const Mote o = MoteAt(l.spark, id, std::max(0.0f, age - 0.025f), aim, spread, speed);
+        dl->AddLine(ImVec2(v.X(x + o.x), v.Y(y + o.y)), c, hot, std::max(1.0f, 1.3f * k * m.life));
+        break;
+      }
+      case Spark::kAsh:
+        dl->AddCircleFilled(c, r * (0.5f + 0.7f * (1 - m.life)), Col(l.mid, 0.6f * a));
+        break;
+      case Spark::kEmber:
+        dl->AddCircleFilled(c, r * 1.5f * m.life, Col(l.edge, 0.4f * a));
+        dl->AddCircleFilled(c, r * 0.8f * m.life, hot);
+        break;
+      case Spark::kFrost:  // a splinter of ice
+        diamond(r * 1.7f, r * 0.6f, hot);
+        break;
+      case Spark::kPetal:
+      case Spark::kLeaf:  // turns as it falls, so its width breathes
+        diamond(r * 1.5f, r * 0.8f * std::fabs(std::sin(m.turn * 0.7f)) + 0.6f, i % 2 ? hot : cool);
+        break;
+    }
+  }
+}
+
+inline constexpr float kFxTail = 0.30f;  // sparks and light that stay after the damage is over
+
+inline float FxLife(const FxItem& f) {
+  switch (f.kind) {
+    case Fx::kFar: return kTune.far_delay + kTune.far_active + kFxTail;
+    case Fx::kDash: return kTune.dash_delay + kTune.dash_active + kFxTail;
+    case Fx::kShot: return f.delay + kTune.blade_shot_time;
+    case Fx::kAwaken: return 0.8f;
+    case Fx::kHit: return 0.6f;
+    case Fx::kSwing: return 0.55f;
+    default: return kTune.wave_delay + kTune.wave_time + kFxTail;
+  }
+}
+
+inline void DrawDraw(ImDrawList* dl, const View& v, const FxItem& f, const SwordLook& l) {
+  const bool perfect = f.kind == Fx::kPerfect;
+  const float age = f.age, k = v.Scale(), d = static_cast<float>(f.dir), ahead = f.dir > 0 ? 0.0f : 3.1415927f;
+  const float reach = std::fabs(f.x1 - f.x0), end = kTune.wave_delay + kTune.wave_time;
+  const float h = perfect ? kTune.wave_perfect_half : kTune.wave_half;
+  const float thick = (perfect ? 16.0f : 12.0f) * k;
+  // The flying edge where its damage box is (WaveAt), with two fading echoes behind it.
+  for (int i = 2; i >= 0; --i) {
+    const float then = age - 0.022f * static_cast<float>(i);
+    const Wave w = WaveAt(then, then, reach, perfect);
+    if (!w.live) continue;
+    const float root = v.X(f.x0 + d * w.back);
+    const float a = (i == 0 ? 1.0f : 0.35f / static_cast<float>(i)) * (1.0f - 0.35f * w.t);
+    // Crescent() bulges to the left of a -> b, so top -> bottom bulges backwards: negative = ahead.
+    Cut(dl, ImVec2(root, v.Y(f.y0 - h)), ImVec2(root, v.Y(f.y0 + h)), -d * (kTune.wave_width * k - thick), -d * thick,
+        l, a);
+  }
+  if (age > end && age < end + 0.12f) {  // it breaks apart at its full reach
+    const float a = 1.0f - (age - end) / 0.12f, root = v.X(f.x1 - d * kTune.wave_width);
+    Crescent(dl, ImVec2(root, v.Y(f.y0 - h)), ImVec2(root, v.Y(f.y0 + h)), -d * (kTune.wave_width - 3) * k,
+             -d * 4 * k * a, Col(l.mid, 0.6f * a));
+  }
+  const float from = perfect ? kTune.wave_perfect_from : kTune.wave_from;
+  Burst(dl, v, f.x0 + d * from, f.y0, l, f.seed, perfect ? 16 : 9, age - kTune.wave_delay, ahead, 1.6f,
+        perfect ? 520.0f : 380.0f);
+  Burst(dl, v, f.x1 - d * 8, f.y0, l, f.seed + 5000u, perfect ? 16 : 8, age - end, ahead, 2.6f, 260.0f);
+  if (!perfect) return;
+  const ImVec2 p(v.X(f.x0), v.Y(f.y0));
+  const float t = std::clamp(age / 0.16f, 0.0f, 1.0f), a = 1.0f - t;
+  if (a <= 0.0f) return;
+  for (int i = 0; i < 10; ++i) {  // the flash of a perfect release
+    const float ang = static_cast<float>(i) * 0.628f + 0.3f, r0 = (10 + 26 * t) * k;
+    const float r1 = r0 + (i % 2 ? 16.0f : 26.0f) * k * a;
+    dl->AddLine(ImVec2(p.x + std::cos(ang) * r0, p.y + std::sin(ang) * r0),
+                ImVec2(p.x + std::cos(ang) * r1, p.y + std::sin(ang) * r1), Col(l.core, a), 1.6f * k);
+  }
+  dl->AddCircle(p, (12 + 44 * t) * k, Col(l.mid, 0.8f * a), 40, 3 * k * a + 1);
+}
+
+inline void DrawFar(ImDrawList* dl, const View& v, const FxItem& f, const SwordLook& l) {
+  const float k = v.Scale(), cx = (f.x0 + f.x1) * 0.5f;
+  const float hw = (f.x1 - f.x0) * 0.5f, hh = kTune.far_height * 0.5f;
+  const ImVec2 c(v.X(cx), v.Y(f.y0));
+  if (f.age < kTune.far_delay) {  // where the cut will open: a closing ring and gathering light
+    const float g = f.age / kTune.far_delay, r = hw * (1.0f - 0.7f * g) * k;
+    dl->AddCircle(c, r, Col(l.mid, 0.2f + 0.5f * g), 40, 1.5f * k);
+    for (int i = 0; i < 4; ++i) {
+      const float ang = 0.785f + 1.5708f * static_cast<float>(i) + g * 1.4f;
+      const ImVec2 u(std::cos(ang) * r, std::sin(ang) * r);
+      dl->AddLine(ImVec2(c.x + u.x, c.y + u.y), ImVec2(c.x + u.x * 0.6f, c.y + u.y * 0.6f), Col(l.core, g), 1.5f * k);
+    }
+    return;
+  }
+  const float on = f.age - kTune.far_delay;
+  constexpr float kEnds[5][2] = {{-1.0f, -0.75f}, {-1.0f, 0.8f}, {-1.0f, 0.05f}, {-0.45f, -1.0f}, {-0.5f, 1.0f}};
+  for (int i = 0; i < 5; ++i) {  // five cuts from edge to edge of the box they hit
+    const float t = (on - 0.012f * static_cast<float>(i)) / (kTune.far_active + 0.06f);
+    if (t < 0.0f || t > 1.0f) continue;
+    const float a = 1.0f - t * t, grow = std::min(1.0f, 0.4f + t * 5.0f);
+    const float ex = kEnds[i][0] * hw * k, ey = kEnds[i][1] * hh * k;
+    const ImVec2 from(c.x + ex, c.y + ey), to(from.x - 2 * ex * grow, from.y - 2 * ey * grow);
+    Cut(dl, from, to, 3 * k, (i < 3 ? 8.0f : 5.0f) * k * a, l, a);
+  }
+  const float rt = std::clamp(on / 0.2f, 0.0f, 1.0f);
+  dl->AddEllipse(c, ImVec2((0.4f + 0.6f * rt) * hw * k, (0.4f + 0.6f * rt) * hh * k), Col(l.mid, 0.6f * (1 - rt)), 0.0f,
+                 40, 2 * k);
+  Burst(dl, v, cx, f.y0, l, f.seed, 26, on, 0.0f, 6.28f, 420.0f);
+}
+
+inline void DrawDash(ImDrawList* dl, const View& v, const FxItem& f, const SwordLook& l) {
+  const float k = v.Scale(), hh = kTune.dash_height * 0.5f;
+  const ImVec2 p(v.X(f.x0), v.Y(f.y0)), q(v.X(f.x1), v.Y(f.y1));
+  if (f.age < kTune.dash_delay) {  // the wind of the dash; the cut has not landed yet
+    const float t = f.age / kTune.dash_delay;
+    for (int i = -2; i <= 2; ++i) {
+      const float y = static_cast<float>(i) * 9 * k, in = (q.x - p.x) * 0.07f * static_cast<float>(std::abs(i));
+      Crescent(dl, ImVec2(p.x + in + (q.x - p.x) * 0.5f * t, p.y + y), ImVec2(q.x - in * 0.5f, q.y + y), 0.0f,
+               (i ? 3.0f : 6.0f) * k * (1.0f - t) + 1.0f, Col(i % 2 ? l.mid : l.edge, 0.7f * (1.0f - 0.6f * t)));
+    }
+    Burst(dl, v, f.x0, f.y0 + 20, l, f.seed, 8, f.age, f.dir > 0 ? 3.5f : -0.4f, 1.0f, 200.0f);
+    return;
+  }
+  const float on = f.age - kTune.dash_delay;
+  const float x0 = std::min(f.x0, f.x1) - kTune.dash_past, x1 = std::max(f.x0, f.x1) + kTune.dash_past;
+  for (int i = 0; i < 4; ++i) {  // the whole path opens at once
+    const float t = (on - 0.01f * static_cast<float>(i)) / (kTune.dash_active + 0.05f);
+    if (t < 0.0f || t > 1.0f) continue;
+    const float a = 1.0f - t * t, s = i % 2 ? 1.0f : -1.0f, e = hh * (i < 2 ? 0.9f : 0.35f);
+    Cut(dl, ImVec2(v.X(x0), v.Y(f.y0 + s * e)), ImVec2(v.X(x1), v.Y(f.y0 - s * e)), 2 * k, 7 * k * a, l, a);
+  }
+  for (int i = 0; i < 6; ++i) {
+    const float n = static_cast<float>(i);
+    Burst(dl, v, x0 + (x1 - x0) * (n + 0.5f) / 6.0f, f.y0, l, f.seed + 700u * static_cast<uint32_t>(i), 5,
+          on - 0.012f * n, -1.57f, 3.4f, 260.0f);
+  }
+}
+
+inline void DrawShot(ImDrawList* dl, const View& v, const FxItem& f, const SwordLook& l) {
+  const float k = v.Scale(), t = std::clamp((f.age - f.delay) / kTune.blade_shot_time, 0.0f, 1.0f);
+  const ImVec2 p(v.X(f.x0), v.Y(f.y0)), q(v.X(f.x1), v.Y(f.y1));
+  const ImVec2 c(p.x + (q.x - p.x) * t, p.y + (q.y - p.y) * t);
+  const float a = t < 0.85f ? 1.0f : (1.0f - t) / 0.15f;
+  if (t > 0.0f) {
+    const float back = std::max(0.0f, t - 0.10f);
+    const ImVec2 o(p.x + (q.x - p.x) * back, p.y + (q.y - p.y) * back);
+    Crescent(dl, o, c, 0.0f, 5 * k, Col(l.edge, 0.45f * a));
+    Crescent(dl, o, c, 0.0f, 2.5f * k, Col(l.mid, 0.7f * a));
+  } else {
+    dl->AddCircle(p, 14 * k * (1.0f - f.age / std::max(f.delay, 0.01f)) + 1, Col(l.core, 0.7f), 20, 1.2f * k);
+  }
+  Blade(dl, c, std::atan2(q.y - p.y, q.x - p.x), kTune.blade_size * k, a, l);
+}
+
+inline void DrawAwaken(ImDrawList* dl, const View& v, const FxItem& f, const SwordLook& l) {
+  const float k = v.Scale(), t = std::clamp(f.age / 0.6f, 0.0f, 1.0f), a = 1.0f - t * t;
+  const ImVec2 p(v.X(f.x0), v.Y(f.y0));
+  if (a > 0.0f) {
+    for (int i = 0; i < 3; ++i) {
+      const float n = static_cast<float>(i);
+      dl->AddCircle(p, (14 + (60 + 30 * n) * t) * k, Col(i == 1 ? l.edge : l.mid, a), 48, (6 - n) * k * a + 1);
+    }
+    for (int i = 0; i < 7; ++i) {  // pillars of light
+      const float x = p.x + (static_cast<float>(i) - 3) * 11 * k;
+      const float h = (60 + 50 * Rand01(f.seed + static_cast<uint32_t>(i))) * k * std::sin(3.14f * t);
+      dl->AddLine(ImVec2(x, p.y + 26 * k), ImVec2(x, p.y + 26 * k - h), Col(i % 2 ? l.core : l.mid, 0.7f * a), 2 * k);
+    }
+  }
+  Burst(dl, v, f.x0, f.y0, l, f.seed, 34, f.age, 0.0f, 6.28f, 480.0f);
+}
+
+inline void DrawHit(ImDrawList* dl, const View& v, const FxItem& f, const SwordLook& l) {
+  const float k = v.Scale(), t = std::clamp(f.age / 0.14f, 0.0f, 1.0f), a = 1.0f - t;
+  const float s = std::clamp(f.x1, 0.5f, 2.0f), d = static_cast<float>(f.dir);
+  const ImVec2 p(v.X(f.x0), v.Y(f.y0));
+  if (a > 0.0f) {  // the cut across the enemy, and a small star
+    const float tilt = (Rand01(f.seed) - 0.5f) * 1.2f - 0.5f * d, len = (20 + 16 * t) * s * k;
+    const ImVec2 u(std::cos(tilt) * len, std::sin(tilt) * len);
+    Cut(dl, ImVec2(p.x - u.x, p.y - u.y), ImVec2(p.x + u.x, p.y + u.y), 2 * k, 5 * s * k * a, l, a);
+    dl->AddLine(ImVec2(p.x + u.y * 0.4f, p.y - u.x * 0.4f), ImVec2(p.x - u.y * 0.4f, p.y + u.x * 0.4f), Col(l.core, a),
+                1.5f * k);
+    dl->AddCircleFilled(p, 6 * s * k * a, Col(l.core, 0.8f * a));
+  }
+  Burst(dl, v, f.x0, f.y0, l, f.seed, s > 1.2f ? 18 : 9, f.age, f.dir > 0 ? 0.0f : 3.1415927f, 2.4f, 330.0f * s);
+}
+
+inline void DrawSwing(ImDrawList* dl, const View& v, const FxItem& f, const SwordLook& l) {
+  const float d = static_cast<float>(f.dir);
+  for (int i = 0; i < 6; ++i) {  // off the tip as the slash comes round, top to front
+    const float g = static_cast<float>(i) / 5.0f, ang = -1.1f + 1.6f * g;
+    Burst(dl, v, f.x0 + d * std::cos(ang) * 46, f.y0 + std::sin(ang) * 26, l, f.seed + 400u * static_cast<uint32_t>(i), 3,
+          f.age - 0.034f - 0.02f * g, f.dir > 0 ? ang + 0.9f : 3.1415927f - ang - 0.9f, 0.9f, 220.0f);
+  }
+}
+
+inline void DrawFx(ImDrawList* dl, const View& v, const FxItem& f) {
+  const SwordLook& l = LookOf(f.sword);
+  switch (f.kind) {
+    case Fx::kDraw:
+    case Fx::kPerfect: DrawDraw(dl, v, f, l); break;
+    case Fx::kFar: DrawFar(dl, v, f, l); break;
+    case Fx::kDash: DrawDash(dl, v, f, l); break;
+    case Fx::kShot: DrawShot(dl, v, f, l); break;
+    case Fx::kAwaken: DrawAwaken(dl, v, f, l); break;
+    case Fx::kHit: DrawHit(dl, v, f, l); break;
+    case Fx::kSwing: DrawSwing(dl, v, f, l); break;
+    default: break;
+  }
+}
+
+// Orbiting blades and the awakened aura.
+inline void DrawLasting(ImDrawList* dl, const View& v, float x, float y, bool blades, float blade_age, bool awake,
+                        float now_s, int sword) {
+  const float k = v.Scale();
+  const SwordLook& l = LookOf(sword);
+  if (awake) {
+    dl->AddEllipse(ImVec2(v.X(x), v.Y(y + 26)), ImVec2((26 + 2 * std::sin(now_s * 5)) * k, 5 * k), Col(l.mid, 0.6f), 0.0f,
+                   32, 1.5f * k);
+    for (int i = 0; i < 9; ++i) {  // tongues of flame round him
+      const float n = static_cast<float>(i), ph = std::fmod(now_s * 1.7f + n * 0.37f, 1.0f);
+      const float bx = x + (n - 4) * 5.0f, h = (20 + 16 * std::sin(n * 1.9f + 1)) * (1 - 0.4f * ph);
+      const float by = y + 24 - 34 * ph, wide = 3 * (1 - ph);
+      dl->AddTriangleFilled(ImVec2(v.X(bx - wide), v.Y(by)), ImVec2(v.X(bx + wide), v.Y(by)),
+                            ImVec2(v.X(bx + std::sin(now_s * 6 + n) * 4), v.Y(by - h)),
+                            Col(i % 2 ? l.mid : l.edge, 0.32f * (1 - ph)));
+    }
+    for (int i = 0; i < 8; ++i) {  // rising motes
+      const float n = static_cast<float>(i), ph = std::fmod(now_s * 0.9f + n * 0.125f, 1.0f);
+      const float mx = x + std::sin(n * 2.4f + now_s * 2.0f) * 26.0f, my = y + 26.0f - ph * 80.0f;
+      dl->AddCircleFilled(ImVec2(v.X(mx), v.Y(my)), (2.6f - 2.0f * ph) * k, Col(i % 2 ? l.core : l.mid, 1 - ph));
+    }
+  }
+  if (!blades) return;
+  for (int i = 0; i < kBlades; ++i) {
+    float bx, by;
+    BladePos(x, y, blade_age, i, &bx, &by);
+    float ox = bx, oy = by;
+    for (int j = 1; j <= 8; ++j) {  // the ribbon each blade leaves on its circle
+      float tx, ty;
+      BladePos(x, y, std::max(0.0f, blade_age - 0.022f * static_cast<float>(j)), i, &tx, &ty);
+      const float a = 1.0f - static_cast<float>(j) / 9.0f;
+      dl->AddLine(ImVec2(v.X(ox), v.Y(oy)), ImVec2(v.X(tx), v.Y(ty)), Col(l.edge, 0.5f * a), 6 * k * a);
+      dl->AddLine(ImVec2(v.X(ox), v.Y(oy)), ImVec2(v.X(tx), v.Y(ty)), Col(l.mid, 0.6f * a), 2 * k * a);
+      ox = tx;
+      oy = ty;
+    }
+    Blade(dl, ImVec2(v.X(bx), v.Y(by)), std::atan2(by - y, bx - x), kTune.blade_size * k, 0.95f, l);
+  }
+}
+
+}  // namespace harmony::sorin

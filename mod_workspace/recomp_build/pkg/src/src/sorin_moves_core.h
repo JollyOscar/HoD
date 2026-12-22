@@ -2,8 +2,11 @@
 // Pure logic, no engine, so tools/tests/sorin_moves_core_test.cpp can check it offline.
 // All balance numbers live in kTune.
 //
-// Distances are world units (a standing character is about 80 tall), times are seconds, powers
+// Distances are world units = sprite pixels (Sorin stands about 50 tall), times are seconds, powers
 // multiply the ATK the game computes for the equipped weapon (STR, gear and mastery included).
+//
+// What is drawn is what hits: a draw hits with the attack boxes of his sprite frames, then with its
+// flying edge (Wave); every other box below has the size its effect is drawn with.
 
 #pragma once
 
@@ -22,8 +25,12 @@ struct Tuning {
   float draw_perfect_power = 1.8f;
   float draw_reach = 170.0f;
   float draw_perfect_reach = 230.0f;
-  float draw_height = 90.0f;
-  float draw_active = 0.10f;
+  // The flying edge carries on where the slash in his sprite ends.
+  float wave_delay = 0.05f;
+  float wave_from = 74.0f, wave_perfect_from = 104.0f;
+  float wave_time = 0.10f;
+  float wave_width = 34.0f;
+  float wave_half = 32.0f, wave_perfect_half = 44.0f;  // half its height
 
   // Distant cut: a slash that opens on an enemy across the room.
   float far_mp = 14.0f;
@@ -33,7 +40,7 @@ struct Tuning {
   float far_rise = 280.0f;      // furthest target above / below
   float far_default = 380.0f;   // no target: opens this far ahead
   float far_delay = 0.22f;
-  float far_width = 170.0f, far_height = 130.0f;
+  float far_width = 150.0f, far_height = 100.0f;
   float far_active = 0.10f;
   float far_cooldown = 0.55f;
 
@@ -43,8 +50,9 @@ struct Tuning {
   float dash_speed = 1700.0f;
   float dash_time = 0.17f;      // no damage taken while dashing
   float dash_delay = 0.23f;     // the click of the sheath in his dash_end animation
-  float dash_height = 80.0f;
+  float dash_height = 52.0f;
   float dash_active = 0.10f;
+  float dash_past = 12.0f;      // the cut reaches this far past both ends of the dash
   float dash_cooldown = 0.65f;
 
   // Orbiting blades: four blades circle him, then fly at a target.
@@ -54,7 +62,7 @@ struct Tuning {
   float blade_time = 4.0f;
   float blade_radius = 85.0f;
   float blade_spin = 5.5f;         // radians per second
-  float blade_size = 44.0f;
+  float blade_size = 42.0f;
   float blade_rehit = 0.5f;
   float blade_shot_speed = 1100.0f;
   float blade_shot_time = 0.7f;
@@ -93,6 +101,97 @@ inline Rect AheadRect(float x, float cy, int dir, float reach, float height) {
 }
 inline Rect CentredRect(float cx, float cy, float w, float h) {
   return {cx - w * 0.5f, cy - h * 0.5f, cx + w * 0.5f, cy + h * 0.5f};
+}
+
+// The flying edge of a draw: a crescent that runs from the sword to the full reach. Drawing and
+// damage both ask here. `prev` = its age one step earlier, so a slow frame leaves no gap.
+struct Wave {
+  bool live = false;
+  float front = 0, back = 0;  // distance ahead of him
+  float t = 0;                // 0..1 along its way
+};
+inline Wave WaveAt(float age, float prev, float reach, bool perfect) {
+  if (age < kTune.wave_delay || prev >= kTune.wave_delay + kTune.wave_time) return {};
+  const float from = std::min(perfect ? kTune.wave_perfect_from : kTune.wave_from, reach);
+  const auto way = [](float a) { return std::clamp((a - kTune.wave_delay) / kTune.wave_time, 0.0f, 1.0f); };
+  const auto at = [&](float a) { return from + (reach - from) * way(a); };
+  return {true, at(age), at(prev) - kTune.wave_width, way(age)};
+}
+inline Rect WaveRect(const Wave& w, float x, float cy, int dir, bool perfect) {
+  const float a = x + static_cast<float>(dir) * w.back, b = x + static_cast<float>(dir) * w.front;
+  const float h = perfect ? kTune.wave_perfect_half : kTune.wave_half;
+  return {std::min(a, b), cy - h, std::max(a, b), cy + h};
+}
+
+// A box of a sprite frame (pixels from his feet, x forward) in the room.
+inline Rect SpriteRect(float feet_x, float feet_y, int dir, int x, int y, int w, int h) {
+  const float a = feet_x + static_cast<float>(dir * x), b = feet_x + static_cast<float>(dir * (x + w));
+  return {std::min(a, b), feet_y + static_cast<float>(y), std::max(a, b), feet_y + static_cast<float>(y + h)};
+}
+
+// The colours of each sword (close to its picture, tools/build_sorin_swords.py) and what flies off
+// it when it cuts.
+enum class Spark : uint8_t { kSteel, kAsh, kPetal, kFrost, kEmber, kLeaf };
+struct Rgb {
+  uint8_t r = 0, g = 0, b = 0;
+};
+struct SwordLook {
+  Rgb edge, mid, core;
+  Spark spark = Spark::kSteel;
+  float size = 1.0f;  // richer effects on the better swords
+};
+inline constexpr int kSwords = 10;
+inline constexpr SwordLook kLooks[kSwords] = {
+    {{112, 106, 100}, {176, 166, 150}, {232, 226, 214}, Spark::kSteel, 0.9f},   // Threadbare Edge
+    {{120, 132, 142}, {182, 194, 202}, {236, 243, 245}, Spark::kAsh, 1.0f},     // Ashen Reed
+    {{112, 62, 164}, {182, 124, 226}, {242, 226, 255}, Spark::kPetal, 1.0f},    // Widow's Hour
+    {{52, 114, 182}, {116, 190, 232}, {234, 250, 255}, Spark::kFrost, 1.0f},    // Cold Courtesy
+    {{172, 34, 44}, {238, 92, 72}, {255, 228, 214}, Spark::kEmber, 1.05f},      // Last Argument
+    {{44, 140, 96}, {226, 200, 112}, {255, 252, 230}, Spark::kLeaf, 1.1f},      // Valcrest Unbowed
+    {{60, 98, 224}, {140, 214, 255}, {255, 255, 255}, Spark::kFrost, 1.15f},    // Cold Courtesy +1
+    {{206, 28, 30}, {255, 132, 66}, {255, 244, 214}, Spark::kEmber, 1.2f},      // Last Argument +1
+    {{40, 176, 110}, {250, 222, 120}, {255, 255, 240}, Spark::kLeaf, 1.2f},     // Valcrest Unbowed +1
+    {{236, 150, 40}, {255, 236, 150}, {255, 255, 255}, Spark::kLeaf, 1.3f},     // Valcrest Unbowed +2
+};
+inline constexpr const SwordLook& LookOf(int sword) {
+  return kLooks[sword >= 0 && sword < kSwords ? sword : 0];
+}
+
+// One particle of a burst, `age` seconds after it started (y down). Same seed = same path.
+struct Mote {
+  float x = 0, y = 0, turn = 0, size = 0, life = 0;  // life: 1 = new, 0 = gone
+};
+inline float Rand01(uint32_t n) {
+  n = (n ^ 61u) ^ (n >> 16);
+  n *= 9u;
+  n ^= n >> 4;
+  n *= 0x27d4eb2du;
+  n ^= n >> 15;
+  return static_cast<float>(n & 0xFFFFu) / 65535.0f;
+}
+inline Mote MoteAt(Spark kind, uint32_t seed, float age, float aim, float spread, float speed) {
+  float span = 0.28f, fall = 420.0f, sway = 0.0f;
+  switch (kind) {
+    case Spark::kSteel: break;
+    case Spark::kAsh: span = 0.55f; fall = -30.0f; sway = 6.0f; break;
+    case Spark::kPetal: span = 0.65f; fall = 60.0f; sway = 9.0f; break;
+    case Spark::kFrost: span = 0.45f; fall = 150.0f; break;
+    case Spark::kEmber: span = 0.5f; fall = -170.0f; sway = 3.0f; break;
+    case Spark::kLeaf: span = 0.6f; fall = 40.0f; sway = 7.0f; break;
+  }
+  span *= 0.7f + 0.3f * Rand01(seed + 503u);
+  Mote m;
+  if (age < 0.0f || age >= span) return m;
+  const float a = aim + (Rand01(seed) - 0.5f) * spread;
+  const float v = speed * (0.35f + 0.65f * Rand01(seed + 101u));
+  const float phase = Rand01(seed + 307u) * 6.2831853f;
+  const float go = v * (1.0f - std::exp(-5.0f * age)) / 5.0f;  // air drag
+  m.x = std::cos(a) * go + sway * (std::sin(phase + age * 9.0f) - std::sin(phase));
+  m.y = std::sin(a) * go + 0.5f * fall * age * age;
+  m.turn = phase + age * 7.0f;
+  m.size = 0.6f + 0.6f * Rand01(seed + 709u);
+  m.life = 1.0f - age / span;
+  return m;
 }
 
 enum class DrawResult : uint8_t { kNone, kReady, kNormal, kPerfect };
@@ -232,13 +331,15 @@ struct Pose {
     t = 0;
   }
   void Stop() { *this = {}; }
-  void Step(float dt, bool standing) {
+  // `length` = ticks of this animation in the sprite file, 0 = the table's.
+  void Step(float dt, bool standing, int length = 0) {
     const Anim* a = FindAnim(id);
     if (!a) return;
+    const int ticks = length > 0 ? length : a->ticks;
     t += dt * 60.0f;
-    if (t < static_cast<float>(a->ticks)) return;
+    if (t < static_cast<float>(ticks)) return;
     if (a->loop) {
-      t = std::fmod(t, static_cast<float>(a->ticks));
+      t = std::fmod(t, static_cast<float>(ticks));
     } else if (a->next && standing) {
       id = a->next;
       t = 0;

@@ -575,6 +575,7 @@ bool RunStep(size_t index, const Step& step) {
     // Sorin's moves: act_as = true gives them to the local character, focus = N sets the meter;
     // logs what happened since the last call.
     if (a.contains("act_as")) harmony::sorin_moves::TestActAs(Arg<bool>(a, "act_as", false));
+    if (a.contains("boxes")) harmony::sorin_moves::TestShowBoxes(Arg<bool>(a, "boxes", false));
     if (a.contains("focus")) harmony::sorin_moves::TestSetFocus(static_cast<int>(ArgNum(a, "focus", 0)));
     if (a.contains("charge")) {  // wait until the held quickdraw reaches N seconds of game time
       const float want = static_cast<float>(ArgNum(a, "charge", 0.5));

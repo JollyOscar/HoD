@@ -45,11 +45,15 @@ bool OnTakeDamage(uint32_t player, double damage);
 bool WantsEnemies();
 void OnEnemyUpdate(uint32_t obj);
 
+// The local player's attack landed on this enemy (damage_meter's hit handlers): sparks.
+void OnLocalHit(uint32_t enemy);
+
 void OnNetPacket(uint32_t from_vip, const uint8_t* data, size_t len);
 void Draw(ImGuiIO& io);
 
 // Test bed: give the local character Sorin's moves whoever it is; counters since the last call.
 void TestActAs(bool on);
+void TestShowBoxes(bool on);  // outline his live damage boxes
 void TestSetFocus(int pips);
 float TestCharge();  // seconds of game time the current quickdraw was held
 std::string DescribeForTest();

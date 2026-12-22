@@ -74,7 +74,7 @@ Script steps (TOML [[step]] tables, `do = "<action>"`), see src/testbot.cpp:
   wish type id [on=true]                       tick/untick a wishlist item (saves mod_extras.toml)
   dump_enemies [label name len follow]         log enemy objects as hex (RE probe)
   enemy_clock [op=start|stop label]            measure the dt the update loop gives enemies vs everything else
-  sorin [act_as focus label]                   Sorin's moves: give them to this bot, set focus, log counters
+  sorin [act_as focus boxes label]              Sorin's moves: give them to this bot, set focus, log counters
   probe op=start|stop [label]                  balance harness: record every attack the player makes, then log it
   set_char char | set_equip char slot gid      bot's own save, in memory: character for the next stage / one gear slot
   set_mastery char category first [count level]  bot's own save: own these use-levelled skills at that level
@@ -2790,7 +2790,8 @@ def sorin_moves_steps(i: int, role: str, args: argparse.Namespace) -> list[dict]
               {"do": "wait", "ms": 4000},
               {"do": "sync", "name": "start", "timeout_ms": 120000}]
     if role == "host":
-        steps += [{"do": "sorin", "act_as": args.sorin == "none", "label": "on"},
+        steps += [{"do": "sorin", "act_as": args.sorin == "none", "label": "on",
+                   "boxes": bool(args.sorin_boxes)},
                   {"do": "warp_boss", "chapter": 1}, {"do": "wait", "ms": 5000},
                   {"do": "fight_boss", "timeout_ms": 60000},
                   {"do": "wait", "ms": 1500}]
@@ -2837,6 +2838,8 @@ def sorin_moves_check(logs: dict[str, str], args: argparse.Namespace) -> list[tu
             out.append((bool(n) and n.groups() == ("0", "0"), f"{host}: {label} is only the game's swing"))
         if label != "awaken":
             out.append((bool(dealt) and dealt[0] > 0, f"{host}: {info}"))
+            n = re.search(r"sparks (\d+)", text)
+            out.append((bool(n) and int(n.group(1)) > 0, f"{host}: {label} threw sparks where it hit"))
         for name, other in logs.items():
             if name != host and effect is not None:
                 out.append((f"[test] sorin effect {effect} received" in other,
@@ -3737,6 +3740,8 @@ def main() -> int:
                        metavar="100..500",
                        help="Co-op Chest Dupe window for chest scenarios (10 ms steps, default 500)")
         p.add_argument("--rush-chapter", type=int, default=1)
+        p.add_argument("--sorin-boxes", action="store_true",
+                       help="sorin_moves: outline his live damage boxes on screen")
         p.add_argument("--sorin", choices=("host", "all", "none"), default="host",
                        help="sorin: who picks character 12 (none: whatever the save holds)")
         p.add_argument("--keep-save", action="store_true",
