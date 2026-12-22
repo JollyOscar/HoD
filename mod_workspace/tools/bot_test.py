@@ -2580,6 +2580,28 @@ def jukebox_sync_check(logs: dict[str, str], args: argparse.Namespace) -> list[t
         res.append((num(n, "guest_dj", "pos") > num(n, "pause", "pos") + 1.0,
                     f"{n}: position moved on after the guest resumed "
                     f"({num(n, 'pause', 'pos'):.2f} -> {num(n, 'guest_dj', 'pos'):.2f} s)"))
+    # Early download: the guest fetched the next songs while the one before played, so it
+    # starts each new song (nearly) when the host does instead of after a download.
+    clock = re.compile(r"(\d\d):(\d\d):(\d\d)[.,](\d{3})")
+
+    def started(text: str, song: str) -> float | None:
+        for line in text.splitlines():
+            if f"Playing custom track: {song}" in line or f"Playing synced track: {song}" in line:
+                m = clock.search(line)
+                if m:
+                    h, mi, se, ms = (int(x) for x in m.groups())
+                    return h * 3600 + mi * 60 + se + ms / 1000
+        return None
+
+    for song in ("Bot Tone B", "Bot Tone C"):
+        for g in guests:
+            pre = f"Prefetched next song '{song}'" in logs[g]
+            res.append((pre, f"{g}: fetched '{song}' early (log 'Prefetched next song')"))
+            th, tg = started(logs[host], song), started(logs[g], song)
+            gap = (tg - th) if th is not None and tg is not None else None
+            res.append((gap is not None and gap <= 1.0,
+                        f"{g}: started '{song}' {'?' if gap is None else f'{gap:.2f} s'} after the host "
+                        f"(want <= 1 s; without the early download it was ~2.3 s per MB)"))
     for n in names:
         errs = [l for l in logs[n].splitlines() if "[jukebox]" in l and ("WARN" in l or "fail" in l.lower()
                                                                         or "mismatch" in l)]
@@ -2739,7 +2761,8 @@ SCENARIOS = {
     "jukebox_sync": Scenario(
         "jukebox_sync", "mini music player + Lobby Sync in the lobby: the host plays its own songs, the "
                         "guest has none and streams them; checks song, time (within 1.5 s), seek, "
-                        "auto-next at a song's end, pause, a guest resuming for everyone, Next",
+                        "auto-next at a song's end, pause, a guest resuming for everyone, Next, and "
+                        "that the guest fetched the next song early (starts within 1 s of the host)",
         2, jukebox_sync_steps, jukebox_sync_check, timeout_s=600, prepare=jukebox_prepare,
         mod_settings={"god_mode": True, "selected_tier": 0, "free_play_unlock_all": True}),
     "teammates": Scenario(

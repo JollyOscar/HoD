@@ -118,6 +118,7 @@ enum : uint8_t {
   kMsgFileReq = 7,
   kMsgFileMeta = 8,
   kMsgHostRules = 9,
+  kMsgNextHint = 10,  // DJ: the song that plays next (guests fetch it into their cache early)
 };
 
 enum : uint8_t {
@@ -242,6 +243,7 @@ enum class AudioCmdKind {
   kSetLooping,
   kFinalizeSyncDl,
   kFinalizeSaveDl,
+  kFinalizePrefetch,
 };
 
 struct AudioCmd {
@@ -474,6 +476,23 @@ struct State {
 
   // Cached file count for UI display
   int cached_shared_count = 0;
+
+  // Early download of the DJ's next song (kMsgNextHint).
+  // DJ side: the song queued to play next, its bytes served to guests that ask for them.
+  int queued_next_idx = -1;
+  uint64_t queued_for_gen = 0;      // play_gen the queue was picked for (0 = pick again)
+  bool queued_shuffle = false;      // shuffle setting the queue was picked with
+  uint64_t pf_serve_hash = 0;
+  uint32_t pf_serve_size = 0;
+  std::string pf_serve_ext;
+  std::string pf_serve_display;
+  std::vector<uint8_t> pf_serve_bytes;
+  SteadyClock::time_point last_hint_at{};
+  // Guest side: the newest hint, and the background download into jukebox_cache/.
+  bool has_pending_hint = false;
+  RemoteCustomOffer pending_hint{};
+  uint64_t last_hint_hash = 0;      // already handled (cached, local, or downloading)
+  SharedDownload pf{};
 
   // Mini player + transport
   bool active_is_pinned = false;    // current custom song came from an override / lock (loops)
@@ -1266,6 +1285,53 @@ void AudioWorkerMain() {
           }
           break;
         }
+        case AudioCmdKind::kFinalizePrefetch: {
+          // The DJ's next song, fetched early: verify and keep it in jukebox_cache/ so the
+          // song change finds it there and plays at once.
+          const uint64_t actual_hash = Fnv1a64(cmd.raw_bytes.data(), cmd.raw_bytes.size());
+          if (actual_hash != cmd.track_hash) {
+            REXLOG_WARN("[jukebox] Early download of '{}' hash mismatch", cmd.display_name);
+            break;
+          }
+          std::filesystem::path cache_dir;
+          {
+            std::lock_guard lock(S().mutex);
+            cache_dir = S().cache_dir;
+          }
+          std::error_code ec;
+          std::filesystem::create_directories(cache_dir, ec);
+          const auto cache_path = CacheFilePathFor(cache_dir, cmd.track_hash, cmd.file_size, cmd.ext);
+          std::filesystem::path tmp_path = cache_path;
+          tmp_path += ".tmp";
+          bool wrote_ok = false;
+          {
+            std::ofstream out(tmp_path, std::ios::binary | std::ios::trunc);
+            if (out) {
+              out.write(reinterpret_cast<const char*>(cmd.raw_bytes.data()),
+                        static_cast<std::streamsize>(cmd.raw_bytes.size()));
+              wrote_ok = out.good();
+            }
+          }
+          if (wrote_ok) {
+            std::filesystem::rename(tmp_path, cache_path, ec);
+            if (ec) {
+              ec.clear();
+              if (!std::filesystem::exists(cache_path, ec)) {
+                std::filesystem::copy_file(tmp_path, cache_path,
+                                           std::filesystem::copy_options::overwrite_existing, ec);
+              }
+              std::filesystem::remove(tmp_path, ec);
+            }
+            REXLOG_INFO("[jukebox] Prefetched next song '{}' from {} ({} bytes)", cmd.display_name,
+                        cmd.sender_name, cmd.file_size);
+          } else {
+            std::filesystem::remove(tmp_path, ec);
+            REXLOG_WARN("[jukebox] Failed to write shared cache file {}", PathToUtf8(cache_path));
+          }
+          std::lock_guard lock(S().mutex);
+          PruneSharedCacheLocked(S());
+          break;
+        }
         case AudioCmdKind::kFinalizeSyncDl: {
           const uint64_t actual_hash = Fnv1a64(cmd.raw_bytes.data(), cmd.raw_bytes.size());
           if (actual_hash != cmd.track_hash) {
@@ -1882,6 +1948,19 @@ std::vector<uint8_t> BuildHostRulesPacket(const std::vector<uint8_t>& payload,
   return w.take();
 }
 
+std::vector<uint8_t> BuildNextHintPacketLocked(const State& s) {
+  PktWriter w;
+  w.u32(kJbMagic);
+  w.u8(kJbProtoVer);
+  w.u8(kMsgNextHint);
+  w.u64(s.pf_serve_hash);
+  w.u32(s.pf_serve_size);
+  w.str(s.pf_serve_ext, 8);
+  w.str(s.pf_serve_display, 64);
+  w.str(harmony::netplay::Gamertag(), 32);
+  return w.take();
+}
+
 std::vector<uint8_t> BuildHelloPacket() {
   PktWriter w;
   w.u32(kJbMagic);
@@ -2198,6 +2277,25 @@ void OnNetPacket(uint32_t src_vip, uint16_t src_port, const uint8_t* data, size_
     return;
   }
 
+  if (type == kMsgNextHint) {
+    if (!s.lobby_sync || !s.lobby_share_custom) return;
+    RemoteCustomOffer h;
+    h.valid = true;
+    h.src_vip = src_vip;
+    h.track_hash = r.u64();
+    h.file_size = r.u32();
+    h.ext = ToLowerAscii(r.str());
+    h.display_name = SanitizeAsciiTitle(r.str());
+    h.sender_name = SanitizeAsciiTitle(r.str());
+    if (!r.ok() || h.track_hash == 0u || h.file_size == 0u || h.file_size > kMaxSharedFileBytes ||
+        !IsAllowedExtString(h.ext)) {
+      return;
+    }
+    s.pending_hint = std::move(h);
+    s.has_pending_hint = true;
+    return;
+  }
+
   if (type == kMsgChunkReq) {
     if (!s.lobby_share_custom && !s.lobby_sync) return;
     const uint64_t hash = r.u64();
@@ -2208,7 +2306,9 @@ void OnNetPacket(uint32_t src_vip, uint16_t src_port, const uint8_t* data, size_
         (s.serving_hash == hash && s.serving_size == fsize && s.serving_bytes.size() == fsize);
     const bool match_dl = (s.lobby_share_custom && s.dl_serve_hash == hash &&
                            s.dl_serve_size == fsize && s.dl_serve_bytes.size() == fsize);
-    if (!match_dj && !match_dl) return;
+    const bool match_pf = (s.pf_serve_hash == hash && s.pf_serve_size == fsize &&
+                           s.pf_serve_bytes.size() == fsize);
+    if (!match_dj && !match_dl && !match_pf) return;
 
     const uint32_t num_chunks = (fsize + kChunkBytes - 1u) / kChunkBytes;
     for (uint16_t i = 0; i < cnt; ++i) {
@@ -2252,6 +2352,7 @@ void OnNetPacket(uint32_t src_vip, uint16_t src_port, const uint8_t* data, size_
     };
 
     apply_chunk(s.dl);
+    apply_chunk(s.pf);
     if (!s.save_dl.waiting_meta) {
       apply_chunk(s.save_dl);
     }
@@ -2457,8 +2558,19 @@ void ApplyIncomingRemoteStateLocked(State& s, const RemoteStateMsg& msg, int64_t
     dl.sender_name = msg.sender_name;
     dl.num_chunks = (msg.file_size + kChunkBytes - 1u) / kChunkBytes;
     dl.chunks_received = 0;
-    dl.bitmap.assign(dl.num_chunks, 0u);
-    dl.bytes.resize(msg.file_size);
+    if (s.pf.active && s.pf.track_hash == msg.track_hash && s.pf.file_size == msg.file_size) {
+      // The early download of this song is still running: carry on from where it got to.
+      dl.bitmap = std::move(s.pf.bitmap);
+      dl.bytes = std::move(s.pf.bytes);
+      dl.chunks_received = s.pf.chunks_received;
+      dl.ready_to_finalize = s.pf.ready_to_finalize;
+      REXLOG_INFO("[jukebox] '{}' was {}/{} pre-fetched; finishing it now", dl.display_name,
+                  dl.chunks_received, dl.num_chunks);
+      s.pf = SharedDownload{};
+    } else {
+      dl.bitmap.assign(dl.num_chunks, 0u);
+      dl.bytes.resize(msg.file_size);
+    }
     const auto now = SteadyClock::now();
     dl.started_at = now;
     dl.last_progress_at = now;
@@ -2522,6 +2634,8 @@ void FinalizeSaveDownloadLocked(State& s) {
   sd = SaveDownload{};
   PushAudioCmdLocked(s, std::move(cmd));
 }
+
+void RefreshNextQueueLocked(State& s);  // DJ side of the early next-song download (below)
 
 // Pumps Room-Tied P2P Jukebox sync & Lobby Songs catalog/download packets safely OUTSIDE S().mutex.
 void PumpLobbySyncOnGameThread() {
@@ -2754,6 +2868,83 @@ void PumpLobbySyncOnGameThread() {
           }
         }
       }
+
+      // ---- Early download of the DJ's next song ----
+      RefreshNextQueueLocked(s);
+      if (s.pf_serve_hash != 0u &&
+          (s.last_hint_at == SteadyClock::time_point{} || now - s.last_hint_at >= std::chrono::seconds(6))) {
+        s.last_hint_at = now;
+        const auto pkt = BuildNextHintPacketLocked(s);
+        for (const auto& p : peers) {
+          outbox.emplace_back(p.vip, pkt);
+        }
+      }
+      if (s.has_pending_hint) {
+        RemoteCustomOffer h = std::move(s.pending_hint);
+        s.has_pending_hint = false;
+        if (!s.we_are_dj && s.lobby_share_custom && h.track_hash != s.last_hint_hash) {
+          s.last_hint_hash = h.track_hash;
+          std::error_code ec;
+          const auto cache_path = CacheFilePathFor(s.cache_dir, h.track_hash, h.file_size, h.ext);
+          const bool cached = std::filesystem::exists(cache_path, ec) &&
+                              std::filesystem::file_size(cache_path, ec) == h.file_size;
+          const bool live = s.dl.active && s.dl.track_hash == h.track_hash;
+          if (!cached && !live && FindCustomByHashLocked(s, h.track_hash, h.file_size) < 0) {
+            SharedDownload pf;
+            pf.active = true;
+            pf.src_vip = h.src_vip;
+            pf.track_hash = h.track_hash;
+            pf.file_size = h.file_size;
+            pf.ext = h.ext;
+            pf.display_name = h.display_name.empty() ? "Shared Track" : h.display_name;
+            pf.sender_name = h.sender_name;
+            pf.num_chunks = (h.file_size + kChunkBytes - 1u) / kChunkBytes;
+            pf.bitmap.assign(pf.num_chunks, 0u);
+            pf.bytes.resize(h.file_size);
+            pf.started_at = now;
+            pf.last_progress_at = now;
+            s.pf = std::move(pf);
+            REXLOG_INFO("[jukebox] Prefetching next song '{}' ({} bytes) from {}", s.pf.display_name,
+                        h.file_size, h.sender_name);
+          }
+        }
+      }
+      if (s.pf.active && s.pf.ready_to_finalize) {
+        AudioCmd cmd;
+        cmd.kind = AudioCmdKind::kFinalizePrefetch;
+        cmd.track_hash = s.pf.track_hash;
+        cmd.file_size = s.pf.file_size;
+        cmd.ext = s.pf.ext;
+        cmd.display_name = s.pf.display_name;
+        cmd.sender_name = s.pf.sender_name;
+        cmd.raw_bytes = std::move(s.pf.bytes);
+        s.pf = SharedDownload{};
+        PushAudioCmdLocked(s, std::move(cmd));
+      } else if (s.pf.active && !s.dl.active) {  // the live song always goes first
+        if (now - s.pf.last_progress_at > std::chrono::seconds(20)) {
+          REXLOG_INFO("[jukebox] Early download of '{}' stalled; it will stream when it plays",
+                      s.pf.display_name);
+          s.pf = SharedDownload{};
+          s.last_hint_hash = 0;  // the next hint may try again
+        } else {
+          const bool window_done = (s.pf.in_flight_remaining == 0u);
+          const bool retry_due = (s.pf.last_req_at == SteadyClock::time_point{}) ||
+                                 (now - s.pf.last_req_at >= std::chrono::milliseconds(175));
+          if (window_done || retry_due) {
+            std::vector<uint32_t> missing;
+            missing.reserve(kReqWindowChunks);
+            for (uint32_t i = 0; i < s.pf.num_chunks && missing.size() < kReqWindowChunks; ++i) {
+              if (s.pf.bitmap[i] == 0u) missing.push_back(i);
+            }
+            if (!missing.empty()) {
+              s.pf.last_req_at = now;
+              s.pf.in_flight_remaining = static_cast<uint32_t>(missing.size());
+              outbox.emplace_back(s.pf.src_vip,
+                                  BuildChunkReqPacket(s.pf.track_hash, s.pf.file_size, missing));
+            }
+          }
+        }
+      }
     }
 
     // ---- B. P2P Lobby Song Catalog Exchange ----
@@ -2901,6 +3092,9 @@ void PumpLobbySyncOnGameThread() {
                      job.file_size == s.dl_serve_size &&
                      s.dl_serve_bytes.size() == job.file_size) {
             src_buf = &s.dl_serve_bytes;
+          } else if (job.track_hash == s.pf_serve_hash && job.file_size == s.pf_serve_size &&
+                     s.pf_serve_bytes.size() == job.file_size) {
+            src_buf = &s.pf_serve_bytes;
           }
           if (!src_buf) continue;
           const uint32_t off = job.chunk_index * kChunkBytes;
@@ -3270,6 +3464,18 @@ const char* PlayModeLabel(PlayMode m) {
   return "Game Default + Stage/Boss Overrides";
 }
 
+// The song the DJ already picked (and advertised to the lobby) to play after this one, or -1.
+int TakeQueuedNextLocked(State& s) {
+  if (s.queued_for_gen == 0 || s.queued_for_gen != s.play_gen) return -1;
+  const int idx = s.queued_next_idx;
+  s.queued_for_gen = 0;
+  s.queued_next_idx = -1;
+  if (idx < 0 || idx >= static_cast<int>(s.custom_tracks.size()) || idx == s.active_custom_index) {
+    return -1;
+  }
+  return idx;
+}
+
 void StepTrackLocked(State& s, int delta, bool show_toast) {
   if (s.play_mode == PlayMode::kShuffleCombined) {
     if (!PlayShuffledCombinedLocked(s, show_toast, /*broadcast=*/s.lobby_sync) && show_toast) {
@@ -3295,7 +3501,10 @@ void StepTrackLocked(State& s, int delta, bool show_toast) {
   if (use_custom && !s.custom_tracks.empty()) {
     const int n = static_cast<int>(s.custom_tracks.size());
     int next_idx = 0;
-    if (s.play_mode == PlayMode::kShuffleCustom || s.shuffle) {
+    const int queued = (delta > 0) ? TakeQueuedNextLocked(s) : -1;
+    if (queued >= 0) {
+      next_idx = queued;  // what the lobby already fetched early
+    } else if (s.play_mode == PlayMode::kShuffleCustom || s.shuffle) {
       next_idx = PickShuffledCustomIndexLocked(s, s.active_custom_index);
     } else if (s.active_custom_index >= 0) {
       next_idx = (s.active_custom_index + delta + n) % n;
@@ -3359,6 +3568,50 @@ void PushLoopingLocked(State& s) {
   cmd.kind = AudioCmdKind::kSetLooping;
   cmd.bool_arg = LoopWantedLocked(s);
   PushAudioCmdLocked(s, std::move(cmd));
+}
+
+
+// DJ: pick the song that plays after this one now, load it for serving, and tell the lobby so
+// guests fetch it into their cache while this one plays (no silence at the song change).
+void RefreshNextQueueLocked(State& s) {
+  const int n = static_cast<int>(s.custom_tracks.size());
+  const bool can_queue = s.lobby_sync && s.we_are_dj && s.active_source == ActiveSource::kCustomFile &&
+                         s.ma_sound_loaded && !LoopWantedLocked(s) && s.active_custom_index >= 0 &&
+                         n > 1 && s.play_mode != PlayMode::kShuffleCombined &&
+                         s.play_mode != PlayMode::kShuffleBuiltin;
+  auto clear_serve = [&]() {
+    s.pf_serve_hash = 0;
+    s.pf_serve_size = 0;
+    s.pf_serve_bytes.clear();
+    s.pf_serve_ext.clear();
+    s.pf_serve_display.clear();
+  };
+  if (!can_queue) {
+    s.queued_for_gen = 0;
+    s.queued_next_idx = -1;
+    if (s.pf_serve_hash != 0u) clear_serve();
+    return;
+  }
+  if (s.queued_for_gen == s.play_gen && s.queued_shuffle == ShuffleOnLocked(s)) return;
+  s.queued_for_gen = s.play_gen;
+  s.queued_shuffle = ShuffleOnLocked(s);
+  s.queued_next_idx = s.queued_shuffle ? PickShuffledCustomIndexLocked(s, s.active_custom_index)
+                                       : (s.active_custom_index + 1) % n;
+  clear_serve();
+  if (s.queued_next_idx < 0 || s.queued_next_idx == s.active_custom_index) return;
+  auto& ct = s.custom_tracks[s.queued_next_idx];
+  std::vector<uint8_t> data;
+  if (!ReadWholeFileCapped(ct.full_path, kMaxSharedFileBytes, &data)) return;  // too big to share
+  ct.content_hash = Fnv1a64(data.data(), data.size());
+  ct.has_hash = true;
+  ct.file_size = static_cast<uint32_t>(data.size());
+  s.pf_serve_hash = ct.content_hash;
+  s.pf_serve_size = ct.file_size;
+  s.pf_serve_ext = ct.ext;
+  s.pf_serve_display = ct.display_name;
+  s.pf_serve_bytes = std::move(data);
+  s.last_hint_at = SteadyClock::time_point{};  // advertise it on this pump
+  REXLOG_INFO("[jukebox] Next song queued for the lobby: '{}'", ct.display_name);
 }
 
 // Toasts only when the mini player can't show the change itself.
@@ -3458,7 +3711,9 @@ void AdvanceAfterSongEndLocked(State& s) {
     return;
   }
   const int n = static_cast<int>(s.custom_tracks.size());
-  const int next_idx = ShuffleOnLocked(s) ? PickShuffledCustomIndexLocked(s, s.active_custom_index)
+  const int queued = TakeQueuedNextLocked(s);
+  const int next_idx = queued >= 0                ? queued
+                       : ShuffleOnLocked(s)       ? PickShuffledCustomIndexLocked(s, s.active_custom_index)
                        : (s.active_custom_index >= 0) ? (s.active_custom_index + 1) % n
                                                       : 0;
   PlayCustomIndexLocked(s, next_idx, toast, /*broadcast=*/s.lobby_sync);
@@ -3466,6 +3721,7 @@ void AdvanceAfterSongEndLocked(State& s) {
 
 void ToggleShuffleLocked(State& s, bool show_toast) {
   s.shuffle = !s.shuffle;
+  s.queued_for_gen = 0;  // pick (and advertise) the next song again
   s.poked_at = SteadyClock::now();
   SaveConfigLocked(s);
   if (show_toast) harmony::notice::Post(s.shuffle ? "Jukebox: Shuffle ON" : "Jukebox: Shuffle OFF", 2.5);
@@ -3697,13 +3953,16 @@ std::string DescribeForTest() {
   }
   return fmt::format(
       "src={} title={} playing={} paused={} pos={:.2f} len={:.2f} idx={} shared={} from={} "
-      "sync={} dj={} lock={} drift_ms={} room={} dl={} dl_chunks={}/{} tracks={} repeat={} shuffle={}",
+      "sync={} dj={} lock={} drift_ms={} room={} dl={} dl_chunks={}/{} tracks={} repeat={} shuffle={} "
+      "next={} pf={} pf_chunks={}/{}",
       src, title.empty() ? "-" : title, s.custom_playing ? 1 : 0, s.custom_paused ? 1 : 0,
       CurrentCustomPosSecLocked(s), s.cached_length_sec, s.active_custom_index,
       s.active_custom_is_shared_cache ? 1 : 0, s.shared_from_sender.empty() ? "-" : s.shared_from_sender,
       s.lobby_sync ? 1 : 0, s.we_are_dj ? 1 : 0, s.has_sync_lock ? 1 : 0, s.last_drift_ms,
       s.active_room_code.empty() ? "-" : s.active_room_code, s.dl.active ? 1 : 0, s.dl.chunks_received,
-      s.dl.num_chunks, s.custom_tracks.size(), s.repeat_one ? 1 : 0, ShuffleOnLocked(s) ? 1 : 0);
+      s.dl.num_chunks, s.custom_tracks.size(), s.repeat_one ? 1 : 0, ShuffleOnLocked(s) ? 1 : 0,
+      s.pf_serve_hash != 0u ? s.queued_next_idx : -1, s.pf.active ? 1 : 0, s.pf.chunks_received,
+      s.pf.num_chunks);
 }
 
 std::string TestCommand(const std::string& op, float arg) {
