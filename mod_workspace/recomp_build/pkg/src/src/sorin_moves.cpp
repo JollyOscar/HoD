@@ -12,6 +12,7 @@
 #include <cstring>
 #include <iterator>
 #include <mutex>
+#include <span>
 #include <string>
 #include <unordered_map>
 #include <utility>
@@ -27,6 +28,7 @@
 #include "mod_extras.h"
 #include "netplay/online.h"
 #include "netplay/sessions.h"
+#include "party_scale.h"
 #if __has_include("sorin_gear_core.h")
 #include "sorin_gear_core.h"
 #define SORIN_HAS_GEAR 1
@@ -36,6 +38,7 @@
 #include "stage_flow.h"
 #include "testbot.h"
 
+extern "C" REX_FUNC(__imp__sub_82449C30);  // UpdateSprite(player)
 extern "C" REX_FUNC(__imp__sub_824495E8);  // ReadPlayerInput(player, dt)
 extern "C" REX_FUNC(__imp__sub_824451B0);  // ButtonHeld(button, pad)
 extern "C" REX_FUNC(__imp__sub_82445228);  // ButtonPressed(button, pad)
@@ -52,7 +55,8 @@ constexpr uint32_t kSorinId = 12u;
 constexpr uint32_t kHandleOff = 4u, kOpdOff = 44u, kSkeletonOpdOff = 52u, kFeetOff = 2260u,
                    kCentreOff = 2284u, kActiveOff = 2321u, kIdOff = 2328u, kDllOff = 2340u,
                    kLocalOff = 2352u, kPadOff = 2356u, kScriptedOff = 2364u, kLoadoutOff = 2504u,
-                   kFrozenOff = 2932u, kPosOff = 2260u, kShoveOff = 2520u;
+                   kFrozenOff = 2932u, kPosOff = 2260u, kShoveOff = 2520u,
+                   kRowOff = 88u;
 // Character object
 constexpr uint32_t kPhysicsOff = 88u, kGroundOff = 556u, kStateOff = 572u, kFacingLeftOff = 592u;
 constexpr uint32_t kStateIdle = 1u;
@@ -124,7 +128,7 @@ struct RemoteState {
   uint32_t seq = 0;
   float blade_age = 0;
   Clock::time_point at{};
-  int outfit = 0;
+  int slot = -1;  // which of the game's player slots he is, the same on every PC
 };
 
 #pragma pack(push, 1)
@@ -139,7 +143,7 @@ struct SorinPacket {
   int8_t dir;
   uint8_t flags;  // low half: his sword (0..14); high half: kState 1 = blades, 2 = awake; kShot blade number
   uint16_t pose;  // his sprite animation for this move, 0 = none
-  float x0, y0, x1, y1;  // kState: x0, y0 = where he is, x1 = blade age, y1 = outfit 0..7
+  float x0, y0, x1, y1;  // kState: x0, y0 = where he is, x1 = blade age, y1 = his player slot
   float ox, oy;          // where he stands
 };
 #pragma pack(pop)
@@ -211,10 +215,12 @@ struct Shared {
   std::vector<FxItem> remote_sounds;
   std::unordered_map<uint32_t, RemoteState> remotes;
   std::unordered_map<uint32_t, std::pair<ImVec2, Clock::time_point>> remote_bodies;
+  std::unordered_map<int, std::pair<ImVec2, Clock::time_point>> slot_bodies;  // the same by player slot
   std::unordered_map<uint32_t, Aura> auras;  // 0 = you, else the friend's address (drawing thread)
   std::unordered_map<uint32_t, Enemy> enemies;
   View view;
   std::vector<Rect> boxes;  // live damage boxes (test overlay)
+  Rect body;  // test bed: where he can be hit
   // what the local overlay shows
   bool show = false, blades = false, awake = false, ready = false;
   float cx = 0, cy = 0, feet = 0, charge = 0, blade_age = 0;
@@ -279,6 +285,7 @@ bool HasOwnAnims(uint32_t player) {
 }
 
 uint16_t U16(uint32_t a) { return rex::memory::load_and_swap<uint16_t>(At(a)); }
+void PutU16(uint32_t a, uint32_t v) { rex::memory::store_and_swap<uint16_t>(At(a), static_cast<uint16_t>(v)); }
 
 // Walks the steps of one of his animations in the loaded sprite file: fn(first tick, end tick,
 // frame). Returns its length in ticks. Only after HasOwnAnims().
@@ -331,7 +338,9 @@ void StepPose(uint32_t player, uint32_t dll, float dt) {
   if ((state >= kHurtFirst && state <= kHurtLast) || !HasOwnAnims(player)) {
     p->Stop();
   } else {
-    p->Step(dt, state == kStateIdle, ForSteps(player, p->id, [](int, int, uint32_t) {}));
+    const Stance body = StanceOf(static_cast<int>(SlotOf(player)->game_anim));
+    if ((p->id == 110 || p->id == 132) && body != Stance::kStand) p->Stop();  // he moves on before the sheathe is over
+    p->Step(dt, state == kStateIdle || body == Stance::kStand, ForSteps(player, p->id, [](int, int, uint32_t) {}));
   }
   if (p->id == 0) *At(player + kAnimStartedOff) = 0;  // the game's animation starts from its top
 }
@@ -528,9 +537,21 @@ bool FindTarget(float cx, float cy, int dir, bool both_sides, float* tx, float* 
     if (score < 0.0f || (best >= 0.0f && score >= best)) continue;
     best = score;
     *tx = e.x;
-    *ty = e.y;
+    *ty = e.y - kTune.aim_rise;
   }
   return best >= 0.0f;
+}
+
+// One hit per beat in the same box, each its own attack; the biggest one lands heavy.
+void AddBeats(Hit h, float delay, float atk, float power, const SwordTraits& traits, std::span<const Beat> beats) {
+  for (const Beat& b : beats) {
+    h.delay = delay + b.at;
+    h.left = kBeatActive;
+    h.strong = b.share >= 0.5f;
+    h.damage = MoveDamage(atk, power * b.share, traits, L.focus);
+    h.attack_id = NewAttackId();
+    L.hits.push_back(h);
+  }
 }
 
 void ResetLocal(uint32_t player) {
@@ -593,9 +614,11 @@ void SnapshotView() {
   View v;
   const uint32_t cam = U32(kCameraPtr);
   if (Ok(cam)) {
-    v.cam_x = F32(cam + kCamX);
-    v.cam_y = F32(cam + kCamY);
     v.zoom = F32(cam + kCamZoom);
+    if (v.zoom > 0.01f) {  // the game keeps the corner in zoomed pixels, y counted upwards
+      v.cam_x = F32(cam + kCamX) / v.zoom;
+      v.cam_y = -F32(cam + kCamY) / v.zoom;
+    }
   } else {
     v.zoom = 0.0f;
   }
@@ -703,6 +726,32 @@ bool OnButtonPressed(PPCContext& ctx, uint8_t* base) {
   return true;
 }
 
+// Test bed only: how far each of his own animations was played, on every PC.
+static void TracePose(uint8_t* base, uint32_t player) {
+  if (!harmony::testbot::Active() || !HasOwnAnims(player)) return;
+  struct Seen {
+    int id = 0, steps = 0, last = -1;
+    float t = 0;
+  };
+  static std::unordered_map<uint32_t, Seen> all;
+  const Pose* p = PoseOf(player, true);
+  Seen& s = all[player];
+  if (p->id != s.id || p->t < s.t) {
+    if (const Anim* a = FindAnim(s.id); a && !a->loop) {
+      int steps = 0;
+      const int ticks = ForSteps(player, s.id, [&](int, int, uint32_t) { ++steps; });
+      REXLOG_INFO("[test] sorin anim slot {} {} played {:.0f} of {} ticks, {} of {} steps, then {}",
+                  harmony::party_scale::SlotOf(base, player), s.id, s.t, ticks, s.steps, steps, p->id);
+    }
+    s = {p->id, 0, -1, 0};
+  }
+  s.t = p->t;
+  int step = 0, i = 0;
+  if (p->id) ForSteps(player, p->id, [&](int first, int, uint32_t) { if (static_cast<float>(first) <= p->t) step = i; ++i; });
+  if (step != s.last) ++s.steps;
+  s.last = step;
+}
+
 void AfterPlayerStep(PPCContext& ctx, uint8_t* base, uint32_t player, uint32_t dll, bool is_local,
                      float dt) {
   if (!player || !dll || !REX_KERNEL_MEMORY()) return;
@@ -717,6 +766,7 @@ void AfterPlayerStep(PPCContext& ctx, uint8_t* base, uint32_t player, uint32_t d
   }
   const int dir = U32(dll + kFacingLeftOff) == 1u ? -1 : 1;
   if (HasOwnAnims(player)) PoseOf(player, true);
+  TracePose(base, player);
   const float cx = F32(player + kCentreOff), cy = F32(player + kCentreOff + 4u);
   if (!is_local) {
     if (std::isfinite(dt) && dt > 0.0f && dt < 0.25f) StepPose(player, dll, dt);
@@ -724,6 +774,7 @@ void AfterPlayerStep(PPCContext& ctx, uint8_t* base, uint32_t player, uint32_t d
     std::lock_guard lock(S().mutex);
     if (S().remote_bodies.size() > 16) S().remote_bodies.clear();
     S().remote_bodies[player] = {ImVec2(cx, cy), Clock::now()};
+    S().slot_bodies[harmony::party_scale::SlotOf(base, player)] = {ImVec2(cx, cy), Clock::now()};
     return;
   }
   SnapshotView();
@@ -740,7 +791,8 @@ void AfterPlayerStep(PPCContext& ctx, uint8_t* base, uint32_t player, uint32_t d
   if (!in_stage || down) {  // his powers and focus end when he falls
     ResetLocal(player);
     std::lock_guard lock(S().mutex);
-    S().show = false;
+    S().show = S().awake = S().blades = false;
+    S().pips = 0;
     return;
   }
   L.x = cx;
@@ -748,8 +800,11 @@ void AfterPlayerStep(PPCContext& ctx, uint8_t* base, uint32_t player, uint32_t d
   L.dt = dt;
   StepPose(player, dll, dt);
   const uint32_t state = U32(dll + kStateOff);
-  const bool grounded = U32(dll + kGroundOff) == 1u;
-  const bool crouching = grounded && U32(player + kAnimOff) == kLogicalCrouch;
+  const PoseSlot* shown = SlotOf(player);
+  const int game_anim = shown ? static_cast<int>(shown->game_anim) : 0;
+  const Stance body = StanceOf(game_anim);
+  const bool grounded = U32(dll + kGroundOff) == 1u && body != Stance::kAir;
+  const bool crouching = grounded && (body == Stance::kCrouch || U32(player + kAnimOff) == kLogicalCrouch);
   const bool hurt = state >= kHurtFirst && state <= kHurtLast;
   const bool scripted = U8(player + kScriptedOff) != 0u;
   const bool hit_stop = U32(player + kFrozenOff) != 0u;  // the pause when a swing lands
@@ -800,7 +855,8 @@ void AfterPlayerStep(PPCContext& ctx, uint8_t* base, uint32_t player, uint32_t d
       h.left = 0.10f;
     }
     h.strong = perfect;
-    h.damage = MoveDamage(w.atk, perfect ? kTune.draw_perfect_power : kTune.draw_power, w.traits, L.focus);
+    h.damage = MoveDamage(w.atk, perfect ? kTune.draw_perfect_power * kPerfectBeats[0].share : kTune.draw_power,
+                          w.traits, L.focus);
     h.attack_id = NewAttackId();
     L.hits.push_back(h);
     h.shape = HitShape::kWave;
@@ -811,6 +867,9 @@ void AfterPlayerStep(PPCContext& ctx, uint8_t* base, uint32_t player, uint32_t d
     h.left = kTune.wave_delay + kTune.wave_time;
     L.hits.push_back(h);
     if (perfect) {
+      Hit e;
+      e.box = EchoRect(cx, h.y, dir, reach);
+      AddBeats(e, 0.0f, w.atk, kTune.draw_perfect_power, w.traits, std::span(kPerfectBeats).subspan(1));
       L.focus.OnPerfect();
       if (w.traits.perfect_mp > 0.0f && !L.focus.awake) AddMp(ctx, base, player, w.traits.perfect_mp);
     }
@@ -850,11 +909,7 @@ void AfterPlayerStep(PPCContext& ctx, uint8_t* base, uint32_t player, uint32_t d
       }
       Hit h;
       h.box = CentredRect(tx, ty, kTune.far_width, kTune.far_height);
-      h.delay = kTune.far_delay;
-      h.left = kTune.far_active;
-      h.damage = MoveDamage(w.atk, kTune.far_power, {}, L.focus);
-      h.attack_id = NewAttackId();
-      L.hits.push_back(h);
+      AddBeats(h, kTune.far_delay, w.atk, kTune.far_power, {}, kFarBeats);
       L.far_wait = kTune.far_cooldown;
       Show(ctx, base, Fx::kFar, tx - kTune.far_width * 0.5f, ty, tx + kTune.far_width * 0.5f, ty, dir,
            (L.turn_far = !L.turn_far) ? 118 : 133);
@@ -899,14 +954,9 @@ void AfterPlayerStep(PPCContext& ctx, uint8_t* base, uint32_t player, uint32_t d
     if (L.dash_left <= 0.0f) {
       const float to = cx + L.dash_dir * kTune.dash_speed * step;
       Hit h;
-      h.strong = true;
       h.box = {std::min(L.dash_from, to) - kTune.dash_past, cy - kTune.dash_height * 0.5f,
                std::max(L.dash_from, to) + kTune.dash_past, cy + kTune.dash_height * 0.5f};
-      h.delay = kTune.dash_delay;
-      h.left = kTune.dash_active;
-      h.damage = MoveDamage(w.atk, kTune.dash_power, {}, L.focus);
-      h.attack_id = NewAttackId();
-      L.hits.push_back(h);
+      AddBeats(h, kTune.dash_delay, w.atk, kTune.dash_power, {}, kDashBeats);
       Show(ctx, base, Fx::kDash, L.dash_from, cy, to, cy, L.dash_dir,
            (L.turn_dash = !L.turn_dash) ? 117 : 134);
       Count(&Shared::n_dash);
@@ -918,7 +968,7 @@ void AfterPlayerStep(PPCContext& ctx, uint8_t* base, uint32_t player, uint32_t d
   // Standing poses: sheathed while charging, burning while awakened.
   if (HasOwnAnims(player)) {
     Pose* pose = PoseOf(player, true);
-    const bool stance = L.draw.charging && L.draw.held > 0.2f;
+    const bool stance = L.draw.charging && L.draw.held > 0.2f && !IsSwing(game_anim);
     int want = 0;
     if (stance && crouching) want = 113;
     else if (stance && !grounded) want = 111;
@@ -957,7 +1007,7 @@ void AfterPlayerStep(PPCContext& ctx, uint8_t* base, uint32_t player, uint32_t d
   if ((live && L.state_send <= 0.0f) || live != L.state_was_live) {
     L.state_send = 0.1f;
     L.state_was_live = live;
-    Send(Fx::kState, cx, cy, L.blade_age, static_cast<float>(harmony::extras::OutfitOf(kSorinId)), dir,
+    Send(Fx::kState, cx, cy, L.blade_age, static_cast<float>(harmony::party_scale::SlotOf(base, player)), dir,
          static_cast<uint8_t>((L.blades ? 1 : 0) | (L.focus.awake ? 2 : 0)));
   }
 
@@ -983,10 +1033,40 @@ void AfterPlayerStep(PPCContext& ctx, uint8_t* base, uint32_t player, uint32_t d
   s.at = Clock::now();
 }
 
+// Test bed only: the box he can be hit in, as the game built it for this frame (the first handle in
+// player +2452: kind, room and index of a collider; its shape at +12), from his feet and facing right.
+static void TraceBody(uint32_t player) {
+  const uint32_t list = U32(player + 2452u), handle = Ok(list) && U32(player + 2448u) ? U32(list) : 0u;
+  const uint32_t world = U32(0x8291D918u), rooms = Ok(world) ? U32(world + 4u) : 0u;
+  const uint32_t room = Ok(rooms) && handle ? U32(rooms + ((handle >> 22u) & 0xFFu) * 4u) : 0u;
+  if (!Ok(room)) return;
+  const uint32_t kind = room + (handle >> 30u == 2u ? 32u : handle >> 30u == 1u ? 48u : 64u);
+  const uint32_t begin = U32(kind + 4u), at = begin + (handle & 0x3FFFFFu) * 4u;
+  const uint32_t collider = Ok(begin) && at < U32(kind + 8u) ? U32(at) : 0u;
+  const uint32_t shape = Ok(collider) ? U32(collider + 12u) : 0u;
+  if (!Ok(shape)) return;
+  const float fx = F32(player + kFeetOff), fy = F32(player + kFeetOff + 4u);
+  Rect r{F32(shape + 8u), F32(shape + 12u), F32(shape + 16u), F32(shape + 20u)};
+  {
+    std::lock_guard lock(S().mutex);
+    S().body = r;
+  }
+  const PoseSlot* slot = SlotOf(player);
+  const int pose = slot ? slot->pose.id : 0, game = slot ? static_cast<int>(slot->game_anim) : 0;
+  const int box[4] = {static_cast<int>(std::lround(L.dir > 0 ? r.x0 - fx : fx - r.x1)), static_cast<int>(std::lround(r.y0 - fy)),
+                      static_cast<int>(std::lround(L.dir > 0 ? r.x1 - fx : fx - r.x0)), static_cast<int>(std::lround(r.y1 - fy))};
+  static int last[6] = {};
+  const int now[6] = {pose, pose ? 0 : game, box[0], box[1], box[2], box[3]};
+  if (std::equal(now, now + 6, last)) return;
+  std::copy(now, now + 6, last);
+  REXLOG_INFO("[test] sorin body pose {} game {} box {} {} {} {}", pose, game, box[0], box[1], box[2], box[3]);
+}
+
 void AfterHitboxes(PPCContext& ctx, uint8_t* base, uint32_t player) {
   if (!player || player != L.player) return;
   L.live.clear();
   if (!IsSorin(player) || !IsLocal(player)) return;
+  if (harmony::testbot::Active()) TraceBody(player);
   if (L.hits.empty() && !L.blades) {
     std::lock_guard lock(S().mutex);
     S().boxes.clear();
@@ -1050,9 +1130,14 @@ void AfterHitboxes(PPCContext& ctx, uint8_t* base, uint32_t player) {
 }
 
 // Sparks where his sword meets the enemy: the point of the cut nearest to the enemy's middle.
-void OnLocalHit(uint32_t enemy) {
+void OnLocalHit(uint32_t enemy, float damage) {
   if (!g_local_sorin.load(std::memory_order_relaxed) || !L.player || !Ok(enemy)) return;
-  if (!L.sparked.emplace(enemy, 0.06f).second) return;
+  if (harmony::testbot::Active()) {
+    const PoseSlot* slot = SlotOf(L.player);
+    REXLOG_INFO("[test] sorin landed {:.0f} pose {} game {} boxes {}", damage, slot ? slot->pose.id : 0,
+                slot ? slot->game_anim : 0, L.live.size());
+  }
+  if (!L.sparked.emplace(enemy, 0.045f).second) return;
   const float ex = F32(enemy + kEnemyPosOff), ey = F32(enemy + kEnemyPosOff + 4u);
   if (!std::isfinite(ex) || !std::isfinite(ey)) return;
   Rect best = AheadRect(L.x, L.y, L.dir, 55.0f, 40.0f);  // a normal swing: the game has its box
@@ -1103,17 +1188,23 @@ bool OnTakeDamage(uint32_t player, double damage) {
   return false;
 }
 
-uint32_t AwakeOutfits() {
-  if (!harmony::stage_flow::IsInStage()) return 0;
-  const auto now = Clock::now();
-  auto& s = S();
-  std::lock_guard lock(s.mutex);
-  uint32_t mask = 0;
-  if (s.show && s.awake && now - s.at < std::chrono::seconds(2)) mask |= 1u << (harmony::extras::OutfitOf(kSorinId) & 7);
-  for (const auto& [vip, r] : s.remotes) {
-    if (r.awake && now - r.at < std::chrono::milliseconds(1500)) mask |= 1u << r.outfit;
+// The palette row he is drawn with (player +88, 0..7 = his outfit): rows 16..23 of c_sorin.col are
+// the outfits awakened. Colours a player picked themselves stay.
+uint32_t AwakenedRow(uint8_t* base, uint32_t player) {
+  const uint32_t row = U16(player + kRowOff);
+  if (row > 7u || U32(player + kIdOff) != kSorinId || !harmony::stage_flow::IsInStage()) return row;
+  bool awake = false;
+  if (IsLocal(player)) {
+    awake = L.player == player && L.focus.awake;
+  } else if (const int slot = harmony::party_scale::SlotOf(base, player); slot >= 0) {
+    const auto now = Clock::now();
+    std::lock_guard lock(S().mutex);
+    for (const auto& [vip, r] : S().remotes) {
+      awake |= r.slot == slot && r.awake && now - r.at < std::chrono::milliseconds(1500);
+    }
   }
-  return mask;
+  if (!awake || harmony::extras::OutfitHasCustomColours(kSorinId, static_cast<int>(row))) return row;
+  return row + 16u;
 }
 
 bool WantsEnemies() { return g_local_sorin.load(std::memory_order_relaxed); }
@@ -1152,7 +1243,7 @@ void OnNetPacket(uint32_t from_vip, const uint8_t* data, size_t len) {
     auto& r = s.remotes[from_vip];
     if (r.at != Clock::time_point{} && now - r.at < std::chrono::seconds(3) && p.seq <= r.seq) return;
     r = {p.x0, p.y0, (p.flags & 16) != 0, (p.flags & 32) != 0, p.flags & 15, p.seq, p.x1, now,
-         static_cast<int>(std::clamp(p.y1, 0.0f, 7.0f))};
+         static_cast<int>(std::clamp(p.y1, -1.0f, 7.0f))};
     return;
   }
   if (s.fx.size() > 64 || s.remote_sounds.size() > 64) return;
@@ -1188,10 +1279,21 @@ void Draw(ImGuiIO& io) {
   View v = s.view;
   v.win_w = io.DisplaySize.x;
   v.win_h = io.DisplaySize.y;
+  if (harmony::testbot::Active()) {
+    static Clock::time_point last{};
+    if (now - last > std::chrono::seconds(2)) {
+      last = now;
+      REXLOG_INFO("[test] sorin view cam ({:.1f}, {:.1f}) zoom {:.3f} view {:.0f}x{:.0f} window {:.0f}x{:.0f} he ({:.1f}, {:.1f}) "
+                  "on screen ({:.0f}, {:.0f}) show {} fx {}", v.cam_x, v.cam_y, v.zoom, v.view_w, v.view_h, v.win_w, v.win_h, s.cx,
+                  s.cy, v.X(s.cx), v.Y(s.cy), s.show, s.fx.size());
+    }
+  }
   if (!v.Valid()) return;
   ImDrawList* dl = ImGui::GetBackgroundDrawList();  // under the F6 menu and the mod's own overlays
   for (const auto& f : s.fx) DrawFx(dl, v, f);
   if (g_test_boxes.load(std::memory_order_relaxed)) {
+    const Rect& b = s.body;  // where he can be hit
+    dl->AddRect(ImVec2(v.X(b.x0), v.Y(b.y0)), ImVec2(v.X(b.x1), v.Y(b.y1)), IM_COL32(60, 160, 255, 255), 0.0f, 0, 2.0f);
     for (const Rect& r : s.boxes) {
       dl->AddRect(ImVec2(v.X(r.x0), v.Y(r.y0)), ImVec2(v.X(r.x1), v.Y(r.y1)), IM_COL32(255, 40, 40, 255), 0.0f, 0, 2.0f);
     }
@@ -1208,7 +1310,14 @@ void Draw(ImGuiIO& io) {
     const bool fresh = age(r.at) <= 0.6f;
     if ((!fresh || (!r.blades && !r.awake)) && !s.auras.contains(vip)) continue;
     float x = r.x, y = r.y, best = 250.0f;  // follow his body here: smoother than the packets
+    const auto own = r.slot >= 0 ? s.slot_bodies.find(r.slot) : s.slot_bodies.end();
+    const bool known = own != s.slot_bodies.end() && age(own->second.second) < 0.2f;
+    if (known) {
+      x = own->second.first.x;
+      y = own->second.first.y;
+    }
     for (const auto& [obj, b] : s.remote_bodies) {
+      if (known) break;
       const float d = std::hypot(b.first.x - r.x, b.first.y - r.y);
       if (age(b.second) < 0.2f && d < best) {
         best = d;
@@ -1280,6 +1389,30 @@ std::string DescribeForTest() {
 }
 
 }  // namespace harmony::sorin_moves
+
+// sub_82449C30(player): every frame, gives his sprite its position, angle and palette row.
+REX_HOOK_RAW(sub_82449C30) {
+  using namespace harmony::sorin_moves;
+  const uint32_t player = ctx.r3.u32;
+  if (!player || !REX_KERNEL_MEMORY() || U32(player + kIdOff) != kSorinId) {
+    __imp__sub_82449C30(ctx, base);
+    return;
+  }
+  const uint32_t row = U16(player + kRowOff), shown = AwakenedRow(base, player);
+  if (shown != row) PutU16(player + kRowOff, shown);
+  __imp__sub_82449C30(ctx, base);
+  if (shown != row) PutU16(player + kRowOff, row);
+  if (harmony::testbot::Active()) {
+    static std::unordered_map<int, uint32_t> last;
+    const int slot = harmony::party_scale::SlotOf(base, player);
+    const uint32_t opd = U32(player + kOpdOff);
+    const uint32_t now = Ok(opd) ? U16(opd + 84u) : 0xFFFFu;
+    if (const auto it = last.find(slot); it == last.end() || it->second != now) {
+      last[slot] = now;
+      REXLOG_INFO("[test] sorin row slot {} = {} (local {})", slot, now, IsLocal(player));
+    }
+  }
+}
 
 // sub_824495E8(player, dt): turns the pad into the player's action masks. For the local Sorin,
 // his skill buttons are read on the way (sub_824451B0 / sub_82445228) and hidden from the game.

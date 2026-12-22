@@ -12,6 +12,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstddef>
 #include <cstdint>
 
 namespace harmony::sorin {
@@ -39,9 +40,9 @@ struct Tuning {
   float far_near = 60.0f;       // closer than this it is no distant cut: aim past it
   float far_rise = 280.0f;      // furthest target above / below
   float far_default = 380.0f;   // no target: opens this far ahead
+  float aim_rise = 24.0f;       // an enemy stands on its position: aim at its middle
   float far_delay = 0.22f;
   float far_width = 150.0f, far_height = 100.0f;
-  float far_active = 0.10f;
   float far_cooldown = 0.55f;
 
   // Dash cut: slide through enemies; the cut lands after he stops.
@@ -51,7 +52,6 @@ struct Tuning {
   float dash_time = 0.17f;      // no damage taken while dashing
   float dash_delay = 0.23f;     // the click of the sheath in his dash_end animation
   float dash_height = 52.0f;
-  float dash_active = 0.10f;
   float dash_past = 12.0f;      // the cut reaches this far past both ends of the dash
   float dash_cooldown = 0.65f;
 
@@ -81,6 +81,21 @@ struct Tuning {
 };
 inline constexpr Tuning kTune{};
 inline constexpr int kBlades = 4;
+
+// Skills that cut several times: when each cut lands (after the move's own delay) and its share of
+// the move's power. The shares add up to a little over 1 because every hit pays the enemy's DEF again.
+struct Beat {
+  float at = 0;
+  float share = 1;
+};
+inline constexpr Beat kFarBeats[] = {{0.0f, 0.20f}, {0.06f, 0.20f}, {0.12f, 0.20f}, {0.20f, 0.50f}};
+inline constexpr Beat kDashBeats[] = {{0.0f, 0.28f}, {0.07f, 0.28f}, {0.16f, 0.52f}};
+// A perfect draw: the draw itself, then two echoes along the whole way of its edge.
+inline constexpr Beat kPerfectBeats[] = {{0.0f, 0.66f}, {0.17f, 0.20f}, {0.24f, 0.20f}};
+inline constexpr float kBeatActive = 0.05f;
+inline constexpr float kEchoFrom = 18.0f;    // an echo starts this far ahead of him
+template <size_t N>
+constexpr float LastBeat(const Beat (&b)[N]) { return b[N - 1].at; }
 
 // Per-sword traits (1 = the numbers above).
 struct SwordTraits {
@@ -125,6 +140,12 @@ inline Rect WaveRect(const Wave& w, float x, float cy, int dir, bool perfect) {
   const float a = x + static_cast<float>(dir) * w.back, b = x + static_cast<float>(dir) * w.front;
   const float h = perfect ? kTune.wave_perfect_half : kTune.wave_half;
   return {std::min(a, b), cy - h, std::max(a, b), cy + h};
+}
+
+// The echoes of a perfect draw: from just ahead of him to the draw's full reach.
+inline Rect EchoRect(float x, float mid, int dir, float reach) {
+  const float a = x + static_cast<float>(dir) * kEchoFrom, b = x + static_cast<float>(dir) * reach;
+  return {std::min(a, b), mid - kTune.wave_perfect_half, std::max(a, b), mid + kTune.wave_perfect_half};
 }
 
 // A box of a sprite frame (pixels from his feet, x forward) in the room.
@@ -393,6 +414,25 @@ inline constexpr Anim kAnims[] = {
     {123, 19, false, 0},  {106, 7, false, 131}, {108, 16, false, 0},  {130, 18, false, 0},
     {131, 24, true, 0},   {132, 40, false, 0},  {133, 34, false, 0},  {134, 31, false, 0},
 };
+// What he is doing, from the game's own animation (it runs on underneath his poses): the ground flag
+// and the logical animation lag behind while a swing or a jump is on.
+enum class Stance : uint8_t { kStand, kMove, kCrouch, kAir };
+inline Stance StanceOf(int game_anim) {
+  switch (game_anim) {
+    case 5: case 6: case 13: case 16: case 17: case 22: case 31: case 36: case 46: case 50: case 52: case 59:
+    case 61: case 64: case 66: case 68: case 71: case 95:
+      return Stance::kCrouch;
+    case 8: case 9: case 10: case 11: case 12: case 18: case 26: case 28: case 37: case 38: case 45: case 49:
+    case 53: case 56: case 58: case 63: case 69: case 74: case 75: case 96:
+      return Stance::kAir;
+    case 0: case 7: case 19: case 62: case 65: case 67: case 70: case 94:
+      return Stance::kStand;
+    default: return Stance::kMove;
+  }
+}
+// The game's own weapon swings: the damage box of a swing goes with its animation.
+inline bool IsSwing(int game_anim) { return game_anim >= 62 && game_anim <= 64; }
+
 // Normal draws on the ground follow each other as one combination.
 inline constexpr int kCutChain[] = {107, 108, 130};
 inline constexpr float kChainTime = 1.6f;  // a longer pause starts it over

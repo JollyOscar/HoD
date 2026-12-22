@@ -99,6 +99,24 @@ int main() {
       CHECK(frames > 0 && std::fabs(upto - reach) < 0.01f);
     }
   }
+  // Moves that cut several times: beats in order, far enough apart for the enemy to be hit by each,
+  // over before the move can be used again, and little more than the move's power in all.
+  const auto beats = [&](const auto& list, float most) {
+    float sum = 0, before = -1;
+    for (const Beat& b : list) {
+      CHECK(b.at >= before + (before < 0 ? 0.0f : kBeatActive));
+      before = b.at;
+      sum += b.share;
+    }
+    CHECK(sum >= 1.0f && sum <= most);
+  };
+  beats(kFarBeats, 1.12f);
+  beats(kDashBeats, 1.12f);
+  beats(kPerfectBeats, 1.08f);
+  CHECK(kTune.far_delay + LastBeat(kFarBeats) + kBeatActive <= kTune.far_cooldown);
+  CHECK(kTune.dash_time + kTune.dash_delay + LastBeat(kDashBeats) + kBeatActive <= kTune.dash_cooldown);
+  const Rect er = EchoRect(500, 100, 1, 230), el = EchoRect(500, 100, -1, 230);
+  CHECK(er.x0 == 500 + kEchoFrom && er.x1 == 730 && el.x1 == 500 - kEchoFrom && el.x0 == 270);
   const Rect sr = SpriteRect(500, 300, 1, 6, -46, 40, 34), sl = SpriteRect(500, 300, -1, 6, -46, 40, 34);
   CHECK(sr.x0 == 506 && sr.x1 == 546 && sr.y0 == 254 && sr.y1 == 288);
   CHECK(sl.x0 == 454 && sl.x1 == 494 && sl.y0 == 254 && sl.y1 == 288);
