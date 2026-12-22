@@ -786,6 +786,12 @@ bool RunStep(size_t index, const Step& step) {
     return harmony::balance_probe::TestGearStats(static_cast<int>(ArgNum(a, "char", 0)), static_cast<int>(ArgNum(a, "slot", 0)),
                                                  static_cast<uint32_t>(ArgNum(a, "gid", 0)));
   }
+  if (act == "clear_chapter") {
+    const int ch = static_cast<int>(ArgNum(a, "chapter", 6));
+    const bool ok = harmony::balance_probe::TestClearChapter(ch, Arg<bool>(a, "hard", false));
+    TEST_LOG("clear_chapter {} ok={}", ch, ok);
+    return ok;
+  }
   if (act == "set_mastery") {
     const int c = static_cast<int>(ArgNum(a, "char", 0)), level = static_cast<int>(ArgNum(a, "level", 1));
     const uint32_t cat = static_cast<uint32_t>(ArgNum(a, "category", 5)), first = static_cast<uint32_t>(ArgNum(a, "first", 0));

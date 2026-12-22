@@ -28,6 +28,7 @@ void Stop();
 // Character for the next stage load (1..12, if the roster has it), and one of its 15 equipment slots (global item id).
 bool TestSetChar(int char_id);
 bool TestSetEquip(int char_id, int slot, uint32_t gid);
+bool TestClearChapter(int chapter, bool hard);  // marks a chapter as beaten in this bot's save
 // Logs "[gear-stats] ..." = the game's own stat block for that character wearing only `gid` in `slot`
 // (0 = nothing), worked out on the game thread in a stage; the save's equipment is put back at once.
 bool TestGearStats(int char_id, int slot, uint32_t gid);
