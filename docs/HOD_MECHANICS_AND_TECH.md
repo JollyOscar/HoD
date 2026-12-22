@@ -175,6 +175,9 @@ so these can be settled by reading the code instead of running thousands of farm
   stage-file entry: gold id 3; Ch2 Hard has a 500G bag, gold id 4), otherwise an even pick from a 21-entry pool: 12 foods (Hamburger, Milk, Hot Dog, ...)
   and 9 starter armour pieces (Sandals, Bandana, Pendant, Cape, ...). The mod keeps brown chests vanilla on purpose.
   The test build logs the full list of every roll (`[test] chest roll entries type N: ...`).
+- **Brown chests can be mimics:** opening one wakes an enemy instead of giving loot **[player, bot-measured 2026-12-22: 920 HP on Ch1 Legend]**. In code, a chest linked to another
+  object (chest+352) sends it event 521 and goes to state 8 without the loot roll (`sub_823A8F78`); the test build logs it as
+  `[test] chest is a mimic`. **[code]**
 - In multiplayer, whose LCK is used for chests and boss souls.
 - The skeleton timer penalty and Water of Life limits per stage.
 - The mastery formulas per character.
