@@ -3906,10 +3906,19 @@ void RefreshNextQueueLocked(State& s) {
       !s.we_are_dj && s.has_sync_lock &&
       (s.last_foreign_hint_at == SteadyClock::time_point{} ||
        now - s.last_foreign_hint_at > std::chrono::seconds(8));
-  const bool can_queue = s.lobby_sync && (s.we_are_dj || owner_listening) &&
-                         s.active_source == ActiveSource::kCustomFile &&
-                         s.ma_sound_loaded && !LoopWantedLocked(s) && s.active_custom_index >= 0 &&
-                         (n > 1 || !s.builtin_tracks.empty());
+  const bool custom_queue = s.lobby_sync && (s.we_are_dj || owner_listening) &&
+                            s.active_source == ActiveSource::kCustomFile &&
+                            s.ma_sound_loaded && !LoopWantedLocked(s) && s.active_custom_index >= 0 &&
+                            (n > 1 || !s.builtin_tracks.empty());
+  // A HoD song we picked (it moves on by itself): queue the next song too, so a custom song
+  // after it is already on the guests' side.
+  const int cur_hod = s.active_source == ActiveSource::kBuiltinTrack
+                          ? FindBuiltinByCueLocked(s, s.active_builtin_cue)
+                          : -1;
+  const bool hod_queue = s.lobby_sync && s.we_are_dj && cur_hod >= 0 && !s.repeat_one &&
+                         s.builtin_next_at != SteadyClock::time_point{} && n > 0;
+  const bool can_queue = custom_queue || hod_queue;
+  const int cur_key = custom_queue ? s.active_custom_index : -2 - cur_hod;  // what the queue follows
   auto clear_serve = [&]() {
     RememberServeLocked(s, s.pf_serve_hash, s.pf_serve_size, std::move(s.pf_serve_bytes));
     s.pf_serve_hash = 0;
@@ -3927,13 +3936,13 @@ void RefreshNextQueueLocked(State& s) {
     return;
   }
   if (s.queued_for_gen == s.play_gen && s.queued_shuffle == ShuffleOnLocked(s)) return;
-  if (s.queued_after_idx == s.active_custom_index && s.queued_shuffle == ShuffleOnLocked(s) &&
+  if (s.queued_after_idx == cur_key && s.queued_shuffle == ShuffleOnLocked(s) &&
       ((s.queued_next_idx >= 0 && s.pf_serve_hash != 0u) || s.queued_next_builtin >= 0)) {
     s.queued_for_gen = s.play_gen;  // same song re-synced (a guest took over): keep its next song
     return;
   }
   s.queued_for_gen = s.play_gen;
-  s.queued_after_idx = s.active_custom_index;
+  s.queued_after_idx = cur_key;
   s.queued_shuffle = ShuffleOnLocked(s);
   const MusicChoice next = PickNextLocked(s, +1);
   s.queued_next_idx = (next.valid && next.is_custom) ? next.idx : -1;

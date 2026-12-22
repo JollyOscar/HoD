@@ -2685,6 +2685,9 @@ def jukebox_sync_check(logs: dict[str, str], args: argparse.Namespace) -> list[t
         res.append((hs.get("hod_auto", {}).get("src") == "builtin" and title(host, "hod_auto") != title(host, "src_hod"),
                     f"{host} hod_auto: {title(host, 'src_hod')} -> {title(host, 'hod_auto')} "
                     f"(the HoD song moved on by itself after 8 s)"))
+        res.append((hs.get("hod_auto", {}).get("next_hod", "-1") not in ("-1", ""),
+                    f"{host} hod_auto: next_hod={hs.get('hod_auto', {}).get('next_hod')} (the next song is queued "
+                    f"while a HoD song plays)"))
         res.append((title(host, "both_prev") == "Bot_Tone_D",
                     f"{host} both_prev: plays {title(host, 'both_prev')}, want Bot_Tone_D (Both: Prev from the first "
                     f"HoD song goes back to the last custom song)"))
