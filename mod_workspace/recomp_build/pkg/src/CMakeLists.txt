@@ -41,12 +41,14 @@ set(HARMONYRECOMP_SOURCES
     src/enemy_speed.cpp
     src/randomizer.cpp
     src/custom_gear_gfx.cpp
+    src/sorin_slot.cpp
     src/mastery_growth.cpp
     src/sorin_gear.cpp
     src/mod_extras.cpp
     src/run_stats.cpp
     src/ui_layout.cpp
     src/testbot.cpp
+    src/sorin_moves.cpp
     third_party/stb_vorbis.c
     src/netplay/gamesock.cpp
     src/netplay/hooks.cpp

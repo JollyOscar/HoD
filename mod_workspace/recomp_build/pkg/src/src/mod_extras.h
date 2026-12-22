@@ -108,6 +108,7 @@ void WarpToBossHotkey();
 void TestAdjustHp(float delta);
 // dev: tick/untick an item (catalog type, id) on the wishlist and save mod_extras.toml; returns the list size.
 size_t TestSetWish(int item_type, int item_id, bool on);
+void TestRoster(int select_id);  // dev: log the game's roster; select_id > 0 also picks that character
 void TestPaletteScan(int char_id);  // dev: log where guest memory holds that character's palettes
 void TestRequestWarp(float x, float y, const std::string& label);
 bool TestBossWarp(int chapter, bool outside_door, float sink_px = 0.0f);
@@ -124,6 +125,8 @@ int TestOwnedCount(uint32_t global_item_id);
 // when gold >= 0, set gold to it).
 // Returns the done counter before the run; TestSellDoneSeq() moves past it when finished.
 uint32_t TestSellExtras(int keep, bool seed, int64_t gold = -1);
+// Adds `count` of global item ids first..last to the save on the next preparations-screen frame.
+void TestGiveItems(uint32_t first_gid, uint32_t last_gid, int count);
 uint32_t TestSellDoneSeq();
 // True while a Make preparations screen (Single Player prep, co-op lobby) is up.
 bool TestSellMenuOpen();

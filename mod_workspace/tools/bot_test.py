@@ -56,6 +56,7 @@ Script steps (TOML [[step]] tables, `do = "<action>"`), see src/testbot.cpp:
   warp_boss_chest [dx dy state timeout_ms]     warp to the boss chest once it settled (state>=5)
   hp delta [until=dead tries=10] | tier n | return_lobby | restart_stage | follow path
   open_boss_chest [dx tries=6]                 warp onto the settled boss chest + RT, retried until results
+  give gid [last count=1]                      add global item ids gid..last on the next prep screen
   sell_extras [keep=2 seed=true gold]          Sell Extras (F12 on a prep screen): runs on the next
                                                Single Player prep / lobby frame (seed: first give 9 of a few items, gold:
                                                then set gold to this)
@@ -73,6 +74,7 @@ Script steps (TOML [[step]] tables, `do = "<action>"`), see src/testbot.cpp:
   wish type id [on=true]                       tick/untick a wishlist item (saves mod_extras.toml)
   dump_enemies [label name len follow]         log enemy objects as hex (RE probe)
   enemy_clock [op=start|stop label]            measure the dt the update loop gives enemies vs everything else
+  sorin [act_as focus label]                   Sorin's moves: give them to this bot, set focus, log counters
   probe op=start|stop [label]                  balance harness: record every attack the player makes, then log it
   set_char char | set_equip char slot gid      bot's own save, in memory: character for the next stage / one gear slot
   set_mastery char category first [count level]  bot's own save: own these use-levelled skills at that level
@@ -139,7 +141,7 @@ def mod_root() -> Path:
 
 
 ROOT = mod_root()
-SANDBOX = ROOT / "sandbox"
+SANDBOX = Path(os.environ.get("HOD_BOT_SANDBOX") or ROOT / "sandbox")  # e.g. a worktree's private one
 BOTS = ROOT / "bots"            # set per room by use_room()
 ROOM = ""
 STABLE_GAME = (ROOT / "game").resolve()
@@ -509,7 +511,7 @@ def replace_palette_tables(text: str, tables: str) -> str:
 
 def prepare_bot(bot: Bot, exe: Path, mod_settings: dict, extras_settings: dict,
                 server_port: int = SERVER_PORT, lobby_port_base: int = LOBBY_PORT_BASE,
-                palette_tables: str | None = None) -> None:
+                palette_tables: str | None = None, keep_save: bool = False) -> None:
     src_game, src_ud = SANDBOX / "game", SANDBOX / "user_data"
     must_be_bot_path(bot.dir).mkdir(parents=True, exist_ok=True)
     bot.game.mkdir(exist_ok=True)
@@ -531,9 +533,22 @@ def prepare_bot(bot: Bot, exe: Path, mod_settings: dict, extras_settings: dict,
         if item.name in ("cache", "jukebox_cache", "logs"):
             continue
         dst = ud / item.name
+        # --keep-save: go on with what this bot saved in its last run (never the sandbox's own saves)
+        if keep_save and dst.exists() and item.name != "0000000000000000" and \
+                re.fullmatch(r"[0-9A-F]{16}", item.name):
+            continue
         if item.name == "0000000000000000":
             if not dst.exists():
                 shutil.copytree(item, dst)
+                continue
+            # the mod's data build rewrites some DLC tables: refresh what differs from the sandbox
+            for f in (*item.rglob("*.dat"), *item.rglob("*.txrc")):
+                d = dst / f.relative_to(item)
+                a = f.stat()
+                b = d.stat() if d.exists() else None
+                if b is None or b.st_size != a.st_size or b.st_mtime != a.st_mtime:
+                    d.parent.mkdir(parents=True, exist_ok=True)
+                    shutil.copy2(f, d)
             continue
         if dst.is_dir():
             shutil.rmtree(must_be_bot_path(dst))
@@ -567,8 +582,8 @@ def prepare_bot(bot: Bot, exe: Path, mod_settings: dict, extras_settings: dict,
         "netplay_peers": "",
         "netplay_ip": "",
         "fullscreen": False,
-        "window_width": 800,
-        "window_height": 450,
+        "window_width": int(os.environ.get("HOD_BOT_WINDOW", "800x450").split("x")[0]),
+        "window_height": int(os.environ.get("HOD_BOT_WINDOW", "800x450").split("x")[1]),
         "resolution_scale": 1,
         "vsync_rate": 60,
         "check_for_updates": False,
@@ -2745,6 +2760,218 @@ def jukebox_sync_check(logs: dict[str, str], args: argparse.Namespace) -> list[t
     return res
 
 
+# (label, x offset from the boss, buttons, counter the move must raise, sorin effect number a friend sees)
+SORIN_MOVES = [
+    ("tap", -70, [{"do": "press", "button": "X", "ms": 200}], None, None),
+    ("early", -70, [{"do": "hold", "button": "X"}, {"do": "sorin", "charge": 0.2}, {"do": "release", "button": "X"}], None, None),
+    ("perfect", -110, [{"do": "hold", "button": "X"}, {"do": "sorin", "charge": 0.56}, {"do": "release", "button": "X"}], "perfect", 1),
+    ("late", -110, [{"do": "hold", "button": "X"}, {"do": "sorin", "charge": 1.0}, {"do": "release", "button": "X"}], "draws", 0),
+    ("far", -110, [{"do": "press", "button": "Y", "ms": 200}], "far", 2),
+    ("dash", -110, [{"do": "press", "button": "B", "ms": 200}], "dash", 3),
+    ("blades", -80, [{"do": "press", "button": "Up+Y", "ms": 200}, {"do": "wait", "ms": 5200}], "blades", 4),
+    ("awaken", -110, [{"do": "sorin", "focus": 5}, {"do": "wait", "ms": 100},
+                      {"do": "press", "button": "Up+B", "ms": 200}, {"do": "wait", "ms": 600}], "awakened", 5),
+    ("awake_draw", -110, [{"do": "hold", "button": "X"}, {"do": "sorin", "charge": 0.4}, {"do": "release", "button": "X"}], "perfect", 1),
+]
+
+
+def sorin_moves_steps(i: int, role: str, args: argparse.Namespace) -> list[dict]:
+    """The host gets Sorin's moves (whoever it plays) and uses each one on the Ch1 boss; the
+    damage meter and the move counters are logged around every move. The guest only watches."""
+    steps = into_room(role, args.bots)
+    if args.sorin == "all" or (role == "host" and args.sorin == "host"):
+        at = len(BOOT)
+        steps[at:at] = [{"do": "roster", "select": 12}, {"do": "wait", "ms": 1500}, {"do": "roster"}]
+    if role == "host":
+        steps += [{"do": "wait", "ms": 2000}, {"do": "launch", "chapter": 1, "hard": False}]
+    steps += [{"do": "wait_for", "state": "in_stage", "timeout_ms": 180000},
+              {"do": "wait_for", "state": "player", "timeout_ms": 60000},
+              {"do": "track_enemy", "name": BOSS_CODE[1]},
+              {"do": "wait", "ms": 4000},
+              {"do": "sync", "name": "start", "timeout_ms": 120000}]
+    if role == "host":
+        steps += [{"do": "sorin", "act_as": args.sorin == "none", "label": "on"},
+                  {"do": "warp_boss", "chapter": 1}, {"do": "wait", "ms": 5000},
+                  {"do": "fight_boss", "timeout_ms": 60000},
+                  {"do": "wait", "ms": 1500}]
+        for label, dx, acts, _, _ in SORIN_MOVES:
+            steps += [{"do": "warp_enemy", "dx": dx, "dy": -20},
+                      {"do": "wait", "ms": 500},
+                      {"do": "press", "button": "Right", "ms": 50},
+                      {"do": "wait", "ms": 200},
+                      {"do": "sorin", "label": "pre_" + label},
+                      {"do": "meter", "label": "pre_" + label}]
+            steps += acts
+            steps += [{"do": "wait", "ms": 2200},  # crowded test PCs run the game slower than real time
+                      {"do": "meter", "label": "post_" + label},
+                      {"do": "sorin", "label": "post_" + label}]
+    steps += [{"do": "sync", "name": "end", "timeout_ms": 240000}, {"do": "state"}]
+    return steps
+
+
+SORIN_LINE = re.compile(r"\[test\] sorin (\w+): (.*)")
+SORIN_METER = re.compile(r"\[test\] meter (\w+): (.*)")
+
+
+def sorin_moves_check(logs: dict[str, str], args: argparse.Namespace) -> list[tuple[bool, str]]:
+    out = []
+    host = next(iter(logs))
+    lines = dict(SORIN_LINE.findall(logs[host]))
+    meters = {}
+    for label, text in SORIN_METER.findall(logs[host]):
+        own = [m for m in METER_ROW.finditer(text) if m.group(2)]
+        if own:
+            meters[label] = (int(own[0].group(4)), int(own[0].group(6)))
+    for label, _, _, counter, effect in SORIN_MOVES:
+        text = lines.get("post_" + label, "")
+        atk = re.search(r"atk ([\d.]+)", text)
+        before, after = meters.get("pre_" + label), meters.get("post_" + label)
+        dealt = (after[0] - before[0], after[1] - before[1]) if before and after else None
+        info = (f"{label}: damage {dealt[0]} in {dealt[1]} hit(s)" if dealt else f"{label}: no meter lines")
+        info += f", ATK {atk.group(1)}" if atk else ""
+        if counter:
+            n = re.search(rf"\b{counter} (\d+)", text)
+            out.append((bool(n) and int(n.group(1)) == 1, f"{host}: {label} used once ({text[:110]})"))
+        else:
+            n = re.search(r"draws (\d+) perfect (\d+)", text)
+            out.append((bool(n) and n.groups() == ("0", "0"), f"{host}: {label} is only the game's swing"))
+        if label != "awaken":
+            out.append((bool(dealt) and dealt[0] > 0, f"{host}: {info}"))
+        for name, other in logs.items():
+            if name != host and effect is not None:
+                out.append((f"[test] sorin effect {effect} received" in other,
+                            f"{name}: saw effect {effect} ({label})"))
+    return out
+
+
+def sorin_steps(i: int, role: str, args: argparse.Namespace) -> list[dict]:
+    """Every --sorin bot picks character 12 at the main menu, then the room plays Ch1."""
+    pick = args.sorin == "all" or (role == "host" and args.sorin == "host")
+    steps = into_room(role, args.bots or 2)
+    at = len(BOOT)
+    steps[at:at] = [{"do": "roster", "select": 12 if pick else 0}, {"do": "wait", "ms": 1500},
+                    {"do": "roster"}]
+    if role == "host":
+        steps += [{"do": "launch", "chapter": 1}]
+    steps += [{"do": "wait_for", "state": "in_stage", "timeout_ms": 180000},
+              {"do": "wait_for", "state": "player", "timeout_ms": 60000},
+              {"do": "wait", "ms": 4000}, {"do": "state"},
+              {"do": "press", "button": "RS", "gap_ms": 1500},      # camera zoom, for screenshots
+              {"do": "hold", "button": "Right"}, {"do": "wait", "ms": 1200},
+              {"do": "release", "button": "Right"},
+              {"do": "press", "button": "X", "count": 4, "gap_ms": 500},
+              {"do": "press", "button": "A", "gap_ms": 900},
+              {"do": "press", "button": "Y", "count": 2, "gap_ms": 900},
+              {"do": "press", "button": "B", "gap_ms": 900},
+              {"do": "hold", "button": "Down"}, {"do": "wait", "ms": 1200},
+              {"do": "release", "button": "Down"},
+              {"do": "hold", "button": "Left"}, {"do": "wait", "ms": 1200},
+              {"do": "release", "button": "Left"},
+              {"do": "wait", "ms": 8000}, {"do": "state"},
+              {"do": "log", "text": "sorin done"},
+              {"do": "sync", "name": "sorin_done", "timeout_ms": 120000},
+              # clear the stage: the game writes the save on the way back
+              {"do": "kill_boss"},
+              {"do": "warp_boss_chest", "dx": -10 if role == "host" else 10, "dy": -24},
+              {"do": "sync", "name": "chest"},
+              {"do": "open_boss_chest", "dx": -10 if role == "host" else 10, "tries": 6},
+              {"do": "wait_for", "state": "results", "timeout_ms": 30000, "required": False},
+              {"do": "wait", "ms": 6000},
+              {"do": "press", "button": "A", "count": 6, "gap_ms": 1500},
+              {"do": "wait", "ms": 6000}, {"do": "state"},
+              {"do": "sync", "name": "end", "timeout_ms": 60000}]
+    return steps
+
+
+def sorin_check(logs: dict[str, str], args: argparse.Namespace) -> list[tuple[bool, str]]:
+    out = []
+    for bot, text in logs.items():
+        out.append(("id 12 module" in text, f"{bot}: roster has character 12"))
+        out.append(("ID 12" in text and "[sorin] character object" in text,
+                    f"{bot}: created Sorin's character object"))
+        out.append(("-> data/opd/player/sorin/p_sorin.opd" in text, f"{bot}: drawn with his own sprites"))
+        out.append(("sorin done" in text, f"{bot}: still running after moving and attacking"))
+    return out
+
+
+# Ch1 chests whose list the sorin_gear scenario compares with the chest model.
+SORIN_CHESTS = (("brown", 0), ("brown", 1), ("purple", 0), ("purple", 1))
+
+
+def sorin_gear_steps(i: int, role: str, args: argparse.Namespace) -> list[dict]:
+    """The host plays Sorin, the guest Alucard; both open the same Ch1 chests."""
+    hard, tier = DIFFICULTY[args.difficulty]
+    steps = into_room(role, args.bots or 2)
+    at = len(BOOT)
+    steps[at:at] = [{"do": "roster", "select": 12 if role == "host" else 2},
+                    {"do": "wait", "ms": 1500}]
+    if role == "host":
+        if tier:
+            steps += [{"do": "tier", "tier": tier}, {"do": "wait", "ms": 4000}]
+        steps += [{"do": "wait", "ms": 2000}, {"do": "launch", "chapter": 1, "hard": hard}]
+    steps += [{"do": "wait_for", "state": "in_stage", "timeout_ms": 180000},
+              {"do": "wait_for", "state": "player", "timeout_ms": 60000},
+              {"do": "wait", "ms": 5000}]
+    dx = -10 if role == "host" else 10
+    for k, (kind, index) in enumerate(SORIN_CHESTS):
+        cx, cy = chapter_chests(1, hard, kind)[index]
+        steps += [{"do": "warp", "x": cx + dx, "y": cy - 24, "label": f"{kind} chest {k + 1}"},
+                  {"do": "wait", "ms": 2500},
+                  {"do": "sync", "name": f"chest{k + 1}"},
+                  {"do": "mark", "name": f"chest{k + 1}_press"},
+                  {"do": "press", "button": "RT", "ms": 150, "gap_ms": 100},
+                  {"do": "wait", "ms": 4500}]
+    k = len(SORIN_CHESTS) + 1
+    steps += [{"do": "warp", "x": cx + dx, "y": cy - 24, "label": "clear of the boss"},
+              {"do": "kill_boss"}, {"do": "warp_boss_chest", "dx": dx, "dy": -24},
+              {"do": "sync", "name": f"chest{k}"}, {"do": "mark", "name": f"chest{k}_press"},
+              {"do": "open_boss_chest", "dx": dx, "tries": 6},
+              {"do": "wait_for", "state": "results", "timeout_ms": 30000, "required": False},
+              {"do": "wait", "ms": 5000}, {"do": "state"},
+              {"do": "sync", "name": "end", "timeout_ms": 60000}]
+    return steps
+
+
+def sorin_gear_check(logs: dict[str, str], args: argparse.Namespace) -> list[tuple[bool, str]]:
+    """Every chest list the game built = the one tools/chest_model.py predicts for that bot's
+    character (12 for the host), so the sub_823C98B0 hook and the data build agree."""
+    from chest_model import ItemModel
+    from patchers import sorin_gear as S
+    from patchers.drops import classify_chest
+    from patchers.ssd_editor import SsdFile
+
+    data = SANDBOX / "game" / "assets" / "data"
+    model = ItemModel.from_install(data, next((SANDBOX / "user_data").glob("*/58410A7A/00000002")))
+    suffix = {"normal": "", "hard": "_hard", "hardplus": "_hardplus", "legend": "_legend"}[args.difficulty]
+    stem = "stage00_00_set" + ("" if args.difficulty == "normal" else "_hard")
+    ssd = SsdFile.load(data / "stage" / f"stage00_00_set{suffix}.dat")
+    boss = ssd.boss_chest(stem)
+    chests = [[c for c in ssd.chests() if classify_chest(stem, c, boss) == kind][index]
+              for kind, index in SORIN_CHESTS] + [boss]
+    out = []
+    for n, (bot, text) in enumerate(logs.items()):
+        cid = 12 if n == 0 else 2
+        out.append((f"selected character {cid} " in text, f"{bot}: plays character {cid}"))
+        rolls = roll_entries_after_presses(text)
+        checked = 0
+        for k, chest in enumerate(chests):
+            name = f"{SORIN_CHESTS[k][0]} chest {SORIN_CHESTS[k][1]}" if k < len(SORIN_CHESTS) else "boss chest"
+            got = {tuple(map(int, e.split(" ", 1)[0].split(":"))) for e in (rolls[k] if k < len(rolls) else set())}
+            if not got:
+                out.append((name != "boss chest", f"{bot}: {name} gave no roll (mimic or not reached)"))
+                continue
+            _, _, pa, pb = chest.get_chest_header()
+            want = set(model.roll(chest.get_chest_drops(), pa, pb, cid))
+            checked += 1
+            mine = len(got & S.item_keys())
+            out.append((got == want, f"{bot}: {name} lists {len(got)} items for character {cid}, "
+                                     f"{mine} of them Sorin's; model {len(want)}"
+                                     + (f"; only in game {sorted(got - want)}, only in model "
+                                        f"{sorted(want - got)}" if got != want else "")))
+        out.append((checked >= 3, f"{bot}: {checked} chest lists compared; want 3+"))
+    return out
+
+
 # ---- Balance harness -------------------------------------------------------------------
 
 BALANCE_CHARS = {1: "Soma", 2: "Alucard", 3: "Jonathan", 4: "Julius", 5: "Richter", 6: "Shanoa",
@@ -3018,6 +3245,22 @@ def mastery_growth_check(logs: dict[str, str], args: argparse.Namespace) -> list
 
 
 SCENARIOS = {
+    "sorin_moves": Scenario(
+        "sorin_moves", "the host plays Sorin and uses each of his skills on the Ch1 boss (--sorin none: "
+                       "no Sorin slot needed, its character gets his moves); checks damage dealt, "
+                       "counters and that the guest receives the effects",
+        2, sorin_moves_steps, sorin_moves_check,
+        mod_settings={"god_mode": True, "selected_tier": 0, "free_play_unlock_all": True}),
+    "sorin_gear": Scenario(
+        "sorin_gear", "the host plays Sorin, the guest Alucard: every Ch1 brown / purple / boss chest list "
+                      "the game builds is the one the data build predicts (--difficulty)",
+        2, sorin_gear_steps, sorin_gear_check,
+        mod_settings={"god_mode": True, "selected_tier": 0, "free_play_unlock_all": True}),
+    "sorin": Scenario(
+        "sorin", "character 12 (Sorin) in a co-op room: the host picks him (--sorin all: everyone), "
+                 "every bot loads him in Ch1, moves, attacks and stays connected",
+        2, sorin_steps, sorin_check,
+        mod_settings={"god_mode": True, "selected_tier": 0, "free_play_unlock_all": True}),
     "mastery_growth": Scenario(
         "mastery_growth", "1 solo bot plays Julius, Shanoa, Maria, Jonathan, Richter and Simon with every skill at level 9: the "
                           "extra skills raise the weapon's maximum attack, and each one that does damage gains XP on the Ch1 boss",
@@ -3328,7 +3571,8 @@ def run_admitted(args: argparse.Namespace, scen: "Scenario", n: int, exe: Path, 
     for b in bots:
         settings = {**mod_settings, **scen.host_mod_settings} if b.role == "host" else mod_settings
         prepare_bot(b, exe, settings, extras_settings, server_port, lobby_base,
-                    scen.palettes(b.role, args) if scen.palettes else None)
+                    scen.palettes(b.role, args) if scen.palettes else None,
+                    keep_save=getattr(args, "keep_save", False))
         if scen.prepare:
             scen.prepare(b, args)
     if claim:
@@ -3493,6 +3737,10 @@ def main() -> int:
                        metavar="100..500",
                        help="Co-op Chest Dupe window for chest scenarios (10 ms steps, default 500)")
         p.add_argument("--rush-chapter", type=int, default=1)
+        p.add_argument("--sorin", choices=("host", "all", "none"), default="host",
+                       help="sorin: who picks character 12 (none: whatever the save holds)")
+        p.add_argument("--keep-save", action="store_true",
+                       help="bots keep the profile and save of their last run instead of a fresh sandbox copy")
         p.add_argument("--pal-slot", type=int, choices=range(-1, 8), default=-1,
                        help="palette_sync: pin the guests' green palette to this outfit colour (0..7, -1 = worn)")
         p.add_argument("--pal-skin", choices=["", "yuki"], default="",

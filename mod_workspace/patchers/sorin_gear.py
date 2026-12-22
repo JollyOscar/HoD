@@ -58,6 +58,7 @@ WEAPON_GID = 51   # global item id = base + id
 GUARD_GID = 551
 
 GFX_OFF = 80            # weapon record: 16 per-character graphic slots x 4 bytes
+GFX_FIRST = 0xB0         # his swords' own picture files p_wpb0..b9.opd (tools/build_sorin_swords.py)
 GFX_SOURCE_SLOT = 0     # Soma's slot: the base records are katanas he can hold
 
 # ---- the character record (patchers/sorin.py writes it into player_default.def) ---------------
@@ -223,7 +224,7 @@ def _pool_fields(spec: dict) -> Tuple[int, int]:
     return (99, 0) if pool is None else (pool, 1)
 
 
-def build_weapon(base_rec: bytes, spec: dict, tx_idx: int) -> bytes:
+def build_weapon(base_rec: bytes, spec: dict, tx_idx: int, gfx: int) -> bytes:
     rec = bytearray(base_rec)
     assert len(rec) == 150
     struct.pack_into(">hH", rec, 0, *_pool_fields(spec))
@@ -237,7 +238,7 @@ def build_weapon(base_rec: bytes, spec: dict, tx_idx: int) -> bytes:
     struct.pack_into(">II", rec, 56, tx_idx, tx_idx)
     struct.pack_into(">3H", rec, 66, 0, 0, 0)   # no command special: his skills are the mod's own
     src = GFX_OFF + 4 * GFX_SOURCE_SLOT
-    rec[GFX_OFF + 4 * (SORIN_ID - 1): GFX_OFF + 4 * SORIN_ID] = rec[src: src + 4]
+    rec[GFX_OFF + 4 * (SORIN_ID - 1): GFX_OFF + 4 * SORIN_ID] = rec[src: src + 3] + bytes([gfx])
     struct.pack_into(">H", rec, 144, spec["rarity"])
     struct.pack_into(">H", rec, 148, 0)
     return bytes(rec)
@@ -303,7 +304,7 @@ def apply_tables(vb_root: Path, user_dlc: Path, cfg: dict) -> dict:
     p16, p07 = user_dlc / DLC16_HASH, user_dlc / DLC07_HASH
     w0 = _append_text(p16, "16", (0, 1), SORIN_WEAPONS, (FULL_NAME, BIO, SHORT_NAME))
     _append(p16 / "data" / "item" / "weaponset_dlc16.dat", b"WEPN", 150, FIRST_WEAPON,
-            (build_weapon(weps[s["base_id"]], s, w0 + n) for n, s in enumerate(SORIN_WEAPONS)))
+            (build_weapon(weps[s["base_id"]], s, w0 + n, GFX_FIRST + n) for n, s in enumerate(SORIN_WEAPONS)))
     g0 = _append_text(p07, "07", (2, 3), SORIN_GUARDS)
     _append(p07 / "data" / "item" / "guardset_dlc07.dat", b"GURD", 78, FIRST_GUARD,
             (build_guard(grds[s["base_id"]], s, g0 + n) for n, s in enumerate(SORIN_GUARDS)))

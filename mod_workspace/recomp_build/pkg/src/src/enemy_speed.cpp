@@ -32,6 +32,7 @@
 #include "boss_hud.h"
 #include "endless.h"
 #include "party_scale.h"
+#include "sorin_moves.h"
 #include "mod_tiers.h"
 
 namespace {
@@ -378,6 +379,7 @@ REX_HOOK_RAW(sub_825BEF78) {
   bool scan = false;
   if (g_scan_armed.load(std::memory_order_relaxed) > 0) scan = g_scan_armed.fetch_sub(1) > 0;
   const bool boss_hp = harmony::boss_hud::Wanted();
+  const bool sorin_aim = harmony::sorin_moves::WantsEnemies();
   const bool dump = g_dump_armed.load(std::memory_order_relaxed) > 0 && g_dump_armed.exchange(0) > 0;
   const int dump_seq = g_dump_seq.load(std::memory_order_relaxed);
   ctx.r12.u64 = ctx.lr;
@@ -451,6 +453,9 @@ loc_825BF008:
       if (name && harmony::party_scale::IsBoss(*name)) extra = party_boss;
     }
     harmony::endless::OnEnemyUpdate(base, ctx.r3.u32, extra);
+  }
+  if (sorin_aim && IsEnemy(base, ctx.r3.u32, ctx.r11.u32)) {
+    harmony::sorin_moves::OnEnemyUpdate(ctx.r3.u32);
   }
   if (boss_hp && IsEnemy(base, ctx.r3.u32, ctx.r11.u32)) {
     if (const std::string* name = CachedEnemyName(base, ctx.r3.u32)) {

@@ -33,6 +33,7 @@
 #include "run_stats.h"
 #include "map_ping.h"
 #include "teammates.h"
+#include "sorin_moves.h"
 #include "jukebox.h"
 #include "game_dialog_nav.h"
 #include "pity.h"
@@ -511,6 +512,13 @@ bool RunStep(size_t index, const Step& step) {
     TEST_LOG("sell_extras keep={} seed={} done t={}", keep, seed, WallMs());
     return true;
   }
+  if (act == "give") {
+    // Global item ids (weapon 51 + id, armour 551 + id); added on the next preparations screen.
+    const auto gid = static_cast<uint32_t>(ArgNum(a, "gid", 0));
+    const auto last = static_cast<uint32_t>(ArgNum(a, "last", gid));
+    if (gid) harmony::extras::TestGiveItems(gid, last, static_cast<int>(ArgNum(a, "count", 1)));
+    return true;
+  }
   if (act == "expect_pos") {
     float x = 0.0f, y = 0.0f;
     if (!harmony::extras::TestLocalPlayerPos(&x, &y)) {
@@ -537,6 +545,10 @@ bool RunStep(size_t index, const Step& step) {
     TEST_LOG("scan armed");
     return SleepMs(200);
   }
+  if (act == "roster") {
+    harmony::extras::TestRoster(static_cast<int>(ArgNum(a, "select", 0.0)));
+    return SleepMs(500);
+  }
   if (act == "palette_scan") {
     harmony::extras::TestPaletteScan(static_cast<int>(ArgNum(a, "char", 1.0)));
     return true;
@@ -558,6 +570,22 @@ bool RunStep(size_t index, const Step& step) {
                                       Arg<bool>(a, "follow", false));
     TEST_LOG("dump_enemies armed {} t={}", Arg<std::string>(a, "label", ""), WallMs());
     return SleepMs(300);
+  }
+  if (act == "sorin") {
+    // Sorin's moves: act_as = true gives them to the local character, focus = N sets the meter;
+    // logs what happened since the last call.
+    if (a.contains("act_as")) harmony::sorin_moves::TestActAs(Arg<bool>(a, "act_as", false));
+    if (a.contains("focus")) harmony::sorin_moves::TestSetFocus(static_cast<int>(ArgNum(a, "focus", 0)));
+    if (a.contains("charge")) {  // wait until the held quickdraw reaches N seconds of game time
+      const float want = static_cast<float>(ArgNum(a, "charge", 0.5));
+      for (int i = 0; i < 1000 && harmony::sorin_moves::TestCharge() < want; ++i) {
+        if (!SleepMs(5)) return false;
+      }
+      TEST_LOG("sorin charge {:.2f} of {:.2f}", harmony::sorin_moves::TestCharge(), want);
+      return true;
+    }
+    TEST_LOG("sorin {}: {}", Arg<std::string>(a, "label", ""), harmony::sorin_moves::DescribeForTest());
+    return true;
   }
   if (act == "party_scale") {
     TEST_LOG("party_scale {}: {}", Arg<std::string>(a, "label", ""), harmony::party_scale::DescribeForTest());

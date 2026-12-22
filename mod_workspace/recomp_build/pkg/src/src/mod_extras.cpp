@@ -72,6 +72,7 @@
 #include "level_up.h"
 #include "map_ping.h"
 #include "teammates.h"
+#include "sorin_moves.h"
 #include "run_stats.h"
 #include "stage_flow.h"
 #include "testbot.h"
@@ -139,7 +140,7 @@ constexpr std::array<uint32_t, 17> kFallbackBounds = {
     2061u, 2161u, 2211u, 2221u, 2321u, 7321u, 8321u, 8331u,
 };
 
-constexpr int kCharCount = 11;
+constexpr int kCharCount = 12;  // 12 = the mod's own character (sorin_slot.cpp)
 constexpr const char* kCharNames[kCharCount + 1] = {
     "Unknown",
     "Soma Cruz",        // 1
@@ -153,7 +154,12 @@ constexpr const char* kCharNames[kCharCount + 1] = {
     "Maria Renard",     // 9
     "Simon Belmont",    // 10
     "Getsu Fuma",       // 11
+    "Sorin Valcrest",   // 12
 };
+
+// The roster the game built at boot: a vector of 808-byte records, sorted by ID.
+constexpr uint32_t kRosterPtrAddr = 0x8291D968u;
+constexpr uint32_t kRosterStride = 808u;
 
 constexpr const char* kSlotLabels[15] = {
     "Weapon 1 (R)", "Weapon 2 (L)", "Head",       "Body",        "Legs",
@@ -396,6 +402,23 @@ int ReadActiveCharId() {
   if (!p) return 0;
   const int cid = static_cast<int>(*p);
   return (cid >= 1 && cid <= kCharCount) ? cid : 0;
+}
+
+// Characters to list in the F6 menus: the last one (Sorin) only when this install has him.
+int ListedCharCount() {
+  auto* mem = REX_KERNEL_MEMORY();
+  if (!mem) return kCharCount - 1;
+  auto rd = [&](uint32_t addr) {
+    return rex::memory::load_and_swap<uint32_t>(mem->TranslateVirtual<const uint8_t*>(addr));
+  };
+  const uint32_t mgr = rd(kRosterPtrAddr);
+  if (!mgr) return kCharCount - 1;
+  const uint32_t begin = rd(mgr + 4u), end = rd(mgr + 8u);
+  if (!begin || end <= begin || (end - begin) / kRosterStride > 32u) return kCharCount - 1;
+  for (uint32_t rec = begin; rec + kRosterStride <= end; rec += kRosterStride) {
+    if (rd(rec) == static_cast<uint32_t>(kCharCount)) return kCharCount;
+  }
+  return kCharCount - 1;
 }
 
 int ReadCharColorSlot(int char_id) {
@@ -650,7 +673,9 @@ constexpr SkinPreset kSkinPresets[] = {
 
 // Sprite sheet folders under data/opd/player/ (base game or DLC package), by char id.
 constexpr const char* kCsrFolder[] = {"",    "soma",   "aru",  "tpm",   "julius", "ric",
-                                      "syanoa", "tpf", "yoko", "maria", "simon",  "fuma"};
+                                      "syanoa", "tpf", "yoko", "maria", "simon",  "fuma",
+                                      "sorin"};
+static_assert(std::size(kCsrFolder) == kCharCount + 1);
 
 // One sprite sheet (.CSR: 4bpp 128x128 indices after a 560-byte header) for the live preview
 struct SpritePreview {
@@ -842,6 +867,7 @@ struct ExtrasState {
   bool sell_test_seed = false;
   int64_t sell_test_gold = -1;          // >= 0: set gold to this before the test sale
   uint32_t sell_done_seq = 0;
+  std::vector<std::pair<uint32_t, int>> test_give;  // bot test "give": {global item id, count}
 
   // #5 Custom Character Color Palettes (index 1..11)
   std::array<PaletteSpec, kCharCount + 1> palettes;
@@ -1537,6 +1563,7 @@ void EnsureOrigColLoadedLocked(ExtrasState& s, int char_id) {
     case 9: p = find_dlc_col("maria/C_2PLAY.COL"); break;
     case 10: p = find_dlc_col("simon/c_simon.col"); break;
     case 11: p = find_dlc_col("fuma/c_fuma.col"); break;
+    case 12: p = base_opd / "sorin" / "c_sorin.col"; break;
     default: break;
   }
   if (p.empty() || !std::filesystem::exists(p, ec)) return;
@@ -1550,7 +1577,8 @@ void EnsureOrigColLoadedLocked(ExtrasState& s, int char_id) {
   // A standing-pose sprite sheet from the same folder, for the live preview
   static constexpr const char* kPreviewSheets[kCharCount + 1] = {
       "", "f_soma00.csr", "T_ARU_02.CSR", "f_tpm00.csr", "f_juli00.csr", "s0_ri_00.csr",
-      "f_rplay00.csr", "f_tpf00.csr", "f_yoko00.csr", "F_2P_1.CSR", "f_simon00.csr", "f_fuma00.csr"};
+      "f_rplay00.csr", "f_tpf00.csr", "f_yoko00.csr", "F_2P_1.CSR", "f_simon00.csr", "f_fuma00.csr",
+      "f_sorin00.csr"};
   LoadSpritePreview(s.sprites[char_id], p.parent_path(), kPreviewSheets[char_id]);
 }
 
@@ -2096,6 +2124,10 @@ void OnNetPacket(uint32_t from_vip, uint16_t /*from_port*/, const uint8_t* data,
     harmony::teammates::OnNetPacket(from_vip, data, len);
     return;
   }
+  if (type == harmony::sorin_moves::kPktSorin) {
+    harmony::sorin_moves::OnNetPacket(from_vip, data, len);
+    return;
+  }
   if (type == kPktRunStats) {
     harmony::run_stats::OnNetPacket(from_vip, data, len);
     return;
@@ -2599,6 +2631,7 @@ class ExtrasHudDialog final : public rex::ui::ImGuiDialog {
     harmony::boss_hud::Draw(io);
     harmony::damage_meter::Draw(io);
     harmony::endless::Draw(io);
+    harmony::sorin_moves::Draw(io);
     harmony::teammates::Draw(io);
     harmony::map_ping::Draw(io);
     harmony::level_up::Draw(io);
@@ -3926,6 +3959,7 @@ void RunSellExtras(PPCContext& ctx, uint8_t* base, int keep_min, bool test_mode,
 // lobby (sub_824077B8), page 13 co-op guest lobby (sub_82405AD0).
 void OnSellMenuTick(PPCContext& ctx, uint8_t* base, int page) {
   bool do_sell = false, do_scan = false, sell_seed = false;
+  std::vector<std::pair<uint32_t, int>> give;
   int sell_keep = kSellKeepMin;
   int64_t sell_gold = -1;
   {
@@ -3939,6 +3973,7 @@ void OnSellMenuTick(PPCContext& ctx, uint8_t* base, int page) {
       E().sell_armed = false;
     }
     E().menu_tick = now;
+    give.swap(E().test_give);
     if (now - E().sell_plan_at >= std::chrono::milliseconds(500)) E().sell_scan_requested = true;
     do_sell = E().sell_requested;
     do_scan = E().sell_scan_requested;
@@ -3950,6 +3985,10 @@ void OnSellMenuTick(PPCContext& ctx, uint8_t* base, int page) {
       E().sell_test_seed = false;
     }
     E().sell_scan_requested = false;
+  }
+  for (const auto& [gid, count] : give) {
+    GuestAddSaveItem(ctx, base, gid, count);
+    REXLOG_INFO("[test] give gid {} ({}): owned {}", gid, TestDescribeItem(gid), ReadOwnedCountByGid(gid));
   }
   if (do_sell) {
     RunSellExtras(ctx, base, sell_keep, sell_seed, sell_gold);
@@ -4801,7 +4840,7 @@ void LootTab::Draw() {
       if (ImGui::Selectable("Me (the character I'm playing)", E().loot_viewer_char == 0)) {
         E().loot_viewer_char = 0;
       }
-      for (int c = 1; c <= kCharCount; ++c) {
+      for (int c = 1, n = ListedCharCount(); c <= n; ++c) {
         if (ImGui::Selectable(kCharNames[c], E().loot_viewer_char == c)) E().loot_viewer_char = c;
       }
       ImGui::EndCombo();
@@ -4988,7 +5027,7 @@ void BuildsTab::Draw() {
 
     ImGui::SetNextItemWidth(190.0f);
     if (ImGui::BeginCombo("Character##lo_char", kCharNames[E().loadout_ui_char])) {
-      for (int c = 1; c <= kCharCount; ++c) {
+      for (int c = 1, n = ListedCharCount(); c <= n; ++c) {
         const bool sel = (c == E().loadout_ui_char);
         std::string lbl = kCharNames[c];
         if (c == live_cid) lbl += " (Active)";
@@ -5169,7 +5208,7 @@ void BuildsTab::Draw() {
       bool dirty = false;
       ImGui::SetNextItemWidth(190.0f);
       if (ImGui::BeginCombo("Character##pal_char", kCharNames[E().palette_ui_char])) {
-        for (int c = 1; c <= kCharCount; ++c) {
+        for (int c = 1, n = ListedCharCount(); c <= n; ++c) {
           const bool sel = (c == E().palette_ui_char);
           std::string lbl = kCharNames[c];
           if (c == live_cid) lbl += " (Active)";
@@ -6223,6 +6262,46 @@ void MaybeStartImageDump() {
 
 // ---- Dev test driver entry points (testbot.cpp) --------------------------------
 
+// Dev (bot test "roster"): log the roster; select_id > 0 also picks that character.
+void TestRoster(int select_id) {
+  auto* mem = REX_KERNEL_MEMORY();
+  if (!mem) return;
+  auto rd = [&](uint32_t addr) {
+    return rex::memory::load_and_swap<uint32_t>(mem->TranslateVirtual<const uint8_t*>(addr));
+  };
+  const uint32_t mgr = rd(kRosterPtrAddr);
+  if (!mgr) {
+    REXLOG_WARN("[test] roster: not built yet");
+    return;
+  }
+  const uint32_t begin = rd(mgr + 4u), end = rd(mgr + 8u);
+  const uint32_t count = end > begin ? (end - begin) / kRosterStride : 0u;
+  int index = -1;
+  for (uint32_t i = 0; i < count && i < 32u; ++i) {
+    const uint32_t rec = begin + i * kRosterStride;
+    const uint32_t id = rd(rec);
+    if (static_cast<int>(id) == select_id) index = static_cast<int>(i);
+    REXLOG_INFO("[test] roster {}: id {} module '{}' sprite '{}'", i, id,
+                mem->TranslateVirtual<const char*>(rec + 5u),
+                mem->TranslateVirtual<const char*>(rec + 517u));
+  }
+  if (select_id <= 0) return;
+  if (index < 0 || select_id > kCharCount) {
+    REXLOG_WARN("[test] roster: character {} is not in the roster", select_id);
+    return;
+  }
+  // What the select screen stores when a character is confirmed (sub_82411980)
+  auto* sm = mem->TranslateVirtual<uint8_t*>(kSaveManagerAddr);
+  sm[4032] = static_cast<uint8_t>(index);
+  sm[kSaveCharIdOff] = static_cast<uint8_t>(select_id);
+  sm[kSaveColorSlotOff] = 0;
+  sm[17120] = static_cast<uint8_t>(select_id);
+  sm[kSaveCharColorBaseOff + select_id] = 0;
+  std::lock_guard lock(E().mutex);
+  E().pending_validate_char_id = select_id;  // default equipment, on the game's own thread
+  REXLOG_INFO("[test] roster: selected character {} (entry {})", select_id, index);
+}
+
 // Dev probe (bot test "palette_scan"): where else does guest memory hold a character's outfit
 // palettes? Looks for entries 1..8 of slots 0 and 4 in the file's own form and in the usual
 // converted forms (8-bit channels in 4 orders and 3 expansions, 15-bit words BE/LE).
@@ -6459,6 +6538,13 @@ uint32_t TestSellExtras(int keep, bool seed, int64_t gold) {
   E().sell_test_gold = seed ? gold : -1;
   E().sell_requested = true;
   return E().sell_done_seq;
+}
+
+void TestGiveItems(uint32_t first_gid, uint32_t last_gid, int count) {
+  std::lock_guard lock(E().mutex);
+  for (uint32_t gid = first_gid; gid <= last_gid && gid < 8331u; ++gid) {
+    E().test_give.emplace_back(gid, count);
+  }
 }
 
 bool TestSellMenuOpen() {

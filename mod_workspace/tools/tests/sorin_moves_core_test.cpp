@@ -1,0 +1,118 @@
+// Offline test of Sorin's move rules:
+//   g++ -std=c++20 -I mod_workspace/recomp_build/pkg/src/src mod_workspace/tools/tests/sorin_moves_core_test.cpp
+#include <cstdio>
+
+#include "sorin_moves_core.h"
+
+using namespace harmony::sorin;
+static int fails = 0;
+#define CHECK(c) do { if (!(c)) { std::printf("FAIL line %d: %s\n", __LINE__, #c); ++fails; } } while (0)
+
+// Holds for `seconds`, then releases; returns the release result.
+static DrawResult HoldFor(float seconds, float dt, const SwordTraits& t = {}, bool awake = false, int* readies = nullptr) {
+  DrawCharge d;
+  d.Step(true, true, dt, t, awake);
+  for (float s = 0; s + dt * 0.5f < seconds; s += dt) {
+    if (d.Step(false, true, dt, t, awake) == DrawResult::kReady && readies) ++*readies;
+  }
+  return d.Step(false, false, dt, t, awake);
+}
+
+int main() {
+  for (float dt : {1 / 30.0f, 1 / 60.0f, 1 / 144.0f}) {
+    int readies = 0;
+    CHECK(HoldFor(0.10f, dt) == DrawResult::kNone);
+    CHECK(HoldFor(0.50f, dt) == DrawResult::kNone);
+    CHECK(HoldFor(0.64f, dt, {}, false, &readies) == DrawResult::kPerfect);
+    CHECK(readies == 1);
+    CHECK(HoldFor(0.90f, dt) == DrawResult::kNormal);
+    CHECK(HoldFor(0.45f, dt, {}, true) == DrawResult::kPerfect);  // awakened charges faster
+    SwordTraits slow;
+    slow.charge = 1.5f;
+    CHECK(HoldFor(0.64f, dt, slow) == DrawResult::kNone);
+  }
+  // After a draw the next charge starts late, also when the button is held right away.
+  {
+    constexpr float dt = 1.0f / 60.0f;
+    DrawCharge d;
+    const auto draw = [&](float hold) {
+      d.Step(true, true, dt, {}, false);
+      for (float t = 0; t < hold; t += dt) d.Step(false, true, dt, {}, false);
+      return d.Step(false, false, dt, {}, false);
+    };
+    CHECK(draw(0.60f) == DrawResult::kPerfect);
+    CHECK(draw(0.60f) == DrawResult::kNone);     // still recovering: not charged yet
+    CHECK(draw(0.60f) == DrawResult::kPerfect);  // an early release costs no second recovery
+    CHECK(draw(0.60f + kTune.draw_recover) == DrawResult::kPerfect);
+  }
+
+  DrawCharge idle;
+  CHECK(idle.Step(false, true, 0.1f, {}, false) == DrawResult::kNone);  // held without a press: nothing
+  CHECK(!idle.charging);
+
+  Focus f;
+  CHECK(!f.Awaken());
+  for (int i = 0; i < 9; ++i) f.OnPerfect();
+  CHECK(f.pips == kTune.focus_max);
+  f.OnHurt();
+  CHECK(f.pips == kTune.focus_max - 1);
+  CHECK(f.Awaken() && f.awake && f.pips == kTune.focus_max - 1 - kTune.focus_awaken);
+  CHECK(!f.Awaken());
+  f.awake = false;
+  f.pips = 1;
+  f.Step(kTune.focus_hold + 0.1f);
+  CHECK(f.pips == 0);
+  f.Step(100.0f);
+  CHECK(f.pips == 0);
+
+  Focus none;
+  CHECK(MoveDamage(100, 1.5f, {}, none) == 150);
+  CHECK(MoveDamage(0, 1.5f, {}, none) >= 1);
+  CHECK(MoveDamage(NAN, 1.5f, {}, none) >= 1);
+  CHECK(MoveDamage(1e9f, 2.0f, {}, none) == 9999);
+  none.awake = true;
+  CHECK(MoveDamage(100, 1.0f, {}, none) == static_cast<int>(100 * kTune.awake_power + 0.5f));
+
+  CHECK(TargetScore(100, 0, 1) >= 0 && TargetScore(100, 0, -1) < 0);
+  CHECK(TargetScore(kTune.far_range + 1, 0, 1) < 0 && TargetScore(50, kTune.far_rise + 1, 1) < 0);
+  CHECK(TargetScore(100, 0, 1) < TargetScore(300, 0, 1));
+  CHECK(TargetScore(NAN, 0, 1) < 0);
+
+  const Rect l = AheadRect(500, 100, -1, 170, 90), r = AheadRect(500, 100, 1, 170, 90);
+  CHECK(l.x0 == 330 && l.x1 == 500 && r.x0 == 500 && r.x1 == 670 && l.y0 == 55 && l.y1 == 145);
+
+  float x, y;
+  for (int i = 0; i < kBlades; ++i) {
+    BladePos(0, 0, 1.3f, i, &x, &y);
+    CHECK(std::hypot(x, y) <= kTune.blade_radius + 0.01f);
+  }
+
+  Pose pose;
+  pose.Play(109);  // perfect draw, then the sheathing flourish when he stands still
+  for (int i = 0; i < 22; ++i) pose.Step(1 / 60.0f, true);
+  CHECK(pose.id == 110);
+  pose.Play(109);
+  for (int i = 0; i < 22; ++i) pose.Step(1 / 60.0f, false);
+  CHECK(pose.id == 0);
+  pose.Play(105);
+  for (int i = 0; i < 500; ++i) pose.Step(1 / 60.0f, true);
+  CHECK(pose.id == 105 && pose.t < 24.0f);
+  const float t_before = pose.t;
+  pose.Play(105);
+  CHECK(pose.t == t_before);
+  pose.Play(3);  // not one of his
+  CHECK(pose.id == 0);
+  for (const Anim& a : kAnims) CHECK(a.id >= 104 && a.id < kAnimCount && a.ticks > 0);
+
+  View v;
+  v.cam_x = 1000; v.cam_y = 500;
+  v.win_w = 1280; v.win_h = 720;
+  CHECK(std::fabs(v.X(1960) - 640) < 0.01f && std::fabs(v.Y(1040) - 360) < 0.01f);
+  v.win_h = 800;  // letterboxed: 40 px bars
+  CHECK(std::fabs(v.Y(500) - 40) < 0.01f);
+  v.zoom = 0;
+  CHECK(!v.Valid());
+
+  std::printf(fails ? "%d FAILED\n" : "sorin_moves_core: all passed\n", fails);
+  return fails != 0;
+}

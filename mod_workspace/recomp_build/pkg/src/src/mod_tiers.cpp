@@ -58,6 +58,7 @@
 #include "pity_core.h"
 #include "stage_flow.h"
 #include "run_stats.h"
+#include "sorin_moves.h"
 #include "endless.h"
 
 using rex::X_STATUS;
@@ -676,7 +677,7 @@ bool IsSaveDataPath(const std::string& path) {
          lower.compare(lower.size() - kSaveName.size(), kSaveName.size(), kSaveName) == 0;
 }
 
-// Identifies playable character .COL palette files (returns char_id 1..11, or 0 if not a player .COL).
+// Identifies playable character .COL palette files (returns char_id 1..12, or 0 if not a player .COL).
 int IdentifyPlayerColCharId(const std::string& path) {
   const std::string lower = ToLower(path);
   if (lower.size() < 4 || lower.compare(lower.size() - 4, 4, ".col") != 0) return 0;
@@ -699,6 +700,7 @@ int IdentifyPlayerColCharId(const std::string& path) {
   if (ends("c_2play.col")) return 9;    // Maria Renard
   if (ends("c_simon.col")) return 10;   // Simon Belmont
   if (ends("c_fuma.col")) return 11;    // Getsu Fuma
+  if (ends("c_sorin.col")) return 12;   // Sorin Valcrest
   return 0;
 }
 
@@ -3486,6 +3488,7 @@ void SyncYokoDiveKickVtable(rex::memory::Memory* mem, uint32_t player_dll) {
 // inside sub_8244A450 on this thread so sub_8225B9F0 & sub_823D34E0 supply real
 // Dive Kick hurtbox + attack hitbox geometry (p_tpf.opd has 0 boxes on anim 29/30).
 thread_local uint32_t g_cha_dive_hitbox_anim = 0u;
+thread_local bool g_sorin_body_box_only = false;  // Sorin shows one of his own poses
 
 void SyncCharlotteDiveKickVtable(rex::memory::Memory* mem, uint32_t game_player,
                                  uint32_t player_dll) {
@@ -3999,6 +4002,7 @@ REX_HOOK_RAW(sub_8244A250) {
   const uint32_t game_player = ctx.r3.u32;
   const uint32_t anim_id = ctx.r4.u32;
   __imp__sub_8244A250(ctx, base);
+  ctx.r3.u64 = harmony::sorin_moves::PoseAnim(game_player, ctx.r3.u32);  // Sorin's own poses
 
   if (anim_id != 45u && anim_id != 46u && anim_id != 38u && anim_id != 39u) {
     return;
@@ -4073,8 +4077,12 @@ REX_HOOK_RAW(sub_8244A450) {
   }
   const uint32_t prev_dive = g_cha_dive_hitbox_anim;
   g_cha_dive_hitbox_anim = dive_anim;
+  const bool prev_pose = g_sorin_body_box_only;
+  g_sorin_body_box_only = harmony::sorin_moves::OnlyBodyBox(game_player);
   __imp__sub_8244A450(ctx, base);
+  g_sorin_body_box_only = prev_pose;
   g_cha_dive_hitbox_anim = prev_dive;
+  harmony::sorin_moves::AfterHitboxes(ctx, base, game_player);
 }
 
 // sub_8225B9F0(opd_inst, frame_idx) -> GetOpdFrameHitboxCount
@@ -4085,6 +4093,7 @@ REX_HOOK_RAW(sub_8225B9F0) {
     return;
   }
   __imp__sub_8225B9F0(ctx, base);
+  if (g_sorin_body_box_only && (ctx.r3.u32 & 0xFFFFu) > 1u) ctx.r3.u64 = 1u;
 }
 
 // sub_823D34E0(out_rect, opd_inst, frame_idx, box_idx, flip_flags) -> GetOpdHitboxRect
@@ -4157,6 +4166,10 @@ REX_HOOK_RAW(sub_823D34E0) {
 // while still allowing negative-damage healing and Charlotte/Shanoa spell/glyph absorption.
 REX_HOOK_RAW(sub_8244BF10) {
   if (harmony::mod_tiers::EffectiveGodMode() && ctx.f1.f64 >= 0.0) {
+    ctx.r3.u64 = 0u;
+    return;
+  }
+  if (harmony::sorin_moves::OnTakeDamage(ctx.r3.u32, ctx.f1.f64)) {  // his dash passes through
     ctx.r3.u64 = 0u;
     return;
   }
@@ -4304,6 +4317,7 @@ REX_HOOK_RAW(sub_82446AD8) {
     harmony::run_stats::OnLocalPlayerTick(game_player);
     harmony::extras::OnLocalPlayerTick(ctx, base, game_player, player_dll, dt);
   }
+  harmony::sorin_moves::AfterPlayerStep(ctx, base, game_player, player_dll, is_local, dt);
 
   const int tech_mode = harmony::mod_tiers::EffectiveTechFpsMode();
   if (!is_local || !mem || !player_dll || tech_mode <= 0 || !std::isfinite(dt) || dt <= 0.0002f ||
