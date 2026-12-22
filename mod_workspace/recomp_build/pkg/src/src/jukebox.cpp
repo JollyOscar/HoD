@@ -4100,7 +4100,12 @@ void SetMusicSourceLocked(State& s, int src, bool show_toast) {
                 : src == kSrcBuiltin ? PlayMode::kShuffleBuiltin
                                      : PlayMode::kShuffleCombined;
   }
-  s.queued_for_gen = 0;  // pick (and advertise) the next song again
+  // Pick (and advertise) the next song again from the new source; the "same song re-synced"
+  // shortcut in RefreshNextQueueLocked must not keep the old pick.
+  s.queued_for_gen = 0;
+  s.queued_after_idx = -1;
+  s.queued_next_idx = -1;
+  s.queued_next_builtin = -1;
   s.poked_at = SteadyClock::now();
   SaveConfigLocked(s);
   if (show_toast) {

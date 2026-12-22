@@ -2549,12 +2549,12 @@ def jukebox_sync_steps(i: int, role: str, args: argparse.Namespace) -> list[dict
     if not getattr(args, "jb_shuffle", False):
         # Source buttons: HoD + DLC (built-in songs move on after builtin_song_sec = 8 s here),
         # Both (Prev from the first HoD song goes back to the last custom song), Custom again.
-        steps += host_does("source", 1) + host_does("next")
+        steps += host_does("source", 1) + [{"do": "wait", "ms": 500}] * host + host_does("next")
         steps += point("src_hod", 3000)
         steps += point("hod_auto", 9000)
-        steps += host_does("source", 2) + host_does("prev") + host_does("prev")
+        steps += host_does("source", 2) + [{"do": "wait", "ms": 500}] * host + host_does("prev") + host_does("prev")
         steps += point("both_prev", 3000)
-        steps += host_does("source", 0) + host_does("next")
+        steps += host_does("source", 0) + [{"do": "wait", "ms": 500}] * host + host_does("next")
         steps += point("custom_next", 3000)
     steps += [{"do": "sync", "name": "end", "timeout_ms": 60000}]
     return steps
@@ -2685,7 +2685,8 @@ def jukebox_sync_check(logs: dict[str, str], args: argparse.Namespace) -> list[t
         res.append((hs.get("hod_auto", {}).get("src") == "builtin" and title(host, "hod_auto") != title(host, "src_hod"),
                     f"{host} hod_auto: {title(host, 'src_hod')} -> {title(host, 'hod_auto')} "
                     f"(the HoD song moved on by itself after 8 s)"))
-        res.append((hs.get("hod_auto", {}).get("next_hod", "-1") not in ("-1", ""),
+        res.append((hs.get("hod_auto", {}).get("src") == "builtin" and
+                    hs.get("hod_auto", {}).get("next_hod", "-1") not in ("-1", ""),
                     f"{host} hod_auto: next_hod={hs.get('hod_auto', {}).get('next_hod')} (the next song is queued "
                     f"while a HoD song plays)"))
         res.append((title(host, "both_prev") == "Bot_Tone_D",
