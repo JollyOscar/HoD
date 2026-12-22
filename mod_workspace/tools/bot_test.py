@@ -1857,6 +1857,65 @@ def dual_crush_check(logs: dict[str, str], args: argparse.Namespace) -> list[tup
     return results
 
 
+def sorin_crush_steps(i: int, role: str, args: argparse.Namespace) -> list[dict]:
+    """Sorin's own dual crush: --sorin host (with Alucard), all (two Sorins). The first two bots stand next to the
+    boss and press RT three times; a third one (--bots 3) stays away and only watches."""
+    ch, tier = args.chapter, CRUSH_TIER[args.difficulty]
+    steps = into_room(role, args.bots or 2)
+    pick = args.sorin == "all" or (role == "host" and args.sorin == "host")
+    steps[len(BOOT):len(BOOT)] = [{"do": "roster", "select": 12 if pick else 2}, {"do": "wait", "ms": 1500}]
+    if role == "host":
+        if tier >= 1:
+            steps += [{"do": "tier", "tier": tier - 1}, {"do": "wait", "ms": 4000}]
+        steps += [{"do": "launch", "chapter": ch, "hard": tier >= 1}]
+    steps += [{"do": "wait_for", "state": "chapter", "n": ch, "timeout_ms": 360000},
+              {"do": "wait_for", "state": "player", "timeout_ms": 120000},
+              {"do": "track_enemy", "name": BOSS_CODE[ch]},
+              {"do": "wait", "ms": 4000},
+              {"do": "sync", "name": "in", "timeout_ms": 120000},
+              {"do": "warp_boss", "chapter": ch},
+              {"do": "wait", "ms": 3000},
+              {"do": "fight_boss", "timeout_ms": args.fight_ms},
+              {"do": "boss_bar", "label": "before"}]
+    for k in range(3):
+        steps += [{"do": "sync", "name": f"crush{k}", "timeout_ms": 120000}]
+        if i < 2:
+            steps += [{"do": "warp_enemy", "dx": -60 if role == "host" else -48, "dy": -8},
+                      {"do": "wait", "ms": 3500 if role == "host" else 2500},
+                      {"do": "press", "button": "RT", "ms": 150, "gap_ms": 100},
+                      {"do": "wait", "ms": 5000 if role == "host" else 6000}]
+        else:
+            steps += [{"do": "wait", "ms": 8700}]
+        steps += [{"do": "boss_bar", "label": f"crush{k}"}]
+    return steps + [{"do": "sync", "name": "end", "timeout_ms": 120000}, {"do": "state"}]
+
+
+SORIN_CRUSH = re.compile(r"\[test\] sorin crush \S+: characters (\d+) \+ (\d+), power ([\d.]+), .*?cut ([\d.]+), "
+                         r"break ([\d.]+), local in it (true|false)")
+SORIN_CRUSH_END = re.compile(r"\[test\] sorin crush \S+ over: boxes ([\d ]+), HP ([\d.]+) -> ([\d.]+), picture (\w+)")
+
+
+def sorin_crush_check(logs: dict[str, str], args: argparse.Namespace) -> list[tuple[bool, str]]:
+    out = []
+    for n, (name, text) in enumerate(logs.items()):
+        began = SORIN_CRUSH.findall(text)
+        ends = SORIN_CRUSH_END.findall(text)
+        out.append((bool(began), f"{name}: {len(began)} crushes with Sorin seen {began[:1]}"))
+        out.append((bool(ends) and all("0" not in e[0].split() for e in ends),
+                    f"{name}: every cut and the break had a hit box {[e[0] for e in ends]}"))
+        if n < 2:
+            out.append((any(b[5] == "true" for b in began), f"{name}: is one of the pair"))
+            out.append((bool(ends) and all(float(e[2]) >= float(e[1]) for e in ends),
+                        f"{name}: lost no HP during it {[e[1:3] for e in ends]}"))
+            out.append((any(e[3] == "still" for e in ends), f"{name}: the game's own picture broke"))
+        else:
+            out.append((all(b[5] == "false" for b in began) and all(e[3] == "clear" for e in ends),
+                        f"{name}: only watches, the picture never stops"))
+        for m in re.findall(r"\[test\] boss_bar.*", text):
+            out.append((True, f"{name}: info: {m}"))
+    return out
+
+
 def warp_spots_steps(i: int, role: str, args: argparse.Namespace) -> list[dict]:
     """For each chapter in --chapters, the host starts it, then boss-warps the party inside the
     arena and to the spot outside the door (the F3 / Boss Rush warp; guests get it as the host's
@@ -4154,6 +4213,17 @@ SCENARIOS = {
                       "the boss has on the reference difficulty",
         2, dual_crush_steps, dual_crush_check,
         mod_settings={"god_mode": True, "infinite_mana": True, "selected_tier": 0, "free_play_unlock_all": True},
+        extras_settings={"boss_hp_bar": True}),
+    "sorin_crush": Scenario(
+        "sorin_crush", "Sorin's own dual crush (--sorin host: with Alucard, all: two Sorins; --bots 3: the third only "
+                       "watches): hit boxes of all seven beats, broken picture for the pair, clear glass for the rest",
+        2, sorin_crush_steps, sorin_crush_check,
+        mod_settings={"god_mode": True, "infinite_mana": True, "selected_tier": 0, "free_play_unlock_all": True},
+        extras_settings={"boss_hp_bar": True}),
+    "sorin_crush_hurt": Scenario(
+        "sorin_crush_hurt", "the same without God Mode: the pair can't be hurt while their picture stands still",
+        2, sorin_crush_steps, sorin_crush_check,
+        mod_settings={"god_mode": False, "infinite_mana": True, "selected_tier": 0, "free_play_unlock_all": True},
         extras_settings={"boss_hp_bar": True}),
     "jukebox_sync": Scenario(
         "jukebox_sync", "mini music player + Lobby Sync in the lobby: the host plays its own songs, the "

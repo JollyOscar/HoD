@@ -73,6 +73,7 @@
 #include "level_up.h"
 #include "map_ping.h"
 #include "teammates.h"
+#include "sorin_crush.h"
 #include "sorin_moves.h"
 #include "card_icons.h"
 #include "cards.h"
@@ -1798,6 +1799,7 @@ void SaveExtrasConfigLocked(const ExtrasState& s) {
   out << "level_up_sound = " << (harmony::level_up::SoundEnabled() ? "true" : "false") << "\n";
   out << "level_up_what = " << (harmony::level_up::WhatEnabled() ? "true" : "false") << "\n";
   out << "six_star_chime = " << (harmony::card_sound::SixStarEnabled() ? "true" : "false") << "\n";
+  out << "sorin_crush_effect = " << harmony::sorin_crush::ScreenEffect() << "\n";
   out << "level_up_volume = " << harmony::level_up::SoundVolume() << "\n";
   out << "wishlist_online = " << (s.wishlist_online ? "true" : "false") << "\n";
   out << "wishlist_locked_tiers = " << (s.wishlist_locked_tiers ? "true" : "false") << "\n";
@@ -1850,6 +1852,7 @@ void LoadExtrasConfigLocked(ExtrasState& s) {
     if (auto v = tbl["level_up_sound"].value<bool>()) harmony::level_up::SetSoundEnabled(*v);
     if (auto v = tbl["level_up_what"].value<bool>()) harmony::level_up::SetWhatEnabled(*v);
     if (auto v = tbl["six_star_chime"].value<bool>()) harmony::card_sound::SetSixStarEnabled(*v);
+    if (auto v = tbl["sorin_crush_effect"].value<int64_t>()) harmony::sorin_crush::SetScreenEffect(static_cast<int>(std::clamp<int64_t>(*v, 0, 2)));
     if (auto v = tbl["level_up_volume"].value<int64_t>()) harmony::level_up::SetSoundVolume(static_cast<int>(*v));
     if (auto v = tbl["loot_feed_min_rarity"].value<int64_t>()) {
       s.loot_feed_min_rarity = static_cast<int>(std::clamp<int64_t>(*v, 1, 6));
@@ -2685,6 +2688,7 @@ class ExtrasHudDialog final : public rex::ui::ImGuiDialog {
     harmony::damage_meter::Draw(io);
     harmony::endless::Draw(io);
     harmony::sorin_moves::Draw(io);
+    harmony::sorin_crush::Draw(io);
     harmony::teammates::Draw(io);
     harmony::map_ping::Draw(io);
     harmony::level_up::Draw(io);
@@ -6165,6 +6169,17 @@ void DrawHudToggles() {
   ImGui::BeginDisabled(!chime);
   if (ImGui::SmallButton("Test##hud_six_star")) harmony::card_sound::PlaySixStar();
   ImGui::EndDisabled();
+  int shatter = harmony::sorin_crush::ScreenEffect();
+  ImGui::SetNextItemWidth(120.0f);
+  if (ImGui::Combo("Sorin's dual crush on screen##hud", &shatter, "Full\0Light\0Off\0")) {
+    harmony::sorin_crush::SetScreenEffect(shatter);
+    dirty = true;
+  }
+  tip("Full: your screen is cut up, stops for a moment and shatters while you are in the crush yourself.\n"
+      "When two teammates use it you can be hit, so you only see clear glass break.\n"
+      "Light: always the clear glass. Off: only faint cuts. The damage is the same.");
+  ImGui::SameLine();
+  if (ImGui::SmallButton("Test##hud_sorin_crush")) harmony::sorin_crush::Preview();
   if (dirty) SaveExtrasConfigLocked(E());
   lock.unlock();  // stage_flow takes its own lock
 

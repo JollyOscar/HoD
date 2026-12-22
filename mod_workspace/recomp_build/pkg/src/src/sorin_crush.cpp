@@ -1,0 +1,541 @@
+// Sorin's dual crush: see sorin_crush.h; timeline, damage and glass in sorin_crush_core.h.
+//
+// How the game does it (TU2): sub_8244FD40 starts the pair's crush; the object comes from
+// sub_82488880(.., crush id). Id 8 = Aura Blast, vtable 0x821EDF60:
+//   sub_8250A1A8 its sprites and sound, sub_8250A450 sends out the shockwaves (they do the damage),
+//   sub_8250A690 its clock (+368, seconds) and end (state +376: 1 = done spawning, ends at 1.7 s),
+//   sub_824844B8 the step in which objects hand in their hit boxes (shared by many objects).
+// For a pair with Sorin the first two are replaced and the last one adds the boxes of the cuts. The
+// object, its owners (+164 / +168), kind and id stay, so MP, halving between the two, kill credit and
+// crush_scale.cpp work as for every other crush.
+
+#include "generated/default/harmonyrecomp_init.h"
+
+#include "sorin_crush.h"
+
+#include <algorithm>
+#include <atomic>
+#include <chrono>
+#include <cmath>
+#include <condition_variable>
+#include <cstring>
+#include <iterator>
+#include <memory>
+#include <mutex>
+#include <thread>
+#include <vector>
+
+#include <imgui.h>
+
+#include <rex/hook.h>
+#include <rex/logging.h>
+#include <rex/memory/utils.h>
+#include <rex/system/kernel_state.h>
+#include <rex/ui/immediate_drawer.h>
+#include <rex/ui/presenter.h>
+
+#include "sorin_crush_core.h"
+#include "stage_flow.h"
+#include "testbot.h"
+#include "weapon_sound.h"
+
+extern "C" REX_FUNC(__imp__sub_8250A1A8);  // Aura Blast: sprites and sound
+extern "C" REX_FUNC(__imp__sub_8250A450);  // Aura Blast: shockwaves
+extern "C" REX_FUNC(__imp__sub_824844B8);  // hit boxes of an object's sprites
+
+namespace harmony::sorin_crush {
+namespace {
+
+using Clock = std::chrono::steady_clock;
+
+constexpr uint32_t kSorinId = 12u;
+constexpr uint32_t kAuraVtable = 0x821EDF60u, kCrushKind = 9u, kAuraId = 8u;
+// Crush object
+constexpr uint32_t kHandle = 4u, kX = 44u, kY = 48u, kOwner = 164u, kPartner = 168u, kFlags = 176u, kPower = 272u,
+                   kVisible = 328u, kId = 356u, kKind = 360u, kAge = 368u, kState = 376u, kHasSprites = 397u;
+// Player object, and the state in his character object
+constexpr uint32_t kCharId = 2328u, kDll = 2340u, kLocal = 2352u, kDllState = 572u, kStateCrush = 35u;
+constexpr uint32_t kWorldPtr = 0x8291D9F0u;  // *(this)+172: handle table
+constexpr uint32_t kMapPtr = 0x8291D918u, kRectVtable = 0x821E10C0u, kRectType = 1u;
+constexpr uint32_t kSeCut = 45u, kSeHeavy = 172u;
+constexpr uint32_t kAttackId = 0x7000u;
+
+bool Ok(uint32_t p) { return p >= 0x10000u && p < 0xF0000000u; }
+uint8_t* At(uint32_t a) { return REX_KERNEL_MEMORY()->TranslateVirtual<uint8_t*>(a); }
+uint32_t U32(uint32_t a) { return rex::memory::load_and_swap<uint32_t>(At(a)); }
+void PutU32(uint32_t a, uint32_t v) { rex::memory::store_and_swap<uint32_t>(At(a), v); }
+float F32(uint32_t a) { return rex::memory::load_and_swap<float>(At(a)); }
+void PutF32(uint32_t a, float v) { rex::memory::store_and_swap<float>(At(a), v); }
+
+uint32_t ObjectOf(uint32_t handle) {
+  const uint32_t world = U32(kWorldPtr);
+  const uint32_t table = Ok(world) && handle ? U32(world + 172u) : 0u;
+  if (!Ok(table)) return 0u;
+  const uint32_t entry = table + ((handle << 4) & 0xFFFF0u);
+  const uint32_t obj = U32(entry) == handle ? U32(entry + 4u) : 0u;
+  return Ok(obj) ? obj : 0u;
+}
+
+template <typename Fn>
+void Guest(PPCContext& ctx, Fn&& fn) {
+  const PPCContext saved = ctx;
+  fn();
+  ctx = saved;
+}
+
+float Stat(PPCContext& ctx, uint8_t* base, uint32_t player, bool strength) {
+  double v = 0;
+  Guest(ctx, [&] {
+    ctx.r3.u64 = player;
+    strength ? sub_82452658(ctx, base) : sub_824526D0(ctx, base);
+    v = ctx.f1.f64;
+  });
+  return std::isfinite(v) ? static_cast<float>(v) : 0.0f;
+}
+
+// Test bed: his HP, from the character object as run_stats does.
+float Hp(PPCContext& ctx, uint8_t* base, uint32_t player) {
+  const uint32_t dll = U32(player + kDll), vt = Ok(dll) ? U32(dll) : 0u, fn = Ok(vt) ? U32(vt + 660u) : 0u;
+  double v = -1;
+  if (Ok(fn)) {
+    Guest(ctx, [&] {
+      ctx.r3.u64 = dll;
+      REX_CALL_INDIRECT_FUNC(fn);
+      v = ctx.f1.f64;
+    });
+  }
+  return static_cast<float>(v);
+}
+
+void PlaySe(PPCContext& ctx, uint8_t* base, uint32_t se, float x, float y) {
+  Guest(ctx, [&] {
+    ctx.r3.u64 = se;
+    ctx.r4.s64 = static_cast<int32_t>(x);
+    ctx.r5.s64 = static_cast<int32_t>(y);
+    sub_82250AD8(ctx, base);
+  });
+}
+
+// --- game thread --------------------------------------------------------------------------------
+
+struct Crush {
+  uint32_t handle = 0;
+  int beats_heard = 0;
+  int steps[core::kBeats]{};  // how many steps each beat's box was live
+  float avg_int = 0, avg_stat = 0;
+  float hp_first = -1, hp_last = -1;  // test bed: this PC's player during the crush
+  bool here = false, over = false;
+};
+Crush g_crushes[4];  // six players: three pairs at most
+size_t g_next = 0;
+uint32_t g_scratch = 0;
+
+bool IsSorin(uint32_t player) { return player && U32(player + kCharId) == kSorinId; }
+bool HereInCrush(uint32_t player) {
+  if (!player || U32(player + kLocal) != 1u) return false;
+  const uint32_t dll = U32(player + kDll);
+  return Ok(dll) && U32(dll + kDllState) == kStateCrush;
+}
+
+// This object's crush, when it is one of Sorin's. Decided once: a partner may leave half way.
+Crush* Find(uint32_t obj) {
+  if (U32(obj) != kAuraVtable) return nullptr;
+  const uint32_t handle = U32(obj + kHandle);
+  for (Crush& c : g_crushes) {
+    if (handle && c.handle == handle) return &c;
+  }
+  return nullptr;
+}
+
+Crush* Adopt(PPCContext& ctx, uint8_t* base, uint32_t obj) {
+  if (Crush* c = Find(obj)) return c;
+  if (U32(obj) != kAuraVtable || U32(obj + kKind) != kCrushKind || U32(obj + kId) != kAuraId) return nullptr;
+  const uint32_t a = ObjectOf(U32(obj + kOwner)), b = ObjectOf(U32(obj + kPartner));
+  if (!IsSorin(a) && !IsSorin(b)) return nullptr;
+  Crush& c = g_crushes[g_next++ % std::size(g_crushes)];
+  c = {};
+  c.handle = U32(obj + kHandle);
+  int n = 0;
+  for (const uint32_t p : {a, b}) {
+    if (!p) continue;
+    const float i = Stat(ctx, base, p, false);
+    c.avg_int += i;
+    c.avg_stat += IsSorin(p) ? std::max(i, Stat(ctx, base, p, true)) : i;
+    ++n;
+  }
+  c.avg_int /= static_cast<float>(n);
+  c.avg_stat /= static_cast<float>(n);
+  if (harmony::testbot::Active()) {
+    REXLOG_INFO("[test] sorin crush {:#x}: characters {} + {}, power {:.1f}, INT {:.1f}, counted {:.1f}, cut {:.1f}, "
+                "break {:.1f}, local in it {}",
+                c.handle, a ? U32(a + kCharId) : 0u, b ? U32(b + kCharId) : 0u, F32(obj + kPower), c.avg_int,
+                c.avg_stat, core::HitPower(F32(obj + kPower), c.avg_int, c.avg_stat, core::kCutPower),
+                core::HitPower(F32(obj + kPower), c.avg_int, c.avg_stat, core::kBreakPower),
+                HereInCrush(a) || HereInCrush(b));
+  }
+  return &c;
+}
+
+// As the shockwaves hand in theirs (sub_8250BB38), so the hit is the pair's crush.
+void AddBox(PPCContext& ctx, uint8_t* base, uint32_t obj, int beat, float power) {
+  if (!g_scratch) g_scratch = REX_KERNEL_MEMORY()->SystemHeapAlloc(64);
+  const uint32_t map = U32(kMapPtr);
+  const float x = F32(obj + kX), y = F32(obj + kY);
+  if (!g_scratch || !Ok(map) || !std::isfinite(x) || !std::isfinite(y)) return;
+  const uint32_t shape = g_scratch, push = g_scratch + 32u;
+  PutU32(shape, kRectVtable);
+  PutU32(shape + 4u, kRectType);
+  PutF32(shape + 8u, x - core::kHalfW);
+  PutF32(shape + 12u, y - core::kHalfH);
+  PutF32(shape + 16u, x + core::kHalfW);
+  PutF32(shape + 20u, y + core::kHalfH);
+  PutF32(push, 0.0f);
+  PutF32(push + 4u, 0.0f);
+  Guest(ctx, [&] {
+    ctx.r1.u64 = ctx.r1.u32 - 160u;  // our own frame: the last argument goes on the stack
+    PutU32(ctx.r1.u32 + 84u, kAttackId + static_cast<uint32_t>(beat));
+    ctx.r3.u64 = shape;
+    ctx.r4.u64 = U32(obj + kFlags);
+    ctx.r5.u64 = 0u;
+    ctx.r6.u64 = U32(obj + kHandle);
+    ctx.r7.u64 = U32(obj + kOwner);
+    ctx.r8.s64 = static_cast<int32_t>(power);
+    ctx.r10.u64 = push;
+    ctx.f1.f64 = core::kBeatRehit;
+    sub_823C4C40(ctx, base);
+  });
+}
+
+// --- shared with the drawing and the capture thread ----------------------------------------------
+
+struct Shared {
+  std::mutex mutex;
+  std::condition_variable cv;
+  bool active = false;
+  Clock::time_point start{}, seen{};
+  bool in_crush = false;  // this PC's player is one of the two and still in it
+  bool preview = false;
+  uint32_t serial = 0;     // one per show
+  uint32_t captured = 0;   // the show whose picture was asked for
+  bool want = false, stop = false;
+  uint32_t ready = 0;      // the show `pixels` belong to
+  uint32_t width = 0, height = 0;
+  std::vector<uint8_t> pixels;
+};
+Shared& S() {
+  static Shared s;
+  return s;
+}
+std::atomic<int> g_look{0};
+std::atomic<bool> g_broke{false};  // test bed: the last show broke the game's own picture
+std::thread g_worker;
+rex::ui::ImmediateDrawer* g_drawer = nullptr;
+rex::ui::Presenter* g_presenter = nullptr;
+// Drawing thread only
+std::unique_ptr<rex::ui::ImmediateTexture> g_texture;
+uint32_t g_texture_of = 0, g_glass_of = 0;
+core::Glass g_glass;
+
+core::Look LookNow() { return static_cast<core::Look>(std::clamp(g_look.load(std::memory_order_relaxed), 0, 2)); }
+
+void Begin(bool preview, float age) {
+  Shared& s = S();
+  std::lock_guard lock(s.mutex);
+  ++s.serial;
+  s.active = true;
+  s.preview = preview;
+  s.in_crush = false;
+  s.seen = Clock::now();
+  s.start = s.seen - std::chrono::microseconds(static_cast<int64_t>(age * 1e6f));
+}
+
+// With s.mutex held: ask for the game's picture once per show, if this player will see it stand still.
+void MaybeCapture(Shared& s, float t, bool still) {
+  if (!still || t < core::kCapture || t >= core::kFreeze || s.captured == s.serial) return;
+  s.captured = s.serial;
+  s.want = true;
+  s.cv.notify_one();
+}
+
+void Worker() {
+  Shared& s = S();
+  std::unique_lock lock(s.mutex);
+  for (;;) {
+    s.cv.wait(lock, [&] { return s.stop || s.want; });
+    if (s.stop) return;
+    s.want = false;
+    const uint32_t show = s.captured;
+    lock.unlock();
+    rex::ui::RawImage raw;
+    std::vector<uint8_t> out;
+    uint32_t w = 0, h = 0;
+    if (g_presenter->CaptureGuestOutput(raw) && raw.width && raw.height &&
+        raw.data.size() >= raw.stride * (raw.height - 1u) + raw.width * 4u) {
+      // High render scales: every n-th pixel is enough for a picture shown for half a second.
+      const uint32_t step = std::max(1u, (raw.width + 1919u) / 1920u);
+      w = raw.width / step;
+      h = raw.height / step;
+      out.resize(static_cast<size_t>(w) * h * 4u);
+      for (uint32_t y = 0; y < h; ++y) {
+        const uint8_t* from = raw.data.data() + raw.stride * y * step;
+        uint8_t* to = out.data() + static_cast<size_t>(w) * y * 4u;
+        for (uint32_t x = 0; x < w; ++x, from += 4u * step, to += 4) {
+          std::memcpy(to, from, 3);
+          to[3] = 255;
+        }
+      }
+    } else {
+      REXLOG_WARN("[mod] sorin crush: no picture of the game, clear glass instead");
+    }
+    lock.lock();
+    s.pixels = std::move(out);
+    s.width = w;
+    s.height = h;
+    s.ready = show;
+  }
+}
+
+void Tick(PPCContext& ctx, uint8_t* base, uint32_t obj, Crush& c) {
+  const float age = F32(obj + kAge), x = F32(obj + kX), y = F32(obj + kY);
+  uint32_t mine = 0;
+  for (const uint32_t off : {kOwner, kPartner}) {
+    if (const uint32_t p = ObjectOf(U32(obj + off)); HereInCrush(p)) mine = p;
+  }
+  const bool here = mine != 0u;
+  if (harmony::testbot::Active() && !c.over) {
+    if (here) {
+      c.here = true;
+      c.hp_last = Hp(ctx, base, mine);
+      if (c.hp_first < 0.0f) c.hp_first = c.hp_last;
+    }
+    if (age > core::kPicture) {
+      c.over = true;
+      REXLOG_INFO("[test] sorin crush {:#x} over: boxes {} {} {} {} {} {} {}, HP {:.1f} -> {:.1f}, picture {}", c.handle,
+                  c.steps[0], c.steps[1], c.steps[2], c.steps[3], c.steps[4], c.steps[5], c.steps[6],
+                  std::max(0.0f, c.hp_first), std::max(0.0f, c.hp_last),
+                  g_broke.exchange(false) ? "still" : "clear");
+    }
+  }
+  while (c.beats_heard < core::kBeats && age >= core::BeatAt(c.beats_heard) - core::kCutDraw) {
+    if (c.beats_heard == core::kCuts) {
+      if (age < core::kBreak) break;
+      if (harmony::weapon_sound::Ready(harmony::weapon_sound::kSorinShatter)) {
+        harmony::weapon_sound::PlayAt(harmony::weapon_sound::kSorinShatter, U32(obj + kOwner), x, y);
+      } else {
+        PlaySe(ctx, base, kSeHeavy, x, y);
+      }
+    } else {
+      PlaySe(ctx, base, c.beats_heard + 1 == core::kCuts ? kSeHeavy : kSeCut, x, y);
+    }
+    ++c.beats_heard;
+  }
+  Shared& s = S();
+  std::lock_guard lock(s.mutex);
+  if (s.preview || !s.active) return;
+  const auto now = Clock::now();
+  s.seen = now;
+  s.start = now - std::chrono::microseconds(static_cast<int64_t>(age * 1e6f));
+  if (here != s.in_crush && harmony::testbot::Active()) {
+    REXLOG_INFO("[test] sorin crush: local player {} the crush at {:.2f} s", here ? "is in" : "is out of", age);
+  }
+  s.in_crush = here;
+}
+
+// --- drawing ------------------------------------------------------------------------------------
+
+ImU32 White(float a, int r = 255, int g = 255, int b = 255) {
+  return IM_COL32(r, g, b, static_cast<int>(std::clamp(a, 0.0f, 1.0f) * 255.0f));
+}
+
+struct Frame {
+  ImVec2 at, size;  // the game's picture in the window
+  float aspect = 1;
+  ImVec2 Pos(core::P p) const { return {at.x + p.x / aspect * size.x, at.y + p.y * size.y}; }
+};
+
+void DrawCuts(ImDrawList* draw, const Frame& f, float t, float strength) {
+  for (int i = 0; i < core::kCuts; ++i) {
+    const float a = t - core::CutAt(i);
+    if (a < 0.0f || t > core::kBreak) continue;
+    const float head = std::min(1.0f, a / core::kCutDraw);
+    const float fade = a < core::kCutDraw ? 1.0f : std::max(0.25f, 1.0f - (a - core::kCutDraw) / 0.22f);
+    const core::Line& l = g_glass.cuts[static_cast<size_t>(i)];
+    const ImVec2 p = f.Pos(l.a), end = f.Pos(l.b);
+    const ImVec2 q{p.x + (end.x - p.x) * head, p.y + (end.y - p.y) * head};
+    const float dx = q.x - p.x, dy = q.y - p.y, len = std::hypot(dx, dy);
+    if (len < 1.0f) continue;
+    const float nx = -dy / len, ny = dx / len;
+    const auto blade = [&](float half, ImU32 col) {
+      const ImVec2 m{p.x + dx * 0.6f, p.y + dy * 0.6f};
+      const ImVec2 v[4] = {p, {m.x + nx * half, m.y + ny * half}, q, {m.x - nx * half, m.y - ny * half}};
+      draw->AddConvexPolyFilled(v, 4, col);
+    };
+    const float w = f.size.y / 1080.0f * (0.35f + 0.65f * fade) * strength;
+    blade(15.0f * w, White(0.20f * fade * strength, 120, 180, 255));
+    blade(7.0f * w, White(0.45f * fade * strength, 190, 220, 255));
+    blade(2.6f * w, White(fade * strength));
+  }
+}
+
+void DrawShards(ImDrawList* draw, const Frame& f, float t, const core::Strength& k, ImTextureID tex) {
+  const float px = f.size.y / 1080.0f;
+  std::vector<ImVec2> v;
+  for (const core::Shard& s : g_glass.shards) {
+    const core::Pose p = core::PoseAt(s, t);
+    if (p.alpha <= 0.0f) continue;
+    const float c = std::cos(p.turn), sn = std::sin(p.turn);
+    v.clear();
+    for (const core::P& q : s.poly) {
+      const float x = (q.x - s.c.x) * p.squash, y = q.y - s.c.y;
+      v.push_back(f.Pos({s.c.x + p.dx + x * c - y * sn, s.c.y + p.dy + x * sn + y * c}));
+    }
+    const int n = static_cast<int>(v.size());
+    const float a = p.alpha * k.glass;
+    if (tex) {
+      draw->PushTexture(ImTextureRef(tex));
+      draw->PrimReserve((n - 2) * 3, n);
+      const auto first = static_cast<ImDrawIdx>(draw->_VtxCurrentIdx);
+      for (int i = 2; i < n; ++i) {
+        draw->PrimWriteIdx(first);
+        draw->PrimWriteIdx(static_cast<ImDrawIdx>(first + i - 1));
+        draw->PrimWriteIdx(static_cast<ImDrawIdx>(first + i));
+      }
+      for (int i = 0; i < n; ++i) {
+        const core::P& q = s.poly[static_cast<size_t>(i)];
+        draw->PrimWriteVtx(v[static_cast<size_t>(i)], {q.x / g_glass.aspect, q.y}, White(a));
+      }
+      draw->PopTexture();
+    }
+    // The light on a turning piece of glass; without a picture that is all there is.
+    const float turn = t > core::kBreak ? std::fabs(std::sin(p.turn * 2.0f + s.glint * 6.28f)) : s.glint * 0.4f;
+    draw->AddConvexPolyFilled(v.data(), n, White(a * (tex ? 0.22f : 0.30f) * turn, 215, 235, 255));
+    draw->AddPolyline(v.data(), n, White(a * (tex ? 0.55f : 0.85f), 225, 240, 255), ImDrawFlags_Closed,
+                      std::max(1.0f, 1.4f * px));
+  }
+}
+
+}  // namespace
+
+void InitUi(rex::ui::ImmediateDrawer* drawer, rex::ui::Presenter* presenter) {
+  if (!drawer || !presenter || g_worker.joinable()) return;
+  g_drawer = drawer;
+  g_presenter = presenter;
+  g_worker = std::thread(Worker);
+}
+
+void Shutdown() {
+  {
+    std::lock_guard lock(S().mutex);
+    S().stop = true;
+    S().active = false;
+  }
+  S().cv.notify_one();
+  if (g_worker.joinable()) g_worker.join();
+  g_texture.reset();
+  g_drawer = nullptr;
+}
+
+int ScreenEffect() { return g_look.load(std::memory_order_relaxed); }
+void SetScreenEffect(int look) { g_look.store(std::clamp(look, 0, 2), std::memory_order_relaxed); }
+void Preview() { Begin(true, 0.0f); }
+
+void Draw(ImGuiIO& io) {
+  Shared& s = S();
+  std::unique_lock lock(s.mutex);
+  const auto now = Clock::now();
+  const float t = std::chrono::duration<float>(now - s.start).count();
+  if (!s.active || !(t >= 0.0f) || t > core::kPicture) {
+    s.active = false;
+    lock.unlock();
+    g_texture.reset();  // last used by an earlier frame
+    return;
+  }
+  // Solid and still only while the game itself keeps this player safe, and said so just now.
+  const bool safe = s.preview ? !harmony::stage_flow::IsInStage()
+                              : s.in_crush && now - s.seen < std::chrono::milliseconds(120);
+  const core::Strength k = core::StrengthFor(LookNow(), safe);
+  if (g_worker.joinable()) MaybeCapture(s, t, k.still);
+  const uint32_t show = s.serial;
+  if (s.ready == show && g_texture_of != show && g_drawer) {
+    g_texture_of = show;
+    g_texture.reset();
+    if (!s.pixels.empty()) {
+      g_texture = g_drawer->CreateTexture(s.width, s.height, rex::ui::ImmediateTextureFilter::kLinear, false,
+                                          s.pixels.data());
+    }
+    s.pixels = {};
+  }
+  lock.unlock();
+
+  Frame f;  // the game keeps 16:9 inside the window
+  constexpr float kGame = 16.0f / 9.0f;
+  const ImVec2 win = io.DisplaySize;
+  if (win.x < 16.0f || win.y < 16.0f) return;
+  f.size = win.x / win.y > kGame ? ImVec2(win.y * kGame, win.y) : ImVec2(win.x, win.x / kGame);
+  f.at = {(win.x - f.size.x) * 0.5f, (win.y - f.size.y) * 0.5f};
+  f.aspect = kGame;
+  if (g_glass_of != show) {
+    g_glass_of = show;
+    g_glass = core::Break(show, kGame);
+  }
+  auto* draw = ImGui::GetBackgroundDrawList();
+  const ImVec2 end{f.at.x + f.size.x, f.at.y + f.size.y};
+  draw->PushClipRect(f.at, end, true);
+  const bool picture = k.still && g_texture && g_texture_of == show;
+  if (picture && t >= core::kBreak) g_broke.store(true, std::memory_order_relaxed);
+  if (k.still && t < core::kFreeze) {
+    draw->AddRectFilled(f.at, end, White(0.30f * std::min(1.0f, t / 0.12f), 4, 6, 18));
+  }
+  if (t >= (picture ? core::kFreeze : core::kBreak) && k.glass > 0.0f) {
+    DrawShards(draw, f, t, k, picture ? reinterpret_cast<ImTextureID>(g_texture.get()) : ImTextureID{});
+  }
+  DrawCuts(draw, f, t, k.cuts);
+  if (k.still && t >= core::kBreak) {
+    draw->AddRectFilled(f.at, end, White(0.40f * (1.0f - (t - core::kBreak) / 0.14f), 230, 242, 255));
+  }
+  draw->PopClipRect();
+}
+
+}  // namespace harmony::sorin_crush
+
+namespace sc = harmony::sorin_crush;
+
+REX_HOOK_RAW(sub_8250A1A8) {
+  const uint32_t obj = ctx.r3.u32;
+  if (!sc::Adopt(ctx, base, obj)) {
+    __imp__sub_8250A1A8(ctx, base);
+    return;
+  }
+  *sc::At(obj + sc::kVisible) = 0;     // no aura
+  *sc::At(obj + sc::kHasSprites) = 0;  // and its clock leaves the unused sprites alone
+  sc::Begin(false, sc::F32(obj + sc::kAge));
+}
+
+REX_HOOK_RAW(sub_8250A450) {
+  const uint32_t obj = ctx.r3.u32;
+  sc::Crush* c = sc::Find(obj);
+  if (!c) {
+    __imp__sub_8250A450(ctx, base);
+    return;
+  }
+  *sc::At(obj + sc::kVisible) = 0;
+  if (sc::U32(obj + sc::kState) == 0u && sc::F32(obj + sc::kAge) >= sc::core::kObjectEnd) {
+    sc::PutU32(obj + sc::kState, 1u);
+  }
+  sc::Tick(ctx, base, obj, *c);
+}
+
+REX_HOOK_RAW(sub_824844B8) {
+  const uint32_t obj = ctx.r3.u32;
+  __imp__sub_824844B8(ctx, base);
+  sc::Crush* c = sc::Find(obj);
+  if (!c) return;
+  const float age = sc::F32(obj + sc::kAge);
+  for (int i = 0; i < sc::core::kBeats; ++i) {
+    const float since = age - sc::core::BeatAt(i);
+    if (since < 0.0f || (since > sc::core::kBeatLive && c->steps[i] >= 2)) continue;
+    ++c->steps[i];
+    sc::AddBox(ctx, base, obj, i,
+               sc::core::HitPower(sc::F32(obj + sc::kPower), c->avg_int, c->avg_stat, sc::core::BeatPower(i)));
+  }
+}

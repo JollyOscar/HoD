@@ -10,6 +10,9 @@
 
 namespace harmony::weapon_sound {
 
+// Clips that belong to no weapon: numbers above every weapon id.
+inline constexpr uint32_t kSorinShatter = 0x10001u;  // his dual crush (sorin_crush.cpp); ours, tools/gen_sorin_shatter.py
+
 // Startup: a worker thread decodes the clips and opens the audio device, so that playing one later
 // reads no file and allocates nothing.
 void Init(const std::filesystem::path& user_data_root, const std::filesystem::path& game_data_root);

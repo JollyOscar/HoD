@@ -47,6 +47,7 @@
 #include "graphics_menu.h"
 #include "jukebox.h"
 #include "map_ping.h"
+#include "sorin_crush.h"
 #include "mod_extras.h"
 #include "run_stats.h"
 #include "mod_tiers.h"
@@ -215,6 +216,9 @@ class HarmonyrecompApp : public rex::ReXApp {
     harmony::stage_flow::InitUi(drawer, &app_context());
     harmony::extras::InitUi(drawer, &app_context());
     harmony::run_stats::InitUi(drawer, &app_context());
+    if (auto* gpu = static_cast<rex::graphics::GraphicsSystem*>(runtime()->graphics_system())) {
+      harmony::sorin_crush::InitUi(immediate_drawer(), gpu->presenter());
+    }
     rex::ui::RegisterBind("bind_boss_warp", "F3", "Boss Practice Warp (Host / Solo)",
                           [] { harmony::extras::WarpToBossHotkey(); });
     rex::ui::RegisterBind("bind_loot_feed_player", "F1", "Loot feed: switch player",
@@ -323,6 +327,7 @@ class HarmonyrecompApp : public rex::ReXApp {
     fps_counter_.reset();
     tier_hud_.reset();
     game_dialog_nav_.reset();
+    harmony::sorin_crush::Shutdown();
     harmony::run_stats::Shutdown();
     harmony::level_up::Shutdown();
     harmony::card_sound::Shutdown();
