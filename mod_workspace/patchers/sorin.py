@@ -93,8 +93,9 @@ def apply(vanilla_data: Path, target_data: Path, cfg: dict) -> dict:
     build_sorin_menu.build(target_data / "menu", target_data / "menu")
     weapons = target_data / "opd" / "weapon" / "wp"
     swords = build_sorin_swords.build(weapons, weapons)
-    if len(swords) != len(sorin_gear.SORIN_WEAPONS):
-        raise ValueError(f"{len(swords)} sword pictures for {len(sorin_gear.SORIN_WEAPONS)} swords")
+    pictures = len(sorin_gear.SORIN_WEAPONS) - sum("look" in w for w in sorin_gear.SORIN_WEAPONS)
+    if len(swords) != pictures:
+        raise ValueError(f"{len(swords)} sword pictures for {pictures} swords")
 
     src = (vanilla_data / "player" / "player_default.def").read_bytes()
     records = split_records(add_sorin(src, SPRITE))

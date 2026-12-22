@@ -2811,6 +2811,7 @@ def sorin_moves_steps(i: int, role: str, args: argparse.Namespace) -> list[dict]
                   {"do": "warp_boss", "chapter": 1}, {"do": "wait", "ms": 5000},
                   {"do": "fight_boss", "timeout_ms": 60000},
                   {"do": "wait", "ms": 1500}]
+        slow = SORIN_CHARGE.get(args.sorin_sword, 1.0)
         for label, dx, acts, _, _ in SORIN_MOVES:
             # Full HP every time: this boss takes no damage for a while once it is down to half.
             steps += [{"do": "boss_hp_set", "frac": 1.0},
@@ -2819,7 +2820,8 @@ def sorin_moves_steps(i: int, role: str, args: argparse.Namespace) -> list[dict]
                       {"do": "wait", "ms": 200},
                       {"do": "sorin", "label": "pre_" + label},
                       {"do": "meter", "label": "pre_" + label}]
-            steps += acts
+            # the charge times are the starting sword's
+            steps += [{**a, "charge": round(a["charge"] * slow, 3)} if "charge" in a else a for a in acts]
             steps += [{"do": "wait", "ms": 2200},  # crowded test PCs run the game slower than real time
                       {"do": "meter", "label": "post_" + label},
                       {"do": "sorin", "label": "post_" + label},
@@ -3017,7 +3019,9 @@ def probe(label: str, steps: list[dict], settle_ms: int = 700) -> list[dict]:
 
 
 # Charge time of each of his swords (kSwords in sorin_gear_core.h), x the 0.55 s of a plain draw.
-SORIN_CHARGE = {165: 1.0, 166: 0.85, 167: 1.25, 168: 0.9, 169: 1.05, 170: 0.95, 171: 0.85, 172: 1.0, 173: 0.9, 174: 0.85}
+SORIN_CHARGE = {165: 1.0, 166: 0.85, 167: 1.25, 168: 0.9, 169: 1.05, 170: 0.95, 171: 0.85, 172: 1.0, 173: 0.9, 174: 0.85,
+                175: 0.85, 176: 1.05, 177: 1.2, 178: 0.9, 179: 1.05}
+SORIN_CHARGE |= {i + k: SORIN_CHARGE[i] for i in range(175, 180) for k in (5, 10)}  # their +1 / +2
 
 
 def sorin_loops(weapon: int, n: int, gap: int = 50) -> list[tuple[str, list[dict], list[dict], int]]:
@@ -3808,7 +3812,7 @@ def main() -> int:
                        help="Co-op Chest Dupe window for chest scenarios (10 ms steps, default 500)")
         p.add_argument("--rush-chapter", type=int, default=1)
         p.add_argument("--sorin-sword", type=int, default=0, metavar="ID",
-                       help="sorin_moves: weapon id he holds, 165..174 (0: what the save has)")
+                       help="sorin_moves: weapon id he holds, 165..189 (0: what the save has)")
         p.add_argument("--sorin-outfit", type=int, default=0, help="sorin_moves: his outfit colour, 0..7")
         p.add_argument("--sorin-boxes", action="store_true",
                        help="sorin_moves: outline his live damage boxes on screen")

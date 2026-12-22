@@ -14,8 +14,10 @@ constexpr uint32_t kCharId = 12u;
 constexpr uint32_t kWeaponGidBase = 51u;
 constexpr uint32_t kGuardGidBase = 551u;
 constexpr uint32_t kGuardGidEnd = 1551u;
-constexpr uint32_t kFirstWeaponId = 165u;  // 165..179
-constexpr uint32_t kWeaponCount = 15u;  // at most 16: sorin_moves sends it in 4 bits
+constexpr uint32_t kFirstWeaponId = 165u;  // 165..189
+constexpr uint32_t kWeaponCount = 25u;
+constexpr uint32_t kSwordLooks = 15u;  // pictures and traits; at most 16: sorin_moves sends the look in 4 bits
+constexpr uint32_t kUniqueLook = 10u, kUniques = 5u;  // 175..179, then their +1 (180..184) and +2 (185..189)
 constexpr uint32_t kBareKnucklesId = 121u;  // what an empty hand holds: "Unequip" equips it
 
 // Existing swords he can hold too: the one-handed swords and katanas of Soma and Alucard (weapon
@@ -34,6 +36,13 @@ constexpr uint32_t kClassSword = 4u, kClassKatana = 8u;
 
 inline constexpr bool IsOwnSword(uint32_t weapon_id) {
   return weapon_id >= kFirstWeaponId && weapon_id < kFirstWeaponId + kWeaponCount;
+}
+
+// Which of the 15 looks (picture, colours, traits) one of his own swords has: the +1 and +2 of the
+// legendary blades share their blade's.
+inline constexpr uint32_t OwnLook(uint32_t weapon_id) {
+  const uint32_t n = weapon_id - kFirstWeaponId;
+  return n < kSwordLooks ? n : kUniqueLook + (n - kUniqueLook) % kUniques;
 }
 
 inline constexpr bool IsBorrowedSword(uint32_t weapon_id) {
@@ -87,7 +96,7 @@ struct DrawTraits {
   int perfect_mp;  // MP returned by a perfectly timed release
 };
 
-inline constexpr DrawTraits kDrawTraits[kWeaponCount] = {
+inline constexpr DrawTraits kDrawTraits[kSwordLooks] = {
     {100, 100, 100, 1},  // 165 Threadbare Edge
     {95, 85, 100, 2},    // 166 Ashen Reed: light and quick
     {120, 125, 100, 2},  // 167 Widow's Hour: slow, heavy
@@ -108,7 +117,7 @@ inline constexpr DrawTraits kDrawTraits[kWeaponCount] = {
 // Traits by weapon id; anything that is not one of his swords counts as the starting sword.
 inline constexpr const DrawTraits& TraitsForWeapon(uint32_t weapon_id) {
   return IsOwnSword(weapon_id)
-             ? kDrawTraits[weapon_id - kFirstWeaponId]
+             ? kDrawTraits[OwnLook(weapon_id)]
              : kDrawTraits[0];
 }
 

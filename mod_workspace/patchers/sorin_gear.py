@@ -5,7 +5,7 @@ Off unless mod_config.json has "sorin": {"enabled": true} (env HOD_SORIN=1/0 ove
 test build). With it off the build writes nothing from this file.
 
 What it adds when on
-  * weapons 165..179 at the end of the Fuma DLC weapon table (weaponset_dlc16.dat) and armour /
+  * weapons 165..189 at the end of the Fuma DLC weapon table (weaponset_dlc16.dat) and armour /
     accessories 282..292 at the end of the Ch11 DLC guard table (guardset_dlc07.dat), right after
     patchers/gear.py's items, with their text in all six languages (English, like the other
     custom gear). IDs are save data: append only, never renumber;
@@ -157,6 +157,47 @@ SORIN_WEAPONS: List[dict] = [
      "stats": {"str": 3, "mnd": 3},
      "desc": "Long, slim, and black as midnight.\nThe air parts, then the enemy.",
      "pool": 0},
+    # +1 / +2 of the legendary blades: same picture and traits (look), Hard+ / Legend boss chests.
+    {"id": 180, "base_id": 8, "look": 10, "name": "Murasame +1", "rarity": 5, "atk": 46, "element": "ice",
+     "stats": {"str": 2, "mnd": 4, "lck": 3},
+     "desc": "Folded again under cold water.\nThe dew now falls as frost.",
+     "min_tier": 1, "drops": [("stage00_00_set_hard", 36), ("stage00_04_set_hard", 34)]},
+    {"id": 181, "base_id": 8, "look": 11, "name": "Onimaru +1", "rarity": 5, "atk": 54, "element": "holy",
+     "stats": {"str": 2, "con": 5},
+     "desc": "Rededicated after a long sleep.\nDemons have asked it to go back.",
+     "min_tier": 1, "drops": [("stage00_02_set_hard", 34), ("stage00_06_set_hard", 34)]},
+    {"id": 182, "base_id": 7, "look": 12, "name": "Dojigiri +1", "rarity": 5, "atk": 64,
+     "stats": {"str": 8},
+     "desc": "Six bodies in one cut, on record.\nSorin has asked for a recount.",
+     "min_tier": 1, "drops": [("stage00_05_set_hard", 34), ("stage00_07_set_hard", 34)]},
+    {"id": 183, "base_id": 7, "look": 13, "name": "Kusanagi +1", "rarity": 5, "atk": 61, "element": "lightning",
+     "stats": {"str": 3, "lck": 7},
+     "desc": "The storm remembers its owner.\nIt has been told he moved.",
+     "min_tier": 1, "drops": [("stage00_03_set_hard", 34), ("stage00_09_set_hard", 34)]},
+    {"id": 184, "base_id": 7, "look": 14, "name": "Starless Meridian +1", "rarity": 5, "atk": 68, "element": "dark",
+     "stats": {"str": 6, "mnd": 6},
+     "desc": "The line it draws stays drawn.\nThings on either side drift apart.",
+     "min_tier": 1, "drops": [("stage00_08_set_hard", 32), ("stage00_11_set_hard", 32)]},
+    {"id": 185, "base_id": 8, "look": 10, "name": "Murasame +2", "rarity": 5, "atk": 62, "element": "ice",
+     "stats": {"str": 4, "mnd": 7, "lck": 5},
+     "desc": "Winter, with a handle.\nSorin finds the weather pleasant.",
+     "min_tier": 2, "drops": [("stage00_01_set_hard", 32), ("stage00_04_set_hard", 32)]},
+    {"id": 186, "base_id": 8, "look": 11, "name": "Onimaru +2", "rarity": 5, "atk": 70, "element": "holy",
+     "stats": {"str": 4, "con": 8, "mnd": 3},
+     "desc": "It no longer waits to be drawn.\nThey argue about who is in charge.",
+     "min_tier": 2, "drops": [("stage00_02_set_hard", 32), ("stage00_06_set_hard", 32)]},
+    {"id": 187, "base_id": 7, "look": 12, "name": "Dojigiri +2", "rarity": 5, "atk": 80,
+     "stats": {"str": 12},
+     "desc": "The ogre king had brothers.\nHad.",
+     "min_tier": 2, "drops": [("stage00_07_set_hard", 32), ("stage00_10_set_hard", 32)]},
+    {"id": 188, "base_id": 7, "look": 13, "name": "Kusanagi +2", "rarity": 5, "atk": 77, "element": "lightning",
+     "stats": {"str": 5, "lck": 10},
+     "desc": "One cut and the field lies flat.\nSo does whoever stood in it.",
+     "min_tier": 2, "drops": [("stage00_05_set_hard", 32), ("stage00_09_set_hard", 32)]},
+    {"id": 189, "base_id": 7, "look": 14, "name": "Starless Meridian +2", "rarity": 5, "atk": 84, "element": "dark",
+     "stats": {"str": 9, "mnd": 9},
+     "desc": "Where it passes, distance gives up.\nSorin was never far away anyway.",
+     "min_tier": 2, "drops": [("stage00_08_set_hard", 30), ("stage00_11_set_hard", 30)]},
 ]
 
 # Attack element bits of a weapon record (u16 at +10), as on Laevatain, Ice Brand, Indra's Light,
@@ -340,7 +381,7 @@ def apply_tables(vb_root: Path, user_dlc: Path, cfg: dict) -> dict:
     p16, p07 = user_dlc / DLC16_HASH, user_dlc / DLC07_HASH
     w0 = _append_text(p16, "16", (0, 1), SORIN_WEAPONS, (FULL_NAME, BIO, SHORT_NAME))
     _append(p16 / "data" / "item" / "weaponset_dlc16.dat", b"WEPN", 150, FIRST_WEAPON,
-            (build_weapon(weps[s["base_id"]], s, w0 + n, GFX_FIRST + n) for n, s in enumerate(SORIN_WEAPONS)))
+            (build_weapon(weps[s["base_id"]], s, w0 + n, GFX_FIRST + s.get("look", n)) for n, s in enumerate(SORIN_WEAPONS)))
     g0 = _append_text(p07, "07", (2, 3), SORIN_GUARDS)
     _append(p07 / "data" / "item" / "guardset_dlc07.dat", b"GURD", 78, FIRST_GUARD,
             (build_guard(grds[s["base_id"]], s, g0 + n) for n, s in enumerate(SORIN_GUARDS)))

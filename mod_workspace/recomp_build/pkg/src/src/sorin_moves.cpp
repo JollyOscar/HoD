@@ -421,7 +421,7 @@ Weapon ReadWeapon(PPCContext& ctx, uint8_t* base, uint32_t player) {
   const DrawTraits& d = TraitsForWeapon(id);
   w.traits = {d.power_pct / 100.0f, d.charge_pct / 100.0f, d.reach_pct / 100.0f,
               static_cast<float>(d.perfect_mp)};
-  if (IsOwnSword(id)) w.sword = static_cast<int>(id - kFirstWeaponId);
+  if (IsOwnSword(id)) w.sword = static_cast<int>(OwnLook(id));
   if (IsBorrowedSword(id)) w.sword = static_cast<int>(BorrowedLook(id, elements));
 #endif
   return w;

@@ -131,7 +131,7 @@ PowerShell session. First full build (extract, codegen, compile; 10-30 min, ~10 
   `sorin_moves_fx.h` draws every effect (colours per sword: `kLooks`). Damage follows the picture: a draw hits with the attack boxes of the
   sprite frame on screen (read live from the loaded `.opd`), then with the flying edge (`WaveRect`, shared by drawing and damage).
   Offline test `tools/tests/sorin_moves_core_test.cpp`; bot scenario `sorin_moves` (needs a `HOD_SORIN=1` sandbox, else `--sorin none`)
-  `--sorin-boxes` outlines the live damage boxes, `--sorin-sword 165..174`, `--sorin-outfit 0..7`).
+  `--sorin-boxes` outlines the live damage boxes, `--sorin-sword 165..189`, `--sorin-outfit 0..7`).
   Awakened colours: rows 16..23 of his `.COL`, copied over the outfit he wears by the palette refresh in `mod_extras.cpp`
   (`AwakeOutfits()`; a player's own custom colours stay; two Sorins in the same outfit change together).
   Awakened aura: a pale blue flame on a column of springs (`Aura` in the core header, `DrawAura` in `sorin_moves_fx.h`), drawing only,
@@ -157,9 +157,12 @@ PowerShell session. First full build (extract, codegen, compile; 10-30 min, ~10 
   never gain XP, so they count at the average level of the listed skills) also raise weapon attack, past the old maximum (hook on
   `sub_8245D178`). Each client computes its own player's attack. Offline test `tools/tests/mastery_growth_core_test.cpp`; bot scenario `mastery_growth`.
 - `sorin_gear.cpp` + `sorin_gear_core.h` — Sorin Valcrest (character 12): which items he can use (hook on `sub_823C98B0`, the
-  game's only character-mask check) and the per-sword quickdraw traits. His swords (weapons 165..174), armour (guards 282..292),
+  game's only character-mask check) and the per-sword quickdraw traits. His swords (weapons 165..189; the +1 / +2 of the five legendary blades reuse their pictures), armour (guards 282..292),
   name/bio, stats and drops are in `patchers/sorin_gear.py`, off unless `mod_config.json` → `sorin.enabled` (or `HOD_SORIN=1` for a
   test build of both `build_mod.py` and `verify_mod.py`). Offline test `tools/tests/sorin_gear_core_test.cpp`.
+  He can also hold the one-handed swords and katanas of Soma and Alucard (`kBorrowedSwords` / `BORROWED_SWORDS`, checked against the tables
+  by `verify_mod`): in his hands the class reads as katana (`sub_8246C3E8`) and the record in memory gets one of his own sword pictures
+  (`sub_8246E108`, `BorrowedLook`), so swing, timing and boxes are his. `sorin_slot.cpp` undoes the 20 px lift Soma's module gives weapons 16 / 135.
 - `ui_layout.{h,cpp}` — movable/resizable overlays (F6 > HUD > Unlock layout): every mod overlay opens its window with
   `ui_layout::Begin(id, default_pos, pivot, flags)` instead of SetNextWindowPos + Begin (ids listed in `kOverlays`); drag to
   move, wheel to resize, placeholders for overlays not on screen, Lock in saves `user_data/mod_ui_layout.toml`. Local only.
