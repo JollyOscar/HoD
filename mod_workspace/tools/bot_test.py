@@ -2762,7 +2762,7 @@ def jukebox_sync_check(logs: dict[str, str], args: argparse.Namespace) -> list[t
 
 # (label, x offset from the boss, buttons, counter the move must raise, sorin effect number a friend sees)
 SORIN_MOVES = [
-    ("tap", -70, [{"do": "press", "button": "X", "ms": 60}], None, None),
+    ("tap", -70, [{"do": "press", "button": "X", "ms": 200}], None, None),
     ("early", -70, [{"do": "hold", "button": "X"}, {"do": "sorin", "charge": 0.2}, {"do": "release", "button": "X"}], None, None),
     ("perfect", -110, [{"do": "hold", "button": "X"}, {"do": "sorin", "charge": 0.56}, {"do": "release", "button": "X"}], "perfect", 1),
     ("late", -110, [{"do": "hold", "button": "X"}, {"do": "sorin", "charge": 1.0}, {"do": "release", "button": "X"}], "draws", 0),
