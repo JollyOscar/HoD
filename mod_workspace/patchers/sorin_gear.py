@@ -52,6 +52,7 @@ SORIN_BIT = 1 << (SORIN_ID - 1)  # 0x800
 SHARED_ARMOUR_MASK = 0x2 | 0x4   # Alucard and Jonathan
 
 FIRST_WEAPON = 165
+BARE_KNUCKLES = 121  # what an empty hand holds: "Unequip" equips it; in no chest pool
 FIRST_GUARD = 282
 WEAPON_GID = 51   # global item id = base + id
 GUARD_GID = 551
@@ -207,6 +208,8 @@ def sorin_can_use(key: Key, raw_mask: int) -> bool:
     if itype in (1, 13):
         return key != (13, 62)  # Philosopher's Stone: Yoko and Maria only
     if itype == 3:
+        if iid == BARE_KNUCKLES:
+            return True
         return iid >= FIRST_WEAPON and bool(raw_mask & SORIN_BIT)
     if itype == 4:
         return bool(raw_mask & SORIN_BIT) or (raw_mask & SHARED_ARMOUR_MASK) == SHARED_ARMOUR_MASK

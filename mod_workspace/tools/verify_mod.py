@@ -523,7 +523,7 @@ def verify_sorin():
     assert all(model.usable(k, SORIN_ID) for k in SORIN_KEYS)
     # He never gets another character's weapon or skill.
     others = [k for k in model.raw_mask if model.usable(k, SORIN_ID) and k not in SORIN_KEYS]
-    assert {k[0] for k in others} == {4, 13}, "Sorin can use another character's weapon or skill"
+    assert {k[0] for k in others if k != (3, sorin_gear.BARE_KNUCKLES)} == {4, 13}, "Sorin can use another character's weapon or skill"
 
     seen = {m: set() for m in range(4)}
     best = {}
