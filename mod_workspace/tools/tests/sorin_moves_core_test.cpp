@@ -137,6 +137,27 @@ int main() {
   CHECK(pose.id == 0);
   for (const Anim& a : kAnims) CHECK(a.id >= 104 && a.id < kAnimCount && a.ticks > 0);
 
+  // Awakened aura: burns up, trails when he runs, swings past him when he stops, then settles.
+  Aura au;
+  for (int i = 0; i < 60; ++i) au.Step(100, 200, true, 1 / 60.0f);
+  CHECK(au.level == 1.0f && std::fabs(au.j[Aura::kJoints - 1].x - 100) < 0.01f);
+  float px = 100;
+  for (int i = 0; i < 60; ++i) au.Step(px += 3.0f, 200, true, 1 / 60.0f);
+  const float feet_lag = px - au.j[0].x, tip_lag = px - au.j[Aura::kJoints - 1].x;
+  CHECK(tip_lag > 8.0f && tip_lag > 2.0f * feet_lag && tip_lag <= Aura::kMaxLag);
+  float past = 0;
+  for (int i = 0; i < 180; ++i) {
+    au.Step(px, 200, true, 1 / 60.0f);
+    past = std::max(past, au.j[Aura::kJoints - 1].x - px);
+  }
+  CHECK(past > 1.0f && std::fabs(au.j[Aura::kJoints - 1].x - px) < 0.5f);
+  for (int i = 0; i < 12; ++i) au.Step(px += 25.0f, 200, true, 1 / 12.0f);  // slow PC: stays stable
+  for (int i = 0; i < Aura::kJoints; ++i) CHECK(std::fabs(au.j[i].x - px) <= Aura::kMaxLag + 0.01f);
+  au.Step(px + 5000, 200, true, 1 / 60.0f);  // warped: no streak across the room
+  CHECK(std::fabs(au.j[Aura::kJoints - 1].x - (px + 5000)) < 0.01f);
+  for (int i = 0; i < 60; ++i) au.Step(px, 200, false, 1 / 60.0f);
+  CHECK(au.level == 0.0f);
+
   View v;
   v.cam_x = 1000; v.cam_y = 500;
   v.win_w = 1280; v.win_h = 720;

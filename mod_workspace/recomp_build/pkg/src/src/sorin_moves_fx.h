@@ -304,26 +304,79 @@ inline void DrawFx(ImDrawList* dl, const View& v, const FxItem& f) {
 }
 
 // Orbiting blades and the awakened aura.
+constexpr Rgb kAuraEdge{128, 196, 255}, kAuraMid{168, 216, 255}, kAuraCore{232, 247, 255};  // pale blue, whatever the sword
+
+// The awakened aura (Aura in sorin_moves_core.h). It is drawn over him, so it is thin in the
+// middle and bright along its edge.
+inline void DrawAura(ImDrawList* dl, const View& v, const Aura& a) {
+  if (a.level <= 0.0f) return;
+  const float k = v.Scale(), lv = a.level, breathe = 0.88f + 0.12f * std::sin(a.time * 4.2f);
+  constexpr int kRows = 30, kCols = 7;
+  const ImVec2 uv = ImGui::GetFontTexUvWhitePixel();
+  dl->PrimReserve((kRows - 1) * (kCols - 1) * 6, kRows * kCols);
+  const unsigned int first = dl->_VtxCurrentIdx;
+  for (int r = 0; r < kRows; ++r) {
+    const float t = static_cast<float>(r) / (kRows - 1);
+    float x, y;
+    a.At(t, &x, &y);
+    const float lh = a.Half(t, -1), rh = a.Half(t, 1), glow = 7.0f * (1.0f - 0.5f * t);
+    const float fade = lv * breathe * std::min(1.0f, t * 5.0f + 0.25f) * (1.0f - 0.35f * t);
+    const float px[kCols] = {x - lh - glow, x - lh, x - lh * 0.62f, x, x + rh * 0.62f, x + rh, x + rh + glow};
+    const ImU32 col[kCols] = {Col(kAuraEdge, 0), Col(kAuraEdge, 0.78f * fade), Col(kAuraMid, 0.32f * fade),
+                              Col(kAuraCore, 0.12f * fade), Col(kAuraMid, 0.32f * fade), Col(kAuraEdge, 0.78f * fade),
+                              Col(kAuraEdge, 0)};
+    for (int c = 0; c < kCols; ++c) dl->PrimWriteVtx(ImVec2(v.X(px[c]), v.Y(y)), uv, col[c]);
+  }
+  for (int r = 0; r + 1 < kRows; ++r) {
+    for (int c = 0; c + 1 < kCols; ++c) {
+      const unsigned int p = first + static_cast<unsigned int>(r * kCols + c);
+      for (const unsigned int q : {p, p + 1, p + kCols + 1, p, p + kCols + 1, p + kCols}) dl->PrimWriteIdx(static_cast<ImDrawIdx>(q));
+    }
+  }
+  // Licks that leave the edge and burn out as they rise; they bend with the springs too.
+  const ImDrawListFlags flags = dl->Flags;
+  dl->Flags &= ~ImDrawListFlags_AntiAliasedFill;
+  for (int i = 0; i < 12; ++i) {
+    const float n = static_cast<float>(i), cyc = a.time * (1.1f + 0.35f * Rand01(i * 7u + 3u)) + n * 0.381f;
+    const float ph = cyc - std::floor(cyc);
+    const uint32_t seed = static_cast<uint32_t>(i) * 31u + static_cast<uint32_t>(cyc) * 97u;
+    const int side = i % 2 ? 1 : -1;
+    const float t0 = 0.05f + 0.55f * Rand01(seed) + 0.30f * ph, len = 0.22f + 0.20f * Rand01(seed + 5u);
+    const float out = 1.0f + 5.0f * std::sin(ph * 3.14159f), al = lv * std::sin(ph * 3.14159f);
+    ImVec2 last_in, last_out;
+    for (int q = 0; q <= 5; ++q) {
+      const float u = static_cast<float>(q) / 5, t = t0 + len * u;
+      float x, y;
+      a.At(t, &x, &y);
+      y -= std::max(0.0f, t - 1.0f) * 60.0f;
+      const float e = a.Half(std::min(t, 1.0f), side) + out * std::sin(u * 2.4f), w = 3.4f * (1.0f - u) * std::min(1.0f, u * 3.0f + 0.3f);
+      const ImVec2 in(v.X(x + side * (e - w)), v.Y(y)), ou(v.X(x + side * (e + w)), v.Y(y));
+      if (q) {
+        const ImU32 c = Col(i % 3 ? kAuraMid : kAuraCore, 0.85f * al * (1.0f - u * 0.7f));
+        dl->AddTriangleFilled(last_in, last_out, ou, c);
+        dl->AddTriangleFilled(last_in, ou, in, c);
+      }
+      last_in = in;
+      last_out = ou;
+    }
+  }
+  dl->Flags = flags;
+  for (int i = 0; i < 9; ++i) {  // sparks carried up inside it
+    const float n = static_cast<float>(i), cyc = a.time * 0.8f + n * 0.111f, ph = cyc - std::floor(cyc);
+    float x, y;
+    a.At(ph, &x, &y);
+    x += std::sin(n * 2.4f + a.time * 2.0f) * (24.0f - 12.0f * ph);
+    dl->AddCircleFilled(ImVec2(v.X(x), v.Y(y - 14.0f * ph)), (2.2f - 1.6f * ph) * k, Col(i % 2 ? kAuraCore : kAuraMid, lv * (1 - ph)));
+  }
+}
+
 inline void DrawLasting(ImDrawList* dl, const View& v, float x, float y, bool blades, float blade_age, bool awake,
                         float now_s, int sword) {
   const float k = v.Scale();
   const SwordLook& l = LookOf(sword);
   if (awake) {
-    dl->AddEllipse(ImVec2(v.X(x), v.Y(y + 26)), ImVec2((26 + 2 * std::sin(now_s * 5)) * k, 5 * k), Col(l.mid, 0.6f), 0.0f,
+    dl->AddEllipse(ImVec2(v.X(x), v.Y(y + 26)), ImVec2((26 + 2 * std::sin(now_s * 5)) * k, 5 * k), Col(kAuraMid, 0.35f), 0.0f,
                    32, 1.5f * k);
-    for (int i = 0; i < 9; ++i) {  // tongues of flame round him
-      const float n = static_cast<float>(i), ph = std::fmod(now_s * 1.7f + n * 0.37f, 1.0f);
-      const float bx = x + (n - 4) * 5.0f, h = (20 + 16 * std::sin(n * 1.9f + 1)) * (1 - 0.4f * ph);
-      const float by = y + 24 - 34 * ph, wide = 3 * (1 - ph);
-      dl->AddTriangleFilled(ImVec2(v.X(bx - wide), v.Y(by)), ImVec2(v.X(bx + wide), v.Y(by)),
-                            ImVec2(v.X(bx + std::sin(now_s * 6 + n) * 4), v.Y(by - h)),
-                            Col(i % 2 ? l.mid : l.edge, 0.32f * (1 - ph)));
-    }
-    for (int i = 0; i < 8; ++i) {  // rising motes
-      const float n = static_cast<float>(i), ph = std::fmod(now_s * 0.9f + n * 0.125f, 1.0f);
-      const float mx = x + std::sin(n * 2.4f + now_s * 2.0f) * 26.0f, my = y + 26.0f - ph * 80.0f;
-      dl->AddCircleFilled(ImVec2(v.X(mx), v.Y(my)), (2.6f - 2.0f * ph) * k, Col(i % 2 ? l.core : l.mid, 1 - ph));
-    }
   }
   if (!blades) return;
   for (int i = 0; i < kBlades; ++i) {

@@ -2359,6 +2359,7 @@ def palette_sync_steps(i: int, role: str, args: argparse.Namespace) -> list[dict
     """Guests wear a custom green palette, the host none. Both sit in Ch1 for a while so the
     windows can be looked at (the host's guest player should be green)."""
     steps = into_room(role, args.bots)
+    steps.insert(len(BOOT), {"do": "set_char", "char": 1})  # Soma, whoever the save played last
     steps += [{"do": "wait", "ms": 8000}, {"do": "sync", "name": "lobby_palettes"}]
     if role == "host":
         steps += [{"do": "launch", "chapter": 1, "hard": False}]
@@ -2761,6 +2762,7 @@ def jukebox_sync_check(logs: dict[str, str], args: argparse.Namespace) -> list[t
 
 
 # (label, x offset from the boss, buttons, counter the move must raise, sorin effect number a friend sees)
+CH1_ROOM = {"min_x": 3110, "face": True}  # inside the boss room, turned to the boss
 SORIN_MOVES = [
     ("tap", -70, [{"do": "press", "button": "X", "ms": 200}], None, None),
     ("early", -70, [{"do": "hold", "button": "X"}, {"do": "sorin", "charge": 0.2}, {"do": "release", "button": "X"}], None, None),
@@ -2770,7 +2772,7 @@ SORIN_MOVES = [
                      {"do": "wait", "ms": 700}] * 3, "draws", 0),  # three plain draws: three different cuts
     ("air", -110, [{"do": "hold", "button": "X"}, {"do": "sorin", "charge": 0.8}, {"do": "press", "button": "A", "ms": 200},
                    {"do": "release", "button": "X"}, {"do": "wait", "ms": 1500},
-                   {"do": "warp_enemy", "dx": -110, "dy": -20}] * 2, "draws", 0),  # twice: the boss may jump over one
+                   {"do": "warp_enemy", "dx": -110, "dy": -20, **CH1_ROOM}] * 2, "draws", 0),  # twice: the boss may jump over one
     ("crouch", -110, [{"do": "hold", "button": "Down"}, {"do": "wait", "ms": 400}, {"do": "hold", "button": "X"},
                       {"do": "sorin", "charge": 0.8}, {"do": "release", "button": "X"}, {"do": "wait", "ms": 900},
                       {"do": "release", "button": "Down"}], "draws", 0),
@@ -2813,9 +2815,7 @@ def sorin_moves_steps(i: int, role: str, args: argparse.Namespace) -> list[dict]
             # Full HP every time: this boss takes no damage for a while once it is down to half.
             steps += [{"do": "boss_hp_set", "frac": 1.0},
                       {"do": "enemy_hold"},  # a miss is then the move's fault, not the boss jumping away
-                      {"do": "warp_enemy", "dx": dx, "dy": -20},
-                      {"do": "wait", "ms": 500},
-                      {"do": "press", "button": "Right", "ms": 50},
+                      {"do": "warp_enemy", "dx": dx, "dy": -20, **CH1_ROOM},
                       {"do": "wait", "ms": 200},
                       {"do": "sorin", "label": "pre_" + label},
                       {"do": "meter", "label": "pre_" + label}]
@@ -2824,6 +2824,11 @@ def sorin_moves_steps(i: int, role: str, args: argparse.Namespace) -> list[dict]
                       {"do": "meter", "label": "post_" + label},
                       {"do": "sorin", "label": "post_" + label},
                       {"do": "enemy_hold", "on": False}, {"do": "wait", "ms": 700}]
+        steps += [{"do": "sorin", "label": "aura"},  # the aura while he runs, stops, jumps and dashes (screenshots)
+                  {"do": "stick", "x": 1, "y": 0, "ms": 2200}, {"do": "wait", "ms": 900},
+                  {"do": "stick", "x": -1, "y": 0, "ms": 1500}, {"do": "wait", "ms": 900},
+                  {"do": "press", "button": "A", "ms": 400}, {"do": "wait", "ms": 900},
+                  {"do": "press", "button": "B", "ms": 200}, {"do": "wait", "ms": 1200}]
         steps += [{"do": "press", "button": "Up+B", "ms": 200}, {"do": "wait", "ms": 3000}]  # back to normal
     steps += [{"do": "sync", "name": "end", "timeout_ms": 240000}, {"do": "state"}]
     return steps

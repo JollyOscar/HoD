@@ -211,6 +211,7 @@ struct Shared {
   std::vector<FxItem> remote_sounds;
   std::unordered_map<uint32_t, RemoteState> remotes;
   std::unordered_map<uint32_t, std::pair<ImVec2, Clock::time_point>> remote_bodies;
+  std::unordered_map<uint32_t, Aura> auras;  // 0 = you, else the friend's address (drawing thread)
   std::unordered_map<uint32_t, Enemy> enemies;
   View view;
   std::vector<Rect> boxes;  // live damage boxes (test overlay)
@@ -1195,8 +1196,16 @@ void Draw(ImGuiIO& io) {
     }
   }
 
+  const auto aura = [&](uint32_t who, float x, float y, bool on) {
+    if (!on && !s.auras.contains(who)) return;
+    Aura& a = s.auras[who];
+    a.Step(x, y, on, io.DeltaTime);
+    DrawAura(dl, v, a);
+    if (!on && a.level <= 0.0f) s.auras.erase(who);
+  };
   for (const auto& [vip, r] : s.remotes) {
-    if ((!r.blades && !r.awake) || age(r.at) > 0.6f) continue;
+    const bool fresh = age(r.at) <= 0.6f;
+    if ((!fresh || (!r.blades && !r.awake)) && !s.auras.contains(vip)) continue;
     float x = r.x, y = r.y, best = 250.0f;  // follow his body here: smoother than the packets
     for (const auto& [obj, b] : s.remote_bodies) {
       const float d = std::hypot(b.first.x - r.x, b.first.y - r.y);
@@ -1206,10 +1215,15 @@ void Draw(ImGuiIO& io) {
         y = b.first.y;
       }
     }
-    DrawLasting(dl, v, x, y, r.blades, r.blade_age + age(r.at), r.awake, now_s, r.sword);
+    aura(vip, x, y, fresh && r.awake);
+    if (fresh) DrawLasting(dl, v, x, y, r.blades, r.blade_age + age(r.at), r.awake, now_s, r.sword);
   }
 
-  if (!s.show || age(s.at) > 0.25f) return;
+  if (!s.show || age(s.at) > 0.25f) {
+    s.auras.erase(0u);
+    return;
+  }
+  aura(0u, s.cx, s.cy, s.awake);
   DrawLasting(dl, v, s.cx, s.cy, s.blades, s.blade_age, s.awake, now_s, s.sword);
   const float k = v.Scale();
   // Focus pips under his feet, the charge as a line that fills above them.
