@@ -181,18 +181,9 @@ def coat(t: float, start: int = 2) -> float:
     return float(np.interp(t - start, [0, 2, 3, 5, 6], [3, 3, 5, 7, 8]))
 
 
-def _swing(rest: Pose, name: str):
-    """Hand on the hilt, arm out while the sword picture cuts, back to the hilt."""
-    def fx(t, p):
-        if t < 2 or t >= SHEATHED:
-            return replace(rest, hilt=t >= SWING_TICKS)
-        return P(name, max(coat(t), 3.0 if name == "slash" else 4.0), hilt=False)
-    return film([(0, rest), (35, rest)], every(36, (8, 1), (14, 2), (18, 2), (20, 1), (36, 4)), fx)
-
-
 def swing_hand(t: float) -> np.ndarray:
     """The near hand of the standing swing at a tick, where the sword picture puts the grip."""
-    return rig.hand(IAI_A if t < 2 or t >= SHEATHED else IAI_OUT)
+    return np.array((1.0, -26.0) if t < 2 or t >= SHEATHED else (25.5, -35.5))
 
 
 # firearm set: the weapon itself is part of the body frames, so Sorin's hand carries a small pistol
@@ -534,7 +525,6 @@ MOVES: list[tuple[str, bool, list]] = [
                           lambda t, p: fxp(p, *([glint(HILT, (5.0, 6.0, 4.0, 2.0)[t - 14])] if 14 <= t < 18 else [])))),
 ]
 
-KATANA = {62: _swing(IAI_A, "slash"), 63: _swing(ASTANCE, "air"), 64: _swing(CSTANCE, "crcut")}
 LOOPS = {0, 1, 5, 20, 43, 72, 73, 76, 77, 101, 103}
 ARMED = {14, 16, 18, *range(24, 30), 44, 45, 46, *range(48, 60), 65, 66, *range(67, 72), *range(85, 92), 94, 95, 96}
 
@@ -592,6 +582,7 @@ def finished(number: int) -> list:
 FIRST = 104                                                      # his own animations follow the base ones
 MOVES = [(name, loops, finished(FIRST + i)) for i, (name, loops, _) in enumerate(MOVES)]
 MORE = [(name, loops, finished(FIRST + len(MOVES) + 5 + i)) for i, (name, loops, _) in enumerate(MORE)]
+KATANA = {62: finished(62), 63: finished(63), 64: finished(64)}
 
 
 # ---------------------------------------------------------------- effects without the body (for moves that place them in the room)
