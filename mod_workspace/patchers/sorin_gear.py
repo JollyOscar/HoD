@@ -310,7 +310,8 @@ def build_weapon(base_rec: bytes, spec: dict, tx_idx: int, gfx: int) -> bytes:
     struct.pack_into(">HH", rec, 28, spec["atk"], spec["atk"])
     if "element" in spec:
         struct.pack_into(">H", rec, 10, struct.unpack_from(">H", rec, 10)[0] | ELEMENTS[spec["element"]])
-    struct.pack_into(">I", rec, 48, 0)          # not sold in the shop
+    struct.pack_into(">I", rec, 48, 0)
+    struct.pack_into(">H", rec, 146, 0)         # shop stock: never sold (1 always, 2 once Chapter 6 is beaten)
     struct.pack_into(">I", rec, 52, SORIN_BIT)  # only he can hold it
     struct.pack_into(">II", rec, 56, tx_idx, tx_idx)
     struct.pack_into(">3H", rec, 66, 0, 0, 0)   # no command special: his skills are the mod's own
@@ -335,6 +336,7 @@ def build_guard(base_rec: bytes, spec: dict, tx_idx: int) -> bytes:
     for n, k in enumerate(names):
         struct.pack_into(">h", rec, 46 + 2 * n, stats.get(k, 0))
     struct.pack_into(">I", rec, 66, 0)
+    struct.pack_into(">H", rec, 74, 0)  # shop stock: never sold
     struct.pack_into(">H", rec, 72, spec["rarity"])
     struct.pack_into(">H", rec, 76, 0)
     return bytes(rec)

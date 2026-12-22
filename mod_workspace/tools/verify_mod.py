@@ -120,6 +120,11 @@ def verify_tables_and_txrc():
             assert price == 0 and rar == 5
             assert struct.unpack(">H", rec[10:12])[0] == 0, f"{spec['name']} is in a chest pool"
 
+    # The shop stocks an item by its own flag, whatever the price: a copied flag sold it for 0 gold.
+    for data, size, first, off in ((w16, 150, 1, 146), (g07, 78, 5, 74)):
+        for i in range(first, (len(data) - 20) // size):
+            assert struct.unpack_from(">H", data, 20 + i * size + off)[0] == 0, f"new item {i} ({size}-byte table) is in the shop"
+
     # 3. Verify Base textres_en.txrc keeps pristine "Hard" label (dynamic HUD shows active tier)
     tx_base = TxrcFile.load(GAME_BASE / "text" / "textres_en.txrc")
     assert tx_base.get(16, 103) == "Hard", f"Expected pristine 'Hard' UI label, got {tx_base.get(16, 103)!r}"

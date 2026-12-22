@@ -435,6 +435,9 @@ def _build_weapon_record(base_rec: bytes, spec: dict, tx_idx: int) -> bytes:
     struct.pack_into(">H", rec, 40, (u20 & 0xFF00) | 0x00FF)
     # Shop price = 0 (boss-exclusive drop)
     struct.pack_into(">I", rec, 48, 0)
+    # Shop stock (u16[73] -> byte 146): 0 never sold, 1 always, 2 once Chapter 6 is beaten. A copied 1 or 2
+    # put the item in the shop for 0 gold.
+    struct.pack_into(">H", rec, 146, 0)
     # TXRC Cat 0 name_id & Cat 1 desc_id
     struct.pack_into(">II", rec, 56, tx_idx, tx_idx)
     # Rarity = 5 stars (u16[72] -> byte 144), DLC sort_order = 0 (u16[74] -> byte 148)
@@ -464,6 +467,7 @@ def _build_guard_record(base_rec: bytes, spec: dict, tx_idx: int) -> bytes:
         struct.pack_into(">h", rec, stat_offsets[k], int(val))
     # Shop price = 0, rarity = 5 stars (byte 72), DLC sort_order = 0 (byte 76)
     struct.pack_into(">I", rec, 66, 0)
+    struct.pack_into(">H", rec, 74, 0)  # shop stock: never sold
     struct.pack_into(">H", rec, 72, 5)
     struct.pack_into(">H", rec, 76, 0)
     return bytes(rec)
