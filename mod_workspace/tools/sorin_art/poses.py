@@ -528,7 +528,7 @@ MOVES: list[tuple[str, bool, list]] = [
     ("awake_idle", True, loop(AWAKE, 12, 3, GLOW, 7)),
     ("awaken_end", False, film([(0, AWAKE), (6, HURT), (12, FOLD), (19, REST)],
                                every(19, (6, 1), (19, 2)), lambda t, p: fxp(p, *([aura(1 + t, 1.0 - t * 0.12)] if t < 7 else [])))),
-    ("taunt", False, film([(0, REST), (6, NEARLY), (13, NEARLY),
+    ("taunt", True, film([(0, REST), (6, NEARLY), (13, NEARLY),
                            (14, CLICK), (20, CLICK), (40, CLICK), (48, PROUD),
                            (68, PROUD), (78, REST)], every(78, (13, 2), (18, 1), (78, 3)),
                           lambda t, p: fxp(p, *([glint(HILT, (5.0, 6.0, 4.0, 2.0)[t - 14])] if 14 <= t < 18 else [])))),
