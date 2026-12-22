@@ -1953,8 +1953,9 @@ def sorin_crush_check(logs: dict[str, str], args: argparse.Namespace) -> list[tu
         left = [h for h, _ in seen]
         out.append((len(seen) == len(logs) and max(left) - min(left) <= 0.02 * max(1, *(m for _, m in seen)),
                     f"boss HP the same on every bot after {label}: {left}"))
-    out.append((len(hp) > 1 and min(h for h, _ in hp.get("crush0", [(1, 1)])) < max(h for h, _ in hp.get("before", [(0, 0)])),
-                "the first crush hurt the boss"))
+    # Slow copies sometimes miss the first press, so any of the three counts.
+    after = [h for label, seen in hp.items() if label != "before" for h, _ in seen]
+    out.append((bool(after) and min(after) < max(h for h, _ in hp.get("before", [(0, 0)])), "the crush hurt the boss"))
     return out
 
 

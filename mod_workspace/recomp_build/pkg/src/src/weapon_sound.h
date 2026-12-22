@@ -14,7 +14,8 @@ namespace harmony::weapon_sound {
 // Not a weapon id: the clip of Sorin's perfect draw.
 inline constexpr uint32_t kSorinPerfect = 0x10000u;
 // Clips that belong to no weapon: numbers above every weapon id.
-inline constexpr uint32_t kSorinShatter = 0x10001u;  // his dual crush (sorin_crush.cpp); ours, tools/gen_sorin_shatter.py
+inline constexpr uint32_t kSorinShatter = 0x10001u;  // his dual crush (sorin_crush.cpp); ours, tools/gen_sorin_crush.py
+inline constexpr uint32_t kSorinCuts = 0x10002u;     // and its eight cuts before that
 
 // Startup: a worker thread decodes the clips and opens the audio device, so that playing one later
 // reads no file and allocates nothing.

@@ -43,11 +43,13 @@ namespace {
 struct Entry {
   uint32_t weapon;
   const char* file;
+  float loud = 1.0f;  // next to the others
 };
 constexpr Entry kEntries[] = {
     {harmony::kYamatoWeaponId, "yamato_special.mp3"},  // Yamato
     {kSorinPerfect, "sorin_perfect.wav"},
-    {kSorinShatter, "sorin_shatter.wav"},
+    {kSorinShatter, "sorin_shatter.wav", 1.5f},
+    {kSorinCuts, "sorin_crush_cuts.wav"},
 };
 constexpr size_t kEntryCount = std::size(kEntries);
 
@@ -156,7 +158,7 @@ bool Load(ma_engine* engine, const Entry& entry, Clip* clip) {
     peak = std::max({peak, std::abs(pcm[2 * i]), std::abs(pcm[2 * i + 1])});
   }
   const float rms = static_cast<float>(std::sqrt(loudest / (2.0 * static_cast<double>(window))));
-  clip->gain = std::min(kTargetRms / rms, kMaxPeak / peak);
+  clip->gain = std::min(entry.loud * kTargetRms / rms, kMaxPeak / peak);
   constexpr ma_uint32 kFlags = MA_SOUND_FLAG_NO_SPATIALIZATION | MA_SOUND_FLAG_NO_PITCH;
   for (; clip->voices < kVoices; ++clip->voices) {
     ma_audio_buffer_ref& source = clip->source[clip->voices];
@@ -278,7 +280,7 @@ bool Ready(uint32_t weapon) {
 void PlayAt(uint32_t weapon, uint32_t player, float x, float y) {
   auto* mem = REX_KERNEL_MEMORY();
   const size_t entry = IndexOf(weapon);
-  if (!mem || entry == kEntryCount) return;
+  if (!mem || entry == kEntryCount || !g_ready[entry].load()) return;  // a clip that isn't there has no voices
   const uint32_t mode_index =
       rex::memory::load_and_swap<uint32_t>(mem->TranslateVirtual<const uint8_t*>(kCameraMode)) - 7u;
   const Mode& mode = kModes[std::min<uint32_t>(mode_index, 4u)];

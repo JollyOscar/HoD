@@ -53,9 +53,9 @@ constexpr uint32_t kSorinId = 12u;
 constexpr uint32_t kAuraVtable = 0x821EDF60u, kCrushKind = 9u, kAuraId = 8u;
 // Crush object
 constexpr uint32_t kHandle = 4u, kX = 44u, kY = 48u, kOwner = 164u, kPartner = 168u, kFlags = 176u, kPower = 272u,
-                   kVisible = 328u, kId = 356u, kKind = 360u, kAge = 368u, kState = 376u, kHasSprites = 397u;
-// Player object, and the state in his character object
-constexpr uint32_t kCharId = 2328u, kDll = 2340u, kLocal = 2352u, kDllState = 572u, kStateCrush = 35u;
+                   kId = 356u, kKind = 360u, kAge = 368u, kState = 376u, kHasSprites = 397u, kColour = 404u;
+// Player object
+constexpr uint32_t kCharId = 2328u, kDll = 2340u, kLocal = 2352u;
 constexpr uint32_t kWorldPtr = 0x8291D9F0u;  // *(this)+172: handle table
 constexpr uint32_t kMapPtr = 0x8291D918u, kRectVtable = 0x821E10C0u, kRectType = 1u;
 constexpr uint32_t kViewHeight = 0x8291CFACu;
@@ -133,11 +133,7 @@ size_t g_next = 0;
 uint32_t g_scratch = 0;
 
 bool IsSorin(uint32_t player) { return player && U32(player + kCharId) == kSorinId; }
-bool HereInCrush(uint32_t player) {
-  if (!player || U32(player + kLocal) != 1u) return false;
-  const uint32_t dll = U32(player + kDll);
-  return Ok(dll) && U32(dll + kDllState) == kStateCrush;
-}
+bool IsLocal(uint32_t player) { return player && U32(player + kLocal) == 1u; }
 
 // This object's crush, when it is one of Sorin's. Decided once: a partner may leave half way.
 Crush* Find(uint32_t obj) {
@@ -147,6 +143,17 @@ Crush* Find(uint32_t obj) {
     if (handle && c.handle == handle) return &c;
   }
   return nullptr;
+}
+
+// Test log: how many steps the game's update loop made in the last second.
+std::atomic<uint32_t> g_steps{0}, g_step_rate{0};
+void CountStep() {
+  static Clock::time_point from = Clock::now();
+  g_steps.fetch_add(1, std::memory_order_relaxed);
+  if (const auto now = Clock::now(); now - from >= std::chrono::seconds(1)) {
+    g_step_rate.store(g_steps.exchange(0), std::memory_order_relaxed);
+    from = now;
+  }
 }
 
 Crush* Adopt(PPCContext& ctx, uint8_t* base, uint32_t obj) {
@@ -169,11 +176,11 @@ Crush* Adopt(PPCContext& ctx, uint8_t* base, uint32_t obj) {
   c.avg_stat /= static_cast<float>(n);
   if (harmony::testbot::Active()) {
     REXLOG_INFO("[test] sorin crush {:#x}: characters {} + {}, power {:.1f}, INT {:.1f}, counted {:.1f}, cut {:.1f}, "
-                "break {:.1f}, local in it {}",
+                "break {:.1f}, local in it {}, {} steps/s",
                 c.handle, a ? U32(a + kCharId) : 0u, b ? U32(b + kCharId) : 0u, F32(obj + kPower), c.avg_int,
                 c.avg_stat, core::HitPower(F32(obj + kPower), c.avg_int, c.avg_stat, core::kCutPower),
                 core::HitPower(F32(obj + kPower), c.avg_int, c.avg_stat, core::kBreakPower),
-                HereInCrush(a) || HereInCrush(b));
+                IsLocal(a) || IsLocal(b), g_step_rate.load());
   }
   return &c;
 }
@@ -217,7 +224,6 @@ struct Shared {
   Clock::time_point start{}, seen{};
   uint32_t handle = 0;    // the crush object the show belongs to, 0 = none
   bool driven = false;    // `start` follows the crush object's age, last at `seen`
-  bool in_crush = false;  // this PC's player is one of the two and still in it
   bool preview = false;
   uint32_t serial = 0;     // one per show
   uint32_t captured = 0;   // the show whose picture was asked for
@@ -252,7 +258,6 @@ void Begin(bool preview, float age, uint32_t handle = 0) {
   s.preview = preview;
   s.handle = handle;
   s.driven = false;
-  s.in_crush = false;
   s.seen = Clock::now();
   s.start = s.seen - std::chrono::microseconds(static_cast<int64_t>(age * 1e6f));
   if (preview) return;
@@ -321,7 +326,7 @@ void Tick(PPCContext& ctx, uint8_t* base, uint32_t obj, Crush& c) {
   const float age = F32(obj + kAge), x = F32(obj + kX), y = F32(obj + kY);
   uint32_t mine = 0;
   for (const uint32_t off : {kOwner, kPartner}) {
-    if (const uint32_t p = ObjectOf(U32(obj + off)); HereInCrush(p)) mine = p;
+    if (const uint32_t p = ObjectOf(U32(obj + off)); IsLocal(p)) mine = p;
   }
   const bool here = mine != 0u;
   if (harmony::testbot::Active() && !c.over) {
@@ -342,13 +347,13 @@ void Tick(PPCContext& ctx, uint8_t* base, uint32_t obj, Crush& c) {
   while (c.beats_heard < core::kBeats && age >= core::BeatAt(c.beats_heard) - core::kCutDraw) {
     if (c.beats_heard == core::kCuts) {
       if (age < core::kBreak) break;
-      if (harmony::testbot::Active()) REXLOG_INFO("[test] sorin crush breaks: {}", DescribeForTest());
+      if (harmony::testbot::Active()) REXLOG_INFO("[test] sorin crush breaks: {}, {} steps/s", DescribeForTest(), g_step_rate.load());
       if (harmony::weapon_sound::Ready(harmony::weapon_sound::kSorinShatter)) {
         harmony::weapon_sound::PlayAt(harmony::weapon_sound::kSorinShatter, U32(obj + kOwner), x, y);
       } else {
         PlaySe(ctx, base, kSeHeavy, x, y);
       }
-    } else {
+    } else if (!harmony::weapon_sound::Ready(harmony::weapon_sound::kSorinCuts)) {
       PlaySe(ctx, base, c.beats_heard + 1 == core::kCuts ? kSeHeavy : kSeCut, x, y);
     }
     ++c.beats_heard;
@@ -362,10 +367,6 @@ void Tick(PPCContext& ctx, uint8_t* base, uint32_t obj, Crush& c) {
   const auto now = Clock::now();
   s.seen = now;
   s.start = now - std::chrono::microseconds(static_cast<int64_t>(age * 1e6f));
-  if (here != s.in_crush && harmony::testbot::Active()) {
-    REXLOG_INFO("[test] sorin crush: local player {} the crush at {:.2f} s", here ? "is in" : "is out of", age);
-  }
-  s.in_crush = here;
 }
 
 // Game thread: how far the camera is shaken now, for this player's setting.
@@ -491,6 +492,7 @@ void Preview() { Begin(true, 0.0f); }
 float EnemyClock() { return g_shield_left.load(std::memory_order_relaxed) > core::kGrace ? core::kEnemyClock : 1.0f; }
 bool Shielded() { return g_shield_left.load(std::memory_order_relaxed) > 0.0f; }
 void OnStep(float dt) {
+  if (harmony::testbot::Active()) CountStep();
   const float left = g_shield_left.load(std::memory_order_relaxed);
   if (left > 0.0f && dt > 0.0f) g_shield_left.store(std::max(0.0f, left - dt), std::memory_order_relaxed);
 }
@@ -580,9 +582,14 @@ REX_HOOK_RAW(sub_8250A1A8) {
     __imp__sub_8250A1A8(ctx, base);
     return;
   }
-  *sc::At(obj + sc::kVisible) = 0;     // no aura
+  // No aura: its sprites take this colour every step. (+328 is not "visible" but "already set up": cleared, the
+  // game sets the object up again on every step, and its clock and hit boxes never run.)
+  sc::PutU32(obj + sc::kColour, 0u);
   *sc::At(obj + sc::kHasSprites) = 0;  // and its clock leaves the unused sprites alone
   sc::Begin(false, sc::F32(obj + sc::kAge), sc::U32(obj + sc::kHandle));
+  // One clip for all the cuts, up to the moment it breaks.
+  harmony::weapon_sound::PlayAt(harmony::weapon_sound::kSorinCuts, sc::U32(obj + sc::kOwner), sc::F32(obj + sc::kX),
+                                sc::F32(obj + sc::kY));
 }
 
 // The game's own picture shakes with the cuts.
@@ -611,7 +618,6 @@ REX_HOOK_RAW(sub_8250A450) {
     __imp__sub_8250A450(ctx, base);
     return;
   }
-  *sc::At(obj + sc::kVisible) = 0;
   if (sc::U32(obj + sc::kState) == 0u && sc::F32(obj + sc::kAge) >= sc::core::kObjectEnd) {
     sc::PutU32(obj + sc::kState, 1u);
   }
