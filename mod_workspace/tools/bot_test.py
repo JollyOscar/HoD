@@ -2682,11 +2682,55 @@ def teammates_steps(i: int, role: str, args: argparse.Namespace) -> list[dict]:
 
 
 AURA_IDS = [1, 2, 4, 5, 9, *range(14, 23), *range(24, 34)]
+AURA_CAST_IDS = (1, 2, 17, 32, 33)
+
+
+def aura_cast_steps(i: int, args: argparse.Namespace) -> list[dict]:
+    """--aura-cast: bot i plays the i-th character of the list, away from the others, and wears a few auras while it stands,
+    runs, holds X (Sorin: his quickdraw stance) and lets go. Sorin also awakens in two of them."""
+    char = aura_cast(args)[i]
+    steps = into_room("host" if i == 0 else "guest", len(aura_cast(args)))
+    at = len(BOOT)
+    steps[at:at] = [{"do": "roster", "select": char}, {"do": "wait", "ms": 1500}]
+    if i == 0:
+        steps += [{"do": "launch", "chapter": 1, "hard": False}]
+    steps += [{"do": "wait_for", "state": "in_stage", "timeout_ms": 180000},
+              {"do": "wait_for", "state": "player", "timeout_ms": 60000},
+              {"do": "wait", "ms": 4000},
+              {"do": "press", "button": "RS", "gap_ms": 1500}]      # camera zoom, for screenshots
+    if i:
+        steps += [{"do": "press", "button": "Right", "ms": 500 * i, "gap_ms": 500}]
+    steps += [{"do": "sync", "name": "wear"}]
+    for a in AURA_CAST_IDS:
+        steps += [{"do": "aura", "id": a, "label": f"stand{a}"}, {"do": "wait", "ms": 1200},
+                  {"do": "hold", "button": "Right"}, {"do": "wait", "ms": 250}, {"do": "aura", "label": f"run{a}"},
+                  {"do": "wait", "ms": 350}, {"do": "release", "button": "Right"},
+                  {"do": "press", "button": "Left", "ms": 600, "gap_ms": 700},
+                  {"do": "hold", "button": "X"}, {"do": "wait", "ms": 700}, {"do": "aura", "label": f"hold{a}"},
+                  {"do": "wait", "ms": 300}, {"do": "release", "button": "X"}, {"do": "aura", "label": f"let_go{a}"},
+                  {"do": "wait", "ms": 1300}]
+    if char == 12:
+        steps += [{"do": "sorin", "focus": 5, "label": "ready"}, {"do": "aura", "id": 0, "label": "plain"},
+                  {"do": "press", "button": "Up+B", "ms": 250}, {"do": "wait", "ms": 2000},
+                  {"do": "sorin", "label": "awake"}, {"do": "aura", "label": "awake0"}, {"do": "wait", "ms": 600}]
+        for a in (1, 32):
+            steps += [{"do": "aura", "id": a, "label": f"awake{a}"}, {"do": "wait", "ms": 1200},
+                      {"do": "hold", "button": "Right"}, {"do": "wait", "ms": 250}, {"do": "aura", "label": f"awake_run{a}"},
+                      {"do": "wait", "ms": 350}, {"do": "release", "button": "Right"},
+                      {"do": "press", "button": "Left", "ms": 600, "gap_ms": 700}]
+        steps += [{"do": "sorin", "label": "still_awake"}]
+    return steps + [{"do": "sync", "name": "end", "timeout_ms": 120000}]
+
+
+def aura_cast(args: argparse.Namespace) -> list[int]:
+    return [int(c) for c in args.aura_cast.split(",") if c.strip()]
 
 
 def aura_steps(i: int, role: str, args: argparse.Namespace) -> list[dict]:
     """Ch1 Normal, side by side. The host wears all 24 auras one after the other, the guest a green Frost. Then the host
     hides teammates' auras, jumps, walks and attacks in its own, wears a rainbow, takes it off, and dies in one (Skeleton)."""
+    if args.aura_cast:
+        return aura_cast_steps(i, args)
     steps = into_room(role, args.bots)
     if role == "host":
         steps += [{"do": "aura", "id": 2, "label": "lobby"}, {"do": "wait", "ms": 4000}, {"do": "aura", "label": "lobby"},
@@ -2728,7 +2772,29 @@ AURA_LOG = re.compile(r"\[test\] aura (\w+): (.*)")
 AURA_RX = re.compile(r"place (\d+)( own)? aura (\d+) strips (\d+) at \((-?\d+), (-?\d+)\)")
 
 
+def aura_cast_check(logs: dict[str, str], args: argparse.Namespace) -> list[tuple[bool, str]]:
+    out = []
+    for char, (name, text) in zip(aura_cast(args), logs.items()):
+        who = BALANCE_CHARS.get(char, str(char))
+        own = {label: [int(m[2]) for m in AURA_RX.findall(body) if m[1]] for label, body in AURA_LOG.findall(text)}
+        want = {f"{what}{a}": [a] for a in AURA_CAST_IDS for what in ("stand", "run", "hold", "let_go")}
+        if char == 12:
+            want |= {"awake0": [], "awake1": [1], "awake_run1": [1], "awake32": [32], "awake_run32": [32]}
+            state = {label: re.search(r" awake (\d)", body) for label, body in SORIN_LINE.findall(text)}
+            for label in ("awake", "still_awake"):
+                m = state.get(label)
+                out.append((bool(m) and m[1] == "1", f"{name} ({who}): {label.replace('_', ' ')}"))
+        wrong = {k: own.get(k) for k, v in want.items() if own.get(k) != v}
+        out.append((not wrong, f"{name} ({who}): {len(want)} looks at its own aura, wrong: {wrong or 'none'}"))
+        # All stand on the same floor, so every aura must start at the same height.
+        feet = {int(m[5]) for label, body in AURA_LOG.findall(text) if label.startswith("stand") for m in AURA_RX.findall(body)}
+        out.append((bool(feet) and max(feet) - min(feet) <= 2, f"{name} ({who}): all auras at the same floor, y {sorted(feet)}"))
+    return out
+
+
 def aura_check(logs: dict[str, str], args: argparse.Namespace) -> list[tuple[bool, str]]:
+    if args.aura_cast:
+        return aura_cast_check(logs, args)
     host, guest = list(logs)[:2]
     seen = {n: {label: {("own" if m[1] else "mate"): (int(m[2]), int(m[3])) for m in AURA_RX.findall(body)}
                 for label, body in AURA_LOG.findall(text)} for n, text in logs.items()}
@@ -5274,6 +5340,8 @@ def main() -> int:
                        help="boss_chest: play the chapter on vanilla Hard (tier 0)")
         p.add_argument("--boss-offset", type=int, default=300,
                        help="boss_chest: guest's RT press after the host's, ms")
+        p.add_argument("--aura-cast", default="", metavar="IDS",
+                       help='aura: these characters wear a few auras instead, one bot each, e.g. "12,2,7" (set --bots to match)')
         p.add_argument("--cast", default="1-11", help="balance, mastery_growth: character ids, e.g. 1-11 or 4,12")
         p.add_argument("--weapons", default="",
                        help='balance: only the attack button, one run per weapon id, e.g. "1:18,6;2:16"; '
