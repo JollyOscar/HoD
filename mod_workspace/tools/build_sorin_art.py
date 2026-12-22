@@ -34,38 +34,38 @@ BODY_LOW = (-4, -16, 8, 15)       # and while he crouches
 LOW_MOVES = (113, 114)            # charge and draw crouching
 AWAKE_ROW = 16                    # palette rows 16..23 = awakened look of outfits 0..7
 
-# outfits: coat ramp (3 dark -> light + shadow), lining, gold pair, cloth pair, hair pair
+# outfits: coat ramp (3, dark to light), sheath, trim pair; hair, steel and leather stay the same in all of them
 P = rig.PALETTE
 OUTFITS = [
-    dict(),
-    dict(coat=((30, 18, 22), (62, 26, 34), (104, 40, 46), (158, 78, 74)), lin=(52, 54, 70), hair=((44, 40, 52), (112, 106, 128))),
-    dict(coat=((18, 20, 36), (32, 38, 74), (56, 68, 116), (108, 126, 172)), lin=(124, 92, 44), hair=((132, 100, 52), (232, 200, 120))),
-    dict(coat=((16, 16, 20), (34, 34, 42), (62, 62, 74), (112, 112, 128)), lin=(118, 30, 40), hair=((122, 52, 32), (216, 120, 60))),
-    dict(coat=((84, 74, 64), (146, 132, 112), (200, 188, 164), (242, 234, 214)), lin=(34, 74, 62), hair=((74, 42, 30), (140, 86, 54))),
-    dict(coat=((34, 20, 44), (60, 36, 78), (98, 64, 118), (150, 114, 168)), lin=(40, 84, 86), hair=((60, 56, 72), (170, 164, 184))),
-    dict(coat=((38, 28, 18), (76, 54, 32), (122, 92, 54), (176, 144, 96)), lin=(44, 60, 40), hair=((30, 26, 30), (86, 72, 72))),
-    dict(coat=((14, 34, 46), (22, 66, 84), (40, 110, 128), (104, 172, 180)), lin=(92, 40, 74), hair=((122, 40, 58), (226, 118, 118))),
+    dict(),                                                                                                      # dark grey
+    dict(coat=((92, 96, 112), (126, 132, 152), (226, 229, 238))),                                                # white
+    dict(coat=((44, 14, 20), (72, 22, 30), (124, 42, 48)), sheath=(44, 46, 58)),                                 # oxblood
+    dict(coat=((16, 22, 44), (26, 36, 70), (58, 76, 122)), trim=((112, 116, 128), (170, 174, 184))),             # navy, silver trim
+    dict(coat=((16, 34, 30), (24, 50, 43), (52, 92, 78))),                                                       # deep green
+    dict(coat=((34, 22, 44), (52, 34, 66), (96, 70, 116)), sheath=(38, 34, 48)),                                 # violet
+    dict(coat=((46, 34, 24), (72, 54, 38), (122, 96, 68)), sheath=(58, 70, 48)),                                 # brown leather
+    dict(coat=((20, 40, 48), (30, 60, 70), (70, 112, 122)), trim=((112, 116, 128), (170, 174, 184))),            # slate teal
 ]
 
 
 def outfit(i: int) -> list[tuple]:
     o, p = OUTFITS[i], list(P)
     if "coat" in o:
-        p[rig.C1:rig.C4 + 1] = o["coat"]
-        p[rig.LIN] = o["lin"]
-        p[rig.R1], p[rig.R2] = o["hair"]
+        p[rig.C1:rig.C3 + 1] = o["coat"]
+    p[rig.LIN] = o.get("sheath", p[rig.LIN])
+    p[rig.G1], p[rig.G2] = o.get("trim", (p[rig.G1], p[rig.G2]))
     return p
 
 
 def awakened(p: list[tuple]) -> list[tuple]:
-    """Coat goes near black, its light tone and the gold burn bright, hair turns to pale flame."""
+    """Coat goes near black, the trim burns bright, hair and steel turn icy blue-white."""
     q = list(p)
     h, _, s = colorsys.rgb_to_hls(*(v / 255 for v in p[rig.C3]))
-    glow = lambda l, k: tuple(int(255 * v) for v in colorsys.hls_to_rgb(h, l, max(s, 0.3) * k))
-    q[rig.C1], q[rig.C2], q[rig.C3], q[rig.C4] = glow(0.05, 1), glow(0.10, 1.1), glow(0.19, 1.4), glow(0.62, 2.2)
+    glow = lambda l, k: tuple(int(255 * v) for v in colorsys.hls_to_rgb(h, l, min(1.0, max(s, 0.3) * k)))
+    q[rig.C1], q[rig.C2], q[rig.C3] = glow(0.05, 1), glow(0.10, 1.1), glow(0.19, 1.4)
     q[rig.LIN] = (206, 60, 70)
-    q[rig.G1], q[rig.G2] = (232, 190, 96), (255, 246, 200)
-    q[rig.R1], q[rig.R2] = (214, 132, 70), (255, 226, 158)
+    q[rig.G1], q[rig.G2] = (150, 176, 214), (214, 236, 255)
+    q[rig.D2], q[rig.C4] = (92, 136, 206), (166, 212, 250)
     return q
 
 
