@@ -1,6 +1,6 @@
 {
   "mod_name": "Castlevania: Harmony of Despair - Custom Expansion Mod",
-  "mod_version": "3.2.1",
+  "mod_version": "3.2.2",
   "changelog": [
     "NEW (v3.2.2): New weapon: the Yamato, a katana only Soma and Alucard can use. It fights like the Muramasa, with a white blade, a light blue slash and stats 10% above the Muramasa +2 (ATK 92, STR +6, INT +6). It only drops in a Boss Rush on Legend: 0.5% from Ryukotsuki (Ch. 11), on top of his chest's own item. See F6 > Loot > Boss Rush.",
     "NEW (v3.2.2): A chime plays when you or a teammate gets a 6-star drop. Turn it off or test it in F6 > HUD.",
