@@ -3168,6 +3168,56 @@ def sorin_custom_tables(role: str, args: argparse.Namespace) -> str:
     return palette_tables("guest", argparse.Namespace()).replace("[palette.c1]", "[palette.c12]")
 
 
+def sorin_yamato_steps(i: int, role: str, args: argparse.Namespace) -> list[dict]:
+    """Sorin next to a Yamato, twice in one session, then the players swap parts. Both use attack
+    functions of dllsoma that the mod wraps while the game runs (yamato_wave.cpp), and every new stage
+    creates Sorin's character object again, so a wrapper that ends up calling itself crashes here."""
+    yamato = 291
+    steps = into_room(role, args.bots or 2)
+    at = len(BOOT)
+    steps[at:at] = [{"do": "roster", "select": 12 if role == "host" else 1}, {"do": "wait", "ms": 1500},
+                    {"do": "set_equip", "char": 1, "slot": 0, "gid": yamato},
+                    {"do": "set_equip", "char": 2, "slot": 0, "gid": yamato}]
+    lobby = "host_lobby" if role == "host" else "guest_lobby"
+
+    def swing(stage: str) -> list[dict]:
+        return [{"do": "wait_for", "state": "in_stage", "timeout_ms": 180000},
+                {"do": "wait_for", "state": "player", "timeout_ms": 60000}, {"do": "wait", "ms": 5000},
+                {"do": "press", "button": "X", "count": 3, "gap_ms": 900},
+                {"do": "hold", "button": "Down"}, {"do": "wait", "ms": 400},
+                {"do": "press", "button": "X", "count": 2, "gap_ms": 900}, {"do": "release", "button": "Down"},
+                {"do": "wait", "ms": 500}, {"do": "press", "button": "A", "gap_ms": 250},
+                {"do": "press", "button": "X", "gap_ms": 1500}, {"do": "state"},
+                {"do": "log", "text": f"sorin yamato swung in stage {stage}"},
+                {"do": "sync", "name": f"swung{stage.replace(' ', '_')}", "timeout_ms": 120000}, {"do": "wait", "ms": 1000}]
+    for stage in ("1", "2", "3"):
+        if stage == "3":
+            steps += [{"do": "set_char", "char": 2 if role == "host" else 12}, {"do": "wait", "ms": 1500}]
+        if role == "host":
+            steps += [{"do": "wait", "ms": 2000}, {"do": "launch", "chapter": 1, "hard": False}]
+        steps += [{"do": "wait_for", "state": "chapter", "n": 1, "timeout_ms": 360000}] + swing(stage)
+        if stage == "2":
+            if role == "host":
+                steps += [{"do": "restart_stage"}]
+            steps += [{"do": "wait_for", "state": "in_stage", "not": True, "timeout_ms": 30000}] + swing("2 restarted")
+        if role == "host":
+            steps += [{"do": "return_lobby"}]
+        steps += [{"do": "wait_for", "state": lobby, "timeout_ms": 120000}, {"do": "wait", "ms": 4000},
+                  {"do": "sync", "name": f"back{stage}", "timeout_ms": 120000}]
+    return steps
+
+
+def sorin_yamato_check(logs: dict[str, str], args: argparse.Namespace) -> list[tuple[bool, str]]:
+    out = []
+    for bot, text in logs.items():
+        made = text.count("[sorin] character object")
+        out.append((made >= 3, f"{bot}: Sorin's character object created {made} times; want 3 or more"))
+        for stage in ("1", "2", "2 restarted", "3"):
+            out.append((f"sorin yamato swung in stage {stage}\n" in text.replace("\r", ""), f"{bot}: still running after swinging in stage {stage}"))
+        out.append(("[mod] Yamato wave: attack function 830A15D8 wrapped" in text, f"{bot}: the Yamato's attack functions are in place"))
+    return out
+
+
 def sorin_steps(i: int, role: str, args: argparse.Namespace) -> list[dict]:
     """Every --sorin bot picks character 12 at the main menu, then the room plays Ch1."""
     pick = args.sorin == "all" or (role == "host" and args.sorin == "host")
@@ -3864,6 +3914,10 @@ SCENARIOS = {
                       "whether each of his animations plays to its end (--sorin-boxes draws the boxes)",
         1, sorin_body_steps, sorin_body_check,
         mod_settings={"god_mode": True, "infinite_mana": True, "selected_tier": 0, "free_play_unlock_all": True}),
+    "sorin_yamato": Scenario(
+        "sorin_yamato", "Sorin and a Yamato swing in the same room, in three stages and a restart of one session (players swap parts for the third); "
+                        "checks no bot crashes when his character object is created again",
+        2, sorin_yamato_steps, sorin_yamato_check),
     "sorin_awake": Scenario(
         "sorin_awake", "two Sorins ask for the same outfit: only the one who awakens changes colour, on every "
                        "screen; also leaving the stage and dying while awakened (--sorin-custom: with the "
@@ -4455,6 +4509,7 @@ def main() -> int:
     port_opts(p_run)
 
     p_menu = sub.add_parser("menu", help="one bot boots to the main menu and idles (calibration)", parents=[room_opts])
+    p_menu.add_argument("--keep-save", action="store_true", help="keep the save of this bot's last run")
     p_menu.add_argument("--exe")
     p_menu.add_argument("--idle-s", type=int, default=120)
     p_menu.add_argument("--keep-open", action="store_true")

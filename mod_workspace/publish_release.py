@@ -258,6 +258,10 @@ def main() -> None:
         f"- **All patch notes:** https://github.com/{repo}/blob/main/PATCH_NOTES.md\n"
     )
 
+    # Through a file: the whole changelog is longer than a Windows command line may be (32,767 characters).
+    notes_file = DIST_DIR / "release_notes.md"
+    notes_file.write_text(notes, encoding="utf-8")
+
     print(f"\n=== Step 3/4: Publishing GitHub Release {tag} to {repo} (source {head[:10]}) ===")
     exists = subprocess.run(
         [gh, "release", "view", tag, "--repo", repo],
@@ -274,7 +278,7 @@ def main() -> None:
             [
                 gh, "release", "edit", tag, "--repo", repo,
                 "--title", f"Expansion Mod v{version} ({pack_hash})",
-                "--notes", notes,
+                "--notes-file", str(notes_file),
                 "--latest",
             ]
         )
@@ -285,7 +289,7 @@ def main() -> None:
                 "--repo", repo,
                 "--target", head,
                 "--title", f"Expansion Mod v{version} ({pack_hash})",
-                "--notes", notes,
+                "--notes-file", str(notes_file),
                 "--latest",
                 *[str(a) for a in assets],
             ]
