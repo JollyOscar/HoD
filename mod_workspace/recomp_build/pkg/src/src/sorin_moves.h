@@ -55,6 +55,7 @@ void Draw(ImGuiIO& io);
 void TestActAs(bool on);
 void TestShowBoxes(bool on);  // outline his live damage boxes
 void TestSetFocus(int pips);
+void TestSetLook(int look);  // the colours of sword look N, -1 = what he holds
 float TestCharge();  // seconds of game time the current quickdraw was held
 std::string DescribeForTest();
 
