@@ -3662,6 +3662,34 @@ def mastery_growth_steps(i: int, role: str, args: argparse.Namespace) -> list[di
     return steps + [{"do": "state"}]
 
 
+def level_up_steps(i: int, role: str, args: argparse.Namespace) -> list[dict]:
+    """Julius with every subweapon at level 1 throws them at the Ch1 boss until some level up."""
+    steps = BOOT + [{"do": "set_char", "char": 4}]
+    steps += [{"do": "set_mastery", "char": 4, "category": 5, "first": s, "level": 1} for s in range(17)]
+    steps += [{"do": "set_equip", "char": 4, "slot": 8, "gid": 1563}]  # Javelin
+    steps += [{"do": "press_until", "button": "A", "state": "solo_prep", "every_ms": 2500, "timeout_ms": 60000},
+              {"do": "wait", "ms": 2500}, {"do": "launch", "chapter": 1, "hard": False},
+              {"do": "wait_for", "state": "chapter", "n": 1, "timeout_ms": 120000},
+              {"do": "wait_for", "state": "player", "timeout_ms": 60000}, {"do": "wait", "ms": 5000},
+              {"do": "track_enemy", "name": BOSS_CODE[1]}, {"do": "warp_boss", "chapter": 1}, {"do": "wait", "ms": 4000}]
+    for _ in range(6):
+        steps += [{"do": "warp_enemy", "dx": -40, "dy": -48}, {"do": "stick", "x": 1, "y": 0, "ms": 80}]
+        steps += [{"do": "press", "button": b, "ms": 80, "gap_ms": 700, "count": 2} for b in ("Y", "B", "LB", "RB", "Up+X")]
+    return steps + [{"do": "wait", "ms": 3000}, {"do": "state"}]
+
+
+def level_up_check(logs: dict[str, str], args: argparse.Namespace) -> list[tuple[bool, str]]:
+    text = logs.get("bot1", "")
+    played = re.findall(r"level-up jingle: playing (\S+)", text)
+    out = [("bundled level_up_what.mp3 found" in text, "the bundled clip is there"),
+           ("level-up jingle: could not" not in text, "no error from the player")]
+    if args.no_what:
+        out += [(not played and "SE_SYS_LEVELUP is sound" in text, f"clip switched off: the game's own sound plays instead (clip played {len(played)} times)")]
+    else:
+        out += [(bool(played) and set(played) == {"level_up_what.mp3"}, f"level ups play it: {played}")]
+    return out
+
+
 GROWTH_ATK = re.compile(r"\[test\] weapon attack char=(\d+) weapon=(\d+) atk=(-?\d+)\.\.(-?\d+) extra_levels=([\d.]+) "
                         r"vanilla=([\d.]+) now=([\d.]+)")
 GROWTH_XP = re.compile(r"\[test\] mastery xp char=(\d+) category=(\d+) sub=(\d+)")
@@ -3977,6 +4005,10 @@ SCENARIOS = {
                  "every bot loads him in Ch1, moves, attacks and stays connected",
         2, sorin_steps, sorin_check,
         mod_settings={"god_mode": True, "selected_tier": 0, "free_play_unlock_all": True}),
+    "level_up": Scenario(
+        "level_up", "1 solo bot levels up subweapons: the bundled \"What!?\" clip plays (--no-what: switched off, the game's own sound plays)",
+        1, level_up_steps, level_up_check,
+        mod_settings={"god_mode": True, "infinite_mana": True, "selected_tier": 0, "free_play_unlock_all": True}),
     "mastery_growth": Scenario(
         "mastery_growth", "1 solo bot plays Julius, Shanoa, Maria, Jonathan, Richter and Simon with every skill at level 9: the "
                           "extra skills raise the weapon's maximum attack, and each one that does damage gains XP on the Ch1 boss",
@@ -4299,6 +4331,8 @@ def run_admitted(args: argparse.Namespace, scen: "Scenario", n: int, exe: Path, 
     print(f"Room {ROOM or '(default)'}: server 127.0.0.1:{server_port}, lobby ports "
           f"{lobby_base}..{lobby_base + 2 * (n - 1)}")
     extras_settings = dict(scen.extras_settings)
+    if getattr(args, "no_what", False):
+        extras_settings["level_up_what"] = False
     if getattr(args, "wishlist", ""):
         extras_settings["wishlist"] = wishlist_pairs(args)
         print(f"  wishlist: {len(extras_settings['wishlist'])} item(s) {extras_settings['wishlist']}")
@@ -4471,6 +4505,7 @@ def main() -> int:
                        metavar="100..500",
                        help="Co-op Chest Dupe window for chest scenarios (10 ms steps, default 500)")
         p.add_argument("--rush-chapter", type=int, default=1)
+        p.add_argument("--no-what", action="store_true", help="level_up: the \"What!?\" jingle switched off")
         p.add_argument("--sorin-sword", type=int, default=0, metavar="ID",
                        help="sorin_moves: weapon id he holds, 165..189 (0: what the save has)")
         p.add_argument("--sorin-outfit", type=int, default=0, help="sorin_moves: his outfit colour, 0..7")
