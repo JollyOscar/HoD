@@ -535,6 +535,15 @@ def prepare_bot(bot: Bot, exe: Path, mod_settings: dict, extras_settings: dict,
         if item.name == "0000000000000000":
             if not dst.exists():
                 shutil.copytree(item, dst)
+                continue
+            # the mod's data build rewrites some DLC tables: refresh what differs from the sandbox
+            for f in (*item.rglob("*.dat"), *item.rglob("*.txrc")):
+                d = dst / f.relative_to(item)
+                a = f.stat()
+                b = d.stat() if d.exists() else None
+                if b is None or b.st_size != a.st_size or b.st_mtime != a.st_mtime:
+                    d.parent.mkdir(parents=True, exist_ok=True)
+                    shutil.copy2(f, d)
             continue
         if dst.is_dir():
             shutil.rmtree(must_be_bot_path(dst))
