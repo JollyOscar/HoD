@@ -32,55 +32,60 @@ PALETTE = [
 
 # hand-drawn heads, neck joint at the marked column/row (see HEAD_PIVOT); '.' = transparent
 _KEY = {".": 0, "k": OUT, "1": C1, "2": C2, "3": C3, "4": C4, "l": LIN, "w": WHT, "g": G1, "G": G2,
-        "d": D1, "D": D2, "s": K1, "S": K2, "r": R1, "R": R2}
+        "d": D1, "D": D2, "s": K1, "S": K2, "r": R1, "R": R2, "K": R1}
 HEADS = {
     "side": """
-..rRRr..
-.rRRRRr.
-rRRrRRRr
-rRrrRRSR
-rrrRkkSk
+........
+..rRRR..
+.rRRrRS.
+rrRrRSSS
+rrrsKkSk
 .rrsSSSS
-..rssSS.
-...ssS..""",
+..rsSSs.
+...sSSS.
+....ss..""",
     "down": """
 ........
-..rRRr..
-.rRRRRr.
-rRRRRRRr
-rRrrRRRR
-rrrrsSkS
+...RRR..
+.rRRrRR.
+rrRrRrRS
+rrrrrsSS
+rrrsKkSk
 .rrssSSS
-...sss..""",
+...sSSs.
+....ss..""",
     "up": """
-..rRRr..
-.rRRRRSr
-rRRrRSkS
-rRrrSSSS
-rrrsSSSS
+...RRS..
+.rRRRSkS
+rrRrRSSk
+rrrRsSSS
+rrrssSSS
 .rrssSS.
-..rsss..
-...ss...""",
+...ssS..
+....s...
+....s...""",
     "hurt": """
-..rRRr..
-.rRRRRr.
-rRRrRSRr
-rRrrSSSS
+........
+..rRRR..
+.rRRrRS.
+rrRrSSSS
 rrrskkSk
 .rrsSSSS
-..rssSk.
-...sss..""",
+..rsSkk.
+...sSSS.
+....ss..""",
     "back": """
-..rRRr..
-.rRRRRr.
-rRRRRRRr
+...RRR..
+.rRRRRR.
 rRrRRrRr
 rrRrRrRr
-.rrRRrr.
+rrRrrRrr
+.rrRrrr.
 .rrrrrr.
-...rr...""",
+...ss...
+...ss...""",
 }
-HEAD_PIVOT = (4.0, 7.6)
+HEAD_PIVOT = (4.4, 8.4)
 
 
 def _head(name: str) -> np.ndarray:
@@ -102,11 +107,11 @@ class Pose:
     head: str = "side"
     head_tilt: float = 0.0
     head_dx: float = 0.0
-    coat: tuple = (-10.0, 4.0)            # back / front edge direction, degrees, - = trails behind
+    coat: tuple = (-5.0, 1.0)             # back / front edge direction, degrees, - = trails behind
     curl: float = -4.0                    # extra bend per segment of the tails
-    coat_len: float = 20.0
-    far_coat: float = 5.0                 # far panel shows this many degrees beyond the near one
-    hair: float = -12.0                   # ponytail direction
+    coat_len: float = 21.5
+    far_coat: float = 3.0                 # far panel shows this many degrees beyond the near one
+    hair: float = -12.0                   # which way the wind takes the spikes (0 = none, -90 = back, -180 = up)
     hair_curl: float = -6.0
     wave: float = 0.0                     # phase of cloth ripples
     sheath: tuple | None = (-4.0, -1.0, -58.0)   # grip point from the hip, direction the tip points
@@ -278,10 +283,17 @@ def _leg(hip, foot, far: bool) -> Layer:
     d = np.array([math.cos(math.radians(toe)), math.sin(math.radians(toe))])
     L.capsule(ank + np.array([0.1, 0.7]), ank + d * 3.6 + np.array([0.0, 0.9]), 1.45, 1.0, BOOT, b)
     L.reduce().edge(OUT if far else D1)
-    if not far:                              # gold boot cuff
-        n = np.array([(ank - knee)[1], -(ank - knee)[0]])
-        n = n / max(1e-3, np.hypot(*n))
-        L.line([mid - n * 1.8, mid + n * 1.8], G1, True)
+    def strap(a, b, t, buckle, col=R1):      # belt around the limb a-b
+        u = (b - a) / max(1e-3, np.hypot(*(b - a)))
+        n = np.array([u[1], -u[0]])
+        c = a + (b - a) * t
+        L.line([c - n * 3.0, c + n * 3.0], col, True)
+        if buckle:
+            L.dot(c - n * 0.4, G2, True)
+    hip = np.asarray(hip, float)
+    strap(hip, knee, 0.62, not far)
+    strap(knee, ank, 0.12, not far, G1)
+    strap(knee, ank, 0.62, not far)
     return L
 
 
@@ -297,16 +309,19 @@ def _arm(sh, hand, elbow_side, far: bool):
     u = (wr - el) / max(1e-3, np.hypot(*(wr - el)))
     n = np.array([u[1], -u[0]])
     L.line([cuff - n * 1.9, cuff + n * 1.9], G1 if far else G2, True)
-    if not far:                                    # short mantle over the near shoulder
-        v = (el - sh) / max(1e-3, np.hypot(*(el - sh)))
-        m = np.array([v[1], -v[0]])
-        L.big[:] = 0
-        L.capsule(sh - v * 0.6, sh + v * 2.6, 2.9, 3.3, COAT, 0.25)
+    v = (el - sh) / max(1e-3, np.hypot(*(el - sh)))
+    m = np.array([v[1], -v[0]])
+    if not far:                                    # squared shoulder with a gold edge
         cap = Layer()
-        cap.big = L.big
+        cap.capsule(sh - v * 0.9 - m * 0.5, sh + v * 1.2, 3.1, 2.9, COAT, 0.3)
         cap.reduce().edge(C2)
-        cap.line([sh + v * 4.9 - m * 2.6, sh + v * 5.7, sh + v * 4.9 + m * 2.6], G2, True)
+        cap.line([sh + v * 3.4 - m * 2.8, sh + v * 3.9, sh + v * 3.4 + m * 2.8], G1, True)
         L.px = np.where(cap.px > 0, cap.px, L.px)
+    for t, b in ((0.86, True),):                   # belt above the elbow
+        c = sh + (el - sh) * t
+        L.line([c - m * 2.6, c + m * 2.6], R1, True)
+        if b and not far:
+            L.dot(c, G2, True)
     return L, wr + u * 0.8
 
 
@@ -351,10 +366,10 @@ def _coat_skirt(P: Pose, waist, near: bool) -> Layer:
     seg = P.coat_len / 4
     back0 = waist + np.array([-3.2 - 1.6 * tw, -1.0])
     front0 = waist + np.array([2.4 - 2.6 * tw if near else 3.2 + 1.4 * tw, -1.0])
-    B = _chain(back0, ang_b, P.curl, 4, seg * (1.04 if near else 0.98), P.wave, 9.0)
-    F = _chain(front0, ang_f, P.curl * 0.7, 4, seg * 0.96, P.wave + 0.9, 7.0)
+    B = _chain(back0, ang_b, P.curl * 0.45, 4, seg * (1.02 if near else 0.98), P.wave, 4.5)
+    F = _chain(front0, ang_f, P.curl * 0.35, 4, seg, P.wave + 0.9, 4.0)
     mid_u = 0.52
-    notch = (B[4] * (1 - mid_u) + F[4] * mid_u) * 0.45 + (B[3] * (1 - mid_u) + F[3] * mid_u) * 0.55
+    notch = (B[4] * (1 - mid_u) + F[4] * mid_u) * 0.88 + (B[3] * (1 - mid_u) + F[3] * mid_u) * 0.12
     pts = B + [notch] + F[::-1]
     L = Layer()
     axis = (B[4] + F[4]) / 2 - (back0 + front0) / 2
@@ -369,8 +384,9 @@ def _coat_skirt(P: Pose, waist, near: bool) -> Layer:
         return 0.62 * np.sin(u * 7.5 + P.wave * 0.6 + v * 0.9) + 0.35 * u - 0.28 * v
     if near:
         L.poly(pts, folds, COAT).reduce().edge(C1)
-        L.line(F[0:1] + F[1:], G1, True)
-        L.line([B[4], notch, F[4]], G2, True)
+        L.line([(b * 0.6 + f * 0.4) for b, f in zip(B[2:], F[2:])], C1, True)      # slit
+        L.line(F, G1, True)
+        L.line([B[4], notch, F[4]], G1, True)
     else:
         L.poly(pts, folds, (C1, LIN, LIN)).reduce()
         L.line([B[4], notch, F[4]], G1, True)
@@ -384,7 +400,7 @@ def _torso(P: Pose, waist, neck) -> Layer:
     tw = abs(P.turn)
     for o in (-1.0, 1.0):
         L.capsule(waist + n * o * 0.7 * tw, waist + u * 5.0 + n * o * 1.2 * tw, 3.0, 3.4, COAT, 0.1 * o)
-        L.capsule(waist + u * 5.0 + n * o * 1.2 * tw, neck - u * 3.0 + n * o * 2.6 * tw, 3.4, 3.3, COAT, 0.1 * o)
+        L.capsule(waist + u * 5.0 + n * o * 1.2 * tw, neck - u * 3.2 + n * o * 3.2 * tw, 3.4, 3.7, COAT, 0.1 * o)
     L.reduce().edge(C1)
     if P.turn >= 0:                                # open front: dark vest, gold lapel
         c = 3.4 - 2.4 * tw                         # centre line of the chest moves in as he turns
@@ -395,14 +411,17 @@ def _torso(P: Pose, waist, neck) -> Layer:
             L.dot(p + n * (c - w - 0.5), G2 if k > 0.4 else G1, True)
             if tw > 0.45:
                 L.dot(p + n * (c + w + 0.8), G1, True)
-        L.dot(waist + u * 5 + n * c, G1, True)
-        L.dot(waist + u * 8 + n * c, G1, True)
-        L.line([neck - u * 0.6 + n * c, neck - u * 2.8 + n * c], WHT, True)       # cravat
+        L.line([neck - u * 0.6 + n * c, neck - u * 1.6 + n * c], K2, True)        # open collar
+        L.line([neck - u * 2.4 - n * 4.4, waist + u * 3.6 + n * (c + 2.4)], R1, True)    # belts across the chest
+        L.line([neck - u * 5.4 - n * 4.4, waist + u * 1.6 + n * (c + 1.4)], R1, True)
+        L.dot(waist + u * 6.4 + n * c, G2, True)
     else:                                          # back seam
         L.line([waist + u * 1, neck - u * 2], C1, True)
         L.line([waist - n * 3 + u * 1.6, waist + n * 3 + u * 1.6], G1, True)
-    L.line([waist - n * 4.6 - u * 0.4, waist + n * 4.8 - u * 0.4], R1, True)      # belt
-    L.dot(waist + n * 2.0 - u * 0.4, G2, True)
+    L.line([waist - n * 4.8 + u * 1.0, waist + n * 5.0 + u * 1.0], R1, True)      # two belts, buckles apart
+    L.line([waist - n * 4.8 - u * 0.2, waist + n * 5.0 - u * 1.4], R1, True)
+    L.dot(waist + n * 2.4 + u * 1.0, G2, True)
+    L.dot(waist + n * 0.4 - u * 0.8, G2, True)
     return L
 
 
@@ -419,14 +438,25 @@ def _rot_sprite(img: np.ndarray, pivot, at, deg: float) -> np.ndarray:
     return out
 
 
-def _tail(p, P: Pose) -> Layer:
+# hair: hard swept-back spikes. (root on the skull from its centre, direction at rest, length, width)
+SPIKES_BACK = [((-2.2, 1.8), 285.0, 5.0, 1.3), ((-2.4, 0.2), 262.0, 7.6, 1.5)]
+SPIKES_TOP = [((-1.6, -1.2), 246.0, 9.6, 1.6), ((-0.4, -2.2), 230.0, 9.4, 1.6), ((1.4, -2.4), 214.0, 7.6, 1.5)]
+
+
+def _spikes(c, P: Pose, tilt: float, which) -> Layer:
     L = Layer()
-    c = _chain(p, P.hair, P.hair_curl, 4, 3.6, P.wave + 0.5, 14.0)
-    for i, (a, b) in enumerate(zip(c[:-1], c[1:])):
-        L.capsule(a, b, 1.7 - i * 0.28, 1.45 - i * 0.3, (R1, R2), 0.1)
-    L.reduce()
-    L.dot(p + (c[1] - p) * 0.25, G2)
-    return L
+    wind = (vec(P.hair) - vec(-12.0)) * 0.55
+    a = math.radians(tilt)
+    rot = np.array([[math.cos(a), -math.sin(a)], [math.sin(a), math.cos(a)]])
+    for i, (root, ang, ln, w) in enumerate(which):
+        d = rot @ vec(ang) + wind + vec(P.hair) * 0.10 * math.sin(P.wave * 1.3 + i * 1.7)
+        d = d / max(0.3, float(np.hypot(*d)))
+        n = np.array([d[1], -d[0]])
+        r = c + rot @ np.array(root)
+        tip = r + d * ln + np.array([0.0, 0.05 * ln])
+        L.poly([r - n * w - d * 1.4, r + d * ln * 0.45 - n * w * 0.75, tip, r + d * ln * 0.45 + n * w * 0.55, r + n * w - d * 1.4],
+               lambda x, y, n=n, r=r: -((x - r[0]) * n[0] + (y - r[1]) * n[1]) * np.sign(n[1] - n[0] * 0.3 + 1e-6) * 0.6 + 0.35, (R1, R2))
+    return L.reduce()
 
 
 def draw(P: Pose, outline: bool = True) -> np.ndarray:
@@ -446,10 +476,10 @@ def draw(P: Pose, outline: bool = True) -> np.ndarray:
     headp = neck + up * 1.6 + np.array([P.head_dx, 0.0])
     himg = _head(P.head)
     head = _rot_sprite(himg, HEAD_PIVOT, headp, P.head_tilt + P.lean * 0.35)
-    a = math.radians(P.head_tilt + P.lean * 0.35)
-    off = np.array([-3.2, -3.6])
-    tail_p = headp + np.array([off[0] * math.cos(a) - off[1] * math.sin(a),
-                               off[0] * math.sin(a) + off[1] * math.cos(a)])
+    tilt = P.head_tilt + P.lean * 0.35
+    a = math.radians(tilt)
+    off = np.array([-0.6, -4.6])
+    skull = headp + np.array([off[0] * math.cos(a) - off[1] * math.sin(a), off[0] * math.sin(a) + off[1] * math.cos(a)])
 
     if P.sheath is not None:
         layers.append(_sheath(hip + np.array(P.sheath[:2]), P.sheath[2], P.hilt).px)
@@ -461,24 +491,22 @@ def draw(P: Pose, outline: bool = True) -> np.ndarray:
     layers.append(_leg(hf, P.footf, False).px)
     if P.turn > 0.45:                              # far front tail of the open coat
         o = waist + np.array([2.6 * tw, -1.0])
-        f = _chain(o + np.array([2.4, 0]), P.coat[1] + P.far_coat, P.curl * 0.7, 4, P.coat_len / 4.3, P.wave + 1.4, 6.0)
-        g = _chain(o, P.coat[1] + P.far_coat * 0.5, P.curl * 0.7, 4, P.coat_len / 4.0, P.wave + 1.0, 6.0)
+        f = _chain(o + np.array([2.4, 0]), P.coat[1] + P.far_coat, P.curl * 0.35, 4, P.coat_len / 4.1, P.wave + 1.4, 3.5)
+        g = _chain(o, P.coat[1] + P.far_coat * 0.5, P.curl * 0.35, 4, P.coat_len / 4.0, P.wave + 1.0, 3.5)
         ft = Layer()
         ft.poly(f + g[::-1], lambda x, y: 0.5 * np.sin((x - o[0]) * 1.3 + P.wave) - 0.25, COAT).reduce().edge(C1)
         ft.line(g, G1, True)
-        ft.line([f[4], g[4]], G2, True)
+        ft.line([f[4], g[4]], G1, True)
         layers.append(ft.px)
     layers.append(_torso(P, waist, neck).px)
     layers.append(_coat_skirt(P, waist, True).px)
-    if P.head != "back":
-        layers.append(_tail(tail_p, P).px)
+    layers.append(_spikes(skull, P, tilt, SPIKES_BACK).px)
     collar = Layer()                               # tall collar behind the jaw
-    collar.capsule(neck - up * 0.8 + np.array([-2.0, 0]), neck + up * 2.6 + np.array([-3.0, 0]), 1.9, 1.2, COAT, 0.1)
+    collar.capsule(neck - up * 0.8 + np.array([-2.0, 0]), neck + up * 3.0 + np.array([-3.6, 0]), 1.9, 1.3, COAT, 0.1)
     collar.reduce().edge(C1)
-    collar.line([neck + up * 3.4 + np.array([-2.4, 0]), neck - up * 0.6 + np.array([0.4, 0])], G2, True)
+    collar.line([neck + up * 4.0 + np.array([-2.6, 0]), neck - up * 0.6 + np.array([0.6, 0])], G1, True)
     layers.append(head)
-    if P.head == "back":
-        layers.append(_tail(headp + np.array([0.0, -2.0]), P).px)
+    layers.append(_spikes(skull, P, tilt, SPIKES_TOP).px)
     layers.append(collar.px)
     if P.blade is not None:
         layers.append(_blade(wf, P.blade, P.blade_len).px)
