@@ -78,9 +78,13 @@
 #include "cards.h"
 #include "party_scale.h"
 #include "run_stats.h"
+#include "rush_loot_core.h"
 #include "stage_flow.h"
 #include "testbot.h"
 #include "skin_fx.h"
+#include "special_items.h"
+#include "card_sound.h"
+#include "yamato_id.h"
 #include "wishlist_core.h"
 
 // Native TU2 2.04 guest functions used by Loadouts (#3), Loot Feed (#1), and Skeleton Revive (#9).
@@ -515,6 +519,7 @@ struct LootToast {
   int new_count = 0;
   bool is_absorb = false;
   bool is_remote = false;
+  bool special = false;  // special_items.h
   bool wished = false;  // on the player's wishlist: always shown, marked WISHLIST
   Clock::time_point created{};
 };
@@ -529,6 +534,7 @@ struct LootHistoryEntry {
   int chapter = 0;
   bool is_absorb = false;
   bool is_remote = false;
+  bool special = false;  // special_items.h
 };
 constexpr size_t kLootHistoryMax = 500;
 
@@ -757,6 +763,8 @@ struct BossRushState {
   bool active = false;
   bool finished = false;
   bool is_remote_mirror = false;
+  uint32_t exclusives_rolled = 0;  // bit per rush_loot::kExclusives entry: this run's roll is used up
+  Clock::time_point ended_at{};    // the run just finished: a chest opened late still counts
   int start_ch = 1;
   int end_ch = 11;
   int current_ch = 1;
@@ -820,7 +828,7 @@ struct ExtrasState {
   std::vector<CharDropEntry> char_drops;  // catalog v3; empty with an older catalog
 
   bool loot_feed_enabled = true;
-  int loot_feed_min_rarity = 3;  // 1=All, 3=3*+, 4=4*+, 5=5* Rare Only
+  int loot_feed_min_rarity = 3;  // 1=All, 3=3*+, 4=4*+, 5=5*+, 6=6* only
   bool loot_feed_broadcast = true;
   bool loot_viewer_follow_stage = true;
   int loot_viewer_chapter = 1;
@@ -970,7 +978,8 @@ ExtrasState& E() {
 }
 
 void RecordLootLocked(ExtrasState& s, const std::string& player, const std::string& item_name,
-                      int rarity, int new_count, int chapter, bool is_absorb, bool is_remote);
+                      int rarity, int new_count, int chapter, bool is_absorb, bool is_remote,
+                      bool special);
 
 // savedata.dat keeps each character's outfit color at offset 13000 + char_id (the SaveManager
 // copy of the save starts at +4120, so this is SaveManager + 17120 + char_id in memory).
@@ -1072,6 +1081,11 @@ ImVec4 RarityColor(int stars) {
   return ImVec4(0.88f, 0.88f, 0.88f, 1.0f);
 }
 
+// F6 > Loot only: 6* names are crimson there. The feed and the other panels keep RarityColor.
+ImVec4 LootTabColor(int stars) {
+  return stars >= 6 ? ImVec4(0.86f, 0.08f, 0.24f, 1.0f) : RarityColor(stars);
+}
+
 std::string LookupItemNameLocked(const ExtrasState& s, int itype, int iid, int* out_rarity = nullptr) {
   auto it = s.item_meta.find(ItemKey(itype, iid));
   if (it != s.item_meta.end()) {
@@ -1155,6 +1169,7 @@ void LoadLootCatalogLocked(ExtrasState& s) {
         } else {
           name = cols[3];
         }
+        rarity = harmony::special_items::Stars(itype, iid, rarity);
         s.item_meta[ItemKey(itype, iid)] = ItemInfo{rarity, std::move(name)};
       } else if (cols[0] == "D" && cols.size() >= 10) {
         DropEntry d;
@@ -1782,6 +1797,7 @@ void SaveExtrasConfigLocked(const ExtrasState& s) {
   out << "level_up_popup = " << (harmony::level_up::Enabled() ? "true" : "false") << "\n";
   out << "level_up_sound = " << (harmony::level_up::SoundEnabled() ? "true" : "false") << "\n";
   out << "level_up_what = " << (harmony::level_up::WhatEnabled() ? "true" : "false") << "\n";
+  out << "six_star_chime = " << (harmony::card_sound::SixStarEnabled() ? "true" : "false") << "\n";
   out << "level_up_volume = " << harmony::level_up::SoundVolume() << "\n";
   out << "wishlist_online = " << (s.wishlist_online ? "true" : "false") << "\n";
   out << "wishlist_locked_tiers = " << (s.wishlist_locked_tiers ? "true" : "false") << "\n";
@@ -1833,9 +1849,10 @@ void LoadExtrasConfigLocked(ExtrasState& s) {
     if (auto v = tbl["level_up_popup"].value<bool>()) harmony::level_up::SetEnabled(*v);
     if (auto v = tbl["level_up_sound"].value<bool>()) harmony::level_up::SetSoundEnabled(*v);
     if (auto v = tbl["level_up_what"].value<bool>()) harmony::level_up::SetWhatEnabled(*v);
+    if (auto v = tbl["six_star_chime"].value<bool>()) harmony::card_sound::SetSixStarEnabled(*v);
     if (auto v = tbl["level_up_volume"].value<int64_t>()) harmony::level_up::SetSoundVolume(static_cast<int>(*v));
     if (auto v = tbl["loot_feed_min_rarity"].value<int64_t>()) {
-      s.loot_feed_min_rarity = static_cast<int>(std::clamp<int64_t>(*v, 1, 5));
+      s.loot_feed_min_rarity = static_cast<int>(std::clamp<int64_t>(*v, 1, 6));
     }
     if (auto v = tbl["loot_feed_broadcast"].value<bool>()) s.loot_feed_broadcast = *v;
     if (auto v = tbl["loot_lobby_panel"].value<bool>()) s.loot_lobby_panel = *v;
@@ -2118,6 +2135,13 @@ void TriggerBossWarpInternal(int chapter, bool use_alt, bool broadcast_party) {
   }
 }
 
+// A 6-star item just dropped for this player or a teammate (not bought, given or loaded).
+static void ChimeForDrop(uint32_t global_item_id, const char* whose) {
+  REXLOG_INFO("[mod] 6-star drop ({}): item {}, chime {}", whose, global_item_id,
+              harmony::card_sound::SixStarEnabled() ? "on" : "off");
+  harmony::card_sound::PlaySixStar();
+}
+
 void OnNetPacket(uint32_t from_vip, uint16_t /*from_port*/, const uint8_t* data, size_t len) {
   if (!data || len < 6) return;
   uint32_t magic = 0;
@@ -2161,15 +2185,19 @@ void OnNetPacket(uint32_t from_vip, uint16_t /*from_port*/, const uint8_t* data,
                   pkt.global_item_id, pkt.new_count, pkt.chapter);
     }
     std::lock_guard lock(E().mutex);
-    const int rarity = std::clamp(static_cast<int>(pkt.rarity), 1, 5);
+    const auto [w_type, w_id] = FromGlobalItemId(pkt.global_item_id);
+    // The packet's rating stops at 5; 6 comes from this machine's own list.
+    const int rarity =
+        harmony::special_items::Stars(w_type, w_id, std::clamp(static_cast<int>(pkt.rarity), 1, 5));
     const std::string item_name = LookupItemNameByGidLocked(E(), pkt.global_item_id, nullptr);
     RecordLootLocked(E(), pkt.player_name[0] ? std::string(pkt.player_name) : "Teammate", item_name,
-                     rarity, pkt.new_count, pkt.chapter, (pkt.flags & 0x01u) != 0, true);
-    const auto [w_type, w_id] = FromGlobalItemId(pkt.global_item_id);
+                     rarity, pkt.new_count, pkt.chapter, (pkt.flags & 0x01u) != 0, true,
+                     harmony::special_items::IsSpecialGid(pkt.global_item_id));
     const bool wished = E().wishlist.count(ItemKey(w_type, w_id)) != 0;
     if (wished && harmony::testbot::Active()) {
       REXLOG_INFO("[test] wishlist drop: {} got {} (remote)", pkt.player_name, item_name);
     }
+    if (rarity >= 6) ChimeForDrop(pkt.global_item_id, "teammate");
     if (!E().loot_feed_enabled) return;
     if (rarity < E().loot_feed_min_rarity && !wished) return;
     LootToast toast;
@@ -2180,6 +2208,7 @@ void OnNetPacket(uint32_t from_vip, uint16_t /*from_port*/, const uint8_t* data,
     toast.new_count = pkt.new_count;
     toast.is_absorb = (pkt.flags & 0x01u) != 0;
     toast.is_remote = true;
+    toast.special = harmony::special_items::IsSpecialGid(pkt.global_item_id);
     toast.created = Clock::now();
     E().loot_toasts.push_back(std::move(toast));
     while (E().loot_toasts.size() > 32) E().loot_toasts.pop_front();
@@ -2283,6 +2312,10 @@ void OnNetPacket(uint32_t from_vip, uint16_t /*from_port*/, const uint8_t* data,
     E().rush.wave = pkt.endless_wave;
     E().rush.endless_start_tier = std::clamp<int>(pkt.endless_start_tier, 0, 3);
     E().rush.is_remote_mirror = true;
+    if (pkt.active != 0 && (!E().rush.active || pkt.total_elapsed_ms < E().rush.frozen_total_ms)) {
+      E().rush.exclusives_rolled = 0;  // a new run
+    }
+    if (pkt.finished != 0 && !E().rush.finished) E().rush.ended_at = Clock::now();
     E().rush.active = (pkt.active != 0);
     E().rush.finished = (pkt.finished != 0);
     E().rush.current_ch = std::clamp<int>(pkt.current_ch, 1, 11);
@@ -2425,7 +2458,7 @@ class ExtrasHudDialog final : public rex::ui::ImGuiDialog {
           ImGui::SameLine(0.0f, 4.0f);
           ImGui::TextColored(ImVec4(0.8f, 0.8f, 0.8f, alpha), t.is_absorb ? "absorbed" : "pulled");
           ImGui::SameLine(0.0f, 4.0f);
-          ImGui::TextColored(col, "%s", t.item_name.c_str());
+          harmony::special_items::Name(t.item_name, col, t.special);
           if (t.rarity >= 4) {
             ImGui::SameLine(0.0f, 4.0f);
             ImGui::TextColored(col, "(%d*)", t.rarity);
@@ -2469,7 +2502,8 @@ class ExtrasHudDialog final : public rex::ui::ImGuiDialog {
                                "%s", e.player.c_str());
           }
           ImGui::SameLine(0.0f, 6.0f);
-          ImGui::TextColored(col, "%s%s", e.item_name.c_str(), e.is_absorb ? " (absorbed)" : "");
+          harmony::special_items::Name(e.is_absorb ? e.item_name + " (absorbed)" : e.item_name, col,
+                                       e.special && !e.is_absorb);
           if (e.rarity >= 4) {
             ImGui::SameLine(0.0f, 4.0f);
             ImGui::TextColored(col, "(%d*)", e.rarity);
@@ -2668,7 +2702,8 @@ ExtrasHudDialog* g_hud_dialog = nullptr;
 // ---- Loot History (in memory + user_data/loot_history.tsv) ----------------------
 
 void RecordLootLocked(ExtrasState& s, const std::string& player, const std::string& item_name,
-                      int rarity, int new_count, int chapter, bool is_absorb, bool is_remote) {
+                      int rarity, int new_count, int chapter, bool is_absorb, bool is_remote,
+                      bool special) {
   const std::time_t tt = std::time(nullptr);
   std::tm tmv{};
 #if defined(_WIN32)
@@ -2690,6 +2725,7 @@ void RecordLootLocked(ExtrasState& s, const std::string& player, const std::stri
   e.chapter = chapter;
   e.is_absorb = is_absorb;
   e.is_remote = is_remote;
+  e.special = special;
   s.loot_history.push_back(e);
   while (s.loot_history.size() > kLootHistoryMax) s.loot_history.pop_front();
   s.loot_stage_counts[player]++;
@@ -2730,6 +2766,7 @@ void BeginBossRushLocked(ExtrasState& e) {
   r.active = true;
   r.finished = false;
   r.is_remote_mirror = false;
+  r.exclusives_rolled = 0;
   r.current_ch = r.start_ch;
   r.deaths = 0;
   r.splits_ms.fill(0u);
@@ -3276,6 +3313,7 @@ void OnLocalItemObtained(uint32_t global_item_id, uint32_t /*count*/, bool is_ab
   const auto [itype, iid] = FromGlobalItemId(global_item_id);
   if (itype == 1 || itype == 0) return;  // Ignore gold bags
 
+  if (harmony::special_items::Stars(itype, iid, 0) >= 6) ChimeForDrop(global_item_id, "own");
   const int new_cnt = std::max(1, ReadOwnedCountByGid(global_item_id));
   LootPullPacket pkt{};
   bool should_bcast = false;
@@ -3287,8 +3325,8 @@ void OnLocalItemObtained(uint32_t global_item_id, uint32_t /*count*/, bool is_ab
     const int cur_ch = std::clamp(harmony::stage_flow::CurrentStageChapter(), 0, 11);
     {
       const std::string tag = harmony::netplay::Gamertag();
-      RecordLootLocked(E(), tag.empty() ? "You" : tag, item_name, std::clamp(rarity, 1, 5), new_cnt,
-                       cur_ch, is_absorb, false);
+      RecordLootLocked(E(), tag.empty() ? "You" : tag, item_name, std::clamp(rarity, 1, 6), new_cnt,
+                       cur_ch, is_absorb, false, harmony::special_items::IsSpecial(itype, iid));
     }
 
     const bool wished = E().wishlist.count(ItemKey(itype, iid)) != 0;
@@ -3305,6 +3343,7 @@ void OnLocalItemObtained(uint32_t global_item_id, uint32_t /*count*/, bool is_ab
       toast.new_count = new_cnt;
       toast.is_absorb = is_absorb;
       toast.is_remote = false;
+      toast.special = harmony::special_items::IsSpecial(itype, iid);
       toast.created = Clock::now();
       E().loot_toasts.push_back(std::move(toast));
       while (E().loot_toasts.size() > 32) E().loot_toasts.pop_front();
@@ -4280,6 +4319,38 @@ void OnMainLoopTick(PPCContext& ctx, uint8_t* base) {
   harmony::cards::OnMainLoopTick();
 }
 
+// ---- Boss Rush exclusives (called from mod_tiers.cpp) --------------------------
+
+uint32_t RollBossRushExclusive() {
+  namespace rl = harmony::rush_loot;
+  // Enough for a teammate's late press: the host's "finished" can arrive before our own chest opens.
+  constexpr auto kLateChest = std::chrono::seconds(10);
+  rl::Situation at;
+  at.chapter = harmony::stage_flow::CurrentStageChapter();
+  // What the stage really runs on: the run's own pick may have fallen back to an unlocked tier.
+  at.tier = harmony::mod_tiers::InGameIsHard() ? 1 + static_cast<int>(harmony::mod_tiers::EffectiveTier()) : 0;
+  at.char_id = ReadActiveCharId();
+
+  static std::mt19937_64 rng{std::random_device{}()};
+  std::lock_guard lock(E().mutex);
+  auto& r = E().rush;
+  at.rush = r.active || (r.finished && Clock::now() - r.ended_at < kLateChest);
+  at.endless = r.endless;
+  for (int i = 0; i < rl::kExclusiveCount; ++i) {
+    const auto& x = rl::kExclusives[i];
+    const uint32_t gid = ToGlobalItemId(x.item_type, x.item_id);
+    at.owned = ReadOwnedCountByGid(gid);
+    if (gid == 0u || (r.exclusives_rolled & (1u << i)) || !rl::Eligible(x, at)) continue;
+    r.exclusives_rolled |= 1u << i;
+    const uint32_t roll = std::uniform_int_distribution<uint32_t>(0, 9999)(rng);
+    const bool hit = rl::Hits(x, roll);
+    REXLOG_INFO("[mod] Boss Rush exclusive: {} rolled {} (needs below {}){}",
+                LookupItemNameLocked(E(), x.item_type, x.item_id), roll, x.per_10000, hit ? ": DROP" : "");
+    if (hit) return gid;
+  }
+  return 0;
+}
+
 // ---- Stage Lifecycle Events (called from stage_flow.cpp) -----------------------
 
 void BroadcastChestPress(uint32_t chest_type, int x, int y) {
@@ -4373,6 +4444,7 @@ void OnStageLifecycleEvent(int event_type, int chapter, bool /*is_hard*/, int en
                   .count());
           E().rush.finished = true;
           E().rush.active = false;
+          E().rush.ended_at = now;
           E().rush.frozen_total_ms = total_ms;
           E().rush.frozen_split_ms = split_ms;
           // Record Personal Best!
@@ -4551,6 +4623,19 @@ bool WishCell(ExtrasState& s, int item_type, int item_id, int row) {
   return true;
 }
 
+const harmony::rush_loot::Exclusive* FindBossRushExclusive(int item_type, int item_id) {
+  for (const auto& x : harmony::rush_loot::kExclusives) {
+    if (x.item_type == item_type && x.item_id == item_id) return &x;
+  }
+  return nullptr;
+}
+
+std::string FormatBossRushSource(const harmony::rush_loot::Exclusive& x) {
+  char chance[16];
+  std::snprintf(chance, sizeof(chance), "%.2f%%", x.per_10000 / 100.0f);
+  return std::string("Boss Rush, ") + kTierModeNames[x.min_tier] + ": " + kChapterNames[x.chapter] + ", " + chance;
+}
+
 void DrawWishlistPlannerLocked() {
   auto& s = E();
   char header[96];
@@ -4627,7 +4712,7 @@ void DrawWishlistPlannerLocked() {
       ImGui::PushID(row++);
       ImGui::TableNextRow();
       ImGui::TableNextColumn();
-      ImGui::TextColored(RarityColor(rarity), "%s", name.c_str());
+      harmony::special_items::Name(name, LootTabColor(rarity), harmony::special_items::IsSpecial(itype, iid));
       ImGui::TableNextColumn();
       if (owned >= 9) {
         ImGui::TextColored(ImVec4(0.38f, 0.96f, 0.48f, 1.0f), "9/9 MAX");
@@ -4637,7 +4722,10 @@ void DrawWishlistPlannerLocked() {
         ImGui::TextDisabled("--");
       }
       ImGui::TableNextColumn();
-      if (best.empty()) {
+      const auto* rush_only = FindBossRushExclusive(itype, iid);
+      if (rush_only != nullptr) {
+        ImGui::TextUnformatted(FormatBossRushSource(*rush_only).c_str());
+      } else if (best.empty()) {
         ImGui::TextDisabled("No chest gives %s this item%s", kCharNames[char_id],
                             max_mode < 3 ? " on the tiers you have" : "");
         if (ImGui::IsItemHovered()) {
@@ -4690,9 +4778,125 @@ void DrawWishlistPlannerLocked() {
   if (dirty) SaveExtrasConfigLocked(s);
 }
 
-void LootTab::Draw() {
-  std::lock_guard lock(E().mutex);
+// The Owned column of the loot tables.
+void OwnedCell(int item_type, int owned) {
+  if (item_type == 1) {
+    ImGui::TextDisabled("Gold");
+  } else if (owned < 0) {
+    ImGui::TextDisabled("--");
+  } else if (owned >= 9) {
+    ImGui::TextColored(ImVec4(0.38f, 0.96f, 0.48f, 1.0f), "9/9 MAX");
+  } else if (owned > 0) {
+    ImGui::TextColored(ImVec4(0.95f, 0.90f, 0.60f, 1.0f), "%d/9", owned);
+  } else {
+    ImGui::TextDisabled("0/9");
+  }
+}
 
+// Special items that no chest's own table has (any chapter, tier or character), for a character who can
+// use them. An item leaves this list by itself once the catalog has a drop for it.
+void DrawNoDropItemsLocked(int char_id, const std::string& needle) {
+  if (char_id < 1) return;
+  for (const auto& item : harmony::special_items::All()) {
+    if (!((item.char_mask >> (char_id - 1)) & 1u)) continue;
+    const auto same = [&](const auto& d) {
+      return d.item_type == item.item_type && d.item_id == item.local_id;
+    };
+    if (!E().item_meta.count(ItemKey(item.item_type, item.local_id)) ||
+        std::any_of(E().char_drops.begin(), E().char_drops.end(), same) ||
+        std::any_of(E().drops.begin(), E().drops.end(), same)) {
+      continue;
+    }
+    int stars = 0;
+    const std::string name = LookupItemNameLocked(E(), item.item_type, item.local_id, &stars);
+    if (!needle.empty() && ToLowerStr(name).find(needle) == std::string::npos) continue;
+    const int owned = ReadOwnedCountByGid(ToGlobalItemId(item.item_type, item.local_id));
+    if (E().loot_viewer_missing_only && owned >= 9) continue;
+    harmony::special_items::Name(name, LootTabColor(stars), true);
+    ImGui::SameLine(0.0f, 4.0f);
+    ImGui::TextColored(LootTabColor(stars), "(%d*)", stars);
+    ImGui::SameLine(0.0f, 8.0f);
+    const auto* rush_only = FindBossRushExclusive(item.item_type, item.local_id);
+    ImGui::TextDisabled("%s. Owned:", rush_only ? "Boss Rush only, see the Boss Rush tab" : "No drop location yet");
+    ImGui::SameLine(0.0f, 4.0f);
+    OwnedCell(item.item_type, owned);
+  }
+}
+
+// The Character pick, shared by both Loot sub-tabs. Returns the character shown (1..11).
+int LootCharacterComboLocked(ExtrasState& s) {
+  const int shown = WishlistCharLocked(s);
+  ImGui::SetNextItemWidth(170.0f);
+  const std::string preview = s.loot_viewer_char == 0 ? std::string("Me (") + kCharNames[shown] + ")"
+                                                      : std::string(kCharNames[shown]);
+  if (ImGui::BeginCombo("Character##lt_char", preview.c_str())) {
+    if (ImGui::Selectable("Me (the character I'm playing)", s.loot_viewer_char == 0)) {
+      s.loot_viewer_char = 0;
+    }
+    for (int c = 1, n = ListedCharCount(); c <= n; ++c) {
+      if (ImGui::Selectable(kCharNames[c], s.loot_viewer_char == c)) s.loot_viewer_char = c;
+    }
+    ImGui::EndCombo();
+  }
+  return WishlistCharLocked(s);
+}
+
+// F6 > Loot > Boss Rush: loot that only drops in a Boss Rush (rush_loot_core.h, the table the roll uses).
+void DrawBossRushLootLocked() {
+  ImGui::TextColored(ImVec4(0.98f, 0.85f, 0.38f, 1.0f), "Boss Rush exclusive loot");
+  ImGui::TextWrapped(
+      "Only drops in a Boss Rush, not in the normal chapter and not in Endless. When the boss chest opens, "
+      "you get one roll per run on top of the chest's own item. Luck and pity don't change the chance.");
+  const int char_id = LootCharacterComboLocked(E());
+  bool wish_dirty = false;
+  if (ImGui::BeginTable("##rush_loot_tbl", 7,
+                        ImGuiTableFlags_Borders | ImGuiTableFlags_RowBg | ImGuiTableFlags_Resizable)) {
+    ImGui::TableSetupColumn("Boss", ImGuiTableColumnFlags_WidthFixed, 150.0f);
+    ImGui::TableSetupColumn("Difficulty", ImGuiTableColumnFlags_WidthFixed, 82.0f);
+    ImGui::TableSetupColumn("Item Name", ImGuiTableColumnFlags_WidthStretch);
+    ImGui::TableSetupColumn("Chance", ImGuiTableColumnFlags_WidthFixed, 60.0f);
+    ImGui::TableSetupColumn("Who can get it", ImGuiTableColumnFlags_WidthFixed, 150.0f);
+    ImGui::TableSetupColumn("Owned", ImGuiTableColumnFlags_WidthFixed, 68.0f);
+    ImGui::TableSetupColumn("Wish", ImGuiTableColumnFlags_WidthFixed, 36.0f);
+    ImGui::TableHeadersRow();
+    int row = 0;
+    for (const auto& x : harmony::rush_loot::kExclusives) {
+      int stars = 0;
+      const std::string name = LookupItemNameLocked(E(), x.item_type, x.item_id, &stars);
+      std::string who;
+      for (int c = 1; c <= kCharCount; ++c) {
+        if (harmony::rush_loot::CanUse(x, c)) who += (who.empty() ? "" : ", ") + std::string(kCharNames[c]);
+      }
+      ImGui::TableNextRow();
+      ImGui::TableNextColumn();
+      ImGui::TextUnformatted(kChapterNames[x.chapter]);
+      ImGui::TableNextColumn();
+      ImGui::Text("%s%s", kTierModeNames[x.min_tier], x.min_tier < 3 ? " and up" : "");
+      ImGui::TableNextColumn();
+      harmony::special_items::Name(name, LootTabColor(stars),
+                                   harmony::special_items::IsSpecial(x.item_type, x.item_id));
+      ImGui::SameLine(0.0f, 4.0f);
+      ImGui::TextColored(LootTabColor(stars), "(%d*)", stars);
+      ImGui::TableNextColumn();
+      ImGui::Text("%.2f%%", x.per_10000 / 100.0f);
+      ImGui::TableNextColumn();
+      if (harmony::rush_loot::CanUse(x, char_id)) {
+        ImGui::TextUnformatted(who.c_str());
+      } else {
+        ImGui::TextColored(ImVec4(1.0f, 0.55f, 0.35f, 1.0f), "%s", who.c_str());
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s can't get this item.", kCharNames[char_id]);
+      }
+      ImGui::TableNextColumn();
+      OwnedCell(x.item_type, ReadOwnedCountByGid(ToGlobalItemId(x.item_type, x.item_id)));
+      ImGui::TableNextColumn();
+      if (WishCell(E(), x.item_type, x.item_id, row++)) wish_dirty = true;
+    }
+    ImGui::EndTable();
+  }
+  if (wish_dirty) SaveExtrasConfigLocked(E());
+}
+
+void DrawDropTablesLocked() {
   // Sync viewer dropdowns to active stage if "Follow Active Stage" is checked
   if (E().loot_viewer_follow_stage) {
     int ch = harmony::stage_flow::CurrentStageChapter();
@@ -4748,10 +4952,10 @@ void LootTab::Draw() {
 
     ImGui::SetNextItemWidth(170.0f);
     static constexpr const char* kMinRarityLabels[] = {
-        "All Items (1*+)", "2*+ Uncommon", "3*+ Notable", "4*+ Rare", "5* Ultra Rare Only",
+        "All Items (1*+)", "2*+ Uncommon", "3*+ Notable", "4*+ Rare", "5*+ Ultra Rare", "6* Only",
     };
-    int r_idx = std::clamp(E().loot_feed_min_rarity - 1, 0, 4);
-    if (ImGui::Combo("Feed Min Rarity", &r_idx, kMinRarityLabels, 5)) {
+    int r_idx = std::clamp(E().loot_feed_min_rarity - 1, 0, 5);
+    if (ImGui::Combo("Feed Min Rarity", &r_idx, kMinRarityLabels, 6)) {
       E().loot_feed_min_rarity = r_idx + 1;
       dirty = true;
     }
@@ -4787,9 +4991,9 @@ void LootTab::Draw() {
     }
     ImGui::SameLine();
     ImGui::SetNextItemWidth(150.0f);
-    static constexpr const char* kHistRarity[] = {"All (1*+)", "2*+", "3*+", "4*+", "5* only"};
-    int hr = std::clamp(E().loot_hist_min_rarity - 1, 0, 4);
-    if (ImGui::Combo("Min stars##lh_r", &hr, kHistRarity, 5)) E().loot_hist_min_rarity = hr + 1;
+    static constexpr const char* kHistRarity[] = {"All (1*+)", "2*+", "3*+", "4*+", "5*+", "6* only"};
+    int hr = std::clamp(E().loot_hist_min_rarity - 1, 0, 5);
+    if (ImGui::Combo("Min stars##lh_r", &hr, kHistRarity, 6)) E().loot_hist_min_rarity = hr + 1;
     ImGui::SameLine();
     if (ImGui::SmallButton("Clear##lh")) E().loot_history.clear();
     ImGui::TextDisabled("Saved to user_data/loot_history.tsv. Teammates need v3.0.6+ to show up here.");
@@ -4820,11 +5024,13 @@ void LootTab::Draw() {
         ImGui::TableSetColumnIndex(2);
         if (e.chapter > 0) ImGui::Text("%d", e.chapter); else ImGui::TextDisabled("-");
         ImGui::TableSetColumnIndex(3);
-        const ImVec4 col = e.rarity >= 5   ? ImVec4(1.0f, 0.55f, 0.2f, 1.0f)
+        const ImVec4 col = e.rarity >= 6   ? LootTabColor(e.rarity)
+                           : e.rarity >= 5 ? ImVec4(1.0f, 0.55f, 0.2f, 1.0f)
                            : e.rarity >= 4 ? ImVec4(0.80f, 0.55f, 1.0f, 1.0f)
                            : e.rarity >= 3 ? ImVec4(0.45f, 0.75f, 1.0f, 1.0f)
                                            : ImVec4(0.85f, 0.85f, 0.85f, 1.0f);
-        ImGui::TextColored(col, "%s%s", e.item_name.c_str(), e.is_absorb ? " (absorbed)" : "");
+        harmony::special_items::Name(e.is_absorb ? e.item_name + " (absorbed)" : e.item_name, col,
+                                       e.special && !e.is_absorb);
         ImGui::TableSetColumnIndex(4);
         ImGui::Text("%d* x%d", e.rarity, e.new_count);
       }
@@ -4874,24 +5080,10 @@ void LootTab::Draw() {
   // Character: chests give each character different things (the random pool only holds what
   // that character can use), so the per-character table needs one.
   const bool per_char = !E().char_drops.empty();
-  int view_char = E().loot_viewer_char;
+  int view_char = 0;
   if (per_char) {
-    const int live_cid = ReadActiveCharId();
-    if (view_char == 0) view_char = live_cid >= 1 ? live_cid : 1;
     ImGui::SameLine();
-    ImGui::SetNextItemWidth(170.0f);
-    const std::string preview = E().loot_viewer_char == 0
-                                    ? std::string("Me (") + kCharNames[view_char] + ")"
-                                    : std::string(kCharNames[view_char]);
-    if (ImGui::BeginCombo("Character##lt_char", preview.c_str())) {
-      if (ImGui::Selectable("Me (the character I'm playing)", E().loot_viewer_char == 0)) {
-        E().loot_viewer_char = 0;
-      }
-      for (int c = 1, n = ListedCharCount(); c <= n; ++c) {
-        if (ImGui::Selectable(kCharNames[c], E().loot_viewer_char == c)) E().loot_viewer_char = c;
-      }
-      ImGui::EndCombo();
-    }
+    view_char = LootCharacterComboLocked(E());
   }
 
   // Chest filter buttons
@@ -4925,6 +5117,7 @@ void LootTab::Draw() {
   ImGui::InputTextWithHint("##lt_search", "Search item name...", E().loot_viewer_search,
                            sizeof(E().loot_viewer_search));
   const std::string needle = ToLowerStr(E().loot_viewer_search);
+  DrawNoDropItemsLocked(view_char, needle);
 
   // Drop Table Scroll Region
   const float tbl_h = std::max(180.0f, ImGui::GetContentRegionAvail().y - 6.0f);
@@ -4943,19 +5136,6 @@ void LootTab::Draw() {
     ImGui::TableHeadersRow();
 
     int shown = 0;
-    auto owned_cell = [](int item_type, int owned) {
-      if (item_type == 1) {
-        ImGui::TextDisabled("Gold");
-      } else if (owned < 0) {
-        ImGui::TextDisabled("--");
-      } else if (owned >= 9) {
-        ImGui::TextColored(ImVec4(0.38f, 0.96f, 0.48f, 1.0f), "9/9 MAX");
-      } else if (owned > 0) {
-        ImGui::TextColored(ImVec4(0.95f, 0.90f, 0.60f, 1.0f), "%d/9", owned);
-      } else {
-        ImGui::TextDisabled("0/9");
-      }
-    };
     for (const auto& d : E().char_drops) {
       if (!per_char) break;
       if (d.char_id != view_char || d.chapter != E().loot_viewer_chapter ||
@@ -4977,7 +5157,8 @@ void LootTab::Draw() {
       ImGui::TextColored(ChestClassColor(d.chest_class), "%s", ChestClassName(d.chest_class));
       ImGui::TableNextColumn();
       ImGui::BeginGroup();
-      ImGui::TextColored(RarityColor(rarity), "%s", name.c_str());
+      harmony::special_items::Name(name, LootTabColor(rarity),
+                                   harmony::special_items::IsSpecial(d.item_type, d.item_id));
       if (d.from_pool && !d.from_listed) {
         ImGui::SameLine();
         ImGui::TextDisabled("(random)");
@@ -4997,7 +5178,7 @@ void LootTab::Draw() {
         ImGui::Text("%.2f-%.2f%%", d.c_min / 100.0f, d.c_max / 100.0f);
       }
       ImGui::TableNextColumn();
-      owned_cell(d.item_type, owned);
+      OwnedCell(d.item_type, owned);
       ImGui::TableNextColumn();
       if (WishCell(E(), d.item_type, d.item_id, shown)) wish_dirty = true;
       ++shown;
@@ -5021,7 +5202,8 @@ void LootTab::Draw() {
       ImGui::TextColored(ChestClassColor(d.chest_class), "%s", ChestClassName(d.chest_class));
 
       ImGui::TableNextColumn();
-      ImGui::TextColored(RarityColor(rarity), "%s", name.c_str());
+      harmony::special_items::Name(name, LootTabColor(rarity),
+                                   harmony::special_items::IsSpecial(d.item_type, d.item_id));
 
       ImGui::TableNextColumn();
       if (d.w_min == d.w_max) {
@@ -5056,6 +5238,20 @@ void LootTab::Draw() {
     ImGui::EndTable();
   }
   if (wish_dirty) SaveExtrasConfigLocked(E());
+}
+
+void LootTab::Draw() {
+  std::lock_guard lock(E().mutex);
+  if (!ImGui::BeginTabBar("##loot_subtabs")) return;
+  if (ImGui::BeginTabItem("Drop Tables & Feed")) {
+    DrawDropTablesLocked();
+    ImGui::EndTabItem();
+  }
+  if (ImGui::BeginTabItem("Boss Rush")) {
+    DrawBossRushLootLocked();
+    ImGui::EndTabItem();
+  }
+  ImGui::EndTabBar();
 }
 
 // ================================================================================
@@ -5217,13 +5413,24 @@ void BuildsTab::Draw() {
           const std::string body = LookupItemNameByGidLocked(E(), preset.slots[3]);
           const std::string a1 = LookupItemNameByGidLocked(E(), preset.slots[6]);
           const std::string a2 = LookupItemNameByGidLocked(E(), preset.slots[7]);
-          ImGui::TextDisabled("  Wpn: %s / %s | Body: %s", w0.c_str(), w1.c_str(), body.c_str());
+          const ImVec4 dim = ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled);
+          ImGui::TextDisabled("  Wpn: ");
+          ImGui::SameLine(0.0f, 0.0f);
+          harmony::special_items::Name(w0, dim, harmony::special_items::IsSpecialGid(preset.slots[0]));
+          ImGui::SameLine(0.0f, 0.0f);
+          ImGui::TextDisabled(" / ");
+          ImGui::SameLine(0.0f, 0.0f);
+          harmony::special_items::Name(w1, dim, harmony::special_items::IsSpecialGid(preset.slots[1]));
+          ImGui::SameLine(0.0f, 0.0f);
+          ImGui::TextDisabled(" | Body: %s", body.c_str());
           ImGui::TextDisabled("  Acc: %s, %s", a1.c_str(), a2.c_str());
           if (ImGui::TreeNode("All 15 Slots")) {
             for (int s = 0; s < 15; ++s) {
               if (preset.slots[s] == 0u) continue;
               const std::string nm = LookupItemNameByGidLocked(E(), preset.slots[s]);
-              ImGui::TextDisabled("  %-13s: %s", kSlotLabels[s], nm.c_str());
+              ImGui::TextDisabled("  %-13s: ", kSlotLabels[s]);
+              ImGui::SameLine(0.0f, 0.0f);
+              harmony::special_items::Name(nm, dim, harmony::special_items::IsSpecialGid(preset.slots[s]));
             }
             ImGui::TreePop();
           }
@@ -5947,6 +6154,17 @@ void DrawHudToggles() {
   if (ImGui::Checkbox("Skeleton self-revive progress##hud", &E().skeleton_revive_hud)) dirty = true;
   tip("Bottom centre while you are a skeleton. Reviving still works when hidden.");
   if (harmony::level_up::DrawSettings()) dirty = true;
+  bool chime = harmony::card_sound::SixStarEnabled();
+  if (ImGui::Checkbox("6-star drop chime##hud", &chime)) {
+    harmony::card_sound::SetSixStarEnabled(chime);
+    dirty = true;
+  }
+  tip("Plays when you or a teammate gets a 6-star drop, at your game SFX volume.\n"
+      "It goes before the level-up jingle and the card sounds.");
+  ImGui::SameLine();
+  ImGui::BeginDisabled(!chime);
+  if (ImGui::SmallButton("Test##hud_six_star")) harmony::card_sound::PlaySixStar();
+  ImGui::EndDisabled();
   if (dirty) SaveExtrasConfigLocked(E());
   lock.unlock();  // stage_flow takes its own lock
 

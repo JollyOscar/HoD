@@ -36,6 +36,7 @@
 #include "netplay/sessions.h"
 #include "notice.h"
 #include "stage_flow.h"
+#include "yamato_look_core.h"
 
 // Enemy death: item and soul roll, then the compendium's kill count (once per enemy, see the hook)
 extern "C" REX_FUNC(__imp__sub_82247990);
@@ -710,6 +711,9 @@ REX_HOOK_RAW(sub_823C9448) {
     return;
   }
   __imp__sub_823C9448(ctx, base);
+  if (ctx.r3.u32 == harmony::yamato_look::kIconCell && !harmony::asset_patch::HasIcon(ctx.r3.u32)) {
+    ctx.r3.u64 = harmony::yamato_look::kMuramasaIconCell;
+  }
 }
 
 // Green cards: the local player's own MP regen.

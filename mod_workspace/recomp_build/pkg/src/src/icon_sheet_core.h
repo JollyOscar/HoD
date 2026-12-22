@@ -34,6 +34,7 @@ constexpr uint32_t PixelOffset(uint32_t cell, uint32_t i) {
 struct Icon {
   uint32_t cell = 0;
   Art art{};
+  bool clear_rest = true;  // transparent pixels: 0, or what the sheet has there (transparent too)
 };
 
 // Draws the icons as the sheet is read, in one piece or several (in file order from offset 0).
@@ -54,17 +55,18 @@ class Patcher {
         for (uint32_t i = 0; i < kPixels; ++i) {
           const uint32_t at = PixelOffset(icons_[n].cell, i);
           const uint16_t px = icons_[n].art[i];
-          if (at >= offset && at < offset + size) f(buf[at - offset], static_cast<uint8_t>(px >> 8), true);
-          if (at + 1u >= offset && at + 1u < offset + size) f(buf[at + 1u - offset], static_cast<uint8_t>(px), false);
+          const bool draw = px != 0u || icons_[n].clear_rest;
+          if (at >= offset && at < offset + size) f(buf[at - offset], static_cast<uint8_t>(px >> 8), true, draw);
+          if (at + 1u >= offset && at + 1u < offset + size) f(buf[at + 1u - offset], static_cast<uint8_t>(px), false, draw);
         }
       };
       // Empty, or drawn by an older build of the mod already
-      each([&](uint8_t old, uint8_t now, bool high) {
+      each([&](uint8_t old, uint8_t now, bool high, bool) {
         if (high && (old & 0x80u) != 0u && old != now) s.taken = true;
       });
       if (s.taken) continue;
-      each([&](uint8_t& old, uint8_t now, bool) {
-        old = now;
+      each([&](uint8_t& old, uint8_t now, bool, bool draw) {
+        if (draw) old = now;
         ++s.bytes;
       });
     }

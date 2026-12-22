@@ -46,6 +46,7 @@ from patchers.characters import (
 from patchers.charlotte import BOOK_OF_BINDING_ID, BOOK_OF_BINDING_PATCH, CHARLOTTE_SPELL_TUNING
 from patchers.drops import STAGE_CHAPTER
 from patchers.gear import (
+    ALL_WEAPONS,
     CUSTOM_GUARDS,
     CUSTOM_WEAPONS,
     DLC02_HASH,
@@ -55,8 +56,10 @@ from patchers.gear import (
     DLC15_HASH,
     DLC16_HASH,
     LANGS,
+    LATE_WEAPONS,
+    YAMATO_ID,
 )
-from patchers import sorin_gear
+from patchers import late_gear, sorin_gear
 from patchers.ssd_editor import SsdFile
 from txrc_tool import TxrcFile
 from chest_model import CHAR_IDS, SORIN_ID, ItemModel
@@ -74,7 +77,7 @@ DIST_DIR = MOD_ROOT / "dist"
 CFG = json.loads((WORKSPACE / "mod_config.json").read_text(encoding="utf-8"))
 SORIN_ON = sorin_gear.enabled(CFG)
 SORIN_KEYS = sorin_gear.item_keys()
-N_SORIN_WEAPONS = len(sorin_gear.SORIN_WEAPONS) if SORIN_ON else 0
+N_SORIN_WEAPONS = len(sorin_gear.SORIN_WEAPONS)  # his ids hold blank records while he is off
 N_SORIN_GUARDS = len(sorin_gear.SORIN_GUARDS) if SORIN_ON else 0
 
 
@@ -82,7 +85,7 @@ def verify_tables_and_txrc():
     # 1. Verify WEPN DLC16 + 6-language TXRCs
     w16 = (USER_DLC / DLC16_HASH / "data" / "item" / "weaponset_dlc16.dat").read_bytes()
     magic, ver, cnt, sid, res = struct.unpack(">4s4I", w16[:20])
-    assert magic == b"WEPN" and sid == 144 and cnt == 1 + len(CUSTOM_WEAPONS) + N_SORIN_WEAPONS
+    assert magic == b"WEPN" and sid == 144 and sid + cnt == LATE_WEAPONS[-1]["id"] + 1
     assert len(w16) == 20 + cnt * 150
     for lang in LANGS:
         tx = TxrcFile.load(USER_DLC / DLC16_HASH / "data" / "text" / f"textres16_{lang}.txrc")
@@ -289,7 +292,7 @@ def verify_characters():
 
 
 def verify_stages():
-    wep_tier = {w["id"]: w["min_tier"] for w in CUSTOM_WEAPONS}
+    wep_tier = {w["id"]: w["min_tier"] for w in ALL_WEAPONS}
     grd_tier = {g["id"]: g["min_tier"] for g in CUSTOM_GUARDS}
 
     seen_by_tier = {0: set(), 1: set(), 2: set()}
@@ -310,7 +313,7 @@ def verify_stages():
     model = ItemModel.from_install(GAME_BASE, USER_DLC)
     cfg = json.loads((WORKSPACE / "mod_config.json").read_text(encoding="utf-8"))
     max_pool_loss = float(cfg.get("drops", {}).get("max_pool_loss", 0.10))
-    custom_keys = ({(3, w["id"]) for w in CUSTOM_WEAPONS} | {(4, g["id"]) for g in CUSTOM_GUARDS}
+    custom_keys = ({(3, w["id"]) for w in ALL_WEAPONS} | {(4, g["id"]) for g in CUSTOM_GUARDS}
                    | set(sorin_gear.tier_gear()))
     rolls_checked = 0
     pool_checked = 0
@@ -437,7 +440,7 @@ def verify_stages():
                             assert SORIN_ON and c is bc, f"Sorin's gear in {fname}"  # see verify_sorin
                             continue
                         if d.item_type == 3 and d.item_id >= 145:
-                            assert d.item_id <= 164
+                            assert d.item_id in wep_tier
                             assert wep_tier[d.item_id] <= t_lvl, (
                                 f"Weapon {d.item_id} (min_tier={wep_tier[d.item_id]}) leaked into tier {t_lvl} ({fname})"
                             )
@@ -474,10 +477,10 @@ def verify_stages():
 
     assert total_checked == 44
     exp_t0 = set()  # Hard is vanilla: no custom gear
-    exp_t1 = {("W", w["id"]) for w in CUSTOM_WEAPONS if w["min_tier"] <= 1} | {
+    exp_t1 = {("W", w["id"]) for w in ALL_WEAPONS if w["min_tier"] <= 1 and w["drops"]} | {
         ("G", g["id"]) for g in CUSTOM_GUARDS if g["min_tier"] <= 1
     }
-    exp_t2 = {("W", w["id"]) for w in CUSTOM_WEAPONS} | {("G", g["id"]) for g in CUSTOM_GUARDS}
+    exp_t2 = {("W", w["id"]) for w in ALL_WEAPONS if w["drops"]} | {("G", g["id"]) for g in CUSTOM_GUARDS}
     assert seen_by_tier[0] == exp_t0, f"Tier 0 mismatch: {seen_by_tier[0] ^ exp_t0}"
     assert seen_by_tier[1] == exp_t1, f"Tier 1 mismatch: {seen_by_tier[1] ^ exp_t1}"
     assert seen_by_tier[2] == exp_t2, f"Tier 2 mismatch: {seen_by_tier[2] ^ exp_t2}"
@@ -492,12 +495,65 @@ def verify_stages():
     )
 
 
+def verify_late_gear():
+    """Yamato: 10% above Muramasa +2, Soma and Alucard only, own graphic byte and icon cell."""
+    raw = (USER_DLC / DLC16_HASH / "data" / "item" / "weaponset_dlc16.dat").read_bytes()
+    first = struct.unpack_from(">I", raw, 12)[0]
+
+    def record(wid):
+        return raw[20 + (wid - first) * 150:][:150]
+
+    header = (WORKSPACE / "recomp_build/pkg/src/src/yamato_id.h").read_text()
+    assert f"kYamatoWeaponId = {YAMATO_ID}u;" in header, "yamato_id.h and gear.py disagree"
+    taken = set(range(first)) | {w["id"] for w in ALL_WEAPONS} | (
+        {w["id"] for w in sorin_gear.SORIN_WEAPONS} if SORIN_ON else set())
+    for wid in range(first + 1, YAMATO_ID):  # nobody can hold a blank record, no chest gives it
+        if wid not in taken:
+            rec = record(wid)
+            assert rec[52:56] == b"\0" * 4 and struct.unpack_from(">hH", rec) == (99, 0), f"weapon {wid} is not blank"
+    yamato, muramasa2 = record(YAMATO_ID), record(162)
+    for off in (*range(14, 24, 2), 28, 30):  # STR INT CON MND LCK, ATK ATK2
+        base, new = (struct.unpack_from(">h", r, off)[0] for r in (muramasa2, yamato))
+        assert new == (base * 11 + 5) // 10, f"Yamato +{off}: {new}, Muramasa +2 has {base}"
+    model = ItemModel.from_install(GAME_BASE, USER_DLC)
+    for spec in LATE_WEAPONS:
+        rec = record(spec["id"])
+        assert model.raw_mask[(3, spec["id"])] == spec["char_mask"]
+        assert rec[2:4] == bytes(2), f"{spec['name']} is in a chest pool"
+        for lang in LANGS:
+            tx = TxrcFile.load(USER_DLC / DLC16_HASH / "data" / "text" / f"textres16_{lang}.txrc")
+            nid, did = struct.unpack_from(">II", rec, 56)
+            assert tx.get(0, nid) == spec["name"] and tx.get(1, did) == spec["desc"]
+        for char in range(16):  # its own sprite files for the characters who can use it, nobody else's changed
+            own = spec["char_mask"] >> char & 1
+            off = late_gear.GFX_OFF + 4 * char + 3
+            assert rec[off] == (spec["gfx"] if own else muramasa2[off]), f"{spec['name']}: graphic byte {char}"
+        assert struct.unpack_from(">H", rec, late_gear.ICON_OFF)[0] == spec["icon"]
+    # Its pictures are made by the exe from the Muramasa's files: the numbers there match both records
+    look = (WORKSPACE / "recomp_build/pkg/src/src/yamato_look_core.h").read_text(encoding="utf-8")
+    gfx = lambda rec, char: rec[late_gear.GFX_OFF + 4 * (char - 1) + 3]
+    u16 = lambda rec, off: struct.unpack_from(">H", rec, off)[0]
+    for name, value in (("kGraphic", f"0x{gfx(yamato, 1):02X}"), ("kSomaGraphic", f"0x{gfx(muramasa2, 1):02X}"),
+                        ("kAlucardGraphic", f"0x{gfx(muramasa2, 2):02X}"), ("kAlucardFirstRow", u16(yamato, 66)),
+                        ("kIconCell", u16(yamato, late_gear.ICON_OFF)),
+                        ("kMuramasaIconCell", u16(muramasa2, late_gear.ICON_OFF))):
+        assert f" {name} = {value}u;" in look, f"yamato_look_core.h: {name} should be {value}"
+    cpp = (WORKSPACE / "recomp_build/pkg/src/src/special_items.cpp").read_text(encoding="utf-8")
+    # its name keeps the blue outline, it shows as 6 stars, for the characters who can use it
+    assert f"{{3, harmony::kYamatoWeaponId, 6, {LATE_WEAPONS[0]['char_mask']:#x}u}}" in cpp
+    drops = (WORKSPACE / "recomp_build/pkg/src/src/rush_loot_core.h").read_text(encoding="utf-8")
+    assert f"{{3, kYamatoWeaponId, {LATE_WEAPONS[0]['char_mask']:#x}u, 11, 3, 50}}" in drops, "Yamato: not 0.5% on Legend"
+    print("[PASS] Yamato: Muramasa +2 stats x1.1, Soma and Alucard only, own graphic byte and icon cell, text in 6 languages (its pictures are made by the exe)")
+
+
 def verify_sorin():
     """Sorin's gear: records and text as specified, usable by nobody else, no other character's
     chest changed by it, and every item obtainable by him on the tiers it belongs to."""
     if not SORIN_ON:
         w16 = (USER_DLC / DLC16_HASH / "data" / "item" / "weaponset_dlc16.dat").read_bytes()
-        assert len(w16) == 20 + (1 + len(CUSTOM_WEAPONS)) * 150
+        for i in range(N_SORIN_WEAPONS):
+            rec = w16[20 + (1 + len(CUSTOM_WEAPONS) + i) * 150:][:150]
+            assert rec[52:56] == bytes(4) and rec[2:4] == bytes(2) and rec[48:52] == bytes(4), "reserved id in use"
         print("[SKIP] Sorin's gear is off (mod_config.json sorin.enabled); nothing of it was built")
         return
     S = sorin_gear
@@ -507,7 +563,8 @@ def verify_sorin():
     ):
         raw = (USER_DLC / pkg / "data" / "item" / f"{table}_dlc{num}.dat").read_bytes()
         m, _, cnt, sid, _ = struct.unpack(">4s4I", raw[:20])
-        assert m == magic and sid + cnt == specs[-1]["id"] + 1 and len(raw) == 20 + cnt * size
+        last = LATE_WEAPONS[-1]["id"] if num == "16" else specs[-1]["id"]
+        assert m == magic and sid + cnt == last + 1 and len(raw) == 20 + cnt * size
         for lang in LANGS:
             tx = TxrcFile.load(USER_DLC / pkg / "data" / "text" / f"textres{num}_{lang}.txrc")
             for spec in specs:
@@ -538,6 +595,7 @@ def verify_sorin():
         raw = p.read_bytes()
         n, first = struct.unpack_from(">II", raw, 8)
         fits |= {first + i for i in range(n) if S.is_borrowed_sword(raw[20 + i * 150:170 + i * 150])}
+    fits -= {w["id"] for w in LATE_WEAPONS}  # the Yamato stays with Soma and Alucard
     header = (MOD_ROOT / "mod_workspace/recomp_build/pkg/src/src/sorin_gear_core.h").read_text(encoding="utf-8")
     ranges = re.search(r"kBorrowedSwords\[\] = \{(.*?)\};", header, re.S).group(1)
     in_exe = {i for a, b in re.findall(r"\{(\d+), (\d+)\}", ranges) for i in range(int(a), int(b) + 1)}
@@ -738,6 +796,7 @@ if __name__ == "__main__":
     else:
         verify_characters_vanilla()
     verify_stages()
+    verify_late_gear()
     verify_sorin()
     verify_card_jingles()
     verify_enemies()

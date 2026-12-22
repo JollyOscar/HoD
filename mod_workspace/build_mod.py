@@ -54,8 +54,8 @@ from patchers.charlotte import apply_charlotte_buffs
 from patchers.difficulty import DIFFICULTY_PRESETS, patch_stage_difficulty
 from patchers.drops import STAGE_CHAPTER, keep_vanilla_floors, patch_enemy_params, patch_stage_drops
 from patchers.randomizer import write_class_table
-from patchers.gear import CUSTOM_GUARDS, CUSTOM_WEAPONS, DLC04_HASH, apply_custom_gear_tables, wire_custom_gear_drops
-from patchers import sorin, sorin_gear
+from patchers.gear import ALL_WEAPONS, CUSTOM_GUARDS, DLC04_HASH, apply_custom_gear_tables, wire_custom_gear_drops
+from patchers import late_gear, sorin, sorin_gear
 from patchers.ssd_editor import SsdFile
 import hod_paths
 from chest_model import ItemModel
@@ -177,6 +177,9 @@ def build_mod(cfg: dict) -> dict:
     report["sorin"] = sorin_gear.apply_tables(VANILLA_ROOT, USER_DLC, cfg)
     #     and his roster record, sprites and menu pictures (generated from this install's own files)
     report["sorin_character"] = sorin.apply(VANILLA_BASE, GAME_BASE, cfg)
+
+    # 1e. Weapons after Sorin's reserved ids (Yamato)
+    report["late_gear"] = late_gear.apply(VANILLA_ROOT, USER_DLC, cfg)
 
     # Chest pools as the game builds them from the item tables just written (custom gear
     # included): Hard+ / Legend additions may cost each character's random pool at most
@@ -326,6 +329,18 @@ def build_mod(cfg: dict) -> dict:
     for kind in ("blue", "green", "gold"):
         name = f"card_pickup_{kind}.wav"
         shutil.copyfile(Path(__file__).resolve().parent / "mod_assets" / name, GAME_BASE / "hrmod" / name)
+
+    # 6b2. The 6-star drop chime (src/card_sound.cpp), our own too: tools/gen_six_star_drop.py.
+    shutil.copyfile(Path(__file__).resolve().parent / "mod_assets" / "six_star_drop.wav", GAME_BASE / "hrmod" / "six_star_drop.wav")
+
+    # 6c. The Yamato's special attack sound (src/weapon_sound.cpp): third-party audio too, same rules.
+    #     Without the file the special keeps the game's own sounds.
+    special_src = Path(__file__).resolve().parent / "local_assets" / "yamato_special.mp3"
+    if special_src.is_file():
+        shutil.copyfile(special_src, GAME_BASE / "hrmod" / "yamato_special.mp3")
+        print(f"[OK] Yamato special attack sound: {special_src.name}")
+    else:
+        print(f"[WARN] {special_src} not found: the Yamato's special keeps the game's own sounds")
 
     ct = report.get("character_tlc", {})
     print(
@@ -692,20 +707,20 @@ def _render_p2p_guide(pack_hash_short: str, report: dict) -> str:
         for s, kind, w in spec["drops"]:
             lbl = stage_labels.get(s, s)
             parts.append(f"{lbl} {kind.title()} ({w / 10:.1f}%)")
-        return ", ".join(parts)
+        return ", ".join(parts) or "Not placed yet"
 
     wep_lines = "\n".join(
         f"| `{w['id']}` | **{w['name']}** | `{tier_display[w.get('min_tier', 0)]}` | ATK `{w['atk']}` | {fmt_drops(w)} |"
-        for w in CUSTOM_WEAPONS
+        for w in ALL_WEAPONS
     )
     grd_lines = "\n".join(
         f"| `{g['id']}` | **{g['name']}** | `{tier_display[g.get('min_tier', 0)]}` | {fmt_drops(g)} |"
         for g in CUSTOM_GUARDS
     )
 
-    t0_cnt = sum(1 for x in CUSTOM_WEAPONS + CUSTOM_GUARDS if x.get("min_tier", 0) == 0)
-    t1_cnt = sum(1 for x in CUSTOM_WEAPONS + CUSTOM_GUARDS if x.get("min_tier", 0) == 1)
-    t2_wep_cnt = sum(1 for x in CUSTOM_WEAPONS if x.get("min_tier", 0) == 2)
+    t0_cnt = sum(1 for x in ALL_WEAPONS + CUSTOM_GUARDS if x.get("min_tier", 0) == 0)
+    t1_cnt = sum(1 for x in ALL_WEAPONS + CUSTOM_GUARDS if x.get("min_tier", 0) == 1)
+    t2_wep_cnt = sum(1 for x in ALL_WEAPONS if x.get("min_tier", 0) == 2)
     t2_grd_cnt = sum(1 for x in CUSTOM_GUARDS if x.get("min_tier", 0) == 2)
 
     sorin_section = ""
@@ -835,7 +850,7 @@ netplay_port = 47658
 
 ## 5. Complete Tiered `+1` / `+2` Expansion Gear Reference
 
-### Weapons (`IDs 145–{144 + len(CUSTOM_WEAPONS)}`)
+### Weapons (`IDs 145–{ALL_WEAPONS[-1]['id']}`)
 | ID | Name | Minimum Tier | Base ATK | Drop Location |
 |---:|---|---|---:|---|
 {wep_lines}

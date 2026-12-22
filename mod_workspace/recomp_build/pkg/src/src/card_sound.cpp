@@ -1,10 +1,12 @@
 // The jingles of picked up enemy cards: see card_sound.h.
 
 #include "card_sound.h"
+#include "level_up.h"
 
 #include <algorithm>
 #include <array>
 #include <atomic>
+#include <chrono>
 #include <cmath>
 #include <condition_variable>
 #include <mutex>
@@ -37,14 +39,18 @@ namespace {
 // player's own level_up.mp3 (0.131). The game's SE_SYS_LEVELUP is only 0.037, quieter than the music. Gold comes out
 // at this, green and blue a little lower.
 constexpr float kCardRms = 0.092f;
+constexpr float kSixStarRms = 0.116f;  // 2 dB over the gold card
 
 // By cards_core.h Kind: the later, the rarer.
-constexpr const char* kFiles[] = {"card_pickup_blue.wav", "card_pickup_green.wav", "card_pickup_gold.wav"};
+constexpr const char* kFiles[] = {"card_pickup_blue.wav", "card_pickup_green.wav", "card_pickup_gold.wav",
+                                   "six_star_drop.wav"};
 constexpr size_t kCount = std::size(kFiles);
+constexpr size_t kGoldCard = 2, kSixStar = 3;
 
 constexpr ma_uint32 kRate = 48000;
 constexpr size_t kVoices = 2;  // per clip: one can still fade out
 constexpr float kMaxPeak = 0.7f;  // room for the game's own sounds next to it
+constexpr float kSixStarPeak = 0.85f;  // it may stand out more
 constexpr float kSilence = 0.01f;  // -40 dB: what is quieter at the start is skipped
 
 constexpr uint32_t kSfxCategory = 5u;  // sub_8259A0D0: the options menu's SFX volume
@@ -68,7 +74,15 @@ struct Request {
 
 std::filesystem::path g_dirs[2];  // the player's own first
 std::array<std::atomic<bool>, kCount> g_ready{};
+std::array<std::atomic<int>, kCount> g_length_ms{};
 std::atomic<float> g_sfx{1.0f};
+std::atomic<bool> g_six_star_on{true};
+std::atomic<int64_t> g_six_star_until{0};  // NowMs() when the chime is over
+
+int64_t NowMs() {
+  using namespace std::chrono;
+  return duration_cast<milliseconds>(steady_clock::now().time_since_epoch()).count();
+}
 
 std::mutex g_mutex;
 std::condition_variable g_cv;
@@ -85,7 +99,8 @@ std::filesystem::path FindFile(const char* name) {
   return {};
 }
 
-bool Load(ma_engine* engine, const char* file, Clip* clip) {
+bool Load(ma_engine* engine, size_t kind, Clip* clip) {
+  const char* file = kFiles[kind];
   const auto path = FindFile(file);
   if (path.empty()) {
     REXLOG_INFO("[mod] card sound: {} not found, the game's item sound plays", file);
@@ -125,7 +140,8 @@ bool Load(ma_engine* engine, const char* file, Clip* clip) {
     peak = std::max({peak, std::abs(pcm[2 * i]), std::abs(pcm[2 * i + 1])});
   }
   const float rms = static_cast<float>(std::sqrt(loudest / (2.0 * static_cast<double>(window))));
-  clip->gain = std::min(kCardRms / rms, kMaxPeak / peak);
+  clip->gain = kind == kSixStar ? std::min(kSixStarRms / rms, kSixStarPeak / peak) : std::min(kCardRms / rms, kMaxPeak / peak);
+  g_length_ms[kind].store(static_cast<int>((count - start) * 1000u / kRate));
   constexpr ma_uint32 kFlags = MA_SOUND_FLAG_NO_SPATIALIZATION | MA_SOUND_FLAG_NO_PITCH;
   for (; clip->voices < kVoices; ++clip->voices) {
     ma_audio_buffer_ref& source = clip->source[clip->voices];
@@ -191,12 +207,12 @@ void Worker() {
     return;
   }
   std::array<Clip, kCount> clips{};
-  for (size_t i = 0; i < kCount; ++i) g_ready[i].store(Load(&engine, kFiles[i], &clips[i]));
+  for (size_t i = 0; i < kCount; ++i) g_ready[i].store(Load(&engine, i, &clips[i]));
   float card_gain = 1.0f;  // the same for all cards, so none is louder than the level-up jingle
-  for (size_t i = 0; i < kCount; ++i) {
+  for (size_t i = 0; i <= kGoldCard; ++i) {
     if (g_ready[i].load()) card_gain = std::min(card_gain, clips[i].gain);
   }
-  for (Clip& clip : clips) clip.gain = card_gain;
+  for (size_t i = 0; i <= kGoldCard; ++i) clips[i].gain = card_gain;
 
   std::array<Request, 8> work{};
   for (;;) {
@@ -248,6 +264,19 @@ void Play(uint32_t kind) {
     g_queue[g_queued++] = {kind, g_sfx.load(std::memory_order_relaxed)};
   }
   g_cv.notify_one();
+}
+
+bool SixStarEnabled() { return g_six_star_on.load(std::memory_order_relaxed); }
+void SetSixStarEnabled(bool on) { g_six_star_on.store(on, std::memory_order_relaxed); }
+bool SixStarPlaying() { return NowMs() < g_six_star_until.load(std::memory_order_relaxed); }
+
+void PlaySixStar() {
+  if (!SixStarEnabled()) return;
+  const size_t kind = Ready(kSixStar) ? kSixStar : kGoldCard;
+  if (!Ready(kind)) return;
+  g_six_star_until.store(NowMs() + g_length_ms[kind].load(), std::memory_order_relaxed);
+  harmony::level_up::HushJingle();
+  Play(kind);
 }
 
 void OnCategoryVolume(uint32_t category, uint32_t volume) {

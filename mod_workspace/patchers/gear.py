@@ -169,6 +169,27 @@ CUSTOM_WEAPONS: List[dict] = [
     },
 ]
 
+# ---------------------------------------------------------------------------
+# Weapons after the ids kept free for Sorin (165..239); written by patchers/late_gear.py
+# ---------------------------------------------------------------------------
+# Save data, and one byte in the attack packets (255 = last id). Same number in src/yamato_id.h.
+YAMATO_ID = 240
+
+LATE_WEAPONS: List[dict] = [
+    {
+        # Muramasa +2 with every number 10% higher (84 -> 92, 5 -> 5.5 rounded up to 6)
+        "id": YAMATO_ID, "base_id": 142, "min_tier": 2, "name": "Yamato",
+        "desc": "What form of power is this?",
+        "atk": 92, "atk2": 92, "stats": {"str": 6, "int": 6},
+        "char_mask": 0x3,  # Soma and Alucard only
+        "origin_tag": 411, "drops": [],  # in no chest list: Boss Rush only (src/rush_loot_core.h)
+        # Its own sprite files and menu icon: made by the exe from the game's files as it reads them
+        # (src/yamato_look_core.h, src/asset_patch.cpp); same numbers there
+        "gfx": 0xC0, "icon": 140,
+    },
+]
+ALL_WEAPONS: List[dict] = CUSTOM_WEAPONS + LATE_WEAPONS
+
 
 # ---------------------------------------------------------------------------
 # 32 New Armor, Boots, Cloaks & Accessories (IDs 250..281)
@@ -573,7 +594,7 @@ def wire_custom_gear_drops(ssd: SsdFile, stage_stem: str, cfg: dict, tier_level:
     boss_additions: List[ChestDrop] = []
     purple_additions: List[ChestDrop] = []
 
-    for spec in CUSTOM_WEAPONS:
+    for spec in ALL_WEAPONS:
         if spec.get("min_tier", 0) > tier_level:
             continue
         for st, kind, w in spec["drops"]:

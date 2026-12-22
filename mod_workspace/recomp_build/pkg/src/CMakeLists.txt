@@ -49,6 +49,10 @@ set(HARMONYRECOMP_SOURCES
     src/custom_gear_moves.cpp
     src/sorin_slot.cpp
     src/mastery_growth.cpp
+    src/yamato_wave.cpp
+    src/weapon_special.cpp
+    src/weapon_sound.cpp
+    src/special_items.cpp
     src/sorin_gear.cpp
     src/mod_extras.cpp
     src/run_stats.cpp

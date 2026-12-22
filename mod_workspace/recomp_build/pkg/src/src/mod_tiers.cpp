@@ -62,6 +62,8 @@
 #include "run_stats.h"
 #include "sorin_moves.h"
 #include "endless.h"
+#include "weapon_special.h"
+#include "yamato_wave.h"
 
 using rex::X_STATUS;
 
@@ -767,6 +769,19 @@ void HandleSaveWritten(const uint8_t* buf, uint32_t length) {
   }
 }
 
+// The path to open instead of the one the game asks for, else "".
+std::string RedirectedPath(const std::string& orig_path, bool is_file_open) {
+  const std::string stage = MaybeRedirectHardStage(orig_path, is_file_open);
+  return !stage.empty() ? stage : harmony::asset_patch::Redirect(orig_path);
+}
+
+void TrackAsset(uint32_t handle, const std::string& orig_path) {
+  const auto file = harmony::asset_patch::Identify(orig_path);
+  if (file == harmony::asset_patch::File::kNone) return;
+  std::lock_guard lock(S().mutex);
+  S().asset_handles[handle] = State::ColHandleState{static_cast<int>(file), 0u};
+}
+
 // ---- Kernel I/O hooks ----------------------------------------------------------
 
 u32 HookNtCreateFile(mapped_u32 handle_out, u32 desired_access,
@@ -779,7 +794,7 @@ u32 HookNtCreateFile(mapped_u32 handle_out, u32 desired_access,
   u32 status = 0;
 
   if (has_path) {
-    const std::string redirected = MaybeRedirectHardStage(orig_path, /*is_file_open=*/true);
+    const std::string redirected = RedirectedPath(orig_path, /*is_file_open=*/true);
     if (!redirected.empty()) {
       ScopedGuestObjAttr temp_attr;
       if (temp_attr.Create(obj_attr, redirected)) {
@@ -787,6 +802,7 @@ u32 HookNtCreateFile(mapped_u32 handle_out, u32 desired_access,
             handle_out, desired_access, temp_attr.ptr(), io_status, alloc_size, file_attrs,
             share_access, creation_disp, create_opts);
         if (XSUCCEEDED(status)) {
+          if (handle_out) TrackAsset(handle_out.value(), orig_path);
           return status;
         }
         REXLOG_WARN("[mod] NtCreateFile({}) failed ({:#x}), falling back to {}", redirected,
@@ -808,10 +824,8 @@ u32 HookNtCreateFile(mapped_u32 handle_out, u32 desired_access,
     } else if (const int scid = harmony::extras::IdentifyPlayerCsrCharId(orig_path); scid > 0) {
       std::lock_guard lock(S().mutex);
       S().csr_handles[handle_out.value()] = State::ColHandleState{scid, 0u};
-    } else if (const auto file = harmony::asset_patch::Identify(orig_path);
-               file != harmony::asset_patch::File::kNone) {
-      std::lock_guard lock(S().mutex);
-      S().asset_handles[handle_out.value()] = State::ColHandleState{static_cast<int>(file), 0u};
+    } else {
+      TrackAsset(handle_out.value(), orig_path);
     }
   }
   return status;
@@ -826,13 +840,14 @@ u32 HookNtOpenFile(mapped_u32 handle_out, u32 desired_access,
   u32 status = 0;
 
   if (has_path) {
-    const std::string redirected = MaybeRedirectHardStage(orig_path, /*is_file_open=*/true);
+    const std::string redirected = RedirectedPath(orig_path, /*is_file_open=*/true);
     if (!redirected.empty()) {
       ScopedGuestObjAttr temp_attr;
       if (temp_attr.Create(obj_attr, redirected)) {
         status = rex::kernel::xboxkrnl::NtOpenFile_entry(handle_out, desired_access,
                                                          temp_attr.ptr(), io_status, open_options);
         if (XSUCCEEDED(status)) {
+          if (handle_out) TrackAsset(handle_out.value(), orig_path);
           return status;
         }
         REXLOG_WARN("[mod] NtOpenFile({}) failed ({:#x}), falling back to {}", redirected, status,
@@ -853,10 +868,8 @@ u32 HookNtOpenFile(mapped_u32 handle_out, u32 desired_access,
     } else if (const int scid = harmony::extras::IdentifyPlayerCsrCharId(orig_path); scid > 0) {
       std::lock_guard lock(S().mutex);
       S().csr_handles[handle_out.value()] = State::ColHandleState{scid, 0u};
-    } else if (const auto file = harmony::asset_patch::Identify(orig_path);
-               file != harmony::asset_patch::File::kNone) {
-      std::lock_guard lock(S().mutex);
-      S().asset_handles[handle_out.value()] = State::ColHandleState{static_cast<int>(file), 0u};
+    } else {
+      TrackAsset(handle_out.value(), orig_path);
     }
   }
   return status;
@@ -867,7 +880,7 @@ u32 HookNtQueryFullAttributesFile(
     ppc_ptr_t<rex::system::X_FILE_NETWORK_OPEN_INFORMATION> file_info) {
   std::string orig_path;
   if (ReadObjectAttrPath(obj_attr, &orig_path)) {
-    const std::string redirected = MaybeRedirectHardStage(orig_path, /*is_file_open=*/false);
+    const std::string redirected = RedirectedPath(orig_path, /*is_file_open=*/false);
     if (!redirected.empty()) {
       ScopedGuestObjAttr temp_attr;
       if (temp_attr.Create(obj_attr, redirected)) {
@@ -3343,11 +3356,18 @@ void SnapshotChestWeights(rex::memory::Memory* mem, uint32_t chest,
   }
 }
 
+// Set while an opened chest hands out one item that is already decided.
+thread_local uint32_t t_chest_gives = 0;
+
 // sub_823AA6D8(chest) -> RollChestDrop. One line per roll: the chest's own list weights before
 // and after the game's LCK/ring scaling (it rewrites them in place), the scaling inputs (+300,
 // +304, +308) and the roll range, which is max(10000, sum of scaled weights); a roll past the
 // list falls through to the chest's pool.
 REX_HOOK_RAW(sub_823AA6D8) {
+  if (t_chest_gives != 0u) {  // a Boss Rush exclusive: no roll, no pity, no shuffle
+    ctx.r3.u64 = t_chest_gives;
+    return;
+  }
   auto* mem = REX_KERNEL_MEMORY();
   const uint32_t chest = ctx.r3.u32;
   std::vector<std::pair<uint32_t, uint32_t>> before;
@@ -3755,6 +3775,31 @@ REX_HOOK_RAW(sub_823A9A50) {
   __imp__sub_823A9A50(ctx, base);
 }
 
+// One more item from an opened chest: the game's own State 6 again (roll + Event 260 + broadcast),
+// without changing the open lid or the countdown.
+void RerunChestRoll(PPCContext& ctx, uint8_t* base, rex::memory::Memory* mem, uint32_t chest, double dt) {
+  auto* st_p = mem->TranslateVirtual<uint8_t*>(chest + 228u);
+  auto* anim_p = mem->TranslateVirtual<uint8_t*>(chest + 316u);
+  auto* timer_p = mem->TranslateVirtual<uint8_t*>(chest + 248u);
+  auto* dn_p = mem->TranslateVirtual<uint8_t*>(chest + 320u);
+  if (!st_p || !anim_p || !timer_p || !dn_p) return;
+  const uint32_t saved_state = rex::memory::load_and_swap<uint32_t>(st_p);
+  const uint32_t saved_anim = rex::memory::load_and_swap<uint32_t>(anim_p);
+  const uint32_t saved_timer = rex::memory::load_and_swap<uint32_t>(timer_p);
+  rex::memory::store_and_swap<uint32_t>(st_p, 6u);
+  *dn_p = 1u;
+
+  const PPCContext saved_ctx = ctx;
+  ctx.r3.u64 = chest;  // after the game's own update these registers hold something else
+  ctx.f1.f64 = dt;
+  __imp__sub_823A8F78(ctx, base);
+  ctx = saved_ctx;
+
+  rex::memory::store_and_swap<uint32_t>(anim_p, saved_anim);
+  rex::memory::store_and_swap<uint32_t>(timer_p, saved_timer);
+  rex::memory::store_and_swap<uint32_t>(st_p, saved_state);
+}
+
 // sub_823A8F78(chest, dt) -> UpdateChest
 // 1. Lets held-back teammate opens through at the deadline (or once gameplay ends).
 // 2. Shares blue chests with the party (vanilla rolls them for the opener only).
@@ -3764,6 +3809,7 @@ REX_HOOK_RAW(sub_823A9A50) {
 REX_HOOK_RAW(sub_823A8F78) {
   auto* mem = REX_KERNEL_MEMORY();
   const uint32_t chest = ctx.r3.u32;
+  const double dt = ctx.f1.f64;
   const int blue_mode = harmony::mod_tiers::EffectiveChestDupeMode();
 
   uint32_t chest_type = 0xFFu;
@@ -3778,6 +3824,7 @@ REX_HOOK_RAW(sub_823A8F78) {
   SteadyClock::time_point sync_first{};
   int chest_x = 0, chest_y = 0;
   bool signal_boss_down = false;
+  bool own_roll_done = false;
 
   if (mem && chest) {
     const auto* type_p = mem->TranslateVirtual<const uint8_t*>(chest + 240u);
@@ -3910,26 +3957,7 @@ REX_HOOK_RAW(sub_823A8F78) {
       // Restore untouched base weights so sub_823AA6D8 computes fresh LCK/Ring weights without
       // compounding, then re-run the vanilla State 6 roll (+ Event 260 + broadcast).
       RestoreChestWeights(mem, restore_weights);
-      auto* st_p = mem->TranslateVirtual<uint8_t*>(chest + 228u);
-      auto* anim_p = mem->TranslateVirtual<uint8_t*>(chest + 316u);
-      auto* timer_p = mem->TranslateVirtual<uint8_t*>(chest + 248u);
-      auto* dn_p = mem->TranslateVirtual<uint8_t*>(chest + 320u);
-      if (st_p && anim_p && timer_p && dn_p) {
-        const uint32_t saved_state = rex::memory::load_and_swap<uint32_t>(st_p);
-        const uint32_t saved_anim = rex::memory::load_and_swap<uint32_t>(anim_p);
-        const uint32_t saved_timer = rex::memory::load_and_swap<uint32_t>(timer_p);
-        rex::memory::store_and_swap<uint32_t>(st_p, 6u);
-        *dn_p = 1u;
-
-        const PPCContext saved_ctx = ctx;
-        __imp__sub_823A8F78(ctx, base);
-        ctx = saved_ctx;
-
-        // Restore the open-lid frame and the countdown so bonus rolls never change visuals/timing.
-        rex::memory::store_and_swap<uint32_t>(anim_p, saved_anim);
-        rex::memory::store_and_swap<uint32_t>(timer_p, saved_timer);
-        rex::memory::store_and_swap<uint32_t>(st_p, saved_state);
-      }
+      RerunChestRoll(ctx, base, mem, chest, dt);
     }
 
     // Blue chests are not shared with the party: vanilla only rolls them for whoever opened
@@ -3969,6 +3997,16 @@ REX_HOOK_RAW(sub_823A8F78) {
       if (bit != BlueDupe().boss_sync.end() && bit->second.chest_type == chest_type) {
         bit->second.reached_open = true;
       }
+      own_roll_done = true;
+    }
+  }
+
+  // Boss Rush exclusives: one roll of their own, whatever the chest gave (extra drops don't add more).
+  if (own_roll_done && chest_type == 4u) {
+    if (const uint32_t gid = harmony::extras::RollBossRushExclusive()) {
+      t_chest_gives = gid;
+      RerunChestRoll(ctx, base, mem, chest, dt);
+      t_chest_gives = 0u;
     }
   }
 
@@ -4281,6 +4319,8 @@ REX_HOOK_RAW(sub_82446AD8) {
       // Always sync Charlotte's Dive Kick vtable slot (covers both local & remote Charlottes).
       SyncCharlotteDiveKickVtable(mem, game_player, player_dll);
       SyncYokoDiveKickVtable(mem, player_dll);
+      harmony::yamato_wave::Install();
+      harmony::weapon_special::Install();
 
       const auto* local_p = mem->TranslateVirtual<const uint8_t*>(game_player + 2352u);
       const auto* active_p = mem->TranslateVirtual<const uint8_t*>(game_player + 2321u);

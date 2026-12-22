@@ -59,6 +59,7 @@
 #include "ui_layout.h"
 #include "level_up.h"
 #include "card_sound.h"
+#include "weapon_sound.h"
 #include "update_check.h"
 
 class HarmonyrecompApp : public rex::ReXApp {
@@ -115,6 +116,7 @@ class HarmonyrecompApp : public rex::ReXApp {
     harmony::ui_layout::Init(paths.user_data_root);
     harmony::level_up::Init(paths.user_data_root, paths.game_data_root);
     harmony::card_sound::Init(paths.user_data_root, paths.game_data_root);
+    harmony::weapon_sound::Init(paths.user_data_root, paths.game_data_root);
   }
 
   void FindGameDataRoot(rex::PathConfig& paths) {
@@ -324,6 +326,7 @@ class HarmonyrecompApp : public rex::ReXApp {
     harmony::run_stats::Shutdown();
     harmony::level_up::Shutdown();
     harmony::card_sound::Shutdown();
+    harmony::weapon_sound::Shutdown();
     harmony::extras::Shutdown();
     harmony::stage_flow::Shutdown();
     harmony::jukebox::Shutdown();
