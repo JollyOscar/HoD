@@ -2795,6 +2795,12 @@ SORIN_MOVES = [
 ]
 
 
+# How often each move hits an enemy that stands still in it (kFarBeats and friends in sorin_moves_core.h);
+# the swing that starts every charge may reach the boss too, once per press.
+SORIN_PRESSES = {"perfect": 1, "awake_draw": 1, "late": 1, "crouch": 1, "chain": 3}
+SORIN_HITS = {"perfect": 3, "awake_draw": 3, "late": 1, "crouch": 1, "chain": 3, "far": 4, "dash": 3}
+
+
 def sorin_moves_steps(i: int, role: str, args: argparse.Namespace) -> list[dict]:
     """The host gets Sorin's moves (whoever it plays) and uses each one on the Ch1 boss; the
     damage meter and the move counters are logged around every move. The guest only watches."""
@@ -2855,7 +2861,7 @@ def sorin_moves_check(logs: dict[str, str], args: argparse.Namespace) -> list[tu
     for label, text in SORIN_METER.findall(logs[host]):
         own = [m for m in METER_ROW.finditer(text) if m.group(2)]
         if own:
-            meters[label] = (int(own[0].group(4)), int(own[0].group(6)))
+            meters[label] = (int(own[0].group(4)), int(own[0].group(6)), int(own[0].group(4)) - int(own[0].group(3)))
     for label, _, _, counter, effect in SORIN_MOVES:
         text = lines.get("post_" + label, "")
         atk = re.search(r"atk ([\d.]+)", text)
@@ -2871,6 +2877,13 @@ def sorin_moves_check(logs: dict[str, str], args: argparse.Namespace) -> list[tu
             out.append((bool(n) and n.groups() == ("0", "0"), f"{host}: {label} is only the game's swing"))
         if label != "awaken":
             out.append((bool(dealt) and dealt[0] > 0, f"{host}: {info}"))
+            if label in SORIN_HITS:
+                # something else that walked into the skill counts too, so then only the lower limit is known
+                others = bool(dealt) and after[2] > before[2]
+                most = SORIN_HITS[label] + SORIN_PRESSES.get(label, 0)
+                out.append((bool(dealt) and SORIN_HITS[label] <= dealt[1] and (others or dealt[1] <= most),
+                            f"{host}: {label} hits {SORIN_HITS[label]} time(s), plus at most the swing before it"
+                            f"{' (another enemy was hit too)' if others else ''}"))
             n = re.search(r"sparks (\d+)", text)
             out.append((bool(n) and int(n.group(1)) > 0, f"{host}: {label} threw sparks where it hit"))
         for name, other in logs.items():
@@ -2879,11 +2892,190 @@ def sorin_moves_check(logs: dict[str, str], args: argparse.Namespace) -> list[tu
                             f"{name}: saw effect {effect} ({label})"))
     if args.sorin != "none":
         for name, text in logs.items():
-            seen = re.findall(r"sorin awakened outfits (\w+)|(refreshed) \S+(?: \S+)?'s colour texture", text)
-            got = [a or "drawn" for a, b in seen]
-            want = [f"{1 << args.sorin_outfit:02X}", "drawn", "00", "drawn"]
-            out.append((got[-4:] == want, f"{name}: awakened colours on and off again ({got[-4:]}, want {want})"))
+            o = args.sorin_outfit
+            got = [int(r) for r in re.findall(r"\[test\] sorin row slot 0 = (\d+)", text)]
+            want = [o, o + 16, o]
+            out.append((got[-3:] == want, f"{name}: awakened colours on and off again (rows {got}, want {want})"))
     return out
+
+
+SORIN_BODY = re.compile(r"\[test\] sorin (?:body pose (\d+) game (\d+) box (-?\d+) (-?\d+) (-?\d+) (-?\d+)|stance (\w+))")
+SORIN_ANIM = re.compile(r"\[test\] sorin anim slot (-?\d+) (\d+) played (\d+) of (\d+) ticks, (\d+) of (\d+) steps, then (\d+)")
+# His one-shot animations that a tour through every move must play to the end (anything may cut into the others).
+SORIN_WHOLE = (107, 108, 109, 110, 112, 114, 117, 118, 119, 120, 121, 123, 130, 132, 133, 134)
+
+
+def sorin_body_steps(i: int, role: str, args: argparse.Namespace) -> list[dict]:
+    """Sorin alone in Ch1's empty first room: every stance and every move once, nothing cut short. The
+    exe logs the box he can be hit in and how much of each animation was played."""
+    def hold(charge: float, after: int = 1800) -> list[dict]:
+        return [{"do": "hold", "button": "X"}, {"do": "sorin", "charge": charge}, {"do": "release", "button": "X"},
+                {"do": "wait", "ms": after}]
+
+    def tap(button: str, after: int = 1800, ms: int = 120) -> list[dict]:
+        return [{"do": "press", "button": button, "ms": ms}, {"do": "wait", "ms": after}]
+    low = [{"do": "hold", "button": "Down"}, {"do": "wait", "ms": 900}]
+    up = [{"do": "release", "button": "Down"}, {"do": "wait", "ms": 900}]
+    jump = [{"do": "press", "button": "A", "ms": 350}]
+    tour = [("stand", [{"do": "wait", "ms": 2500}]),
+            ("run", [{"do": "stick", "x": 1, "y": 0, "ms": 1100}, {"do": "wait", "ms": 700}]),
+            ("jump", jump + [{"do": "wait", "ms": 1500}]),
+            ("double_jump", jump + [{"do": "wait", "ms": 60}] + jump + [{"do": "wait", "ms": 1500}]),
+            ("backdash", tap("LB")),
+            ("crouch", low + up),
+            ("slide", low + tap("A") + up),
+            ("swing", tap("X")), ("swing_low", low + tap("X") + up), ("swing_air", jump + tap("X")),
+            ("charge", hold(2.0)), ("chain", hold(0.8, 500) * 3 + [{"do": "wait", "ms": 1200}]),
+            ("perfect", hold(0.57, 2500) * 2),
+            ("charge_low", low + hold(1.5) + up),
+            ("draw_air", [{"do": "hold", "button": "X"}, {"do": "sorin", "charge": 0.8}] + jump +
+             [{"do": "release", "button": "X"}, {"do": "wait", "ms": 1800}]),
+            ("far", tap("Y") * 2), ("dash", tap("B") + tap("B")),
+            ("blades", tap("Up+Y") + tap("Up+Y")),
+            ("awake", [{"do": "sorin", "focus": 5}, {"do": "wait", "ms": 200}] + tap("Up+B", 2500) + hold(0.42, 2500) + tap("Up+B")),
+            ("hurt", [{"do": "hp", "delta": -30}, {"do": "wait", "ms": 1800}])]
+    steps = list(BOOT) + [{"do": "roster", "select": 12}, {"do": "wait", "ms": 1500},
+                          {"do": "press_until", "button": "A", "state": "solo_prep", "every_ms": 2500, "timeout_ms": 60000},
+                          {"do": "wait", "ms": 2500}, {"do": "launch", "chapter": 1, "hard": False},
+                          {"do": "wait_for", "state": "chapter", "n": 1, "timeout_ms": 120000},
+                          {"do": "wait_for", "state": "player", "timeout_ms": 60000}, {"do": "wait", "ms": 5000},
+                          {"do": "press", "button": "RS", "gap_ms": 1500},
+                          {"do": "sorin", "label": "on", "boxes": bool(args.sorin_boxes)}]
+    for name, acts in tour:
+        steps += [{"do": "log", "text": f"sorin stance {name}"}] + acts
+    return steps + [{"do": "log", "text": "sorin stance end"}, {"do": "state"}]
+
+
+def sorin_body_check(logs: dict[str, str], args: argparse.Namespace) -> list[tuple[bool, str]]:
+    out = []
+    for name, text in logs.items():
+        boxes, stance = {}, ""
+        for m in SORIN_BODY.finditer(text):
+            if m.group(7):
+                stance = m.group(7)
+            elif stance:
+                key = (stance, int(m.group(1)) or int(m.group(2)), "own" if m.group(1) != "0" else "game")
+                boxes.setdefault(key, []).append(tuple(int(m.group(k)) for k in (3, 4, 5, 6)))
+        for (st, anim, whose), seen in boxes.items():
+            print(f"     {st:<12} {whose} animation {anim:<4} body box {' '.join(map(str, dict.fromkeys(seen)))}")
+        low = [b for (st, anim, whose), seen in boxes.items() for b in seen if anim in (113, 114)]
+        crouch = [b for (st, anim, whose), seen in boxes.items() if anim == 5 and whose == "game" for b in seen]
+        top = max((b[1] for b in crouch), default=0)
+        out.append((bool(low) and all(b[1] >= top for b in low),
+                    f"{name}: he is no taller while he charges and draws crouching than crouching (top {[b[1] for b in low][:3]}, want >= {top})"))
+        spots = [tuple(map(int, m)) for m in re.findall(r"on screen \((-?\d+), (-?\d+)\) show true", text)]
+        out.append((bool(spots) and all(0 < x < 1920 and 0 < y < 1080 for x, y in spots),
+                    f"{name}: his effects are drawn where he is on screen ({len(spots)} looks, x {min(spots)[0] if spots else '-'}..{max(spots)[0] if spots else '-'})"))
+        best = {}
+        for m in SORIN_ANIM.finditer(text):
+            n, ticks, total, steps, all_steps = (int(m.group(k)) for k in (2, 3, 4, 5, 6))
+            best[n] = max(best.get(n, (0, 0, 0, 0)), (ticks, total, steps, all_steps))
+        for n in SORIN_WHOLE:
+            t = best.get(n)
+            out.append((bool(t) and t[0] >= t[1] - 4, f"{name}: animation {n} plays to its end ({t[0]} of {t[1]} ticks, {t[2]} of {t[3]} steps shown)"
+                        if t else f"{name}: animation {n} never played"))
+    return out
+
+
+SORIN_ROW = re.compile(r"\[test\] sorin (row slot (-?\d+) = (\d+) \(local (\w+)\)|awake step (\w+))")
+
+
+def sorin_awake_steps(i: int, role: str, args: argparse.Namespace) -> list[dict]:
+    """Two Sorins who both ask for the same outfit (the game then gives the second one a free colour;
+    --sorin-custom: the host wears its own colours, the guest the next outfit). Each awakens and turns it off in turn, then the host leaves the stage awakened, and after
+    a fresh start dies awakened. Every bot logs the palette row each Sorin is really drawn with."""
+    slot = args.sorin_outfit + (1 if args.sorin_custom and role != "host" else 0)
+    steps = into_room(role, args.bots)
+    at = len(BOOT)
+    steps[at:at] = [{"do": "roster", "select": 12}, {"do": "wait", "ms": 1500},
+                    {"do": "outfit", "char": 12, "slot": slot % 8}]
+    in_stage = [{"do": "wait_for", "state": "in_stage", "timeout_ms": 180000},
+                {"do": "wait_for", "state": "player", "timeout_ms": 60000}, {"do": "wait", "ms": 5000},
+                {"do": "press", "button": "RS", "gap_ms": 1500}]  # camera zoom, for screenshots
+    awaken = [{"do": "sorin", "focus": 5, "label": "ready"}, {"do": "wait", "ms": 300},
+              {"do": "press", "button": "Up+B", "ms": 250}, {"do": "wait", "ms": 2500}]
+    if role == "host":
+        steps += [{"do": "wait", "ms": 2000}, {"do": "launch", "chapter": 1, "hard": False}]
+
+    def step(name: str) -> list[dict]:
+        return [{"do": "sync", "name": name, "timeout_ms": 120000}, {"do": "log", "text": f"sorin awake step {name}"}]
+    steps += in_stage + step("host_on") + (awaken if role == "host" else [])
+    steps += step("host_off") + ([{"do": "press", "button": "Up+B", "ms": 250}, {"do": "wait", "ms": 2500}] if role == "host" else [])
+    steps += step("guest_on") + (awaken if role != "host" else [])
+    steps += step("guest_off") + ([{"do": "press", "button": "Up+B", "ms": 250}, {"do": "wait", "ms": 2500}] if role != "host" else [])
+    steps += step("leave") + (awaken + [{"do": "return_lobby"}] if role == "host" else [])
+    steps += [{"do": "wait_for", "state": "host_lobby" if role == "host" else "guest_lobby", "timeout_ms": 120000},
+              {"do": "wait", "ms": 4000}] + step("again")
+    if role == "host":
+        steps += [{"do": "wait", "ms": 2000}, {"do": "launch", "chapter": 1, "hard": False}]
+    steps += [{"do": "wait_for", "state": "chapter", "n": 1, "timeout_ms": 360000}] + in_stage + step("die")
+    if role == "host":
+        steps += awaken + [{"do": "hp", "delta": -9999, "until": "dead"}, {"do": "wait", "ms": 3000},
+                           {"do": "sorin", "label": "dead"}]
+    steps += step("end") + [{"do": "wait", "ms": 1000}, {"do": "state"}]
+    return steps
+
+
+def sorin_awake_check(logs: dict[str, str], args: argparse.Namespace) -> list[tuple[bool, str]]:
+    out, o = [], args.sorin_outfit
+    slots = {}
+    for name, text in logs.items():
+        for m in SORIN_ROW.finditer(text):
+            if m.group(4) == "true":
+                slots[name] = int(m.group(2))
+                break
+    names = list(logs)
+    host, guest = names[0], names[1]
+    out.append((len(set(slots.values())) == 2, f"each bot has its own player slot ({slots})"))
+    if len(slots) < 2:
+        return out
+    first = re.search(rf"\[test\] sorin row slot {slots[guest]} = (\d+)", logs[host])
+    own = {"host": o, "guest": int(first.group(1)) if first else -1}
+    lit = {"host": o if args.sorin_custom else o + 16, "guest": own["guest"] + 16}  # custom colours stay
+    out.append((0 <= own["guest"] < 8 and own["guest"] != o,
+                f"asked for outfit {o} twice, the game gave the guest {own['guest']}" if not args.sorin_custom
+                else f"the guest wears outfit {own['guest']}"))
+    for name, text in logs.items():
+        rows, step, seen = {}, "", {}
+        for m in SORIN_ROW.finditer(text):
+            if m.group(5):
+                step = m.group(5)
+                seen[step] = {s: [r] for s, r in rows.items()}
+            else:
+                rows[int(m.group(2))] = int(m.group(3))
+                seen.setdefault(step, {}).setdefault(int(m.group(2)), []).append(int(m.group(3)))
+        h, g = slots[host], slots[guest]
+        want = {"host_on": ([own["host"], lit["host"]], [own["guest"]]),
+                "host_off": ([lit["host"], own["host"]], [own["guest"]]),
+                "guest_on": ([own["host"]], [own["guest"], lit["guest"]]),
+                "guest_off": ([own["host"]], [lit["guest"], own["guest"]])}
+        for step, (wh, wg) in want.items():
+            wh = list(dict.fromkeys(wh))
+            got = seen.get(step, {})
+            out.append((got.get(h) == wh and got.get(g) == wg,
+                        f"{name}: {step}: palette rows host {got.get(h)} guest {got.get(g)}, want {wh} {wg}"))
+        for step, what in (("leave", "leaving the stage"), ("die", "dying")):
+            got = seen.get(step, {}).get(h, [])
+            if args.sorin_custom:
+                out.append((own["host"] in got and own["host"] + 16 not in got, f"{name}: own colours stay before {what} ({got})"))
+                continue
+            out.append((lit["host"] in got, f"{name}: awakened before {what} ({got})"))
+        after = seen.get("die", {}).get(h, [None])[0]
+        out.append((after == own["host"], f"{name}: normal colours in the next stage (row {after})"))
+        end = seen.get("end", {}).get(h, [None])[0]
+        out.append((end is not None and end < 16, f"{name}: not awakened any more once down (row {end})"))
+        last = seen.get("end", {}).get(g, [None])[0]
+        out.append((last == own["guest"], f"{name}: the guest kept its colours all along (row {last})"))
+    dead = re.search(r"\[test\] sorin dead: .*?awake (\d)", logs[host])
+    out.append((bool(dead) and dead.group(1) == "0", f"{host}: dying ended the awakened form"))
+    return out
+
+
+def sorin_custom_tables(role: str, args: argparse.Namespace) -> str:
+    """--sorin-custom: the host's Sorin in a loud green of its own."""
+    if role != "host" or not args.sorin_custom:
+        return "[palette.c12]\ntheme_id = 0\ntarget_slot = -1\noverride_mask = 0\n"
+    return palette_tables("guest", argparse.Namespace()).replace("[palette.c1]", "[palette.c12]")
 
 
 def sorin_steps(i: int, role: str, args: argparse.Namespace) -> list[dict]:
@@ -3486,6 +3678,18 @@ SCENARIOS = {
                        "counters and that the guest receives the effects",
         2, sorin_moves_steps, sorin_moves_check,
         mod_settings={"god_mode": True, "selected_tier": 0, "free_play_unlock_all": True}),
+    "sorin_body": Scenario(
+        "sorin_body", "1 solo Sorin goes through every stance and move once: the box he can be hit in, and "
+                      "whether each of his animations plays to its end (--sorin-boxes draws the boxes)",
+        1, sorin_body_steps, sorin_body_check,
+        mod_settings={"god_mode": True, "infinite_mana": True, "selected_tier": 0, "free_play_unlock_all": True}),
+    "sorin_awake": Scenario(
+        "sorin_awake", "two Sorins ask for the same outfit: only the one who awakens changes colour, on every "
+                       "screen; also leaving the stage and dying while awakened (--sorin-custom: with the "
+                       "host's own colours, which stay)",
+        2, sorin_awake_steps, sorin_awake_check,
+        mod_settings={"god_mode": False, "selected_tier": 0, "free_play_unlock_all": True},
+        palettes=sorin_custom_tables),
     "sorin_gear": Scenario(
         "sorin_gear", "the host plays Sorin, the guest Alucard: every Ch1 brown / purple / boss chest list "
                       "the game builds is the one the data build predicts (--difficulty)",
@@ -3981,6 +4185,8 @@ def main() -> int:
         p.add_argument("--sorin-sword", type=int, default=0, metavar="ID",
                        help="sorin_moves: weapon id he holds, 165..189 (0: what the save has)")
         p.add_argument("--sorin-outfit", type=int, default=0, help="sorin_moves: his outfit colour, 0..7")
+        p.add_argument("--sorin-custom", action="store_true",
+                       help="sorin_awake: the host wears its own colours, the guest the next outfit")
         p.add_argument("--sorin-boxes", action="store_true",
                        help="sorin_moves: outline his live damage boxes on screen")
         p.add_argument("--sorin", choices=("host", "all", "none"), default="host",
