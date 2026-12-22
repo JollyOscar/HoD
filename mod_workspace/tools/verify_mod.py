@@ -583,6 +583,10 @@ def verify_sorin():
             assert bool(switch) == (spec.get("pool") is not None), f"{spec['name']} pool switch"
             assert not (switch and "min_tier" in spec), f"{spec['name']}: tier gear in a pool"
 
+    stages = {p.stem for root in (VB_BASE, VB_DLC) for p in root.rglob("stage*_set_hard.dat")}
+    for spec in S.SORIN_WEAPONS + S.SORIN_GUARDS:  # a stage that doesn't exist would never drop it
+        assert {s for s, _ in spec.get("drops", ())} <= stages, f"{spec['name']} is placed in a stage that doesn't exist"
+
     model = ItemModel.from_install(GAME_BASE, USER_DLC)
     vanilla = ItemModel.from_tables(
         list((VB_BASE / "player").glob("*.dat")) + list(VB_DLC.glob("*/data/item/*.dat")))
