@@ -28,6 +28,7 @@ struct Tuning {
   float far_mp = 14.0f;
   float far_power = 1.3f;
   float far_range = 760.0f;     // furthest target
+  float far_near = 60.0f;       // closer than this it is no distant cut: aim past it
   float far_rise = 280.0f;      // furthest target above / below
   float far_default = 380.0f;   // no target: opens this far ahead
   float far_delay = 0.22f;
@@ -179,7 +180,7 @@ inline int MoveDamage(float weapon_atk, float move_power, const SwordTraits& t, 
 inline float TargetScore(float dx, float dy, int dir) {
   if (!std::isfinite(dx) || !std::isfinite(dy)) return -1.0f;
   const float ahead = dx * static_cast<float>(dir);
-  if (ahead < 0.0f || ahead > kTune.far_range || std::fabs(dy) > kTune.far_rise) return -1.0f;
+  if (ahead < kTune.far_near || ahead > kTune.far_range || std::fabs(dy) > kTune.far_rise) return -1.0f;
   return ahead + std::fabs(dy) * 1.5f;
 }
 

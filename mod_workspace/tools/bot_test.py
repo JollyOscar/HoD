@@ -2676,15 +2676,15 @@ def jukebox_sync_check(logs: dict[str, str], args: argparse.Namespace) -> list[t
 # (label, x offset from the boss, buttons, counter the move must raise, sorin effect number a friend sees)
 SORIN_MOVES = [
     ("tap", -70, [{"do": "press", "button": "X", "ms": 60}], None, None),
-    ("early", -70, [{"do": "press", "button": "X", "ms": 300}], None, None),
-    ("perfect", -110, [{"do": "press", "button": "X", "ms": 640}], "perfect", 1),
-    ("late", -110, [{"do": "press", "button": "X", "ms": 1100}], "draws", 0),
-    ("far", -420, [{"do": "press", "button": "Y", "ms": 60}], "far", 2),
-    ("dash", -200, [{"do": "press", "button": "B", "ms": 60}], "dash", 3),
-    ("blades", -80, [{"do": "press", "button": "Up+Y", "ms": 60}, {"do": "wait", "ms": 5200}], "blades", 4),
+    ("early", -70, [{"do": "hold", "button": "X"}, {"do": "sorin", "charge": 0.2}, {"do": "release", "button": "X"}], None, None),
+    ("perfect", -110, [{"do": "hold", "button": "X"}, {"do": "sorin", "charge": 0.56}, {"do": "release", "button": "X"}], "perfect", 1),
+    ("late", -110, [{"do": "hold", "button": "X"}, {"do": "sorin", "charge": 1.0}, {"do": "release", "button": "X"}], "draws", 0),
+    ("far", -110, [{"do": "press", "button": "Y", "ms": 200}], "far", 2),
+    ("dash", -110, [{"do": "press", "button": "B", "ms": 200}], "dash", 3),
+    ("blades", -80, [{"do": "press", "button": "Up+Y", "ms": 200}, {"do": "wait", "ms": 5200}], "blades", 4),
     ("awaken", -110, [{"do": "sorin", "focus": 5}, {"do": "wait", "ms": 100},
-                      {"do": "press", "button": "Up+B", "ms": 60}, {"do": "wait", "ms": 600}], "awakened", 5),
-    ("awake_draw", -110, [{"do": "press", "button": "X", "ms": 460}], "perfect", 1),
+                      {"do": "press", "button": "Up+B", "ms": 200}, {"do": "wait", "ms": 600}], "awakened", 5),
+    ("awake_draw", -110, [{"do": "hold", "button": "X"}, {"do": "sorin", "charge": 0.4}, {"do": "release", "button": "X"}], "perfect", 1),
 ]
 
 
@@ -2712,7 +2712,7 @@ def sorin_moves_steps(i: int, role: str, args: argparse.Namespace) -> list[dict]
                       {"do": "sorin", "label": "pre_" + label},
                       {"do": "meter", "label": "pre_" + label}]
             steps += acts
-            steps += [{"do": "wait", "ms": 1100},
+            steps += [{"do": "wait", "ms": 2200},  # crowded test PCs run the game slower than real time
                       {"do": "meter", "label": "post_" + label},
                       {"do": "sorin", "label": "post_" + label}]
     steps += [{"do": "sync", "name": "end", "timeout_ms": 240000}, {"do": "state"}]

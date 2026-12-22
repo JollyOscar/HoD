@@ -51,7 +51,7 @@ constexpr uint32_t kSorinId = 12u;
 constexpr uint32_t kHandleOff = 4u, kOpdOff = 44u, kSkeletonOpdOff = 52u, kFeetOff = 2260u,
                    kCentreOff = 2284u, kActiveOff = 2321u, kIdOff = 2328u, kDllOff = 2340u,
                    kLocalOff = 2352u, kPadOff = 2356u, kScriptedOff = 2364u, kLoadoutOff = 2504u,
-                   kFrozenOff = 2932u;
+                   kFrozenOff = 2932u, kPosOff = 2260u, kShoveOff = 2520u;
 // Character object
 constexpr uint32_t kPhysicsOff = 88u, kGroundOff = 556u, kStateOff = 572u, kFacingLeftOff = 592u;
 constexpr uint32_t kStateIdle = 1u;
@@ -206,7 +206,7 @@ struct Shared {
   // test counters
   int n_draw = 0, n_perfect = 0, n_far = 0, n_dash = 0, n_blades = 0, n_shots = 0, n_awake = 0,
       n_boxes = 0, n_iframes = 0;
-  float dash_moved = 0, atk = 0, mp = 0;
+  float dash_moved = 0, atk = 0, mp = 0, held = 0;
 };
 Shared& S() {
   static Shared s;
@@ -546,6 +546,52 @@ void Count(int Shared::*counter) {
 
 }  // namespace
 
+// Moves him sideways on the engine's next step, up to the first wall: +2520 is the displacement
+// the engine adds to a player's position (a boss pushing him, a moving floor), and the two probes
+// give back the x where his body still fits. Small steps, so a thin wall is never skipped.
+static void Shove(PPCContext& ctx, uint8_t* base, uint32_t player, float dx) {
+  const float from = F32(player + kPosOff) + F32(player + kShoveOff);
+  const float y = F32(player + kPosOff + 4u);
+  const float side = dx < 0.0f ? -1.0f : 1.0f;
+  float x = from, left = std::fabs(dx);
+  Guest(ctx, [&] {
+    while (left > 0.0f) {
+      const float piece = std::min(left, 12.0f);
+      left -= piece;
+      ctx.r3.u64 = player;
+      ctx.r6.u64 = 1u;
+      ctx.r7.u64 = 0u;
+      ctx.f1.f64 = x + side * piece;
+      ctx.f2.f64 = y;
+      (side < 0.0f ? sub_82456668 : sub_82456280)(ctx, base);
+      const float to = static_cast<float>(ctx.f1.f64);
+      const float gain = (to - x) * side;
+      if (!std::isfinite(to) || gain <= 0.0f || gain > piece + 0.5f) break;
+      x = to;
+      if (gain < piece - 0.5f) break;
+    }
+  });
+  PutF32(player + kShoveOff, F32(player + kShoveOff) + (x - from));
+}
+
+// Test bed only: what the engine does with him while he charges or dashes.
+static void TraceStep(uint32_t player, uint32_t dll, float dt, uint32_t state, bool hit_stop, bool scripted) {
+  if (!harmony::testbot::Active()) return;
+  static int frames = 0;
+  static bool was = false;
+  const bool on = L.dash_left > 0.0f || L.skill_pressed || L.attack_pressed;
+  if (on && !was) frames = 24;
+  was = on;
+  if (frames <= 0) return;
+  --frames;
+  const uint32_t phys = U32(dll + kPhysicsOff);
+  REXLOG_INFO("[test] sorin step dt {:.4f} state {} ground {} stop {} script {} held {} pressed {} charge {:.2f} "
+              "dash {:.2f} centre {:.1f} phys {:.1f} vx {:.1f}",
+              dt, state, U32(dll + kGroundOff), hit_stop, scripted, L.attack_held, L.attack_pressed, L.draw.held,
+              L.dash_left, F32(player + kCentreOff), Ok(phys) ? F32(phys + kPhysX) : 0.0f,
+              Ok(phys) ? F32(phys + kPhysVx) : 0.0f);
+}
+
 bool OnButtonPressed(PPCContext& ctx, uint8_t* base) {
   InputRead* r = t_read;
   if (!r) return false;
@@ -605,10 +651,12 @@ void AfterPlayerStep(PPCContext& ctx, uint8_t* base, uint32_t player, uint32_t d
   const bool grounded = U32(dll + kGroundOff) == 1u;
   const bool crouching = grounded && U32(player + kAnimOff) == kLogicalCrouch;
   const bool hurt = state >= kHurtFirst && state <= kHurtLast;
-  const bool frozen = U32(player + kFrozenOff) != 0u || U8(player + kScriptedOff) != 0u;
+  const bool scripted = U8(player + kScriptedOff) != 0u;
+  const bool hit_stop = U32(player + kFrozenOff) != 0u;  // the pause when a swing lands
   const int dir = U32(dll + kFacingLeftOff) == 1u ? -1 : 1;
-  const bool can_act = !hurt && !frozen && L.dash_left <= 0.0f;
-  if (hurt || frozen) L.draw.Cancel();
+  const bool can_act = !hurt && !scripted && L.dash_left <= 0.0f;
+  if (hurt || scripted) L.draw.Cancel();
+  TraceStep(player, dll, dt, state, hit_stop, scripted);
   L.far_wait = std::max(0.0f, L.far_wait - dt);
   L.dash_wait = std::max(0.0f, L.dash_wait - dt);
   L.focus.Step(dt);
@@ -662,7 +710,16 @@ void AfterPlayerStep(PPCContext& ctx, uint8_t* base, uint32_t player, uint32_t d
       }
     } else if (L.far_wait <= 0.0f && spend(kTune.far_mp)) {
       float tx = cx + dir * kTune.far_default, ty = cy;
-      FindTarget(cx, cy, dir, false, &tx, &ty);
+      const bool aimed = FindTarget(cx, cy, dir, false, &tx, &ty);
+      if (harmony::testbot::Active()) {
+        REXLOG_INFO("[test] sorin far target {} at ({:.0f}, {:.0f}) from ({:.0f}, {:.0f}) dir {}", aimed, tx, ty,
+                    cx, cy, dir);
+        std::lock_guard lock(S().mutex);
+        for (const auto& [obj, e] : S().enemies) {
+          if (Clock::now() - e.at > std::chrono::milliseconds(150) || std::fabs(e.x - cx) > 900.0f) continue;
+          REXLOG_INFO("[test] sorin candidate {:#x} hp {:.0f} at ({:.0f}, {:.0f})", obj, e.hp, e.x, e.y);
+        }
+      }
       Hit h;
       h.box = CentredRect(tx, ty, kTune.far_width, kTune.far_height);
       h.delay = kTune.far_delay;
@@ -700,14 +757,12 @@ void AfterPlayerStep(PPCContext& ctx, uint8_t* base, uint32_t player, uint32_t d
   }
   L.attack_pressed = L.sub_pressed = L.skill_pressed = false;
 
-  // The dash moves him the way the mod's slide fixes do: the position changes here, and the
-  // next step sweeps from the old one to it, so walls stop him.
-  if (L.dash_left > 0.0f) {
+  if (L.dash_left > 0.0f && !hit_stop) {
     const uint32_t phys = U32(dll + kPhysicsOff);
     const float step = std::min(dt, L.dash_left);
     L.dash_left -= dt;
-    if (Ok(phys) && !hurt && !frozen) {
-      PutF32(phys + kPhysX, F32(phys + kPhysX) + L.dash_dir * kTune.dash_speed * step);
+    if (Ok(phys) && !hurt && !scripted) {
+      Shove(ctx, base, player, L.dash_dir * kTune.dash_speed * step);
       PutF32(phys + kPhysVx, 0.0f);
       PutF32(phys + kPhysVy, 0.0f);
     } else {
@@ -781,6 +836,7 @@ void AfterPlayerStep(PPCContext& ctx, uint8_t* base, uint32_t player, uint32_t d
   auto& s = S();
   s.show = true;
   s.mp = mp;
+  s.held = L.draw.charging ? L.draw.held : 0.0f;
   s.atk = w.atk;
   s.cx = cx;
   s.cy = cy;
@@ -1092,6 +1148,10 @@ void Draw(ImGuiIO& io) {
 
 void TestActAs(bool on) { g_test_act_as.store(on && harmony::testbot::Active()); }
 void TestSetFocus(int pips) { g_test_focus.store(pips); }
+float TestCharge() {
+  std::lock_guard lock(S().mutex);
+  return S().held;
+}
 
 std::string DescribeForTest() {
   auto& s = S();

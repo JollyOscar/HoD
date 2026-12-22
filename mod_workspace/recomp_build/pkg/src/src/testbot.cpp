@@ -564,6 +564,14 @@ bool RunStep(size_t index, const Step& step) {
     // logs what happened since the last call.
     if (a.contains("act_as")) harmony::sorin_moves::TestActAs(Arg<bool>(a, "act_as", false));
     if (a.contains("focus")) harmony::sorin_moves::TestSetFocus(static_cast<int>(ArgNum(a, "focus", 0)));
+    if (a.contains("charge")) {  // wait until the held quickdraw reaches N seconds of game time
+      const float want = static_cast<float>(ArgNum(a, "charge", 0.5));
+      for (int i = 0; i < 1000 && harmony::sorin_moves::TestCharge() < want; ++i) {
+        if (!SleepMs(5)) return false;
+      }
+      TEST_LOG("sorin charge {:.2f} of {:.2f}", harmony::sorin_moves::TestCharge(), want);
+      return true;
+    }
     TEST_LOG("sorin {}: {}", Arg<std::string>(a, "label", ""), harmony::sorin_moves::DescribeForTest());
     return true;
   }

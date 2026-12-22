@@ -51,6 +51,7 @@ void Draw(ImGuiIO& io);
 // Test bed: give the local character Sorin's moves whoever it is; counters since the last call.
 void TestActAs(bool on);
 void TestSetFocus(int pips);
+float TestCharge();  // seconds of game time the current quickdraw was held
 std::string DescribeForTest();
 
 }  // namespace harmony::sorin_moves
