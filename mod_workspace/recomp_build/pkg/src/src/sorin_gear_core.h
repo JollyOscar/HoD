@@ -16,14 +16,16 @@ constexpr uint32_t kGuardGidBase = 551u;
 constexpr uint32_t kGuardGidEnd = 1551u;
 constexpr uint32_t kFirstWeaponId = 165u;  // 165..174
 constexpr uint32_t kWeaponCount = 10u;
+constexpr uint32_t kBareKnucklesId = 121u;  // what an empty hand holds: "Unequip" equips it
 
 // Can Sorin use this item? game_check(char_id) is the game's own mask test for the item.
-//  * weapons: only his own (vanilla's Badelaire happens to carry a 12th character's bit);
+//  * weapons: only his own, and Bare Knuckles for an empty hand (vanilla's Badelaire happens to carry a 12th character's bit);
 //  * armour and accessories: his own, plus what both Alucard (2) and Jonathan (3) can wear;
 //  * everything else: the game's answer for id 12 (consumables and gold yes, skills no).
 template <typename GameCheck>
 bool CanUse(uint32_t gid, GameCheck&& game_check) {
   if (gid >= kWeaponGidBase && gid < kGuardGidBase) {
+    if (gid == kWeaponGidBase + kBareKnucklesId) return true;
     return gid >= kWeaponGidBase + kFirstWeaponId && game_check(kCharId);
   }
   if (gid >= kGuardGidBase && gid < kGuardGidEnd) {

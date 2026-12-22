@@ -128,6 +128,10 @@ PowerShell session. First full build (extract, codegen, compile; 10-30 min, ~10 
   soul drops (`sub_82239560` r6). Classes come from `hrmod/rando_classes.tsv` (`patchers/randomizer.py`, which is the reference
   shuffle; the exe logs `[rando] self-test ... fingerprint` = build report `rando.fingerprint_seed1_balanced`).
   `tools/rando_spoiler.py --seed N [--chapter C]` prints a seed's map.
+- `sorin_slot.cpp` + `patchers/sorin.py` - Sorin Valcrest, the mod's own 12th character (off unless `sorin.enabled` / `HOD_SORIN=1`): the
+  patcher appends record 12 to `player_default.def` and generates his sprites, menu pictures and sword pictures from the owner's files;
+  the hook loads Soma's module for him and gives his object a private method table (ID 12, own sprite path via a host function thunk).
+  Bot scenario `sorin` (`--sorin host|all|none`, `--keep-save`; `HOD_BOT_WINDOW=1600x900` for bigger windows).
 - `custom_gear_gfx.cpp` — custom +1/+2 weapons (145+) load base-game weapon sprites/hitboxes. The game builds a held weapon's
   `.opd` path in `sub_8246CA28` from the record's graphic bytes (+80, 16 per-character slots x 4 bytes) and, for ids >142 in a DLC
   table, prefixes that DLC package's root (only Simon/Fuma ship sprites there). The hook on `sub_8246D800` reports the base table for

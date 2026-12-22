@@ -511,6 +511,13 @@ bool RunStep(size_t index, const Step& step) {
     TEST_LOG("sell_extras keep={} seed={} done t={}", keep, seed, WallMs());
     return true;
   }
+  if (act == "give") {
+    // Global item ids (weapon 51 + id, armour 551 + id); added on the next preparations screen.
+    const auto gid = static_cast<uint32_t>(ArgNum(a, "gid", 0));
+    const auto last = static_cast<uint32_t>(ArgNum(a, "last", gid));
+    if (gid) harmony::extras::TestGiveItems(gid, last, static_cast<int>(ArgNum(a, "count", 1)));
+    return true;
+  }
   if (act == "expect_pos") {
     float x = 0.0f, y = 0.0f;
     if (!harmony::extras::TestLocalPlayerPos(&x, &y)) {

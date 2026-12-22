@@ -56,6 +56,7 @@ Script steps (TOML [[step]] tables, `do = "<action>"`), see src/testbot.cpp:
   warp_boss_chest [dx dy state timeout_ms]     warp to the boss chest once it settled (state>=5)
   hp delta [until=dead tries=10] | tier n | return_lobby | restart_stage | follow path
   open_boss_chest [dx tries=6]                 warp onto the settled boss chest + RT, retried until results
+  give gid [last count=1]                      add global item ids gid..last on the next prep screen
   sell_extras [keep=2 seed=true gold]          Sell Extras (F12 on a prep screen): runs on the next
                                                Single Player prep / lobby frame (seed: first give 9 of a few items, gold:
                                                then set gold to this)
@@ -69,7 +70,7 @@ Script steps (TOML [[step]] tables, `do = "<action>"`), see src/testbot.cpp:
   pity_set dry                                 pity protection: set this character's dry streak
   teammates [label]                            log the teammate locator view (pos, dist, down, arrow)
   jukebox [op arg label]                       jukebox/mini player: op play N|play_pause|next|prev|seek S|
-                                               shuffle|repeat|volume P|rescan, then log its state
+                                               shuffle|repeat|volume P|source N|rescan, then log its state
   wish type id [on=true]                       tick/untick a wishlist item (saves mod_extras.toml)
   dump_enemies [label name len follow]         log enemy objects as hex (RE probe)
   enemy_clock [op=start|stop label]            measure the dt the update loop gives enemies vs everything else
@@ -1139,6 +1140,34 @@ def roll_entries_after_presses(text: str) -> list[set[str]]:
     return out
 
 
+def mimics_after_presses(text: str) -> list[bool]:
+    """Per chest press mark: True when the game turned the chest into a mimic (no loot roll)."""
+    out: list[bool] = []
+    open_ = False
+    for line in text.splitlines():
+        if re.search(r"\[test\] mark chest\d+_press", line):
+            out.append(False)
+            open_ = True
+        elif re.search(r"\[test\] (warp to|sync end)", line):
+            open_ = False
+        elif open_ and "[test] chest is a mimic:" in line:
+            out[-1] = True
+    return out
+
+
+def mimic_result(name: str, kind: str, index: int, k: int, logs: dict[str, str],
+                 got: list[str]) -> tuple[bool, str] | None:
+    """Brown chests can be mimics (vanilla): the chest wakes an enemy and gives nothing. Returns the
+    check for such a chest (every bot must see the mimic, nobody gets an item), else None."""
+    seen = {n: (m := mimics_after_presses(t)) and k < len(m) and m[k] for n, t in logs.items()}
+    if kind != "brown" or not seen[name]:
+        return None
+    others = [n for n, s in seen.items() if not s]
+    return (not got and not others,
+            f"{name}: {kind} chest {index} is a mimic: {len(got)} item(s) [{', '.join(got)}]; want 0"
+            + (f"; NOT a mimic for {', '.join(others)}" if others else ""))
+
+
 def chest_colours_check(logs: dict[str, str], args: argparse.Namespace) -> list[tuple[bool, str]]:
     results = []
     for name, text in logs.items():
@@ -1159,6 +1188,9 @@ def chest_colours_check(logs: dict[str, str], args: argparse.Namespace) -> list[
                                          f"{len(got)} item(s) [{', '.join(got)}]"))
                 continue
             reached[kind] += 1
+            if (mimic := mimic_result(name, kind, index, k, logs, got)) is not None:
+                results.append(mimic)
+                continue
             listed = entries[k] if k < len(entries) else set()
             wrong = []
             for g in got:
@@ -1227,6 +1259,9 @@ def rando_check(logs: dict[str, str], args: argparse.Namespace) -> list[tuple[bo
                                          f"{len(got)} item(s) [{', '.join(got)}]"))
                 continue
             reached[kind] += 1
+            if (mimic := mimic_result(name, kind, index, k, logs, got)) is not None:
+                results.append(mimic)
+                continue
             listed = {key(e) for e in (entries[k] if k < len(entries) else set())}
             allowed = {mapping.get(e, e) for e in listed}
             wrong = []
@@ -2517,7 +2552,8 @@ def jukebox_prepare(bot: Bot, args: argparse.Namespace) -> None:
     cfg.write_text(set_toml_keys(text, {"play_mode": 0, "lobby_sync": True, "lobby_share_custom": True,
                                         "repeat_one": False,
                                         "shuffle": bool(getattr(args, "jb_shuffle", False)),
-                                        "mini_player": 2,
+                                        "mini_player": 2, "music_source": 0,
+                                        "builtin_song_sec": 8,
                                         "locked_spec": "", "menu_override": "",
                                         "global_boss_override": ""}), encoding="utf-8")
 
@@ -2559,6 +2595,18 @@ def jukebox_sync_steps(i: int, role: str, args: argparse.Namespace) -> list[dict
     steps += point("handback", 21000)      # the song ends ~17.5 s later while the guest is DJ
     steps += host_does("next")
     steps += point("next", 9000)
+    if not getattr(args, "jb_shuffle", False):
+        # Source buttons change the song at once: HoD + DLC starts the first HoD song (built-in
+        # songs move on after builtin_song_sec = 8 s here); Both moves on to the next HoD song,
+        # 3x Prev goes back past the first HoD song to the last custom song; Custom plays the
+        # custom song after it (wraps to the first).
+        steps += host_does("source", 1)  # pressing a source starts its music at once
+        steps += point("src_hod", 3000)
+        steps += point("hod_auto", 9000)
+        steps += host_does("source", 2) + [{"do": "wait", "ms": 500}] * host + host_does("prev") * 3
+        steps += point("both_prev", 3000)
+        steps += host_does("source", 0)
+        steps += point("custom_next", 3000)
     steps += [{"do": "sync", "name": "end", "timeout_ms": 60000}]
     return steps
 
@@ -2679,6 +2727,29 @@ def jukebox_sync_check(logs: dict[str, str], args: argparse.Namespace) -> list[t
             res.append((gap is not None and -0.5 <= gap <= 1.0,
                         f"{g} {label}: started '{song}' {'?' if gap is None else f'{gap:.2f} s'} after the host "
                         f"(want <= 1 s; a download in the gap takes ~2.3 s per MB)"))
+    if not shuffle:
+        # Source buttons (see jukebox_sync_steps).
+        hs = st[host]
+        res.append((hs.get("src_hod", {}).get("src") == "builtin" and hs.get("src_hod", {}).get("music_src") == "1",
+                    f"{host} src_hod: src={hs.get('src_hod', {}).get('src')} title={title(host, 'src_hod')} "
+                    f"(pressing HoD + DLC started a HoD song)"))
+        res.append((hs.get("hod_auto", {}).get("src") == "builtin" and title(host, "hod_auto") != title(host, "src_hod"),
+                    f"{host} hod_auto: {title(host, 'src_hod')} -> {title(host, 'hod_auto')} "
+                    f"(the HoD song moved on by itself after 8 s)"))
+        res.append((hs.get("hod_auto", {}).get("src") == "builtin" and
+                    hs.get("hod_auto", {}).get("next_hod", "-1") not in ("-1", ""),
+                    f"{host} hod_auto: next_hod={hs.get('hod_auto', {}).get('next_hod')} (the next song is queued "
+                    f"while a HoD song plays)"))
+        res.append((title(host, "both_prev") == "Bot_Tone_D",
+                    f"{host} both_prev: plays {title(host, 'both_prev')}, want Bot_Tone_D (Both changed the song; Prev "
+                    f"from the first HoD song goes back to the last custom song)"))
+        res.append((title(host, "custom_next") == "Bot_Tone_A",
+                    f"{host} custom_next: plays {title(host, 'custom_next')}, want Bot_Tone_A (pressing Custom changed the "
+                    f"song: after Tone D it wraps to the first custom song)"))
+        for g in guests:
+            for label in ("src_hod", "hod_auto", "both_prev", "custom_next"):
+                res.append((title(g, label) == title(host, label) and title(g, label) != "?",
+                            f"{g} {label}: plays {title(g, label)}, host {title(host, label)}"))
     for n in names:
         errs = [l for l in logs[n].splitlines() if "[jukebox]" in l and ("WARN" in l or "fail" in l.lower()
                                                                         or "mismatch" in l)]
@@ -2820,12 +2891,95 @@ def sorin_check(logs: dict[str, str], args: argparse.Namespace) -> list[tuple[bo
     return out
 
 
+# Ch1 chests whose list the sorin_gear scenario compares with the chest model.
+SORIN_CHESTS = (("brown", 0), ("brown", 1), ("purple", 0), ("purple", 1))
+
+
+def sorin_gear_steps(i: int, role: str, args: argparse.Namespace) -> list[dict]:
+    """The host plays Sorin, the guest Alucard; both open the same Ch1 chests."""
+    hard, tier = DIFFICULTY[args.difficulty]
+    steps = into_room(role, args.bots or 2)
+    at = len(BOOT)
+    steps[at:at] = [{"do": "roster", "select": 12 if role == "host" else 2},
+                    {"do": "wait", "ms": 1500}]
+    if role == "host":
+        if tier:
+            steps += [{"do": "tier", "tier": tier}, {"do": "wait", "ms": 4000}]
+        steps += [{"do": "wait", "ms": 2000}, {"do": "launch", "chapter": 1, "hard": hard}]
+    steps += [{"do": "wait_for", "state": "in_stage", "timeout_ms": 180000},
+              {"do": "wait_for", "state": "player", "timeout_ms": 60000},
+              {"do": "wait", "ms": 5000}]
+    dx = -10 if role == "host" else 10
+    for k, (kind, index) in enumerate(SORIN_CHESTS):
+        cx, cy = chapter_chests(1, hard, kind)[index]
+        steps += [{"do": "warp", "x": cx + dx, "y": cy - 24, "label": f"{kind} chest {k + 1}"},
+                  {"do": "wait", "ms": 2500},
+                  {"do": "sync", "name": f"chest{k + 1}"},
+                  {"do": "mark", "name": f"chest{k + 1}_press"},
+                  {"do": "press", "button": "RT", "ms": 150, "gap_ms": 100},
+                  {"do": "wait", "ms": 4500}]
+    k = len(SORIN_CHESTS) + 1
+    steps += [{"do": "warp", "x": cx + dx, "y": cy - 24, "label": "clear of the boss"},
+              {"do": "kill_boss"}, {"do": "warp_boss_chest", "dx": dx, "dy": -24},
+              {"do": "sync", "name": f"chest{k}"}, {"do": "mark", "name": f"chest{k}_press"},
+              {"do": "open_boss_chest", "dx": dx, "tries": 6},
+              {"do": "wait_for", "state": "results", "timeout_ms": 30000, "required": False},
+              {"do": "wait", "ms": 5000}, {"do": "state"},
+              {"do": "sync", "name": "end", "timeout_ms": 60000}]
+    return steps
+
+
+def sorin_gear_check(logs: dict[str, str], args: argparse.Namespace) -> list[tuple[bool, str]]:
+    """Every chest list the game built = the one tools/chest_model.py predicts for that bot's
+    character (12 for the host), so the sub_823C98B0 hook and the data build agree."""
+    from chest_model import ItemModel
+    from patchers import sorin_gear as S
+    from patchers.drops import classify_chest
+    from patchers.ssd_editor import SsdFile
+
+    data = SANDBOX / "game" / "assets" / "data"
+    model = ItemModel.from_install(data, next((SANDBOX / "user_data").glob("*/58410A7A/00000002")))
+    suffix = {"normal": "", "hard": "_hard", "hardplus": "_hardplus", "legend": "_legend"}[args.difficulty]
+    stem = "stage00_00_set" + ("" if args.difficulty == "normal" else "_hard")
+    ssd = SsdFile.load(data / "stage" / f"stage00_00_set{suffix}.dat")
+    boss = ssd.boss_chest(stem)
+    chests = [[c for c in ssd.chests() if classify_chest(stem, c, boss) == kind][index]
+              for kind, index in SORIN_CHESTS] + [boss]
+    out = []
+    for n, (bot, text) in enumerate(logs.items()):
+        cid = 12 if n == 0 else 2
+        out.append((f"selected character {cid} " in text, f"{bot}: plays character {cid}"))
+        rolls = roll_entries_after_presses(text)
+        checked = 0
+        for k, chest in enumerate(chests):
+            name = f"{SORIN_CHESTS[k][0]} chest {SORIN_CHESTS[k][1]}" if k < len(SORIN_CHESTS) else "boss chest"
+            got = {tuple(map(int, e.split(" ", 1)[0].split(":"))) for e in (rolls[k] if k < len(rolls) else set())}
+            if not got:
+                out.append((name != "boss chest", f"{bot}: {name} gave no roll (mimic or not reached)"))
+                continue
+            _, _, pa, pb = chest.get_chest_header()
+            want = set(model.roll(chest.get_chest_drops(), pa, pb, cid))
+            checked += 1
+            mine = len(got & S.item_keys())
+            out.append((got == want, f"{bot}: {name} lists {len(got)} items for character {cid}, "
+                                     f"{mine} of them Sorin's; model {len(want)}"
+                                     + (f"; only in game {sorted(got - want)}, only in model "
+                                        f"{sorted(want - got)}" if got != want else "")))
+        out.append((checked >= 3, f"{bot}: {checked} chest lists compared; want 3+"))
+    return out
+
+
 SCENARIOS = {
     "sorin_moves": Scenario(
         "sorin_moves", "the host plays Sorin and uses each of his skills on the Ch1 boss (--sorin none: "
                        "no Sorin slot needed, its character gets his moves); checks damage dealt, "
                        "counters and that the guest receives the effects",
         2, sorin_moves_steps, sorin_moves_check,
+        mod_settings={"god_mode": True, "selected_tier": 0, "free_play_unlock_all": True}),
+    "sorin_gear": Scenario(
+        "sorin_gear", "the host plays Sorin, the guest Alucard: every Ch1 brown / purple / boss chest list "
+                      "the game builds is the one the data build predicts (--difficulty)",
+        2, sorin_gear_steps, sorin_gear_check,
         mod_settings={"god_mode": True, "selected_tier": 0, "free_play_unlock_all": True}),
     "sorin": Scenario(
         "sorin", "character 12 (Sorin) in a co-op room: the host picks him (--sorin all: everyone), "
