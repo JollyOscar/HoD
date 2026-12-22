@@ -360,6 +360,8 @@ struct State {
   std::array<std::string, kNumChapters> ch_stage_overrides{};
   std::array<std::string, kNumChapters> ch_boss_overrides{};
   std::unordered_set<std::string> shuffle_excluded;  // "custom:<rel_key>" or "builtin:<cue>"
+  // Shuffle plays every song once before any repeats: songs played this round (same keys).
+  std::unordered_set<std::string> shuffle_played;
 
   // Discovered catalogs
   std::vector<CustomTrack> custom_tracks;
@@ -1737,6 +1739,9 @@ bool PlayCustomFileDirectLocked(State& s, const std::filesystem::path& full_path
   s.custom_paused = start_paused;
   s.active_custom_index = local_index;
   s.active_custom_key = std::string(local_rel_key);
+  if (local_index >= 0 && !local_rel_key.empty()) {
+    s.shuffle_played.insert("custom:" + std::string(local_rel_key));
+  }
   s.active_custom_display = std::string(display_name);
   s.active_custom_ext = std::string(ext);
   s.active_custom_path = full_path;
@@ -1836,6 +1841,7 @@ void QueueBuiltinIndexLocked(State& s, int builtin_idx, bool show_toast, bool br
   const auto& bt = s.builtin_tracks[builtin_idx];
   s.active_source = ActiveSource::kBuiltinTrack;
   s.active_builtin_cue = bt.cue_name;
+  s.shuffle_played.insert("builtin:" + bt.cue_name);
   s.shared_from_sender = std::string(shared_sender);
   s.pending_builtin_switch_idx = bt.vec_index;
   s.pending_restore_game_music = false;
@@ -1916,6 +1922,26 @@ bool IsBuiltinInShuffleLocked(const State& s, int idx) {
          s.shuffle_excluded.end();
 }
 
+// Shuffle round: songs of the pool not played yet this round (never `avoid`, the one playing).
+// When every song has played, a new round starts (the current song stays marked, so it can't
+// come straight back).
+template <typename KeyFn>
+std::vector<int> UnplayedThisRoundLocked(State& s, const std::vector<int>& pool, int avoid, KeyFn key) {
+  std::vector<int> left;
+  for (int i : pool) {
+    if (i != avoid && !s.shuffle_played.count(key(i))) left.push_back(i);
+  }
+  if (left.empty()) {
+    for (int i : pool) {
+      if (i != avoid) s.shuffle_played.erase(key(i));
+    }
+    for (int i : pool) {
+      if (i != avoid) left.push_back(i);
+    }
+  }
+  return left;
+}
+
 int PickShuffledCustomIndexLocked(State& s, int avoid) {
   std::vector<int> pool;
   pool.reserve(s.custom_tracks.size());
@@ -1927,15 +1953,11 @@ int PickShuffledCustomIndexLocked(State& s, int avoid) {
     return PickRandomIndexLocked(s, static_cast<int>(s.custom_tracks.size()), avoid);
   }
   if (pool.size() == 1) return pool[0];
-  std::uniform_int_distribution<size_t> dist(0, pool.size() - 1);
-  for (int tries = 0; tries < 6; ++tries) {
-    const int pick = pool[dist(s.rng)];
-    if (pick != avoid) return pick;
-  }
-  for (int pick : pool) {
-    if (pick != avoid) return pick;
-  }
-  return pool[0];
+  const auto left = UnplayedThisRoundLocked(
+      s, pool, avoid, [&](int i) { return "custom:" + s.custom_tracks[i].rel_key; });
+  if (left.empty()) return pool[0];
+  std::uniform_int_distribution<size_t> dist(0, left.size() - 1);
+  return left[dist(s.rng)];
 }
 
 int PickShuffledBuiltinIndexLocked(State& s, int avoid) {
@@ -1948,15 +1970,11 @@ int PickShuffledBuiltinIndexLocked(State& s, int avoid) {
     return PickRandomIndexLocked(s, static_cast<int>(s.builtin_tracks.size()), avoid);
   }
   if (pool.size() == 1) return pool[0];
-  std::uniform_int_distribution<size_t> dist(0, pool.size() - 1);
-  for (int tries = 0; tries < 6; ++tries) {
-    const int pick = pool[dist(s.rng)];
-    if (pick != avoid) return pick;
-  }
-  for (int pick : pool) {
-    if (pick != avoid) return pick;
-  }
-  return pool[0];
+  const auto left = UnplayedThisRoundLocked(
+      s, pool, avoid, [&](int i) { return "builtin:" + s.builtin_tracks[i].cue_name; });
+  if (left.empty()) return pool[0];
+  std::uniform_int_distribution<size_t> dist(0, left.size() - 1);
+  return left[dist(s.rng)];
 }
 
 bool PlayShuffledCombinedLocked(State& s, bool show_toast, bool broadcast_to_lobby) {
@@ -1988,14 +2006,20 @@ bool PlayShuffledCombinedLocked(State& s, bool show_toast, bool broadcast_to_lob
 
   Choice chosen = pool[0];
   if (pool.size() > 1) {
-    std::uniform_int_distribution<size_t> dist(0, pool.size() - 1);
-    for (int tries = 0; tries < 8; ++tries) {
-      const Choice& c = pool[dist(s.rng)];
-      if (!is_current(c)) {
-        chosen = c;
-        break;
-      }
-      chosen = c;
+    std::vector<int> all(pool.size());
+    int cur = -1;
+    for (int i = 0; i < static_cast<int>(pool.size()); ++i) {
+      all[i] = i;
+      if (is_current(pool[i])) cur = i;
+    }
+    const auto left = UnplayedThisRoundLocked(s, all, cur, [&](int i) {
+      const Choice& c = pool[i];
+      return c.is_custom ? "custom:" + s.custom_tracks[c.idx].rel_key
+                         : "builtin:" + s.builtin_tracks[c.idx].cue_name;
+    });
+    if (!left.empty()) {
+      std::uniform_int_distribution<size_t> dist(0, left.size() - 1);
+      chosen = pool[left[dist(s.rng)]];
     }
   }
 
@@ -4758,21 +4782,44 @@ void JukeboxTab::Draw() {
     StepTrackLocked(s, +1, /*show_toast=*/false);
   }
   ImGui::SameLine();
-  if (ImGui::Button("Random")) {
-    if (s.play_mode == PlayMode::kShuffleCombined) {
-      PlayShuffledCombinedLocked(s, /*show_toast=*/false, /*broadcast=*/s.lobby_sync);
-    } else if ((s.play_mode == PlayMode::kShuffleBuiltin || sub_tab_ == 1) &&
-               !s.builtin_tracks.empty()) {
-      const int cur = FindBuiltinByCueLocked(s, s.active_builtin_cue);
-      const int idx = PickShuffledBuiltinIndexLocked(s, cur);
-      if (idx >= 0) QueueBuiltinIndexLocked(s, idx, /*show_toast=*/false, /*broadcast=*/s.lobby_sync);
-    } else if (!s.custom_tracks.empty()) {
-      const int idx = PickShuffledCustomIndexLocked(s, s.active_custom_index);
-      if (idx >= 0) PlayCustomIndexLocked(s, idx, /*show_toast=*/false, /*broadcast=*/s.lobby_sync);
-    } else if (!s.builtin_tracks.empty()) {
-      const int cur = FindBuiltinByCueLocked(s, s.active_builtin_cue);
-      const int idx = PickShuffledBuiltinIndexLocked(s, cur);
-      if (idx >= 0) QueueBuiltinIndexLocked(s, idx, /*show_toast=*/false, /*broadcast=*/s.lobby_sync);
+  {
+    // Shuffle (was "Random"): same switch as the mini player's. Every song plays once before
+    // any repeats. A shuffle Play Mode always shuffles; then the button picks a new song.
+    const bool mode_shuffles = s.play_mode == PlayMode::kShuffleCustom ||
+                               s.play_mode == PlayMode::kShuffleBuiltin ||
+                               s.play_mode == PlayMode::kShuffleCombined;
+    const bool on = ShuffleOnLocked(s);
+    if (on) {
+      ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.18f, 0.52f, 0.28f, 0.90f));
+      ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.24f, 0.65f, 0.36f, 0.95f));
+    }
+    const bool clicked = ImGui::Button(on ? "Shuffle: On##jb_shuffle" : "Shuffle: Off##jb_shuffle");
+    if (on) ImGui::PopStyleColor(2);
+    if (ImGui::IsItemHovered()) {
+      ImGui::SetTooltip(mode_shuffles
+                            ? "This Play Mode always shuffles. Click to skip to another song.\n"
+                              "Shuffle plays every song once before any song repeats."
+                            : "Shuffle the songs: every song plays once before any song repeats.\n"
+                              "Same switch as the mini player's Shuffle button.");
+    }
+    if (clicked) {
+      if (mode_shuffles) {
+        StepTrackLocked(s, +1, /*show_toast=*/false);
+      } else {
+        ToggleShuffleLocked(s, /*show_toast=*/false);
+        // Turned on with nothing of ours playing: start a shuffled song right away.
+        const bool playing_custom = s.ma_sound_loaded && s.active_source == ActiveSource::kCustomFile;
+        if (s.shuffle && !playing_custom && !(s.lobby_sync && !s.we_are_dj && !s.shared_from_sender.empty())) {
+          if (sub_tab_ == 1 && !s.builtin_tracks.empty()) {
+            const int cur = FindBuiltinByCueLocked(s, s.active_builtin_cue);
+            const int idx = PickShuffledBuiltinIndexLocked(s, cur);
+            if (idx >= 0) QueueBuiltinIndexLocked(s, idx, /*show_toast=*/false, /*broadcast=*/s.lobby_sync);
+          } else if (!s.custom_tracks.empty()) {
+            const int idx = PickShuffledCustomIndexLocked(s, s.active_custom_index);
+            if (idx >= 0) PlayCustomIndexLocked(s, idx, /*show_toast=*/false, /*broadcast=*/s.lobby_sync);
+          }
+        }
+      }
     }
   }
   ImGui::SameLine();
