@@ -580,6 +580,8 @@ def verify_sorin():
             mask = struct.unpack_from(">I", rec, 52 if size == 150 else 16)[0]
             switch = struct.unpack_from(">H", rec, 2 if size == 150 else 10)[0]
             assert mask == S.SORIN_BIT, f"{spec['name']} mask {mask:#x}"
+            if size == 150:  # slash or strike, never both: the game averages the resistances
+                assert struct.unpack_from(">H", rec, 10)[0] & 7 == (2 if spec.get("blunt") else 1), spec["name"]
             assert bool(switch) == (spec.get("pool") is not None), f"{spec['name']} pool switch"
             assert not (switch and "min_tier" in spec), f"{spec['name']}: tier gear in a pool"
 

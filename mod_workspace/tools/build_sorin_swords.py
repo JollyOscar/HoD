@@ -1,7 +1,7 @@
 """Draw Sorin's swords: the overlay the game puts over his swing (blade, slash and attack boxes).
 
   python mod_workspace/tools/build_sorin_swords.py --weapons <game/assets/data/opd/weapon/wp> --out <folder>
-writes p_wpb0..be.opd, c_wpb0..be.col and f_wpb0..be*.csr, one set per sword (weapon ids 165..179 in order). A
+writes p_wpb0..bf.opd, c_wpb0..bf.col and f_wpb0..bf*.csr, one set per sword (weapon ids 165..179 in order, then the blunt iron ones). A
 weapon record picks its file with the graphic byte (0xb0 + n) in the character's slot. Step times and attack
 boxes come from the katana each record is copied from, so damage and reach stay as they were; the slash is
 drawn out to that box, one picture per tick, in step with his arm (poses.SWING). The output holds the local game's numbers and headers: never commit it.
@@ -42,6 +42,7 @@ SWORDS = [
     ("69", (118, 36, 22), (214, 120, 72), (250, 232, 214), (92, 88, 84), (88, 48, 40), 30.0, 1.10),       # Dojigiri
     ("69", (66, 104, 38), (190, 240, 90), (252, 255, 220), (206, 176, 86), (78, 98, 60), 29.0, 1.06),     # Kusanagi
     ("69", (30, 22, 104), (104, 96, 230), (236, 232, 255), (206, 206, 224), (40, 36, 84), 34.0, 1.14),    # Starless Meridian
+    ("69", (58, 62, 72), (134, 140, 152), (206, 210, 218), (96, 74, 52), (44, 46, 54), 28.0, 1.10),       # unsharpened iron
 ]
 
 

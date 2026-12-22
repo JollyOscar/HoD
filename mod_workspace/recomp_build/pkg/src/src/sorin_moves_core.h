@@ -166,7 +166,7 @@ struct SwordLook {
   Spark spark = Spark::kSteel;
   float size = 1.0f;  // richer effects on the better swords
 };
-inline constexpr int kSwords = 15;
+inline constexpr int kSwords = 16;
 inline constexpr SwordLook kLooks[kSwords] = {
     {{112, 106, 100}, {176, 166, 150}, {232, 226, 214}, Spark::kSteel, 0.9f},   // Threadbare Edge
     {{120, 132, 142}, {182, 194, 202}, {236, 243, 245}, Spark::kAsh, 1.0f},     // Ashen Reed
@@ -183,6 +183,7 @@ inline constexpr SwordLook kLooks[kSwords] = {
     {{128, 40, 24}, {214, 120, 72}, {250, 232, 214}, Spark::kEmber, 1.15f},     // Dojigiri
     {{70, 110, 40}, {190, 240, 90}, {252, 255, 220}, Spark::kLeaf, 1.15f},      // Kusanagi
     {{34, 26, 110}, {112, 104, 236}, {236, 232, 255}, Spark::kSteel, 1.3f},     // Starless Meridian
+    {{74, 78, 88}, {158, 164, 176}, {236, 238, 242}, Spark::kSteel, 1.2f},      // unsharpened iron: the blunt ones
 };
 inline constexpr const SwordLook& LookOf(int sword) {
   return kLooks[sword >= 0 && sword < kSwords ? sword : 0];

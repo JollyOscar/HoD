@@ -5,7 +5,7 @@ Off unless mod_config.json has "sorin": {"enabled": true} (env HOD_SORIN=1/0 ove
 test build). With it off the build writes nothing from this file.
 
 What it adds when on
-  * weapons 165..189 at the end of the Fuma DLC weapon table (weaponset_dlc16.dat) and armour /
+  * weapons 165..194 at the end of the Fuma DLC weapon table (weaponset_dlc16.dat) and armour /
     accessories 282..292 at the end of the Ch11 DLC guard table (guardset_dlc07.dat), right after
     patchers/gear.py's items, with their text in all six languages (English, like the other
     custom gear). IDs are save data: append only, never renumber;
@@ -21,7 +21,7 @@ What it adds when on
 Who can use what: each item's character mask is SORIN_BIT only. Vanilla records have no bit for a
 12th character, so sorin_can_use() is the rule for the rest, and src/sorin_gear.cpp applies the
 same rule in the game's own check (sub_823C98B0):
-  * weapons: his own, plus the one-handed swords and katanas of Soma and Alucard (BORROWED_SWORDS),
+  * weapons: his own, plus the one-handed swords, katanas and maces of Soma and Alucard (BORROWED_SWORDS),
     which he swings like his own (src/sorin_gear.cpp);
   * armour: his own, plus anything both Alucard and Jonathan can wear;
   * consumables and gold: like everyone. Subweapons, spells, souls, glyphs...: none.
@@ -53,16 +53,16 @@ SORIN_BIT = 1 << (SORIN_ID - 1)  # 0x800
 SHARED_ARMOUR_MASK = 0x2 | 0x4   # Alucard and Jonathan
 
 FIRST_WEAPON = 165
-# The game's own swords he can hold (same list as kBorrowedSwords in src/sorin_gear_core.h; verify_mod
+# The game's own swords and maces he can hold (same list as kBorrowedSwords in src/sorin_gear_core.h; verify_mod
 # checks both against is_borrowed_sword()).
-BORROWED_SWORDS = frozenset((*range(6, 15), 16, *range(18, 34), *range(35, 50), 135, 141, 142, 149, 161, 162, 163))
+BORROWED_SWORDS = frozenset((*range(6, 15), 16, *range(18, 34), *range(35, 50), *range(60, 66), 135, 141, 142, 147, 149, 161, 162, 163))
 BARE_KNUCKLES = 121  # what an empty hand holds: "Unequip" equips it; in no chest pool
 FIRST_GUARD = 282
 WEAPON_GID = 51   # global item id = base + id
 GUARD_GID = 551
 
 GFX_OFF = 80            # weapon record: 16 per-character graphic slots x 4 bytes
-GFX_FIRST = 0xB0         # his swords' own picture files p_wpb0..be.opd (tools/build_sorin_swords.py)
+GFX_FIRST = 0xB0         # his swords' own picture files p_wpb0..bf.opd (tools/build_sorin_swords.py)
 GFX_SOURCE_SLOT = 0     # Soma's slot: the base records are katanas he can hold
 
 # ---- the character record (patchers/sorin.py writes it into player_default.def) ---------------
@@ -198,6 +198,28 @@ SORIN_WEAPONS: List[dict] = [
      "stats": {"str": 9, "mnd": 9},
      "desc": "Where it passes, distance gives up.\nSorin was never far away anyway.",
      "min_tier": 2, "drops": [("stage00_08_set_hard", 30), ("stage00_11_set_hard", 30)]},
+    # Blunt: strike damage instead of slash, for what shrugs off a blade (Ashtarte takes 25% of a slash
+    # and 150% of a strike; most skeletons take 150%). look 15 = unsharpened iron, slow and heavy.
+    {"id": 190, "base_id": 12, "look": 0, "name": "Ironwood Bokken", "rarity": 2, "atk": 15, "blunt": True,
+     "stats": {"con": 1},
+     "desc": "A practice sword, for practice.\nBones take it personally.",
+     "pool": 8},
+    {"id": 191, "base_id": 7, "look": 15, "name": "Ironbound Sheath", "rarity": 4, "atk": 33, "blunt": True,
+     "stats": {"str": 1, "con": 2},
+     "desc": "Some guests are not worth the draw.\nSorin leaves the sword inside.",
+     "pool": 4},
+    {"id": 192, "base_id": 7, "look": 15, "name": "Kabutowari", "rarity": 5, "atk": 46, "blunt": True,
+     "stats": {"str": 2, "con": 2},
+     "desc": "The helmet-splitter. No edge at all.\nIt has never once been missed.",
+     "pool": 1},
+    {"id": 193, "base_id": 7, "look": 15, "name": "Kabutowari +1", "rarity": 5, "atk": 62, "blunt": True,
+     "stats": {"str": 5, "con": 4},
+     "desc": "Heavier iron, same manners.\nHelmets are now a courtesy.",
+     "min_tier": 1, "drops": [("stage00_04_set_hard", 34), ("stage00_06_set_hard", 34)]},
+    {"id": 194, "base_id": 7, "look": 15, "name": "Kabutowari +2", "rarity": 5, "atk": 78, "blunt": True,
+     "stats": {"str": 8, "con": 7},
+     "desc": "It opens armor, walls and idols.\nSorin calls that a conversation.",
+     "min_tier": 2, "drops": [("stage00_05_set_hard", 32), ("stage00_10_set_hard", 32)]},
 ]
 
 # Attack element bits of a weapon record (u16 at +10), as on Laevatain, Ice Brand, Indra's Light,
@@ -272,9 +294,9 @@ def tier_gear() -> Dict[Key, int]:
 
 
 def is_borrowed_sword(rec: bytes) -> bool:
-    """The rule behind BORROWED_SWORDS: a one-handed sword (class 4) or katana (class 8) of Soma or Alucard."""
+    """The rule behind BORROWED_SWORDS: a one-handed sword (class 4), katana (8) or mace (11) of Soma or Alucard."""
     cls, flags = struct.unpack_from(">I", rec, 4)[0], struct.unpack_from(">H", rec, 10)[0]
-    return cls in (4, 8) and bool(flags & 0x4000) and bool(struct.unpack_from(">I", rec, 52)[0] & 0x3)
+    return (cls == 11 or cls in (4, 8) and bool(flags & 0x4000)) and bool(struct.unpack_from(">I", rec, 52)[0] & 0x3)
 
 
 def sorin_can_use(key: Key, raw_mask: int) -> bool:
@@ -310,6 +332,10 @@ def build_weapon(base_rec: bytes, spec: dict, tx_idx: int, gfx: int) -> bytes:
     struct.pack_into(">HH", rec, 28, spec["atk"], spec["atk"])
     if "element" in spec:
         struct.pack_into(">H", rec, 10, struct.unpack_from(">H", rec, 10)[0] | ELEMENTS[spec["element"]])
+    if spec.get("blunt"):
+        kind = struct.unpack_from(">H", rec, 10)[0]
+        assert kind & 3 == 1, "the base record is no slashing weapon"
+        struct.pack_into(">H", rec, 10, kind ^ 3)  # strike instead of slash
     struct.pack_into(">I", rec, 48, 0)
     struct.pack_into(">H", rec, 146, 0)         # shop stock: never sold (1 always, 2 once Chapter 6 is beaten)
     struct.pack_into(">I", rec, 52, SORIN_BIT)  # only he can hold it

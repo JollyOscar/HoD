@@ -3361,6 +3361,7 @@ def probe(label: str, steps: list[dict], settle_ms: int = 700) -> list[dict]:
 SORIN_CHARGE = {165: 1.0, 166: 0.85, 167: 1.25, 168: 0.9, 169: 1.05, 170: 0.95, 171: 0.85, 172: 1.0, 173: 0.9, 174: 0.85,
                 175: 0.85, 176: 1.05, 177: 1.2, 178: 0.9, 179: 1.05}
 SORIN_CHARGE |= {i + k: SORIN_CHARGE[i] for i in range(175, 180) for k in (5, 10)}  # their +1 / +2
+SORIN_CHARGE |= {190: 1.0, 191: 1.15, 192: 1.15, 193: 1.15, 194: 1.15}  # blunt
 
 
 def sorin_loops(weapon: int, n: int, gap: int = 50) -> list[tuple[str, list[dict], list[dict], int]]:

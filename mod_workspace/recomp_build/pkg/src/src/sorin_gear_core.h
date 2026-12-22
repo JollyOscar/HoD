@@ -14,35 +14,39 @@ constexpr uint32_t kCharId = 12u;
 constexpr uint32_t kWeaponGidBase = 51u;
 constexpr uint32_t kGuardGidBase = 551u;
 constexpr uint32_t kGuardGidEnd = 1551u;
-constexpr uint32_t kFirstWeaponId = 165u;  // 165..189
-constexpr uint32_t kWeaponCount = 25u;
-constexpr uint32_t kSwordLooks = 15u;  // pictures and traits; at most 16: sorin_moves sends the look in 4 bits
+constexpr uint32_t kFirstWeaponId = 165u;  // 165..194
+constexpr uint32_t kWeaponCount = 30u;
+constexpr uint32_t kSwordLooks = 16u;  // pictures and traits; at most 16: sorin_moves sends the look in 4 bits
 constexpr uint32_t kUniqueLook = 10u, kUniques = 5u;  // 175..179, then their +1 (180..184) and +2 (185..189)
+constexpr uint32_t kFirstBluntId = 190u;  // 190 a wooden sword, 191..194 iron without an edge
+constexpr uint32_t kIronLook = 15u;
 constexpr uint32_t kBareKnucklesId = 121u;  // what an empty hand holds: "Unequip" equips it
 
-// Existing swords he can hold too: the one-handed swords and katanas of Soma and Alucard (weapon
-// class 4 or 8 with the one-handed flag, patchers/sorin_gear.py is_borrowed_sword; verify_mod
-// checks this list against the tables). Inclusive id ranges. Left out: Valmanway, Vorpal Blade and
-// Tyrfing with their upgrades (no one-handed flag, their attack is not a sword swing).
+// Existing weapons he can hold too: the one-handed swords and katanas of Soma and Alucard (weapon
+// class 4 or 8 with the one-handed flag) and, for enemies that shrug off a blade, their maces (class
+// 11). The rule is is_borrowed_sword in patchers/sorin_gear.py; verify_mod checks
+// this list against it. Inclusive id ranges. Left out: Valmanway, Vorpal Blade and Tyrfing with
+// their upgrades (no one-handed flag, their attack is not a sword swing).
 struct IdRange {
   uint32_t first, last;
 };
 inline constexpr IdRange kBorrowedSwords[] = {
-    {6, 14}, {16, 16}, {18, 33}, {35, 49}, {135, 135}, {141, 142}, {149, 149}, {161, 163},
+    {6, 14}, {16, 16}, {18, 33}, {35, 49}, {60, 65}, {135, 135}, {141, 142}, {147, 147}, {149, 149}, {161, 163},
 };
 
 // What a held weapon of these classes does with the attack button.
-constexpr uint32_t kClassSword = 4u, kClassKatana = 8u;
+constexpr uint32_t kClassSword = 4u, kClassKatana = 8u, kClassMace = 11u;
 
 inline constexpr bool IsOwnSword(uint32_t weapon_id) {
   return weapon_id >= kFirstWeaponId && weapon_id < kFirstWeaponId + kWeaponCount;
 }
 
-// Which of the 15 looks (picture, colours, traits) one of his own swords has: the +1 and +2 of the
+// Which of the 16 looks (picture, colours, traits) one of his own swords has: the +1 and +2 of the
 // legendary blades share their blade's.
 inline constexpr uint32_t OwnLook(uint32_t weapon_id) {
+  if (weapon_id >= kFirstBluntId) return weapon_id == kFirstBluntId ? 0u : kIronLook;
   const uint32_t n = weapon_id - kFirstWeaponId;
-  return n < kSwordLooks ? n : kUniqueLook + (n - kUniqueLook) % kUniques;
+  return n < kUniqueLook + kUniques ? n : kUniqueLook + (n - kUniqueLook) % kUniques;
 }
 
 inline constexpr bool IsBorrowedSword(uint32_t weapon_id) {
@@ -52,7 +56,7 @@ inline constexpr bool IsBorrowedSword(uint32_t weapon_id) {
   return false;
 }
 
-// The picture an existing sword has in his hands: one of his own swords (0..14), by the element bits
+// The picture an existing weapon has in his hands: one of his own swords (0..15), by the element bits
 // of the weapon record (u32 at +8) and, for the famous ones, by id. Only the look: attack, element
 // and stats stay the weapon's own.
 inline constexpr uint32_t BorrowedLook(uint32_t weapon_id, uint32_t elements) {
@@ -67,6 +71,7 @@ inline constexpr uint32_t BorrowedLook(uint32_t weapon_id, uint32_t elements) {
   if (elements & 0x20u) return 13u;                      // lightning: Kusanagi
   if (elements & 0x40u) return 11u;                      // holy: Onimaru
   if (elements & (0x80u | 0x200u | 0x400u | 0x800u)) return 2u;  // dark, curse, poison, stone
+  if (elements & 0x02u) return kIronLook;                // blunt
   return (weapon_id >= 6u && weapon_id <= 14u) || weapon_id == 141u || weapon_id == 161u ? 1u : 0u;  // plain steel: katana, sword
 }
 
@@ -112,6 +117,7 @@ inline constexpr DrawTraits kDrawTraits[kSwordLooks] = {
     {122, 120, 110, 2},  // 177 Dojigiri: the heaviest cut
     {100, 90, 115, 3},   // 178 Kusanagi
     {105, 105, 135, 3},  // 179 Starless Meridian: the longest reach
+    {118, 115, 100, 2},  // 191 the iron ones: heavy, no extra reach
 };
 
 // Traits by weapon id; anything that is not one of his swords counts as the starting sword.

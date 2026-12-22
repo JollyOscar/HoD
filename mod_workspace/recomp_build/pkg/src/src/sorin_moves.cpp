@@ -141,7 +141,7 @@ struct SorinPacket {
   uint64_t session_id;
   uint32_t seq;
   int8_t dir;
-  uint8_t flags;  // low half: his sword (0..14); high half: kState 1 = blades, 2 = awake; kShot blade number
+  uint8_t flags;  // low half: his sword (0..15); high half: kState 1 = blades, 2 = awake; kShot blade number
   uint16_t pose;  // his sprite animation for this move, 0 = none
   float x0, y0, x1, y1;  // kState: x0, y0 = where he is, x1 = blade age, y1 = his player slot
   float ox, oy;          // where he stands
@@ -399,7 +399,7 @@ struct Weapon {
   float atk = 1.0f;  // the game's ATK for it: STR, gear and mastery included
   uint32_t flags = kPlayerAttackFlags;
   SwordTraits traits;
-  int sword = 0;  // 0..14, see kLooks
+  int sword = 0;  // 0..15, see kLooks
 };
 
 Weapon ReadWeapon(PPCContext& ctx, uint8_t* base, uint32_t player) {
