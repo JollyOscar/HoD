@@ -32,6 +32,7 @@
 #include "run_stats.h"
 #include "map_ping.h"
 #include "teammates.h"
+#include "sorin_moves.h"
 #include "jukebox.h"
 #include "game_dialog_nav.h"
 #include "pity.h"
@@ -557,6 +558,14 @@ bool RunStep(size_t index, const Step& step) {
                                       Arg<bool>(a, "follow", false));
     TEST_LOG("dump_enemies armed {} t={}", Arg<std::string>(a, "label", ""), WallMs());
     return SleepMs(300);
+  }
+  if (act == "sorin") {
+    // Sorin's moves: act_as = true gives them to the local character, focus = N sets the meter;
+    // logs what happened since the last call.
+    if (a.contains("act_as")) harmony::sorin_moves::TestActAs(Arg<bool>(a, "act_as", false));
+    if (a.contains("focus")) harmony::sorin_moves::TestSetFocus(static_cast<int>(ArgNum(a, "focus", 0)));
+    TEST_LOG("sorin {}: {}", Arg<std::string>(a, "label", ""), harmony::sorin_moves::DescribeForTest());
+    return true;
   }
   if (act == "party_scale") {
     TEST_LOG("party_scale {}: {}", Arg<std::string>(a, "label", ""), harmony::party_scale::DescribeForTest());

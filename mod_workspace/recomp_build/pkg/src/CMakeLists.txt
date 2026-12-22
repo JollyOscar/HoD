@@ -44,6 +44,7 @@ set(HARMONYRECOMP_SOURCES
     src/run_stats.cpp
     src/ui_layout.cpp
     src/testbot.cpp
+    src/sorin_moves.cpp
     third_party/stb_vorbis.c
     src/netplay/gamesock.cpp
     src/netplay/hooks.cpp

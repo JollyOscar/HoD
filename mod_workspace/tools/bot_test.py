@@ -73,6 +73,7 @@ Script steps (TOML [[step]] tables, `do = "<action>"`), see src/testbot.cpp:
   wish type id [on=true]                       tick/untick a wishlist item (saves mod_extras.toml)
   dump_enemies [label name len follow]         log enemy objects as hex (RE probe)
   enemy_clock [op=start|stop label]            measure the dt the update loop gives enemies vs everything else
+  sorin [act_as focus label]                   Sorin's moves: give them to this bot, set focus, log counters
   track_enemy name | warp_enemy [dx dy]        follow one enemy's live position, warp next to it
 
 Limits: all bots share one PC and loopback, so real internet latency/loss is not tested;
@@ -2672,7 +2673,94 @@ def jukebox_sync_check(logs: dict[str, str], args: argparse.Namespace) -> list[t
     return res
 
 
+# (label, x offset from the boss, buttons, counter the move must raise, sorin effect number a friend sees)
+SORIN_MOVES = [
+    ("tap", -70, [{"do": "press", "button": "X", "ms": 60}], None, None),
+    ("early", -70, [{"do": "press", "button": "X", "ms": 300}], None, None),
+    ("perfect", -110, [{"do": "press", "button": "X", "ms": 640}], "perfect", 1),
+    ("late", -110, [{"do": "press", "button": "X", "ms": 1100}], "draws", 0),
+    ("far", -420, [{"do": "press", "button": "Y", "ms": 60}], "far", 2),
+    ("dash", -200, [{"do": "press", "button": "B", "ms": 60}], "dash", 3),
+    ("blades", -80, [{"do": "press", "button": "Up+Y", "ms": 60}, {"do": "wait", "ms": 5200}], "blades", 4),
+    ("awaken", -110, [{"do": "sorin", "focus": 5}, {"do": "wait", "ms": 100},
+                      {"do": "press", "button": "Up+B", "ms": 60}, {"do": "wait", "ms": 600}], "awakened", 5),
+    ("awake_draw", -110, [{"do": "press", "button": "X", "ms": 460}], "perfect", 1),
+]
+
+
+def sorin_moves_steps(i: int, role: str, args: argparse.Namespace) -> list[dict]:
+    """The host gets Sorin's moves (whoever it plays) and uses each one on the Ch1 boss; the
+    damage meter and the move counters are logged around every move. The guest only watches."""
+    steps = into_room(role, args.bots)
+    if role == "host":
+        steps += [{"do": "wait", "ms": 2000}, {"do": "launch", "chapter": 1, "hard": False}]
+    steps += [{"do": "wait_for", "state": "in_stage", "timeout_ms": 180000},
+              {"do": "wait_for", "state": "player", "timeout_ms": 60000},
+              {"do": "track_enemy", "name": BOSS_CODE[1]},
+              {"do": "wait", "ms": 4000},
+              {"do": "sync", "name": "start", "timeout_ms": 120000}]
+    if role == "host":
+        steps += [{"do": "sorin", "act_as": True, "label": "on"},
+                  {"do": "warp_boss", "chapter": 1}, {"do": "wait", "ms": 5000},
+                  {"do": "fight_boss", "timeout_ms": 60000},
+                  {"do": "wait", "ms": 1500}]
+        for label, dx, acts, _, _ in SORIN_MOVES:
+            steps += [{"do": "warp_enemy", "dx": dx, "dy": -20},
+                      {"do": "wait", "ms": 500},
+                      {"do": "press", "button": "Right", "ms": 50},
+                      {"do": "wait", "ms": 200},
+                      {"do": "sorin", "label": "pre_" + label},
+                      {"do": "meter", "label": "pre_" + label}]
+            steps += acts
+            steps += [{"do": "wait", "ms": 1100},
+                      {"do": "meter", "label": "post_" + label},
+                      {"do": "sorin", "label": "post_" + label}]
+    steps += [{"do": "sync", "name": "end", "timeout_ms": 240000}, {"do": "state"}]
+    return steps
+
+
+SORIN_LINE = re.compile(r"\[test\] sorin (\w+): (.*)")
+SORIN_METER = re.compile(r"\[test\] meter (\w+): (.*)")
+
+
+def sorin_moves_check(logs: dict[str, str], args: argparse.Namespace) -> list[tuple[bool, str]]:
+    out = []
+    host = next(iter(logs))
+    lines = dict(SORIN_LINE.findall(logs[host]))
+    meters = {}
+    for label, text in SORIN_METER.findall(logs[host]):
+        own = [m for m in METER_ROW.finditer(text) if m.group(2)]
+        if own:
+            meters[label] = (int(own[0].group(4)), int(own[0].group(6)))
+    for label, _, _, counter, effect in SORIN_MOVES:
+        text = lines.get("post_" + label, "")
+        atk = re.search(r"atk ([\d.]+)", text)
+        before, after = meters.get("pre_" + label), meters.get("post_" + label)
+        dealt = (after[0] - before[0], after[1] - before[1]) if before and after else None
+        info = (f"{label}: damage {dealt[0]} in {dealt[1]} hit(s)" if dealt else f"{label}: no meter lines")
+        info += f", ATK {atk.group(1)}" if atk else ""
+        if counter:
+            n = re.search(rf"\b{counter} (\d+)", text)
+            out.append((bool(n) and int(n.group(1)) == 1, f"{host}: {label} used once ({text[:110]})"))
+        else:
+            n = re.search(r"draws (\d+) perfect (\d+)", text)
+            out.append((bool(n) and n.groups() == ("0", "0"), f"{host}: {label} is only the game's swing"))
+        if label != "awaken":
+            out.append((bool(dealt) and dealt[0] > 0, f"{host}: {info}"))
+        for name, other in logs.items():
+            if name != host and effect is not None:
+                out.append((f"[test] sorin effect {effect} received" in other,
+                            f"{name}: saw effect {effect} ({label})"))
+    return out
+
+
 SCENARIOS = {
+    "sorin_moves": Scenario(
+        "sorin_moves", "the host uses each of Sorin's skills on the Ch1 boss (needs no Sorin slot: "
+                       "the test gives his moves to the host's character); checks damage dealt, "
+                       "counters and that the guest receives the effects",
+        2, sorin_moves_steps, sorin_moves_check,
+        mod_settings={"god_mode": True, "selected_tier": 0, "free_play_unlock_all": True}),
     "chest_dupe": Scenario(
         "chest_dupe", "2 bots open 3 Ch1 blue chests (guest +0/+300/+1500 ms after the host) and a "
                       "purple one; checks opener counts, extra drops, items each bot really receives "

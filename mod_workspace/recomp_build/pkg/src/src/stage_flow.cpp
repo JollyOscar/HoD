@@ -1,6 +1,7 @@
 // harmonyrecomp - Stage Flow Control (Mid-Stage Restart, Return to Lobby, Post-Boss Quick Farm)
 
 #include "stage_flow.h"
+#include "sorin_moves.h"
 #include "ui_layout.h"
 #include "testbot.h"
 
@@ -1350,6 +1351,7 @@ REX_HOOK_RAW(sub_82445228) {
     ctx.r3.u64 = 1u;
     return;
   }
+  if (harmony::sorin_moves::OnButtonPressed(ctx, base)) return;  // Sorin's skill buttons
   __imp__sub_82445228(ctx, base);
 }
 

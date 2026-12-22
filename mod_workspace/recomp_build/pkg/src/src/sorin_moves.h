@@ -1,0 +1,56 @@
+// Sorin Valcrest's skills (character 12): quickdraw, distant cut, dash cut, orbiting blades, the
+// awakened form and his focus meter. Rules and numbers: sorin_moves_core.h.
+//
+//   attack: tap = the game's own sword swing; hold until the glint, release = quickdraw
+//           (released right on the glint = perfect draw: stronger, longer, +1 focus)
+//   Y: distant cut      Up + Y: orbiting blades (again = fire them early)
+//   B: dash cut         Up + B: awakened form (needs 3 focus, drains MP; again = end it)
+//
+// Only his own player's input is read, after the game's button remapping; every other character
+// plays exactly as before. Damage goes through the game's own hit code with Sorin as the
+// attacker, on his owner's machine only (as for every other player attack), so DEF, resistances,
+// damage numbers and co-op enemy HP work as usual. Friends get his slashes drawn from extras
+// sideband packets (type 11).
+
+#pragma once
+
+#include <cstddef>
+#include <cstdint>
+#include <string>
+
+struct ImGuiIO;
+struct PPCContext;
+
+namespace harmony::sorin_moves {
+
+inline constexpr uint8_t kPktSorin = 11;  // extras sideband packet type
+
+// Game thread, stage_flow's sub_82445228 hook: the local Sorin's skill buttons are read here and
+// hidden from the game. True = handled (r3 is set).
+bool OnButtonPressed(PPCContext& ctx, uint8_t* base);
+
+// Game thread, after the player's step (sub_82446AD8), for every player.
+void AfterPlayerStep(PPCContext& ctx, uint8_t* base, uint32_t player, uint32_t player_dll,
+                     bool is_local, float dt);
+// Right after the game built a player's hitboxes for this frame (sub_8244A450).
+void AfterHitboxes(PPCContext& ctx, uint8_t* base, uint32_t player);
+// His own sprite animations. PoseAnim: the animation to show instead of `anim` (sub_8244A250),
+// or `anim`. OnlyBodyBox: his poses never add the game's own weapon box (sub_8225B9F0).
+uint32_t PoseAnim(uint32_t player, uint32_t anim);
+bool OnlyBodyBox(uint32_t player);
+// A hit on a player (sub_8244BF10). True = ignore it (he is dashing).
+bool OnTakeDamage(uint32_t player, double damage);
+
+// Enemy positions for aiming, from the enemy update loop.
+bool WantsEnemies();
+void OnEnemyUpdate(uint32_t obj);
+
+void OnNetPacket(uint32_t from_vip, const uint8_t* data, size_t len);
+void Draw(ImGuiIO& io);
+
+// Test bed: give the local character Sorin's moves whoever it is; counters since the last call.
+void TestActAs(bool on);
+void TestSetFocus(int pips);
+std::string DescribeForTest();
+
+}  // namespace harmony::sorin_moves

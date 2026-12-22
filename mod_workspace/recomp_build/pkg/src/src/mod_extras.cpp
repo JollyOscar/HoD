@@ -71,6 +71,7 @@
 #include "level_up.h"
 #include "map_ping.h"
 #include "teammates.h"
+#include "sorin_moves.h"
 #include "run_stats.h"
 #include "stage_flow.h"
 #include "testbot.h"
@@ -2095,6 +2096,10 @@ void OnNetPacket(uint32_t from_vip, uint16_t /*from_port*/, const uint8_t* data,
     harmony::teammates::OnNetPacket(from_vip, data, len);
     return;
   }
+  if (type == harmony::sorin_moves::kPktSorin) {
+    harmony::sorin_moves::OnNetPacket(from_vip, data, len);
+    return;
+  }
   if (type == kPktRunStats) {
     harmony::run_stats::OnNetPacket(from_vip, data, len);
     return;
@@ -2598,6 +2603,7 @@ class ExtrasHudDialog final : public rex::ui::ImGuiDialog {
     harmony::boss_hud::Draw(io);
     harmony::damage_meter::Draw(io);
     harmony::endless::Draw(io);
+    harmony::sorin_moves::Draw(io);
     harmony::teammates::Draw(io);
     harmony::map_ping::Draw(io);
     harmony::level_up::Draw(io);
