@@ -2861,7 +2861,7 @@ def sorin_moves_check(logs: dict[str, str], args: argparse.Namespace) -> list[tu
     for label, text in SORIN_METER.findall(logs[host]):
         own = [m for m in METER_ROW.finditer(text) if m.group(2)]
         if own:
-            meters[label] = (int(own[0].group(4)), int(own[0].group(6)))
+            meters[label] = (int(own[0].group(4)), int(own[0].group(6)), int(own[0].group(5)) - int(own[0].group(4)))
     for label, _, _, counter, effect in SORIN_MOVES:
         text = lines.get("post_" + label, "")
         atk = re.search(r"atk ([\d.]+)", text)
@@ -2878,8 +2878,12 @@ def sorin_moves_check(logs: dict[str, str], args: argparse.Namespace) -> list[tu
         if label != "awaken":
             out.append((bool(dealt) and dealt[0] > 0, f"{host}: {info}"))
             if label in SORIN_HITS:
-                out.append((bool(dealt) and SORIN_HITS[label] <= dealt[1] <= SORIN_HITS[label] + SORIN_PRESSES.get(label, 0),
-                            f"{host}: {label} hits {SORIN_HITS[label]} time(s) and the swing before it"))
+                # something else that walked into the skill counts too, so then only the lower limit is known
+                others = bool(dealt) and after[2] > before[2]
+                most = SORIN_HITS[label] + SORIN_PRESSES.get(label, 0)
+                out.append((bool(dealt) and SORIN_HITS[label] <= dealt[1] and (others or dealt[1] <= most),
+                            f"{host}: {label} hits {SORIN_HITS[label]} time(s), plus at most the swing before it"
+                            f"{' (another enemy was hit too)' if others else ''}"))
             n = re.search(r"sparks (\d+)", text)
             out.append((bool(n) and int(n.group(1)) > 0, f"{host}: {label} threw sparks where it hit"))
         for name, other in logs.items():
