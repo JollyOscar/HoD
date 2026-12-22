@@ -69,7 +69,7 @@ Script steps (TOML [[step]] tables, `do = "<action>"`), see src/testbot.cpp:
   pity_set dry                                 pity protection: set this character's dry streak
   teammates [label]                            log the teammate locator view (pos, dist, down, arrow)
   jukebox [op arg label]                       jukebox/mini player: op play N|play_pause|next|prev|seek S|
-                                               shuffle|repeat|volume P|rescan, then log its state
+                                               shuffle|repeat|volume P|source N|rescan, then log its state
   wish type id [on=true]                       tick/untick a wishlist item (saves mod_extras.toml)
   dump_enemies [label name len follow]         log enemy objects as hex (RE probe)
   enemy_clock [op=start|stop label]            measure the dt the update loop gives enemies vs everything else
@@ -2503,7 +2503,8 @@ def jukebox_prepare(bot: Bot, args: argparse.Namespace) -> None:
     cfg.write_text(set_toml_keys(text, {"play_mode": 0, "lobby_sync": True, "lobby_share_custom": True,
                                         "repeat_one": False,
                                         "shuffle": bool(getattr(args, "jb_shuffle", False)),
-                                        "mini_player": 2,
+                                        "mini_player": 2, "music_source": 0,
+                                        "builtin_song_sec": 8,
                                         "locked_spec": "", "menu_override": "",
                                         "global_boss_override": ""}), encoding="utf-8")
 
@@ -2545,6 +2546,16 @@ def jukebox_sync_steps(i: int, role: str, args: argparse.Namespace) -> list[dict
     steps += point("handback", 21000)      # the song ends ~17.5 s later while the guest is DJ
     steps += host_does("next")
     steps += point("next", 9000)
+    if not getattr(args, "jb_shuffle", False):
+        # Source buttons: HoD + DLC (built-in songs move on after builtin_song_sec = 8 s here),
+        # Both (Prev from the first HoD song goes back to the last custom song), Custom again.
+        steps += host_does("source", 1) + host_does("next")
+        steps += point("src_hod", 3000)
+        steps += point("hod_auto", 9000)
+        steps += host_does("source", 2) + host_does("prev") + host_does("prev")
+        steps += point("both_prev", 3000)
+        steps += host_does("source", 0) + host_does("next")
+        steps += point("custom_next", 3000)
     steps += [{"do": "sync", "name": "end", "timeout_ms": 60000}]
     return steps
 
@@ -2665,6 +2676,25 @@ def jukebox_sync_check(logs: dict[str, str], args: argparse.Namespace) -> list[t
             res.append((gap is not None and -0.5 <= gap <= 1.0,
                         f"{g} {label}: started '{song}' {'?' if gap is None else f'{gap:.2f} s'} after the host "
                         f"(want <= 1 s; a download in the gap takes ~2.3 s per MB)"))
+    if not shuffle:
+        # Source buttons (see jukebox_sync_steps).
+        hs = st[host]
+        res.append((hs.get("src_hod", {}).get("src") == "builtin" and hs.get("src_hod", {}).get("music_src") == "1",
+                    f"{host} src_hod: src={hs.get('src_hod', {}).get('src')} title={title(host, 'src_hod')} "
+                    f"(HoD + DLC source, Next plays a HoD song)"))
+        res.append((hs.get("hod_auto", {}).get("src") == "builtin" and title(host, "hod_auto") != title(host, "src_hod"),
+                    f"{host} hod_auto: {title(host, 'src_hod')} -> {title(host, 'hod_auto')} "
+                    f"(the HoD song moved on by itself after 8 s)"))
+        res.append((title(host, "both_prev") == "Bot_Tone_D",
+                    f"{host} both_prev: plays {title(host, 'both_prev')}, want Bot_Tone_D (Both: Prev from the first "
+                    f"HoD song goes back to the last custom song)"))
+        res.append((title(host, "custom_next") == "Bot_Tone_A",
+                    f"{host} custom_next: plays {title(host, 'custom_next')}, want Bot_Tone_A (Custom: Next wraps to the "
+                    f"first custom song)"))
+        for g in guests:
+            for label in ("src_hod", "hod_auto", "both_prev", "custom_next"):
+                res.append((title(g, label) == title(host, label) and title(g, label) != "?",
+                            f"{g} {label}: plays {title(g, label)}, host {title(host, label)}"))
     for n in names:
         errs = [l for l in logs[n].splitlines() if "[jukebox]" in l and ("WARN" in l or "fail" in l.lower()
                                                                         or "mismatch" in l)]
