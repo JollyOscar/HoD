@@ -22,6 +22,7 @@
 #include <filesystem>
 #include <fstream>
 #include <map>
+#include <mutex>
 #include <set>
 #include <string>
 #include <system_error>
@@ -159,7 +160,15 @@ rex::system::xam::XCONTENT_AGGREGATE_DATA ContentData(const std::string& name) {
   return data;
 }
 
+std::mutex g_installed_mutex;
+std::set<std::string> g_installed;  // package numbers
+
 }  // namespace
+
+bool HasDlcPackage(const std::string& id) {
+  std::lock_guard lock(g_installed_mutex);
+  return g_installed.count(id) != 0;
+}
 
 void InstallDlcPackages(rex::Runtime* runtime) {
   auto* kernel_state = runtime ? runtime->kernel_state() : nullptr;
@@ -220,6 +229,14 @@ void InstallDlcPackages(rex::Runtime* runtime) {
       } else {
         REXLOG_WARN("[dlc] could not install {} (error {:08X})", name, result);
       }
+    }
+  }
+  {
+    bool found = false;
+    std::lock_guard lock(g_installed_mutex);
+    g_installed.clear();
+    for (const auto& [name, id] : BuiltList(&found)) {
+      if (content->ContentExists(0, ContentData(name))) g_installed.insert(id);
     }
   }
   // Built packages that are neither installed nor in a DLC folder: that DLC is missing in game.

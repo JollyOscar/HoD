@@ -585,6 +585,13 @@ def verify_sorin():
             assert bool(switch) == (spec.get("pool") is not None), f"{spec['name']} pool switch"
             assert not (switch and "min_tier" in spec), f"{spec['name']}: tier gear in a pool"
 
+    # the exe has his texts and starting sword once more, for players without the Fuma DLC
+    text_h = (WORKSPACE / "recomp_build/pkg/src/src/sorin_text.h").read_text(encoding="utf-8")
+    for name, value in (("kFullName", S.FULL_NAME), ("kShortName", S.SHORT_NAME), ("kBio", S.BIO)):
+        code = re.search(rf"{name} =(.*?);\n", text_h, re.S).group(1)
+        assert "".join(re.findall(r'"(.*?)"', code)).replace("\\n", "\n") == value, f"sorin_text.h: {name} differs"
+    assert S.TEXT_IDS[0] == 16 << 26 | 6 << 16 | 1 and S.STARTING_GIDS[0] == 51 + 165
+
     stages = {p.stem for root in (VB_BASE, VB_DLC) for p in root.rglob("stage*_set_hard.dat")}
     for spec in S.SORIN_WEAPONS + S.SORIN_GUARDS:  # a stage that doesn't exist would never drop it
         assert {s for s, _ in spec.get("drops", ())} <= stages, f"{spec['name']} is placed in a stage that doesn't exist"

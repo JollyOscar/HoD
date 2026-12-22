@@ -16,6 +16,9 @@ namespace harmony {
 // decides the content folder), before the game's main thread runs.
 void InstallDlcPackages(rex::Runtime* runtime);
 
+// Is this DLC ("package16") there for the game? Known once InstallDlcPackages has run.
+bool HasDlcPackage(const std::string& id);
+
 // DLC this build was made with (dlc_packages.txt next to the exe), as the
 // game's package numbers ("package15"): the same for the English and the
 // Japanese package of a DLC. Older builds: the package file names.
