@@ -22,6 +22,8 @@
 // AddCollider(r3 shape, r4 flags, r5 room, r6 owner handle, r7, r8 damage, r10 knockback, f1 re-hit s,
 // stack +84 attack id)
 extern "C" REX_FUNC(__imp__sub_823C4C40);
+// GetStats(r3 character id, r4 out): every total the game shows and fights with, from the save's equipment
+extern "C" REX_FUNC(__imp__sub_8245D9A0);
 
 namespace harmony::balance_probe {
 namespace {
@@ -64,6 +66,14 @@ struct State {
 };
 
 std::atomic<bool> g_armed{false};
+
+struct StatsJob {
+  int char_id, slot;
+  uint32_t gid;
+};
+std::mutex g_stats_mutex;
+std::vector<StatsJob> g_stats_jobs;
+std::atomic<bool> g_stats_pending{false};
 
 State& S() {
   static State s;
@@ -152,9 +162,45 @@ uint8_t* SaveByte(uint32_t off) {
   return mem ? mem->TranslateVirtual<uint8_t*>(kSaveManagerAddr + off) : nullptr;
 }
 
+void RunStatsJob(PPCContext& ctx, uint8_t* base, const StatsJob& job) {
+  constexpr uint32_t kSlots = 15u, kOutSize = 0x200u;
+  uint8_t* eq = SaveByte(4160u + static_cast<uint32_t>(job.char_id - 1) * 60u);
+  if (!eq) return;
+  uint8_t worn[kSlots * 4u];
+  std::memcpy(worn, eq, sizeof(worn));
+  std::memset(eq, 0, sizeof(worn));
+  rex::memory::store_and_swap<uint32_t>(eq + job.slot * 4, job.gid);
+  const PPCContext saved = ctx;
+  ctx.r1.u64 = saved.r1.u32 - 0x400u;
+  const uint32_t out = ctx.r1.u32 + 0x100u;
+  std::memset(base + out, 0, kOutSize);
+  ctx.r3.u64 = static_cast<uint32_t>(job.char_id);
+  ctx.r4.u64 = out;
+  __imp__sub_8245D9A0(ctx, base);
+  ctx = saved;
+  std::memcpy(eq, worn, sizeof(worn));
+  std::string words;
+  for (uint32_t off = 8u; off < 320u; off += 4u) {
+    const uint32_t raw = LoadU32(base, out + off);
+    if (raw == 0u) continue;
+    const float f = LoadF32(base, out + off);
+    words += std::fabs(f) > 1e-3f && std::fabs(f) < 1e6f ? fmt::format(" {}={:.3f}", off, f)
+                                                         : fmt::format(" {}={:#x}", off, raw);
+  }
+  REXLOG_INFO("[test] [gear-stats] char={} slot={} gid={}{}", job.char_id, job.slot, job.gid, words);
+}
+
 }  // namespace
 
 void OnPlayerStep(PPCContext& ctx, uint8_t* base, uint32_t game_player, float x, float y, float dt) {
+  if (g_stats_pending.exchange(false)) {
+    std::vector<StatsJob> jobs;
+    {
+      std::lock_guard lock(g_stats_mutex);
+      jobs.swap(g_stats_jobs);
+    }
+    for (const auto& job : jobs) RunStatsJob(ctx, base, job);
+  }
   if (!g_armed.load(std::memory_order_relaxed)) return;
   const float mp = ReadMp(ctx, base, game_player);
   const int char_id = ReadCharId(ctx, base, game_player);
@@ -246,6 +292,14 @@ bool TestSetEquip(int char_id, int slot, uint32_t gid) {
   if (!own || !eq) return false;
   if (gid != 0u && (*own >> 4) == 0) *own = static_cast<uint8_t>(0x10u | (*own & 0x0Fu));  // owned x1
   rex::memory::store_and_swap<uint32_t>(eq, gid);
+  return true;
+}
+
+bool TestGearStats(int char_id, int slot, uint32_t gid) {
+  if (!harmony::testbot::Active() || char_id < 1 || char_id > 12 || slot < 0 || slot > 14 || gid >= 8331u) return false;
+  std::lock_guard lock(g_stats_mutex);
+  g_stats_jobs.push_back({char_id, slot, gid});
+  g_stats_pending = true;
   return true;
 }
 
