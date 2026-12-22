@@ -3,6 +3,7 @@
 #include "generated/default/harmonyrecomp_init.h"
 
 #include "damage_meter.h"
+#include "balance_probe.h"
 #include "ui_layout.h"
 
 #include <algorithm>
@@ -596,6 +597,13 @@ void Draw(ImGuiIO& io) {
   ImGui::PopStyleVar(3);
 }
 
+bool TestIsLocalAttack(uint8_t* base, uint32_t attack_handle) {
+  const uint32_t me = S().local_player.load(std::memory_order_relaxed);
+  if (!me) return false;
+  const Attackers a = ResolveAttack(base, attack_handle);
+  return a.p0 == me || a.p1 == me;
+}
+
 std::string DescribeForTest() {
   // run_stats first, outside our lock (run_stats calls into us under its own lock).
   std::string party;
@@ -644,6 +652,7 @@ float LoadAcc(uint8_t* base, uint32_t enemy) { return LoadF32At(base, enemy + 55
 void RecordLocalHit(uint32_t enemy, int local_attack, bool measured, float hp_drop, float acc_gain,
                     float attack_dmg, bool lethal) {
   if (local_attack == 0) return;
+  harmony::balance_probe::OnLocalHit(enemy, measured ? hp_drop : attack_dmg, lethal);
   const bool dual = local_attack == 2;
   float amount = 0.0f;
   // Online, sub_82246DF0 adds every hit that lands to the accumulator (+556). A local hit that

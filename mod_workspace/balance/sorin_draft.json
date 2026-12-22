@@ -1,0 +1,16 @@
+{
+  "name": "Sorin",
+  "stats": [7, 4, 4, 4, 8],
+  "gear_like": "Alucard",
+  "weapons": [
+    {"name": "Threadbare Edge", "atk": 10, "stage": "start"},
+    {"name": "Ashen Reed", "atk": 16, "stage": "mid"},
+    {"name": "Widow's Hour", "atk": 24, "stage": "mid"},
+    {"name": "Cold Courtesy", "atk": 34, "stage": "mid"},
+    {"name": "Last Argument", "atk": 44, "stage": "end"},
+    {"name": "Valcrest Unbowed", "atk": 54, "stage": "end"},
+    {"name": "Valcrest Unbowed +1", "atk": 70, "stage": "plus"},
+    {"name": "Valcrest Unbowed +2", "atk": 86, "stage": "plus2"}
+  ],
+  "skills": []
+}
