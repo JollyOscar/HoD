@@ -168,7 +168,7 @@ inline bool CanDrop(const Owned& owned, uint32_t enemy_id, int hard_tier) {
 // The pickup bubble's text; the card's colour is the icon next to it.
 inline std::string BubbleText(const Card& c) { return std::string(c.name) + " Card"; }
 
-// Cells of the game's weapon icon sheet that hold the card icons (patchers/card_icons.py).
+// Cells of the game's weapon icon sheet that hold the card icons (card_icon_art.h, asset_patch.cpp).
 constexpr uint32_t IconCell(Kind kind) { return 253u + static_cast<uint32_t>(kind); }
 
 // ---- mod_cards.toml --------------------------------------------------------------

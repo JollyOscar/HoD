@@ -59,7 +59,7 @@ from patchers.gear import (
     LATE_WEAPONS,
     YAMATO_ID,
 )
-from patchers import card_icons, late_gear, sorin_gear
+from patchers import late_gear, sorin_gear
 from patchers.ssd_editor import SsdFile
 from txrc_tool import TxrcFile
 from chest_model import CHAR_IDS, SORIN_ID, ItemModel
@@ -557,7 +557,6 @@ def verify_late_gear():
         assert any(art) and not any(px & 0x8000 for px in pixels(van, cell))
         assert pixels(cur, cell) == [a or v for a, v in zip(art, pixels(van, cell))], f"icon of {w['name']}"
     own = {o for w in LATE_WEAPONS for o in late_gear.icon_offsets(w["icon"]["cell"])}
-    own |= {o for cell in card_icons.cells() for o in card_icons.icon_offsets(cell)}  # verify_card_icons
     assert len(cur) == len(van)
     assert all(cur[o:o + 2] == van[o:o + 2] for o in range(0, len(van), 2) if o not in own), "a vanilla icon changed"
     # Wave after the slash and blades of the special: two blank rows of the shared palette are light blue
@@ -691,20 +690,11 @@ def verify_sorin():
           f"rarest item {lowest[0]} {lowest[1][0] / 10:.1f}% at its best chest).")
 
 
-def verify_card_icons():
-    """The three card icons are on the weapon icon sheet, every other cell but the Yamato's is vanilla; the jingles are installed."""
-    cur = (GAME_BASE / card_icons.ICON_SHEET).read_bytes()
-    van = (VB_BASE / card_icons.ICON_SHEET).read_bytes()
-    own = {o for w in LATE_WEAPONS for o in late_gear.icon_offsets(w["icon"]["cell"])}  # verify_late_gear
-    for kind, cell in enumerate(card_icons.cells()):
-        offsets = card_icons.icon_offsets(cell)
-        assert [struct.unpack_from(">H", cur, o)[0] for o in offsets] == card_icons.pixels(kind), f"card icon {kind}"
-        own.update(offsets)
-    assert len(cur) == len(van)
-    assert all(cur[o:o + 2] == van[o:o + 2] for o in range(0, len(van), 2) if o not in own), "a vanilla icon changed"
+def verify_card_jingles():
+    """The three pickup jingles are installed. The card icons are drawn by the exe (src/asset_patch.cpp)."""
     for kind in ("blue", "green", "gold"):
         assert (GAME_BASE / "hrmod" / f"card_pickup_{kind}.wav").is_file(), f"no {kind} card jingle"
-    print("[OK] Enemy card icons and pickup jingles")
+    print("[OK] Enemy card pickup jingles")
 
 
 def verify_enemies():
@@ -847,7 +837,7 @@ if __name__ == "__main__":
     verify_stages()
     verify_late_gear()
     verify_sorin()
-    verify_card_icons()
+    verify_card_jingles()
     verify_enemies()
     verify_rando()
     if TARGET == "stable":

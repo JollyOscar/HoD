@@ -3152,6 +3152,10 @@ def sorin_awake_check(logs: dict[str, str], args: argparse.Namespace) -> list[tu
         out.append((end is not None and end < 16, f"{name}: not awakened any more once down (row {end})"))
         last = seen.get("end", {}).get(g, [None])[0]
         out.append((last == own["guest"], f"{name}: the guest kept its colours all along (row {last})"))
+        for who, s in (("host", h), ("guest", g)):  # the burning stance, on his own PC and on the friend's
+            on = re.search(rf"\[test\] sorin anim slot {s} 121 .*?, then 122", text)
+            off = re.search(rf"\[test\] sorin anim slot {s} 122 .*?, then (?!122)", text[on.end():]) if on else None
+            out.append((bool(on and off), f"{name}: the {who} burns while awakened and stops afterwards"))
     dead = re.search(r"\[test\] sorin dead: .*?awake (\d)", logs[host])
     out.append((bool(dead) and dead.group(1) == "0", f"{host}: dying ended the awakened form"))
     return out
