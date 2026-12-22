@@ -14,19 +14,11 @@ import numpy as np
 import rig
 from rig import Pose, lerp
 
-CLOTH = ("coat", "curl", "coat_len", "far_coat", "hair", "hair_curl", "wave")
-
-
-def cloth_only(a: Pose, b: Pose) -> Pose:
-    """a's body with b's coat and hair."""
-    return replace(a, **{k: getattr(b, k) for k in CLOTH})
-
-
 def same(a: Pose, b: Pose) -> bool:
     return all(getattr(a, k) == getattr(b, k) for k in Pose.__dataclass_fields__)
 
 
-def between(a: Pose, b: Pose, t: float, cloth: bool) -> Pose | None:
+def between(a: Pose, b: Pose, t: float) -> Pose | None:
     """Pose at t between two neighbouring base frames, None when they cannot be blended."""
     if len(a.fx) != len(b.fx):
         return None
@@ -38,13 +30,12 @@ def between(a: Pose, b: Pose, t: float, cloth: bool) -> Pose | None:
             fx.append(f)
         else:
             return None
-    if abs(a.roll - b.roll) > 100 or (a.head == "back") != (b.head == "back"):
+    if abs(a.roll - b.roll) > 100 or a.pic[0] != b.pic[0]:
         return None
-    p = lerp(a, cloth_only(a, b) if cloth else b, t)
-    return replace(p, fx=fx)
+    return replace(lerp(a, b, t), fx=fx)
 
 
-def split(steps: list[tuple[int, int]], poses: dict[int, Pose], hits, loop: bool, cloth: bool, limit: int = 230):
+def split(steps: list[tuple[int, int]], poses: dict[int, Pose], hits, loop: bool, armed: bool, limit: int = 230):
     """[(frame, ticks)] -> [(frame or None, pose, ticks, boxes frame)]; the first part of a step is its own frame."""
     out = []
     for i, (f, n) in enumerate(steps):
@@ -53,14 +44,10 @@ def split(steps: list[tuple[int, int]], poses: dict[int, Pose], hits, loop: bool
         parts = min(5, n // 2) if n >= 3 else 1
         if n >= 3 and parts < 2:
             parts = 2
-        only_cloth = cloth or len(hits(f)) > 1
+        still = armed or len(hits(f)) > 1      # the hand has to stay where the weapon picture is
         new = []
         for j in range(1, parts):
-            if q == f:                                     # held pose: the coat and hair stay alive
-                p = None if n < 10 else replace(a, wave=a.wave + 0.9 * math.sin(math.pi * j / parts),
-                                                hair=a.hair - 3.0 * math.sin(math.pi * j / parts))
-            else:
-                p = between(a, poses[q], j / parts, only_cloth)
+            p = None if q == f or still else between(a, poses[q], j / parts)
             new.append(p)
         if parts < 2 or any(p is None or same(p, a) for p in new):
             out.append((f, a, n, f))
@@ -78,54 +65,29 @@ def ease(t: float) -> float:
 
 
 def at(keys, t: float) -> Pose:
-    """keys = [(tick, pose)] or [(tick, pose, 'out')] (fast start, soft landing)."""
+    """keys = [(tick, pose)], with 'out' as third item for a fast start and soft landing, 'line' for even steps."""
     if t <= keys[0][0]:
         return keys[0][1]
     for k0, k1 in zip(keys[:-1], keys[1:]):
         if t < k1[0]:
             u = (t - k0[0]) / (k1[0] - k0[0])
-            return lerp(k0[1], k1[1], 1 - (1 - u) ** 2.4 if len(k1) > 2 else ease(u))
+            how = k1[2] if len(k1) > 2 else "ease"
+            return lerp(k0[1], k1[1], 1 - (1 - u) ** 2.4 if how == "out" else u if how == "line" else ease(u))
     return keys[-1][1]
 
 
-def film(keys, marks, fx=None, live=(), loop=False, stiff=0.16, damp=0.42):
+def film(keys, marks, fx=None, live=()):
     """Sample a key-framed move. marks = ticks where a new picture starts, plus the total length.
 
-    Coat and hair do not follow the keys directly: they hang on springs, so they lag behind a fast move
-    and swing past its end. fx(tick, pose) -> pose adds the slash. live = [first, end) ticks that hurt.
+    fx(tick, pose) -> pose adds the slash. live = [first, end) ticks that hurt.
     """
-    total = marks[-1]
-    cur = np.array([*keys[0][1].coat, keys[0][1].hair], float)
-    vel = np.zeros(3)
-    cloth = {}
-    for lap in range(3 if loop else 1):
-        for t in range(total):
-            p = at(keys, t)
-            vel += stiff * (np.array([*p.coat, p.hair]) - cur) - damp * vel
-            cur = cur + vel
-            cloth[t] = cur.copy()
     steps = []
     for t, end in zip(marks[:-1], marks[1:]):
-        c = cloth[t]
-        p = replace(at(keys, t), coat=(float(c[0]), float(c[1])), hair=float(c[2]),
-                    wave=2 * math.pi * t / total if loop else 0.35 * t)
+        p = at(keys, t)
         if fx:
             p = fx(t, p)
         steps.append((p, end - t, "slash" if live and live[0] <= t < live[1] else None))
     return steps
-
-
-def shoulder(P: Pose) -> np.ndarray:
-    up = -rig.vec(-P.lean)
-    return np.array(P.hip, float) + up * 12.0 + np.array([-1.0 - 4.4 * abs(P.turn), 0.4])
-
-
-def hold_at(P: Pose, target, **kw) -> Pose:
-    """Put the near hand on a point of the picture."""
-    P = replace(P, **kw)
-    d = np.asarray(target, float) - shoulder(P)
-    n = max(1e-3, float(np.hypot(*d)))
-    return replace(P, handf=tuple(float(v) for v in d * (1 - 0.8 / n)))
 
 
 class Slash:
@@ -155,7 +117,7 @@ class Slash:
     def aim(self, hand, ang, length):
         """Blade direction and drawn length from the hand to the leading edge."""
         d = self.edge(ang) - np.asarray(hand, float)
-        return math.degrees(math.atan2(d[0], d[1])), float(min(length, max(9.0, np.hypot(*d) - 5.0)))
+        return math.degrees(math.atan2(d[0], d[1])), float(min(length, max(16.0, np.hypot(*d) - 5.0)))
 
 
 def slash_box(mask: np.ndarray, body_x: int = 2) -> tuple[int, int, int, int] | None:

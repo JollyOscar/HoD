@@ -38,7 +38,7 @@ SWORDS = [
     ("69", (40, 164, 104), (250, 222, 120), (255, 255, 240), (226, 180, 90), (66, 128, 104), 30.0, 1.10), # Valcrest Unbowed +1
     ("69", (236, 150, 40), (255, 236, 150), (255, 255, 255), (250, 206, 110), (150, 104, 60), 31.0, 1.14),# Valcrest Unbowed +2
 ]
-HILT_T, SHEATH = 17, -84.0                 # tick at which the hand is back on the hilt; where the blade points in the sheath
+HILT_T, SHEATH = 17, -68.0                 # tick at which the hand is back on the hilt; where the blade points in the sheath
 
 
 def fitted(sl: motion.Slash, right: float, k: float) -> motion.Slash:
@@ -123,7 +123,7 @@ def build(weapons: Path, out: Path) -> list[str]:
         assert opd.Opd.parse(raw).build() == raw
         (out / f"p_{tag}.opd").write_bytes(raw)
         pal = list(rig.PALETTE)
-        pal[rig.C4], pal[rig.G2], pal[rig.WHT], pal[rig.G1], pal[rig.D2] = edge, mid, core, guard, back
+        pal[rig.D2], pal[rig.C4], pal[rig.WHT], pal[rig.G2], pal[rig.G1] = edge, mid, core, guard, back
         data = bytearray(opd.find_ci(weapons, base.prefix[0x11A:0x11A + old].decode()).read_bytes())
         row = b"".join(bytes((b >> 3, g >> 3, r >> 3, 0)) for r, g, b in pal)
         for i in [*range(8), *range(240, 248)]:
