@@ -155,6 +155,10 @@ constexpr const char* kCharNames[kCharCount + 1] = {
     "Sorin Valcrest",   // 12
 };
 
+// The roster the game built at boot: a vector of 808-byte records, sorted by ID.
+constexpr uint32_t kRosterPtrAddr = 0x8291D968u;
+constexpr uint32_t kRosterStride = 808u;
+
 constexpr const char* kSlotLabels[15] = {
     "Weapon 1 (R)", "Weapon 2 (L)", "Head",       "Body",        "Legs",
     "Back",         "Accessory 1",  "Accessory 2","Skill 1 (B)", "Skill 2 (Up+B)",
@@ -396,6 +400,23 @@ int ReadActiveCharId() {
   if (!p) return 0;
   const int cid = static_cast<int>(*p);
   return (cid >= 1 && cid <= kCharCount) ? cid : 0;
+}
+
+// Characters to list in the F6 menus: the last one (Sorin) only when this install has him.
+int ListedCharCount() {
+  auto* mem = REX_KERNEL_MEMORY();
+  if (!mem) return kCharCount - 1;
+  auto rd = [&](uint32_t addr) {
+    return rex::memory::load_and_swap<uint32_t>(mem->TranslateVirtual<const uint8_t*>(addr));
+  };
+  const uint32_t mgr = rd(kRosterPtrAddr);
+  if (!mgr) return kCharCount - 1;
+  const uint32_t begin = rd(mgr + 4u), end = rd(mgr + 8u);
+  if (!begin || end <= begin || (end - begin) / kRosterStride > 32u) return kCharCount - 1;
+  for (uint32_t rec = begin; rec + kRosterStride <= end; rec += kRosterStride) {
+    if (rd(rec) == static_cast<uint32_t>(kCharCount)) return kCharCount;
+  }
+  return kCharCount - 1;
 }
 
 int ReadCharColorSlot(int char_id) {
@@ -4803,7 +4824,7 @@ void LootTab::Draw() {
       if (ImGui::Selectable("Me (the character I'm playing)", E().loot_viewer_char == 0)) {
         E().loot_viewer_char = 0;
       }
-      for (int c = 1; c <= kCharCount; ++c) {
+      for (int c = 1, n = ListedCharCount(); c <= n; ++c) {
         if (ImGui::Selectable(kCharNames[c], E().loot_viewer_char == c)) E().loot_viewer_char = c;
       }
       ImGui::EndCombo();
@@ -4990,7 +5011,7 @@ void BuildsTab::Draw() {
 
     ImGui::SetNextItemWidth(190.0f);
     if (ImGui::BeginCombo("Character##lo_char", kCharNames[E().loadout_ui_char])) {
-      for (int c = 1; c <= kCharCount; ++c) {
+      for (int c = 1, n = ListedCharCount(); c <= n; ++c) {
         const bool sel = (c == E().loadout_ui_char);
         std::string lbl = kCharNames[c];
         if (c == live_cid) lbl += " (Active)";
@@ -5171,7 +5192,7 @@ void BuildsTab::Draw() {
       bool dirty = false;
       ImGui::SetNextItemWidth(190.0f);
       if (ImGui::BeginCombo("Character##pal_char", kCharNames[E().palette_ui_char])) {
-        for (int c = 1; c <= kCharCount; ++c) {
+        for (int c = 1, n = ListedCharCount(); c <= n; ++c) {
           const bool sel = (c == E().palette_ui_char);
           std::string lbl = kCharNames[c];
           if (c == live_cid) lbl += " (Active)";
@@ -6225,13 +6246,7 @@ void MaybeStartImageDump() {
 
 // ---- Dev test driver entry points (testbot.cpp) --------------------------------
 
-// Dev probe (bot test "palette_scan"): where else does guest memory hold a character's outfit
-// palettes? Looks for entries 1..8 of slots 0 and 4 in the file's own form and in the usual
-// converted forms (8-bit channels in 4 orders and 3 expansions, 15-bit words BE/LE).
-// The roster the game built at boot: a vector of 808-byte records, sorted by ID.
-constexpr uint32_t kRosterPtrAddr = 0x8291D968u;
-constexpr uint32_t kRosterStride = 808u;
-
+// Dev (bot test "roster"): log the roster; select_id > 0 also picks that character.
 void TestRoster(int select_id) {
   auto* mem = REX_KERNEL_MEMORY();
   if (!mem) return;
@@ -6271,6 +6286,9 @@ void TestRoster(int select_id) {
   REXLOG_INFO("[test] roster: selected character {} (entry {})", select_id, index);
 }
 
+// Dev probe (bot test "palette_scan"): where else does guest memory hold a character's outfit
+// palettes? Looks for entries 1..8 of slots 0 and 4 in the file's own form and in the usual
+// converted forms (8-bit channels in 4 orders and 3 expansions, 15-bit words BE/LE).
 void TestPaletteScan(int char_id) {
 #if defined(_WIN32)
   if (char_id < 1 || char_id > kCharCount) return;
