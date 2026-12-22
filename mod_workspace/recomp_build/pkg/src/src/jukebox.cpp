@@ -4111,6 +4111,17 @@ void SetMusicSourceLocked(State& s, int src, bool show_toast) {
   if (show_toast) {
     harmony::notice::Post(std::string("Jukebox: playing from ") + kMusicSourceLabels[src], 2.5);
   }
+  // Music starts at once: a song that already belongs to the new source keeps playing (or
+  // resumes if paused); anything else (game music, the other list) gives way to the source's
+  // first song (a random one with Shuffle).
+  const bool on_custom = s.active_source == ActiveSource::kCustomFile && s.ma_sound_loaded;
+  const bool on_hod = s.active_source == ActiveSource::kBuiltinTrack;
+  const bool fits = (on_custom && src != kSrcBuiltin) || (on_hod && src != kSrcCustom);
+  if (fits) {
+    if (on_custom && s.custom_paused) SetCustomPausedLocked(s, false);
+    return;
+  }
+  StepTrackLocked(s, +1, show_toast);
 }
 
 // The three source buttons (lit = chosen).
@@ -4126,10 +4137,8 @@ bool DrawMusicSourceButtonsLocked(State& s, const char* id_suffix, bool compact)
     }
     const std::string lbl = std::string(kMusicSourceLabels[i]) + "##src" + std::to_string(i) + id_suffix;
     if (compact ? ImGui::SmallButton(lbl.c_str()) : ImGui::Button(lbl.c_str())) {
-      if (!on) {
-        SetMusicSourceLocked(s, i, /*show_toast=*/false);
-        clicked = true;
-      }
+      SetMusicSourceLocked(s, i, /*show_toast=*/false);
+      clicked = true;
     }
     if (on) ImGui::PopStyleColor(2);
     if (ImGui::IsItemHovered()) {
@@ -4659,7 +4668,7 @@ void DrawMiniPlayer(ImGuiIO& io) {
           ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.24f, 0.65f, 0.36f, 0.95f));
         }
         const std::string lbl = std::string(kMusicSourceLabels[i]) + "##mini_src" + std::to_string(i);
-        if (ImGui::SmallButton(lbl.c_str()) && !on_src) {
+        if (ImGui::SmallButton(lbl.c_str())) {
           action = MiniAction::kSource;
           action_value = static_cast<float>(i);
         }

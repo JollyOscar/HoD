@@ -2547,9 +2547,10 @@ def jukebox_sync_steps(i: int, role: str, args: argparse.Namespace) -> list[dict
     steps += host_does("next")
     steps += point("next", 9000)
     if not getattr(args, "jb_shuffle", False):
-        # Source buttons: HoD + DLC (built-in songs move on after builtin_song_sec = 8 s here),
-        # Both (Prev from the first HoD song goes back to the last custom song), Custom again.
-        steps += host_does("source", 1) + [{"do": "wait", "ms": 500}] * host + host_does("next")
+        # Source buttons: HoD + DLC starts a HoD song at once (built-in songs move on after
+        # builtin_song_sec = 8 s here); Both keeps that HoD song (Prev from the first HoD song
+        # goes back to the last custom song); Custom keeps the custom song, Next wraps.
+        steps += host_does("source", 1)  # pressing a source starts its music at once
         steps += point("src_hod", 3000)
         steps += point("hod_auto", 9000)
         steps += host_does("source", 2) + [{"do": "wait", "ms": 500}] * host + host_does("prev") + host_does("prev")
@@ -2681,7 +2682,7 @@ def jukebox_sync_check(logs: dict[str, str], args: argparse.Namespace) -> list[t
         hs = st[host]
         res.append((hs.get("src_hod", {}).get("src") == "builtin" and hs.get("src_hod", {}).get("music_src") == "1",
                     f"{host} src_hod: src={hs.get('src_hod', {}).get('src')} title={title(host, 'src_hod')} "
-                    f"(HoD + DLC source, Next plays a HoD song)"))
+                    f"(pressing HoD + DLC started a HoD song)"))
         res.append((hs.get("hod_auto", {}).get("src") == "builtin" and title(host, "hod_auto") != title(host, "src_hod"),
                     f"{host} hod_auto: {title(host, 'src_hod')} -> {title(host, 'hod_auto')} "
                     f"(the HoD song moved on by itself after 8 s)"))
