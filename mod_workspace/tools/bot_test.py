@@ -816,6 +816,12 @@ def items_after_presses(text: str) -> list[list[str]]:
     return out
 
 
+def items_each(kind: str, bots: int) -> int:
+    """Items each bot receives when every bot opens the chest in time: one per opener, except blue
+    chests (Water of Life in co-op), which are never duped: one for each player who opened it."""
+    return 1 if kind == "blue" else bots
+
+
 def chest_dupe_check(logs: dict[str, str], args: argparse.Namespace) -> list[tuple[bool, str]]:
     results = []
     window = args.dupe_window_ms
@@ -1057,10 +1063,11 @@ def hard_plus_check(logs: dict[str, str], args: argparse.Namespace) -> list[tupl
         grants = items_after_presses(text)
         for k, what in enumerate(("blue", "purple")):
             got = grants[k] if k < len(grants) else []
-            ok = len(got) == args.bots and (what != "blue" or all("Water of Life" in g for g in got))
+            want = items_each(what, args.bots)
+            ok = len(got) == want and (what != "blue" or all("Water of Life" in g for g in got))
             results.append((ok, f"{name}: {what} chest: {len(got)} item(s) received [{', '.join(got)}]; "
-                                f"want {args.bots}" + (" Water of Life (co-op blue chest rule)"
-                                                       if what == "blue" else "")))
+                                f"want {want}" + (" Water of Life (co-op blue chest rule)"
+                                                  if what == "blue" else "")))
     return results
 
 
@@ -1149,9 +1156,10 @@ def chest_colours_check(logs: dict[str, str], args: argparse.Namespace) -> list[
                     wrong.append(g)
             want = ("Water of Life" if kind == "blue" else
                     f"from the game's own brown chest list ({len(listed)} entries)")
-            ok = len(got) == args.bots and not wrong
+            count = items_each(kind, args.bots)
+            ok = len(got) == count and not wrong
             results.append((ok, f"{name}: {kind} chest {index}: {len(got)} item(s) [{', '.join(got)}]; "
-                                f"want {args.bots}, all {want}"
+                                f"want {count}, all {want}"
                                 + (f"; WRONG {wrong}" if wrong else "")))
         for kind in ("blue", "brown"):
             results.append((reached[kind] >= 2, f"{name}: {reached[kind]} {kind} chest(s) reached; want 2+"))
@@ -1217,9 +1225,10 @@ def rando_check(logs: dict[str, str], args: argparse.Namespace) -> list[tuple[bo
                         wrong.append(g)
                     elif gk not in listed:
                         moved.append(f"{name}: {g}")
-            ok = len(got) == args.bots and not wrong
+            count = items_each(kind, args.bots)
+            ok = len(got) == count and not wrong
             results.append((ok, f"{name}: {kind} chest {index}: {len(got)} item(s) [{', '.join(got)}]; "
-                                f"want {args.bots}"
+                                f"want {count}"
                                 + (f"; WRONG (not the seed's swap of a rolled entry) {wrong}"
                                    if wrong else "")))
         for kind in ("blue", "brown"):

@@ -53,12 +53,8 @@ struct ModSettings {
 
   // Combat & Mobility QoL (Host-synced)
   int bonus_mp_regen = 0;                // 0..5 virtual MP regen tiers (default +0 = vanilla)
-  int bonus_move_speed = 0;              // 0..35% move speed bonus, capped at 85 total (default +0%)
   bool charlotte_dive_kick = true;       // Always on since v3.0.11 (kept for the wire format)
   bool yoko_dive_kick = true;            // Always on since v3.0.11 (kept for the wire format)
-  int underdog_speed = 0;                // v3: 0..30% extra move speed for Yoko, Simon & Getsu Fuma (default off)
-  bool shanoa_glyph_fluidity = false;    // v3: Shanoa +2 MP recovery & -35% glyph MP cost (default off)
-  bool jonathan_mastery_boost = false;   // v3: Jonathan extra 2x subweapon mastery XP boost (default off)
   bool infinite_mana = false;            // Host-synced Infinite MP for all 11 characters (default OFF)
   bool god_mode = false;                 // Host-synced Invincibility + status/crush immunity (default OFF)
 
@@ -66,7 +62,6 @@ struct ModSettings {
   int skeleton_revive_mode = 1;          // 0=Off (Vanilla), 1=Kill X Enemies, 2=Auto Timer, 3=Kill X or Timer
   int skeleton_revive_kills = 5;         // 1..20 kills as Skeleton to self-revive (default 5)
   int skeleton_revive_seconds = 45;      // 10..180 seconds auto-revive timer (default 45s)
-  int bonus_water_of_life = 0;           // 0..3 extra Water of Life charges per stage (default 0)
 
   // Tech & Glitch Consistency (Host-synced)
   int chest_dupe_mode = 1;               // 0=Off (Vanilla), 1=Dupe, 2=(old Generous 1000ms, read as 1), 3=(old Always Share, read as 0)
@@ -105,8 +100,8 @@ const char* ModVersion();
 HardTier LocalTier();
 ModSettings LocalSettings();
 // Wire payload for netplay::lobby ('TIER' property, v10: [21] pity, [22] randomizer mode, [23..26] seed BE).
-// v6 adds flag 0x20 (Yoko Dive Kick) and byte [15] (Underdog Kit speed %); older
-// clients ignore the extra byte/flag, newer clients treat a v5 host as both OFF.
+// v6 adds flag 0x20 (Yoko Dive Kick). Bytes [11], [15], [19] and flags 0x40 / 0x80 carried options
+// removed in v3.2.2 (move speed, Underdog Kit, bonus Water of Life): sent as 0, ignored on receive.
 std::vector<uint8_t> EncodeLocalModSettings();
 
 // Effective settings actually used in-game (Host override in co-op, otherwise local).
@@ -147,22 +142,12 @@ void SetSomaSoulBonus(int stacks);
 
 int BonusMpRegen();
 void SetBonusMpRegen(int tiers);
-int BonusMoveSpeed();
-void SetBonusMoveSpeed(int speed_pct);
-int UnderdogSpeed();
-void SetUnderdogSpeed(int speed_pct);
-bool ShanoaGlyphFluidity();
-void SetShanoaGlyphFluidity(bool enabled);
-bool JonathanMasteryBoost();
-void SetJonathanMasteryBoost(bool enabled);
 int SkeletonReviveMode();
 void SetSkeletonReviveMode(int mode);
 int SkeletonReviveKills();
 void SetSkeletonReviveKills(int kills);
 int SkeletonReviveSeconds();
 void SetSkeletonReviveSeconds(int seconds);
-int BonusWaterOfLife();
-void SetBonusWaterOfLife(int charges);
 bool InfiniteMana();
 void SetInfiniteMana(bool enabled);
 bool GodMode();
@@ -200,16 +185,11 @@ int EffectiveShanoaAbsorbMultiplier();
 bool EffectiveShanoaAbsorbGuaranteed();
 int EffectiveSomaSoulBonus();
 int EffectiveBonusMpRegen();
-int EffectiveBonusMoveSpeed();
 bool EffectiveCharlotteDiveKick();
 bool EffectiveYokoDiveKick();
-int EffectiveUnderdogSpeed();
-bool EffectiveShanoaGlyphFluidity();
-bool EffectiveJonathanMasteryBoost();
 int EffectiveSkeletonReviveMode();
 int EffectiveSkeletonReviveKills();
 int EffectiveSkeletonReviveSeconds();
-int EffectiveBonusWaterOfLife();
 bool EffectiveInfiniteMana();
 bool EffectiveGodMode();
 int EffectiveChestDupeMode();

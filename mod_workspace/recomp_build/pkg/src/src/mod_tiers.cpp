@@ -174,12 +174,8 @@ struct State {
 
   // Combat & Mobility QoL (Host-synced)
   int bonus_mp_regen = 0;                // 0..5 virtual MP regen tiers (+1 = 1 Sage Ring)
-  int bonus_move_speed = 0;              // 0..35% move speed bonus (capped at 85 total)
   bool charlotte_dive_kick = true;       // Always on since v3.0.11 (kept for the wire format)
   bool yoko_dive_kick = true;            // Always on since v3.0.11 (kept for the wire format)
-  int underdog_speed = 0;                // v3: 0..30% extra move speed for Yoko, Simon & Getsu Fuma
-  bool shanoa_glyph_fluidity = false;    // v3: Shanoa +2 MP recovery & -35% glyph MP cost
-  bool jonathan_mastery_boost = false;   // v3: Jonathan extra 2x subweapon mastery XP boost
   bool infinite_mana = false;            // Infinite MP for all 11 characters (default OFF)
   bool god_mode = false;                 // Invincibility + status/crush immunity (default OFF)
 
@@ -187,7 +183,6 @@ struct State {
   int skeleton_revive_mode = 1;          // 0=Off, 1=Kill X, 2=Timer, 3=Kill X or Timer
   int skeleton_revive_kills = 5;         // 1..20 kills
   int skeleton_revive_seconds = 45;      // 10..180 seconds
-  int bonus_water_of_life = 0;           // 0..3 extra Water of Life charges per stage
 
   // Tech & Glitch Consistency (Host-synced)
   int chest_dupe_mode = 1;               // 0=Off, 1=Dupe; old 2 (Generous) reads as 1, old 3 (Always Share) as 0
@@ -284,16 +279,11 @@ void SaveProgressLocked(const State& s) {
   out << "shanoa_absorb_guaranteed = " << (s.shanoa_absorb_guaranteed ? "true" : "false") << "\n";
   out << "soma_soul_bonus = " << s.soma_soul_bonus << "\n";
   out << "bonus_mp_regen = " << s.bonus_mp_regen << "\n";
-  out << "bonus_move_speed = " << s.bonus_move_speed << "\n";
   out << "charlotte_dive_kick = " << (s.charlotte_dive_kick ? "true" : "false") << "\n";
   out << "yoko_dive_kick = " << (s.yoko_dive_kick ? "true" : "false") << "\n";
-  out << "underdog_speed = " << s.underdog_speed << "\n";
-  out << "shanoa_glyph_fluidity = " << (s.shanoa_glyph_fluidity ? "true" : "false") << "\n";
-  out << "jonathan_mastery_boost = " << (s.jonathan_mastery_boost ? "true" : "false") << "\n";
   out << "skeleton_revive_mode = " << s.skeleton_revive_mode << "\n";
   out << "skeleton_revive_kills = " << s.skeleton_revive_kills << "\n";
   out << "skeleton_revive_seconds = " << s.skeleton_revive_seconds << "\n";
-  out << "bonus_water_of_life = " << s.bonus_water_of_life << "\n";
   out << "infinite_mana = " << (s.infinite_mana ? "true" : "false") << "\n";
   out << "god_mode = " << (s.god_mode ? "true" : "false") << "\n";
   out << "chest_dupe_mode = " << s.chest_dupe_mode << "\n";
@@ -360,21 +350,9 @@ void LoadProgressLocked(State& s) {
     if (auto v = tbl["bonus_mp_regen"].value<int64_t>()) {
       s.bonus_mp_regen = static_cast<int>(std::clamp<int64_t>(*v, 0, 5));
     }
-    if (auto v = tbl["bonus_move_speed"].value<int64_t>()) {
-      s.bonus_move_speed = static_cast<int>(std::clamp<int64_t>(*v, 0, 35));
-    }
     // v3.0.11: Charlotte and Yoko dive kicks are always on; older settings files may say false.
     s.charlotte_dive_kick = true;
     s.yoko_dive_kick = true;
-    if (auto v = tbl["underdog_speed"].value<int64_t>()) {
-      s.underdog_speed = static_cast<int>(std::clamp<int64_t>(*v, 0, 30));
-    }
-    if (auto v = tbl["shanoa_glyph_fluidity"].value<bool>()) {
-      s.shanoa_glyph_fluidity = *v;
-    }
-    if (auto v = tbl["jonathan_mastery_boost"].value<bool>()) {
-      s.jonathan_mastery_boost = *v;
-    }
     if (auto v = tbl["skeleton_revive_mode"].value<int64_t>()) {
       s.skeleton_revive_mode = static_cast<int>(std::clamp<int64_t>(*v, 0, 3));
     }
@@ -383,9 +361,6 @@ void LoadProgressLocked(State& s) {
     }
     if (auto v = tbl["skeleton_revive_seconds"].value<int64_t>()) {
       s.skeleton_revive_seconds = static_cast<int>(std::clamp<int64_t>(*v, 10, 180));
-    }
-    if (auto v = tbl["bonus_water_of_life"].value<int64_t>()) {
-      s.bonus_water_of_life = static_cast<int>(std::clamp<int64_t>(*v, 0, 3));
     }
     if (auto v = tbl["infinite_mana"].value<bool>()) {
       s.infinite_mana = *v;
@@ -428,19 +403,15 @@ void LoadProgressLocked(State& s) {
       s.last_seen_mod_version = *v;
     }
     // v3.0.10: character stats stay vanilla. Settings files written before then carry the old
-    // stat-changing defaults (MP regen, Underdog speed, Shanoa/Jonathan perks, 7x mastery XP):
+    // stat-changing defaults (MP regen, 7x mastery XP):
     // put them back to the vanilla-stat defaults once, and keep whatever the host sets afterwards.
     const int64_t rev = tbl["stat_defaults_rev"].value<int64_t>().value_or(0);
     if (rev < kStatDefaultsRev) {
       s.mastery_exp_mult = 5;
       s.bonus_mp_regen = 0;
-      s.bonus_move_speed = 0;
-      s.underdog_speed = 0;
-      s.shanoa_glyph_fluidity = false;
-      s.jonathan_mastery_boost = false;
       s.stat_defaults_migrated = true;
       REXLOG_INFO("[mod] Settings from an older version: stat options reset to vanilla "
-                  "(no bonus MP regen/speed, no Shanoa/Jonathan perks, 5x mastery XP)");
+                  "(no bonus MP regen, 5x mastery XP)");
     }
   } catch (const toml::parse_error& err) {
     REXLOG_WARN("[mod] failed to parse {}: {}", s.progress_path.string(), err.description());
@@ -1076,7 +1047,7 @@ void LogStatus() {
   std::lock_guard lock(S().mutex);
   REXLOG_INFO(
       "[mod] 4-Tier Expansion v{} active (root={}, tier={}, Hard+={}, Legend={}, FreePlay={}, "
-      "XP={}x, Gold={}x, LCK=+{}, Cha={}+{}, Sha={}, Soma=+{}, MP=+{}, Spd=+{}%, ChaDive={}, "
+      "XP={}x, Gold={}x, LCK=+{}, Cha={}+{}, Sha={}, Soma=+{}, MP=+{}, ChaDive={}, "
       "InfMP={}, God={}, Dupe={}, BossSync={}, TechFPS={}, HUD={})",
       kCurrentModVersion, PathToUtf8Safe(S().user_data_root), TierName(S().selected_tier),
       S().hard_ch6_cleared ? "unlocked" : "locked",
@@ -1085,7 +1056,7 @@ void LogStatus() {
       S().charlotte_absorb_guaranteed ? "100%" : (std::to_string(S().charlotte_absorb_mult) + "x"),
       S().charlotte_absorb_copies,
       S().shanoa_absorb_guaranteed ? "100%" : (std::to_string(S().shanoa_absorb_mult) + "x"),
-      S().soma_soul_bonus, S().bonus_mp_regen, S().bonus_move_speed,
+      S().soma_soul_bonus, S().bonus_mp_regen,
       S().charlotte_dive_kick ? "on" : "off", S().infinite_mana ? "on" : "off",
       S().god_mode ? "on" : "off", S().chest_dupe_mode, S().boss_chest_sync_mode,
       S().tech_fps_mode, S().show_tier_hud ? "on" : "off");
@@ -1125,18 +1096,13 @@ ModSettings LocalSettingsLocked(const State& s) {
   out.shanoa_absorb_guaranteed = s.shanoa_absorb_guaranteed;
   out.soma_soul_bonus = s.soma_soul_bonus;
   out.bonus_mp_regen = s.bonus_mp_regen;
-  out.bonus_move_speed = s.bonus_move_speed;
   out.charlotte_dive_kick = s.charlotte_dive_kick;
   out.yoko_dive_kick = s.yoko_dive_kick;
-  out.underdog_speed = s.underdog_speed;
-  out.shanoa_glyph_fluidity = s.shanoa_glyph_fluidity;
-  out.jonathan_mastery_boost = s.jonathan_mastery_boost;
   out.infinite_mana = s.infinite_mana;
   out.god_mode = s.god_mode;
   out.skeleton_revive_mode = s.skeleton_revive_mode;
   out.skeleton_revive_kills = s.skeleton_revive_kills;
   out.skeleton_revive_seconds = s.skeleton_revive_seconds;
-  out.bonus_water_of_life = s.bonus_water_of_life;
   out.chest_dupe_mode = s.chest_dupe_mode;
   out.chest_dupe_window_ms = s.chest_dupe_window_ms;
   out.boss_chest_sync_mode = s.boss_chest_sync_mode;
@@ -1158,15 +1124,11 @@ bool SettingsEqual(const ModSettings& a, const ModSettings& b) {
          a.shanoa_absorb_mult == b.shanoa_absorb_mult &&
          a.shanoa_absorb_guaranteed == b.shanoa_absorb_guaranteed &&
          a.soma_soul_bonus == b.soma_soul_bonus && a.bonus_mp_regen == b.bonus_mp_regen &&
-         a.bonus_move_speed == b.bonus_move_speed &&
          a.charlotte_dive_kick == b.charlotte_dive_kick &&
-         a.yoko_dive_kick == b.yoko_dive_kick && a.underdog_speed == b.underdog_speed &&
-         a.shanoa_glyph_fluidity == b.shanoa_glyph_fluidity &&
-         a.jonathan_mastery_boost == b.jonathan_mastery_boost &&
+         a.yoko_dive_kick == b.yoko_dive_kick &&
          a.skeleton_revive_mode == b.skeleton_revive_mode &&
          a.skeleton_revive_kills == b.skeleton_revive_kills &&
          a.skeleton_revive_seconds == b.skeleton_revive_seconds &&
-         a.bonus_water_of_life == b.bonus_water_of_life &&
          a.infinite_mana == b.infinite_mana && a.god_mode == b.god_mode &&
          a.chest_dupe_mode == b.chest_dupe_mode &&
          a.chest_dupe_window_ms == b.chest_dupe_window_ms &&
@@ -1217,7 +1179,6 @@ std::string FormatQolSummary(const ModSettings& ms) {
   std::string out = "XP " + std::to_string(ms.mastery_exp_mult) + "x";
   if (ms.gold_mult > 1) out += " | Gold " + std::to_string(ms.gold_mult) + "x";
   if (ms.bonus_mp_regen > 0) out += " | MP +" + std::to_string(ms.bonus_mp_regen);
-  if (ms.bonus_move_speed > 0) out += " | Spd +" + std::to_string(ms.bonus_move_speed) + "%";
   if (ms.bonus_luck > 0) out += " | LCK +" + std::to_string(ms.bonus_luck);
   out += " | Cha ";
   out += ms.charlotte_absorb_guaranteed ? "100%" : (std::to_string(ms.charlotte_absorb_mult) + "x");
@@ -1251,15 +1212,6 @@ std::string FormatQolSummary(const ModSettings& ms) {
   } else if (ms.tech_fps_mode == 1) {
     out += " | 60HzTech";
   }
-  if (ms.underdog_speed > 0) {
-    out += " | Underdog +" + std::to_string(ms.underdog_speed) + "%";
-  }
-  if (ms.shanoa_glyph_fluidity) {
-    out += " | ShaFluid";
-  }
-  if (ms.jonathan_mastery_boost) {
-    out += " | Jon2x";
-  }
   if (ms.skeleton_revive_mode == 1) {
     out += " | SklRev(" + std::to_string(ms.skeleton_revive_kills) + "k)";
   } else if (ms.skeleton_revive_mode == 2) {
@@ -1267,9 +1219,6 @@ std::string FormatQolSummary(const ModSettings& ms) {
   } else if (ms.skeleton_revive_mode == 3) {
     out += " | SklRev(" + std::to_string(ms.skeleton_revive_kills) + "k/" +
            std::to_string(ms.skeleton_revive_seconds) + "s)";
-  }
-  if (ms.bonus_water_of_life > 0) {
-    out += " | WoL+" + std::to_string(ms.bonus_water_of_life);
   }
   if (ms.infinite_mana) {
     out += " | InfMP";
@@ -1309,8 +1258,7 @@ std::vector<uint8_t> EncodeLocalModSettings() {
   if (ms.infinite_mana) flags |= 0x08u;
   if (ms.god_mode) flags |= 0x10u;
   if (ms.yoko_dive_kick) flags |= 0x20u;
-  if (ms.shanoa_glyph_fluidity) flags |= 0x40u;
-  if (ms.jonathan_mastery_boost) flags |= 0x80u;
+  // 0x40 / 0x80 (Shanoa Glyph Fluidity, Jonathan mastery boost) were removed in v3.2.2: always 0.
   return {
       static_cast<uint8_t>(ms.tier),
       12u,  // wire version 12: v11 ([27] chest dupe window / 10 ms) + [28] party boss scaling
@@ -1323,15 +1271,15 @@ std::vector<uint8_t> EncodeLocalModSettings() {
       static_cast<uint8_t>(std::clamp(ms.bonus_luck, 0, 50)),
       static_cast<uint8_t>(std::clamp(ms.gold_mult, 1, 10)),
       static_cast<uint8_t>(std::clamp(ms.bonus_mp_regen, 0, 5)),
-      static_cast<uint8_t>(std::clamp(ms.bonus_move_speed, 0, 35)),
+      0u,  // [11] was Bonus Move Speed (removed in v3.2.2)
       static_cast<uint8_t>(std::clamp(ms.chest_dupe_mode, 0, 3)),
       static_cast<uint8_t>(std::clamp(ms.tech_fps_mode, 0, 2)),
       static_cast<uint8_t>(std::clamp(ms.boss_chest_sync_mode, 0, 2)),
-      static_cast<uint8_t>(std::clamp(ms.underdog_speed, 0, 30)),
+      0u,  // [15] was Underdog Speed (removed in v3.2.2)
       static_cast<uint8_t>(std::clamp(ms.skeleton_revive_mode, 0, 3)),
       static_cast<uint8_t>(std::clamp(ms.skeleton_revive_kills, 1, 20)),
       static_cast<uint8_t>(std::clamp(ms.skeleton_revive_seconds, 10, 180)),
-      static_cast<uint8_t>(std::clamp(ms.bonus_water_of_life, 0, 3)),
+      0u,  // [19] was Bonus Water of Life (removed in v3.2.2)
       static_cast<uint8_t>(ms.free_play ? 1u : 0u),
       static_cast<uint8_t>(std::clamp(ms.pity_mode, 0, harmony::pity::kModeCount - 1)),
       static_cast<uint8_t>(std::clamp(ms.rando_mode, 0, 2)),
@@ -1361,7 +1309,6 @@ bool DecodeModSettings(const std::vector<uint8_t>& payload, ModSettings* out) {
     ms.bonus_luck = std::clamp<int>(payload[8], 0, 50);
     ms.gold_mult = std::clamp<int>(payload[9], 1, 10);
     ms.bonus_mp_regen = std::clamp<int>(payload[10], 0, 5);
-    ms.bonus_move_speed = std::clamp<int>(payload[11], 0, 35);
   }
   if (payload.size() >= 14 && payload[1] >= 4u) {
     ms.charlotte_dive_kick = (payload[5] & 0x04u) != 0;
@@ -1376,24 +1323,16 @@ bool DecodeModSettings(const std::vector<uint8_t>& payload, ModSettings* out) {
   }
   // v6/v7 fields: pre-v3 hosts stay vanilla on v3-only rules.
   ms.yoko_dive_kick = false;
-  ms.underdog_speed = 0;
-  ms.shanoa_glyph_fluidity = false;
-  ms.jonathan_mastery_boost = false;
   ms.skeleton_revive_mode = 0;
   ms.skeleton_revive_kills = 5;
   ms.skeleton_revive_seconds = 45;
-  ms.bonus_water_of_life = 0;
   if (payload.size() >= 16 && payload[1] >= 6u) {
     ms.yoko_dive_kick = (payload[5] & 0x20u) != 0;
-    ms.underdog_speed = std::clamp<int>(payload[15], 0, 30);
   }
   if (payload.size() >= 20 && payload[1] >= 7u) {
-    ms.shanoa_glyph_fluidity = (payload[5] & 0x40u) != 0;
-    ms.jonathan_mastery_boost = (payload[5] & 0x80u) != 0;
     ms.skeleton_revive_mode = std::clamp<int>(payload[16], 0, 3);
     ms.skeleton_revive_kills = std::clamp<int>(payload[17], 1, 20);
     ms.skeleton_revive_seconds = std::clamp<int>(payload[18], 10, 180);
-    ms.bonus_water_of_life = std::clamp<int>(payload[19], 0, 3);
   }
   ms.free_play = false;
   if (payload.size() >= 21 && payload[1] >= 8u) {
@@ -1653,68 +1592,6 @@ void SetBonusMpRegen(int tiers) {
   REXLOG_INFO("[mod] Global Bonus MP Recovery set to +{} tier(s)", clamped);
 }
 
-int BonusMoveSpeed() {
-  std::lock_guard lock(S().mutex);
-  return S().bonus_move_speed;
-}
-
-void SetBonusMoveSpeed(int speed_pct) {
-  const int clamped = std::clamp(speed_pct, 0, 35);
-  {
-    std::lock_guard lock(S().mutex);
-    if (S().bonus_move_speed == clamped) return;
-    S().bonus_move_speed = clamped;
-    SaveProgressLocked(S());
-  }
-  REXLOG_INFO("[mod] Global Bonus Move Speed set to +{}%", clamped);
-}
-
-int UnderdogSpeed() {
-  std::lock_guard lock(S().mutex);
-  return S().underdog_speed;
-}
-
-void SetUnderdogSpeed(int speed_pct) {
-  const int clamped = std::clamp(speed_pct, 0, 30);
-  {
-    std::lock_guard lock(S().mutex);
-    if (S().underdog_speed == clamped) return;
-    S().underdog_speed = clamped;
-    SaveProgressLocked(S());
-  }
-  REXLOG_INFO("[mod] Underdog Kit move speed (Yoko/Simon/Fuma) set to +{}%", clamped);
-}
-
-bool ShanoaGlyphFluidity() {
-  std::lock_guard lock(S().mutex);
-  return S().shanoa_glyph_fluidity;
-}
-
-void SetShanoaGlyphFluidity(bool enabled) {
-  {
-    std::lock_guard lock(S().mutex);
-    if (S().shanoa_glyph_fluidity == enabled) return;
-    S().shanoa_glyph_fluidity = enabled;
-    SaveProgressLocked(S());
-  }
-  REXLOG_INFO("[mod] Shanoa Glyph Fluidity set to {}", enabled ? "ON" : "OFF");
-}
-
-bool JonathanMasteryBoost() {
-  std::lock_guard lock(S().mutex);
-  return S().jonathan_mastery_boost;
-}
-
-void SetJonathanMasteryBoost(bool enabled) {
-  {
-    std::lock_guard lock(S().mutex);
-    if (S().jonathan_mastery_boost == enabled) return;
-    S().jonathan_mastery_boost = enabled;
-    SaveProgressLocked(S());
-  }
-  REXLOG_INFO("[mod] Jonathan 2x Subweapon Mastery Boost set to {}", enabled ? "ON" : "OFF");
-}
-
 int SkeletonReviveMode() {
   std::lock_guard lock(S().mutex);
   return S().skeleton_revive_mode;
@@ -1762,22 +1639,6 @@ void SetSkeletonReviveSeconds(int seconds) {
     SaveProgressLocked(S());
   }
   REXLOG_INFO("[mod] Skeleton Auto-Revive timer set to {}s", clamped);
-}
-
-int BonusWaterOfLife() {
-  std::lock_guard lock(S().mutex);
-  return S().bonus_water_of_life;
-}
-
-void SetBonusWaterOfLife(int charges) {
-  const int clamped = std::clamp(charges, 0, 3);
-  {
-    std::lock_guard lock(S().mutex);
-    if (S().bonus_water_of_life == clamped) return;
-    S().bonus_water_of_life = clamped;
-    SaveProgressLocked(S());
-  }
-  REXLOG_INFO("[mod] Bonus Water of Life charges set to +{}", clamped);
 }
 
 bool InfiniteMana() {
@@ -1944,16 +1805,11 @@ void ResetQolDefaults() {
     S().shanoa_absorb_guaranteed = false;
     S().soma_soul_bonus = 0;
     S().bonus_mp_regen = 0;
-    S().bonus_move_speed = 0;
     S().charlotte_dive_kick = true;
     S().yoko_dive_kick = true;
-    S().underdog_speed = 0;
-    S().shanoa_glyph_fluidity = false;
-    S().jonathan_mastery_boost = false;
     S().skeleton_revive_mode = 1;
     S().skeleton_revive_kills = 5;
     S().skeleton_revive_seconds = 45;
-    S().bonus_water_of_life = 0;
     S().infinite_mana = false;
     S().god_mode = false;
     S().chest_dupe_mode = 1;
@@ -1966,8 +1822,8 @@ void ResetQolDefaults() {
   }
   REXLOG_INFO(
       "[mod] QoL sliders reset to defaults (XP=5x, Gold=2x, LCK=+0, Cha=5x +1, Sha=2x, "
-      "Soma=+0, MP=+0, Spd=+0%, ChaKick=ON, YokoKick=ON, Underdog=+0%, ShaFluid=OFF, Jon2x=OFF, "
-      "SklRev=Kill 5, WoL=+0, InfMP=OFF, God=OFF, Dupe=500ms, BossSync=Classic, TechFPS=60Hz)");
+      "Soma=+0, MP=+0, ChaKick=ON, YokoKick=ON, "
+      "SklRev=Kill 5, InfMP=OFF, God=OFF, Dupe=500ms, BossSync=Classic, TechFPS=60Hz)");
 }
 
 int EffectiveMasteryExpMultiplier() {
@@ -2051,33 +1907,11 @@ int EffectiveBonusMpRegen() {
   return S().host_override.has_value() ? S().host_override->bonus_mp_regen : S().bonus_mp_regen;
 }
 
-int EffectiveBonusMoveSpeed() {
-  std::lock_guard lock(S().mutex);
-  return S().host_override.has_value() ? S().host_override->bonus_move_speed : S().bonus_move_speed;
-}
-
 // Charlotte and Yoko dive kicks are part of the mod and always on (no toggle since v3.0.11).
 // The lobby payload still carries their flags for wire compatibility; they are ignored.
 bool EffectiveCharlotteDiveKick() { return true; }
 
 bool EffectiveYokoDiveKick() { return true; }
-
-int EffectiveUnderdogSpeed() {
-  std::lock_guard lock(S().mutex);
-  return S().host_override.has_value() ? S().host_override->underdog_speed : S().underdog_speed;
-}
-
-bool EffectiveShanoaGlyphFluidity() {
-  std::lock_guard lock(S().mutex);
-  return S().host_override.has_value() ? S().host_override->shanoa_glyph_fluidity
-                                       : S().shanoa_glyph_fluidity;
-}
-
-bool EffectiveJonathanMasteryBoost() {
-  std::lock_guard lock(S().mutex);
-  return S().host_override.has_value() ? S().host_override->jonathan_mastery_boost
-                                       : S().jonathan_mastery_boost;
-}
 
 int EffectiveSkeletonReviveMode() {
   std::lock_guard lock(S().mutex);
@@ -2095,12 +1929,6 @@ int EffectiveSkeletonReviveSeconds() {
   std::lock_guard lock(S().mutex);
   return S().host_override.has_value() ? S().host_override->skeleton_revive_seconds
                                        : S().skeleton_revive_seconds;
-}
-
-int EffectiveBonusWaterOfLife() {
-  std::lock_guard lock(S().mutex);
-  return S().host_override.has_value() ? S().host_override->bonus_water_of_life
-                                       : S().bonus_water_of_life;
 }
 
 bool EffectiveInfiniteMana() {
@@ -2785,59 +2613,6 @@ void ModTierTab::Draw() {
                           "Default = Off (vanilla). Applies when entering a stage or changing gear (Grimoire).");
       }
 
-      int spd_step = BonusMoveSpeed() / 5;
-      char spd_lbl[24];
-      if (spd_step == 0) {
-        std::snprintf(spd_lbl, sizeof(spd_lbl), "Off (Vanilla)");
-      } else {
-        std::snprintf(spd_lbl, sizeof(spd_lbl), "+%d%%%%", spd_step * 5);
-      }
-      if (ImGui::SliderInt("Bonus Move Speed", &spd_step, 0, 7, spd_lbl)) {
-        SetBonusMoveSpeed(spd_step * 5);
-      }
-      if (ImGui::IsItemHovered()) {
-        ImGui::SetTooltip("Adds bonus walking/running speed (+0%% to +35%%) to ALL 11 characters.\n"
-                          "Stacks with boots up to a smooth +85%% cap (Sonic Boots +1 is +68%%).\n"
-                          "Default = Off. Applies when entering a stage or changing gear (Grimoire).");
-      }
-
-      int ud_step = UnderdogSpeed() / 5;
-      char ud_lbl[32];
-      if (ud_step == 0) {
-        std::snprintf(ud_lbl, sizeof(ud_lbl), "Off (Vanilla)");
-      } else {
-        std::snprintf(ud_lbl, sizeof(ud_lbl), "+%d%%%%", ud_step * 5);
-      }
-      if (ImGui::SliderInt("Underdog Speed (Yoko/Simon/Fuma)", &ud_step, 0, 6, ud_lbl)) {
-        SetUnderdogSpeed(ud_step * 5);
-      }
-      if (ImGui::IsItemHovered()) {
-        ImGui::SetTooltip(
-            "Underdog Kit: extra walk/run speed (+0%% to +30%%) ONLY for Yoko, Simon and Getsu Fuma,\n"
-            "stacking with Bonus Move Speed and boots up to the same +85%% cap.\n"
-            "Host-synced. Applies when entering a stage or changing gear (Grimoire).");
-      }
-
-      bool sha_fluid = ShanoaGlyphFluidity();
-      if (ImGui::Checkbox("Shanoa Glyph Fluidity (+2 MP Regen & -35%% Glyph MP Cost)", &sha_fluid)) {
-        SetShanoaGlyphFluidity(sha_fluid);
-      }
-      if (ImGui::IsItemHovered()) {
-        ImGui::SetTooltip(
-            "Underdog Kit: boosts Shanoa's MP regeneration by +2 tiers and trims glyph MP\n"
-            "drain by 35%% so Ignis/Grando/Fulgur/Luminatio/Acerbatus chain smoothly. Host-synced!");
-      }
-
-      bool jon_boost = JonathanMasteryBoost();
-      if (ImGui::Checkbox("Jonathan Subweapon Mastery Boost (Extra 2x XP)", &jon_boost)) {
-        SetJonathanMasteryBoost(jon_boost);
-      }
-      if (ImGui::IsItemHovered()) {
-        ImGui::SetTooltip(
-            "Underdog Kit: multiplies Jonathan Morris's subweapon mastery XP by an extra 2x\n"
-            "(on top of global Mastery XP) to make leveling his 19+ subweapons fast & fun. Host-synced!");
-      }
-
       bool inf_mp = InfiniteMana();
       if (ImGui::Checkbox("Infinite Mana (All Characters)", &inf_mp)) {
         SetInfiniteMana(inf_mp);
@@ -2892,17 +2667,6 @@ void ModTierTab::Draw() {
         if (ImGui::SliderInt("Auto-Revive Timer", &secs, 10, 180, "%d sec")) {
           SetSkeletonReviveSeconds(secs);
         }
-      }
-
-      int bonus_wol = BonusWaterOfLife();
-      if (ImGui::SliderInt("Bonus Water of Life / Stage", &bonus_wol, 0, 3,
-                           bonus_wol == 0 ? "Off (Vanilla)" : "+%d charge(s)")) {
-        SetBonusWaterOfLife(bonus_wol);
-      }
-      if (ImGui::IsItemHovered()) {
-        ImGui::SetTooltip(
-            "Grants each player extra Water of Life charges per stage (automatically refills\n"
-            "your Water of Life slot up to N times when entering a stage or after reviving an ally).");
       }
 
       ImGui::Unindent(6.0f);
@@ -3098,8 +2862,7 @@ REX_HOOK_RAW(sub_822252D0) {
 
 // sub_8245D008(attacker, skill_type, skill_sub_id) -> AddSubweaponOrSpellMasteryExp
 // Central hit-based mastery XP function for Jonathan, Julius, Richter, Simon, Maria,
-// Yoko, Shanoa, and Getsu Fuma. Scales XP by EffectiveMasteryExpMultiplier() (5x default),
-// plus an extra 2x Underdog Kit boost for Jonathan Morris (char_id == 3, 19+ subweapons).
+// Yoko, Shanoa, and Getsu Fuma. Scales XP by EffectiveMasteryExpMultiplier() (5x default).
 namespace {
 
 // Use-based mastery level (sub_823CA6D8 for categories 5/9/10/11): 0 when the item is not owned,
@@ -3152,15 +2915,6 @@ REX_HOOK_RAW(sub_8245D008) {
   const int before = category != 0u ? ReadUseMasteryLevel(category, sub_id, char_id) : -1;
   int mult = harmony::mod_tiers::EffectiveMasteryExpMultiplier();
   const int32_t skill_type = ctx.r4.s32;
-  if (skill_type == 1 && harmony::mod_tiers::EffectiveJonathanMasteryBoost()) {
-    if (auto* mem = REX_KERNEL_MEMORY()) {
-      if (const auto* cid_p = mem->TranslateVirtual<const uint8_t*>(0x82933588u + 4033u)) {
-        if (*cid_p == 3u) {  // Jonathan Morris
-          mult = std::min(20, mult * 2);
-        }
-      }
-    }
-  }
   if (skill_type != 1 && skill_type != 3 && skill_type != 6 && skill_type != 7) mult = 1;
   AddMasteryExpTimes(ctx, base, std::max(1, mult));
   if (before >= 1) {
@@ -3359,52 +3113,19 @@ REX_HOOK_RAW(sub_823C9C98) {
 // Freshly computed effect_array (stats + 96) from sub_8245AD10 / sub_8245F690:
 //   +4  (float): MP Recovery tier sum (Sage Ring = +1, Chaos Ring = +2, Bishamon = +3)
 //   +28 (float): Move Speed bonus % (Mercury = 20, Winged = 50, Sonic = 60, Sonic+1 = 68)
-// Adds Host-synced Bonus MP Recovery & Bonus Move Speed cleanly for ALL 11 characters.
-// v3 Underdog Kit: Yoko, Simon & Getsu Fuma (r3 = game_player, +2340 = player dll) get an
-// extra EffectiveUnderdogSpeed() % on top, still inside the same smooth +85% cap.
-namespace {
-uint32_t PlayerVtable(rex::memory::Memory* mem, uint32_t game_player);
-bool IsUnderdogVtable(uint32_t vt);
-constexpr uint32_t kShanoaVtableAddr = 0x83242D50u;
-}  // namespace
+// Adds Host-synced Bonus MP Recovery cleanly for ALL 11 characters.
 REX_HOOK_RAW(sub_8245B008) {
   const uint32_t eff_ptr = ctx.r4.u32;
-  if (eff_ptr != 0u) {
-    int bonus_mp = harmony::mod_tiers::EffectiveBonusMpRegen();
-    int bonus_spd = harmony::mod_tiers::EffectiveBonusMoveSpeed();
-    const int underdog = harmony::mod_tiers::EffectiveUnderdogSpeed();
-    const bool sha_fluid = harmony::mod_tiers::EffectiveShanoaGlyphFluidity();
-    if (underdog > 0 || sha_fluid) {
-      const uint32_t vt = PlayerVtable(REX_KERNEL_MEMORY(), ctx.r3.u32);
-      if (underdog > 0 && IsUnderdogVtable(vt)) {
-        bonus_spd += underdog;
-      }
-      if (sha_fluid && vt == kShanoaVtableAddr) {
-        bonus_mp += 2;  // Shanoa Glyph Fluidity: +2 MP recovery tiers
-      }
-    }
-    if (bonus_mp > 0 || bonus_spd > 0) {
-      if (auto* mem = REX_KERNEL_MEMORY()) {
-        if (bonus_mp > 0) {
-          if (auto* p = mem->TranslateVirtual<uint8_t*>(eff_ptr + 4u)) {
-            uint32_t bits = rex::memory::load_and_swap<uint32_t>(p);
-            float cur = 0.0f;
-            std::memcpy(&cur, &bits, sizeof(float));
-            cur += static_cast<float>(bonus_mp);
-            std::memcpy(&bits, &cur, sizeof(float));
-            rex::memory::store_and_swap<uint32_t>(p, bits);
-          }
-        }
-        if (bonus_spd > 0) {
-          if (auto* p = mem->TranslateVirtual<uint8_t*>(eff_ptr + 28u)) {
-            uint32_t bits = rex::memory::load_and_swap<uint32_t>(p);
-            float cur = 0.0f;
-            std::memcpy(&cur, &bits, sizeof(float));
-            cur = std::min(85.0f, cur + static_cast<float>(bonus_spd));
-            std::memcpy(&bits, &cur, sizeof(float));
-            rex::memory::store_and_swap<uint32_t>(p, bits);
-          }
-        }
+  const int bonus_mp = harmony::mod_tiers::EffectiveBonusMpRegen();
+  if (eff_ptr != 0u && bonus_mp > 0) {
+    if (auto* mem = REX_KERNEL_MEMORY()) {
+      if (auto* p = mem->TranslateVirtual<uint8_t*>(eff_ptr + 4u)) {
+        uint32_t bits = rex::memory::load_and_swap<uint32_t>(p);
+        float cur = 0.0f;
+        std::memcpy(&cur, &bits, sizeof(float));
+        cur += static_cast<float>(bonus_mp);
+        std::memcpy(&bits, &cur, sizeof(float));
+        rex::memory::store_and_swap<uint32_t>(p, bits);
       }
     }
   }
@@ -3703,10 +3424,6 @@ constexpr uint32_t kYokoCanJumpKickSlotAddr = kYokoVtableAddr + 600u;
 constexpr uint32_t kYokoReturnTrueFn = 0x8340B0F8u;
 constexpr uint32_t kYokoReturnFalseFn = 0x8340CC28u;
 
-// Character vtables (first ctor store in each character dll) used for the Underdog Kit.
-constexpr uint32_t kSimonVtableAddr = 0x835A28E8u;
-constexpr uint32_t kFumaVtableAddr = 0x83632890u;
-
 CharlotteDiveRuntime& YokoDive() {
   static CharlotteDiveRuntime rt;
   return rt;
@@ -3728,10 +3445,6 @@ bool IsModDiveKickVtable(uint32_t vt) {
   if (vt == kCharlotteVtableAddr) return harmony::mod_tiers::EffectiveCharlotteDiveKick();
   if (vt == kYokoVtableAddr) return harmony::mod_tiers::EffectiveYokoDiveKick();
   return false;
-}
-
-bool IsUnderdogVtable(uint32_t vt) {
-  return vt == kYokoVtableAddr || vt == kSimonVtableAddr || vt == kFumaVtableAddr;
 }
 
 void SyncYokoDiveKickVtable(rex::memory::Memory* mem, uint32_t player_dll) {
@@ -4450,17 +4163,11 @@ REX_HOOK_RAW(sub_8244E268) {
 }
 
 // sub_8244E3C8(game_player, f1=delta_mp, r4, r5=show_popup, r6=no_sfx) -> ModifyMP
-// 1. When Infinite Mana is enabled, blocks any MP drain (Curse, hazards, etc.).
-// 2. When Shanoa Glyph Fluidity is enabled, trims Shanoa's MP drain by 35% so glyphs flow smoothly.
+// When Infinite Mana is enabled, blocks any MP drain (Curse, hazards, etc.).
 REX_HOOK_RAW(sub_8244E3C8) {
   if (ctx.f1.f64 < 0.0) {
     if (harmony::mod_tiers::EffectiveInfiniteMana()) {
       return;
-    }
-    if (harmony::mod_tiers::EffectiveShanoaGlyphFluidity()) {
-      if (PlayerVtable(REX_KERNEL_MEMORY(), ctx.r3.u32) == kShanoaVtableAddr) {
-        ctx.f1.f64 = static_cast<double>(static_cast<float>(ctx.f1.f64 * 0.65));
-      }
     }
   }
   __imp__sub_8244E3C8(ctx, base);
