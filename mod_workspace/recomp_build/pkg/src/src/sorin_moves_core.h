@@ -17,8 +17,9 @@ struct Tuning {
   // Quickdraw: hold attack to sheathe, release to draw.
   float draw_charge = 0.55f;    // hold time until a draw is ready
   float draw_window = 0.16f;    // release this soon after "ready" = perfect draw
-  float draw_power = 1.5f;
-  float draw_perfect_power = 2.4f;
+  float draw_recover = 0.35f;   // after a draw the blade is on its way back: charging starts this much later
+  float draw_power = 1.4f;
+  float draw_perfect_power = 1.8f;
   float draw_reach = 170.0f;
   float draw_perfect_reach = 230.0f;
   float draw_height = 90.0f;
@@ -48,8 +49,8 @@ struct Tuning {
 
   // Orbiting blades: four blades circle him, then fly at a target.
   float blade_mp = 22.0f;
-  float blade_power = 0.30f;       // per touch while circling
-  float blade_shot_power = 0.55f;  // per blade fired
+  float blade_power = 0.20f;       // per touch while circling
+  float blade_shot_power = 0.35f;  // per blade fired
   float blade_time = 4.0f;
   float blade_radius = 85.0f;
   float blade_spin = 5.5f;         // radians per second
@@ -67,7 +68,7 @@ struct Tuning {
 
   // Awakened form.
   float awake_mp_per_s = 9.0f;
-  float awake_power = 1.25f;
+  float awake_power = 1.15f;
   float awake_charge = 0.70f;      // draw charge time multiplier
 };
 inline constexpr Tuning kTune{};
@@ -100,19 +101,24 @@ enum class DrawResult : uint8_t { kNone, kReady, kNormal, kPerfect };
 struct DrawCharge {
   bool charging = false;
   bool ready = false;
-  float held = 0.0f;
+  float held = 0.0f;  // below 0 while the last draw is still recovering
+  float wait = 0.0f;
 
   static float ChargeTime(const SwordTraits& t, bool awake) {
     return kTune.draw_charge * std::clamp(t.charge, 0.4f, 2.0f) * (awake ? kTune.awake_charge : 1.0f);
   }
-  void Cancel() { *this = {}; }
+  void Cancel() {
+    charging = ready = false;
+    held = 0.0f;
+  }
 
   // kReady is returned once, on the frame the charge completes.
   DrawResult Step(bool pressed, bool held_now, float dt, const SwordTraits& t, bool awake) {
+    wait = std::max(0.0f, wait - dt);
     if (pressed) {
       charging = true;
       ready = false;
-      held = 0.0f;
+      held = -wait;
       return DrawResult::kNone;
     }
     if (!charging) return DrawResult::kNone;
@@ -129,6 +135,7 @@ struct DrawCharge {
     const bool was_ready = ready;
     Cancel();
     if (!was_ready) return DrawResult::kNone;
+    wait = kTune.draw_recover;
     return over <= kTune.draw_window ? DrawResult::kPerfect : DrawResult::kNormal;
   }
 };

@@ -31,6 +31,21 @@ int main() {
     slow.charge = 1.5f;
     CHECK(HoldFor(0.64f, dt, slow) == DrawResult::kNone);
   }
+  // After a draw the next charge starts late, also when the button is held right away.
+  {
+    constexpr float dt = 1.0f / 60.0f;
+    DrawCharge d;
+    const auto draw = [&](float hold) {
+      d.Step(true, true, dt, {}, false);
+      for (float t = 0; t < hold; t += dt) d.Step(false, true, dt, {}, false);
+      return d.Step(false, false, dt, {}, false);
+    };
+    CHECK(draw(0.60f) == DrawResult::kPerfect);
+    CHECK(draw(0.60f) == DrawResult::kNone);     // still recovering: not charged yet
+    CHECK(draw(0.60f) == DrawResult::kPerfect);  // an early release costs no second recovery
+    CHECK(draw(0.60f + kTune.draw_recover) == DrawResult::kPerfect);
+  }
+
   DrawCharge idle;
   CHECK(idle.Step(false, true, 0.1f, {}, false) == DrawResult::kNone);  // held without a press: nothing
   CHECK(!idle.charging);
@@ -56,7 +71,7 @@ int main() {
   CHECK(MoveDamage(NAN, 1.5f, {}, none) >= 1);
   CHECK(MoveDamage(1e9f, 2.0f, {}, none) == 9999);
   none.awake = true;
-  CHECK(MoveDamage(100, 1.0f, {}, none) == 125);
+  CHECK(MoveDamage(100, 1.0f, {}, none) == static_cast<int>(100 * kTune.awake_power + 0.5f));
 
   CHECK(TargetScore(100, 0, 1) >= 0 && TargetScore(100, 0, -1) < 0);
   CHECK(TargetScore(kTune.far_range + 1, 0, 1) < 0 && TargetScore(50, kTune.far_rise + 1, 1) < 0);

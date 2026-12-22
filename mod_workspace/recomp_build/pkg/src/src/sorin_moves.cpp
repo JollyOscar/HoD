@@ -689,7 +689,7 @@ void AfterPlayerStep(PPCContext& ctx, uint8_t* base, uint32_t player, uint32_t d
     L.hits.push_back(h);
     if (perfect) {
       L.focus.OnPerfect();
-      if (w.traits.perfect_mp > 0.0f) AddMp(ctx, base, player, w.traits.perfect_mp);
+      if (w.traits.perfect_mp > 0.0f && !L.focus.awake) AddMp(ctx, base, player, w.traits.perfect_mp);
     }
     Show(ctx, base, perfect ? Fx::kPerfect : Fx::kDraw, cx, cy, cx + dir * reach, cy, dir,
          !grounded ? 112 : crouching ? 114 : perfect ? 109 : 107);

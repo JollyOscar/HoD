@@ -44,16 +44,16 @@ struct DrawTraits {
 };
 
 inline constexpr DrawTraits kDrawTraits[kWeaponCount] = {
-    {100, 100, 100, 2},  // 165 Threadbare Edge
-    {95, 85, 100, 3},    // 166 Ashen Reed: light and quick
-    {120, 125, 100, 4},  // 167 Widow's Hour: slow, heavy
-    {100, 90, 105, 3},   // 168 Cold Courtesy: even
-    {105, 105, 125, 4},  // 169 Last Argument: long
-    {110, 95, 115, 5},   // 170 Valcrest Unbowed
-    {105, 85, 110, 4},   // 171 Cold Courtesy +1
-    {110, 100, 130, 5},  // 172 Last Argument +1
-    {115, 90, 120, 6},   // 173 Valcrest Unbowed +1
-    {120, 85, 125, 8},   // 174 Valcrest Unbowed +2
+    {100, 100, 100, 1},  // 165 Threadbare Edge
+    {95, 85, 100, 2},    // 166 Ashen Reed: light and quick
+    {120, 125, 100, 2},  // 167 Widow's Hour: slow, heavy
+    {100, 90, 105, 2},   // 168 Cold Courtesy: even
+    {105, 105, 125, 2},  // 169 Last Argument: long
+    {105, 95, 115, 2},   // 170 Valcrest Unbowed
+    {105, 85, 110, 2},   // 171 Cold Courtesy +1
+    {110, 100, 130, 2},  // 172 Last Argument +1
+    {108, 90, 120, 2},   // 173 Valcrest Unbowed +1
+    {110, 85, 125, 3},   // 174 Valcrest Unbowed +2
 };
 
 // Traits by weapon id; anything that is not one of his swords counts as the starting sword.
