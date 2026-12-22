@@ -46,6 +46,7 @@ MODE_NAMES = {MODE_OFF: "off", MODE_BALANCED: "balanced", MODE_CHAOS: "chaos"}
 # 3 WEPN, 4 GURD, 5 SWPN, 6 SOUL, 7 DKMG, 8 LERN, 9 GLYP, 10 SPRT, 11 BST4, 12 MART.
 # Not shuffled: 1 gold, 13 USEI consumables (Water of Life and other stage items live there).
 SHUFFLE_TYPES = (3, 4, 5, 6, 7, 8, 9, 10, 11, 12)
+SORIN_ONLY_MASK = 0x800  # patchers/sorin_gear.py SORIN_BIT
 RARITY_U16 = {"WEPN": 72, "GURD": 36}  # same fields tools/hod_inspector.py reads
 
 MASK64 = (1 << 64) - 1
@@ -55,8 +56,16 @@ GOLDEN = 0x9E3779B97F4A7C15
 def custom_gear_keys() -> Set[Key]:
     """The mod's tier-gated +1 / +2 gear (never shuffled in or out)."""
     from patchers.gear import CUSTOM_GUARDS, CUSTOM_WEAPONS
+    from patchers.sorin_gear import tier_gear
 
-    return {(3, w["id"]) for w in CUSTOM_WEAPONS} | {(4, g["id"]) for g in CUSTOM_GUARDS}
+    return ({(3, w["id"]) for w in CUSTOM_WEAPONS} | {(4, g["id"]) for g in CUSTOM_GUARDS}
+            | set(tier_gear()))
+
+
+def _class_order(key: tuple) -> tuple:
+    """Classes sort by (category, mask, band), Sorin-only items after everything else: class ids
+    seed the shuffle, so adding him must not renumber (and reshuffle) anybody else's items."""
+    return (key[1] == SORIN_ONLY_MASK, key)
 
 
 def rarity_band(rarity: int) -> int:
@@ -183,13 +192,14 @@ class ClassTable:
         bkeys = {}
         ckeys = {}
         for k in picked:
-            m = model.mask[k]
+            # Items no vanilla character can use are Sorin's: they keep his bit as their mask.
+            m = model.mask[k] or getattr(model, "raw_mask", {}).get(k, 0)
             band = rarity_band(rarities.get(k, 0)) if k[0] in (3, 4) else 0
             bkeys[k] = (k[0], m, band)
             ckeys[k] = (k[0], m)
-        bid = {key: n for n, key in enumerate(sorted(set(bkeys.values())))}
-        cid = {key: n for n, key in enumerate(sorted(set(ckeys.values())))}
-        rows = [(k[0], k[1], bid[bkeys[k]], cid[ckeys[k]], model.mask[k], rarities.get(k, 0))
+        bid = {key: n for n, key in enumerate(sorted(set(bkeys.values()), key=_class_order))}
+        cid = {key: n for n, key in enumerate(sorted(set(ckeys.values()), key=_class_order))}
+        rows = [(k[0], k[1], bid[bkeys[k]], cid[ckeys[k]], ckeys[k][1], rarities.get(k, 0))
                 for k in picked]
         return cls(rows)
 
