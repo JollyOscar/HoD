@@ -61,6 +61,8 @@
 #include "run_stats.h"
 #include "sorin_moves.h"
 #include "endless.h"
+#include "weapon_special.h"
+#include "yamato_wave.h"
 
 using rex::X_STATUS;
 
@@ -4264,6 +4266,8 @@ REX_HOOK_RAW(sub_82446AD8) {
       // Always sync Charlotte's Dive Kick vtable slot (covers both local & remote Charlottes).
       SyncCharlotteDiveKickVtable(mem, game_player, player_dll);
       SyncYokoDiveKickVtable(mem, player_dll);
+      harmony::yamato_wave::Install();
+      harmony::weapon_special::Install();
 
       const auto* local_p = mem->TranslateVirtual<const uint8_t*>(game_player + 2352u);
       const auto* active_p = mem->TranslateVirtual<const uint8_t*>(game_player + 2321u);

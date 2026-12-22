@@ -334,6 +334,15 @@ def build_mod(cfg: dict) -> dict:
         name = f"card_pickup_{kind}.wav"
         shutil.copyfile(Path(__file__).resolve().parent / "mod_assets" / name, GAME_BASE / "hrmod" / name)
 
+    # 6c. The Yamato's special attack sound (src/weapon_sound.cpp): third-party audio too, same rules.
+    #     Without the file the special keeps the game's own sounds.
+    special_src = Path(__file__).resolve().parent / "local_assets" / "yamato_special.mp3"
+    if special_src.is_file():
+        shutil.copyfile(special_src, GAME_BASE / "hrmod" / "yamato_special.mp3")
+        print(f"[OK] Yamato special attack sound: {special_src.name}")
+    else:
+        print(f"[WARN] {special_src} not found: the Yamato's special keeps the game's own sounds")
+
     ct = report.get("character_tlc", {})
     print(
         f"Built unified 4-tier expansion mod v{report['mod_version']}: "

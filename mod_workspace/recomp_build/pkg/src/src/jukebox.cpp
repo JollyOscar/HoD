@@ -65,6 +65,7 @@
 #include <rex/types.h>
 
 #include "level_up.h"
+#include "weapon_sound.h"
 #include "mod_extras.h"
 #include "mod_tiers.h"
 #include "netplay/netplay.h"
@@ -5511,6 +5512,7 @@ REX_HOOK_RAW(sub_82591D00) {
     ctx.r4.u64 = 0u;
   }
   harmony::card_sound::OnCategoryVolume(cat, ctx.r4.u32);
+  harmony::weapon_sound::OnCategoryVolume(cat, ctx.r4.u32);
   __imp__sub_82591D00(ctx, base);
 }
 
