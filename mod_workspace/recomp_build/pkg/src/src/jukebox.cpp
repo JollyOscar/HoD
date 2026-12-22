@@ -4782,21 +4782,44 @@ void JukeboxTab::Draw() {
     StepTrackLocked(s, +1, /*show_toast=*/false);
   }
   ImGui::SameLine();
-  if (ImGui::Button("Random")) {
-    if (s.play_mode == PlayMode::kShuffleCombined) {
-      PlayShuffledCombinedLocked(s, /*show_toast=*/false, /*broadcast=*/s.lobby_sync);
-    } else if ((s.play_mode == PlayMode::kShuffleBuiltin || sub_tab_ == 1) &&
-               !s.builtin_tracks.empty()) {
-      const int cur = FindBuiltinByCueLocked(s, s.active_builtin_cue);
-      const int idx = PickShuffledBuiltinIndexLocked(s, cur);
-      if (idx >= 0) QueueBuiltinIndexLocked(s, idx, /*show_toast=*/false, /*broadcast=*/s.lobby_sync);
-    } else if (!s.custom_tracks.empty()) {
-      const int idx = PickShuffledCustomIndexLocked(s, s.active_custom_index);
-      if (idx >= 0) PlayCustomIndexLocked(s, idx, /*show_toast=*/false, /*broadcast=*/s.lobby_sync);
-    } else if (!s.builtin_tracks.empty()) {
-      const int cur = FindBuiltinByCueLocked(s, s.active_builtin_cue);
-      const int idx = PickShuffledBuiltinIndexLocked(s, cur);
-      if (idx >= 0) QueueBuiltinIndexLocked(s, idx, /*show_toast=*/false, /*broadcast=*/s.lobby_sync);
+  {
+    // Shuffle (was "Random"): same switch as the mini player's. Every song plays once before
+    // any repeats. A shuffle Play Mode always shuffles; then the button picks a new song.
+    const bool mode_shuffles = s.play_mode == PlayMode::kShuffleCustom ||
+                               s.play_mode == PlayMode::kShuffleBuiltin ||
+                               s.play_mode == PlayMode::kShuffleCombined;
+    const bool on = ShuffleOnLocked(s);
+    if (on) {
+      ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.18f, 0.52f, 0.28f, 0.90f));
+      ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.24f, 0.65f, 0.36f, 0.95f));
+    }
+    const bool clicked = ImGui::Button(on ? "Shuffle: On##jb_shuffle" : "Shuffle: Off##jb_shuffle");
+    if (on) ImGui::PopStyleColor(2);
+    if (ImGui::IsItemHovered()) {
+      ImGui::SetTooltip(mode_shuffles
+                            ? "This Play Mode always shuffles. Click to skip to another song.\n"
+                              "Shuffle plays every song once before any song repeats."
+                            : "Shuffle the songs: every song plays once before any song repeats.\n"
+                              "Same switch as the mini player's Shuffle button.");
+    }
+    if (clicked) {
+      if (mode_shuffles) {
+        StepTrackLocked(s, +1, /*show_toast=*/false);
+      } else {
+        ToggleShuffleLocked(s, /*show_toast=*/false);
+        // Turned on with nothing of ours playing: start a shuffled song right away.
+        const bool playing_custom = s.ma_sound_loaded && s.active_source == ActiveSource::kCustomFile;
+        if (s.shuffle && !playing_custom && !(s.lobby_sync && !s.we_are_dj && !s.shared_from_sender.empty())) {
+          if (sub_tab_ == 1 && !s.builtin_tracks.empty()) {
+            const int cur = FindBuiltinByCueLocked(s, s.active_builtin_cue);
+            const int idx = PickShuffledBuiltinIndexLocked(s, cur);
+            if (idx >= 0) QueueBuiltinIndexLocked(s, idx, /*show_toast=*/false, /*broadcast=*/s.lobby_sync);
+          } else if (!s.custom_tracks.empty()) {
+            const int idx = PickShuffledCustomIndexLocked(s, s.active_custom_index);
+            if (idx >= 0) PlayCustomIndexLocked(s, idx, /*show_toast=*/false, /*broadcast=*/s.lobby_sync);
+          }
+        }
+      }
     }
   }
   ImGui::SameLine();
