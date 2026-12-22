@@ -13,6 +13,7 @@
 #include <rex/hook.h>
 #include <rex/logging.h>
 
+#include "custom_gear_core.h"
 #include "mastery_growth_core.h"
 #include "testbot.h"
 
@@ -32,6 +33,32 @@ REX_HOOK_RAW(sub_8245D178) {
   const uint32_t index = ctx.r3.u32;
   const uint32_t weapon = ctx.r4.u32;
   __imp__sub_8245D178(ctx, base);
+  // Badelaire grows with play time and the game knows it by its id: Badelaire +1 grows the same way.
+  if (weapon != harmony::custom_gear::kBadelaire &&
+      harmony::custom_gear::BaseOf(weapon) == harmony::custom_gear::kBadelaire) {
+    const uint32_t table = REX_LOAD_U32(kWeaponTable);
+    const auto record = [&](uint32_t id) -> uint32_t {
+      ctx.r3.u64 = REX_LOAD_U32(table + 4u);
+      ctx.r4.u64 = table + 12u;
+      ctx.r5.u64 = id;
+      ctx.r6.u64 = kWeaponRecordSize;
+      sub_8246D8E8(ctx, base);
+      return ctx.r3.u32;
+    };
+    const double plain = ctx.f1.f64;
+    ctx.r3.u64 = index;
+    ctx.r4.u64 = harmony::custom_gear::kBadelaire;
+    __imp__sub_8245D178(ctx, base);
+    const double grown = ctx.f1.f64;
+    ctx.f1.f64 = plain;
+    if (table == 0u || REX_LOAD_U32(table + 4u) == 0u) return;
+    const uint32_t vanilla_rec = record(harmony::custom_gear::kBadelaire), own_rec = record(weapon);
+    if (vanilla_rec == 0u || own_rec == 0u) return;
+    const auto atk = [&](uint32_t rec, uint32_t off) { return static_cast<int16_t>(REX_LOAD_U16(rec + off)); };
+    ctx.f1.f64 = static_cast<float>(harmony::custom_gear::GrowLike(
+        grown, atk(vanilla_rec, 28u), atk(vanilla_rec, 30u), atk(own_rec, 28u), atk(own_rec, 30u)));
+    return;
+  }
 
   const uint32_t chars = REX_LOAD_U32(kCharTable);
   const uint32_t weapons = REX_LOAD_U32(kWeaponTable);
