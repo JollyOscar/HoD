@@ -53,6 +53,10 @@ int main() {
   }
   Check(most <= kMaxShake * 0.5f, "the shaken picture always fills the screen, and the shake ends");
 
+  Check(ShieldLeft(0) > kPicture && ShieldLeft(kPicture) > kGrace * 0.99f && ShieldLeft(kPicture + kGrace) == 0.0f &&
+            ShieldLeft(NAN) == 0.0f,
+        "the shield lasts as long as the picture, plus the grace time");
+
   // Someone who can be hit never gets a still or solid picture, whatever the setting.
   bool safe = true;
   for (const Look l : {Look::kFull, Look::kLight, Look::kOff}) {

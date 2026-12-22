@@ -376,6 +376,7 @@ uint32_t FindObject(uint32_t vt, uint32_t pos_off, float x, float y) {
 REX_HOOK_RAW(sub_825BEF78) {
   REX_FUNC_PROLOGUE();
   uint32_t ea{};
+  harmony::sorin_crush::OnStep(static_cast<float>(ctx.f1.f64));
   const float speed = harmony::mod_tiers::TierEnemySpeed() * harmony::endless::EnemySpeedMult() *
                       harmony::sorin_crush::EnemyClock() * g_test_hold.load(std::memory_order_relaxed);
   harmony::party_scale::OnUpdateLoop(base);

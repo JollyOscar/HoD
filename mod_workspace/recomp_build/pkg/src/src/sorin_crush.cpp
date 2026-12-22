@@ -215,6 +215,8 @@ struct Shared {
   std::condition_variable cv;
   bool active = false;
   Clock::time_point start{}, seen{};
+  uint32_t handle = 0;    // the crush object the show belongs to, 0 = none
+  bool driven = false;    // `start` follows the crush object's age, last at `seen`
   bool in_crush = false;  // this PC's player is one of the two and still in it
   bool preview = false;
   uint32_t serial = 0;     // one per show
@@ -229,7 +231,7 @@ Shared& S() {
   return s;
 }
 std::atomic<int> g_look{0};
-std::atomic<int64_t> g_still_until{0}, g_shield_until{0};  // Clock ticks
+std::atomic<float> g_shield_left{0.0f};  // seconds of game time, counted down in OnStep
 std::atomic<float> g_shaken{0.0f};  // test bed: the furthest the camera went, screen pixels
 std::atomic<bool> g_broke{false};  // test bed: the last show broke the game's own picture
 std::thread g_worker;
@@ -242,25 +244,30 @@ core::Glass g_glass;
 
 core::Look LookNow() { return static_cast<core::Look>(std::clamp(g_look.load(std::memory_order_relaxed), 0, 2)); }
 
-void Begin(bool preview, float age) {
+void Begin(bool preview, float age, uint32_t handle = 0) {
   Shared& s = S();
   std::lock_guard lock(s.mutex);
   ++s.serial;
   s.active = true;
   s.preview = preview;
+  s.handle = handle;
+  s.driven = false;
   s.in_crush = false;
   s.seen = Clock::now();
   s.start = s.seen - std::chrono::microseconds(static_cast<int64_t>(age * 1e6f));
   if (preview) return;
-  const auto until = [&](float t) {
-    return (s.start + std::chrono::microseconds(static_cast<int64_t>(t * 1e6f))).time_since_epoch().count();
-  };
-  g_still_until.store(until(core::kPicture), std::memory_order_relaxed);
-  g_shield_until.store(until(core::kPicture + core::kGrace), std::memory_order_relaxed);
+  g_shield_left.store(core::ShieldLeft(age), std::memory_order_relaxed);
 }
-bool Before(const std::atomic<int64_t>& until) {
-  const int64_t t = until.load(std::memory_order_relaxed);
-  return t != 0 && Clock::now().time_since_epoch().count() < t;
+
+// With s.mutex held: how far the show is. When the game stutters it waits for the crush instead of running
+// ahead of it; an object that is gone for good (the stage was left) ends it after a second.
+float ShowTime(const Shared& s) {
+  auto now = Clock::now();
+  if (s.driven) {
+    if (now - s.seen > std::chrono::seconds(1)) return core::kPicture + 1.0f;
+    now = std::min(now, s.seen + std::chrono::milliseconds(50));
+  }
+  return std::chrono::duration<float>(now - s.start).count();
 }
 
 
@@ -346,9 +353,12 @@ void Tick(PPCContext& ctx, uint8_t* base, uint32_t obj, Crush& c) {
     }
     ++c.beats_heard;
   }
+  // By the crush's own clock, like its hits. Two pairs at once: the longer one counts.
+  g_shield_left.store(std::max(g_shield_left.load(), core::ShieldLeft(age)), std::memory_order_relaxed);
   Shared& s = S();
   std::lock_guard lock(s.mutex);
-  if (s.preview || !s.active) return;
+  if (s.preview || !s.active || s.handle != c.handle) return;  // the screen shows the newest crush
+  s.driven = true;
   const auto now = Clock::now();
   s.seen = now;
   s.start = now - std::chrono::microseconds(static_cast<int64_t>(age * 1e6f));
@@ -366,7 +376,7 @@ core::P CameraShake() {
   {
     std::lock_guard lock(s.mutex);
     if (!s.active || s.preview) return {};
-    t = std::chrono::duration<float>(Clock::now() - s.start).count();
+    t = ShowTime(s);
     show = s.serial;
   }
   static uint32_t glass_of = 0;
@@ -477,8 +487,12 @@ void Shutdown() {
 int ScreenEffect() { return g_look.load(std::memory_order_relaxed); }
 void SetScreenEffect(int look) { g_look.store(std::clamp(look, 0, 2), std::memory_order_relaxed); }
 void Preview() { Begin(true, 0.0f); }
-float EnemyClock() { return Before(g_still_until) ? core::kEnemyClock : 1.0f; }
-bool Shielded() { return Before(g_shield_until); }
+float EnemyClock() { return g_shield_left.load(std::memory_order_relaxed) > core::kGrace ? core::kEnemyClock : 1.0f; }
+bool Shielded() { return g_shield_left.load(std::memory_order_relaxed) > 0.0f; }
+void OnStep(float dt) {
+  const float left = g_shield_left.load(std::memory_order_relaxed);
+  if (left > 0.0f && dt > 0.0f) g_shield_left.store(std::max(0.0f, left - dt), std::memory_order_relaxed);
+}
 void TestShow() {
   g_broke.store(false);
   g_shaken.store(0.0f);
@@ -492,8 +506,7 @@ std::string DescribeForTest() {
 void Draw(ImGuiIO& io) {
   Shared& s = S();
   std::unique_lock lock(s.mutex);
-  const auto now = Clock::now();
-  const float t = std::chrono::duration<float>(now - s.start).count();
+  const float t = ShowTime(s);
   if (!s.active || !(t >= 0.0f) || t > core::kPicture) {
     s.active = false;
     lock.unlock();
@@ -560,13 +573,15 @@ namespace sc = harmony::sorin_crush;
 
 REX_HOOK_RAW(sub_8250A1A8) {
   const uint32_t obj = ctx.r3.u32;
+  // A new object: an entry with its handle is left over from an earlier one (handles are used again).
+  if (sc::Crush* old = sc::Find(obj)) *old = {};
   if (!sc::Adopt(ctx, base, obj)) {
     __imp__sub_8250A1A8(ctx, base);
     return;
   }
   *sc::At(obj + sc::kVisible) = 0;     // no aura
   *sc::At(obj + sc::kHasSprites) = 0;  // and its clock leaves the unused sprites alone
-  sc::Begin(false, sc::F32(obj + sc::kAge));
+  sc::Begin(false, sc::F32(obj + sc::kAge), sc::U32(obj + sc::kHandle));
 }
 
 // The game's own picture shakes with the cuts.

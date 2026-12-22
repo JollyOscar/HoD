@@ -4254,7 +4254,7 @@ REX_HOOK_RAW(sub_8244BF10) {
 // while allowing positive heals cleanly.
 // Run stats: for the local player in a stage, reads HP before and after to count the HP really lost.
 REX_HOOK_RAW(sub_8244E268) {
-  if (harmony::mod_tiers::EffectiveGodMode() && ctx.f1.f64 < 0.0) {
+  if ((harmony::mod_tiers::EffectiveGodMode() || harmony::sorin_crush::Shielded()) && ctx.f1.f64 < 0.0) {
     return;
   }
   const uint32_t game_player = ctx.r3.u32;

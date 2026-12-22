@@ -26,6 +26,11 @@ inline constexpr float kObjectEnd = 1.60f; // the game object may go
 inline constexpr float kGrace = 0.30f;     // nobody is hurt right after it either
 inline constexpr float kEnemyClock = 0.02f; // how fast enemies move meanwhile
 
+// Both run on the game's time, like the hits. Nonsense (NaN) shields nobody.
+inline constexpr float ShieldLeft(float age) {
+  return age >= 0.0f && age < kPicture + kGrace ? kPicture + kGrace - age : 0.0f;
+}
+
 inline constexpr float CutAt(int i) { return kFirstCut + kCutStep * static_cast<float>(i); }
 
 // --- damage -----------------------------------------------------------------------------------

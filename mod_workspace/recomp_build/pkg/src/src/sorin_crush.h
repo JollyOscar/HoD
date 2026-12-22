@@ -30,6 +30,7 @@ void Preview();  // F6 menu: once, without a crush
 // their clock, else 1) and no player on this PC can be hurt.
 float EnemyClock();
 bool Shielded();
+void OnStep(float dt);  // once per step of the game's update loop, with its time
 
 // Test bed, for one player alone: everything but the crush object itself (and so its hits).
 void TestShow();
