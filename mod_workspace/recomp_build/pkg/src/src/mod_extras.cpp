@@ -74,6 +74,7 @@
 #include "teammates.h"
 #include "sorin_moves.h"
 #include "card_icons.h"
+#include "cards.h"
 #include "run_stats.h"
 #include "stage_flow.h"
 #include "testbot.h"
@@ -2641,6 +2642,7 @@ class ExtrasHudDialog final : public rex::ui::ImGuiDialog {
     harmony::map_ping::Draw(io);
     harmony::level_up::Draw(io);
     harmony::card_icons::Draw(io);
+    harmony::cards::Draw(io);
     harmony::jukebox::DrawMiniPlayer(io);
   }
 };
@@ -2859,6 +2861,7 @@ void Init(const std::filesystem::path& user_data_root,
   LoadLootCatalogLocked(E());
   E().initialized = true;
   harmony::pity::Init(user_data_root);
+  harmony::cards::Init(user_data_root);
 }
 
 void LogStatus() {
@@ -3351,6 +3354,7 @@ void OnLocalPlayerTick(PPCContext& ctx, uint8_t* base, uint32_t game_player, uin
   const uint32_t opd_cur = opd_cur_p ? rex::memory::load_and_swap<uint32_t>(opd_cur_p) : 0u;
   const uint32_t opd_skl = opd_skl_p ? rex::memory::load_and_swap<uint32_t>(opd_skl_p) : 0u;
   const bool in_skl = (opd_cur != 0u && opd_skl != 0u && opd_cur == opd_skl);
+  harmony::cards::OnLocalPlayerTick(ctx, base, game_player, dt, in_skl);
   if (auto* gp_pos = mem->TranslateVirtual<const uint8_t*>(game_player + 2260u)) {
     harmony::map_ping::SetLocalState(LoadGuestFloat(gp_pos + 0u), LoadGuestFloat(gp_pos + 4u), in_skl);
     harmony::teammates::SetLocalState(LoadGuestFloat(gp_pos + 0u), LoadGuestFloat(gp_pos + 4u), in_skl);
@@ -4251,6 +4255,7 @@ void OnMainLoopTick(PPCContext& ctx, uint8_t* base) {
     harmony::stage_flow::RequestAdvanceToChapter(advance_ch, advance_hard);
   }
   harmony::endless::Tick();
+  harmony::cards::OnMainLoopTick();
 }
 
 // ---- Stage Lifecycle Events (called from stage_flow.cpp) -----------------------
@@ -4275,6 +4280,7 @@ void RequestBossDownRevive() {
 }
 
 void OnStageLifecycleEvent(int event_type, int chapter, bool /*is_hard*/, int end_reason) {
+  harmony::cards::OnStageChange();
   std::string toast;
   {
     std::lock_guard lock(E().mutex);

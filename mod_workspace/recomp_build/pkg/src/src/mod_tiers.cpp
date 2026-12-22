@@ -52,6 +52,7 @@
 #include "notice.h"
 #include "randomizer.h"
 #include "level_up.h"
+#include "cards.h"
 #include "pity.h"
 #include "party_scale.h"
 #include "party_scale_core.h"
@@ -3089,9 +3090,14 @@ REX_HOOK_RAW(sub_82452ED0) {
 // sub_822300F0(player) -> GetPlayerLuck (float f1)
 // Adds Host-synced EffectiveBonusLuck() (+0..+50) for ALL 11 characters, smoothly
 // boosting chest drops, mob item/soul drops, spell/glyph absorb, and critical rate.
+// Gold enemy cards add theirs for the local player's own character only (player +2352 == 1).
 REX_HOOK_RAW(sub_822300F0) {
+  auto* mem = REX_KERNEL_MEMORY();
+  const auto* local_p = mem && ctx.r3.u32 ? mem->TranslateVirtual<const uint8_t*>(ctx.r3.u32 + 2352u) : nullptr;
+  const bool own = local_p && rex::memory::load_and_swap<uint32_t>(local_p) == 1u;
   __imp__sub_822300F0(ctx, base);
-  const int bonus = harmony::mod_tiers::EffectiveBonusLuck() + harmony::mod_tiers::TierLuckBonus();
+  const int bonus = harmony::mod_tiers::EffectiveBonusLuck() + harmony::mod_tiers::TierLuckBonus() +
+                    (own ? harmony::cards::LuckBonusNow() : 0);
   if (bonus > 0) {
     ctx.f1.f64 = static_cast<double>(
         static_cast<float>(ctx.f1.f64 + static_cast<double>(bonus)));

@@ -32,6 +32,9 @@
 #include <rex/memory/utils.h>
 #include <rex/system/kernel_state.h>
 
+#include "cards.h"
+#include "cards_core.h"
+
 extern "C" REX_FUNC(__imp__sub_823F9790);
 extern "C" REX_FUNC(__imp__sub_823F7C40);
 extern "C" REX_FUNC(__imp__sub_823F9C58);
@@ -62,16 +65,7 @@ constexpr float kDetailDy = -14.5f;
 // Half the width of "No. N" (centred on its position)
 float NumberHalfWidth(uint32_t number) { return number >= 100u ? 41.0f : number >= 10u ? 35.0f : 29.0f; }
 
-enum class Kind { kRegular, kMiniBoss, kBoss };  // blue, green, gold
-
-constexpr uint16_t kBossIds[] = {46, 47, 48, 49, 50, 51, 52, 53, 54, 69, 79, 108, 118};
-// Ch10: R. Phantom Bat, R. Queen Medusa, R. Mummy Man, R. The Creature, R. Grim Reaper;
-// Ch11: Decapiclops, Oxocutioner, Chimyriad
-constexpr uint16_t kMiniBossIds[] = {103, 104, 105, 106, 107, 115, 116, 117};
-Kind KindOf(uint16_t enemy_id) {
-  const auto in = [enemy_id](const auto& ids) { return std::find(std::begin(ids), std::end(ids), enemy_id) != std::end(ids); };
-  return in(kBossIds) ? Kind::kBoss : in(kMiniBossIds) ? Kind::kMiniBoss : Kind::kRegular;
-}
+using harmony::cards::Kind;  // blue, green, gold
 
 struct Colours {
   ImU32 outline, frame, light, empty_frame;
@@ -85,9 +79,6 @@ constexpr Colours kColours[] = {
      IM_COL32(0xb4, 0x84, 0x2c, 225)},
 };
 constexpr ImU32 kHole = IM_COL32(0x10, 0x10, 0x18, 45);  // the paper shows through an empty card
-
-// PLACEHOLDER until cards can drop: every other enemy that was killed before.
-bool Owned(uint32_t number, bool unknown) { return !unknown && (number & 1u) != 0u; }
 
 struct Icon {
   float x = 0.0f, y = 0.0f;  // the text's position; for Draw: middle of the card on screen
@@ -164,9 +155,10 @@ bool ReadEntry(uint32_t entries, uint32_t index, Icon* icon) {
   const uint8_t* record = entry ? At(U32(entry)) : nullptr;
   if (!record) return false;
   const bool unknown = entry[5] != 0;
-  icon->kind = unknown ? Kind::kRegular : KindOf(rex::memory::load_and_swap<uint16_t>(record + 2));
+  const uint32_t enemy_id = rex::memory::load_and_swap<uint16_t>(record + 2);
+  icon->kind = unknown ? Kind::kRegular : harmony::cards::KindOf(enemy_id);
   icon->number = rex::memory::load_and_swap<uint16_t>(record + 78);
-  icon->owned = Owned(icon->number, unknown);
+  icon->owned = !unknown && harmony::cards::Owns(enemy_id);
   return true;
 }
 
