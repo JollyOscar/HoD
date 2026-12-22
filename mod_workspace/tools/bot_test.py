@@ -74,7 +74,7 @@ Script steps (TOML [[step]] tables, `do = "<action>"`), see src/testbot.cpp:
   wish type id [on=true]                       tick/untick a wishlist item (saves mod_extras.toml)
   dump_enemies [label name len follow]         log enemy objects as hex (RE probe)
   enemy_clock [op=start|stop label]            measure the dt the update loop gives enemies vs everything else
-  sorin [act_as focus label]                   Sorin's moves: give them to this bot, set focus, log counters
+  sorin [act_as focus boxes label]              Sorin's moves: give them to this bot, set focus, log counters
   probe op=start|stop [label]                  balance harness: record every attack the player makes, then log it
   set_char char | set_equip char slot gid      bot's own save, in memory: character for the next stage / one gear slot
   set_mastery char category first [count level]  bot's own save: own these use-levelled skills at that level
@@ -2766,6 +2766,17 @@ SORIN_MOVES = [
     ("early", -70, [{"do": "hold", "button": "X"}, {"do": "sorin", "charge": 0.2}, {"do": "release", "button": "X"}], None, None),
     ("perfect", -110, [{"do": "hold", "button": "X"}, {"do": "sorin", "charge": 0.56}, {"do": "release", "button": "X"}], "perfect", 1),
     ("late", -110, [{"do": "hold", "button": "X"}, {"do": "sorin", "charge": 1.0}, {"do": "release", "button": "X"}], "draws", 0),
+    ("chain", -110, [{"do": "hold", "button": "X"}, {"do": "sorin", "charge": 0.8}, {"do": "release", "button": "X"},
+                     {"do": "wait", "ms": 700}] * 3, "draws", 0),  # three plain draws: three different cuts
+    ("air", -110, [{"do": "hold", "button": "X"}, {"do": "sorin", "charge": 0.8}, {"do": "press", "button": "A", "ms": 200},
+                   {"do": "release", "button": "X"}, {"do": "wait", "ms": 1500},
+                   {"do": "warp_enemy", "dx": -110, "dy": -20}] * 2, "draws", 0),  # twice: the boss may jump over one
+    ("crouch", -110, [{"do": "hold", "button": "Down"}, {"do": "wait", "ms": 400}, {"do": "hold", "button": "X"},
+                      {"do": "sorin", "charge": 0.8}, {"do": "release", "button": "X"}, {"do": "wait", "ms": 900},
+                      {"do": "release", "button": "Down"}], "draws", 0),
+    ("swing_air", -70, [{"do": "press", "button": "A", "ms": 200}, {"do": "press", "button": "X", "ms": 200}], None, None),
+    ("swing_low", -70, [{"do": "hold", "button": "Down"}, {"do": "wait", "ms": 400}, {"do": "press", "button": "X", "ms": 200},
+                        {"do": "wait", "ms": 900}, {"do": "release", "button": "Down"}], None, None),
     ("far", -110, [{"do": "press", "button": "Y", "ms": 200}], "far", 2),
     ("dash", -110, [{"do": "press", "button": "B", "ms": 200}], "dash", 3),
     ("blades", -80, [{"do": "press", "button": "Up+Y", "ms": 200}, {"do": "wait", "ms": 5200}], "blades", 4),
@@ -2781,8 +2792,11 @@ def sorin_moves_steps(i: int, role: str, args: argparse.Namespace) -> list[dict]
     steps = into_room(role, args.bots)
     if args.sorin == "all" or (role == "host" and args.sorin == "host"):
         at = len(BOOT)
-        steps[at:at] = [{"do": "roster", "select": 12}, {"do": "wait", "ms": 1500}, {"do": "roster"}]
+        steps[at:at] = [{"do": "roster", "select": 12}, {"do": "wait", "ms": 1500}, {"do": "roster"},
+                        {"do": "outfit", "char": 12, "slot": args.sorin_outfit}]
     if role == "host":
+        if args.sorin_sword and args.sorin != "none":
+            steps += [{"do": "set_equip", "char": 12, "slot": 0, "gid": 51 + args.sorin_sword}]
         steps += [{"do": "wait", "ms": 2000}, {"do": "launch", "chapter": 1, "hard": False}]
     steps += [{"do": "wait_for", "state": "in_stage", "timeout_ms": 180000},
               {"do": "wait_for", "state": "player", "timeout_ms": 60000},
@@ -2790,12 +2804,16 @@ def sorin_moves_steps(i: int, role: str, args: argparse.Namespace) -> list[dict]
               {"do": "wait", "ms": 4000},
               {"do": "sync", "name": "start", "timeout_ms": 120000}]
     if role == "host":
-        steps += [{"do": "sorin", "act_as": args.sorin == "none", "label": "on"},
+        steps += [{"do": "sorin", "act_as": args.sorin == "none", "label": "on",
+                   "boxes": bool(args.sorin_boxes)},
                   {"do": "warp_boss", "chapter": 1}, {"do": "wait", "ms": 5000},
                   {"do": "fight_boss", "timeout_ms": 60000},
                   {"do": "wait", "ms": 1500}]
         for label, dx, acts, _, _ in SORIN_MOVES:
-            steps += [{"do": "warp_enemy", "dx": dx, "dy": -20},
+            # Full HP every time: this boss takes no damage for a while once it is down to half.
+            steps += [{"do": "boss_hp_set", "frac": 1.0},
+                      {"do": "enemy_hold"},  # a miss is then the move's fault, not the boss jumping away
+                      {"do": "warp_enemy", "dx": dx, "dy": -20},
                       {"do": "wait", "ms": 500},
                       {"do": "press", "button": "Right", "ms": 50},
                       {"do": "wait", "ms": 200},
@@ -2804,7 +2822,8 @@ def sorin_moves_steps(i: int, role: str, args: argparse.Namespace) -> list[dict]
             steps += acts
             steps += [{"do": "wait", "ms": 2200},  # crowded test PCs run the game slower than real time
                       {"do": "meter", "label": "post_" + label},
-                      {"do": "sorin", "label": "post_" + label}]
+                      {"do": "sorin", "label": "post_" + label},
+                      {"do": "enemy_hold", "on": False}, {"do": "wait", "ms": 700}]
     steps += [{"do": "sync", "name": "end", "timeout_ms": 240000}, {"do": "state"}]
     return steps
 
@@ -2831,12 +2850,14 @@ def sorin_moves_check(logs: dict[str, str], args: argparse.Namespace) -> list[tu
         info += f", ATK {atk.group(1)}" if atk else ""
         if counter:
             n = re.search(rf"\b{counter} (\d+)", text)
-            out.append((bool(n) and int(n.group(1)) == 1, f"{host}: {label} used once ({text[:110]})"))
+            out.append((bool(n) and int(n.group(1)) == {"chain": 3, "air": 2}.get(label, 1), f"{host}: {label} used ({text[:110]})"))
         else:
             n = re.search(r"draws (\d+) perfect (\d+)", text)
             out.append((bool(n) and n.groups() == ("0", "0"), f"{host}: {label} is only the game's swing"))
         if label != "awaken":
             out.append((bool(dealt) and dealt[0] > 0, f"{host}: {info}"))
+            n = re.search(r"sparks (\d+)", text)
+            out.append((bool(n) and int(n.group(1)) > 0, f"{host}: {label} threw sparks where it hit"))
         for name, other in logs.items():
             if name != host and effect is not None:
                 out.append((f"[test] sorin effect {effect} received" in other,
@@ -3737,6 +3758,11 @@ def main() -> int:
                        metavar="100..500",
                        help="Co-op Chest Dupe window for chest scenarios (10 ms steps, default 500)")
         p.add_argument("--rush-chapter", type=int, default=1)
+        p.add_argument("--sorin-sword", type=int, default=0, metavar="ID",
+                       help="sorin_moves: weapon id he holds, 165..174 (0: what the save has)")
+        p.add_argument("--sorin-outfit", type=int, default=0, help="sorin_moves: his outfit colour, 0..7")
+        p.add_argument("--sorin-boxes", action="store_true",
+                       help="sorin_moves: outline his live damage boxes on screen")
         p.add_argument("--sorin", choices=("host", "all", "none"), default="host",
                        help="sorin: who picks character 12 (none: whatever the save holds)")
         p.add_argument("--keep-save", action="store_true",

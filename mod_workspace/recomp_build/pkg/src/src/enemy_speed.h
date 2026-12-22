@@ -27,6 +27,9 @@ void DebugDumpEnemies(const std::string& filter, uint32_t len, bool follow);
 void DebugTrackEnemy(const std::string& name);
 bool DebugTrackedEnemyPos(float* x, float* y);
 
+// Test bed: enemies run at `mult` x their normal speed (1 = off), to try moves on a boss that stays put.
+void TestEnemyHold(float mult);
+
 // Test bed: measures the game time the update loop hands out. Start, wait, then Stop returns
 // one line: per enemy codename the objects, frames and given/real dt ratio (the tier's enemy
 // speed), plus the same for every other object (players, shots, chests), which must stay 1.000.

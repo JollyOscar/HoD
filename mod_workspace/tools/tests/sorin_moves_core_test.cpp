@@ -81,6 +81,35 @@ int main() {
   const Rect l = AheadRect(500, 100, -1, 170, 90), r = AheadRect(500, 100, 1, 170, 90);
   CHECK(l.x0 == 330 && l.x1 == 500 && r.x0 == 500 && r.x1 == 670 && l.y0 == 55 && l.y1 == 145);
 
+  // The flying edge covers every point from the sprite's slash to the full reach, at any frame rate.
+  for (const float dt : {1 / 240.0f, 1 / 60.0f, 1 / 30.0f, 0.12f}) {
+    for (const bool perfect : {false, true}) {
+      const float reach = perfect ? 230.0f : 170.0f;
+      float upto = (perfect ? kTune.wave_perfect_from : kTune.wave_from) - kTune.wave_width;
+      int frames = 0;
+      for (float age = dt; age < 1.0f; age += dt) {
+        const Wave w = WaveAt(age, age - dt, reach, perfect);
+        if (!w.live) continue;
+        ++frames;
+        CHECK(w.back <= upto + 0.01f && w.front <= reach + 0.01f && w.front > w.back);
+        upto = w.front;
+        const Rect a = WaveRect(w, 1000, 50, 1, perfect), b = WaveRect(w, 1000, 50, -1, perfect);
+        CHECK(std::fabs(a.x1 - (1000 + w.front)) < 0.01f && std::fabs(b.x0 - (1000 - w.front)) < 0.01f);
+      }
+      CHECK(frames > 0 && std::fabs(upto - reach) < 0.01f);
+    }
+  }
+  const Rect sr = SpriteRect(500, 300, 1, 6, -46, 40, 34), sl = SpriteRect(500, 300, -1, 6, -46, 40, 34);
+  CHECK(sr.x0 == 506 && sr.x1 == 546 && sr.y0 == 254 && sr.y1 == 288);
+  CHECK(sl.x0 == 454 && sl.x1 == 494 && sl.y0 == 254 && sl.y1 == 288);
+  for (const SwordLook& look : kLooks) {
+    for (uint32_t s = 0; s < 200; ++s) {
+      const Mote m = MoteAt(look.spark, s * 13u, 0.1f, 0, 6.28f, 400);
+      CHECK(std::isfinite(m.x) && std::isfinite(m.y) && std::hypot(m.x, m.y) < 120 && m.life > 0 && m.life <= 1);
+      CHECK(MoteAt(look.spark, s, 2.0f, 0, 6.28f, 400).life == 0);
+    }
+  }
+
   float x, y;
   for (int i = 0; i < kBlades; ++i) {
     BladePos(0, 0, 1.3f, i, &x, &y);
@@ -94,6 +123,10 @@ int main() {
   pose.Play(109);
   for (int i = 0; i < 22; ++i) pose.Step(1 / 60.0f, false);
   CHECK(pose.id == 0);
+  pose.Play(109, 132);
+  for (int i = 0; i < 22; ++i) pose.Step(1 / 60.0f, true);
+  CHECK(pose.id == 132);
+  for (const int id : kCutChain) CHECK(FindAnim(id) && !FindAnim(id)->loop);
   pose.Play(105);
   for (int i = 0; i < 500; ++i) pose.Step(1 / 60.0f, true);
   CHECK(pose.id == 105 && pose.t < 24.0f);

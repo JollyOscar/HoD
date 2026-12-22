@@ -256,6 +256,7 @@ struct ClockStat {
   uint64_t frames = 0;
   double real = 0.0, given = 0.0;
 };
+std::atomic<float> g_test_hold{1.0f};  // test bed only
 std::atomic<bool> g_clock_armed{false};
 std::mutex g_clock_mutex;
 std::unordered_map<std::string, ClockStat> g_clock;  // by enemy codename, "" = everything else
@@ -276,6 +277,8 @@ void RecordClock(uint8_t* base, uint32_t obj, bool enemy, double real, double gi
 }  // namespace
 
 namespace harmony::world {
+
+void TestEnemyHold(float mult) { g_test_hold.store(mult, std::memory_order_relaxed); }
 
 void EnemyClockStart() {
   std::lock_guard lock(g_clock_mutex);
@@ -372,7 +375,8 @@ uint32_t FindObject(uint32_t vt, uint32_t pos_off, float x, float y) {
 REX_HOOK_RAW(sub_825BEF78) {
   REX_FUNC_PROLOGUE();
   uint32_t ea{};
-  const float speed = harmony::mod_tiers::TierEnemySpeed() * harmony::endless::EnemySpeedMult();
+  const float speed = harmony::mod_tiers::TierEnemySpeed() * harmony::endless::EnemySpeedMult() *
+                      g_test_hold.load(std::memory_order_relaxed);
   harmony::party_scale::OnUpdateLoop(base);
   const float party_boss = harmony::party_scale::BossMult();
   const bool endless_hp = harmony::endless::HpTracking();

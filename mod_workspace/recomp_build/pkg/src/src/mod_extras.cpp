@@ -6262,6 +6262,16 @@ void MaybeStartImageDump() {
 
 // ---- Dev test driver entry points (testbot.cpp) --------------------------------
 
+void TestOutfit(int char_id, int slot) {
+  auto* mem = REX_KERNEL_MEMORY();
+  if (!mem || char_id < 1 || char_id > 15) return;
+  const uint8_t v = static_cast<uint8_t>(std::clamp(slot, 0, 7));
+  auto* p = mem->TranslateVirtual<uint8_t*>(kSaveManagerAddr);
+  p[kSaveCharColorBaseOff + static_cast<uint32_t>(char_id)] = v;
+  p[kSaveColorSlotOff] = v;
+  REXLOG_INFO("[test] outfit of character {} set to {}", char_id, v);
+}
+
 // Dev (bot test "roster"): log the roster; select_id > 0 also picks that character.
 void TestRoster(int select_id) {
   auto* mem = REX_KERNEL_MEMORY();

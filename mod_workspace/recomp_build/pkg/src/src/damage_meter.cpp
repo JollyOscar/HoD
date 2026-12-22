@@ -4,6 +4,7 @@
 
 #include "damage_meter.h"
 #include "balance_probe.h"
+#include "sorin_moves.h"
 #include "ui_layout.h"
 
 #include <algorithm>
@@ -306,7 +307,8 @@ bool BossDownSeen() {
 
 bool Wanted() {
   return harmony::stage_flow::IsInStage() &&
-         (CardEnabled() || ShareEnabled() || harmony::testbot::Active());
+         (CardEnabled() || ShareEnabled() || harmony::testbot::Active() ||
+          harmony::sorin_moves::WantsEnemies());
 }
 
 void SetLocalPlayer(uint32_t game_player) { S().local_player.store(game_player, std::memory_order_relaxed); }
@@ -652,6 +654,7 @@ float LoadAcc(uint8_t* base, uint32_t enemy) { return LoadF32At(base, enemy + 55
 void RecordLocalHit(uint32_t enemy, int local_attack, bool measured, float hp_drop, float acc_gain,
                     float attack_dmg, bool lethal) {
   if (local_attack == 0) return;
+  harmony::sorin_moves::OnLocalHit(enemy);
   harmony::balance_probe::OnLocalHit(enemy, measured ? hp_drop : attack_dmg, lethal);
   const bool dual = local_attack == 2;
   float amount = 0.0f;
