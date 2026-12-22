@@ -161,6 +161,10 @@ class HarmonyrecompApp : public rex::ReXApp {
 
   // Runtime and kernel exist now; start the LAN lobby service if netplay is on.
   void OnPostSetup() override {
+    // Not in OnCreateDialogs: there is no runtime yet when the dialogs are made.
+    if (auto* gpu = static_cast<rex::graphics::GraphicsSystem*>(runtime() ? runtime()->graphics_system() : nullptr)) {
+      harmony::sorin_crush::InitUi(immediate_drawer(), gpu->presenter());
+    }
     harmony::InstallGameFixes(runtime());
     harmony::InstallControllerRemap(runtime());
     harmony::mod_tiers::LogStatus();
@@ -216,9 +220,6 @@ class HarmonyrecompApp : public rex::ReXApp {
     harmony::stage_flow::InitUi(drawer, &app_context());
     harmony::extras::InitUi(drawer, &app_context());
     harmony::run_stats::InitUi(drawer, &app_context());
-    if (auto* gpu = static_cast<rex::graphics::GraphicsSystem*>(runtime()->graphics_system())) {
-      harmony::sorin_crush::InitUi(immediate_drawer(), gpu->presenter());
-    }
     rex::ui::RegisterBind("bind_boss_warp", "F3", "Boss Practice Warp (Host / Solo)",
                           [] { harmony::extras::WarpToBossHotkey(); });
     rex::ui::RegisterBind("bind_loot_feed_player", "F1", "Loot feed: switch player",

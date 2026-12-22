@@ -467,6 +467,7 @@ void DrawShards(ImDrawList* draw, const Frame& f, float t, const core::Strength&
 
 void InitUi(rex::ui::ImmediateDrawer* drawer, rex::ui::Presenter* presenter) {
   if (!drawer || !presenter || g_worker.joinable()) return;
+  REXLOG_INFO("[mod] Sorin's dual crush: ready to break the picture");
   g_drawer = drawer;
   g_presenter = presenter;
   g_worker = std::thread(Worker);
