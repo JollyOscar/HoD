@@ -64,6 +64,7 @@
 #include "notice.h"
 #include "enemy_speed.h"
 #include "boss_hud.h"
+#include "crush_scale.h"
 #include "endless.h"
 #include "endless_core.h"
 #include "damage_meter.h"
@@ -4195,6 +4196,7 @@ void OnMainLoopTick(PPCContext& ctx, uint8_t* base) {
       // settled. The wave launches on the run's loot tier, so scale for that until it is flagged.
       const int tier = (live && !stage_loaded) ? std::clamp(r.tier_mode, 0, 3) : stage_tier;
       harmony::endless::SetScaling(live ? std::max(1, r.wave) : 0, stage_ch, tier, r.endless_start_tier);
+      harmony::crush_scale::SetStage(stage_ch, tier, live ? std::max(1, r.wave) : 0, r.endless_start_tier);
     }
 
     // Endless over: the summary HUD clears itself after kEndlessOverHudTime (the host tells the

@@ -35,6 +35,7 @@ set(HARMONYRECOMP_SOURCES
     src/balance_probe.cpp
     src/endless.cpp
     src/party_scale.cpp
+    src/crush_scale.cpp
     src/map_ping.cpp
     src/teammates.cpp
     src/card_icons.cpp

@@ -1787,6 +1787,75 @@ def party_scale_check(logs: dict[str, str], args: argparse.Namespace) -> list[tu
     return results
 
 
+CRUSH_TIER = {"normal": 0, "hard": 1, "hardplus": 2, "legend": 3}
+
+
+def dual_crush_steps(i: int, role: str, args: argparse.Namespace) -> list[dict]:
+    """Dual crushes keep up with the difficulty: the party goes to --chapter's boss on --difficulty (or
+    into an Endless run on that chapter at --crush-wave, started on --endless-tier), both bots stand
+    next to it and trigger dual crushes (Up = selector, RT = standby, on both). Test builds log every
+    crush hit (crush_scale.cpp)."""
+    ch, tier = args.chapter, CRUSH_TIER[args.difficulty]
+    steps = into_room(role, args.bots)
+    if role == "host":
+        if args.crush_wave:
+            steps += [{"do": "wait", "ms": 2000},
+                      {"do": "boss_rush", "start": ch, "end": ch, "tier": args.endless_tier,
+                       "endless": True, "wave": args.crush_wave}]
+        else:
+            if tier >= 1:
+                steps += [{"do": "tier", "tier": tier - 1}, {"do": "wait", "ms": 4000}]
+            steps += [{"do": "launch", "chapter": ch, "hard": tier >= 1}]
+    steps += [{"do": "wait_for", "state": "chapter", "n": ch, "timeout_ms": 360000},
+              {"do": "wait_for", "state": "player", "timeout_ms": 120000},
+              {"do": "track_enemy", "name": BOSS_CODE[ch]},
+              {"do": "wait", "ms": 4000},
+              {"do": "rush_state", "label": "in"},
+              {"do": "sync", "name": "in", "timeout_ms": 120000},
+              {"do": "warp_boss", "chapter": ch},
+              {"do": "wait", "ms": 3000},
+              {"do": "fight_boss", "timeout_ms": args.fight_ms},
+              {"do": "boss_bar", "label": "before"}]
+    for k in range(6):
+        steps += [{"do": "sync", "name": f"crush{k}", "timeout_ms": 120000},
+                  {"do": "warp_enemy", "dx": -60 if role == "host" else -40, "dy": -8},
+                  {"do": "wait", "ms": 700},
+                  {"do": "hold", "button": "Up"},
+                  {"do": "wait", "ms": 400},
+                  {"do": "press", "button": "RT", "ms": 200, "gap_ms": 300, "count": 3},
+                  {"do": "release_all"},
+                  {"do": "wait", "ms": 4000},
+                  {"do": "boss_bar", "label": f"crush{k}"}]
+    steps += [{"do": "sync", "name": "end", "timeout_ms": 120000}, {"do": "state"}]
+    return steps
+
+
+CRUSH_HIT = re.compile(r"\[test\] crush hit (\S+): ch (\d+) tier (\d+) wave (\d+) start (\d+) power ([\d.]+) "
+                       r"def ([\d.]+) -> ([\d.]+), damage ([\d.]+) x([\d.]+) = ([\d.]+)")
+CRUSH_POWER = re.compile(r"\[test\] crush power ([\d.]+) -> ([\d.]+)")
+
+
+def dual_crush_check(logs: dict[str, str], args: argparse.Namespace) -> list[tuple[bool, str]]:
+    results = []
+    for name, text in logs.items():
+        hits = [m.groups() for m in CRUSH_HIT.finditer(text)]
+        if not hits:
+            results.append((False, f"{name}: no scaled crush hit logged"))
+            continue
+        for h in dict.fromkeys(h[1:] for h in hits):
+            results.append((True, f"{name}: info: Ch{h[0]} tier {h[1]} wave {h[2]} start {h[3]}: power {h[4]}, "
+                                  f"DEF {h[5]} -> {h[6]}, damage {h[7]} x{h[8]} = {h[9]}"))
+        for m in list(CRUSH_POWER.finditer(text))[:2]:
+            results.append((True, f"{name}: info: crush power {m.group(1)} -> {m.group(2)}"))
+        if args.crush_wave:
+            want = 1.1 ** (args.crush_wave - 1) * (1, 1, 2, 4)[args.endless_tier]
+        else:
+            want = {"hardplus": 2.0, "legend": 4.0}[args.difficulty]
+        got = sorted({float(h[9]) for h in hits})
+        results.append((any(abs(g - want) < 0.005 * want for g in got), f"{name}: crush hits x{got}; want x{want:.3f} on the boss"))
+    return results
+
+
 def warp_spots_steps(i: int, role: str, args: argparse.Namespace) -> list[dict]:
     """For each chapter in --chapters, the host starts it, then boss-warps the party inside the
     arena and to the spot outside the door (the F3 / Boss Rush warp; guests get it as the host's
@@ -3489,6 +3558,13 @@ SCENARIOS = {
                       "party_boss_scaling": 0},
         host_mod_settings={"party_boss_scaling": 2},
         extras_settings={"boss_hp_bar": True}),
+    "dual_crush": Scenario(
+        "dual_crush", "both bots trigger dual crushes on --chapter's boss on --difficulty hardplus|legend (or in an "
+                      "Endless run at --crush-wave N): every crush hit is x2 / x4 / the wave curve, against the DEF "
+                      "the boss has on the reference difficulty",
+        2, dual_crush_steps, dual_crush_check,
+        mod_settings={"god_mode": True, "infinite_mana": True, "selected_tier": 0, "free_play_unlock_all": True},
+        extras_settings={"boss_hp_bar": True}),
     "jukebox_sync": Scenario(
         "jukebox_sync", "mini music player + Lobby Sync in the lobby: the host plays its own songs, the "
                         "guest has none and streams them; checks song, time (within 1.5 s), seek, "
@@ -3851,6 +3927,8 @@ def main() -> int:
                        help="chest_colours: Ch1 difficulty (hardplus/legend: the host picks the tier)")
         p.add_argument("--chapter", type=int, default=1, choices=range(1, 12),
                        help="boss_chest: chapter whose boss chest the bots open")
+        p.add_argument("--crush-wave", type=int, default=0,
+                       help="dual_crush: start an Endless run at this wave instead (start tier: --endless-tier)")
         p.add_argument("--hard", action="store_true",
                        help="boss_chest: play the chapter on vanilla Hard (tier 0)")
         p.add_argument("--boss-offset", type=int, default=300,

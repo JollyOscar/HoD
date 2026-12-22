@@ -116,6 +116,10 @@ PowerShell session. First full build (extract, codegen, compile; 10-30 min, ~10 
   player: Ch1 Gergoth 1200 -> 1680 with 2 players, 2160 with 3). Players = filled slots of the game's 6-slot player list (same on every client); bosses = boss_hud's form list.
   Rides the Endless HP tracking (`endless::OnEnemyUpdate(..., extra)`). Offline test `tools/tests/party_scale_core_test.cpp`; bot
   scenario `party_scale` (`--bots 3` also logs the game's own 3-player scaling).
+- `crush_scale.{h,cpp}` + `crush_scale_core.h` — dual crushes keep up with Hard+, Legend and Endless (host-synced): each crush hit is worked
+  out against the enemy's DEF on the reference difficulty (Hard; Normal for an Endless run started on Normal), then multiplied by how much more
+  HP it has. Damage formula hook `sub_82227B70`; the attack is recognised in damage_meter's `sub_8245F3C8` hook. Normal and Hard untouched.
+  Offline test `tools/tests/crush_scale_core_test.cpp`; bot scenario `dual_crush --difficulty legend` or `--crush-wave N`.
 - `run_stats.{h,cpp}` — stage results + `user_data/hrmod/run_stats.tsv` (one line per stage, damage dealt from the meter included).
   Each client measures only its own player (damage taken = HP lost around ModifyHP `sub_8244E268` via the character's GetHP
   vtable +660; deaths = Skeleton OPD rising edge; heals = slot-14 consumable count drop in `sub_8245B100`; boss time = the damage
