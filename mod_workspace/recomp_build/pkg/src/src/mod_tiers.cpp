@@ -2920,6 +2920,9 @@ REX_HOOK_RAW(sub_8245D008) {
   const int32_t skill_type = ctx.r4.s32;
   if (skill_type != 1 && skill_type != 3 && skill_type != 6 && skill_type != 7) mult = 1;
   AddMasteryExpTimes(ctx, base, std::max(1, mult));
+  if (harmony::testbot::Active()) {
+    REXLOG_INFO("[test] mastery xp char={} category={} sub={} level={}", char_id, category, sub_id, before);
+  }
   if (before >= 1) {
     const int after = ReadUseMasteryLevel(category, sub_id, char_id);
     if (after > before) {

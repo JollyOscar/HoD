@@ -42,6 +42,7 @@ set(HARMONYRECOMP_SOURCES
     src/randomizer.cpp
     src/custom_gear_gfx.cpp
     src/sorin_slot.cpp
+    src/mastery_growth.cpp
     src/sorin_gear.cpp
     src/mod_extras.cpp
     src/run_stats.cpp
