@@ -3364,7 +3364,7 @@ def sorin_stats_steps(i: int, role: str, args: argparse.Namespace) -> list[dict]
     return steps + sorin_stats_moves(role) + [{"do": "sync", "name": "end", "timeout_ms": 120000}, {"do": "state"}]
 
 
-def sorin_stats_moves(role: str) -> list[dict]:
+def sorin_stats_moves(role: str, crushes: bool = True) -> list[dict]:
     steps = []
     looks = lambda label: [{"do": "sync", "name": label, "timeout_ms": 240000}, {"do": "wait", "ms": 1500},
                            {"do": "boss_bar", "label": label}, {"do": "meter", "label": label},
@@ -3375,7 +3375,7 @@ def sorin_stats_moves(role: str) -> list[dict]:
             steps += [{"do": "enemy_hold"}, {"do": "warp_enemy", "dx": dx, "dy": -20, "min_x": 3110, "face": True},
                       {"do": "wait", "ms": 900}] + acts + [{"do": "wait", "ms": 3500}, {"do": "enemy_hold", "on": False}]
         steps += looks("post_" + label)
-    for label, first in STATS_CRUSHES:  # the two don't always connect, so each side starts it a few times
+    for label, first in STATS_CRUSHES if crushes else ():  # the two don't always connect, so each side starts it a few times
         # Full HP each time: at half his HP he can't be hurt, and then he breaks the floor.
         steps += [{"do": "boss_hp_set", "frac": 1.0}] + looks("pre_" + label)
         steps += [{"do": "enemy_hold"}, {"do": "sync", "name": label + "_held", "timeout_ms": 120000},
@@ -3391,6 +3391,7 @@ def sorin_stats_check(logs: dict[str, str], args: argparse.Namespace) -> list[tu
     out = []
     names = list(logs)
     hurt = args.scenario == "sorin_stats_hurt"
+    crushes = args.scenario == "sorin_stats"
     for name in names:
         text = logs[name]
         if hurt:
@@ -3401,7 +3402,7 @@ def sorin_stats_check(logs: dict[str, str], args: argparse.Namespace) -> list[tu
             continue
         hp = {m[0]: float(m[1]) for m in re.findall(r"\[test\] boss_bar (\w+): .*? hp=([\d.]+)", text)}
         mine = {m[0]: float(m[1]) for m in re.findall(r"\[test\] meter (\w+): .*?\[\w+\* boss=([\d.]+)", text)}
-        for label in [m[0] for m in STATS_MOVES] + [c[0] for c in STATS_CRUSHES]:
+        for label in [m[0] for m in STATS_MOVES] + [c[0] for c in STATS_CRUSHES if crushes]:
             pre, post = "pre_" + label, "post_" + label
             if not all(k in d for k in (pre, post) for d in (hp, mine)):
                 out.append((False, f"{name}: {label}: not measured"))
@@ -3414,6 +3415,8 @@ def sorin_stats_check(logs: dict[str, str], args: argparse.Namespace) -> list[tu
                     continue  # the two did not connect: no crush started
             out.append((lost > 0 and abs(got - lost * share) <= max(2.0, 0.02 * lost),
                         f"{name}: {label}: the boss lost {lost:.0f} HP, this player is credited {got:.0f} (want {lost * share:.0f})"))
+        if not crushes:
+            continue
         # The first of the pair started it, and only that player's game applies the damage.
         owners = {m[0] for m in SORIN_CRUSH.findall(text)}
         out.append((owners == {"2", "12"}, f"{name}: crushes started by characters {sorted(owners)} (want both, 12 = Sorin)"))
@@ -3675,8 +3678,9 @@ FULL_HP = [{"do": "hp", "delta": 9999}, {"do": "wait", "ms": 150}]
 
 def sorin_release_steps(i: int, role: str, args: argparse.Namespace) -> list[dict]:
     """Before a release, one Legend stage: the host's Sorin goes through his moves while a friend's Alucard watches, is
-    hit and turned to stone, dive kicks and draws on the Ch1 boss, both crush him, then Sorin alone kills him from full
-    HP. God Mode is off in the room; each bot shields its own player where the boss would kill it."""
+    hit and turned to stone, dive kicks and draws on the Ch1 boss, then kills him alone from full HP. No dual crush:
+    in this gear one takes him past half, where he breaks the floor (sorin_crush and sorin_stats cover it). God Mode is off in the
+    room; each bot shields its own player where the boss would kill it."""
     host = role == "host"
     steps = into_room(role, args.bots or 2)
     first = [{"do": "roster", "select": 12 if host else 2}, {"do": "wait", "ms": 1500}]
@@ -3704,13 +3708,13 @@ def sorin_release_steps(i: int, role: str, args: argparse.Namespace) -> list[dic
     steps += [{"do": "sync", "name": "dives", "timeout_ms": 900000}, {"do": "boss_hp_set", "frac": 1.0}]
     if not host:
         steps += [{"do": "warp_boss", "chapter": 1}, {"do": "wait", "ms": 4000}]
-    # Sync points of both games: full HP and MP before each thing they do.
-    steps += [x for a in sorin_stats_moves(role) for x in ([a, *FULL_HP, {"do": "mana_full"}] if a["do"] == "enemy_hold" else [a])]
+    # Full HP and MP before each thing they do.
+    steps += [x for a in sorin_stats_moves(role, crushes=False) for x in ([a, *FULL_HP, {"do": "mana_full"}] if a["do"] == "enemy_hold" else [a])]
     steps += [{"do": "boss_hp_set", "frac": 1.0}, {"do": "sync", "name": "fight", "timeout_ms": 240000}]
-    looks = lambda label: [{"do": "sync", "name": label, "timeout_ms": 300000}, {"do": "wait", "ms": 1500},
+    looks = lambda label: [{"do": "sync", "name": label, "timeout_ms": 900000}, {"do": "wait", "ms": 1500},
                            {"do": "boss_bar", "label": label}, {"do": "sync", "name": label + "_seen", "timeout_ms": 120000}]
     ready = 0.55 * SORIN_CHARGE[RELEASE_SWORD] + 0.03
-    for part, rounds in (("top", 8), ("bottom", 12)):
+    for part, rounds in (("top", 3), ("bottom", 12)):
         steps += looks("fight_" + part)
         if host:
             for n in range(rounds):  # blades up, then distant cuts and perfect draws, next to him again every second one
@@ -3723,7 +3727,8 @@ def sorin_release_steps(i: int, role: str, args: argparse.Namespace) -> list[dic
                 steps += [*FULL_HP, *([{"do": "mana_full"}] if n == 0 else [])]
                 steps += probe(f"Sorin fight_{part}{n}", acts, 100, True)
             if part == "top":  # he breaks the floor at half his HP and can't be hurt until he is down
-                steps += [{"do": "fight_boss", "until": "landed", "min_y": 1700, "timeout_ms": 240000}, *FULL_HP,
+                steps += [{"do": "fight_boss", "until": "below", "frac": 0.5, "timeout_ms": 120000}, *FULL_HP,
+                          {"do": "fight_boss", "until": "landed", "min_y": 1700, "timeout_ms": 400000}, *FULL_HP,
                           {"do": "wait", "ms": 5000}]
         steps += looks("after_" + part)
     if host:  # real hits of the boss, to see him knocked about
@@ -3764,13 +3769,27 @@ def sorin_release_check(logs: dict[str, str], args: argparse.Namespace) -> list[
     out.append((int(rows[names[0]].get(names[0], (0, 0, 0))[1]) > 0, f"Sorin's damage taken is counted"))
     game = {int(m.group(2)) for m in SORIN_BODY.finditer(logs[names[0]]) if m.group(2)}
     print(f"     game animations seen: blown away 35 {35 in game}, stone 92 {92 in game} 93 {93 in game}")
-    fight = {k: v for k, v in balance_parse(logs[names[0]]).get("Sorin", {}).items() if k.startswith("fight_")}
-    done = {k: (sum(d for _, d in v["real_hits"]), v["secs"]) for k, v in fight.items()}
-    print("     rounds (damage, seconds):", {k: (round(d), round(t, 1)) for k, (d, t) in done.items()})
-    used = [x for x in done.values() if x[0] > 0]
-    secs = sum(t for _, t in used)
-    out.append((bool(used), f"Sorin alone on the boss: {sum(d for d, _ in used):.0f} damage in {secs:.1f} s of game time, "
-                            f"{sum(d for d, _ in used) / max(secs, 1e-6):.0f} per second (balance_lab.py --bosses, Ch1 Legend, for #174)"))
+    # The boss only (he calls zombies): how long each half of his HP took, over the rounds' own clock.
+    rounds = re.findall(r"\[probe\] Sorin fight_(top|bottom)(\d+) .*? secs=([\d.]+)", logs[names[0]])
+    hits = [(h, int(n), float(t), e, float(d)) for h, n, t, e, d in re.findall(
+        r"\[probe-hit\] Sorin fight_(top|bottom)(\d+) t=([\d.]+) enemy=(\S+) drop=([\d.]+)", logs[names[0]])]
+    total: dict[str, float] = {}
+    for _, _, _, e, d in hits:
+        total[e] = total.get(e, 0.0) + d
+    boss = max(total, key=total.get, default="")
+    full = max((float(hp) for hp in bars[names[0]].values()), default=0.0)
+    secs = {}
+    for half in ("top", "bottom"):
+        left, before = full / 2, 0.0
+        for n, took in sorted((int(n), float(s)) for h, n, s in rounds if h == half):
+            for t, d in sorted((t, d) for h, m, t, e, d in hits if (h, m, e) == (half, n, boss)):
+                left -= d
+                if left <= 1 and half not in secs:
+                    secs[half] = before + t
+            before += took
+    spent = sum(secs.values())
+    out.append((len(secs) == 2, f"Sorin alone took the boss's {full:.0f} HP in {spent:.1f} s of game time, "
+                                f"{full / max(spent, 1e-6):.0f} per second (perfect play: balance_lab.py --bosses, Ch1 Legend)"))
     return out
 
 
@@ -4902,8 +4921,8 @@ SCENARIOS = {
         2, sorin_stats_steps, sorin_stats_check,
         mod_settings={"god_mode": False, "infinite_mana": True, "selected_tier": 0, "free_play_unlock_all": True}),
     "sorin_release": Scenario(
-        "sorin_release", "one Legend stage before a release: Sorin's whole tour with a friend watching, dive kicks, stats, "
-                         "dual crushes with an Alucard, then he kills the boss alone; HP, animations and stats equal on both",
+        "sorin_release", "one Legend stage before a release: Sorin's whole tour with a friend watching, dive kicks and "
+                         "stats, then he kills the boss alone; HP, animations and stats equal on both",
         2, sorin_release_steps, sorin_release_check, timeout_s=5400,
         mod_settings={"god_mode": False, "infinite_mana": False, "selected_tier": 0, "free_play_unlock_all": True}),
     "sorin_dive": Scenario(
