@@ -27,8 +27,9 @@ CHARACTER = {"SWPN": 11, "LERN": 7, "SPRT": 8}  # who can use them
 RARITY = 5             # stars in F6 > Loot (these tables have no star field)
 
 # Attack compared with the vanilla skill: (+1, +2). Charlotte's spells start from more power per MP and
-# she has 26 of them, so hers go up less.
-SCALE = {"SWPN": (1.35, 1.70), "SPRT": (1.35, 1.70), "LERN": (1.25, 1.60)}
+# she has 26 of them, but on Legend she is the weakest of the cast, so her +2s make up for it. Fuma's go up least:
+# he already does the most damage on Hard, and perfect play with Sorin is meant to stay ahead (tools/balance_lab.py).
+SCALE = {"SWPN": (1.10, 1.20), "SPRT": (1.35, 1.70), "LERN": (1.30, 1.90)}
 
 # magic -> item type, record size, offset of atk1 / atk2 (i16 each), offset of the name / description index (u32 each)
 LAYOUT = {"SWPN": (5, 70, 10, 34), "LERN": (8, 58, 28, 0), "SPRT": (10, 62, 28, 0)}
