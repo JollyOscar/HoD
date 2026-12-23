@@ -3122,6 +3122,91 @@ def sorin_dive_steps(i: int, role: str, args: argparse.Namespace) -> list[dict]:
     return steps + [{"do": "sync", "name": "end", "timeout_ms": 240000}, {"do": "state"}]
 
 
+STATS_MOVES = [  # what the host's Sorin does alone, and how far from the boss
+    ("swing", -60, [{"do": "press", "button": "X", "ms": 150, "gap_ms": 2200, "count": 2}]),
+    ("draw", -90, [{"do": "hold", "button": "X"}, {"do": "wait", "ms": 3500}, {"do": "release", "button": "X"}]),
+    ("dive", -150, JUMPS + KICK),
+]
+
+
+STATS_CRUSHES = [(f"crush_{who}{k}", who) for who in ("guest", "host") for k in range(3)]
+
+
+def sorin_stats_steps(i: int, role: str, args: argparse.Namespace) -> list[dict]:
+    """The end-of-stage numbers against the boss's real HP: the host's Sorin swings, draws and dive kicks the Ch1
+    boss alone, then both players crush it, once started by each of them. sorin_stats_hurt (God Mode off): only
+    damage taken, two hits of 30 HP and whatever the boss does to them."""
+    hurt = args.scenario == "sorin_stats_hurt"
+    steps = into_room(role, args.bots or 2)
+    steps[len(BOOT):len(BOOT)] = [{"do": "roster", "select": 12 if role == "host" else 2}, {"do": "wait", "ms": 1500}]
+    if role == "host":
+        steps += [{"do": "launch", "chapter": 1, "hard": False}]
+    steps += [{"do": "wait_for", "state": "chapter", "n": 1, "timeout_ms": 360000},
+              {"do": "wait_for", "state": "player", "timeout_ms": 120000},
+              {"do": "track_enemy", "name": BOSS_CODE[1]}, {"do": "wait", "ms": 4000},
+              {"do": "sync", "name": "in", "timeout_ms": 120000}]
+    if hurt:
+        steps += [{"do": "hp", "delta": -30}, {"do": "wait", "ms": 1500}, {"do": "hp", "delta": -30}, {"do": "wait", "ms": 1500}]
+    steps += [{"do": "warp_boss", "chapter": 1}, {"do": "wait", "ms": 4000}]
+    if hurt:
+        for _ in range(3):
+            steps += [{"do": "warp_enemy", "dx": -20, "dy": -8}, {"do": "wait", "ms": 4000}]
+        return steps + [{"do": "meter", "label": "hurt"}, {"do": "sync", "name": "end", "timeout_ms": 120000}, {"do": "state"}]
+    if role == "host":
+        steps += [{"do": "fight_boss", "timeout_ms": 60000}, {"do": "wait", "ms": 2500}]
+    looks = lambda label: [{"do": "sync", "name": label, "timeout_ms": 240000}, {"do": "wait", "ms": 1500},
+                           {"do": "boss_bar", "label": label}, {"do": "meter", "label": label},
+                           {"do": "sync", "name": label + "_seen", "timeout_ms": 120000}]
+    for label, dx, acts in STATS_MOVES:
+        steps += looks("pre_" + label)
+        if role == "host":
+            steps += [{"do": "enemy_hold"}, {"do": "warp_enemy", "dx": dx, "dy": -20, "min_x": 3110, "face": True},
+                      {"do": "wait", "ms": 900}] + acts + [{"do": "wait", "ms": 3500}, {"do": "enemy_hold", "on": False}]
+        steps += looks("post_" + label)
+    for label, first in STATS_CRUSHES:  # the two don't always connect, so each side starts it a few times
+        # Full HP each time: at half his HP he can't be hurt, and then he breaks the floor.
+        steps += [{"do": "boss_hp_set", "frac": 1.0}] + looks("pre_" + label)
+        steps += [{"do": "enemy_hold"}, {"do": "sync", "name": label + "_held", "timeout_ms": 120000},
+                  {"do": "warp_enemy", "dx": -100 if role == "host" else -88, "dy": -8, "min_x": 3110},
+                  {"do": "wait", "ms": 3500 if role == first else 4500},
+                  {"do": "press", "button": "RT", "ms": 150, "gap_ms": 100},
+                  {"do": "wait", "ms": 16000 if role == first else 15000}, {"do": "enemy_hold", "on": False}]
+        steps += looks("post_" + label)
+    return steps + [{"do": "sync", "name": "end", "timeout_ms": 120000}, {"do": "state"}]
+
+
+def sorin_stats_check(logs: dict[str, str], args: argparse.Namespace) -> list[tuple[bool, str]]:
+    out = []
+    names = list(logs)
+    hurt = args.scenario == "sorin_stats_hurt"
+    for name in names:
+        text = logs[name]
+        if hurt:
+            lost = sum(float(a) - float(b) for a, b in re.findall(r"\[test\] run_stats hp (\d+) -> (\d+)", text) if float(a) > float(b))
+            taken = re.findall(r"party=.*?\[\w+\* deaths=\d+ taken=(\d+)", text)
+            out.append((bool(taken) and int(taken[-1]) >= 60 and abs(int(taken[-1]) - lost) <= 2,
+                        f"{name}: damage taken {taken[-1] if taken else '-'} (HP lost {lost:.0f}, two hits of 30 among it)"))
+            continue
+        hp = {m[0]: float(m[1]) for m in re.findall(r"\[test\] boss_bar (\w+): .*? hp=([\d.]+)", text)}
+        mine = {m[0]: float(m[1]) for m in re.findall(r"\[test\] meter (\w+): .*?\[\w+\* boss=([\d.]+)", text)}
+        for label in [m[0] for m in STATS_MOVES] + [c[0] for c in STATS_CRUSHES]:
+            pre, post = "pre_" + label, "post_" + label
+            if not all(k in d for k in (pre, post) for d in (hp, mine)):
+                out.append((False, f"{name}: {label}: not measured"))
+                continue
+            lost, got = hp[pre] - hp[post], mine[post] - mine[pre]
+            share = 0.5 if label.startswith("crush") else float(name == names[0])
+            if label.startswith("crush"):
+                if lost <= 0:
+                    continue  # the two did not connect
+            out.append((lost > 0 and abs(got - lost * share) <= max(2.0, 0.02 * lost),
+                        f"{name}: {label}: the boss lost {lost:.0f} HP, this player is credited {got:.0f} (want {lost * share:.0f})"))
+        # The first of the pair started it, and only that player's game applies the damage.
+        owners = {m[0] for m in SORIN_CRUSH.findall(text)}
+        out.append((owners == {"2", "12"}, f"{name}: crushes started by characters {sorted(owners)} (want both, 12 = Sorin)"))
+    return out
+
+
 SORIN_DIVE = re.compile(r"\[test\] sorin dive slot 0 (\w+) after ([\d.]+) s, fell (-?\d+), covered (\d+) steps, then state (\d+)")
 
 
@@ -4282,6 +4367,15 @@ SCENARIOS = {
                        "counters and that the guest receives the effects",
         2, sorin_moves_steps, sorin_moves_check,
         mod_settings={"god_mode": True, "selected_tier": 0, "free_play_unlock_all": True}),
+    "sorin_stats": Scenario(
+        "sorin_stats", "damage dealt as the MVP card counts it, against the boss's real HP: the host's Sorin "
+                       "swings, draws and dive kicks, then a dual crush with the guest, started once by each",
+        2, sorin_stats_steps, sorin_stats_check,
+        mod_settings={"god_mode": True, "infinite_mana": True, "selected_tier": 0, "free_play_unlock_all": True}),
+    "sorin_stats_hurt": Scenario(
+        "sorin_stats_hurt", "damage taken as the MVP card counts it, against the HP Sorin and a teammate really lose",
+        2, sorin_stats_steps, sorin_stats_check,
+        mod_settings={"god_mode": False, "infinite_mana": True, "selected_tier": 0, "free_play_unlock_all": True}),
     "sorin_dive": Scenario(
         "sorin_dive", "the host's Sorin dive kicks the Ch1 boss: plain, while sheathing, letting go of a draw in the "
                       "kick, with a dash before or in it; checks bounces, that no pose hides the kick and what the guest sees",
