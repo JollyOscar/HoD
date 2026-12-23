@@ -1,11 +1,29 @@
 # Patch Notes: Castlevania HoD Expansion Mod
 
-Latest: **v3.2.2**. Newest release first. Every note is the text published with that release on GitHub.
+Latest: **v3.2.3**. Newest release first. Every note is the text published with that release on GitHub.
 
 **Updating:** open `launch_modded.bat` as usual; it updates before the game starts. Everyone in a co-op room needs
 the same version: different versions can't join each other.
 
 New install: download [HoD_ModPack.zip](https://github.com/JollyOscar/HoD/releases/latest/download/HoD_ModPack.zip), extract it and run `install_mod.bat`.
+
+## v3.2.3 (2026-12-23)
+
+- NOTE (v3.2.3): Sorin's new dual crush, voice and sounds were tested with two and three players on one PC, not over a real internet connection yet. If anything looks or sounds wrong in co-op, tell JollyOscar.
+- **New:** Sorin has his own voice: low, calm and a little bored, and only on some of his swings. It is made from the game's own voices as the game starts.
+- **New:** Every one of Sorin's swords sounds different: the game's slash with its own touch on top, such as frost for Cold Courtesy, embers for Last Argument, a bell for Onimaru and a snap of current for Kusanagi.
+- **New:** Sorin's skills, sheathing and awakened form have their own sounds. Awakening charges up, bursts and leaves him in a roaring fire until it ends. His taunt starts with a sigh, then his ghost dances to its own club music.
+- **New:** Sorin has his own dual crush, with any partner: for three seconds sixteen slashes, faster and faster, shake, cut and crack everyone's screen, each one hits, then it shatters like glass for one big hit, all with its own sounds. Enemies stand still and nobody can be hurt while it plays. Turn it down or off in F6 > HUD.
+- **New:** Sorin's taunt: hold Up while he stands and a pale ghost of him steps out and dances around him, while he looks unimpressed. Friends see it too.
+- **New:** Sorin has new animations for almost everything he does: standing, running, jumping, crouching, his draws, his skills, getting hit and getting up. His coat, hair and sword move with every action, and his slashes no longer cover him. Reach, damage and timing are unchanged.
+- **New:** Sorin's perfect draw: his sheath glints when the timing is right and flashes when you hit it, the draw has its own sound, and its three hits land one after the other, the last one hardest. The total damage is the same.
+- **New:** Sorin's effects show which sword he holds: every sword has its own clear color, and Kusanagi crackles, Onimaru gives off holy light and Starless Meridian throws stars. A teammate's Sorin has fainter effects, so your screen stays clear.
+- **New:** Sorin has blunt weapons for bosses that shrug off blades: Ironwood Bokken, Ironbound Sheath and Kabutowari, with a +1 on Hard+ and a +2 on Legend. They do strike damage and keep all his skills. He can also hold the one-handed maces of Soma and Alucard.
+- **New:** Sorin can use the Yamato, with its own white blade and light blue effects in his hands. A Legend Boss Rush can now drop it for him too (0.5% from Ryukotsuki, Ch. 11).
+- **New:** The level-up jingle is now Alucard's "What!?" from Symphony of the Night. Untick F6 > HUD > "What!?" jingle to get the game's own level-up sound back; a level_up file of your own in user_data/hrmod/ still wins over both.
+- **Fix:** Without the Getsu Fuma DLC, Sorin showed up as "???" and started with empty hands. He now has his name, and starts with a katana from the base game the first time you pick him. If you already picked him in v3.2.2, equip a katana you own or buy one in the shop. His own swords and armor still need that DLC.
+
+Sync hash `418C78F549FE` · [Release page](https://github.com/JollyOscar/HoD/releases/tag/v3.2.3)
 
 ## v3.2.2 (2026-12-22)
 
