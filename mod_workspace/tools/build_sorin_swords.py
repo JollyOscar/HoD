@@ -1,7 +1,8 @@
 """Draw Sorin's swords: the overlay the game puts over his swing (blade, slash and attack boxes).
 
   python mod_workspace/tools/build_sorin_swords.py --weapons <game/assets/data/opd/weapon/wp> --out <folder>
-writes p_wpb0..be.opd, c_wpb0..be.col and f_wpb0..be*.csr, one set per sword (weapon ids 165..179 in order). A
+writes p_wpb0..bf.opd, c_wpb0..bf.col and f_wpb0..bf*.csr, one set per sword (weapon ids 165..179 in order, then the blunt iron ones), and
+wpc1 for the Yamato. A
 weapon record picks its file with the graphic byte (0xb0 + n) in the character's slot. Step times and attack
 boxes come from the katana each record is copied from, so damage and reach stay as they were; the slash is
 drawn out to that box, one picture per tick, in step with his arm (poses.SWING). The output holds the local game's numbers and headers: never commit it.
@@ -24,7 +25,7 @@ import poses  # noqa: E402
 import rig  # noqa: E402
 from build_sorin_art import Packer, tiles  # noqa: E402
 
-FIRST = 0xB0
+FIRST, LATE = 0xB0, 0xC1                  # 16 files, then the ones of weapons outside his id range
 # (katana file the record is copied from, edge glow, middle, core, guard, blade back, blade length, slash size)
 SWORDS = [
     ("10", (92, 84, 78), (150, 140, 128), (214, 206, 192), (120, 92, 64), (84, 76, 72), 25.0, 0.90),      # Threadbare Edge
@@ -42,6 +43,8 @@ SWORDS = [
     ("69", (118, 36, 22), (214, 120, 72), (250, 232, 214), (92, 88, 84), (88, 48, 40), 30.0, 1.10),       # Dojigiri
     ("69", (66, 104, 38), (190, 240, 90), (252, 255, 220), (206, 176, 86), (78, 98, 60), 29.0, 1.06),     # Kusanagi
     ("69", (30, 22, 104), (104, 96, 230), (236, 232, 255), (206, 206, 224), (40, 36, 84), 34.0, 1.14),    # Starless Meridian
+    ("69", (58, 62, 72), (134, 140, 152), (206, 210, 218), (96, 74, 52), (44, 46, 54), 28.0, 1.10),       # unsharpened iron
+    ("69", (120, 190, 255), (226, 244, 255), (255, 255, 255), (232, 236, 244), (52, 74, 128), 32.0, 1.14), # Yamato
 ]
 
 
@@ -60,23 +63,15 @@ def picture(t: int, combo: bool, length: float, k: float, right: float) -> tuple
     use = back if combo and t >= back.start else cut
 
     def blade(p, deg, ln):
-        fx.append(lambda im, P, a, b: poses._over(im, rig._blade(np.asarray(p, float), deg, ln)))
-    if t < cut.start:
-        fx.append(poses.glint(hand, 4.0 + 3.0 * t))
-    elif t < 19:
+        fx.append(lambda im, P, a, b: poses._over(im, rig._blade(np.asarray(p, float), deg, ln, 0.0)))
+    if cut.start <= t < 19:
         st = use.state(t)
         if st:
             f = poses.arc(use.c, use.r, st[0], st[1], st[2], use.squash)
             slash = f(slash, None, None, None)
             fx.append(f)
         if t < poses.SHEATHED:                           # in line with the arm for the whole cut
-            blade(hand, 94.0, min(length, right - hand[0] - 2.0))
-        else:                                            # home: along the sheath, sliding in
-            e = rig.entry(poses.IAI_A)
-            ln = 9.0 - 2.0 * (t - poses.SHEATHED)
-            blade(np.array(e["hilt"]) - rig.vec(e["sheath"]) * (ln + 3.0), e["sheath"], ln)
-        if t == 18:
-            fx.append(poses.glint(hand, 3.0))
+            blade(hand, 91.0, min(length, right - hand[0] - 2.0))
     for f in fx:
         img = f(img, None, None, None)
     return img, slash
@@ -91,7 +86,7 @@ def build(weapons: Path, out: Path) -> list[str]:
     out.mkdir(parents=True, exist_ok=True)
     done = []
     for n, (src, edge, mid, core, guard, back, length, k) in enumerate(SWORDS):
-        tag = f"wp{FIRST + n:02x}"
+        tag = f"wp{FIRST + n if n < 16 else LATE + n - 16:02x}"
         path = opd.find_ci(weapons, f"p_wp{src}.opd")
         base = opd.Opd.parse(path.read_bytes())
         pk, frames, anims, cache = Packer(), [], [], {}

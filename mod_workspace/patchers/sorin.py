@@ -20,6 +20,7 @@ from pathlib import Path
 from typing import List
 
 from patchers import sorin_gear
+from patchers.gear import LATE_WEAPONS
 
 SORIN_ID = 12
 NAME_TAG = b"Sorin"
@@ -63,7 +64,7 @@ def add_sorin(data: bytes, sprite: bytes | None = None) -> bytes:
 
 def pack_files() -> List[str]:
     """Glob patterns (below data/) of the files that exist only because of him."""
-    return ["player_dll/" + MODULE_FILE, "opd/player/sorin/*", "opd/weapon/wp/?_wpb[0-9a-e]*"] + ["menu/" + n for n in MENU_FILES]
+    return ["player_dll/" + MODULE_FILE, "opd/player/sorin/*", "opd/weapon/wp/?_wpb[0-9a-f]*", "opd/weapon/wp/?_wpc1*"] + ["menu/" + n for n in MENU_FILES]
 
 
 def is_own_file(rel: str) -> bool:
@@ -93,7 +94,7 @@ def apply(vanilla_data: Path, target_data: Path, cfg: dict) -> dict:
     build_sorin_menu.build(target_data / "menu", target_data / "menu")
     weapons = target_data / "opd" / "weapon" / "wp"
     swords = build_sorin_swords.build(weapons, weapons)
-    pictures = len(sorin_gear.SORIN_WEAPONS) - sum("look" in w for w in sorin_gear.SORIN_WEAPONS)
+    pictures = 1 + max(w.get("look", n) for n, w in enumerate(sorin_gear.SORIN_WEAPONS)) + sum("sorin_gfx" in w for w in LATE_WEAPONS)
     if len(swords) != pictures:
         raise ValueError(f"{len(swords)} sword pictures for {pictures} swords")
 

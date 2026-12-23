@@ -79,11 +79,12 @@ void AttackStart(PPCContext& ctx, uint8_t* base) {
   if (!player_dll || Load(mem, player_dll + kWeaponId) != kYamatoId) {
     const uint32_t state = ctx.r3.u32;
     original(ctx, base);
-    if constexpr (N < 3) {  // Soma's module: Sorin runs on it too, but never holds a Yamato
+    if constexpr (N < 3) {  // Soma's module: Sorin runs on it too
       if (player_dll) harmony::sorin_slot::AfterAttackStart(N, state);
     }
     return;
   }
+  // Nothing to put right for Sorin here (AfterAttackStart): only the Alucard Sword is lifted.
   const uint32_t queued =
       Load(mem, player_dll + kRequestsEnd) - Load(mem, player_dll + kRequestsBegin);
   Store(mem, player_dll + kWeaponId, kMuramasaPlusId);

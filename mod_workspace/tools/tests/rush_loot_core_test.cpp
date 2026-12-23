@@ -24,10 +24,10 @@ int main() {
     return Eligible(y, s);
   };
   Check(Eligible(y, base), "Soma, Legend Boss Rush, Ryukotsuki");
-  Check(with([](auto& s) { s.char_id = 2; }), "Alucard too");
+  Check(with([](auto& s) { s.char_id = 2; }) && with([](auto& s) { s.char_id = 12; }), "Alucard and Sorin too");
   int others = 0;
-  for (int c = 0; c <= 12; ++c) {
-    if (c != 1 && c != 2 && with([&](auto& s) { s.char_id = c; })) ++others;
+  for (int c = 0; c <= 13; ++c) {
+    if (c != 1 && c != 2 && c != 12 && with([&](auto& s) { s.char_id = c; })) ++others;
   }
   Check(others == 0, "nobody else");
   Check(!with([](auto& s) { s.rush = false; }), "not outside a Boss Rush");

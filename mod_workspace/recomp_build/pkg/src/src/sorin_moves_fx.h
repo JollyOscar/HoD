@@ -13,6 +13,7 @@
 
 #include <imgui.h>
 
+#include "sorin_ghost_core.h"
 #include "sorin_moves_core.h"
 
 namespace harmony::sorin {
@@ -451,6 +452,28 @@ inline void DrawAura(ImDrawList* dl, const View& v, const Aura& a, const SwordLo
     x += std::sin(n * 2.4f + a.time * 2.0f) * (24.0f - 12.0f * ph);
     dl->AddCircleFilled(ImVec2(v.X(x), v.Y(y - 14.0f * ph)), (2.2f - 1.6f * ph) * k, Col(i % 2 ? kAuraCore : l.mid, lv * (1 - ph)));
   }
+}
+
+// The dancing ghost of his taunt, with two fainter echoes behind it. Everything here is drawn over the game,
+// so when it passes behind him it only gets fainter.
+inline void DrawGhost(ImDrawList* dl, const View& v, const GhostArt& art, const GhostDance& g, float x, float feet, int dir) {
+  const float k = v.Scale();
+  const ImDrawListFlags flags = dl->Flags;
+  dl->Flags &= ~ImDrawListFlags_AntiAliasedFill;
+  constexpr float kEchoes[][2] = {{12.0f, 0.16f}, {6.0f, 0.28f}, {0.0f, 0.68f}};
+  for (const auto& e : kEchoes) {
+    const GhostSpot s = GhostAt(g, e[0], art.ticks);
+    const auto* f = s.alpha > 0.0f ? art.At(g.tick - e[0]) : nullptr;
+    if (!f) continue;
+    const float a = e[1] * s.alpha * (1.0f - 0.55f * std::max(0.0f, s.depth));
+    for (const GhostRun& r : f->runs) {
+      const float light = static_cast<float>(r.light) / 255.0f;
+      const Rgb c{static_cast<uint8_t>(70 + 170 * light), static_cast<uint8_t>(110 + 142 * light), static_cast<uint8_t>(165 + 90 * light)};
+      const float x0 = x + s.x + static_cast<float>(dir > 0 ? r.x : -r.x - r.len), y0 = feet + s.y + static_cast<float>(r.y);
+      dl->AddRectFilled(ImVec2(v.X(x0), v.Y(y0)), ImVec2(v.X(x0) + r.len * k, v.Y(y0) + k), Col(c, a * (0.5f + 0.5f * light)));
+    }
+  }
+  dl->Flags = flags;
 }
 
 inline void DrawLasting(ImDrawList* dl, const View& v, float x, float y, bool blades, float blade_age, bool awake,

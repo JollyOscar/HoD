@@ -592,6 +592,14 @@ def prepare_bot(bot: Bot, exe: Path, mod_settings: dict, extras_settings: dict,
         "check_for_updates": False,
     })
     (bot.game / "harmonyrecomp.toml").write_text(cfg, encoding="utf-8")
+    # HOD_NODLC=bot2: that bot has no Fuma and no Ch11 DLC (take the two packages out of the sandbox's
+    # game/dlc for the run too, or the game installs them again)
+    if bot.name in os.environ.get("HOD_NODLC", "").split(","):
+        for h in ("4409D8560E8F59DEDB448006A29C59A848CD5EE358", "E939382FFF0128B6E9FBA68C8F1BDB186EA8ABA758"):
+            for d in (ud / "0000000000000000/58410A7A/00000002" / h, bot.game / "dlc" / h):
+                must_be_bot_path(d)
+                shutil.rmtree(d) if d.is_dir() else d.unlink(missing_ok=True)
+            (ud / "0000000000000000/58410A7A/Headers/00000002" / (h + ".header")).unlink(missing_ok=True)
     bot.script.write_text(steps_to_toml(bot.steps), encoding="utf-8")
     if bot.log.exists():
         bot.log.unlink()
@@ -3053,7 +3061,7 @@ SORIN_LINE = re.compile(r"\[test\] sorin (\w+): (.*)")
 SORIN_METER = re.compile(r"\[test\] meter (\w+): (.*)")
 
 
-SORIN_LOOKS = 15  # kSwords in sorin_moves_core.h
+SORIN_LOOKS = 17  # kSwords in sorin_moves_core.h
 
 
 def sorin_colours_steps(i: int, role: str, args: argparse.Namespace) -> list[dict]:
@@ -3087,6 +3095,10 @@ def sorin_colours_steps(i: int, role: str, args: argparse.Namespace) -> list[dic
                       {"do": "press", "button": "Up+Y", "ms": 200, "gap_ms": 900},
                       {"do": "press", "button": "Up+B", "ms": 200, "gap_ms": 2600},
                       {"do": "press", "button": "Up+B", "ms": 200, "gap_ms": 6000}]
+        # The taunt: long enough for two dances, then a skill breaks it off.
+        steps += [{"do": "sorin", "label": "taunt"}, {"do": "stick", "x": 0, "y": 1}, {"do": "wait", "ms": 5500},
+                  {"do": "press", "button": "Y", "ms": 200, "gap_ms": 700}, {"do": "sorin", "label": "taunt_cut"},
+                  {"do": "stick", "x": 0, "y": 0}, {"do": "wait", "ms": 1500}]
         steps += [{"do": "sorin", "look": -1, "label": "look_off"}]
     return steps + [{"do": "sync", "name": "end", "timeout_ms": 240000}, {"do": "state"}]
 
@@ -3100,6 +3112,12 @@ def sorin_colours_check(logs: dict[str, str], args: argparse.Namespace) -> list[
         own = len(re.findall(r"sorin perfect sound: his own", text))
         out.append((own >= SORIN_LOOKS and "perfect sound: the game's" not in text,
                     f"{name}: perfect draws play their own sound ({own} times)"))
+    for n, (name, text) in enumerate(logs.items()):
+        who = "a friend" if n else "him"
+        times = text.count(f"sorin ghost dances for {who}")
+        out.append((times >= 1, f"{name}: the taunt's ghost dances for {who} ({times} time(s))"))
+        bored = [int(m.group(7)) for m in SORIN_ANIM.finditer(text) if m.group(2) == "124" and int(m.group(3)) >= 60]
+        out.append((bool(bored), f"{name}: he looks bored while he taunts (then animation {bored})"))
     return out
 
 
@@ -3173,6 +3191,9 @@ def sorin_body_steps(i: int, role: str, args: argparse.Namespace) -> list[dict]:
             ("double_jump", jump + [{"do": "wait", "ms": 60}] + jump + [{"do": "wait", "ms": 1500}]),
             ("backdash", tap("LB")),
             ("crouch", low + up),
+            ("hold_up", [{"do": "stick", "x": 0, "y": 1, "ms": 5000}, {"do": "wait", "ms": 1200}]),
+            ("taunt_blades", [{"do": "stick", "x": 0, "y": 1}, {"do": "wait", "ms": 2500}] + tap("Y") + tap("Y") +
+             [{"do": "stick", "x": 0, "y": 0}, {"do": "wait", "ms": 1200}]),
             ("slide", low + tap("A") + up),
             ("swing", tap("X")), ("swing_low", low + tap("X") + up), ("swing_air", jump + tap("X")),
             ("charge", hold(2.0)), ("chain", hold(0.8, 500) * 3 + [{"do": "wait", "ms": 1200}]),
@@ -3180,9 +3201,14 @@ def sorin_body_steps(i: int, role: str, args: argparse.Namespace) -> list[dict]:
             ("charge_low", low + hold(1.5) + up),
             ("draw_air", [{"do": "hold", "button": "X"}, {"do": "sorin", "charge": 0.8}] + jump +
              [{"do": "release", "button": "X"}, {"do": "wait", "ms": 1800}]),
+            ("perfect_air", ([{"do": "hold", "button": "A"}, {"do": "wait", "ms": 80}, {"do": "hold", "button": "X"},
+                              {"do": "sorin", "charge": 0.56}, {"do": "release", "button": "X"}, {"do": "wait", "ms": 200},
+                              {"do": "release", "button": "A"}, {"do": "wait", "ms": 1800}]) * 2),
             ("far", tap("Y") * 2), ("dash", tap("B") + tap("B")),
             ("blades", tap("Up+Y") + tap("Up+Y")),
-            ("awake", [{"do": "sorin", "focus": 5}, {"do": "wait", "ms": 200}] + tap("Up+B", 2500) + hold(0.42, 2500) + tap("Up+B")),
+            ("awake", [{"do": "sorin", "focus": 5}, {"do": "wait", "ms": 200}] + tap("Up+B", 2500) + hold(0.42, 2500) +
+             [{"do": "stick", "x": 0, "y": 1}, {"do": "wait", "ms": 2500}, {"do": "stick", "x": 0, "y": 0}, {"do": "wait", "ms": 1500}] +
+             tap("Up+B")),
             ("hurt", [{"do": "hp", "delta": -30}, {"do": "wait", "ms": 1800}])]
     steps = list(BOOT) + [{"do": "roster", "select": 12}, {"do": "wait", "ms": 1500},
                           {"do": "press_until", "button": "A", "state": "solo_prep", "every_ms": 2500, "timeout_ms": 60000},
@@ -3216,6 +3242,12 @@ def sorin_body_check(logs: dict[str, str], args: argparse.Namespace) -> list[tup
         spots = [tuple(map(int, m)) for m in re.findall(r"on screen \((-?\d+), (-?\d+)\) show true", text)]
         out.append((bool(spots) and all(0 < x < 1920 and 0 < y < 1080 for x, y in spots),
                     f"{name}: his effects are drawn where he is on screen ({len(spots)} looks, x {min(spots)[0] if spots else '-'}..{max(spots)[0] if spots else '-'})"))
+        awake = [int(m.group(7)) for m in SORIN_ANIM.finditer(text.partition("sorin stance awake")[2]) if m.group(2) == "124"]
+        out.append((122 in awake, f"{name}: the awakened pose comes back after a taunt (then animation {awake})"))
+        out.append(("sorin ghost dances for him" in text, f"{name}: holding Up brings out the taunt's ghost"))
+        out.append((any(a == 124 for _, a, _ in boxes), f"{name}: he looks bored while he taunts (animation 124)"))
+        part = text.partition("sorin stance perfect_air")[2].partition("sorin stance far")[0]
+        out.append(("sorin perfect sound" in part and "pose 112" in part, f"{name}: a perfect draw in the air"))
         best = {}
         for m in SORIN_ANIM.finditer(text):
             n, ticks, total, steps, all_steps = (int(m.group(k)) for k in (2, 3, 4, 5, 6))
@@ -3387,6 +3419,42 @@ def sorin_yamato_check(logs: dict[str, str], args: argparse.Namespace) -> list[t
     return out
 
 
+def sorin_blade_steps(i: int, role: str, args: argparse.Namespace) -> list[dict]:
+    """Sorin with one weapon (--sorin-sword), a Soma with a Muramasa beside him: swing, command special
+    (twice, then once in the air), quickdraw, distant cut. For looking at the pictures."""
+    sword = args.sorin_sword or 240
+    steps = into_room(role, args.bots or 2)
+    at = len(BOOT)
+    me = 12 if role == "host" else 1
+    steps[at:at] = [{"do": "roster", "select": me}, {"do": "wait", "ms": 1500},
+                    {"do": "set_equip", "char": me, "slot": 0, "gid": 51 + (sword if me == 12 else 6)}]
+    if role == "host":
+        steps += [{"do": "wait", "ms": 2000}, {"do": "launch", "chapter": 1, "hard": False}]
+    steps += [{"do": "wait_for", "state": "in_stage", "timeout_ms": 180000},
+              {"do": "wait_for", "state": "player", "timeout_ms": 60000}, {"do": "wait", "ms": 4000},
+              {"do": "press", "button": "RS", "gap_ms": 1000}, {"do": "sync", "name": "go", "timeout_ms": 60000}]
+    if role != "host":
+        return steps + [{"do": "wait", "ms": 3000}, {"do": "press", "button": "X", "count": 3, "gap_ms": 1200},
+                        {"do": "sync", "name": "end", "timeout_ms": 120000}]
+
+    def special() -> list[dict]:
+        return [{"do": "stick", "x": 0, "y": -1, "ms": 60}, {"do": "stick", "x": 1, "y": -1, "ms": 60},
+                {"do": "stick", "x": 1, "y": 0, "ms": 60}, {"do": "press", "button": "X", "gap_ms": 30}]
+    mark = lambda t: [{"do": "log", "text": f"blade: {t}"}]
+    steps += mark("swing") + [{"do": "press", "button": "X", "count": 3, "gap_ms": 1000}]
+    steps += mark("special") + special() + [{"do": "wait", "ms": 1800}] + special() + [{"do": "wait", "ms": 250}] + special()
+    steps += [{"do": "wait", "ms": 2000}] + mark("special in the air") + [{"do": "press", "button": "A", "ms": 200, "gap_ms": 120}] + special()
+    steps += [{"do": "wait", "ms": 2500}] + mark("quickdraw") + [{"do": "hold", "button": "X"}, {"do": "wait", "ms": int(1000 * SORIN_CHARGE.get(sword, 1.0))},
+                                                                 {"do": "release", "button": "X"}, {"do": "wait", "ms": 1500}]
+    steps += mark("distant cut") + [{"do": "press", "button": "Y", "gap_ms": 1500}]
+    steps += mark("done")
+    return steps + [{"do": "state"}, {"do": "sync", "name": "end", "timeout_ms": 120000}]
+
+
+def sorin_blade_check(logs: dict[str, str], args: argparse.Namespace) -> list[tuple[bool, str]]:
+    return [("blade: done" in logs.get("bot1", ""), "bot1: every attack was tried and the game still runs")]
+
+
 def sorin_steps(i: int, role: str, args: argparse.Namespace) -> list[dict]:
     """Every --sorin bot picks character 12 at the main menu, then the room plays Ch1."""
     pick = args.sorin == "all" or (role == "host" and args.sorin == "host")
@@ -3530,6 +3598,7 @@ def probe(label: str, steps: list[dict], settle_ms: int = 700) -> list[dict]:
 SORIN_CHARGE = {165: 1.0, 166: 0.85, 167: 1.25, 168: 0.9, 169: 1.05, 170: 0.95, 171: 0.85, 172: 1.0, 173: 0.9, 174: 0.85,
                 175: 0.85, 176: 1.05, 177: 1.2, 178: 0.9, 179: 1.05}
 SORIN_CHARGE |= {i + k: SORIN_CHARGE[i] for i in range(175, 180) for k in (5, 10)}  # their +1 / +2
+SORIN_CHARGE |= {190: 1.0, 191: 1.15, 192: 1.15, 193: 1.15, 194: 1.15, 240: 0.85}  # blunt, Yamato
 
 
 def sorin_loops(weapon: int, n: int, gap: int = 50) -> list[tuple[str, list[dict], list[dict], int]]:
@@ -3792,6 +3861,33 @@ def mastery_growth_steps(i: int, role: str, args: argparse.Namespace) -> list[di
                       {"do": "press_until", "button": "B", "state": "main_menu", "every_ms": 2500, "timeout_ms": 60000},
                       {"do": "wait", "ms": 1500}]
     return steps + [{"do": "state"}]
+
+
+def level_up_steps(i: int, role: str, args: argparse.Namespace) -> list[dict]:
+    """Julius with every subweapon at level 1 throws them at the Ch1 boss until some level up."""
+    steps = BOOT + [{"do": "set_char", "char": 4}]
+    steps += [{"do": "set_mastery", "char": 4, "category": 5, "first": s, "level": 1} for s in range(17)]
+    steps += [{"do": "set_equip", "char": 4, "slot": 8, "gid": 1563}]  # Javelin
+    steps += [{"do": "press_until", "button": "A", "state": "solo_prep", "every_ms": 2500, "timeout_ms": 60000},
+              {"do": "wait", "ms": 2500}, {"do": "launch", "chapter": 1, "hard": False},
+              {"do": "wait_for", "state": "chapter", "n": 1, "timeout_ms": 120000},
+              {"do": "wait_for", "state": "player", "timeout_ms": 60000}, {"do": "wait", "ms": 5000},
+              {"do": "track_enemy", "name": BOSS_CODE[1]}, {"do": "warp_boss", "chapter": 1}, {"do": "wait", "ms": 4000}]
+    for _ in range(6):
+        steps += [{"do": "warp_enemy", "dx": -40, "dy": -48}, {"do": "stick", "x": 1, "y": 0, "ms": 80}]
+        steps += [{"do": "press", "button": b, "ms": 80, "gap_ms": 700, "count": 2} for b in ("Y", "B", "LB", "RB", "Up+X")]
+    return steps + [{"do": "wait", "ms": 3000}, {"do": "state"}]
+
+
+def level_up_check(logs: dict[str, str], args: argparse.Namespace) -> list[tuple[bool, str]]:
+    text = logs.get("bot1", "")
+    played = re.findall(r"level-up jingle: playing (\S+)", text)
+    out = [("level-up jingle: could not" not in text, "no error from the player")]
+    if args.no_what:
+        out += [(not played and "SE_SYS_LEVELUP is sound" in text, f"clip switched off: the game's own sound plays instead (clip played {len(played)} times)")]
+    else:
+        out += [(bool(played) and set(played) == {"level_up_what.mp3"}, f"level ups play it: {played}")]
+    return out
 
 
 GROWTH_ATK = re.compile(r"\[test\] weapon attack char=(\d+) weapon=(\d+) atk=(-?\d+)\.\.(-?\d+) extra_levels=([\d.]+) "
@@ -4092,6 +4188,11 @@ SCENARIOS = {
         "sorin_yamato", "Sorin and a Yamato swing in the same room, in three stages and a restart of one session (players swap parts for the third); "
                         "checks no bot crashes when his character object is created again",
         2, sorin_yamato_steps, sorin_yamato_check),
+    "sorin_blade": Scenario(
+        "sorin_blade", "Sorin with one weapon (--sorin-sword, default the Yamato) next to a Soma with a Muramasa: swing, command "
+                       "special on the ground and in the air, quickdraw, distant cut (take screenshots)",
+        2, sorin_blade_steps, sorin_blade_check,
+        mod_settings={"god_mode": True, "infinite_mana": True, "selected_tier": 0, "free_play_unlock_all": True}),
     "sorin_awake": Scenario(
         "sorin_awake", "two Sorins ask for the same outfit: only the one who awakens changes colour, on every "
                        "screen; also leaving the stage and dying while awakened (--sorin-custom: with the "
@@ -4109,6 +4210,10 @@ SCENARIOS = {
                  "every bot loads him in Ch1, moves, attacks and stays connected",
         2, sorin_steps, sorin_check,
         mod_settings={"god_mode": True, "selected_tier": 0, "free_play_unlock_all": True}),
+    "level_up": Scenario(
+        "level_up", "1 solo bot levels up subweapons: the bundled \"What!?\" clip plays (--no-what: switched off, the game's own sound plays)",
+        1, level_up_steps, level_up_check,
+        mod_settings={"god_mode": True, "infinite_mana": True, "selected_tier": 0, "free_play_unlock_all": True}),
     "mastery_growth": Scenario(
         "mastery_growth", "1 solo bot plays Julius, Shanoa, Maria, Jonathan, Richter and Simon with every skill at level 9: the "
                           "extra skills raise the weapon's maximum attack, and each one that does damage gains XP on the Ch1 boss",
@@ -4446,6 +4551,8 @@ def run_admitted(args: argparse.Namespace, scen: "Scenario", n: int, exe: Path, 
     print(f"Room {ROOM or '(default)'}: server 127.0.0.1:{server_port}, lobby ports "
           f"{lobby_base}..{lobby_base + 2 * (n - 1)}")
     extras_settings = dict(scen.extras_settings)
+    if getattr(args, "no_what", False):
+        extras_settings["level_up_what"] = False
     if getattr(args, "wishlist", ""):
         extras_settings["wishlist"] = wishlist_pairs(args)
         print(f"  wishlist: {len(extras_settings['wishlist'])} item(s) {extras_settings['wishlist']}")
@@ -4618,8 +4725,9 @@ def main() -> int:
                        metavar="100..500",
                        help="Co-op Chest Dupe window for chest scenarios (10 ms steps, default 500)")
         p.add_argument("--rush-chapter", type=int, default=1)
+        p.add_argument("--no-what", action="store_true", help="level_up: the \"What!?\" jingle switched off")
         p.add_argument("--sorin-sword", type=int, default=0, metavar="ID",
-                       help="sorin_moves: weapon id he holds, 165..189 (0: what the save has)")
+                       help="sorin_moves: weapon id he holds, 165..194 or 240 (0: what the save has)")
         p.add_argument("--sorin-outfit", type=int, default=0, help="sorin_moves: his outfit colour, 0..7")
         p.add_argument("--sorin-custom", action="store_true",
                        help="sorin_awake: the host wears its own colours, the guest the next outfit")

@@ -13,8 +13,8 @@
 //  * sub_8246E108 (r3 held weapon) loads the pictures its record lists for the holder: before it
 //    runs, his unused slot of the record in memory gets one of his own swords' files. Nobody else
 //    reads that slot;
-//  * sub_8246C3E8 (r3 held weapon) reports the weapon's class: in his hands a sword is a katana,
-//    so he uses the same swing, timing and attack boxes with every sword.
+//  * sub_8246C3E8 (r3 held weapon) reports the weapon's class: in his hands a sword or a mace is a
+//    katana, so he uses the same swing, timing and attack boxes with all of them.
 
 #include "generated/default/harmonyrecomp_init.h"
 
@@ -39,7 +39,7 @@ constexpr uint32_t kWeaponTablePtr = 0x8291D970u;  // -> +4 record data, +12 tab
 constexpr uint32_t kWeaponRecordSize = 150u;
 constexpr uint32_t kRecordElements = 8u;
 constexpr uint32_t kRecordGraphics = 80u + 4u * (kCharId - 1u);
-constexpr uint32_t kOwnPictures = 0xFFFFFFB0u;  // p_wpb0..be.opd
+constexpr uint32_t kOwnPictures = 0xFFFFFFB0u;  // p_wpb0..bf.opd
 constexpr uint32_t kPlayerDllOff = 2340u;
 constexpr uint32_t kGetCharIdSlot = 576u;
 
@@ -72,7 +72,7 @@ bool HeldBySorin(PPCContext& ctx, uint8_t* base, uint32_t handle) {
 REX_HOOK_RAW(sub_8246C3E8) {
   const uint32_t weapon = ctx.r3.u32;
   __imp__sub_8246C3E8(ctx, base);
-  if (ctx.r3.u32 != kClassSword || !IsBorrowedSword(U32(weapon + 136u))) return;
+  if ((ctx.r3.u32 != kClassSword && ctx.r3.u32 != kClassMace) || !IsBorrowedSword(U32(weapon + 136u))) return;
   if (HeldBySorin(ctx, base, U32(weapon + 44u))) ctx.r3.u64 = kClassKatana;
 }
 

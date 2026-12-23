@@ -168,7 +168,7 @@ struct SwordLook {
   Spark spark = Spark::kSteel;
   float size = 1.0f;  // richer effects on the better swords
 };
-inline constexpr int kSwords = 15;
+inline constexpr int kSwords = 17;
 static_assert(kSwords <= 64);  // PackLook sends 6 bits
 
 // One byte of a packet: the sword's look (low 4 bits + the top 2) and a 2-bit value of the effect.
@@ -194,6 +194,8 @@ inline constexpr SwordLook kLooks[kSwords] = {
     {{112, 48, 22}, {196, 112, 66}, {250, 222, 196}, Spark::kEmber, 1.15f},     // Dojigiri
     {{112, 140, 0}, {214, 255, 40}, {250, 255, 206}, Spark::kBolt, 1.15f},      // Kusanagi
     {{34, 18, 132}, {92, 72, 232}, {222, 214, 255}, Spark::kStar, 1.3f},        // Starless Meridian
+    {{44, 50, 60}, {104, 114, 130}, {214, 222, 232}, Spark::kSteel, 1.2f},      // unsharpened iron: the blunt ones
+    {{120, 190, 255}, {226, 244, 255}, {255, 255, 255}, Spark::kFrost, 1.35f},  // Yamato: white, light blue edge
 };
 inline constexpr const SwordLook& LookOf(int sword) {
   return kLooks[sword >= 0 && sword < kSwords ? sword : 0];
@@ -433,6 +435,9 @@ struct Anim {
   int next = 0;       // plays after it while he stands still (0 = none)
 };
 inline constexpr int kAnimCount = 135;
+inline constexpr int kTauntAnim = 124;       // he looks bored while his ghost dances
+inline constexpr int kGameTaunt = 25;        // the game's own taunt: it plays this while Up is held
+inline constexpr float kTauntWait = 0.35f;  // seconds of holding Up; Up + Y and Up + B are quicker
 inline constexpr Anim kAnims[] = {
     {104, 5, false, 105}, {105, 24, true, 0},   {107, 16, false, 0},  {109, 21, false, 110},
     {110, 33, false, 0},  {111, 10, true, 0},   {112, 13, false, 0},  {113, 12, true, 0},
@@ -440,6 +445,7 @@ inline constexpr Anim kAnims[] = {
     {119, 23, false, 0},  {120, 18, false, 0},  {121, 34, false, 0},  {122, 36, true, 0},
     {123, 19, false, 0},  {106, 7, false, 131}, {108, 16, false, 0},  {130, 18, false, 0},
     {131, 24, true, 0},   {132, 40, false, 0},  {133, 34, false, 0},  {134, 31, false, 0},
+    {124, 182, true, 0},
 };
 // What he is doing, from the game's own animation (it runs on underneath his poses): the ground flag
 // and the logical animation lag behind while a swing or a jump is on.
