@@ -116,6 +116,7 @@ struct Hit {
   float delay = 0, left = 0, rehit = 2.0f;
   int damage = 1;
   uint32_t attack_id = 0;
+  bool tears = false;    // an echo of a perfect draw: Tear() when it hits
   float vx = 0, vy = 0;  // blades in flight
 };
 
@@ -181,6 +182,8 @@ struct Local {
   int dir = 1, sword = 0;
   uint32_t weapon = 0;
   std::vector<std::pair<Rect, bool>> live;      // the boxes of this frame, true = a strong cut
+  Hit echo;           // the echo of a perfect draw that is out now or was last, and whether it hit something
+  bool torn = true;
   std::unordered_map<uint32_t, float> sparked;  // enemy -> seconds until it may spark again
 };
 Local L;
@@ -453,6 +456,14 @@ void PlayPerfect(PPCContext& ctx, uint8_t* base, uint32_t player, float x, float
   else PlayAt(ctx, base, kSeHeavy, x, y);
   if (harmony::testbot::Active()) REXLOG_INFO("[test] sorin perfect sound: {}", own ? "his own" : "the game's");
   harmony::sorin_sound::Perfect(player);
+}
+
+// An echo of a perfect draw went into an enemy.
+void Tear(uint32_t player, float x, float y, bool heavy) {
+  harmony::weapon_sound::PlayAt(harmony::weapon_sound::kSorinTear, player, x, y, heavy ? 1.0f : 0.8f);
+  if (harmony::testbot::Active()) {
+    REXLOG_INFO("[test] sorin tear {} for {}", heavy ? "heavy" : "light", player == L.player ? "him" : "a friend");
+  }
 }
 
 uint32_t FxSound(Fx kind) {
@@ -774,6 +785,10 @@ void PlayRemoteSounds(PPCContext& ctx, uint8_t* base) {
       if (who) PlayPose(who, f.pose);
     }
     if (f.kind == Fx::kFlip) continue;
+    if (f.kind == Fx::kHit) {
+      Tear(1u, f.x0, f.y0, f.x1 > 1.3f);
+      continue;
+    }
     if (f.kind == Fx::kPerfect) PlayPerfect(ctx, base, who ? who : 1u, f.x0, f.y0);
     PlayMove(ctx, base, f.kind, who ? who : 1u, (f.x0 + f.x1) * 0.5f, (f.y0 + f.y1) * 0.5f, f.delay);
     if (f.kind == Fx::kDraw && who) {
@@ -1042,6 +1057,7 @@ void AfterPlayerStep(PPCContext& ctx, uint8_t* base, uint32_t player, uint32_t d
     if (perfect) {
       Hit e;
       e.box = EchoRect(cx, h.y, dir, reach);
+      e.tears = true;
       AddBeats(e, 0.0f, w.atk, perfect_power, w.traits, std::span(kPerfectBeats).subspan(1));
       L.focus.OnPerfect();
       if (w.traits.perfect_mp > 0.0f && !L.focus.awake) AddMp(ctx, base, player, w.traits.perfect_mp);
@@ -1268,6 +1284,10 @@ void AfterHitboxes(PPCContext& ctx, uint8_t* base, uint32_t player) {
   const auto add = [&](const Hit& h, const Rect& box) {
     AddBox(ctx, base, player, h, box, w.flags);
     L.live.push_back({box, h.strong});
+    if (h.tears && h.attack_id != L.echo.attack_id) {
+      L.echo = h;
+      L.torn = false;
+    }
   };
   std::vector<Rect> sprite;
   for (auto& h : L.hits) {
@@ -1328,9 +1348,17 @@ void OnLocalHit(uint32_t enemy, float damage) {
     REXLOG_INFO("[test] sorin landed {:.0f} pose {} game {} boxes {}", damage, slot ? slot->pose.id : 0,
                 slot ? slot->game_anim : 0, L.live.size());
   }
-  if (!L.sparked.emplace(enemy, 0.045f).second) return;
   const float ex = F32(enemy + kEnemyPosOff), ey = F32(enemy + kEnemyPosOff + 4u);
   if (!std::isfinite(ex) || !std::isfinite(ey)) return;
+  // One tear for each echo, however many enemies it goes through.
+  const Rect& e = L.echo.box;
+  const bool tears = !L.torn && !L.live.empty() &&
+                     std::hypot(ex - std::clamp(ex, e.x0, e.x1), ey - std::clamp(ey, e.y0, e.y1)) < 150.0f;
+  if (tears) {
+    L.torn = true;
+    Tear(L.player, std::clamp(ex, e.x0, e.x1), std::clamp(ey, e.y0, e.y1), L.echo.strong);
+  }
+  if (!L.sparked.emplace(enemy, 0.045f).second && !tears) return;
   Rect best = AheadRect(L.x, L.y, L.dir, 55.0f, 40.0f);  // a normal swing: the game has its box
   bool strong = false;
   float nearest = -1.0f;
@@ -1346,7 +1374,7 @@ void OnLocalHit(uint32_t enemy, float damage) {
   FxItem f{Fx::kHit, x, y, strong ? 1.6f : 1.0f, 0.0f, L.dir};
   f.sword = L.sword;
   AddFx(f, &Shared::n_sparks);
-  Send(Fx::kHit, x, y, f.x1, 0.0f, L.dir);
+  Send(Fx::kHit, x, y, f.x1, tears ? 1.0f : 0.0f, L.dir);  // y1: a friend hears the tear too
 }
 
 uint32_t PoseAnim(uint32_t player, uint32_t anim) {
@@ -1449,7 +1477,7 @@ void OnNetPacket(uint32_t from_vip, const uint8_t* data, size_t len) {
   if (f.kind == Fx::kShot) f.delay = kTune.blade_shot_gap * static_cast<float>(PackedExtra(p.flags));
   f.seed = p.seq * 977u;
   if (f.kind != Fx::kFlip) s.fx.push_back(f);
-  if (f.kind != Fx::kHit) s.remote_sounds.push_back(f);  // the game plays its own hit sound
+  if (f.kind != Fx::kHit || p.y1 > 0.5f) s.remote_sounds.push_back(f);  // the game plays its own hit sound
   if (harmony::testbot::Active()) REXLOG_INFO("[test] sorin effect {} received, look {}", p.kind, f.sword);
 }
 

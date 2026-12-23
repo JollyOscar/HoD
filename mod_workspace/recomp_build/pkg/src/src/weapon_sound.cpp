@@ -60,7 +60,8 @@ struct Entry {
 };
 constexpr Entry kFiles[] = {
     {harmony::kYamatoWeaponId, "yamato_special.mp3"},  // Yamato
-    {kSorinPerfect, "sorin_perfect.wav"},
+    {kSorinPerfect, "sorin_perfect.wav", 0.7f},
+    {kSorinTear, "sorin_tear.wav", 2.1f, Kind::kTouch},
     {kSorinShatter, "sorin_shatter.wav", 1.5f},
     {kSorinCuts, "sorin_crush_cuts.wav"},
     // The touch of each sword, in the order of SlashOf (sorin_sound_core.h).

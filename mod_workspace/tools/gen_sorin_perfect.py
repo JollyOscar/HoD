@@ -1,9 +1,11 @@
 #!/usr/bin/env python3
-"""Synthesize the sound of Sorin's perfect draw: a clean "shing" that rings on, and under it the two echoes of the cut
-(kPerfectBeats in sorin_moves_core.h) ripping like thick cloth, the last one longer. No blow, nothing low.
+"""Synthesize the two sounds of Sorin's perfect draw. The first is a clean "shing" that rings on, with a short, quiet
+breath of air under it for each of the two echoes of the cut (kPerfectBeats in sorin_moves_core.h): all there is to
+hear when they miss. The second is played on top when an echo really hits an enemy (Tear() in sorin_moves.cpp): thick
+cloth ripping, with a small slice under it. No blow, nothing low.
 
 Original sound made from sine waves and noise; no game audio is used.
-Usage: python gen_sorin_perfect.py OUTPUT.wav   (needs numpy)
+Usage: python gen_sorin_perfect.py sorin_perfect.wav sorin_tear.wav   (needs numpy)
 """
 import sys
 import wave
@@ -11,7 +13,7 @@ import wave
 import numpy as np
 
 SR = 44100
-LENGTH = 2.6
+LENGTH = 1.75
 BEATS = (0.15, 0.30)  # kPerfectBeats
 BASE = 2640  # Hz: the note of the blade
 RING = 0.15  # how loud it is
@@ -60,6 +62,7 @@ def tear(seconds, wet=0.0):
         hits[k] += level * np.array((1 - pan, pan)) * rng.choice((-1, 1))
         at += (0.0085 - 0.0050 * u) * (0.3 + 1.4 * rng.random())
     hits[int(rip * SR)] += 1.2
+    hits[0] += 1.4  # it starts with a crack: this is an impact
     size = 2 * n
     q = np.fft.rfftfreq(size, 1 / SR)
     # What each thread sounds like: a very short rough burst, brightest around 1.1, 2.7 and 5 kHz.
@@ -78,8 +81,26 @@ def tear(seconds, wet=0.0):
     if wet:
         phase = 2 * np.pi * np.cumsum(np.geomspace(700, 1000, n)) / SR
         out += (wet * band(n, 40, 420) * np.cos(phase) * follow / follow.max())[:, None]
-    out = np.tanh(0.32 * out)
+    out = np.tanh(0.5 * out)
     return out * np.minimum(1, (seconds - t) * 120)[:, None]
+
+
+def slice_():
+    """The blade going in: a thin, quick stroke that falls a little."""
+    t = times(0.09)
+    phase = 2 * np.pi * np.cumsum(np.geomspace(6500, 3000, len(t))) / SR
+    x = band(len(t), 20, 1500) * np.cos(phase) + band(len(t), 20, 1500) * np.sin(phase)
+    return x * np.minimum(1, t / 0.010) ** 1.5 * np.exp(-np.maximum(0, t - 0.010) * 55)
+
+
+def whoosh(seconds=0.17):
+    """The echo going through nothing but air: one short breath."""
+    t = times(seconds)
+    n = len(t)
+    u = t / seconds
+    phase = 2 * np.pi * np.cumsum(700 + 900 * np.sin(np.pi * u ** 0.8)) / SR
+    x = np.stack([band(n, 15, 700) * np.cos(phase) + band(n, 15, 700) * np.sin(phase) for _ in range(2)], axis=1)
+    return (0.8 * x + 0.35 * band(n, 1500, 5000)[:, None]) * (np.sin(np.pi * u ** 0.7) ** 2)[:, None]
 
 
 def shing(base, seconds, decay, rise=0.075, slide=0.42):
@@ -125,16 +146,7 @@ def room(mix, seconds, level):
     return out
 
 
-def main(path):
-    steel = np.zeros((int(LENGTH * SR), 2))
-    add(steel, 0.012, shing(BASE, 2.55, 1.15, 0.15, 0.36), 1.0)
-    mix = RING * room(steel, 0.80, 0.20)
-    add(mix, 0.0, whip(), 0.18)
-    add(mix, BEATS[0], tear(0.13, WET), 0.24)
-    add(mix, BEATS[1], tear(0.24, WET), 0.32)
-    fade = int(1.2 * SR)
-    mix[-fade:] *= np.linspace(1, 0, fade)[:, None] ** 1.5
-    mix *= min(1.0, 0.85 / np.abs(mix).max())
+def save(path, mix):
     with wave.open(path, "wb") as w:
         w.setnchannels(2)
         w.setsampwidth(2)
@@ -142,5 +154,21 @@ def main(path):
         w.writeframes((mix * 32767).astype("<i2").tobytes())
 
 
+def main(path, tear_path):
+    steel = np.zeros((int(LENGTH * SR), 2))
+    add(steel, 0.012, shing(BASE, 1.7, 2.0, 0.11, 0.39), 1.0)
+    mix = RING * room(steel, 0.55, 0.18)
+    add(mix, 0.0, whip(), 0.18)
+    add(mix, BEATS[0], whoosh(), 0.055)
+    add(mix, BEATS[1], whoosh(0.20), 0.07)
+    fade = int(0.8 * SR)
+    mix[-fade:] *= np.linspace(1, 0, fade)[:, None] ** 1.5
+    mix *= min(1.0, 0.85 / np.abs(mix).max())
+    save(path, mix)
+    rip = tear(0.24, WET)
+    add(rip, 0.0, slice_(), 0.16)  # quiet, under the tear
+    save(tear_path, rip * 0.85 / np.abs(rip).max())
+
+
 if __name__ == "__main__":
-    main(sys.argv[1])
+    main(*sys.argv[1:3])
