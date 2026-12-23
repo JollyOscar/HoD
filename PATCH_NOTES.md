@@ -1,11 +1,23 @@
 # Patch Notes: Castlevania HoD Expansion Mod
 
-Latest: **v3.2.4**. Newest release first. Every note is the text published with that release on GitHub.
+Latest: **v3.2.5**. Newest release first. Every note is the text published with that release on GitHub.
 
 **Updating:** open `launch_modded.bat` as usual; it updates before the game starts. Everyone in a co-op room needs
 the same version: different versions can't join each other.
 
 New install: download [HoD_ModPack.zip](https://github.com/JollyOscar/HoD/releases/latest/download/HoD_ModPack.zip), extract it and run `install_mod.bat`.
+
+## v3.2.5 (2026-12-23)
+
+- NOTE (v3.2.5): The co-op fixes in this version were tested with two players on one PC, not on a home network or over a real internet connection yet. If anything looks wrong in co-op, tell JollyOscar.
+- **Fix:** Searching for a room, or leaving one, no longer picks up another party's boss warp, stage restart, Boss Rush or Endless run. Before, enemies in your next stage could keep the health and damage of an Endless run you had left.
+- **Fix:** The first boss warp of a new host always works. It could be ignored after playing with another host.
+- **Fix:** Boss Rush and Endless runs reach a teammate on the same home network or VPN. Their game could ignore the host's run before.
+- **Fix:** Sorin has his own pity counter. He shared one with Fuma; both keep the count they had.
+- **Fix:** Your Hard+ and Legend unlocks, loadouts and mod settings survive a crash or a closed game in the middle of saving.
+- **Fix:** The updater backs up your enemy cards, aura, saved palettes and pity counter too, and changes nothing until the new game exe has been downloaded and checked, so a failed download of it can't leave you with new data and the old exe. It works this way from the update after this one.
+
+Sync hash `DD73962597BB` · [Release page](https://github.com/JollyOscar/HoD/releases/tag/v3.2.5)
 
 ## v3.2.4 (2026-12-23)
 
