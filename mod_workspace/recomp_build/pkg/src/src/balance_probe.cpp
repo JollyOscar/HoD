@@ -67,10 +67,12 @@ struct State {
   float x = 0.0f, y = 0.0f, x0 = 0.0f, y0 = 0.0f, max_dx = 0.0f, max_dy = 0.0f;
   float mp0 = -1.0f, mp_min = 1e9f, mp = -1.0f;
   bool have_pos = false;
+  std::vector<std::pair<double, float>> spent;  // (time, MP) each time a skill took its MP
 };
 
 std::atomic<bool> g_armed{false};
 std::atomic<bool> g_peers{false};
+std::atomic<double> g_game_time{0.0};
 
 struct StatsJob {
   int char_id, slot;
@@ -253,6 +255,7 @@ void RunStatsJob(PPCContext& ctx, uint8_t* base, const StatsJob& job) {
 }  // namespace
 
 void OnPlayerStep(PPCContext& ctx, uint8_t* base, uint32_t game_player, float x, float y, float dt) {
+  g_game_time.store(g_game_time.load(std::memory_order_relaxed) + dt, std::memory_order_relaxed);
   if (g_stats_pending.exchange(false)) {
     std::vector<StatsJob> jobs;
     {
@@ -286,6 +289,7 @@ void OnPlayerStep(PPCContext& ctx, uint8_t* base, uint32_t game_player, float x,
   }
   s.x = x;
   s.y = y;
+  if (s.mp >= 0.0f && s.mp - mp > 1.0f && s.spent.size() < 200) s.spent.push_back({s.time, s.mp - mp});
   s.mp = mp;
   s.mp_min = std::min(s.mp_min, mp);
   if (std::fabs(x - s.x0) > std::fabs(s.max_dx)) s.max_dx = x - s.x0;
@@ -306,6 +310,7 @@ void Start(const std::string& label, bool peers) {
   s.label = label;
   s.attacks.clear();
   s.hits.clear();
+  s.spent.clear();
   s.frame = 0;
   s.time = 0.0;
   s.max_dx = s.max_dy = 0.0f;
@@ -329,6 +334,7 @@ void Stop() {
                 s.label, a.t0, a.t1, a.frames, a.damage, a.rehit, a.owner, a.id, a.flags, a.shape, a.box[0], a.box[1],
                 a.box[2], a.box[3]);
   }
+  for (const auto& [t, cost] : s.spent) REXLOG_INFO("[test] [probe-mp] {} t={:.3f} cost={:.1f}", s.label, t, cost);
   for (const auto& h : s.hits) {
     REXLOG_INFO("[test] [probe-hit] {} t={:.3f} enemy={:#x} drop={:.2f} lethal={}", s.label, h.t, h.enemy, h.drop,
                 h.lethal);
@@ -375,6 +381,8 @@ bool TestEquipNow(int slot, uint32_t gid) {
   g_equip_pending = true;
   return true;
 }
+
+double TestGameTime() { return g_game_time.load(std::memory_order_relaxed); }
 
 void TestArena(bool on) {
   if (!harmony::testbot::Active()) return;

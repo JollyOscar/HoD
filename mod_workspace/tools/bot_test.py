@@ -39,7 +39,7 @@ Safety:
 
 Script steps (TOML [[step]] tables, `do = "<action>"`), see src/testbot.cpp:
   log text | state | mark name | wait ms
-  press button [ms=100 gap_ms=150 count=1]   buttons: A B X Y LB RB LT RT Back Start LS RS
+  press button [ms=100 gap_ms=150 count=1 game]  (game=true, also for wait: ms of game time)   buttons: A B X Y LB RB LT RT Back Start LS RS
   hold button | release button | release_all           Up Down Left Right, combos "A+B"; Toward = to the enemy of the last warp_enemy
   stick x y [ms]                               left stick, -1..1 (y up = +1)
   press_until button state [n every_ms timeout_ms]
@@ -80,6 +80,7 @@ Script steps (TOML [[step]] tables, `do = "<action>"`), see src/testbot.cpp:
   clear_chapter chapter [hard]                bot's own save, in memory: chapter beaten (6 = the shop's second stock)
   set_char char | set_equip char slot gid      bot's own save, in memory: character for the next stage / one gear slot
   equip_now slot gid [ms=700]                  in a stage: change one slot at once, like the book menu (gid 0 = empty)
+  mana_full                                    in a stage: MP back to full
   dummy [on=true]                              the bar's boss gets its full HP back all the time
   arena [on=true label]                        log 10x/s the player's place and every collider that isn't a player's
   gear_stats char slot gid                     in a stage: log that character's stat totals wearing only this item
@@ -3700,9 +3701,9 @@ BALANCE_CHARS = {1: "Soma", 2: "Alucard", 3: "Jonathan", 4: "Julius", 5: "Richte
                  7: "Charlotte", 8: "Yoko", 9: "Maria", 10: "Simon", 11: "Fuma", 12: "Sorin"}
 
 
-def probe(label: str, steps: list[dict], settle_ms: int = 700) -> list[dict]:
+def probe(label: str, steps: list[dict], settle_ms: int = 700, game: bool = False) -> list[dict]:
     return [{"do": "probe", "op": "start", "label": label}, *steps,
-            {"do": "wait", "ms": settle_ms}, {"do": "probe", "op": "stop"}]
+            {"do": "wait", "ms": settle_ms, "game": game}, {"do": "probe", "op": "stop"}]
 
 
 # Charge time of each of his swords (kSwords in sorin_gear_core.h), x the 0.55 s of a plain draw.
@@ -3833,6 +3834,7 @@ PROBE_HEAD = re.compile(r"\[probe\] (\S+) (\S+) attacks=(\d+) hits=(\d+) frames=
                         r"mp=([-\d.]+)->([-\d.]+) min=([-\d.]+) moved=\((-?\d+),(-?\d+)\) char=(\d+)")
 PROBE_ATK = re.compile(r"\[probe-atk\] (\S+) (\S+) t=([\d.]+)\.\.([\d.]+) frames=(\d+) dmg=(\d+) rehit=([-\d.]+) "
                        r"owner=(\S+) id=(\S+) flags=(\S+) shape=\d+ box=\((-?\d+),(-?\d+),(-?\d+),(-?\d+)\)")
+PROBE_MP = re.compile(r"\[probe-mp\] (\S+) (\S+) t=([\d.]+) cost=([\d.]+)")
 PROBE_HIT = re.compile(r"\[probe-hit\] (\S+) (\S+) t=([\d.]+) enemy=(\S+) drop=([-\d.]+)")
 SHOT_REHIT = 0.02  # a shot that vanishes on its first hit has a one-frame re-hit time
 
@@ -3863,7 +3865,7 @@ def balance_parse(text: str) -> dict:
         out.setdefault(m.group(1), {})[m.group(2)] = {
             "secs": float(m.group(6)), "frames": int(m.group(5)), "mp": round(float(m.group(7)) - float(m.group(9)), 1),
             "mp_end": float(m.group(8)), "moved": [int(m.group(10)), int(m.group(11))],
-            "char": int(m.group(12)), "mp_gain": round(float(m.group(8)) - float(m.group(7)), 2), "attacks": [], "real_hits": []}
+            "char": int(m.group(12)), "mp_gain": round(float(m.group(8)) - float(m.group(7)), 2), "attacks": [], "real_hits": [], "spent": []}
     for m in PROBE_ATK.finditer(text):
         mv = out.get(m.group(1), {}).get(m.group(2))
         if mv is not None:
@@ -3871,6 +3873,10 @@ def balance_parse(text: str) -> dict:
             mv["attacks"].append({"t": t0, "active": round(t1 - t0, 3), "dmg": int(m.group(6)),
                                   "rehit": float(m.group(7)), "owner": m.group(8), "id": m.group(9),
                                   "flags": m.group(10), "box": [int(m.group(k)) for k in range(11, 15)]})
+    for m in PROBE_MP.finditer(text):
+        mv = out.get(m.group(1), {}).get(m.group(2))
+        if mv is not None:
+            mv["spent"].append([float(m.group(3)), float(m.group(4))])
     for m in PROBE_HIT.finditer(text):
         mv = out.get(m.group(1), {}).get(m.group(2))
         if mv is not None:
@@ -3879,7 +3885,7 @@ def balance_parse(text: str) -> dict:
         for name, mv in moves.items():
             hits = hits_on_target(mv["attacks"])
             mv["hits"], mv["damage"] = len(hits), sum(d for _, d in hits)
-            if name.startswith("mash") and hits:
+            if re.match(r"mash|w\d+$", name) and hits:
                 window = mv["secs"] - 0.8 - (1.8 if name == "mash_B" else 0.0) - hits[0][0]
                 inside = [d for t, d in hits if t < hits[0][0] + window]
                 mv["hps"], mv["dps"] = round(len(inside) / window, 2), round(sum(inside) / window, 1)
@@ -3919,7 +3925,7 @@ def balance_check(logs: dict[str, str], args: argparse.Namespace) -> list[tuple[
 
 # ---- lab: one stage per character, everything else changed on the spot --------------------------------
 
-LAB_SKILLS = 6
+LAB_SKILLS = 4
 LAB_SORIN = (165, 170, 174, 177, 194, 240)  # one per kind of draw: plain, quick, heavy, blunt, the Yamato
 LAB_SKILL_SLOT = 8  # what the B button uses
 
@@ -3947,15 +3953,15 @@ def lab_plan(cid: int, args: argparse.Namespace) -> tuple[list[int], list[tuple[
     return [i for _, i in sorted(best.values(), reverse=True)[:7]] + ([240] if data.weapons[240].mask & who.bit else []), list(skills.items())[:2 * LAB_SKILLS]
 
 
-def lab_name(text: str) -> str:
-    return re.sub(r"[^A-Za-z0-9]+", "_", text).strip("_")
+def lab_place(dx: int) -> list[dict]:
+    return [{"do": "warp_enemy", "dx": -dx, "dy": -20}, {"do": "stick", "x": 1, "y": 0, "ms": 60}, {"do": "wait", "ms": 400}]
 
 
 def lab_steps(i: int, role: str, args: argparse.Namespace) -> list[dict]:
     """Per character: one stage, the boss held still with endless HP, then every weapon and skill in turn; with
     --live also a boss that moves (what misses) and its attacks (what hurts)."""
     steps = list(BOOT)
-    tap = {"do": "press", "ms": 60, "gap_ms": 60}
+    tap = {"do": "press", "ms": 60, "gap_ms": 60, "game": True}
     ch = args.probe_chapter
     data = balance_data()
     for cid in parse_chapters(args.cast, 12):
@@ -3977,18 +3983,21 @@ def lab_steps(i: int, role: str, args: argparse.Namespace) -> list[dict]:
                   {"do": "wait", "ms": 4000},
                   {"do": "track_enemy", "name": BOSS_CODE[ch]}, {"do": "warp_boss", "chapter": ch},
                   {"do": "wait", "ms": 4000}, {"do": "dummy"}]
-        place = [{"do": "warp_enemy", "dx": -45, "dy": -20}, {"do": "stick", "x": 1, "y": 0, "ms": 60}, {"do": "wait", "ms": 400}]
+        place = lab_place(45)
         if not args.live:
             steps += [{"do": "warp_enemy", "dx": -45, "dy": -20}, {"do": "enemy_hold"}]
             for w in weapons:
                 steps += [{"do": "equip_now", "slot": 0, "gid": 51 + w}, *place]
-                steps += probe(f"{who} w{w}", [{**tap, "button": "X", "count": 40}], 500)
+                steps += probe(f"{who} w{w}", [{**tap, "button": "X", "count": 40}], 500, True)
                 if cid == 12:
                     steps += lab_sorin(who, w, place)
             for name, gid in skills:
-                steps += [{"do": "equip_now", "slot": LAB_SKILL_SLOT, "gid": gid}, *place]
-                steps += probe(f"{who} s{gid}", [{**tap, "button": "B", "count": 25}], 1800)
-                steps += probe(f"{who} rest{gid}", [{"do": "wait", "ms": 5000}], 0)
+                steps += [{"do": "equip_now", "slot": LAB_SKILL_SLOT, "gid": gid}]
+                for dx in (45, 130):  # some shots start past an enemy that stands close
+                    steps += [{"do": "mana_full"}, *lab_place(dx)]
+                    steps += probe(f"{who} s{gid}_{dx}", [{**tap, "button": "B", "count": 20}], 1500, True)
+            if skills:
+                steps += probe(f"{who} rest", [{"do": "wait", "ms": 5000, "game": True}], 0)
             steps += [{"do": "enemy_hold", "on": False}]
         else:
             steps += [{"do": "arena", "label": f"{who} ch{ch}"}]
@@ -3997,7 +4006,7 @@ def lab_steps(i: int, role: str, args: argparse.Namespace) -> list[dict]:
             for r in range(12):
                 steps += [{"do": "warp_enemy", "dx": -45 if r % 2 else 45, "dy": -20},
                           {"do": "stick", "x": 1 if r % 2 else -1, "y": 0, "ms": 60}]
-                steps += probe(f"{who} live{r}", [{**tap, "button": "X", "count": 18}], 300)
+                steps += probe(f"{who} live{r}", [{**tap, "button": "X", "count": 18}], 300, True)
             steps += [{"do": "arena", "on": False}]
         steps += [{"do": "dummy", "on": False}, {"do": "return_lobby"},
                   {"do": "wait_for", "state": "solo_prep", "timeout_ms": 90000},
@@ -4015,10 +4024,10 @@ def lab_sorin(who: str, weapon: int, place: list[dict]) -> list[dict]:
     ready = 0.55 * SORIN_CHARGE.get(weapon, 1.0)
 
     def draw(charge: float, extra: str) -> list[dict]:
-        press = [{"do": "press", "button": extra, "ms": 60, "gap_ms": 20}] if extra else []
-        return [{"do": "hold", "button": "X"}, {"do": "wait", "ms": 60}, *press,
-                {"do": "sorin", "charge": round(charge, 3)}, {"do": "release", "button": "X"}, {"do": "wait", "ms": 60}]
-    rest = [{"do": "wait", "ms": 25000}, {"do": "sorin", "focus": 0}]
+        press = [{"do": "press", "button": extra, "ms": 60, "gap_ms": 20, "game": True}] if extra else []
+        return [{"do": "hold", "button": "X"}, {"do": "wait", "ms": 60, "game": True}, *press,
+                {"do": "sorin", "charge": round(charge, 3)}, {"do": "release", "button": "X"}, {"do": "wait", "ms": 60, "game": True}]
+    rest = [{"do": "mana_full"}, {"do": "sorin", "focus": 0}]
     out = place + probe(f"{who} w{weapon}_perfect", draw(ready + 0.03, "") * 10)
     out += place + probe(f"{who} w{weapon}_late", draw(ready + 0.3, "") * 6)
     out += rest + place + probe(f"{who} w{weapon}_full", (draw(ready + 0.03, "Up+Y") + draw(ready + 0.03, "Y") * 4) * 3)
@@ -4039,19 +4048,24 @@ def lab_check(logs: dict[str, str], args: argparse.Namespace) -> list[tuple[bool
             regen = []
             for label, mv in moves.items():
                 real = mv["real_hits"]
-                took = real[-1][0] - real[0][0] if len(real) > 1 else 0.0
                 total = sum(d for _, d in real)
                 if m := re.fullmatch(r"w(\d+)", label):
-                    if took and (top := max(d for _, d in real)):
+                    # The rate from his own boxes (a boss that sways out of reach must not count); real hits confirm it.
+                    top = max((a["dmg"] for a in mv["attacks"]), default=0)
+                    if top and mv.get("hps"):
                         mine["weapons"][re.sub(r" \+\d$", "", data.weapons[int(m.group(1))].name)] = {
-                            "hps": round((total - real[-1][1]) / took / top, 3), "hit": top,
+                            "hps": round(mv["dps"] / top, 3), "hit": top, "real_hits": len(real),
                             "reach": max((a["box"][2] for a in mv["attacks"]), default=0)}
-                elif m := re.fullmatch(r"s(\d+)", label):
+                elif m := re.fullmatch(r"s(\d+)_(\d+)", label):
                     s = names[int(m.group(1))]
-                    casts = round(mv["mp"] / s.mp) if s.mp else 0
-                    if casts and real:
-                        mine["skills"][s.name] = {"casts": casts, "secs": round(min(3.0 / casts, 3.0), 2),
-                                                  "per_cast": round(total / casts, 1), "hits": round(len(real) / casts, 2)}
+                    at = [t for t, _ in mv["spent"]]
+                    casts = len(at)
+                    gaps = sorted(b - a for a, b in zip(at, at[1:]))
+                    hit = len(real) / casts if casts else 0.0
+                    if hit and hit > mine["skills"].get(s.name, {}).get("hits", 0.0):
+                        mine["skills"][s.name] = {"from": int(m.group(2)), "casts": casts, "secs": round(gaps[len(gaps) // 2], 2) if gaps else None,
+                                                  "per_cast": round(total / casts, 1), "hits": round(hit, 2),
+                                                  "power": max((a["dmg"] for a in mv["attacks"]), default=0)}
                 elif label.startswith("rest"):
                     end, start = mv["mp_end"], mv["mp_end"] - mv.get("mp_gain", 0.0)
                     if end > start:

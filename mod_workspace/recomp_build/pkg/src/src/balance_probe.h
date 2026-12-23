@@ -39,6 +39,8 @@ bool TestEquipNow(int slot, uint32_t gid);
 // While on, logs ten times a second where the player is and every collider that is not a player's: the enemies'
 // bodies and attacks. Fights against any character are then worked out from it offline (balance_lab.py).
 void TestArena(bool on);
+// Seconds of game time the local player has lived through: a busy PC runs the game slower than the clock on the wall.
+double TestGameTime();
 // Own a use-levelled skill (category 5/9/10/11, sub id) at `level` (0 = not owned, 1..9).
 bool TestSetMastery(int char_id, uint32_t category, uint32_t sub_id, int level);
 

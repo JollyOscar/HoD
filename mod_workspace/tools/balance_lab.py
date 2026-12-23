@@ -301,7 +301,7 @@ def cast_row(data: bm.Data, c: bm.Char, stage: str, play: Play, timing: dict, bo
             hps = 1.7  # a plain first weapon swings about as often as any other one-handed one
         skills = [None]
         for name, power, count, mp in lo.skills[:6]:
-            took = mine.get("skills", {}).get(name, {}).get("secs", CAST_TIME)
+            took = mine.get("skills", {}).get(name, {}).get("secs") or CAST_TIME
             count = mine.get("skills", {}).get(name, {}).get("hits", count)
             if mp > 0:
                 skills.append((power * count / lo.atk, mp, took))

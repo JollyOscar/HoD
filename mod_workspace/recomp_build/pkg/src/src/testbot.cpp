@@ -167,6 +167,17 @@ bool SleepMs(int64_t ms) {
   return false;
 }
 
+// The same in game time, for steps with game = true. Outside a stage game time stands still, so it gives up after
+// ten times as long.
+bool SleepGameMs(int64_t ms) {
+  const double until = harmony::balance_probe::TestGameTime() + static_cast<double>(ms) / 1000.0 - 0.004;
+  const auto limit = Clock::now() + std::chrono::milliseconds(ms * 10 + 500);
+  while (harmony::balance_probe::TestGameTime() < until && Clock::now() < limit) {
+    if (!SleepMs(2)) return false;
+  }
+  return !D().stop.load();
+}
+
 template <typename T>
 T Arg(const toml::table& t, const char* key, T fallback) {
   if (auto v = t[key].value<T>()) return *v;
@@ -268,7 +279,8 @@ bool RunStep(size_t index, const Step& step) {
     return true;
   }
   if (act == "wait") {
-    return SleepMs(static_cast<int64_t>(ArgNum(a, "ms", 0)));
+    const int64_t ms = static_cast<int64_t>(ArgNum(a, "ms", 0));
+    return Arg<bool>(a, "game", false) ? SleepGameMs(ms) : SleepMs(ms);
   }
   if (act == "press" || act == "hold" || act == "release" || act == "press_until") {
     const std::string spec = Arg<std::string>(a, "button", "");
@@ -286,13 +298,14 @@ bool RunStep(size_t index, const Step& step) {
     const int64_t ms = static_cast<int64_t>(ArgNum(a, "ms", 100));
     const int64_t gap = static_cast<int64_t>(ArgNum(a, "gap_ms", 150));
     if (act == "press") {
+      const bool game = Arg<bool>(a, "game", false);
       const int count = std::max(1, static_cast<int>(ArgNum(a, "count", 1)));
       for (int i = 0; i < count; ++i) {
         TEST_LOG("press {} t={}", spec, WallMs());
         SetPressed(bits, lt, rt, true);
-        if (!SleepMs(ms)) return false;
+        if (!(game ? SleepGameMs(ms) : SleepMs(ms))) return false;
         SetPressed(bits, lt, rt, false);
-        if (!SleepMs(gap)) return false;
+        if (!(game ? SleepGameMs(gap) : SleepMs(gap))) return false;
       }
       return true;
     }
@@ -808,6 +821,12 @@ bool RunStep(size_t index, const Step& step) {
     const int slot = static_cast<int>(ArgNum(a, "slot", 0));
     const bool ok = harmony::balance_probe::TestEquipNow(slot, static_cast<uint32_t>(ArgNum(a, "gid", 0)));
     return SleepMs(static_cast<int>(ArgNum(a, "ms", 700))) && ok;
+  }
+  if (act == "mana_full") {
+    harmony::mod_tiers::SetInfiniteMana(true);  // this bot's own settings, for a moment
+    const bool ok = SleepGameMs(200);
+    harmony::mod_tiers::SetInfiniteMana(false);
+    return ok;
   }
   if (act == "dummy") {
     harmony::boss_hud::TestDummy(Arg<bool>(a, "on", true));
