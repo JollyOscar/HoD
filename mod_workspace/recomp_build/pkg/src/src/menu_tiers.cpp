@@ -49,9 +49,9 @@ namespace {
 
 using mod_tiers::HardTier;
 
-constexpr uint32_t kSave = 0x82933588u, kSaveIsHard = 4036u, kSaveIsSolo = 4038u;
+constexpr uint32_t kSave = 0x82933588u, kSaveIsHard = 4036u, kSaveIsSolo = 4038u, kSaveSoloSpecial = 4040u;
 // The lobby of a team: at +4 a byte that is 0 in Survival (the game then lists only Chapter 1, sub_82415AF8).
-// SaveManager +4040 is not it: the game only sets that in solo.
+// The host's lobby packet carries it to the guests. SaveManager +4040 is not it: the game only sets that in solo.
 constexpr uint32_t kSaveLobby = 19228u, kLobbyIsCoop = 4u;
 constexpr uint32_t kPageWord = 12u, kPageHardTab = 96u, kPageRows = 100u, kPageLeaving = 110u, kPageHardUnlocked = 112u;
 constexpr uint32_t kLb = 7u, kRb = 8u;
@@ -140,6 +140,9 @@ bool Survival(uint8_t* base) {
   if (U8(base, kSave + kSaveIsSolo) != 0) return false;
   const uint32_t lobby = U32(base, kSave + kSaveLobby);
   return lobby != 0u && U8(base, lobby + kLobbyIsCoop) == 0;
+}
+bool SpecialStage(uint8_t* base) {
+  return Survival(base) || U8(base, kSave + kSaveSoloSpecial) != 0;
 }
 bool Decides(uint8_t* base) {
   return U8(base, kSave + kSaveIsSolo) != 0 || netplay::sessions::IsHosting();

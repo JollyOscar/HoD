@@ -1373,6 +1373,54 @@ def menu_survival_check(logs: dict[str, str], args: argparse.Namespace) -> list[
     return results
 
 
+def survival_flow_steps(i: int, role: str, args: argparse.Namespace) -> list[dict]:
+    """The host tries Restart and Return to Lobby in the middle of a Survival match: both must be refused and
+    everyone stays in the match. Then the guest keeps dying until the match ends on the results screen. On Hard with
+    Legend picked in F6: a Survival match must not count as a chapter clear."""
+    steps = into_room(role, args.bots, survival=True)
+    if role == "host":
+        steps += [{"do": "press", "button": "A", "gap_ms": 1000},        # Preparations
+                  *OPEN_CHAPTERS, {"do": "press", "button": "RB", "gap_ms": 1500},
+                  {"do": "press", "button": "A", "gap_ms": 4000}, {"do": "press", "button": "B", "gap_ms": 1000}]
+        steps += HOST_READY_START
+
+    def try_it(name: str) -> list[dict]:
+        return [{"do": "wait_for", "state": "in_stage", "required": False, "timeout_ms": 60000},
+                {"do": "wait", "ms": 6000}, {"do": "sync", "name": name},
+                *([{"do": name}] if role == "host" else []),
+                {"do": "wait", "ms": 15000}, {"do": "log", "text": f"after {name}"}, {"do": "state"}]
+
+    return [*steps, {"do": "wait_for", "state": "in_stage", "timeout_ms": 180000},
+            {"do": "wait_for", "state": "player", "timeout_ms": 120000},
+            *try_it("restart_stage"), *try_it("return_lobby"), {"do": "sync", "name": "kill"},
+            *([] if role == "host" else [{"do": "hp", "delta": -9999, "until": "dead", "tries": 60}]),
+            {"do": "wait_for", "state": "results", "required": False, "timeout_ms": 420000},
+            {"do": "wait", "ms": 4000}, {"do": "state"}, {"do": "sync", "name": "end", "timeout_ms": 480000}]
+
+
+def survival_flow_check(logs: dict[str, str], args: argparse.Namespace) -> list[tuple[bool, str]]:
+    results = []
+    for name, text in logs.items():
+        if name == "bot1":
+            for step, notice in (("restart_stage", "Mid-stage Restart"), ("return_lobby", "Mid-stage Return to Lobby")):
+                got = re.findall(rf"\[test\] {step} accepted=(\w+)", text)
+                results.append((got == ["false"], f"{name}: {step} accepted={got}; want it refused"))
+                results.append((f"{notice} is disabled in Survival Mode." in text, f"{name}: notice for {step}"))
+        starts = STAGE_LINE.findall(text)
+        results.append((len(starts) == 1, f"{name}: stages {starts}; want the one match"))
+        for step in ("restart_stage", "return_lobby"):
+            state = re.search(rf"\[test\] after {step}.*?in_stage=(\w+) stage_state=(\d+)", text, re.S)
+            got = state.groups() if state else None
+            results.append((got == ("true", "11"), f"{name}: after {step} in_stage, state {got}; want the match going on"))
+        labels = re.findall(r"\[run_stats\] Stage stats \(local\): (.+?) (?:Normal|Hard)", text)
+        results.append((labels == ["Survival"], f"{name}: run stats label {labels}; want Survival"))
+        ends = re.findall(r"\[test\] results: result=(\d+) survival=(\w+)", text)
+        results.append((len(ends) == 1 and ends[0][1] == "true", f"{name}: results screen (result, survival) {ends}; want Survival"))
+        clears = re.findall(r"\[mod\] Recorded (.+? clear for Chapter \d+)", text)
+        results.append((starts[:1] == [("1", "Hard", "co-op")] and not clears, f"{name}: on Hard, chapter clears {clears}; want none"))
+    return results
+
+
 def menu_tiers_locked_steps(i: int, role: str, args: argparse.Namespace) -> list[dict]:
     """Free Play off and neither Hard+ nor Legend earned: RB must skip them."""
     return BOOT + [
@@ -6101,6 +6149,11 @@ SCENARIOS = {
                          "Legend, and the match starts without a run",
         2, menu_survival_steps, menu_survival_check,
         mod_settings={"god_mode": True, "selected_tier": 2, "free_play_unlock_all": True}),
+    "survival_flow": Scenario(
+        "survival_flow", "a Survival match: the host's Restart and Return to Lobby are refused, both players stay in it, and "
+                         "the run stats call it Survival",
+        2, survival_flow_steps, survival_flow_check,
+        mod_settings={"god_mode": False, "selected_tier": 2, "free_play_unlock_all": True}),
     "tier_records": Scenario(
         "tier_records", "1 bot, solo: Ch1 cleared on Legend, then on Hard: each keeps its own High Score and Best Time, "
                         "chapter select shows them (then run it with --keep-save: they are still there after a restart)",
