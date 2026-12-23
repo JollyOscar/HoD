@@ -69,7 +69,8 @@ if (Test-Path (Join-Path $RootDir "game\harmonyrecomp.exe")) {
 $DlcDst = Join-Path $UserRoot "0000000000000000\58410A7A\00000002"
 $DlcHeaders = Join-Path $UserRoot "0000000000000000\58410A7A\Headers\00000002"
 $OverlayRoot = Join-Path $UserRoot "hrmod\dlc_overlay"
-$ModSettingsFiles = @("mod_progress.toml", "mod_extras.toml", "mod_loadouts.toml", "stage_flow.toml", "jukebox.toml", "mod_ui_layout.toml")
+$ModSettingsFiles = @("mod_progress.toml", "mod_extras.toml", "mod_loadouts.toml", "stage_flow.toml", "jukebox.toml", "mod_ui_layout.toml",
+    "mod_cards.toml", "mod_aura.toml", "mod_pity.toml", "mod_saved_palettes.toml")
 $SaveRel = "58410A7A\00000001\dchd_savedata\savedata.dat"
 $script:PendingDlc = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
 
@@ -861,6 +862,28 @@ try {
         }
     }
 
+    # ---- The new exe first, into the temp folder: by far the biggest download, and a release's data
+    # files need it. Nothing is changed until it is here and its hash is right, so a lost connection
+    # leaves the old version whole instead of new data with an old exe. ----
+    $exeTmp = Join-Path $tmpRoot "harmonyrecomp.exe.tmp"
+    $fullZip = Join-Path $tmpRoot "HoD_ModPack.zip"
+    $fullUrl = if ($assetFullZip) { $assetFullZip } else { Join-Url $baseFeedUrl "HoD_ModPack.zip" }
+    $exeReady = $false
+    $fullReady = $false
+    if ($changedExe -and -not $isLocal) {
+        $exeUrl = if ($assetExe) { $assetExe } else { Join-Url $baseFeedUrl "harmonyrecomp.exe" }
+        try {
+            Write-Host "  Downloading updated harmonyrecomp.exe..." -ForegroundColor Cyan
+            Http-DownloadFile $exeUrl $exeTmp $timeoutSec "harmonyrecomp.exe"
+            if ((Get-FileSha256 $exeTmp) -ne $changedExe.Sha) { throw "the downloaded file is damaged" }
+            $exeReady = $true
+        } catch {
+            Write-Host "  [Info] Standalone harmonyrecomp.exe unavailable ($($_.Exception.Message)); falling back to HoD_ModPack.zip..." -ForegroundColor DarkYellow
+            Http-DownloadFile $fullUrl $fullZip $timeoutSec "HoD_ModPack.zip"
+            $fullReady = $true
+        }
+    }
+
     # ---- Strategy 0: files already on this PC (staged DLC files, or the extracted pack) ----
     $fromStage = @($changedData | Where-Object { $_.Stage })
     foreach ($it in $fromStage) {
@@ -931,28 +954,19 @@ try {
         }
     }
 
-    if (-not $exeDone -and $dataDone) {
-        # Download standalone harmonyrecomp.exe ONLY when exe actually changed!
-        $exeUrl = if ($assetExe) { $assetExe } else { Join-Url $baseFeedUrl "harmonyrecomp.exe" }
-        $exeTmp = Join-Path $tmpRoot "harmonyrecomp.exe.tmp"
-        try {
-            Write-Host "  Downloading updated harmonyrecomp.exe..." -ForegroundColor Cyan
-            Http-DownloadFile $exeUrl $exeTmp $timeoutSec "harmonyrecomp.exe"
-            Backup-PreModIfMissing $changedExe.Arc $changedExe.Dst
-            Atomic-ReplaceFile $exeTmp $changedExe.Dst $changedExe.Sha
-            Write-Host "  [Delta] Updated harmonyrecomp.exe." -ForegroundColor Green
-            $exeDone = $true
-        } catch {
-            Write-Host "  [Info] Standalone harmonyrecomp.exe unavailable; falling back to HoD_ModPack.zip..." -ForegroundColor DarkYellow
-        }
+    if ($exeReady -and $dataDone) {
+        Backup-PreModIfMissing $changedExe.Arc $changedExe.Dst
+        Atomic-ReplaceFile $exeTmp $changedExe.Dst $changedExe.Sha
+        Write-Host "  [Delta] Updated harmonyrecomp.exe." -ForegroundColor Green
+        $exeDone = $true
     }
 
     # ---- Strategy 3: Fallback to HoD_ModPack.zip (extracting ONLY changed files) ----
     if (-not $dataDone -or -not $exeDone) {
-        $fullUrl = if ($assetFullZip) { $assetFullZip } else { Join-Url $baseFeedUrl "HoD_ModPack.zip" }
-        $fullZip = Join-Path $tmpRoot "HoD_ModPack.zip"
-        Write-Host "  Downloading HoD_ModPack.zip..." -ForegroundColor Cyan
-        Http-DownloadFile $fullUrl $fullZip $timeoutSec "HoD_ModPack.zip"
+        if (-not $fullReady) {
+            Write-Host "  Downloading HoD_ModPack.zip..." -ForegroundColor Cyan
+            Http-DownloadFile $fullUrl $fullZip $timeoutSec "HoD_ModPack.zip"
+        }
         $needList = New-Object System.Collections.Generic.List[object]
         if (-not $dataDone) { foreach ($d in $changedData) { $needList.Add($d) } }
         if (-not $exeDone) { $needList.Add($changedExe) }
@@ -985,7 +999,7 @@ try {
         if (-not (Test-Path $UserRoot)) { New-Item -ItemType Directory -Force -Path $UserRoot | Out-Null }
         $pendingNotesPath = Join-Path $UserRoot "pending_update_notes.toml"
         function Escape-TomlStr([string]$s) {
-            return ($s -replace "\\", "\\\\" -replace '"', '\"' -replace "`r", "" -replace "`n", " ")
+            return ($s.Replace('\', '\\') -replace '"', '\"' -replace "`r", "" -replace "`n", " ")
         }
         $tomlLines = New-Object System.Collections.Generic.List[string]
         $tomlLines.Add('version = "' + (Escape-TomlStr $remoteVer) + '"')

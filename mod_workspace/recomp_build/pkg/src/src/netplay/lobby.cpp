@@ -427,15 +427,20 @@ void HandleDatagram(const uint8_t* data, size_t size, const udp::Endpoint& from)
         // v0.5 builds send package file names instead of package numbers.
         for (auto& d : f.dlc) d = harmony::DlcIdOf(d);
         f.from = from;
+        if (g_vnet.is_virtual && g_vnet.is_virtual(from.ip)) f.online_ip = from.ip;
         f.rtt_ms = rtt;
         {
           std::lock_guard lock(s.mutex);
           s.host_ports[from.ip] = from.port;
         }
         std::lock_guard lock(pending->mutex);
-        bool dup = std::any_of(pending->found.begin(), pending->found.end(),
-                               [&](const Found& x) { return x.ad.id == f.ad.id; });
-        if (!dup) pending->found.push_back(std::move(f));
+        auto known = std::find_if(pending->found.begin(), pending->found.end(),
+                                  [&](const Found& x) { return x.ad.id == f.ad.id; });
+        if (known == pending->found.end()) {
+          pending->found.push_back(std::move(f));
+        } else if (f.online_ip) {
+          known->online_ip = f.online_ip;  // on one home network the LAN answer comes first
+        }
       } else {
         uint64_t session = r.u64();
         r.u64();  // echo

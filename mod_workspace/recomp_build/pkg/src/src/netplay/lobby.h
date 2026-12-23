@@ -53,6 +53,7 @@ struct SessionAd {
 struct Found {
   SessionAd ad;
   udp::Endpoint from;  // host's lobby service address (IP the host is reachable on)
+  uint32_t online_ip = 0;  // the host's online (virtual) address, if an answer came that way too
   uint32_t rtt_ms = 0;
   std::string build;              // host's game version, e.g. "2.04"
   std::vector<std::string> dlc;   // host's DLC packages

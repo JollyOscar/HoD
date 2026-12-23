@@ -23,8 +23,9 @@ uint64_t CurrentSessionId();
 // True when the local player is currently hosting a multiplayer session.
 bool IsHosting();
 
-// Address of the host of the session this client joined as a guest (0 = none or unknown).
-uint32_t JoinedHostIp();
+// Online (virtual) address of the host of the session this client joined as a guest, which is the
+// sender address of its sideband packets (0 = none or unknown, e.g. a host only found over the LAN).
+uint32_t JoinedHostOnlineIp();
 
 // Total member count in the currently hosted session (including host), or 0 if not hosting.
 int HostedMemberCount();

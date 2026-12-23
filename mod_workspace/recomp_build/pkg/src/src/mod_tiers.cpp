@@ -13,6 +13,7 @@
 #include <cstring>
 #include <fstream>
 #include <mutex>
+#include <sstream>
 #include <string_view>
 #include <system_error>
 #include <unordered_map>
@@ -60,6 +61,7 @@
 #include "pity_core.h"
 #include "stage_flow.h"
 #include "run_stats.h"
+#include "safe_file.h"
 #include "sorin_crush.h"
 #include "sorin_moves.h"
 #include "endless.h"
@@ -264,13 +266,7 @@ HardTier ClampTierLocked(const State& s, HardTier t) {
 
 void SaveProgressLocked(const State& s) {
   if (s.progress_path.empty()) return;
-  std::error_code ec;
-  std::filesystem::create_directories(s.progress_path.parent_path(), ec);
-  std::ofstream out(s.progress_path, std::ios::trunc);
-  if (!out) {
-    REXLOG_WARN("[mod] could not write {}", PathToUtf8Safe(s.progress_path));
-    return;
-  }
+  std::ostringstream out;
   out << "# Castlevania: Harmony of Despair - 4-Tier Expansion Mod Progression\n";
   out << "selected_tier = " << static_cast<int>(s.selected_tier) << "\n";
   out << "free_play_unlock_all = " << (s.free_play_unlock_all ? "true" : "false") << "\n";
@@ -310,6 +306,9 @@ void SaveProgressLocked(const State& s) {
   out << "legend_mask = " << s.legend_mask << "\n";
   if (!s.last_seen_mod_version.empty()) {
     out << "last_seen_mod_version = \"" << s.last_seen_mod_version << "\"\n";
+  }
+  if (!harmony::safe_file::Write(s.progress_path, out.str())) {
+    REXLOG_WARN("[mod] could not write {}", PathToUtf8Safe(s.progress_path));
   }
 }
 
@@ -423,7 +422,8 @@ void LoadProgressLocked(State& s) {
                   "(no bonus MP regen, 5x mastery XP)");
     }
   } catch (const toml::parse_error& err) {
-    REXLOG_WARN("[mod] failed to parse {}: {}", s.progress_path.string(), err.description());
+    REXLOG_WARN("[mod] failed to parse {}: {}", PathToUtf8Safe(s.progress_path), err.description());
+    harmony::safe_file::KeepUnreadable(s.progress_path);
   }
 }
 

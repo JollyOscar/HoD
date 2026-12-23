@@ -736,9 +736,10 @@ bool FriendAwake(uint8_t* base, uint32_t player) { return FriendState(base, play
 
 // A friend's Sorin burns while he stands awakened and looks bored while he taunts, as on his own PC.
 void PoseFriend(uint8_t* base, uint32_t player, uint32_t dll) {
-  Pose* pose = PoseOf(player, false);
+  PoseSlot* slot = SlotOf(player);
+  Pose* pose = slot ? &slot->pose : nullptr;
   if (!pose || !HasOwnAnims(player) || (pose->id != 0 && pose->id != 122 && pose->id != kTauntAnim)) return;
-  const bool idle = (U32(dll + kStateOff) == kStateIdle || SlotOf(player)->game_anim == kGameTaunt) &&
+  const bool idle = (U32(dll + kStateOff) == kStateIdle || slot->game_anim == kGameTaunt) &&
                     harmony::stage_flow::IsInStage();
   const int want = !idle ? 0 : FriendState(base, player, &RemoteState::taunt) ? kTauntAnim : FriendAwake(base, player) ? 122 : 0;
   if (want) {

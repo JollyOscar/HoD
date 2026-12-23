@@ -26,6 +26,7 @@
 #include "guest.h"
 #include "lobby.h"
 #include "netplay.h"
+#include "online.h"
 #include "udp.h"
 
 // The SDK's X_ERROR_* / X_E_* macros expand to these types.
@@ -71,13 +72,15 @@ std::atomic<uint64_t> g_current_session{0};
 // Cached host settings/address learned from lobby::Found advertisements (keyed by session id).
 struct DiscoveredHostTier {
   uint32_t ip = 0;
+  uint32_t online_ip = 0;
   std::string host_name;
   harmony::mod_tiers::ModSettings settings;
   bool has_settings = false;
 };
 std::map<uint64_t, DiscoveredHostTier> g_discovered_tiers;
 uint64_t g_joined_guest_session = 0;
-uint32_t g_joined_guest_host_ip = 0;
+uint32_t g_joined_guest_host_ip = 0;      // where the host answers queries: may be its LAN address
+uint32_t g_joined_guest_host_online = 0;  // see JoinedHostOnlineIp
 std::string g_joined_guest_host_name;
 
 std::optional<harmony::mod_tiers::ModSettings> ExtractModSettings(const lobby::SessionAd& ad) {
@@ -95,6 +98,7 @@ void RecordDiscoveredTiers(const std::vector<lobby::Found>& found) {
   for (const auto& f : found) {
     DiscoveredHostTier info;
     info.ip = f.from.ip;
+    info.online_ip = f.online_ip;
     info.host_name = f.ad.host_name;
     if (auto s = ExtractModSettings(f.ad)) {
       info.settings = *s;
@@ -103,6 +107,8 @@ void RecordDiscoveredTiers(const std::vector<lobby::Found>& found) {
     g_discovered_tiers[f.ad.id] = std::move(info);
   }
 }
+
+uint32_t OnlineOrZero(uint32_t ip) { return online::IsVirtual(ip) ? ip : 0u; }
 
 uint64_t Random64() {
   static std::mutex m;
@@ -366,14 +372,17 @@ uint32_t Create(const XGI_SESSION_CREATE& req) {
     if (s.is_host) {
       g_joined_guest_session = 0;
       g_joined_guest_host_ip = 0;
+      g_joined_guest_host_online = 0;
       g_joined_guest_host_name.clear();
       clear_override = true;
     } else if (s.id) {
       g_joined_guest_session = s.id;
       g_joined_guest_host_ip = IpFromXnAddr(s.host);
+      g_joined_guest_host_online = OnlineOrZero(g_joined_guest_host_ip);
       auto it = g_discovered_tiers.find(s.id);
       if (it != g_discovered_tiers.end()) {
         if (it->second.ip) g_joined_guest_host_ip = it->second.ip;
+        if (it->second.online_ip) g_joined_guest_host_online = it->second.online_ip;
         g_joined_guest_host_name = it->second.host_name;
         if (it->second.has_settings) {
           apply_guest_override = true;
@@ -403,6 +412,7 @@ uint32_t Delete(const XGI_SESSION_STATE& req) {
   if (g_joined_guest_session == it->second.id) {
     g_joined_guest_session = 0;
     g_joined_guest_host_ip = 0;
+    g_joined_guest_host_online = 0;
     g_joined_guest_host_name.clear();
     left_guest = true;
   }
@@ -517,6 +527,7 @@ uint32_t Migrate(const XGI_SESSION_MIGRATE& req) {
     if (g_joined_guest_session == s.id) {
       g_joined_guest_session = 0;
       g_joined_guest_host_ip = 0;
+      g_joined_guest_host_online = 0;
       g_joined_guest_host_name.clear();
       harmony::mod_tiers::ClearHostOverride();
     }
@@ -527,6 +538,7 @@ uint32_t Migrate(const XGI_SESSION_MIGRATE& req) {
     s.host = info->host_address;
     g_joined_guest_session = s.id;
     g_joined_guest_host_ip = IpFromXnAddr(s.host);
+    g_joined_guest_host_online = OnlineOrZero(g_joined_guest_host_ip);
   }
   NETPLAY_LOG("XSessionMigrateHost obj {:08X} new host {}", s.obj,
               udp::ToString(IpFromXnAddr(s.host)));
@@ -595,9 +607,9 @@ int HostedMemberCount() {
   return 0;
 }
 
-uint32_t JoinedHostIp() {
+uint32_t JoinedHostOnlineIp() {
   std::lock_guard lock(g_mutex);
-  return g_joined_guest_session ? g_joined_guest_host_ip : 0u;
+  return g_joined_guest_session ? g_joined_guest_host_online : 0u;
 }
 
 void SyncHostTierBeforeStageLoad() {
