@@ -194,7 +194,7 @@ int main() {
   CHECK(pose.t == t_before);
   pose.Play(3);  // not one of his
   CHECK(pose.id == 0);
-  for (const Anim& a : kAnims) CHECK(a.id >= 104 && a.id < kAnimCount && a.ticks > 0);
+  for (const Anim& a : kAnims) CHECK(a.id >= 104 && a.id <= kDiveBounce && a.ticks > 0);
 
   // The end of a move gives way to what he does next.
   {
@@ -230,6 +230,11 @@ int main() {
     CHECK(u.Resume(62, 36) == -1);
     u.See(22, true, 0);  // and a second slide after it is a new one
     CHECK(u.Resume(22, 42) == -1);
+    u.See(40, false, 9);  // a dive kick bounces: the jump begins under his back flip and goes on after it
+    u.See(40, true, 0);
+    u.See(11, true, 0);
+    for (int i = 0; i < 33; ++i) u.Step(1 / 60.0f);
+    CHECK(std::abs(u.Resume(11, 42) - 33) <= 1);
     u.See(1, false, 5);
     CHECK(u.Resume(1, 56) == -1);
   }

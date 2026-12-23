@@ -3129,6 +3129,9 @@ def sorin_dive_check(logs: dict[str, str], args: argparse.Namespace) -> list[tup
     for name, text in list(logs.items())[1:]:
         got = [d[0] for d in SORIN_DIVE.findall(text)]
         out.append((bool(want) and got == want, f"{name}: sees the same kicks ({got}, want {want})"))
+    for name, text in logs.items():
+        flips = [int(m.group(3)) for m in SORIN_ANIM.finditer(text) if m.group(2) == "135"]
+        out.append((bool(flips), f"{name}: he flips off the target (animation 135, ticks shown {flips})"))
     return out
 
 

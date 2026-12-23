@@ -486,7 +486,8 @@ struct Anim {
   int next = 0;       // plays after it while he stands still (0 = none)
   int free = 0;       // from this tick on, walking off, jumping, crouching or landing ends it
 };
-inline constexpr int kAnimCount = 135;
+inline constexpr int kAnimCount = 135;       // his sprite file has at least these
+inline constexpr int kDiveBounce = 135;      // newer files: a back flip off what his dive kick hit
 inline constexpr int kTauntAnim = 124;       // he looks bored while his ghost dances
 inline constexpr int kGameTaunt = 25;        // the game's own taunt: it plays this while Up is held
 inline constexpr float kTauntWait = 0.35f;  // seconds of holding Up; Up + Y and Up + B are quicker
@@ -497,7 +498,7 @@ inline constexpr Anim kAnims[] = {
     {119, 23, false, 0, 12}, {120, 18, false, 0, 10}, {121, 34, false, 0, 20}, {122, 36, true, 0},
     {123, 19, false, 0, 10}, {106, 7, false, 131},    {108, 16, false, 0, 8},  {130, 18, false, 0, 9},
     {131, 24, true, 0},      {132, 40, false, 0},     {133, 34, false, 0, 16}, {134, 31, false, 0, 15},
-    {124, 182, true, 0},
+    {124, 182, true, 0},     {kDiveBounce, 33, false, 0},
 };
 // What he is doing, from the game's own animation (it runs on underneath his poses): the ground flag
 // and the logical animation lag behind while a swing or a jump is on.
@@ -570,20 +571,24 @@ struct Pose {
 
 // Where the game's own animation is while a pose covers it.
 struct Under {
-  int anim = -1;  // what ran before the pose; -1 = the game has changed to another since
-  float t = 0;    // ticks
+  int anim = -1;
+  float t = 0;         // ticks
+  bool fresh = false;  // it began under the pose
   void See(int now, bool posed, float ticks) {
-    if (posed) {
-      if (now != anim) anim = -1;
-      return;
+    if (now != anim) {
+      t = 0.0f;
+      fresh = posed;
+    } else if (!posed) {
+      t = ticks;
+      fresh = false;
     }
-    t = now == anim ? ticks : 0.0f;
     anim = now;
   }
   void Step(float dt) { t += dt * 60.0f; }
-  // The tick an attack goes on from after the pose, -1 = start it from its top.
+  // The tick it goes on from after the pose, -1 = start it from its top. An attack that ran before the
+  // pose goes on (22, 23 = the slide), and so does a jump (11): he must not take off again in mid-air.
   int Resume(int now, int length) const {
-    if (now != anim || !(IsSwing(now) || now == 22 || now == 23)) return -1;  // 22, 23 = the slide
+    if (now != anim || !(now == 11 || (!fresh && (IsSwing(now) || now == 22 || now == 23)))) return -1;
     return std::clamp(static_cast<int>(t), 0, std::max(length - 1, 0));
   }
 };

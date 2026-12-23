@@ -292,13 +292,13 @@ bool IsSorin(uint32_t player) {
 }
 
 // Does his sprite file hold his own animations? (Not in the test bed's stand-in.)
-bool HasOwnAnims(uint32_t player) {
+bool HasOwnAnims(uint32_t player, int count = kAnimCount) {
   if (U32(player + kIdOff) != kSorinId) return false;
   const uint32_t opd = U32(player + kOpdOff);
   if (!Ok(opd) || opd == U32(player + kSkeletonOpdOff)) return false;
   const uint32_t data = U32(opd + kOpdData);
   const uint32_t counts = Ok(data) ? U32(data + kOpdDataCounts) : 0u;
-  return Ok(counts) && rex::memory::load_and_swap<uint16_t>(At(counts)) >= kAnimCount;
+  return Ok(counts) && rex::memory::load_and_swap<uint16_t>(At(counts)) >= count;
 }
 
 uint16_t U16(uint32_t a) { return rex::memory::load_and_swap<uint16_t>(At(a)); }
@@ -372,6 +372,12 @@ void StepPose(uint32_t player, uint32_t dll, float dt) {
   const uint32_t state = U32(dll + kStateOff), old_state = std::exchange(slot->state, state);
   const bool swings = IsSwing(game_anim), starts = swings && slot->swing_age < 0.0f;
   slot->swing_age = !swings ? -1.0f : starts ? 0.0f : slot->swing_age + dt;
+  // His dive kick hit: he flips off it. Not while he sheathes: the glint at the sheath must stay readable.
+  if (p->id == 0 && old_state == kStateDive && state == kStateJump && !(IsLocal(player) && L.draw.charging) &&
+      HasOwnAnims(player, kDiveBounce + 1)) {
+    p->Play(kDiveBounce);
+    return;
+  }
   if (p->id == 0) {
     slot->cut_in = false;
     return;
@@ -1151,7 +1157,7 @@ void AfterPlayerStep(PPCContext& ctx, uint8_t* base, uint32_t player, uint32_t d
     else if (L.focus.awake && rests) want = 122;
     const Anim* now_playing = FindAnim(pose->id);
     const bool standing_pose = now_playing && now_playing->loop && pose->id != 116;
-    if (want && (pose->id == 0 || standing_pose) && pose->id != want) {
+    if (want && (pose->id == 0 || standing_pose || pose->id == kDiveBounce) && pose->id != want) {
       pose->Play(want);
     } else if (!want && standing_pose) {
       pose->Stop();
