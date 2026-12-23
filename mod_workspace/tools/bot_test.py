@@ -1960,6 +1960,19 @@ def sorin_crush_check(logs: dict[str, str], args: argparse.Namespace) -> list[tu
     # Slow copies sometimes miss the first press, so any of the three counts.
     after = [h for label, seen in hp.items() if label != "before" for h, _ in seen]
     out.append((bool(after) and min(after) < max(h for h, _ in hp.get("before", [(0, 0)])), "the crush hurt the boss"))
+    counts = [len(SORIN_CRUSH.findall(text)) for text in logs.values()]
+    out.append((len(set(counts)) == 1, f"every bot saw the same number of crushes: {counts}"))
+    for name, text in logs.items():
+        last, crushed = None, False
+        for m in re.finditer(r"\[test\] (?:sorin crush \S+: characters|boss_bar (\w+): .*? hp=(\d+) max=(\d+))", text):
+            if not m[1]:
+                crushed = True
+                continue
+            left, most = int(m[2]), int(m[3])
+            # The Ch1 boss stops at exactly half its HP while it falls to the next floor.
+            if crushed and last is not None and last * 2 != most:
+                out.append((left < last, f"{name}: the boss lost HP by {m[1]}: {last} -> {left}"))
+            last, crushed = left, False
     return out
 
 
