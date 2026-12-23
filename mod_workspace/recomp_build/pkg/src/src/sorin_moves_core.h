@@ -22,8 +22,8 @@ struct Tuning {
   float draw_charge = 0.55f;    // hold time until a draw is ready
   float draw_window = 0.16f;    // release this soon after "ready" = perfect draw
   float draw_recover = 0.35f;   // after a draw the blade is on its way back: charging starts this much later
-  float draw_power = 1.4f;
-  float draw_perfect_power = 1.8f;
+  float draw_power = 1.1f;
+  float draw_perfect_power = 2.2f;  // twice a late one: the timing is what makes him strong
   float draw_reach = 170.0f;
   float draw_perfect_reach = 230.0f;
   // The flying edge carries on where the slash in his sprite ends.
@@ -35,7 +35,7 @@ struct Tuning {
 
   // Distant cut: a slash that opens on an enemy across the room.
   float far_mp = 14.0f;
-  float far_power = 1.3f;
+  float far_power = 1.0f;
   float far_range = 760.0f;     // furthest target
   float far_near = 60.0f;       // closer than this it is no distant cut: aim past it
   float far_rise = 280.0f;      // furthest target above / below
@@ -57,8 +57,8 @@ struct Tuning {
 
   // Orbiting blades: four blades circle him, then fly at a target.
   float blade_mp = 22.0f;
-  float blade_power = 0.20f;       // per touch while circling
-  float blade_shot_power = 0.35f;  // per blade fired
+  float blade_power = 0.15f;       // per touch while circling
+  float blade_shot_power = 0.30f;  // per blade fired
   float blade_time = 4.0f;
   float blade_radius = 85.0f;
   float blade_spin = 5.5f;         // radians per second
@@ -74,14 +74,14 @@ struct Tuning {
   // Focus: perfect draws fill it, hits taken empty one pip; it powers the awakened form.
   int focus_max = 5;
   int focus_awaken = 3;
-  float focus_power = 0.03f;       // skill power per pip
-  float focus_perfect = 0.07f;     // on top of that, perfect draws only: the reward for keeping the meter full
+  float focus_power = 0.02f;       // skill power per pip
+  float focus_perfect = 0.02f;     // on top of that, perfect draws only: the reward for keeping the meter full
   float focus_hold = 12.0f;        // a pip fades after this long without a perfect draw
 
   // Awakened form.
   float awake_mp_per_s = 9.0f;
-  float awake_power = 1.15f;
-  float awake_charge = 0.70f;      // draw charge time multiplier
+  float awake_power = 1.05f;
+  float awake_charge = 0.85f;      // draw charge time multiplier
 };
 inline constexpr Tuning kTune{};
 inline constexpr int kBlades = 4;

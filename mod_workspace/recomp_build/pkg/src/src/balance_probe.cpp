@@ -375,7 +375,9 @@ bool TestEquipNow(int slot, uint32_t gid) {
   if (!harmony::testbot::Active() || slot < 0 || slot > 14 || gid >= 8331u) return false;
   uint8_t* own = SaveByte(5120u + gid);
   if (!own) return false;
-  if (gid != 0u && (*own >> 4) == 0) *own = static_cast<uint8_t>(0x10u | (*own & 0x0Fu));  // owned x1
+  // Souls, spells and martial arts get stronger with every copy: nine is the most.
+  if (gid >= 1551u) *own = static_cast<uint8_t>(0x90u | (*own & 0x0Fu));
+  else if (gid != 0u && (*own >> 4) == 0) *own = static_cast<uint8_t>(0x10u | (*own & 0x0Fu));
   std::lock_guard lock(g_stats_mutex);
   g_equip_jobs.push_back({slot, gid});
   g_equip_pending = true;

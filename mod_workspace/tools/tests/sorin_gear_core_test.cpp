@@ -57,8 +57,12 @@ int main() {
   CHECK(IsOwnSword(240) && OwnLook(240) == kYamatoLook && &TraitsForWeapon(240) == &kDrawTraits[kYamatoLook]);
   CHECK(!IsBorrowedSword(240) && !IsOwnSword(239) && !IsOwnSword(241));
   CHECK(&TraitsForWeapon(195) == &kDrawTraits[0] && !IsOwnSword(195));
+  for (uint32_t id = 0; id < 256; ++id) {
+    if (IsBorrowedSword(id)) CHECK(&TraitsForWeapon(id) == &kBorrowedTraits && !IsOwnSword(id));
+  }
   for (const auto& t : kDrawTraits) {
-    CHECK(t.power_pct >= 90 && t.power_pct <= 125);
+    const bool yamato = &t == &kDrawTraits[kYamatoLook];  // a far stronger blade, so a weaker draw
+    CHECK(t.power_pct >= (yamato ? 60 : 90) && t.power_pct <= 125);
     CHECK(t.charge_pct >= 80 && t.charge_pct <= 130);
     CHECK(t.reach_pct >= 100 && t.reach_pct <= 135);
     CHECK(t.perfect_mp >= 0 && t.perfect_mp <= 10);
