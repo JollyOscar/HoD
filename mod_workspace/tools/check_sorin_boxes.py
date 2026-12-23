@@ -37,6 +37,11 @@ def extent(m):
     return xs.min() + BOX[0], ys.min() + BOX[1], xs.max() + BOX[0] + 1, ys.max() + BOX[1] + 1
 
 
+def swords(folder: Path) -> list[Path]:
+    """His sword files: wpb0..bf, then wpc1 (the Yamato). wpc0 is the Yamato in other hands."""
+    return sorted(p for p in folder.glob("p_wp??.opd") if p.stem[4] == "b" or p.stem[4:] == "c1")
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--opd", type=Path, required=True)
@@ -67,7 +72,9 @@ def main() -> int:
             if x1 - bx1 > TOL:
                 bad.append(f"{name} tick {t}: slash leaves the box by {x1 - bx1} px in front")
     if n.weapons:
-        for p in sorted(n.weapons.glob("p_wpb[0-9a-e].opd")):
+        if not swords(n.weapons):
+            bad.append(f"no sword files in {n.weapons}")
+        for p in swords(n.weapons):
             r = opd.Renderer(p)
             for a in range(len(r.opd.anims)):
                 live = None
@@ -111,7 +118,7 @@ def main() -> int:
         im.save(n.png)
     for b in bad:
         print("  FAIL", b)
-    print(f"[sorin-boxes] {'FAIL' if bad else 'PASS'}: {len(CUTS)} cuts" + (f", {len(list(n.weapons.glob('p_wpb[0-9a-e].opd')))} swords" if n.weapons else ""))
+    print(f"[sorin-boxes] {'FAIL' if bad else 'PASS'}: {len(CUTS)} cuts" + (f", {len(swords(n.weapons))} swords" if n.weapons else ""))
     return 1 if bad else 0
 
 

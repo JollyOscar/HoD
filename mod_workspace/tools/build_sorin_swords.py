@@ -63,23 +63,15 @@ def picture(t: int, combo: bool, length: float, k: float, right: float) -> tuple
     use = back if combo and t >= back.start else cut
 
     def blade(p, deg, ln):
-        fx.append(lambda im, P, a, b: poses._over(im, rig._blade(np.asarray(p, float), deg, ln)))
-    if t < cut.start:
-        fx.append(poses.glint(hand, 4.0 + 3.0 * t))
-    elif t < 19:
+        fx.append(lambda im, P, a, b: poses._over(im, rig._blade(np.asarray(p, float), deg, ln, 0.0)))
+    if cut.start <= t < 19:
         st = use.state(t)
         if st:
             f = poses.arc(use.c, use.r, st[0], st[1], st[2], use.squash)
             slash = f(slash, None, None, None)
             fx.append(f)
         if t < poses.SHEATHED:                           # in line with the arm for the whole cut
-            blade(hand, 94.0, min(length, right - hand[0] - 2.0))
-        else:                                            # home: along the sheath, sliding in
-            e = rig.entry(poses.IAI_A)
-            ln = 9.0 - 2.0 * (t - poses.SHEATHED)
-            blade(np.array(e["hilt"]) - rig.vec(e["sheath"]) * (ln + 3.0), e["sheath"], ln)
-        if t == 18:
-            fx.append(poses.glint(hand, 3.0))
+            blade(hand, 91.0, min(length, right - hand[0] - 2.0))
     for f in fx:
         img = f(img, None, None, None)
     return img, slash
