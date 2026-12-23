@@ -64,6 +64,8 @@ EFFECT_DAMAGE = 43  # armour effect: damage dealt +value% (Berserker Mail; check
 SKILL_LAYOUT = {"SWPN": (10, 12, 16, 32), "SOUL": (34, 36, 42, None), "DKMG": (28, 30, 36, 44),
                 "LERN": (28, 30, 36, 44), "GLYP": (28, 30, 36, 44), "SPRT": (28, 30, 36, 44),
                 "BST4": (28, 30, 36, 44)}
+FIRST_GID = {"SWPN": 1551, "SOUL": 1651, "DKMG": 1851, "LERN": 1861, "GLYP": 2061, "SPRT": 2161, "BST4": 2211,
+             "MART": 2221}  # global id of item 0 of each kind
 ITEM_TYPE = {"SWPN": 5, "SOUL": 6, "DKMG": 7, "LERN": 8, "GLYP": 9, "SPRT": 10, "BST4": 11, "MART": 12}
 
 
@@ -165,10 +167,10 @@ class Data:
                     a1, a2, mp, mask = SKILL_LAYOUT[magic]
                     self.skills.append(Item(
                         names.get((ITEM_TYPE[magic], iid), f"{magic} {iid}"), h(r, a1), h(r, a2), h(r, mp),
-                        mask=1 if mask is None else struct.unpack_from(">H", r, mask)[0]))
+                        mask=1 if mask is None else struct.unpack_from(">H", r, mask)[0], gid=FIRST_GID[magic] + iid))
                 elif magic == "MART":
                     self.arts.append(Item(names.get((12, iid), f"art {iid}"), pct=h(r, 28), mp=h(r, 34),
-                                          mask=struct.unpack_from(">H", r, 42)[0]))
+                                          mask=struct.unpack_from(">H", r, 42)[0], gid=FIRST_GID[magic] + iid))
         self.chars = self._chars()
         self.enemies = self._enemies()
         self.mults = self._mults()
@@ -359,6 +361,8 @@ def weapons_for(data: Data, c: Char, stage: str) -> list[Item]:
 
 def rate_of(timing: dict, name: str, weapon: str) -> float | None:
     mine = timing.get(name, {})
+    if weapon == "Yamato" and "Yamato" not in mine.get("weapons", {}):
+        weapon = "Muramasa"  # the same katana swing
     v = mine.get("weapons", {}).get(re.sub(r" \+\d$", "", weapon), {}).get("hps") or mine.get("attack_hps")
     return float(v) if v else None
 

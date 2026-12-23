@@ -15,7 +15,7 @@ comes back); everything else is combined here, so a number can be tried in a sec
   python tools/balance_lab.py ... --sorin                                         # his swords one by one
   python tools/balance_lab.py ... --bosses                                        # per boss, best sword for it
   python tools/balance_lab.py ... --mobs                                          # crowds: hits to kill, reach
-  python tools/balance_lab.py ... --check bots-lab/lab.json                       # model against a recording
+  python tools/balance_lab.py ... --check bots-balance/balance_probe.json         # model against a recording
 
 Output comes from your own game files: never commit it.
 """
@@ -273,13 +273,13 @@ def score(lo: bm.Loadout, fight: Fight, elements: int, bosses: list) -> tuple[fl
     return sum(each) / len(each), each, {k: v / whole for k, v in total.items()}
 
 
-def pick_loadouts(data: bm.Data, c: bm.Char, stage: str) -> list[tuple[bm.Loadout, bm.Item]]:
-    """One loadout per weapon he can hold at that point, all in the best STR armour."""
+def pick_loadouts(data: bm.Data, c: bm.Char, stage: str, stat: int = 0) -> list[tuple[bm.Loadout, bm.Item]]:
+    """One loadout per weapon he can hold at that point, all in the best STR (stat 1: INT) armour."""
     out = []
     for w in bm.weapons_for(data, c, stage):
         real, bm.weapons_for = bm.weapons_for, lambda *_a, _w=w: [_w]
         try:
-            out.append((bm.loadout(data, c, stage, 0), w))
+            out.append((bm.loadout(data, c, stage, stat), w))
         finally:
             bm.weapons_for = real
     return out
@@ -293,7 +293,7 @@ def cast_row(data: bm.Data, c: bm.Char, stage: str, play: Play, timing: dict, bo
     mine = timing.get(c.name, {})
     regen = mine.get("mp_per_s", timing.get("mp_per_s", MP_REGEN))
     best = None
-    for lo, w in pick_loadouts(data, c, stage):
+    for lo, w in pick_loadouts(data, c, stage) + ([] if stage == "start" else pick_loadouts(data, c, stage, 1)):
         hps = bm.rate_of(timing, c.name, w.name)
         if not hps:
             if stage != "start":
@@ -338,6 +338,93 @@ def sorin_rows(data: bm.Data, c: bm.Char, stage: str, play: Play, kit: dict, tim
                 best = Row("Sorin", w.name, dps, each, lo.hp / taken, by)
         out.append(best)
     return sorted(out, key=lambda r: -r.dps)
+
+
+# ---- Crowds ------------------------------------------------------------------------------
+
+def mobs(data: bm.Data, kit: dict, timing: dict, opt) -> None:
+    """Seconds to kill one ordinary enemy standing in reach, averaged over the enemies of the tables, from the
+    button press. Normal enemies only: 5..400 HP before the tier's multiplier, no boss."""
+    skip = set(bm.BOSS.values())
+    plain = [e for code, e in data.enemies.items() if code not in skip and 5 <= e[0] <= 400 and e[2] < 200]
+    print(f"{len(plain)} enemies; seconds to kill one, share killed by the first hit, reach")
+    for stage, tier in STAGES:
+        ms = [m for (_, t), m in data.mults.items() if t == tier]
+        mult = [sum(m[i] for m in ms) / len(ms) for i in range(3)]
+        rows = []
+        for c in data.chars:
+            best = None
+            for lo, w in pick_loadouts(data, c, stage):
+                if c.cid == SORIN:
+                    power, charge, reach, _ = kit["traits"][look_of(w.iid)]
+                    need = kit["draw_charge"] * charge / 100.0
+                    plan = [(0.07, 1.0)] + [(0.07 + 0.71 * i, 1.0) for i in range(1, 60)]
+                    draws = [(0.07, 1.0)]
+                    for i in range(40):
+                        t0 = i * (need + kit["draw_recover"] + 0.05)
+                        draws += [(t0 + need + 0.05 + at, kit["draw_perfect_power"] * share * power / 100.0)
+                                  for at, share in kit["kPerfectBeats"]]
+                    plans, far = [plan, draws], 61 * reach / 100.0
+                else:
+                    hps = bm.rate_of(timing, c.name, w.name) or (1.7 if stage == "start" else 0)
+                    if not hps:
+                        continue
+                    plans = [[(0.12 + i / hps, 1.0) for i in range(80)]]
+                    far = timing.get(c.name, {}).get("weapons", {}).get(re.sub(r" \+\d$", "", w.name), {}).get("reach", 0)
+                took = one = 0.0
+                for hp, _, de, res in plain:
+                    foe = (hp * mult[0], 0, de * mult[2], res)
+                    times = []
+                    for plan in plans:
+                        left = foe[0]
+                        for t, p in plan:
+                            left -= max(bm.damage(lo.atk * p, foe[2]) * lo.bonus * resist(w.elements, foe), 1.0)
+                            if left <= 0:
+                                break
+                        times.append(t)
+                    took += min(times)
+                    one += min(times) <= 0.13
+                row = (took / len(plain), one / len(plain), far, c.name, w.name)
+                best = min(best, row) if best else row
+            if best:
+                rows.append(best)
+        print(f"\n== {stage} gear on {tier}")
+        for t, one, far, who, weapon in sorted(rows):
+            print(f"  {who:<10}{weapon:<24}{t:>6.2f} s{one:>7.0%}{far:>6.0f}")
+
+
+# ---- The model against the game ----------------------------------------------------------
+
+def check(kit: dict, path: Path) -> int:
+    """Power per second (damage / attack) of recorded loops against the same loop in the model."""
+    data = json.loads(path.read_text(encoding="utf-8"))
+    bad = 0
+    print(f"{'recording':<24}{'game':>7}{'model':>7}{'off':>7}")
+    for who, moves in data.items():
+        if not who.startswith("Sorin#"):
+            continue
+        trait = kit["traits"][look_of(int(who[6:]))]
+        atk = max(a["dmg"] for a in moves["mash_X"]["attacks"])
+        for name, perfect in (("mash_perfect", True), ("mash_draw", False)):
+            mv = moves.get(name)
+            if not mv:
+                continue
+            total = sum(a["dmg"] for a in mv["attacks"]) / atk  # each recorded box hits a target in reach once
+            swings = {}
+            for a in mv["attacks"]:
+                key = (a["id"], round(a["t"] / 0.25)) if a["dmg"] == atk else (a["id"], a["t"])
+                swings[key] = a["dmg"]
+            total = sum(swings.values()) / atk
+            draws = 8
+            # When the bot let go of the button: 8 draws over the recording, minus its settle time.
+            secs = mv["secs"] - 0.7
+            play = Play(1, 1, 1, 1e9, 1.0 if perfect else 0.0, 0.03, 0.30)
+            f = sorin_fight(kit, trait, play, secs + 0.35, 1.0, 0.0, moves=frozenset(("swing", "draw")))
+            model = sum(p for t, p, _ in f.hits)
+            off = model / total - 1.0
+            bad += abs(off) > 0.12
+            print(f"{who + ' ' + name:<24}{total / draws:>7.2f}{model / draws:>7.2f}{off:>+7.0%}")
+    return bad
 
 
 # ---- Reports -----------------------------------------------------------------------------
@@ -390,6 +477,8 @@ def main() -> int:
     ap.add_argument("--sorin", action="store_true", help="every sword he can hold")
     ap.add_argument("--cast", action="store_true", help="the whole cast, perfect play")
     ap.add_argument("--bosses", action="store_true", help="per boss")
+    ap.add_argument("--mobs", action="store_true", help="ordinary enemies: seconds to kill one")
+    ap.add_argument("--check", type=Path, help="a balance_probe.json with Sorin's loops: model against game")
     ap.add_argument("--players", type=int, default=1)
     ap.add_argument("--party-scale", type=int, default=0)
     ap.add_argument("--wave", type=int, default=1)
@@ -397,6 +486,11 @@ def main() -> int:
     data = bm.Data(opt.root / game_base(opt.target).relative_to(MOD_ROOT), opt.root / user_dlc(opt.target).relative_to(MOD_ROOT))
     timing = json.loads(opt.timing.read_text(encoding="utf-8"))
     kit = read_kit(dict(s.split("=", 1) for s in opt.set))
+    if opt.check:
+        return check(kit, opt.check)
+    if opt.mobs:
+        mobs(data, kit, timing, opt)
+        return 0
     me = next(c for c in data.chars if c.cid == SORIN)
     if opt.sorin:
         for stage, tier in STAGES:

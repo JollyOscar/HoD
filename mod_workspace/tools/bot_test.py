@@ -79,6 +79,9 @@ Script steps (TOML [[step]] tables, `do = "<action>"`), see src/testbot.cpp:
                                                others' attacks as this machine plays them), then log it
   clear_chapter chapter [hard]                bot's own save, in memory: chapter beaten (6 = the shop's second stock)
   set_char char | set_equip char slot gid      bot's own save, in memory: character for the next stage / one gear slot
+  equip_now slot gid [ms=700]                  in a stage: change one slot at once, like the book menu (gid 0 = empty)
+  dummy [on=true]                              the bar's boss gets its full HP back all the time
+  arena [on=true label]                        log 10x/s the player's place and every collider that isn't a player's
   gear_stats char slot gid                     in a stage: log that character's stat totals wearing only this item
   set_mastery char category first [count level]  bot's own save: own these use-levelled skills at that level
   track_enemy name | warp_enemy [dx dy]        follow one enemy's live position, warp next to it
@@ -3860,7 +3863,7 @@ def balance_parse(text: str) -> dict:
         out.setdefault(m.group(1), {})[m.group(2)] = {
             "secs": float(m.group(6)), "frames": int(m.group(5)), "mp": round(float(m.group(7)) - float(m.group(9)), 1),
             "mp_end": float(m.group(8)), "moved": [int(m.group(10)), int(m.group(11))],
-            "char": int(m.group(12)), "attacks": [], "real_hits": []}
+            "char": int(m.group(12)), "mp_gain": round(float(m.group(8)) - float(m.group(7)), 2), "attacks": [], "real_hits": []}
     for m in PROBE_ATK.finditer(text):
         mv = out.get(m.group(1), {}).get(m.group(2))
         if mv is not None:
@@ -3913,6 +3916,164 @@ def balance_check(logs: dict[str, str], args: argparse.Namespace) -> list[tuple[
                               f"(for balance_model.py --timing)"))
     return results
 
+
+# ---- lab: one stage per character, everything else changed on the spot --------------------------------
+
+LAB_SKILLS = 6
+LAB_SORIN = (165, 170, 174, 177, 194, 240)  # one per kind of draw: plain, quick, heavy, blunt, the Yamato
+LAB_SKILL_SLOT = 8  # what the B button uses
+
+
+def lab_plan(cid: int, args: argparse.Namespace) -> tuple[list[int], list[tuple[str, int]]]:
+    """(weapon ids, [(skill name, global id)]) worth measuring: the best weapon of every class, the best skills
+    with the strongest armour and with the magic armour."""
+    import balance_model as bm
+    data = balance_data()
+    if cid == 12:
+        return list(LAB_SORIN), []
+    who = next(c for c in data.chars if c.cid == cid)
+    best: dict = {}
+    for w in data.weapons.values():
+        if w.mask & who.bit and not w.custom and w.atk2 > best.get(w.cls, (0,))[0]:
+            best[w.cls] = (w.atk2, w.iid)
+    gid = {s.name: s.gid for s in data.skills + data.arts}
+    skills: dict = {}
+    for stat in (0, 1):
+        ranked = [s for s in bm.loadout(data, who, "end", stat).skills if s[3] > 0]
+        by_mp = sorted(ranked, key=lambda s: -s[1] / s[3])  # damage per MP counts as much as damage per cast
+        for pair in zip(ranked[:LAB_SKILLS], by_mp[:LAB_SKILLS]):
+            for s in pair:
+                skills.setdefault(s[0], gid[s[0]])
+    return [i for _, i in sorted(best.values(), reverse=True)[:7]] + ([240] if data.weapons[240].mask & who.bit else []), list(skills.items())[:2 * LAB_SKILLS]
+
+
+def lab_name(text: str) -> str:
+    return re.sub(r"[^A-Za-z0-9]+", "_", text).strip("_")
+
+
+def lab_steps(i: int, role: str, args: argparse.Namespace) -> list[dict]:
+    """Per character: one stage, the boss held still with endless HP, then every weapon and skill in turn; with
+    --live also a boss that moves (what misses) and its attacks (what hurts)."""
+    steps = list(BOOT)
+    tap = {"do": "press", "ms": 60, "gap_ms": 60}
+    ch = args.probe_chapter
+    data = balance_data()
+    for cid in parse_chapters(args.cast, 12):
+        who = BALANCE_CHARS[cid]
+        weapons, skills = lab_plan(cid, args)
+        steps += [{"do": "set_char", "char": cid}]
+        for s in data.skills + data.arts:
+            if s.gid in dict((g, n) for n, g in skills):
+                kind = next(k for k in sorted(LAB_KINDS, reverse=True) if s.gid >= k)
+                if LAB_KINDS[kind] in (5, 9, 10, 11):
+                    steps += [{"do": "set_mastery", "char": cid, "category": LAB_KINDS[kind], "first": s.gid - kind, "level": 9}]
+        gear = dict(balance_gear(cid, args))
+        steps += [{"do": "set_equip", "char": cid, "slot": s, "gid": g} for s, g in gear.items()]
+        steps += [{"do": "press_until", "button": "A", "state": "solo_prep", "every_ms": 2500, "timeout_ms": 60000},
+                  {"do": "wait", "ms": 2500},
+                  {"do": "launch", "chapter": ch, "hard": False},
+                  {"do": "wait_for", "state": "chapter", "n": ch, "timeout_ms": 120000},
+                  {"do": "wait_for", "state": "player", "timeout_ms": 60000},
+                  {"do": "wait", "ms": 4000},
+                  {"do": "track_enemy", "name": BOSS_CODE[ch]}, {"do": "warp_boss", "chapter": ch},
+                  {"do": "wait", "ms": 4000}, {"do": "dummy"}]
+        place = [{"do": "warp_enemy", "dx": -45, "dy": -20}, {"do": "stick", "x": 1, "y": 0, "ms": 60}, {"do": "wait", "ms": 400}]
+        if not args.live:
+            steps += [{"do": "warp_enemy", "dx": -45, "dy": -20}, {"do": "enemy_hold"}]
+            for w in weapons:
+                steps += [{"do": "equip_now", "slot": 0, "gid": 51 + w}, *place]
+                steps += probe(f"{who} w{w}", [{**tap, "button": "X", "count": 40}], 500)
+                if cid == 12:
+                    steps += lab_sorin(who, w, place)
+            for name, gid in skills:
+                steps += [{"do": "equip_now", "slot": LAB_SKILL_SLOT, "gid": gid}, *place]
+                steps += probe(f"{who} s{gid}", [{**tap, "button": "B", "count": 25}], 1800)
+                steps += probe(f"{who} rest{gid}", [{"do": "wait", "ms": 5000}], 0)
+            steps += [{"do": "enemy_hold", "on": False}]
+        else:
+            steps += [{"do": "arena", "label": f"{who} ch{ch}"}]
+            w = weapons[0]
+            steps += [{"do": "equip_now", "slot": 0, "gid": 51 + w}]
+            for r in range(12):
+                steps += [{"do": "warp_enemy", "dx": -45 if r % 2 else 45, "dy": -20},
+                          {"do": "stick", "x": 1 if r % 2 else -1, "y": 0, "ms": 60}]
+                steps += probe(f"{who} live{r}", [{**tap, "button": "X", "count": 18}], 300)
+            steps += [{"do": "arena", "on": False}]
+        steps += [{"do": "dummy", "on": False}, {"do": "return_lobby"},
+                  {"do": "wait_for", "state": "solo_prep", "timeout_ms": 90000},
+                  {"do": "wait", "ms": 2500},
+                  {"do": "press_until", "button": "B", "state": "main_menu", "every_ms": 2500, "timeout_ms": 60000},
+                  {"do": "wait", "ms": 1500}]
+    return steps + [{"do": "state"}]
+
+
+LAB_KINDS = {1551: 5, 1651: 6, 1851: 7, 1861: 8, 2061: 9, 2161: 10, 2211: 11, 2221: 12}  # first global id -> category
+
+
+def lab_sorin(who: str, weapon: int, place: list[dict]) -> list[dict]:
+    """His full rotation on the target, starting with full MP: blades up, distant cuts while charging, perfect draws."""
+    ready = 0.55 * SORIN_CHARGE.get(weapon, 1.0)
+
+    def draw(charge: float, extra: str) -> list[dict]:
+        press = [{"do": "press", "button": extra, "ms": 60, "gap_ms": 20}] if extra else []
+        return [{"do": "hold", "button": "X"}, {"do": "wait", "ms": 60}, *press,
+                {"do": "sorin", "charge": round(charge, 3)}, {"do": "release", "button": "X"}, {"do": "wait", "ms": 60}]
+    rest = [{"do": "wait", "ms": 25000}, {"do": "sorin", "focus": 0}]
+    out = place + probe(f"{who} w{weapon}_perfect", draw(ready + 0.03, "") * 10)
+    out += place + probe(f"{who} w{weapon}_late", draw(ready + 0.3, "") * 6)
+    out += rest + place + probe(f"{who} w{weapon}_full", (draw(ready + 0.03, "Up+Y") + draw(ready + 0.03, "Y") * 4) * 3)
+    return out
+
+
+def lab_check(logs: dict[str, str], args: argparse.Namespace) -> list[tuple[bool, str]]:
+    """Writes lab.json: {character: {weapons: {name: {hps, reach, hit}}, skills: {name: {secs, hits, power}}, mp_per_s}}."""
+    data = balance_data()
+    names = {s.gid: s for s in data.skills + data.arts}
+    out, results = {}, []
+    for text in logs.values():
+        got = balance_parse(text)
+        for cid in parse_chapters(args.cast, 12):
+            who = BALANCE_CHARS[cid]
+            moves = got.get(who, {})
+            mine: dict = {"weapons": {}, "skills": {}, "moves": {}}
+            regen = []
+            for label, mv in moves.items():
+                real = mv["real_hits"]
+                took = real[-1][0] - real[0][0] if len(real) > 1 else 0.0
+                total = sum(d for _, d in real)
+                if m := re.fullmatch(r"w(\d+)", label):
+                    if took and (top := max(d for _, d in real)):
+                        mine["weapons"][re.sub(r" \+\d$", "", data.weapons[int(m.group(1))].name)] = {
+                            "hps": round((total - real[-1][1]) / took / top, 3), "hit": top,
+                            "reach": max((a["box"][2] for a in mv["attacks"]), default=0)}
+                elif m := re.fullmatch(r"s(\d+)", label):
+                    s = names[int(m.group(1))]
+                    casts = round(mv["mp"] / s.mp) if s.mp else 0
+                    if casts and real:
+                        mine["skills"][s.name] = {"casts": casts, "secs": round(min(3.0 / casts, 3.0), 2),
+                                                  "per_cast": round(total / casts, 1), "hits": round(len(real) / casts, 2)}
+                elif label.startswith("rest"):
+                    end, start = mv["mp_end"], mv["mp_end"] - mv.get("mp_gain", 0.0)
+                    if end > start:
+                        regen.append((end - start) / mv["secs"])
+                else:
+                    mine["moves"][label] = {"secs": mv["secs"], "mp": mv["mp"], "real": real}
+            if regen:
+                mine["mp_per_s"] = round(sorted(regen)[len(regen) // 2], 3)
+            out[who] = mine
+            weapons, skills = lab_plan(cid, args)
+            if not args.live:
+                results.append((len(mine["weapons"]) >= max(len(weapons) - 1, 1), f"{who}: {len(mine['weapons'])} of {len(weapons)} "
+                                f"weapons, {len(mine['skills'])} of {len(skills)} skills hit, MP {mine.get('mp_per_s')} per s"))
+        arena = ARENA_LINE.findall(text)
+        if arena:
+            (BOTS / f"arena_ch{args.probe_chapter}.txt").write_text("\n".join(arena), encoding="utf-8")
+            results.append((True, f"{len(arena)} arena samples"))
+    (BOTS / "lab.json").write_text(json.dumps(out, indent=1), encoding="utf-8")
+    return results + [(True, f"wrote {BOTS / 'lab.json'} (balance_lab.py --timing / --check)")]
+
+
+ARENA_LINE = re.compile(r"\[arena\] (.*)")
 
 # mastery_growth: (label, character id, listed (category, sub ids), extra (category, first, count),
 # weapon growth part all extras add, skill slot (8 = the B button), skills to hit the boss with one by one)
@@ -4347,6 +4508,11 @@ SCENARIOS = {
         "balance", "1 solo bot plays every character in --cast in Ch1's first room and records each attack's real "
                    "speed, reach, damage and MP cost (--gear save|start|mid|end|plus|plus2); feeds balance_model.py",
         1, balance_steps, balance_check, timeout_s=5400,
+        mod_settings={"god_mode": True, "infinite_mana": False, "selected_tier": 0, "free_play_unlock_all": True}),
+    "lab": Scenario(
+        "lab", "1 solo bot, one stage per character in --cast: best weapon of every class and best skills on a boss "
+               "held still with endless HP (--live: it moves, and its attacks are recorded); writes lab.json",
+        1, lab_steps, lab_check, timeout_s=5400,
         mod_settings={"god_mode": True, "infinite_mana": False, "selected_tier": 0, "free_play_unlock_all": True}),
     "chest_dupe": Scenario(
         "chest_dupe", "2 bots open 3 Ch1 blue chests (guest +0/+300/+1500 ms after the host) and a "
@@ -4899,6 +5065,7 @@ def main() -> int:
                             '"auto" = the strongest of every class for each --cast character ("auto;1:17" adds more)')
         p.add_argument("--probe-chapter", type=int, default=1, choices=range(1, 12), help="balance: stage to use")
         p.add_argument("--vs-boss", action="store_true", help="balance: also mash on that stage's boss (real hits)")
+        p.add_argument("--live", action="store_true", help="lab: the boss moves and fights back")
         p.add_argument("--gear", choices=("save", "start", "mid", "end", "plus", "plus2"), default="save",
                        help="balance: gear stage from balance_model.py, or what the sandbox save wears")
         p.add_argument("--delay-ms", type=int, default=0,

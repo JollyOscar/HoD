@@ -100,6 +100,7 @@ struct State {
 
 std::atomic<float> g_reserved_bottom{0.0f};
 std::atomic<float> g_test_set_hp{-1.0f};  // test bed: pending HP for the tracked boss (game thread)
+std::atomic<bool> g_test_dummy{false};
 std::atomic<float> g_test_set_frac{-1.0f};  // test bed: same, as a fraction of the form's max HP
 
 State& S() {
@@ -270,6 +271,13 @@ void OnEnemyUpdate(uint8_t* base, uint32_t obj, const std::string& name) {
       e.hp = v;
       REXLOG_INFO("[test] boss hp set {} {:.0f}/{:.0f}", name, v, max_hp);
     }
+    if (g_test_dummy.load(std::memory_order_relaxed) && b.obj == obj && hp > 0.0f && hp < max_hp && harmony::testbot::Active()) {
+      uint32_t bits;
+      std::memcpy(&bits, &max_hp, 4);
+      bits = __builtin_bswap32(bits);
+      std::memcpy(base + obj + kHpOff, &bits, 4);
+      e.hp = max_hp;
+    }
     MaybeLogLocked(s, PickLocked(s, now));
   }
 }
@@ -372,6 +380,7 @@ bool TestBossHurt() {
 }
 
 void TestSetBossHp(float hp) { g_test_set_hp.store(hp, std::memory_order_relaxed); }
+void TestDummy(bool on) { g_test_dummy.store(on, std::memory_order_relaxed); }
 void TestSetBossHpFrac(float frac) { g_test_set_frac.store(frac, std::memory_order_relaxed); }
 
 float TestBossHpFrac() {

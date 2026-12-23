@@ -46,6 +46,7 @@ bool TestBossHurt();
 void TestSetBossHp(float hp);
 // Test bed: same, as a fraction of the boss form's max HP (0.52 = just above Gergoth's 50% HP lock).
 void TestSetBossHpFrac(float frac);
+void TestDummy(bool on);  // the boss gets its full HP back on every update: a target that never dies
 // Test bed: the tracked boss's HP / max HP (1 when no boss is tracked).
 float TestBossHpFrac();
 // Test bed: the tracked boss's form (0 = first, -1 = none alive).

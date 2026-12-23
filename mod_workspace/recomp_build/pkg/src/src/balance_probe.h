@@ -33,6 +33,12 @@ bool TestClearChapter(int chapter, bool hard);  // marks a chapter as beaten in 
 // Logs "[gear-stats] ..." = the game's own stat block for that character wearing only `gid` in `slot`
 // (0 = nothing), worked out on the game thread in a stage; the save's equipment is put back at once.
 bool TestGearStats(int char_id, int slot, uint32_t gid);
+// In a stage, on the game thread: the local player changes one slot the way the game's own book menu does
+// (gid 0 = take it off), so one stage can go through many weapons, armour sets and skills. Logs "[equip-now]".
+bool TestEquipNow(int slot, uint32_t gid);
+// While on, logs ten times a second where the player is and every collider that is not a player's: the enemies'
+// bodies and attacks. Fights against any character are then worked out from it offline (balance_lab.py).
+void TestArena(bool on);
 // Own a use-levelled skill (category 5/9/10/11, sub id) at `level` (0 = not owned, 1..9).
 bool TestSetMastery(int char_id, uint32_t category, uint32_t sub_id, int level);
 

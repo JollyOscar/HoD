@@ -804,6 +804,20 @@ bool RunStep(size_t index, const Step& step) {
     TEST_LOG("set_equip char {} slot {} gid {} ok={}", c, slot, gid, ok);
     return ok;
   }
+  if (act == "equip_now") {
+    const int slot = static_cast<int>(ArgNum(a, "slot", 0));
+    const bool ok = harmony::balance_probe::TestEquipNow(slot, static_cast<uint32_t>(ArgNum(a, "gid", 0)));
+    return SleepMs(static_cast<int>(ArgNum(a, "ms", 700))) && ok;
+  }
+  if (act == "dummy") {
+    harmony::boss_hud::TestDummy(Arg<bool>(a, "on", true));
+    return true;
+  }
+  if (act == "arena") {
+    TEST_LOG("arena {}", Arg<std::string>(a, "label", "off"));
+    harmony::balance_probe::TestArena(Arg<bool>(a, "on", true));
+    return true;
+  }
   if (act == "gear_stats") {
     return harmony::balance_probe::TestGearStats(static_cast<int>(ArgNum(a, "char", 0)), static_cast<int>(ArgNum(a, "slot", 0)),
                                                  static_cast<uint32_t>(ArgNum(a, "gid", 0)));
