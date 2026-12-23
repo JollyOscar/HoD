@@ -1,6 +1,6 @@
 {
   "mod_name": "Castlevania: Harmony of Despair - Custom Expansion Mod",
-  "mod_version": "3.2.3",
+  "mod_version": "3.2.4",
   "changelog": [
     "CHANGE (v3.2.4): Sorin's balance. Timing matters more: a perfect draw hits twice as hard as a late one, and his orbiting blades, distant cut, focus and awakened bonuses are weaker. The swords you find on Normal and Hard are stronger (Valcrest Unbowed: ATK 54 to 76), the +1 swords a little too, and the +2 swords weaker. His draws are weaker with the Yamato and with swords he borrows from Soma and Alucard. Before, on Legend he did about twice the damage of anyone else.",
     "FIX (v3.2.4): Sorin's dive kick works at all times. It is the same one Soma and Alucard have: jump, double jump, then hold Down and press jump again, with a direction to go diagonally; hit something and you bounce off it. Before, sheathing his sword on the way down hid the kick, so it went straight through enemies, and a dash in the middle could leave him hanging in the air.",
