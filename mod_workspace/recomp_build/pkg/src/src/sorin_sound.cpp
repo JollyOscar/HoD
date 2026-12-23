@@ -9,6 +9,8 @@
 #include <array>
 #include <chrono>
 #include <cstring>
+#include <iterator>
+#include <mutex>
 #include <string_view>
 
 #include <rex/hook.h>
@@ -37,7 +39,9 @@ constexpr uint32_t kClubKey = 1u;     // one loop for all taunting Sorins
 constexpr int kPerfectLines[] = {5, 1, 5, 3};  // short grunts, mostly the low one
 constexpr float kShoutDelay = 0.26f;  // he throws his arms out 17 ticks into the awakening
 
-// The players seen in the last moments. Game thread only.
+// The players seen in the last moments. The game steps its players on several threads: g_mutex guards
+// them and whose music plays; every function below the namespace takes it.
+std::mutex g_mutex;
 struct Who {
   uint32_t player = 0;
   bool sorin = false, local = false;
@@ -100,6 +104,7 @@ Who* Speaker(int slot) {
 bool TakeCue(std::string_view name) {
   harmony::sorin::Cue cue;
   if (!harmony::sorin::ParseSomaCue(name, &cue)) return false;
+  std::lock_guard lock(g_mutex);
   Who* w = Speaker(cue.slot);
   if (harmony::testbot::Active()) {
     REXLOG_INFO("[test] soma cue {}: speaker slot {}, sorin {}", name, w ? w->slot : -9, w && w->sorin);
@@ -115,6 +120,7 @@ bool TakeCue(std::string_view name) {
 }  // namespace
 
 void OnPlayer(uint32_t player, bool sorin, bool local, int slot, float x, float y, float dt) {
+  std::lock_guard lock(g_mutex);
   Who& w = *Add(player);
   if (w.sorin != sorin) w.last = {}, w.lasting_known = false;
   w.sorin = sorin;
@@ -127,6 +133,7 @@ void OnPlayer(uint32_t player, bool sorin, bool local, int slot, float x, float 
 }
 
 void OnLasting(uint32_t player, bool local, const Lasting& now, float x, float y, float dt) {
+  std::lock_guard lock(g_mutex);
   Who* w = Find(player);
   if (!w) return;
   const Lasting was = w->lasting_known ? w->last : now;
@@ -168,12 +175,14 @@ void Slash(uint32_t player, uint32_t weapon, uint32_t look, float x, float y) {
 }
 
 void Perfect(uint32_t player) {
+  std::lock_guard lock(g_mutex);
   Who* w = Find(player);
   if (w && w->attack.Speak()) Say(*w, kPerfectLines[w->perfects++ % std::size(kPerfectLines)]);
 }
 
 bool Awaken(uint32_t player, float x, float y) {
   if (!Play(ws::kSorinAwaken, player, x, y)) return false;
+  std::lock_guard lock(g_mutex);
   if (Who* w = Find(player)) Say(*w, harmony::sorin::kLineShout, 1.0f, kShoutDelay);
   return true;
 }

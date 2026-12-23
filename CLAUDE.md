@@ -217,6 +217,8 @@ PowerShell session. First full build (extract, codegen, compile; 10-30 min, ~10 
   (`VX_SOM2_ATK1`); the hook on `sub_82591818` (every cue of the game starts there) plays the same line of the game's Alucard instead, lowered and calmed by `MakeVoice`.
   `game_voice.{h,cpp}` reads those clips from the player's own `sound/VXJ_ALUCARD.xwb` (else `VX_ALUCARD.xwb`, else Soma's voice stays) at startup, in memory only: never
   write or commit them. Clips play in `weapon_sound` (`KeepLoop` for loops). Offline test `tools/tests/sorin_voice_core_test.cpp`; test builds log `[test] sorin voice|slash|sound|club`.
+  The game's own swing sound stays under every slash: it is the halfword at +46 of the weapon record, and for katanas that is cue 63,
+  which the logs show as `SE_EN_HARPIE_4WAY` (swords: 29, `SE_PL_ATK_SWORD`). Players are stepped on several threads: `g_mutex` guards the list.
 - `weapon_sound.cpp` — own sound for that special: `data/hrmod/yamato_special.mp3`, copied by `build_mod.py --build` from `mod_workspace/local_assets/yamato_special.mp3`.
   Third-party audio, optional and never committed (gitignored). Without it the build prints a warning and the special plays the game's own opening and sword sounds.
 - 6-star drop chime (`card_sound::PlaySixStar`): plays when a 6-star item (`special_items`) drops for the local player (`OnLocalItemObtained`) or a teammate (their loot
