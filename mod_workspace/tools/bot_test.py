@@ -3015,7 +3015,7 @@ SORIN_MOVES = [
     ("blades", -80, [{"do": "press", "button": "Up+Y", "ms": 200}, {"do": "wait", "ms": 5200}], "blades", 4),
     ("awaken", -110, [{"do": "sorin", "focus": 5}, {"do": "wait", "ms": 100},
                       {"do": "press", "button": "Up+B", "ms": 200}, {"do": "wait", "ms": 600}], "awakened", 5),
-    ("awake_draw", -110, [{"do": "hold", "button": "X"}, {"do": "sorin", "charge": 0.4}, {"do": "release", "button": "X"}], "perfect", 1),
+    ("awake_draw", -110, [{"do": "hold", "button": "X"}, {"do": "sorin", "charge": 0.48}, {"do": "release", "button": "X"}], "perfect", 1),
 ]
 
 
@@ -3404,7 +3404,7 @@ def sorin_body_steps(i: int, role: str, args: argparse.Namespace) -> list[dict]:
                               {"do": "release", "button": "A"}, {"do": "wait", "ms": 1800}]) * 2),
             ("far", tap("Y") * 2), ("dash", tap("B") + tap("B")),
             ("blades", tap("Up+Y") + tap("Up+Y")),
-            ("awake", [{"do": "sorin", "focus": 5}, {"do": "wait", "ms": 200}] + tap("Up+B", 2500) + hold(0.42, 2500) +
+            ("awake", [{"do": "sorin", "focus": 5}, {"do": "wait", "ms": 200}] + tap("Up+B", 2500) + hold(0.48, 2500) +
              [{"do": "stick", "x": 0, "y": 1}, {"do": "wait", "ms": 2500}, {"do": "stick", "x": 0, "y": 0}, {"do": "wait", "ms": 1500}] +
              tap("Up+B")),
             ("hurt", [{"do": "hp", "delta": -30}, {"do": "wait", "ms": 1800}])]
@@ -3793,10 +3793,17 @@ def probe(label: str, steps: list[dict], settle_ms: int = 700, game: bool = Fals
 
 
 # Charge time of each of his swords (kSwords in sorin_gear_core.h), x the 0.55 s of a plain draw.
-SORIN_CHARGE = {165: 1.0, 166: 0.85, 167: 1.25, 168: 0.9, 169: 1.05, 170: 0.95, 171: 0.85, 172: 1.0, 173: 0.9, 174: 0.85,
-                175: 0.85, 176: 1.05, 177: 1.2, 178: 0.9, 179: 1.05}
-SORIN_CHARGE |= {i + k: SORIN_CHARGE[i] for i in range(175, 180) for k in (5, 10)}  # their +1 / +2
-SORIN_CHARGE |= {190: 1.0, 191: 1.15, 192: 1.15, 193: 1.15, 194: 1.15, 240: 0.85}  # blunt, Yamato
+def sorin_charges() -> dict[int, float]:
+    """Charge time of every sword against the starting one, read from the game's own table (kDrawTraits)."""
+    head = (Path(__file__).resolve().parents[1] / "recomp_build/pkg/src/src/sorin_gear_core.h").read_text(encoding="utf-8")
+    rows = {int(n): int(c) / 100 for c, n in re.findall(r"\{\d+, (\d+), \d+, \d+\},\s*// (\d+) ", head)}
+    borrowed = int(re.search(r"kBorrowedTraits = \{\d+, (\d+),", head).group(1)) / 100
+    rows |= {i + k: rows[i] for i in range(175, 180) for k in (5, 10)}  # their +1 / +2
+    rows |= {i: rows[191] for i in range(192, 195)} | {190: rows[165]}  # blunt
+    return {i: borrowed for i in range(1, 165)} | rows
+
+
+SORIN_CHARGE = sorin_charges()
 
 
 def sorin_loops(weapon: int, n: int, gap: int = 50) -> list[tuple[str, list[dict], list[dict], int]]:
@@ -3816,7 +3823,7 @@ def sorin_loops(weapon: int, n: int, gap: int = 50) -> list[tuple[str, list[dict
             ("mash_dash", rest, [{**tap, "button": "B", "count": 1500 // gap - 5}], 700),
             ("mash_awake", rest + [{"do": "sorin", "focus": 5}, {"do": "wait", "ms": 200},
                                    {"do": "press", "button": "Up+B", "ms": gap * 2, "gap_ms": 700 + gap * 4}],
-             draw(ready * 0.7 + 0.03) * n, 700)]
+             draw(ready * 0.85 + 0.03) * n, 700)]
 
 
 def balance_data():
