@@ -196,8 +196,9 @@ PowerShell session. First full build (extract, codegen, compile; 10-30 min, ~10 
   Charlotte (LERN 26..37) and Yoko (SPRT 3..8). The game knows a skill by its id, so while it casts one (`sub_82450C88`, teammates' packets `sub_824626F0`)
   the four skill slots (8..11) show the vanilla skill; only the power (`sub_82533878`, hooked in `custom_gear_moves.cpp`) uses the item really worn. Each has its own level (use:
   the save's free XP slots by id; Charlotte: copies), which makes only that skill stronger: it never levels the vanilla one (`MasteryId`), so no stat grows. Charlotte absorbs hers from the
-  attacks that teach the vanilla spell (+1 on Hard+, +2 on Legend instead of it, hook on `sub_8244B838`); Fuma's and Yoko's: boss chests only, weights capped by the room `drops.max_pool_loss` leaves that character. Ids are save data: only add at a table's end.
-  Bases and ids must match in both files (`verify_mod`). Offline test `tools/tests/custom_skills_core_test.cpp`; bot scenarios `absorb --difficulty legend`, `custom_skills` (`--cast 7,8,11`), `custom_skills_coop --difficulty legend`.
+  attacks that teach the vanilla spell (+1 on Hard+, +2 on Legend instead of it, hook on `sub_8244B838`); Fuma's drop in Ch11, Yoko's in Ch8, 9 and 6: +1 on Hard+, +2 on Legend,
+  exact odds per skill in `CHEST_ODDS` (boss 3.5%, each purple chest 1.4%), not held back by `drops.max_pool_loss`. Ids are save data: only add at a table's end.
+  Bases and ids must match in both files (`verify_mod`). Offline test `tools/tests/custom_skills_core_test.cpp`; bot scenarios `absorb --difficulty legend`, `skill_chests --difficulty legend`, `custom_skills` (`--cast 7,8,11`), `custom_skills_coop --difficulty legend`.
 - `mastery_growth.cpp` + `mastery_growth_core.h` — skills missing from the game's weapon growth lists (Javelin, R. Boomerang, R. Fire Bomb, R. Axe,
   R. Dagger: the Vampire Killer tops out at 80; Shanoa's Magnes/Globus/Acerbatus/Luminatio, 25% in total; Maria's Xuan Wu; Magnes and Xuan Wu
   never gain XP, so they count at the average level of the listed skills) also raise weapon attack, past the old maximum (hook on

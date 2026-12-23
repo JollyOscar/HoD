@@ -267,8 +267,7 @@ def build_mod(cfg: dict) -> dict:
                                                                   item_model, max_pool_loss)}
                 # After every shared budget: only Sorin can roll these entries.
                 sorin_added = sorin_gear.wire_drops(ssd, stem, cfg, tier_level)
-                skills_added = custom_skills.wire_drops(ssd, SsdFile.load(src), stem, cfg, tier_level,
-                                                        item_model, max_pool_loss)
+                skills_added = custom_skills.wire_drops(ssd, stem, cfg, tier_level)
                 diff_res = patch_stage_difficulty(ssd, stem, preset_name, cfg)
 
                 out_bytes = ssd.to_bytes()

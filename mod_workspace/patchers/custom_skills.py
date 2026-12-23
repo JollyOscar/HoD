@@ -4,9 +4,9 @@ their own: Getsu Fuma (subweapons), Charlotte (spells) and Yoko (spirits).
 
 Each is a copy of a vanilla skill with more attack. MP cost, element and who can use it stay; cast and
 shot are those of the skill it is made from; the level is its own and raises no stat (src/custom_skills.cpp, ids and bases in
-src/custom_skills_core.h). Fuma's and Yoko's drop from boss chests: +1 on Hard+ and
-Legend, +2 on Legend only. Charlotte learns hers like the vanilla spells, by absorbing the same enemy attacks: the
-+1 on Hard+, the +2 on Legend (sub_8244B838 in src/custom_skills.cpp).
+src/custom_skills_core.h). Fuma's drop in Chapter 11 and each of Yoko's in a chapter of its own, from
+the boss chest and every purple chest: the +1 on Hard+, the +2 on Legend (CHEST_ODDS). Charlotte learns hers like the
+vanilla spells, by absorbing the same enemy attacks: the +1 on Hard+, the +2 on Legend (sub_8244B838 in src/custom_skills.cpp).
 
 Item ids are save data: only ever add at the end of a table.
 """
@@ -17,11 +17,13 @@ import struct
 from pathlib import Path
 from typing import Dict, List, Set, Tuple
 
+from .drops import classify_chest
 from .gear import DLC04_HASH, DLC16_HASH, LANGS
 from .ssd_editor import ChestDrop, SsdFile
 from txrc_tool import TxrcFile  # tools/ is on sys.path (patchers/gear.py adds it)
 
 SKILL_TEXT = (13, 14)  # text categories: skill names, skill descriptions
+CHARACTER = {"SWPN": 11, "LERN": 7, "SPRT": 8}  # who can use them
 RARITY = 5             # stars in F6 > Loot (these tables have no star field)
 
 # Attack compared with the vanilla skill: (+1, +2). Charlotte's spells start from more power per MP and
@@ -41,44 +43,43 @@ FILES = {
 CH = {1: "stage00_00", 2: "stage00_01", 3: "stage00_02", 4: "stage00_05", 5: "stage00_07", 6: "stage00_08",
       7: "stage00_04", 8: "stage00_03", 9: "stage00_09", 10: "stage00_10", 11: "stage00_11"}
 
-# (first new id, [(vanilla id, vanilla atk1, atk2, name, chapter of the +1, chapter of the +2, +1 text, +2 text)])
+# (first new id, [(vanilla id, vanilla atk1, atk2, name, chapter, +1 text, +2 text)])
 # None = in no chest
 _SOURCE = {
     "SWPN": (20, [
-        (17, 11, 88, "War Drum", 6, 9,
+        (17, 11, 88, "War Drum", 11,
          "A war drum strung anew. Its\nbeat hits harder.", "The Getsu clan's own war drum.\nIts beat shatters demons."),
-        (18, 12, 72, "Hexplosives", 4, 8,
+        (18, 12, 72, "Hexplosives", 11,
          "Hexed bombs with a stronger\ncharge.", "Hexed bombs packed with the\nwrath of the Getsu clan."),
-        (19, 8, 32, "Throwing Star", 2, 7,
+        (19, 8, 32, "Throwing Star", 11,
          "A throwing star with a keener\nedge.", "A throwing star that cuts\nthrough demon hide."),
     ]),
     "LERN": (26, [
-        (11, 16, 96, "Flame Shot", None, None,
+        (11, 16, 96, "Flame Shot", None,
          "Flame Shot, rewritten to burn\nhotter.", "Flame Shot at its peak, hot\nenough to melt armor."),
-        (12, 16, 96, "Ice Fang", None, None,
+        (12, 16, 96, "Ice Fang", None,
          "Ice Fang, rewritten to bite\ndeeper.", "Ice Fang at its peak, colder\nthan the grave."),
-        (13, 8, 48, "Thunderbolt", None, None,
+        (13, 8, 48, "Thunderbolt", None,
          "Thunderbolt, rewritten to\nstrike harder.", "Thunderbolt at its peak, the\nfull fury of the storm."),
-        (20, 12, 72, "Energy Flow", None, None,
+        (20, 12, 72, "Energy Flow", None,
          "Energy Flow, rewritten to\nsurge higher.", "Energy Flow at its peak, a\nflood of holy power."),
-        (19, 12, 72, "Dark Inferno", None, None,
+        (19, 12, 72, "Dark Inferno", None,
          "Dark Inferno, rewritten to\nburn blacker.", "Dark Inferno at its peak, the\nDark Lord's own fire."),
-        (22, 11, 88, "Sickle Moon", None, None,
+        (22, 11, 88, "Sickle Moon", None,
          "Sickle Moon, rewritten to cut\ndeeper.", "Sickle Moon at its peak, as\nsharp as the crescent."),
     ]),
     "SPRT": (3, [
-        (0, 10, 80, "Holy Flames", 1, 8,
+        (0, 10, 80, "Holy Flames", 8,
          "Holy Flames strengthened by\nBelnades prayer.", "The purest Holy Flames of the\nBelnades clan."),
-        (1, 9, 72, "Blue Splash", 2, 9,
+        (1, 9, 72, "Blue Splash", 9,
          "Blue Splash strengthened by\nBelnades prayer.", "The purest Blue Splash of the\nBelnades clan."),
-        (2, 8, 64, "Holy Lightning", 4, 11,
+        (2, 8, 64, "Holy Lightning", 6,
          "Holy Lightning strengthened\nby Belnades prayer.", "The purest Holy Lightning of\nthe Belnades clan."),
     ]),
 }
-# Boss chest weight (per mille) by tier: {tier: {plus: weight}}. Less where the character's random pool has
-# no room for it (drops.max_pool_loss), never under MIN_WEIGHT.
-DROP_WEIGHT = {1: {1: 35}, 2: {1: 20, 2: 35}}
-MIN_WEIGHT = 12
+# The exact chance per skill (per mille) by chest. They don't make way for the character's random pool
+# (Fuma's three take more of the boss chest than drops.max_pool_loss leaves him), and nobody else can roll them.
+CHEST_ODDS = {"boss": 35, "purple": 14}
 
 
 def _specs() -> Dict[str, List[dict]]:
@@ -86,13 +87,13 @@ def _specs() -> Dict[str, List[dict]]:
     for magic, (first, source) in _SOURCE.items():
         rows = []
         for plus in (1, 2):
-            for base_id, atk1, atk2, name, ch1, ch2, text1, text2 in source:
+            for base_id, atk1, atk2, name, chapter, text1, text2 in source:
                 scale = SCALE[magic][plus - 1]
                 rows.append({
-                    "id": first + len(rows), "base_id": base_id, "type": LAYOUT[magic][0],
+                    "id": first + len(rows), "base_id": base_id, "type": LAYOUT[magic][0], "char": CHARACTER[magic],
                     "name": f"{name} +{plus}", "desc": (text1, text2)[plus - 1],
                     "vanilla_atk": (atk1, atk2), "atk": (round(atk1 * scale), round(atk2 * scale)),
-                    "min_tier": plus, "stage": CH[ch1 if plus == 1 else ch2] + "_set_hard" if ch1 else None,
+                    "min_tier": plus, "stage": CH[chapter] + "_set_hard" if chapter else None,
                 })
         out[magic] = rows
     return out
@@ -190,29 +191,17 @@ def apply(vb_root: Path, game_base: Path, user_dlc: Path, cfg: dict) -> dict:
     return {"enabled": True, "added": {m: len(s) for m, s in CUSTOM_SKILLS.items()}}
 
 
-def wire_drops(ssd: SsdFile, vanilla: SsdFile, stage_stem: str, cfg: dict, tier_level: int, model,
-               max_pool_loss: float) -> int:
-    """Append this chapter's +1 / +2 skills to the boss chest. Run last: only one character can roll each
-    entry, so they stay outside the shared budgets and change no other entry. They only take the room that
-    character's random pool has left: no pool item gets more than max_pool_loss rarer than on Hard."""
-    if tier_level < 1 or not enabled(cfg):
+def wire_drops(ssd: SsdFile, stage_stem: str, cfg: dict, tier_level: int) -> int:
+    """Append this chapter's +1 (Hard+) or +2 (Legend) skills to its boss and purple chests. Run last: only one
+    character can roll each entry, so they stay outside the shared budgets and change no other entry."""
+    if not enabled(cfg):
         return 0
-    adds = [ChestDrop(s["type"], s["id"], DROP_WEIGHT[tier_level][s["min_tier"]])
-            for s in chest_skills() if s["min_tier"] <= tier_level and s["stage"] == stage_stem]
-    if not adds:
-        return 0
-    chest, vchest = ssd.boss_chest(stage_stem), vanilla.boss_chest(stage_stem)
-    drops = chest.get_chest_drops()
-    _, _, pool_a, pool_b = vchest.get_chest_header()
-    for cid in (8, 11):
-        mine = [d for d in adds if model.usable((d.item_type, d.item_id), cid)]
-        before, n = model.pool_share(vchest.get_chest_drops(), pool_a, pool_b, cid)
-        now, _ = model.pool_share(drops, pool_a, pool_b, cid)
-        want = sum(d.weight for d in mine)
-        room = int(now - (1.0 - max_pool_loss) * before) if n else 1000
-        for d in mine:
-            if want > room:
-                d.weight = d.weight * room // want
-            assert d.weight >= MIN_WEIGHT, f"{stage_stem} tier {tier_level}: no room for ({d.item_type}, {d.item_id})"
-    chest.set_chest_drops(drops + adds)  # refuses a list over 1000
-    return len(adds)
+    here = [s for s in chest_skills() if s["min_tier"] == tier_level and s["stage"] == stage_stem]
+    added = 0
+    boss = ssd.boss_chest(stage_stem)
+    for chest in ssd.chests() if here else []:
+        weight = CHEST_ODDS.get(classify_chest(stage_stem, chest, boss))
+        if weight:
+            chest.set_chest_drops(chest.get_chest_drops() + [ChestDrop(s["type"], s["id"], weight) for s in here])
+            added += len(here)
+    return added

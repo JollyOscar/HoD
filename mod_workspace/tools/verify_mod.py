@@ -44,7 +44,7 @@ from patchers.characters import (
     YOKO_SPIRIT_TUNING,
 )
 from patchers.charlotte import BOOK_OF_BINDING_ID, BOOK_OF_BINDING_PATCH, CHARLOTTE_SPELL_TUNING
-from patchers.drops import STAGE_CHAPTER
+from patchers.drops import STAGE_CHAPTER, classify_chest
 from patchers.gear import (
     ALL_WEAPONS,
     CUSTOM_GUARDS,
@@ -411,7 +411,8 @@ def verify_stages():
                             v_share, n = model.pool_share(vc.get_chest_drops(), pa, pb, cid)
                             if not n or v_share <= 0:
                                 continue
-                            m_share, _ = model.pool_share(c.get_chest_drops(), pa, pb, cid)
+                            shared = [d for d in c.get_chest_drops() if (d.item_type, d.item_id) not in SKILL_KEYS]
+                            m_share, _ = model.pool_share(shared, pa, pb, cid)
                             ratio = m_share / v_share
                             worst_pool_ratio = min(worst_pool_ratio, ratio)
                             assert ratio >= 1.0 - max_pool_loss - 1e-6, (
@@ -422,6 +423,17 @@ def verify_stages():
 
                 bc = cur_ssd.boss_chest(stem)
                 assert bc is not None
+                # +1 / +2 skills: exactly their odds in each boss and purple chest of their chapter, on their tier, for one character.
+                for c in cur_ssd.chests():
+                    _, _, pa, pb = c.get_chest_header()
+                    kind = classify_chest(stem, c, bc)
+                    for cid in [*CHAR_IDS, SORIN_ID]:
+                        roll = model.roll(c.get_chest_drops(), pa, pb, cid)
+                        got = {k: v[0] for k, v in roll.items() if k in SKILL_KEYS}
+                        want = {(s["type"], s["id"]): custom_skills.CHEST_ODDS[kind] for s in custom_skills.chest_skills()
+                                if kind in custom_skills.CHEST_ODDS and s["stage"] == stem and s["min_tier"] == t_lvl
+                                and cid == s["char"]}
+                        assert got == want, f"{fname} {kind} chest, char {cid}: {got}, want {want}"
                 if t_lvl >= 1:
                     # Drops are character-specific and the tiers exist to help with the harder curve:
                     # no vanilla entry (subweapons, spells, souls, glyphs, martial arts...) may be rarer
@@ -450,8 +462,7 @@ def verify_stages():
                             continue
                         if (d.item_type, d.item_id) in SKILL_KEYS:
                             skill = next(s for s in custom_skills.ALL_SKILLS if (s["type"], s["id"]) == (d.item_type, d.item_id))
-                            assert c is bc and skill["stage"] == stem and skill["min_tier"] <= t_lvl, f"{skill['name']} in {fname}"
-                            assert d.weight >= custom_skills.MIN_WEIGHT
+                            assert skill["stage"] == stem and skill["min_tier"] == t_lvl, f"{skill['name']} in {fname}"
                             seen_by_tier[t_lvl].add(("S", d.item_type, d.item_id))
                             continue
                         if d.item_type == 3 and d.item_id >= 145:
@@ -496,8 +507,8 @@ def verify_stages():
         ("G", g["id"]) for g in CUSTOM_GUARDS if g["min_tier"] <= 1
     }
     exp_t2 = {("W", w["id"]) for w in ALL_WEAPONS if w["drops"]} | {("G", g["id"]) for g in CUSTOM_GUARDS}
-    exp_t1 |= {("S", s["type"], s["id"]) for s in custom_skills.chest_skills() if s["min_tier"] <= 1}
-    exp_t2 |= {("S", s["type"], s["id"]) for s in custom_skills.chest_skills()}
+    exp_t1 |= {("S", s["type"], s["id"]) for s in custom_skills.chest_skills() if s["min_tier"] == 1}
+    exp_t2 |= {("S", s["type"], s["id"]) for s in custom_skills.chest_skills() if s["min_tier"] == 2}
     assert seen_by_tier[0] == exp_t0, f"Tier 0 mismatch: {seen_by_tier[0] ^ exp_t0}"
     assert seen_by_tier[1] == exp_t1, f"Tier 1 mismatch: {seen_by_tier[1] ^ exp_t1}"
     assert seen_by_tier[2] == exp_t2, f"Tier 2 mismatch: {seen_by_tier[2] ^ exp_t2}"
@@ -591,7 +602,7 @@ def verify_custom_skills():
         assert (first, [int(n) for n in re.findall(r"\d+", rows)]) == (specs[0]["id"], [s["base_id"] for s in specs]), (
             f"custom_skills_core.h: {magic} ids differ from custom_skills.py")
     print(f"[PASS] {len(SKILL_KEYS)} +1 / +2 subweapons and spells for Fuma, Charlotte and Yoko: vanilla records with more "
-          "attack, text in 6 languages, same ids and bases in the exe; Fuma's and Yoko's in Hard+ / Legend boss chests, Charlotte's in none.")
+          "attack, text in 6 languages, same ids and bases in the exe; Fuma's and Yoko's at their exact odds in their own chapter's boss and purple chests, Charlotte's in none.")
 
 
 def verify_sorin():

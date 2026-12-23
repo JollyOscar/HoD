@@ -5296,8 +5296,77 @@ def skill_growth_check(logs: dict[str, str], args: argparse.Namespace) -> list[t
     return results
 
 
-# host, guest: (character, category, the +1 they cast). Yoko's drops in Ch1, Charlotte's in no chest
+# host, guest: (character, category, the +1 they cast)
 COOP_SKILLS = {"host": (8, 10, 3), "guest": (7, 8, 26)}
+
+
+SKILL_CHAPTERS = ((11, 11), (8, 8), (8, 9), (8, 6))  # (character, chapter): Fuma, then Yoko
+
+
+def skill_chests(chapter: int) -> list[tuple[str, int, int]]:
+    """A chapter's purple chests, then its boss chest: (kind, x, y)."""
+    from patchers import custom_skills as C
+    from patchers.drops import classify_chest
+    from patchers.ssd_editor import SsdFile
+    name = f"stage/{C.CH[chapter]}_set_hard.dat"
+    path = next(p for p in (SANDBOX / "game" / "assets" / "data" / name,
+                            *(SANDBOX / "user_data").glob(f"*/58410A7A/00000002/*/data/{name}")) if p.exists())
+    ssd = SsdFile.load(path)
+    boss = ssd.boss_chest(path.stem)
+    return [("purple", c.x, c.y) for c in ssd.chests() if classify_chest(path.stem, c, boss) == "purple"] + [("boss", boss.x, boss.y)]
+
+
+def skill_chests_steps(i: int, role: str, args: argparse.Namespace) -> list[dict]:
+    """One solo bot: Fuma and Yoko open the purple chests and the boss chest of the chapters that hold their skills."""
+    hard, tier = DIFFICULTY[args.difficulty]
+    steps = list(BOOT)
+    for cid, ch in SKILL_CHAPTERS:
+        steps += [{"do": "set_char", "char": cid},
+                  {"do": "press_until", "button": "A", "state": "solo_prep", "every_ms": 2500, "timeout_ms": 60000},
+                  {"do": "wait", "ms": 2500}]
+        steps += [{"do": "tier", "tier": tier}, {"do": "wait", "ms": 1000}] if tier is not None else []
+        steps += [{"do": "launch", "chapter": ch, "hard": hard},
+                  {"do": "wait_for", "state": "chapter", "n": ch, "timeout_ms": 120000},
+                  {"do": "wait_for", "state": "player", "timeout_ms": 60000}, {"do": "wait", "ms": 5000}]
+        for k, (kind, x, y) in enumerate(skill_chests(ch)):
+            press = {"do": "mark", "name": f"skillchest {cid} {ch} {kind} {k}"}
+            if kind == "purple":
+                steps += [{"do": "warp", "x": x - 10, "y": y - 24, "label": f"purple chest {k}"}, {"do": "wait", "ms": 2500}, press,
+                          {"do": "press", "button": "RT", "ms": 150, "gap_ms": 100}, {"do": "wait", "ms": 4500}]
+            else:
+                steps += [{"do": "kill_boss"}, {"do": "warp_boss_chest", "dx": -10, "dy": -24}, press,
+                          {"do": "open_boss_chest", "dx": -10, "tries": 6},
+                          {"do": "wait_for", "state": "results", "timeout_ms": 30000, "required": False}, {"do": "wait", "ms": 3000}]
+        steps += [{"do": "return_lobby"}, {"do": "wait_for", "state": "solo_prep", "timeout_ms": 90000}, {"do": "wait", "ms": 2500},
+                  {"do": "press_until", "button": "B", "state": "main_menu", "every_ms": 2500, "timeout_ms": 60000},
+                  {"do": "wait", "ms": 1500}]
+    return steps + [{"do": "state"}]
+
+
+def skill_chests_check(logs: dict[str, str], args: argparse.Namespace) -> list[tuple[bool, str]]:
+    from patchers import custom_skills as C
+
+    _, tier = DIFFICULTY[args.difficulty]
+    rolls: list[tuple[int, int, str, dict]] = []
+    for line in "\n".join(logs.values()).splitlines():
+        if m := re.search(r"\[test\] mark skillchest (\d+) (\d+) (\w+)", line):
+            rolls.append((int(m[1]), int(m[2]), m[3], {}))
+        elif rolls and (m := ROLL_ENTRIES.search(line)):
+            for entry in m.group(2).split("; "):
+                name, weight = entry.rsplit(" w", 1)
+                rolls[-1][3][tuple(map(int, name.split(" ", 1)[0].split(":")))] = int(weight)
+    results = []
+    for cid, ch in SKILL_CHAPTERS:
+        for kind, odds in C.CHEST_ODDS.items():
+            want = {(s["type"], s["id"]): odds for s in C.chest_skills()
+                    if s["min_tier"] == tier and s["char"] == cid and s["stage"] == f"{C.CH[ch]}_set_hard"}
+            pressed = [r[3] for r in rolls if r[:3] == (cid, ch, kind)]
+            got = [r for r in pressed if r]  # empty = a mimic, or not reached
+            for r in got:
+                mine = {k: w for k, w in r.items() if k in C.item_keys()}
+                results.append((mine == want, f"Ch{ch} {kind} chest, char {cid}: skills in the list (per mille) {mine}, want {want}"))
+            results.append((bool(got), f"Ch{ch}: {len(got)} {kind} chest(s) rolled of {len(pressed)}"))
+    return results
 
 
 # Charlotte's six spells with a +1 / +2: chapter, enemy that casts it (None = Dracula, the chapter's boss), spell id, floor
@@ -5373,7 +5442,7 @@ def absorb_check(logs: dict[str, str], args: argparse.Namespace) -> list[tuple[b
 
 
 def custom_skills_coop_steps(i: int, role: str, args: argparse.Namespace) -> list[dict]:
-    """Host Yoko and guest Charlotte cast a +1 skill in turn on Hard+ or Legend, then open the boss chest."""
+    """Host Yoko and guest Charlotte cast a +1 skill in turn on Hard+ or Legend."""
     hard, tier = DIFFICULTY[args.difficulty]
     cid, cat, iid = COOP_SKILLS[role]
     steps = into_room(role, args.bots)
@@ -5392,32 +5461,19 @@ def custom_skills_coop_steps(i: int, role: str, args: argparse.Namespace) -> lis
                   {"do": "press", "button": "B", "ms": 100, "gap_ms": 2400, "count": 2} if mine else {"do": "wait", "ms": 5000},
                   {"do": "wait", "ms": 1500}, {"do": "sync", "name": f"done{side}", "timeout_ms": 120000},
                   {"do": "probe", "op": "stop"}]
-    dx = -10 if role == "host" else 10
-    return steps + [{"do": "kill_boss"}, {"do": "warp_boss_chest", "dx": dx, "dy": -24}, {"do": "sync", "name": "chest"},
-                    {"do": "mark", "name": "chest1_press"}, {"do": "open_boss_chest", "dx": dx, "tries": 6},
-                    {"do": "wait_for", "state": "results", "timeout_ms": 30000, "required": False},
-                    {"do": "wait", "ms": 5000}, {"do": "state"}, {"do": "sync", "name": "end", "timeout_ms": 60000}]
+    return steps + [{"do": "state"}, {"do": "sync", "name": "end", "timeout_ms": 60000}]
 
 
 def custom_skills_coop_check(logs: dict[str, str], args: argparse.Namespace) -> list[tuple[bool, str]]:
-    from patchers import custom_skills as C
-
     got: dict = {}
     for text in logs.values():
         for who, moves in balance_parse(text).items():
             got.setdefault(who, {}).update(moves)
     results = []
-    _, tier = DIFFICULTY[args.difficulty]
-    for text, side in zip(logs.values(), ("host", "guest")):
-        cid, cat, iid = COOP_SKILLS[side]
+    for side in COOP_SKILLS:
         own, seen = (skill_shape(got.get(f"coop#{side}", {}).get(k, {})) for k in ("own", "seen"))
         shown = [len(got.get(f"coop#{side}", {}).get(k, {}).get("attacks", [])) for k in ("own", "seen")]
         results.append((own[0] > 0 and shown[1] > 0, f"{side}: casts it with {shown[0]} attacks {own}, the friend's game plays {shown[1]} {seen}"))
-        rolls = roll_entries_after_presses(text)
-        lists = {tuple(map(int, e.split(" ", 1)[0].split(":"))) for r in rolls for e in r}
-        want = {(s["type"], s["id"]) for s in C.chest_skills()
-                if s["type"] == cat and s["min_tier"] <= tier and s["stage"] == "stage00_00_set_hard"}
-        results.append((bool(rolls) and lists & C.item_keys() == want, f"{side}: the boss chest's list has {sorted(lists & C.item_keys())}, want {sorted(want)}"))
     return results
 
 
@@ -5437,9 +5493,14 @@ SCENARIOS = {
                   "vanilla ones on Normal and Hard, the +1 on Hard+, the +2 on Legend (--difficulty)",
         1, absorb_steps, absorb_check, timeout_s=2400,
         mod_settings={"god_mode": False, "charlotte_absorb_guaranteed": True, "selected_tier": 0, "free_play_unlock_all": True}),
+    "skill_chests": Scenario(
+        "skill_chests", "1 solo bot: Fuma (Ch11) and Yoko (Ch8, 9, 6) open the purple chests and boss chest that hold their +1 (Hard+) "
+                        "or +2 (Legend) skills: in the lists at their exact odds, none on Hard (--difficulty)",
+        1, skill_chests_steps, skill_chests_check, timeout_s=1200,
+        mod_settings={"god_mode": True, "selected_tier": 0, "free_play_unlock_all": True}),
     "custom_skills_coop": Scenario(
-        "custom_skills_coop", "host Yoko and guest Charlotte cast +1 skills: the friend's game shows them, and the Ch1 boss chest "
-                              "offers Yoko hers and Charlotte none (--difficulty hardplus|legend)",
+        "custom_skills_coop", "host Yoko and guest Charlotte cast +1 skills in turn, and the friend's game shows them "
+                              "(--difficulty hardplus|legend)",
         2, custom_skills_coop_steps, custom_skills_coop_check,
         mod_settings={"god_mode": True, "infinite_mana": True, "selected_tier": 0, "free_play_unlock_all": True}),
     "sorin_moves": Scenario(
