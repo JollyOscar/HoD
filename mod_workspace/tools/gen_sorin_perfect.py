@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Synthesize the sound of Sorin's perfect draw: a clean "shing" that rings on, and under it the two echoes of the cut
-(kPerfectBeats in sorin_moves_core.h) tearing something wet open, the last one longer. No blow, nothing low.
+(kPerfectBeats in sorin_moves_core.h) ripping like thick cloth, the last one longer. No blow, nothing low.
 
 Original sound made from sine waves and noise; no game audio is used.
 Usage: python gen_sorin_perfect.py OUTPUT.wav   (needs numpy)
@@ -11,10 +11,11 @@ import wave
 import numpy as np
 
 SR = 44100
-LENGTH = 1.15
+LENGTH = 2.6
 BEATS = (0.15, 0.30)  # kPerfectBeats
 BASE = 2640  # Hz: the note of the blade
 RING = 0.15  # how loud it is
+WET = 0.0  # a trace of blood in the tearing (0 = dry cloth)
 rng = np.random.default_rng(12)  # fixed seed, and the call order matters: same file every time
 
 
@@ -43,45 +44,42 @@ def whip(seconds=0.10):
     return air + 0.8 * band(n, 2500, 9000) * np.exp(-t * 420)
 
 
-def tear(seconds, wet, size=1.0):
-    """Something wet tearing open: fibres that snap faster and faster, a slippery mouth-like squelch under them, and
-    drops that fly off after it. Everything below 250 Hz is cut away, so it never thuds."""
+def tear(seconds, wet=0.0):
+    """Thick cloth or leather ripped apart: threads that snap one by one, faster and higher as the rip picks up speed,
+    a rough hiss that follows them, and a last hard snap. `wet` lets a little of something slippery into it (0 = dry).
+    Everything below 250 Hz is cut away, so it never thuds."""
     t = times(seconds)
     n = len(t)
-    hold = 0.62 * seconds  # the rip itself; the rest is wet
-    out = np.zeros((n, 2))
-    fibres = np.zeros((n, 2))
+    rip = 0.80 * seconds  # then the last snap and its short tail
+    hits = np.zeros((n, 2))
     at = 0.0
-    while at < hold:  # each fibre: a tiny burst, higher and closer to the next the further the tear runs
-        u = at / hold
-        m = int((0.0030 + 0.0045 * rng.random() * (1 - 0.5 * u)) * SR)
-        f = (850 + 1500 * u) * (0.65 + 0.9 * rng.random()) / size
-        grain = band(m, f, 2.6 * f) * np.exp(-np.arange(m) / m * 4.5) * (0.35 + 0.65 * rng.random())
-        k, pan = int(at * SR), 0.5 + 0.35 * (rng.random() - 0.5)
-        m = min(m, n - k)
-        fibres[k:k + m, 0] += grain[:m] * (1 - pan)
-        fibres[k:k + m, 1] += grain[:m] * pan
-        at += (0.0052 - 0.0030 * u) * (0.4 + 1.2 * rng.random())
-    out += 1.15 * fibres * (np.minimum(1, t / 0.004) * np.exp(-np.maximum(0, t - 0.6 * hold) * 26))[:, None]
-    # The squelch: two narrow bands of noise that slide against each other, opening and closing.
-    lump = np.interp(t, np.linspace(0, seconds, 14), 0.25 + 0.75 * rng.random(14))
-    for start, end, width, level in ((520, 1150, 150, 0.8), (1500, 850, 260, 0.55)):
-        centre = np.geomspace(start, end, n) / size * (1 + 0.12 * np.sin(2 * np.pi * 27 * t + start))
-        phase = 2 * np.pi * np.cumsum(centre) / SR
-        slip = band(n, 12, width) * np.cos(phase) + band(n, 12, width) * np.sin(phase)
-        out += (wet * level * 0.55 * slip * lump * np.minimum(1, t / 0.010) * np.exp(-t * 3.6 / seconds))[:, None]
-    for _ in range(int(9 * wet)):  # drops: short blips that rise
-        k, m = int((0.35 + 0.5 * rng.random()) * n), int((0.008 + 0.012 * rng.random()) * SR)
-        m = min(m, n - k)
-        u, f, pan = np.arange(m) / m, 600 + 1100 * rng.random(), rng.random()
-        blip = tone(f * (1 + 0.8 * u)) * np.sin(np.pi * u) ** 2 * (0.25 + 0.35 * rng.random()) * wet
-        out[k:k + m, 0] += blip * (1 - pan)
-        out[k:k + m, 1] += blip * pan
-    q = np.fft.rfftfreq(2 * n, 1 / SR)
-    cut = (q / 250) ** 6 / (1 + (q / 250) ** 6)
-    out = np.fft.irfft(np.fft.rfft(out, 2 * n, axis=0) * cut[:, None], 2 * n, axis=0)[:n]
-    out = np.tanh(1.5 * out / np.sqrt(np.mean(out[:int(hold * SR)] ** 2)) * 0.5)
-    return out * np.minimum(1, (seconds - t) * 80)[:, None]
+    while at < rip:
+        u = at / rip
+        k, pan = int(at * SR), 0.5 + 0.3 * (rng.random() - 0.5)
+        level = (0.45 + 0.55 * u) * (0.25 + 0.75 * rng.random() ** 4)
+        hits[k] += level * np.array((1 - pan, pan)) * rng.choice((-1, 1))
+        at += (0.0085 - 0.0050 * u) * (0.3 + 1.4 * rng.random())
+    hits[int(rip * SR)] += 1.2
+    size = 2 * n
+    q = np.fft.rfftfreq(size, 1 / SR)
+    # What each thread sounds like: a very short rough burst, brightest around 1.1, 2.7 and 5 kHz.
+    m = int(0.012 * SR)
+    burst = rng.standard_normal(m) * np.exp(-np.arange(m) / SR * 520)
+    body = sum(a / (1 + ((q - f) / w) ** 2) for f, w, a in ((1100, 420, 1.0), (2700, 900, 0.8), (5000, 1900, 0.55)))
+    body = body * (q / 250) ** 6 / (1 + (q / 250) ** 6)
+    voice = np.fft.rfft(burst, size) * body
+    snaps = np.fft.irfft(np.fft.rfft(hits, size, axis=0) * voice[:, None], size, axis=0)[:n]
+    snaps /= np.sqrt(np.mean(snaps[:int(rip * SR)] ** 2))
+    # The hiss between them moves with the threads, so it is part of the rip and not a layer of its own.
+    soft = np.exp(-np.arange(int(0.02 * SR)) / SR * 260)
+    follow = np.fft.irfft(np.fft.rfft(np.abs(hits).sum(1), size) * np.fft.rfft(soft, size), size)[:n]
+    hiss = band(n, 1200, 7000) * follow / follow.max()
+    out = snaps + 0.45 * hiss[:, None]
+    if wet:
+        phase = 2 * np.pi * np.cumsum(np.geomspace(700, 1000, n)) / SR
+        out += (wet * band(n, 40, 420) * np.cos(phase) * follow / follow.max())[:, None]
+    out = np.tanh(0.32 * out)
+    return out * np.minimum(1, (seconds - t) * 120)[:, None]
 
 
 def shing(base, seconds, decay, rise=0.075, slide=0.42):
@@ -129,12 +127,12 @@ def room(mix, seconds, level):
 
 def main(path):
     steel = np.zeros((int(LENGTH * SR), 2))
-    add(steel, 0.012, shing(BASE, 1.1, 3.6), 1.0)
-    mix = RING * room(steel, 0.30, 0.16)
+    add(steel, 0.012, shing(BASE, 2.55, 1.15, 0.15, 0.36), 1.0)
+    mix = RING * room(steel, 0.80, 0.20)
     add(mix, 0.0, whip(), 0.18)
-    add(mix, BEATS[0], tear(0.15, 0.7, 0.85), 0.20)
-    add(mix, BEATS[1], tear(0.30, 1.0, 1.1), 0.28)
-    fade = int(0.35 * SR)
+    add(mix, BEATS[0], tear(0.13, WET), 0.24)
+    add(mix, BEATS[1], tear(0.24, WET), 0.32)
+    fade = int(1.2 * SR)
     mix[-fade:] *= np.linspace(1, 0, fade)[:, None] ** 1.5
     mix *= min(1.0, 0.85 / np.abs(mix).max())
     with wave.open(path, "wb") as w:
