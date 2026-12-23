@@ -3092,6 +3092,13 @@ def sorin_dive_steps(i: int, role: str, args: argparse.Namespace) -> list[dict]:
                       {"do": "meter", "label": "pre_" + label}] + acts
             steps += [{"do": "wait", "ms": 2500}, {"do": "meter", "label": "post_" + label},
                       {"do": "sorin", "label": "post_" + label}, {"do": "enemy_hold", "on": False}, {"do": "wait", "ms": 700}]
+        # A slide into him with a draw let go after its hit: the slide may not hit again when the draw is over.
+        steps += [{"do": "boss_hp_set", "frac": 1.0}, {"do": "enemy_hold"},
+                  {"do": "warp_enemy", "dx": -110, "dy": -20, **CH1_ROOM}, {"do": "wait", "ms": 900},
+                  {"do": "hold", "button": "Down"}, {"do": "hold", "button": "X"}, {"do": "sorin", "charge": 0.8},
+                  {"do": "log", "text": "sorin dives slide"}, {"do": "press", "button": "A", "ms": 200},
+                  {"do": "release", "button": "X"}, {"do": "wait", "ms": 1500}, {"do": "release", "button": "Down"},
+                  {"do": "log", "text": "sorin dives over"}, {"do": "enemy_hold", "on": False}]
     return steps + [{"do": "sync", "name": "end", "timeout_ms": 240000}, {"do": "state"}]
 
 
@@ -3114,6 +3121,10 @@ def sorin_dive_check(logs: dict[str, str], args: argparse.Namespace) -> list[tup
     lines = dict(SORIN_LINE.findall(logs[host]))
     n = re.search(r"draws (\d+) perfect (\d+)", lines.get("post_let_go", ""))
     out.append((bool(n) and sum(map(int, n.groups())) == 1, f"{host}: let_go: the draw comes out once, after the kick"))
+    hits = re.findall(r"sorin landed \d+ pose (\d+) game (\d+)", parts.get("slide", ""))
+    slides = sum(1 for pose, game in hits if pose == "0" and game in ("22", "23"))
+    out.append((slides == 1 and any(pose == "114" for pose, _ in hits),
+                f"{host}: slide: it hits once ({slides}), and the draw in it hits too (pose, game: {hits})"))
     want = [d[0] for d in SORIN_DIVE.findall(logs[host])]
     for name, text in list(logs.items())[1:]:
         got = [d[0] for d in SORIN_DIVE.findall(text)]

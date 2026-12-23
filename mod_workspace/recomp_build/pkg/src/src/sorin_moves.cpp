@@ -194,8 +194,9 @@ struct PoseSlot {
   // for StepPose
   Stance from = Stance::kStand;  // his stance when the pose began
   uint32_t state = 0;
-  int last = 0;           // the pose one step earlier
-  bool swung = false, cut_in = false;  // the game swings; it began to since the pose is on
+  float swing_age = -1;        // seconds since the game began its swing, below 0 = none
+  bool cut_in = false;         // it began one since the pose is on
+  Under under;                 // the game's animation underneath the pose
 };
 PoseSlot g_poses[6];
 
@@ -347,23 +348,41 @@ void PlayPose(uint32_t player, int anim) {
   if (Pose* p = PoseOf(player, true)) p->Play(anim);
 }
 
+// After a pose the game's animation starts from its top, or goes on if it already ran before the pose
+// and hits: a swing or slide that has hit must not do so again.
+void BackToGame(uint32_t player) {
+  const PoseSlot* slot = SlotOf(player);
+  const int anim = slot ? static_cast<int>(slot->game_anim) : 0;
+  const int ticks = HasOwnAnims(player) ? ForSteps(player, anim, [](int, int, uint32_t) {}) : 0;
+  const int at = slot && ticks > 0 ? slot->under.Resume(anim, ticks) : -1;
+  if (at < 0) {
+    *At(player + kAnimStartedOff) = 0;
+    return;
+  }
+  const uint32_t opd = U32(player + kOpdOff);
+  PutU32(opd + kOpdTicks, static_cast<uint32_t>(at));
+  PutF32(opd + kOpdSeconds, static_cast<float>(at) / 59.94f);
+}
+
 void StepPose(uint32_t player, uint32_t dll, float dt) {
   PoseSlot* slot = SlotOf(player);
   if (!slot) return;
   Pose* p = &slot->pose;
   const int game_anim = static_cast<int>(slot->game_anim);
   const uint32_t state = U32(dll + kStateOff), old_state = std::exchange(slot->state, state);
-  const int last = std::exchange(slot->last, p->id);
-  const bool swings = IsSwing(game_anim), swung = std::exchange(slot->swung, swings);
+  const bool swings = IsSwing(game_anim), starts = swings && slot->swing_age < 0.0f;
+  slot->swing_age = !swings ? -1.0f : starts ? 0.0f : slot->swing_age + dt;
   if (p->id == 0) {
     slot->cut_in = false;
     return;
   }
+  if (U32(player + kFrozenOff) == 0u) slot->under.Step(dt);
   if (p->t == 0.0f) {
     slot->from = StanceOf(game_anim);
-    if (last != 116) slot->cut_in = false;  // an attack pressed in the dash still counts when it ends
+    // An attack pressed in the dash still counts when it ends (friends don't get the dash pose itself).
+    slot->cut_in = (p->id == 117 || p->id == 134) && swings && slot->swing_age <= kTune.dash_time + dt;
   }
-  slot->cut_in |= swings && !swung;
+  slot->cut_in |= starts;
   // The game's kicks hit with their own animation. A friend's draw may arrive while he still dives here.
   const bool kicks = (state == kStateDive && (old_state != state || IsLocal(player))) ||
                      (state == kStateSlide && old_state != state && p->id != 116);
@@ -383,7 +402,7 @@ void StepPose(uint32_t player, uint32_t dll, float dt) {
       harmony::sorin_sound::Play(harmony::weapon_sound::kSorinSheathe, player, F32(player + kFeetOff), F32(player + kFeetOff + 4u));
     }
   }
-  if (p->id == 0) *At(player + kAnimStartedOff) = 0;  // the game's animation starts from its top
+  if (p->id == 0) BackToGame(player);
 }
 
 // Runs guest functions with the caller's registers put back afterwards.
@@ -723,7 +742,7 @@ void PoseFriend(uint8_t* base, uint32_t player, uint32_t dll) {
     pose->Play(want);
   } else if (pose->id) {
     pose->Stop();
-    *At(player + kAnimStartedOff) = 0;
+    BackToGame(player);
   }
 }
 
@@ -1136,7 +1155,7 @@ void AfterPlayerStep(PPCContext& ctx, uint8_t* base, uint32_t player, uint32_t d
       pose->Play(want);
     } else if (!want && standing_pose) {
       pose->Stop();
-      *At(player + kAnimStartedOff) = 0;
+      BackToGame(player);
     }
     taunt = pose->id == kTauntAnim;
   }
@@ -1326,6 +1345,9 @@ uint32_t PoseAnim(uint32_t player, uint32_t anim) {
   if (!slot) return anim;
   if (anim != 0xFFFFFFFFu) slot->game_anim = anim;
   const Pose* p = &slot->pose;
+  if (anim != 0xFFFFFFFFu && HasOwnAnims(player)) {
+    slot->under.See(static_cast<int>(anim), p->id != 0, static_cast<float>(U32(U32(player + kOpdOff) + kOpdTicks)));
+  }
   if (p->id == 0 || !HasOwnAnims(player)) return anim;
   const uint32_t opd = U32(player + kOpdOff);
   const uint32_t ticks = static_cast<uint32_t>(std::max(p->t, 0.0f));

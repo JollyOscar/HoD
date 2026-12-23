@@ -568,6 +568,26 @@ struct Pose {
   }
 };
 
+// Where the game's own animation is while a pose covers it.
+struct Under {
+  int anim = -1;  // what ran before the pose; -1 = the game has changed to another since
+  float t = 0;    // ticks
+  void See(int now, bool posed, float ticks) {
+    if (posed) {
+      if (now != anim) anim = -1;
+      return;
+    }
+    t = now == anim ? ticks : 0.0f;
+    anim = now;
+  }
+  void Step(float dt) { t += dt * 60.0f; }
+  // The tick an attack goes on from after the pose, -1 = start it from its top.
+  int Resume(int now, int length) const {
+    if (now != anim || !(IsSwing(now) || now == 22 || now == 23)) return -1;  // 22, 23 = the slide
+    return std::clamp(static_cast<int>(t), 0, std::max(length - 1, 0));
+  }
+};
+
 // The end of a move gives way to what he does next. `from` = his stance when it began, `swing` = the
 // game began a normal swing since then (its hit would stay hidden behind the pose).
 inline bool GivesWay(const Pose& p, Stance from, int game_anim, bool swing) {

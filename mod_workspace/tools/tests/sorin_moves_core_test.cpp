@@ -215,6 +215,25 @@ int main() {
     for (const Anim& a : kAnims) CHECK(a.free < a.ticks && (!IsDraw(a.id) || a.free >= 8));
   }
 
+  // An attack that ran before a pose goes on after it; anything else starts from its top.
+  {
+    Under u;
+    u.See(22, false, 0);
+    u.See(22, false, 9);
+    for (int i = 0; i < 14; ++i) {
+      u.See(22, true, 3);  // the pose's own ticks don't count
+      u.Step(1 / 60.0f);
+    }
+    CHECK(std::abs(u.Resume(22, 42) - 23) <= 1);
+    CHECK(u.Resume(22, 20) == 19);
+    u.See(62, true, 0);  // a swing began under the pose
+    CHECK(u.Resume(62, 36) == -1);
+    u.See(22, true, 0);  // and a second slide after it is a new one
+    CHECK(u.Resume(22, 42) == -1);
+    u.See(1, false, 5);
+    CHECK(u.Resume(1, 56) == -1);
+  }
+
   // Dive kick: a draw waits for its end, and the bounce makes the moment come again.
   {
     const SwordTraits t;
