@@ -74,7 +74,9 @@ std::atomic<int32_t> g_lx{0};
 std::atomic<int32_t> g_ly{0};
 std::atomic<uint32_t> g_packet{1};
 
-// "A", "A+B", "RT" -> button bits plus trigger flags. False on an unknown name.
+bool g_enemy_left = false;  // on which side of him the last warp_enemy left the enemy
+
+// "A", "A+B", "RT" -> button bits plus trigger flags. "Toward" = Left or Right, to that enemy. False on an unknown name.
 bool ParseButtons(const std::string& spec, uint16_t* bits, bool* lt, bool* rt) {
   *bits = 0;
   *lt = *rt = false;
@@ -83,6 +85,7 @@ bool ParseButtons(const std::string& spec, uint16_t* bits, bool* lt, bool* rt) {
     size_t plus = spec.find('+', pos);
     if (plus == std::string::npos) plus = spec.size();
     std::string name = spec.substr(pos, plus - pos);
+    if (name == "Toward") name = g_enemy_left ? "Left" : "Right";
     bool found = false;
     for (const auto& b : kButtons) {
       if (name == b.name) {
@@ -838,6 +841,7 @@ bool RunStep(size_t index, const Step& step) {
     }
     float tx = x + static_cast<float>(ArgNum(a, "dx", -40.0));
     if (tx < static_cast<float>(ArgNum(a, "min_x", -1e9))) tx = 2.0f * x - tx;
+    g_enemy_left = tx > x;
     const float ty = y + static_cast<float>(ArgNum(a, "dy", 0.0));
     harmony::extras::TestRequestWarp(tx, ty, "enemy");
     TEST_LOG("warp_enemy enemy at ({:.0f}, {:.0f}) -> ({:.0f}, {:.0f})", x, y, tx, ty);

@@ -2,6 +2,10 @@
   "mod_name": "Castlevania: Harmony of Despair - Custom Expansion Mod",
   "mod_version": "3.2.3",
   "changelog": [
+    "FIX (v3.2.4): Sorin's dive kick works at all times. It is the same one Soma and Alucard have: jump, double jump, then hold Down and press jump again, with a direction to go diagonally; hit something and you bounce off it. Before, sheathing his sword on the way down hid the kick, so it went straight through enemies, and a dash in the middle could leave him hanging in the air.",
+    "NEW (v3.2.4): Sorin can draw off a dive kick: keep attack held while you kick, and when you bounce off an enemy his blade glints again. Let go right then for a perfect draw. If you let go during the kick, the draw comes out at the bounce or the landing.",
+    "NEW (v3.2.4): Sorin's moves flow better. Once a cut has landed, running, jumping, crouching or attacking ends the rest of the pose, so he no longer glides along in it and normal swings right after a dash or a distant cut are seen and hit. Y and B pressed a moment too early still count, and if you keep attack held through a dash he starts sheathing as soon as it ends. Sheathing no longer switches off the hit of his slide. Damage is unchanged.",
+    "NEW (v3.2.4): Sorin has new pictures for his slide and his dive kick: he slides low with one leg out, falls foot first with his coat flying, lands on one knee, and flips backwards off whatever the kick hits. Friends see it too.",
     "NOTE (v3.2.3): Sorin's new dual crush, voice and sounds were tested with two and three players on one PC, not over a real internet connection yet. If anything looks or sounds wrong in co-op, tell JollyOscar.",
     "NEW (v3.2.3): Sorin has his own voice: low, calm and a little bored, and only on some of his swings. It is made from the game's own voices as the game starts.",
     "NEW (v3.2.3): Every one of Sorin's swords sounds different: the game's slash with its own touch on top, such as frost for Cold Courtesy, embers for Last Argument, a bell for Onimaru and a snap of current for Kusanagi.",

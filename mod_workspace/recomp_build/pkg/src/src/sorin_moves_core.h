@@ -68,6 +68,9 @@ struct Tuning {
   float blade_shot_time = 0.7f;
   float blade_shot_gap = 0.07f;    // between two blades leaving
 
+  float input_buffer = 0.15f;   // a skill button pressed this much too early still counts
+  float dive_early = 0.08f;     // letting go this soon before a dive kick lands is as good as on the hit
+
   // Focus: perfect draws fill it, hits taken empty one pip; it powers the awakened form.
   int focus_max = 5;
   int focus_awaken = 3;
@@ -339,6 +342,8 @@ struct DrawCharge {
     charging = ready = false;
     held = 0.0f;
   }
+  // The moment comes again: letting go within draw_window from now is a perfect draw.
+  void Rearm(const SwordTraits& t, bool awake) { held = ChargeTime(t, awake); }
 
   // kReady is returned once, on the frame the charge completes.
   DrawResult Step(bool pressed, bool held_now, float dt, const SwordTraits& t, bool awake) {
@@ -366,6 +371,52 @@ struct DrawCharge {
     wait = kTune.draw_recover;
     return over <= kTune.draw_window ? DrawResult::kPerfect : DrawResult::kNormal;
   }
+};
+
+// The dive kick (hold Down + jump after a double jump) is the game's own, with one touch of his: when it
+// bounces off an enemy with a draw ready, the blade glints again, so letting go on the hit is a perfect
+// draw. The game allows no attack during the kick, so a draw let go in it waits for the bounce or landing.
+struct DiveDraw {
+  bool diving = false;
+  DrawResult kept = DrawResult::kNone;
+  float age = 0;
+
+  DrawResult Step(bool dives, bool bounced, DrawResult d, DrawCharge& draw, const SwordTraits& t, bool awake, float dt) {
+    const bool was = diving;
+    diving = dives;
+    if (dives) {
+      age += dt;
+      if (d != DrawResult::kNormal && d != DrawResult::kPerfect) return d;
+      kept = d;
+      age = 0;
+      return DrawResult::kNone;
+    }
+    if (!was) return d;
+    const DrawResult k = kept;
+    kept = DrawResult::kNone;
+    if (k != DrawResult::kNone) return bounced && age + dt <= kTune.dive_early ? DrawResult::kPerfect : k;
+    if (bounced && draw.ready) {
+      draw.Rearm(t, awake);
+      return DrawResult::kReady;
+    }
+    return bounced && d == DrawResult::kNormal ? DrawResult::kPerfect : d;  // let go on the very hit
+  }
+};
+
+// A skill button pressed while he can't act yet: it counts as soon as he can, for a moment.
+struct Pressed {
+  float left = 0;
+  bool up = false;  // Up was held with it
+  void Press(bool with_up) {
+    left = kTune.input_buffer;
+    up = with_up;
+  }
+  bool Waits() const { return left > 0.0f; }
+  bool Use() {
+    left = 0;
+    return true;
+  }
+  void Step(float dt) { left = std::max(0.0f, left - dt); }
 };
 
 struct Focus {
@@ -433,29 +484,31 @@ struct Anim {
   int ticks = 0;      // whole length, 60 per second
   bool loop = false;
   int next = 0;       // plays after it while he stands still (0 = none)
+  int free = 0;       // from this tick on, walking off, jumping, crouching or landing ends it
 };
-inline constexpr int kAnimCount = 135;
+inline constexpr int kAnimCount = 136;
+inline constexpr int kDiveBounce = 135;  // a back flip off what his dive kick hit
 inline constexpr int kTauntAnim = 124;       // he looks bored while his ghost dances
 inline constexpr int kGameTaunt = 25;        // the game's own taunt: it plays this while Up is held
 inline constexpr float kTauntWait = 0.35f;  // seconds of holding Up; Up + Y and Up + B are quicker
 inline constexpr Anim kAnims[] = {
-    {104, 5, false, 105}, {105, 24, true, 0},   {107, 16, false, 0},  {109, 21, false, 110},
-    {110, 33, false, 0},  {111, 10, true, 0},   {112, 13, false, 0},  {113, 12, true, 0},
-    {114, 14, false, 0},  {116, 4, true, 0},    {117, 31, false, 0},  {118, 34, false, 0},
-    {119, 23, false, 0},  {120, 18, false, 0},  {121, 34, false, 0},  {122, 36, true, 0},
-    {123, 19, false, 0},  {106, 7, false, 131}, {108, 16, false, 0},  {130, 18, false, 0},
-    {131, 24, true, 0},   {132, 40, false, 0},  {133, 34, false, 0},  {134, 31, false, 0},
-    {124, 182, true, 0},
+    {104, 5, false, 105},    {105, 24, true, 0},      {107, 16, false, 0, 8},  {109, 21, false, 110, 8},
+    {110, 33, false, 0},     {111, 10, true, 0},      {112, 13, false, 0, 8},  {113, 12, true, 0},
+    {114, 14, false, 0, 8},  {116, 4, true, 0},       {117, 31, false, 0, 15}, {118, 34, false, 0, 16},
+    {119, 23, false, 0, 12}, {120, 18, false, 0, 10}, {121, 34, false, 0, 20}, {122, 36, true, 0},
+    {123, 19, false, 0, 10}, {106, 7, false, 131},    {108, 16, false, 0, 8},  {130, 18, false, 0, 9},
+    {131, 24, true, 0},      {132, 40, false, 0},     {133, 34, false, 0, 16}, {134, 31, false, 0, 15},
+    {124, 182, true, 0},     {kDiveBounce, 33, false, 0},
 };
 // What he is doing, from the game's own animation (it runs on underneath his poses): the ground flag
 // and the logical animation lag behind while a swing or a jump is on.
 enum class Stance : uint8_t { kStand, kMove, kCrouch, kAir };
 inline Stance StanceOf(int game_anim) {
   switch (game_anim) {
-    case 5: case 6: case 13: case 16: case 17: case 22: case 31: case 36: case 46: case 50: case 52: case 59:
+    case 5: case 6: case 13: case 16: case 17: case 22: case 23: case 31: case 36: case 46: case 50: case 52: case 59:
     case 61: case 64: case 66: case 68: case 71: case 95:
       return Stance::kCrouch;
-    case 8: case 9: case 10: case 11: case 12: case 18: case 26: case 28: case 37: case 38: case 45: case 49:
+    case 8: case 9: case 10: case 11: case 12: case 18: case 26: case 28: case 37: case 38: case 39: case 40: case 45: case 49:
     case 53: case 56: case 58: case 63: case 69: case 74: case 75: case 96:
       return Stance::kAir;
     case 0: case 7: case 19: case 62: case 65: case 67: case 70: case 94:
@@ -465,6 +518,12 @@ inline Stance StanceOf(int game_anim) {
 }
 // The game's own weapon swings: the damage box of a swing goes with its animation.
 inline bool IsSwing(int game_anim) { return game_anim >= 62 && game_anim <= 64; }
+inline constexpr int kRunStop = 4;  // the game's skid to a halt: he counts as standing
+
+// His draws hit with the boxes of their own frames, so nothing may end one before its `free` tick.
+inline constexpr bool IsDraw(int anim) {
+  return anim == 107 || anim == 108 || anim == 109 || anim == 112 || anim == 114 || anim == 130;
+}
 
 // Normal draws on the ground follow each other as one combination.
 inline constexpr int kCutChain[] = {107, 108, 130};
@@ -509,6 +568,42 @@ struct Pose {
     }
   }
 };
+
+// Where the game's own animation is while a pose covers it.
+struct Under {
+  int anim = -1;
+  float t = 0;         // ticks
+  bool fresh = false;  // it began under the pose
+  void See(int now, bool posed, float ticks) {
+    if (now != anim) {
+      t = 0.0f;
+      fresh = posed;
+    } else if (!posed) {
+      t = ticks;
+      fresh = false;
+    }
+    anim = now;
+  }
+  void Step(float dt) { t += dt * 60.0f; }
+  // The tick it goes on from after the pose, -1 = start it from its top. An attack that ran before the
+  // pose goes on (22, 23 = the slide), and so does a jump (11): he must not take off again in mid-air.
+  int Resume(int now, int length) const {
+    if (now != anim || !(now == 11 || (!fresh && (IsSwing(now) || now == 22 || now == 23)))) return -1;
+    return std::clamp(static_cast<int>(t), 0, std::max(length - 1, 0));
+  }
+};
+
+// The end of a move gives way to what he does next. `from` = his stance when it began, `swing` = the
+// game began a normal swing since then (its hit would stay hidden behind the pose).
+inline bool GivesWay(const Pose& p, Stance from, int game_anim, bool swing) {
+  const Anim* a = FindAnim(p.id);
+  if (!a || a->loop) return false;
+  if (swing && !IsDraw(p.id)) return true;
+  if (p.t < static_cast<float>(a->free)) return false;
+  const auto level = [](Stance s) { return s == Stance::kMove ? Stance::kStand : s; };
+  const Stance now = StanceOf(game_anim);
+  return swing || level(now) != level(from) || (now == Stance::kMove && game_anim != kRunStop && game_anim != kGameTaunt);
+}
 
 // World to window: the camera shows view_w x view_h units / zoom from (cam_x, cam_y), and the
 // picture sits letterboxed in the middle of the window.
