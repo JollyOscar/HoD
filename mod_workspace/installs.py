@@ -51,7 +51,7 @@ MOD_CONFIG = WORKSPACE / "mod_config.json"
 UPDATER_CONFIG = ROOT / "updater_config.json"
 EXE_ARC = "game_bin/harmonyrecomp.exe"
 SETTINGS_FILES = ("mod_progress.toml", "mod_extras.toml", "mod_loadouts.toml", "stage_flow.toml", "jukebox.toml", "mod_ui_layout.toml",
-                  "mod_cards.toml", "mod_aura.toml", "mod_pity.toml", "mod_saved_palettes.toml")
+                  "mod_cards.toml", "mod_aura.toml", "mod_pity.toml", "mod_saved_palettes.toml", "mod_records.toml")
 PROFILE_DIR_RE = re.compile(r"^[0-9A-F]{16}$")
 DLC_CONTENT_DIR = "0000000000000000"
 

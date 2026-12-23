@@ -106,6 +106,8 @@ std::vector<uint8_t> EncodeLocalModSettings();
 
 // Effective settings actually used in-game (Host override in co-op, otherwise local).
 HardTier EffectiveTier();
+// The tier the stage of that chapter was loaded with (a guest's = the host's); kHard if another one was loaded last.
+HardTier LoadedTier(int chapter);
 ModSettings EffectiveSettings();
 
 // Unlock queries & controls.

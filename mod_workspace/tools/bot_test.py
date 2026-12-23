@@ -44,7 +44,8 @@ Script steps (TOML [[step]] tables, `do = "<action>"`), see src/testbot.cpp:
   stick x y [ms]                               left stick, -1..1 (y up = +1)
   press_until button state [n every_ms timeout_ms]
   wait_for state [n timeout_ms required=true not=false]   not=true waits until the state is false
-     states: main_menu lobby host_lobby guest_lobby solo_prep in_stage results online hosting
+     states: main_menu menu_row (n = chapter under the hand on chapter select, 31 Boss Rush, 32 Endless)
+             lobby host_lobby guest_lobby solo_prep in_stage results online hosting
              peers (n = reachable peers) chapter (n = chapter) player (local player position known)
   sync name [bots timeout_ms]                  file barrier shared by all bots
   warp x y [label] | warp_boss [chapter outside_door] | expect_pos x y [tolerance]
@@ -91,6 +92,8 @@ Script steps (TOML [[step]] tables, `do = "<action>"`), see src/testbot.cpp:
   gear_stats char slot gid                     in a stage: log that character's stat totals wearing only this item
   set_mastery char category first [count level]  bot's own save: own these use-levelled skills at that level
   set_gold gold                                bot's own save: this much gold
+  records [chapter=1 label hard_score hard_time]  log a chapter's four records; with hard_score: first put that Hard
+                                               record into the bot's own save
   track_enemy name | warp_enemy [dx dy]        follow one enemy's live position, warp next to it
 
 Limits: all bots share one PC and loopback, so real internet latency/loss is not tested;
@@ -549,13 +552,15 @@ def prepare_bot(bot: Bot, exe: Path, mod_settings: dict, extras_settings: dict,
     # user_data: DLC packages copied once; profile, saves and settings fresh every run.
     ud = must_be_bot_path(bot.user_data)
     ud.mkdir(exist_ok=True)
+    if not keep_save:
+        (ud / "mod_records.toml").unlink(missing_ok=True)  # the sandbox may have none to put over it
     for item in src_ud.iterdir():
         if item.name in ("cache", "jukebox_cache", "logs"):
             continue
         dst = ud / item.name
         # --keep-save: go on with what this bot saved in its last run (never the sandbox's own saves)
         if keep_save and dst.exists() and item.name != "0000000000000000" and \
-                re.fullmatch(r"[0-9A-F]{16}", item.name):
+                re.fullmatch(r"[0-9A-F]{16}|mod_records\.toml", item.name):
             continue
         if item.name == "0000000000000000":
             if not dst.exists():
@@ -749,12 +754,18 @@ GUEST_READY = [
 ]
 
 
-def into_room(role: str, n_bots: int) -> list[dict]:
+# The same in Survival Mode, whose Create a Team page has no Chapter line
+SURVIVAL_HOST = [*MENU_HOST[:2], {"do": "press", "button": "Down", "gap_ms": 600}, *MENU_HOST[2:5],
+                 {**MENU_HOST[5], "count": 4}, *MENU_HOST[6:]]
+SURVIVAL_GUEST = [*MENU_GUEST[:2], {"do": "press", "button": "Down", "gap_ms": 600}, *MENU_GUEST[2:]]
+
+
+def into_room(role: str, n_bots: int, survival: bool = False) -> list[dict]:
     """Every bot ends in the finalized team lobby, guests Ready. The host then starts a stage
     (`launch`, or HOST_READY_START for the lobby's own chapter)."""
     steps = list(BOOT)
     if role == "host":
-        steps += MENU_HOST
+        steps += SURVIVAL_HOST if survival else MENU_HOST
         steps += [{"do": "sync", "name": "room_open"},
                   {"do": "wait_for", "state": "peers", "n": n_bots - 1, "timeout_ms": 180000},
                   {"do": "sync", "name": "all_joined", "timeout_ms": 240000},
@@ -764,7 +775,7 @@ def into_room(role: str, n_bots: int) -> list[dict]:
                   {"do": "sync", "name": "guests_ready", "timeout_ms": 60000}]
     else:
         steps += [{"do": "sync", "name": "room_open"}]
-        steps += MENU_GUEST
+        steps += SURVIVAL_GUEST if survival else MENU_GUEST
         steps += [{"do": "sync", "name": "all_joined", "timeout_ms": 240000},
                   {"do": "sync", "name": "finalized"},
                   {"do": "wait", "ms": 2000}]
@@ -1119,6 +1130,430 @@ def hard_plus_check(logs: dict[str, str], args: argparse.Namespace) -> list[tupl
             results.append((ok, f"{name}: {what} chest: {len(got)} item(s) received [{', '.join(got)}]; "
                                 f"want {want}" + (" Water of Life (co-op blue chest rule)"
                                                   if what == "blue" else "")))
+    return results
+
+
+# Difficulty on the game's own chapter select: Normal, Hard, Hard+, Legend with LB / RB. Single Player's page:
+# Change Characters / Select a Chapter / Main Menu / Shop / Start the Game; back from a page the cursor stays put.
+OPEN_CHAPTERS = [
+    {"do": "press", "button": "Down", "gap_ms": 700},                # Change Characters -> Select a Chapter
+    {"do": "press", "button": "A", "gap_ms": 3500},
+]
+MENU_TIER = re.compile(r"\[test\] menu tier: ([\w ]+) shows '([^']*)'")
+TIER_SET = re.compile(r"\[mod\] Active Hard tier set to (\S+)")
+
+
+def menu_tiers_steps(i: int, role: str, args: argparse.Namespace) -> list[dict]:
+    """Solo: up to Legend and out with B (nothing may change), then LB down from Normal to Legend, Hard+ and
+    back up to Legend, A, and the stage started from the menu."""
+    rb = {"do": "press", "button": "RB", "gap_ms": 1200}
+    lb = {"do": "press", "button": "LB", "gap_ms": 1200}
+    return BOOT + [
+        {"do": "press", "button": "A", "gap_ms": 3500},                  # Single Player
+        {"do": "wait_for", "state": "solo_prep", "timeout_ms": 20000},
+        *OPEN_CHAPTERS, {"do": "log", "text": "menu_tiers up"}, rb, rb, rb,
+        {"do": "press", "button": "B", "gap_ms": 3500},
+        {"do": "log", "text": "menu_tiers left with B"},
+        OPEN_CHAPTERS[-1], {"do": "log", "text": "menu_tiers down"}, lb, lb, rb,
+        {"do": "press", "button": "A", "gap_ms": 3500},
+        {"do": "log", "text": "menu_tiers picked"},
+        {"do": "press", "button": "Up", "count": 2, "gap_ms": 700},      # Select a Chapter -> Start the Game
+        {"do": "press", "button": "A", "gap_ms": 3000},
+        {"do": "wait_for", "state": "in_stage", "timeout_ms": 120000},
+        {"do": "wait", "ms": 4000}, {"do": "state"}]
+
+
+def menu_tiers_check(logs: dict[str, str], args: argparse.Namespace) -> list[tuple[bool, str]]:
+    results = []
+    for name, text in logs.items():
+        up, _, rest = text.partition("menu_tiers up")[2].partition("menu_tiers left with B")
+        down, _, picked = rest.partition("menu_tiers down")[2].partition("menu_tiers picked")
+        for what, part, want in (("RB", up, ["Hard", "Hard+", "Legend"]), ("LB, LB, RB", down, ["Legend", "Hard+", "Legend"])):
+            got = [w for where, w in MENU_TIER.findall(part) if where == "chapter select"]
+            results.append((got == want, f"{name}: {what} on chapter select: {got}; want {want}"))
+        results.append((not TIER_SET.findall(up + rest.partition("menu_tiers down")[0]),
+                        f"{name}: leaving with B saves no difficulty"))
+        saved = TIER_SET.findall(down + picked)
+        results.append((saved == ["Legend"], f"{name}: difficulty saved with A: {saved}; want Legend once"))
+        prep = [w for where, w in MENU_TIER.findall(down + picked) if where == "solo prep"]
+        results.append((prep[-1:] == ["Legend"], f"{name}: solo preparation shows {prep[-1:]}; want Legend"))
+        results += legend_stage(name, text, "solo")
+    return results
+
+
+def legend_stage(name: str, text: str, mode: str) -> list[tuple[bool, str]]:
+    red, stages = REDIRECT.findall(text), STAGE_LINE.findall(text)
+    card = [w for where, w in MENU_TIER.findall(text) if where == "title card"]
+    return [(any(t == "Legend" and f.endswith("_set_legend.dat") for _, t, f in red),
+             f"{name}: stage file {red[-1][1:] if red else 'not redirected'}; want Legend"),
+            (bool(stages) and stages[-1][1:] == ("Hard", mode), f"{name}: stage {stages[-1:]}; want Hard ({mode})"),
+            (card[-1:] == ["Legend"], f"{name}: chapter title card shows {card[-1:]}; want Legend")]
+
+
+def menu_tiers_coop_steps(i: int, role: str, args: argparse.Namespace) -> list[dict]:
+    """The host picks Legend on chapter select from the lobby and starts from the menu; the guest's lobby and
+    stage must follow."""
+    steps = into_room(role, args.bots)
+    if role == "host":
+        steps += [{"do": "press", "button": "A", "gap_ms": 1000},        # Preparations
+                  *OPEN_CHAPTERS, {"do": "press", "button": "RB", "count": 3, "gap_ms": 1200},
+                  {"do": "press", "button": "A", "gap_ms": 4000},
+                  {"do": "sync", "name": "picked"},
+                  {"do": "wait", "ms": 8000},                            # the guest hears of the difficulty
+                  {"do": "press", "button": "B", "gap_ms": 1000}]        # out of Preparations
+        steps += HOST_READY_START
+    else:
+        steps += [{"do": "sync", "name": "picked", "timeout_ms": 90000}]
+    steps += [{"do": "wait_for", "state": "in_stage", "timeout_ms": 180000}, {"do": "wait", "ms": 4000},
+              {"do": "state"}, {"do": "sync", "name": "end", "timeout_ms": 60000}]
+    return steps
+
+
+def menu_tiers_coop_check(logs: dict[str, str], args: argparse.Namespace) -> list[tuple[bool, str]]:
+    results = []
+    for name, text in logs.items():
+        prep = [w for where, w in MENU_TIER.findall(text) if where in ("host prep", "guest prep")]
+        results.append((prep[-1:] == ["Legend"], f"{name}: lobby shows {prep[-1:]}; want Legend"))
+        results += legend_stage(name, text, "co-op")
+    return results
+
+
+# Boss Rush and Endless under the last chapter of the game's chapter select (rows 31 and 32 of its list)
+MENU_ROW = {"boss_rush": 31, "endless": 32}
+MODE_PREP = re.compile(r"\[test\] menu mode: page (\d+) shows '([^']*)'")
+MODE_RUN = re.compile(r"\[test\] rush_state (\w+): active=(\w+) finished=\w+ mirror=(\w+) endless=(\w+) wave=(\d+) "
+                      r"ch=(\d+) route=(\S+) tier=(\d+)")
+MODE_ROW = re.compile(r"\[test\] menu mode: row '([^']*)' bosses (.+?) time (\S+)")
+START_FROM_CHAPTERS = [
+    {"do": "press", "button": "Up", "count": 2, "gap_ms": 700},          # Select a Chapter -> Start the Game
+    {"do": "press", "button": "A", "gap_ms": 3000},
+    {"do": "wait_for", "state": "in_stage", "timeout_ms": 120000},
+    {"do": "wait_for", "state": "player", "timeout_ms": 60000},
+    {"do": "wait", "ms": 6000}]
+
+
+def to_row(row: int) -> dict:
+    return {"do": "press_until", "button": "Down", "state": "menu_row", "n": row, "every_ms": 900, "timeout_ms": 40000}
+
+
+def menu_modes_prepare(bot: Bot, args: argparse.Namespace) -> None:
+    """Best runs to show: Boss Rush 8:12.34 on Hard and 12:34.32 on Legend, Endless 128 and 1. Only in the bot's own copy."""
+    path = must_be_bot_path(bot.user_data) / "mod_extras.toml"
+    text = path.read_text(encoding="utf-8")
+    for key, value in {"full_1": 492340, "full_3": 754329, "endless_start_1": 128, "endless_start_3": 1}.items():
+        text, n = re.subn(rf"(?m)^{key} = \d+$", f"{key} = {value}", text)
+        if n != 1:
+            raise SystemExit(f"[ERROR] {key} found {n} times in {path}")
+    path.write_text(text, encoding="utf-8")
+
+
+def menu_modes_steps(i: int, role: str, args: argparse.Namespace) -> list[dict]:
+    """Solo, all from the game's menus: Boss Rush on Legend (its row must still be under the hand when the page is
+    opened again), Endless on Hard, then a chapter, which must be an ordinary one."""
+    pick = {"do": "press", "button": "A", "gap_ms": 3500}
+    leave = [{"do": "rush_stop"}, {"do": "wait", "ms": 1500}, {"do": "return_lobby"},
+             {"do": "wait_for", "state": "solo_prep", "timeout_ms": 120000}, {"do": "wait", "ms": 4000}]
+    return BOOT + [
+        {"do": "press", "button": "A", "gap_ms": 3500},                  # Single Player
+        {"do": "wait_for", "state": "solo_prep", "timeout_ms": 20000},
+        *OPEN_CHAPTERS, {"do": "press", "button": "RB", "count": 3, "gap_ms": 1200}, to_row(MENU_ROW["boss_rush"]),
+        {"do": "wait", "ms": 2500}, pick, OPEN_CHAPTERS[-1],
+        {"do": "wait_for", "state": "menu_row", "n": MENU_ROW["boss_rush"], "timeout_ms": 5000}, pick,
+        *START_FROM_CHAPTERS, {"do": "rush_state", "label": "boss_rush"}, {"do": "state"}, *leave,
+        *OPEN_CHAPTERS, {"do": "press", "button": "LB", "count": 2, "gap_ms": 1200}, to_row(MENU_ROW["endless"]),
+        {"do": "wait", "ms": 2500}, pick,
+        *START_FROM_CHAPTERS, {"do": "rush_state", "label": "endless"}, {"do": "state"}, *leave,
+        *OPEN_CHAPTERS, to_row(1), pick,
+        *START_FROM_CHAPTERS, {"do": "rush_state", "label": "chapter"}, {"do": "state"}]
+
+
+def mode_run(name: str, text: str, label: str, want: dict) -> tuple[bool, str]:
+    fields = ("active", "mirror", "endless", "wave", "ch", "route", "tier")
+    found = [dict(zip(fields, m[1:])) for m in MODE_RUN.findall(text) if m[0] == label]
+    ok = bool(found) and all(found[-1][k] == v for k, v in want.items())
+    return ok, f"{name}: {label} run {found[-1] if found else 'missing'}; want {want}"
+
+
+def menu_modes_check(logs: dict[str, str], args: argparse.Namespace) -> list[tuple[bool, str]]:
+    results = []
+    for name, text in logs.items():
+        results += [mode_run(name, text, "boss_rush", {"active": "true", "endless": "false", "ch": "1", "tier": "3"}),
+                    mode_run(name, text, "endless", {"active": "true", "endless": "true", "wave": "1", "tier": "1"}),
+                    mode_run(name, text, "chapter", {"active": "false"})]
+        rows = set(MODE_ROW.findall(text))
+        want = {("Boss Rush", "---------", "12:34.32"), ("Endless", "1 boss", "--:--.--"),
+                ("Boss Rush", "---------", "8:12.34"), ("Endless", "128 bosses", "--:--.--")}
+        results.append((rows == want, f"{name}: rows show {sorted(rows)}; want {sorted(want)}"))
+        shown = [w for page, w in MODE_PREP.findall(text) if page == "40"]
+        want = ["Boss Rush", "Endless", "a chapter"]
+        results.append(([w for k, w in enumerate(shown) if w in want[:2] and shown[k - 1:k] != [w]] == want[:2]
+                        and shown[-1:] == want[2:], f"{name}: solo preparation shows {shown}; want {want} in turn"))
+        stages = STAGE_LINE.findall(text)
+        endless = [m[5] for m in MODE_RUN.findall(text) if m[0] == "endless"]
+        results.append(([s[0] for s in stages] == ["1", *endless, "1"], f"{name}: stages {stages}; want 1, {endless}, 1"))
+        results.append((not re.search(r"\[test\] FAIL", text), f"{name}: every menu step got where it should"))
+    return results
+
+
+def menu_modes_coop_steps(i: int, role: str, args: argparse.Namespace) -> list[dict]:
+    """The host picks Boss Rush (--menu-mode endless: Endless) on Legend on chapter select from the lobby and starts from the menu."""
+    steps = into_room(role, args.bots)
+    if role == "host":
+        steps += [{"do": "press", "button": "A", "gap_ms": 1000},        # Preparations
+                  *OPEN_CHAPTERS, {"do": "press", "button": "RB", "count": 3, "gap_ms": 1200},
+                  to_row(MENU_ROW[args.menu_mode]), {"do": "press", "button": "A", "gap_ms": 4000},
+                  {"do": "sync", "name": "picked"},
+                  {"do": "wait", "ms": 8000},                            # the guest hears of it
+                  {"do": "press", "button": "B", "gap_ms": 1000}]        # out of Preparations
+        steps += HOST_READY_START
+    else:
+        steps += [{"do": "sync", "name": "picked", "timeout_ms": 120000}]
+    return steps + [{"do": "wait_for", "state": "in_stage", "timeout_ms": 180000}, {"do": "wait", "ms": 8000},
+                    {"do": "rush_state", "label": args.menu_mode}, {"do": "state"},
+                    {"do": "sync", "name": "end", "timeout_ms": 60000}]
+
+
+def menu_modes_coop_check(logs: dict[str, str], args: argparse.Namespace) -> list[tuple[bool, str]]:
+    results = []
+    endless = args.menu_mode == "endless"
+    title = "Endless" if endless else "Boss Rush"
+    want = {"endless": "true", "wave": "1"} if endless else {"endless": "false", "ch": "1"}
+    for name, text in logs.items():
+        shown = [w for page, w in MODE_PREP.findall(text) if page in ("12", "13")]
+        results.append((title in shown, f"{name}: lobby shows {shown}; want {title}"))
+        results.append(mode_run(name, text, args.menu_mode, {"active": "true", "tier": "3", **want,
+                                                             "mirror": "false" if name == "bot1" else "true"}))
+        results += legend_stage(name, text, "co-op")
+    chapters = {name: [s[0] for s in STAGE_LINE.findall(text)] for name, text in logs.items()}
+    results.append((all(len(c) == 1 and c == chapters["bot1"] for c in chapters.values()),
+                    f"chapter played {chapters}; want one, the same for everyone"))
+    return results
+
+
+SELECT_OPENS = re.compile(r"\[test\] chapter select opens: survival=(\w+) rows=(\d+)")
+GAME_SWITCH = re.compile(r"\[test\] chapter select: the game's own switch, hard=(\w+)")
+
+
+def menu_survival_steps(i: int, role: str, args: argparse.Namespace) -> list[dict]:
+    """Survival's chapter select is the game's own: Chapter 1 only, LB / RB between Normal and Hard."""
+    steps = into_room(role, args.bots, survival=True)
+    if role == "host":
+        steps += [{"do": "press", "button": "A", "gap_ms": 1000},        # Preparations
+                  *OPEN_CHAPTERS, {"do": "press", "button": "RB", "count": 3, "gap_ms": 1500},
+                  {"do": "press", "button": "LB", "count": 3, "gap_ms": 1500},
+                  {"do": "press", "button": "RB", "gap_ms": 1500},
+                  {"do": "press", "button": "Up", "gap_ms": 1500}, {"do": "press", "button": "Down", "gap_ms": 1500},
+                  {"do": "press", "button": "A", "gap_ms": 4000}, {"do": "rush_state", "label": "picked"},
+                  {"do": "sync", "name": "picked"},
+                  {"do": "press", "button": "B", "gap_ms": 1000}]        # out of Preparations
+        steps += HOST_READY_START
+    else:
+        steps += [{"do": "sync", "name": "picked", "timeout_ms": 120000}]
+    return steps + [{"do": "wait_for", "state": "in_stage", "timeout_ms": 180000}, {"do": "wait", "ms": 8000},
+                    {"do": "rush_state", "label": "survival"}, {"do": "state"},
+                    {"do": "sync", "name": "end", "timeout_ms": 60000}]
+
+
+def menu_survival_check(logs: dict[str, str], args: argparse.Namespace) -> list[tuple[bool, str]]:
+    results = []
+    for name, text in logs.items():
+        if name == "bot1":
+            opens, switch = SELECT_OPENS.findall(text), GAME_SWITCH.findall(text)
+            results.append((opens == [("true", "1")], f"{name}: chapter select opened as {opens}; want Survival with 1 row"))
+            results.append((len(switch) >= 2 and switch[-1] == "true",
+                            f"{name}: Hard on after LB / RB {switch}; want the game's own switch, Hard at the end"))
+            results.append(mode_run(name, text, "picked", {"active": "false"}))
+        words = [w for _, w in MENU_TIER.findall(text)]
+        results.append((not {"Hard+", "Legend"} & set(words), f"{name}: difficulty words {words}; want no Hard+ or Legend"))
+        modes = [m[0] for m in MODE_ROW.findall(text)] + [w for _, w in MODE_PREP.findall(text) if w != "a chapter"]
+        results.append((not modes, f"{name}: Boss Rush / Endless texts {modes}; want none"))
+        results.append(mode_run(name, text, "survival", {"active": "false"}))
+        stages = STAGE_LINE.findall(text)
+        results.append((stages == [("1", "Hard", "co-op")], f"{name}: stages {stages}; want Chapter 1 on Hard"))
+    return results
+
+
+def survival_flow_steps(i: int, role: str, args: argparse.Namespace) -> list[dict]:
+    """The host tries Restart and Return to Lobby in the middle of a Survival match: both must be refused and
+    everyone stays in the match. Then the guest keeps dying until the match ends on the results screen. On Hard with
+    Legend picked in F6: a Survival match must not count as a chapter clear."""
+    steps = into_room(role, args.bots, survival=True)
+    if role == "host":
+        steps += [{"do": "press", "button": "A", "gap_ms": 1000},        # Preparations
+                  *OPEN_CHAPTERS, {"do": "press", "button": "RB", "gap_ms": 1500},
+                  {"do": "press", "button": "A", "gap_ms": 4000}, {"do": "press", "button": "B", "gap_ms": 1000}]
+        steps += HOST_READY_START
+
+    def try_it(name: str) -> list[dict]:
+        return [{"do": "wait_for", "state": "in_stage", "required": False, "timeout_ms": 60000},
+                {"do": "wait", "ms": 6000}, {"do": "sync", "name": name},
+                *([{"do": name}] if role == "host" else []),
+                {"do": "wait", "ms": 15000}, {"do": "log", "text": f"after {name}"}, {"do": "state"}]
+
+    return [*steps, {"do": "wait_for", "state": "in_stage", "timeout_ms": 180000},
+            {"do": "wait_for", "state": "player", "timeout_ms": 120000},
+            *try_it("restart_stage"), *try_it("return_lobby"), {"do": "sync", "name": "kill"},
+            *([] if role == "host" else [{"do": "hp", "delta": -9999, "until": "dead", "tries": 60}]),
+            {"do": "wait_for", "state": "results", "required": False, "timeout_ms": 420000},
+            {"do": "wait", "ms": 4000}, {"do": "state"}, {"do": "sync", "name": "end", "timeout_ms": 480000}]
+
+
+def survival_flow_check(logs: dict[str, str], args: argparse.Namespace) -> list[tuple[bool, str]]:
+    results = []
+    for name, text in logs.items():
+        if name == "bot1":
+            for step, notice in (("restart_stage", "Mid-stage Restart"), ("return_lobby", "Mid-stage Return to Lobby")):
+                got = re.findall(rf"\[test\] {step} accepted=(\w+)", text)
+                results.append((got == ["false"], f"{name}: {step} accepted={got}; want it refused"))
+                results.append((f"{notice} is disabled in Survival Mode." in text, f"{name}: notice for {step}"))
+        starts = STAGE_LINE.findall(text)
+        results.append((len(starts) == 1, f"{name}: stages {starts}; want the one match"))
+        for step in ("restart_stage", "return_lobby"):
+            state = re.search(rf"\[test\] after {step}.*?in_stage=(\w+) stage_state=(\d+)", text, re.S)
+            got = state.groups() if state else None
+            results.append((got == ("true", "11"), f"{name}: after {step} in_stage, state {got}; want the match going on"))
+        labels = re.findall(r"\[run_stats\] Stage stats \(local\): (.+?) (?:Normal|Hard)", text)
+        results.append((labels == ["Survival"], f"{name}: run stats label {labels}; want Survival"))
+        ends = re.findall(r"\[test\] results: result=(\d+) survival=(\w+)", text)
+        results.append((len(ends) == 1 and ends[0][1] == "true", f"{name}: results screen (result, survival) {ends}; want Survival"))
+        clears = re.findall(r"\[mod\] Recorded (.+? clear for Chapter \d+)", text)
+        results.append((starts[:1] == [("1", "Hard", "co-op")] and not clears, f"{name}: on Hard, chapter clears {clears}; want none"))
+    return results
+
+
+def menu_tiers_locked_steps(i: int, role: str, args: argparse.Namespace) -> list[dict]:
+    """Free Play off and neither Hard+ nor Legend earned: RB must skip them."""
+    return BOOT + [
+        {"do": "press", "button": "A", "gap_ms": 3500},                  # Single Player
+        {"do": "wait_for", "state": "solo_prep", "timeout_ms": 20000},
+        *OPEN_CHAPTERS, {"do": "press", "button": "RB", "count": 4, "gap_ms": 1200},
+        {"do": "press", "button": "LB", "count": 4, "gap_ms": 1200}, {"do": "state"}]
+
+
+def menu_tiers_locked_check(logs: dict[str, str], args: argparse.Namespace) -> list[tuple[bool, str]]:
+    results = []
+    for name, text in logs.items():
+        got = [w for where, w in MENU_TIER.findall(text) if where == "chapter select"]
+        # A save with Ch6 beaten on Hard earns Hard+ by itself: in the status line, or when the save is read.
+        earned = "Hard+=unlocked" in text or "-> Hard+ unlocked!" in text
+        loop = ["Hard", "Hard+", "Normal"] if earned else ["Hard", "Normal"]
+        want = [loop[k % len(loop)] for k in range(4)]
+        at = len(loop) - 1 if want[-1] == "Normal" else loop.index(want[-1])
+        want += [loop[(at - k) % len(loop)] for k in range(1, 5)]
+        results.append((got == want, f"{name}: RB x4, LB x4 with Hard+ {'earned' if earned else 'locked'}, Legend locked: "
+                                     f"{got}; want {want}"))
+    return results
+
+
+# High Score and Best Time of Hard+ and Legend (tier_records)
+RECORDS = re.compile(r"\[test\] records (\w+): chapter=1 (.+)")
+RECORD_ROW = re.compile(r"\[test\] record row: chapter 1 step (\d) score (\S+) time (\S+)")
+NO_RECORD = "-1/600000"
+
+
+def beat_gergoth(dx: int = 0) -> list[dict]:
+    """In Ch1: Gergoth dies (lock, fall and finish as in results_card) and his chest ends the stage."""
+    return [{"do": "warp_boss", "chapter": 1}, {"do": "wait", "ms": 4000}, {"do": "fight_boss", "timeout_ms": 60000},
+            {"do": "boss_hp_set", "frac": 0.52},
+            {"do": "fight_boss", "until": "below", "frac": 0.5, "timeout_ms": 120000},
+            {"do": "fight_boss", "until": "landed", "min_y": 1700, "timeout_ms": 240000},
+            {"do": "wait", "ms": 5000}, {"do": "boss_hp_set", "hp": 100},
+            {"do": "fight_boss", "until": "dead", "timeout_ms": 420000}, {"do": "wait", "ms": 4000},
+            {"do": "warp_boss_chest", "dx": dx, "dy": -24}, {"do": "open_boss_chest", "dx": dx, "tries": 6},
+            {"do": "wait_for", "state": "results", "timeout_ms": 60000}]
+
+
+def tier_records_steps(i: int, role: str, args: argparse.Namespace) -> list[dict]:
+    """Solo Ch1 over a poor Hard record: a clear on Legend, then one on Hard. --keep-save: only look, after a restart."""
+    lb, rb = {"do": "press", "button": "LB", "gap_ms": 1500}, {"do": "press", "button": "RB", "gap_ms": 1500}
+    into = BOOT + [{"do": "press", "button": "A", "gap_ms": 3500},       # Single Player
+                   {"do": "wait_for", "state": "solo_prep", "timeout_ms": 20000}]
+    look = [*OPEN_CHAPTERS, to_row(1), {"do": "wait", "ms": 1500}]
+    if args.keep_save:                                                   # opens on Normal
+        return into + [{"do": "records", "label": "kept"}, *look, rb, rb, rb, {"do": "wait", "ms": 1500}]
+    pick = [{"do": "press", "button": "A", "gap_ms": 3500}, *START_FROM_CHAPTERS]
+    leave = [{"do": "press_until", "button": "A", "state": "solo_prep", "every_ms": 2500, "timeout_ms": 120000},
+             {"do": "wait", "ms": 4000}]
+    return into + [{"do": "records", "label": "before", "hard_score": 1, "hard_time": 500000}, *look, rb, rb, rb, *pick,
+                   *beat_gergoth(), *leave, {"do": "records", "label": "legend"}, *look, lb, lb, rb, rb, lb, lb, *pick,
+                   *beat_gergoth(), *leave, {"do": "records", "label": "hard"}, *look, rb, rb, {"do": "wait", "ms": 1500}]
+
+
+def record_row(record: str) -> tuple[str, str]:
+    score, time_ = map(int, record.split("/"))
+    return ("---------" if score < 0 else str(score),
+            "--:--.--" if time_ >= 600000 else f"{time_ // 6000}:{time_ // 100 % 60:02d}.{time_ % 100:02d}")
+
+
+def saved_records(name: str) -> dict[str, str]:
+    """Chapter 1's records as the bot's files hold them."""
+    ud = must_be_bot_path(BOTS / name / "user_data")
+    text = (ud / "mod_records.toml").read_text(encoding="utf-8") if (ud / "mod_records.toml").exists() else ""
+    out = {t: "/".join(m) for t, *m in re.findall(r"\[(\w+)\]\s+score = \[(-?\d+),.*\s+time = \[(\d+),", text)}
+    data = max(ud.glob("[0-9A-F]*/58410A7A/00000001/dchd_savedata/savedata.dat"), key=lambda p: p.stat().st_mtime).read_bytes()
+    word = lambda at: int.from_bytes(data[at:at + 4], "big", signed=True)
+    return {"hard_plus": NO_RECORD, "legend": NO_RECORD, **out, "normal": f"{word(13020)}/{word(13276)}",
+            "hard": f"{word(13024)}/{word(13280)}"}
+
+
+def tier_records_check(logs: dict[str, str], args: argparse.Namespace) -> list[tuple[bool, str]]:
+    results = []
+    for name, text in logs.items():
+        seen = {label: dict(p.split("=") for p in words.split()) for label, words in RECORDS.findall(text)}
+        labels = ["kept"] if args.keep_save else ["before", "legend", "hard"]
+        if any(label not in seen for label in labels):
+            results.append((False, f"{name}: records logged for {sorted(seen)}; want {labels}"))
+            continue
+        last = seen[labels[-1]]
+        if not args.keep_save:
+            before, legend, hard = (seen[label] for label in labels)
+            results += [(before["hard"] == "1/500000" and before["legend"] == before["hard_plus"] == NO_RECORD,
+                         f"{name}: before: {before}; want Hard 1/500000, Hard+ and Legend empty"),
+                        ({**before, "legend": ""} == {**legend, "legend": ""} and better(legend["legend"], NO_RECORD),
+                         f"{name}: cleared on Legend: {legend}; want only Legend changed"),
+                        ({**legend, "hard": ""} == {**hard, "hard": ""} and better(hard["hard"], legend["hard"]),
+                         f"{name}: cleared on Hard: {hard}; want only Hard changed")]
+            part = text.partition("records legend:")[2].partition("records hard:")[0]
+            shown = [(int(s), score, t) for s, score, t in RECORD_ROW.findall(part)]
+            want = [(2, *record_row(legend["hard_plus"])), (1, *record_row(legend["hard"])),
+                    (2, *record_row(legend["hard_plus"])), (3, *record_row(legend["legend"]))]
+            turns = [r for k, r in enumerate(shown) if shown[k - 1:k] != [r]]
+            results.append((any(turns[k:k + 4] == want for k in range(len(turns))),
+                            f"{name}: rows on LB, LB, RB, RB {turns}; want {want} in turn"))
+        shown = [(int(s), score, t) for s, score, t in RECORD_ROW.findall(text.partition(f"records {labels[-1]}:")[2])]
+        want = [(2, *record_row(last["hard_plus"])), (3, *record_row(last["legend"]))]
+        results.append((all(w in shown for w in want), f"{name}: rows at the end {shown}; want {want}"))
+        saved = saved_records(name)
+        results.append((saved == last, f"{name}: files hold {saved}; want {last}"))
+        results.append((better(last["legend"], NO_RECORD), f"{name}: Legend record {last['legend']}"))
+    return results
+
+
+def better(new: str, old: str) -> bool:
+    """Both higher score and shorter time"""
+    (s1, t1), (s0, t0) = (map(int, r.split("/")) for r in (new, old))
+    return s1 > s0 and t1 < t0
+
+
+def tier_records_coop_steps(i: int, role: str, args: argparse.Namespace) -> list[dict]:
+    """The host starts Ch1 on Legend from the menu; both bots' own Legend records must take the clear."""
+    steps = menu_tiers_coop_steps(i, role, args)[:-1]
+    dx = -10 if role == "host" else 10
+    return steps + [{"do": "records", "label": "before", "hard_score": 1, "hard_time": 500000}, {"do": "wait", "ms": 3000},
+                    {"do": "sync", "name": "kill"}, {"do": "kill_boss"}, {"do": "warp_boss_chest", "dx": dx, "dy": -24},
+                    {"do": "sync", "name": "chest"}, {"do": "open_boss_chest", "dx": dx, "tries": 6},
+                    {"do": "wait_for", "state": "results", "timeout_ms": 60000}, {"do": "wait", "ms": 3000},
+                    {"do": "records", "label": "legend"}, {"do": "sync", "name": "end", "timeout_ms": 60000}]
+
+
+def tier_records_coop_check(logs: dict[str, str], args: argparse.Namespace) -> list[tuple[bool, str]]:
+    results = []
+    for name, text in logs.items():
+        seen = {label: dict(p.split("=") for p in words.split()) for label, words in RECORDS.findall(text)}
+        before, after = seen.get("before"), seen.get("legend")
+        results.append((bool(before and after) and {**before, "legend": ""} == {**after, "legend": ""}
+                        and better(after["legend"], NO_RECORD), f"{name}: {before} -> {after}; want only Legend changed"))
+        results += legend_stage(name, text, "co-op")
     return results
 
 
@@ -5694,6 +6129,50 @@ SCENARIOS = {
                       "bot follows both and the room stays intact",
         2, stage_flow_steps, stage_flow_check,
         mod_settings={"god_mode": True, "selected_tier": 0, "free_play_unlock_all": True}),
+    "menu_tiers": Scenario(
+        "menu_tiers", "1 bot, solo: LB / RB on the game's chapter select go through Normal, Hard, Hard+ and Legend; B saves "
+                      "nothing, A does, and Legend starts from the menu",
+        1, menu_tiers_steps, menu_tiers_check, timeout_s=400,
+        mod_settings={"god_mode": True, "selected_tier": 0, "free_play_unlock_all": True}),
+    "menu_tiers_coop": Scenario(
+        "menu_tiers_coop", "the host picks Legend on chapter select from the lobby; the guest's lobby, title card and "
+                           "stage follow",
+        2, menu_tiers_coop_steps, menu_tiers_coop_check,
+        mod_settings={"god_mode": True, "selected_tier": 0, "free_play_unlock_all": True}),
+    "menu_tiers_locked": Scenario(
+        "menu_tiers_locked", "1 bot, solo, Free Play off: LB / RB on chapter select skip the difficulties not earned yet",
+        1, menu_tiers_locked_steps, menu_tiers_locked_check, timeout_s=400,
+        mod_settings={"god_mode": True, "selected_tier": 0, "free_play_unlock_all": False, "hard_ch6_cleared": False,
+                      "hardplus_ch6_cleared": False, "hardplus_ch11_cleared": False}),
+    "menu_survival": Scenario(
+        "menu_survival", "a Survival team (Legend picked in F6): chapter select has no Boss Rush / Endless rows and no Hard+ / "
+                         "Legend, and the match starts without a run",
+        2, menu_survival_steps, menu_survival_check,
+        mod_settings={"god_mode": True, "selected_tier": 2, "free_play_unlock_all": True}),
+    "survival_flow": Scenario(
+        "survival_flow", "a Survival match: the host's Restart and Return to Lobby are refused, both players stay in it, and "
+                         "the run stats call it Survival",
+        2, survival_flow_steps, survival_flow_check,
+        mod_settings={"god_mode": False, "selected_tier": 2, "free_play_unlock_all": True}),
+    "tier_records": Scenario(
+        "tier_records", "1 bot, solo: Ch1 cleared on Legend, then on Hard: each keeps its own High Score and Best Time, "
+                        "chapter select shows them (then run it with --keep-save: they are still there after a restart)",
+        1, tier_records_steps, tier_records_check, timeout_s=1500,
+        mod_settings={"god_mode": True, "selected_tier": 0, "free_play_unlock_all": True}),
+    "tier_records_coop": Scenario(
+        "tier_records_coop", "the host starts Ch1 on Legend; the clear goes into both bots' Legend records, not Hard's",
+        2, tier_records_coop_steps, tier_records_coop_check,
+        mod_settings={"god_mode": True, "selected_tier": 0, "free_play_unlock_all": True}),
+    "menu_modes": Scenario(
+        "menu_modes", "1 bot, solo: Boss Rush (Legend) and Endless (Hard) start from their rows under the last chapter of the "
+                      "game's chapter select, and a chapter picked after them is an ordinary one",
+        1, menu_modes_steps, menu_modes_check, timeout_s=900, prepare=menu_modes_prepare,
+        mod_settings={"god_mode": True, "selected_tier": 0, "free_play_unlock_all": True}),
+    "menu_modes_coop": Scenario(
+        "menu_modes_coop", "the host picks Boss Rush on chapter select from the lobby; the guest's lobby shows it and the "
+                           "run starts for both",
+        2, menu_modes_coop_steps, menu_modes_coop_check,
+        mod_settings={"god_mode": True, "selected_tier": 0, "free_play_unlock_all": True}),
     "hard_plus": Scenario(
         "hard_plus", "only the host picks Hard+ (--tier 2: Legend) and starts Ch1 Hard; checks every "
                      "bot loads the tier's stage file and rolls the purple chest from its table (blue = Water of Life online)",
@@ -6210,6 +6689,8 @@ def main() -> int:
         p.add_argument("--chest-dy", type=int, default=0,
                        help="endless: warp this many px off the boss chest's resting y (0 = on the ground "
                             "where it landed; -24 left the Normal run's bots hovering over it, 2026-12-20)")
+        p.add_argument("--menu-mode", choices=tuple(MENU_ROW), default="boss_rush",
+                       help="menu_modes_coop: the row the host picks")
         p.add_argument("--endless-tier", type=int, choices=(0, 1, 2, 3), default=0,
                        help="endless: the Difficulty the run starts on (0 Normal .. 3 Legend)")
         p.add_argument("--tier", type=int, choices=(1, 2), default=1,

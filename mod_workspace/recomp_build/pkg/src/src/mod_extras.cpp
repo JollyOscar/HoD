@@ -72,6 +72,7 @@
 #include "jukebox.h"
 #include "level_up.h"
 #include "map_ping.h"
+#include "menu_modes.h"
 #include "teammates.h"
 #include "sorin_crush.h"
 #include "sorin_moves.h"
@@ -83,6 +84,7 @@
 #include "safe_file.h"
 #include "rush_loot_core.h"
 #include "stage_flow.h"
+#include "tier_records.h"
 #include "testbot.h"
 #include "skin_fx.h"
 #include "special_items.h"
@@ -247,6 +249,7 @@ enum ExtrasPktType : uint8_t {
                         // 11 = sorin_moves.h kPktSorin
   kPktCardPickup = 12,  // cards.cpp (a teammate's card bubble)
                         // 13 = card_aura.h kPktAura
+                        // 14 = menu_modes.h kPktMenuMode
 };
 
 #pragma pack(push, 1)
@@ -2224,6 +2227,11 @@ void OnNetPacket(uint32_t from_vip, uint16_t /*from_port*/, const uint8_t* data,
   // another party's. (Palettes may come early: they only wait for their player to show up.)
   if (type != kPktPaletteSync && harmony::netplay::sessions::CurrentSessionId() == 0u) return;
 
+  if (type == harmony::menu_modes::kPktMenuMode) {
+    if (FromOurHost(from_vip)) harmony::menu_modes::OnNetPacket(data, len);
+    return;
+  }
+
   if (type == kPktLootPull && len >= sizeof(LootPullPacket)) {
     LootPullPacket pkt{};
     std::memcpy(&pkt, data, sizeof(pkt));
@@ -2957,6 +2965,7 @@ void Init(const std::filesystem::path& user_data_root,
   harmony::pity::Init(user_data_root);
   harmony::cards::Init(user_data_root);
   harmony::card_aura::Init(user_data_root);
+  harmony::tier_records::Init(user_data_root);
 }
 
 void LogStatus() {
@@ -4403,6 +4412,7 @@ void OnMainLoopTick(PPCContext& ctx, uint8_t* base) {
   }
   harmony::endless::Tick();
   harmony::cards::OnMainLoopTick();
+  harmony::menu_modes::OnMainLoopTick();
 }
 
 // ---- Boss Rush exclusives (called from mod_tiers.cpp) --------------------------
@@ -6881,6 +6891,48 @@ bool TestStartBossRush(int start_ch, int end_ch, int tier_mode, bool endless, in
   const bool launched = LaunchBossRush(start_ch, tier_mode > 0, tier_mode);
   if (endless) SyncEndlessStartTier(tier_mode);
   return launched;
+}
+
+std::pair<int, int> RushRoute() {
+  std::lock_guard lock(E().mutex);
+  const int start = std::clamp(E().rush.start_ch, 1, 11);
+  return {start, std::clamp(E().rush.end_ch, start, 11)};
+}
+
+RushBest BestRun(int start_ch, int end_ch, int tier) {
+  tier = std::clamp(tier, 0, 3);
+  std::lock_guard lock(E().mutex);
+  const auto& r = E().rush;
+  RushBest best;
+  best.endless_bosses = r.endless_best[tier];
+  if (start_ch == 1 && end_ch == 11) best.boss_rush_ms = r.pb_full_ms[tier];
+  if (start_ch == 1 && end_ch == 6) best.boss_rush_ms = r.pb_base_ms[tier];
+  if (start_ch == 7 && end_ch == 11) best.boss_rush_ms = r.pb_dlc_ms[tier];
+  return best;
+}
+
+void BeginRushFromMenu(bool endless, int first_ch, int start_ch, int end_ch, int tier) {
+  {
+    std::lock_guard lock(E().mutex);
+    auto& r = E().rush;
+    if (r.active && !r.is_remote_mirror) {
+      StopBossRushLocked(E());
+      r.pending_restore_tier = false;  // the player has just picked the tier
+    }
+    r.start_ch = start_ch;
+    r.end_ch = end_ch;
+    r.tier_mode = std::clamp(tier, 0, 3);
+    r.endless = endless;
+    BeginBossRushLocked(E());
+    r.current_ch = first_ch;  // Endless: the random chapter chapter select came up with
+    BroadcastBossRushStateLocked(E());
+  }
+  if (endless) {
+    RememberPreRunTier();
+    SyncEndlessStartTier(tier);
+  }
+  REXLOG_INFO("[mod] {} started from the game's menu: Chapters {}-{}, first Chapter {}, tier {}",
+              endless ? "Endless" : "Boss Rush", start_ch, end_ch, first_ch, kTierModeNames[std::clamp(tier, 0, 3)]);
 }
 
 std::string TestStopBossRush() {

@@ -27,6 +27,8 @@
 #include <rex/ui/imgui_dialog.h>
 #include <rex/ui/windowed_app_context.h>
 
+#include "menu_modes.h"
+#include "menu_tiers.h"
 #include "mod_extras.h"
 #include "mod_tiers.h"
 #include "netplay/online.h"
@@ -46,7 +48,7 @@ using Clock = std::chrono::steady_clock;
 //       +4035 (u8):     stage_idx (1..11)
 //       +4036 (u8):     is_hard (0 = Normal, 1 = Hard)
 //       +4038 (u8):     is_offline_solo (0 = Online Co-op, 1 = Offline Solo)
-//       +4040 (u8):     is_survival (0 = Normal chapter, 1 = Survival)
+//       Survival is not in here (+4040 is only set in solo): menu_tiers::SpecialStage
 //   - StageMgr singleton ptr: 0x8291D9C8 (0x82920000 - 9784)
 //       +16 (u32 BE):   chapter (1..11)
 //       +76 (s32 BE):   stage_end_reason (0 = running, 1 = boss cleared, <0 = fail/abort)
@@ -58,7 +60,6 @@ constexpr uint32_t kSaveMgrResultOff = 4028u;
 constexpr uint32_t kSaveMgrStageIdxOff = 4035u;
 constexpr uint32_t kSaveMgrIsHardOff = 4036u;
 constexpr uint32_t kSaveMgrIsSoloOff = 4038u;
-constexpr uint32_t kSaveMgrIsSurvivalOff = 4040u;
 
 constexpr uint32_t kStageMgrPtrAddr = 0x8291D9C8u;
 constexpr uint32_t kInputMgrPtrAddr = 0x8291D964u;
@@ -163,6 +164,14 @@ int32_t ReadGuestS32(const uint8_t* base, uint32_t addr) {
 
 uint8_t ReadGuestU8(const uint8_t* base, uint32_t addr) {
   return base[addr];
+}
+
+// A preparation screen is on its way out and the page manager (its pointer is at `pages`) loads a stage next.
+bool LeavesForStage(const uint8_t* base, uint32_t leaving, uint32_t pages) {
+  constexpr uint32_t kNextPage = 136u, kPageLoading = 34u;
+  const uint32_t manager = ReadGuestU32(base, pages);
+  return ReadGuestU8(base, leaving) != 0u && IsValidGuestPtr(manager) &&
+         ReadGuestU32(base, manager + kNextPage) == kPageLoading;
 }
 
 void WriteGuestU32(uint8_t* base, uint32_t addr, uint32_t val) {
@@ -1366,7 +1375,7 @@ REX_HOOK_RAW(sub_82479998) {
     const int st = static_cast<int>(ReadGuestU32(base, scene_game + 32u));
     const bool is_hard = ReadGuestU8(base, kSaveManagerAddr + kSaveMgrIsHardOff) != 0u;
     const bool is_solo = ReadGuestU8(base, kSaveManagerAddr + kSaveMgrIsSoloOff) != 0u;
-    const bool is_survival = ReadGuestU8(base, kSaveManagerAddr + kSaveMgrIsSurvivalOff) != 0u;
+    const bool is_survival = harmony::menu_tiers::SpecialStage(base);
     const int ch = ReadCurrentChapter(base);
     int end_reason = 0;
     const uint32_t stage_mgr = ReadGuestU32(base, kStageMgrPtrAddr);
@@ -1564,7 +1573,7 @@ REX_HOOK_RAW(sub_8241E600) {
   uint32_t state = ReadGuestU32(base, page38 + 352u);
   const uint32_t stage_result = ReadGuestU32(base, kSaveManagerAddr + kSaveMgrResultOff);
   const bool is_solo = ReadGuestU8(base, kSaveManagerAddr + kSaveMgrIsSoloOff) != 0u;
-  const bool is_survival = ReadGuestU8(base, kSaveManagerAddr + kSaveMgrIsSurvivalOff) != 0u;
+  const bool is_survival = harmony::menu_tiers::SpecialStage(base);
   const bool is_hard = ReadGuestU8(base, kSaveManagerAddr + kSaveMgrIsHardOff) != 0u;
   const int ch = ReadCurrentChapter(base);
 
@@ -1628,6 +1637,7 @@ REX_HOOK_RAW(sub_8241E600) {
   }
 
   if (notify_results_entered) {
+    if (harmony::testbot::Active()) REXLOG_INFO("[test] results: result={} survival={}", stage_result, is_survival);
     harmony::extras::OnStageLifecycleEvent(4, ch, is_hard, static_cast<int>(stage_result));
   }
   if (should_show_hud) EnsureHudVisible();
@@ -1680,6 +1690,7 @@ REX_HOOK_RAW(sub_824077B8) {
     return;
   }
   harmony::extras::OnSellMenuTick(ctx, base, 12);
+  if (ReadGuestU8(base, lobby + 110u) == 0u) harmony::menu_tiers::OnPrepTick(ctx, base, lobby, 12);
 
   const auto now = Clock::now();
   const uint8_t exiting = ReadGuestU8(base, lobby + 110u);
@@ -1856,6 +1867,9 @@ REX_HOOK_RAW(sub_824077B8) {
     ScopedFakePressA fake_a(synth_ready_a || synth_launch_a);
     __imp__sub_824077B8(ctx, base);
   }
+  if (exiting == 0u && LeavesForStage(base, lobby + 110u, lobby + 132u)) {
+    harmony::menu_modes::OnStart(base, 12, !synth_launch_a);
+  }
 
   // Only mark Host Ready consumed once Page 12 actually flipped lobby+113 to 1.
   if (synth_ready_a && ReadGuestU8(base, lobby + 113u) != 0u) {
@@ -2016,6 +2030,7 @@ REX_HOOK_RAW(sub_8243CE40) {
     return;
   }
   harmony::extras::OnSellMenuTick(ctx, base, 40);
+  if (ReadGuestU8(base, prep + 86u) == 0u) harmony::menu_tiers::OnPrepTick(ctx, base, prep, 40);
 
   const auto now = Clock::now();
   const uint8_t exiting = ReadGuestU8(base, prep + 86u);
@@ -2089,6 +2104,9 @@ REX_HOOK_RAW(sub_8243CE40) {
     ScopedFakePressA fake_a(synth_start_a);
     __imp__sub_8243CE40(ctx, base);
   }
+  if (exiting == 0u && LeavesForStage(base, prep + 86u, prep + 88u)) {
+    harmony::menu_modes::OnStart(base, 40, !synth_start_a);
+  }
 
   // Only mark Solo Start consumed once Page 40 actually entered its exiting transition.
   if (synth_start_a && ReadGuestU8(base, prep + 86u) != 0u) {
@@ -2108,5 +2126,6 @@ REX_HOOK_RAW(sub_8243DEE8) {
       ResetTransitionLocked(S());
     }
   }
+  harmony::menu_modes::OnMainMenu();
   __imp__sub_8243DEE8(ctx, base);
 }
