@@ -2,6 +2,7 @@
   "mod_name": "Castlevania: Harmony of Despair - Custom Expansion Mod",
   "mod_version": "3.2.6",
   "changelog": [
+    "CHANGE (v3.2.7): Enemy cards also drop on Hard+ now, with a 1% chance per kill (Legend stays at 3%), for every enemy, mini boss and boss, until you own the card.",
     "BALANCE (v3.2.7): The gear rebalance of v3.2.6 is taken back. The six +1 weapons (Death Scythe, Nebula, Badelaire, Lapiste, Dextro and Sinestro Custos) and the +1 armor and accessories have their v3.2.5 numbers again. Fuma's Throwing Star +1 / +2 is stronger than in v3.2.6, and Charlotte's +1 / +2 spells are a little weaker. The stronger +2 weapons, the Yamato, the Miser Ring +1 and the new skills stay.",
     "NOTE (v3.2.6): The new gear and skill numbers were worked out by calculation, and co-op was only checked with two players on one PC, not over a real internet connection. If something feels too strong, too weak or wrong in co-op, tell JollyOscar.",
     "FIX (v3.2.6): Sorin's stop after a run is redrawn. He plants both feet, his coat swings past once and settles, and he no longer slides backwards when he stands up.",

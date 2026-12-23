@@ -8,7 +8,7 @@ struct ImGuiIO;
 struct PPCContext;
 
 // Enemy cards (rules and numbers: cards_core.h). Any enemy with a compendium page, bosses included, can
-// drop its own card on Legend. Every client rolls for itself when the enemy dies on its machine and keeps its
+// drop its own card on Hard+ and Legend. Every client rolls for itself when the enemy dies on its machine and keeps its
 // own collection in <user_data>/mod_cards.toml. Each player only sees and gets their own cards. The card is
 // owned the moment it drops: picking it up only shows it, so ending the stage never loses it. One that nobody
 // touches flies to its player like an enemy soul, skeletons included; a dying player gets it without the flight.

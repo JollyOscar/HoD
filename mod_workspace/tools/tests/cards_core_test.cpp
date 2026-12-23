@@ -45,21 +45,26 @@ int main() {
   some.set(46).set(47).set(7).set(103).set(53);
   CHECK(LuckBonus(some) == 2 && std::fabs(MpRegenMult(some) - 1.0125) < 1e-9);
 
-  // Who can drop: Legend only, never an owned one
-  for (int tier = 0; tier < 2; ++tier) CHECK(!CanDrop({}, 7, tier));
-  CHECK(CanDrop({}, 7, 2) && CanDrop({}, 46, 2) && CanDrop({}, 103, 2));
-  CHECK(!CanDrop(some, 7, 2) && !CanDrop({}, 119, 2) && !CanDrop({}, 70000, 2));
+  // Who can drop: every card on Hard+ (1) and Legend (2), none on Normal and Hard (0), never an owned one
+  for (const Card& c : kCards) CHECK(!CanDrop({}, c.enemy_id, 0) && CanDrop({}, c.enemy_id, 1) && CanDrop({}, c.enemy_id, 2));
+  for (int tier = 1; tier <= 2; ++tier) {
+    CHECK(!CanDrop(some, 7, tier) && !CanDrop({}, 119, tier) && !CanDrop({}, 70000, tier));
+  }
 
   // Rate
-  CHECK(kDropRate == 0.03);
+  CHECK(DropRate(0) == 0.0 && DropRate(1) == 0.01 && DropRate(2) == 0.03);
   std::mt19937_64 rng{std::random_device{}()};
   constexpr int kRolls = 20000000;
-  int hits = 0, full = 0, none = 0;
-  for (int i = 0; i < kRolls; ++i) hits += Roll(rng, kDropRate) ? 1 : 0;
+  int full = 0, none = 0;
   for (int i = 0; i < 100000; ++i) full += Roll(rng, 1.0) ? 1 : 0, none += Roll(rng, 0.0) ? 1 : 0;
-  const double rate = double(hits) / kRolls;
-  std::printf("rate over %d rolls: %.4f%%\n", kRolls, rate * 100.0);
-  CHECK(std::fabs(rate - 0.03) < 5.0 * std::sqrt(0.03 * 0.97 / kRolls));
+  for (int tier = 1; tier <= 2; ++tier) {
+    const double want = DropRate(tier);
+    int hits = 0;
+    for (int i = 0; i < kRolls; ++i) hits += Roll(rng, want) ? 1 : 0;
+    const double rate = double(hits) / kRolls;
+    std::printf("tier %d rate over %d rolls: %.4f%%\n", tier, kRolls, rate * 100.0);
+    CHECK(std::fabs(rate - want) < 5.0 * std::sqrt(want * (1.0 - want) / kRolls));
+  }
   CHECK(full == 100000 && none == 0);
 
   // File
