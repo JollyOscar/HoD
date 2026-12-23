@@ -332,7 +332,6 @@ def cast_row(data: bm.Data, c: bm.Char, stage: str, play: Play, timing: dict, bo
         skills = [None]
         seen = mine.get("skills", {})
         for name, power, count, mp in lo.skills:
-            name = re.sub(r" \+\d$", "", name)  # a +1 / +2 skill casts like the original
             if mp <= 0 or seen and name not in seen or not seen and len(skills) > 6:
                 continue  # only what the recording saw hit
             if name in data.art_names:
