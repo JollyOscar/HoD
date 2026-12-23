@@ -194,7 +194,7 @@ int main() {
   CHECK(pose.t == t_before);
   pose.Play(3);  // not one of his
   CHECK(pose.id == 0);
-  for (const Anim& a : kAnims) CHECK(a.id >= 104 && a.id <= kDiveBounce && a.ticks > 0);
+  for (const Anim& a : kAnims) CHECK(a.id >= 104 && a.id < kAnimCount && a.ticks > 0);
 
   // The end of a move gives way to what he does next.
   {

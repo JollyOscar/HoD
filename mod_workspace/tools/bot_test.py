@@ -40,7 +40,7 @@ Safety:
 Script steps (TOML [[step]] tables, `do = "<action>"`), see src/testbot.cpp:
   log text | state | mark name | wait ms
   press button [ms=100 gap_ms=150 count=1]   buttons: A B X Y LB RB LT RT Back Start LS RS
-  hold button | release button | release_all           Up Down Left Right, combos "A+B"
+  hold button | release button | release_all           Up Down Left Right, combos "A+B"; Toward = to the enemy of the last warp_enemy
   stick x y [ms]                               left stick, -1..1 (y up = +1)
   press_until button state [n every_ms timeout_ms]
   wait_for state [n timeout_ms required=true not=false]   not=true waits until the state is false
@@ -3070,18 +3070,20 @@ def sorin_moves_steps(i: int, role: str, args: argparse.Namespace) -> list[dict]
 
 
 # Dive kicks (hold Down + jump, once the double jump is used), each from above the Ch1 boss, who stands still.
-# The game wants the double jump used up first. He starts high in the air, so his first A is that one.
-AIR_JUMP = [{"do": "press", "button": "A", "ms": 150}, {"do": "wait", "ms": 150}]
-KICK = [{"do": "press", "button": "Down+A", "ms": 250}]
+# The game wants the double jump used up first: jump, jump, then Down + jump with a direction. He starts beside
+# the boss, whose touch would knock him out of it.
+# Two game copies on one PC run at about a third of real time, so he holds jump long to get his full height.
+JUMPS = [{"do": "press", "button": "A", "ms": 900}, {"do": "press", "button": "Toward+A", "ms": 900}]
+KICK = [{"do": "press", "button": "Down+Toward+A", "ms": 250}]
 SORIN_DIVES = [  # label, what he holds before he is in the air, what he does there
-    ("kick", [], AIR_JUMP + KICK),
-    ("charging", [{"do": "hold", "button": "X"}, {"do": "sorin", "charge": 0.3}],
-     AIR_JUMP + KICK + [{"do": "wait", "ms": 900}, {"do": "release", "button": "X"}]),
-    ("let_go", [{"do": "hold", "button": "X"}, {"do": "sorin", "charge": 0.7}],
-     AIR_JUMP + KICK + [{"do": "release", "button": "X"}]),
-    ("dash_in", [], AIR_JUMP + KICK + [{"do": "press", "button": "B", "ms": 200}]),
-    ("dash_out", [], AIR_JUMP + [{"do": "press", "button": "B", "ms": 120}] + KICK),
-    ("miss", [], AIR_JUMP + KICK),
+    ("kick", [], JUMPS + KICK),
+    ("charging", [{"do": "hold", "button": "X"}, {"do": "wait", "ms": 2300}],  # the press is a plain swing first
+     JUMPS + KICK + [{"do": "wait", "ms": 900}, {"do": "release", "button": "X"}]),
+    ("let_go", [{"do": "hold", "button": "X"}, {"do": "wait", "ms": 2300}],
+     JUMPS + KICK + [{"do": "release", "button": "X"}]),
+    ("dash_in", [], JUMPS + KICK + [{"do": "press", "button": "B", "ms": 200}]),
+    ("dash_out", [], JUMPS + [{"do": "press", "button": "B", "ms": 120}] + KICK),
+    ("miss", [], JUMPS + [{"do": "press", "button": "Down+A", "ms": 250}]),
 ]
 
 
@@ -3100,21 +3102,22 @@ def sorin_dive_steps(i: int, role: str, args: argparse.Namespace) -> list[dict]:
     if role == "host":
         steps += [{"do": "sorin", "label": "on", "boxes": bool(args.sorin_boxes)},
                   {"do": "warp_boss", "chapter": 1}, {"do": "wait", "ms": 5000},
-                  {"do": "fight_boss", "timeout_ms": 60000}, {"do": "wait", "ms": 1500}]
+                  {"do": "fight_boss", "timeout_ms": 60000}, {"do": "wait", "ms": 1500},
+                  {"do": "press", "button": "RS", "gap_ms": 1500}]  # camera zoom, for screenshots
         for label, before, acts in SORIN_DIVES:
             steps += [{"do": "boss_hp_set", "frac": 1.0}, {"do": "enemy_hold"},
-                      {"do": "warp_enemy", "dx": -220, "dy": -20, **CH1_ROOM}, {"do": "wait", "ms": 900},
+                      {"do": "warp_enemy", "dx": -230 if label == "miss" else -150, "dy": -20, "min_x": 3110, "face": True},
+                      {"do": "wait", "ms": 900},
                       {"do": "log", "text": f"sorin dives {label}"}, {"do": "sorin", "label": "pre_" + label},
-                      {"do": "meter", "label": "pre_" + label}] + before
-            steps += [{"do": "warp_enemy", "dx": -220 if label == "miss" else 0, "dy": -170, "min_x": 3110}] + acts
+                      {"do": "meter", "label": "pre_" + label}] + before + acts
             steps += [{"do": "wait", "ms": 2500}, {"do": "meter", "label": "post_" + label},
                       {"do": "sorin", "label": "post_" + label}, {"do": "enemy_hold", "on": False}, {"do": "wait", "ms": 700}]
         # A slide into him with a draw let go after its hit: the slide may not hit again when the draw is over.
         steps += [{"do": "boss_hp_set", "frac": 1.0}, {"do": "enemy_hold"},
-                  {"do": "warp_enemy", "dx": -80, "dy": -20, **CH1_ROOM}, {"do": "wait", "ms": 900},
+                  {"do": "warp_enemy", "dx": -60, "dy": -20, **CH1_ROOM}, {"do": "wait", "ms": 900},
                   {"do": "hold", "button": "Down"}, {"do": "hold", "button": "X"}, {"do": "sorin", "charge": 0.8},
                   {"do": "log", "text": "sorin dives slide"}, {"do": "press", "button": "A", "ms": 200},
-                  {"do": "wait", "ms": 150}, {"do": "release", "button": "X"}, {"do": "wait", "ms": 1500}, {"do": "release", "button": "Down"},
+                  {"do": "wait", "ms": 300}, {"do": "release", "button": "X"}, {"do": "wait", "ms": 1500}, {"do": "release", "button": "Down"},
                   {"do": "log", "text": "sorin dives over"}, {"do": "enemy_hold", "on": False}]
     return steps + [{"do": "sync", "name": "end", "timeout_ms": 240000}, {"do": "state"}]
 
@@ -3138,10 +3141,10 @@ def sorin_dive_check(logs: dict[str, str], args: argparse.Namespace) -> list[tup
     lines = dict(SORIN_LINE.findall(logs[host]))
     n = re.search(r"draws (\d+) perfect (\d+)", lines.get("post_let_go", ""))
     out.append((bool(n) and sum(map(int, n.groups())) == 1, f"{host}: let_go: the draw comes out once, after the kick"))
-    hits = re.findall(r"sorin landed \d+ pose (\d+) game (\d+)", parts.get("slide", ""))
-    slides = sum(1 for pose, game in hits if pose == "0" and game in ("22", "23"))
-    out.append((slides == 1 and any(pose == "114" for pose, _ in hits),
-                f"{host}: slide: it hits once ({slides}), and the draw in it hits too (pose, game: {hits})"))
+    hits = re.findall(r"sorin landed \d+ pose (\d+) game (\d+) boxes (\d+)", parts.get("slide", ""))
+    slides = sum(1 for _, game, boxes in hits if boxes == "0" and game in ("22", "23"))  # no box of his draw: the slide's own
+    out.append((slides == 1 and any(pose == "114" and boxes != "0" for pose, _, boxes in hits),
+                f"{host}: slide: it hits once ({slides}), and the draw in it hits too (pose, game, boxes: {hits})"))
     want = [d[0] for d in SORIN_DIVE.findall(logs[host])]
     for name, text in list(logs.items())[1:]:
         got = [d[0] for d in SORIN_DIVE.findall(text)]

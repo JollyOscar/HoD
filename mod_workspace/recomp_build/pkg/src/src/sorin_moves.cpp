@@ -292,13 +292,13 @@ bool IsSorin(uint32_t player) {
 }
 
 // Does his sprite file hold his own animations? (Not in the test bed's stand-in.)
-bool HasOwnAnims(uint32_t player, int count = kAnimCount) {
+bool HasOwnAnims(uint32_t player) {
   if (U32(player + kIdOff) != kSorinId) return false;
   const uint32_t opd = U32(player + kOpdOff);
   if (!Ok(opd) || opd == U32(player + kSkeletonOpdOff)) return false;
   const uint32_t data = U32(opd + kOpdData);
   const uint32_t counts = Ok(data) ? U32(data + kOpdDataCounts) : 0u;
-  return Ok(counts) && rex::memory::load_and_swap<uint16_t>(At(counts)) >= count;
+  return Ok(counts) && rex::memory::load_and_swap<uint16_t>(At(counts)) >= kAnimCount;
 }
 
 uint16_t U16(uint32_t a) { return rex::memory::load_and_swap<uint16_t>(At(a)); }
@@ -364,23 +364,19 @@ void BackToGame(uint32_t player) {
   PutF32(opd + kOpdSeconds, static_cast<float>(at) / 59.94f);
 }
 
-void StepPose(uint32_t player, uint32_t dll, float dt) {
+// True = his dive kick just hit something and he bounces off it.
+bool StepPose(uint32_t player, uint32_t dll, float dt) {
   PoseSlot* slot = SlotOf(player);
-  if (!slot) return;
+  if (!slot) return false;
   Pose* p = &slot->pose;
   const int game_anim = static_cast<int>(slot->game_anim);
   const uint32_t state = U32(dll + kStateOff), old_state = std::exchange(slot->state, state);
   const bool swings = IsSwing(game_anim), starts = swings && slot->swing_age < 0.0f;
   slot->swing_age = !swings ? -1.0f : starts ? 0.0f : slot->swing_age + dt;
-  // His dive kick hit: he flips off it. Not while he sheathes: the glint at the sheath must stay readable.
-  if (p->id == 0 && old_state == kStateDive && state == kStateJump && !(IsLocal(player) && L.draw.charging) &&
-      HasOwnAnims(player, kDiveBounce + 1)) {
-    p->Play(kDiveBounce);
-    return;
-  }
+  const bool bounced = old_state == kStateDive && state == kStateJump;
   if (p->id == 0) {
     slot->cut_in = false;
-    return;
+    return bounced;
   }
   if (U32(player + kFrozenOff) == 0u) slot->under.Step(dt);
   if (p->t == 0.0f) {
@@ -409,6 +405,7 @@ void StepPose(uint32_t player, uint32_t dll, float dt) {
     }
   }
   if (p->id == 0) BackToGame(player);
+  return bounced;
 }
 
 // Runs guest functions with the caller's registers put back afterwards.
@@ -774,6 +771,7 @@ void PlayRemoteSounds(PPCContext& ctx, uint8_t* base) {
       }
       if (who) PlayPose(who, f.pose);
     }
+    if (f.kind == Fx::kFlip) continue;
     if (f.kind == Fx::kPerfect) PlayPerfect(ctx, base, who ? who : 1u, f.x0, f.y0);
     PlayMove(ctx, base, f.kind, who ? who : 1u, (f.x0 + f.x1) * 0.5f, (f.y0 + f.y1) * 0.5f, f.delay);
     if (f.kind == Fx::kDraw && who) {
@@ -956,7 +954,11 @@ void AfterPlayerStep(PPCContext& ctx, uint8_t* base, uint32_t player, uint32_t d
   L.x = cx;
   L.y = cy;
   L.dt = dt;
-  StepPose(player, dll, dt);
+  // His dive kick hit: he flips off it. Not while he sheathes: the glint at the sheath must stay readable.
+  if (StepPose(player, dll, dt) && !L.draw.charging && HasOwnAnims(player)) {
+    PlayPose(player, kDiveBounce);
+    Send(Fx::kFlip, cx, cy, cx, cy, dir, 0, kDiveBounce);
+  }
   TraceDive(base, player, dll, dt);
   const uint32_t state = U32(dll + kStateOff);
   const PoseSlot* shown = SlotOf(player);
@@ -1444,7 +1446,7 @@ void OnNetPacket(uint32_t from_vip, const uint8_t* data, size_t len) {
   f.other = true;
   if (f.kind == Fx::kShot) f.delay = kTune.blade_shot_gap * static_cast<float>(PackedExtra(p.flags));
   f.seed = p.seq * 977u;
-  s.fx.push_back(f);
+  if (f.kind != Fx::kFlip) s.fx.push_back(f);
   if (f.kind != Fx::kHit) s.remote_sounds.push_back(f);  // the game plays its own hit sound
   if (harmony::testbot::Active()) REXLOG_INFO("[test] sorin effect {} received, look {}", p.kind, f.sword);
 }

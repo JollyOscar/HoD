@@ -486,8 +486,8 @@ struct Anim {
   int next = 0;       // plays after it while he stands still (0 = none)
   int free = 0;       // from this tick on, walking off, jumping, crouching or landing ends it
 };
-inline constexpr int kAnimCount = 135;       // his sprite file has at least these
-inline constexpr int kDiveBounce = 135;      // newer files: a back flip off what his dive kick hit
+inline constexpr int kAnimCount = 136;
+inline constexpr int kDiveBounce = 135;  // a back flip off what his dive kick hit
 inline constexpr int kTauntAnim = 124;       // he looks bored while his ghost dances
 inline constexpr int kGameTaunt = 25;        // the game's own taunt: it plays this while Up is held
 inline constexpr float kTauntWait = 0.35f;  // seconds of holding Up; Up + Y and Up + B are quicker
