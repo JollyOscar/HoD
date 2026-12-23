@@ -1,11 +1,26 @@
 # Patch Notes: Castlevania HoD Expansion Mod
 
-Latest: **v3.2.3**. Newest release first. Every note is the text published with that release on GitHub.
+Latest: **v3.2.4**. Newest release first. Every note is the text published with that release on GitHub.
 
 **Updating:** open `launch_modded.bat` as usual; it updates before the game starts. Everyone in a co-op room needs
 the same version: different versions can't join each other.
 
 New install: download [HoD_ModPack.zip](https://github.com/JollyOscar/HoD/releases/latest/download/HoD_ModPack.zip), extract it and run `install_mod.bat`.
+
+## v3.2.4 (2026-12-23)
+
+- NOTE (v3.2.4): Sorin's new moves and damage and the card auras were tested with two players on one PC, not over a real internet connection yet. If anything looks or feels wrong in co-op, tell JollyOscar.
+- **Change:** Sorin's balance. Timing matters more: a perfect draw hits twice as hard as a late one, and his orbiting blades, distant cut, focus and awakened bonuses are weaker. The swords you find on Normal and Hard are stronger (Valcrest Unbowed: ATK 54 to 73), the +1 swords a little too, and the +2 swords weaker. His draws are weaker with the Yamato and with swords he borrows from Soma and Alucard. Before, on Legend he did about twice the damage of anyone else.
+- **Change:** Enemy cards drop more often: 3% per kill instead of 1%, for every card, bosses included. Still on Legend only, and only until you own the card.
+- **New:** Collect all 92 enemy cards and you get an aura around your character. There are 24 to choose from in F6 > Character > Aura, each with colors you can change at any time, a rainbow option and a live preview you can try before you have all the cards. Teammates see your aura during a stage, and you can hide theirs on your screen in the same tab.
+- **Fix:** Sorin's dive kick works at all times. It is the same one Soma and Alucard have: jump, double jump, then hold Down and press jump again, with a direction to go diagonally; hit something and you bounce off it. Before, sheathing his sword on the way down hid the kick, so it went straight through enemies, and a dash in the middle could leave him hanging in the air.
+- **New:** Sorin can draw off a dive kick: keep attack held while you kick, and when you bounce off an enemy his blade glints again. Let go right then for a perfect draw. If you let go during the kick, the draw comes out at the bounce or the landing.
+- **New:** Sorin's moves flow better. Once a cut has landed, running, jumping, crouching or attacking ends the rest of the pose, so he no longer glides along in it and normal swings right after a dash or a distant cut are seen and hit. Y and B pressed a moment too early still count, and if you keep attack held through a dash he starts sheathing as soon as it ends. Sheathing no longer switches off the hit of his slide. Damage is unchanged.
+- **New:** Sorin has new pictures for his slide and his dive kick: he slides low with one leg out, falls foot first with his coat flying, lands on one knee, and flips backwards off whatever the kick hits. Friends see it too.
+- **New:** Sorin has new pictures for running, turning, jumping, landing, his backdash and being hit, for his stances while he sheathes his sword, and a pose of his own for the dual crush. One picture now runs into the next more smoothly.
+- **Fix:** The MVP card and the stage log count Sorin's damage taken, which was always 0. With a dual crush both players now get their half of the damage; before, only the one who started it did, with every character.
+
+Sync hash `8B203B579785` · [Release page](https://github.com/JollyOscar/HoD/releases/tag/v3.2.4)
 
 ## v3.2.3 (2026-12-23)
 
