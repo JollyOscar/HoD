@@ -1122,6 +1122,91 @@ def hard_plus_check(logs: dict[str, str], args: argparse.Namespace) -> list[tupl
     return results
 
 
+# Difficulty on the game's own chapter select: Normal, Hard, Hard+, Legend with LB / RB. Single Player's page:
+# Change Characters / Select a Chapter / Main Menu / Shop / Start the Game; back from a page the cursor stays put.
+OPEN_CHAPTERS = [
+    {"do": "press", "button": "Down", "gap_ms": 700},                # Change Characters -> Select a Chapter
+    {"do": "press", "button": "A", "gap_ms": 3500},
+]
+MENU_TIER = re.compile(r"\[test\] menu tier: ([\w ]+) shows '([^']*)'")
+TIER_SET = re.compile(r"\[mod\] Active Hard tier set to (\S+)")
+
+
+def menu_tiers_steps(i: int, role: str, args: argparse.Namespace) -> list[dict]:
+    """Solo: up to Legend and out with B (nothing may change), then LB down from Normal to Legend, Hard+ and
+    back up to Legend, A, and the stage started from the menu."""
+    rb = {"do": "press", "button": "RB", "gap_ms": 1200}
+    lb = {"do": "press", "button": "LB", "gap_ms": 1200}
+    return BOOT + [
+        {"do": "press", "button": "A", "gap_ms": 3500},                  # Single Player
+        {"do": "wait_for", "state": "solo_prep", "timeout_ms": 20000},
+        *OPEN_CHAPTERS, {"do": "log", "text": "menu_tiers up"}, rb, rb, rb,
+        {"do": "press", "button": "B", "gap_ms": 3500},
+        {"do": "log", "text": "menu_tiers left with B"},
+        OPEN_CHAPTERS[-1], {"do": "log", "text": "menu_tiers down"}, lb, lb, rb,
+        {"do": "press", "button": "A", "gap_ms": 3500},
+        {"do": "log", "text": "menu_tiers picked"},
+        {"do": "press", "button": "Up", "count": 2, "gap_ms": 700},      # Select a Chapter -> Start the Game
+        {"do": "press", "button": "A", "gap_ms": 3000},
+        {"do": "wait_for", "state": "in_stage", "timeout_ms": 120000},
+        {"do": "wait", "ms": 4000}, {"do": "state"}]
+
+
+def menu_tiers_check(logs: dict[str, str], args: argparse.Namespace) -> list[tuple[bool, str]]:
+    results = []
+    for name, text in logs.items():
+        up, _, rest = text.partition("menu_tiers up")[2].partition("menu_tiers left with B")
+        down, _, picked = rest.partition("menu_tiers down")[2].partition("menu_tiers picked")
+        for what, part, want in (("RB", up, ["Hard", "Hard+", "Legend"]), ("LB, LB, RB", down, ["Legend", "Hard+", "Legend"])):
+            got = [w for where, w in MENU_TIER.findall(part) if where == "chapter select"]
+            results.append((got == want, f"{name}: {what} on chapter select: {got}; want {want}"))
+        results.append((not TIER_SET.findall(up + rest.partition("menu_tiers down")[0]),
+                        f"{name}: leaving with B saves no difficulty"))
+        saved = TIER_SET.findall(down + picked)
+        results.append((saved == ["Legend"], f"{name}: difficulty saved with A: {saved}; want Legend once"))
+        prep = [w for where, w in MENU_TIER.findall(down + picked) if where == "solo prep"]
+        results.append((prep[-1:] == ["Legend"], f"{name}: solo preparation shows {prep[-1:]}; want Legend"))
+        results += legend_stage(name, text, "solo")
+    return results
+
+
+def legend_stage(name: str, text: str, mode: str) -> list[tuple[bool, str]]:
+    red, stages = REDIRECT.findall(text), STAGE_LINE.findall(text)
+    card = [w for where, w in MENU_TIER.findall(text) if where == "title card"]
+    return [(any(t == "Legend" and f.endswith("_set_legend.dat") for _, t, f in red),
+             f"{name}: stage file {red[-1][1:] if red else 'not redirected'}; want Legend"),
+            (bool(stages) and stages[-1][1:] == ("Hard", mode), f"{name}: stage {stages[-1:]}; want Hard ({mode})"),
+            (card[-1:] == ["Legend"], f"{name}: chapter title card shows {card[-1:]}; want Legend")]
+
+
+def menu_tiers_coop_steps(i: int, role: str, args: argparse.Namespace) -> list[dict]:
+    """The host picks Legend on chapter select from the lobby and starts from the menu; the guest's lobby and
+    stage must follow."""
+    steps = into_room(role, args.bots)
+    if role == "host":
+        steps += [{"do": "press", "button": "A", "gap_ms": 1000},        # Preparations
+                  *OPEN_CHAPTERS, {"do": "press", "button": "RB", "count": 3, "gap_ms": 1200},
+                  {"do": "press", "button": "A", "gap_ms": 4000},
+                  {"do": "sync", "name": "picked"},
+                  {"do": "wait", "ms": 8000},                            # the guest hears of the difficulty
+                  {"do": "press", "button": "B", "gap_ms": 1000}]        # out of Preparations
+        steps += HOST_READY_START
+    else:
+        steps += [{"do": "sync", "name": "picked", "timeout_ms": 90000}]
+    steps += [{"do": "wait_for", "state": "in_stage", "timeout_ms": 180000}, {"do": "wait", "ms": 4000},
+              {"do": "state"}, {"do": "sync", "name": "end", "timeout_ms": 60000}]
+    return steps
+
+
+def menu_tiers_coop_check(logs: dict[str, str], args: argparse.Namespace) -> list[tuple[bool, str]]:
+    results = []
+    for name, text in logs.items():
+        prep = [w for where, w in MENU_TIER.findall(text) if where in ("host prep", "guest prep")]
+        results.append((prep[-1:] == ["Legend"], f"{name}: lobby shows {prep[-1:]}; want Legend"))
+        results += legend_stage(name, text, "co-op")
+    return results
+
+
 # Co-op chest colour rules (the game's, kept by the mod on every difficulty): every blue chest
 # is a Water of Life chest; brown chests stay vanilla: their stage-file list (Ch1/Ch2: 25% gold)
 # plus the pool the game adds for the opener's character (foods and starter armour).
@@ -5693,6 +5778,16 @@ SCENARIOS = {
         "stage_flow", "host restarts Ch1 mid-stage, then returns everyone to the lobby; checks every "
                       "bot follows both and the room stays intact",
         2, stage_flow_steps, stage_flow_check,
+        mod_settings={"god_mode": True, "selected_tier": 0, "free_play_unlock_all": True}),
+    "menu_tiers": Scenario(
+        "menu_tiers", "1 bot, solo: LB / RB on the game's chapter select go through Normal, Hard, Hard+ and Legend; B saves "
+                      "nothing, A does, and Legend starts from the menu",
+        1, menu_tiers_steps, menu_tiers_check, timeout_s=400,
+        mod_settings={"god_mode": True, "selected_tier": 0, "free_play_unlock_all": True}),
+    "menu_tiers_coop": Scenario(
+        "menu_tiers_coop", "the host picks Legend on chapter select from the lobby; the guest's lobby, title card and "
+                           "stage follow",
+        2, menu_tiers_coop_steps, menu_tiers_coop_check,
         mod_settings={"god_mode": True, "selected_tier": 0, "free_play_unlock_all": True}),
     "hard_plus": Scenario(
         "hard_plus", "only the host picks Hard+ (--tier 2: Legend) and starts Ch1 Hard; checks every "

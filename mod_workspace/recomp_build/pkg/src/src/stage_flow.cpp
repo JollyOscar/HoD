@@ -27,6 +27,7 @@
 #include <rex/ui/imgui_dialog.h>
 #include <rex/ui/windowed_app_context.h>
 
+#include "menu_tiers.h"
 #include "mod_extras.h"
 #include "mod_tiers.h"
 #include "netplay/online.h"
@@ -1680,6 +1681,7 @@ REX_HOOK_RAW(sub_824077B8) {
     return;
   }
   harmony::extras::OnSellMenuTick(ctx, base, 12);
+  if (ReadGuestU8(base, lobby + 110u) == 0u) harmony::menu_tiers::OnPrepTick(ctx, base, lobby, 12);
 
   const auto now = Clock::now();
   const uint8_t exiting = ReadGuestU8(base, lobby + 110u);
@@ -2016,6 +2018,7 @@ REX_HOOK_RAW(sub_8243CE40) {
     return;
   }
   harmony::extras::OnSellMenuTick(ctx, base, 40);
+  if (ReadGuestU8(base, prep + 86u) == 0u) harmony::menu_tiers::OnPrepTick(ctx, base, prep, 40);
 
   const auto now = Clock::now();
   const uint8_t exiting = ReadGuestU8(base, prep + 86u);

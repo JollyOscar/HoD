@@ -28,6 +28,7 @@ set(HARMONYRECOMP_SOURCES
     src/jukebox.cpp
     src/mod_tiers.cpp
     src/stage_flow.cpp
+    src/menu_tiers.cpp
     src/boss_hud.cpp
     src/level_up.cpp
     src/game_dialog_nav.cpp

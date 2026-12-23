@@ -95,6 +95,9 @@ PowerShell session. First full build (extract, codegen, compile; 10-30 min, ~10 
 ### C++ mod files (`recomp_build/pkg/src/src/`)
 - `mod_tiers.{h,cpp}` — 4-tier difficulty (redirects `*_set_hard.dat` → `_hardplus` / `_legend`), unlocks in `user_data/mod_progress.toml`,
   all host-synced QoL sliders (`ModSettings`), lobby property `'TIER'` wire payload (v8), Expansion tab, tier HUD, patch-notes card (F9).
+- `menu_tiers.{h,cpp}` + `menu_tiers_core.h` — Hard+ / Legend in the game's own menus: LB / RB on chapter select (page 32, `sub_82414908`) goes through all
+  four, the preparation screens (solo 40, host 12, guest 13) and the title card show the tier. The game's own value stays 0 / 1: never give it 2 or 3.
+  The tier is saved on A; guests and Survival keep the game's switch. Offline test `tools/tests/menu_tiers_core_test.cpp`; bot scenarios `menu_tiers`, `menu_tiers_coop`.
 - `mod_extras.{h,cpp}` — v3: Loot viewer + loot feed, Loadout presets, Color palettes (.COL patch in `NtReadFile`), Skeleton revive,
   Boss Rush / boss warp (F3), loot feed player switch (F1), lobby Party Loot panel, Loot History. P2P sideband UDP port **47662**.
   F6 > Loot has two sub-tabs: Drop Tables & Feed, and Boss Rush (`DrawBossRushLootLocked`: Boss Rush exclusives only).

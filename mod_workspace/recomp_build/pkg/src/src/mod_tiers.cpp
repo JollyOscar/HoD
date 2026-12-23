@@ -439,7 +439,7 @@ void ScanSaveBufferLocked(State& s, const uint8_t* buf, size_t size, bool post_u
     REXLOG_INFO("[mod] Chapter 6 Hard clear detected in savedata.dat -> Hard+ unlocked!");
     if (post_unlock_toast) {
       harmony::notice::Post(
-          "Hard+ Difficulty Unlocked! Open F6 > Expansion to select Hard+.", 8.0);
+          "Hard+ Difficulty Unlocked! Pick it with LB / RB on chapter select, or in F6 > Expansion.", 8.0);
     }
   }
 }
@@ -723,7 +723,7 @@ void HandleSaveWritten(const uint8_t* buf, uint32_t length) {
     const bool had_hard_ch6 = S().hard_ch6_cleared;
     ScanSaveBufferLocked(S(), buf, length, /*post_unlock_toast=*/false);
     if (!had_hard_ch6 && S().hard_ch6_cleared) {
-      toast_msg = "Hard+ Difficulty Unlocked! Open F6 > Expansion to select Hard+.";
+      toast_msg = "Hard+ Difficulty Unlocked! Pick it with LB / RB on chapter select, or in F6 > Expansion.";
     }
 
     // 2. Check if we just finished an active Hard / Hard+ / Legend chapter with CLEAR status!
@@ -743,7 +743,7 @@ void HandleSaveWritten(const uint8_t* buf, uint32_t length) {
 
           if (tier == HardTier::kHard && ch == 6 && !S().hard_ch6_cleared) {
             S().hard_ch6_cleared = true;
-            toast_msg = "Hard+ Difficulty Unlocked! Open F6 > Expansion to select Hard+.";
+            toast_msg = "Hard+ Difficulty Unlocked! Pick it with LB / RB on chapter select, or in F6 > Expansion.";
           } else if (tier == HardTier::kHardPlus) {
             S().hardplus_mask |= bit;
             const bool had_legend = S().hardplus_ch6_cleared || S().hardplus_ch11_cleared;
@@ -751,7 +751,7 @@ void HandleSaveWritten(const uint8_t* buf, uint32_t length) {
             if (ch == 11) S().hardplus_ch11_cleared = true;
             if (!had_legend && (S().hardplus_ch6_cleared || S().hardplus_ch11_cleared)) {
               toast_msg =
-                  "LEGEND Difficulty Unlocked! Open F6 > Expansion to enter Legend Mode.";
+                  "LEGEND Difficulty Unlocked! Pick it with LB / RB on chapter select, or in F6 > Expansion.";
             } else {
               toast_msg = "Hard+ Chapter " + std::to_string(ch) + " Cleared!";
             }
