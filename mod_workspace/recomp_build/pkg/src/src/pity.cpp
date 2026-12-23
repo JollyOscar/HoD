@@ -26,7 +26,7 @@
 namespace harmony::pity {
 namespace {
 
-constexpr int kChars = 12;  // index 0 = unknown character, 1..11
+constexpr int kChars = 13;  // index 0 = unknown character, 1..12
 
 struct State {
   std::mutex mutex;
@@ -71,6 +71,8 @@ void Init(const std::filesystem::path& user_data_root) {
       for (size_t i = 0; i < arr->size() && i < static_cast<size_t>(kChars); ++i) {
         s.dry[i] = std::clamp<int>(static_cast<int>((*arr)[i].value_or(int64_t{0})), 0, 100000);
       }
+      // Up to v3.2.4 Sorin (12) counted on character 11's streak: both go on from it.
+      if (arr->size() == 12) s.dry[12] = s.dry[11];
     }
     s.conversions = static_cast<int>(tbl["conversions"].value_or(int64_t{0}));
   } catch (...) {

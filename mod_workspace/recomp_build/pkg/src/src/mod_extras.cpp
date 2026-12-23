@@ -1747,23 +1747,17 @@ bool SamePaletteLook(const PaletteSpec& a, const PaletteSpec& b) {
 
 void SaveSavedPalettesLocked(const ExtrasState& s) {
   if (s.saved_palettes_path.empty()) return;
-  std::error_code ec;
-  std::filesystem::create_directories(s.saved_palettes_path.parent_path(), ec);
-  auto tmp = s.saved_palettes_path;
-  tmp += ".tmp";
-  {
-    std::ofstream out(tmp, std::ios::trunc);
-    if (!out) return;
-    out << "# Castlevania: Harmony of Despair - palettes saved in F6 > Color Palettes\n";
-    for (const auto& sp : s.saved_palettes) {
-      out << "\n[[palette]]\n";
-      out << "char = " << sp.char_id << "\n";
-      out << "name = \"" << EscapeTomlStr(sp.name) << "\"\n";
-      WritePaletteSpecToml(out, sp.spec);
-    }
+  std::ostringstream out;
+  out << "# Castlevania: Harmony of Despair - palettes saved in F6 > Color Palettes\n";
+  for (const auto& sp : s.saved_palettes) {
+    out << "\n[[palette]]\n";
+    out << "char = " << sp.char_id << "\n";
+    out << "name = \"" << EscapeTomlStr(sp.name) << "\"\n";
+    WritePaletteSpecToml(out, sp.spec);
   }
-  std::filesystem::rename(tmp, s.saved_palettes_path, ec);
-  if (ec) REXLOG_WARN("[extras] couldn't save {}: {}", PathToUtf8Safe(s.saved_palettes_path), ec.message());
+  if (!harmony::safe_file::Write(s.saved_palettes_path, out.str())) {
+    REXLOG_WARN("[extras] couldn't save {}", PathToUtf8Safe(s.saved_palettes_path));
+  }
 }
 
 void LoadSavedPalettesLocked(ExtrasState& s) {
@@ -2174,10 +2168,11 @@ static void ChimeForDrop(uint32_t global_item_id, const char* whose) {
   harmony::card_sound::PlaySixStar();
 }
 
-// The sender hosts the room we are a guest in (0 = its address isn't known: any player of the session).
+// The sender hosts the room we are a guest in. 0 = the host's online address isn't known (it was only
+// found over the LAN): any sender counts then, rather than ignoring our own host.
 static bool FromOurHost(uint32_t from_vip) {
   if (harmony::netplay::sessions::IsHosting()) return false;
-  const uint32_t host = harmony::netplay::sessions::JoinedHostIp();
+  const uint32_t host = harmony::netplay::sessions::JoinedHostOnlineIp();
   if (host == 0u || from_vip == host) return true;
   static std::atomic<int> ignored{0};
   if (ignored.fetch_add(1) < 5) {
