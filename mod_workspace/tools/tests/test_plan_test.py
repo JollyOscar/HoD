@@ -112,5 +112,10 @@ with tempfile.TemporaryDirectory() as tmp:
     code = B.report(pair, [bot], {"bot1": "timed out"}, one, {"a": "ka", "b": "kb"})
     check(code == 1 and "ka" in B.ledger() and "kb" not in B.ledger(), "only the part that passed is remembered")
 
+# ---- silent unless asked otherwise; every sound engine of the mod can be silenced
+check(one.sound == "mute", "bots are silent by default")
+for f in (REPO / T.SRC).glob("*.cpp"):
+    check("ma_engine_init(" not in f.read_text(encoding="utf-8", errors="replace"), f"{f.name}: use test_audio::InitEngine")
+
 print("all checks passed" if not fails else f"{fails} check(s) failed")
 sys.exit(1 if fails else 0)

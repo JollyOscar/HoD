@@ -51,7 +51,7 @@ RULES = [
     Rule("card_aura.*", ("aura",)),
     Rule("cards.*", ("aura_unlock",), note="needs a HRMOD_TEST_CARD_RATE=1 test build for the card win"),
     Rule("card_icons.* card_icon_art.h card_art.h", look="Monster Compendium (one screenshot)"),
-    Rule("card_sound.*", look="listen once"),
+    Rule("card_sound.*", look="listen once (--sound record)"),
     Rule("crush_scale.cpp crush_scale.h", ("dual_crush --difficulty legend",)),
     Rule("custom_gear_gfx.cpp custom_gear_moves.cpp", ("custom_gear --weapons IDS", "custom_gear_coop"),
          note="IDS = only the weapons whose code changed"),
@@ -75,7 +75,7 @@ RULES = [
     Rule("sorin_crush.cpp sorin_crush.h", ("sorin_crush",)),
     Rule("sorin_gear.cpp", ("sorin_gear",)),
     Rule("sorin_slot.*", ("sorin",)),
-    Rule("sorin_sound.* game_voice.* weapon_sound.*", look="listen once, solo"),
+    Rule("sorin_sound.* game_voice.* weapon_sound.*", look="listen once, solo (--sound record)"),
     Rule("yamato_wave.* weapon_special.*", ("sorin_yamato",)),
     Rule("teammates.*", ("teammates",)),
     Rule("stage_flow.*", ("stage_flow", "boss_rush")),
@@ -86,8 +86,8 @@ RULES = [
     Rule("ui_layout.* graphics_menu.* settings_tabs.h notice.* controls_menu.cpp online_menu.cpp",
          look="the changed panel (`bot_test.py menu --keep-open`, one screenshot)"),
     Rule("game_dialog_nav.*", look="Exit Game box with keyboard and pad"),
-    Rule("safe_file.h sorin_text.h *_core.h", note="its offline test is the whole check"),
-    Rule("testbot.* balance_probe.*", note="test driver only: rerun the one scenario that uses what changed"),
+    Rule("safe_file.h test_audio.h sorin_text.h *_core.h", note="its offline test is the whole check"),
+    Rule("testbot.* balance_probe.* test_audio.cpp", note="test driver only: rerun the one scenario that uses what changed"),
     Rule("update_check.* crash_log.* main.cpp harmonyrecomp_app.h controller_remap.* saves.* dlc.*",
          note="smoke_test.ps1 (starts, loads, no error in the log)"),
     Rule("framerate_fixes.cpp game_fixes.* widescreen.cpp", look="the place the fix is for, solo"),
@@ -296,7 +296,7 @@ def run_offline(names: list[str]) -> int:
         for name in names:
             exe = Path(tmp) / (Path(name).stem + (".exe" if os.name == "nt" else ""))
             build = subprocess.run([os.environ.get("CXX", "clang++" if os.name == "nt" else "g++"), "-std=c++20", "-O1",
-                                    "-I", str(REPO / SRC), str(REPO / TESTS / name), "-o", str(exe)],
+                                    "-I", str(REPO / SRC), str(REPO / TESTS / name), "-o", str(exe), *([] if os.name == "nt" else ["-lpthread", "-ldl", "-lm"])],
                                    capture_output=True, text=True)
             res = subprocess.run([str(exe)], capture_output=True, text=True, cwd=REPO) if build.returncode == 0 else build
             print(f"  {'PASS' if res.returncode == 0 else 'FAIL'}  {name}")

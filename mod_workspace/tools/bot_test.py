@@ -13,6 +13,8 @@ Before a run: `python mod_workspace/tools/test_plan.py` says which checks a chan
     Names in one run need the same number of bots and settings that don't contradict each other.
   * A check that passed is remembered (exe + data + steps + settings): asking for it again on the same build
     skips it (--again runs it anyway). After a failure the same command only repeats what hasn't passed.
+  * Bots are silent: neither their own sound nor the mod's reaches the speakers, and Windows' volume stays as it is.
+    `--sound record` keeps them silent and writes what each one would have played to <bot folder>/sound.wav.
   * Menus go as fast as the game answers. If the bots get lost there, the run starts over once at the old
     slow pace by itself (--safe-menus: slow from the start).
 
@@ -131,6 +133,7 @@ sys.path.insert(0, str(WORKSPACE))
 
 DRIVER_MARKER = b"test driver active"
 LOOPBACK_MARKER = b"network sockets bind to loopback only"  # no Windows Firewall prompts
+MUTE_MARKER = b"HRMOD_TEST_AUDIO"  # the mod's own clips and music can be silenced (src/test_audio.h)
 SERVER_PORT = 47670          # private local online server (the public one uses 47660)
 LOBBY_PORT_BASE = 47700      # bot i uses LOBBY_PORT_BASE + 2*i as netplay_port
 # Rooms pick a free block: server ROOM_PORT_FIRST + k*ROOM_PORT_STEP, lobby ports +30.. after it.
@@ -6178,6 +6181,9 @@ def run(args: argparse.Namespace) -> int:
     if LOOPBACK_MARKER not in exe.read_bytes():
         print("  note: this exe binds the bots' sockets on all interfaces, so Windows Firewall asks "
               "(UAC) once per new bot folder. Rebuild from current main to bind loopback only.")
+    if args.sound != "play" and MUTE_MARKER not in exe.read_bytes():
+        raise SystemExit(f"[ERROR] {exe} can't silence the mod's own sounds, and tests must not be heard. Build it from "
+                         "current main (tools/re/build_exe.ps1); --sound play only if the user wants to hear it.")
     keys: dict[str, str] = {}
     data = data_stamp() if args.scenario != "menu" else None
     if data:
@@ -6302,14 +6308,20 @@ def run_admitted(args: argparse.Namespace, scens: list[Scenario], n: int, exe: P
                 "HRMOD_TEST_BOTS": str(n),
                 "HRMOD_TEST_SYNC_DIR": str(sync_dir),
                 "HRMOD_TEST_FORCE_RELAY": "1" if args.delay_ms > 0 else "0",
+                "HRMOD_TEST_AUDIO": args.sound,
+                "HRMOD_TEST_AUDIO_DIR": str(b.dir / "sound"),
             })
+            if (b.dir / "sound").is_dir():
+                shutil.rmtree(must_be_bot_path(b.dir / "sound"))
+            (b.dir / "sound").mkdir()
             si = subprocess.STARTUPINFO()
             si.dwFlags |= subprocess.STARTF_USESHOWWINDOW
             si.wShowWindow = SW_SHOWNOACTIVATE
             cmd = [str(b.game / "harmonyrecomp.exe"),
                    f"--game_data_root={SANDBOX / 'game' / 'assets'}",
                    f"--user_data_root={b.user_data}",
-                   f"--log_file={b.log}", "--log_level=info"]
+                   f"--log_file={b.log}", "--log_level=info",
+                   f"--audio_mute={'false' if args.sound == 'play' else 'true'}"]
             p = subprocess.Popen(cmd, cwd=str(b.game), env=env, startupinfo=si)
             procs[b.name] = p
             entries.append({"kind": "game", "pid": p.pid, "bot": b.name})
@@ -6330,6 +6342,9 @@ def run_admitted(args: argparse.Namespace, scens: list[Scenario], n: int, exe: P
                 subprocess.run(["taskkill", "/PID", str(server.pid), "/T", "/F"],
                                capture_output=True)
             (BOTS / "running.json").unlink(missing_ok=True)
+    if args.sound == "record" and not args.keep_open:
+        for b in bots:
+            print("  sound: " + mix_sound(b))
     lost = args.scenario != "menu" and lost_in_menus({b.name: b.whole_log() for b in bots})
     return report(scens, bots, status, args, keys), lost
 
@@ -6438,6 +6453,41 @@ def write_report(scen: Scenario, bots: list[Bot], args, checks: list[tuple[bool,
     return 0 if passed else 1
 
 
+def mix_sound(bot: Bot) -> str:
+    """Lays the game's sound and the mod's (one file per sound engine) over each other: <bot>/sound.wav."""
+    files = [f for f in sorted((bot.dir / "sound").glob("*.wav")) if f.with_name(f.name + ".start").exists()]
+    try:
+        import wave
+
+        import numpy as np
+    except ImportError:
+        return f"{bot.name}: recorded in {bot.dir / 'sound'} (one file per source; numpy would mix them)"
+    tracks = []
+    for f in files:
+        rate = int.from_bytes(f.read_bytes()[24:28], "little")
+        pcm = np.fromfile(f, dtype="<f4", offset=44)
+        pcm = pcm[:len(pcm) // 2 * 2].reshape(-1, 2)
+        if len(pcm) and np.abs(pcm).max() > 0:
+            if rate != 48000:
+                at = np.arange(int(len(pcm) * 48000 / rate)) * rate / 48000
+                pcm = np.stack([np.interp(at, np.arange(len(pcm)), pcm[:, c]) for c in (0, 1)], axis=1)
+            tracks.append((int(f.with_name(f.name + ".start").read_text()), pcm))
+    if not tracks:
+        return f"{bot.name}: nothing but silence was played"
+    first = min(t for t, _ in tracks)
+    offsets = [(t - first) * 48 for t, _ in tracks]
+    mix = np.zeros((max(o + len(p) for o, (_, p) in zip(offsets, tracks)), 2), dtype=np.float32)
+    for o, (_, pcm) in zip(offsets, tracks):
+        mix[o:o + len(pcm)] += pcm
+    out = bot.dir / "sound.wav"
+    with wave.open(str(out), "wb") as w:
+        w.setnchannels(2)
+        w.setsampwidth(2)
+        w.setframerate(48000)
+        w.writeframes((np.clip(mix, -1, 1) * 32767).astype("<i2").tobytes())
+    return f"{bot.name}: {out} ({len(mix) / 48000:.0f} s, starts at {time.strftime('%H:%M:%S', time.localtime(first / 1000))})"
+
+
 def scenario_names(value: str) -> str:
     names = [v.strip() for v in value.split(",") if v.strip()]
     bad = [v for v in names if v not in SCENARIOS]
@@ -6457,6 +6507,9 @@ def build_parser() -> argparse.ArgumentParser:
                        default=int(os.environ.get("HOD_BOT_MAX_INSTANCES", DEFAULT_MAX_INSTANCES)),
                        help="queue until at most this many bot games run on the PC (all rooms; "
                             "a run alone always starts). Default 4 or HOD_BOT_MAX_INSTANCES")
+        p.add_argument("--sound", choices=("mute", "record", "play"), default="mute",
+                       help="mute (default): silent; record: silent, but written to <bot folder>/sound.wav; play: out loud, "
+                            "only when the user asks to hear it")
         p.add_argument("--safe-menus", action="store_true", help="go through the menus at the old, slow pace")
         p.add_argument("--queue-timeout", type=int, default=7200, help="seconds to wait in the queue")
         p.add_argument("--slow", type=float, default=0,

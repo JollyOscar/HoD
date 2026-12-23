@@ -36,6 +36,8 @@
 #pragma warning(pop)
 #endif
 
+#include "test_audio.h"  // after miniaudio.h and its options
+
 #include <rex/logging.h>
 
 #include "mod_extras.h"
@@ -135,7 +137,7 @@ void PlayerLoop() {
     if (path.empty()) continue;
     if (!eng_ok && !eng_failed) {
       ma_engine_config cfg = ma_engine_config_init();
-      if (ma_engine_init(&cfg, &eng) == MA_SUCCESS) {
+      if (test_audio::InitEngine(&cfg, &eng, "level_up") == MA_SUCCESS) {
         eng_ok = true;
       } else {
         eng_failed = true;

@@ -149,6 +149,8 @@ PowerShell session. First full build (extract, codegen, compile; 10-30 min, ~10 
   damage of a hit) and paid from the HP the boss then loses. Bot scenarios `sorin_stats` (dealt) and `sorin_stats_hurt` (taken) check both against real HP.
 - `testbot.{h,cpp}` — dev-only scripted test driver for `tools/bot_test.py`. Inert unless `HRMOD_TEST_SCRIPT` is set
   (then it owns pad 1 via hooks on the XInput wrappers `sub_82765818`/`sub_82765810`, ignores real input, and runs timed steps).
+- `test_audio.{h,cpp}` — silent or recorded sound of test copies (`HRMOD_TEST_AUDIO=mute|record`): the mod's miniaudio engines run on the null device, the
+  game's own sound is muted by the SDK's `--audio_mute`. A new sound engine must start with `test_audio::InitEngine`. Offline test `tools/tests/test_audio_test.cpp`.
 - `sorin_moves.{h,cpp}` + `sorin_moves_core.h` — Sorin's skills (ID 12, inert for everyone else): hold X + release = quickdraw (release at the
   glint = perfect, +1 focus), Y distant cut, B dash cut, Up+Y orbiting blades (again = fire), Up+B awakened form (3 focus, drains MP). All
   numbers are in `kTune`; per-sword traits in `sorin_gear_core.h`. Only the local Sorin adds hitboxes (`sub_823C4C40`, right after
@@ -292,7 +294,9 @@ Every session, both sides. Think first, test once, stop.
 5. **Stop when it's proven.** The planned lines passed = done, no extra round "to be sure". `bot_test.py` skips a check that already passed on
    the same exe + data. Repeats are only for something random, and then say how many and why before the first one.
 6. **After a failure** read the log first (`check` re-reads it without a run), fix, then run the plan again: only what failed or what the fix touched.
-7. A new thing to test = back to step 1, not the last command again.
+7. **Silent.** Tests are never heard (JollyOscar: "mute all tests"): `bot_test.py` and `smoke_test.ps1` start the game muted without touching any
+   volume. To judge a sound use `--sound record` (silent, writes `<bot folder>/sound.wav`). Don't open the sandbox to test; use `bot_test.py menu`.
+8. A new thing to test = back to step 1, not the last command again.
 
 ## Build & test
 ```powershell

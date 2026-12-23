@@ -63,6 +63,7 @@ set(HARMONYRECOMP_SOURCES
     src/run_stats.cpp
     src/ui_layout.cpp
     src/testbot.cpp
+    src/test_audio.cpp
     src/sorin_moves.cpp
     src/sorin_crush.cpp
     third_party/stb_vorbis.c
