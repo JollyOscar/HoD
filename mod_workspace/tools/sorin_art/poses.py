@@ -118,21 +118,21 @@ heave(range(128, 141), STANCE, STANCE)
 heave(range(149, 161), CROUCH, P("crouch", 1))
 heave((141, 142, 143, 144, 145, 146, 147, 148, 224), RISE, RISE)
 
-put((161, 162), HURT)
-# somersault of the second jump: a tucked roll in quarter turns
-TUCK = P("crouch", 5, hilt=True, sheath=False)
-seq((164, 165, 166), [(0, RISE), (0.6, P("jump", 4)), (1, TUCK)])
-for ids in (range(167, 174), range(174, 180), (209, 210, 211, 212), (213, 214, 215)):
-    for i, f in enumerate(ids):
-        BASE[f] = replace(TUCK, roll=90.0 * (1 + i % 4))
-seq((180, 181), [(0, TUCK), (1, P("jump", 6))])
-put((182, 183), P("crouch", 1))
-play((184, 185, 186, 187), "ready", 5, 3)
+play((162, 161), "m30", 0, 5)
+# somersault of the second jump: one full turn
+TUCK = P("m10", 0)
+play(range(164, 180), "m10", 0, 11)
+put((180, 181), P("jump", 5))
+play((182, 183), "m31", 0, 4)
+put((184,), P("m32", 1))                                         # hit from behind, thrown over
+put((185,), P("m32", 0))
+play((186, 187), "m32", 2, 6)
 put((188, 203, 308), P("hurt", 5))
 play((189, 190, 191, 192, 193), "hurt", 5, 8)
 for i, f in enumerate(range(194, 203)):                          # crouching spin
     BASE[f] = P("crcut", 4 + i % 5)
-put(range(204, 209), P("jump", 8, roll=180.0))                   # head-down plunge out of the roll
+put(range(204, 209), P("m10", 4))                                # head down for a moment in the roll
+play(range(209, 216), "m10", 1, 10)
 play((219, 221), "m40", 0, 1)                                    # dive kick straight down
 BASE[220] = P("m39", 0)                                          # and down ahead
 put((222, 223), P("air", 5))
@@ -587,7 +587,12 @@ MOVES = [(name, loops, finished(FIRST + i)) for i, (name, loops, _) in enumerate
 MORE = [(name, loops, finished(FIRST + len(MOVES) + 5 + i)) for i, (name, loops, _) in enumerate(MORE)]
 KATANA = {**{n: finished(n) for n in (62, 63, 64,                # plain swing: standing, in the air, crouching
                                       22, 23,                    # slide, on the flat and down a slope
-                                      39, 40, 13, 36)},          # dive kick ahead and straight down, hard landing, landing with a low spin
+                                      39, 40, 13, 36,            # dive kick ahead and straight down, hard landing, landing with a low spin
+                                      2, 3, 4, 21,               # off into a run, turn round, skid to a stop, backdash
+                                      8, 10, 75, 74, 38,         # leap, somersault of the second jump and the moves that start with it
+                                      12, 19, 7,                 # landing from high up and from a hop, up from the crouch
+                                      30, 31, 32, 33)},          # hit: standing, crouching, from behind, in the air
+          34: [(P("m32", i), 4, None) for _ in range(4) for i in (0, 1, 2, 1)],
           9: [(P("jump", i), n, None) for i, n in ((4, 3), (5, 4), (6, 5), (7, 4), (8, 7), (9, 8))]
              + [(P("jump", i), 5, None) for _ in range(7) for i in (10, 11, 10, 9)],   # falling: the coat beats in the wind
           25: [(P("m124", 0), 33, None)]}                       # Up held: the game's taunt, until the code starts 124
