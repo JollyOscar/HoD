@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Synthesize the two sounds of Sorin's dual crush, timed to its picture (sorin_crush_core.h):
-  sorin_crush_cuts.wav  eight heavy, guttural slashes, glass cracking behind each one, then the cracks creep on
-                        while the picture stands still
+  sorin_crush_cuts.wav  six heavy, guttural slashes, a flurry of nine and one last big one, glass cracking behind
+                        each, then the cracks creep on while the picture stands still
   sorin_shatter.wav     the screen breaks: a sub drop and a heavy thump, then the pane comes down in three waves
 
 Original sounds made from sine waves and noise; no game audio is used.
@@ -14,11 +14,13 @@ from pathlib import Path
 import numpy as np
 
 SR = 44100
-# sorin_crush_core.h: kFirstCut + i * kCutStep, kFreeze, kBreak
-CUTS = [0.04 + 0.045 * i for i in range(8)]
-FREEZE, BREAK = 0.42, 0.62
-PAN = (0.55, -0.6, 0.35, -0.45, 0.65, -0.7, 0.4, 0.0)      # the cuts come from both sides
-NOTE = (1.0, 1.22, 0.88, 1.15, 0.94, 1.28, 1.05, 0.72)     # no two in a row alike; the last one is the heaviest
+# sorin_crush_core.h: kCutTimes, kFreeze, kBreak
+CUTS = [0.10, 0.34, 0.56, 0.76, 0.93, 1.07, 1.19, 1.24, 1.285, 1.33, 1.375, 1.42, 1.465, 1.51, 1.555, 1.74]
+FLURRY = 6  # the first cut of it
+FREEZE, BREAK = 1.82, 2.10
+PAN = (0.55, -0.6, 0.35, -0.45, 0.65, -0.7, 0.4, -0.35, 0.7, -0.6, 0.3, -0.7, 0.55, -0.4, 0.65, 0.0)  # from both sides
+# No two in a row alike; the flurry climbs, the last one is the heaviest.
+NOTE = (0.92, 1.08, 0.86, 1.12, 0.95, 1.18, 1.00, 1.20, 0.94, 1.24, 1.02, 1.28, 1.08, 1.32, 1.16, 0.70)
 rng = np.random.default_rng(12)  # fixed seed, and the call order matters: same files every time
 
 
@@ -83,19 +85,20 @@ def sweep(n, start, end, speed, width):
     return slow[0] * np.cos(carrier) + slow[1] * np.sin(carrier)
 
 
-def slash(note, heavy):
-    """One cut: a throaty growl torn downwards, with a bite at the front and a blow underneath."""
-    t = times(0.42 if heavy else 0.20)
+def slash(note, room_for):
+    """One cut: a throaty growl torn downwards, with a bite at the front and a blow underneath.
+    room_for: 0 in the flurry, 1 a single cut with time to be heard, 2 the last one."""
+    t = times((0.20, 0.34, 0.46)[room_for])
     n = len(t)
-    fall = np.exp(-t * (9 if heavy else 40)) * np.minimum(1, t / 0.0025)
-    growl = 1.0 * sweep(n, 1150 * note, 190 * note, 34 if heavy else 60, 260)   # the throat
-    growl += 0.7 * sweep(n, 2700 * note, 640 * note, 30 if heavy else 55, 700)  # the tearing edge
+    fall = np.exp(-t * (40, 19, 9)[room_for]) * np.minimum(1, t / 0.0025)
+    growl = 1.0 * sweep(n, 1150 * note, 190 * note, (60, 44, 34)[room_for], 260)   # the throat
+    growl += 0.7 * sweep(n, 2700 * note, 640 * note, (55, 40, 30)[room_for], 700)  # the tearing edge
     rasp = 0.5 + 0.5 * np.sign(tone(np.full(n, 72.0 * note)) + 0.25)            # it rattles, like a voice
     rasp = np.convolve(rasp, np.ones(60) / 60, "same")
-    x = np.tanh(2.6 * growl * (0.35 + 0.65 * rasp) * fall) * np.exp(-t * (3 if heavy else 16))
+    x = np.tanh(2.6 * growl * (0.35 + 0.65 * rasp) * fall) * np.exp(-t * (16, 7, 3)[room_for])
     bite = band(n, 1200, 8500) * np.exp(-t * 170)
-    blow = np.tanh(1.8 * tone((40 if heavy else 52) + 165 * note * np.exp(-t * 42)) * np.exp(-t * (10 if heavy else 38)))
-    return 0.80 * x + 0.80 * bite + (1.45 if heavy else 1.05) * blow
+    blow = np.tanh(1.8 * tone((52, 46, 40)[room_for] + 165 * note * np.exp(-t * 42)) * np.exp(-t * (38, 17, 10)[room_for]))
+    return 0.80 * x + 0.80 * bite + (1.05, 1.25, 1.45)[room_for] * blow
 
 
 def crackle(seconds, pieces, low, high):
@@ -117,14 +120,19 @@ def cuts():
     add(mix, 0, sweep(len(t), 140, 520, 40, 250) * (t / t[-1]) ** 1.5, 0.22)
     glass = np.zeros_like(mix)
     for i, at in enumerate(CUTS):
-        heavy = i == len(CUTS) - 1
-        # What is left of the last cut makes way, so that eight separate blows stay audible.
+        kind = 2 if i == len(CUTS) - 1 else 0 if i >= FLURRY else 1
+        # What is left of the last cut makes way, so that they stay separate blows.
         n, dip = int(at * SR), int(0.016 * SR)
         mix[n - dip:n] *= np.linspace(1, 0.12, dip)[:, None]
         mix[n:] *= 0.12
-        add(mix, at, slash(NOTE[i], heavy), 1.25 if heavy else 0.86 + 0.02 * i, 0.75 * PAN[i])
+        level = (0.78 + 0.022 * (i - FLURRY), 0.92 + 0.02 * i, 1.35)[kind]
+        add(mix, at, slash(NOTE[i], kind), level, 0.75 * PAN[i])
         # Behind the blade the glass cracks, more of it with every cut.
-        add(glass, at + 0.014, crackle(0.15 if heavy else 0.05, 20 if heavy else 6 + i // 2, 1700, 5600), 1.5 if heavy else 1.0 + 0.05 * i)
+        crack = crackle((0.05, 0.12, 0.06)[kind], (7 + (i - FLURRY) // 2, 9 + 2 * i, 14)[kind], 1700, 5600)
+        add(glass, at + (0.014, 0.030, 0.014)[kind], crack, (1.1, 1.05 + 0.05 * i, 1.5)[kind])
+    t = times(CUTS[-1] - CUTS[-2] - 0.03)  # a breath before the last one: the blade is drawn back
+    rise = (t / t[-1]) ** 2
+    add(mix, CUTS[-2] + 0.03, sweep(len(t), 130, 420, 14, 220) * rise, 0.40)
     mix = room(mix + glass, 0.28, 0.06, 200, 6000)
     # The picture stands still: the last blow dies away while cracks creep through the pane, faster and faster.
     i = int(FREEZE * SR)
@@ -132,11 +140,11 @@ def cuts():
     mix[i:] *= np.exp(-left * 11)[:, None]
     swell = (left / (len(left) / SR)) ** 2
     add(mix, FREEZE, np.tanh(2 * tone(32 + 22 * swell)) * swell, 0.42)            # the pane groans
-    at, gap = 0.455, 0.030
+    at, gap = FREEZE + 0.035, 0.040
     while at < BREAK - 0.03:
-        add(mix, at, crackle(0.012, 3, 1900, 6000), 0.25 + 3.2 * (at - 0.45))
+        add(mix, at, crackle(0.012, 3, 1900, 6000), 0.25 + 2.4 * (at - FREEZE))
         at += gap
-        gap = max(0.007, gap * 0.80)
+        gap = max(0.007, gap * 0.82)
     gone = int(0.012 * SR)  # and a blink of silence before it breaks
     mix[-gone:] = 0
     mix[-2 * gone:-gone] *= np.linspace(1, 0, gone)[:, None]

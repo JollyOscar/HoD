@@ -4,6 +4,7 @@
 // sub_82488880(.., crush id). Id 8 = Aura Blast, vtable 0x821EDF60:
 //   sub_8250A1A8 its sprites and sound, sub_8250A450 sends out the shockwaves (they do the damage),
 //   sub_8250A690 its clock (+368, seconds) and end (state +376: 1 = done spawning, ends at 1.7 s),
+//   sub_8244FD40 reads how long the pair is held (record +26, ticks) and tells both player modules,
 //   sub_824844B8 the step in which objects hand in their hit boxes (shared by many objects).
 // For a pair with Sorin the first two are replaced and the last one adds the boxes of the cuts. The
 // object, its owners (+164 / +168), kind and id stay, so MP, halving between the two, kill credit and
@@ -40,6 +41,7 @@
 #include "weapon_sound.h"
 
 extern "C" REX_FUNC(__imp__sub_8250A1A8);  // Aura Blast: sprites and sound
+extern "C" REX_FUNC(__imp__sub_8244FD40);  // starts a pair's crush
 extern "C" REX_FUNC(__imp__sub_8250A450);  // Aura Blast: shockwaves
 extern "C" REX_FUNC(__imp__sub_82598150);  // SetCameraCorner(float xy[2])
 extern "C" REX_FUNC(__imp__sub_824844B8);  // hit boxes of an object's sprites
@@ -55,7 +57,8 @@ constexpr uint32_t kAuraVtable = 0x821EDF60u, kCrushKind = 9u, kAuraId = 8u;
 constexpr uint32_t kHandle = 4u, kX = 44u, kY = 48u, kOwner = 164u, kPartner = 168u, kFlags = 176u, kPower = 272u,
                    kId = 356u, kKind = 360u, kAge = 368u, kState = 376u, kHasSprites = 397u, kColour = 404u;
 // Player object
-constexpr uint32_t kCharId = 2328u, kDll = 2340u, kLocal = 2352u;
+constexpr uint32_t kCharId = 2328u, kDll = 2340u, kLocal = 2352u, kPairWith = 2672u;
+constexpr uint32_t kDllHeld = 484u;  // Soma's module: how much longer the crush holds him, seconds
 constexpr uint32_t kWorldPtr = 0x8291D9F0u;  // *(this)+172: handle table
 constexpr uint32_t kMapPtr = 0x8291D918u, kRectVtable = 0x821E10C0u, kRectType = 1u;
 constexpr uint32_t kViewHeight = 0x8291CFACu;
@@ -126,7 +129,7 @@ struct Crush {
   int steps[core::kBeats]{};  // how many steps each beat's box was live
   float avg_int = 0, avg_stat = 0;
   float hp_first = -1, hp_last = -1;  // test bed: this PC's player during the crush
-  bool here = false, over = false;
+  bool here = false, over = false, freed = false;
 };
 Crush g_crushes[4];  // six players: three pairs at most
 size_t g_next = 0;
@@ -329,6 +332,18 @@ void Tick(PPCContext& ctx, uint8_t* base, uint32_t obj, Crush& c) {
     if (const uint32_t p = ObjectOf(U32(obj + off)); IsLocal(p)) mine = p;
   }
   const bool here = mine != 0u;
+  if (harmony::testbot::Active() && !c.freed) {
+    for (const uint32_t off : {kOwner, kPartner}) {
+      const uint32_t p = ObjectOf(U32(obj + off)), dll = IsSorin(p) ? U32(p + kDll) : 0u;
+      if (!Ok(dll)) continue;
+      const float held = F32(dll + kDllHeld);
+      if (age < 0.07f) REXLOG_INFO("[test] sorin crush at {:.2f} s: the pair is held {:.2f} s more", age, held);
+      if (held <= 0.0f) {
+        c.freed = true;
+        REXLOG_INFO("[test] sorin crush lets the pair go at {:.2f} s", age);
+      }
+    }
+  }
   if (harmony::testbot::Active() && !c.over) {
     if (here) {
       c.here = true;
@@ -337,9 +352,9 @@ void Tick(PPCContext& ctx, uint8_t* base, uint32_t obj, Crush& c) {
     }
     if (age > core::kPicture) {
       c.over = true;
-      REXLOG_INFO("[test] sorin crush {:#x} over: boxes {} {} {} {} {} {} {} {} {}, HP {:.1f} -> {:.1f}, picture {}", c.handle,
-                  c.steps[0], c.steps[1], c.steps[2], c.steps[3], c.steps[4], c.steps[5], c.steps[6],
-                  c.steps[7], c.steps[8],
+      std::string boxes;
+      for (const int n : c.steps) boxes += fmt::format(" {}", n);
+      REXLOG_INFO("[test] sorin crush {:#x} over: boxes{}, HP {:.1f} -> {:.1f}, picture {}", c.handle, boxes,
                   std::max(0.0f, c.hp_first), std::max(0.0f, c.hp_last),
                   g_broke.exchange(false) ? "still" : "clear");
     }
@@ -403,27 +418,84 @@ struct Frame {
   ImVec2 Pos(core::P p) const { return {at.x + p.x / aspect * size.x, at.y + p.y * size.y}; }
 };
 
-void DrawCuts(ImDrawList* draw, const Frame& f, float t, float strength) {
+void DrawCuts(ImDrawList* draw, const Frame& f, float t, float strength, float extras) {
   for (int i = 0; i < core::kCuts; ++i) {
     const float a = t - core::CutAt(i);
     if (a < 0.0f || t > core::kBreak) continue;
     const float head = std::min(1.0f, a / core::kCutDraw);
-    const float fade = a < core::kCutDraw ? 1.0f : std::max(0.25f, 1.0f - (a - core::kCutDraw) / 0.18f);
+    const bool last = i + 1 == core::kCuts;
+    // The old cuts stay as thin lines, fainter the more there are.
+    const float fade = a < core::kCutDraw ? 1.0f : std::max(0.18f, 1.0f - (a - core::kCutDraw) / (last ? 0.26f : 0.18f));
     const core::Line& l = g_glass.cuts[static_cast<size_t>(i)];
     const ImVec2 p = f.Pos(l.a), end = f.Pos(l.b);
     const ImVec2 q{p.x + (end.x - p.x) * head, p.y + (end.y - p.y) * head};
     const float dx = q.x - p.x, dy = q.y - p.y, len = std::hypot(dx, dy);
     if (len < 1.0f) continue;
     const float nx = -dy / len, ny = dx / len;
-    const auto blade = [&](float half, ImU32 col) {
-      const ImVec2 m{p.x + dx * 0.6f, p.y + dy * 0.6f};
-      const ImVec2 v[4] = {p, {m.x + nx * half, m.y + ny * half}, q, {m.x - nx * half, m.y - ny * half}};
+    const auto blade = [&](float half, ImU32 col, float off = 0.0f) {
+      const ImVec2 o{nx * off, ny * off}, m{p.x + dx * 0.6f + o.x, p.y + dy * 0.6f + o.y};
+      const ImVec2 v[4] = {{p.x + o.x, p.y + o.y}, {m.x + nx * half, m.y + ny * half}, {q.x + o.x, q.y + o.y},
+                           {m.x - nx * half, m.y - ny * half}};
       draw->AddConvexPolyFilled(v, 4, col);
     };
-    const float w = f.size.y / 1080.0f * (0.25f + 0.75f * fade) * strength;
+    const float px = f.size.y / 1080.0f, w = px * (0.25f + 0.75f * fade) * strength * (last ? 1.9f : 1.0f);
+    // Afterimages of the sword: two paler blades drift away from the cut.
+    if (const float g = 1.0f - a / 0.30f; extras > 0.0f && g > 0.0f) {
+      const float off = px * (16.0f + 150.0f * a) * (last ? 1.6f : 1.0f);
+      blade(9.0f * px * g, White(0.34f * g * extras, 130, 150, 255), off);
+      blade(6.0f * px * g, White(0.22f * g * extras, 170, 130, 255), -1.7f * off);
+    }
     blade(34.0f * w, White(0.24f * fade * strength, 120, 180, 255));
     blade(15.0f * w, White(0.50f * fade * strength, 190, 220, 255));
     blade(5.5f * w, White(fade * strength));
+  }
+}
+
+// Cracks creep out of every cut, and grow a little further while the picture stands still.
+void DrawCracks(ImDrawList* draw, const Frame& f, float t, float strength) {
+  if (t >= core::kBreak) return;
+  const float px = f.size.y / 1080.0f;
+  const auto run = [&](const core::P* p, size_t n, float grown, float a) {
+    for (size_t i = 0; i + 1 < n && grown > 0.0f; ++i, grown -= 1.0f) {
+      const float k = std::min(1.0f, grown);
+      const core::P to{p[i].x + (p[i + 1].x - p[i].x) * k, p[i].y + (p[i + 1].y - p[i].y) * k};
+      const float thin = 1.0f - 0.18f * static_cast<float>(i);
+      draw->AddLine(f.Pos(p[i]), f.Pos(to), White(0.30f * a, 120, 180, 255), std::max(1.0f, 4.0f * px * thin));
+      draw->AddLine(f.Pos(p[i]), f.Pos(to), White(0.80f * a, 230, 242, 255), std::max(1.0f, 1.5f * px * thin));
+    }
+  };
+  for (const core::Crack& c : g_glass.cracks) {
+    const float since = t - c.start;
+    if (since <= 0.0f) continue;
+    const float late = std::clamp((t - core::kFreeze) / (core::kBreak - core::kFreeze), 0.0f, 1.0f);
+    const float grown = std::min(2.6f, since / 0.05f) + 1.4f * late;
+    run(c.main.data(), c.main.size(), grown, strength);
+    run(c.fork.data(), c.fork.size(), grown - 2.0f, strength);
+  }
+}
+
+// The break: one ring of pressure runs outwards, and glass dust glitters behind it.
+void DrawBreak(ImDrawList* draw, const Frame& f, float t, float strength) {
+  const float since = t - core::kBreak, px = f.size.y / 1080.0f;
+  if (since < 0.0f) return;
+  if (const float k = since / 0.42f; k < 1.0f) {
+    const ImVec2 mid = f.Pos({f.aspect * 0.5f, 0.5f});
+    const float r = f.size.y * (0.08f + 1.10f * (1.0f - (1.0f - k) * (1.0f - k))), a = (1.0f - k) * strength;
+    draw->AddCircle(mid, r, White(0.16f * a, 120, 180, 255), 96, 70.0f * px * (1.0f - 0.5f * k));
+    draw->AddCircle(mid, r, White(0.45f * a, 200, 225, 255), 96, 14.0f * px * (1.0f - 0.5f * k));
+    draw->AddCircle(mid, r * 0.93f, White(0.30f * a), 96, 3.0f * px);
+  }
+  core::Rng rng(g_glass_of ^ 0x5EEDu);
+  for (int i = 0; i < 150; ++i) {
+    const float turn = rng.Range(0.0f, 6.283f), speed = rng.Range(0.25f, 1.5f), life = rng.Range(0.35f, 0.72f);
+    const float size = rng.Range(1.5f, 5.0f) * px, phase = rng.Range(0.0f, 6.283f), from = rng.Range(0.02f, 0.45f);
+    if (since > life) continue;
+    const float out = from + speed * since * (1.0f - 0.45f * since / life);
+    const ImVec2 c = f.Pos({f.aspect * 0.5f + std::cos(turn) * out * 1.5f, 0.5f + std::sin(turn) * out + 0.9f * since * since});
+    // It turns in the light: slowly enough to glitter, never the whole screen.
+    const float a = (1.0f - since / life) * (0.45f + 0.55f * std::fabs(std::sin(phase + since * 11.0f))) * strength;
+    const ImVec2 v[4] = {{c.x, c.y - size * 1.7f}, {c.x + size, c.y}, {c.x, c.y + size * 1.7f}, {c.x - size, c.y}};
+    draw->AddConvexPolyFilled(v, 4, White(0.9f * a, 215, 235, 255));
   }
 }
 
@@ -558,12 +630,14 @@ void Draw(ImGuiIO& io) {
   const bool picture = k.still && g_texture && g_texture_of == show;
   if (picture && t >= core::kBreak) g_broke.store(true, std::memory_order_relaxed);
   if (k.still && t < core::kFreeze) {
-    draw->AddRectFilled(f.at, end, White(0.30f * std::min(1.0f, t / 0.12f), 4, 6, 18));
+    draw->AddRectFilled(f.at, end, White(0.30f * std::min(1.0f, t / 0.25f), 4, 6, 18));
   }
   if (t >= (picture ? core::kFreeze : core::kBreak) && k.glass > 0.0f) {
     DrawShards(draw, moved, t, k, picture ? reinterpret_cast<ImTextureID>(g_texture.get()) : ImTextureID{});
   }
-  DrawCuts(draw, moved, t, k.cuts);
+  if (k.extras > 0.0f) DrawCracks(draw, moved, t, k.extras);
+  DrawCuts(draw, moved, t, k.cuts, k.extras);
+  if (k.extras > 0.0f) DrawBreak(draw, f, t, k.extras);
   if (k.still && t >= core::kBreak) {
     draw->AddRectFilled(f.at, end, White(0.40f * (1.0f - (t - core::kBreak) / 0.14f), 230, 242, 255));
   }
@@ -573,6 +647,30 @@ void Draw(ImGuiIO& io) {
 }  // namespace harmony::sorin_crush
 
 namespace sc = harmony::sorin_crush;
+
+// The pair is held as long as by most other crushes. The game's record is only different during this call.
+REX_HOOK_RAW(sub_8244FD40) {
+  const uint32_t self = ctx.r3.u32, mate = sc::ObjectOf(sc::U32(self + sc::kPairWith));
+  uint32_t rec = 0;
+  if (mate && (sc::IsSorin(self) || sc::IsSorin(mate))) {
+    sc::Guest(ctx, [&] {
+      ctx.r3.u64 = sc::kAuraId;
+      sub_8246EF10(ctx, base);
+      rec = ctx.r3.u32;
+    });
+  }
+  // Players are updated on several threads, and every network update of a waiting player comes through here.
+  static std::mutex mutex;
+  std::lock_guard lock(mutex);
+  uint8_t* ticks = sc::Ok(rec) ? sc::At(rec + 26u) : nullptr;
+  uint16_t was = 0;
+  if (ticks) {
+    was = rex::memory::load_and_swap<uint16_t>(ticks);
+    rex::memory::store_and_swap<uint16_t>(ticks, static_cast<uint16_t>(sc::core::kHoldTicks));
+  }
+  __imp__sub_8244FD40(ctx, base);
+  if (ticks) rex::memory::store_and_swap<uint16_t>(ticks, was);
+}
 
 REX_HOOK_RAW(sub_8250A1A8) {
   const uint32_t obj = ctx.r3.u32;

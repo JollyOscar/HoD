@@ -158,8 +158,8 @@ PowerShell session. First full build (extract, codegen, compile; 10-30 min, ~10 
   (1 bot: every stance and move, animations play to their end, hurt box per stance, effects on screen).
   Awakened aura: a pale blue flame on a column of springs (`Aura` in the core header, `DrawAura` in `sorin_moves_fx.h`), drawing only,
   run by each client from where it sees him.
-- `sorin_crush.{h,cpp}` + `sorin_crush_core.h` — Sorin's dual crush with any partner: eight fast cuts with screen shake (camera hook `sub_82598150`), then every player's screen breaks like glass. The game gives every pair with a
-  character above 9 its Aura Blast (crush id 8, object vtable 0x821EDF60); that object, its id and the 60 MP stay, its shockwaves become nine hit boxes, one per cut and the big one at the break (540 power in all,
+- `sorin_crush.{h,cpp}` + `sorin_crush_core.h` — Sorin's dual crush with any partner: 3 s like most of the game's (`sub_8244FD40`), sixteen cuts with screen shake (camera hook `sub_82598150`), then every player's screen breaks like glass. The game gives every pair with a
+  character above 9 its Aura Blast (crush id 8, object vtable 0x821EDF60); that object, its id and the 60 MP stay, its shockwaves become seventeen hit boxes, one per cut and the big one at the break (540 power in all,
   Sorin counts with STR if that beats his INT). The game's own picture (`Presenter::CaptureGuestOutput`) stands still and breaks for the whole room;
   meanwhile enemies run at 2% speed (`EnemyClock`, in the `sub_825BEF78` loop) and no player can be hurt (`Shielded`, hooks in `mod_tiers.cpp`). `sorin_crush_effect` (F6 > HUD), sounds `mod_assets/sorin_crush_cuts.wav` + `sorin_shatter.wav` (`tools/gen_sorin_crush.py`, times copied from the core header).
   Offline test `tools/tests/sorin_crush_core_test.cpp`; bot scenarios `sorin_crush` (`--sorin host|all`, `--bots 3`) and `sorin_crush_hurt`.
