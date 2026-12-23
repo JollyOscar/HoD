@@ -1,7 +1,7 @@
 // Enemy cards: the rules, without the game (offline test: mod_workspace/tools/tests/cards_core_test.cpp).
 //
-// Every enemy of the Monster Compendium has one card. It drops from that enemy on Legend only, 3% per
-// kill, until it is owned: one copy each. Gold cards (bosses) give +1 Luck to every character, green ones
+// Every enemy of the Monster Compendium has one card. It drops from that enemy on Hard+ (1% per kill) and
+// Legend (3%), until it is owned: one copy each. Gold cards (bosses) give +1 Luck to every character, green ones
 // (Ch10/11 mini bosses) +1.25% MP regen, blue ones nothing.
 
 #pragma once
@@ -19,8 +19,14 @@
 
 namespace harmony::cards {
 
-constexpr double kDropRate = 0.03;
-constexpr int kLegendTier = 2;  // mod_tiers::ActiveHardTierLevel()
+constexpr double kDropRateHardPlus = 0.01;
+constexpr double kDropRateLegend = 0.03;
+
+// Chance per kill; hard_tier = mod_tiers::ActiveHardTierLevel(): 0 = Normal and Hard, 1 = Hard+, 2 = Legend.
+constexpr double DropRate(int hard_tier) {
+  return hard_tier == 2 ? kDropRateLegend : hard_tier == 1 ? kDropRateHardPlus : 0.0;
+}
+
 constexpr int kLuckPerGold = 1;
 constexpr double kMpRegenPerGreen = 0.0125;  // all 8: MP comes back 10% faster
 
@@ -162,7 +168,7 @@ bool Roll(Rng& rng, double rate) {
 }
 
 inline bool CanDrop(const Owned& owned, uint32_t enemy_id, int hard_tier) {
-  return hard_tier == kLegendTier && Find(enemy_id) != nullptr && !owned.test(enemy_id);
+  return DropRate(hard_tier) > 0.0 && Find(enemy_id) != nullptr && !owned.test(enemy_id);
 }
 
 // The pickup bubble's text; the card's colour is the icon next to it.

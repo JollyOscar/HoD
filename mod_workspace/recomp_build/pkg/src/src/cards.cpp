@@ -260,7 +260,7 @@ void OnKill(PPCContext& ctx, uint8_t* base, uint32_t enemy, uint32_t enemy_id) {
   const Card* card = Find(enemy_id);
   const double x = F32(enemy + kEnemyX), y = F32(enemy + kEnemyY);
   std::lock_guard lock(g_mutex);
-  if (!CanDrop(g_owned, enemy_id, tier) || !Roll(g_rng, kDropRate)) return;
+  if (!CanDrop(g_owned, enemy_id, tier) || !Roll(g_rng, DropRate(tier))) return;
   g_owned.set(enemy_id);
   PublishLocked();
   SaveLocked();
@@ -534,9 +534,10 @@ void Init(const std::filesystem::path& user_data_root) {
   LoadLocked();
   PublishLocked();
   char line[160];
-  std::snprintf(line, sizeof(line), "%d owned (%d gold: +%d luck, %d green: MP regen x%.4f), drop rate %g%%",
+  std::snprintf(line, sizeof(line), "%d owned (%d gold: +%d luck, %d green: MP regen x%.4f), drop rate Hard+ %g%%, Legend %g%%",
                 static_cast<int>(g_owned.count()), static_cast<int>(CountOwned(g_owned, Kind::kBoss)), LuckBonus(g_owned),
-                static_cast<int>(CountOwned(g_owned, Kind::kMiniBoss)), MpRegenMult(g_owned), kDropRate * 100.0);
+                static_cast<int>(CountOwned(g_owned, Kind::kMiniBoss)), MpRegenMult(g_owned), kDropRateHardPlus * 100.0,
+                kDropRateLegend * 100.0);
   g_boot_log.push_back(line);
 }
 

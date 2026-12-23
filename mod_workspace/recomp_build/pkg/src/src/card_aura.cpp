@@ -605,8 +605,8 @@ void DrawHowToGet(const Look& look) {
   } else {
     ImGui::TextColored(ImVec4(1.0f, 0.78f, 0.35f, 1.0f), "Locked. How to get it:");
     ImGui::TextWrapped("Collect all %d enemy cards.", kAll);
-    ImGui::TextWrapped("Every enemy and boss of the Monster Compendium has one. On Legend it has a %.0f%% chance to drop each time you beat them.",
-                       harmony::cards::kDropRate * 100.0);
+    ImGui::TextWrapped("Every enemy and boss of the Monster Compendium has one. Each time you beat them it has a %.0f%% chance to drop on Hard+ and %.0f%% on Legend.",
+                       harmony::cards::kDropRateHardPlus * 100.0, harmony::cards::kDropRateLegend * 100.0);
   }
   char text[32];
   std::snprintf(text, sizeof(text), "%d of %d", owned, kAll);
