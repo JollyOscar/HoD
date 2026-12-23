@@ -3,6 +3,7 @@
 #include <cstdio>
 #include <cstdlib>
 
+#include "sorin_ghost_core.h"
 #include "sorin_moves_core.h"
 
 using namespace harmony::sorin;
@@ -63,6 +64,27 @@ int main() {
     for (int extra = 0; extra < 4; ++extra) {
       CHECK(PackedLook(PackLook(look, extra)) == look && PackedExtra(PackLook(look, extra)) == extra);
     }
+  }
+
+  {  // the taunt's ghost: file format and dance
+    const uint8_t file[] = {'S', 'G', 'H', '1', 2, 4, 1, 0, 0xFE, 0xC0, 3, 200, 6, 0, 0};
+    GhostArt art;
+    CHECK(art.Load(file) && art.ticks == 10 && art.frames.size() == 2);
+    CHECK(art.frames[0].runs[0].x == -2 && art.frames[0].runs[0].y == -64 && art.frames[0].runs[0].len == 3);
+    CHECK(art.At(3.0f) == &art.frames[0] && art.At(4.0f) == &art.frames[1] && art.At(13.0f) == &art.frames[0]);
+    CHECK(!art.Load(std::span(file).first(9)) && art.frames.empty() && !art.At(0.0f));
+    GhostDance g;
+    CHECK(GhostAt(g, 0, 129).x == 0.0f);
+    float far = 0;
+    for (int i = 0; i < 300; ++i) {
+      g.Step(true, 1.0f / 60.0f);
+      far = std::max(far, std::fabs(GhostAt(g, 0, 129).x));
+    }
+    CHECK(far > 60.0f && far <= kGhostWide && !g.Over());
+    for (int i = 0; i < 13; ++i) g.Step(false, 1.0f / 60.0f);
+    CHECK(g.Over() && GhostAt(g, 0, 129).alpha == 0.0f);
+    g.Step(true, 1.0f / 60.0f);
+    CHECK(!g.Over() && g.tick < 2.0f);
   }
 
   Focus f;

@@ -5,6 +5,7 @@
 //           (released right on the glint = perfect draw: stronger, longer, +1 focus)
 //   Y: distant cut      Up + Y: orbiting blades (again = fire them early)
 //   B: dash cut         Up + B: awakened form (needs 3 focus, drains MP; again = end it)
+//   hold Up while standing: taunt, his ghost dances around him (drawing only)
 //
 // Only his own player's input is read, after the game's button remapping; every other character
 // plays exactly as before. Damage goes through the game's own hit code with Sorin as the
@@ -16,6 +17,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <filesystem>
 #include <string>
 
 struct ImGuiIO;
@@ -24,6 +26,9 @@ struct PPCContext;
 namespace harmony::sorin_moves {
 
 inline constexpr uint8_t kPktSorin = 11;  // extras sideband packet type
+
+// Loads the taunt ghost's pictures (hrmod/sorin_ghost.bin); without them he only looks bored.
+void Init(const std::filesystem::path& user_data_root, const std::filesystem::path& game_data_root);
 
 // Game thread, stage_flow's sub_82445228 hook: the local Sorin's skill buttons are read here and
 // hidden from the game. True = handled (r3 is set).

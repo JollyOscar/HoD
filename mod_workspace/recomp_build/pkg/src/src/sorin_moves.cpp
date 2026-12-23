@@ -10,6 +10,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstring>
+#include <fstream>
 #include <iterator>
 #include <mutex>
 #include <span>
@@ -124,8 +125,8 @@ struct Enemy {
 
 struct RemoteState {
   float x = 0, y = 0;
-  bool blades = false, awake = false;
-  int sword = 0;
+  bool blades = false, awake = false, taunt = false;
+  int sword = 0, dir = 1;
   uint32_t seq = 0;
   float blade_age = 0;
   Clock::time_point at{};
@@ -143,7 +144,7 @@ struct SorinPacket {
   uint32_t seq;
   int8_t dir;
   uint8_t flags;  // PackLook: his sword and, for kState, 1 = blades, 2 = awake; for kShot the blade number
-  uint16_t pose;  // his sprite animation for this move, 0 = none
+  uint16_t pose;  // his sprite animation for this move, 0 = none; kState: kTauntAnim while he taunts
   float x0, y0, x1, y1;  // kState: x0, y0 = where he is, x1 = blade age, y1 = his player slot
   float ox, oy;          // where he stands
 };
@@ -172,6 +173,7 @@ struct Local {
   uint32_t next_id = 0;
   float mp_debt = 0;
   float state_send = 0;
+  float up_time = 0;  // how long Up is held with no skill used
   bool state_was_live = false;
   int dir = 1, sword = 0;
   std::vector<std::pair<Rect, bool>> live;      // the boxes of this frame, true = a strong cut
@@ -218,12 +220,14 @@ struct Shared {
   std::unordered_map<uint32_t, std::pair<ImVec2, Clock::time_point>> remote_bodies;
   std::unordered_map<int, std::pair<ImVec2, Clock::time_point>> slot_bodies;  // the same by player slot
   std::unordered_map<uint32_t, Aura> auras;  // 0 = you, else the friend's address (drawing thread)
+  std::unordered_map<uint32_t, GhostDance> ghosts;  // the same keys
+  GhostArt ghost_art;
   std::unordered_map<uint32_t, Enemy> enemies;
   View view;
   std::vector<Rect> boxes;  // live damage boxes (test overlay)
   Rect body;  // test bed: where he can be hit
   // what the local overlay shows
-  bool show = false, blades = false, awake = false, ready = false;
+  bool show = false, blades = false, awake = false, ready = false, taunt = false;
   float cx = 0, cy = 0, feet = 0, charge = 0, blade_age = 0;
   int stance = 0, dir = 1;  // for the glint at his sheath
   int pips = 0, sword = 0;
@@ -641,26 +645,30 @@ void SnapshotView() {
   S().view = v;
 }
 
-// A friend's Sorin is awakened, from the state his own PC sends.
-bool FriendAwake(uint8_t* base, uint32_t player) {
+// A friend's Sorin is awakened (or taunts), from the state his own PC sends.
+bool FriendState(uint8_t* base, uint32_t player, bool RemoteState::*what) {
   const int slot = harmony::party_scale::SlotOf(base, player);
   if (slot < 0) return false;
   const auto now = Clock::now();
   std::lock_guard lock(S().mutex);
   for (const auto& [vip, r] : S().remotes) {
-    if (r.slot == slot && r.awake && now - r.at < std::chrono::milliseconds(1500)) return true;
+    if (r.slot == slot && r.*what && now - r.at < std::chrono::milliseconds(1500)) return true;
   }
   return false;
 }
 
-// A friend's awakened Sorin burns while he stands, as on his own PC.
+bool FriendAwake(uint8_t* base, uint32_t player) { return FriendState(base, player, &RemoteState::awake); }
+
+// A friend's Sorin burns while he stands awakened and looks bored while he taunts, as on his own PC.
 void PoseFriend(uint8_t* base, uint32_t player, uint32_t dll) {
   Pose* pose = PoseOf(player, false);
-  if (!pose || !HasOwnAnims(player) || (pose->id != 0 && pose->id != 122)) return;
-  const bool burn = U32(dll + kStateOff) == kStateIdle && harmony::stage_flow::IsInStage() && FriendAwake(base, player);
-  if (burn) {
-    pose->Play(122);
-  } else if (pose->id == 122) {
+  if (!pose || !HasOwnAnims(player) || (pose->id != 0 && pose->id != 122 && pose->id != kTauntAnim)) return;
+  const bool idle = (U32(dll + kStateOff) == kStateIdle || SlotOf(player)->game_anim == kGameTaunt) &&
+                    harmony::stage_flow::IsInStage();
+  const int want = !idle ? 0 : FriendState(base, player, &RemoteState::taunt) ? kTauntAnim : FriendAwake(base, player) ? 122 : 0;
+  if (want) {
+    pose->Play(want);
+  } else if (pose->id) {
     pose->Stop();
     *At(player + kAnimStartedOff) = 0;
   }
@@ -776,7 +784,7 @@ static void TracePose(uint8_t* base, uint32_t player) {
   const Pose* p = PoseOf(player, true);
   Seen& s = all[player];
   if (p->id != s.id || p->t < s.t) {
-    if (const Anim* a = FindAnim(s.id); a && (!a->loop || s.id == 122)) {
+    if (const Anim* a = FindAnim(s.id); a && (!a->loop || s.id == 122 || s.id == kTauntAnim)) {
       int steps = 0;
       const int ticks = ForSteps(player, s.id, [&](int, int, uint32_t) { ++steps; });
       REXLOG_INFO("[test] sorin anim slot {} {} played {:.0f} of {} ticks, {} of {} steps, then {}",
@@ -831,7 +839,7 @@ void AfterPlayerStep(PPCContext& ctx, uint8_t* base, uint32_t player, uint32_t d
   if (!in_stage || down) {  // his powers and focus end when he falls
     ResetLocal(player);
     std::lock_guard lock(S().mutex);
-    S().show = S().awake = S().blades = false;
+    S().show = S().awake = S().blades = S().taunt = false;
     S().pips = 0;
     return;
   }
@@ -845,6 +853,7 @@ void AfterPlayerStep(PPCContext& ctx, uint8_t* base, uint32_t player, uint32_t d
   const Stance body = StanceOf(game_anim);
   const bool grounded = U32(dll + kGroundOff) == 1u && body != Stance::kAir;
   const bool crouching = grounded && (body == Stance::kCrouch || U32(player + kAnimOff) == kLogicalCrouch);
+  const bool rests = state == kStateIdle || game_anim == kGameTaunt;  // his standing poses may show
   const bool hurt = state >= kHurtFirst && state <= kHurtLast;
   const bool scripted = U8(player + kScriptedOff) != 0u;
   const bool hit_stop = U32(player + kFrozenOff) != 0u;  // the pause when a swing lands
@@ -875,7 +884,7 @@ void AfterPlayerStep(PPCContext& ctx, uint8_t* base, uint32_t player, uint32_t d
       L.draw.Step(L.attack_pressed && can_act, L.attack_held, dt, w.traits, L.focus.awake);
   if (d == DrawResult::kReady) {
     PlayAt(ctx, base, kSeReady, cx, cy);
-    if (grounded && !crouching && state == kStateIdle) PlayPose(player, 106);  // the hilt flashes
+    if (grounded && !crouching && rests) PlayPose(player, 106);  // the hilt flashes
   } else if (d != DrawResult::kNone && can_act) {
     const bool perfect = d == DrawResult::kPerfect;
     const float reach = (perfect ? kTune.draw_perfect_reach : kTune.draw_reach) * w.traits.reach;
@@ -979,6 +988,8 @@ void AfterPlayerStep(PPCContext& ctx, uint8_t* base, uint32_t player, uint32_t d
       PlayPose(player, 116);
     }
   }
+  const bool still = grounded && !crouching && can_act && rests && !L.draw.charging && !L.attack_held;
+  L.up_time = L.up && still && !L.attack_pressed && !L.sub_pressed && !L.skill_pressed ? L.up_time + dt : 0.0f;
   L.attack_pressed = L.sub_pressed = L.skill_pressed = false;
 
   if (L.dash_left > 0.0f && !hit_stop) {
@@ -1006,15 +1017,17 @@ void AfterPlayerStep(PPCContext& ctx, uint8_t* base, uint32_t player, uint32_t d
     }
   }
 
-  // Standing poses: sheathed while charging, burning while awakened.
+  // Standing poses: sheathed while charging, bored while he taunts, burning while awakened.
+  bool taunt = false;
   if (HasOwnAnims(player)) {
     Pose* pose = PoseOf(player, true);
     const bool stance = L.draw.charging && L.draw.held > 0.2f && !IsSwing(game_anim);
     int want = 0;
     if (stance && crouching) want = 113;
     else if (stance && !grounded) want = 111;
-    else if (stance && state == kStateIdle) want = L.draw.ready ? 131 : 105;
-    else if (L.focus.awake && state == kStateIdle) want = 122;
+    else if (stance && rests) want = L.draw.ready ? 131 : 105;
+    else if (L.up_time >= kTauntWait) want = kTauntAnim;
+    else if (L.focus.awake && rests) want = 122;
     const Anim* now_playing = FindAnim(pose->id);
     const bool standing_pose = now_playing && now_playing->loop && pose->id != 116;
     if (want && (pose->id == 0 || standing_pose) && pose->id != want) {
@@ -1023,6 +1036,7 @@ void AfterPlayerStep(PPCContext& ctx, uint8_t* base, uint32_t player, uint32_t d
       pose->Stop();
       *At(player + kAnimStartedOff) = 0;
     }
+    taunt = pose->id == kTauntAnim;
   }
 
   if (L.blades) {
@@ -1042,14 +1056,14 @@ void AfterPlayerStep(PPCContext& ctx, uint8_t* base, uint32_t player, uint32_t d
     }
   }
 
-  // Friends see the lasting effects (blades, aura) from a small state packet, 10 times a second.
-  const bool live = L.blades || L.focus.awake;
+  // Friends see the lasting effects (blades, aura, taunt) from a small state packet, 10 times a second.
+  const bool live = L.blades || L.focus.awake || taunt;
   L.state_send -= dt;
   if ((live && L.state_send <= 0.0f) || live != L.state_was_live) {
     L.state_send = 0.1f;
     L.state_was_live = live;
     Send(Fx::kState, cx, cy, L.blade_age, static_cast<float>(harmony::party_scale::SlotOf(base, player)), dir,
-         static_cast<uint8_t>((L.blades ? 1 : 0) | (L.focus.awake ? 2 : 0)));
+         static_cast<uint8_t>((L.blades ? 1 : 0) | (L.focus.awake ? 2 : 0)), taunt ? kTauntAnim : 0);
   }
 
   const float mp = harmony::testbot::Active() ? PlayerMp(ctx, base, dll) : 0.0f;
@@ -1065,6 +1079,7 @@ void AfterPlayerStep(PPCContext& ctx, uint8_t* base, uint32_t player, uint32_t d
   s.blades = L.blades;
   s.blade_age = L.blade_age;
   s.awake = L.focus.awake;
+  s.taunt = taunt;
   s.pips = L.focus.pips;
   s.sword = L.sword;
   s.ready = L.draw.ready;
@@ -1241,6 +1256,15 @@ uint32_t AwakenedRow(uint8_t* base, uint32_t player) {
   return row + 16u;
 }
 
+void Init(const std::filesystem::path& user_data_root, const std::filesystem::path& game_data_root) {
+  const auto dir = !game_data_root.empty() ? game_data_root : user_data_root.parent_path() / "game" / "assets";
+  std::ifstream in(dir / "data" / "hrmod" / "sorin_ghost.bin", std::ios::binary);
+  const std::vector<char> b((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+  std::lock_guard lock(S().mutex);
+  const bool ok = S().ghost_art.Load({reinterpret_cast<const uint8_t*>(b.data()), b.size()});
+  REXLOG_INFO("[mod] Sorin's taunt ghost: {}", ok ? "loaded" : "sorin_ghost.bin not found, he taunts without it");
+}
+
 bool WantsEnemies() { return g_local_sorin.load(std::memory_order_relaxed); }
 
 void OnEnemyUpdate(uint32_t obj) {
@@ -1276,7 +1300,8 @@ void OnNetPacket(uint32_t from_vip, const uint8_t* data, size_t len) {
   if (p.kind == static_cast<uint8_t>(Fx::kState)) {
     auto& r = s.remotes[from_vip];
     if (r.at != Clock::time_point{} && now - r.at < std::chrono::seconds(3) && p.seq <= r.seq) return;
-    r = {p.x0, p.y0, (PackedExtra(p.flags) & 1) != 0, (PackedExtra(p.flags) & 2) != 0, PackedLook(p.flags), p.seq, p.x1, now,
+    r = {p.x0, p.y0, (PackedExtra(p.flags) & 1) != 0, (PackedExtra(p.flags) & 2) != 0, p.pose == kTauntAnim,
+         PackedLook(p.flags), p.dir < 0 ? -1 : 1, p.seq, p.x1, now,
          static_cast<int>(std::clamp(p.y1, -1.0f, 7.0f))};
     return;
   }
@@ -1341,9 +1366,18 @@ void Draw(ImGuiIO& io) {
     DrawAura(dl, v, a, LookOf(sword));
     if (!on && a.level <= 0.0f) s.auras.erase(who);
   };
+  const auto ghost = [&](uint32_t who, float x, float feet, bool on, int dir) {
+    if (!on && !s.ghosts.contains(who)) return;
+    if (s.ghost_art.ticks <= 0) return;
+    if (harmony::testbot::Active() && !s.ghosts.contains(who)) REXLOG_INFO("[test] sorin ghost dances for {}", who ? "a friend" : "him");
+    GhostDance& g = s.ghosts[who];
+    g.Step(on, io.DeltaTime);
+    DrawGhost(dl, v, s.ghost_art, g, x, feet, dir);
+    if (g.Over()) s.ghosts.erase(who);
+  };
   for (const auto& [vip, r] : s.remotes) {
     const bool fresh = age(r.at) <= 0.6f;
-    if ((!fresh || (!r.blades && !r.awake)) && !s.auras.contains(vip)) continue;
+    if ((!fresh || (!r.blades && !r.awake && !r.taunt)) && !s.auras.contains(vip) && !s.ghosts.contains(vip)) continue;
     float x = r.x, y = r.y, best = 250.0f;  // follow his body here: smoother than the packets
     const auto own = r.slot >= 0 ? s.slot_bodies.find(r.slot) : s.slot_bodies.end();
     const bool known = own != s.slot_bodies.end() && age(own->second.second) < 0.2f;
@@ -1362,14 +1396,17 @@ void Draw(ImGuiIO& io) {
     }
     const Fade fade(true);
     aura(vip, x, y, fresh && r.awake, r.sword);
+    ghost(vip, x, y + kFeetBelow, fresh && r.taunt, r.dir);
     if (fresh) DrawLasting(dl, v, x, y, r.blades, r.blade_age + age(r.at), r.awake, now_s, r.sword);
   }
 
   if (!s.show || age(s.at) > 0.25f) {
     s.auras.erase(0u);
+    s.ghosts.erase(0u);
     return;
   }
   aura(0u, s.cx, s.cy, s.awake, s.sword);
+  ghost(0u, s.cx, s.feet, s.taunt, s.dir);
   DrawLasting(dl, v, s.cx, s.cy, s.blades, s.blade_age, s.awake, now_s, s.sword);
   const float k = v.Scale();
   // Focus pips under his feet, the charge as a line that fills above them.

@@ -51,6 +51,7 @@
 #include "run_stats.h"
 #include "mod_tiers.h"
 #include "randomizer.h"
+#include "sorin_moves.h"
 #include "stage_flow.h"
 #include "testbot.h"
 #include "saves.h"
@@ -117,6 +118,7 @@ class HarmonyrecompApp : public rex::ReXApp {
     harmony::level_up::Init(paths.user_data_root, paths.game_data_root);
     harmony::card_sound::Init(paths.user_data_root, paths.game_data_root);
     harmony::weapon_sound::Init(paths.user_data_root, paths.game_data_root);
+    harmony::sorin_moves::Init(paths.user_data_root, paths.game_data_root);
   }
 
   void FindGameDataRoot(rex::PathConfig& paths) {

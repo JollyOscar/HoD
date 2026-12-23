@@ -2976,6 +2976,10 @@ def sorin_colours_steps(i: int, role: str, args: argparse.Namespace) -> list[dic
                       {"do": "press", "button": "Up+Y", "ms": 200, "gap_ms": 900},
                       {"do": "press", "button": "Up+B", "ms": 200, "gap_ms": 2600},
                       {"do": "press", "button": "Up+B", "ms": 200, "gap_ms": 6000}]
+        # The taunt: long enough for two dances, then a skill breaks it off.
+        steps += [{"do": "sorin", "label": "taunt"}, {"do": "stick", "x": 0, "y": 1}, {"do": "wait", "ms": 5500},
+                  {"do": "press", "button": "Y", "ms": 200, "gap_ms": 700}, {"do": "sorin", "label": "taunt_cut"},
+                  {"do": "stick", "x": 0, "y": 0}, {"do": "wait", "ms": 1500}]
         steps += [{"do": "sorin", "look": -1, "label": "look_off"}]
     return steps + [{"do": "sync", "name": "end", "timeout_ms": 240000}, {"do": "state"}]
 
@@ -2989,6 +2993,12 @@ def sorin_colours_check(logs: dict[str, str], args: argparse.Namespace) -> list[
         own = len(re.findall(r"sorin perfect sound: his own", text))
         out.append((own >= SORIN_LOOKS and "perfect sound: the game's" not in text,
                     f"{name}: perfect draws play their own sound ({own} times)"))
+    for n, (name, text) in enumerate(logs.items()):
+        who = "a friend" if n else "him"
+        times = text.count(f"sorin ghost dances for {who}")
+        out.append((times >= 1, f"{name}: the taunt's ghost dances for {who} ({times} time(s))"))
+        bored = [int(m.group(7)) for m in SORIN_ANIM.finditer(text) if m.group(2) == "124" and int(m.group(3)) >= 60]
+        out.append((bool(bored), f"{name}: he looks bored while he taunts (then animation {bored})"))
     return out
 
 
@@ -3062,6 +3072,9 @@ def sorin_body_steps(i: int, role: str, args: argparse.Namespace) -> list[dict]:
             ("double_jump", jump + [{"do": "wait", "ms": 60}] + jump + [{"do": "wait", "ms": 1500}]),
             ("backdash", tap("LB")),
             ("crouch", low + up),
+            ("hold_up", [{"do": "stick", "x": 0, "y": 1, "ms": 5000}, {"do": "wait", "ms": 1200}]),
+            ("taunt_blades", [{"do": "stick", "x": 0, "y": 1}, {"do": "wait", "ms": 2500}] + tap("Y") + tap("Y") +
+             [{"do": "stick", "x": 0, "y": 0}, {"do": "wait", "ms": 1200}]),
             ("slide", low + tap("A") + up),
             ("swing", tap("X")), ("swing_low", low + tap("X") + up), ("swing_air", jump + tap("X")),
             ("charge", hold(2.0)), ("chain", hold(0.8, 500) * 3 + [{"do": "wait", "ms": 1200}]),
@@ -3069,9 +3082,14 @@ def sorin_body_steps(i: int, role: str, args: argparse.Namespace) -> list[dict]:
             ("charge_low", low + hold(1.5) + up),
             ("draw_air", [{"do": "hold", "button": "X"}, {"do": "sorin", "charge": 0.8}] + jump +
              [{"do": "release", "button": "X"}, {"do": "wait", "ms": 1800}]),
+            ("perfect_air", ([{"do": "hold", "button": "A"}, {"do": "wait", "ms": 80}, {"do": "hold", "button": "X"},
+                              {"do": "sorin", "charge": 0.56}, {"do": "release", "button": "X"}, {"do": "wait", "ms": 200},
+                              {"do": "release", "button": "A"}, {"do": "wait", "ms": 1800}]) * 2),
             ("far", tap("Y") * 2), ("dash", tap("B") + tap("B")),
             ("blades", tap("Up+Y") + tap("Up+Y")),
-            ("awake", [{"do": "sorin", "focus": 5}, {"do": "wait", "ms": 200}] + tap("Up+B", 2500) + hold(0.42, 2500) + tap("Up+B")),
+            ("awake", [{"do": "sorin", "focus": 5}, {"do": "wait", "ms": 200}] + tap("Up+B", 2500) + hold(0.42, 2500) +
+             [{"do": "stick", "x": 0, "y": 1}, {"do": "wait", "ms": 2500}, {"do": "stick", "x": 0, "y": 0}, {"do": "wait", "ms": 1500}] +
+             tap("Up+B")),
             ("hurt", [{"do": "hp", "delta": -30}, {"do": "wait", "ms": 1800}])]
     steps = list(BOOT) + [{"do": "roster", "select": 12}, {"do": "wait", "ms": 1500},
                           {"do": "press_until", "button": "A", "state": "solo_prep", "every_ms": 2500, "timeout_ms": 60000},
@@ -3105,6 +3123,12 @@ def sorin_body_check(logs: dict[str, str], args: argparse.Namespace) -> list[tup
         spots = [tuple(map(int, m)) for m in re.findall(r"on screen \((-?\d+), (-?\d+)\) show true", text)]
         out.append((bool(spots) and all(0 < x < 1920 and 0 < y < 1080 for x, y in spots),
                     f"{name}: his effects are drawn where he is on screen ({len(spots)} looks, x {min(spots)[0] if spots else '-'}..{max(spots)[0] if spots else '-'})"))
+        awake = [int(m.group(7)) for m in SORIN_ANIM.finditer(text.partition("sorin stance awake")[2]) if m.group(2) == "124"]
+        out.append((122 in awake, f"{name}: the awakened pose comes back after a taunt (then animation {awake})"))
+        out.append(("sorin ghost dances for him" in text, f"{name}: holding Up brings out the taunt's ghost"))
+        out.append((any(a == 124 for _, a, _ in boxes), f"{name}: he looks bored while he taunts (animation 124)"))
+        part = text.partition("sorin stance perfect_air")[2].partition("sorin stance far")[0]
+        out.append(("sorin perfect sound" in part and "pose 112" in part, f"{name}: a perfect draw in the air"))
         best = {}
         for m in SORIN_ANIM.finditer(text):
             n, ticks, total, steps, all_steps = (int(m.group(k)) for k in (2, 3, 4, 5, 6))
