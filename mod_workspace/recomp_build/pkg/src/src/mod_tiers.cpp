@@ -66,6 +66,7 @@
 #include "safe_file.h"
 #include "sorin_crush.h"
 #include "sorin_moves.h"
+#include "sorin_skills_core.h"
 #include "endless.h"
 #include "weapon_special.h"
 #include "yamato_wave.h"
@@ -2923,7 +2924,9 @@ int ReadUseMasteryLevel(uint32_t category, uint32_t sub_id, int char_id) {
   if (gid >= 8331u) return -1;
   const auto* cnt = mem->TranslateVirtual<const uint8_t*>(0x82933588u + 4120u + 1000u + gid);
   if (!cnt) return -1;
-  if ((*cnt >> 4) == 0u) return 0;
+  const bool sorins = static_cast<uint32_t>(char_id) == harmony::sorin_skills::kSorin &&
+                      harmony::sorin_skills::SkillOfId(category, sub_id) != harmony::sorin_skills::kNone;
+  if ((*cnt >> 4) == 0u && !sorins) return 0;  // Sorin's skills are his own, no item he has to find
   const uint32_t idx = 2446u + static_cast<uint32_t>(char_id - 1) * 50u + sub_id;
   const auto* xp_p = mem->TranslateVirtual<const uint8_t*>(0x82933588u + 4120u + idx * 4u);
   if (!xp_p) return -1;

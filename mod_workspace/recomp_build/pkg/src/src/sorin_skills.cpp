@@ -1,0 +1,181 @@
+// Sorin's skills on the game's skill page, and their levels (rules, ids and texts: sorin_skills_core.h).
+//
+// His skills are code of the mod, not items, so his skill slots in the save are empty and stay empty. While one of
+// the game's menu functions fills or draws a page for him, those slots hold the ids of his skills; the few
+// questions the page then asks about an item (name, description, icon, MP, level) are answered here. Nothing of
+// it is ever in the save, his inventory, a chest or a stage: the slots are put back before the function returns.
+//
+// XP goes through the game's own function (sub_8245D008), so the party's XP setting, XP gear, the level-up pop-up
+// and saving work as for every other hunter. Each PC levels and uses only its own player's skills; the damage of
+// his hits is worked out on his PC and sent like any other hit, so nothing new goes over the network.
+
+#include "generated/default/harmonyrecomp_init.h"
+
+#include "sorin_skills.h"
+
+#include <array>
+#include <atomic>
+#include <cstdint>
+
+#include <rex/hook.h>
+#include <rex/logging.h>
+#include <rex/memory/utils.h>
+#include <rex/system/kernel_state.h>
+
+#include "sorin_moves_core.h"
+#include "testbot.h"
+
+extern "C" REX_FUNC(__imp__sub_823CA6D8);
+extern "C" REX_FUNC(__imp__sub_823CA298);
+extern "C" REX_FUNC(__imp__sub_823C90C0);
+extern "C" REX_FUNC(__imp__sub_823E60C8);
+extern "C" REX_FUNC(__imp__sub_823ED0A0);
+extern "C" REX_FUNC(__imp__sub_823F36F8);
+extern "C" REX_FUNC(__imp__sub_823F3E70);
+extern "C" REX_FUNC(__imp__sub_823F4090);
+
+namespace harmony::sorin_skills {
+namespace {
+
+constexpr uint32_t kSaveManager = 0x82933588u;
+constexpr uint32_t kSaveData = kSaveManager + 4120u;
+constexpr uint32_t kCurrentCharacter = kSaveManager + 4033u;  // u8, from 1
+constexpr uint32_t kThresholds = 0x821D4878u + 72u;           // eight u32
+
+// Equipment in the save: 15 u32 per character.
+constexpr uint32_t SlotAt(uint32_t slot) { return kSaveData + (kSorin * 15u + slot - 5u) * 4u; }
+static_assert(IdOf(kDash) + kSkills <= 50u);  // XP entries per character
+constexpr uint32_t XpAt(Skill s) { return kSaveData + (2446u + (kSorin - 1u) * 50u + IdOf(s)) * 4u; }
+
+std::array<std::atomic<int>, kSkills> g_hits{};
+
+uint32_t Load(uint32_t at) {
+  return rex::memory::load_and_swap<uint32_t>(REX_KERNEL_MEMORY()->TranslateVirtual<uint8_t*>(at));
+}
+
+// His skills are in his skill slots while this exists and he is the character of the menu.
+class ShownSlots {
+ public:
+  explicit ShownSlots(uint8_t* base) : base_(base), on_(REX_LOAD_U8(kCurrentCharacter) == kSorin) {
+    if (!on_) return;
+    for (uint32_t i = 0; i < kSlots; ++i) {
+      real_[i] = REX_LOAD_U32(SlotAt(kFirstSlot + i));
+      if (SkillOfGid(real_[i]) != kNone) real_[i] = 0u;  // one page inside another, or a game that ended in one
+    }
+    outer_ = !t_shown;
+    t_shown = true;
+    for (uint32_t i = 0; i < kSlots; ++i) REX_STORE_U32(SlotAt(kFirstSlot + i), GidOf(kSlotSkill[i]));
+  }
+  ~ShownSlots() {
+    if (!on_ || !outer_) return;
+    uint8_t* base = base_;
+    for (uint32_t i = 0; i < kSlots; ++i) REX_STORE_U32(SlotAt(kFirstSlot + i), real_[i]);
+    t_shown = false;
+  }
+  ShownSlots(const ShownSlots&) = delete;
+  ShownSlots& operator=(const ShownSlots&) = delete;
+
+ private:
+  static thread_local bool t_shown;
+  uint8_t* base_;
+  bool on_, outer_ = false;
+  uint32_t real_[kSlots]{};
+};
+thread_local bool ShownSlots::t_shown = false;
+
+uint32_t MpOf(Skill s) {
+  using harmony::sorin::kTune;
+  switch (s) {
+    case kDash: return static_cast<uint32_t>(kTune.dash_mp);
+    case kDistant: return static_cast<uint32_t>(kTune.far_mp);
+    case kBlades: return static_cast<uint32_t>(kTune.blade_mp);
+    default: return 0u;  // the awakened form costs focus
+  }
+}
+
+}  // namespace
+
+int Level(Skill s) {
+  if (s <= kNone || s >= kSkills || !REX_KERNEL_MEMORY()) return 1;
+  uint32_t thresholds[8];
+  for (uint32_t i = 0; i < 8u; ++i) thresholds[i] = Load(kThresholds + i * 4u);
+  return LevelOf(Load(XpAt(s)), thresholds);
+}
+
+void CountHit(Skill s) {
+  if (s > kNone && s < kSkills) g_hits[static_cast<size_t>(s)].fetch_add(1, std::memory_order_relaxed);
+}
+
+void AddXp(PPCContext& ctx, uint8_t* base, uint32_t handle) {
+  for (int s = 0; s < kSkills; ++s) {
+    const int n = g_hits[static_cast<size_t>(s)].exchange(0, std::memory_order_relaxed);
+    for (int i = 0; i < n; ++i) {
+      const PPCContext saved = ctx;
+      ctx.r3.u64 = handle;
+      ctx.r4.u64 = kXpKind;
+      ctx.r5.u64 = IdOf(static_cast<Skill>(s));
+      sub_8245D008(ctx, base);
+      ctx = saved;
+    }
+    if (n > 0 && harmony::testbot::Active()) {
+      REXLOG_INFO("[test] sorin skill {} hits {} xp {} level {}", kInfo[s].name, n, Load(XpAt(static_cast<Skill>(s))),
+                  Level(static_cast<Skill>(s)));
+    }
+  }
+}
+
+}  // namespace harmony::sorin_skills
+
+using namespace harmony::sorin_skills;
+
+// The pages: the names of all slots (two of them), the skill page's names, its details and its drawing.
+REX_HOOK_RAW(sub_823E60C8) {
+  const ShownSlots shown(base);
+  __imp__sub_823E60C8(ctx, base);
+}
+REX_HOOK_RAW(sub_823ED0A0) {
+  const ShownSlots shown(base);
+  __imp__sub_823ED0A0(ctx, base);
+}
+REX_HOOK_RAW(sub_823F3E70) {
+  const ShownSlots shown(base);
+  __imp__sub_823F3E70(ctx, base);
+}
+REX_HOOK_RAW(sub_823F4090) {
+  const ShownSlots shown(base);
+  __imp__sub_823F4090(ctx, base);
+}
+REX_HOOK_RAW(sub_823F36F8) {
+  const ShownSlots shown(base);
+  __imp__sub_823F36F8(ctx, base);
+}
+
+// sub_823CA6D8(r3 character, r4 item category, r5 id) -> level 1..9, 0 = not owned
+REX_HOOK_RAW(sub_823CA6D8) {
+  const Skill s = ctx.r3.u32 == kSorin ? SkillOfId(ctx.r4.u32, ctx.r5.u32) : kNone;
+  if (s == kNone) {
+    __imp__sub_823CA6D8(ctx, base);
+    return;
+  }
+  ctx.r3.u64 = static_cast<uint32_t>(Level(s));
+}
+
+// sub_823CA298(r3 item category, r4 id) -> MP it costs, 0 = none
+REX_HOOK_RAW(sub_823CA298) {
+  const Skill s = SkillOfId(ctx.r3.u32, ctx.r4.u32);
+  if (s == kNone) {
+    __imp__sub_823CA298(ctx, base);
+    return;
+  }
+  ctx.r3.u64 = MpOf(s);
+}
+
+// sub_823C90C0(r3 global item id) -> text id of its description
+REX_HOOK_RAW(sub_823C90C0) {
+  const Skill s = SkillOfGid(ctx.r3.u32);
+  if (s == kNone) {
+    __imp__sub_823C90C0(ctx, base);
+    return;
+  }
+  ctx.r3.u64 = TextId(s, false);
+}

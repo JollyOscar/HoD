@@ -74,6 +74,8 @@ RULES = [
     Rule("rush_loot_core.h", note="its offline test rolls the table"),
     Rule("sorin_moves.cpp sorin_moves.h", ("sorin_body", "sorin_moves"),
          note="sorin_dive instead if only the dive kick changed; sorin_stats if damage counting did"),
+    Rule("sorin_skills.cpp sorin_skills.h", ("sorin_skills",),
+         look="Sorin's skill page (Preparations > equipment): five names, icons, MP, level bars, description"),
     Rule("sorin_moves_fx.h", look="the changed effect (sorin_colours takes the pictures; solo clip is enough)"),
     Rule("sorin_crush.cpp sorin_crush.h", ("sorin_crush",)),
     Rule("sorin_gear.cpp", ("sorin_gear",)),

@@ -76,6 +76,7 @@
 #include "teammates.h"
 #include "sorin_crush.h"
 #include "sorin_moves.h"
+#include "sorin_skills_core.h"
 #include "card_aura.h"
 #include "card_icons.h"
 #include "cards.h"
@@ -7050,6 +7051,9 @@ bool GetStandingPicture(double seconds, StandingPicture* out) {
 int ActiveCharId() { return ReadActiveCharId(); }
 
 std::string ItemName(uint32_t global_item_id) {
+  if (const auto skill = sorin_skills::SkillOfGid(global_item_id); skill != sorin_skills::kNone) {
+    return sorin_skills::kInfo[skill].name;  // the level-up pop-up
+  }
   std::lock_guard lock(E().mutex);
   return LookupItemNameByGidLocked(E(), global_item_id, nullptr);
 }
