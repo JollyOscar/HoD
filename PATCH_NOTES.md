@@ -1,11 +1,25 @@
 # Patch Notes: Castlevania HoD Expansion Mod
 
-Latest: **v3.2.6**. Newest release first. Every note is the text published with that release on GitHub.
+Latest: **v3.2.7**. Newest release first. Every note is the text published with that release on GitHub.
 
 **Updating:** open `launch_modded.bat` as usual; it updates before the game starts. Everyone in a co-op room needs
 the same version: different versions can't join each other.
 
 New install: download [HoD_ModPack.zip](https://github.com/JollyOscar/HoD/releases/latest/download/HoD_ModPack.zip), extract it and run `install_mod.bat`.
+
+## v3.2.7 (2026-12-23)
+
+- **New:** Pick Hard+ and Legend in the game's own menus: LB / RB on chapter select now goes through Normal, Hard, Hard+ and Legend (locked ones are skipped). The preparation screens, the lobby and the chapter title card show the real difficulty instead of Hard. F6 > Expansion still works too.
+- **New:** Boss Rush and Endless are in the game's chapter select, under the last chapter, with your best run on the difficulty shown. Pick one, then Start the Game. They use the chapters set in F6 > Boss Rush; starting them from F6 still works too.
+- **New:** Hard+ and Legend have their own High Score and Best Time on chapter select. Until now they all went into the Hard record. What you have there stays with Hard; Hard+ and Legend start empty.
+- **Fix:** In Survival Mode the host can no longer restart the match or send everyone back to the lobby from F5 by accident, and the run stats call it Survival instead of Chapter 1.
+- **Fix:** With Free Play on, a chapter or difficulty the host's own save has not unlocked yet can now be picked from the lobby's chapter select. The lobby used to put the team back to an unlocked chapter on Normal without saying so.
+- **Change:** Sorin's perfect draw is its own move to look at and listen to. He shoots into a long, low lunge with his coat thrown up behind him, with a version of its own in the air and one while crouching. The cut tears a dark rift with glowing edges in your sword's colour, and the last hit snaps it shut under a cross of two cuts. The new sound is a clean, long shing, with a quick airy burst and a tiny shing for each of its three cuts that hits an enemy. A follow-up cut that misses is a short whoosh. Damage, timing and reach are unchanged, and so is the normal draw.
+- **Change:** Enemy cards also drop on Hard+ now, with a 1% chance per kill (Legend stays at 3%), for every enemy, mini boss and boss, until you own the card.
+- **Balance:** The gear rebalance of v3.2.6 is taken back. The six +1 weapons (Death Scythe, Nebula, Badelaire, Lapiste, Dextro and Sinestro Custos) and the +1 armor and accessories have their v3.2.5 numbers again. Fuma's Throwing Star +1 / +2 is stronger than in v3.2.6, and Charlotte's +1 / +2 spells are a little weaker. The stronger +2 weapons, the Yamato, the Miser Ring +1 and the new skills stay.
+- **Change:** 5-star gear on Hard+ and Legend drops from the chests that have it on Hard. The extra copies in purple, green and blue chests are gone. The Retro Cloak drops from the Ch10 boss. Nine modded items moved to the chests of the item they are made from: Lapiste +1 (Ch3 boss), Astral Ring +1 (Ch4 and Ch5 boss), Estoc +1 (Ch5 boss), Fist of Tulkas +1 (Ch6 boss), Megingiord +1 (Ch6 and Ch7 boss), Sage Ring +1 (Ch6 green chests), Winged Boots +1 (also Ch7 boss), Vorpal Blade +1 (Ch10 boss) and Bishamon Raiment +1 (Ch11 purple chests).
+
+Sync hash `2B44F0AD47AF` · [Release page](https://github.com/JollyOscar/HoD/releases/tag/v3.2.7)
 
 ## v3.2.6 (2026-12-23)
 
