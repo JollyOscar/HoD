@@ -4664,12 +4664,12 @@ ARENA_LINE = re.compile(r"\[arena\] (.*)")
 # mastery_growth: (label, character id, listed (category, sub ids), extra (category, first, count),
 # weapon growth part all extras add, skill slot (8 = the B button), skills to hit the boss with one by one)
 GROWTH_RUNS = [
-    ("Julius", 4, (5, range(6)), (5, 12, 5), 30 / 57, 8, [1563, 1564, 1565, 1566, 1567]),
+    ("Julius", 4, (5, range(6)), (5, 12, 5), 20 / 57, 8, [1563, 1564, 1565, 1566, 1567]),
     ("Shanoa", 6, (9, range(4)), (9, 4, 4), 0.25, 8, [2066, 2067, 2068]),  # Magnes: always on its own slot
     ("Maria", 9, (11, (0, 1, 2, 4)), (11, 3, 1), 9 / 36, 8, [2211]),  # Xuan Wu: always on its own slot
-    ("Jonathan", 3, (5, range(12)), (5, 12, 5), 30 / 57, 8, [1563]),
-    ("Richter", 5, (5, range(6)), (5, 12, 5), 30 / 57, 8, [1563]),
-    ("Simon", 10, (5, (0, 1, 2, 3, 5)), (5, 12, 5), 30 / 50, 8, [1563]),  # Vampire Killer 10..60
+    ("Jonathan", 3, (5, range(12)), (5, 12, 5), 20 / 57, 8, [1563]),
+    ("Richter", 5, (5, range(6)), (5, 12, 5), 20 / 57, 8, [1563]),
+    ("Simon", 10, (5, (0, 1, 2, 3, 5)), (5, 12, 5), 20 / 50, 8, [1563]),  # Vampire Killer 10..60
 ]
 # Do no damage, so they never gain XP: once owned they count at the average level of the listed skills.
 GROWTH_NO_XP = {(9, 4), (11, 3)}  # Magnes, Xuan Wu

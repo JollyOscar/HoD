@@ -24,10 +24,10 @@ constexpr Extra ExtraFor(uint32_t char_id) {
     case 3:   // Jonathan
     case 4:   // Julius
     case 5:   // Richter
-      // Javelin, R. Boomerang, R. Fire Bomb, R. Axe, R. Dagger: all together take the Vampire Killer (3..60) to 90
-      return {5, 12, 5, 30.0f / 57.0f};
-    case 10:  // Simon: same five; his Vampire Killer is 10..60, also to 90
-      return {5, 12, 5, 30.0f / 50.0f};
+      // Javelin, R. Boomerang, R. Fire Bomb, R. Axe, R. Dagger: all together take the Vampire Killer (3..60) to 80
+      return {5, 12, 5, 20.0f / 57.0f};
+    case 10:  // Simon: same five; his Vampire Killer is 10..60, also to 80
+      return {5, 12, 5, 20.0f / 50.0f};
     case 6:  // Shanoa: same rate would double her growth, so all of them together give 25%
       return {9, 4, 4, 0.25f, 4};  // Magnes, Globus, Acerbatus, Luminatio
     case 9:  // Maria

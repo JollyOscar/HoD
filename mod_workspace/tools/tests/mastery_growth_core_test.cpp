@@ -20,11 +20,11 @@ int main() {
   CHECK(Is(9, 11, 3, 1));
   for (uint32_t cid : {0u, 1u, 2u, 7u, 8u, 11u, 12u, 16u}) CHECK(ExtraFor(cid).count == 0);
   const auto near = [](float a, float b) { return a - b < 1e-4f && b - a < 1e-4f; };
-  // Vampire Killer 3 -> 60 (Simon 10 -> 60): new max 90 for all four, however many skills are listed
-  CHECK(near(60 + 57 * Growth(ExtraFor(3), 45, 108), 90.0f));
-  CHECK(near(60 + 57 * Growth(ExtraFor(4), 45, 54), 90.0f));
-  CHECK(near(60 + 57 * Growth(ExtraFor(5), 45, 54), 90.0f));
-  CHECK(near(60 + 50 * Growth(ExtraFor(10), 45, 45), 90.0f));
+  // Vampire Killer 3 -> 60 (Simon 10 -> 60): new max 80 for all four, however many skills are listed
+  CHECK(near(60 + 57 * Growth(ExtraFor(3), 45, 108), 80.0f));
+  CHECK(near(60 + 57 * Growth(ExtraFor(4), 45, 54), 80.0f));
+  CHECK(near(60 + 57 * Growth(ExtraFor(5), 45, 54), 80.0f));
+  CHECK(near(60 + 50 * Growth(ExtraFor(10), 45, 45), 80.0f));
   CHECK(near(Growth(ExtraFor(9), 1, 36), 1.0f / 36.0f));  // Maria: one level = one level of a listed skill
   CHECK(near(LevelOf(ExtraFor(9), 3, 1, 5.0f / 9.0f), 5.0f));  // Xuan Wu: average level of the listed skills
   CHECK(near(LevelOf(ExtraFor(6), 4, 1, 1.0f), 9.0f));         // Magnes too
