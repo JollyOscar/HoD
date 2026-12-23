@@ -36,6 +36,7 @@ Never work from a stale copy; fetch again before opening or updating a PR.
   PR changes the same C++ file (`mod_tiers.cpp`, `mod_extras.cpp` and `stage_flow.cpp` are the usual ones), keep your edit small
   and say so in your PR, or wait for that PR to merge.
 - Test in the sandbox only (`build_mod.py` default, `launch_sandbox.bat`, bot test bed). Never touch a stable or vanilla install.
+- Decide what to test before you start anything: see "Testing: only what the change needs" below.
 - Run `git status` before every commit; never commit game data, music, exes or dumps (see Hard safety rules).
 
 **3. Pull request**
@@ -277,6 +278,22 @@ PowerShell session. First full build (extract, codegen, compile; 10-30 min, ~10 
 - Netplay build tag `2.04-ExMod<ver>` must change whenever host-synced behavior changes so mismatched builds can't join.
 - Hooks are written against recompiled function names (`sub_82xxxxxx`) in `generated/default/*.cpp`. Use `ppcgrep.py`.
 
+## Testing: only what the change needs (JollyOscar, 2026-12-23)
+Every session, both sides. Think first, test once, stop.
+1. **Ask what could break, then plan.** `python mod_workspace\tools\test_plan.py` reads your diff and prints the cheapest checks that
+   prove it (`--run-offline` runs the offline ones; works in the cloud too). It can say "nothing to test": believe it. A file under
+   THINK has no rule: decide, then add one. Say in the PR what each run is meant to prove.
+2. **Collect first.** Finish every change of the round, build once, then test all of them on that build. Never test a build you are about to change.
+3. **Share the run.** Solo scenarios at the same time in rooms of their own; scenarios with compatible settings in one session:
+   `bot_test.py run party_scale,mvp_card,stage_flow` (boots, opens the room and passes the menus once).
+4. **Cheat your way there.** Never play up to the thing you test. `launch` a chapter, `warp` / `warp_boss` / `warp_enemy`, `god`, `boss_hp_set`,
+   `kill_boss`, `give`, `set_char` / `set_equip` / `set_mastery` / `set_gold`, `clear_chapter`, `tier`, `boss_rush ... wave`. No cheat for it yet?
+   Add one to `testbot.cpp` instead of a longer script. Use the narrowest options (`--cast`, `--weapons`, `--chapters`).
+5. **Stop when it's proven.** The planned lines passed = done, no extra round "to be sure". `bot_test.py` skips a check that already passed on
+   the same exe + data. Repeats are only for something random, and then say how many and why before the first one.
+6. **After a failure** read the log first (`check` re-reads it without a run), fix, then run the plan again: only what failed or what the fix touched.
+7. A new thing to test = back to step 1, not the last command again.
+
 ## Build & test
 ```powershell
 powershell -File mod_workspace\tools\re\build_exe.ps1          # incremental exe build (≈20 s)
@@ -297,7 +314,9 @@ Logs: `<install>/game/logs/harmonyrecomp_NNN.log` (line 4 shows which `User data
 ### Automated co-op test bed (bots)
 ```powershell
 python mod_workspace\tools\bot_test.py list                       # scenarios
+python mod_workspace\tools\test_plan.py                             # first: which of these does my change need?
 python mod_workspace\tools\bot_test.py run chest_dupe             # 2 bots, PASS/FAIL report, exit code 0/1
+python mod_workspace\tools\bot_test.py run party_scale,mvp_card    # several checks in one session
 python mod_workspace\tools\bot_test.py run boss_chest --boss-offset 1500   # boss chest dupe + held stage clear
 python mod_workspace\tools\bot_test.py run stage_flow --bots 3   # F5 mid-stage restart + return to lobby with the party
 python mod_workspace\tools\bot_test.py run hard_plus --tier 2   # host-only tier pick; every bot loads the tier's stage file
@@ -318,6 +337,10 @@ python mod_workspace\tools\bot_test.py run stage_flow --room b   # parallel room
   The sideband ports 47659/47661/47662 are virtual ports inside each room's server tunnel (no OS socket), and the game
   socket falls back to a free port in test mode, so rooms never collide on them. The tool refuses only while the stable
   game or the same room's bots run; sandbox play and other rooms are allowed (CPU is shared).
+- **Sessions and speed**: `run a,b,c` goes back to the lobby (solo: main menu) between scenarios, cuts the log into one report each and
+  refuses names whose settings contradict. Passed checks are kept in `%TEMP%\hod_bot_rooms\passed.json` (`--again` repeats). The menu script
+  waits for what the game does instead of fixed times; bots lost in the menus start over once with the old slow one (`--safe-menus`).
+  Offline test of all this: `tools/tests/test_plan_test.py`.
 - **Load cap / queue**: every run registers in `%TEMP%\hod_bot_rooms\` (all worktrees share it) and waits until its bots
   fit next to the bot games already running (`--max-instances`, default 4, env `HOD_BOT_MAX_INSTANCES`; a run alone always
   starts). 6 instances at once made timed menu/launch steps miss. With other bots running, button gaps, polls and timeouts
