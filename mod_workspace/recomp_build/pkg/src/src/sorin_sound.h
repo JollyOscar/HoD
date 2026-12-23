@@ -7,7 +7,7 @@
 
 namespace harmony::sorin_sound {
 
-// Game thread, every step of every player in a stage. `slot` 0..5 = the game's player slot, -1 unknown.
+// Game threads (any of them), every step of every player in a stage. `slot` 0..5 = the game's player slot, -1 unknown.
 void OnPlayer(uint32_t player, bool sorin, bool local, int slot, float x, float y, float dt);
 // Every step of a Sorin on his feet: what lasts (blades around him, awakened, taunting).
 struct Lasting {
