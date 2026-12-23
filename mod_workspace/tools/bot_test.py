@@ -81,6 +81,8 @@ Script steps (TOML [[step]] tables, `do = "<action>"`), see src/testbot.cpp:
   set_char char | set_equip char slot gid      bot's own save, in memory: character for the next stage / one gear slot
   equip_now slot gid [ms=700]                  in a stage: change one slot at once, like the book menu (gid 0 = empty)
   mana_full                                    in a stage: MP back to full
+  god [on=true]                                nothing hurts this bot's own player (on top of the room's God Mode)
+  status id [secs=3]                           in a stage: give it a status effect (2 = stone)
   dummy [on=true]                              the bar's boss gets its full HP back all the time
   arena [on=true label]                        log 10x/s the player's place and every collider that isn't a player's
   gear_stats char slot gid                     in a stage: log that character's stat totals wearing only this item
@@ -3477,14 +3479,18 @@ FULL_HP = [{"do": "hp", "delta": 9999}, {"do": "wait", "ms": 150}]
 
 
 def sorin_release_steps(i: int, role: str, args: argparse.Namespace) -> list[dict]:
-    """Before a release, one Legend stage with God Mode off: the host's Sorin goes through his moves while a friend's
-    Alucard watches, dive kicks and draws on the Ch1 boss, both crush him, then Sorin alone kills him from full HP."""
+    """Before a release, one Legend stage: the host's Sorin goes through his moves while a friend's Alucard watches, is
+    hit and turned to stone, dive kicks and draws on the Ch1 boss, both crush him, then Sorin alone kills him from full
+    HP. God Mode is off in the room; each bot shields its own player where the boss would kill it."""
     host = role == "host"
     steps = into_room(role, args.bots or 2)
-    steps[len(BOOT):len(BOOT)] = [{"do": "roster", "select": 12 if host else 2}, {"do": "wait", "ms": 1500}]
+    first = [{"do": "roster", "select": 12 if host else 2}, {"do": "wait", "ms": 1500}]
+    cid, gear = 12 if host else 2, dict(balance_gear(12, argparse.Namespace(gear="plus2")))
     if host:
-        gear = {**dict(balance_gear(12, argparse.Namespace(gear="plus2"))), 0: 51 + RELEASE_SWORD}
-        steps += [{"do": "set_equip", "char": 12, "slot": s, "gid": g} for s, g in gear.items()]
+        gear[0] = 51 + RELEASE_SWORD
+    first += [{"do": "set_equip", "char": cid, "slot": s, "gid": g} for s, g in gear.items()]  # read when the room opens
+    steps[len(BOOT):len(BOOT)] = first
+    if host:
         steps += [{"do": "tier", "tier": 2}, {"do": "wait", "ms": 4000}, {"do": "launch", "chapter": 1, "hard": True}]
     steps += [{"do": "wait_for", "state": "chapter", "n": 1, "timeout_ms": 360000},
               {"do": "wait_for", "state": "player", "timeout_ms": 120000},
@@ -3494,13 +3500,13 @@ def sorin_release_steps(i: int, role: str, args: argparse.Namespace) -> list[dic
         steps += [{"do": "sorin", "label": "on"}]
         for name, acts in sorin_tour():
             steps += [{"do": "log", "text": f"sorin stance {name}"}, *FULL_HP, {"do": "mana_full"}] + acts
-    steps += [{"do": "log", "text": "sorin stance end"}, {"do": "sync", "name": "tour", "timeout_ms": 900000}]
-    # The guest stays away until the crushes: the boss's hits on Legend would kill either of them.
+        steps += [{"do": "log", "text": "sorin stance stone"}, {"do": "status", "id": 2, "secs": 4}, {"do": "wait", "ms": 9000}]
+    steps += [{"do": "log", "text": "sorin stance end"}, {"do": "sync", "name": "tour", "timeout_ms": 900000}, {"do": "god"}]
     if host:
         steps += [{"do": "warp_boss", "chapter": 1}, {"do": "wait", "ms": 5000}, *FULL_HP,
                   {"do": "fight_boss", "timeout_ms": 60000}, *FULL_HP, {"do": "wait", "ms": 1000}]
         steps += [x for a in sorin_dive_moves() for x in ([*FULL_HP, {"do": "mana_full"}, a] if a["do"] == "boss_hp_set" else [a])]
-    steps += [{"do": "sync", "name": "dives", "timeout_ms": 900000}]
+    steps += [{"do": "sync", "name": "dives", "timeout_ms": 900000}, {"do": "boss_hp_set", "frac": 1.0}]
     if not host:
         steps += [{"do": "warp_boss", "chapter": 1}, {"do": "wait", "ms": 4000}]
     # Sync points of both games: full HP and MP before each thing they do.
@@ -3525,7 +3531,11 @@ def sorin_release_steps(i: int, role: str, args: argparse.Namespace) -> list[dic
                 steps += [{"do": "fight_boss", "until": "landed", "min_y": 1700, "timeout_ms": 240000}, *FULL_HP,
                           {"do": "wait", "ms": 5000}]
         steps += looks("after_" + part)
-    if host:
+    if host:  # real hits of the boss, to see him knocked about
+        steps += [{"do": "log", "text": "sorin stance boss_hits"}, *FULL_HP, {"do": "god", "on": False}]
+        for _ in range(6):
+            steps += [{"do": "warp_enemy", "dx": -20, "dy": -8}, {"do": "wait", "ms": 1500}, *FULL_HP]
+        steps += [{"do": "god"}, {"do": "log", "text": "sorin stance end"}]
         steps += [*FULL_HP, {"do": "fight_boss", "until": "dead", "timeout_ms": 420000}]
     dx = -10 if host else 10
     return steps + [{"do": "sync", "name": "boss_down", "timeout_ms": 600000}, {"do": "wait", "ms": 5000},
@@ -3545,7 +3555,8 @@ def sorin_release_check(logs: dict[str, str], args: argparse.Namespace) -> list[
         out.append((None not in got and max(map(float, got)) - min(map(float, got)) <= 1.0, f"boss HP at {label} on every copy: {got}"))
     played = {n: {int(m.group(2)) for m in SORIN_ANIM.finditer(t)} for n, t in logs.items()}
     for n in names:
-        missing = [a for a in SORIN_WHOLE if a not in played[n]]
+        # Raising the blades, ending the awakened form and the spinning sheathe are only drawn on his own screen.
+        missing = [a for a in SORIN_WHOLE if a not in played[n] and (n == names[0] or a not in (119, 123, 132))]
         out.append((not missing, f"{n}: shows all of his one-shot animations (missing {missing})"))
     rows = {}
     for n, t in logs.items():
@@ -3556,6 +3567,8 @@ def sorin_release_check(logs: dict[str, str], args: argparse.Namespace) -> list[
     out.append((len(rows[names[0]]) == len(names) and all(r == rows[names[0]] for r in rows.values()),
                 f"deaths, damage taken and heals are the same on every copy: {rows[names[0]]}"))
     out.append((int(rows[names[0]].get(names[0], (0, 0, 0))[1]) > 0, f"Sorin's damage taken is counted"))
+    game = {int(m.group(2)) for m in SORIN_BODY.finditer(logs[names[0]]) if m.group(2)}
+    print(f"     game animations seen: blown away 35 {35 in game}, stone 92 {92 in game} 93 {93 in game}")
     fight = {k: v for k, v in balance_parse(logs[names[0]]).get("Sorin", {}).items() if k.startswith("fight_")}
     done = {k: (sum(d for _, d in v["real_hits"]), v["secs"]) for k, v in fight.items()}
     print("     rounds (damage, seconds):", {k: (round(d), round(t, 1)) for k, (d, t) in done.items()})

@@ -111,11 +111,11 @@ inline constexpr DrawTraits kDrawTraits[kSwordLooks] = {
     {120, 125, 100, 2},  // 167 Widow's Hour: slow, heavy
     {100, 90, 105, 2},   // 168 Cold Courtesy: even
     {105, 105, 125, 2},  // 169 Last Argument: long
-    {98, 95, 115, 2},    // 170 Valcrest Unbowed
+    {100, 95, 115, 2},   // 170 Valcrest Unbowed
     {105, 85, 110, 2},   // 171 Cold Courtesy +1
     {110, 100, 130, 2},  // 172 Last Argument +1
-    {92, 95, 120, 2},    // 173 Valcrest Unbowed +1
-    {90, 95, 125, 2},    // 174 Valcrest Unbowed +2
+    {96, 95, 120, 2},    // 173 Valcrest Unbowed +1
+    {94, 95, 125, 2},    // 174 Valcrest Unbowed +2
     {95, 85, 105, 3},    // 175 Murasame: quick, gives MP back
     {110, 105, 105, 2},  // 176 Onimaru
     {122, 120, 110, 2},  // 177 Dojigiri: the heaviest cut
