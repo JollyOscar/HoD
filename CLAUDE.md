@@ -193,7 +193,7 @@ PowerShell session. First full build (extract, codegen, compile; 10-30 min, ~10 
   table, prefixes that DLC package's root (only Simon/Fuma ship sprites there). The hook on `sub_8246D800` reports the base table for
   ids >=145. Without it most custom weapons had no sprite or hitbox. Display only.
 - `mastery_growth.cpp` + `mastery_growth_core.h` — skills missing from the game's weapon growth lists (Javelin, R. Boomerang, R. Fire Bomb, R. Axe,
-  R. Dagger: the Vampire Killer tops out at 90; Shanoa's Magnes/Globus/Acerbatus/Luminatio, 25% in total; Maria's Xuan Wu; Magnes and Xuan Wu
+  R. Dagger: the Vampire Killer tops out at 80; Shanoa's Magnes/Globus/Acerbatus/Luminatio, 25% in total; Maria's Xuan Wu; Magnes and Xuan Wu
   never gain XP, so they count at the average level of the listed skills) also raise weapon attack, past the old maximum (hook on
   `sub_8245D178`). Each client computes its own player's attack. Offline test `tools/tests/mastery_growth_core_test.cpp`; bot scenario `mastery_growth`.
 - `sorin_gear.cpp` + `sorin_gear_core.h` — Sorin Valcrest (character 12): which items he can use (hook on `sub_823C98B0`, the

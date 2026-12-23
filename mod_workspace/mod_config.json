@@ -2,6 +2,7 @@
   "mod_name": "Castlevania: Harmony of Despair - Custom Expansion Mod",
   "mod_version": "3.2.5",
   "changelog": [
+    "BALANCE (v3.2.6): With every subweapon at level 9, the Vampire Killer of Jonathan, Julius, Richter and Simon now reaches 80 attack instead of 90. It is still above the original game's 60. Shanoa and Maria are unchanged.",
     "NOTE (v3.2.5): The co-op fixes in this version were tested with two players on one PC, not on a home network or over a real internet connection yet. If anything looks wrong in co-op, tell JollyOscar.",
     "FIX (v3.2.5): Searching for a room, or leaving one, no longer picks up another party's boss warp, stage restart, Boss Rush or Endless run. Before, enemies in your next stage could keep the health and damage of an Endless run you had left.",
     "FIX (v3.2.5): The first boss warp of a new host always works. It could be ignored after playing with another host.",
