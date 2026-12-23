@@ -466,7 +466,8 @@ void PlayPerfect(PPCContext& ctx, uint8_t* base, uint32_t player, float x, float
 void CutSound(uint32_t player, float x, float y, int cut, bool hit) {
   namespace ws = harmony::weapon_sound;
   cut = std::clamp(cut, 1, static_cast<int>(std::size(kPerfectBeats)));
-  ws::PlayAt(hit ? ws::kSorinCutHit + static_cast<uint32_t>(cut - 1) : ws::kSorinCutMiss, player, x, y);
+  ws::PlayAt(hit ? ws::kSorinCutHit + static_cast<uint32_t>(cut - 1) : ws::kSorinCutMiss, player, x, y,
+             hit && player != L.player ? 0.5f : 1.0f);  // a friend's hits are softer, as his effects are fainter
   if (harmony::testbot::Active()) {
     REXLOG_INFO("[test] sorin cut {} {} for {}", cut, hit ? "hits" : "misses", player == L.player ? "him" : "a friend");
   }

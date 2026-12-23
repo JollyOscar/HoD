@@ -47,11 +47,12 @@ def breath(seconds, low, high, rise, fall):
 
 def psh(note, heavy):
     """A cut going into something: a quick airy burst, "psh", with a tiny ring of steel under it."""
-    seconds = 0.30 if heavy else 0.22
+    seconds = 0.32 if heavy else 0.24
     out = np.zeros((int(seconds * SR), 2))
-    add(out, 0.0, breath(seconds, 1500, 6500, 0.004, 17 if heavy else 24), 1.0)  # "sh"
-    add(out, 0.0, breath(0.06, 500, 2200, 0.002, 60), 1.1 if heavy else 0.9)      # "p"
-    add(out, 0.004, shing(note, seconds - 0.01, 9.0, 0.012, 0.0), 0.30)
+    add(out, 0.0, breath(seconds, 650, 2900, 0.004, 14 if heavy else 19), 1.0)  # "sh"
+    add(out, 0.0, breath(0.08, 280, 1100, 0.002, 45), 1.0 if heavy else 0.8)     # "p"
+    out = np.tanh(3.0 * out) / 1.8  # squeezed: loud without high peaks, so two of them at once still fit
+    add(out, 0.004, shing(note, seconds - 0.01, 9.0, 0.012, 0.0), 0.16)
     return out * np.minimum(1, (seconds - times(seconds)) * 60)[:, None]
 
 
@@ -115,11 +116,12 @@ def main(folder):
     fade = int(0.8 * SR)
     mix[-fade:] *= np.linspace(1, 0, fade)[:, None] ** 1.5
     save(out / "sorin_perfect.wav", mix * min(1.0, 0.85 / np.abs(mix).max()))
-    for i, note in enumerate((1.498, 1.782, 2.003)):  # three steps up, in tune with the big ring
-        x = psh(BASE * note, i == 2)
-        save(out / f"sorin_cut_hit{i + 1}.wav", x * 0.85 / np.abs(x).max())
+    rng.standard_normal(227904)  # keeps the breath below the one that was picked by ear
     x = breath(0.22, 600, 3000, 0.035, 22)
     save(out / "sorin_cut_miss.wav", x * 0.85 / np.abs(x).max())
+    for i, note in enumerate((1.0, 1.189, 1.335)):  # three steps up from the big ring's note
+        x = psh(BASE * note, i == 2)
+        save(out / f"sorin_cut_hit{i + 1}.wav", x * 0.85 / np.abs(x).max())
 
 
 if __name__ == "__main__":
