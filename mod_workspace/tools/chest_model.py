@@ -145,3 +145,30 @@ class ItemModel:
         listed = sum(d.weight for d in drops if self.usable((d.item_type, d.item_id), char_id))
         total = max(1000, listed)
         return max(0, 1000 - listed) * 1000.0 / total, len(pool)
+
+
+def misplaced_five_stars(model: ItemModel, vanilla: Dict[str, list], tiers: Dict[str, list], five: Iterable[Key],
+                         base_of: Dict[Key, Key], allowed: Iterable[Tuple[str, Key]] = ()) -> List[Tuple[str, int, Key]]:
+    """5-star gear on Hard+ / Legend belongs in the chests that give it on vanilla Hard.
+
+    vanilla / tiers: {vanilla Hard stage stem: its chests in file order, each (listed drops, pool_a, pool_b)};
+    five: every 5-star weapon and armour key; base_of: the mod's own gear -> the item it is made from, whose
+    vanilla chests count (no chest on vanilla Hard at all = free to sit anywhere); allowed: (stem, item) exceptions.
+    Returns (stem, chest index, item) for every listed 5-star item outside its place."""
+    five, allowed = set(five), set(allowed)
+    gives = {stem: [{k for cid in CHAR_IDS for k in model.roll(drops, a, b, cid)} for drops, a, b in chests]
+             for stem, chests in vanilla.items()}
+    anywhere = {k for chests in gives.values() for chest in chests for k in chest}
+    wrong = []
+    for stem, chests in tiers.items():
+        assert len(chests) == len(gives[stem]), f"{stem}: chest count differs from vanilla"
+        for i, (drops, _a, _b) in enumerate(chests):
+            for d in drops:
+                key = (d.item_type, d.item_id)
+                if key not in five or (stem, key) in allowed:
+                    continue
+                source = base_of.get(key, key)
+                if source in gives[stem][i] or (key in base_of and source not in anywhere):
+                    continue
+                wrong.append((stem, i, key))
+    return wrong

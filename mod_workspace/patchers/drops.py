@@ -11,6 +11,8 @@ On Hard+ / Legend (mod_config.json "drops"):
     (blue chests are Water of Life online; their tables only apply solo)
   - keep_vanilla_floors runs last: no listed vanilla entry below its Hard weight, and no
     character's random pool share more than drops.max_pool_loss below Hard's
+5-star gear drops only from the chests that give it on vanilla Hard: never add a 5-star item to the
+extras of another chest (tools/chest_model.misplaced_five_stars, checked by verify_mod).
 The (chapter, False) entries in the tables below are not used: Normal is never patched.
 """
 
@@ -178,7 +180,8 @@ IT_MART_SLIDING_KICK = (12, 9)
 
 # Character-exclusive skill drops injected into Hard+ / Legend boss chests: Charlotte's spells,
 # Alucard's dark magic, Shanoa's glyphs and Belmont subweapons (each filtered to the characters
-# who can use it by sub_823C98B0; the name is historical).
+# who can use it by sub_823C98B0; the name is historical). Ch10 also gets the Retro Cloak: vanilla Hard
+# has it nowhere, so it keeps its vanilla Normal chest.
 BOSS_CHARLOTTE_SPELLS: Dict[Tuple[int, bool], List[Tuple[Tuple[int, int], int]]] = {
     (1, False): [(IT_DKMG_SUMMON_SPIRIT, 40)],
     (2, False): [(IT_LERN_HEAL, 45), (IT_DKMG_DARK_META, 40)],
@@ -198,7 +201,7 @@ BOSS_CHARLOTTE_SPELLS: Dict[Tuple[int, bool], List[Tuple[Tuple[int, int], int]]]
     (9, False): [(IT_LERN_NIGHTMARE, 45), (IT_LERN_POISON_SPORES, 40), (IT_GLYP_ACERBATUS, 60)],
     (9, True):  [(IT_LERN_NIGHTMARE, 35), (IT_LERN_DARK_INFERNO, 35), (IT_GLYP_ACERBATUS, 60)],
     (10, False): [(IT_LERN_R_DEATHSCYTHE, 50), (IT_SWPN_R_AXE, 40), (IT_SWPN_R_DAGGER, 40)],
-    (10, True):  [(IT_LERN_R_DEATHSCYTHE, 38), (IT_SWPN_R_AXE, 35), (IT_SWPN_R_DAGGER, 35)],
+    (10, True):  [(IT_LERN_R_DEATHSCYTHE, 38), (IT_SWPN_R_AXE, 35), (IT_SWPN_R_DAGGER, 35), (IT_RETRO_CLOAK, 35)],
     (11, False): [(IT_LERN_DEATHSCYTHE, 45), (IT_GLYP_LUMINATIO, 60), (IT_DKMG_SOUL_STEAL, 40)],
     (11, True):  [(IT_LERN_DEATHSCYTHE, 35), (IT_LERN_HELLFIRE, 35), (IT_GLYP_LUMINATIO, 60)],
 }
@@ -219,17 +222,17 @@ PURPLE_EXTRAS: Dict[Tuple[int, bool], List[Tuple[Tuple[int, int], int]]] = {
     (10, False): [(IT_RETRO_CLOAK, 30), (IT_DEXTRO_CUSTOS, 25), (IT_SINESTRO_CUSTOS, 25), (IT_LERN_R_FIREBALL, 35), (IT_LERN_R_SUMMON_SKEL, 35), (IT_SWPN_R_BOOMERANG, 30), (IT_SWPN_R_FIREBOMB, 30)],
     (11, False): [(IT_EBISU_RAIMENT, 35), (IT_YASUTSUNA, 25), (IT_LERN_DEATHSCYTHE, 30), (IT_GLYP_LUMINATIO, 35), (IT_DKMG_SOUL_STEAL, 30), (IT_SWPN_RICOCHET, 30)],
 
-    # Hard Purple Chests (chapter chase gear at 1.5%-2.5% + character-filtered rare skills/scrolls)
-    (1, True): [(IT_MJOLLNJR, 20), (IT_COMBO_BOOTS, 20), (IT_SPIKED_MAIL, 20), (IT_LERN_PIERCING_BEAM, 30), (IT_LERN_ACIDIC_BUBBLES, 30), (IT_SWPN_AIRPLANE, 25), (IT_DKMG_SUMMON_SPIRIT, 25)],
-    (2, True): [(IT_MURAMASA, 20), (IT_THIEF_RING, 25), (IT_HEALING_MAIL, 20), (IT_LERN_HEAL, 35), (IT_LERN_THUNDERBOLT, 30), (IT_SWPN_BOOMERANG, 25), (IT_MART_GUARDIAN, 25)],
-    (3, True): [(IT_CHAOS_RING, 18), (IT_NEBULA, 20), (IT_LERN_ICE_NEEDLE, 30), (IT_LERN_FLAME_SHOT, 30), (IT_SWPN_WRECKING, 25), (IT_DKMG_HELLFIRE, 25)],
-    (4, True): [(IT_ALUCARD_SWORD, 20), (IT_GUNGNER, 20), (IT_FEATHER_GEAR, 20), (IT_LERN_HEAL, 35), (IT_LERN_ICE_FANG, 30), (IT_SWPN_KUNAI, 25), (IT_MART_UPPERCUT, 25), (IT_MART_TACKLE, 25)],
-    (5, True): [(IT_DEATH_SCYTHE, 20), (IT_BERSERKER_MAIL, 18), (IT_DEATH_ROBE, 20), (IT_LERN_PIERCING_BEAM, 30), (IT_LERN_DEATHSCYTHE, 25), (IT_SWPN_SHURIKEN, 25), (IT_MART_OMNIA_VANITAS, 25)],
-    (6, True): [(IT_VALMANWAY, 15), (IT_CLAIMH_SOLAIS, 15), (IT_WINGED_BOOTS, 18), (IT_DRACULA_TUNIC, 18), (IT_MINERVA_MAIL, 18), (IT_SIMON_PLATE, 18), (IT_LERN_HELLFIRE, 25), (IT_LERN_DARK_INFERNO, 25), (IT_DKMG_HELLFIRE, 25), (IT_MART_SONIC_STRIKE, 25)],
-    (7, True): [(IT_MISER_RING, 15), (IT_WINGED_BOOTS, 20), (IT_ROYAL_CROWN, 20), (IT_ROBE_DECOLLETE, 20), (IT_BADELAIRE, 20), (IT_LERN_DELTA_SPARK, 28), (IT_LERN_ENERGY_FLOW, 28), (IT_DKMG_TETRA_SPIRIT, 28), (IT_SWPN_GRENADE, 25)],
-    (8, True): [(IT_WINGED_BOOTS, 18), (IT_SIMON_CLOAK, 22), (IT_IMPERVIOUS_HELM, 25), (IT_SLIDE_BOOTS, 25), (IT_LERN_DEMONSEED, 30), (IT_LERN_GHOST_CHASER, 30), (IT_SWPN_JAVELIN, 28), (IT_GLYP_GLOBUS, 35)],
-    (9, True): [(IT_SONIC_BOOTS, 15), (IT_DAIKOKU_RAIMENT, 25), (IT_BENTEN_RAIMENT, 25), (IT_FOOLS_TABLET, 20), (IT_LERN_NIGHTMARE, 30), (IT_LERN_POISON_SPORES, 25), (IT_GLYP_ACERBATUS, 35), (IT_DKMG_SOUL_STEAL, 28)],
-    (10, True): [(IT_RETRO_CLOAK, 25), (IT_RETRO_ARMOR, 15), (IT_RETRO_HELM, 15), (IT_RETRO_BOOTS, 15), (IT_FEATHER_BOOTS, 18), (IT_LERN_R_FIREBALL, 28), (IT_LERN_R_SUMMON_SKEL, 28), (IT_LERN_R_DEATHSCYTHE, 24), (IT_SWPN_R_AXE, 25), (IT_SWPN_R_DAGGER, 25)],
+    # Hard Purple Chests (gear up to 4 stars + character-filtered rare skills/scrolls)
+    (1, True): [(IT_MJOLLNJR, 20), (IT_COMBO_BOOTS, 20), (IT_LERN_PIERCING_BEAM, 30), (IT_LERN_ACIDIC_BUBBLES, 30), (IT_SWPN_AIRPLANE, 25), (IT_DKMG_SUMMON_SPIRIT, 25)],
+    (2, True): [(IT_THIEF_RING, 25), (IT_LERN_HEAL, 35), (IT_LERN_THUNDERBOLT, 30), (IT_SWPN_BOOMERANG, 25), (IT_MART_GUARDIAN, 25)],
+    (3, True): [(IT_CHAOS_RING, 18), (IT_LERN_ICE_NEEDLE, 30), (IT_LERN_FLAME_SHOT, 30), (IT_SWPN_WRECKING, 25), (IT_DKMG_HELLFIRE, 25)],
+    (4, True): [(IT_LERN_HEAL, 35), (IT_LERN_ICE_FANG, 30), (IT_SWPN_KUNAI, 25), (IT_MART_UPPERCUT, 25), (IT_MART_TACKLE, 25)],
+    (5, True): [(IT_LERN_PIERCING_BEAM, 30), (IT_LERN_DEATHSCYTHE, 25), (IT_SWPN_SHURIKEN, 25), (IT_MART_OMNIA_VANITAS, 25)],
+    (6, True): [(IT_LERN_HELLFIRE, 25), (IT_LERN_DARK_INFERNO, 25), (IT_DKMG_HELLFIRE, 25), (IT_MART_SONIC_STRIKE, 25)],
+    (7, True): [(IT_LERN_DELTA_SPARK, 28), (IT_LERN_ENERGY_FLOW, 28), (IT_DKMG_TETRA_SPIRIT, 28), (IT_SWPN_GRENADE, 25)],
+    (8, True): [(IT_IMPERVIOUS_HELM, 25), (IT_SLIDE_BOOTS, 25), (IT_LERN_DEMONSEED, 30), (IT_LERN_GHOST_CHASER, 30), (IT_SWPN_JAVELIN, 28), (IT_GLYP_GLOBUS, 35)],
+    (9, True): [(IT_DAIKOKU_RAIMENT, 25), (IT_BENTEN_RAIMENT, 25), (IT_FOOLS_TABLET, 20), (IT_LERN_NIGHTMARE, 30), (IT_LERN_POISON_SPORES, 25), (IT_GLYP_ACERBATUS, 35), (IT_DKMG_SOUL_STEAL, 28)],
+    (10, True): [(IT_LERN_R_FIREBALL, 28), (IT_LERN_R_SUMMON_SKEL, 28), (IT_LERN_R_DEATHSCYTHE, 24), (IT_SWPN_R_AXE, 25), (IT_SWPN_R_DAGGER, 25)],
     (11, True): [(IT_EBISU_RAIMENT, 25), (IT_BISHAMON_RAIMENT, 50), (IT_LERN_DEATHSCYTHE, 25), (IT_LERN_HELLFIRE, 25), (IT_GLYP_LUMINATIO, 35), (IT_DKMG_SOUL_STEAL, 28)],
 }
 
@@ -250,20 +253,18 @@ GREEN_EXTRAS: Dict[Tuple[int, bool], List[Tuple[Tuple[int, int], int]]] = {
     (1, True): [(IT_MEGINGIORD, 25), (IT_THIEF_RING, 25), (IT_SUPER_POTION, 40)],
     (2, True): [(IT_THIEF_RING, 25), (IT_SIMON_BANDANNA, 25), (IT_SIMON_SANDALS, 25)],
     (3, True): [(IT_CHAOS_RING, 12), (IT_MEGINGIORD, 25), (IT_SAMURAI_HELM, 25)],
-    (4, True): [(IT_SAMURAI_PLATE, 25), (IT_SAMURAI_LEGS, 25), (IT_FEATHER_GEAR, 15)],
-    (5, True): [(IT_ANCIENT_ARMOR, 18), (IT_MEGINGIORD, 25), (IT_MANA_PRISM, 40)],
-    (6, True): [(IT_WINGED_BOOTS, 12), (IT_IMPERVIOUS_MAIL, 15), (IT_MINERVA_MAIL, 15), (IT_SIMON_PLATE, 15)],
-    (7, True): [(IT_MISER_RING, 10), (IT_WINGED_BOOTS, 15), (IT_ROYAL_CROWN, 15), (IT_ROBE_DECOLLETE, 15)],
+    (4, True): [(IT_SAMURAI_PLATE, 25), (IT_SAMURAI_LEGS, 25)],
+    (5, True): [(IT_MEGINGIORD, 25), (IT_MANA_PRISM, 40)],
     (8, True): [(IT_IMPERVIOUS_HELM, 25), (IT_SLIDE_BOOTS, 25), (IT_ARTEMISIAN_RING, 25), (IT_APOLLONIAN_RING, 25)],
-    (9, True): [(IT_DAIKOKU_RAIMENT, 25), (IT_BENTEN_RAIMENT, 25), (IT_FOOLS_TABLET, 25), (IT_SONIC_BOOTS, 10)],
-    (10, True): [(IT_RETRO_CLOAK, 25), (IT_FEATHER_BOOTS, 15), (IT_DEXTRO_CUSTOS, 20), (IT_SINESTRO_CUSTOS, 20)],
-    (11, True): [(IT_EBISU_RAIMENT, 30), (IT_BISHAMON_RAIMENT, 30), (IT_FUMA_ARMOR, 10), (IT_FUMA_HELM, 10), (IT_FUMA_GREAVES, 10)],
+    (9, True): [(IT_DAIKOKU_RAIMENT, 25), (IT_BENTEN_RAIMENT, 25), (IT_FOOLS_TABLET, 25)],
+    (10, True): [(IT_DEXTRO_CUSTOS, 20), (IT_SINESTRO_CUSTOS, 20)],
+    (11, True): [(IT_EBISU_RAIMENT, 30)],
 }
 
 # Curated Blue chest injections (co-op/bonus chests)
 BLUE_EXTRAS: Dict[bool, List[Tuple[Tuple[int, int], int]]] = {
     False: [(IT_HIGH_POTION, 50), (IT_SUPER_POTION, 40), (IT_MANA_PRISM, 40), (IT_GOLD_RING, 25), (IT_MERCURY_BOOTS, 20)],
-    True: [(IT_SUPER_POTION, 50), (IT_MANA_PRISM, 50), (IT_THIEF_RING, 25), (IT_MEGINGIORD, 25), (IT_CHAOS_RING, 15), (IT_WINGED_BOOTS, 15)],
+    True: [(IT_SUPER_POTION, 50), (IT_MANA_PRISM, 50), (IT_THIEF_RING, 25), (IT_MEGINGIORD, 25), (IT_CHAOS_RING, 15)],
 }
 
 

@@ -9,6 +9,7 @@ Validates:
   - Normal-mode stats & placements 100% vanilla
   - Tiered gear gating: Normal and Hard get none, Hard+ gets Tier 0..1, Legend gets all 52 (+1/+2)
     items, checked on what each character can really roll (chest list + the game's random pool)
+  - 5-star gear on Hard+ / Legend only in the chests that give it on vanilla Hard
   - Hard+ / Legend additions cost no character's random pool more than drops.max_pool_loss
   - All 124 Legend enemy promotions are 100% stage-native
   - All 6 EnemyParam*.dat soul/item boosts (bosses untouched)
@@ -62,7 +63,7 @@ from patchers.gear import (
 from patchers import custom_skills, late_gear, sorin_gear
 from patchers.ssd_editor import SsdFile
 from txrc_tool import TxrcFile
-from chest_model import CHAR_IDS, SORIN_ID, ItemModel
+from chest_model import CHAR_IDS, SORIN_ID, ItemModel, misplaced_five_stars
 
 VB_BASE = MOD_ROOT / "vanilla_backup" / "base_data"
 VB_DLC = MOD_ROOT / "vanilla_backup" / "dlc_data"
@@ -523,6 +524,42 @@ def verify_stages():
     )
 
 
+def verify_five_star_chests():
+    """5-star gear on Hard+ and Legend only in the chests that give it (or the item it is made from) on vanilla Hard."""
+    model = ItemModel.from_install(GAME_BASE, USER_DLC)
+    five = set()
+    for path in [*(GAME_BASE / "player").glob("*.dat"), *USER_DLC.glob("*/data/item/*.dat")]:
+        raw = path.read_bytes()
+        kind = {b"WEPN": (3, 144), b"GURD": (4, 72)}.get(raw[:4])  # item type, offset of the stars
+        if kind is None:
+            continue
+        count, start = struct.unpack_from(">II", raw, 8)
+        size = (len(raw) - 20) // max(count, 1)
+        five |= {(kind[0], start + i) for i in range(count)
+                 if struct.unpack_from(">H", raw, 20 + i * size + kind[1])[0] == 5}
+    five -= SORIN_KEYS  # his gear has no vanilla chest, see verify_sorin
+    base_of = {(3, w["id"]): (3, w["base_id"]) for w in ALL_WEAPONS} | {(4, g["id"]): (4, g["base_id"]) for g in CUSTOM_GUARDS}
+    assert {k for k in base_of if k not in five} == set(), "custom gear that is not 5-star"
+
+    def chests(path):
+        return [(c.get_chest_drops(), *c.get_chest_header()[2:]) for c in SsdFile.load(path).chests()]
+
+    sources = [(p, GAME_BASE / p.relative_to(VB_BASE)) for p in (VB_BASE / "stage").glob("stage00_*_set_hard.dat")]
+    sources += [(p, USER_DLC / p.relative_to(VB_DLC)) for p in VB_DLC.rglob("stage00_*_set_hard.dat")]
+    assert len(sources) == 11
+    vanilla = {p.stem: chests(p) for p, _ in sources}
+    # Not on vanilla Hard: the Retro Cloak keeps its vanilla Normal chest, the Ch10 boss
+    allowed = {("stage00_10_set_hard", (4, 243))}
+    entries = 0
+    for suffix in ("_set_hardplus", "_set_legend"):
+        tier = {p.stem: chests(dst.with_name(p.stem[: -len("_set_hard")] + suffix + ".dat")) for p, dst in sources}
+        wrong = misplaced_five_stars(model, vanilla, tier, five, base_of, allowed)
+        assert not wrong, f"5-star gear outside its vanilla Hard chests on {suffix[5:]} (stage, chest, item): {wrong}"
+        entries += sum((d.item_type, d.item_id) in five for cs in tier.values() for c in cs for d in c[0])
+    print(f"[PASS] 5-star gear on Hard+/Legend: all {entries} chest entries are in chests that give the item, "
+          f"or the one it is made from, on vanilla Hard")
+
+
 def verify_late_gear():
     """Yamato: 10% above Muramasa +2, Soma, Alucard and Sorin only, own graphic bytes and icon cell."""
     raw = (USER_DLC / DLC16_HASH / "data" / "item" / "weaponset_dlc16.dat").read_bytes()
@@ -868,6 +905,7 @@ if __name__ == "__main__":
     else:
         verify_characters_vanilla()
     verify_stages()
+    verify_five_star_chests()
     verify_late_gear()
     verify_custom_skills()
     verify_sorin()

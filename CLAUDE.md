@@ -243,6 +243,8 @@ PowerShell session. First full build (extract, codegen, compile; 10-30 min, ~10 
   by id: `sub_82533878` / `sub_824519C8` map it back). `kBaseWeapon` must match `base_id` in `gear.py` (verify_mod checks it).
   Offline test `tools/tests/custom_gear_core_test.cpp`; bot scenario `custom_gear` (stat totals of every custom item + each weapon
   against its base weapon). Each client works out its own hits; both need it to see the other's special attack.
+- **Where 5-star gear drops**: on Hard+ / Legend only in the chests that give it on vanilla Hard; +1 / +2 gear follows the item it is made from
+  (free if vanilla Hard has that item nowhere). `verify_mod` checks it (`misplaced_five_stars` in `tools/chest_model.py`). Lists: `drops.py` extras, `"drops"` in `gear.py`.
 - `patchers/late_gear.py` (tables and text) — weapons after the ids kept for Sorin (165..239), from 240 (`YAMATO_ID` = `src/yamato_id.h`; attack packets hold the id in one byte, so 255 is the last; the Yamato: Muramasa +2 x1.1, Soma/Alucard only;
   specs in `gear.py` `LATE_WEAPONS`). Ids Sorin doesn't use are blank records so ids never move. It reads and writes no picture files.
 - `yamato_look_core.h` — the Yamato's pictures, made by `asset_patch.cpp` from the player's own files as the game reads them. Its record has a graphic byte of its own (0xC0): opens of
