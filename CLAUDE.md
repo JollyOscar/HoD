@@ -173,7 +173,7 @@ PowerShell session. First full build (extract, codegen, compile; 10-30 min, ~10 
   glint = perfect, +1 focus), Y distant cut, B dash cut, Up+Y orbiting blades (again = fire), Up+B awakened form (3 focus, drains MP). All
   numbers are in `kTune`; per-sword traits in `sorin_gear_core.h`. Only the local Sorin adds hitboxes (`sub_823C4C40`, right after
   `sub_8244A450`); friends get effects and poses on the extras sideband (type 11). The dash uses the engine's pending displacement (player
-  +2520) clipped by its wall probes `sub_82456280` / `sub_82456668`; writing the physics x is undone every step. His own animations are 104-129.
+  +2520) clipped by its wall probes `sub_82456280` / `sub_82456668`; writing the physics x is undone every step. His own animations are 104-137 (perfect draw: 109 standing, 136 air, 137 crouching; boxes and ticks of 136 / 137 are those of the normal 112 / 114). Each cut of the perfect draw has its own sound, played when it hits (`CutSound`, `sorin_cut_hit1..3.wav`; echoes that miss: `sorin_cut_miss.wav`); friends hear it through the hit packet's y1 and `Fx::kMiss`.
   `sorin_moves_fx.h` draws every effect (colours per sword: `kLooks`). Damage follows the picture: a draw hits with the attack boxes of the
   sprite frame on screen (read live from the loaded `.opd`), then with the flying edge (`WaveRect`, shared by drawing and damage).
   Offline test `tools/tests/sorin_moves_core_test.cpp`; bot scenario `sorin_moves` (needs a `HOD_SORIN=1` sandbox, else `--sorin none`)
@@ -207,7 +207,7 @@ PowerShell session. First full build (extract, codegen, compile; 10-30 min, ~10 
   the hook loads Soma's module for him and gives his object a private method table (ID 12, own sprite path via a host function thunk).
   Bot scenario `sorin` (`--sorin host|all|none`, `--keep-save`; `HOD_BOT_WINDOW=1600x900` for bigger windows).
   His art is in `tools/sorin_art/`: `look.png` + `look.json` (every body picture; swap art here), `poses.py` (which picture each frame shows),
-  `takes.png` + `takes.json` (finished pictures with sword and slash: his own moves 104-124 and 130-135 and the base animations listed in `poses.KATANA` with their ticks and hit boxes, and the sets idle, ready, run, jump, crouch, hurt, which replace the same sets of `look.png`), `rig.py` (sheath and blade on top), `motion.py` (timing, slash shapes), `portrait.png` (made by `cut_portrait.py <painting>`). 1 sprite pixel = 1 world unit. Every box after box 0 of a frame in `p_sorin.opd` is a real attack box: after
+  `takes.png` + `takes.json` (finished pictures with sword and slash: his own moves 104-124 and 130-137 and the base animations listed in `poses.KATANA` with their ticks and hit boxes, and the sets idle, ready, run, jump, crouch, hurt, which replace the same sets of `look.png`), `rig.py` (sheath and blade on top), `motion.py` (timing, slash shapes), `portrait.png` (made by `cut_portrait.py <painting>`). 1 sprite pixel = 1 world unit. Every box after box 0 of a frame in `p_sorin.opd` is a real attack box: after
   changing a cut run `tools/check_sorin_boxes.py --opd <built sorin folder> --weapons <built wp folder>` (drawn slash vs hitbox, per tick).
 - `custom_gear_gfx.cpp` — custom +1/+2 weapons (145+) load base-game weapon sprites/hitboxes. The game builds a held weapon's
   `.opd` path in `sub_8246CA28` from the record's graphic bytes (+80, 16 per-character slots x 4 bytes) and, for ids >142 in a DLC

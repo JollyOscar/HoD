@@ -20,7 +20,8 @@ import rig  # noqa: E402
 
 BOX = (-72, -90, 88, 30)
 TOL = 8
-CUTS = {107: "draw", 108: "return cut", 109: "perfect draw", 112: "air draw", 114: "crouch draw", 130: "overhead cut"}
+CUTS = {107: "draw", 108: "return cut", 109: "perfect draw", 112: "air draw", 114: "crouch draw", 130: "overhead cut",
+        136: "perfect air draw", 137: "perfect crouch draw"}
 
 
 def bright(r: opd.Renderer, frame: int) -> np.ndarray:

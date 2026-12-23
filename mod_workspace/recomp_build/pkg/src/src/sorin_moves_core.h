@@ -209,9 +209,16 @@ inline constexpr const SwordLook& LookOf(int sword) {
 struct Spot {
   float x = 0, y = 0;
 };
-inline constexpr Spot kSheathStand{-4, -3.5f}, kSheathLunge{1, -2.5f}, kSheathCrouch{-3, 5.5f}, kSheathAir{-3, -5.5f};
-inline constexpr Spot SheathOf(int pose) {  // the perfect draw (109), in the air (112), crouching (114), else he waits
-  return pose == 112 ? kSheathAir : pose == 114 ? kSheathCrouch : pose == 109 ? kSheathLunge : kSheathStand;
+inline constexpr Spot kSheathStand{-4, -3.5f}, kSheathCrouch{-3, 5.5f}, kSheathAir{-3, -5.5f};
+inline constexpr Spot SheathOf(int pose) {
+  switch (pose) {
+    case 109: return {-8, -2.5f};  // the perfect draws: standing, in the air, crouching
+    case 136: return {-10, -1.0f};
+    case 137: return {-11, 0.0f};
+    case 112: return kSheathAir;  // charging in the air, crouching, else standing
+    case 114: return kSheathCrouch;
+    default: return kSheathStand;
+  }
 }
 
 // One particle of a burst, `age` seconds after it started (y down). Same seed = same path.
@@ -486,8 +493,9 @@ struct Anim {
   int next = 0;       // plays after it while he stands still (0 = none)
   int free = 0;       // from this tick on, walking off, jumping, crouching or landing ends it
 };
-inline constexpr int kAnimCount = 136;
+inline constexpr int kAnimCount = 138;
 inline constexpr int kDiveBounce = 135;  // a back flip off what his dive kick hit
+inline constexpr int kPerfectStand = 109, kPerfectAir = 136, kPerfectCrouch = 137;  // boxes and ticks of 109 / 112 / 114
 inline constexpr int kTauntAnim = 124;       // he looks bored while his ghost dances
 inline constexpr int kGameTaunt = 25;        // the game's own taunt: it plays this while Up is held
 inline constexpr float kTauntWait = 0.35f;  // seconds of holding Up; Up + Y and Up + B are quicker
@@ -499,6 +507,7 @@ inline constexpr Anim kAnims[] = {
     {123, 19, false, 0, 10}, {106, 7, false, 131},    {108, 16, false, 0, 8},  {130, 18, false, 0, 9},
     {131, 24, true, 0},      {132, 40, false, 0},     {133, 34, false, 0, 16}, {134, 31, false, 0, 15},
     {124, 182, true, 0},     {kDiveBounce, 33, false, 0},
+    {kPerfectAir, 13, false, 0, 8}, {kPerfectCrouch, 14, false, 0, 8},
 };
 // What he is doing, from the game's own animation (it runs on underneath his poses): the ground flag
 // and the logical animation lag behind while a swing or a jump is on.
@@ -522,7 +531,7 @@ inline constexpr int kRunStop = 4;  // the game's skid to a halt: he counts as s
 
 // His draws hit with the boxes of their own frames, so nothing may end one before its `free` tick.
 inline constexpr bool IsDraw(int anim) {
-  return anim == 107 || anim == 108 || anim == 109 || anim == 112 || anim == 114 || anim == 130;
+  return anim == 107 || anim == 108 || anim == 109 || anim == 112 || anim == 114 || anim == 130 || anim == 136 || anim == 137;
 }
 
 // Normal draws on the ground follow each other as one combination.

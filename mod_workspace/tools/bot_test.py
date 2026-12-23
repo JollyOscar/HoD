@@ -4136,7 +4136,7 @@ def sorin_moves_check(logs: dict[str, str], args: argparse.Namespace) -> list[tu
 SORIN_BODY = re.compile(r"\[test\] sorin (?:body pose (\d+) game (\d+) box (-?\d+) (-?\d+) (-?\d+) (-?\d+)|stance (\w+))")
 SORIN_ANIM = re.compile(r"\[test\] sorin anim slot (-?\d+) (\d+) played (\d+) of (\d+) ticks, (\d+) of (\d+) steps, then (\d+)")
 # His one-shot animations that a tour through every move must play to the end (anything may cut into the others).
-SORIN_WHOLE = (107, 108, 109, 110, 112, 114, 117, 118, 119, 120, 121, 123, 130, 132, 133, 134)
+SORIN_WHOLE = (107, 108, 109, 110, 112, 114, 117, 118, 119, 120, 121, 123, 130, 132, 133, 134, 136, 137)
 
 
 def sorin_tour() -> list[tuple[str, list[dict]]]:
@@ -4204,7 +4204,7 @@ def sorin_body_check(logs: dict[str, str], args: argparse.Namespace) -> list[tup
                 boxes.setdefault(key, []).append(tuple(int(m.group(k)) for k in (3, 4, 5, 6)))
         for (st, anim, whose), seen in boxes.items():
             print(f"     {st:<12} {whose} animation {anim:<4} body box {' '.join(map(str, dict.fromkeys(seen)))}")
-        low = [b for (st, anim, whose), seen in boxes.items() for b in seen if anim in (113, 114)]
+        low = [b for (st, anim, whose), seen in boxes.items() for b in seen if anim in (113, 114, 137)]
         crouch = [b for (st, anim, whose), seen in boxes.items() if anim == 5 and whose == "game" for b in seen]
         top = max((b[1] for b in crouch), default=0)
         out.append((bool(low) and all(b[1] >= top for b in low),
@@ -4217,7 +4217,7 @@ def sorin_body_check(logs: dict[str, str], args: argparse.Namespace) -> list[tup
         out.append(("sorin ghost dances for him" in text, f"{name}: holding Up brings out the taunt's ghost"))
         out.append((any(a == 124 for _, a, _ in boxes), f"{name}: he looks bored while he taunts (animation 124)"))
         part = text.partition("sorin stance perfect_air")[2].partition("sorin stance far")[0]
-        out.append(("sorin perfect sound" in part and "pose 112" in part, f"{name}: a perfect draw in the air"))
+        out.append(("sorin perfect sound" in part and "pose 136" in part, f"{name}: a perfect draw in the air"))
         best = {}
         for m in SORIN_ANIM.finditer(text):
             n, ticks, total, steps, all_steps = (int(m.group(k)) for k in (2, 3, 4, 5, 6))
