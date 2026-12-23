@@ -84,6 +84,7 @@
 #include "safe_file.h"
 #include "rush_loot_core.h"
 #include "stage_flow.h"
+#include "tier_records.h"
 #include "testbot.h"
 #include "skin_fx.h"
 #include "special_items.h"
@@ -2964,6 +2965,7 @@ void Init(const std::filesystem::path& user_data_root,
   harmony::pity::Init(user_data_root);
   harmony::cards::Init(user_data_root);
   harmony::card_aura::Init(user_data_root);
+  harmony::tier_records::Init(user_data_root);
 }
 
 void LogStatus() {

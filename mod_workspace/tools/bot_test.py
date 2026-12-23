@@ -92,6 +92,8 @@ Script steps (TOML [[step]] tables, `do = "<action>"`), see src/testbot.cpp:
   gear_stats char slot gid                     in a stage: log that character's stat totals wearing only this item
   set_mastery char category first [count level]  bot's own save: own these use-levelled skills at that level
   set_gold gold                                bot's own save: this much gold
+  records [chapter=1 label hard_score hard_time]  log a chapter's four records; with hard_score: first put that Hard
+                                               record into the bot's own save
   track_enemy name | warp_enemy [dx dy]        follow one enemy's live position, warp next to it
 
 Limits: all bots share one PC and loopback, so real internet latency/loss is not tested;
@@ -550,13 +552,15 @@ def prepare_bot(bot: Bot, exe: Path, mod_settings: dict, extras_settings: dict,
     # user_data: DLC packages copied once; profile, saves and settings fresh every run.
     ud = must_be_bot_path(bot.user_data)
     ud.mkdir(exist_ok=True)
+    if not keep_save:
+        (ud / "mod_records.toml").unlink(missing_ok=True)  # the sandbox may have none to put over it
     for item in src_ud.iterdir():
         if item.name in ("cache", "jukebox_cache", "logs"):
             continue
         dst = ud / item.name
         # --keep-save: go on with what this bot saved in its last run (never the sandbox's own saves)
         if keep_save and dst.exists() and item.name != "0000000000000000" and \
-                re.fullmatch(r"[0-9A-F]{16}", item.name):
+                re.fullmatch(r"[0-9A-F]{16}|mod_records\.toml", item.name):
             continue
         if item.name == "0000000000000000":
             if not dst.exists():
@@ -1390,6 +1394,118 @@ def menu_tiers_locked_check(logs: dict[str, str], args: argparse.Namespace) -> l
         want += [loop[(at - k) % len(loop)] for k in range(1, 5)]
         results.append((got == want, f"{name}: RB x4, LB x4 with Hard+ {'earned' if earned else 'locked'}, Legend locked: "
                                      f"{got}; want {want}"))
+    return results
+
+
+# High Score and Best Time of Hard+ and Legend (tier_records)
+RECORDS = re.compile(r"\[test\] records (\w+): chapter=1 (.+)")
+RECORD_ROW = re.compile(r"\[test\] record row: chapter 1 step (\d) score (\S+) time (\S+)")
+NO_RECORD = "-1/600000"
+
+
+def beat_gergoth(dx: int = 0) -> list[dict]:
+    """In Ch1: Gergoth dies (lock, fall and finish as in results_card) and his chest ends the stage."""
+    return [{"do": "warp_boss", "chapter": 1}, {"do": "wait", "ms": 4000}, {"do": "fight_boss", "timeout_ms": 60000},
+            {"do": "boss_hp_set", "frac": 0.52},
+            {"do": "fight_boss", "until": "below", "frac": 0.5, "timeout_ms": 120000},
+            {"do": "fight_boss", "until": "landed", "min_y": 1700, "timeout_ms": 240000},
+            {"do": "wait", "ms": 5000}, {"do": "boss_hp_set", "hp": 100},
+            {"do": "fight_boss", "until": "dead", "timeout_ms": 420000}, {"do": "wait", "ms": 4000},
+            {"do": "warp_boss_chest", "dx": dx, "dy": -24}, {"do": "open_boss_chest", "dx": dx, "tries": 6},
+            {"do": "wait_for", "state": "results", "timeout_ms": 60000}]
+
+
+def tier_records_steps(i: int, role: str, args: argparse.Namespace) -> list[dict]:
+    """Solo Ch1 over a poor Hard record: a clear on Legend, then one on Hard. --keep-save: only look, after a restart."""
+    lb, rb = {"do": "press", "button": "LB", "gap_ms": 1500}, {"do": "press", "button": "RB", "gap_ms": 1500}
+    into = BOOT + [{"do": "press", "button": "A", "gap_ms": 3500},       # Single Player
+                   {"do": "wait_for", "state": "solo_prep", "timeout_ms": 20000}]
+    look = [*OPEN_CHAPTERS, to_row(1), {"do": "wait", "ms": 1500}]
+    if args.keep_save:                                                   # opens on Normal
+        return into + [{"do": "records", "label": "kept"}, *look, rb, rb, rb, {"do": "wait", "ms": 1500}]
+    pick = [{"do": "press", "button": "A", "gap_ms": 3500}, *START_FROM_CHAPTERS]
+    leave = [{"do": "press_until", "button": "A", "state": "solo_prep", "every_ms": 2500, "timeout_ms": 120000},
+             {"do": "wait", "ms": 4000}]
+    return into + [{"do": "records", "label": "before", "hard_score": 1, "hard_time": 500000}, *look, rb, rb, rb, *pick,
+                   *beat_gergoth(), *leave, {"do": "records", "label": "legend"}, *look, lb, lb, rb, rb, lb, lb, *pick,
+                   *beat_gergoth(), *leave, {"do": "records", "label": "hard"}, *look, rb, rb, {"do": "wait", "ms": 1500}]
+
+
+def record_row(record: str) -> tuple[str, str]:
+    score, time_ = map(int, record.split("/"))
+    return ("---------" if score < 0 else str(score),
+            "--:--.--" if time_ >= 600000 else f"{time_ // 6000}:{time_ // 100 % 60:02d}.{time_ % 100:02d}")
+
+
+def saved_records(name: str) -> dict[str, str]:
+    """Chapter 1's records as the bot's files hold them."""
+    ud = must_be_bot_path(BOTS / name / "user_data")
+    text = (ud / "mod_records.toml").read_text(encoding="utf-8") if (ud / "mod_records.toml").exists() else ""
+    out = {t: "/".join(m) for t, *m in re.findall(r"\[(\w+)\]\s+score = \[(-?\d+),.*\s+time = \[(\d+),", text)}
+    data = max(ud.glob("[0-9A-F]*/58410A7A/00000001/dchd_savedata/savedata.dat"), key=lambda p: p.stat().st_mtime).read_bytes()
+    word = lambda at: int.from_bytes(data[at:at + 4], "big", signed=True)
+    return {"hard_plus": NO_RECORD, "legend": NO_RECORD, **out, "normal": f"{word(13020)}/{word(13276)}",
+            "hard": f"{word(13024)}/{word(13280)}"}
+
+
+def tier_records_check(logs: dict[str, str], args: argparse.Namespace) -> list[tuple[bool, str]]:
+    results = []
+    for name, text in logs.items():
+        seen = {label: dict(p.split("=") for p in words.split()) for label, words in RECORDS.findall(text)}
+        labels = ["kept"] if args.keep_save else ["before", "legend", "hard"]
+        if any(label not in seen for label in labels):
+            results.append((False, f"{name}: records logged for {sorted(seen)}; want {labels}"))
+            continue
+        last = seen[labels[-1]]
+        if not args.keep_save:
+            before, legend, hard = (seen[label] for label in labels)
+            results += [(before["hard"] == "1/500000" and before["legend"] == before["hard_plus"] == NO_RECORD,
+                         f"{name}: before: {before}; want Hard 1/500000, Hard+ and Legend empty"),
+                        ({**before, "legend": ""} == {**legend, "legend": ""} and better(legend["legend"], NO_RECORD),
+                         f"{name}: cleared on Legend: {legend}; want only Legend changed"),
+                        ({**legend, "hard": ""} == {**hard, "hard": ""} and better(hard["hard"], legend["hard"]),
+                         f"{name}: cleared on Hard: {hard}; want only Hard changed")]
+            part = text.partition("records legend:")[2].partition("records hard:")[0]
+            shown = [(int(s), score, t) for s, score, t in RECORD_ROW.findall(part)]
+            want = [(2, *record_row(legend["hard_plus"])), (1, *record_row(legend["hard"])),
+                    (2, *record_row(legend["hard_plus"])), (3, *record_row(legend["legend"]))]
+            turns = [r for k, r in enumerate(shown) if shown[k - 1:k] != [r]]
+            results.append((any(turns[k:k + 4] == want for k in range(len(turns))),
+                            f"{name}: rows on LB, LB, RB, RB {turns}; want {want} in turn"))
+        shown = [(int(s), score, t) for s, score, t in RECORD_ROW.findall(text.partition(f"records {labels[-1]}:")[2])]
+        want = [(2, *record_row(last["hard_plus"])), (3, *record_row(last["legend"]))]
+        results.append((all(w in shown for w in want), f"{name}: rows at the end {shown}; want {want}"))
+        saved = saved_records(name)
+        results.append((saved == last, f"{name}: files hold {saved}; want {last}"))
+        results.append((better(last["legend"], NO_RECORD), f"{name}: Legend record {last['legend']}"))
+    return results
+
+
+def better(new: str, old: str) -> bool:
+    """Both higher score and shorter time"""
+    (s1, t1), (s0, t0) = (map(int, r.split("/")) for r in (new, old))
+    return s1 > s0 and t1 < t0
+
+
+def tier_records_coop_steps(i: int, role: str, args: argparse.Namespace) -> list[dict]:
+    """The host starts Ch1 on Legend from the menu; both bots' own Legend records must take the clear."""
+    steps = menu_tiers_coop_steps(i, role, args)[:-1]
+    dx = -10 if role == "host" else 10
+    return steps + [{"do": "records", "label": "before", "hard_score": 1, "hard_time": 500000}, {"do": "wait", "ms": 3000},
+                    {"do": "sync", "name": "kill"}, {"do": "kill_boss"}, {"do": "warp_boss_chest", "dx": dx, "dy": -24},
+                    {"do": "sync", "name": "chest"}, {"do": "open_boss_chest", "dx": dx, "tries": 6},
+                    {"do": "wait_for", "state": "results", "timeout_ms": 60000}, {"do": "wait", "ms": 3000},
+                    {"do": "records", "label": "legend"}, {"do": "sync", "name": "end", "timeout_ms": 60000}]
+
+
+def tier_records_coop_check(logs: dict[str, str], args: argparse.Namespace) -> list[tuple[bool, str]]:
+    results = []
+    for name, text in logs.items():
+        seen = {label: dict(p.split("=") for p in words.split()) for label, words in RECORDS.findall(text)}
+        before, after = seen.get("before"), seen.get("legend")
+        results.append((bool(before and after) and {**before, "legend": ""} == {**after, "legend": ""}
+                        and better(after["legend"], NO_RECORD), f"{name}: {before} -> {after}; want only Legend changed"))
+        results += legend_stage(name, text, "co-op")
     return results
 
 
@@ -5985,6 +6101,15 @@ SCENARIOS = {
                          "Legend, and the match starts without a run",
         2, menu_survival_steps, menu_survival_check,
         mod_settings={"god_mode": True, "selected_tier": 2, "free_play_unlock_all": True}),
+    "tier_records": Scenario(
+        "tier_records", "1 bot, solo: Ch1 cleared on Legend, then on Hard: each keeps its own High Score and Best Time, "
+                        "chapter select shows them (then run it with --keep-save: they are still there after a restart)",
+        1, tier_records_steps, tier_records_check, timeout_s=1500,
+        mod_settings={"god_mode": True, "selected_tier": 0, "free_play_unlock_all": True}),
+    "tier_records_coop": Scenario(
+        "tier_records_coop", "the host starts Ch1 on Legend; the clear goes into both bots' Legend records, not Hard's",
+        2, tier_records_coop_steps, tier_records_coop_check,
+        mod_settings={"god_mode": True, "selected_tier": 0, "free_play_unlock_all": True}),
     "menu_modes": Scenario(
         "menu_modes", "1 bot, solo: Boss Rush (Legend) and Endless (Hard) start from their rows under the last chapter of the "
                       "game's chapter select, and a chapter picked after them is an ordinary one",

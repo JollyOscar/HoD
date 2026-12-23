@@ -103,6 +103,11 @@ PowerShell session. First full build (extract, codegen, compile; 10-30 min, ~10 
   31 / 32 of the game's own list with the stage index of the run's first chapter, so the game never stores our numbers. Picking one only marks it; the run
   begins when the game itself starts from the preparation screen (`OnStart`, called by `stage_flow`). Route = the one set in F6. Guests get the name through extras
   type 14 (display only). Offline test `tools/tests/menu_modes_core_test.cpp`; bot scenarios `menu_modes`, `menu_modes_coop`, `menu_survival`.
+- `tier_records.{h,cpp}` + `tier_records_core.h` — own High Score / Best Time per chapter for Hard+ and Legend (`user_data/mod_records.toml`, local); the
+  game's save keeps Normal and Hard and never gets a value of ours. The only functions that touch the records in the save: `sub_82224608` (first values),
+  `sub_82415780` (chapter select rows) and `sub_82479998` (stage end). For its compare-and-store the last one reaches the save through r29, which points at our
+  own table meanwhile. The tier is the one the stage was loaded with (`LoadedTier`). Offline test `tools/tests/tier_records_core_test.cpp`;
+  bot scenarios `tier_records` (again with `--keep-save` = after a restart), `tier_records_coop`.
 - `mod_extras.{h,cpp}` — v3: Loot viewer + loot feed, Loadout presets, Color palettes (.COL patch in `NtReadFile`), Skeleton revive,
   Boss Rush / boss warp (F3), loot feed player switch (F1), lobby Party Loot panel, Loot History. P2P sideband UDP port **47662**.
   F6 > Loot has two sub-tabs: Drop Tables & Feed, and Boss Rush (`DrawBossRushLootLocked`: Boss Rush exclusives only).

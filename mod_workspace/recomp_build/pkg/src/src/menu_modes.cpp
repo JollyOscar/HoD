@@ -28,10 +28,12 @@
 #include <rex/system/kernel_state.h>
 
 #include "menu_tiers.h"
+#include "menu_tiers_core.h"
 #include "mod_extras.h"
 #include "netplay/sessions.h"
 #include "stage_flow.h"
 #include "testbot.h"
+#include "tier_records.h"
 
 extern "C" REX_FUNC(__imp__sub_82415AF8);  // BuildChapterLists(page)
 extern "C" REX_FUNC(__imp__sub_82415780);  // FillRows(page, first visible row)
@@ -159,10 +161,28 @@ uint32_t ChapterOfRow(uint8_t* base, uint32_t page, int row) {
   return row >= 0 && row < list.size() ? U32(base, list.begin + kEntry * static_cast<uint32_t>(row)) : 0u;
 }
 
-void FillModeRows(PPCContext& ctx, uint8_t* base, uint32_t page, int first) {
+// A chapter's score and time on Hard+ and Legend. The game has written its Hard record into the row; on_hard: it
+// hasn't, as LB / RB went from one of ours back to Hard.
+void FillRecord(PPCContext& ctx, uint8_t* base, uint32_t page, int i, uint32_t chapter, bool on_hard) {
+  if (chapter < 1u || chapter > 11u || !menu_tiers::Decides(base) || menu_tiers::Survival(base)) return;
+  const int step = menu_tiers::ShownStep(base, page);
+  if (step < (on_hard ? menu_tiers::kHard : menu_tiers::kHardPlus)) return;
+  const tier_records::Record best = tier_records::Best(base, static_cast<int>(chapter), step);
+  const std::string score = tier_records::ScoreText(best.score), time = tier_records::TimeText(best.time);
+  const uint32_t row = kRowTable + kRowStride * static_cast<uint32_t>(i);
+  SetText(ctx, base, U32(base, page + 4u * U32(base, row + kRowScore)), score);
+  SetText(ctx, base, U32(base, page + 4u * U32(base, row + kRowTime)), time);
+  if (testbot::Active()) REXLOG_INFO("[test] record row: chapter {} step {} score {} time {}", chapter, step, score, time);
+}
+
+void FillOwnRows(PPCContext& ctx, uint8_t* base, uint32_t page, int first, bool on_hard) {
   for (int i = 0; i < kVisibleRows; ++i) {
-    const Mode mode = ModeOfRow(ChapterOfRow(base, page, first + i));
-    if (mode == Mode::kNone) continue;
+    const uint32_t chapter = ChapterOfRow(base, page, first + i);
+    const Mode mode = ModeOfRow(chapter);
+    if (mode == Mode::kNone) {
+      FillRecord(ctx, base, page, i, chapter, on_hard);
+      continue;
+    }
     const extras::RushBest best = extras::BestRun(g_route.start, g_route.end, menu_tiers::ShownStep(base, page));
     const uint32_t row = kRowTable + kRowStride * static_cast<uint32_t>(i);
     const auto widget = [&](uint32_t column) { return U32(base, page + 4u * U32(base, row + column)); };
@@ -255,7 +275,7 @@ void OnSelectPicked(uint8_t* base, uint32_t page) {
 }
 
 void OnSelectStepChanged(PPCContext& ctx, uint8_t* base, uint32_t page) {
-  FillModeRows(ctx, base, page, static_cast<int>(U32(base, page + kPageFirstRow)));
+  FillOwnRows(ctx, base, page, static_cast<int>(U32(base, page + kPageFirstRow)), true);
 }
 
 void OnPrepText(PPCContext& ctx, uint8_t* base, uint32_t screen, int page) {
@@ -368,7 +388,7 @@ REX_HOOK_RAW(sub_82415780) {
   const uint32_t page = ctx.r3.u32;
   const int first = ctx.r4.s32;
   __imp__sub_82415780(ctx, base);
-  FillModeRows(ctx, base, page, first);
+  FillOwnRows(ctx, base, page, first, false);
 }
 
 REX_HOOK_RAW(sub_824159E0) {

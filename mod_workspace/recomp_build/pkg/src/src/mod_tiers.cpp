@@ -1402,6 +1402,11 @@ bool DecodeModSettings(const std::vector<uint8_t>& payload, ModSettings* out) {
   return true;
 }
 
+HardTier LoadedTier(int chapter) {
+  std::lock_guard lock(S().mutex);
+  return S().active_chapter == chapter ? S().active_tier : HardTier::kHard;
+}
+
 HardTier EffectiveTier() {
   std::lock_guard lock(S().mutex);
   if (S().host_override.has_value()) {

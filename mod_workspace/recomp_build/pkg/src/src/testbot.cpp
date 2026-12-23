@@ -44,6 +44,7 @@
 #include "netplay/online.h"
 #include "netplay/sessions.h"
 #include "stage_flow.h"
+#include "tier_records.h"
 
 #define TEST_LOG(...) REXLOG_INFO("[test] {}", fmt::format(__VA_ARGS__))
 
@@ -904,6 +905,15 @@ bool RunStep(size_t index, const Step& step) {
     for (uint32_t i = 0; i < count; ++i) ok = harmony::balance_probe::TestSetMastery(c, cat, first + i, level) && ok;
     TEST_LOG("set_mastery char {} category {} subs {}..{} level {} ok={}", c, cat, first, first + count - 1, level, ok);
     return ok;
+  }
+  if (act == "records") {
+    const int chapter = static_cast<int>(ArgNum(a, "chapter", 1));
+    if (a.contains("hard_score")) {
+      harmony::tier_records::TestSetHard(chapter, static_cast<int32_t>(ArgNum(a, "hard_score", -1)),
+                                         static_cast<int32_t>(ArgNum(a, "hard_time", 600000)));
+    }
+    TEST_LOG("records {}: {}", Arg<std::string>(a, "label", ""), harmony::tier_records::TestDescribe(chapter));
+    return true;
   }
   if (act == "set_gold") {
     const uint32_t gold = static_cast<uint32_t>(ArgNum(a, "gold", 0));
