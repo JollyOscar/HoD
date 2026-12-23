@@ -5,8 +5,10 @@ Custom +1 / +2 Expansion Gear & TXRC Text Patcher for HarmonyRecomp.
 Appends:
   - 20 new Weapons (IDs 145..164) into package16_Char_Fuma (weaponset_dlc16.dat + textres16_*.txrc)
   - 32 new Guards/Accessories (IDs 250..281) into package07_Ch11_LegendOfFuma (guardset_dlc07.dat + textres07_*.txrc)
-  - Distributes all 49 new endgame items across Chapters 1-11 Hard+ / Legend Boss & Purple chests
+  - Distributes all 52 new endgame items across Chapters 1-11 Hard+ / Legend chests
     (never Normal or plain Hard: the gear exists to help with the Hard+ / Legend curve).
+    Each one drops from a chest that gives its base item on vanilla Hard ("drops": stage, chest colour,
+    weight); an item whose base vanilla Hard gives nowhere can sit in any chapter. Checked by verify_mod.
 
 Safe against HarmonyRecomp/CVHD SaveData limits (500 weapon slots 0..499, 1000 guard slots 0..999).
 All 6 language TXRCs (en, ja, de, es, fr, it) are updated in lockstep so no locale hits an OOB string index.
@@ -83,7 +85,7 @@ CUSTOM_WEAPONS: List[dict] = [
         "id": 151, "base_id": 115, "min_tier": 0, "name": "Estoc +1",
         "desc": "Masterwork piercing sword with\nblinding thrust precision.",
         "atk": 58, "atk2": 58, "stats": {"str": 4, "con": 3},
-        "origin_tag": 402, "drops": [("stage00_01_set_hard", "boss", 40)],
+        "origin_tag": 405, "drops": [("stage00_07_set_hard", "boss", 40)],
     },
     {
         "id": 152, "base_id": 68, "min_tier": 1, "name": "RPG +1",
@@ -95,13 +97,13 @@ CUSTOM_WEAPONS: List[dict] = [
         "id": 153, "base_id": 34, "min_tier": 0, "name": "Vorpal Blade +1",
         "desc": "Razor-keen blade that carves\nfurther with each swift stride.",
         "atk": 20, "atk2": 20, "stats": {"str": 3, "lck": 2},
-        "origin_tag": 402, "drops": [("stage00_01_set_hard", "boss", 40)],
+        "origin_tag": 410, "drops": [("stage00_10_set_hard", "boss", 40)],
     },
     {
         "id": 154, "base_id": 52, "min_tier": 0, "name": "Fist of Tulkas +1",
         "desc": "Legendary war gauntlets imbued\nwith unyielding fury.",
         "atk": 58, "atk2": 58, "stats": {"str": 6, "con": 4, "hp": 8},
-        "origin_tag": 404, "drops": [("stage00_05_set_hard", "boss", 40)],
+        "origin_tag": 406, "drops": [("stage00_08_set_hard", "boss", 40)],
     },
 
     # --- Category 4 (Weapons): Shanoa Endgame +1 Weapon Glyphs (Hard+ Tier 2) ---
@@ -109,7 +111,7 @@ CUSTOM_WEAPONS: List[dict] = [
         "id": 155, "base_id": 133, "min_tier": 1, "name": "Lapiste +1",
         "desc": "Empowered glyph summoning titanic\nfists of crushing stone.",
         "atk": 10, "atk2": 75, "stats": {"int": 5, "mnd": 4},
-        "origin_tag": 406, "drops": [("stage00_08_set_hard", "boss", 35)],
+        "origin_tag": 403, "drops": [("stage00_02_set_hard", "boss", 35)],
     },
     {
         "id": 156, "base_id": 134, "min_tier": 1, "name": "Pneuma +1",
@@ -224,7 +226,7 @@ CUSTOM_GUARDS: List[dict] = [
         "id": 253, "base_id": 1, "min_tier": 1, "name": "Winged Boots +1",
         "desc": "Enchanted winged boots granting\nswift stride and battle poise.",
         "effect_val": 58, "stats": {"str": 3, "int": 3, "con": 3, "def": 8},
-        "origin_tag": 406, "drops": [("stage00_08_set_hard", "boss", 32), ("stage00_03_set_hard", "boss", 32)],
+        "origin_tag": 406, "drops": [("stage00_08_set_hard", "boss", 32), ("stage00_04_set_hard", "boss", 32), ("stage00_03_set_hard", "boss", 32)],
     },
     {
         "id": 254, "base_id": 164, "min_tier": 1, "name": "Berserker Mail +1",
@@ -323,7 +325,7 @@ CUSTOM_GUARDS: List[dict] = [
         "id": 269, "base_id": 249, "min_tier": 2, "name": "Bishamon Raiment +1",
         "desc": "Divine war-god's cloak surging\nwith boundless MP recovery.",
         "effect_val": 4, "stats": {"str": 5, "int": 8, "mnd": 6, "lck": 8, "mp": 25, "def": 10},
-        "origin_tag": 411, "drops": [("stage00_11_set_hard", "boss", 32)],
+        "origin_tag": 411, "drops": [("stage00_11_set_hard", "purple", 15)],
     },
     {
         "id": 270, "base_id": 248, "min_tier": 1, "name": "Ebisu Raiment +1",
@@ -335,7 +337,7 @@ CUSTOM_GUARDS: List[dict] = [
         "id": 271, "base_id": 83, "min_tier": 0, "name": "Megingiord +1",
         "desc": "Girdle of giants bestowing\nformidable physical might.",
         "stats": {"str": 9, "con": 4, "def": 6},
-        "origin_tag": 401, "drops": [("stage00_00_set_hard", "boss", 40), ("stage00_05_set_hard", "boss", 35)],
+        "origin_tag": 406, "drops": [("stage00_08_set_hard", "boss", 40), ("stage00_04_set_hard", "boss", 35)],
     },
     {
         "id": 272, "base_id": 234, "min_tier": 1, "name": "Artemisian Ring +1",
@@ -369,7 +371,7 @@ CUSTOM_GUARDS: List[dict] = [
         "desc": "Reforged astral band that casts\nwith HP and bolsters arcane power.",
         "effect_id": 15, "effect_val": 30,
         "stats": {"int": 8, "mnd": 8, "hp": 45, "def": 6},
-        "origin_tag": 407, "drops": [("stage00_04_set_hard", "boss", 34), ("stage00_07_set_hard", "boss", 30)],
+        "origin_tag": 404, "drops": [("stage00_05_set_hard", "boss", 34), ("stage00_07_set_hard", "boss", 30)],
     },
     {
         "id": 277, "base_id": 50, "min_tier": 1, "name": "Witch's Hat +1",
@@ -383,7 +385,7 @@ CUSTOM_GUARDS: List[dict] = [
         "desc": "Blessed sage's band that accelerates\nMP recovery and sharpens spells.",
         "effect_id": 6, "effect_val": 2,
         "stats": {"int": 5, "mnd": 4, "mp": 15, "def": 3},
-        "origin_tag": 403, "drops": [("stage00_02_set_hard", "boss", 35), ("stage00_05_set_hard", "boss", 35)],
+        "origin_tag": 406, "drops": [("stage00_08_set_hard", "green", 15)],
     },
 
     # --- Category 6: Soma, Alucard & Mastery-XP Character QoL +1 Gear ---
@@ -582,9 +584,13 @@ def apply_custom_gear_tables(vb_root: Path, user_dlc_root: Path, cfg: dict) -> d
     }
 
 
+# Chest colours custom gear can drop from: (weight budget of the chest, least weight of an entry scaled to fit it)
+GEAR_CHESTS = {"boss": (920, 10), "purple": (440, 5), "green": (240, 5)}
+
+
 def wire_custom_gear_drops(ssd: SsdFile, stage_stem: str, cfg: dict, tier_level: int = 2) -> int:
     """
-    Inject custom +1/+2 gear drops assigned to `stage_stem` into its Boss / Purple chests
+    Inject custom +1/+2 gear drops assigned to `stage_stem` into its boss, purple and green chests
     filtered by `min_tier <= tier_level`:
       tier_level 1 = Hard+  (min_tier 0 and 1: +1 gear & Shanoa glyphs)
       tier_level 2 = Legend (everything, including the +2 weapons & mythic +1 sets)
@@ -597,57 +603,36 @@ def wire_custom_gear_drops(ssd: SsdFile, stage_stem: str, cfg: dict, tier_level:
     weight_scale = float(cfg.get("custom_gear", {}).get("drop_weight_scale", 1.0))
     # Slight upward reward lift for stepping up to Hard+ / Legend
     tier_bonus = {0: 1.0, 1: 1.08, 2: 1.15}.get(tier_level, 1.0)
-    boss_additions: List[ChestDrop] = []
-    purple_additions: List[ChestDrop] = []
-
-    for spec in ALL_WEAPONS:
-        if spec.get("min_tier", 0) > tier_level:
-            continue
-        for st, kind, w in spec["drops"]:
-            if st == stage_stem:
-                nw = max(10, int(round(w * weight_scale * tier_bonus)))
-                (boss_additions if kind == "boss" else purple_additions).append(ChestDrop(3, spec["id"], nw))
-
-    for spec in CUSTOM_GUARDS:
-        if spec.get("min_tier", 0) > tier_level:
-            continue
-        for st, kind, w in spec["drops"]:
-            if st == stage_stem:
-                nw = max(10, int(round(w * weight_scale * tier_bonus)))
-                (boss_additions if kind == "boss" else purple_additions).append(ChestDrop(4, spec["id"], nw))
+    additions: Dict[str, List[ChestDrop]] = {}
+    for item_type, specs in ((3, ALL_WEAPONS), (4, CUSTOM_GUARDS)):
+        for spec in specs:
+            if spec.get("min_tier", 0) > tier_level:
+                continue
+            for st, kind, w in spec["drops"]:
+                assert kind in GEAR_CHESTS, f"{spec['name']}: no {kind} chests"
+                if st == stage_stem:
+                    nw = max(10, int(round(w * weight_scale * tier_bonus)))
+                    additions.setdefault(kind, []).append(ChestDrop(item_type, spec["id"], nw))
 
     added = 0
     boss_c = ssd.boss_chest(stage_stem)
-
-    if boss_additions and boss_c is not None:
-        drops = boss_c.get_chest_drops()
+    for chest in ssd.chests():
+        kind = classify_chest(stage_stem, chest, boss_c)
+        if kind not in additions:
+            continue
+        drops = chest.get_chest_drops()
         existing = {(d.item_type, d.item_id) for d in drops}
-        for nd in boss_additions:
+        for nd in additions[kind]:
             if (nd.item_type, nd.item_id) not in existing:
-                drops.append(nd)
+                drops.append(ChestDrop(nd.item_type, nd.item_id, nd.weight))
                 added += 1
-        # Enforce safe <= 920 total weight budget (preserving >= 8% generic fallback pool)
+        # Leave a share of every roll to the chest's random pool
+        budget, least = GEAR_CHESTS[kind]
         tot = sum(d.weight for d in drops)
-        if tot > 920:
-            scale = 920 / tot
+        if tot > budget:
+            scale = budget / tot
             for d in drops:
-                d.weight = max(10, int(round(d.weight * scale)))
-        boss_c.set_chest_drops(drops)
-
-    if purple_additions:
-        for c in ssd.chests():
-            if classify_chest(stage_stem, c, boss_c) == "purple":
-                drops = c.get_chest_drops()
-                existing = {(d.item_type, d.item_id) for d in drops}
-                for nd in purple_additions:
-                    if (nd.item_type, nd.item_id) not in existing:
-                        drops.append(ChestDrop(nd.item_type, nd.item_id, nd.weight))
-                        added += 1
-                tot = sum(d.weight for d in drops)
-                if tot > 440:
-                    scale = 440 / tot
-                    for d in drops:
-                        d.weight = max(5, int(round(d.weight * scale)))
-                c.set_chest_drops(drops)
+                d.weight = max(least, int(round(d.weight * scale)))
+        chest.set_chest_drops(drops)
 
     return added
