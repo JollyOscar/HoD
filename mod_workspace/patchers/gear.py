@@ -42,17 +42,20 @@ LANGS = ("en", "ja", "de", "es", "fr", "it")
 # min_tier: 0 or 1 = drops on Hard+ and Legend, 2 = Legend only. Normal and plain Hard never get custom gear.
 # ---------------------------------------------------------------------------
 CUSTOM_WEAPONS: List[dict] = [
+    # Attack rule for all custom weapons (tools/balance_model.py, mean of all bosses, best gear of the tier):
+    # a +1 needs about as many hits on a Hard+ boss as its vanilla weapon on Hard, and no more than 2.35x as many
+    # on Legend, the same as the +2s. Half of the +1s have no +2, so they have to last to the end.
     # --- Category 1: Endgame +1 Upgrades of Iconic Base-Game Favorites ---
     {
         "id": 145, "base_id": 0, "min_tier": 1, "name": "Death Scythe +1",
         "desc": "Reforged scythe of Death that\nreaps even immortal souls.",
-        "atk": 98, "atk2": 98, "stats": {"str": 5, "int": 5, "lck": 3, "hp": 16},
+        "atk": 122, "atk2": 122, "stats": {"str": 5, "int": 5, "lck": 3, "hp": 16},
         "origin_tag": 405, "drops": [("stage00_07_set_hard", "boss", 35)],
     },
     {
         "id": 146, "base_id": 72, "min_tier": 0, "name": "Nebula +1",
         "desc": "Homing chain-blade honed to\nhunt foes across the darkness.",
-        "atk": 66, "atk2": 66, "stats": {"str": 4, "lck": 4},
+        "atk": 72, "atk2": 72, "stats": {"str": 4, "lck": 4},
         "origin_tag": 403, "drops": [("stage00_02_set_hard", "boss", 35)],
     },
     {
@@ -70,7 +73,7 @@ CUSTOM_WEAPONS: List[dict] = [
     {
         "id": 149, "base_id": 19, "min_tier": 0, "name": "Badelaire +1",
         "desc": "Curved heirloom blade tempered\nby countless hours of battle.",
-        "atk": 44, "atk2": 82, "stats": {"str": 4, "int": 4},
+        "atk": 48, "atk2": 92, "stats": {"str": 4, "int": 4},
         "origin_tag": 407, "drops": [("stage00_04_set_hard", "boss", 35)],
     },
     {
@@ -108,7 +111,7 @@ CUSTOM_WEAPONS: List[dict] = [
     {
         "id": 155, "base_id": 133, "min_tier": 1, "name": "Lapiste +1",
         "desc": "Empowered glyph summoning titanic\nfists of crushing stone.",
-        "atk": 10, "atk2": 75, "stats": {"int": 5, "mnd": 4},
+        "atk": 12, "atk2": 86, "stats": {"int": 5, "mnd": 4},
         "origin_tag": 406, "drops": [("stage00_08_set_hard", "boss", 35)],
     },
     {
@@ -120,13 +123,13 @@ CUSTOM_WEAPONS: List[dict] = [
     {
         "id": 157, "base_id": 137, "min_tier": 1, "name": "Dextro Custos +1",
         "desc": "Awakened Cerberus right-arm glyph\nburning with ancient power.",
-        "atk": 14, "atk2": 74, "stats": {"int": 6, "mnd": 4},
+        "atk": 16, "atk2": 84, "stats": {"int": 6, "mnd": 4},
         "origin_tag": 410, "drops": [("stage00_10_set_hard", "boss", 32)],
     },
     {
         "id": 158, "base_id": 138, "min_tier": 1, "name": "Sinestro Custos +1",
         "desc": "Awakened Cerberus left-arm glyph\nburning with ancient power.",
-        "atk": 14, "atk2": 74, "stats": {"int": 6, "mnd": 4},
+        "atk": 16, "atk2": 84, "stats": {"int": 6, "mnd": 4},
         "origin_tag": 410, "drops": [("stage00_10_set_hard", "boss", 32)],
     },
 
@@ -201,6 +204,8 @@ ALL_WEAPONS: List[dict] = CUSTOM_WEAPONS + LATE_WEAPONS
 # Covering ALL 11 characters (Soma, Alucard, Whip Users, Charlotte/Casters, Shanoa, Fuma)
 # ---------------------------------------------------------------------------
 CUSTOM_GUARDS: List[dict] = [
+    # Legend-only armour (min_tier 2) is a clear step above the Hard+ pieces in HP and DEF: a Legend boss hits
+    # 1.5x as hard as on Hard+. In the sturdiest set a character stands 4.5 to 6 boss hits there (Hard+ 5 to 6.5).
     # --- Category 3: Upgraded +1 Endgame Accessories, Boots & Armors ---
     {
         "id": 250, "base_id": 103, "min_tier": 2, "name": "Miser Ring +1",
@@ -211,13 +216,13 @@ CUSTOM_GUARDS: List[dict] = [
     {
         "id": 251, "base_id": 80, "min_tier": 2, "name": "Chaos Ring +1",
         "desc": "Abyssal ring that rapidly restores\nMP and bolsters arcane might.",
-        "effect_val": 3, "stats": {"int": 5, "mnd": 5, "mp": 20, "def": 3},
+        "effect_val": 3, "stats": {"int": 6, "mnd": 7, "mp": 25, "def": 6},
         "origin_tag": 403, "drops": [("stage00_02_set_hard", "boss", 36)],
     },
     {
         "id": 252, "base_id": 237, "min_tier": 2, "name": "Sonic Boots +1",
         "desc": "Mythic boots that grant blazing\nspeed and heightened reflexes.",
-        "effect_val": 68, "stats": {"str": 5, "int": 5, "lck": 5, "hp": 15, "mp": 15, "def": 11},
+        "effect_val": 68, "stats": {"str": 5, "int": 5, "con": 4, "mnd": 4, "lck": 6, "hp": 35, "mp": 15, "def": 16},
         "origin_tag": 409, "drops": [("stage00_09_set_hard", "boss", 34)],
     },
     {
@@ -236,7 +241,7 @@ CUSTOM_GUARDS: List[dict] = [
     {
         "id": 255, "base_id": 134, "min_tier": 1, "name": "Dracula's Tunic +1",
         "desc": "Sovereign dark lord's vestments\nwoven with vampire majesty.",
-        "stats": {"str": 10, "int": 10, "con": 10, "mnd": 10, "lck": 6, "hp": 26, "mp": 26, "def": 34},
+        "stats": {"str": 10, "int": 10, "con": 10, "mnd": 10, "lck": 6, "hp": 45, "mp": 26, "def": 37},
         "origin_tag": 406, "drops": [("stage00_08_set_hard", "boss", 32)],
     },
     {
@@ -248,7 +253,7 @@ CUSTOM_GUARDS: List[dict] = [
     {
         "id": 257, "base_id": 168, "min_tier": 1, "name": "Robe Decollete +1",
         "desc": "Exquisite enchanted gown with\naccelerated MP recovery.",
-        "effect_val": 3, "stats": {"str": 8, "int": 10, "con": 12, "mnd": 12, "hp": 35, "mp": 35, "def": 33},
+        "effect_val": 3, "stats": {"str": 8, "int": 13, "con": 12, "mnd": 12, "hp": 50, "mp": 50, "def": 36},
         "origin_tag": 407, "drops": [("stage00_04_set_hard", "boss", 35)],
     },
     {
@@ -262,7 +267,7 @@ CUSTOM_GUARDS: List[dict] = [
     {
         "id": 259, "base_id": 204, "min_tier": 1, "name": "Minerva Mail +1",
         "desc": "Sacred Ecclesia plate forged to\namplify glyph resonance.",
-        "stats": {"str": 9, "int": 9, "con": 6, "mnd": 18, "hp": 30, "mp": 30, "def": 34},
+        "stats": {"str": 9, "int": 11, "con": 6, "mnd": 18, "hp": 45, "mp": 30, "def": 37},
         "origin_tag": 406, "drops": [("stage00_08_set_hard", "boss", 32)],
     },
     {
@@ -280,49 +285,49 @@ CUSTOM_GUARDS: List[dict] = [
     {
         "id": 262, "base_id": 245, "min_tier": 2, "name": "Fuma's Armor +1",
         "desc": "Masterwork Getsu clan armor\nbrimming with spiritual energy.",
-        "effect_val": 4, "stats": {"str": 13, "int": 13, "con": 5, "mp": 45, "def": 34},
+        "effect_val": 4, "stats": {"str": 14, "int": 14, "con": 8, "mnd": 5, "hp": 50, "mp": 45, "def": 42},
         "origin_tag": 411, "drops": [("stage00_11_set_hard", "boss", 32)],
     },
     {
         "id": 263, "base_id": 246, "min_tier": 2, "name": "Fuma's Helm +1",
         "desc": "Masterwork Getsu clan helm that\nrapidly channels spiritual power.",
-        "effect_val": 3, "stats": {"str": 10, "int": 10, "mp": 45, "def": 16},
+        "effect_val": 3, "stats": {"str": 10, "int": 10, "con": 6, "hp": 35, "mp": 45, "def": 20},
         "origin_tag": 411, "drops": [("stage00_11_set_hard", "boss", 32)],
     },
     {
         "id": 264, "base_id": 247, "min_tier": 2, "name": "Fuma's Greaves +1",
         "desc": "Masterwork Getsu clan greaves\ngranting wind-swift footing.",
-        "effect_val": 60, "stats": {"str": 8, "int": 8, "mp": 22, "def": 14},
+        "effect_val": 60, "stats": {"str": 8, "int": 8, "con": 5, "hp": 30, "mp": 22, "def": 18},
         "origin_tag": 411, "drops": [("stage00_11_set_hard", "boss", 32)],
     },
     {
         "id": 265, "base_id": 240, "min_tier": 2, "name": "Retro Armor +1",
         "desc": "8-bit legend's battle armor\nforged anew for Legend hunts.",
-        "effect_val": 12, "stats": {"str": 13, "int": 7, "con": 6, "lck": 8, "hp": 45, "mp": 40, "def": 38},
+        "effect_val": 16, "stats": {"str": 18, "int": 10, "con": 8, "lck": 10, "hp": 65, "mp": 50, "def": 44},
         "origin_tag": 410, "drops": [("stage00_10_set_hard", "boss", 32)],
     },
     {
         "id": 266, "base_id": 241, "min_tier": 2, "name": "Retro Helm +1",
         "desc": "8-bit legend's helm empowered\nwith timeless hunter grit.",
-        "effect_val": 6, "stats": {"str": 10, "int": 5, "con": 4, "lck": 8, "hp": 20, "mp": 20, "def": 16},
+        "effect_val": 10, "stats": {"str": 17, "int": 8, "con": 5, "lck": 10, "hp": 35, "mp": 30, "def": 20},
         "origin_tag": 410, "drops": [("stage00_10_set_hard", "boss", 32)],
     },
     {
         "id": 267, "base_id": 242, "min_tier": 2, "name": "Retro Boots +1",
         "desc": "8-bit legend's boots infused\nwith swift stride and power.",
-        "effect_val": 55, "stats": {"str": 8, "int": 4, "lck": 6, "hp": 18, "mp": 18, "def": 14},
+        "effect_val": 55, "stats": {"str": 16, "int": 7, "con": 3, "lck": 8, "hp": 30, "mp": 28, "def": 18},
         "origin_tag": 410, "drops": [("stage00_10_set_hard", "boss", 32)],
     },
     {
         "id": 268, "base_id": 243, "min_tier": 2, "name": "Retro Cloak +1",
         "desc": "8-bit legend's cloak billowing\nwith classic vampire-slaying vigor.",
-        "effect_val": 5, "stats": {"str": 7, "int": 4, "con": 4, "lck": 5, "hp": 22, "mp": 22, "def": 12},
+        "effect_val": 9, "stats": {"str": 15, "int": 7, "con": 5, "lck": 7, "hp": 60, "mp": 35, "def": 17},
         "origin_tag": 410, "drops": [("stage00_10_set_hard", "boss", 32)],
     },
     {
         "id": 269, "base_id": 249, "min_tier": 2, "name": "Bishamon Raiment +1",
         "desc": "Divine war-god's cloak surging\nwith boundless MP recovery.",
-        "effect_val": 4, "stats": {"str": 5, "int": 8, "mnd": 6, "lck": 8, "mp": 25, "def": 10},
+        "effect_val": 4, "stats": {"str": 5, "int": 8, "con": 4, "mnd": 8, "lck": 8, "hp": 30, "mp": 25, "def": 15},
         "origin_tag": 411, "drops": [("stage00_11_set_hard", "boss", 32)],
     },
     {
@@ -359,7 +364,7 @@ CUSTOM_GUARDS: List[dict] = [
         "id": 275, "base_id": 0, "min_tier": 1, "name": "Artemis Shoes +1",
         "desc": "Goddess-blessed boots granting\nwinged speed and arcane mastery.",
         "effect_id": 1, "effect_val": 55,
-        "stats": {"int": 10, "con": 6, "mnd": 7, "lck": 9, "mp": 20, "def": 14},
+        "stats": {"int": 12, "con": 6, "mnd": 7, "lck": 9, "hp": 15, "mp": 30, "def": 15},
         "origin_tag": 409, "drops": [("stage00_09_set_hard", "boss", 35)],
     },
 
@@ -368,14 +373,14 @@ CUSTOM_GUARDS: List[dict] = [
         "id": 276, "base_id": 105, "min_tier": 2, "name": "Astral Ring +1",
         "desc": "Reforged astral band that casts\nwith HP and bolsters arcane power.",
         "effect_id": 15, "effect_val": 30,
-        "stats": {"int": 8, "mnd": 8, "hp": 45, "def": 6},
+        "stats": {"int": 9, "mnd": 9, "hp": 65, "def": 8},
         "origin_tag": 407, "drops": [("stage00_04_set_hard", "boss", 34), ("stage00_07_set_hard", "boss", 30)],
     },
     {
         "id": 277, "base_id": 50, "min_tier": 1, "name": "Witch's Hat +1",
         "desc": "Enchanted hat of the dark sisterhood\nthat hastens MP recovery.",
         "effect_id": 6, "effect_val": 2,
-        "stats": {"int": 13, "mnd": 11, "con": 4, "lck": 6, "mp": 35, "def": 15},
+        "stats": {"int": 14, "con": 4, "mnd": 11, "lck": 6, "hp": 15, "mp": 40, "def": 17},
         "origin_tag": 404, "drops": [("stage00_05_set_hard", "boss", 36), ("stage00_09_set_hard", "boss", 34)],
     },
     {
@@ -397,7 +402,7 @@ CUSTOM_GUARDS: List[dict] = [
     {
         "id": 280, "base_id": 207, "min_tier": 1, "name": "Alucard Mail +1",
         "desc": "Reforged heirloom armor worthy of\nDracula's son in Legend hunts.",
-        "stats": {"str": 9, "int": 9, "con": 6, "mnd": 14, "hp": 30, "mp": 30, "def": 34},
+        "stats": {"str": 9, "int": 9, "con": 6, "mnd": 14, "hp": 45, "mp": 30, "def": 37},
         "origin_tag": 406, "drops": [("stage00_08_set_hard", "boss", 32), ("stage00_09_set_hard", "boss", 34)],
     },
     {

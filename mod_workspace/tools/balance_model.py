@@ -44,6 +44,7 @@ HERE = Path(__file__).resolve().parent
 sys.path[:0] = [str(HERE), str(HERE.parent)]
 
 from patchers import sorin_gear  # noqa: E402
+from patchers.gear import CUSTOM_GUARDS  # noqa: E402
 
 SORIN_ITEMS = sorin_gear.item_keys()
 SORIN_TIERS = {**sorin_gear.tier_gear(), (3, 240): 2}  # and the Yamato (Legend Boss Rush only)
@@ -58,6 +59,8 @@ BOSS = {1: "fafni", 2: "puppet", 4: "brau", 5: "death", 6: "x1dr01", 7: "asyu", 
         9: "DLL_PsBeel", 10: "DLL_FcDracula", 11: "DLL_Ryukotsu"}
 CUSTOM_WEAPON_FIRST = 145  # ids from here on are the mod's +1/+2 gear (Hard+/Legend drops); vanilla has a few +1s below
 CUSTOM_GUARD_FIRST = 250
+GUARD_TIERS = {g["id"]: max(g["min_tier"], 1) for g in CUSTOM_GUARDS}  # 1 = from Hard+, 2 = Legend only
+EFFECT_SUBWEAPON = 33  # armour effect: subweapon power +value% (sub_82533878)
 EFFECT_DAMAGE = 43  # armour effect: damage dealt +value% (Berserker Mail; checked on Astarte)
 
 # magic: (atk1, atk2, mp, character-mask) byte offsets; mask None = Soma only
@@ -116,6 +119,7 @@ class Item:
     effect: tuple = (0, 0)  # (effect id, value)
     iid: int = 0
     elements: int = 0  # bit i = damage type i (slash, strike, pierce, fire, ice, lightning, holy, dark)
+    sub: bool = False  # a subweapon
     tier: int = 0      # lowest tier it drops on: 1 = Hard+, 2 = Legend
 
 
@@ -165,8 +169,10 @@ class Data:
                     self._gate(self.guards[iid], 4, CUSTOM_GUARD_FIRST)
                 elif magic in SKILL_LAYOUT:
                     a1, a2, mp, mask = SKILL_LAYOUT[magic]
+                    name = names.get((ITEM_TYPE[magic], iid), f"{magic} {iid}")
                     self.skills.append(Item(
-                        names.get((ITEM_TYPE[magic], iid), f"{magic} {iid}"), h(r, a1), h(r, a2), h(r, mp),
+                        name, h(r, a1), h(r, a2), h(r, mp), sub=magic == "SWPN",
+                        tier=2 if name.endswith("+2") else 1 if name.endswith("+1") else 0,
                         mask=1 if mask is None else struct.unpack_from(">H", r, mask)[0], gid=FIRST_GID[magic] + iid))
                 elif magic == "MART":
                     self.arts.append(Item(names.get((12, iid), f"art {iid}"), pct=h(r, 28), mp=h(r, 34),
@@ -182,7 +188,7 @@ class Data:
         if key in SORIN_TIERS:
             item.tier = SORIN_TIERS[key]
         elif item.iid >= first_custom and key not in SORIN_ITEMS:
-            item.tier = 2 if "+2" in item.name else 1
+            item.tier = GUARD_TIERS.get(item.iid, 1) if itype == 4 else 2 if "+2" in item.name else 1
         item.custom = item.tier > 0
         if sorin_gear.sorin_can_use(key, item.mask):
             item.mask |= sorin_gear.SORIN_BIT
@@ -253,6 +259,7 @@ class Data:
 STAGES = ("start", "mid", "end", "plus", "plus2")
 STAGE_TIER = {"start": "Normal", "mid": "Hard", "end": "Hard", "plus": "Hard+", "plus2": "Legend"}
 STAGE_MASTERY = {"start": 0.0, "mid": 0.5}
+MASTERY_EXTRA = {3: 1 + 20 / 57, 4: 1 + 20 / 57, 5: 1 + 20 / 57, 10: 1.4, 6: 1.25}  # character: whip users, Shanoa
 STAGE_GEAR_TIER = {"plus": 1, "plus2": 2}  # Item.tier that can be worn by then
 MID_RARITY = 3
 
@@ -283,9 +290,16 @@ def armour(data: Data, bit: int, stage: str, stat: int, luck: int = 0) -> list[I
         pool = [g for g in data.guards.values() if g.slot == slot and g.mask & bit
                 and g.tier <= STAGE_GEAR_TIER.get(stage, 0)
                 and not (stage == "mid" and g.rarity > MID_RARITY)]
-        pool.sort(key=lambda g: (g.stats[stat], g.defence, sum(g.stats)), reverse=True)
+        # Damage dealt +50% is worth more than any other body armour's stats (attack grows by 1/64 per STR)
+        pool.sort(key=lambda g: (g.stats[stat] + (g.effect[1] * 0.8 if g.effect[0] == EFFECT_DAMAGE else 0),
+                                 g.defence, sum(g.stats)), reverse=True)
         out += pool[:2 if slot == 5 else 1]
     return out
+
+
+def growth(cid: int, mastery: float) -> float:
+    """Part of atk2 - atk1 a weapon has gained; skills outside the game's own list add to it (src/mastery_growth_core.h)."""
+    return mastery * MASTERY_EXTRA.get(cid, 1.0)
 
 
 def loadout(data: Data, c: Char, stage: str, stat: int, timing: dict | None = None) -> Loadout:
@@ -297,7 +311,7 @@ def loadout(data: Data, c: Char, stage: str, stat: int, timing: dict | None = No
     stats = [b + sum(g.stats[i] for g in gear) for i, b in enumerate(c.stats)]
     best = None
     for w in weapons_for(data, c, stage):
-        value = w.atk1 + (w.atk2 - w.atk1) * mastery
+        value = w.atk1 + (w.atk2 - w.atk1) * growth(c.cid, mastery)
         atk = scaled(value, stats[0] + w.stats[0])
         score = atk * (rate_of(timing or {}, c.name, w.name) or 0.0), atk
         if best is None or score > best[0]:
@@ -314,8 +328,11 @@ def loadout(data: Data, c: Char, stage: str, stat: int, timing: dict | None = No
                                s.get("hits", 1), s.get("mp", 0)))
     else:
         for s in data.skills:
-            if s.mask & c.bit and s.atk2 > 0:
-                skills.append((s.name, scaled(s.atk1 + (s.atk2 - s.atk1) * mastery, stats[1]), 1, s.mp))
+            if s.mask & c.bit and s.atk2 > 0 and s.tier <= STAGE_GEAR_TIER.get(stage, 0):
+                power = scaled(s.atk1 + (s.atk2 - s.atk1) * mastery, stats[1])
+                if s.sub:
+                    power *= 1.0 + sum(g.effect[1] for g in gear if g.effect[0] == EFFECT_SUBWEAPON) / 100.0
+                skills.append((s.name, power, 1, s.mp))
         for s in data.arts:
             if s.mask & c.bit and s.pct > 0:
                 skills.append((s.name, atk * s.pct / 100.0, 1, s.mp))
