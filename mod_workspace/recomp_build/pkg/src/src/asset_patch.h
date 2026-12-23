@@ -3,14 +3,15 @@
 #include <cstdint>
 #include <string>
 
-// Changes the mod makes to the game's own picture files while the game reads them: nothing is written to
+// Changes the mod makes to the game's own files while the game reads them: nothing is written to
 // disk, and none of the game's art is needed by the build or shipped. Display only, local only.
 //   data/gimmick/icon/icon00_weapon.dds   the icons of the enemy cards and the Yamato, in empty cells (icon_sheet_core.h)
 //   data/opd/common/c_com00.col           the Yamato's wave and blades, in blank rows (yamato_look_core.h)
+//   data/player/player_default.def        Sorin's starting sword, without the Fuma DLC only (sorin_text.h)
 //   data/opd/weapon/...                   the Yamato's sprites: the Muramasa's files, recoloured (yamato_look_core.h)
 namespace harmony::asset_patch {
 
-enum class File : int { kNone = 0, kIconSheet, kSharedPalette, kSomaOpd, kSomaCol, kAlucardOpd, kAlucardCol };
+enum class File : int { kNone = 0, kIconSheet, kSharedPalette, kSomaOpd, kSomaCol, kAlucardOpd, kAlucardCol, kCharacters };
 
 // Which of those files a guest path is (mod_tiers.cpp asks when a file is opened).
 File Identify(const std::string& guest_path);

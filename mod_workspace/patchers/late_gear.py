@@ -25,7 +25,7 @@ from .gear import (
     _build_weapon_record,
     _load_all_weapon_records,
 )
-from .sorin_gear import FIRST_WEAPON, GFX_OFF, SORIN_WEAPONS
+from .sorin_gear import FIRST_WEAPON, GFX_OFF, SORIN_BIT, SORIN_ID, SORIN_WEAPONS
 from txrc_tool import TxrcFile  # tools/ is on sys.path (patchers/gear.py adds it)
 
 ICON_OFF = 44            # u16 in the weapon record
@@ -49,6 +49,8 @@ def build_record(base_rec: bytes, spec: dict, tx_idx: int) -> bytes:
     for char in range(16):
         if spec["char_mask"] >> char & 1:
             rec[GFX_OFF + 4 * char + 3] = spec["gfx"]
+    if spec["char_mask"] & SORIN_BIT:  # his slot is empty in the base record: Soma's, with his picture
+        rec[GFX_OFF + 4 * (SORIN_ID - 1): GFX_OFF + 4 * SORIN_ID] = rec[GFX_OFF: GFX_OFF + 3] + bytes([spec["sorin_gfx"]])
     struct.pack_into(">H", rec, ICON_OFF, spec["icon"])
     return bytes(rec)
 

@@ -1,4 +1,4 @@
-// The game's picture files, changed as they are read: see asset_patch.h.
+// The game's own files, changed as they are read: see asset_patch.h.
 
 #include "asset_patch.h"
 
@@ -11,7 +11,9 @@
 #include <rex/logging.h>
 
 #include "card_icon_art.h"
+#include "dlc.h"
 #include "icon_sheet_core.h"
+#include "sorin_text.h"
 #include "yamato_look_core.h"
 
 namespace harmony::asset_patch {
@@ -83,6 +85,7 @@ File Identify(const std::string& guest_path) {
   const std::string path = Normal(guest_path);
   if (path.ends_with("/gimmick/icon/icon00_weapon.dds")) return File::kIconSheet;
   if (path.ends_with("/opd/common/c_com00.col")) return File::kSharedPalette;
+  if (path.ends_with("/player/player_default.def")) return File::kCharacters;
   if (const auto* sprite = yamato_look::FindSprite(path)) return FileOf(sprite->kind);
   return File::kNone;
 }
@@ -97,6 +100,12 @@ std::string Redirect(const std::string& guest_path) {
 void OnRead(File file, uint64_t offset, uint8_t* buf, uint32_t size) {
   if (!buf || size == 0u || file == File::kNone) return;
   if (file == File::kIconSheet) return OnIconSheet(offset, buf, size);
+  if (file == File::kCharacters) {
+    if (offset == 0u && !HasFumaDlc() && sorin::GiveSpareSword(buf, size)) {
+      REXLOG_INFO("[sorin] no Fuma DLC: he starts with a sword of the base game");
+    }
+    return;
+  }
   if (file == File::kSharedPalette) {
     const bool done = offset == 0u && yamato_look::AddWaveRows(buf, size);
     g_yamato_rows.store(done, std::memory_order_relaxed);
