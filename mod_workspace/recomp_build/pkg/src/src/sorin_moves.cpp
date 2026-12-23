@@ -116,7 +116,7 @@ struct Hit {
   float delay = 0, left = 0, rehit = 2.0f;
   int damage = 1;
   uint32_t attack_id = 0;
-  bool tears = false;    // an echo of a perfect draw: Tear() when it hits
+  int cut = 0;           // 1..3: which cut of a perfect draw, for CutSound()
   float vx = 0, vy = 0;  // blades in flight
 };
 
@@ -182,8 +182,12 @@ struct Local {
   int dir = 1, sword = 0;
   uint32_t weapon = 0;
   std::vector<std::pair<Rect, bool>> live;      // the boxes of this frame, true = a strong cut
-  Hit echo;           // the echo of a perfect draw that is out now or was last, and whether it hit something
-  bool torn = true;
+  struct {  // the cut of a perfect draw that is out now or was the last one
+    uint32_t attack_id = 0;
+    int cut = 0, frames = 0;
+    bool hit = false, missed = false;
+    std::vector<Rect> boxes;  // of this frame
+  } cut;
   std::unordered_map<uint32_t, float> sparked;  // enemy -> seconds until it may spark again
 };
 Local L;
@@ -458,11 +462,13 @@ void PlayPerfect(PPCContext& ctx, uint8_t* base, uint32_t player, float x, float
   harmony::sorin_sound::Perfect(player);
 }
 
-// An echo of a perfect draw went into an enemy.
-void Tear(uint32_t player, float x, float y, bool heavy) {
-  harmony::weapon_sound::PlayAt(harmony::weapon_sound::kSorinTear, player, x, y, heavy ? 1.0f : 0.8f);
+// One of the three cuts of a perfect draw (1..3) went into an enemy, or an echo (2, 3) through nothing but air.
+void CutSound(uint32_t player, float x, float y, int cut, bool hit) {
+  namespace ws = harmony::weapon_sound;
+  cut = std::clamp(cut, 1, static_cast<int>(std::size(kPerfectBeats)));
+  ws::PlayAt(hit ? ws::kSorinCutHit + static_cast<uint32_t>(cut - 1) : ws::kSorinCutMiss, player, x, y);
   if (harmony::testbot::Active()) {
-    REXLOG_INFO("[test] sorin tear {} for {}", heavy ? "heavy" : "light", player == L.player ? "him" : "a friend");
+    REXLOG_INFO("[test] sorin cut {} {} for {}", cut, hit ? "hits" : "misses", player == L.player ? "him" : "a friend");
   }
 }
 
@@ -647,6 +653,7 @@ bool FindTarget(float cx, float cy, int dir, bool both_sides, float* tx, float* 
 // One hit per beat in the same box, each its own attack; the biggest one lands heavy.
 void AddBeats(Hit h, float delay, float atk, float power, const SwordTraits& traits, std::span<const Beat> beats) {
   for (const Beat& b : beats) {
+    if (h.cut) ++h.cut;
     h.delay = delay + b.at;
     h.left = kBeatActive;
     h.strong = b.share >= kStrongShare;
@@ -785,8 +792,8 @@ void PlayRemoteSounds(PPCContext& ctx, uint8_t* base) {
       if (who) PlayPose(who, f.pose);
     }
     if (f.kind == Fx::kFlip) continue;
-    if (f.kind == Fx::kHit) {
-      Tear(1u, f.x0, f.y0, f.x1 > 1.3f);
+    if (f.kind == Fx::kHit || f.kind == Fx::kMiss) {
+      CutSound(1u, f.x0, f.y0, static_cast<int>(f.y1), f.kind == Fx::kHit);
       continue;
     }
     if (f.kind == Fx::kPerfect) PlayPerfect(ctx, base, who ? who : 1u, f.x0, f.y0);
@@ -1042,6 +1049,7 @@ void AfterPlayerStep(PPCContext& ctx, uint8_t* base, uint32_t player, uint32_t d
       h.left = 0.10f;
     }
     h.strong = perfect;
+    h.cut = perfect ? 1 : 0;
     const float perfect_power = kTune.draw_perfect_power * L.focus.PerfectPower();
     h.damage = MoveDamage(w.atk, perfect ? perfect_power * kPerfectBeats[0].share : kTune.draw_power,
                           w.traits, L.focus);
@@ -1057,7 +1065,7 @@ void AfterPlayerStep(PPCContext& ctx, uint8_t* base, uint32_t player, uint32_t d
     if (perfect) {
       Hit e;
       e.box = EchoRect(cx, h.y, dir, reach);
-      e.tears = true;
+      e.cut = 1;  // AddBeats counts on from the draw itself
       AddBeats(e, 0.0f, w.atk, perfect_power, w.traits, std::span(kPerfectBeats).subspan(1));
       L.focus.OnPerfect();
       if (w.traits.perfect_mp > 0.0f && !L.focus.awake) AddMp(ctx, base, player, w.traits.perfect_mp);
@@ -1272,6 +1280,7 @@ static void TraceBody(uint32_t player) {
 void AfterHitboxes(PPCContext& ctx, uint8_t* base, uint32_t player) {
   if (!player || player != L.player) return;
   L.live.clear();
+  L.cut.boxes.clear();
   if (!IsSorin(player) || !IsLocal(player)) return;
   if (harmony::testbot::Active()) TraceBody(player);
   if (L.hits.empty() && !L.blades) {
@@ -1284,9 +1293,11 @@ void AfterHitboxes(PPCContext& ctx, uint8_t* base, uint32_t player) {
   const auto add = [&](const Hit& h, const Rect& box) {
     AddBox(ctx, base, player, h, box, w.flags);
     L.live.push_back({box, h.strong});
-    if (h.tears && h.attack_id != L.echo.attack_id) {
-      L.echo = h;
-      L.torn = false;
+    if (h.cut) {
+      // The end of one cut may share a frame with the start of the next: only ever go on to a newer one.
+      const uint32_t on = (h.attack_id - L.cut.attack_id) & 0xFFFu;  // NewAttackId() wraps
+      if ((on > 0u && on < 0x800u) || !L.cut.cut) L.cut = {h.attack_id, h.cut};
+      if (h.attack_id == L.cut.attack_id) L.cut.boxes.push_back(box);
     }
   };
   std::vector<Rect> sprite;
@@ -1321,6 +1332,15 @@ void AfterHitboxes(PPCContext& ctx, uint8_t* base, uint32_t player) {
       h.box.y1 += h.vy * dt;
     }
   }
+  // An echo is as long as its whole way at once, so what it hits it hits right away: nothing by its third frame is a
+  // miss. (The first cut needs none of this: the swing itself is in the sound of the draw.)
+  if (L.cut.cut > 1 && !L.cut.boxes.empty() && !L.cut.hit && !L.cut.missed && ++L.cut.frames == 3) {
+    const Rect& b = L.cut.boxes.back();
+    const float x = (b.x0 + b.x1) * 0.5f, y = (b.y0 + b.y1) * 0.5f;
+    L.cut.missed = true;
+    CutSound(player, x, y, L.cut.cut, false);
+    Send(Fx::kMiss, x, y, x, static_cast<float>(L.cut.cut), L.dir);
+  }
   std::erase_if(L.hits, [](const Hit& h) { return h.left <= 0.0f; });
   if (L.blades) {
     const float cx = F32(player + kCentreOff), cy = F32(player + kCentreOff + 4u);
@@ -1350,15 +1370,16 @@ void OnLocalHit(uint32_t enemy, float damage) {
   }
   const float ex = F32(enemy + kEnemyPosOff), ey = F32(enemy + kEnemyPosOff + 4u);
   if (!std::isfinite(ex) || !std::isfinite(ey)) return;
-  // One tear for each echo, however many enemies it goes through.
-  const Rect& e = L.echo.box;
-  const bool tears = !L.torn && !L.live.empty() &&
-                     std::hypot(ex - std::clamp(ex, e.x0, e.x1), ey - std::clamp(ey, e.y0, e.y1)) < 150.0f;
-  if (tears) {
-    L.torn = true;
-    Tear(L.player, std::clamp(ex, e.x0, e.x1), std::clamp(ey, e.y0, e.y1), L.echo.strong);
+  // One sound for each cut of a perfect draw, however many enemies it goes through.
+  int cut = 0;
+  for (const Rect& b : L.cut.boxes) {
+    if (!L.cut.hit && std::hypot(ex - std::clamp(ex, b.x0, b.x1), ey - std::clamp(ey, b.y0, b.y1)) < 150.0f) {
+      cut = L.cut.cut;
+      L.cut.hit = true;
+      CutSound(L.player, std::clamp(ex, b.x0, b.x1), std::clamp(ey, b.y0, b.y1), cut, true);
+    }
   }
-  if (!L.sparked.emplace(enemy, 0.045f).second && !tears) return;
+  if (!L.sparked.emplace(enemy, 0.045f).second && !cut) return;
   Rect best = AheadRect(L.x, L.y, L.dir, 55.0f, 40.0f);  // a normal swing: the game has its box
   bool strong = false;
   float nearest = -1.0f;
@@ -1374,7 +1395,7 @@ void OnLocalHit(uint32_t enemy, float damage) {
   FxItem f{Fx::kHit, x, y, strong ? 1.6f : 1.0f, 0.0f, L.dir};
   f.sword = L.sword;
   AddFx(f, &Shared::n_sparks);
-  Send(Fx::kHit, x, y, f.x1, tears ? 1.0f : 0.0f, L.dir);  // y1: a friend hears the tear too
+  Send(Fx::kHit, x, y, f.x1, static_cast<float>(cut), L.dir);  // y1: a friend hears the cut too
 }
 
 uint32_t PoseAnim(uint32_t player, uint32_t anim) {
@@ -1476,7 +1497,7 @@ void OnNetPacket(uint32_t from_vip, const uint8_t* data, size_t len) {
   f.other = true;
   if (f.kind == Fx::kShot) f.delay = kTune.blade_shot_gap * static_cast<float>(PackedExtra(p.flags));
   f.seed = p.seq * 977u;
-  if (f.kind != Fx::kFlip) s.fx.push_back(f);
+  if (f.kind != Fx::kFlip && f.kind != Fx::kMiss) s.fx.push_back(f);
   if (f.kind != Fx::kHit || p.y1 > 0.5f) s.remote_sounds.push_back(f);  // the game plays its own hit sound
   if (harmony::testbot::Active()) REXLOG_INFO("[test] sorin effect {} received, look {}", p.kind, f.sword);
 }

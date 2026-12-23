@@ -16,7 +16,9 @@ inline constexpr uint32_t kSorinPerfect = 0x10000u;
 // Clips that belong to no weapon: numbers above every weapon id.
 inline constexpr uint32_t kSorinShatter = 0x10001u;  // his dual crush (sorin_crush.cpp); ours, tools/gen_sorin_crush.py
 inline constexpr uint32_t kSorinCuts = 0x10002u;     // and its cuts before that
-inline constexpr uint32_t kSorinTear = 0x10003u;     // an echo of his perfect draw hits; tools/gen_sorin_perfect.py
+// His perfect draw again (tools/gen_sorin_perfect.py): + 0..2 = its first, second and last cut hits; one of them misses.
+inline constexpr uint32_t kSorinCutHit = 0x10004u;
+inline constexpr uint32_t kSorinCutMiss = 0x10007u;
 // The rest of his sounds (sorin_sound.cpp says when), ours too: tools/gen_sorin_sounds.py.
 inline constexpr uint32_t kSorinReady = 0x10010u;    // the charge is full
 inline constexpr uint32_t kSorinSheathe = 0x10011u;
