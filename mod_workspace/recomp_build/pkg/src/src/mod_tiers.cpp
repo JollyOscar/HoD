@@ -54,6 +54,7 @@
 #include "notice.h"
 #include "randomizer.h"
 #include "level_up.h"
+#include "menu_tiers.h"
 #include "cards.h"
 #include "custom_skills.h"
 #include "pity.h"
@@ -109,7 +110,6 @@ namespace {
 //   - Global SaveManager singleton (TU2 2.04): 0x82933588
 //   - SaveManager + 4028 (0xFBC): u32 stage_result (2 = stage cleared, 1 = failed/timeout, 0 = abort)
 //   - SaveManager + 4036 (0xFC4): u8  is_hard (0 = Normal, 1 = Hard)
-//   - SaveManager + 4040 (0xFC8): u8  is_survival (0 = normal chapter, 1 = survival)
 //   - SaveManager + 4120 (0x1018): 0x3B00-byte savedata.dat buffer
 //   - savedata + 14012 + (chapter - 1) * 2 + 0: Normal clear flag (chapter 1..11)
 //   - savedata + 14012 + (chapter - 1) * 2 + 1: Hard clear flag   (chapter 1..11)
@@ -120,7 +120,6 @@ constexpr uint32_t kSaveCh6HardClearOff = kSaveStageClearsOffset + 5 * 2 + 1;   
 constexpr uint32_t kSaveManagerTu2Addr = 0x82933588u;
 constexpr uint32_t kSaveManagerResultOff = 4028;
 constexpr uint32_t kSaveManagerIsHardOff = 4036;
-constexpr uint32_t kSaveManagerIsSurvivalOff = 4040;
 constexpr uint32_t kSaveManagerBufferOff = 4120;
 
 constexpr const char* kCurrentModVersion = "3.2.6";
@@ -439,7 +438,7 @@ void ScanSaveBufferLocked(State& s, const uint8_t* buf, size_t size, bool post_u
     REXLOG_INFO("[mod] Chapter 6 Hard clear detected in savedata.dat -> Hard+ unlocked!");
     if (post_unlock_toast) {
       harmony::notice::Post(
-          "Hard+ Difficulty Unlocked! Open F6 > Expansion to select Hard+.", 8.0);
+          "Hard+ Difficulty Unlocked! Pick it with LB / RB on chapter select, or in F6 > Expansion.", 8.0);
     }
   }
 }
@@ -723,7 +722,7 @@ void HandleSaveWritten(const uint8_t* buf, uint32_t length) {
     const bool had_hard_ch6 = S().hard_ch6_cleared;
     ScanSaveBufferLocked(S(), buf, length, /*post_unlock_toast=*/false);
     if (!had_hard_ch6 && S().hard_ch6_cleared) {
-      toast_msg = "Hard+ Difficulty Unlocked! Open F6 > Expansion to select Hard+.";
+      toast_msg = "Hard+ Difficulty Unlocked! Pick it with LB / RB on chapter select, or in F6 > Expansion.";
     }
 
     // 2. Check if we just finished an active Hard / Hard+ / Legend chapter with CLEAR status!
@@ -734,8 +733,7 @@ void HandleSaveWritten(const uint8_t* buf, uint32_t length) {
         const uint32_t stage_result =
             rex::memory::load_and_swap<uint32_t>(sm + kSaveManagerResultOff);
         const uint8_t is_hard = sm[kSaveManagerIsHardOff];
-        const uint8_t is_survival = sm[kSaveManagerIsSurvivalOff];
-        if (stage_result == 2 && is_hard != 0 && is_survival == 0) {
+        if (stage_result == 2 && is_hard != 0 && !menu_tiers::SpecialStage(mem->virtual_membase())) {
           S().active_clear_recorded = true;
           const int ch = S().active_chapter;
           const HardTier tier = S().active_tier;
@@ -743,7 +741,7 @@ void HandleSaveWritten(const uint8_t* buf, uint32_t length) {
 
           if (tier == HardTier::kHard && ch == 6 && !S().hard_ch6_cleared) {
             S().hard_ch6_cleared = true;
-            toast_msg = "Hard+ Difficulty Unlocked! Open F6 > Expansion to select Hard+.";
+            toast_msg = "Hard+ Difficulty Unlocked! Pick it with LB / RB on chapter select, or in F6 > Expansion.";
           } else if (tier == HardTier::kHardPlus) {
             S().hardplus_mask |= bit;
             const bool had_legend = S().hardplus_ch6_cleared || S().hardplus_ch11_cleared;
@@ -751,7 +749,7 @@ void HandleSaveWritten(const uint8_t* buf, uint32_t length) {
             if (ch == 11) S().hardplus_ch11_cleared = true;
             if (!had_legend && (S().hardplus_ch6_cleared || S().hardplus_ch11_cleared)) {
               toast_msg =
-                  "LEGEND Difficulty Unlocked! Open F6 > Expansion to enter Legend Mode.";
+                  "LEGEND Difficulty Unlocked! Pick it with LB / RB on chapter select, or in F6 > Expansion.";
             } else {
               toast_msg = "Hard+ Chapter " + std::to_string(ch) + " Cleared!";
             }
@@ -1400,6 +1398,11 @@ bool DecodeModSettings(const std::vector<uint8_t>& payload, ModSettings* out) {
   }
   *out = ms;
   return true;
+}
+
+HardTier LoadedTier(int chapter) {
+  std::lock_guard lock(S().mutex);
+  return S().active_chapter == chapter ? S().active_tier : HardTier::kHard;
 }
 
 HardTier EffectiveTier() {
