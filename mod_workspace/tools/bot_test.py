@@ -5337,35 +5337,54 @@ def skill_chests_steps(i: int, role: str, args: argparse.Namespace) -> list[dict
                 steps += [{"do": "kill_boss"}, {"do": "warp_boss_chest", "dx": -10, "dy": -24}, press,
                           {"do": "open_boss_chest", "dx": -10, "tries": 6},
                           {"do": "wait_for", "state": "results", "timeout_ms": 30000, "required": False}, {"do": "wait", "ms": 3000}]
-        steps += [{"do": "return_lobby"}, {"do": "wait_for", "state": "solo_prep", "timeout_ms": 90000}, {"do": "wait", "ms": 2500},
+        if (cid, ch) == SKILL_CHAPTERS[-1]:  # Ch6 goes last: Dracula's credits follow its results
+            break
+        # The boss chest ended the stage: A leaves the results screens (return_lobby works only during play).
+        steps += [{"do": "press_until", "button": "A", "state": "solo_prep", "every_ms": 2500, "timeout_ms": 90000}, {"do": "wait", "ms": 2500},
                   {"do": "press_until", "button": "B", "state": "main_menu", "every_ms": 2500, "timeout_ms": 60000},
                   {"do": "wait", "ms": 1500}]
     return steps + [{"do": "state"}]
 
 
+CHEST_WEIGHTS = re.compile(r"\[mod\] Chest roll: type \d+ list \[([\d,]*)\] -> \[([\d,]*)\] .*\+300=(\d+) \+304=(\d+) \+308=(\d+)")
+
+
 def skill_chests_check(logs: dict[str, str], args: argparse.Namespace) -> list[tuple[bool, str]]:
+    """The game rolls out of 10000 (10 x the file's per mille), after it added the chest's luck (+308) to every entry of
+    its list. Both lines of a roll list the entries in the same order; the character's pool comes after them, at 0."""
     from patchers import custom_skills as C
 
     _, tier = DIFFICULTY[args.difficulty]
-    rolls: list[tuple[int, int, str, dict]] = []
+    presses: list[tuple[int, int, str, list]] = []  # (character, chapter, kind, [(skills, luck, other scaling)])
+    weights = None
     for line in "\n".join(logs.values()).splitlines():
         if m := re.search(r"\[test\] mark skillchest (\d+) (\d+) (\w+)", line):
-            rolls.append((int(m[1]), int(m[2]), m[3], {}))
-        elif rolls and (m := ROLL_ENTRIES.search(line)):
-            for entry in m.group(2).split("; "):
-                name, weight = entry.rsplit(" w", 1)
-                rolls[-1][3][tuple(map(int, name.split(" ", 1)[0].split(":")))] = int(weight)
+            presses.append((int(m[1]), int(m[2]), m[3], []))
+            weights = None
+        elif m := CHEST_WEIGHTS.search(line):
+            weights = ([int(w) for w in m[1].split(",") if w], [int(w) for w in m[2].split(",") if w], int(m[5]), int(m[3]) + int(m[4]))
+        elif presses and weights and (m := ROLL_ENTRIES.search(line)):
+            before, after, luck, scaling = weights
+            skills = []
+            for n, entry in enumerate(m.group(2).split("; ")):
+                key = tuple(map(int, entry.split(" ", 1)[0].split(":")))
+                if key in C.item_keys():
+                    skills.append((key, before[n] if n < len(before) else None, after[n] if n < len(after) else None))
+            presses[-1][3].append((sorted(skills), luck, scaling))
+            weights = None
     results = []
     for cid, ch in SKILL_CHAPTERS:
         for kind, odds in C.CHEST_ODDS.items():
-            want = {(s["type"], s["id"]): odds for s in C.chest_skills()
-                    if s["min_tier"] == tier and s["char"] == cid and s["stage"] == f"{C.CH[ch]}_set_hard"}
-            pressed = [r[3] for r in rolls if r[:3] == (cid, ch, kind)]
-            got = [r for r in pressed if r]  # empty = a mimic, or not reached
-            for r in got:
-                mine = {k: w for k, w in r.items() if k in C.item_keys()}
-                results.append((mine == want, f"Ch{ch} {kind} chest, char {cid}: skills in the list (per mille) {mine}, want {want}"))
-            results.append((bool(got), f"Ch{ch}: {len(got)} {kind} chest(s) rolled of {len(pressed)}"))
+            keys = sorted((s["type"], s["id"]) for s in C.chest_skills()
+                          if s["min_tier"] == tier and s["char"] == cid and s["stage"] == f"{C.CH[ch]}_set_hard")
+            pressed = [p[3] for p in presses if p[:3] == (cid, ch, kind)]
+            for skills, luck, scaling in (roll for rolls in pressed for roll in rolls):
+                want = [(k, 10 * odds, 10 * odds + luck) for k in keys]
+                results.append((skills == want and not scaling,
+                                f"Ch{ch} {kind} chest, char {cid}: (skill, weight of 10000, with luck +{luck}) {skills}, want {want}"
+                                + (f"; +300/+304 scaling {scaling}, want 0" if scaling else "")))
+            rolled = sum(bool(rolls) for rolls in pressed)  # no roll = a mimic, or not reached
+            results.append((rolled > 0, f"Ch{ch}: {rolled} {kind} chest(s) rolled of {len(pressed)}"))
     return results
 
 
