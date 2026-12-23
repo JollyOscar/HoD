@@ -13,6 +13,7 @@
 #include <cstring>
 #include <fstream>
 #include <mutex>
+#include <sstream>
 #include <string>
 #include <unordered_set>
 #include <vector>
@@ -32,6 +33,7 @@
 #include "netplay/sessions.h"
 #include "notice.h"
 #include "run_stats.h"
+#include "safe_file.h"
 
 namespace harmony::stage_flow {
 namespace detail {
@@ -287,15 +289,13 @@ bool IsFresh(Clock::time_point tp, Clock::time_point now) {
 void SavePrefsLocked(const State& s) {
   if (s.config_path.empty()) return;
   try {
-    std::error_code ec;
-    std::filesystem::create_directories(s.config_path.parent_path(), ec);
-    std::ofstream out(s.config_path, std::ios::trunc);
-    if (!out) return;
+    std::ostringstream out;
     out << "# HarmonyRecomp Expansion Mod - Stage Flow & Quick Farm preferences\n";
     out << "save_pickups_on_return = " << (s.save_pickups_on_return ? "true" : "false") << "\n";
     out << "show_post_boss_prompt = " << (s.show_post_boss_prompt ? "true" : "false") << "\n";
     out << "allow_controller_y_quick_farm = "
         << (s.allow_controller_y_quick_farm ? "true" : "false") << "\n";
+    harmony::safe_file::Write(s.config_path, out.str());
   } catch (...) {
   }
 }
@@ -585,8 +585,9 @@ void OnNetPacket(uint32_t src_vip, uint16_t /*src_port*/, const uint8_t* data, s
       return;
     }
 
-    // Host commands are only acted upon by Guests.
-    if (hosting) return;
+    // Host commands are only acted upon by Guests. Without a session of our own this is another
+    // room's host: a search connects to every public room.
+    if (hosting || my_session == 0u) return;
 
     if (pkt.type == kPktCancel) {
       if (S().mode != FlowMode::kIdle &&

@@ -2,6 +2,10 @@
   "mod_name": "Castlevania: Harmony of Despair - Custom Expansion Mod",
   "mod_version": "3.2.4",
   "changelog": [
+    "FIX (v3.2.5): Searching for a room, or leaving one, no longer picks up another party's boss warp, stage restart, Boss Rush or Endless run. Before, enemies in your next stage could keep the health and damage of an Endless run you had left.",
+    "FIX (v3.2.5): The first boss warp of a new host always works. It could be ignored after playing with another host.",
+    "FIX (v3.2.5): Your Hard+ and Legend unlocks, loadouts and mod settings survive a crash or a closed game in the middle of saving.",
+    "FIX (v3.2.5): The updater backs up your enemy cards, aura, saved palettes and pity counter too, and changes nothing until the new game exe has been downloaded and checked, so a lost connection can't leave you with half an update. It works this way from the update after this one.",
     "NOTE (v3.2.4): Sorin's new moves and damage and the card auras were tested with two players on one PC, not over a real internet connection yet. If anything looks or feels wrong in co-op, tell JollyOscar.",
     "CHANGE (v3.2.4): Sorin's balance. Timing matters more: a perfect draw hits twice as hard as a late one, and his orbiting blades, distant cut, focus and awakened bonuses are weaker. The swords you find on Normal and Hard are stronger (Valcrest Unbowed: ATK 54 to 73), the +1 swords a little too, and the +2 swords weaker. His draws are weaker with the Yamato and with swords he borrows from Soma and Alucard. Before, on Legend he did about twice the damage of anyone else.",
     "CHANGE (v3.2.4): Enemy cards drop more often: 3% per kill instead of 1%, for every card, bosses included. Still on Legend only, and only until you own the card.",

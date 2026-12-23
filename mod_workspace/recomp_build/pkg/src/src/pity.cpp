@@ -4,9 +4,9 @@
 
 #include <algorithm>
 #include <array>
-#include <fstream>
 #include <mutex>
 #include <random>
+#include <sstream>
 #include <string>
 #include <vector>
 
@@ -20,6 +20,7 @@
 #include "mod_tiers.h"
 #include "notice.h"
 #include "pity_core.h"
+#include "safe_file.h"
 #include "testbot.h"
 
 namespace harmony::pity {
@@ -44,13 +45,13 @@ int CharIndex() { return std::clamp(harmony::extras::ActiveCharId(), 0, kChars -
 
 void SaveLocked(const State& s) {
   if (s.path.empty()) return;
-  std::ofstream out(s.path, std::ios::trunc);
-  if (!out) return;
+  std::ostringstream out;
   out << "# Rare-drop pity protection: chest rolls in a row without a 5-star item, per character\n";
   out << "dry = [";
   for (int i = 0; i < kChars; ++i) out << (i ? ", " : "") << s.dry[i];
   out << "]\n";
   out << "conversions = " << s.conversions << "\n";
+  harmony::safe_file::Write(s.path, out.str());
 }
 
 uint32_t Rd32(rex::memory::Memory* mem, uint32_t addr) {

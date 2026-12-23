@@ -218,6 +218,10 @@ PowerShell session. First full build (extract, codegen, compile; 10-30 min, ~10 
   `opd/weapon/wp/?_wpc0.*` / `ar/?_arswc0.*`, which don't exist, go to the Muramasa's files and are recoloured in the buffer. The game keeps files by the name it asked for,
   so a real Muramasa in the same room stays red. Menu icon: a 16x16 drawing in cell 140 of the icon sheet (number at byte 44 of the weapon record). Wave and blade colours: rows 200/201 of `c_com00.col`.
   Offline test `tools/tests/yamato_look_core_test.cpp`; `verify_mod` checks its numbers against the weapon records.
+- `safe_file.h` — how the mod saves its settings files (temp file, then rename): use `Write` for any new `user_data/*.toml`, and add the file to
+  `$ModSettingsFiles` (`update_mod.ps1` and its copy in `mod_workspace/updater/`) and `SETTINGS_FILES` (`installs.py`). Offline test `tools/tests/safe_file_test.cpp`.
+- Extras packets without a session id (loot, chest press, revive, boss warp, Boss Rush state) are dropped while we are in no session: a search
+  connects to other public rooms. Host commands also need `FromOurHost`.
 - `special_items.cpp` — items in `kSpecial` (Yamato) get a pulsing blue outline on their name and their own star rating (6*, crimson in F6 > Loot only, `LootTabColor`; the item record stays at 5 because the randomizer's table holds it, and the loot packet stays at 1-5), display only: game menus (the font's own outline, switched on per text object), the pickup bubble (blue copies behind the text) and the mod's ImGui lists (`special_items::Name`). Followed by the name's text id, so descriptions and other names stay as they are in every language.
 - `yamato_wave.cpp` — the Yamato (`kYamatoWeaponId`) throws the Muramasa's wave after its slash, light blue. The player DLLs ask for the wave by weapon id
   (6/7/10/141/142), so their three attack-start functions are wrapped (Soma, Alucard) and see 142 only while they run; the request, the

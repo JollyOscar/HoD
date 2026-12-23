@@ -4,6 +4,7 @@
 
 #include "ui_layout.h"
 #include "netplay/online.h"
+#include "safe_file.h"
 #include "saves.h"
 #include "teammates.h"
 
@@ -144,8 +145,9 @@ void WriteConfigValues(const std::filesystem::path& config_path,
     }
     if (!replaced) lines.push_back(entry);
   }
-  std::ofstream out(config_path, std::ios::trunc);
-  for (const auto& line : lines) out << line << "\n";
+  std::string text;
+  for (const auto& line : lines) text += line + "\n";
+  harmony::safe_file::Write(config_path, text);
 }
 const std::string& ConfigError() { return ConfigErrorStorage(); }
 

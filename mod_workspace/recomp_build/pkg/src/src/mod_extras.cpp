@@ -80,6 +80,7 @@
 #include "cards.h"
 #include "party_scale.h"
 #include "run_stats.h"
+#include "safe_file.h"
 #include "rush_loot_core.h"
 #include "stage_flow.h"
 #include "testbot.h"
@@ -972,7 +973,7 @@ struct ExtrasState {
   // in for a character whose feet reach further below its position than the bots' Julius.
   float test_warp_sink = 0.0f;
   uint32_t warp_seq_id = 0;
-  uint32_t last_recv_warp_seq = 0;
+  uint32_t last_recv_warp_seq = 0, last_recv_warp_vip = 0;  // every host counts from 1
   int practice_warp_ch = 1;
   BossRushState rush;
   Clock::time_point last_rush_bcast{};
@@ -1787,15 +1788,13 @@ void LoadSavedPalettesLocked(ExtrasState& s) {
     }
   } catch (const std::exception& err) {
     REXLOG_WARN("[extras] failed to parse mod_saved_palettes.toml: {}", err.what());
+    harmony::safe_file::KeepUnreadable(s.saved_palettes_path);
   }
 }
 
 void SaveExtrasConfigLocked(const ExtrasState& s) {
   if (s.extras_toml_path.empty()) return;
-  std::error_code ec;
-  std::filesystem::create_directories(s.extras_toml_path.parent_path(), ec);
-  std::ofstream out(s.extras_toml_path, std::ios::trunc);
-  if (!out) return;
+  std::ostringstream out;
 
   out << "# Castlevania: Harmony of Despair - Expansion Extras Settings\n";
   out << "loot_feed_enabled = " << (s.loot_feed_enabled ? "true" : "false") << "\n";
@@ -1855,6 +1854,9 @@ void SaveExtrasConfigLocked(const ExtrasState& s) {
     }
     out << "\n[palette.c" << cid << "]\n";
     WritePaletteSpecToml(out, p);
+  }
+  if (!harmony::safe_file::Write(s.extras_toml_path, out.str())) {
+    REXLOG_WARN("[extras] couldn't save {}", PathToUtf8Safe(s.extras_toml_path));
   }
 }
 
@@ -1948,15 +1950,13 @@ void LoadExtrasConfigLocked(ExtrasState& s) {
     }
   } catch (const std::exception& err) {
     REXLOG_WARN("[extras] failed to parse mod_extras.toml: {}", err.what());
+    harmony::safe_file::KeepUnreadable(s.extras_toml_path);
   }
 }
 
 void SaveLoadoutsLocked(const ExtrasState& s) {
   if (s.loadouts_toml_path.empty()) return;
-  std::error_code ec;
-  std::filesystem::create_directories(s.loadouts_toml_path.parent_path(), ec);
-  std::ofstream out(s.loadouts_toml_path, std::ios::trunc);
-  if (!out) return;
+  std::ostringstream out;
   out << "# Castlevania: Harmony of Despair - Per-Character Loadout Presets (v3.0.0)\n";
   for (int cid = 1; cid <= kCharCount; ++cid) {
     for (const auto& preset : s.loadouts[cid]) {
@@ -1971,6 +1971,9 @@ void SaveLoadoutsLocked(const ExtrasState& s) {
       }
       out << "]\n";
     }
+  }
+  if (!harmony::safe_file::Write(s.loadouts_toml_path, out.str())) {
+    REXLOG_WARN("[extras] couldn't save {}", PathToUtf8Safe(s.loadouts_toml_path));
   }
 }
 
@@ -2006,6 +2009,7 @@ void LoadLoadoutsLocked(ExtrasState& s) {
     }
   } catch (const std::exception& err) {
     REXLOG_WARN("[extras] failed to parse mod_loadouts.toml: {}", err.what());
+    harmony::safe_file::KeepUnreadable(s.loadouts_toml_path);
   }
 }
 
@@ -2170,6 +2174,18 @@ static void ChimeForDrop(uint32_t global_item_id, const char* whose) {
   harmony::card_sound::PlaySixStar();
 }
 
+// The sender hosts the room we are a guest in (0 = its address isn't known: any player of the session).
+static bool FromOurHost(uint32_t from_vip) {
+  if (harmony::netplay::sessions::IsHosting()) return false;
+  const uint32_t host = harmony::netplay::sessions::JoinedHostIp();
+  if (host == 0u || from_vip == host) return true;
+  static std::atomic<int> ignored{0};
+  if (ignored.fetch_add(1) < 5) {
+    REXLOG_INFO("[extras] host packet from {:08X} ignored: not this session's host ({:08X})", from_vip, host);
+  }
+  return false;
+}
+
 void OnNetPacket(uint32_t from_vip, uint16_t /*from_port*/, const uint8_t* data, size_t len) {
   if (!data || len < 6) return;
   uint32_t magic = 0;
@@ -2207,6 +2223,11 @@ void OnNetPacket(uint32_t from_vip, uint16_t /*from_port*/, const uint8_t* data,
     harmony::run_stats::OnNetPacket(from_vip, data, len);
     return;
   }
+
+  // Loot, chest presses, revives, the boss warp and the Boss Rush state carry no session id. A search
+  // connects this client to the public rooms it finds, so without a session of our own they are
+  // another party's. (Palettes may come early: they only wait for their player to show up.)
+  if (type != kPktPaletteSync && harmony::netplay::sessions::CurrentSessionId() == 0u) return;
 
   if (type == kPktLootPull && len >= sizeof(LootPullPacket)) {
     LootPullPacket pkt{};
@@ -2288,12 +2309,15 @@ void OnNetPacket(uint32_t from_vip, uint16_t /*from_port*/, const uint8_t* data,
     if (pkt.chapter < 1 || pkt.chapter > 11 || !std::isfinite(pkt.x) || !std::isfinite(pkt.y)) {
       return;
     }
+    if (!FromOurHost(from_vip)) return;
     if (pkt.chapter == 2) Ch2LeverPull();  // the host opened its door: open ours too
     bool accepted = false;
     {
       std::lock_guard lock(E().mutex);
-      if (pkt.seq_id != 0 && pkt.seq_id != E().last_recv_warp_seq) {
+      if (pkt.seq_id != 0 &&
+          (pkt.seq_id != E().last_recv_warp_seq || from_vip != E().last_recv_warp_vip)) {
         E().last_recv_warp_seq = pkt.seq_id;
+        E().last_recv_warp_vip = from_vip;
         E().pending_warp = true;
         E().pending_warp_x = pkt.x;
         E().pending_warp_y = pkt.y;
@@ -2307,17 +2331,8 @@ void OnNetPacket(uint32_t from_vip, uint16_t /*from_port*/, const uint8_t* data,
                             3.5);
     }
   } else if (type == kPktBossRushState && len >= sizeof(BossRushStatePacket)) {
-    if (harmony::netplay::sessions::IsHosting()) return;
-    // Only our own host's run: while searching, this client is connected to other public rooms
-    // too, and their Boss Rush / Endless state would change our wave and enemy scaling.
-    if (const uint32_t host = harmony::netplay::sessions::JoinedHostIp(); host != 0u && from_vip != host) {
-      static std::atomic<int> ignored{0};
-      if (ignored.fetch_add(1) < 5) {
-        REXLOG_INFO("[extras] Boss Rush state from {:08X} ignored: not this session's host ({:08X})", from_vip,
-                    host);
-      }
-      return;
-    }
+    // Only our own host's run: another room's would change our wave and enemy scaling.
+    if (!FromOurHost(from_vip)) return;
     BossRushStatePacket pkt{};
     std::memcpy(&pkt, data, sizeof(pkt));
     std::lock_guard lock(E().mutex);
@@ -4287,6 +4302,29 @@ void OnMainLoopTick(PPCContext& ctx, uint8_t* base) {
         E().last_rush_bcast = now;
         should_bcast_rush = true;
       }
+    }
+
+    // The host's run ends here once we are no longer that host's guest (left the room, or host now):
+    // nobody sends its end any more, and its wave must not scale our next stage.
+    if (E().rush.is_remote_mirror && (harmony::netplay::sessions::CurrentSessionId() == 0u ||
+                                      harmony::netplay::sessions::IsHosting())) {
+      auto& r = E().rush;
+      if (r.active) REXLOG_INFO("[extras] Left the host's {} run", r.endless ? "Endless" : "Boss Rush");
+      if (r.active && r.endless) {
+        harmony::endless::RunSummary sum;
+        sum.wave = std::max(1, r.wave);
+        sum.waves_cleared = sum.wave - 1;
+        sum.loop = harmony::endless::core::LoopOf(sum.wave, r.start_ch, r.end_ch);
+        sum.tier_mode = std::clamp(r.tier_mode, 0, 3);
+        sum.start_tier = std::clamp(r.endless_start_tier, 0, 3);
+        sum.total_ms = r.frozen_total_ms;
+        sum.last_chapter = r.current_ch;
+        sum.reason = "you left the host's room";
+        harmony::endless::OnRunEnded(sum);
+      }
+      r.is_remote_mirror = r.active = r.finished = r.endless = false;
+      r.wave = 0;
+      r.tier_mode = r.tier_pick;
     }
 
     // Endless scaling: this machine's own run, or the host's (mirrored while connected).

@@ -16,6 +16,7 @@
 #include <fstream>
 #include <mutex>
 #include <random>
+#include <sstream>
 #include <string>
 #include <string_view>
 #include <system_error>
@@ -74,6 +75,7 @@
 #include "ui_layout.h"
 #include "notice.h"
 #include "run_stats.h"
+#include "safe_file.h"
 
 // ReXGlue strong guest audio symbols (TU2 2.04)
 extern "C" REX_FUNC(__imp__sub_82599E00);  // PlayStageBGM(stage_id, boss1_id, boss2_id, clear, over)
@@ -828,13 +830,7 @@ std::string EscapeTomlString(std::string_view s) {
 
 void SaveConfigLocked(const State& s) {
   if (s.config_path.empty()) return;
-  std::error_code ec;
-  std::filesystem::create_directories(s.config_path.parent_path(), ec);
-  std::ofstream out(s.config_path, std::ios::trunc);
-  if (!out) {
-    REXLOG_WARN("[jukebox] could not write {}", PathToUtf8(s.config_path));
-    return;
-  }
+  std::ostringstream out;
   out << "# HarmonyRecomp Expansion Mod - Local Jukebox Settings\n";
   out << "play_mode = " << static_cast<int>(s.play_mode) << "\n";
   out << "custom_volume = " << s.custom_volume << "\n";
@@ -866,6 +862,9 @@ void SaveConfigLocked(const State& s) {
       out << "  \"" << EscapeTomlString(k) << "\",\n";
     }
     out << "]\n";
+  }
+  if (!harmony::safe_file::Write(s.config_path, out.str())) {
+    REXLOG_WARN("[jukebox] could not write {}", PathToUtf8(s.config_path));
   }
 }
 
