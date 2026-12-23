@@ -1876,16 +1876,20 @@ def sorin_crush_steps(i: int, role: str, args: argparse.Namespace) -> list[dict]
               {"do": "warp_boss", "chapter": ch},
               {"do": "wait", "ms": 3000},
               {"do": "fight_boss", "timeout_ms": args.fight_ms},
-              {"do": "boss_bar", "label": "before"}]
-    for k in range(3):
+              {"do": "boss_bar", "label": "before"},
+              {"do": "press", "button": "RS", "gap_ms": 1500}]  # camera zoom, for screenshots
+    # A hit stops the wind-up: without God Mode they stand out of the boss's reach and try more often.
+    hurt = args.scenario == "sorin_crush_hurt"
+    back = 140 if hurt else 0
+    for k in range(6 if hurt else 3):
         steps += [{"do": "sync", "name": f"crush{k}", "timeout_ms": 120000}]
         if i < 2:
-            steps += [{"do": "warp_enemy", "dx": -60 if role == "host" else -48, "dy": -8},
+            steps += [{"do": "warp_enemy", "dx": (-60 if role == "host" else -48) - back, "dy": -8},
                       {"do": "wait", "ms": 3500 if role == "host" else 2500},
                       {"do": "press", "button": "RT", "ms": 150, "gap_ms": 100},
-                      {"do": "wait", "ms": 5000 if role == "host" else 6000}]
+                      {"do": "wait", "ms": 9000 if role == "host" else 10000}]  # the crush is over, also in slow copies
         else:
-            steps += [{"do": "wait", "ms": 8700}]
+            steps += [{"do": "wait", "ms": 12700}]
         steps += [{"do": "boss_bar", "label": f"crush{k}"}]
     return steps + [{"do": "sync", "name": "end", "timeout_ms": 120000}, {"do": "state"}]
 
