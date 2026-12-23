@@ -1,6 +1,6 @@
 {
   "mod_name": "Castlevania: Harmony of Despair - Custom Expansion Mod",
-  "mod_version": "3.2.7",
+  "mod_version": "3.2.6",
   "changelog": [
     "NEW (v3.2.7): Pick Hard+ and Legend in the game's own menus: LB / RB on chapter select now goes through Normal, Hard, Hard+ and Legend (locked ones are skipped). The preparation screens, the lobby and the chapter title card show the real difficulty instead of Hard. F6 > Expansion still works too.",
     "NEW (v3.2.7): Boss Rush and Endless are in the game's chapter select, under the last chapter, with your best run on the difficulty shown. Pick one, then Start the Game. They use the chapters set in F6 > Boss Rush; starting them from F6 still works too.",
