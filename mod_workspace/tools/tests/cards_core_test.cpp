@@ -51,7 +51,7 @@ int main() {
   CHECK(!CanDrop(some, 7, 2) && !CanDrop({}, 119, 2) && !CanDrop({}, 70000, 2));
 
   // Rate
-  CHECK(kDropRate == 0.01);
+  CHECK(kDropRate == 0.03);
   std::mt19937_64 rng{std::random_device{}()};
   constexpr int kRolls = 20000000;
   int hits = 0, full = 0, none = 0;
@@ -59,7 +59,7 @@ int main() {
   for (int i = 0; i < 100000; ++i) full += Roll(rng, 1.0) ? 1 : 0, none += Roll(rng, 0.0) ? 1 : 0;
   const double rate = double(hits) / kRolls;
   std::printf("rate over %d rolls: %.4f%%\n", kRolls, rate * 100.0);
-  CHECK(std::fabs(rate - 0.01) < 5.0 * std::sqrt(0.01 * 0.99 / kRolls));
+  CHECK(std::fabs(rate - 0.03) < 5.0 * std::sqrt(0.03 * 0.97 / kRolls));
   CHECK(full == 100000 && none == 0);
 
   // File
