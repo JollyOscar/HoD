@@ -1,0 +1,427 @@
+#!/usr/bin/env python3
+"""Balance lab: whole boss fights worked out from single moves, for perfect, average and careless play.
+
+One recording in the game gives the raw facts (how often a weapon hits, how long a skill takes, how fast MP
+comes back); everything else is combined here, so a number can be tried in a second instead of in a bot run.
+
+  * The cast: weapon hits at their measured rate plus their best skill for as long as the MP lasts.
+  * Sorin: his real rules, step by step (60 per second). Every number is read from sorin_moves_core.h and
+    sorin_gear_core.h, so a change there shows here at once; `--set draw_power=1.5` tries one without editing.
+  * A fight starts with full MP and ends when the boss's HP is gone. Damage per second = boss HP / time,
+    averaged over the bosses, with their defence and resistances.
+  * PLAY says what perfect, average and careless mean, and is the same for everyone.
+
+  python tools/balance_lab.py --root E:/Games/HoD_Modded --timing FILE            # table per tier
+  python tools/balance_lab.py ... --sorin                                         # his swords one by one
+  python tools/balance_lab.py ... --bosses                                        # per boss, best sword for it
+  python tools/balance_lab.py ... --mobs                                          # crowds: hits to kill, reach
+  python tools/balance_lab.py ... --check bots-lab/lab.json                       # model against a recording
+
+Output comes from your own game files: never commit it.
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import random
+import re
+import sys
+from dataclasses import dataclass, replace
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE))
+import balance_model as bm  # noqa: E402
+
+SRC = HERE.parent / "recomp_build" / "pkg" / "src" / "src"
+STEP = 1.0 / 60.0
+SORIN = 12
+
+
+@dataclass(frozen=True)
+class Play:
+    """How well somebody plays. The first two hold for every character, the rest is about skills and timing."""
+    uptime: float      # share of the fight spent attacking (the rest: walking, dodging, being hit)
+    accuracy: float    # share of the hits made that connect
+    skills: float      # share of the affordable skills really used
+    hurt_every: float  # seconds between two hits taken
+    perfect: float     # Sorin: share of the draws let go inside the window
+    react: float       # Sorin: seconds after the glint he lets go
+    late: float        # Sorin: seconds after the glint when he misses the window
+
+
+PLAY = {"perfect": Play(0.95, 0.97, 1.0, 20.0, 0.95, 0.05, 0.25),
+        "average": Play(0.75, 0.85, 0.5, 8.0, 0.50, 0.08, 0.30),
+        "careless": Play(0.60, 0.70, 0.2, 5.0, 0.15, 0.10, 0.40)}
+IDEAL = Play(1.0, 1.0, 1.0, 1e9, 1.0, 0.03, 0.30)  # what the bot does on a boss that stands still
+
+# Until a recording says otherwise (see --timing): seconds a skill keeps its user from attacking and MP per second.
+CAST_TIME = 0.7
+MP_REGEN = 2.0
+
+
+# ---- Sorin's numbers, from the C++ headers -----------------------------------------------
+
+def read_kit(changes: dict | None = None) -> dict:
+    core = (SRC / "sorin_moves_core.h").read_text(encoding="utf-8")
+    gear = (SRC / "sorin_gear_core.h").read_text(encoding="utf-8")
+    body = re.search(r"struct Tuning \{(.*?)\n\};", core, re.S).group(1)
+    body = re.sub(r"//.*", "", body)
+    kit = {}
+    for line in re.findall(r"(?:float|int) ([^;]+);", body):
+        for part in line.split(","):
+            name, value = part.split("=")
+            kit[name.strip()] = float(value.strip().rstrip("f"))
+    for name in ("kFarBeats", "kDashBeats", "kPerfectBeats"):
+        text = re.search(name + r"\[\] = \{(.*?)\};", core, re.S).group(1)
+        kit[name] = [(float(a), float(b)) for a, b in re.findall(r"\{([\d.]+)f, ([\d.]+)f\}", text)]
+    rows = re.search(r"kDrawTraits\[kSwordLooks\] = \{(.*?)\n\};", gear, re.S).group(1)
+    kit["traits"] = [tuple(int(x) for x in m) for m in re.findall(r"\{(\d+), (\d+), (\d+), (\d+)\}", rows)]
+    for name, value in (changes or {}).items():
+        if m := re.fullmatch(r"traits(\d+)", name):
+            kit["traits"][int(m.group(1))] = tuple(int(x) for x in value.split("/"))
+        elif name in ("kFarBeats", "kDashBeats", "kPerfectBeats"):
+            kit[name] = [(t, float(s)) for (t, _), s in zip(kit[name], value.split("/"))]
+        elif name in kit:
+            kit[name] = float(value)
+        else:
+            raise SystemExit(f"[ERROR] no number called {name}")
+    return kit
+
+
+def look_of(iid: int) -> int:
+    """OwnLook / the default of TraitsForWeapon in sorin_gear_core.h."""
+    if iid == 240:
+        return 16
+    if not 165 <= iid < 195:
+        return 0
+    if iid >= 190:
+        return 0 if iid == 190 else 15
+    n = iid - 165
+    return n if n < 15 else 10 + (n - 10) % 5
+
+
+# ---- A fight as a list of hits -----------------------------------------------------------
+
+@dataclass
+class Fight:
+    hits: list      # (time, power x ATK, source)
+    mp_spent: dict  # source -> MP
+
+
+def sorin_fight(kit: dict, trait: tuple, play: Play, seconds: float, mp_max: float, regen: float, *,
+                moves: frozenset = frozenset(("swing", "draw", "blades", "far", "awake")), near: bool = True,
+                pips: int = 0, seed: int = 1, blade_share: float = 0.9) -> Fight:
+    """His rules from sorin_moves.cpp (DrawCharge, Focus, the skills' costs and waits), played by a bot that
+    holds the attack button again as soon as a draw is out, keeps the blades up and spends spare MP on distant cuts."""
+    rng = random.Random(seed)
+    power, charge, reach, back = trait[0] / 100.0, trait[1] / 100.0, trait[2] / 100.0, trait[3]
+    hits, spent = [], {}
+    mp, t = mp_max, 0.0
+    held, wait, idle = 0.0, 0.0, 0.0
+    awake = False
+    blade_age, far_wait, busy = -1.0, 0.0, 0.0
+    next_hurt = play.hurt_every
+    letting_go = None  # seconds after the glint this draw is let go
+    down = False
+
+    def focus() -> float:
+        return (1.0 + kit["focus_power"] * pips) * (kit["awake_power"] if awake else 1.0)
+
+    def hit(at: float, p: float, source: str) -> None:
+        if rng.random() < play.accuracy:
+            hits.append((at, p, source))
+
+    def spend(cost: float, source: str) -> bool:
+        nonlocal mp
+        if mp < cost:
+            return False
+        mp -= cost
+        spent[source] = spent.get(source, 0.0) + cost
+        return True
+
+    while t < seconds:
+        t += STEP
+        mp = min(mp + regen * STEP, mp_max)
+        wait, far_wait, busy = max(0.0, wait - STEP), max(0.0, far_wait - STEP), max(0.0, busy - STEP)
+        if awake:
+            mp -= kit["awake_mp_per_s"] * STEP
+            if mp <= 0.0:
+                mp, awake = 0.0, False
+        elif pips:
+            idle += STEP
+            if idle >= kit["focus_hold"]:
+                pips, idle = pips - 1, 0.0
+        if t >= next_hurt:
+            next_hurt += play.hurt_every
+            down, busy = False, 0.4
+            if not awake:
+                pips = max(pips - 1, 0)
+        if blade_age >= 0.0:
+            before = int(blade_age / kit["blade_rehit"])
+            blade_age += STEP
+            if blade_age >= kit["blade_time"]:
+                for i in range(4):
+                    hit(t + 0.15 + i * kit["blade_shot_gap"], kit["blade_shot_power"] * focus(), "blades")
+                blade_age = -1.0
+            elif near and (int(blade_age / kit["blade_rehit"]) > before or before == 0 and blade_age <= STEP * 1.5):
+                for _ in range(4):
+                    if rng.random() < blade_share:
+                        hit(t, kit["blade_power"] * focus(), "blades")
+        if busy > 0.0:
+            continue
+        if not down and "draw" in moves:
+            down, held = True, -wait
+            letting_go = play.react if rng.random() < play.perfect else play.late
+            if near and "swing" in moves:
+                hit(t + 0.07, 1.0, "swing")
+        need = kit["draw_charge"] * min(max(charge, 0.4), 2.0) * (kit["awake_charge"] if awake else 1.0)
+        if down:
+            held += STEP
+            if held >= need + letting_go:
+                down, wait = False, kit["draw_recover"]
+                if letting_go <= kit["draw_window"]:
+                    p = kit["draw_perfect_power"] * (1.0 + kit["focus_perfect"] * pips) * power * focus()
+                    for at, share in kit["kPerfectBeats"]:
+                        hit(t + at, p * share, "draw")
+                    if not awake:
+                        pips, idle = min(pips + 1, int(kit["focus_max"])), 0.0
+                        mp = min(mp + back, mp_max)
+                else:
+                    hit(t, kit["draw_power"] * power * focus(), "draw")
+                # What a break between two draws looks like: he walks, dodges or waits for an opening.
+                busy = max(0.0, (need + kit["draw_recover"] + letting_go) * (1.0 / play.uptime - 1.0))
+        if "awake" in moves and not awake and pips >= int(kit["focus_max"]) and mp >= 0.6 * mp_max:
+            pips -= int(kit["focus_awaken"])
+            awake = True
+        if rng.random() < play.skills:
+            if near and "blades" in moves and blade_age < 0.0 and spend(kit["blade_mp"], "blades"):
+                blade_age = 0.0
+            elif "far" in moves and far_wait <= 0.0 and mp >= kit["far_mp"] + (kit["blade_mp"] if "blades" in moves and near else 0) \
+                    and not awake and spend(kit["far_mp"], "far"):
+                far_wait = kit["far_cooldown"]
+                for at, share in kit["kFarBeats"]:
+                    hit(t + kit["far_delay"] + at, kit["far_power"] * share * focus(), "far")
+        elif play.skills < 1.0:
+            far_wait = max(far_wait, 0.3)  # he thinks about it again a little later
+    return Fight(sorted(hits), spent)
+
+
+def cast_fight(hps: float, skill: tuple | None, play: Play, seconds: float, mp_max: float, regen: float,
+               seed: int = 1) -> Fight:
+    """Weapon hits at their measured rate; the skill (power in ATK units, MP, seconds) whenever the MP is there."""
+    rng = random.Random(seed)
+    hits, t, mp, spent = [], 0.0, mp_max, 0.0
+    while t < seconds:
+        if skill and mp >= skill[1] and rng.random() < play.skills:
+            mp -= skill[1]
+            spent += skill[1]
+            took = skill[2]
+            if rng.random() < play.accuracy:
+                hits.append((t + took * 0.5, skill[0], "skill"))
+        else:
+            took = 1.0 / hps
+            if rng.random() < play.accuracy:
+                hits.append((t + took * 0.5, 1.0, "weapon"))
+        t += took / play.uptime
+        mp = min(mp + regen * took / play.uptime, mp_max)
+    return Fight(sorted(hits), {"skill": spent})
+
+
+# ---- Damage on a boss --------------------------------------------------------------------
+
+def resist(elements: int, boss: tuple) -> float:
+    kinds = [boss[3][i] for i in range(8) if elements >> i & 1]
+    return 1.0 - sum(kinds) / len(kinds) / 100.0 if kinds else 1.0
+
+
+def kill_time(fight: Fight, atk: float, bonus: float, factor: float, boss: tuple) -> tuple[float, dict]:
+    """(seconds until the boss is down, damage per source)."""
+    left, by = boss[0], {}
+    t = 0.0
+    for t, power, source in fight.hits:
+        d = max(bm.damage(atk * power, boss[2]) * bonus * factor, 1.0)
+        by[source] = by.get(source, 0.0) + d
+        left -= d
+        if left <= 0.0:
+            return max(t, 0.5), by
+    done = boss[0] - left
+    return max(t, 0.5) * boss[0] / max(done, 1.0), by  # longer than the simulation: go on at the same pace
+
+
+FIGHT = 240.0
+
+
+@dataclass
+class Row:
+    name: str
+    weapon: str
+    dps: float
+    each: list      # per boss: damage per second
+    survive: float  # boss hits
+    by: dict
+
+
+def score(lo: bm.Loadout, fight: Fight, elements: int, bosses: list) -> tuple[float, list, dict]:
+    each, total = [], {}
+    for b in bosses:
+        s, by = kill_time(fight, lo.atk, lo.bonus, resist(elements, b), b)
+        each.append(b[0] / s)
+        for k, v in by.items():
+            total[k] = total.get(k, 0.0) + v
+    whole = sum(total.values()) or 1.0
+    return sum(each) / len(each), each, {k: v / whole for k, v in total.items()}
+
+
+def pick_loadouts(data: bm.Data, c: bm.Char, stage: str) -> list[tuple[bm.Loadout, bm.Item]]:
+    """One loadout per weapon he can hold at that point, all in the best STR armour."""
+    out = []
+    for w in bm.weapons_for(data, c, stage):
+        real, bm.weapons_for = bm.weapons_for, lambda *_a, _w=w: [_w]
+        try:
+            out.append((bm.loadout(data, c, stage, 0), w))
+        finally:
+            bm.weapons_for = real
+    return out
+
+
+def boss_list(data: bm.Data, tier: str, opt) -> list:
+    return [b for ch in bm.BOSS if (b := data.boss(ch, tier, opt))]
+
+
+def cast_row(data: bm.Data, c: bm.Char, stage: str, play: Play, timing: dict, bosses: list) -> Row | None:
+    mine = timing.get(c.name, {})
+    regen = mine.get("mp_per_s", timing.get("mp_per_s", MP_REGEN))
+    best = None
+    for lo, w in pick_loadouts(data, c, stage):
+        hps = bm.rate_of(timing, c.name, w.name)
+        if not hps:
+            if stage != "start":
+                continue
+            hps = 1.7  # a plain first weapon swings about as often as any other one-handed one
+        skills = [None]
+        for name, power, count, mp in lo.skills[:6]:
+            took = mine.get("skills", {}).get(name, {}).get("secs", CAST_TIME)
+            count = mine.get("skills", {}).get(name, {}).get("hits", count)
+            if mp > 0:
+                skills.append((power * count / lo.atk, mp, took))
+        for s in skills:
+            f = cast_fight(hps, s, play, FIGHT, mp_of(data, c, lo), regen)
+            dps, each, by = score(lo, f, w.elements, bosses)
+            if best is None or dps > best.dps:
+                taken = sum(bm.damage(b[1], lo.defence) for b in bosses) / len(bosses)
+                best = Row(c.name, w.name, dps, each, lo.hp / taken, by)
+    return best
+
+
+def mp_of(data: bm.Data, c: bm.Char, lo: bm.Loadout) -> float:
+    return c.mp + lo.mp
+
+
+def sorin_rows(data: bm.Data, c: bm.Char, stage: str, play: Play, kit: dict, timing: dict, bosses: list, **kw) -> list[Row]:
+    regen = timing.get("Sorin", {}).get("mp_per_s", timing.get("mp_per_s", MP_REGEN))
+    out, fights = [], {}
+    for lo, w in pick_loadouts(data, c, stage):
+        trait = kit["traits"][look_of(w.iid)]
+        mp = mp_of(data, c, lo)
+        plans = [kw["moves"]] if "moves" in kw else [frozenset(("swing", "draw", "blades", "far")),
+                                                      frozenset(("swing", "draw", "blades", "far", "awake"))]
+        best = None
+        for moves in plans:
+            key = (trait, mp, moves)
+            if key not in fights:
+                rest = {k: v for k, v in kw.items() if k != "moves"}
+                fights[key] = sorin_fight(kit, trait, play, FIGHT, mp, regen, moves=moves, **rest)
+            dps, each, by = score(lo, fights[key], w.elements, bosses)
+            if best is None or dps > best.dps:
+                taken = sum(bm.damage(b[1], lo.defence) for b in bosses) / len(bosses)
+                best = Row("Sorin", w.name, dps, each, lo.hp / taken, by)
+        out.append(best)
+    return sorted(out, key=lambda r: -r.dps)
+
+
+# ---- Reports -----------------------------------------------------------------------------
+
+STAGES = (("start", "Normal"), ("mid", "Hard"), ("end", "Hard"), ("plus", "Hard+"), ("plus2", "Legend"))
+
+
+def table(data: bm.Data, kit: dict, timing: dict, opt) -> dict:
+    out = {}
+    for stage, tier in STAGES:
+        bosses = boss_list(data, tier, opt)
+        for level, play in PLAY.items():
+            rows = []
+            for c in data.chars:
+                r = sorin_rows(data, c, stage, play, kit, timing, bosses)[0] if c.cid == SORIN \
+                    else cast_row(data, c, stage, play, timing, bosses)
+                if r:
+                    rows.append(r)
+            out[(stage, tier, level)] = sorted(rows, key=lambda r: -r.dps)
+    return out
+
+
+def print_table(tab: dict) -> None:
+    print(f"{'gear, tier':<16}{'play':<10}{'Sorin':>7}{'best of the cast':>26}{'middle':>8}{'vs best':>9}{'place':>7}  sword")
+    for (stage, tier, level), rows in tab.items():
+        me = next(r for r in rows if r.name == "Sorin")
+        cast = [r for r in rows if r.name != "Sorin"]
+        mid = sorted(r.dps for r in cast)[len(cast) // 2]
+        print(f"{stage + ', ' + tier:<16}{level:<10}{me.dps:>7.0f}{cast[0].name + ' ' + format(cast[0].dps, '.0f'):>26}"
+              f"{mid:>8.0f}{(me.dps / cast[0].dps - 1) * 100:>+8.0f}%{rows.index(me) + 1:>7}  {me.weapon}  "
+              + " ".join(f"{k} {v:.0%}" for k, v in sorted(me.by.items(), key=lambda kv: -kv[1])))
+
+
+def print_cast(tab: dict) -> None:
+    for (stage, tier, level), rows in tab.items():
+        if level == "perfect":
+            print(f"\n== {stage} gear on {tier}, perfect play")
+            for r in rows:
+                print(f"  {r.name:<10}{r.weapon:<24}{r.dps:>6.0f}  boss hits survived {r.survive:.1f}  "
+                      + " ".join(f"{k} {v:.0%}" for k, v in r.by.items()))
+
+
+def main() -> int:
+    from hod_paths import MOD_ROOT, game_base, user_dlc
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--target", choices=("sandbox", "stable"), default="sandbox")
+    ap.add_argument("--root", type=Path, default=MOD_ROOT)
+    ap.add_argument("--timing", type=Path, required=True)
+    ap.add_argument("--set", action="append", default=[], metavar="NAME=VALUE", help="try another number of Sorin's")
+    ap.add_argument("--sorin", action="store_true", help="every sword he can hold")
+    ap.add_argument("--cast", action="store_true", help="the whole cast, perfect play")
+    ap.add_argument("--bosses", action="store_true", help="per boss")
+    ap.add_argument("--players", type=int, default=1)
+    ap.add_argument("--party-scale", type=int, default=0)
+    ap.add_argument("--wave", type=int, default=1)
+    opt = ap.parse_args()
+    data = bm.Data(opt.root / game_base(opt.target).relative_to(MOD_ROOT), opt.root / user_dlc(opt.target).relative_to(MOD_ROOT))
+    timing = json.loads(opt.timing.read_text(encoding="utf-8"))
+    kit = read_kit(dict(s.split("=", 1) for s in opt.set))
+    me = next(c for c in data.chars if c.cid == SORIN)
+    if opt.sorin:
+        for stage, tier in STAGES:
+            print(f"\n== Sorin, {stage} gear on {tier}, perfect play")
+            for r in sorin_rows(data, me, stage, PLAY["perfect"], kit, timing, boss_list(data, tier, opt))[:16]:
+                print(f"  {r.weapon:<24}{r.dps:>6.0f}  " + " ".join(f"{k} {v:.0%}" for k, v in r.by.items()))
+        return 0
+    if opt.bosses:
+        for stage, tier in STAGES[2:]:
+            print(f"\n== {stage} gear on {tier}, perfect play: damage per second on each boss (chapter)")
+            chapters = [ch for ch in bm.BOSS if data.boss(ch, tier, opt)]
+            print(f"{'':<34}" + "".join(f"{'Ch' + str(ch):>7}" for ch in chapters))
+            bosses = boss_list(data, tier, opt)
+            rows = sorin_rows(data, me, stage, PLAY["perfect"], kit, timing, bosses)
+            rows = rows[:3] + [r for r in rows[3:] if r.weapon.startswith("Kabutowari")][:1]
+            rows += [r for c in data.chars if c.cid != SORIN and (r := cast_row(data, c, stage, PLAY["perfect"], timing, bosses))]
+            for r in rows:
+                print(f"{r.name:<10}{r.weapon[:23]:<24}" + "".join(f"{d:>7.0f}" for d in r.each))
+        return 0
+    tab = table(data, kit, timing, opt)
+    print_table(tab)
+    if opt.cast:
+        print_cast(tab)
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
