@@ -153,6 +153,42 @@ int main() {
   };
   beats(kFarBeats, 1.12f);
   beats(kDashBeats, 1.12f);
+  beats(kFarBigBeats, 1.12f);
+  CHECK(kTune.far_delay + LastBeat(kFarBigBeats) + kBeatActive <= kTune.far_big_cooldown);
+  CHECK(kTune.far_lead < kTune.far_delay && IsBigFar(kTune.far_big_width) && !IsBigFar(kTune.far_width));
+  // The big distant cut gives no more damage for its MP than the quick one, and no more than a little per second.
+  {
+    const auto sum = [](const auto& list) { float n = 0; for (const Beat& b : list) n += b.share; return n; };
+    const float quick = kTune.far_power * sum(kFarBeats), big = kTune.far_big_power * sum(kFarBigBeats);
+    CHECK(big / kTune.far_big_mp <= quick / kTune.far_mp);
+    CHECK(big / std::max(kTune.far_charge, kTune.far_big_cooldown) <= 1.05f * quick / kTune.far_cooldown);
+  }
+  // Held distant cut: a tap (even within one frame) is the quick one, a full charge the big one, told once.
+  {
+    const float dt = 1 / 60.0f;
+    FarCharge c;
+    CHECK(c.Step(true, false, dt) == FarResult::kQuick && c.Step(false, false, dt) == FarResult::kNone);
+    CHECK(c.Step(true, true, dt) == FarResult::kNone);
+    int ready = 0;
+    for (int i = 0; i < 90; ++i) ready += c.Step(false, true, dt) == FarResult::kReady;
+    CHECK(ready == 1 && c.ready && c.Step(false, false, dt) == FarResult::kBig && !c.charging);
+    c.Step(true, true, dt);
+    c.Cancel();
+    CHECK(c.Step(false, true, dt) == FarResult::kNone && c.Step(false, false, dt) == FarResult::kNone);
+  }
+  // Attack pressed while he runs: hidden from the game until it is let go; an early release is a swing.
+  {
+    RunHold r;
+    CHECK(!r.Step(true, true, false, false, false) && !r.on);  // standing: the game's own swing
+    CHECK(!r.Step(true, true, true, false, false) && r.on);
+    CHECK(!r.Step(false, true, false, true, false) && r.on);   // he stops running: still hidden
+    CHECK(r.Step(false, false, true, true, false) && !r.on);   // a tap
+    r.Step(true, true, true, false, false);
+    CHECK(!r.Step(false, false, true, true, true));            // the draw comes instead
+    r.Step(true, true, true, false, false);
+    CHECK(!r.Step(false, false, false, false, false));         // a hit broke it off
+    CHECK(IsRun(1) && IsRun(3) && !IsRun(0) && !IsRun(kRunStop) && !IsSwing(1));
+  }
   beats(kPerfectBeats, 1.08f);
   CHECK(kTune.far_delay + LastBeat(kFarBeats) + kBeatActive <= kTune.far_cooldown);
   CHECK(kTune.dash_time + kTune.dash_delay + LastBeat(kDashBeats) + kBeatActive <= kTune.dash_cooldown);

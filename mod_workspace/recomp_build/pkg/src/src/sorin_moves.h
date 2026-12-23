@@ -3,7 +3,8 @@
 //
 //   attack: tap = the game's own sword swing; hold until the glint, release = quickdraw
 //           (released right on the glint = perfect draw: stronger, longer, +1 focus)
-//   Y: distant cut      Up + Y: orbiting blades (again = fire them early)
+//           Pressed while he runs, he runs on; a tap then swings as the button is let go.
+//   Y: distant cut, held until it is ready = a bigger one      Up + Y: orbiting blades (again = fire them early)
 //   B: dash cut         Up + B: awakened form (needs 3 focus, drains MP; again = end it)
 //   hold Up while standing: taunt, his ghost dances around him (drawing only)
 //
