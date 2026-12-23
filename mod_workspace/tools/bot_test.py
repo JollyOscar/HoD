@@ -3070,14 +3070,18 @@ def sorin_moves_steps(i: int, role: str, args: argparse.Namespace) -> list[dict]
 
 
 # Dive kicks (hold Down + jump, once the double jump is used), each from above the Ch1 boss, who stands still.
-DIVE = [{"do": "press", "button": "A", "ms": 200}, {"do": "wait", "ms": 200}, {"do": "press", "button": "Down+A", "ms": 250}]
-SORIN_DIVES = [
-    ("kick", DIVE),
-    ("charging", [{"do": "hold", "button": "X"}, {"do": "sorin", "charge": 0.3}] + DIVE + [{"do": "wait", "ms": 900}, {"do": "release", "button": "X"}]),
-    ("let_go", [{"do": "hold", "button": "X"}, {"do": "sorin", "charge": 0.7}] + DIVE + [{"do": "release", "button": "X"}]),
-    ("dash_in", DIVE + [{"do": "press", "button": "B", "ms": 200}]),
-    ("dash_out", [{"do": "press", "button": "A", "ms": 200}, {"do": "press", "button": "B", "ms": 120},
-                  {"do": "press", "button": "Down+A", "ms": 250}]),
+# The game wants the double jump used up first. He starts high in the air, so his first A is that one.
+AIR_JUMP = [{"do": "press", "button": "A", "ms": 150}, {"do": "wait", "ms": 150}]
+KICK = [{"do": "press", "button": "Down+A", "ms": 250}]
+SORIN_DIVES = [  # label, what he holds before he is in the air, what he does there
+    ("kick", [], AIR_JUMP + KICK),
+    ("charging", [{"do": "hold", "button": "X"}, {"do": "sorin", "charge": 0.3}],
+     AIR_JUMP + KICK + [{"do": "wait", "ms": 900}, {"do": "release", "button": "X"}]),
+    ("let_go", [{"do": "hold", "button": "X"}, {"do": "sorin", "charge": 0.7}],
+     AIR_JUMP + KICK + [{"do": "release", "button": "X"}]),
+    ("dash_in", [], AIR_JUMP + KICK + [{"do": "press", "button": "B", "ms": 200}]),
+    ("dash_out", [], AIR_JUMP + [{"do": "press", "button": "B", "ms": 120}] + KICK),
+    ("miss", [], AIR_JUMP + KICK),
 ]
 
 
@@ -3097,19 +3101,20 @@ def sorin_dive_steps(i: int, role: str, args: argparse.Namespace) -> list[dict]:
         steps += [{"do": "sorin", "label": "on", "boxes": bool(args.sorin_boxes)},
                   {"do": "warp_boss", "chapter": 1}, {"do": "wait", "ms": 5000},
                   {"do": "fight_boss", "timeout_ms": 60000}, {"do": "wait", "ms": 1500}]
-        for label, acts in SORIN_DIVES + [("miss", DIVE)]:
+        for label, before, acts in SORIN_DIVES:
             steps += [{"do": "boss_hp_set", "frac": 1.0}, {"do": "enemy_hold"},
-                      {"do": "warp_enemy", "dx": -220 if label == "miss" else 0, "dy": -170, **CH1_ROOM},
+                      {"do": "warp_enemy", "dx": -220, "dy": -20, **CH1_ROOM}, {"do": "wait", "ms": 900},
                       {"do": "log", "text": f"sorin dives {label}"}, {"do": "sorin", "label": "pre_" + label},
-                      {"do": "meter", "label": "pre_" + label}] + acts
+                      {"do": "meter", "label": "pre_" + label}] + before
+            steps += [{"do": "warp_enemy", "dx": -220 if label == "miss" else 0, "dy": -170, "min_x": 3110}] + acts
             steps += [{"do": "wait", "ms": 2500}, {"do": "meter", "label": "post_" + label},
                       {"do": "sorin", "label": "post_" + label}, {"do": "enemy_hold", "on": False}, {"do": "wait", "ms": 700}]
         # A slide into him with a draw let go after its hit: the slide may not hit again when the draw is over.
         steps += [{"do": "boss_hp_set", "frac": 1.0}, {"do": "enemy_hold"},
-                  {"do": "warp_enemy", "dx": -110, "dy": -20, **CH1_ROOM}, {"do": "wait", "ms": 900},
+                  {"do": "warp_enemy", "dx": -80, "dy": -20, **CH1_ROOM}, {"do": "wait", "ms": 900},
                   {"do": "hold", "button": "Down"}, {"do": "hold", "button": "X"}, {"do": "sorin", "charge": 0.8},
                   {"do": "log", "text": "sorin dives slide"}, {"do": "press", "button": "A", "ms": 200},
-                  {"do": "release", "button": "X"}, {"do": "wait", "ms": 1500}, {"do": "release", "button": "Down"},
+                  {"do": "wait", "ms": 150}, {"do": "release", "button": "X"}, {"do": "wait", "ms": 1500}, {"do": "release", "button": "Down"},
                   {"do": "log", "text": "sorin dives over"}, {"do": "enemy_hold", "on": False}]
     return steps + [{"do": "sync", "name": "end", "timeout_ms": 240000}, {"do": "state"}]
 
@@ -3121,7 +3126,7 @@ def sorin_dive_check(logs: dict[str, str], args: argparse.Namespace) -> list[tup
     out = []
     host = next(iter(logs))
     parts = {p.partition("\n")[0].split()[0]: p for p in logs[host].split("sorin dives ")[1:]}
-    for label, _ in SORIN_DIVES + [("miss", None)]:
+    for label, _, _ in SORIN_DIVES:
         part = parts.get(label, "")
         dives = SORIN_DIVE.findall(part)
         kinds = [d[0] for d in dives]
