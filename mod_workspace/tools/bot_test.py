@@ -4831,6 +4831,7 @@ def custom_gear_tables() -> tuple[dict, dict, dict, dict]:
 
 MISER_GOLD = (0, 5_000_000, 10_000_000, 15_000_000, 20_000_000, 40_000_000)
 MISER_RINGS = {103: 10, 250: 20}  # ring -> most attack it gives, at +1 per million gold
+MISER_PAIRS = ((103, 103), (250, 103), (250, 250))  # both accessory slots: each ring keeps its own cap
 
 
 def miser_ring_steps(i: int, role: str, args: argparse.Namespace) -> list[dict]:
@@ -4846,6 +4847,12 @@ def miser_ring_steps(i: int, role: str, args: argparse.Namespace) -> list[dict]:
             steps += [{"do": "set_gold", "gold": gold}, {"do": "log", "text": f"miser {ring} {gold}"},
                       {"do": "gear_stats", "char": 1, "slot": 6, "gid": 551 + ring}, {"do": "wait", "ms": 400}]
             steps += probe(f"ring{ring} gold{gold}", [{"do": "press", "button": "X", "ms": 80, "gap_ms": 1200, "count": 2}])
+    for first, second in MISER_PAIRS:
+        steps += [{"do": "equip_now", "slot": 6, "gid": 551 + first}, {"do": "equip_now", "slot": 7, "gid": 551 + second}]
+        for gold in MISER_GOLD:
+            steps += [{"do": "set_gold", "gold": gold}, {"do": "wait", "ms": 300}]
+            steps += probe(f"rings{first}+{second} gold{gold}",
+                           [{"do": "press", "button": "X", "ms": 80, "gap_ms": 1200, "count": 2}])
     return steps + [{"do": "state"}]
 
 
@@ -4866,6 +4873,13 @@ def miser_ring_check(logs: dict[str, str], args: argparse.Namespace) -> list[tup
         low, mid, high, over = (swings[g] for g in (0, 10_000_000, 20_000_000, 40_000_000))
         ok = 0 < low < mid and (high > mid if most > 10 else high == mid) and over == high
         results.append((ok, f"guard {ring}: a swing's power by gold {swings}"))
+    for pair in MISER_PAIRS:
+        swings = {gold: max((a["dmg"] for a in moves.get(f"rings{pair[0]}+{pair[1]}", {}).get(f"gold{gold}", {})
+                             .get("attacks", [])), default=0) for gold in MISER_GOLD}
+        gain = {gold: power - swings[0] for gold, power in swings.items()}
+        want = {gold: sum(min(gold / 1e6, MISER_RINGS[r]) for r in pair) for gold in MISER_GOLD}
+        results.append((swings[0] > 0 and all(abs(gain[g] - want[g]) <= 1 for g in MISER_GOLD),
+                        f"guards {pair[0]} and {pair[1]} together: a swing gains {gain} (want {want}), without gold {swings[0]}"))
     return results
 
 

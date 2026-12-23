@@ -3,7 +3,7 @@
 // Armour effect 13 adds its value to the player's effect block (+96). sub_8245F188(r3 effect block) ->
 // f1 = value x min(gold x 1e-6, 10) is added to the attack of both hands: in the stat totals
 // (sub_8245D9A0) and again for each swing (sub_824519C8). The block does not say which ring it came
-// from, so the +1 leaves a mark in the fraction the game ignores (miser_ring_core.h).
+// from, so each +1 leaves a mark in the fraction the game ignores (miser_ring_core.h).
 // Each client works out its own player's attack from its own gold; teammates get the finished value.
 
 #include "generated/default/harmonyrecomp_init.h"
@@ -49,7 +49,7 @@ REX_HOOK_RAW(sub_8245F188) {
   __imp__sub_8245F188(ctx, base);
   if (effects == 0u) return;
   const float value = LoadFloat(base, effects + kEffectGoldAttack);
-  if (!harmony::miser_ring::Marked(value)) return;
+  if (harmony::miser_ring::Plus1Rings(value) == 0) return;
   const uint32_t gold = REX_LOAD_U32(kSaveGold);
   const double vanilla = ctx.f1.f64;
   ctx.f1.f64 = harmony::miser_ring::Bonus(value, gold);
