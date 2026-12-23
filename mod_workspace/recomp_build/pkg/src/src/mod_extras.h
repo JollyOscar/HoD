@@ -15,6 +15,7 @@
 #include <filesystem>
 #include <string>
 #include <utility>
+#include <vector>
 
 struct PPCContext;
 
@@ -158,6 +159,13 @@ int ItemCategory(uint32_t global_item_id);
 int ItemStars(uint32_t global_item_id);
 int OwnedCount(uint32_t global_item_id);
 int ActiveCharId();
+// The played character's standing sprite in the colours they wear, for previews. `rgb` = w x h pixels, 0 = empty.
+// False when that character's files are missing. Any thread.
+struct StandingPicture {
+  int w = 0, h = 0;
+  std::vector<uint32_t> rgb;
+};
+bool GetStandingPicture(double seconds, StandingPicture* out);
 std::string ItemName(uint32_t global_item_id);
 
 // F6 > HUD tab: on/off checkboxes for the extras overlays (boss HP bar, MVP card, loot feed,

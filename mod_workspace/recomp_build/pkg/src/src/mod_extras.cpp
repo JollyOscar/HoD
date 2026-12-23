@@ -75,6 +75,7 @@
 #include "teammates.h"
 #include "sorin_crush.h"
 #include "sorin_moves.h"
+#include "card_aura.h"
 #include "card_icons.h"
 #include "cards.h"
 #include "party_scale.h"
@@ -244,6 +245,7 @@ enum ExtrasPktType : uint8_t {
   kPktTeammatePos = 10, // teammates.cpp (locator arrows)
                         // 11 = sorin_moves.h kPktSorin
   kPktCardPickup = 12,  // cards.cpp (a teammate's card bubble)
+                        // 13 = card_aura.h kPktAura
 };
 
 #pragma pack(push, 1)
@@ -1616,6 +1618,26 @@ void EnsureOrigColLoadedLocked(ExtrasState& s, int char_id) {
   LoadSpritePreview(s.sprites[char_id], p.parent_path(), kPreviewSheets[char_id]);
 }
 
+// The character's standing sprite as a palette shows it: a skin or hair split also retouches the sheet.
+const SpritePreview& PreviewSpriteLocked(int cid, const PaletteSpec& spec) {
+  const int sfx = SpecSheetFx(cid, spec);
+  if (sfx == kSheetFxNone || !E().sprites[cid].ok) return E().sprites[cid];
+  if (E().sprites_fx_id[cid] != sfx) {
+    SpritePreview fxp = E().sprites[cid];
+    std::array<uint8_t, skin_fx::kDim * skin_fx::kDim> tmp{};
+    std::copy(fxp.idx.begin(), fxp.idx.end(), tmp.begin());
+    if (sfx == kSheetFxSomaGreenHair) {
+      skin_fx::detail::SomaGreenHair(tmp);
+    } else if (const skin_fx::HairSplit* hsp = skin_fx::FindHairSplit(sfx)) {
+      skin_fx::detail::ApplyHairSplit(*hsp, tmp);
+    }
+    std::copy(tmp.begin(), tmp.end(), fxp.idx.begin());
+    E().sprites_fx[cid] = std::move(fxp);
+    E().sprites_fx_id[cid] = sfx;
+  }
+  return E().sprites_fx[cid];
+}
+
 // ---- TOML Persistence (mod_extras.toml & mod_loadouts.toml) --------------------
 
 std::string EscapeTomlStr(std::string_view sv) {
@@ -2177,6 +2199,10 @@ void OnNetPacket(uint32_t from_vip, uint16_t /*from_port*/, const uint8_t* data,
     harmony::cards::OnNetPacket(from_vip, data, len);
     return;
   }
+  if (type == harmony::card_aura::kPktAura) {
+    harmony::card_aura::OnNetPacket(from_vip, data, len);
+    return;
+  }
   if (type == kPktRunStats) {
     harmony::run_stats::OnNetPacket(from_vip, data, len);
     return;
@@ -2695,6 +2721,7 @@ class ExtrasHudDialog final : public rex::ui::ImGuiDialog {
     harmony::teammates::Draw(io);
     harmony::map_ping::Draw(io);
     harmony::level_up::Draw(io);
+    harmony::card_aura::Draw(io);
     harmony::card_icons::Draw(io);
     harmony::cards::Draw(io);
     harmony::jukebox::DrawMiniPlayer(io);
@@ -2919,6 +2946,7 @@ void Init(const std::filesystem::path& user_data_root,
   E().initialized = true;
   harmony::pity::Init(user_data_root);
   harmony::cards::Init(user_data_root);
+  harmony::card_aura::Init(user_data_root);
 }
 
 void LogStatus() {
@@ -3408,6 +3436,7 @@ void OnLocalPlayerTick(PPCContext& ctx, uint8_t* base, uint32_t game_player, uin
   const uint32_t opd_skl = opd_skl_p ? rex::memory::load_and_swap<uint32_t>(opd_skl_p) : 0u;
   const bool in_skl = (opd_cur != 0u && opd_skl != 0u && opd_cur == opd_skl);
   harmony::cards::OnLocalPlayerTick(ctx, base, game_player, dt, in_skl);
+  harmony::card_aura::OnLocalPlayerTick(game_player);
   if (auto* gp_pos = mem->TranslateVirtual<const uint8_t*>(game_player + 2260u)) {
     harmony::map_ping::SetLocalState(LoadGuestFloat(gp_pos + 0u), LoadGuestFloat(gp_pos + 4u), in_skl);
     harmony::teammates::SetLocalState(LoadGuestFloat(gp_pos + 0u), LoadGuestFloat(gp_pos + 4u), in_skl);
@@ -5698,24 +5727,7 @@ void BuildsTab::Draw() {
       const uint8_t* orig64 = E().orig_col_pal0_7[cid].data() + eff_slot * 64;
       uint8_t custom64[64];
       TransformPaletteSlot64(orig64, custom64, spec);
-      const SpritePreview* sprite_ptr = &E().sprites[cid];
-      if (const int sfx = SpecSheetFx(cid, spec); sfx != kSheetFxNone && E().sprites[cid].ok) {
-        if (E().sprites_fx_id[cid] != sfx) {
-          SpritePreview fxp = E().sprites[cid];
-          std::array<uint8_t, skin_fx::kDim * skin_fx::kDim> tmp{};
-          std::copy(fxp.idx.begin(), fxp.idx.end(), tmp.begin());
-          if (sfx == kSheetFxSomaGreenHair) {
-            skin_fx::detail::SomaGreenHair(tmp);
-          } else if (const skin_fx::HairSplit* hsp = skin_fx::FindHairSplit(sfx)) {
-            skin_fx::detail::ApplyHairSplit(*hsp, tmp);
-          }
-          std::copy(tmp.begin(), tmp.end(), fxp.idx.begin());
-          E().sprites_fx[cid] = std::move(fxp);
-          E().sprites_fx_id[cid] = sfx;
-        }
-        sprite_ptr = &E().sprites_fx[cid];
-      }
-      const auto& sprite = *sprite_ptr;
+      const auto& sprite = PreviewSpriteLocked(cid, spec);
       const uint16_t hl = (std::fmod(ImGui::GetTime(), 0.7) < 0.45) ? E().palette_hover_mask : 0;
       uint16_t hover_mask = 0;
 
@@ -6089,6 +6101,9 @@ void BuildsTab::Draw() {
     }
     ImGui::EndTabItem();
   }
+
+  // ---- Sub-Tab C: the aura for owning every enemy card ----
+  harmony::card_aura::DrawTab();
 
   ImGui::EndTabBar();
 }
@@ -6916,6 +6931,33 @@ int ItemStars(uint32_t global_item_id) {
 }
 
 int OwnedCount(uint32_t global_item_id) { return ReadOwnedCountByGid(global_item_id); }
+
+bool GetStandingPicture(double seconds, StandingPicture* out) {
+  std::lock_guard lock(E().mutex);
+  const int live = ReadActiveCharId(), cid = live >= 1 ? live : 1;
+  EnsureOrigColLoadedLocked(E(), cid);
+  const PaletteSpec& spec = E().palettes[cid];
+  const SpritePreview& sp = PreviewSpriteLocked(cid, spec);
+  if (!sp.ok) return false;
+  uint8_t pal[64];
+  const uint8_t* orig = E().orig_col_pal0_7[cid].data() + ResolvePaletteSlotLocked(spec, cid) * 64;
+  if (spec.theme_id > 0) TransformPaletteSlot64(orig, pal, spec);
+  else std::memcpy(pal, orig, sizeof(pal));
+  const auto& f = sp.frames[static_cast<size_t>(seconds * 4.0) % sp.frames.size()];
+  out->w = sp.frame_w;
+  out->h = f[3] - f[1];
+  out->rgb.assign(static_cast<size_t>(out->w * out->h), 0u);
+  const int left = (out->w - (f[2] - f[0])) / 2;
+  for (int y = 0; y < out->h; ++y) {
+    for (int x = f[0]; x < f[2]; ++x) {
+      const uint8_t v = sp.idx[static_cast<size_t>((f[1] + y) * 128 + x)];
+      if (!v) continue;
+      const auto c = [&](int k) { return static_cast<uint32_t>(pal[v * 4 + k] * 255 / 31); };
+      out->rgb[static_cast<size_t>(y * out->w + left + x - f[0])] = 0xFF000000u | (c(0) << 16) | (c(1) << 8) | c(2);
+    }
+  }
+  return true;
+}
 
 int ActiveCharId() { return ReadActiveCharId(); }
 

@@ -19,6 +19,8 @@ namespace harmony::cards {
 void Init(const std::filesystem::path& user_data_root);
 
 bool Owns(uint32_t enemy_id);  // any thread
+int OwnedCount();              // cards owned of all there are, any thread
+bool OwnsAll();
 int LuckBonusNow();            // gold cards: for the local player's own character only
 
 // Game thread, every frame of the local player in a stage (stands still while the game is paused).

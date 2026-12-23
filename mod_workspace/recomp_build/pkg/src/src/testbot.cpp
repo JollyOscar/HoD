@@ -27,6 +27,7 @@
 #include "mod_tiers.h"
 #include "enemy_speed.h"
 #include "boss_hud.h"
+#include "card_aura.h"
 #include "party_scale.h"
 #include "damage_meter.h"
 #include "balance_probe.h"
@@ -647,6 +648,20 @@ bool RunStep(size_t index, const Step& step) {
     const int slot = static_cast<int>(ArgNum(a, "slot", 1)), outfit = static_cast<int>(ArgNum(a, "outfit", -1));
     harmony::party_scale::TestWear(REX_KERNEL_MEMORY()->virtual_membase(), slot, outfit);
     TEST_LOG("wear slot {} outfit {}", slot, outfit);
+    return true;
+  }
+  if (act == "aura") {
+    // Card aura as if every card were owned: id = 1..33 puts it on (0 = none), colour = "RRGGBB", rainbow,
+    // show_team = this bot sees the others'. Then logs what was drawn in the last picture.
+    if (a.contains("id")) {
+      const std::string colour = Arg<std::string>(a, "colour", "");
+      const int id = static_cast<int>(ArgNum(a, "id", 1));
+      harmony::card_aura::TestSet(id, id != 0, Arg<bool>(a, "show_team", true),
+                                  colour.empty() ? 0u : static_cast<uint32_t>(std::strtoul(colour.c_str(), nullptr, 16)),
+                                  Arg<bool>(a, "rainbow", false));
+      if (!SleepMs(300)) return false;
+    }
+    TEST_LOG("aura {}: {}", Arg<std::string>(a, "label", ""), harmony::card_aura::DescribeForTest());
     return true;
   }
   if (act == "party_scale") {
