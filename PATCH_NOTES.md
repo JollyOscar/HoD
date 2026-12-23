@@ -1,11 +1,26 @@
 # Patch Notes: Castlevania HoD Expansion Mod
 
-Latest: **v3.2.5**. Newest release first. Every note is the text published with that release on GitHub.
+Latest: **v3.2.6**. Newest release first. Every note is the text published with that release on GitHub.
 
 **Updating:** open `launch_modded.bat` as usual; it updates before the game starts. Everyone in a co-op room needs
 the same version: different versions can't join each other.
 
 New install: download [HoD_ModPack.zip](https://github.com/JollyOscar/HoD/releases/latest/download/HoD_ModPack.zip), extract it and run `install_mod.bat`.
+
+## v3.2.6 (2026-12-23)
+
+- NOTE (v3.2.6): The new gear and skill numbers were worked out by calculation, and co-op was only checked with two players on one PC, not over a real internet connection. If something feels too strong, too weak or wrong in co-op, tell JollyOscar.
+- **Fix:** Sorin's stop after a run is redrawn. He plants both feet, his coat swings past once and settles, and he no longer slides backwards when he stands up.
+- **Change:** The Miser Ring +1 now gains attack up to 20 million gold instead of 10 million: +1 attack per million, so up to +20 per ring. The normal Miser Ring still stops at 10 million (+10).
+- **New:** F6 > Character > Aura shows how to get the aura you are previewing, next to the preview, and how many enemy, mini boss and boss cards you have so far.
+- **Balance:** With every subweapon at level 9, the Vampire Killer of Jonathan, Julius, Richter and Simon now reaches 80 attack instead of 90. It is still above the original game's 60. Shanoa and Maria are unchanged.
+- **Balance:** More +1 weapons keep up with Hard+ and Legend: Death Scythe +1 98 to 122 ATK, Nebula +1 66 to 72, Badelaire +1 44-82 to 48-92, Lapiste +1 10-75 to 12-86, Dextro and Sinestro Custos +1 14-74 to 16-84. The other +1 weapons already did and are unchanged.
+- **Balance:** Armor and accessories that only drop on Legend are now a real step above the Hard+ pieces, mostly in HP and DEF: the Retro and Fuma sets +1, Sonic Boots +1, Bishamon Raiment +1, Chaos Ring +1 and Astral Ring +1. The Retro set also gives much more STR and subweapon power, for the whip users, who have no +1 weapon.
+- **Balance:** The body armor of the other characters holds up on Legend too: Dracula's Tunic +1, Alucard Mail +1 and Minerva Mail +1 give more HP and DEF. Robe Decollete +1, Witch's Hat +1 and Artemis Shoes +1 give more INT, MP, HP and DEF.
+- **Balance:** +2 weapons hit harder, for Legend: Claimh Solais 98 to 126 ATK, Muramasa 84 to 100, Alucard Sword 74 to 88, Kaiser Knuckle 58 to 67, Yasutsuna 48 to 58, Valmanway 20 to 24. The Yamato stays 10% above the Muramasa +2 (92 to 110).
+- **New:** +1 and +2 versions of the weaker characters' skills. Getsu Fuma: War Drum, Hexplosives, Throwing Star. Yoko: Holy Flames, Blue Splash, Holy Lightning. Charlotte: Flame Shot, Ice Fang, Thunderbolt, Energy Flow, Dark Inferno, Sickle Moon. They cast like the original for the same MP, and hit harder (the Throwing Star only a little, it was already strong). Each has its own level, which makes that skill stronger the way the original's does (use for Fuma and Yoko, copies for Charlotte) but never raises your weapon attack. Charlotte absorbs hers from the same enemy attacks as the originals: on Hard+ they teach the +1 instead, on Legend the +2. Fuma's drop in Chapter 11. Yoko's drop in Chapter 8 (Holy Flames), Chapter 9 (Blue Splash) and Chapter 6 (Holy Lightning). Both find the +1 on Hard+ and the +2 on Legend: 3.5% each from the boss chest and 1.4% each from a purple chest.
+
+Sync hash `1CD4D402423D` · [Release page](https://github.com/JollyOscar/HoD/releases/tag/v3.2.6)
 
 ## v3.2.5 (2026-12-23)
 
