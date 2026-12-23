@@ -843,6 +843,15 @@ bool RunStep(size_t index, const Step& step) {
     harmony::mod_tiers::SetInfiniteMana(false);
     return ok;
   }
+  if (act == "god") {
+    harmony::mod_tiers::TestGodMode(Arg<bool>(a, "on", true));
+    TEST_LOG("god {}", Arg<bool>(a, "on", true));
+    return true;
+  }
+  if (act == "status") {
+    harmony::extras::TestSetStatus(static_cast<int>(ArgNum(a, "id", 0)), static_cast<float>(ArgNum(a, "secs", 3)));
+    return true;
+  }
   if (act == "dummy") {
     harmony::boss_hud::TestDummy(Arg<bool>(a, "on", true));
     return true;

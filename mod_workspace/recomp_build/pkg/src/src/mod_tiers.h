@@ -152,6 +152,7 @@ bool InfiniteMana();
 void SetInfiniteMana(bool enabled);
 bool GodMode();
 void SetGodMode(bool enabled);
+void TestGodMode(bool on);  // test bed: this game's own player only, on top of the host's setting
 
 int ChestDupeMode();
 void SetChestDupeMode(int mode);

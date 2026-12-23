@@ -111,6 +111,7 @@ uint32_t RollBossRushExclusive();
 // Dev test driver (testbot.cpp, only while HRMOD_TEST_SCRIPT is set). Same code paths as the
 // F6 buttons: a local warp to (x, y), the party boss warp, and the Boss Rush start button.
 void TestAdjustHp(float delta);
+void TestSetStatus(int id, float secs);  // the game's own status effect (poison, curse, stone, ...) on the local player
 // dev: tick/untick an item (catalog type, id) on the wishlist and save mod_extras.toml; returns the list size.
 size_t TestSetWish(int item_type, int item_id, bool on);
 void TestRoster(int select_id);  // dev: log the game's roster; select_id > 0 also picks that character

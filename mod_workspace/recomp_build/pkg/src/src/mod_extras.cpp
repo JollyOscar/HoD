@@ -99,6 +99,7 @@ extern "C" REX_FUNC(__imp__sub_82224B48);  // SaveAddItemCount(save_buf, gid, de
 extern "C" REX_FUNC(__imp__sub_823C9C98);  // GetItemPrice(gid): buy price, gold bag value for gold
 extern "C" REX_FUNC(__imp__sub_82227480);  // UnlockAward(id): the shop calls it with 10 at >= 1,000,000 G
 extern "C" REX_FUNC(sub_8244E268);  // ModifyHP through the mod's hook (God Mode, run stats)
+extern "C" REX_FUNC(sub_8244DCA0);  // SetStatus(game_player, r4=id, r5=on, f1=duration)
 extern "C" REX_FUNC(__imp__sub_825FC4B0);  // Alloc(allocator, size, align)
 extern "C" REX_FUNC(__imp__sub_826163F0);  // TextureFill(handle, levels, faces, {pitch, size, src}[])
 extern "C" REX_FUNC(__imp__sub_823CBD10);  // PaletteObject::BuildTexture(palobj)
@@ -931,6 +932,8 @@ struct ExtrasState {
   Clock::time_point last_revive_trigger{};
   Clock::time_point boss_down_at{};
   float test_hp_delta = 0.0f;  // test bed only: HP change to apply on the game thread  // boss went down: revive a skeleton local player
+  int test_status = -1;        // test bed only: status effect to give, and for how long
+  float test_status_secs = 0.0f;
 
   // #13 Boss Practice Warp & 11-Boss Rush
   bool pending_warp = false;
@@ -3627,8 +3630,12 @@ void OnLocalPlayerTick(PPCContext& ctx, uint8_t* base, uint32_t game_player, uin
   }
 
   float hp_delta = 0.0f;
+  int status = -1;
+  float status_secs = 0.0f;
   {
     std::lock_guard lock(E().mutex);
+    status = std::exchange(E().test_status, -1);
+    status_secs = E().test_status_secs;
     hp_delta = E().test_hp_delta;
     E().test_hp_delta = 0.0f;
   }
@@ -3640,6 +3647,16 @@ void OnLocalPlayerTick(PPCContext& ctx, uint8_t* base, uint32_t game_player, uin
     sub_8244E268(ctx, base);
     ctx = saved_ctx;
     REXLOG_INFO("[extras] Test: HP changed by {:.0f}", hp_delta);
+  }
+  if (status >= 0) {
+    const PPCContext saved_ctx = ctx;
+    ctx.r3.u64 = game_player;
+    ctx.r4.u64 = static_cast<uint32_t>(status);
+    ctx.r5.u64 = 1;
+    ctx.f1.f64 = status_secs;
+    sub_8244DCA0(ctx, base);
+    ctx = saved_ctx;
+    REXLOG_INFO("[extras] Test: status {} for {:.1f}", status, status_secs);
   }
 
   // Execute Native Skeleton Self-Revive cleanly on game thread!
@@ -6765,6 +6782,12 @@ void TestPaletteScan(int char_id) {
 void TestAdjustHp(float delta) {
   std::lock_guard lock(E().mutex);
   E().test_hp_delta += delta;
+}
+
+void TestSetStatus(int id, float secs) {
+  std::lock_guard lock(E().mutex);
+  E().test_status = id;
+  E().test_status_secs = secs;
 }
 
 size_t TestSetWish(int item_type, int item_id, bool on) {
