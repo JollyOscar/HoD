@@ -5460,6 +5460,42 @@ def absorb_check(logs: dict[str, str], args: argparse.Namespace) -> list[tuple[b
     return results
 
 
+# Two of Charlotte's spells throw the shot of a Soma soul: (vanilla spell, its +2, the soul)
+SOUL_SHOTS = ((11, 32, 39), (19, 36, 3))
+SOUL_GID = 1651
+
+
+def soul_shots_steps(i: int, role: str, args: argparse.Namespace) -> list[dict]:
+    """One solo bot in one game session: Charlotte casts her two +2 spells that throw soul shots, then Soma uses the souls."""
+    steps = list(BOOT)
+    for cid, name, gids in ((7, "Charlotte", [SKILL_GID[8] + p for _, p, _ in SOUL_SHOTS]), (1, "Soma", [SOUL_GID + s for *_, s in SOUL_SHOTS])):
+        steps += [{"do": "set_char", "char": cid}, {"do": "set_equip", "char": cid, "slot": 8, "gid": gids[0]},
+                  {"do": "press_until", "button": "A", "state": "solo_prep", "every_ms": 2500, "timeout_ms": 60000},
+                  {"do": "wait", "ms": 2500}, {"do": "launch", "chapter": 1, "hard": False},
+                  {"do": "wait_for", "state": "chapter", "n": 1, "timeout_ms": 120000},
+                  {"do": "wait_for", "state": "player", "timeout_ms": 60000}, {"do": "wait", "ms": 5000},
+                  {"do": "log", "text": f"soul shots of {name}"}]
+        for gid in gids:
+            steps += [{"do": "equip_now", "slot": 8, "gid": gid}, {"do": "mana_full"}, {"do": "wait", "ms": 1500}]
+            steps += probe(f"shot#{cid} {gid}", [{"do": "press", "button": "B", "ms": 100, "gap_ms": 2400, "count": 2}], 2500)
+        steps += [{"do": "return_lobby"}, {"do": "wait_for", "state": "solo_prep", "timeout_ms": 90000}, {"do": "wait", "ms": 2500},
+                  {"do": "press_until", "button": "B", "state": "main_menu", "every_ms": 2500, "timeout_ms": 60000},
+                  {"do": "wait", "ms": 1500}]
+    return steps + [{"do": "state"}]
+
+
+def soul_shots_check(logs: dict[str, str], args: argparse.Namespace) -> list[tuple[bool, str]]:
+    hers, _, his = "\n".join(logs.values()).partition("[test] soul shots of Soma")
+    results = []
+    for spell, plus2, soul in SOUL_SHOTS:
+        power = f"[test] skill power {SKILL_GID[8] + plus2} for {SKILL_GID[8] + spell} "
+        results.append((power in hers, f"Charlotte: spell {plus2} has its own power"))
+        kept = his.count(f"[test] soul {soul} of character 1 keeps its power")
+        results.append((kept > 0 and power not in his, f"Soma after her: soul {soul} kept its own power {kept} times, "
+                                                       f"took spell {plus2}'s {his.count(power)} times"))
+    return results
+
+
 def custom_skills_coop_steps(i: int, role: str, args: argparse.Namespace) -> list[dict]:
     """Host Yoko and guest Charlotte cast a +1 skill in turn on Hard+ or Legend."""
     hard, tier = DIFFICULTY[args.difficulty]
@@ -5517,6 +5553,11 @@ SCENARIOS = {
                         "or +2 (Legend) skills: in the lists at their exact odds, none on Hard (--difficulty)",
         1, skill_chests_steps, skill_chests_check, timeout_s=1200,
         mod_settings={"god_mode": True, "selected_tier": 0, "free_play_unlock_all": True}),
+    "soul_shots": Scenario(
+        "soul_shots", "1 solo bot: Charlotte casts Flame Shot +2 and Dark Inferno +2, then Soma uses the souls with the same shots in "
+                      "the same session and keeps their own power",
+        1, soul_shots_steps, soul_shots_check,
+        mod_settings={"god_mode": True, "infinite_mana": False, "selected_tier": 0, "free_play_unlock_all": True}),
     "custom_skills_coop": Scenario(
         "custom_skills_coop", "host Yoko and guest Charlotte cast +1 skills in turn, and the friend's game shows them "
                               "(--difficulty hardplus|legend)",

@@ -45,6 +45,7 @@ using namespace harmony::custom_skills;
 constexpr uint32_t kSlotsOff = 2504u;     // player -> {gid per equipment slot}
 constexpr uint32_t kFirstSkillSlot = 8u;  // 8..11
 constexpr uint32_t kSkillSlots = 4u;
+constexpr uint32_t kCharacterOff = 2328u; // the character's number, from 1
 constexpr uint32_t kLocalOff = 2352u;     // 1 = this machine's player
 constexpr uint32_t kSpellKind = 8u;       // sub_82533878's kind for Charlotte's spells
 constexpr uint32_t kUsedOff = 2736u;      // which attack the skill just started is: 2..5 = slot 8..11
@@ -172,7 +173,13 @@ void BeforeSkillPower(PPCContext& ctx, uint8_t* base) {
   sub_8245CD58(ctx, base);  // owner handle -> player
   const uint32_t player = ctx.r3.u32;
   ctx = saved;
-  const uint32_t gear = player != 0u ? REX_LOAD_U32(player + kSlotsOff) : 0u;
+  // Nobody else has these skills. Soma's own souls 39 and 3 come through here too, and g_last outlives a change of character.
+  const uint32_t character = player != 0u ? REX_LOAD_U32(player + kCharacterOff) : 0u;
+  if (character != CharacterOf(category)) {
+    if (soul_spell != kNoSpell && harmony::testbot::Active()) REXLOG_INFO("[test] soul {} of character {} keeps its power", ctx.r4.u32, character);
+    return;
+  }
+  const uint32_t gear = REX_LOAD_U32(player + kSlotsOff);
   if (gear == 0u) return;
   uint32_t slots[kSkillSlots];
   for (uint32_t i = 0; i < kSkillSlots; ++i) slots[i] = REX_LOAD_U32(gear + (kFirstSkillSlot + i) * 4u);
