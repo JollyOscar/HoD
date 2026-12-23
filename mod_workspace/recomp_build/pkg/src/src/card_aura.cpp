@@ -573,6 +573,54 @@ void DrawPreview(const Worn& worn, bool shown) {
   dl->PopClipRect();
 }
 
+// What the player has to do for this aura and how far they are. All auras have the same condition (cards::OwnsAll in WornNowLocked):
+// one with a condition of its own needs its text here too.
+void DrawHowToGet(const Look& look) {
+  using harmony::cards::Kind;
+  struct Row {
+    Kind kind;
+    const char* name;
+    ImVec4 colour;
+    int owned = 0, all = 0;
+  };
+  Row rows[] = {{Kind::kRegular, "Enemies", ImVec4(0.45f, 0.68f, 1.0f, 1.0f)},
+                {Kind::kMiniBoss, "Mini bosses", ImVec4(0.45f, 0.88f, 0.55f, 1.0f)},
+                {Kind::kBoss, "Bosses", ImVec4(1.0f, 0.80f, 0.35f, 1.0f)}};
+  int owned = 0;
+  for (const auto& card : harmony::cards::kCards) {
+    const bool has = harmony::cards::Owns(card.enemy_id);
+    owned += has ? 1 : 0;
+    for (Row& r : rows) {
+      if (r.kind != card.kind) continue;
+      ++r.all;
+      r.owned += has ? 1 : 0;
+    }
+  }
+  constexpr int kAll = static_cast<int>(std::size(harmony::cards::kCards));
+  ImGui::BeginGroup();
+  ImGui::PushTextWrapPos(0.0f);
+  ImGui::Text("%s", look.name);
+  if (owned == kAll) {
+    ImGui::TextColored(ImVec4(0.55f, 0.95f, 0.65f, 1.0f), "Unlocked: you own all %d enemy cards.", kAll);
+  } else {
+    ImGui::TextColored(ImVec4(1.0f, 0.78f, 0.35f, 1.0f), "Locked. How to get it:");
+    ImGui::TextWrapped("Collect all %d enemy cards.", kAll);
+    ImGui::TextWrapped("Every enemy and boss of the Monster Compendium has one. On Legend it has a %.0f%% chance to drop each time you beat them.",
+                       harmony::cards::kDropRate * 100.0);
+  }
+  char text[32];
+  std::snprintf(text, sizeof(text), "%d of %d", owned, kAll);
+  ImGui::ProgressBar(static_cast<float>(owned) / static_cast<float>(kAll), ImVec2(std::min(260.0f, ImGui::GetContentRegionAvail().x), 0.0f), text);
+  for (const Row& r : rows) ImGui::TextColored(r.colour, "%s: %d of %d", r.name, r.owned, r.all);
+  if (owned != kAll) {
+    ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
+    ImGui::TextWrapped("The Monster Compendium shows which cards you still need.");
+    ImGui::PopStyleColor();
+  }
+  ImGui::PopTextWrapPos();
+  ImGui::EndGroup();
+}
+
 }  // namespace
 
 void DrawTab() {
@@ -580,14 +628,6 @@ void DrawTab() {
   static bool unsaved = false;  // a colour is being dragged: saved once it is let go
   std::lock_guard lock(g_mutex);
   bool changed = false;
-  constexpr int kAll = static_cast<int>(std::size(harmony::cards::kCards));
-  const int owned = harmony::cards::OwnedCount();
-  if (owned < kAll) {
-    ImGui::TextColored(ImVec4(1.0f, 0.78f, 0.35f, 1.0f), "Collect all %d enemy cards to wear an aura: %d of %d so far.", kAll, owned, kAll);
-    ImGui::TextDisabled("You can already try them all out here. Cards drop on Legend, see the Monster Compendium.");
-  } else {
-    ImGui::TextColored(ImVec4(0.55f, 0.95f, 0.65f, 1.0f), "All %d enemy cards collected: your aura is unlocked.", kAll);
-  }
   changed |= ImGui::Checkbox("Wear my aura", &g_set.on);
   ImGui::SameLine(0.0f, 24.0f);
   changed |= ImGui::Checkbox("Show teammates' auras", &g_set.show_team);
@@ -612,7 +652,10 @@ void DrawTab() {
   const int id = static_cast<int>(look->id);
   Worn worn = Chosen(g_set, id);
   DrawPreview(worn, true);
-  ImGui::Text("%s", look->name);
+  // Beside the preview, or below it in a narrow window
+  ImGui::SameLine(0.0f, 14.0f);
+  if (ImGui::GetContentRegionAvail().x < 200.0f) ImGui::NewLine();
+  DrawHowToGet(*look);
   if (worn.rainbow) ImGui::BeginDisabled();
   for (int i = 0; i < look->picks; ++i) {
     const auto k = static_cast<size_t>(i);
