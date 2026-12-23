@@ -1,0 +1,331 @@
+#!/usr/bin/env python3
+"""Which checks does this change need? The cheapest ones that prove it, and nothing else.
+
+  python mod_workspace/tools/test_plan.py                 # this branch against origin/main
+  python mod_workspace/tools/test_plan.py --base v3.2.6   # everything since a release
+  python mod_workspace/tools/test_plan.py --files mod_workspace/patchers/gear.py ...
+  python mod_workspace/tools/test_plan.py --run-offline   # also compile and run the offline tests it lists
+
+Run it before every test session and again after every fix. It reads the diff only: no game, no PC needed.
+The order is always: offline test, data check, one build, solo bots (side by side), one co-op session.
+Stop at the last line it prints. `bot_test.py run` skips what already passed on the same build.
+
+A changed file with no rule is listed under THINK: decide what could break, then add a rule here.
+Offline test: mod_workspace/tools/tests/test_plan_test.py
+"""
+from __future__ import annotations
+
+import argparse
+import fnmatch
+import os
+import re
+import subprocess
+import sys
+import tempfile
+from dataclasses import dataclass, field
+from pathlib import Path
+
+REPO = Path(__file__).resolve().parents[2]
+os.environ.setdefault("HOD_BOT_ROOT", str(REPO))  # only the scenario list is needed, no installed game
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import bot_test  # noqa: E402
+
+SRC = "mod_workspace/recomp_build/pkg/src/src/"
+TESTS = "mod_workspace/tools/tests/"
+
+
+@dataclass
+class Rule:
+    """files: names in src/ (or repo paths with a '/'); bots: "scenario --options"; look: what a person or a
+    screenshot has to judge; note: how to keep the run small, or why nothing is needed."""
+    files: str
+    bots: tuple[str, ...] = ()
+    look: str = ""
+    note: str = ""
+
+
+NOTHING = "no game needed"
+RULES = [
+    # ---- engine: one feature each
+    Rule("boss_hud.*", ("boss_hp_bar --chapters 1",), note="other chapters only if the boss list changed"),
+    Rule("card_aura.*", ("aura",)),
+    Rule("cards.*", ("aura_unlock",), note="needs a HRMOD_TEST_CARD_RATE=1 test build for the card win"),
+    Rule("card_icons.* card_icon_art.h card_art.h", look="Monster Compendium (one screenshot)"),
+    Rule("card_sound.*", look="listen once (--sound record)"),
+    Rule("crush_scale.cpp crush_scale.h", ("dual_crush --difficulty legend",)),
+    Rule("custom_gear_gfx.cpp custom_gear_moves.cpp", ("custom_gear --weapons IDS", "custom_gear_coop"),
+         note="IDS = only the weapons whose code changed"),
+    Rule("custom_skills.*", ("custom_skills --cast IDS", "custom_skills_coop --difficulty legend"),
+         note="IDS = 7 Charlotte, 8 Yoko, 11 Fuma: only the ones that changed"),
+    Rule("damage_meter.*", ("mvp_card",)),
+    Rule("run_stats.*", ("results_card",)),
+    Rule("endless.cpp endless.h", ("endless",), note="endless_over / endless_leave only if the end of a run changed"),
+    Rule("enemy_speed.*", ("results_card",)),
+    Rule("jukebox.*", ("jukebox_sync",)),
+    Rule("level_up.*", ("level_up",)),
+    Rule("map_ping.cpp map_ping.h pity.cpp pity.h", ("pity_ping --chapter 7 --hard",)),
+    Rule("mastery_growth.cpp", ("mastery_growth --cast IDS",), note="IDS = only the characters that changed"),
+    Rule("menu_modes.cpp menu_modes.h", ("menu_modes",), note="menu_modes_coop too if what the guest sees changed"),
+    Rule("menu_tiers.cpp menu_tiers.h", ("menu_tiers",),
+         note="menu_tiers_coop if what the guest sees changed, menu_tiers_locked if the unlocks did"),
+    Rule("miser_ring.cpp", ("miser_ring",)),
+    Rule("party_scale.cpp party_scale.h", ("party_scale",)),
+    Rule("randomizer.cpp randomizer.h", ("rando",)),
+    Rule("rush_loot_core.h", note="its offline test rolls the table"),
+    Rule("sorin_moves.cpp sorin_moves.h", ("sorin_body", "sorin_moves"),
+         note="sorin_dive instead if only the dive kick changed; sorin_stats if damage counting did"),
+    Rule("sorin_moves_fx.h", look="the changed effect (sorin_colours takes the pictures; solo clip is enough)"),
+    Rule("sorin_crush.cpp sorin_crush.h", ("sorin_crush",)),
+    Rule("sorin_gear.cpp", ("sorin_gear",)),
+    Rule("sorin_slot.*", ("sorin",)),
+    Rule("sorin_sound.* game_voice.* weapon_sound.*", look="listen once, solo (--sound record)"),
+    Rule("yamato_wave.* weapon_special.*", ("sorin_yamato",)),
+    Rule("teammates.*", ("teammates",)),
+    Rule("tier_records.cpp tier_records.h", ("tier_records",), note="tier_records_coop if the co-op clear changed"),
+    Rule("stage_flow.*", ("stage_flow", "boss_rush")),
+    Rule("netplay/*", ("stage_flow --delay-ms 120",)),
+    Rule("skin_fx.h", ("palette_sync",)),
+    Rule("asset_patch.* icon_sheet_core.h yamato_look_core.h yamato_id.h special_items.*",
+         look="the item in the equip menu (one screenshot)"),
+    Rule("ui_layout.* graphics_menu.* settings_tabs.h notice.* controls_menu.cpp online_menu.cpp",
+         look="the changed panel (`bot_test.py menu --keep-open`, one screenshot)"),
+    Rule("game_dialog_nav.*", look="Exit Game box with keyboard and pad"),
+    Rule("safe_file.h test_audio.h sorin_text.h *_core.h", note="its offline test is the whole check"),
+    Rule("testbot.* balance_probe.* test_audio.cpp", note="test driver only: rerun the one scenario that uses what changed"),
+    Rule("update_check.* crash_log.* main.cpp harmonyrecomp_app.h controller_remap.* saves.* dlc.*",
+         note="smoke_test.ps1 (starts, loads, no error in the log)"),
+    Rule("framerate_fixes.cpp game_fixes.* widescreen.cpp", look="the place the fix is for, solo"),
+    # ---- data
+    Rule("mod_workspace/patchers/gear.py mod_workspace/patchers/late_gear.py",
+         note="numbers only: verify_mod is the whole check. A new weapon or base weapon: custom_gear --weapons IDS"),
+    Rule("mod_workspace/patchers/custom_skills.py",
+         note="numbers only: verify_mod. A new skill or chest odds: custom_skills --cast IDS / skill_chests"),
+    Rule("mod_workspace/patchers/randomizer.py", ("rando",)),
+    Rule("mod_workspace/patchers/*.py mod_workspace/mod_config.json", note="verify_mod is the whole check"),
+    # ---- art
+    Rule("mod_workspace/tools/sorin_art/* mod_workspace/tools/build_sorin_*.py",
+         note="pictures: a gif from the tool; new hit boxes: check_sorin_boxes.py, then sorin_body"),
+    # ---- never needs the game
+    Rule("*.md docs/* PATCH_NOTES.md .gitignore .gitattributes .github/* mod_workspace/tools/* *.bat *.ps1", note=NOTHING),
+    Rule("mod_workspace/build_mod.py mod_workspace/hod_paths.py mod_workspace/installs.py "
+         "mod_workspace/publish_release.py mod_workspace/updater/* mod_workspace/mod_assets/*",
+         note="one data build into the sandbox + verify_mod"),
+    Rule("mod_workspace/recomp_build/*", note="one build + smoke_test.ps1"),
+]
+
+# The two files every feature hooks into: judged by the words in the changed lines, not by the file.
+SHARED_FILES = ("mod_tiers.cpp", "mod_tiers.h", "mod_extras.cpp", "mod_extras.h")
+WORDS = [
+    (r"dupe|opener|ChestRoll|RerunChest", "chest_dupe"),
+    (r"boss.?chest", "boss_chest"),
+    (r"pity", "pity_ping --chapter 7 --hard"),
+    (r"_hardplus|_legend|Redirect", "hard_plus"),
+    (r"rando", "rando"),
+    (r"palette|\.COL|live_col|skin", "palette_sync"),
+    (r"BossRush|boss_rush|RushState", "boss_rush"),
+    (r"endless", "endless"),
+    (r"sell.?extras|SellMenu", "sell_extras"),
+    (r"wishlist|teammate", "teammates"),
+    (r"warp", "warp_spots --chapters 1"),
+    (r"party_scal|party_boss", "party_scale"),
+    (r"loot.?feed", "loot_feed"),
+    (r"aura", "aura"),
+    (r"Shielded|sorin_crush", "sorin_crush"),
+]
+
+
+@dataclass
+class Plan:
+    offline: list[str] = field(default_factory=list)      # test names
+    build: bool = False
+    data: bool = False
+    bots: dict[str, set] = field(default_factory=dict)    # "scenario --options" -> files that ask for it
+    looks: dict[str, set] = field(default_factory=dict)
+    notes: dict[str, set] = field(default_factory=dict)
+    think: list[str] = field(default_factory=list)
+
+
+def offline_tests() -> list[str]:
+    return sorted(p.name for p in (REPO / TESTS).glob("*test*.cpp"))
+
+
+def tests_for(path: str) -> list[str]:
+    """Offline tests that include this header, plus the test itself when it changed."""
+    name = Path(path).name
+    if path.startswith(TESTS):
+        return [name] if name.endswith(".cpp") and (REPO / path).exists() else []
+    if not (path.startswith(SRC) and name.endswith(".h")):
+        return []
+    return [t for t in offline_tests()
+            if f'"{name}"' in (REPO / TESTS / t).read_text(encoding="utf-8")]
+
+
+def rule_for(path: str) -> Rule | None:
+    short = path[len(SRC):] if path.startswith(SRC) else None
+    for rule in RULES:
+        for pattern in rule.files.split():
+            in_src = not any(c in pattern for c in "/") or pattern.startswith("netplay/")
+            if short is not None and in_src and not pattern.endswith((".md", ".bat", ".ps1")) and fnmatch.fnmatch(short, pattern):
+                return rule
+            if short is None and fnmatch.fnmatch(path, pattern):
+                return rule
+    return None
+
+
+def code_lines(diff: str) -> str:
+    """The changed lines (and the function each hunk is in) without comments."""
+    keep = [l for l in diff.splitlines() if l.startswith(("+", "-", "@@")) and not l.startswith(("+++", "---"))]
+    return "\n".join(re.sub(r"//.*", "", l) for l in keep)
+
+
+def make_plan(files: list[str], diff_of) -> Plan:
+    plan = Plan()
+    for path in files:
+        name = Path(path).name
+        plan.offline += [t for t in tests_for(path) if t not in plan.offline]
+        code = path.startswith("mod_workspace/recomp_build/") and name.endswith((".cpp", ".h", ".txt", ".toml", ".py"))
+        if code:
+            body = re.sub(r"^@@.*$", "", code_lines(diff_of(path)), flags=re.M)
+            if not re.search(r"^[+-][ \t]*\S", body, re.M) and diff_of(path):
+                plan.notes.setdefault(f"comments only, {NOTHING}", set()).add(name)
+                continue
+            plan.build = True
+        if path.startswith("mod_workspace/patchers/") or path == "mod_workspace/mod_config.json" \
+                or path.startswith("mod_workspace/mod_assets/") or path == "mod_workspace/build_mod.py":
+            plan.data = True
+        if path.startswith(SRC) and name in SHARED_FILES:
+            hits = [s for words, s in WORDS if re.search(words, code_lines(diff_of(path)), re.I)]
+            for s in hits:
+                plan.bots.setdefault(s, set()).add(name)
+            if not hits:
+                plan.think.append(f"{name}: shared file, and its changed lines name no feature a scenario covers")
+            continue
+        rule = rule_for(path)
+        if rule is None:
+            plan.think.append(path)
+            continue
+        for s in rule.bots:
+            plan.bots.setdefault(s, set()).add(name)
+        if rule.look:
+            plan.looks.setdefault(rule.look, set()).add(name)
+        if rule.note and rule.note != NOTHING:
+            plan.notes.setdefault(rule.note, set()).add(name)
+    return plan
+
+
+def same_steps(specs: list[str], both: argparse.Namespace) -> bool:
+    """Whether each one still does the same thing with the options of the others."""
+    for spec in specs:
+        alone = bot_test.build_parser().parse_args(["run", *spec.split()])
+        scen = bot_test.SCENARIOS[alone.scenario]
+        alone.bots = scen.bots
+        shared = argparse.Namespace(**{**vars(both), "scenario": scen.name, "bots": scen.bots})
+        if scen.build_steps(0, "host", alone) != scen.build_steps(0, "host", shared):
+            return False
+    return True
+
+
+def sessions(specs: list[str]) -> list[tuple[int, list[str]]]:
+    """[(bots, specs that share one session)]: as few game starts as the settings allow."""
+    ap = bot_test.build_parser()
+    groups: list[tuple[int, list[str]]] = []
+    for spec in specs:
+        args = ap.parse_args(["run", *spec.replace("IDS", "1").split()])
+        scen = bot_test.SCENARIOS[args.scenario]
+        for bots, group in groups:
+            names = [g.split()[0] for g in group] + [scen.name]
+            options = {o for g in [*group, spec] for o in [" ".join(g.split()[1:])]}
+            if bots == scen.bots and len(options - {""}) <= 1 and "IDS" not in spec + " ".join(group):
+                both = ap.parse_args(["run", ",".join(names), *" ".join(options - {""}).split()])
+                try:
+                    if same_steps([*group, spec], both) and \
+                            not bot_test.why_not_together([bot_test.SCENARIOS[n] for n in names], both):
+                        group.append(spec)
+                        break
+                except OSError:  # a scenario that needs the sandbox's data to write its steps
+                    pass
+        else:
+            groups.append((scen.bots, [spec]))
+    return sorted(groups, key=lambda g: g[0])
+
+
+def command(specs: list[str]) -> str:
+    options = next((o for o in (" ".join(s.split()[1:]) for s in specs) if o), "")
+    return f"python mod_workspace/tools/bot_test.py run {','.join(s.split()[0] for s in specs)} {options}".rstrip()
+
+
+def show(plan: Plan, files: list[str]) -> str:
+    out = [f"{len(files)} changed file(s)."]
+    n = 0
+
+    def step(title: str, lines: list[str]) -> None:
+        nonlocal n
+        n += 1
+        out.extend([f"{n}. {title}", *(f"     {l}" for l in lines)])
+    if plan.offline:
+        step("Offline tests (seconds, no game; --run-offline does them)", plan.offline)
+    if plan.data:
+        step("Data build + check", ["python mod_workspace/build_mod.py --build",
+                                    "python mod_workspace/tools/verify_mod.py --target sandbox"])
+    if plan.build:
+        step("One exe build with every change of this round in it", ["powershell -File mod_workspace\\tools\\re\\build_exe.ps1"])
+    groups = sessions(list(plan.bots))
+    solo = [g for bots, g in groups if bots == 1]
+    coop = [g for bots, g in groups if bots > 1]
+    for title, gs in (("Solo bots, at the same time (each with its own --room)", solo), ("Co-op, last", coop)):
+        if gs:
+            step(title, [f"{command(g)}   <- {', '.join(sorted({f for s in g for f in plan.bots[s]}))}" for g in gs])
+    if plan.looks:
+        step("Look or listen once (clip or screenshot from a run above if it shows it)",
+             [f"{k}   <- {', '.join(sorted(v))}" for k, v in plan.looks.items()])
+    if plan.think:
+        step("THINK: no rule for these. What could break, and what is the cheapest way to see it?", plan.think)
+    if n == 0:
+        out.append("Nothing to test: this change can't affect the game.")
+    if plan.notes:
+        out += ["Keep it small:", *(f"  - {', '.join(sorted(v))}: {k}" for k, v in plan.notes.items())]
+    if n:
+        out.append("All of it passed? Stop testing. A run that passed proves its line for this build; don't repeat it.")
+    return "\n".join(out)
+
+
+def git(*args: str) -> str:
+    return subprocess.run(["git", "-C", str(REPO), *args], capture_output=True, text=True, encoding="utf-8",
+                          errors="replace", check=True).stdout
+
+
+def run_offline(names: list[str]) -> int:
+    failed = 0
+    with tempfile.TemporaryDirectory() as tmp:
+        for name in names:
+            exe = Path(tmp) / (Path(name).stem + (".exe" if os.name == "nt" else ""))
+            build = subprocess.run([os.environ.get("CXX", "clang++" if os.name == "nt" else "g++"), "-std=c++20", "-O1",
+                                    "-I", str(REPO / SRC), str(REPO / TESTS / name), "-o", str(exe), *([] if os.name == "nt" else ["-lpthread", "-ldl", "-lm"])],
+                                   capture_output=True, text=True)
+            res = subprocess.run([str(exe)], capture_output=True, text=True, cwd=REPO) if build.returncode == 0 else build
+            print(f"  {'PASS' if res.returncode == 0 else 'FAIL'}  {name}")
+            if res.returncode:
+                failed += 1
+                print((res.stdout + res.stderr)[-2000:])
+    return failed
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--base", default="origin/main", help="compare with this (default origin/main)")
+    ap.add_argument("--files", nargs="+", help="plan for these files instead of the diff")
+    ap.add_argument("--run-offline", action="store_true", help="compile and run the offline tests in the plan")
+    args = ap.parse_args()
+    if args.files:
+        files, base = [f.replace("\\", "/") for f in args.files], None
+    else:
+        base = git("merge-base", args.base, "HEAD").strip()
+        files = sorted({*git("diff", "--name-only", base).split("\n"),
+                        *git("ls-files", "--others", "--exclude-standard").split("\n")} - {""})
+    plan = make_plan(files, lambda p: git("diff", base, "--", p) if base else "")
+    print(show(plan, files))
+    return 1 if args.run_offline and run_offline(plan.offline) else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

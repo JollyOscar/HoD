@@ -40,6 +40,8 @@
 #pragma warning(pop)
 #endif
 
+#include "test_audio.h"  // after miniaudio.h and its options
+
 #include <rex/logging.h>
 
 namespace harmony::weapon_sound {
@@ -381,7 +383,7 @@ void Worker() {
   config.sampleRate = kRate;
   config.channels = 2;
   ma_engine engine{};
-  if (ma_engine_init(&config, &engine) != MA_SUCCESS) {
+  if (test_audio::InitEngine(&config, &engine, "weapons") != MA_SUCCESS) {
     REXLOG_WARN("[mod] weapon sound: could not open the audio device");
     return;
   }

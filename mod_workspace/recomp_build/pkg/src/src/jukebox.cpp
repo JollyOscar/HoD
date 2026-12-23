@@ -55,6 +55,8 @@
 #pragma warning(pop)
 #endif
 
+#include "test_audio.h"  // after miniaudio.h and its options
+
 #include <imgui.h>
 #include <toml++/toml.hpp>
 
@@ -1144,7 +1146,7 @@ void AudioWorkerMain() {
   auto ensure_engine = [&]() -> bool {
     if (eng_ready) return true;
     ma_engine_config cfg = ma_engine_config_init();
-    const ma_result res = ma_engine_init(&cfg, &eng);
+    const ma_result res = test_audio::InitEngine(&cfg, &eng, "jukebox");
     if (res != MA_SUCCESS) {
       REXLOG_ERROR("[jukebox] ma_engine_init failed (code={})", static_cast<int>(res));
       return false;
