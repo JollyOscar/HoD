@@ -34,7 +34,8 @@ extern "C" REX_FUNC(__imp__sub_82246DF0);  // enemy hit handler (generic)
 extern "C" REX_FUNC(__imp__sub_8229CEB8);  // enemy hit handler
 extern "C" REX_FUNC(__imp__sub_822BB528);  // enemy hit handler
 extern "C" REX_FUNC(__imp__sub_824F97A8);  // enemy hit handler
-extern "C" REX_FUNC(__imp__sub_8245F3C8);  // ScaleDamageByAttacker(f1 dmg, r4 attack handle)
+extern "C" REX_FUNC(__imp__sub_8245F3C8);  // ScaleDefByAttacker(f1 DEF, r4 attack handle)
+extern "C" REX_FUNC(__imp__sub_8245F478);  // ScaleDamageByAttacker(f1 damage, r4 attack handle)
 
 namespace harmony::damage_meter {
 namespace {
@@ -117,6 +118,14 @@ struct State {
   Clock::time_point last_send{};
   Clock::time_point first_boss_hit{};  // first boss HP drop by anyone
   float boss_drop_seen = 0.0f;          // boss HP lost to anyone, as this machine saw it
+  // HP an enemy lost here that nobody was credited for yet: a partner's crush hit can arrive before
+  // this machine has worked out the same hit (see RecordLocalHit).
+  struct Loose {
+    float amount = 0.0f;
+    bool boss = false;
+    Clock::time_point at{};
+  };
+  std::unordered_map<uint32_t, Loose> loose;
   // MVP card.
   bool boss_down = false;
   std::string boss_name;
@@ -136,7 +145,7 @@ State& S() {
 thread_local uint32_t t_hit_enemy = 0;
 // Set by the sub_8245F3C8 hook while that handler runs: 1 = the local player's attack, 2 = a dual crush with them.
 thread_local int t_local_attack = 0;
-thread_local float t_attack_dmg = 0.0f;  // sub_8245F3C8's result (the attack's scaled damage)
+thread_local float t_attack_dmg = 0.0f;  // sub_8245F478's result (the hit's final damage)
 // HP the hit handlers nested inside the running one took off that same enemy (so it isn't counted twice).
 thread_local float t_nested_hp = 0.0f;
 thread_local float t_nested_acc = 0.0f;
@@ -330,6 +339,7 @@ void OnStageReset(int chapter) {
     ps.stale_until = now + std::chrono::seconds(10);
   }
   s.pending.clear();
+  s.loose.clear();
   s.low_hp.clear();
   s.dirty = false;
   s.first_boss_hit = {};
@@ -361,12 +371,22 @@ void OnEnemyHp(uint32_t obj, float prev_hp, float hp, bool is_boss, float max_hp
     s.boss_drop_seen += drop;
     if (s.first_boss_hit == Clock::time_point{}) s.first_boss_hit = Clock::now();
   }
+  const auto spare = [&](float amount) {
+    if (!(amount > 0.0f) || !harmony::netplay::online::Connected()) return;
+    if (s.loose.size() > 1024) s.loose.clear();
+    auto& l = s.loose[obj];
+    const auto now = Clock::now();
+    if (now - l.at > std::chrono::seconds(1)) l.amount = 0.0f;
+    l.amount += amount;
+    l.boss = is_boss;
+    l.at = now;
+  };
   auto it = s.pending.find(obj);
-  if (it == s.pending.end()) return;
+  if (it == s.pending.end()) return spare(drop);
   PendingHit& ph = it->second;
   if (Clock::now() - ph.at > std::chrono::seconds(2)) {
     s.pending.erase(it);
-    return;
+    return spare(drop);
   }
   // Never more than this drop, never more than the local hits' own damage.
   const float share = std::min(drop, ph.amount);
@@ -375,6 +395,7 @@ void OnEnemyHp(uint32_t obj, float prev_hp, float hp, bool is_boss, float max_hp
   const bool kill = hp <= 0.0f && prev_hp > 0.0f && (ph.lethal || share >= drop - 0.5f);
   ph.amount -= share;
   if (ph.amount <= 0.01f || hp <= 0.0f) s.pending.erase(it);
+  spare(drop - share);
   if (!(share > 0.0f)) return;
   s.mine.total_damage += share;
   ++s.mine.hits;
@@ -675,10 +696,17 @@ void RecordLocalHit(uint32_t enemy, int local_attack, bool measured, float hp_dr
                 hp_drop, acc_gain, measured, acc_grew || measured || !harmony::netplay::online::Connected());
   }
   // Exception: our own handler taking HP to 0 is our lethal hit (the game skips the accumulator then).
-  if (!acc_grew && !(measured && lethal) && harmony::netplay::online::Connected()) return;
-  if (!measured) {
-    // sub_824F97A8 doesn't write HP itself: use the accumulator if it grew, else the attack's
-    // scaled damage from sub_8245F3C8. Either way the credit is capped by the HP that really goes.
+  // A dual crush belongs to the player who started it: only their game takes the HP (sub_82246DF0 skips
+  // the rest for everyone else), so the partner's game works the hit out, changes nothing, and gets the
+  // new HP a moment later. The partner's half is credited from that.
+  const bool partner = dual && !acc_grew && !(measured && lethal) && harmony::netplay::online::Connected();
+  if (!acc_grew && !(measured && lethal) && !partner && harmony::netplay::online::Connected()) return;
+  if (partner) {
+    if (!(attack_dmg > 0.0f) || attack_dmg > 1e6f) return;
+    amount = attack_dmg * 0.5f;
+  } else if (!measured) {
+    // sub_824F97A8 doesn't write HP itself: use the accumulator if it grew, else the hit's
+    // final damage from sub_8245F478. Either way the credit is capped by the HP that really goes.
     const float d = acc_grew ? acc_gain : attack_dmg;
     if (!(d > 0.0f) || d > 1e6f) return;
     amount = dual ? d * 0.5f : d;
@@ -694,12 +722,26 @@ void RecordLocalHit(uint32_t enemy, int local_attack, bool measured, float hp_dr
     static int logged = 0;
     if (logged < 40) {
       ++logged;
-      REXLOG_INFO("[test] meter local hit on {:#x}: hp drop {:.1f}, acc +{:.1f}, measured {}, dual {}", enemy,
-                  hp_drop, acc_gain, measured, dual);
+      REXLOG_INFO("[test] meter local hit on {:#x}: hp drop {:.1f}, acc +{:.1f}, measured {}, dual {}, partner {}", enemy,
+                  hp_drop, acc_gain, measured, dual, partner);
     }
   }
   auto& s = S();
   std::lock_guard lock(s.mutex);
+  if (partner && !s.boss_down) {
+    if (auto l = s.loose.find(enemy); l != s.loose.end() && Clock::now() - l->second.at < std::chrono::seconds(1)) {
+      const float early = std::min(amount, l->second.amount);
+      if (early > 0.0f) {
+        l->second.amount -= early;
+        amount -= early;
+        s.mine.total_damage += early;
+        ++s.mine.hits;
+        if (l->second.boss) s.mine.boss_damage += early;
+        s.dirty = true;
+      }
+      if (!(amount > 0.0f)) return;
+    }
+  }
   if (s.pending.size() > 1024) s.pending.clear();
   auto& ph = s.pending[enemy];
   const auto now = Clock::now();
@@ -751,7 +793,7 @@ HRMOD_ENEMY_HIT_HOOK(sub_8229CEB8, true)
 HRMOD_ENEMY_HIT_HOOK(sub_822BB528, true)
 HRMOD_ENEMY_HIT_HOOK(sub_824F97A8, false)
 
-// sub_8245F3C8(f1 = damage, r4 = attack handle) -> damage scaled by the attacker's effect 41.
+// sub_8245F3C8(f1 = the enemy's DEF, r4 = attack handle) -> that DEF scaled by the attacker's effect 41.
 // Called by the hit handlers above; records who is behind the attack on the enemy being hit.
 REX_HOOK_RAW(sub_8245F3C8) {
   const uint32_t enemy = dm::t_hit_enemy;
@@ -772,5 +814,11 @@ REX_HOOK_RAW(sub_8245F3C8) {
     }
   }
   __imp__sub_8245F3C8(ctx, base);
-  if (enemy != 0 && dm::t_local_attack != 0) dm::t_attack_dmg = static_cast<float>(ctx.f1.f64);
+}
+
+// sub_8245F478(f1 = damage, r4 = attack handle) -> the hit's final damage (the attacker's effect 43).
+// Every hit handler calls it right after the damage formula.
+REX_HOOK_RAW(sub_8245F478) {
+  __imp__sub_8245F478(ctx, base);
+  if (dm::t_hit_enemy != 0 && dm::t_local_attack != 0) dm::t_attack_dmg = static_cast<float>(ctx.f1.f64);
 }

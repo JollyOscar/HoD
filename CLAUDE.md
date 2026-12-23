@@ -138,6 +138,8 @@ PowerShell session. First full build (extract, codegen, compile; 10-30 min, ~10 
   vtable +660; deaths = Skeleton OPD rising edge; heals = slot-14 consumable count drop in `sub_8245B100`; boss time = the damage
   meter's first boss hit -> boss down) and sends it on the extras sideband (type 8) at boss down and at the stage end. The MVP card
   (`damage_meter.cpp`, type 7) shows those columns; run_stats' own card only appears for a failed stage. Display/logging only.
+  A dual crush's damage is applied only by the game of the player who started it; the partner's half is worked out from `sub_8245F478` (final
+  damage of a hit) and paid from the HP the boss then loses. Bot scenarios `sorin_stats` (dealt) and `sorin_stats_hurt` (taken) check both against real HP.
 - `testbot.{h,cpp}` — dev-only scripted test driver for `tools/bot_test.py`. Inert unless `HRMOD_TEST_SCRIPT` is set
   (then it owns pad 1 via hooks on the XInput wrappers `sub_82765818`/`sub_82765810`, ignores real input, and runs timed steps).
 - `sorin_moves.{h,cpp}` + `sorin_moves_core.h` — Sorin's skills (ID 12, inert for everyone else): hold X + release = quickdraw (release at the

@@ -181,7 +181,8 @@ State& S() {
 std::atomic<bool> g_active{false};
 std::atomic<uint32_t> g_local_player{0};
 
-bool IsGuestPtr(uint32_t a) { return a >= 0x40000000u && a < 0xF0000000u; }
+// Sorin's method table is the mod's own copy and lies low in guest memory (seen at 0x3011E010).
+bool IsGuestPtr(uint32_t a) { return a >= 0x10000u && a < 0xF0000000u; }
 
 uint32_t LoadU32(uint32_t addr) {
   auto* mem = REX_KERNEL_MEMORY();
