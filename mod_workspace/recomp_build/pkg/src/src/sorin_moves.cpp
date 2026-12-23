@@ -38,6 +38,7 @@
 #include "sorin_moves_fx.h"
 #include "stage_flow.h"
 #include "testbot.h"
+#include "sorin_sound.h"
 #include "weapon_sound.h"
 
 extern "C" REX_FUNC(__imp__sub_82449C30);  // UpdateSprite(player)
@@ -176,6 +177,7 @@ struct Local {
   float up_time = 0;  // how long Up is held with no skill used
   bool state_was_live = false;
   int dir = 1, sword = 0;
+  uint32_t weapon = 0;
   std::vector<std::pair<Rect, bool>> live;      // the boxes of this frame, true = a strong cut
   std::unordered_map<uint32_t, float> sparked;  // enemy -> seconds until it may spark again
 };
@@ -347,7 +349,14 @@ void StepPose(uint32_t player, uint32_t dll, float dt) {
   } else {
     const Stance body = StanceOf(static_cast<int>(SlotOf(player)->game_anim));
     if ((p->id == 110 || p->id == 132) && body != Stance::kStand) p->Stop();  // he moves on before the sheathe is over
+    const Pose was = *p;
     p->Step(dt, state == kStateIdle || body == Stance::kStand, ForSteps(player, p->id, [](int, int, uint32_t) {}));
+    const auto begins = [&](int anim, float tick) {  // the guard clicks 20 ticks into the sound
+      return p->id == anim && p->t >= tick && (was.id != anim || was.t < tick);
+    };
+    if (begins(110, 0.0f) || begins(132, 8.0f)) {
+      harmony::sorin_sound::Play(harmony::weapon_sound::kSorinSheathe, player, F32(player + kFeetOff), F32(player + kFeetOff + 4u));
+    }
   }
   if (p->id == 0) *At(player + kAnimStartedOff) = 0;  // the game's animation starts from its top
 }
@@ -396,6 +405,7 @@ void PlayPerfect(PPCContext& ctx, uint8_t* base, uint32_t player, float x, float
   if (own) harmony::weapon_sound::PlayAt(harmony::weapon_sound::kSorinPerfect, player, x, y);
   else PlayAt(ctx, base, kSeHeavy, x, y);
   if (harmony::testbot::Active()) REXLOG_INFO("[test] sorin perfect sound: {}", own ? "his own" : "the game's");
+  harmony::sorin_sound::Perfect(player);
 }
 
 uint32_t FxSound(Fx kind) {
@@ -409,7 +419,22 @@ uint32_t FxSound(Fx kind) {
   }
 }
 
+// His own sound for a move, else the game's. `delay`: a blade that leaves later than the first.
+void PlayMove(PPCContext& ctx, uint8_t* base, Fx kind, uint32_t player, float x, float y, float delay) {
+  namespace ws = harmony::weapon_sound;
+  bool own = false;
+  switch (kind) {
+    case Fx::kFar: own = harmony::sorin_sound::Play(ws::kSorinFar, player, x, y); break;
+    case Fx::kDash: own = harmony::sorin_sound::Play(ws::kSorinDash, player, x, y); break;
+    case Fx::kShot: own = harmony::sorin_sound::Play(ws::kSorinShot, player, x, y, delay); break;
+    case Fx::kAwaken: own = harmony::sorin_sound::Awaken(player, x, y); break;
+    default: break;
+  }
+  if (const uint32_t se = own ? 0u : FxSound(kind)) PlayAt(ctx, base, se, x, y);
+}
+
 struct Weapon {
+  uint32_t id = 0xFFFFFFFFu;
   float atk = 1.0f;  // the game's ATK for it: STR, gear and mastery included
   uint32_t flags = kPlayerAttackFlags;
   SwordTraits traits;
@@ -436,6 +461,7 @@ Weapon ReadWeapon(PPCContext& ctx, uint8_t* base, uint32_t player) {
     sub_8246C768(ctx, base);
     elements = ctx.r3.u32;
   });
+  w.id = id;
   if (std::isfinite(power) && power > 0) w.atk = static_cast<float>(power);
   for (uint32_t i = 0; i < 12u; ++i) {
     if (elements & (1u << i)) w.flags |= U32(kElementFlags + i * 4u);
@@ -533,7 +559,8 @@ void Show(PPCContext& ctx, uint8_t* base, Fx kind, float x0, float y0, float x1,
     }
   }
   if (kind == Fx::kPerfect) PlayPerfect(ctx, base, L.player, x0, y0);
-  if (const uint32_t se = FxSound(kind)) PlayAt(ctx, base, se, (x0 + x1) * 0.5f, (y0 + y1) * 0.5f);
+  PlayMove(ctx, base, kind, L.player, (x0 + x1) * 0.5f, (y0 + y1) * 0.5f, kTune.blade_shot_gap * static_cast<float>(blade));
+  if (kind == Fx::kDraw) harmony::sorin_sound::Slash(L.player, L.weapon, static_cast<uint32_t>(L.sword), x0, y0);
   FxItem f{kind, x0, y0, x1, y1, dir};
   f.sword = L.sword;
   f.delay = kTune.blade_shot_gap * static_cast<float>(blade);
@@ -603,7 +630,7 @@ void FireBlades(PPCContext& ctx, uint8_t* base, float cx, float cy, int dir, flo
 }
 
 // His normal swings throw off the sword's sparks too; every client sees them from the animation.
-void WatchSwing(uint32_t player, int dir, int sword) {
+void WatchSwing(uint32_t player, int dir, const Weapon& weapon) {
   PoseSlot* p = SlotOf(player);
   if (!p) return;
   const bool on = p->pose.id == 0 && p->game_anim >= kSwingFirst && p->game_anim <= kSwingLast &&
@@ -614,8 +641,9 @@ void WatchSwing(uint32_t player, int dir, int sword) {
     f.x0 = F32(player + kFeetOff);
     f.y0 = F32(player + kFeetOff + 4u) - (p->game_anim == kSwingLast ? 18.0f : 31.0f);
     f.dir = dir;
-    f.sword = sword;
+    f.sword = weapon.sword;
     f.other = player != L.player;
+    harmony::sorin_sound::Slash(player, weapon.id, static_cast<uint32_t>(weapon.sword), f.x0, f.y0);
     AddFx(f, &Shared::n_swings);
   }
   p->swinging = on;
@@ -697,8 +725,9 @@ void PlayRemoteSounds(PPCContext& ctx, uint8_t* base) {
       if (who) PlayPose(who, f.pose);
     }
     if (f.kind == Fx::kPerfect) PlayPerfect(ctx, base, who ? who : 1u, f.x0, f.y0);
-    if (const uint32_t se = FxSound(f.kind)) {
-      PlayAt(ctx, base, se, (f.x0 + f.x1) * 0.5f, (f.y0 + f.y1) * 0.5f);
+    PlayMove(ctx, base, f.kind, who ? who : 1u, (f.x0 + f.x1) * 0.5f, (f.y0 + f.y1) * 0.5f, f.delay);
+    if (f.kind == Fx::kDraw && who) {
+      harmony::sorin_sound::Slash(who, ReadWeapon(ctx, base, who).id, static_cast<uint32_t>(f.sword), f.x0, f.y0);
     }
   }
 }
@@ -802,6 +831,8 @@ static void TracePose(uint8_t* base, uint32_t player) {
 void AfterPlayerStep(PPCContext& ctx, uint8_t* base, uint32_t player, uint32_t dll, bool is_local,
                      float dt) {
   if (!player || !dll || !REX_KERNEL_MEMORY()) return;
+  harmony::sorin_sound::OnPlayer(player, IsSorin(player), is_local, harmony::party_scale::SlotOf(base, player),
+                                 F32(player + kCentreOff), F32(player + kCentreOff + 4u), dt);
   if (!IsSorin(player)) {
     if (is_local) {
       g_local_sorin.store(false, std::memory_order_relaxed);
@@ -818,7 +849,10 @@ void AfterPlayerStep(PPCContext& ctx, uint8_t* base, uint32_t player, uint32_t d
   if (!is_local) {
     if (std::isfinite(dt) && dt > 0.0f && dt < 0.25f) StepPose(player, dll, dt);
     PoseFriend(base, player, dll);
-    WatchSwing(player, dir, ReadWeapon(ctx, base, player).sword);
+    harmony::sorin_sound::OnLasting(player, false,
+                                    {FriendState(base, player, &RemoteState::blades), FriendAwake(base, player),
+                                     FriendState(base, player, &RemoteState::taunt)}, cx, cy, dt);
+    WatchSwing(player, dir, ReadWeapon(ctx, base, player));
     std::lock_guard lock(S().mutex);
     if (S().remote_bodies.size() > 16) S().remote_bodies.clear();
     S().remote_bodies[player] = {ImVec2(cx, cy), Clock::now()};
@@ -868,7 +902,8 @@ void AfterPlayerStep(PPCContext& ctx, uint8_t* base, uint32_t player, uint32_t d
   const Weapon w = ReadWeapon(ctx, base, player);
   L.dir = dir;
   L.sword = w.sword;
-  WatchSwing(player, dir, w.sword);
+  L.weapon = w.id;
+  WatchSwing(player, dir, w);
   std::erase_if(L.sparked, [&](auto& kv) { return (kv.second -= dt) <= 0.0f; });
   const auto spend = [&](float cost) {
     if (PlayerMp(ctx, base, dll) < cost) {
@@ -883,7 +918,7 @@ void AfterPlayerStep(PPCContext& ctx, uint8_t* base, uint32_t player, uint32_t d
   const DrawResult d =
       L.draw.Step(L.attack_pressed && can_act, L.attack_held, dt, w.traits, L.focus.awake);
   if (d == DrawResult::kReady) {
-    PlayAt(ctx, base, kSeReady, cx, cy);
+    if (!harmony::sorin_sound::Play(harmony::weapon_sound::kSorinReady, player, cx, cy)) PlayAt(ctx, base, kSeReady, cx, cy);
     if (grounded && !crouching && rests) PlayPose(player, 106);  // the hilt flashes
   } else if (d != DrawResult::kNone && can_act) {
     const bool perfect = d == DrawResult::kPerfect;
@@ -941,7 +976,7 @@ void AfterPlayerStep(PPCContext& ctx, uint8_t* base, uint32_t player, uint32_t d
         L.blade_age = 0.0f;
         L.blade_id = NewAttackId();
         L.next_id += kBlades;
-        PlayAt(ctx, base, kSeBlades, cx, cy);
+        if (!harmony::sorin_sound::Play(harmony::weapon_sound::kSorinBlades, player, cx, cy)) PlayAt(ctx, base, kSeBlades, cx, cy);
         PlayPose(player, 119);
         Count(&Shared::n_blades);
       }
@@ -1055,6 +1090,8 @@ void AfterPlayerStep(PPCContext& ctx, uint8_t* base, uint32_t player, uint32_t d
       }
     }
   }
+
+  harmony::sorin_sound::OnLasting(player, true, {L.blades, L.focus.awake, taunt}, cx, cy, dt);
 
   // Friends see the lasting effects (blades, aura, taunt) from a small state packet, 10 times a second.
   const bool live = L.blades || L.focus.awake || taunt;
