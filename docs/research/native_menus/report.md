@@ -2,8 +2,9 @@
 
 > **Status.** Researched 2026-12-23 against `main` at `14fa5e9` (v3.2.5), before anything was built. Test builds made the same day answer step 0:
 > "Legend" and "Hard+" fit on chapter select in the game's own font without flicker, and the list (`sub_82415AF8`) is built once each time the screen opens.
-> The four-way switch and the Boss Rush and Endless rows then passed bot tests in those builds. That code is not in `main` yet: check the open PRs before starting on it.
-> One correction: `SaveManager +4040` did not work as the mod's Survival check in those tests, so don't rely on it.
+> **Built and merged in [PR 119](https://github.com/JollyOscar/HoD/pull/119):** the four-way switch, the right tier names, the Boss Rush and Endless rows, and separate Hard+ and Legend records.
+> The code is in `menu_tiers`, `menu_modes` and `tier_records` (`.cpp`, `.h`, `_core.h`); trust it over this plan. Not in that PR: the randomizer button, the Create a Team row and the main menu shortcut.
+> One correction: the game sets `SaveManager +4040` only in solo, so it does not detect an online Survival match.
 >
 > Background notes: [chapter select, difficulty and lobbies](chapter_difficulty_lobby_screens.md), [main menu, text and input](main_menu_internals.md),
 > [the mod's modes and hooks](mod_side_modes_and_hooks.md), [other projects and the menu flow](precedents_and_game_menu_flow.md).
