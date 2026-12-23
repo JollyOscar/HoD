@@ -59,6 +59,7 @@ set(HARMONYRECOMP_SOURCES
     src/ui_layout.cpp
     src/testbot.cpp
     src/sorin_moves.cpp
+    src/sorin_crush.cpp
     third_party/stb_vorbis.c
     src/netplay/gamesock.cpp
     src/netplay/hooks.cpp

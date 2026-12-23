@@ -1865,6 +1865,125 @@ def dual_crush_check(logs: dict[str, str], args: argparse.Namespace) -> list[tup
     return results
 
 
+def sorin_crush_steps(i: int, role: str, args: argparse.Namespace) -> list[dict]:
+    """Sorin's own dual crush: --sorin host (with Alucard), all (two Sorins). The first two bots stand next to the
+    boss and press RT three times; a third one (--bots 3) stays away and only watches."""
+    ch, tier = args.chapter, CRUSH_TIER[args.difficulty]
+    steps = into_room(role, args.bots or 2)
+    pick = args.sorin == "all" or (role == "host" and args.sorin == "host")
+    steps[len(BOOT):len(BOOT)] = [{"do": "roster", "select": 12 if pick else 2}, {"do": "wait", "ms": 1500}]
+    if role == "host":
+        if tier >= 1:
+            steps += [{"do": "tier", "tier": tier - 1}, {"do": "wait", "ms": 4000}]
+        steps += [{"do": "launch", "chapter": ch, "hard": tier >= 1}]
+    steps += [{"do": "wait_for", "state": "chapter", "n": ch, "timeout_ms": 360000},
+              {"do": "wait_for", "state": "player", "timeout_ms": 120000},
+              {"do": "track_enemy", "name": BOSS_CODE[ch]},
+              {"do": "wait", "ms": 4000},
+              {"do": "sync", "name": "in", "timeout_ms": 120000},
+              {"do": "warp_boss", "chapter": ch},
+              {"do": "wait", "ms": 3000},
+              {"do": "fight_boss", "timeout_ms": args.fight_ms},
+              {"do": "boss_bar", "label": "before"},
+              {"do": "press", "button": "RS", "gap_ms": 1500}]  # camera zoom, for screenshots
+    # A hit stops the wind-up: without God Mode they stand out of the boss's reach and try more often.
+    hurt = args.scenario == "sorin_crush_hurt"
+    back = 140 if hurt else 0
+    for k in range(6 if hurt else 3):
+        steps += [{"do": "sync", "name": f"crush{k}", "timeout_ms": 120000}]
+        if i < 2:
+            steps += [{"do": "warp_enemy", "dx": (-60 if role == "host" else -48) - back, "dy": -8},
+                      {"do": "wait", "ms": 3500 if role == "host" else 2500},
+                      {"do": "press", "button": "RT", "ms": 150, "gap_ms": 100},
+                      {"do": "wait", "ms": 9000 if role == "host" else 10000}]  # the crush is over, also in slow copies
+        else:
+            steps += [{"do": "wait", "ms": 12700}]
+        steps += [{"do": "boss_bar", "label": f"crush{k}"}]
+    return steps + [{"do": "sync", "name": "end", "timeout_ms": 120000}, {"do": "state"}]
+
+
+SORIN_CRUSH = re.compile(r"\[test\] sorin crush \S+: characters (\d+) \+ (\d+), power ([\d.]+), .*?cut ([\d.]+), "
+                         r"break ([\d.]+), local in it (true|false)")
+SORIN_CRUSH_END = re.compile(r"\[test\] sorin crush \S+ over: boxes ([\d ]+), HP ([\d.]+) -> ([\d.]+), picture (\w+)")
+
+
+def sorin_crush_solo_steps(i: int, role: str, args: argparse.Namespace) -> list[dict]:
+    """One player: the screen shatter at each setting, in Ch1's first room (no partner, so no hits)."""
+    steps = list(BOOT) + [{"do": "roster", "select": 12}, {"do": "wait", "ms": 1500},
+                          {"do": "press_until", "button": "A", "state": "solo_prep", "every_ms": 2500, "timeout_ms": 60000},
+                          {"do": "wait", "ms": 2500}, {"do": "launch", "chapter": 1, "hard": False},
+                          {"do": "wait_for", "state": "chapter", "n": 1, "timeout_ms": 120000},
+                          {"do": "wait_for", "state": "player", "timeout_ms": 60000}, {"do": "wait", "ms": 5000}]
+    for look in (0, 0, 1, 2, 0):
+        steps += [{"do": "sorin_crush", "look": look}, {"do": "wait", "ms": 1500}]
+    return steps + [{"do": "state"}]
+
+
+SORIN_SHOW = re.compile(r"\[test\] sorin_crush (during|after): effect (\d) picture (\w+) camera shake ([\d.]+) px "
+                        r"enemies x([\d.]+) shield (\w+)")
+
+
+def sorin_crush_solo_check(logs: dict[str, str], args: argparse.Namespace) -> list[tuple[bool, str]]:
+    out = []
+    for name, text in logs.items():
+        seen = SORIN_SHOW.findall(text)
+        out.append((len(seen) == 10, f"{name}: {len(seen)} of 10 looks at the effect"))
+        for when, look, picture, shake, clock, shield in seen:
+            if when == "after":
+                out.append((clock == "1.00" and shield == "off", f"{name}: effect {look}: enemies and damage back to normal"))
+                continue
+            out.append(((picture == "still") == (look == "0"), f"{name}: effect {look}: picture {picture}"))
+            out.append(((float(shake) > 2.0) == (look != "2"), f"{name}: effect {look}: camera moved {shake} px"))
+            out.append((clock == "0.02" and shield == "on", f"{name}: effect {look}: enemies x{clock}, shield {shield}"))
+    return out
+
+
+def sorin_crush_check(logs: dict[str, str], args: argparse.Namespace) -> list[tuple[bool, str]]:
+    out = []
+    for n, (name, text) in enumerate(logs.items()):
+        began = SORIN_CRUSH.findall(text)
+        ends = SORIN_CRUSH_END.findall(text)
+        out.append((bool(began), f"{name}: {len(began)} crushes with Sorin seen {began[:1]}"))
+        out.append((bool(ends) and all("0" not in e[0].split() for e in ends),
+                    f"{name}: every cut and the break had a hit box {[e[0] for e in ends]}"))
+        if n < 2:
+            out.append((any(b[5] == "true" for b in began), f"{name}: is one of the pair"))
+            out.append((bool(ends) and all(float(e[2]) >= float(e[1]) for e in ends),
+                        f"{name}: lost no HP during it {[e[1:3] for e in ends]}"))
+        else:
+            out.append((all(b[5] == "false" for b in began), f"{name}: only watches"))
+        out.append((any(e[3] == "still" for e in ends), f"{name}: the game's own picture broke"))
+        for m in re.findall(r"\[test\] sorin crush breaks: .*", text):
+            out.append(("enemies x0.02 shield on" in m, f"{name}: {m[7:]}"))
+        for m in re.findall(r"\[test\] boss_bar.*", text):
+            out.append((True, f"{name}: info: {m}"))
+    hp = {}  # label -> boss HP on each bot, read seconds after the crush
+    for text in logs.values():
+        for label, left, most in re.findall(r"\[test\] boss_bar (\w+): .*? hp=(\d+) max=(\d+)", text):
+            hp.setdefault(label, []).append((int(left), int(most)))
+    for label, seen in hp.items():
+        left = [h for h, _ in seen]
+        out.append((len(seen) == len(logs) and max(left) - min(left) <= 0.02 * max(1, *(m for _, m in seen)),
+                    f"boss HP the same on every bot after {label}: {left}"))
+    # Slow copies sometimes miss the first press, so any of the three counts.
+    after = [h for label, seen in hp.items() if label != "before" for h, _ in seen]
+    out.append((bool(after) and min(after) < max(h for h, _ in hp.get("before", [(0, 0)])), "the crush hurt the boss"))
+    counts = [len(SORIN_CRUSH.findall(text)) for text in logs.values()]
+    out.append((len(set(counts)) == 1, f"every bot saw the same number of crushes: {counts}"))
+    for name, text in logs.items():
+        last, crushed = None, False
+        for m in re.finditer(r"\[test\] (?:sorin crush \S+: characters|boss_bar (\w+): .*? hp=(\d+) max=(\d+))", text):
+            if not m[1]:
+                crushed = True
+                continue
+            left, most = int(m[2]), int(m[3])
+            # The Ch1 boss stops at exactly half its HP while it falls to the next floor.
+            if crushed and last is not None and last * 2 != most:
+                out.append((left < last, f"{name}: the boss lost HP by {m[1]}: {last} -> {left}"))
+            last, crushed = left, False
+    return out
+
+
 def warp_spots_steps(i: int, role: str, args: argparse.Namespace) -> list[dict]:
     """For each chapter in --chapters, the host starts it, then boss-warps the party inside the
     arena and to the spot outside the door (the F3 / Boss Rush warp; guests get it as the host's
@@ -4270,6 +4389,21 @@ SCENARIOS = {
                       "the boss has on the reference difficulty",
         2, dual_crush_steps, dual_crush_check,
         mod_settings={"god_mode": True, "infinite_mana": True, "selected_tier": 0, "free_play_unlock_all": True},
+        extras_settings={"boss_hp_bar": True}),
+    "sorin_crush": Scenario(
+        "sorin_crush", "Sorin's own dual crush (--sorin host: with Alucard, all: two Sorins; --bots 3: the third only "
+                       "watches): hit boxes of all nine beats, and every player's picture breaks",
+        2, sorin_crush_steps, sorin_crush_check,
+        mod_settings={"god_mode": True, "infinite_mana": True, "selected_tier": 0, "free_play_unlock_all": True},
+        extras_settings={"boss_hp_bar": True}),
+    "sorin_crush_solo": Scenario(
+        "sorin_crush_solo", "one player: the screen shatter at Full, Light and Off (still picture, shake, enemies' clock, shield)",
+        1, sorin_crush_solo_steps, sorin_crush_solo_check,
+        mod_settings={"god_mode": False, "infinite_mana": True, "selected_tier": 0, "free_play_unlock_all": True}),
+    "sorin_crush_hurt": Scenario(
+        "sorin_crush_hurt", "the same without God Mode: the pair can't be hurt during it",
+        2, sorin_crush_steps, sorin_crush_check,
+        mod_settings={"god_mode": False, "infinite_mana": True, "selected_tier": 0, "free_play_unlock_all": True},
         extras_settings={"boss_hp_bar": True}),
     "jukebox_sync": Scenario(
         "jukebox_sync", "mini music player + Lobby Sync in the lobby: the host plays its own songs, the "

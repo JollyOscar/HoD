@@ -336,7 +336,10 @@ def build_mod(cfg: dict) -> dict:
     # 6b3. Sorin's perfect draw (src/weapon_sound.cpp), our own too: tools/gen_sorin_perfect.py.
     shutil.copyfile(Path(__file__).resolve().parent / "mod_assets" / "sorin_perfect.wav", GAME_BASE / "hrmod" / "sorin_perfect.wav")
 
-    # 6b4. The ghost of Sorin's taunt (src/sorin_moves.cpp), our own drawings: tools/build_sorin_ghost.py.
+    # 6b4. The cuts and the breaking glass of Sorin's dual crush (src/sorin_crush.cpp), our own: tools/gen_sorin_crush.py.
+    for name in ("sorin_crush_cuts.wav", "sorin_shatter.wav"):
+        shutil.copyfile(Path(__file__).resolve().parent / "mod_assets" / name, GAME_BASE / "hrmod" / name)
+    # 6b5. The ghost of Sorin's taunt (src/sorin_moves.cpp), our own drawings: tools/build_sorin_ghost.py.
     shutil.copyfile(Path(__file__).resolve().parent / "mod_assets" / "sorin_ghost.bin", GAME_BASE / "hrmod" / "sorin_ghost.bin")
 
     # 6c. The Yamato's special attack sound (src/weapon_sound.cpp): third-party audio too, same rules.

@@ -47,6 +47,7 @@
 #include "graphics_menu.h"
 #include "jukebox.h"
 #include "map_ping.h"
+#include "sorin_crush.h"
 #include "mod_extras.h"
 #include "run_stats.h"
 #include "mod_tiers.h"
@@ -162,6 +163,10 @@ class HarmonyrecompApp : public rex::ReXApp {
 
   // Runtime and kernel exist now; start the LAN lobby service if netplay is on.
   void OnPostSetup() override {
+    // Not in OnCreateDialogs: there is no runtime yet when the dialogs are made.
+    if (auto* gpu = static_cast<rex::graphics::GraphicsSystem*>(runtime() ? runtime()->graphics_system() : nullptr)) {
+      harmony::sorin_crush::InitUi(immediate_drawer(), gpu->presenter());
+    }
     harmony::InstallGameFixes(runtime());
     harmony::InstallControllerRemap(runtime());
     harmony::mod_tiers::LogStatus();
@@ -325,6 +330,7 @@ class HarmonyrecompApp : public rex::ReXApp {
     fps_counter_.reset();
     tier_hud_.reset();
     game_dialog_nav_.reset();
+    harmony::sorin_crush::Shutdown();
     harmony::run_stats::Shutdown();
     harmony::level_up::Shutdown();
     harmony::card_sound::Shutdown();

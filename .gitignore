@@ -23,6 +23,8 @@
 !/mod_workspace/mod_assets/card_pickup_*.wav
 !/mod_workspace/mod_assets/six_star_drop.wav
 !/mod_workspace/mod_assets/sorin_perfect.wav
+!/mod_workspace/mod_assets/sorin_shatter.wav
+!/mod_workspace/mod_assets/sorin_crush_cuts.wav
 __pycache__/
 *.pyc
 
