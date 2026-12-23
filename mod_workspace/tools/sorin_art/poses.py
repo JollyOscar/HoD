@@ -100,8 +100,8 @@ put((98, 254), P("air", 2))
 play((99, 100), "air", 4, 5)
 seq((101, 102), [(0, P("air", 7)), (1, P("jump", 5))])
 play((103, 104, 105, 106), "run", 4, 5)                          # glide
-seq(range(109, 116), [(0, P("hurt", 5)), (0.3, P("hurt", 7)), (1, P("hurt", 7))])      # slide, feet first
-seq((116, 117, 118, 119, 120), [(0, P("jump", 6)), (0.4, P("hurt", 5)), (1, P("hurt", 5))])  # dive kick
+play(range(109, 116), "m22", 0, 6)                               # slide, feet first
+play((116, 117, 118, 119, 120), "m23", 0, 4)                     # the same slide down a slope
 play((125, 126, 127, 216), "slash", 3, 6)
 
 
@@ -133,8 +133,8 @@ play((189, 190, 191, 192, 193), "hurt", 5, 8)
 for i, f in enumerate(range(194, 203)):                          # crouching spin
     BASE[f] = P("crcut", 4 + i % 5)
 put(range(204, 209), P("jump", 8, roll=180.0))                   # head-down plunge out of the roll
-put((219, 221), P("jump", 9))
-BASE[220] = P("hurt", 5)
+play((219, 221), "m40", 0, 1)                                    # dive kick straight down
+BASE[220] = P("m39", 0)                                          # and down ahead
 put((222, 223), P("air", 5))
 BASE[225] = P("ready", 4)
 
@@ -550,6 +550,9 @@ MORE: list[tuple[str, bool, list]] = [
 ]
 
 
+# off the target after a dive kick: a back flip (the base character has no animation of its own for that)
+MORE.append(("dive_bounce", False, []))
+
 # awakened: a pale rim around his body, part of what friends see (the flame behind him is drawn by the game code)
 RIM = {121: lambda t: [aura(t * 0.8, min(1.4, (t - 4) * 0.12))] if t >= 6 else [],
        122: lambda t: [aura(t / 3 * 1.3)],
@@ -582,7 +585,9 @@ def finished(number: int) -> list:
 FIRST = 104                                                      # his own animations follow the base ones
 MOVES = [(name, loops, finished(FIRST + i)) for i, (name, loops, _) in enumerate(MOVES)]
 MORE = [(name, loops, finished(FIRST + len(MOVES) + 5 + i)) for i, (name, loops, _) in enumerate(MORE)]
-KATANA = {62: finished(62), 63: finished(63), 64: finished(64),
+KATANA = {**{n: finished(n) for n in (62, 63, 64,                # plain swing: standing, in the air, crouching
+                                      22, 23,                    # slide, on the flat and down a slope
+                                      39, 40, 13, 36)},          # dive kick ahead and straight down, hard landing, landing with a low spin
           9: [(P("jump", i), n, None) for i, n in ((4, 3), (5, 4), (6, 5), (7, 4), (8, 7), (9, 8))]
              + [(P("jump", i), 5, None) for _ in range(7) for i in (10, 11, 10, 9)],   # falling: the coat beats in the wind
           25: [(P("m124", 0), 33, None)]}                       # Up held: the game's taunt, until the code starts 124
