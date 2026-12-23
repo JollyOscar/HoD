@@ -36,6 +36,7 @@
 #include "netplay/online.h"
 #include "netplay/sessions.h"
 #include "stage_flow.h"
+#include "testbot.h"
 
 // Draws a player and all they hold (r3 = player)
 extern "C" REX_FUNC(__imp__sub_824476B8);
@@ -499,7 +500,7 @@ void Draw(ImGuiIO& io) {
       const float reach = px * static_cast<float>(kW);
       if (left < -reach || left > io.DisplaySize.x + reach || top < -reach || top > io.DisplaySize.y + reach) continue;
       const int strips = Paint(dl, worn, b.shape, &g_players[slot].work, left, top, px);
-      if (g_testing) {
+      if (harmony::testbot::Active()) {
         char buf[128];
         std::snprintf(buf, sizeof(buf), "%splace %u%s aura %d strips %d at (%.0f, %.0f) height %.0f", g_last_draw.empty() ? "" : "; ", slot,
                       b.local ? " own" : "", worn.id, strips, left, top, b.shape.height);

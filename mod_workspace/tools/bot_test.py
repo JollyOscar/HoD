@@ -2815,6 +2815,66 @@ def aura_check(logs: dict[str, str], args: argparse.Namespace) -> list[tuple[boo
                   want(guest, "host_dead", 17, None)]
 
 
+LAST_CARD = 46  # Gergoth's, the boss of Ch1
+
+
+def aura_unlock_prepare(bot: Bot, args: argparse.Namespace) -> None:
+    """The host owns all 92 cards, the guest all but Gergoth's, and both chose an aura. Only in the bots' own copies."""
+    text = (WORKSPACE / "recomp_build/pkg/src/src/cards_core.h").read_text(encoding="utf-8")
+    ids = [int(m) for m in re.findall(r"^    \{(\d+), Kind::", text, re.M)]
+    if len(ids) != 92 or LAST_CARD not in ids:
+        raise SystemExit(f"[ERROR] {len(ids)} cards read from cards_core.h; want 92 with {LAST_CARD}")
+    if bot.role != "host":
+        ids.remove(LAST_CARD)
+    ud = must_be_bot_path(bot.user_data)
+    (ud / "mod_cards.toml").write_text(f"owned = [{', '.join(map(str, ids))}]\n", encoding="utf-8")
+    aura, colour = (17, "20E060") if bot.role == "host" else (2, "E02020")
+    (ud / "mod_aura.toml").write_text(f'enabled = true\nshow_teammates = true\naura = {aura}\n\n[colours]\n{aura} = ["{colour}"]\n',
+                                      encoding="utf-8")
+
+
+def aura_unlock_live() -> bool:
+    """A local test build with every card dropping (HRMOD_TEST_CARD_RATE): the guest can win its last card."""
+    return "HRMOD_TEST_CARD_RATE" in os.environ
+
+
+def aura_unlock_steps(i: int, role: str, args: argparse.Namespace) -> list[dict]:
+    """Ch1 Legend with the cards from aura_unlock_prepare: the host wears its aura, the guest, one card short, wears none. With
+    aura_unlock_live they then beat Gergoth (lock, fall and finish as in results_card) and the guest gets its aura."""
+    steps = into_room(role, args.bots)
+    if role == "host":
+        steps += [{"do": "tier", "tier": 2}, {"do": "wait", "ms": 4000}, {"do": "launch", "chapter": 1, "hard": True}]
+    steps += [{"do": "wait_for", "state": "in_stage", "timeout_ms": 180000},
+              {"do": "wait_for", "state": "player", "timeout_ms": 60000},
+              {"do": "wait", "ms": 6000}, {"do": "sync", "name": "start", "timeout_ms": 120000},
+              {"do": "aura", "label": "start"}, {"do": "wait", "ms": 2000}]
+    if aura_unlock_live():
+        steps += [{"do": "track_enemy", "name": BOSS_CODE[1]}, {"do": "sync", "name": "to_boss"},
+                  {"do": "warp_boss", "chapter": 1}, {"do": "wait", "ms": 4000},
+                  {"do": "fight_boss", "timeout_ms": 60000}, {"do": "sync", "name": "fight", "timeout_ms": 120000},
+                  {"do": "boss_hp_set", "frac": 0.52},
+                  {"do": "fight_boss", "until": "below", "frac": 0.5, "timeout_ms": 120000},
+                  {"do": "fight_boss", "until": "landed", "min_y": 1700, "timeout_ms": 240000},
+                  {"do": "wait", "ms": 5000}, {"do": "aura", "label": "before"}, {"do": "boss_hp_set", "hp": 100},
+                  {"do": "fight_boss", "until": "dead", "timeout_ms": 420000}, {"do": "wait", "ms": 4000},
+                  {"do": "aura", "label": "won"}]
+    return steps + [{"do": "sync", "name": "end", "timeout_ms": 120000}]
+
+
+def aura_unlock_check(logs: dict[str, str], args: argparse.Namespace) -> list[tuple[bool, str]]:
+    host, guest = list(logs)[:2]
+    want = {(host, "start"): {"own": 17}, (guest, "start"): {"mate": 17}}
+    if aura_unlock_live():
+        want |= {(host, "before"): {"own": 17}, (guest, "before"): {"mate": 17},
+                 (host, "won"): {"own": 17, "mate": 2}, (guest, "won"): {"own": 2, "mate": 17}}
+    out = []
+    for (name, label), auras in want.items():
+        seen = {m[1]: m[2] for m in AURA_LOG.finditer(logs[name])}
+        got = {("own" if m[1] else "mate"): int(m[2]) for m in AURA_RX.findall(seen.get(label, ""))}
+        out.append((label in seen and got == auras, f"{name}: {label}: draws {got}; want {auras}"))
+    return out
+
+
 TEAMMATES_LOG = re.compile(r"\[test\] teammates (\w+): (.*)")
 MATE_RX = re.compile(r"(\S+) (-?\d+) (-?\d+) ch(\d+) dist (\d+)((?: \w+)*)")
 STATE_POS = re.compile(r"\[test\] state: .*? pos=\((-?\d+),(-?\d+)\)")
@@ -4974,6 +5034,11 @@ SCENARIOS = {
         "each draws, nothing in the lobby, the teammates switch, taking it off and dying in one",
         2, aura_steps, aura_check, timeout_s=600,
         mod_settings={"god_mode": False, "selected_tier": 0, "free_play_unlock_all": True}),
+    "aura_unlock": Scenario(
+        "aura_unlock", "Card auras without test cheats: the host's copy owns all 92 cards and wears its aura, the guest's is one "
+        "short and wears none; in a test build with HRMOD_TEST_CARD_RATE=1 the guest then wins Gergoth's card and gets its aura",
+        2, aura_unlock_steps, aura_unlock_check, timeout_s=1500, prepare=aura_unlock_prepare,
+        mod_settings={"god_mode": True, "selected_tier": 2, "free_play_unlock_all": True}),
     "teammates": Scenario(
         "teammates", "v3.2: 2 bots in Ch1, the guest warps far away; checks each bot's teammate "
                      "locator (distance vs the real gap, arrow only when far, DOWN for the guest's "
