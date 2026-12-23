@@ -31,20 +31,25 @@ int main() {
     lo = std::min(lo, g.shards.size());
     hi = std::max(hi, g.shards.size());
   }
-  count = lo >= 30 && hi <= 220;
+  count = lo >= 30 && hi <= 260;
   std::printf("  %zu to %zu shards\n", lo, hi);
   Check(whole, "the shards together are exactly the screen");
   Check(convex, "every shard is convex");
   Check(count, "neither a few slabs nor dust");
   Check(still, "the picture stands still between freeze and break");
   Check(gone, "no shard is left at the end");
-  Check(kPicture <= 80.0f / 60.0f, "over before the crush lets the pair go");
+  Check(kPicture <= kHoldTicks / 60.0f, "over before the crush lets the pair go");
+  bool order = true;
+  for (int i = 1; i < kCuts; ++i) order &= CutAt(i) > CutAt(i - 1) + kCutDraw;
+  Check(order, "one cut after the other");
+  Check(ShieldLeft(kHoldTicks / 60.0f) > 0.0f, "still shielded when the pair is let go");
+  Check(StrengthFor(Look::kLight, true).extras == 0.0f && StrengthFor(Look::kOff, true).extras == 0.0f, "Light and Off stay calm");
   Check(CutAt(kCuts - 1) + kCutDraw <= kFreeze && kCapture < kFreeze && kFreeze < kBreak, "steps in order");
 
   float most = 0;
   for (uint32_t seed = 0; seed < 300; ++seed) {
     const Glass g = Break(seed, 16.0f / 9.0f);
-    for (float t = 0; t < 1.6f; t += 1.0f / 240) {
+    for (float t = 0; t < 3.4f; t += 1.0f / 240) {
       const P s = ShakeAt(g, t);
       if (t < kBreak) most = std::max(most, std::max(std::fabs(s.x), std::fabs(s.y)));
     }

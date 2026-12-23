@@ -1895,9 +1895,9 @@ def sorin_crush_steps(i: int, role: str, args: argparse.Namespace) -> list[dict]
             steps += [{"do": "warp_enemy", "dx": (-60 if role == "host" else -48) - back, "dy": -8},
                       {"do": "wait", "ms": 3500 if role == "host" else 2500},
                       {"do": "press", "button": "RT", "ms": 150, "gap_ms": 100},
-                      {"do": "wait", "ms": 9000 if role == "host" else 10000}]  # the crush is over, also in slow copies
+                      {"do": "wait", "ms": 16000 if role == "host" else 17000}]  # the crush is over, also in slow copies
         else:
-            steps += [{"do": "wait", "ms": 12700}]
+            steps += [{"do": "wait", "ms": 19700}]
         steps += [{"do": "boss_bar", "label": f"crush{k}"}]
     return steps + [{"do": "sync", "name": "end", "timeout_ms": 120000}, {"do": "state"}]
 
@@ -4392,7 +4392,7 @@ SCENARIOS = {
         extras_settings={"boss_hp_bar": True}),
     "sorin_crush": Scenario(
         "sorin_crush", "Sorin's own dual crush (--sorin host: with Alucard, all: two Sorins; --bots 3: the third only "
-                       "watches): hit boxes of all nine beats, and every player's picture breaks",
+                       "watches): hit boxes of every beat, and every player's picture breaks",
         2, sorin_crush_steps, sorin_crush_check,
         mod_settings={"god_mode": True, "infinite_mana": True, "selected_tier": 0, "free_play_unlock_all": True},
         extras_settings={"boss_hp_bar": True}),

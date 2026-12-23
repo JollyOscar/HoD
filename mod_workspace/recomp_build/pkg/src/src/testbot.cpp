@@ -550,9 +550,9 @@ bool RunStep(size_t index, const Step& step) {
     // The screen shatter without a partner. look: 0 full, 1 light, 2 off.
     harmony::sorin_crush::SetScreenEffect(static_cast<int>(ArgNum(a, "look", 0.0)));
     harmony::sorin_crush::TestShow();
-    if (!SleepMs(800)) return false;
+    if (!SleepMs(2350)) return false;
     TEST_LOG("sorin_crush during: {}", harmony::sorin_crush::DescribeForTest());
-    if (!SleepMs(1500)) return false;
+    if (!SleepMs(1800)) return false;
     TEST_LOG("sorin_crush after: {}", harmony::sorin_crush::DescribeForTest());
     return true;
   }
