@@ -12,6 +12,7 @@ Releases ship to `https://github.com/JollyOscar/HoD` (this repo). Friends auto-u
 `launch_modded.bat` → `update_mod.ps1`, which reads `releases/latest/download/manifest_sha256.json`.
 Read `MODDING_CONTEXT.md` for the verified binary formats and `docs/HOD_MECHANICS_AND_TECH.md` for game mechanics,
 movement tech/glitches, drop/luck rules, and why tech gets harder above 60 FPS (with a review of `tech_fps_mode`).
+Finished research is indexed in `docs/research/README.md`: read it before researching a topic, and add every new report there (rule under "Doing the work").
 
 ## Workflow — everyone (JollyOscar, Dennis/TinkerMans, and every Claude session) — read first
 Two people and their Claude sessions change this repo. GitHub is the only source of truth for its state; this file's
@@ -38,6 +39,9 @@ Never work from a stale copy; fetch again before opening or updating a PR.
 - Test in the sandbox only (`build_mod.py` default, `launch_sandbox.bat`, bot test bed). Never touch a stable or vanilla install.
 - Decide what to test before you start anything: see "Testing: only what the change needs" below.
 - Run `git status` before every commit; never commit game data, music, exes or dumps (see Hard safety rules).
+- **Research goes on GitHub when it is finished**, so the other person's Claude can use it: a report in `docs/research/` plus a row in its
+  `README.md`. This repo is public, so reports that quote the game's tables go in the private `TinkerMans/hod-vanilla-data-reference` under
+  `research/`, with only topic and path listed here. How to write one: `docs/research/README.md`, "Adding research".
 
 **3. Pull request**
 - Push the branch, open a PR into `main`: what changed, how it was tested (bot scenario output, sandbox play), what was not tested,
@@ -96,6 +100,20 @@ PowerShell session. First full build (extract, codegen, compile; 10-30 min, ~10 
 ### C++ mod files (`recomp_build/pkg/src/src/`)
 - `mod_tiers.{h,cpp}` — 4-tier difficulty (redirects `*_set_hard.dat` → `_hardplus` / `_legend`), unlocks in `user_data/mod_progress.toml`,
   all host-synced QoL sliders (`ModSettings`), lobby property `'TIER'` wire payload (v8), Expansion tab, tier HUD, patch-notes card (F9).
+- `menu_tiers.{h,cpp}` + `menu_tiers_core.h` — Hard+ / Legend in the game's own menus: LB / RB on chapter select (page 32, `sub_82414908`) goes through all
+  four, the preparation screens (solo 40, host 12, guest 13) and the title card show the tier. The game's own value stays 0 / 1: never give it 2 or 3.
+  The tier is saved on A; guests and Survival keep the game's switch. Offline test `tools/tests/menu_tiers_core_test.cpp`; bot scenarios `menu_tiers`,
+  `menu_tiers_coop`, `menu_tiers_locked`. Survival = the byte at +4 of the lobby object (SaveManager +19228) is 0; +4040 is only set in solo and is not it.
+  In a stage and on its results use `menu_tiers::SpecialStage` (Survival, or that solo flag). Bot scenario `survival_flow` (a match lasts 3 minutes).
+- `menu_modes.{h,cpp}` + `menu_modes_core.h` — Boss Rush / Endless as two rows under the last chapter of chapter select (solo and host, not Survival): entries
+  31 / 32 of the game's own list with the stage index of the run's first chapter, so the game never stores our numbers. Picking one only marks it; the run
+  begins when the game itself starts from the preparation screen (`OnStart`, called by `stage_flow`). Route = the one set in F6. Guests get the name through extras
+  type 14 (display only). Offline test `tools/tests/menu_modes_core_test.cpp`; bot scenarios `menu_modes`, `menu_modes_coop`, `menu_survival`.
+- `tier_records.{h,cpp}` + `tier_records_core.h` — own High Score / Best Time per chapter for Hard+ and Legend (`user_data/mod_records.toml`, local); the
+  game's save keeps Normal and Hard and never gets a value of ours. The only functions that touch the records in the save: `sub_82224608` (first values),
+  `sub_82415780` (chapter select rows) and `sub_82479998` (stage end). For its compare-and-store the last one reaches the save through r29, which points at our
+  own table meanwhile. The tier is the one the stage was loaded with (`LoadedTier`). Offline test `tools/tests/tier_records_core_test.cpp`;
+  bot scenarios `tier_records` (again with `--keep-save` = after a restart), `tier_records_coop`.
 - `mod_extras.{h,cpp}` — v3: Loot viewer + loot feed, Loadout presets, Color palettes (.COL patch in `NtReadFile`), Skeleton revive,
   Boss Rush / boss warp (F3), loot feed player switch (F1), lobby Party Loot panel, Loot History. P2P sideband UDP port **47662**.
   F6 > Loot has two sub-tabs: Drop Tables & Feed, and Boss Rush (`DrawBossRushLootLocked`: Boss Rush exclusives only).

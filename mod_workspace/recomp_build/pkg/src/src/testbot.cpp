@@ -24,6 +24,7 @@
 #include <rex/system/kernel_state.h>
 
 #include "mod_extras.h"
+#include "menu_modes.h"
 #include "mod_tiers.h"
 #include "enemy_speed.h"
 #include "boss_hud.h"
@@ -43,6 +44,7 @@
 #include "netplay/online.h"
 #include "netplay/sessions.h"
 #include "stage_flow.h"
+#include "tier_records.h"
 
 #define TEST_LOG(...) REXLOG_INFO("[test] {}", fmt::format(__VA_ARGS__))
 
@@ -208,6 +210,7 @@ std::optional<bool> StateReached(const std::string& state, int64_t n) {
   if (state == "host_lobby") return sf::LobbyKind() == 1;
   if (state == "guest_lobby") return sf::LobbyKind() == 2;
   if (state == "solo_prep") return sf::LobbyKind() == 3;
+  if (state == "menu_row") return harmony::menu_modes::TestRow() == n;
   if (state == "in_stage") return sf::IsInStage();
   if (state == "sell_menu") return harmony::extras::TestSellMenuOpen();
   if (state == "results") return sf::IsOnResultsScreen();
@@ -902,6 +905,15 @@ bool RunStep(size_t index, const Step& step) {
     for (uint32_t i = 0; i < count; ++i) ok = harmony::balance_probe::TestSetMastery(c, cat, first + i, level) && ok;
     TEST_LOG("set_mastery char {} category {} subs {}..{} level {} ok={}", c, cat, first, first + count - 1, level, ok);
     return ok;
+  }
+  if (act == "records") {
+    const int chapter = static_cast<int>(ArgNum(a, "chapter", 1));
+    if (a.contains("hard_score")) {
+      harmony::tier_records::TestSetHard(chapter, static_cast<int32_t>(ArgNum(a, "hard_score", -1)),
+                                         static_cast<int32_t>(ArgNum(a, "hard_time", 600000)));
+    }
+    TEST_LOG("records {}: {}", Arg<std::string>(a, "label", ""), harmony::tier_records::TestDescribe(chapter));
+    return true;
   }
   if (act == "set_gold") {
     const uint32_t gold = static_cast<uint32_t>(ArgNum(a, "gold", 0));
