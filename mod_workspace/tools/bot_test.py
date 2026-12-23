@@ -2693,7 +2693,7 @@ def aura_cast_steps(i: int, args: argparse.Namespace) -> list[dict]:
     at = len(BOOT)
     steps[at:at] = [{"do": "roster", "select": char}, {"do": "wait", "ms": 1500}]
     if i == 0:
-        steps += [{"do": "launch", "chapter": 1, "hard": False}]
+        steps += [{"do": "launch", "chapter": args.chapter, "hard": False}]
     steps += [{"do": "wait_for", "state": "in_stage", "timeout_ms": 180000},
               {"do": "wait_for", "state": "player", "timeout_ms": 60000},
               {"do": "wait", "ms": 4000},
@@ -5341,7 +5341,7 @@ def main() -> int:
         p.add_argument("--boss-offset", type=int, default=300,
                        help="boss_chest: guest's RT press after the host's, ms")
         p.add_argument("--aura-cast", default="", metavar="IDS",
-                       help='aura: these characters wear a few auras instead, one bot each, e.g. "12,2,7" (set --bots to match)')
+                       help='aura: these characters wear a few auras instead, one bot each, e.g. "12,2,7" (set --bots to match), in --chapter')
         p.add_argument("--cast", default="1-11", help="balance, mastery_growth: character ids, e.g. 1-11 or 4,12")
         p.add_argument("--weapons", default="",
                        help='balance: only the attack button, one run per weapon id, e.g. "1:18,6;2:16"; '
