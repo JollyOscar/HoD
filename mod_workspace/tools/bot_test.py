@@ -68,6 +68,7 @@ Script steps (TOML [[step]] tables, `do = "<action>"`), see src/testbot.cpp:
   meter [label]                                log the damage meter (own + party totals)
   ping | pings [label]                         send a co-op map ping (G key path) / log pings shown
   pity_set dry                                 pity protection: set this character's dry streak
+  aura [id] [colour] [rainbow] [show_team] [label]  wear a card aura (id 0 = none) as if every card were owned; logs what is drawn
   teammates [label]                            log the teammate locator view (pos, dist, down, arrow)
   jukebox [op arg label]                       jukebox/mini player: op play N|play_pause|next|prev|seek S|
                                                shuffle|repeat|volume P|source N|rescan, then log its state
@@ -2680,6 +2681,200 @@ def teammates_steps(i: int, role: str, args: argparse.Namespace) -> list[dict]:
     return steps
 
 
+AURA_IDS = [1, 2, 4, 5, 9, *range(14, 23), *range(24, 34)]
+AURA_CAST_IDS = (1, 2, 17, 32, 33)
+
+
+def aura_cast_steps(i: int, args: argparse.Namespace) -> list[dict]:
+    """--aura-cast: bot i plays the i-th character of the list, away from the others, and wears a few auras while it stands,
+    runs, holds X (Sorin: his quickdraw stance) and lets go. Sorin also awakens in two of them."""
+    char = aura_cast(args)[i]
+    steps = into_room("host" if i == 0 else "guest", len(aura_cast(args)))
+    at = len(BOOT)
+    steps[at:at] = [{"do": "roster", "select": char}, {"do": "wait", "ms": 1500}]
+    if i == 0:
+        steps += [{"do": "launch", "chapter": args.chapter, "hard": False}]
+    steps += [{"do": "wait_for", "state": "in_stage", "timeout_ms": 180000},
+              {"do": "wait_for", "state": "player", "timeout_ms": 60000},
+              {"do": "wait", "ms": 4000},
+              {"do": "press", "button": "RS", "gap_ms": 1500}]      # camera zoom, for screenshots
+    if i:
+        steps += [{"do": "press", "button": "Right", "ms": 500 * i, "gap_ms": 500}]
+    steps += [{"do": "sync", "name": "wear"}]
+    for a in AURA_CAST_IDS:
+        steps += [{"do": "aura", "id": a, "label": f"stand{a}"}, {"do": "wait", "ms": 1200},
+                  {"do": "hold", "button": "Right"}, {"do": "wait", "ms": 250}, {"do": "aura", "label": f"run{a}"},
+                  {"do": "wait", "ms": 350}, {"do": "release", "button": "Right"},
+                  {"do": "press", "button": "Left", "ms": 600, "gap_ms": 700},
+                  {"do": "hold", "button": "X"}, {"do": "wait", "ms": 700}, {"do": "aura", "label": f"hold{a}"},
+                  {"do": "wait", "ms": 300}, {"do": "release", "button": "X"}, {"do": "aura", "label": f"let_go{a}"},
+                  {"do": "wait", "ms": 1300}]
+    if char == 12:
+        steps += [{"do": "sorin", "focus": 5, "label": "ready"}, {"do": "aura", "id": 0, "label": "plain"},
+                  {"do": "press", "button": "Up+B", "ms": 250}, {"do": "wait", "ms": 2000},
+                  {"do": "sorin", "label": "awake"}, {"do": "aura", "label": "awake0"}, {"do": "wait", "ms": 600}]
+        for a in (1, 32):
+            steps += [{"do": "aura", "id": a, "label": f"awake{a}"}, {"do": "wait", "ms": 1200},
+                      {"do": "hold", "button": "Right"}, {"do": "wait", "ms": 250}, {"do": "aura", "label": f"awake_run{a}"},
+                      {"do": "wait", "ms": 350}, {"do": "release", "button": "Right"},
+                      {"do": "press", "button": "Left", "ms": 600, "gap_ms": 700}]
+        steps += [{"do": "sorin", "label": "still_awake"}]
+    return steps + [{"do": "sync", "name": "end", "timeout_ms": 120000}]
+
+
+def aura_cast(args: argparse.Namespace) -> list[int]:
+    return [int(c) for c in args.aura_cast.split(",") if c.strip()]
+
+
+def aura_steps(i: int, role: str, args: argparse.Namespace) -> list[dict]:
+    """Ch1 Normal, side by side. The host wears all 24 auras one after the other, the guest a green Frost. Then the host
+    hides teammates' auras, jumps, walks and attacks in its own, wears a rainbow, takes it off, and dies in one (Skeleton)."""
+    if args.aura_cast:
+        return aura_cast_steps(i, args)
+    steps = into_room(role, args.bots)
+    if role == "host":
+        steps += [{"do": "aura", "id": 2, "label": "lobby"}, {"do": "wait", "ms": 4000}, {"do": "aura", "label": "lobby"},
+                  {"do": "launch", "chapter": 1, "hard": False}]
+    steps += [{"do": "wait_for", "state": "in_stage", "timeout_ms": 180000},
+              {"do": "wait_for", "state": "player", "timeout_ms": 60000},
+              {"do": "wait", "ms": 4000},
+              {"do": "press", "button": "RS", "gap_ms": 1500},      # camera zoom, for screenshots
+              {"do": "sync", "name": "wear"}]
+    if role != "host":
+        steps += [{"do": "aura", "id": 17, "colour": "20E060", "label": "guest"},
+                  {"do": "sync", "name": "looks", "timeout_ms": 240000},
+                  {"do": "wait", "ms": 1500}, {"do": "aura", "label": "sees_host"},
+                  {"do": "sync", "name": "off", "timeout_ms": 60000},
+                  {"do": "wait", "ms": 1500}, {"do": "aura", "label": "host_off"},
+                  {"do": "sync", "name": "dead", "timeout_ms": 60000},
+                  {"do": "aura", "label": "host_dead"}]
+        return steps + [{"do": "sync", "name": "end", "timeout_ms": 60000}]
+    steps += [{"do": "wait", "ms": 1500}]
+    for a in AURA_IDS:
+        steps += [{"do": "aura", "id": a, "label": f"look{a}"}, {"do": "wait", "ms": 2200}]
+    steps += [{"do": "sync", "name": "looks", "timeout_ms": 240000}, {"do": "wait", "ms": 3000},
+              {"do": "aura", "id": 32, "show_team": False, "label": "alone"},
+              {"do": "press", "button": "Right", "ms": 700}, {"do": "press", "button": "A", "gap_ms": 200},
+              {"do": "aura", "label": "jump"}, {"do": "wait", "ms": 1500},
+              {"do": "press", "button": "X", "gap_ms": 60}, {"do": "aura", "label": "attack"}, {"do": "wait", "ms": 1500},
+              {"do": "aura", "id": 1, "rainbow": True, "label": "rainbow"}, {"do": "wait", "ms": 2500},
+              {"do": "aura", "id": 0, "label": "none"},
+              {"do": "sync", "name": "off", "timeout_ms": 60000}, {"do": "wait", "ms": 3000},
+              {"do": "aura", "id": 5, "label": "again"}, {"do": "wait", "ms": 1000},
+              {"do": "hp", "delta": -9999}, {"do": "wait", "ms": 5000},
+              {"do": "aura", "label": "dead"},
+              {"do": "sync", "name": "dead", "timeout_ms": 60000},
+              {"do": "sync", "name": "end", "timeout_ms": 60000}]
+    return steps
+
+
+AURA_LOG = re.compile(r"\[test\] aura (\w+): (.*)")
+AURA_RX = re.compile(r"place (\d+)( own)? aura (\d+) strips (\d+) at \((-?\d+), (-?\d+)\)")
+
+
+def aura_cast_check(logs: dict[str, str], args: argparse.Namespace) -> list[tuple[bool, str]]:
+    out = []
+    for char, (name, text) in zip(aura_cast(args), logs.items()):
+        who = BALANCE_CHARS.get(char, str(char))
+        own = {label: [int(m[2]) for m in AURA_RX.findall(body) if m[1]] for label, body in AURA_LOG.findall(text)}
+        want = {f"{what}{a}": [a] for a in AURA_CAST_IDS for what in ("stand", "run", "hold", "let_go")}
+        if char == 12:
+            want |= {"awake0": [], "awake1": [1], "awake_run1": [1], "awake32": [32], "awake_run32": [32]}
+            state = {label: re.search(r" awake (\d)", body) for label, body in SORIN_LINE.findall(text)}
+            for label in ("awake", "still_awake"):
+                m = state.get(label)
+                out.append((bool(m) and m[1] == "1", f"{name} ({who}): {label.replace('_', ' ')}"))
+        wrong = {k: own.get(k) for k, v in want.items() if own.get(k) != v}
+        out.append((not wrong, f"{name} ({who}): {len(want)} looks at its own aura, wrong: {wrong or 'none'}"))
+        # All stand on the same floor, so every aura must start at the same height.
+        feet = {int(m[5]) for label, body in AURA_LOG.findall(text) if label.startswith("stand") for m in AURA_RX.findall(body)}
+        out.append((bool(feet) and max(feet) - min(feet) <= 2, f"{name} ({who}): all auras at the same floor, y {sorted(feet)}"))
+    return out
+
+
+def aura_check(logs: dict[str, str], args: argparse.Namespace) -> list[tuple[bool, str]]:
+    if args.aura_cast:
+        return aura_cast_check(logs, args)
+    host, guest = list(logs)[:2]
+    seen = {n: {label: {("own" if m[1] else "mate"): (int(m[2]), int(m[3])) for m in AURA_RX.findall(body)}
+                for label, body in AURA_LOG.findall(text)} for n, text in logs.items()}
+
+    def want(name: str, label: str, own: int | None, mate: int | None) -> tuple[bool, str]:
+        got = seen[name].get(label)
+        expect = {k: v for k, v in (("own", own), ("mate", mate)) if v}
+        # Sparks pause now and then, so an aura without strips is still one that is worn.
+        return got is not None and {k: v[0] for k, v in got.items()} == expect, f"{name}: aura {label}: {got}; want {expect}"
+
+    out = [want(host, "lobby", None, None)]
+    out += [want(host, f"look{a}", a, 17) for a in AURA_IDS]
+    # "alone" and "jump" with teammates' auras hidden, from "rainbow" on shown again.
+    return out + [want(host, "alone", 32, None), want(host, "jump", 32, None), want(host, "attack", 32, None),
+                  want(host, "rainbow", 1, 17),
+                  want(host, "none", None, 17), want(host, "again", 5, 17), want(host, "dead", None, 17),
+                  want(guest, "sees_host", 17, AURA_IDS[-1]), want(guest, "host_off", 17, None),
+                  want(guest, "host_dead", 17, None)]
+
+
+LAST_CARD = 46  # Gergoth's, the boss of Ch1
+
+
+def aura_unlock_prepare(bot: Bot, args: argparse.Namespace) -> None:
+    """The host owns all 92 cards, the guest all but Gergoth's, and both chose an aura. Only in the bots' own copies."""
+    text = (WORKSPACE / "recomp_build/pkg/src/src/cards_core.h").read_text(encoding="utf-8")
+    ids = [int(m) for m in re.findall(r"^    \{(\d+), Kind::", text, re.M)]
+    if len(ids) != 92 or LAST_CARD not in ids:
+        raise SystemExit(f"[ERROR] {len(ids)} cards read from cards_core.h; want 92 with {LAST_CARD}")
+    if bot.role != "host":
+        ids.remove(LAST_CARD)
+    ud = must_be_bot_path(bot.user_data)
+    (ud / "mod_cards.toml").write_text(f"owned = [{', '.join(map(str, ids))}]\n", encoding="utf-8")
+    aura, colour = (17, "20E060") if bot.role == "host" else (2, "E02020")
+    (ud / "mod_aura.toml").write_text(f'enabled = true\nshow_teammates = true\naura = {aura}\n\n[colours]\n{aura} = ["{colour}"]\n',
+                                      encoding="utf-8")
+
+
+def aura_unlock_live() -> bool:
+    """A local test build with every card dropping (HRMOD_TEST_CARD_RATE): the guest can win its last card."""
+    return "HRMOD_TEST_CARD_RATE" in os.environ
+
+
+def aura_unlock_steps(i: int, role: str, args: argparse.Namespace) -> list[dict]:
+    """Ch1 Legend with the cards from aura_unlock_prepare: the host wears its aura, the guest, one card short, wears none. With
+    aura_unlock_live they then beat Gergoth (lock, fall and finish as in results_card) and the guest gets its aura."""
+    steps = into_room(role, args.bots)
+    if role == "host":
+        steps += [{"do": "tier", "tier": 2}, {"do": "wait", "ms": 4000}, {"do": "launch", "chapter": 1, "hard": True}]
+    steps += [{"do": "wait_for", "state": "in_stage", "timeout_ms": 180000},
+              {"do": "wait_for", "state": "player", "timeout_ms": 60000},
+              {"do": "wait", "ms": 6000}, {"do": "sync", "name": "start", "timeout_ms": 120000},
+              {"do": "aura", "label": "start"}, {"do": "wait", "ms": 2000}]
+    if aura_unlock_live():
+        steps += [{"do": "track_enemy", "name": BOSS_CODE[1]}, {"do": "sync", "name": "to_boss"},
+                  {"do": "warp_boss", "chapter": 1}, {"do": "wait", "ms": 4000},
+                  {"do": "fight_boss", "timeout_ms": 60000}, {"do": "sync", "name": "fight", "timeout_ms": 120000},
+                  {"do": "boss_hp_set", "frac": 0.52},
+                  {"do": "fight_boss", "until": "below", "frac": 0.5, "timeout_ms": 120000},
+                  {"do": "fight_boss", "until": "landed", "min_y": 1700, "timeout_ms": 240000},
+                  {"do": "wait", "ms": 5000}, {"do": "aura", "label": "before"}, {"do": "boss_hp_set", "hp": 100},
+                  {"do": "fight_boss", "until": "dead", "timeout_ms": 420000}, {"do": "wait", "ms": 4000},
+                  {"do": "aura", "label": "won"}]
+    return steps + [{"do": "sync", "name": "end", "timeout_ms": 120000}]
+
+
+def aura_unlock_check(logs: dict[str, str], args: argparse.Namespace) -> list[tuple[bool, str]]:
+    host, guest = list(logs)[:2]
+    want = {(host, "start"): {"own": 17}, (guest, "start"): {"mate": 17}}
+    if aura_unlock_live():
+        want |= {(host, "before"): {"own": 17}, (guest, "before"): {"mate": 17},
+                 (host, "won"): {"own": 17, "mate": 2}, (guest, "won"): {"own": 2, "mate": 17}}
+    out = []
+    for (name, label), auras in want.items():
+        seen = {m[1]: m[2] for m in AURA_LOG.finditer(logs[name])}
+        got = {("own" if m[1] else "mate"): int(m[2]) for m in AURA_RX.findall(seen.get(label, ""))}
+        out.append((label in seen and got == auras, f"{name}: {label}: draws {got}; want {auras}"))
+    return out
+
+
 TEAMMATES_LOG = re.compile(r"\[test\] teammates (\w+): (.*)")
 MATE_RX = re.compile(r"(\S+) (-?\d+) (-?\d+) ch(\d+) dist (\d+)((?: \w+)*)")
 STATE_POS = re.compile(r"\[test\] state: .*? pos=\((-?\d+),(-?\d+)\)")
@@ -4834,6 +5029,16 @@ SCENARIOS = {
                         "1 s of the host); --jb-shuffle with shuffle on",
         2, jukebox_sync_steps, jukebox_sync_check, timeout_s=600, prepare=jukebox_prepare,
         mod_settings={"god_mode": True, "selected_tier": 0, "free_play_unlock_all": True}),
+    "aura": Scenario(
+        "aura", "Card auras: 2 bots in Ch1, the host wears all 24 one after the other, the guest a green one; checks what "
+        "each draws, nothing in the lobby, the teammates switch, taking it off and dying in one",
+        2, aura_steps, aura_check, timeout_s=600,
+        mod_settings={"god_mode": False, "selected_tier": 0, "free_play_unlock_all": True}),
+    "aura_unlock": Scenario(
+        "aura_unlock", "Card auras without test cheats: the host's copy owns all 92 cards and wears its aura, the guest's is one "
+        "short and wears none; in a test build with HRMOD_TEST_CARD_RATE=1 the guest then wins Gergoth's card and gets its aura",
+        2, aura_unlock_steps, aura_unlock_check, timeout_s=1500, prepare=aura_unlock_prepare,
+        mod_settings={"god_mode": True, "selected_tier": 2, "free_play_unlock_all": True}),
     "teammates": Scenario(
         "teammates", "v3.2: 2 bots in Ch1, the guest warps far away; checks each bot's teammate "
                      "locator (distance vs the real gap, arrow only when far, DOWN for the guest's "
@@ -5200,6 +5405,8 @@ def main() -> int:
                        help="boss_chest: play the chapter on vanilla Hard (tier 0)")
         p.add_argument("--boss-offset", type=int, default=300,
                        help="boss_chest: guest's RT press after the host's, ms")
+        p.add_argument("--aura-cast", default="", metavar="IDS",
+                       help='aura: these characters wear a few auras instead, one bot each, e.g. "12,2,7" (set --bots to match), in --chapter')
         p.add_argument("--cast", default="1-11", help="balance, mastery_growth: character ids, e.g. 1-11 or 4,12")
         p.add_argument("--weapons", default="",
                        help='balance: only the attack button, one run per weapon id, e.g. "1:18,6;2:16"; '

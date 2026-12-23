@@ -125,6 +125,12 @@ PowerShell session. First full build (extract, codegen, compile; 10-30 min, ~10 
   (local). Gold (boss) = +1 Luck, green (Ch10/11 mini boss) = +1.25% MP regen, both only for the player's own character. Pickup uses the game's
   item bubble; teammates see it through extras type 12 (display only). `card_icons.{h,cpp}` draws the cards in the Monster Compendium,
   `card_sound.{h,cpp}` plays the three jingles (`mod_assets/card_pickup_*.wav`, made by `tools/gen_card_pickup.py`). Offline test `tools/tests/cards_core_test.cpp`.
+- `card_aura.{h,cpp}` + `card_aura_core.h` — the reward for all 92 cards: 24 auras round the player (F6 > Character > Aura; choice and colours in
+  `user_data/mod_aura.toml`, local). Drawn by the overlay in a stage only, never in the lobby or menus. `sub_824476B8` draws one player with all they
+  hold; the sprites it hands to `sub_823D2648` give the exact picture and place of that frame, and their pixels (read from the loaded sheets) are
+  left out of what belongs behind the character. Every client draws everyone's from extras type 13 (display only); "Show teammates' auras" is
+  local. A new aura = a drawing function in `art`, an `Id` and a line in `kLooks`. The F6 preview uses the same code on the standing sprite.
+  Offline test `tools/tests/card_aura_core_test.cpp`; bot action `aura`.
 - `asset_patch.{h,cpp}` — changes to the game's own picture files, made in memory as the game reads them (file hooks in `mod_tiers.cpp`), so the build
   needs none of them and no game art is shipped. The bubble's card icons go into empty cells 253..255 of `gimmick/icon/icon00_weapon.dds`
   (`icon_sheet_core.h`, art in `card_icon_art.h`; a cell in use is left alone and the item's normal icon shows). A new icon = one more entry in `Icons()`.

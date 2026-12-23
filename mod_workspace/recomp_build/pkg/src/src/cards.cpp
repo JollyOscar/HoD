@@ -140,7 +140,7 @@ Clock::time_point g_player_at{};  // the local player's last step
 Clock::time_point g_ended_at{};   // the stage ended with cards still around
 
 std::array<std::atomic<bool>, 256> g_owns{};
-std::atomic<int> g_luck{0};
+std::atomic<int> g_luck{0}, g_count{0};
 std::atomic<float> g_regen{1.0f};
 
 struct RegenBoost {
@@ -156,6 +156,8 @@ constexpr double kPickupDelay = 0.6;      // the card is seen before a player st
 void PublishLocked() {
   for (size_t i = 0; i < g_owns.size(); ++i) g_owns[i].store(g_owned.test(i), std::memory_order_relaxed);
   g_luck.store(LuckBonus(g_owned), std::memory_order_relaxed);
+  g_count.store(CountOwned(g_owned, Kind::kRegular) + CountOwned(g_owned, Kind::kMiniBoss) + CountOwned(g_owned, Kind::kBoss),
+                std::memory_order_relaxed);
   g_regen.store(static_cast<float>(MpRegenMult(g_owned)), std::memory_order_relaxed);
 }
 
@@ -541,6 +543,9 @@ void Init(const std::filesystem::path& user_data_root) {
 bool Owns(uint32_t enemy_id) {
   return enemy_id < g_owns.size() && g_owns[enemy_id].load(std::memory_order_relaxed);
 }
+
+int OwnedCount() { return g_count.load(std::memory_order_relaxed); }
+bool OwnsAll() { return OwnedCount() == static_cast<int>(std::size(kCards)); }
 
 int LuckBonusNow() { return g_luck.load(std::memory_order_relaxed); }
 
