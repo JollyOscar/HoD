@@ -3201,8 +3201,9 @@ def sorin_stats_check(logs: dict[str, str], args: argparse.Namespace) -> list[tu
             lost, got = hp[pre] - hp[post], mine[post] - mine[pre]
             share = 0.5 if label.startswith("crush") else float(name == names[0])
             if label.startswith("crush"):
-                if lost <= 0:
-                    continue  # the two did not connect
+                part = text[text.rfind(f"boss_bar {pre}:"):text.rfind(f"boss_bar {post}:")]
+                if lost <= 0 and not SORIN_CRUSH.search(part):
+                    continue  # the two did not connect: no crush started
             out.append((lost > 0 and abs(got - lost * share) <= max(2.0, 0.02 * lost),
                         f"{name}: {label}: the boss lost {lost:.0f} HP, this player is credited {got:.0f} (want {lost * share:.0f})"))
         # The first of the pair started it, and only that player's game applies the damage.
