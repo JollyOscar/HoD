@@ -12,6 +12,7 @@ Releases ship to `https://github.com/JollyOscar/HoD` (this repo). Friends auto-u
 `launch_modded.bat` → `update_mod.ps1`, which reads `releases/latest/download/manifest_sha256.json`.
 Read `MODDING_CONTEXT.md` for the verified binary formats and `docs/HOD_MECHANICS_AND_TECH.md` for game mechanics,
 movement tech/glitches, drop/luck rules, and why tech gets harder above 60 FPS (with a review of `tech_fps_mode`).
+Finished research is indexed in `docs/research/README.md`: read it before researching a topic, and add every new report there (rule under "Doing the work").
 
 ## Workflow — everyone (JollyOscar, Dennis/TinkerMans, and every Claude session) — read first
 Two people and their Claude sessions change this repo. GitHub is the only source of truth for its state; this file's
@@ -37,6 +38,9 @@ Never work from a stale copy; fetch again before opening or updating a PR.
   and say so in your PR, or wait for that PR to merge.
 - Test in the sandbox only (`build_mod.py` default, `launch_sandbox.bat`, bot test bed). Never touch a stable or vanilla install.
 - Run `git status` before every commit; never commit game data, music, exes or dumps (see Hard safety rules).
+- **Research goes on GitHub when it is finished**, so the other person's Claude can use it: a report in `docs/research/` plus a row in its
+  `README.md`. This repo is public, so reports that quote the game's tables go in the private `TinkerMans/hod-vanilla-data-reference` under
+  `research/`, with only topic and path listed here. How to write one: `docs/research/README.md`, "Adding research".
 
 **3. Pull request**
 - Push the branch, open a PR into `main`: what changed, how it was tested (bot scenario output, sandbox play), what was not tested,
