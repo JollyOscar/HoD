@@ -287,7 +287,7 @@ def _stone(img, P, wf, wb):
     return m[img]
 
 
-put((377, 378, 423), replace(HURT, fx=[_stone]))
+put((377, 378, 423), P("m30", 1, fx=[_stone]))
 BASE[401] = P("jump", 1)
 BASE[424] = CROUCH
 
@@ -591,7 +591,9 @@ KATANA = {**{n: finished(n) for n in (62, 63, 64,                # plain swing: 
                                       2, 3, 4, 21,               # off into a run, turn round, skid to a stop, backdash
                                       8, 10, 75, 74, 38,         # leap, somersault of the second jump and the moves that start with it
                                       12, 19, 7,                 # landing from high up and from a hop, up from the crouch
-                                      30, 31, 32, 33)},          # hit: standing, crouching, from behind, in the air
+                                      30, 31, 32, 33, 35,        # hit: standing, crouching, from behind, in the air, blown away
+                                      1, 98, 65,                 # run, landing into a run, standing up after a swing
+                                      101, 102, 103)},           # dual crush: stance, draw, sword held to the sky
           34: [(P("m32", i), 4, None) for _ in range(4) for i in (0, 1, 2, 1)],
           9: [(P("jump", i), n, None) for i, n in ((4, 3), (5, 4), (6, 5), (7, 4), (8, 7), (9, 8))]
              + [(P("jump", i), 5, None) for _ in range(7) for i in (10, 11, 10, 9)],   # falling: the coat beats in the wind
