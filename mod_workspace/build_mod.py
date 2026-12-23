@@ -55,7 +55,7 @@ from patchers.difficulty import DIFFICULTY_PRESETS, patch_stage_difficulty
 from patchers.drops import STAGE_CHAPTER, keep_vanilla_floors, patch_enemy_params, patch_stage_drops
 from patchers.randomizer import write_class_table
 from patchers.gear import ALL_WEAPONS, CUSTOM_GUARDS, DLC04_HASH, apply_custom_gear_tables, wire_custom_gear_drops
-from patchers import late_gear, sorin, sorin_gear
+from patchers import custom_skills, late_gear, sorin, sorin_gear
 from patchers.ssd_editor import SsdFile
 import hod_paths
 from chest_model import ItemModel
@@ -181,6 +181,9 @@ def build_mod(cfg: dict) -> dict:
     # 1e. Weapons after Sorin's reserved ids (Yamato)
     report["late_gear"] = late_gear.apply(VANILLA_ROOT, USER_DLC, cfg)
 
+    # 1f. +1 / +2 subweapons and spells for Fuma, Charlotte and Yoko
+    report["custom_skills"] = custom_skills.apply(VANILLA_ROOT, GAME_BASE, USER_DLC, cfg)
+
     # Chest pools as the game builds them from the item tables just written (custom gear
     # included): Hard+ / Legend additions may cost each character's random pool at most
     # drops.max_pool_loss of its vanilla Hard share.
@@ -264,6 +267,7 @@ def build_mod(cfg: dict) -> dict:
                                                                   item_model, max_pool_loss)}
                 # After every shared budget: only Sorin can roll these entries.
                 sorin_added = sorin_gear.wire_drops(ssd, stem, cfg, tier_level)
+                skills_added = custom_skills.wire_drops(ssd, stem, cfg, tier_level)
                 diff_res = patch_stage_difficulty(ssd, stem, preset_name, cfg)
 
                 out_bytes = ssd.to_bytes()
@@ -271,7 +275,7 @@ def build_mod(cfg: dict) -> dict:
                 bc = verify_ssd.boss_chest(stem)
                 assert bc is not None, f"Missing boss chest on {out_name}"
                 boss_sum = sum(d.weight for d in bc.get_chest_drops()
-                               if (d.item_type, d.item_id) not in sorin_gear.item_keys())
+                               if (d.item_type, d.item_id) not in sorin_gear.item_keys() | custom_skills.item_keys())
                 assert boss_sum <= 950, f"Boss chest weight overflow on {out_name}: {boss_sum}"
 
                 out_dst.parent.mkdir(parents=True, exist_ok=True)
@@ -284,6 +288,7 @@ def build_mod(cfg: dict) -> dict:
                     "drops": drop_res,
                     "custom_gear_entries_added": gear_added,
                     "sorin_entries_added": sorin_added,
+                    "custom_skill_entries_added": skills_added,
                     "boss_drop_count": len(bc.get_chest_drops()),
                     "boss_weight_sum": boss_sum,
                     "difficulty": diff_res,
@@ -355,6 +360,7 @@ def build_mod(cfg: dict) -> dict:
         f"Built unified 4-tier expansion mod v{report['mod_version']}: "
         f"+{report['custom_gear'].get('weapons_added', 0)} weapons, "
         f"+{report['custom_gear'].get('guards_added', 0)} armor/accessories, "
+        f"+{sum(report['custom_skills'].get('added', {}).values())} subweapons/spells, "
         f"Charlotte book + {report['charlotte_buffs'].get('spells_patched', 0)} spells checked vanilla, "
         + (
             f"All-Char TLC ({ct.get('fixed_weapons_patched', 0)} weapons/shield, "

@@ -55,6 +55,7 @@
 #include "randomizer.h"
 #include "level_up.h"
 #include "cards.h"
+#include "custom_skills.h"
 #include "pity.h"
 #include "party_scale.h"
 #include "party_scale_core.h"
@@ -2950,6 +2951,7 @@ void AddMasteryExpTimes(PPCContext& ctx, uint8_t* base, int times);
 // Level-up popup (level_up.h): compare the level before and after the game adds the XP, so only
 // use-based level ups show (duplicates raise levels elsewhere).
 REX_HOOK_RAW(sub_8245D008) {
+  ctx.r5.u64 = harmony::custom_skills::MasteryId(ctx.r4.u32, ctx.r5.u32);  // a +1 / +2 skill levels itself
   const uint32_t category = MasteryCategory(ctx.r4.s32);
   const uint32_t sub_id = ctx.r5.u32;
   const int char_id = harmony::extras::ActiveCharId();

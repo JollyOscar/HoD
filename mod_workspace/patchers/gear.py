@@ -131,40 +131,44 @@ CUSTOM_WEAPONS: List[dict] = [
     },
 
     # --- Category 2: Legend-Tier +2 Upgrades of Konami's +1 Weapons (Legend Tier 3) ---
+    # Attack set for Legend bosses (4x HP, 1.4x DEF): in best gear a boss takes about 2.2x the hits the vanilla
+    # weapon needs on Hard (tools/balance_model.py formulas), one step of 1.5x per tier. The +2 skills
+    # (custom_skills.py) sit at about 2x; Sorin's +2 swords have their own balance (sorin_gear.py, tools/balance_lab.py).
+    # Valmanway swings so fast that its hits are not compared.
     {
         "id": 159, "base_id": 139, "min_tier": 2, "name": "Valmanway +2",
         "desc": "Ascended gale-blade that rends\nfoes in an unseen storm.",
-        "atk": 20, "atk2": 20, "stats": {"str": 3, "lck": 3},
+        "atk": 24, "atk2": 24, "stats": {"str": 3, "lck": 3},
         "origin_tag": 410, "drops": [("stage00_10_set_hard", "boss", 32)],
     },
     {
         "id": 160, "base_id": 140, "min_tier": 2, "name": "Claimh Solais +2",
         "desc": "Radiant sovereign greatsword\nblazing with pure holy light.",
-        "atk": 98, "atk2": 98, "stats": {"str": 9, "int": 9},
+        "atk": 126, "atk2": 126, "stats": {"str": 9, "int": 9},
         "origin_tag": 410, "drops": [("stage00_10_set_hard", "boss", 32)],
     },
     {
         "id": 161, "base_id": 141, "min_tier": 2, "name": "Yasutsuna +2",
         "desc": "Peerless Doujikiri katana forged\nto sever demons in a flash.",
-        "atk": 48, "atk2": 48, "stats": {"str": 4, "lck": 4},
+        "atk": 58, "atk2": 58, "stats": {"str": 4, "lck": 4},
         "origin_tag": 411, "drops": [("stage00_11_set_hard", "boss", 32)],
     },
     {
         "id": 162, "base_id": 142, "min_tier": 2, "name": "Muramasa +2",
         "desc": "Blood-drunk cursed katana of\nterrifying legend.",
-        "atk": 84, "atk2": 84, "stats": {"str": 5, "int": 5},
+        "atk": 100, "atk2": 100, "stats": {"str": 5, "int": 5},
         "origin_tag": 411, "drops": [("stage00_11_set_hard", "boss", 32)],
     },
     {
         "id": 163, "base_id": 135, "min_tier": 2, "name": "Alucard Sword +2",
         "desc": "Heirloom sword awakened to the\nfull might of Dracula's son.",
-        "atk": 74, "atk2": 74, "stats": {"str": 5, "int": 4},
+        "atk": 88, "atk2": 88, "stats": {"str": 5, "int": 4},
         "origin_tag": 409, "drops": [("stage00_09_set_hard", "boss", 34)],
     },
     {
         "id": 164, "base_id": 136, "min_tier": 2, "name": "Kaiser Knuckle +2",
         "desc": "Imperial war fists capable of\nshattering castle ramparts.",
-        "atk": 58, "atk2": 58, "stats": {"str": 6, "con": 4, "def": 5},
+        "atk": 67, "atk2": 67, "stats": {"str": 6, "con": 4, "def": 5},
         "origin_tag": 409, "drops": [("stage00_09_set_hard", "boss", 34)],
     },
 ]
@@ -177,10 +181,10 @@ YAMATO_ID = 240
 
 LATE_WEAPONS: List[dict] = [
     {
-        # Muramasa +2 with every number 10% higher (84 -> 92, 5 -> 5.5 rounded up to 6)
+        # Muramasa +2 with every number 10% higher (100 -> 110, 5 -> 5.5 rounded up to 6)
         "id": YAMATO_ID, "base_id": 142, "min_tier": 2, "name": "Yamato",
         "desc": "What form of power is this?",
-        "atk": 92, "atk2": 92, "stats": {"str": 6, "int": 6},
+        "atk": 110, "atk2": 110, "stats": {"str": 6, "int": 6},
         "char_mask": 0x803,  # Soma, Alucard and Sorin (bit 11; without him in the build nobody has it)
         "origin_tag": 411, "drops": [],  # in no chest list: Boss Rush only (src/rush_loot_core.h)
         # Its own sprite files and menu icon: made by the exe from the game's files as it reads them
