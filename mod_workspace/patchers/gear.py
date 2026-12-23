@@ -46,7 +46,7 @@ CUSTOM_WEAPONS: List[dict] = [
     {
         "id": 145, "base_id": 0, "min_tier": 1, "name": "Death Scythe +1",
         "desc": "Reforged scythe of Death that\nreaps even immortal souls.",
-        "atk": 98, "atk2": 98, "stats": {"str": 5, "int": 5, "lck": 3, "def": 16},
+        "atk": 98, "atk2": 98, "stats": {"str": 5, "int": 5, "lck": 3, "hp": 16},
         "origin_tag": 405, "drops": [("stage00_07_set_hard", "boss", 35)],
     },
     {
@@ -100,7 +100,7 @@ CUSTOM_WEAPONS: List[dict] = [
     {
         "id": 154, "base_id": 52, "min_tier": 0, "name": "Fist of Tulkas +1",
         "desc": "Legendary war gauntlets imbued\nwith unyielding fury.",
-        "atk": 58, "atk2": 58, "stats": {"str": 6, "con": 4, "def": 8},
+        "atk": 58, "atk2": 58, "stats": {"str": 6, "con": 4, "hp": 8},
         "origin_tag": 404, "drops": [("stage00_05_set_hard", "boss", 40)],
     },
 
@@ -168,7 +168,7 @@ CUSTOM_WEAPONS: List[dict] = [
     {
         "id": 164, "base_id": 136, "min_tier": 2, "name": "Kaiser Knuckle +2",
         "desc": "Imperial war fists capable of\nshattering castle ramparts.",
-        "atk": 67, "atk2": 67, "stats": {"str": 6, "con": 4, "def": 5},
+        "atk": 67, "atk2": 67, "stats": {"str": 6, "con": 4, "hp": 5},
         "origin_tag": 409, "drops": [("stage00_09_set_hard", "boss", 34)],
     },
 ]
@@ -450,8 +450,9 @@ def _build_weapon_record(base_rec: bytes, spec: dict, tx_idx: int) -> bytes:
     # chest uses pools 402 (Normal) and 403 (Hard), so a switched-on custom item would drop there
     # on every difficulty. Custom gear only drops from the lists wire_custom_gear_drops writes.
     struct.pack_into(">hH", rec, 0, spec["origin_tag"], 0)
-    # Bonus stats i16[7..12]: str, int, con, mnd, lck, def
-    stat_offsets = {"str": 14, "int": 16, "con": 18, "mnd": 20, "lck": 22, "def": 24}
+    # Bonus stats i16[7..13]: str, int, con, mnd, lck, hp, mp. Byte 24 is max HP, not DEF (checked in game,
+    # vanilla weapons too), so a weapon with "def" stops the build instead of quietly giving HP.
+    stat_offsets = {"str": 14, "int": 16, "con": 18, "mnd": 20, "lck": 22, "hp": 24, "mp": 26}
     for k, val in spec.get("stats", {}).items():
         struct.pack_into(">h", rec, stat_offsets[k], int(val))
     # ATK / ATK2 (u16[14..15] -> byte 28..32)
