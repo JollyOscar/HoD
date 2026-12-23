@@ -168,7 +168,7 @@ struct SwordLook {
   Spark spark = Spark::kSteel;
   float size = 1.0f;  // richer effects on the better swords
 };
-inline constexpr int kSwords = 15;
+inline constexpr int kSwords = 17;
 static_assert(kSwords <= 64);  // PackLook sends 6 bits
 
 // One byte of a packet: the sword's look (low 4 bits + the top 2) and a 2-bit value of the effect.
@@ -194,6 +194,8 @@ inline constexpr SwordLook kLooks[kSwords] = {
     {{112, 48, 22}, {196, 112, 66}, {250, 222, 196}, Spark::kEmber, 1.15f},     // Dojigiri
     {{112, 140, 0}, {214, 255, 40}, {250, 255, 206}, Spark::kBolt, 1.15f},      // Kusanagi
     {{34, 18, 132}, {92, 72, 232}, {222, 214, 255}, Spark::kStar, 1.3f},        // Starless Meridian
+    {{44, 50, 60}, {104, 114, 130}, {214, 222, 232}, Spark::kSteel, 1.2f},      // unsharpened iron: the blunt ones
+    {{120, 190, 255}, {226, 244, 255}, {255, 255, 255}, Spark::kFrost, 1.35f},  // Yamato: white, light blue edge
 };
 inline constexpr const SwordLook& LookOf(int sword) {
   return kLooks[sword >= 0 && sword < kSwords ? sword : 0];

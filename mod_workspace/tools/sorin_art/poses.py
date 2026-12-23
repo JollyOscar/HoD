@@ -181,18 +181,9 @@ def coat(t: float, start: int = 2) -> float:
     return float(np.interp(t - start, [0, 2, 3, 5, 6], [3, 3, 5, 7, 8]))
 
 
-def _swing(rest: Pose, name: str):
-    """Hand on the hilt, arm out while the sword picture cuts, back to the hilt."""
-    def fx(t, p):
-        if t < 2 or t >= SHEATHED:
-            return replace(rest, hilt=t >= SWING_TICKS)
-        return P(name, max(coat(t), 3.0 if name == "slash" else 4.0), hilt=False)
-    return film([(0, rest), (35, rest)], every(36, (8, 1), (14, 2), (18, 2), (20, 1), (36, 4)), fx)
-
-
 def swing_hand(t: float) -> np.ndarray:
     """The near hand of the standing swing at a tick, where the sword picture puts the grip."""
-    return rig.hand(IAI_A if t < 2 or t >= SHEATHED else IAI_OUT)
+    return np.array((1.0, -26.0) if t < 2 or t >= SHEATHED else (25.5, -35.5))
 
 
 # firearm set: the weapon itself is part of the body frames, so Sorin's hand carries a small pistol
@@ -528,13 +519,12 @@ MOVES: list[tuple[str, bool, list]] = [
     ("awake_idle", True, loop(AWAKE, 12, 3, GLOW, 7)),
     ("awaken_end", False, film([(0, AWAKE), (6, HURT), (12, FOLD), (19, REST)],
                                every(19, (6, 1), (19, 2)), lambda t, p: fxp(p, *([aura(1 + t, 1.0 - t * 0.12)] if t < 7 else [])))),
-    ("taunt", False, film([(0, REST), (6, NEARLY), (13, NEARLY),
+    ("taunt", True, film([(0, REST), (6, NEARLY), (13, NEARLY),
                            (14, CLICK), (20, CLICK), (40, CLICK), (48, PROUD),
                            (68, PROUD), (78, REST)], every(78, (13, 2), (18, 1), (78, 3)),
                           lambda t, p: fxp(p, *([glint(HILT, (5.0, 6.0, 4.0, 2.0)[t - 14])] if 14 <= t < 18 else [])))),
 ]
 
-KATANA = {62: _swing(IAI_A, "slash"), 63: _swing(ASTANCE, "air"), 64: _swing(CSTANCE, "crcut")}
 LOOPS = {0, 1, 5, 20, 43, 72, 73, 76, 77, 101, 103}
 ARMED = {14, 16, 18, *range(24, 30), 44, 45, 46, *range(48, 60), 65, 66, *range(67, 72), *range(85, 92), 94, 95, 96}
 
@@ -558,6 +548,44 @@ MORE: list[tuple[str, bool, list]] = [
                                                     *([arc((0.0, -16.0), 35 + t * 0.5, -160, -40, 7 - t, 0.5, min(0.9, t * 0.16))] if t < 6 else []),
                                                     *([glint((2.0, -17.0), (6.5, 5.0, 3.0)[t - 14])] if 14 <= t < 17 else [])))),
 ]
+
+
+# awakened: a pale rim around his body, part of what friends see (the flame behind him is drawn by the game code)
+RIM = {121: lambda t: [aura(t * 0.8, min(1.4, (t - 4) * 0.12))] if t >= 6 else [],
+       122: lambda t: [aura(t / 3 * 1.3)],
+       123: lambda t: [aura(1 + t, 1.0 - t * 0.12)] if t < 7 else []}
+
+
+def finished(number: int) -> list:
+    """Steps of one of his moves from the finished pictures; damage boxes stay the tested ones, tick by tick."""
+    hits, out, t = rig.TAKES["hits"].get(str(number), {}), [], 0
+    for name, i, ticks in rig.TAKES["moves"][str(number)]:
+        for k in range(ticks):
+            box = hits.get(str(t))
+            if out and k and out[-1][2] == box:
+                out[-1] = (out[-1][0], out[-1][1] + 1, box)
+            else:
+                out.append((P(name, i), 1, box))
+            t += 1
+    out = [(p, n, tuple(b) if b else None) for p, n, b in out]
+    if number not in RIM:
+        return out
+    lit, t = [], 0
+    for p, n, b in out:                                          # the outline moves, so a new picture every 2-3 ticks
+        while n > 0:
+            k = min(n, 3 if number == 122 else 2)
+            lit.append((fxp(p, *RIM[number](t)), k, b))
+            t, n = t + k, n - k
+    return lit
+
+
+FIRST = 104                                                      # his own animations follow the base ones
+MOVES = [(name, loops, finished(FIRST + i)) for i, (name, loops, _) in enumerate(MOVES)]
+MORE = [(name, loops, finished(FIRST + len(MOVES) + 5 + i)) for i, (name, loops, _) in enumerate(MORE)]
+KATANA = {62: finished(62), 63: finished(63), 64: finished(64),
+          9: [(P("jump", i), n, None) for i, n in ((4, 3), (5, 4), (6, 5), (7, 4), (8, 7), (9, 8))]
+             + [(P("jump", i), 5, None) for _ in range(7) for i in (10, 11, 10, 9)],   # falling: the coat beats in the wind
+          25: [(P("m124", 0), 33, None)]}                       # Up held: the game's taunt, until the code starts 124
 
 
 # ---------------------------------------------------------------- effects without the body (for moves that place them in the room)

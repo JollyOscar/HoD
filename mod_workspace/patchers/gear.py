@@ -181,11 +181,12 @@ LATE_WEAPONS: List[dict] = [
         "id": YAMATO_ID, "base_id": 142, "min_tier": 2, "name": "Yamato",
         "desc": "What form of power is this?",
         "atk": 92, "atk2": 92, "stats": {"str": 6, "int": 6},
-        "char_mask": 0x3,  # Soma and Alucard only
+        "char_mask": 0x803,  # Soma, Alucard and Sorin (bit 11; without him in the build nobody has it)
         "origin_tag": 411, "drops": [],  # in no chest list: Boss Rush only (src/rush_loot_core.h)
         # Its own sprite files and menu icon: made by the exe from the game's files as it reads them
         # (src/yamato_look_core.h, src/asset_patch.cpp); same numbers there
         "gfx": 0xC0, "icon": 140,
+        "sorin_gfx": 0xC1,  # his own drawing of it (tools/build_sorin_swords.py)
     },
 ]
 ALL_WEAPONS: List[dict] = CUSTOM_WEAPONS + LATE_WEAPONS

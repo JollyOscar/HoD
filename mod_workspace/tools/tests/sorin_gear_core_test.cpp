@@ -25,6 +25,12 @@ int main() {
   CHECK(!Can(51 + 34, 0x002));    // Vorpal Blade
   CHECK(!Can(51 + 115, 0x003));   // Estoc
   CHECK(!Can(51 + 5, 0x001));
+  CHECK(Can(51 + 61, 0x003));     // Morning Star
+  CHECK(Can(51 + 63, 0x002));     // Holy Rod
+  CHECK(!Can(51 + 59, 0x002));    // Knuckle Dusters
+  CHECK(!Can(51 + 66, 0x001));    // Silver Gun
+  CHECK(BorrowedLook(61, 0x2) == kIronLook);
+  CHECK(BorrowedLook(63, 0x42) == 11u);  // holy shows first
   CHECK(!Can(51 + 0, 0x001));
   for (uint32_t id = 0; id < 500; ++id) {
     CHECK(!(IsBorrowedSword(id) && IsOwnSword(id)));
@@ -46,7 +52,11 @@ int main() {
   CHECK(&TraitsForWeapon(184) == &kDrawTraits[14]);
   CHECK(&TraitsForWeapon(185) == &kDrawTraits[10]);
   CHECK(&TraitsForWeapon(189) == &kDrawTraits[14]);  // Starless Meridian +2
-  CHECK(&TraitsForWeapon(190) == &kDrawTraits[0]);
+  CHECK(&TraitsForWeapon(190) == &kDrawTraits[0]);   // Ironwood Bokken
+  for (uint32_t id = 191; id <= 194; ++id) CHECK(&TraitsForWeapon(id) == &kDrawTraits[kIronLook]);
+  CHECK(IsOwnSword(240) && OwnLook(240) == kYamatoLook && &TraitsForWeapon(240) == &kDrawTraits[kYamatoLook]);
+  CHECK(!IsBorrowedSword(240) && !IsOwnSword(239) && !IsOwnSword(241));
+  CHECK(&TraitsForWeapon(195) == &kDrawTraits[0] && !IsOwnSword(195));
   for (const auto& t : kDrawTraits) {
     CHECK(t.power_pct >= 90 && t.power_pct <= 125);
     CHECK(t.charge_pct >= 80 && t.charge_pct <= 130);

@@ -413,7 +413,7 @@ struct Weapon {
   float atk = 1.0f;  // the game's ATK for it: STR, gear and mastery included
   uint32_t flags = kPlayerAttackFlags;
   SwordTraits traits;
-  int sword = 0;  // 0..14, see kLooks
+  int sword = 0;  // 0..kSwords-1, see kLooks
 };
 
 Weapon ReadWeapon(PPCContext& ctx, uint8_t* base, uint32_t player) {

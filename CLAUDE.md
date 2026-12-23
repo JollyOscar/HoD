@@ -100,7 +100,7 @@ PowerShell session. First full build (extract, codegen, compile; 10-30 min, ~10 
   F6 > Loot has two sub-tabs: Drop Tables & Feed, and Boss Rush (`DrawBossRushLootLocked`: Boss Rush exclusives only).
   Boss Rush exclusives (`rush_loot_core.h`, one table for the roll and the tab; offline test `tools/tests/rush_loot_core_test.cpp`): one flat roll per
   player and run when that boss's chest opens, on top of the chest's own item (`RollBossRushExclusive`, given by `RerunChestRoll` in `mod_tiers.cpp`).
-  Yamato: Ryukotsuki, Legend, 0.5%, Soma/Alucard. They are in no chest list, so pity, luck, the randomizer and the loot catalog don't know them.
+  Yamato: Ryukotsuki, Legend, 0.5%, Soma/Alucard/Sorin. They are in no chest list, so pity, luck, the randomizer and the loot catalog don't know them.
   Wishlist & farm planner (F6 > Loot, Wish column; ranking math in `wishlist_core.h`, offline test `tools/tests/wishlist_core_test.cpp`):
   local only, list in `mod_extras.toml` as `[type, id]` pairs; wished drops always toast in the loot feed (`[test] wishlist drop` in test builds).
 - `teammates.{h,cpp}` + `teammate_core.h` — teammate locator arrows: each client sends its own position 4x/s in a stage (extras type 10),
@@ -148,7 +148,7 @@ PowerShell session. First full build (extract, codegen, compile; 10-30 min, ~10 
   `sorin_moves_fx.h` draws every effect (colours per sword: `kLooks`). Damage follows the picture: a draw hits with the attack boxes of the
   sprite frame on screen (read live from the loaded `.opd`), then with the flying edge (`WaveRect`, shared by drawing and damage).
   Offline test `tools/tests/sorin_moves_core_test.cpp`; bot scenario `sorin_moves` (needs a `HOD_SORIN=1` sandbox, else `--sorin none`)
-  `--sorin-boxes` outlines the live damage boxes, `--sorin-sword 165..189`, `--sorin-outfit 0..7`).
+  `--sorin-boxes` outlines the live damage boxes, `--sorin-sword 165..194` or 240, `--sorin-outfit 0..7`).
   Awakened colours: rows 16..23 of his `.COL`. The hook on `sub_82449C30` (copies the player's outfit row, player +88, to his sprite) adds 16
   for an awakened Sorin only, so nobody else in the same colours changes; a player's own custom colours stay.
   Multi-hit skills: `kFarBeats` / `kDashBeats` / `kPerfectBeats` (time and share of the damage per hit; shares sum to a little over 1 because
@@ -168,7 +168,7 @@ PowerShell session. First full build (extract, codegen, compile; 10-30 min, ~10 
   the hook loads Soma's module for him and gives his object a private method table (ID 12, own sprite path via a host function thunk).
   Bot scenario `sorin` (`--sorin host|all|none`, `--keep-save`; `HOD_BOT_WINDOW=1600x900` for bigger windows).
   His art is in `tools/sorin_art/`: `look.png` + `look.json` (every body picture; swap art here), `poses.py` (which picture each frame shows),
-  `rig.py` (sheath and blade on top), `motion.py` (timing, slash shapes), `portrait.png` (made by `cut_portrait.py <painting>`). 1 sprite pixel = 1 world unit. Every box after box 0 of a frame in `p_sorin.opd` is a real attack box: after
+  `takes.png` + `takes.json` (finished pictures with sword and slash: his own moves 104-124 and 130-134 with their ticks and hit boxes, and the sets idle, ready, run, jump, crouch, hurt, which replace the same sets of `look.png`), `rig.py` (sheath and blade on top), `motion.py` (timing, slash shapes), `portrait.png` (made by `cut_portrait.py <painting>`). 1 sprite pixel = 1 world unit. Every box after box 0 of a frame in `p_sorin.opd` is a real attack box: after
   changing a cut run `tools/check_sorin_boxes.py --opd <built sorin folder> --weapons <built wp folder>` (drawn slash vs hitbox, per tick).
 - `custom_gear_gfx.cpp` — custom +1/+2 weapons (145+) load base-game weapon sprites/hitboxes. The game builds a held weapon's
   `.opd` path in `sub_8246CA28` from the record's graphic bytes (+80, 16 per-character slots x 4 bytes) and, for ids >142 in a DLC
@@ -179,12 +179,15 @@ PowerShell session. First full build (extract, codegen, compile; 10-30 min, ~10 
   never gain XP, so they count at the average level of the listed skills) also raise weapon attack, past the old maximum (hook on
   `sub_8245D178`). Each client computes its own player's attack. Offline test `tools/tests/mastery_growth_core_test.cpp`; bot scenario `mastery_growth`.
 - `sorin_gear.cpp` + `sorin_gear_core.h` — Sorin Valcrest (character 12): which items he can use (hook on `sub_823C98B0`, the
-  game's only character-mask check) and the per-sword quickdraw traits. His swords (weapons 165..189; the +1 / +2 of the five legendary blades reuse their pictures), armour (guards 282..292),
+  game's only character-mask check) and the per-sword quickdraw traits. His swords (weapons 165..194; the +1 / +2 of the five legendary blades reuse their pictures), armour (guards 282..292),
   name/bio, stats and drops are in `patchers/sorin_gear.py`, on with `mod_config.json` → `sorin.enabled` (`HOD_SORIN=0` or `1` overrides it for a
   test build of both `build_mod.py` and `verify_mod.py`). Offline test `tools/tests/sorin_gear_core_test.cpp`.
-  He can also hold the one-handed swords and katanas of Soma and Alucard (`kBorrowedSwords` / `BORROWED_SWORDS`, checked against the tables
+  Ids 190..194 are his blunt (strike) weapons, look 15. He can hold the Yamato (240, look 16, its own picture for him `p_wpc1`, graphic byte 0xC1).
+  He can also hold the one-handed swords, katanas and maces of Soma and Alucard (`kBorrowedSwords` / `BORROWED_SWORDS`, checked against the tables
   by `verify_mod`): in his hands the class reads as katana (`sub_8246C3E8`) and the record in memory gets one of his own sword pictures
   (`sub_8246E108`, `BorrowedLook`), so swing, timing and boxes are his. `sorin_slot.cpp` undoes the 20 px lift Soma's module gives weapons 16 / 135 (called from `yamato_wave.cpp`, the only wrapper of those three attack functions: never wrap a DLL function twice).
+- `sorin_text.h` - Sorin without the Fuma DLC (his texts and swords live in that DLC's files): name and story from the exe (hook on `sub_825B3890`, whose r6 is
+  text id >> 22, not the package number) and the base game's katana (gid 63) as his starting sword. Offline test `tools/tests/sorin_text_test.cpp`.
 - `custom_gear_moves.cpp` + `custom_gear_core.h` — the game keys special attacks to a weapon's **id** (Nebula homes, RPG rocket,
   Mjollnjr/Gungner/Heaven's Sword/Valmanway slashes, knuckle pose, Shanoa's glyph shots), so a weapon with a new id loses them. The
   held-weapon object (`sub_8246C4B0`) is created with the base weapon's id; stats and damage still use the equipped item (shots ask
