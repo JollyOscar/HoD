@@ -1899,6 +1899,18 @@ def sorin_crush_steps(i: int, role: str, args: argparse.Namespace) -> list[dict]
         else:
             steps += [{"do": "wait", "ms": 19700}]
         steps += [{"do": "boss_bar", "label": f"crush{k}"}]
+    # Then his voice: the taunt and the awakened form, or the boss hits him until he dies.
+    steps += [{"do": "sync", "name": "voice", "timeout_ms": 120000}]
+    if role == "host" and pick and hurt:
+        for _ in range(8):
+            steps += [{"do": "warp_enemy", "dx": -20, "dy": -8}, {"do": "wait", "ms": 4000}]
+        steps += [{"do": "hp", "delta": -9999, "until": "dead"}, {"do": "wait", "ms": 4000}]
+    elif role == "host" and pick:
+        steps += [{"do": "warp_enemy", "dx": -300, "dy": -8}, {"do": "wait", "ms": 3000},
+                  {"do": "stick", "x": 0, "y": 1}, {"do": "wait", "ms": 5000}, {"do": "stick", "x": 0, "y": 0},
+                  {"do": "wait", "ms": 1500}, {"do": "sorin", "focus": 5, "label": "awake"},
+                  {"do": "press", "button": "Up+B", "ms": 200, "gap_ms": 5000},
+                  {"do": "press", "button": "Up+B", "ms": 200, "gap_ms": 2500}]
     return steps + [{"do": "sync", "name": "end", "timeout_ms": 120000}, {"do": "state"}]
 
 
