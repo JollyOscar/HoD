@@ -3057,6 +3057,70 @@ def sorin_moves_steps(i: int, role: str, args: argparse.Namespace) -> list[dict]
     return steps
 
 
+# Dive kicks (hold Down + jump, once the double jump is used), each from above the Ch1 boss, who stands still.
+DIVE = [{"do": "press", "button": "A", "ms": 200}, {"do": "wait", "ms": 200}, {"do": "press", "button": "Down+A", "ms": 250}]
+SORIN_DIVES = [
+    ("kick", DIVE),
+    ("charging", [{"do": "hold", "button": "X"}, {"do": "sorin", "charge": 0.3}] + DIVE + [{"do": "wait", "ms": 900}, {"do": "release", "button": "X"}]),
+    ("let_go", [{"do": "hold", "button": "X"}, {"do": "sorin", "charge": 0.7}] + DIVE + [{"do": "release", "button": "X"}]),
+    ("dash_in", DIVE + [{"do": "press", "button": "B", "ms": 200}]),
+    ("dash_out", [{"do": "press", "button": "A", "ms": 200}, {"do": "press", "button": "B", "ms": 120},
+                  {"do": "press", "button": "Down+A", "ms": 250}]),
+]
+
+
+def sorin_dive_steps(i: int, role: str, args: argparse.Namespace) -> list[dict]:
+    """The host's Sorin dive kicks the Ch1 boss: plain, while he sheathes, letting go in the kick, and with a
+    dash before or during it. Then he dives in an empty spot. The guest's game logs the same kicks."""
+    steps = into_room(role, args.bots)
+    if role == "host":
+        at = len(BOOT)
+        steps[at:at] = [{"do": "roster", "select": 12}, {"do": "wait", "ms": 1500}, {"do": "roster"}]
+        steps += [{"do": "wait", "ms": 2000}, {"do": "launch", "chapter": 1, "hard": False}]
+    steps += [{"do": "wait_for", "state": "in_stage", "timeout_ms": 180000},
+              {"do": "wait_for", "state": "player", "timeout_ms": 60000},
+              {"do": "track_enemy", "name": BOSS_CODE[1]}, {"do": "wait", "ms": 4000},
+              {"do": "sync", "name": "start", "timeout_ms": 120000}]
+    if role == "host":
+        steps += [{"do": "sorin", "label": "on", "boxes": bool(args.sorin_boxes)},
+                  {"do": "warp_boss", "chapter": 1}, {"do": "wait", "ms": 5000},
+                  {"do": "fight_boss", "timeout_ms": 60000}, {"do": "wait", "ms": 1500}]
+        for label, acts in SORIN_DIVES + [("miss", DIVE)]:
+            steps += [{"do": "boss_hp_set", "frac": 1.0}, {"do": "enemy_hold"},
+                      {"do": "warp_enemy", "dx": -220 if label == "miss" else 0, "dy": -170, **CH1_ROOM},
+                      {"do": "log", "text": f"sorin dives {label}"}, {"do": "sorin", "label": "pre_" + label},
+                      {"do": "meter", "label": "pre_" + label}] + acts
+            steps += [{"do": "wait", "ms": 2500}, {"do": "meter", "label": "post_" + label},
+                      {"do": "sorin", "label": "post_" + label}, {"do": "enemy_hold", "on": False}, {"do": "wait", "ms": 700}]
+    return steps + [{"do": "sync", "name": "end", "timeout_ms": 240000}, {"do": "state"}]
+
+
+SORIN_DIVE = re.compile(r"\[test\] sorin dive slot 0 (\w+) after ([\d.]+) s, fell (-?\d+), covered (\d+) steps, then state (\d+)")
+
+
+def sorin_dive_check(logs: dict[str, str], args: argparse.Namespace) -> list[tuple[bool, str]]:
+    out = []
+    host = next(iter(logs))
+    parts = {p.partition("\n")[0].split()[0]: p for p in logs[host].split("sorin dives ")[1:]}
+    for label, _ in SORIN_DIVES + [("miss", None)]:
+        part = parts.get(label, "")
+        dives = SORIN_DIVE.findall(part)
+        kinds = [d[0] for d in dives]
+        out.append((bool(dives) and all(int(d[3]) == 0 for d in dives),
+                    f"{host}: {label}: {len(dives)} dive(s) {kinds}, none hidden behind a pose of his"))
+        out.append((bool(dives) and all(float(d[1]) < 1.5 for d in dives), f"{host}: {label}: he never hangs in the air"))
+        if label not in ("miss", "dash_in", "dash_out"):
+            out.append(("bounced" in kinds, f"{host}: {label}: he bounces off the boss"))
+    lines = dict(SORIN_LINE.findall(logs[host]))
+    n = re.search(r"draws (\d+) perfect (\d+)", lines.get("post_let_go", ""))
+    out.append((bool(n) and sum(map(int, n.groups())) == 1, f"{host}: let_go: the draw comes out once, after the kick"))
+    want = [d[0] for d in SORIN_DIVE.findall(logs[host])]
+    for name, text in list(logs.items())[1:]:
+        got = [d[0] for d in SORIN_DIVE.findall(text)]
+        out.append((bool(want) and got == want, f"{name}: sees the same kicks ({got}, want {want})"))
+    return out
+
+
 SORIN_LINE = re.compile(r"\[test\] sorin (\w+): (.*)")
 SORIN_METER = re.compile(r"\[test\] meter (\w+): (.*)")
 
@@ -4174,6 +4238,11 @@ SCENARIOS = {
                        "counters and that the guest receives the effects",
         2, sorin_moves_steps, sorin_moves_check,
         mod_settings={"god_mode": True, "selected_tier": 0, "free_play_unlock_all": True}),
+    "sorin_dive": Scenario(
+        "sorin_dive", "the host's Sorin dive kicks the Ch1 boss: plain, while sheathing, letting go of a draw in the "
+                      "kick, with a dash before or in it; checks bounces, that no pose hides the kick and what the guest sees",
+        2, sorin_dive_steps, sorin_dive_check,
+        mod_settings={"god_mode": True, "infinite_mana": True, "selected_tier": 0, "free_play_unlock_all": True}),
     "sorin_colours": Scenario(
         "sorin_colours", "the host's Sorin draws in the colours of every sword (screenshots), and the guest "
                          "receives the right colours",

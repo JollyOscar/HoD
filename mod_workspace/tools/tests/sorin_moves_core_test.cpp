@@ -196,6 +196,70 @@ int main() {
   CHECK(pose.id == 0);
   for (const Anim& a : kAnims) CHECK(a.id >= 104 && a.id < kAnimCount && a.ticks > 0);
 
+  // The end of a move gives way to what he does next.
+  {
+    const auto at = [](int id, float ticks) { Pose p; p.Play(id); p.t = ticks; return p; };
+    CHECK(!GivesWay(at(117, 5), Stance::kStand, 1, false));   // the dash cut is still landing
+    CHECK(GivesWay(at(117, 15), Stance::kMove, 1, false));    // then he runs on
+    CHECK(!GivesWay(at(117, 25), Stance::kMove, 0, false));   // standing still: the whole flourish
+    CHECK(!GivesWay(at(117, 25), Stance::kMove, kRunStop, false));
+    CHECK(!GivesWay(at(119, 20), Stance::kStand, kGameTaunt, false));  // Up is still held from Up + Y
+    CHECK(GivesWay(at(118, 16), Stance::kStand, 11, false));  // jumps
+    CHECK(!GivesWay(at(118, 30), Stance::kAir, 9, false));    // used in the air: goes on until he lands
+    CHECK(GivesWay(at(118, 30), Stance::kAir, 13, false));
+    CHECK(GivesWay(at(117, 1), Stance::kStand, 62, true));    // a normal swing must be seen at once
+    CHECK(!GivesWay(at(109, 7), Stance::kStand, 62, true));   // but a draw's own hit comes first
+    CHECK(GivesWay(at(109, 8), Stance::kStand, 62, true));
+    CHECK(!GivesWay(at(105, 500), Stance::kStand, 1, true));  // loops are the caller's business
+    CHECK(StanceOf(39) == Stance::kAir && StanceOf(40) == Stance::kAir && StanceOf(23) == Stance::kCrouch);
+    for (const Anim& a : kAnims) CHECK(a.free < a.ticks && (!IsDraw(a.id) || a.free >= 8));
+  }
+
+  // Dive kick: a draw waits for its end, and the bounce makes the moment come again.
+  {
+    const SwordTraits t;
+    const float dt = 1 / 60.0f;
+    const auto dive = [&](int release_at, bool bounce, int after, DrawResult* on_bounce) {
+      DrawCharge c;
+      DiveDraw v;
+      c.Step(true, true, dt, t, false);
+      for (int i = 0; i < 60; ++i) c.Step(false, true, dt, t, false);  // ready long ago
+      for (int i = 0; i < 20; ++i) {
+        CHECK(v.Step(true, false, c.Step(false, i < release_at, dt, t, false), c, t, false, dt) == DrawResult::kNone);
+      }
+      const bool held = release_at >= 20;
+      DrawResult r = v.Step(false, bounce, c.Step(false, held && after > 0, dt, t, false), c, t, false, dt);
+      if (on_bounce) *on_bounce = r;
+      for (int i = 1; i <= after; ++i) r = v.Step(false, false, c.Step(false, i < after, dt, t, false), c, t, false, dt);
+      return r;
+    };
+    DrawResult first;
+    CHECK(dive(99, true, 6, &first) == DrawResult::kPerfect && first == DrawResult::kReady);
+    CHECK(dive(99, true, 14, nullptr) == DrawResult::kNormal);  // too late
+    CHECK(dive(99, true, 0, nullptr) == DrawResult::kPerfect);  // on the very hit
+    CHECK(dive(17, true, 0, nullptr) == DrawResult::kPerfect);  // just before it
+    CHECK(dive(5, true, 0, nullptr) == DrawResult::kNormal);
+    CHECK(dive(17, false, 0, nullptr) == DrawResult::kNormal);  // landed without a hit
+    CHECK(dive(99, false, 6, &first) == DrawResult::kNormal && first == DrawResult::kNone);
+    DrawCharge c;  // not ready: the bounce gives nothing
+    DiveDraw v;
+    c.Step(true, true, dt, t, false);
+    v.Step(true, false, DrawResult::kNone, c, t, false, dt);
+    CHECK(v.Step(false, true, c.Step(false, true, dt, t, false), c, t, false, dt) == DrawResult::kNone && !c.ready);
+  }
+
+  // A skill pressed a moment too early.
+  {
+    Pressed p;
+    CHECK(!p.Waits());
+    p.Press(true);
+    for (int i = 0; i < 8; ++i) p.Step(1 / 60.0f);
+    CHECK(p.Waits() && p.up && p.Use() && !p.Waits());
+    p.Press(false);
+    for (int i = 0; i < 10; ++i) p.Step(1 / 60.0f);
+    CHECK(!p.Waits() && !p.up);
+  }
+
   // Awakened aura: burns up, trails when he runs, swings past him when he stops, then settles.
   Aura au;
   for (int i = 0; i < 60; ++i) au.Step(100, 200, true, 1 / 60.0f);

@@ -61,8 +61,8 @@ constexpr uint32_t kHandleOff = 4u, kOpdOff = 44u, kSkeletonOpdOff = 52u, kFeetO
                    kFrozenOff = 2932u, kPosOff = 2260u, kShoveOff = 2520u,
                    kRowOff = 88u;
 // Character object
-constexpr uint32_t kPhysicsOff = 88u, kGroundOff = 556u, kStateOff = 572u, kFacingLeftOff = 592u;
-constexpr uint32_t kStateIdle = 1u;
+constexpr uint32_t kPhysicsOff = 88u, kGroundOff = 556u, kStateOff = 572u, kNextStateOff = 580u, kFacingLeftOff = 592u;
+constexpr uint32_t kStateIdle = 1u, kStateSlide = 10u, kStateJump = 11u, kStateDive = 22u;  // the last = dive kick
 constexpr uint32_t kAnimOff = 56u, kAnimStartedOff = 113u;  // player: logical animation, 0 = restart it
 constexpr uint32_t kLogicalCrouch = 21u;
 // Sprite animation object (OPD): file data, ticks and seconds into the animation
@@ -157,6 +157,8 @@ struct Local {
   float x = 0, y = 0;
   float dt = 1.0f / 60.0f;  // the last step's game time
   DrawCharge draw;
+  DiveDraw dive;
+  Pressed sub, skill;  // Y and B, remembered for a moment
   Focus focus;
   std::vector<Hit> hits;
   bool attack_pressed = false, attack_held = false, sub_pressed = false, skill_pressed = false;
@@ -189,6 +191,11 @@ struct PoseSlot {
   Pose pose;
   uint32_t game_anim = 0;  // the animation the game itself wants
   bool swinging = false;
+  // for StepPose
+  Stance from = Stance::kStand;  // his stance when the pose began
+  uint32_t state = 0;
+  int last = 0;           // the pose one step earlier
+  bool swung = false, cut_in = false;  // the game swings; it began to since the pose is on
 };
 PoseSlot g_poses[6];
 
@@ -341,13 +348,31 @@ void PlayPose(uint32_t player, int anim) {
 }
 
 void StepPose(uint32_t player, uint32_t dll, float dt) {
-  Pose* p = PoseOf(player, false);
-  if (!p || p->id == 0) return;
-  const uint32_t state = U32(dll + kStateOff);
-  if ((state >= kHurtFirst && state <= kHurtLast) || !HasOwnAnims(player)) {
+  PoseSlot* slot = SlotOf(player);
+  if (!slot) return;
+  Pose* p = &slot->pose;
+  const int game_anim = static_cast<int>(slot->game_anim);
+  const uint32_t state = U32(dll + kStateOff), old_state = std::exchange(slot->state, state);
+  const int last = std::exchange(slot->last, p->id);
+  const bool swings = IsSwing(game_anim), swung = std::exchange(slot->swung, swings);
+  if (p->id == 0) {
+    slot->cut_in = false;
+    return;
+  }
+  if (p->t == 0.0f) {
+    slot->from = StanceOf(game_anim);
+    if (last != 116) slot->cut_in = false;  // an attack pressed in the dash still counts when it ends
+  }
+  slot->cut_in |= swings && !swung;
+  // The game's kicks hit with their own animation. A friend's draw may arrive while he still dives here.
+  const bool kicks = (state == kStateDive && (old_state != state || IsLocal(player))) ||
+                     (state == kStateSlide && old_state != state && p->id != 116);
+  if (kicks || GivesWay(*p, slot->from, game_anim, slot->cut_in)) {
+    p->Stop();
+  } else if ((state >= kHurtFirst && state <= kHurtLast) || !HasOwnAnims(player)) {
     p->Stop();
   } else {
-    const Stance body = StanceOf(static_cast<int>(SlotOf(player)->game_anim));
+    const Stance body = StanceOf(game_anim);
     if ((p->id == 110 || p->id == 132) && body != Stance::kStand) p->Stop();  // he moves on before the sheathe is over
     const Pose was = *p;
     p->Step(dt, state == kStateIdle || body == Stance::kStand, ForSteps(player, p->id, [](int, int, uint32_t) {}));
@@ -779,10 +804,10 @@ static void TraceStep(uint32_t player, uint32_t dll, float dt, uint32_t state, b
   --frames;
   const uint32_t phys = U32(dll + kPhysicsOff);
   REXLOG_INFO("[test] sorin step dt {:.4f} state {} ground {} stop {} script {} held {} pressed {} charge {:.2f} "
-              "dash {:.2f} centre {:.1f} phys {:.1f} vx {:.1f}",
+              "dash {:.2f} centre {:.1f} phys {:.1f} vx {:.1f} vy {:.1f}",
               dt, state, U32(dll + kGroundOff), hit_stop, scripted, L.attack_held, L.attack_pressed, L.draw.held,
               L.dash_left, F32(player + kCentreOff), Ok(phys) ? F32(phys + kPhysX) : 0.0f,
-              Ok(phys) ? F32(phys + kPhysVx) : 0.0f);
+              Ok(phys) ? F32(phys + kPhysVx) : 0.0f, Ok(phys) ? F32(phys + kPhysVy) : 0.0f);
 }
 
 bool OnButtonPressed(PPCContext& ctx, uint8_t* base) {
@@ -828,6 +853,31 @@ static void TracePose(uint8_t* base, uint32_t player) {
   s.last = step;
 }
 
+// Test bed only: every dive kick on this PC, his own and friends'.
+static void TraceDive(uint8_t* base, uint32_t player, uint32_t dll, float dt) {
+  if (!harmony::testbot::Active()) return;
+  struct Dive {
+    bool on = false;
+    float t = 0, y = 0;
+    int covered = 0;  // steps in which a pose of his hid the kick
+  };
+  static std::unordered_map<uint32_t, Dive> all;
+  Dive& d = all[player];
+  const uint32_t state = U32(dll + kStateOff), phys = U32(dll + kPhysicsOff);
+  const PoseSlot* slot = SlotOf(player);
+  const float y = F32(player + kFeetOff + 4u);
+  if (state == kStateDive) {
+    if (!d.on) d = {true, 0, y, 0};
+    d.t += dt;
+    if (slot && slot->pose.id) ++d.covered;
+  } else if (d.on) {
+    d.on = false;
+    REXLOG_INFO("[test] sorin dive slot {} {} after {:.2f} s, fell {:.0f}, covered {} steps, then state {} vy {:.0f} ready {}",
+                harmony::party_scale::SlotOf(base, player), state == kStateJump ? "bounced" : "ended", d.t, y - d.y,
+                d.covered, state, Ok(phys) ? F32(phys + kPhysVy) : 0.0f, IsLocal(player) && L.draw.ready);
+  }
+}
+
 void AfterPlayerStep(PPCContext& ctx, uint8_t* base, uint32_t player, uint32_t dll, bool is_local,
                      float dt) {
   if (!player || !dll || !REX_KERNEL_MEMORY()) return;
@@ -849,6 +899,7 @@ void AfterPlayerStep(PPCContext& ctx, uint8_t* base, uint32_t player, uint32_t d
   if (!is_local) {
     if (std::isfinite(dt) && dt > 0.0f && dt < 0.25f) StepPose(player, dll, dt);
     PoseFriend(base, player, dll);
+    TraceDive(base, player, dll, dt);
     harmony::sorin_sound::OnLasting(player, false,
                                     {FriendState(base, player, &RemoteState::blades), FriendAwake(base, player),
                                      FriendState(base, player, &RemoteState::taunt)}, cx, cy, dt);
@@ -881,6 +932,7 @@ void AfterPlayerStep(PPCContext& ctx, uint8_t* base, uint32_t player, uint32_t d
   L.y = cy;
   L.dt = dt;
   StepPose(player, dll, dt);
+  TraceDive(base, player, dll, dt);
   const uint32_t state = U32(dll + kStateOff);
   const PoseSlot* shown = SlotOf(player);
   const int game_anim = shown ? static_cast<int>(shown->game_anim) : 0;
@@ -891,8 +943,12 @@ void AfterPlayerStep(PPCContext& ctx, uint8_t* base, uint32_t player, uint32_t d
   const bool hurt = state >= kHurtFirst && state <= kHurtLast;
   const bool scripted = U8(player + kScriptedOff) != 0u;
   const bool hit_stop = U32(player + kFrozenOff) != 0u;  // the pause when a swing lands
-  const bool can_act = !hurt && !scripted && L.dash_left <= 0.0f;
-  if (hurt || scripted) L.draw.Cancel();
+  const bool dives = state == kStateDive || U32(dll + kNextStateOff) == kStateDive;  // the game allows no attack in it
+  const bool can_act = !hurt && !scripted && !dives && L.dash_left <= 0.0f;
+  if (hurt || scripted) {
+    L.draw.Cancel();
+    L.dive = {};
+  }
   TraceStep(player, dll, dt, state, hit_stop, scripted);
   L.far_wait = std::max(0.0f, L.far_wait - dt);
   L.dash_wait = std::max(0.0f, L.dash_wait - dt);
@@ -915,8 +971,11 @@ void AfterPlayerStep(PPCContext& ctx, uint8_t* base, uint32_t player, uint32_t d
   };
 
   // Quickdraw
-  const DrawResult d =
-      L.draw.Step(L.attack_pressed && can_act, L.attack_held, dt, w.traits, L.focus.awake);
+  const bool sheathes = L.attack_pressed || (L.attack_held && !L.draw.charging);  // still held after a dash or a hit
+  const DrawResult d = L.dive.Step(
+      dives, state == kStateJump,
+      L.draw.Step(sheathes && (can_act || (dives && !hurt && !scripted)), L.attack_held, dt, w.traits, L.focus.awake),
+      L.draw, w.traits, L.focus.awake, dt);
   if (d == DrawResult::kReady) {
     if (!harmony::sorin_sound::Play(harmony::weapon_sound::kSorinReady, player, cx, cy)) PlayAt(ctx, base, kSeReady, cx, cy);
     if (grounded && !crouching && rests) PlayPose(player, 106);  // the hilt flashes
@@ -967,8 +1026,11 @@ void AfterPlayerStep(PPCContext& ctx, uint8_t* base, uint32_t player, uint32_t d
   }
 
   // Y: distant cut, Up + Y: blades
-  if (L.sub_pressed && can_act) {
-    if (L.up) {
+  if (L.sub_pressed) L.sub.Press(L.up);
+  if (L.skill_pressed) L.skill.Press(L.up);
+  if (L.sub.Waits() && can_act) {
+    if (L.sub.up) {
+      L.sub.Use();
       if (L.blades) {
         FireBlades(ctx, base, cx, cy, dir, w.atk, true);
       } else if (spend(kTune.blade_mp)) {
@@ -980,7 +1042,7 @@ void AfterPlayerStep(PPCContext& ctx, uint8_t* base, uint32_t player, uint32_t d
         PlayPose(player, 119);
         Count(&Shared::n_blades);
       }
-    } else if (L.far_wait <= 0.0f && spend(kTune.far_mp)) {
+    } else if (L.far_wait <= 0.0f && L.sub.Use() && spend(kTune.far_mp)) {
       float tx = cx + dir * kTune.far_default, ty = cy;
       const bool aimed = FindTarget(cx, cy, dir, false, &tx, &ty);
       if (harmony::testbot::Active()) {
@@ -1003,8 +1065,9 @@ void AfterPlayerStep(PPCContext& ctx, uint8_t* base, uint32_t player, uint32_t d
   }
 
   // B: dash cut, Up + B: awakened form
-  if (L.skill_pressed && can_act) {
-    if (L.up) {
+  if (L.skill.Waits() && can_act) {
+    if (L.skill.up) {
+      L.skill.Use();
       if (L.focus.awake) {
         L.focus.awake = false;
         PlayPose(player, 123);
@@ -1014,7 +1077,7 @@ void AfterPlayerStep(PPCContext& ctx, uint8_t* base, uint32_t player, uint32_t d
       } else {
         PlayAt(ctx, base, kSeNo, cx, cy);
       }
-    } else if (L.dash_wait <= 0.0f && spend(kTune.dash_mp)) {
+    } else if (L.dash_wait <= 0.0f && L.skill.Use() && spend(kTune.dash_mp)) {
       L.draw.Cancel();
       L.dash_left = kTune.dash_time;
       L.dash_dir = dir;
@@ -1023,17 +1086,21 @@ void AfterPlayerStep(PPCContext& ctx, uint8_t* base, uint32_t player, uint32_t d
       PlayPose(player, 116);
     }
   }
+  L.sub.Step(dt);
+  L.skill.Step(dt);
   const bool still = grounded && !crouching && can_act && rests && !L.draw.charging && !L.attack_held;
   L.up_time = L.up && still && !L.attack_pressed && !L.sub_pressed && !L.skill_pressed ? L.up_time + dt : 0.0f;
   L.attack_pressed = L.sub_pressed = L.skill_pressed = false;
 
-  if (L.dash_left > 0.0f && !hit_stop) {
+  if (L.dash_left > 0.0f && (!hit_stop || dives)) {
     const uint32_t phys = U32(dll + kPhysicsOff);
-    const float step = std::min(dt, L.dash_left);
+    const float step = dives ? 0.0f : std::min(dt, L.dash_left);
     L.dash_left -= dt;
-    if (Ok(phys) && !hurt && !scripted) {
+    if (dives) {  // a dive kick ends the dash: stopping him now would leave him hanging in the air
+      L.dash_left = 0.0f;
+    } else if (Ok(phys) && !hurt && !scripted) {
       Shove(ctx, base, player, L.dash_dir * kTune.dash_speed * step);
-      PutF32(phys + kPhysVx, 0.0f);
+      if (state != kStateSlide) PutF32(phys + kPhysVx, 0.0f);  // a slide gets its speed once, at its start
       PutF32(phys + kPhysVy, 0.0f);
     } else {
       L.dash_left = 0.0f;
@@ -1045,7 +1112,7 @@ void AfterPlayerStep(PPCContext& ctx, uint8_t* base, uint32_t player, uint32_t d
                std::max(L.dash_from, to) + kTune.dash_past, cy + kTune.dash_height * 0.5f};
       AddBeats(h, kTune.dash_delay, w.atk, kTune.dash_power, {}, kDashBeats);
       Show(ctx, base, Fx::kDash, L.dash_from, cy, to, cy, L.dash_dir,
-           (L.turn_dash = !L.turn_dash) ? 117 : 134);
+           dives ? 0 : (L.turn_dash = !L.turn_dash) ? 117 : 134);
       Count(&Shared::n_dash);
       std::lock_guard lock(S().mutex);
       S().dash_moved = std::fabs(cx - L.dash_from);
@@ -1056,7 +1123,7 @@ void AfterPlayerStep(PPCContext& ctx, uint8_t* base, uint32_t player, uint32_t d
   bool taunt = false;
   if (HasOwnAnims(player)) {
     Pose* pose = PoseOf(player, true);
-    const bool stance = L.draw.charging && L.draw.held > 0.2f && !IsSwing(game_anim);
+    const bool stance = L.draw.charging && L.draw.held > 0.2f && !IsSwing(game_anim) && !dives && state != kStateSlide;
     int want = 0;
     if (stance && crouching) want = 113;
     else if (stance && !grounded) want = 111;
