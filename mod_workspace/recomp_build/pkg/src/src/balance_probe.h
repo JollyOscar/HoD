@@ -39,6 +39,9 @@ bool TestEquipNow(int slot, uint32_t gid);
 // While on, logs ten times a second where the player is and every collider that is not a player's: the enemies'
 // bodies and attacks. Fights against any character are then worked out from it offline (balance_lab.py).
 void TestArena(bool on);
+// How many body boxes the enemy at that place has right now (-1 = not counted yet). Counting goes on until Off.
+int TestBodyBoxes(float x, float y);
+void TestBodyBoxesOff();
 // Seconds of game time the local player has lived through: a busy PC runs the game slower than the clock on the wall.
 double TestGameTime();
 // Own a use-levelled skill (category 5/9/10/11, sub id) at `level` (0 = not owned, 1..9).

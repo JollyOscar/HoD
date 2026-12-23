@@ -9,6 +9,7 @@
 #include <cmath>
 #include <cstring>
 #include <mutex>
+#include <unordered_map>
 #include <vector>
 
 #include <rex/hook.h>
@@ -94,6 +95,14 @@ std::mutex g_arena_mutex;
 std::string g_arena_line;  // this step's colliders
 float g_arena_t = 0.0f, g_arena_next = 0.0f;
 
+constexpr uint32_t kBodyFlags = 0x40000009u;  // an enemy's body box
+constexpr float kBodyNear = 160.0f;
+std::atomic<bool> g_boxes{false};
+std::mutex g_boxes_mutex;
+float g_boxes_x = 0.0f, g_boxes_y = 0.0f;
+std::unordered_map<uint32_t, int> g_boxes_step;  // this step's body boxes near that spot, by owner
+int g_boxes_last = -1;                           // most boxes of one owner in the last whole step, -1 = none yet
+
 State& S() {
   static State s;
   return s;
@@ -146,6 +155,22 @@ void OnArenaCollider(PPCContext& ctx, uint8_t* base) {
   for (uint32_t i = 0; i < 4; ++i) s += fmt::format(",{:.0f}", LoadF32(base, shape + 8u + 4u * i));
   std::lock_guard lock(g_arena_mutex);
   if (g_arena_line.size() < 6000) g_arena_line += s;
+}
+
+void OnBodyBox(PPCContext& ctx, uint8_t* base) {
+  if (ctx.r4.u32 != kBodyFlags) return;
+  const uint32_t shape = ctx.r3.u32;
+  const float x = (LoadF32(base, shape + 8u) + LoadF32(base, shape + 16u)) * 0.5f;
+  const float y = (LoadF32(base, shape + 12u) + LoadF32(base, shape + 20u)) * 0.5f;
+  std::lock_guard lock(g_boxes_mutex);
+  if (std::fabs(x - g_boxes_x) < kBodyNear && std::fabs(y - g_boxes_y) < kBodyNear) ++g_boxes_step[ctx.r6.u32];
+}
+
+void BoxesStep() {
+  std::lock_guard lock(g_boxes_mutex);
+  g_boxes_last = 0;
+  for (const auto& [owner, n] : g_boxes_step) g_boxes_last = std::max(g_boxes_last, n);
+  g_boxes_step.clear();
 }
 
 void ArenaStep(float x, float y, float dt) {
@@ -273,6 +298,7 @@ void OnPlayerStep(PPCContext& ctx, uint8_t* base, uint32_t game_player, float x,
     for (const auto& job : jobs) RunEquipJob(ctx, base, game_player, job);
   }
   if (g_arena.load(std::memory_order_relaxed)) ArenaStep(x, y, dt);
+  if (g_boxes.load(std::memory_order_relaxed)) BoxesStep();
   if (!g_armed.load(std::memory_order_relaxed)) return;
   const float mp = ReadMp(ctx, base, game_player);
   const int char_id = ReadCharId(ctx, base, game_player);
@@ -394,6 +420,16 @@ void TestArena(bool on) {
   g_arena = on;
 }
 
+int TestBodyBoxes(float x, float y) {
+  if (!harmony::testbot::Active()) return -1;
+  std::lock_guard lock(g_boxes_mutex);
+  g_boxes_x = x, g_boxes_y = y;
+  if (!g_boxes.exchange(true)) g_boxes_step.clear(), g_boxes_last = -1;
+  return g_boxes_last;
+}
+
+void TestBodyBoxesOff() { g_boxes = false; }
+
 bool TestClearChapter(int chapter, bool hard) {
   // Beaten flags: {Normal, Hard} per chapter from +18132. Chapter 6 on Normal opens the shop's second stock.
   if (!harmony::testbot::Active() || chapter < 1 || chapter > 32) return false;
@@ -437,5 +473,6 @@ REX_HOOK_RAW(sub_823C4C40) {
   if (harmony::balance_probe::g_arena.load(std::memory_order_relaxed)) {
     harmony::balance_probe::OnArenaCollider(ctx, base);
   }
+  if (harmony::balance_probe::g_boxes.load(std::memory_order_relaxed)) harmony::balance_probe::OnBodyBox(ctx, base);
   __imp__sub_823C4C40(ctx, base);
 }
