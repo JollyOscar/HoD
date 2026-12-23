@@ -196,6 +196,9 @@ PowerShell session. First full build (extract, codegen, compile; 10-30 min, ~10 
   R. Dagger: the Vampire Killer tops out at 80; Shanoa's Magnes/Globus/Acerbatus/Luminatio, 25% in total; Maria's Xuan Wu; Magnes and Xuan Wu
   never gain XP, so they count at the average level of the listed skills) also raise weapon attack, past the old maximum (hook on
   `sub_8245D178`). Each client computes its own player's attack. Offline test `tools/tests/mastery_growth_core_test.cpp`; bot scenario `mastery_growth`.
+- `miser_ring.cpp` + `miser_ring_core.h` — the Miser Ring +1 (guard 250) gains attack up to 20 million gold (+20), the plain ring keeps the
+  game's 10 million (+10; +1 attack per million). Hooks `sub_8245DF78` (marks the +1 in the effect total) and `sub_8245F188` (the bonus).
+  Offline test `tools/tests/miser_ring_core_test.cpp`; bot scenario `miser_ring`.
 - `sorin_gear.cpp` + `sorin_gear_core.h` — Sorin Valcrest (character 12): which items he can use (hook on `sub_823C98B0`, the
   game's only character-mask check) and the per-sword quickdraw traits. His swords (weapons 165..194; the +1 / +2 of the five legendary blades reuse their pictures), armour (guards 282..292),
   name/bio, stats and drops are in `patchers/sorin_gear.py`, on with `mod_config.json` → `sorin.enabled` (`HOD_SORIN=0` or `1` overrides it for a

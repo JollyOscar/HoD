@@ -50,6 +50,7 @@ set(HARMONYRECOMP_SOURCES
     src/custom_gear_moves.cpp
     src/sorin_slot.cpp
     src/mastery_growth.cpp
+    src/miser_ring.cpp
     src/yamato_wave.cpp
     src/weapon_special.cpp
     src/weapon_sound.cpp

@@ -46,5 +46,7 @@ void TestBodyBoxesOff();
 double TestGameTime();
 // Own a use-levelled skill (category 5/9/10/11, sub id) at `level` (0 = not owned, 1..9).
 bool TestSetMastery(int char_id, uint32_t category, uint32_t sub_id, int level);
+// The bot's gold, in its own save (0..99,999,999).
+bool TestSetGold(uint32_t gold);
 
 }  // namespace harmony::balance_probe

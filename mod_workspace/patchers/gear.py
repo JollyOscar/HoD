@@ -200,7 +200,7 @@ CUSTOM_GUARDS: List[dict] = [
     # --- Category 3: Upgraded +1 Endgame Accessories, Boots & Armors ---
     {
         "id": 250, "base_id": 103, "min_tier": 2, "name": "Miser Ring +1",
-        "desc": "Gilded ring that amplifies attack\nwith gold and empowers its bearer.",
+        "desc": "Gilded ring that turns gold into\nattack, up to 20 million gold.",
         "stats": {"str": 4, "int": 4, "lck": 5, "def": 3},
         "origin_tag": 407, "drops": [("stage00_04_set_hard", "boss", 34)],
     },
