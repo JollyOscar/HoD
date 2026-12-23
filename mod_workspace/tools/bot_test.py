@@ -3746,6 +3746,48 @@ def sorin_release_steps(i: int, role: str, args: argparse.Namespace) -> list[dic
                     {"do": "wait", "ms": 15000}, {"do": "state"}, {"do": "sync", "name": "end", "timeout_ms": 120000}]
 
 
+def sorin_dive_legend_steps(i: int, role: str, args: argparse.Namespace) -> list[dict]:
+    """sorin_release up to its dive kicks, three rounds of them, with every collider near the boss (arena) and every
+    box and hit of Sorin's (probe) in the log: for finding out why a kick or a slide missed."""
+    full = sorin_release_steps(i, role, args)
+    names = [s.get("name") for s in full]
+    start = full[:names.index("in") + 1] + [{"do": "god"}]
+    if role != "host":
+        return start + [{"do": "sync", "name": "end", "timeout_ms": 1800000}]
+    steps = start + [{"do": "sorin", "label": "on"}, {"do": "warp_boss", "chapter": 1}, {"do": "wait", "ms": 5000}, *FULL_HP,
+                     {"do": "fight_boss", "timeout_ms": 60000}, *FULL_HP, {"do": "wait", "ms": 1000}, {"do": "arena", "label": "dives"}]
+    for n in range(3):
+        label = ""
+        for a in sorin_dive_moves():
+            if a["do"] == "boss_hp_set":
+                steps += [*FULL_HP, {"do": "mana_full"}]
+            if a["do"] == "enemy_hold" and a.get("on") is False:
+                steps += [{"do": "probe", "op": "stop"}]
+            steps += [a]
+            if a["do"] == "warp_enemy":  # from before the move is held ready, so the plain swing is in it too
+                label = f"dive{n}_{len([s for s in steps if s['do'] == 'warp_enemy'])}"
+                steps += [{"do": "probe", "op": "start", "label": f"Sorin {label}"}]
+    return steps + [{"do": "arena", "on": False}, {"do": "sync", "name": "end", "timeout_ms": 1800000}]
+
+
+def sorin_dive_legend_check(logs: dict[str, str], args: argparse.Namespace) -> list[tuple[bool, str]]:
+    host = next(iter(logs))
+    out = []
+    parts = [p for p in logs[host].split("sorin dives ")[1:] if not p.startswith("over")]
+    for k, part in enumerate(parts):
+        label, _, body = part.partition("\n")
+        kinds = [d[0] for d in SORIN_DIVE.findall(body)]
+        hits = re.findall(r"sorin landed (\d+) pose (\d+) game (\d+)", body)
+        if label.strip() == "slide":
+            ok = any(g in ("22", "23") and p == "0" for _, p, g in hits) and any(p == "114" for _, p, _ in hits)
+        elif label.strip() in ("miss", "dash_in", "dash_out"):
+            continue
+        else:
+            ok = "bounced" in kinds
+        out.append((ok, f"{host}: round {k // 7}: {label.strip()}: {kinds} hits (damage, pose, game) {hits}"))
+    return out + [(len(parts) == 21, f"{host}: {len(parts)} of 21 moves done")]
+
+
 def sorin_release_check(logs: dict[str, str], args: argparse.Namespace) -> list[tuple[bool, str]]:
     names = list(logs)
     out = sorin_dive_check(logs, args) + sorin_stats_check(logs, args)
@@ -4924,6 +4966,10 @@ SCENARIOS = {
         "sorin_release", "one Legend stage before a release: Sorin's whole tour with a friend watching, dive kicks and "
                          "stats, then he kills the boss alone; HP, animations and stats equal on both",
         2, sorin_release_steps, sorin_release_check, timeout_s=5400,
+        mod_settings={"god_mode": False, "infinite_mana": False, "selected_tier": 0, "free_play_unlock_all": True}),
+    "sorin_dive_legend": Scenario(
+        "sorin_dive_legend", "three rounds of Sorin's dive kicks and slide on the Ch1 Legend boss, with every collider in the log",
+        2, sorin_dive_legend_steps, sorin_dive_legend_check, timeout_s=2400,
         mod_settings={"god_mode": False, "infinite_mana": False, "selected_tier": 0, "free_play_unlock_all": True}),
     "sorin_dive": Scenario(
         "sorin_dive", "the host's Sorin dive kicks the Ch1 boss: plain, while sheathing, letting go of a draw in the "
