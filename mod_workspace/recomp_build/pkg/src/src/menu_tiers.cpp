@@ -40,6 +40,8 @@ extern "C" REX_FUNC(__imp__sub_82408DC0);
 extern "C" REX_FUNC(__imp__sub_82406C80);
 extern "C" REX_FUNC(__imp__sub_8243D358);
 extern "C" REX_FUNC(__imp__sub_82422420);
+extern "C" REX_FUNC(__imp__sub_8240A058);
+extern "C" REX_FUNC(__imp__sub_8240B550);
 extern "C" REX_FUNC(__imp__sub_82592710);  // ChapterOfStage(stage index) -> chapter, 0 = none
 extern "C" REX_FUNC(__imp__sub_823DC188);  // GetText(buffer, size, text id)
 extern "C" REX_FUNC(__imp__sub_823DC270);  // PlayMenuSound(n)
@@ -270,4 +272,38 @@ REX_HOOK_RAW(sub_82422420) {
   if (const int step = CurrentStep(base); step >= kHardPlus) {
     ShowStep(ctx, base, U32(base, screen), step, "title card");
   }
+}
+
+// The lobby's own table of open chapters: 32 pointers at +72, each to a Normal and a Hard byte. The lobby screens
+// (host sub_8240B550, guest sub_8240A058) fill it straight from the save, and the host's pick is checked against it:
+// without this a pick only Free Play opens became the save's last open chapter on Normal. Same bits as the mask it
+// sends the team (sub_822252D0, hooked in mod_tiers.cpp).
+namespace {
+void OpenLobbyChapters(PPCContext& ctx, uint8_t* base) {
+  if (!harmony::mod_tiers::FreePlayUnlockAll()) return;
+  constexpr uint32_t kSave = 0x82933588u;
+  const uint32_t lobby = REX_LOAD_U32(kSave + 19228u);
+  if (!lobby) return;
+  const PPCContext saved = ctx;
+  ctx.r3.u64 = kSave + 4120u;
+  sub_822252D0(ctx, base);
+  const uint64_t open = ctx.r3.u64;
+  ctx = saved;
+  for (uint32_t i = 0; i < 32u; ++i) {
+    const uint32_t entry = REX_LOAD_U32(lobby + 72u + 4u * i);
+    if (!entry) continue;
+    if ((open >> i) & 1u) REX_STORE_U8(entry, 1);
+    if ((open >> (32u + i)) & 1u) REX_STORE_U8(entry + 1u, 1);
+  }
+}
+}  // namespace
+
+REX_HOOK_RAW(sub_8240B550) {
+  __imp__sub_8240B550(ctx, base);
+  OpenLobbyChapters(ctx, base);
+}
+
+REX_HOOK_RAW(sub_8240A058) {
+  __imp__sub_8240A058(ctx, base);
+  OpenLobbyChapters(ctx, base);
 }
