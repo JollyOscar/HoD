@@ -108,6 +108,16 @@ void WarpToBossHotkey();
 // Boss Rush exclusive (rush_loot_core.h). Global item id to give on top, 0 = nothing.
 uint32_t RollBossRushExclusive();
 
+// For the Boss Rush and Endless rows of chapter select (menu_modes.cpp). Tiers 0 Normal .. 3 Legend.
+std::pair<int, int> RushRoute();  // first and last chapter set in F6
+struct RushBest {
+  uint32_t boss_rush_ms = 0;  // 0 = none, or not one of the routes a best is kept for
+  int endless_bosses = 0;
+};
+RushBest BestRun(int start_ch, int end_ch, int tier);
+// The game is loading `first_ch` on `tier`, as the player picked in its menus: a run begins with it.
+void BeginRushFromMenu(bool endless, int first_ch, int start_ch, int end_ch, int tier);
+
 // Dev test driver (testbot.cpp, only while HRMOD_TEST_SCRIPT is set). Same code paths as the
 // F6 buttons: a local warp to (x, y), the party boss warp, and the Boss Rush start button.
 void TestAdjustHp(float delta);

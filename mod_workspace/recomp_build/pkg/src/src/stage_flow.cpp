@@ -27,6 +27,7 @@
 #include <rex/ui/imgui_dialog.h>
 #include <rex/ui/windowed_app_context.h>
 
+#include "menu_modes.h"
 #include "menu_tiers.h"
 #include "mod_extras.h"
 #include "mod_tiers.h"
@@ -164,6 +165,14 @@ int32_t ReadGuestS32(const uint8_t* base, uint32_t addr) {
 
 uint8_t ReadGuestU8(const uint8_t* base, uint32_t addr) {
   return base[addr];
+}
+
+// A preparation screen is on its way out and the page manager (its pointer is at `pages`) loads a stage next.
+bool LeavesForStage(const uint8_t* base, uint32_t leaving, uint32_t pages) {
+  constexpr uint32_t kNextPage = 136u, kPageLoading = 34u;
+  const uint32_t manager = ReadGuestU32(base, pages);
+  return ReadGuestU8(base, leaving) != 0u && IsValidGuestPtr(manager) &&
+         ReadGuestU32(base, manager + kNextPage) == kPageLoading;
 }
 
 void WriteGuestU32(uint8_t* base, uint32_t addr, uint32_t val) {
@@ -1858,6 +1867,9 @@ REX_HOOK_RAW(sub_824077B8) {
     ScopedFakePressA fake_a(synth_ready_a || synth_launch_a);
     __imp__sub_824077B8(ctx, base);
   }
+  if (exiting == 0u && LeavesForStage(base, lobby + 110u, lobby + 132u)) {
+    harmony::menu_modes::OnStart(base, 12, !synth_launch_a);
+  }
 
   // Only mark Host Ready consumed once Page 12 actually flipped lobby+113 to 1.
   if (synth_ready_a && ReadGuestU8(base, lobby + 113u) != 0u) {
@@ -2092,6 +2104,9 @@ REX_HOOK_RAW(sub_8243CE40) {
     ScopedFakePressA fake_a(synth_start_a);
     __imp__sub_8243CE40(ctx, base);
   }
+  if (exiting == 0u && LeavesForStage(base, prep + 86u, prep + 88u)) {
+    harmony::menu_modes::OnStart(base, 40, !synth_start_a);
+  }
 
   // Only mark Solo Start consumed once Page 40 actually entered its exiting transition.
   if (synth_start_a && ReadGuestU8(base, prep + 86u) != 0u) {
@@ -2111,5 +2126,6 @@ REX_HOOK_RAW(sub_8243DEE8) {
       ResetTransitionLocked(S());
     }
   }
+  harmony::menu_modes::OnMainMenu();
   __imp__sub_8243DEE8(ctx, base);
 }

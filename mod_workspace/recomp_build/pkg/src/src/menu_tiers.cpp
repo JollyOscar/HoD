@@ -27,6 +27,7 @@
 #include <rex/memory/utils.h>
 #include <rex/system/kernel_state.h>
 
+#include "menu_modes.h"
 #include "menu_tiers_core.h"
 #include "mod_tiers.h"
 #include "netplay/sessions.h"
@@ -48,8 +49,11 @@ namespace {
 
 using mod_tiers::HardTier;
 
-constexpr uint32_t kSave = 0x82933588u, kSaveIsHard = 4036u, kSaveIsSolo = 4038u, kSaveIsSurvival = 4040u;
-constexpr uint32_t kPageWord = 12u, kPageHardTab = 96u, kPageLeaving = 110u, kPageHardUnlocked = 112u;
+constexpr uint32_t kSave = 0x82933588u, kSaveIsHard = 4036u, kSaveIsSolo = 4038u;
+// The lobby of a team: at +4 a byte that is 0 in Survival (the game then lists only Chapter 1, sub_82415AF8).
+// SaveManager +4040 is not it: the game only sets that in solo.
+constexpr uint32_t kSaveLobby = 19228u, kLobbyIsCoop = 4u;
+constexpr uint32_t kPageWord = 12u, kPageHardTab = 96u, kPageRows = 100u, kPageLeaving = 110u, kPageHardUnlocked = 112u;
 constexpr uint32_t kLb = 7u, kRb = 8u;
 constexpr uint32_t kTextNormal = 0x100068u, kTextHard = 0x100067u;
 constexpr uint32_t kSetTextMethod = 8u;  // (text, string, 1); the string is copied
@@ -76,16 +80,6 @@ Shown g_solo, g_host;
 
 uint32_t U32(uint8_t* base, uint32_t address) { return REX_LOAD_U32(address); }
 uint8_t U8(uint8_t* base, uint32_t address) { return REX_LOAD_U8(address); }
-
-bool Survival(uint8_t* base) { return U8(base, kSave + kSaveIsSurvival) != 0; }
-bool Decides(uint8_t* base) {
-  return U8(base, kSave + kSaveIsSolo) != 0 || netplay::sessions::IsHosting();
-}
-// The difficulty the next stage has: the game's Normal / Hard, and on Hard the tier (the host's, for a guest)
-int CurrentStep(uint8_t* base) {
-  return StepOf(U8(base, kSave + kSaveIsHard) != 0,
-                Survival(base) ? 0 : static_cast<int>(mod_tiers::EffectiveTier()));
-}
 
 // Writes the difficulty into a text of the game's: its own words (in its language) for Normal and Hard
 void ShowStep(PPCContext& ctx, uint8_t* base, uint32_t widget, int step, const char* where,
@@ -142,6 +136,24 @@ bool OnSwitch(uint8_t* base, bool forward) {
 
 }  // namespace
 
+bool Survival(uint8_t* base) {
+  if (U8(base, kSave + kSaveIsSolo) != 0) return false;
+  const uint32_t lobby = U32(base, kSave + kSaveLobby);
+  return lobby != 0u && U8(base, lobby + kLobbyIsCoop) == 0;
+}
+bool Decides(uint8_t* base) {
+  return U8(base, kSave + kSaveIsSolo) != 0 || netplay::sessions::IsHosting();
+}
+// The difficulty the next stage has: the game's Normal / Hard, and on Hard the tier (the host's, for a guest)
+int CurrentStep(uint8_t* base) {
+  return StepOf(U8(base, kSave + kSaveIsHard) != 0,
+                Survival(base) ? 0 : static_cast<int>(mod_tiers::EffectiveTier()));
+}
+int ShownStep(uint8_t* base, uint32_t select) {
+  const HardTier tier = select == g_select.page ? g_select.tier : mod_tiers::LocalTier();
+  return StepOf(U32(base, select + kPageHardTab) != 0u, static_cast<int>(tier));
+}
+
 void OnPrepTick(PPCContext& ctx, uint8_t* base, uint32_t screen, int page) {
   Shown& shown = page == 40 ? g_solo : g_host;
   if (shown.screen != screen || shown.step < 0) return;
@@ -157,8 +169,13 @@ using namespace harmony::menu_tiers;
 
 REX_HOOK_RAW(sub_82414380) {
   const uint32_t page = ctx.r3.u32;
-  __imp__sub_82414380(ctx, base);
   g_select = {};
+  harmony::menu_modes::OnSelectOpening(base);
+  __imp__sub_82414380(ctx, base);
+  harmony::menu_modes::OnSelectOpened(base);
+  if (page && harmony::testbot::Active()) {
+    REXLOG_INFO("[test] chapter select opens: survival={} rows={}", Survival(base), U32(base, page + kPageRows));
+  }
   if (!page || Survival(base) || !Decides(base)) return;
   g_select.page = page;
   g_select.tier = g_select.saved = harmony::mod_tiers::LocalTier();
@@ -170,7 +187,11 @@ REX_HOOK_RAW(sub_82414380) {
 REX_HOOK_RAW(sub_82414908) {
   const uint32_t page = ctx.r3.u32;
   if (!page || page != g_select.page) {
+    const uint32_t hard = page ? U32(base, page + kPageHardTab) : 0u;
     __imp__sub_82414908(ctx, base);
+    if (page && U32(base, page + kPageHardTab) != hard && harmony::testbot::Active()) {
+      REXLOG_INFO("[test] chapter select: the game's own switch, hard={}", hard == 0u);
+    }
     return;
   }
   const int before = SelectStep(base);
@@ -178,16 +199,21 @@ REX_HOOK_RAW(sub_82414908) {
   if (const HardTier now = harmony::mod_tiers::LocalTier(); now != g_select.saved) {
     g_select.tier = g_select.saved = now;  // changed in F6 meanwhile
   }
+  harmony::menu_modes::OnSelectTick(base, page);
   g_select.stepped = g_select.hidden = false;
   g_select.running = true;
   __imp__sub_82414908(ctx, base);
   g_select.running = false;
   const int after = SelectStep(base);
   // The game wrote its own "Hard" if its switch ran.
-  if (after != before) ShowStep(ctx, base, U32(base, page + kPageWord), after, "chapter select");
+  if (after != before) {
+    ShowStep(ctx, base, U32(base, page + kPageWord), after, "chapter select");
+    harmony::menu_modes::OnSelectStepChanged(ctx, base, page);
+  }
   if (g_select.hidden && after != before) PlayMenuSound(ctx, base, kSoundValue);
   if (!was_leaving && U8(base, page + kPageLeaving) != 0) {
     if (after != kNormal && g_select.tier != g_select.saved) harmony::mod_tiers::SetSelectedTier(g_select.tier);
+    harmony::menu_modes::OnSelectPicked(base, page);
     g_select.page = 0;
   }
 }
@@ -205,6 +231,7 @@ REX_HOOK_RAW(sub_8243D358) {
   if (!screen) return;
   g_solo = {screen, CurrentStep(base)};
   ShowStep(ctx, base, U32(base, screen + 8u), g_solo.step, "solo prep");
+  harmony::menu_modes::OnPrepText(ctx, base, screen, 40);
 }
 
 REX_HOOK_RAW(sub_82408DC0) {
@@ -213,6 +240,7 @@ REX_HOOK_RAW(sub_82408DC0) {
   if (!screen) return;
   g_host = {screen, CurrentStep(base)};
   ShowStep(ctx, base, U32(base, screen + 12u), g_host.step, "host prep");
+  harmony::menu_modes::OnPrepText(ctx, base, screen, 12);
 }
 
 // Runs every frame. The word is empty while there is no chapter (r4, the stage index, is not a real one).
@@ -229,6 +257,7 @@ REX_HOOK_RAW(sub_82406C80) {
   const int step = has_chapter ? CurrentStep(base) : -1;
   if (step >= kHardPlus) ShowStep(ctx, base, U32(base, screen + 16u), step, "guest prep", step != logged);
   logged = step;
+  if (has_chapter) harmony::menu_modes::OnPrepText(ctx, base, screen, 13);
 }
 
 REX_HOOK_RAW(sub_82422420) {

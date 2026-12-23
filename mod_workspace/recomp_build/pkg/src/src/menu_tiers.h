@@ -13,4 +13,10 @@ namespace harmony::menu_tiers {
 // they write the difficulty once when they open, so a change in F6 has to be shown here.
 void OnPrepTick(PPCContext& ctx, uint8_t* base, uint32_t screen, int page);
 
+// For the Boss Rush and Endless rows (menu_modes). Decides: solo or host, who picks the chapter for real.
+bool Decides(uint8_t* base);
+bool Survival(uint8_t* base);
+int CurrentStep(uint8_t* base);                  // the next stage's difficulty: 0 Normal .. 3 Legend
+int ShownStep(uint8_t* base, uint32_t select);   // the one chapter select shows now, picked or not
+
 }  // namespace harmony::menu_tiers

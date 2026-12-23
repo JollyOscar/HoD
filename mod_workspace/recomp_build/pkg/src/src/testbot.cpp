@@ -24,6 +24,7 @@
 #include <rex/system/kernel_state.h>
 
 #include "mod_extras.h"
+#include "menu_modes.h"
 #include "mod_tiers.h"
 #include "enemy_speed.h"
 #include "boss_hud.h"
@@ -208,6 +209,7 @@ std::optional<bool> StateReached(const std::string& state, int64_t n) {
   if (state == "host_lobby") return sf::LobbyKind() == 1;
   if (state == "guest_lobby") return sf::LobbyKind() == 2;
   if (state == "solo_prep") return sf::LobbyKind() == 3;
+  if (state == "menu_row") return harmony::menu_modes::TestRow() == n;
   if (state == "in_stage") return sf::IsInStage();
   if (state == "sell_menu") return harmony::extras::TestSellMenuOpen();
   if (state == "results") return sf::IsOnResultsScreen();
