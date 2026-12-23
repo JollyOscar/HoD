@@ -552,6 +552,8 @@ MORE: list[tuple[str, bool, list]] = [
 
 # off the target after a dive kick: a back flip (the base character has no animation of its own for that)
 MORE.append(("dive_bounce", False, []))
+# the perfect draw in the air and crouching: ticks and boxes of 112 and 114
+MORE += [("iai_perfect_air", False, []), ("iai_perfect_crouch", False, [])]
 
 # awakened: a pale rim around his body, part of what friends see (the flame behind him is drawn by the game code)
 RIM = {121: lambda t: [aura(t * 0.8, min(1.4, (t - 4) * 0.12))] if t >= 6 else [],

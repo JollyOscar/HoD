@@ -200,15 +200,13 @@ inline void Shine(ImDrawList* dl, ImVec2 c, float size, float k, float turn, con
   dl->AddCircleFilled(c, 3.2f * k * size, Col(l.core, a));
 }
 
-inline void DrawDraw(ImDrawList* dl, const View& v, const FxItem& f, const SwordLook& l) {
-  const bool perfect = f.kind == Fx::kPerfect;
-  const float age = f.age, k = v.Scale(), d = static_cast<float>(f.dir), ahead = f.dir > 0 ? 0.0f : 3.1415927f;
-  const float reach = std::fabs(f.x1 - f.x0), end = kTune.wave_delay + kTune.wave_time;
-  const float h = perfect ? kTune.wave_perfect_half : kTune.wave_half;
-  const float mid = WaveMid(f.y0, perfect);
-  const float thick = (perfect ? 16.0f : 12.0f) * k;
-  // The flying edge where its damage box is (WaveAt), with two fading echoes behind it.
-  for (int i = 2; i >= 0; --i) {
+// The flying edge of a draw where its damage box is (WaveAt), `echoes` fading copies behind it, and the arc that
+// is left where it breaks apart at its full reach.
+inline void DrawEdge(ImDrawList* dl, const View& v, const FxItem& f, const SwordLook& l, bool perfect, int echoes) {
+  const float age = f.age, k = v.Scale(), d = static_cast<float>(f.dir), end = kTune.wave_delay + kTune.wave_time;
+  const float reach = std::fabs(f.x1 - f.x0), h = perfect ? kTune.wave_perfect_half : kTune.wave_half;
+  const float mid = WaveMid(f.y0, perfect), thick = (perfect ? 16.0f : 12.0f) * k;
+  for (int i = echoes; i >= 0; --i) {
     const float then = age - 0.022f * static_cast<float>(i);
     const Wave w = WaveAt(then, then, reach, perfect);
     if (!w.live) continue;
@@ -218,34 +216,117 @@ inline void DrawDraw(ImDrawList* dl, const View& v, const FxItem& f, const Sword
     Cut(dl, ImVec2(root, v.Y(mid - h)), ImVec2(root, v.Y(mid + h)), -d * (kTune.wave_width * k - thick), -d * thick,
         l, a);
   }
-  if (age > end && age < end + 0.12f) {  // it breaks apart at its full reach
+  if (age > end && age < end + 0.12f) {
     const float a = 1.0f - (age - end) / 0.12f, root = v.X(f.x1 - d * kTune.wave_width);
     Crescent(dl, ImVec2(root, v.Y(mid - h)), ImVec2(root, v.Y(mid + h)), -d * (kTune.wave_width - 3) * k,
              -d * 4 * k * a, Col(l.mid, 0.6f * a));
   }
-  const float from = perfect ? kTune.wave_perfect_from : kTune.wave_from;
-  Burst(dl, v, f.x0 + d * from, mid, l, f.seed, perfect ? 16 : 9, age - kTune.wave_delay, ahead, 1.6f,
-        perfect ? 520.0f : 380.0f);
-  Burst(dl, v, f.x1 - d * 8, mid, l, f.seed + 5000u, perfect ? 16 : 8, age - end, ahead, 2.6f, 260.0f);
-  if (!perfect) return;
+}
+
+inline void DrawDraw(ImDrawList* dl, const View& v, const FxItem& f, const SwordLook& l) {
+  const float d = static_cast<float>(f.dir), ahead = f.dir > 0 ? 0.0f : 3.1415927f, mid = WaveMid(f.y0, false);
+  DrawEdge(dl, v, f, l, false, 2);
+  Burst(dl, v, f.x0 + d * kTune.wave_from, mid, l, f.seed, 9, f.age - kTune.wave_delay, ahead, 1.6f, 380.0f);
+  Burst(dl, v, f.x1 - d * 8, mid, l, f.seed + 5000u, 8, f.age - kTune.wave_delay - kTune.wave_time, ahead, 2.6f, 260.0f);
+}
+
+// A perfect draw cuts the air itself: one thin line of light over its whole reach, which opens into a dark rift
+// with burning lips. The first echo strikes through it; on the heavy one it snaps shut under a cross of two
+// cuts and breaks into splinters of light. All of it lies inside the boxes of the edge and the echoes.
+inline void DrawPerfect(ImDrawList* dl, const View& v, const FxItem& f, const SwordLook& l) {
+  const float age = f.age, k = v.Scale(), d = static_cast<float>(f.dir), ahead = f.dir > 0 ? 0.0f : 3.1415927f;
+  const float mid = WaveMid(f.y0, true), reach = std::fabs(f.x1 - f.x0);
+  const float beat1 = kPerfectBeats[1].at, beat2 = kPerfectBeats[2].at;
   const Rect r = EchoRect(f.x0, mid, f.dir, reach);
-  for (int i = 1; i <= 2; ++i) {  // its echoes cross the whole way once more
-    const float t = (age - kPerfectBeats[i].at) / (kBeatActive + 0.08f);
-    if (t < 0.0f || t > 1.0f) continue;
-    const float a = 1.0f - t * t, s = i == 1 ? 1.0f : -1.0f, e = (r.y1 - r.y0) * 0.44f, grow = std::min(1.0f, 0.4f + 5 * t);
-    const float x0 = f.dir > 0 ? r.x0 : r.x1, x1 = f.dir > 0 ? r.x1 : r.x0;
-    Cut(dl, ImVec2(v.X(x0), v.Y(mid + s * e)), ImVec2(v.X(x0 + (x1 - x0) * grow), v.Y(mid + s * e - 2 * s * e * grow)), 4 * k,
-        (i == 1 ? 6.0f : 11.0f) * k * a, l, a);
+  const float x0 = f.dir > 0 ? r.x0 : r.x1, x1 = f.dir > 0 ? r.x1 : r.x0, half = (r.y1 - r.y0) * 0.5f;
+  // Everything after the edge shares one middle, one level and one length, and is the same on both sides of it:
+  // u = -1..1 along the cut (from the point of his sword to the full reach), up = above the middle of the edge.
+  const float cx = x0 + (x1 - x0) * 0.58f, span = (x1 - x0) * 0.40f;
+  const auto at = [&](float u, float up) { return ImVec2(v.X(cx + span * u), v.Y(mid - up)); };
+
+  // The line, then the rift: it opens slowly, trembles, and is shut by the heavy echo.
+  const float shot = std::clamp(age / 0.045f, 0.0f, 1.0f);
+  const float open = std::clamp((age - 0.05f) / 0.14f, 0.0f, 1.0f), shut = std::clamp((age - beat2) / 0.05f, 0.0f, 1.0f);
+  if (shut < 1.0f) {
+    const ImVec2 a = at(-1.0f, 0.0f), b = at(2.0f * shot - 1.0f, 0.0f);
+    const float gap = 7.5f * k * std::sqrt(open) * (1.0f - shut) * (0.93f + 0.07f * std::sin(age * 90.0f));
+    const float lip = (1.6f + 2.4f * (1.0f - open)) * k;
+    if (open > 0.0f) {
+      const Rgb dark{static_cast<uint8_t>(l.edge.r / 7), static_cast<uint8_t>(l.edge.g / 7), static_cast<uint8_t>(l.edge.b / 7)};
+      Crescent(dl, a, b, -gap, 2.0f * gap, Col(dark, 0.88f));
+    }
+    for (const float s : {-1.0f, 1.0f}) {  // glow, colour and white-hot rim of each lip
+      Crescent(dl, a, b, s * gap, s * lip * 2.6f, Col(l.edge, 0.28f));
+      Crescent(dl, a, b, s * gap, s * lip * 1.8f, Col(l.mid, 0.85f));
+      Crescent(dl, a, b, s * gap, s * lip * 0.7f, Col(l.core, 1.0f));
+    }
+    if (l.spark == Spark::kBolt) Bolt(dl, a, b, gap + 2.0f * k, 1.2f * k, l, 0.9f);
   }
-  // The flash at the mouth of the sheath.
-  const Spot at = SheathOf(f.pose);
-  const ImVec2 p(v.X(f.x0 + d * at.x), v.Y(f.y0 + at.y));
+
+  // The edge rides ahead, with streaks of wind torn off its tips instead of copies of itself.
+  DrawEdge(dl, v, f, l, true, 0);
+  const Wave w = WaveAt(age, age, reach, true);
+  if (w.live) {
+    for (int i = 0; i < 6; ++i) {
+      const float up = half * (0.92f - 0.36f * static_cast<float>(i)), len = (34.0f + 34.0f * Rand01(f.seed + static_cast<uint32_t>(i))) * (0.4f + w.t);
+      const float x = f.x0 + d * (w.back + 10.0f - 0.004f * up * up), y = v.Y(mid - up);
+      Crescent(dl, ImVec2(v.X(x - d * len), y), ImVec2(v.X(x), y), 0.0f, 2.2f * k, Col(i % 2 ? l.mid : l.core, 0.75f * (1.0f - 0.5f * w.t)));
+    }
+  }
+
+  // First echo: three parallel slivers through the rift, evenly spaced around its middle. Heavy echo: a cross of
+  // two long cuts from end to end of the rift, and a star where they meet. All of them grow out of the middle.
+  if (const float t = (age - beat1) / (kBeatActive + 0.07f); t >= 0.0f && t < 1.0f) {
+    const float a = 1.0f - t * t, tall = half * 0.86f * std::min(1.0f, 0.45f + 5.0f * t);
+    for (const float s : {-1.0f, 0.0f, 1.0f}) {
+      const float w = (s == 0.0f ? 6.0f : 4.5f) * k * a, lean = 0.17f * tall / (half * 0.86f);
+      Cut(dl, at(0.46f * s - lean, -tall), at(0.46f * s + lean, tall), -0.5f * w, w, l, a);
+    }
+  }
+  if (const float t = (age - beat2) / (kBeatActive + 0.11f); t >= 0.0f && t < 1.0f) {
+    const float a = 1.0f - t * t, grow = std::min(1.0f, 0.5f + 6.0f * t);
+    for (const float s : {1.0f, -1.0f}) {
+      Cut(dl, at(-grow, s * half * 0.88f * grow), at(grow, -s * half * 0.88f * grow), -5.0f * k * a, 10.0f * k * a, l, a);
+    }
+    Shine(dl, at(0.0f, 0.0f), 0.6f + 0.4f * std::min(1.0f, 5.0f * t), 1.5f * k, 0.0f, l, a);
+  }
+  // What is left of the rift: long splinters that drift off it in mirrored fours, turn and go out.
+  const float gone = age - beat2;
+  if (gone >= 0.0f) {
+    const int n = std::max(2, static_cast<int>(4.0f * l.size * g_fade));
+    for (int i = 0; i < n; ++i) {
+      const uint32_t id = f.seed + 3100u + static_cast<uint32_t>(i) * 7u;
+      const float t = gone / (0.20f + 0.14f * Rand01(id));
+      if (t >= 1.0f) continue;
+      const float go = 1.0f - (1.0f - t) * (1.0f - t), u = (static_cast<float>(i) + 0.5f) / static_cast<float>(n);
+      const float up = 3.0f + (10.0f + 26.0f * Rand01(id + 1u)) * go;
+      const float turn = (Rand01(id + 2u) - 0.5f) * 1.4f * (1.0f + 2.0f * t), lng = (5.0f + 8.0f * Rand01(id + 3u)) * k * (1.0f - 0.4f * t), wide = 1.7f * k * (1.0f - t);
+      for (int m = 0; m < 4; ++m) {
+        const float sx = m & 1 ? 1.0f : -1.0f, sy = m & 2 ? 1.0f : -1.0f;
+        const ImVec2 c = at(sx * u, sy * up);
+        const float cs = std::cos(turn), sn = std::sin(turn) * sx * sy * d;
+        dl->AddQuadFilled(ImVec2(c.x + cs * lng, c.y + sn * lng), ImVec2(c.x - sn * wide, c.y + cs * wide),
+                          ImVec2(c.x - cs * lng, c.y - sn * lng), ImVec2(c.x + sn * wide, c.y - cs * wide), Col(i % 3 ? l.mid : l.core, 1.0f - t * t));
+      }
+    }
+  }
+  Burst(dl, v, f.x0 + d * kTune.wave_perfect_from, mid, l, f.seed, 12, age - kTune.wave_delay, ahead, 1.2f, 520.0f);
+  Burst(dl, v, cx, mid, l, f.seed + 5000u, 18, gone, 0.0f, 6.28f, 420.0f);
+
+  // The flash at the mouth of the sheath, and the wind of it along the ground.
+  const Spot mouth = SheathOf(f.pose);
+  const ImVec2 p(v.X(f.x0 + d * mouth.x), v.Y(f.y0 + mouth.y));
   if (const float s = age / 0.26f; s < 1.0f) {
     Shine(dl, p, std::min(1.0f, 0.5f + 6.0f * s) * (1.0f - 0.5f * s), 1.25f * k, 0.12f * d + 0.5f * s, l, 1.0f - s * s);
   }
-  const float t = std::clamp(age / 0.16f, 0.0f, 1.0f), a = 1.0f - t;
-  if (a <= 0.0f) return;
-  dl->AddCircle(p, (8 + 34 * t) * k, Col(l.mid, 0.8f * a), 40, 3 * k * a + 1);
+  if (const float t = age / 0.24f; t < 1.0f && f.pose != kPerfectAir) {
+    const float a = 1.0f - t, y = v.Y(f.y0 + (f.pose == kPerfectCrouch ? 10.5f : 20.5f)), go = 1.0f - a * a;
+    for (const float s : {-1.0f, 1.0f}) {
+      const float near = v.X(f.x0 + s * (6.0f + 26.0f * go)), far = v.X(f.x0 + s * (18.0f + 52.0f * go));
+      Crescent(dl, ImVec2(near, y), ImVec2(far, y), -s * 2.0f * k, -s * 7.0f * k * a, Col(l.mid, 0.6f * a));
+      Crescent(dl, ImVec2(near, y), ImVec2(far, y), 0.0f, -s * 2.5f * k * a, Col(l.core, 0.8f * a));
+    }
+  }
 }
 
 inline void DrawFar(ImDrawList* dl, const View& v, const FxItem& f, const SwordLook& l) {
@@ -375,8 +456,8 @@ inline void DrawFx(ImDrawList* dl, const View& v, const FxItem& f) {
   const SwordLook& l = LookOf(f.sword);
   const Fade fade(f.other);
   switch (f.kind) {
-    case Fx::kDraw:
-    case Fx::kPerfect: DrawDraw(dl, v, f, l); break;
+    case Fx::kDraw: DrawDraw(dl, v, f, l); break;
+    case Fx::kPerfect: DrawPerfect(dl, v, f, l); break;
     case Fx::kFar: DrawFar(dl, v, f, l); break;
     case Fx::kDash: DrawDash(dl, v, f, l); break;
     case Fx::kShot: DrawShot(dl, v, f, l); break;

@@ -609,6 +609,7 @@ void Show(PPCContext& ctx, uint8_t* base, Fx kind, float x0, float y0, float x1,
   PlayMove(ctx, base, kind, L.player, (x0 + x1) * 0.5f, (y0 + y1) * 0.5f, kTune.blade_shot_gap * static_cast<float>(blade));
   if (kind == Fx::kDraw) harmony::sorin_sound::Slash(L.player, L.weapon, static_cast<uint32_t>(L.sword), x0, y0);
   FxItem f{kind, x0, y0, x1, y1, dir};
+  f.pose = pose;
   f.sword = L.sword;
   f.delay = kTune.blade_shot_gap * static_cast<float>(blade);
   AddFx(f);
@@ -1010,8 +1011,8 @@ void AfterPlayerStep(PPCContext& ctx, uint8_t* base, uint32_t player, uint32_t d
   } else if (d != DrawResult::kNone && can_act) {
     const bool perfect = d == DrawResult::kPerfect;
     const float reach = (perfect ? kTune.draw_perfect_reach : kTune.draw_reach) * w.traits.reach;
-    int anim = !grounded ? 112 : crouching ? 114 : 109;
-    if (anim == 109 && !perfect) {
+    int anim = !grounded ? (perfect ? kPerfectAir : 112) : crouching ? (perfect ? kPerfectCrouch : 114) : kPerfectStand;
+    if (anim == kPerfectStand && !perfect) {
       anim = kCutChain[L.chain];
       L.chain = (L.chain + 1) % static_cast<int>(std::size(kCutChain));
       L.chain_left = kChainTime;
@@ -1046,7 +1047,7 @@ void AfterPlayerStep(PPCContext& ctx, uint8_t* base, uint32_t player, uint32_t d
       if (w.traits.perfect_mp > 0.0f && !L.focus.awake) AddMp(ctx, base, player, w.traits.perfect_mp);
     }
     Show(ctx, base, perfect ? Fx::kPerfect : Fx::kDraw, cx, cy, cx + dir * reach, cy, dir, anim);
-    if (anim == 109 && HasOwnAnims(player)) {  // every second perfect draw ends in a spinning sheathe
+    if (anim == kPerfectStand && HasOwnAnims(player)) {  // every second perfect draw ends in a spinning sheathe
       if (L.turn_sheathe) PoseOf(player, true)->follow = 132;
       L.turn_sheathe = !L.turn_sheathe;
     }
