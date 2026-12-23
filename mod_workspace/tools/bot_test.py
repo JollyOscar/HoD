@@ -724,6 +724,11 @@ HOST_FINALIZE = [
     {"do": "press", "button": "Down", "gap_ms": 600},                # -> Finalize Team
     {"do": "press", "button": "A", "gap_ms": 4000},
 ]
+GUEST_LEAVE = [
+    {"do": "press", "button": "Up", "gap_ms": 1000},                 # Preparations -> Leave This Team
+    {"do": "press", "button": "A", "gap_ms": 2000},
+    {"do": "press", "button": "A", "gap_ms": 4000},                  # "Leave this team?" Yes
+]
 HOST_READY_START = [
     {"do": "press", "button": "Down", "gap_ms": 500},                # -> Ready
     {"do": "press", "button": "A", "gap_ms": 3000},
@@ -1419,6 +1424,7 @@ BAR_FAFNI = re.compile(r"\[test\] boss_bar (\w+): .*?fafni@\S+ (\d+)/(\d+)")
 ENDLESS_CLOCK = re.compile(r"\[test\] enemy_clock second: enemies (\d+) ratio ([\d.]+) others (\d+) ratio ([\d.]+)")
 ENDLESS_OVER = re.compile(r"\[mod\] Endless run over \(([^)]*)\): wave (\d+) \((\d+) bosses beaten.*?\| rows=(.*)")
 ENDLESS_ROW = re.compile(r"\[([^\]]*?)(\*?) boss=(\d+) total=(\d+) kills=(\d+) deaths=(\d+) taken=(\d+) heals=(\d+)\]")
+GERGOTH_SOLO_HP = 1200
 GERGOTH_NORMAL_HP = 1680  # Ch1 Normal, 2 players (mvp_card scenario)
 # Ch1 boss HP over Normal per tier (endless_core.h TierBossHp: datamine Hard x2.75, Hard+ x2, Legend x4 over Hard)
 # and enemy speed per tier (TierSpeed).
@@ -1549,6 +1555,60 @@ def endless_over_check(logs: dict[str, str], args: argparse.Namespace) -> list[t
         over = "[mod] Endless run over" in text
         results.append((over, f"{name}: {'logged' if over else 'no'} 'Endless run over'"))
     return results
+
+
+def endless_leave_steps(i: int, role: str, args: argparse.Namespace) -> list[dict]:
+    """A guest leaves during the host's Endless run: the host starts Endless from wave 8 (Ch1), brings
+    everyone back to the lobby without ending the run, and the guest leaves the team there and starts
+    Ch1 in Single Player, where nothing of the host's wave may be left."""
+    steps = into_room(role, args.bots)
+    if role == "host":
+        steps += [{"do": "wait", "ms": 2000},
+                  {"do": "boss_rush", "start": 1, "end": 1, "tier": 0, "endless": True, "wave": 8}]
+    steps += [{"do": "wait_for", "state": "chapter", "n": 1, "timeout_ms": 360000},
+              {"do": "wait_for", "state": "player", "timeout_ms": 120000},
+              {"do": "wait", "ms": 4000},
+              {"do": "rush_state", "label": "running"},
+              {"do": "sync", "name": "in_stage", "timeout_ms": 180000}]
+    if role == "host":
+        return steps + [{"do": "return_lobby"},
+                        {"do": "wait_for", "state": "host_lobby", "timeout_ms": 120000},
+                        {"do": "sync", "name": "end", "timeout_ms": 600000}]
+    return steps + [{"do": "wait_for", "state": "guest_lobby", "timeout_ms": 120000},
+                    {"do": "wait", "ms": 5000},
+                    {"do": "rush_state", "label": "lobby"}] + GUEST_LEAVE + [
+                    {"do": "wait", "ms": 3000},
+                    {"do": "rush_state", "label": "left"},
+                    {"do": "press_until", "button": "B", "state": "main_menu", "every_ms": 2500, "timeout_ms": 60000},
+                    {"do": "wait", "ms": 1500},
+                    {"do": "press_until", "button": "A", "state": "solo_prep", "every_ms": 2500, "timeout_ms": 60000},
+                    {"do": "wait", "ms": 2500},
+                    {"do": "launch", "chapter": 1, "hard": False},
+                    {"do": "wait_for", "state": "chapter", "n": 1, "timeout_ms": 120000},
+                    {"do": "wait_for", "state": "player", "timeout_ms": 60000},
+                    {"do": "track_enemy", "name": BOSS_CODE[1]},
+                    {"do": "wait", "ms": 5000},
+                    {"do": "rush_state", "label": "solo"},
+                    {"do": "warp_boss", "chapter": 1},
+                    {"do": "wait", "ms": 3000},
+                    {"do": "boss_bar", "label": "solo"},
+                    {"do": "sync", "name": "end", "timeout_ms": 600000}]
+
+
+def endless_leave_check(logs: dict[str, str], args: argparse.Namespace) -> list[tuple[bool, str]]:
+    name, text = list(logs.items())[1]
+    st = {m.group(1): m for m in RUSH_STATE.finditer(text)}
+    out = []
+    for label, active, hp_scaled in (("running", "true", True), ("left", "false", False), ("solo", "false", False)):
+        m = st.get(label)
+        ok = bool(m) and m.group(2) == active and (float(m.group(9)) > 1.5) == hp_scaled
+        out.append((ok, f"{name}: {m.group(0)[len('[test] rush_state '):] if m else label + ' missing'}; want "
+                        f"active={active}, enemy HP {'scaled' if hp_scaled else 'x1'}"))
+    left = "Left the host's Endless run" in text
+    out.append((left, f"{name}: 'Left the host's Endless run' {'logged' if left else 'missing'}"))
+    bar = {m.group(1): int(m.group(3)) for m in BAR_FAFNI.finditer(text)}.get("solo")
+    out.append((bar == GERGOTH_SOLO_HP, f"{name}: solo Ch1 boss max HP {bar}; want {GERGOTH_SOLO_HP}"))
+    return out
 
 
 def boss_hp_probe_steps(i: int, role: str, args: argparse.Namespace) -> list[dict]:
@@ -5152,6 +5212,13 @@ SCENARIOS = {
         2, endless_over_steps, endless_over_check, timeout_s=1800,
         mod_settings={"god_mode": True, "selected_tier": 0, "free_play_unlock_all": True},
         extras_settings={"endless_card": True, "rush_auto_warp": False, "rush_auto_advance": False}),
+    "endless_leave": Scenario(
+        "endless_leave", "a guest leaves the team during the host's Endless run (wave 8) and starts Ch1 alone; "
+                         "checks the run ended for it and its enemies have normal HP",
+        2, endless_leave_steps, endless_leave_check, timeout_s=1800,
+        mod_settings={"god_mode": True, "selected_tier": 0, "free_play_unlock_all": True},
+        extras_settings={"boss_hp_bar": True, "endless_card": True, "rush_auto_warp": False,
+                         "rush_auto_advance": False}),
     "endless": Scenario(
         "endless", "Endless on a Ch1-only route from wave 8: boss HP on the 1.1x curve, kill + chest, "
                    "auto-advance relaunches Ch1 as wave 9 on Hard (loot step; boss HP still on the curve, "
