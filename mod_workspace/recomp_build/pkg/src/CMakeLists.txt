@@ -48,6 +48,7 @@ set(HARMONYRECOMP_SOURCES
     src/randomizer.cpp
     src/custom_gear_gfx.cpp
     src/custom_gear_moves.cpp
+    src/custom_skills.cpp
     src/sorin_slot.cpp
     src/mastery_growth.cpp
     src/miser_ring.cpp

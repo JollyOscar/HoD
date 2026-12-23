@@ -59,7 +59,7 @@ from patchers.gear import (
     LATE_WEAPONS,
     YAMATO_ID,
 )
-from patchers import late_gear, sorin_gear
+from patchers import custom_skills, late_gear, sorin_gear
 from patchers.ssd_editor import SsdFile
 from txrc_tool import TxrcFile
 from chest_model import CHAR_IDS, SORIN_ID, ItemModel
@@ -77,6 +77,7 @@ DIST_DIR = MOD_ROOT / "dist"
 CFG = json.loads((WORKSPACE / "mod_config.json").read_text(encoding="utf-8"))
 SORIN_ON = sorin_gear.enabled(CFG)
 SORIN_KEYS = sorin_gear.item_keys()
+SKILL_KEYS = custom_skills.item_keys()
 N_SORIN_WEAPONS = len(sorin_gear.SORIN_WEAPONS)  # his ids hold blank records while he is off
 N_SORIN_GUARDS = len(sorin_gear.SORIN_GUARDS) if SORIN_ON else 0
 
@@ -153,7 +154,7 @@ def verify_charlotte():
     assert (atk1, atk2) == (BOOK_OF_BINDING_PATCH["atk1"], BOOK_OF_BINDING_PATCH["atk2"])
     assert bonus_int == BOOK_OF_BINDING_PATCH["int"] and bonus_mnd == BOOK_OF_BINDING_PATCH["mnd"]
 
-    # 2. Verify all 26 LERN spells across base learningset.dat + DLC04 learningset_dlc04.dat
+    # 2. Verify all 26 vanilla LERN spells (the +1 / +2 ones after them: verify_custom_skills) across base learningset.dat + DLC04 learningset_dlc04.dat
     checked = 0
     for lp in (
         GAME_BASE / "player" / "learningset.dat",
@@ -164,6 +165,8 @@ def verify_charlotte():
         assert m == b"LERN" and len(raw) == 20 + c * 58
         for i in range(c):
             sp_id = s + i
+            if (8, sp_id) in SKILL_KEYS:
+                continue
             name, _, (exp_a1, exp_a2, exp_mp) = CHARLOTTE_SPELL_TUNING[sp_id]
             ro = 20 + i * 58
             a1, a2 = struct.unpack_from(">hh", raw, ro + 28)
@@ -178,7 +181,8 @@ def verify_charlotte():
 
 
 def verify_characters_vanilla():
-    """character_tlc is off: every character table must be byte-identical to vanilla."""
+    """character_tlc is off: every character table must be byte-identical to vanilla (three of them hold
+    the mod's +1 / +2 skills after the vanilla records)."""
     from patchers.characters import CHARACTER_TABLE_FILES
 
     def target_of(rel: str) -> Path:
@@ -194,6 +198,11 @@ def verify_characters_vanilla():
     for rel in rels:
         van = (MOD_ROOT / "vanilla_backup" / rel).read_bytes()
         cur = target_of(rel).read_bytes()
+        added = custom_skills.appended_count(rel)
+        if added:
+            count = struct.unpack_from(">I", van, 8)[0]
+            assert struct.unpack_from(">I", cur, 8)[0] == count + added, f"{rel}: wrong record count"
+            cur = van[:12] + cur[12:len(van)] if cur[:8] == van[:8] else cur
         assert cur == van, f"{rel} differs from vanilla"
     # Pulse Blade (ID 144) is record 0 of weaponset_dlc16.dat, which also holds the custom weapons.
     w16 = (USER_DLC / DLC16_HASH / "data" / "item" / "weaponset_dlc16.dat").read_bytes()
@@ -314,7 +323,7 @@ def verify_stages():
     cfg = json.loads((WORKSPACE / "mod_config.json").read_text(encoding="utf-8"))
     max_pool_loss = float(cfg.get("drops", {}).get("max_pool_loss", 0.10))
     custom_keys = ({(3, w["id"]) for w in ALL_WEAPONS} | {(4, g["id"]) for g in CUSTOM_GUARDS}
-                   | set(sorin_gear.tier_gear()))
+                   | set(sorin_gear.tier_gear()) | SKILL_KEYS)
     rolls_checked = 0
     pool_checked = 0
     worst_pool_ratio = 1.0
@@ -433,11 +442,17 @@ def verify_stages():
                     tot = sum(d.weight for d in drops)
                     assert tot <= 1000, f"Chest weight > 1000 on {fname}: {tot}"
                     if c is bc:
-                        shared = sum(d.weight for d in drops if (d.item_type, d.item_id) not in SORIN_KEYS)
+                        shared = sum(d.weight for d in drops if (d.item_type, d.item_id) not in SORIN_KEYS | SKILL_KEYS)
                         assert shared <= 950, f"Boss chest weight > 950 on {fname}: {shared}"
                     for d in drops:
                         if (d.item_type, d.item_id) in SORIN_KEYS:
                             assert SORIN_ON and c is bc, f"Sorin's gear in {fname}"  # see verify_sorin
+                            continue
+                        if (d.item_type, d.item_id) in SKILL_KEYS:
+                            skill = next(s for s in custom_skills.ALL_SKILLS if (s["type"], s["id"]) == (d.item_type, d.item_id))
+                            assert c is bc and skill["stage"] == stem and skill["min_tier"] <= t_lvl, f"{skill['name']} in {fname}"
+                            assert d.weight >= custom_skills.MIN_WEIGHT
+                            seen_by_tier[t_lvl].add(("S", d.item_type, d.item_id))
                             continue
                         if d.item_type == 3 and d.item_id >= 145:
                             assert d.item_id in wep_tier
@@ -481,6 +496,8 @@ def verify_stages():
         ("G", g["id"]) for g in CUSTOM_GUARDS if g["min_tier"] <= 1
     }
     exp_t2 = {("W", w["id"]) for w in ALL_WEAPONS if w["drops"]} | {("G", g["id"]) for g in CUSTOM_GUARDS}
+    exp_t1 |= {("S", s["type"], s["id"]) for s in custom_skills.chest_skills() if s["min_tier"] <= 1}
+    exp_t2 |= {("S", s["type"], s["id"]) for s in custom_skills.chest_skills()}
     assert seen_by_tier[0] == exp_t0, f"Tier 0 mismatch: {seen_by_tier[0] ^ exp_t0}"
     assert seen_by_tier[1] == exp_t1, f"Tier 1 mismatch: {seen_by_tier[1] ^ exp_t1}"
     assert seen_by_tier[2] == exp_t2, f"Tier 2 mismatch: {seen_by_tier[2] ^ exp_t2}"
@@ -544,6 +561,37 @@ def verify_late_gear():
     drops = (WORKSPACE / "recomp_build/pkg/src/src/rush_loot_core.h").read_text(encoding="utf-8")
     assert f"{{3, kYamatoWeaponId, {LATE_WEAPONS[0]['char_mask']:#x}u, 11, 3, 50}}" in drops, "Yamato: not 0.5% on Legend"
     print("[PASS] Yamato: Muramasa +2 stats x1.1, Soma, Alucard and Sorin only, own graphic bytes and icon cell, text in 6 languages (its pictures are made by the exe)")
+
+
+def verify_custom_skills():
+    """+1 / +2 subweapons and spells: the vanilla record with more attack, own text in 6 languages, and the
+    ids and bases the exe uses (custom_skills_core.h)."""
+    core = (WORKSPACE / "recomp_build/pkg/src/src/custom_skills_core.h").read_text(encoding="utf-8")
+    for magic, specs in custom_skills.CUSTOM_SKILLS.items():
+        _type, size, atk_off, text_off = custom_skills.LAYOUT[magic]
+        table, text, root = custom_skills._paths(magic, GAME_BASE, USER_DLC)
+        raw = table.read_bytes()
+        count, start = struct.unpack_from(">II", raw, 8)
+        assert len(raw) == 20 + count * size and start + count == specs[-1]["id"] + 1
+        vanilla = custom_skills._vanilla_records(MOD_ROOT / "vanilla_backup", magic)
+        texts = [TxrcFile.load(root / text.format(lang=lang)) for lang in LANGS]
+        for spec in specs:
+            rec = raw[20 + (spec["id"] - start) * size:][:size]
+            base = bytearray(vanilla[spec["base_id"]])
+            assert struct.unpack_from(">hh", rec, atk_off) == spec["atk"]
+            assert all(new > old for new, old in zip(spec["atk"], struct.unpack_from(">hh", base, atk_off)))
+            index = struct.unpack_from(">II", rec, text_off)
+            base[atk_off:atk_off + 4], base[text_off:text_off + 8] = rec[atk_off:atk_off + 4], rec[text_off:text_off + 8]
+            assert rec == bytes(base), f"{spec['name']}: more than attack and text differs from the vanilla skill"
+            for tx in texts:
+                assert (tx.get(13, index[0]), tx.get(14, index[1])) == (spec["name"], spec["desc"])
+        name = {"SWPN": "Subweapon", "LERN": "Spell", "SPRT": "Spirit"}[magic]
+        first = int(re.search(rf"kFirst{name} = (\d+);", core).group(1))
+        rows = re.sub(r"//.*", "", re.search(rf"k{name}Base\[\] = \{{(.*?)\}};", core, re.S).group(1))
+        assert (first, [int(n) for n in re.findall(r"\d+", rows)]) == (specs[0]["id"], [s["base_id"] for s in specs]), (
+            f"custom_skills_core.h: {magic} ids differ from custom_skills.py")
+    print(f"[PASS] {len(SKILL_KEYS)} +1 / +2 subweapons and spells for Fuma, Charlotte and Yoko: vanilla records with more "
+          "attack, text in 6 languages, same ids and bases in the exe; Fuma's and Yoko's in Hard+ / Legend boss chests, Charlotte's in none.")
 
 
 def verify_sorin():
@@ -810,6 +858,7 @@ if __name__ == "__main__":
         verify_characters_vanilla()
     verify_stages()
     verify_late_gear()
+    verify_custom_skills()
     verify_sorin()
     verify_card_jingles()
     verify_enemies()

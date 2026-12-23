@@ -10,6 +10,8 @@
 
 #include "generated/default/harmonyrecomp_init.h"
 
+#include <atomic>
+
 #include <rex/hook.h>
 #include <rex/logging.h>
 
@@ -33,6 +35,12 @@ REX_HOOK_RAW(sub_8245D178) {
   const uint32_t index = ctx.r3.u32;
   const uint32_t weapon = ctx.r4.u32;
   __imp__sub_8245D178(ctx, base);
+  if (harmony::testbot::Active()) {
+    static std::atomic<double> last{-1.0};
+    if (last.exchange(ctx.f1.f64) != ctx.f1.f64) {
+      REXLOG_INFO("[test] weapon growth index={} weapon={} attack={:.4f}", index, weapon, ctx.f1.f64);
+    }
+  }
   // Badelaire grows with play time and the game knows it by its id: Badelaire +1 grows the same way.
   if (weapon != harmony::custom_gear::kBadelaire &&
       harmony::custom_gear::BaseOf(weapon) == harmony::custom_gear::kBadelaire) {

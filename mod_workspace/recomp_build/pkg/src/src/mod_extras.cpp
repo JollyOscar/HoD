@@ -3366,6 +3366,9 @@ void OnLocalItemObtained(uint32_t global_item_id, uint32_t /*count*/, bool is_ab
     std::lock_guard lock(E().mutex);
     int rarity = 2;
     const std::string item_name = LookupItemNameLocked(E(), itype, iid, &rarity);
+    if (is_absorb && harmony::testbot::Active()) {
+      REXLOG_INFO("[test] absorbed {} {} ({}/9)", global_item_id, item_name, new_cnt);
+    }
     if (is_absorb && rarity < 4) rarity = 4;  // Treat absorbed spells/glyphs as 4* notable
     const int cur_ch = std::clamp(harmony::stage_flow::CurrentStageChapter(), 0, 11);
     {

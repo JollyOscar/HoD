@@ -31,6 +31,7 @@
 #include "party_scale.h"
 #include "damage_meter.h"
 #include "balance_probe.h"
+#include "custom_skills.h"
 #include "run_stats.h"
 #include "map_ping.h"
 #include "teammates.h"
@@ -877,6 +878,10 @@ bool RunStep(size_t index, const Step& step) {
   if (act == "arena") {
     TEST_LOG("arena {}", Arg<std::string>(a, "label", "off"));
     harmony::balance_probe::TestArena(Arg<bool>(a, "on", true));
+    return true;
+  }
+  if (act == "wear_skill") {
+    harmony::custom_skills::TestWear(static_cast<uint32_t>(ArgNum(a, "gid", 0)));
     return true;
   }
   if (act == "gear_stats") {

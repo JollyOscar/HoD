@@ -87,6 +87,7 @@ Script steps (TOML [[step]] tables, `do = "<action>"`), see src/testbot.cpp:
   dummy [on=true]                              the bar's boss gets its full HP back all the time
   wait_pose [min=5 timeout_ms=8000]            wait until the tracked enemy has that many body boxes (not turning around)
   arena [on=true label]                        log 10x/s the player's place and every collider that isn't a player's
+  wear_skill gid                               in a stage: swap the skill on B for another version of the same skill
   gear_stats char slot gid                     in a stage: log that character's stat totals wearing only this item
   set_mastery char category first [count level]  bot's own save: own these use-levelled skills at that level
   set_gold gold                                bot's own save: this much gold
@@ -5079,7 +5080,368 @@ def custom_gear_coop_check(logs: dict[str, str], args: argparse.Namespace) -> li
     return results
 
 
+# item category -> first global item id
+SKILL_GID = {5: 1551, 8: 1861, 10: 2161}
+SKILL_CHAR = {5: 11, 8: 7, 10: 8}
+SKILL_CAT = {cid: cat for cat, cid in SKILL_CHAR.items()}
+SKILL_LEVEL = 5
+# (category, vanilla id): Holy Lightning. Its sparks stay low or fan out high (with no small enemy near, it seems),
+# the vanilla spell's too, and a probed box covers a spark's whole path: compare one-frame boxes of its sparks instead.
+SKILL_PATH_VARIES = {(10, 2)}
+
+
+def skill_families(args: argparse.Namespace) -> list[tuple[int, dict, dict, dict]]:
+    """[(character, category, vanilla id, +1 spec, +2 spec)] of patchers/custom_skills.py for --cast."""
+    from patchers import custom_skills as C
+
+    out = []
+    for specs in C.CUSTOM_SKILLS.values():
+        half = len(specs) // 2
+        out += [(SKILL_CHAR[a["type"]], a["type"], a["base_id"], a, b) for a, b in zip(specs[:half], specs[half:])]
+    return [f for f in out if f[0] in parse_chapters(args.cast, 12)]
+
+
+def set_skill_level(cid: int, cat: int, iid: int, level: int) -> dict:
+    """A spell's level is how many copies are owned; set_mastery gives one."""
+    return {"do": "set_mastery", "char": cid, "category": cat, "first": iid, "level": 1 if cat == 8 else level}
+
+
+def skill_to_boss() -> list[dict]:
+    """Next to the Ch1 boss at full HP. A held boss still drifts out of reach and stays held in the air if he
+    jumped: let him move on first."""
+    return [{"do": "enemy_hold", "on": False}, {"do": "wait", "ms": 1500}, {"do": "enemy_hold"},
+            {"do": "boss_hp_set", "frac": 1.0}, {"do": "warp_enemy", "dx": -60, "dy": -20, "min_x": 3110, "face": True},
+            {"do": "wait", "ms": 500}]
+
+
+def custom_skills_steps(i: int, role: str, args: argparse.Namespace) -> list[dict]:
+    """One solo bot. Each skill starts a stage as its +2 version (so that one's sprites load), then the +2, the
+    vanilla one and the +1 take turns in an empty room, and the +1 hits the boss (XP)."""
+    steps = list(BOOT)
+    for cid, cat, base, plus1, plus2 in skill_families(args):
+        first = SKILL_GID[cat]
+        who = f"skill{cat}#{base}"
+        steps += [{"do": "set_char", "char": cid}]
+        for iid in (base, plus1["id"], plus2["id"]):  # each has its own level: compare them at the same one
+            steps += [set_skill_level(cid, cat, iid, SKILL_LEVEL)]
+        steps += [{"do": "set_equip", "char": cid, "slot": 8, "gid": first + plus2["id"]},
+                  {"do": "press_until", "button": "A", "state": "solo_prep", "every_ms": 2500, "timeout_ms": 60000},
+                  {"do": "wait", "ms": 2500},
+                  {"do": "launch", "chapter": 1, "hard": False},
+                  {"do": "wait_for", "state": "chapter", "n": 1, "timeout_ms": 120000},
+                  {"do": "wait_for", "state": "player", "timeout_ms": 60000},
+                  {"do": "wait", "ms": 5000}]
+        cast = [{"do": "press", "button": "B", "ms": 100, "gap_ms": 2400, "count": 2}]
+        steps += cast  # so MP is not full (no regen) at the start of the first probe only
+        for name, iid in (("+2", plus2["id"]), ("+0", base), ("+1", plus1["id"])):
+            steps += [{"do": "wear_skill", "gid": first + iid}] + probe(f"{who} {name}", cast, 2500)
+            if (cat, base) in SKILL_PATH_VARIES:
+                steps += [{"do": "press", "button": "B", "ms": 100, "gap_ms": 500, "count": 1}]
+                for k in range(30):
+                    steps += probe(f"{who} {name}_frame{k}", [], 12) + [{"do": "wait", "ms": 30}]
+                steps += [{"do": "wait", "ms": 15000}]  # the MP of this cast comes back
+        steps += [{"do": "track_enemy", "name": BOSS_CODE[1]}, {"do": "warp_boss", "chapter": 1}, {"do": "wait", "ms": 4000},
+                  {"do": "enemy_hold"}, {"do": "boss_hp_set", "frac": 1.0},
+                  {"do": "warp_enemy", "dx": -60, "dy": -20, "face": True}, {"do": "wait", "ms": 500}]
+        steps += [{"do": "log", "text": f"upgraded skill {cat}#{base}"}] + probe(f"{who} boss", cast)
+        if cat != 8:  # then the vanilla skill, once no shot of the +1 can be left: only this one gives XP
+            steps += [{"do": "wait", "ms": 7000}, {"do": "wear_skill", "gid": first + base},
+                      {"do": "log", "text": f"vanilla skill {cat}#{base}"}]
+            steps += (skill_to_boss() + cast) * 2 + [{"do": "wait", "ms": 2500}, {"do": "log", "text": f"end skill {cat}#{base}"}]
+        steps += [{"do": "enemy_hold", "on": False}, {"do": "return_lobby"},
+                  {"do": "wait_for", "state": "solo_prep", "timeout_ms": 90000}, {"do": "wait", "ms": 2500},
+                  {"do": "press_until", "button": "B", "state": "main_menu", "every_ms": 2500, "timeout_ms": 60000},
+                  {"do": "wait", "ms": 1500}]
+    return steps + [{"do": "state"}]
+
+
+def skill_shape(move: dict) -> tuple[int, int, int]:
+    """(strongest hit, width, height) of what a probed cast threw."""
+    atk = [a for a in move.get("attacks", []) if a["dmg"] > 0 and a["t"] > 0]  # t = 0: still flying from before
+    return (max((a["dmg"] for a in atk), default=0), max((a["box"][2] - a["box"][0] for a in atk), default=0),
+            max((a["box"][3] - a["box"][1] for a in atk), default=0))
+
+
+def skill_frame_sizes(moves: dict, name: str) -> list[tuple[int, int]]:
+    """Sorted (width, height) of every hit box seen for exactly one frame in the short probes of a cast."""
+    return sorted((a["box"][2] - a["box"][0], a["box"][3] - a["box"][1]) for k, mv in moves.items()
+                  if k.startswith(f"{name}_frame") for a in mv["attacks"] if a["dmg"] > 0 and a["active"] == 0)
+
+
+def custom_skills_check(logs: dict[str, str], args: argparse.Namespace) -> list[tuple[bool, str]]:
+    text = "\n".join(logs.values())
+    moves = balance_parse(text)
+    levels = {tuple(map(int, m)) for m in re.findall(r"\[test\] skill power (\d+) for (\d+) level (\d+)", text)}
+    results = []
+    for cid, cat, base, plus1, plus2 in skill_families(args):
+        got = moves.get(f"skill{cat}#{base}", {})
+        shape = {n: skill_shape(got.get(n, {})) for n in ("+0", "+1", "+2")}
+        mp = {n: got.get(n, {}).get("mp") for n in shape}
+        dmg = [shape[n][0] for n in ("+0", "+1", "+2")]
+        # the height only: how far a shot flies depends on what it hits on the way
+        same = all(2 * min(a, b) >= max(a, b) > 0 for n in ("+1", "+2") for a, b in [(shape[n][2], shape["+0"][2])])
+        label = plus1["name"][:-3]
+        results.append((0 < dmg[0] < dmg[1] < dmg[2], f"{label}: damage {dmg[0]} -> +1 {dmg[1]} -> +2 {dmg[2]}"))
+        if (cat, base) in SKILL_PATH_VARIES:
+            sizes = {n: skill_frame_sizes(got, n) for n in shape}
+            seen = sum(sizes.values(), [])
+            # 1 = the log rounds both edges of a box
+            same = all(len(v) >= 5 for v in sizes.values()) and all(max(d) - min(d) <= 1 for d in zip(*seen))
+            results.append((same, f"{label}: each spark is as big as the vanilla skill's "
+                                  f"{ {n: f'{len(v)} boxes, {sorted(set(v))}' for n, v in sizes.items()} } "
+                                  f"(paths {[shape[n][1:] for n in shape]})"))
+        else:
+            results.append((same, f"{label}: same size as the vanilla skill {[shape[n][1:] for n in shape]}"))
+        results.append((None not in mp.values() and max(mp.values()) - min(mp.values()) <= 0.5, f"{label}: same MP use {mp}"))
+        hits = [h for _, h in got.get("boss", {}).get("real_hits", [])]
+        results.append((bool(hits), f"{label} +1: hits the boss for {[round(h) for h in hits][:6]}"))
+        first = SKILL_GID[cat]
+        seen = {lv for used, _, lv in levels if used in (first + plus1["id"], first + plus2["id"])}
+        want = 0 if cat == 8 else SKILL_LEVEL - 1
+        results.append((seen == {want}, f"{label} +1 / +2: level {sorted(seen)}, want {want} (counted from 0)"))
+        if cat != 8:
+            # only the casts at the boss: before, all three took turns and may have hit a small enemy each
+            at = [text.find(f"[test] {name} skill {cat}#{base}") for name in ("upgraded", "vanilla", "end")]
+            mine, after = (set(map(int, re.findall(rf"\[test\] mastery xp char={cid} category={cat} sub=(\d+) ", text[a:b])))
+                           if 0 <= a < b else set() for a, b in zip(at, at[1:]))
+            results.append((plus1["id"] in mine and base not in mine, f"{label} +1: its hits level {sorted(mine)}, want no {base}"))
+            results.append((base in after and not after & {plus1["id"], plus2["id"]}, f"{label}: its own hits level {sorted(after)}, want {base}"))
+    return results
+
+
+def growing_weapon(cid: int) -> int:
+    """Global id of the vanilla weapon this character can hold that gains the most attack from skill levels."""
+    from patchers.sorin_gear import WEAPON_GID
+    grow = {w: int.from_bytes(r[30:32], "big", signed=True) - int.from_bytes(r[28:30], "big", signed=True)
+            for w, r in custom_gear_tables()[2].items() if w < 145 and int.from_bytes(r[52:56], "big") >> (cid - 1) & 1}
+    return WEAPON_GID + max(grow, key=grow.get)
+
+
+def skill_growth_steps(i: int, role: str, args: argparse.Namespace) -> list[dict]:
+    """One solo bot per character. Every +1 skill is cast at its lowest and at its highest level (it alone must get
+    stronger), then it and the +2 hit the boss; stat totals before and after must be equal. Then the vanilla skills go
+    to their highest level, which must raise the totals."""
+    steps = list(BOOT)
+    families = skill_families(args)
+    for cid in dict.fromkeys(f[0] for f in families):
+        own = [f for f in families if f[0] == cid]
+        stats = {"do": "gear_stats", "char": cid, "slot": 0, "gid": growing_weapon(cid)}
+        cat, first = own[0][1], SKILL_GID[own[0][1]]
+        steps += [{"do": "set_char", "char": cid}]
+        steps += [set_skill_level(cid, cat, iid, SKILL_LEVEL if iid == f[2] else 1) for f in own for iid in (f[2], f[3]["id"], f[4]["id"])]
+        steps += [{"do": "set_equip", "char": cid, "slot": 8, "gid": first + own[0][3]["id"]},
+                  {"do": "press_until", "button": "A", "state": "solo_prep", "every_ms": 2500, "timeout_ms": 60000},
+                  {"do": "wait", "ms": 2500}, {"do": "launch", "chapter": 1, "hard": False},
+                  {"do": "wait_for", "state": "chapter", "n": 1, "timeout_ms": 120000},
+                  {"do": "wait_for", "state": "player", "timeout_ms": 60000}, {"do": "wait", "ms": 5000},
+                  {"do": "log", "text": f"growth {cid} before"}, stats, {"do": "wait", "ms": 1000}]
+        cast = [{"do": "press", "button": "B", "ms": 100, "gap_ms": 2400, "count": 1}]
+        for _, _, base, plus1, plus2 in own:
+            top = [set_skill_level(cid, cat, x["id"], 9) for x in (plus2, plus1)] if cat != 8 else []
+            for x in (plus2, plus1):
+                steps += [{"do": "equip_now", "slot": 8, "gid": first + x["id"]}]  # nine copies of a spell
+            steps += [set_skill_level(cid, cat, plus1["id"], 1), {"do": "mana_full"}]
+            steps += probe(f"grow{cat}#{base} low", cast, 4000)
+            steps += [*top, {"do": "equip_now", "slot": 8, "gid": first + plus1["id"]}, {"do": "mana_full"}]
+            steps += probe(f"grow{cat}#{base} high", cast, 4000)
+        steps += [{"do": "track_enemy", "name": BOSS_CODE[1]}, {"do": "warp_boss", "chapter": 1}, {"do": "wait", "ms": 4000},
+                  {"do": "enemy_hold"}, {"do": "boss_hp_set", "frac": 1.0}]
+        # A boss that touches him makes him flinch, and a button pressed then does nothing: cast four times, from two
+        # places. At level 9 a few casts kill the boss: full HP again after each.
+        tries = [{"do": "press", "button": "B", "ms": 100, "gap_ms": 1700, "count": 1}, {"do": "boss_hp_set", "frac": 1.0}] * 2
+        for x in (x for f in own for x in f[3:]):
+            steps += [{"do": "equip_now", "slot": 8, "gid": first + x["id"]}, {"do": "mana_full"}]
+            steps += (skill_to_boss() + tries) * 2
+        steps += [{"do": "wait", "ms": 1500}, {"do": "log", "text": f"growth {cid} after"}, stats, {"do": "wait", "ms": 1000}]
+        for f in own:
+            steps += ([{"do": "equip_now", "slot": 8, "gid": first + f[2]}] if cat == 8 else
+                      [{"do": "set_mastery", "char": cid, "category": cat, "first": f[2], "level": 9}])
+        steps += [{"do": "log", "text": f"growth {cid} vanilla"}, stats, {"do": "wait", "ms": 1000},
+                  {"do": "enemy_hold", "on": False}, {"do": "return_lobby"},
+                  {"do": "wait_for", "state": "solo_prep", "timeout_ms": 90000}, {"do": "wait", "ms": 2500},
+                  {"do": "press_until", "button": "B", "state": "main_menu", "every_ms": 2500, "timeout_ms": 60000},
+                  {"do": "wait", "ms": 1500}]
+    return steps + [{"do": "state"}]
+
+
+def skill_growth_check(logs: dict[str, str], args: argparse.Namespace) -> list[tuple[bool, str]]:
+    text = "\n".join(logs.values())
+    moves = balance_parse(text)
+    results = []
+    for cid, cat, base, plus1, _ in skill_families(args):
+        got = moves.get(f"grow{cat}#{base}", {})
+        low, high = (skill_shape(got.get(n, {}))[0] for n in ("low", "high"))
+        results.append((0 < low < high, f"{plus1['name']}: damage {low} at its lowest level, {high} at its highest"))
+    for cid in dict.fromkeys(f[0] for f in skill_families(args)):
+        part = {}
+        for name in ("before", "after", "vanilla"):
+            at = text.find(f"[test] growth {cid} {name}")
+            m = GEAR_STATS.search(text, at) if at >= 0 else None
+            part[name] = (at, m.group(4).split() if m and int(m.group(1)) == cid else None)
+        who = f"character {cid}"
+        if any(v[1] is None for v in part.values()):
+            results.append((False, f"{who}: stat totals missing {[n for n, v in part.items() if v[1] is None]}"))
+            continue
+        before, after, vanilla = (part[n][1] for n in ("before", "after", "vanilla"))
+        changed = [f"{a} -> {b}" for a, b in zip(before, after) if a != b]
+        results.append((before == after, f"{who}: +1 / +2 skills owned and used, {len(before)} stats compared, changed: {changed}"))
+        results.append((after != vanilla, f"{who}: vanilla skills at the top level change "
+                                          f"{[f'{a} -> {b}' for a, b in zip(after, vanilla) if a != b]}"))
+        cat = SKILL_CAT[cid]
+        xp = {int(m) for m in re.findall(rf"\[test\] mastery xp char={cid} category={cat} sub=(\d+) ",
+                                         text[part["before"][0]:part["after"][0]])}
+        mine = {x["id"] for f in skill_families(args) if f[0] == cid for x in f[3:]} if cat != 8 else set()
+        results.append((mine <= xp and not xp & {f[2] for f in skill_families(args) if f[0] == cid},
+                        f"{who}: the +1 / +2 hits level {sorted(xp)}, want {sorted(mine)} and no vanilla skill"))
+    return results
+
+
+# host, guest: (character, category, the +1 they cast). Yoko's drops in Ch1, Charlotte's in no chest
+COOP_SKILLS = {"host": (8, 10, 3), "guest": (7, 8, 26)}
+
+
+# Charlotte's six spells with a +1 / +2: chapter, enemy that casts it (None = Dracula, the chapter's boss), spell id, floor
+# next to one that is there on every difficulty (None = she follows him). The Imps' sickle is the hardest one to catch: two places.
+ABSORB = ((2, "imp", 22, (2860, 960)), (5, "imp", 22, (2100, 1560)), (3, "frdm", 11, (380, 410)), (4, "majo", 20, (1190, 420)),
+          (6, "thdm", 13, (2020, 1820)), (6, "sedm", 12, (3330, 1420)), (6, None, 19, None))
+# An enemy teaches one spell per stage, and Dracula also has Hellfire: it is a matter of luck which comes first, so she
+# meets him in several stages.
+ABSORB_BOSS_STAGES = 5
+
+
+def absorb_steps(i: int, role: str, args: argparse.Namespace) -> list[dict]:
+    """One solo bot. Charlotte holds her Seal up next to each enemy that teaches one of the six spells."""
+    hard, tier = DIFFICULTY[args.difficulty]
+    armour = balance_gear(7, argparse.Namespace(gear="plus2"))
+    steps = list(BOOT) + [{"do": "god"}]
+    mobs = [a for a in ABSORB if a[1]]
+    stages = [[a for a in mobs if a[0] == ch] for ch in dict.fromkeys(a[0] for a in mobs)]
+    stages += [[a] for a in ABSORB if not a[1]] * ABSORB_BOSS_STAGES
+    for stage in stages:
+        ch = stage[0][0]
+        steps += [{"do": "set_char", "char": 7},  # lasts for one stage
+                  *({"do": "set_equip", "char": 7, "slot": slot, "gid": gid} for slot, gid in armour),
+                  {"do": "press_until", "button": "A", "state": "solo_prep", "every_ms": 2500, "timeout_ms": 60000},
+                  {"do": "wait", "ms": 2500}]
+        steps += [{"do": "tier", "tier": tier}, {"do": "wait", "ms": 1000}] if tier is not None else []
+        steps += [{"do": "launch", "chapter": ch, "hard": hard},
+                  {"do": "wait_for", "state": "chapter", "n": ch, "timeout_ms": 120000},
+                  {"do": "wait_for", "state": "player", "timeout_ms": 60000}, {"do": "wait", "ms": 5000}]
+        for _, enemy, spell, spot in stage:
+            steps += [{"do": "log", "text": f"book for spell {spell}"}, {"do": "track_enemy", "name": enemy or BOSS_CODE[ch]}]
+            if enemy is None:
+                steps += [{"do": "warp_boss", "chapter": ch}, {"do": "wait", "ms": 8000}]
+            # An Imp throws the sickle after it took hold of her and she shook it off, or now and then by itself. God Mode
+            # keeps it from taking hold, so that is off for just that part of each round.
+            grabs = enemy == "imp"
+            for k in range(30 if grabs else 20 if spot else 8):
+                # RB (Personal Skill) holds the shield up in front of her. It does nothing while she falls or gets up
+                # from a long fall, and the enemies fly past her: both ways, more than once.
+                if spot:
+                    steps += [{"do": "warp", "x": spot[0], "y": spot[1], "label": f"floor for spell {spell}"}, {"do": "wait", "ms": 600}]
+                else:
+                    steps += [{"do": "warp_enemy", "dx": -150 if k % 2 else 150, "dy": -8, "face": True}]
+                if grabs:
+                    steps += [{"do": "hp", "delta": 9999}, {"do": "god", "on": False}, {"do": "wait", "ms": 1500}]
+                    steps += [{"do": "stick", "x": x, "y": 0, "ms": 60} for x in (1, -1) * 6] + [{"do": "god"}]
+                for side in (1, -1) if spot else (0, 0):
+                    steps += [{"do": "stick", "x": side, "y": 0, "ms": 80}] if side else []
+                    steps += [{"do": "press", "button": "RB", "ms": 2300, "gap_ms": 200}]
+        steps += [{"do": "log", "text": "book down"}, {"do": "return_lobby"},
+                  {"do": "wait_for", "state": "solo_prep", "timeout_ms": 90000}, {"do": "wait", "ms": 2500},
+                  {"do": "press_until", "button": "B", "state": "main_menu", "every_ms": 2500, "timeout_ms": 60000},
+                  {"do": "wait", "ms": 1500}]
+    return steps + [{"do": "state"}]
+
+
+def absorb_check(logs: dict[str, str], args: argparse.Namespace) -> list[tuple[bool, str]]:
+    from patchers import custom_skills as C
+
+    _, tier = DIFFICULTY[args.difficulty]
+    text = "\n".join(logs.values())
+    learned = {int(g): name for g, name in re.findall(r"\[test\] absorbed (\d+) (.+?) \(\d+/9\)", text)}
+    results = []
+    for spell, enemy in {a[2]: a[1] for a in ABSORB}.items():
+        spells = {s["min_tier"]: s for s in C.ALL_SKILLS if s["type"] == 8 and s["base_id"] == spell}
+        gids = {0: SKILL_GID[8] + spell, **{p: SKILL_GID[8] + s["id"] for p, s in spells.items()}}
+        want = gids.pop(tier or 0)
+        name = spells[tier]["name"] if tier else spells[1]["name"][:-3]
+        others = [learned[g] for g in gids.values() if g in learned]
+        results.append((learned.get(want) == name and not others,
+                        f"{enemy or 'boss'} teaches {name}: got {learned.get(want, 'nothing')}" + (f", and also {others}" if others else "")))
+    return results
+
+
+def custom_skills_coop_steps(i: int, role: str, args: argparse.Namespace) -> list[dict]:
+    """Host Yoko and guest Charlotte cast a +1 skill in turn on Hard+ or Legend, then open the boss chest."""
+    hard, tier = DIFFICULTY[args.difficulty]
+    cid, cat, iid = COOP_SKILLS[role]
+    steps = into_room(role, args.bots)
+    steps[len(BOOT):len(BOOT)] = [{"do": "set_char", "char": cid}]
+    steps += [{"do": "set_equip", "char": cid, "slot": 8, "gid": SKILL_GID[cat] + iid}, {"do": "wait", "ms": 1500},
+              {"do": "sync", "name": "equipped", "timeout_ms": 120000}]
+    if role == "host":
+        steps += [{"do": "tier", "tier": tier}, {"do": "wait", "ms": 4000}, {"do": "launch", "chapter": 1, "hard": hard}]
+    steps += [{"do": "wait_for", "state": "in_stage", "timeout_ms": 180000},
+              {"do": "wait_for", "state": "player", "timeout_ms": 60000}, {"do": "wait", "ms": 5000}]
+    for side in ("host", "guest"):
+        mine = role == side
+        steps += [{"do": "sync", "name": f"ready{side}", "timeout_ms": 120000},
+                  {"do": "probe", "op": "start", "label": f"coop#{side} {'own' if mine else 'seen'}", "peers": not mine},
+                  {"do": "wait", "ms": 500},
+                  {"do": "press", "button": "B", "ms": 100, "gap_ms": 2400, "count": 2} if mine else {"do": "wait", "ms": 5000},
+                  {"do": "wait", "ms": 1500}, {"do": "sync", "name": f"done{side}", "timeout_ms": 120000},
+                  {"do": "probe", "op": "stop"}]
+    dx = -10 if role == "host" else 10
+    return steps + [{"do": "kill_boss"}, {"do": "warp_boss_chest", "dx": dx, "dy": -24}, {"do": "sync", "name": "chest"},
+                    {"do": "mark", "name": "chest1_press"}, {"do": "open_boss_chest", "dx": dx, "tries": 6},
+                    {"do": "wait_for", "state": "results", "timeout_ms": 30000, "required": False},
+                    {"do": "wait", "ms": 5000}, {"do": "state"}, {"do": "sync", "name": "end", "timeout_ms": 60000}]
+
+
+def custom_skills_coop_check(logs: dict[str, str], args: argparse.Namespace) -> list[tuple[bool, str]]:
+    from patchers import custom_skills as C
+
+    got: dict = {}
+    for text in logs.values():
+        for who, moves in balance_parse(text).items():
+            got.setdefault(who, {}).update(moves)
+    results = []
+    _, tier = DIFFICULTY[args.difficulty]
+    for text, side in zip(logs.values(), ("host", "guest")):
+        cid, cat, iid = COOP_SKILLS[side]
+        own, seen = (skill_shape(got.get(f"coop#{side}", {}).get(k, {})) for k in ("own", "seen"))
+        shown = [len(got.get(f"coop#{side}", {}).get(k, {}).get("attacks", [])) for k in ("own", "seen")]
+        results.append((own[0] > 0 and shown[1] > 0, f"{side}: casts it with {shown[0]} attacks {own}, the friend's game plays {shown[1]} {seen}"))
+        rolls = roll_entries_after_presses(text)
+        lists = {tuple(map(int, e.split(" ", 1)[0].split(":"))) for r in rolls for e in r}
+        want = {(s["type"], s["id"]) for s in C.chest_skills()
+                if s["type"] == cat and s["min_tier"] <= tier and s["stage"] == "stage00_00_set_hard"}
+        results.append((bool(rolls) and lists & C.item_keys() == want, f"{side}: the boss chest's list has {sorted(lists & C.item_keys())}, want {sorted(want)}"))
+    return results
+
+
 SCENARIOS = {
+    "custom_skills": Scenario(
+        "custom_skills", "1 solo bot casts every +1 / +2 subweapon and spell of Fuma, Charlotte and Yoko next to the vanilla one: "
+                         "same reach and MP, more damage, each its own XP (--cast 7,8,11)",
+        1, custom_skills_steps, custom_skills_check, timeout_s=2700,
+        mod_settings={"god_mode": True, "infinite_mana": False, "selected_tier": 0, "free_play_unlock_all": True}),
+    "skill_growth": Scenario(
+        "skill_growth", "1 solo bot per character (Fuma, Charlotte, Yoko): each +1 skill gets stronger with its own level "
+        "and changes no stat total; the vanilla skills still do (--cast)",
+        1, skill_growth_steps, skill_growth_check, timeout_s=1500,
+        mod_settings={"god_mode": True, "infinite_mana": False, "selected_tier": 0, "free_play_unlock_all": True}),
+    "absorb": Scenario(
+        "absorb", "1 solo bot: Charlotte absorbs her six spells that have a +1 / +2 from the enemies that cast them: the "
+                  "vanilla ones on Normal and Hard, the +1 on Hard+, the +2 on Legend (--difficulty)",
+        1, absorb_steps, absorb_check, timeout_s=2400,
+        mod_settings={"god_mode": False, "charlotte_absorb_guaranteed": True, "selected_tier": 0, "free_play_unlock_all": True}),
+    "custom_skills_coop": Scenario(
+        "custom_skills_coop", "host Yoko and guest Charlotte cast +1 skills: the friend's game shows them, and the Ch1 boss chest "
+                              "offers Yoko hers and Charlotte none (--difficulty hardplus|legend)",
+        2, custom_skills_coop_steps, custom_skills_coop_check,
+        mod_settings={"god_mode": True, "infinite_mana": True, "selected_tier": 0, "free_play_unlock_all": True}),
     "sorin_moves": Scenario(
         "sorin_moves", "the host plays Sorin and uses each of his skills on the Ch1 boss (--sorin none: "
                        "no Sorin slot needed, its character gets his moves); checks damage dealt, "
