@@ -72,7 +72,8 @@ for fast in (True, False):
     order = B.session_order([B.SCENARIOS[n] for n in ("endless_leave", "stage_flow")], args_of("endless_leave,stage_flow"))
     check([s.name for s in order] == ["stage_flow", "endless_leave"], "the scenario that breaks up the team goes last")
 B.use_menus(True)
-for names in ("mvp_card,miser_ring", "mvp_card,results_card", "aura_unlock,stage_flow", "sorin_moves,sorin_stats"):
+for names in ("mvp_card,miser_ring", "mvp_card,results_card", "aura_unlock,stage_flow", "sorin_moves,sorin_stats",
+              "menu_tiers,miser_ring", "stage_flow,tier_records_coop"):
     check(B.why_not_together([B.SCENARIOS[n] for n in names.split(",")], args_of(names)) != "", f"{names} must not share")
 one = args_of("mvp_card")
 check(B.session_steps([B.SCENARIOS["mvp_card"]], 0, "host", one) == B.SCENARIOS["mvp_card"].build_steps(0, "host", one),

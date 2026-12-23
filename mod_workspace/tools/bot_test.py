@@ -6410,6 +6410,8 @@ def menu_steps(i: int, role: str, args: argparse.Namespace) -> list[dict]:
 # ---- Several scenarios in one session ---------------------------------------------------
 
 LAST_ONLY = {"endless_leave"}  # the guest leaves the team: nothing can follow it
+# These count button presses on the game's own menu pages, from the cursor and difficulty of a fresh start.
+ALONE = ("menu_", "survival_", "tier_records")
 
 
 def scenario_args(args: argparse.Namespace, scen: Scenario) -> argparse.Namespace:
@@ -6449,6 +6451,8 @@ def why_not_together(scens: list[Scenario], args: argparse.Namespace) -> str:
     for s in scens:
         if s.prepare or s.palettes:
             return f"{s.name} changes files the game reads at its start"
+        if len(scens) > 1 and s.name.startswith(ALONE):
+            return f"{s.name} needs the game's menus as they are after a fresh start"
     for role in ("host", "guest"):
         seen: dict = {}
         for s in scens:
