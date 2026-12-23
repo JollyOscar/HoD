@@ -59,6 +59,22 @@ def split(steps: list[tuple[int, int]], poses: dict[int, Pose], hits, loop: bool
     return out if len(out) <= limit else [(f, poses[f], n, f) for f, n in steps]
 
 
+def lay_over(steps: list[tuple[int, int]], film, hits):
+    """His own pictures over a base animation of the same length: every tick keeps the boxes the base has there."""
+    boxes = [f for f, n in steps for _ in range(n)]
+    if sum(n for _, n, _ in film) != len(boxes):
+        raise ValueError(f"film lasts {sum(n for _, n, _ in film)} ticks, the base animation {len(boxes)}")
+    out, t = [], 0
+    for p, n, _ in film:
+        while n:
+            k = 1
+            while k < n and hits(boxes[t + k]) == hits(boxes[t]):
+                k += 1
+            out.append((None, p, k, next(b for b in boxes if hits(b) == hits(boxes[t]))))
+            t, n = t + k, n - k
+    return out
+
+
 # ---------------------------------------------------------------- films: his own animations, sampled tick by tick
 def ease(t: float) -> float:
     return t * t * (3 - 2 * t)
