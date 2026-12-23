@@ -2,6 +2,7 @@
   "mod_name": "Castlevania: Harmony of Despair - Custom Expansion Mod",
   "mod_version": "3.2.5",
   "changelog": [
+    "CHANGE (v3.2.6): The Miser Ring +1 now gains attack up to 20 million gold instead of 10 million: +1 attack per million, so up to +20 per ring. The normal Miser Ring still stops at 10 million (+10).",
     "NEW (v3.2.6): F6 > Character > Aura shows how to get the aura you are previewing, next to the preview, and how many enemy, mini boss and boss cards you have so far.",
     "BALANCE (v3.2.6): With every subweapon at level 9, the Vampire Killer of Jonathan, Julius, Richter and Simon now reaches 80 attack instead of 90. It is still above the original game's 60. Shanoa and Maria are unchanged.",
     "NOTE (v3.2.5): The co-op fixes in this version were tested with two players on one PC, not on a home network or over a real internet connection yet. If anything looks wrong in co-op, tell JollyOscar.",

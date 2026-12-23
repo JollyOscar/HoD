@@ -464,6 +464,13 @@ bool TestSetMastery(int char_id, uint32_t category, uint32_t sub_id, int level) 
   return true;
 }
 
+bool TestSetGold(uint32_t gold) {
+  uint8_t* p = harmony::testbot::Active() && gold <= 99999999u ? SaveByte(13452u) : nullptr;
+  if (!p) return false;
+  rex::memory::store_and_swap<uint32_t>(p, gold);
+  return true;
+}
+
 }  // namespace harmony::balance_probe
 
 REX_HOOK_RAW(sub_823C4C40) {

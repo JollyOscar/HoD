@@ -898,6 +898,12 @@ bool RunStep(size_t index, const Step& step) {
     TEST_LOG("set_mastery char {} category {} subs {}..{} level {} ok={}", c, cat, first, first + count - 1, level, ok);
     return ok;
   }
+  if (act == "set_gold") {
+    const uint32_t gold = static_cast<uint32_t>(ArgNum(a, "gold", 0));
+    const bool ok = harmony::balance_probe::TestSetGold(gold);
+    TEST_LOG("set_gold {} ok={}", gold, ok);
+    return ok;
+  }
   if (act == "track_enemy") {
     harmony::world::DebugTrackEnemy(Arg<std::string>(a, "name", ""));
     TEST_LOG("track_enemy {}", Arg<std::string>(a, "name", ""));

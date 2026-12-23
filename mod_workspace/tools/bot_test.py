@@ -89,6 +89,7 @@ Script steps (TOML [[step]] tables, `do = "<action>"`), see src/testbot.cpp:
   arena [on=true label]                        log 10x/s the player's place and every collider that isn't a player's
   gear_stats char slot gid                     in a stage: log that character's stat totals wearing only this item
   set_mastery char category first [count level]  bot's own save: own these use-levelled skills at that level
+  set_gold gold                                bot's own save: this much gold
   track_enemy name | warp_enemy [dx dy]        follow one enemy's live position, warp next to it
 
 Limits: all bots share one PC and loopback, so real internet latency/loss is not tested;
@@ -4826,6 +4827,62 @@ def custom_gear_tables() -> tuple[dict, dict, dict, dict]:
             recs["WEPN"], recs["GURD"])
 
 
+# ---- Miser Ring +1 ------------------------------------------------------------------------
+
+MISER_GOLD = (0, 5_000_000, 10_000_000, 15_000_000, 20_000_000, 40_000_000)
+MISER_RINGS = {103: 10, 250: 20}  # ring -> most attack it gives, at +1 per million gold
+MISER_PAIRS = ((103, 103), (250, 103), (250, 250))  # both accessory slots: each ring keeps its own cap
+
+
+def miser_ring_steps(i: int, role: str, args: argparse.Namespace) -> list[dict]:
+    """Solo Soma with Claimh Solais +2 and each Miser Ring: stat totals and real swings at every amount of gold."""
+    steps = BOOT + [{"do": "set_char", "char": 1}, {"do": "set_equip", "char": 1, "slot": 0, "gid": 51 + 160},
+                    {"do": "press_until", "button": "A", "state": "solo_prep", "every_ms": 2500, "timeout_ms": 60000},
+                    {"do": "wait", "ms": 2500}, {"do": "launch", "chapter": 1, "hard": False},
+                    {"do": "wait_for", "state": "chapter", "n": 1, "timeout_ms": 120000},
+                    {"do": "wait_for", "state": "player", "timeout_ms": 60000}, {"do": "wait", "ms": 5000}]
+    for ring in MISER_RINGS:
+        steps += [{"do": "equip_now", "slot": 6, "gid": 551 + ring}]
+        for gold in MISER_GOLD:
+            steps += [{"do": "set_gold", "gold": gold}, {"do": "log", "text": f"miser {ring} {gold}"},
+                      {"do": "gear_stats", "char": 1, "slot": 6, "gid": 551 + ring}, {"do": "wait", "ms": 400}]
+            steps += probe(f"ring{ring} gold{gold}", [{"do": "press", "button": "X", "ms": 80, "gap_ms": 1200, "count": 2}])
+    for first, second in MISER_PAIRS:
+        steps += [{"do": "equip_now", "slot": 6, "gid": 551 + first}, {"do": "equip_now", "slot": 7, "gid": 551 + second}]
+        for gold in MISER_GOLD:
+            steps += [{"do": "set_gold", "gold": gold}, {"do": "wait", "ms": 300}]
+            steps += probe(f"rings{first}+{second} gold{gold}",
+                           [{"do": "press", "button": "X", "ms": 80, "gap_ms": 1200, "count": 2}])
+    return steps + [{"do": "state"}]
+
+
+def miser_ring_check(logs: dict[str, str], args: argparse.Namespace) -> list[tuple[bool, str]]:
+    text = "\n".join(logs.values())
+    moves, results = balance_parse(text), []
+    for ring, most in MISER_RINGS.items():
+        swings, bare = {}, None  # bare: the total with no gold, a quarter of STR
+        for gold in MISER_GOLD:
+            want = min(gold / 1e6, most)
+            m = re.search(rf"miser {ring} {gold}\b.*?\[gear-stats\] char=1 slot=6 gid={551 + ring}((?: \d+=\S+)*)", text, re.S)
+            total = float(dict(kv.split("=") for kv in m.group(1).split()).get("16", "0")) if m else None
+            bare = total if gold == 0 else bare
+            got = None if total is None or bare is None else total - bare
+            results.append((got is not None and abs(got - want) < 0.01,
+                            f"guard {ring}, {gold:,} gold: attack from gold +{got} (want +{want:g}), total {total}"))
+            swings[gold] = max((a["dmg"] for a in moves.get(f"ring{ring}", {}).get(f"gold{gold}", {}).get("attacks", [])), default=0)
+        low, mid, high, over = (swings[g] for g in (0, 10_000_000, 20_000_000, 40_000_000))
+        ok = 0 < low < mid and (high > mid if most > 10 else high == mid) and over == high
+        results.append((ok, f"guard {ring}: a swing's power by gold {swings}"))
+    for pair in MISER_PAIRS:
+        swings = {gold: max((a["dmg"] for a in moves.get(f"rings{pair[0]}+{pair[1]}", {}).get(f"gold{gold}", {})
+                             .get("attacks", [])), default=0) for gold in MISER_GOLD}
+        gain = {gold: power - swings[0] for gold, power in swings.items()}
+        want = {gold: sum(min(gold / 1e6, MISER_RINGS[r]) for r in pair) for gold in MISER_GOLD}
+        results.append((swings[0] > 0 and all(abs(gain[g] - want[g]) <= 1 for g in MISER_GOLD),
+                        f"guards {pair[0]} and {pair[1]} together: a swing gains {gain} (want {want}), without gold {swings[0]}"))
+    return results
+
+
 def custom_gear_runs(args: argparse.Namespace) -> list[tuple[int, int]]:
     """[(character id, weapon id)], each base weapon right before its custom one. --weapons picks custom ids."""
     weapons, _, recs, _ = custom_gear_tables()
@@ -5096,6 +5153,11 @@ SCENARIOS = {
         "mastery_growth", "1 solo bot plays Julius, Shanoa, Maria, Jonathan, Richter and Simon with every skill at level 9: the "
                           "extra skills raise the weapon's maximum attack, and each one that does damage gains XP on the Ch1 boss",
         1, mastery_growth_steps, mastery_growth_check, timeout_s=2700,
+        mod_settings={"god_mode": True, "infinite_mana": True, "selected_tier": 0, "free_play_unlock_all": True}),
+    "miser_ring": Scenario(
+        "miser_ring", "1 solo bot: attack from gold with the Miser Ring (up to 10 million) and the +1 (up to 20 million), "
+                      "in the stat totals and in real swings",
+        1, miser_ring_steps, miser_ring_check, timeout_s=900,
         mod_settings={"god_mode": True, "infinite_mana": True, "selected_tier": 0, "free_play_unlock_all": True}),
     "custom_gear": Scenario(
         "custom_gear", "1 solo bot: the game's own stat totals for every custom +1/+2 item, then every custom weapon "

@@ -768,7 +768,7 @@ Open **F6 → Expansion** anytime (or press **F8** to toggle the HUD badge) to c
 ### Organized Host QoL Sliders (**F6 → Expansion**, automatically synced to all Guests!)
 - **Progression & Economy (Host):**
   - **Skill / Spell Mastery XP (`1×–10×`, default `5×`):** Jonathan, Julius, Richter, Simon, Maria, Yoko, Shanoa & Getsu Fuma.
-  - **Gold Earned Multiplier (`1×–10×`, default `2×`):** Multiplies in-stage coin/gold bag/chest gold drops (helps shop buys & `Miser Ring` 10M cap without altering shop prices).
+  - **Gold Earned Multiplier (`1×–10×`, default `2×`):** Multiplies in-stage coin/gold bag/chest gold drops (helps shop buys & `Miser Ring` 10M cap, 20M for the `+1`, without altering shop prices).
   - **Bonus Luck (`+0` to `+50`, default `Off`):** Global flat Luck boost for all 11 characters (chests, enemy drops, absorb & crits).
 - **Spell, Glyph & Soul Farming (Host):**
   - **Charlotte Absorb Chance (`1×–10×`, default `5×` + `100%` toggle)** & **Charlotte Copies / Absorb (`+1..+9`, default `+1`)**.

@@ -2499,7 +2499,7 @@ void ModTierTab::Draw() {
       }
       if (ImGui::IsItemHovered()) {
         ImGui::SetTooltip("Multiplies in-stage coin, gold bag, and chest gold pickups.\n"
-                          "Helps shop purchases & Miser Ring (10M cap) without altering shop prices.\n"
+                          "Helps shop purchases & Miser Ring (10M cap, 20M for the +1) without altering shop prices.\n"
                           "1x = Vanilla, 2x = Expansion default.");
       }
 
