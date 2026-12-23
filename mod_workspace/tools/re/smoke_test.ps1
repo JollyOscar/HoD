@@ -11,8 +11,9 @@ Copy-Item $buildExe "$smokeDir\harmonyrecomp.exe"
 Copy-Item "$ModRoot\game\*.dll" $smokeDir
 if (Test-Path "$ModRoot\game\harmonyrecomp.toml") { Copy-Item "$ModRoot\game\harmonyrecomp.toml" "$smokeDir\harmonyrecomp.toml" }
 $logFile = "$smokeDir\smoke.log"
+$env:HRMOD_TEST_AUDIO = 'mute'  # tests are never heard
 if ($DumpDir) { $env:HRMOD_DUMP_IMAGE = $DumpDir; New-Item -ItemType Directory -Force -Path $DumpDir | Out-Null }
-$argsList = @("--game_data_root=$ModRoot\game\assets", "--user_data_root=$smokeDir\user_data", "--log_file=$logFile", '--log_level=info')
+$argsList = @("--game_data_root=$ModRoot\game\assets", "--user_data_root=$smokeDir\user_data", "--log_file=$logFile", '--log_level=info', '--audio_mute=true')
 $p = Start-Process -FilePath "$smokeDir\harmonyrecomp.exe" -ArgumentList $argsList -WorkingDirectory $smokeDir -PassThru
 Start-Sleep -Seconds $Seconds
 $p.Refresh()
@@ -27,4 +28,5 @@ if (Test-Path $logFile) {
   $lines | Select-String -Pattern '\[mod\]|\[extras\]|\[netplay\] game version|\[stage_flow\]|\[jukebox\] Lobby|\berror\b|critical|exception' -CaseSensitive:$false | Select-Object -First 30 | ForEach-Object { $_.Line }
 }
 Start-Sleep -Milliseconds 500
+$env:HRMOD_TEST_AUDIO = $null
 Remove-Item -Recurse -Force $smokeDir -ErrorAction SilentlyContinue

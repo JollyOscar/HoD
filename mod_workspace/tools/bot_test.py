@@ -8,6 +8,16 @@ the mod's sideband channels (stage_flow, extras, jukebox) working as they do onl
 runs a TOML step script through the exe's test driver (src/testbot.cpp, active only while
 HRMOD_TEST_SCRIPT is set), and this tool collects the logs and prints PASS/FAIL.
 
+Before a run: `python mod_workspace/tools/test_plan.py` says which checks a change needs.
+  * Several scenarios in one session: `run mvp_card,party_scale` boots, opens the room and loads the menus once.
+    Names in one run need the same number of bots and settings that don't contradict each other.
+  * A check that passed is remembered (exe + data + steps + settings): asking for it again on the same build
+    skips it (--again runs it anyway). After a failure the same command only repeats what hasn't passed.
+  * Bots are silent: neither their own sound nor the mod's reaches the speakers, and Windows' volume stays as it is.
+    `--sound record` keeps them silent and writes what each one would have played to <bot folder>/sound.wav.
+  * Menus go as fast as the game answers. If the bots get lost there, the run starts over once at the old
+    slow pace by itself (--safe-menus: slow from the start).
+
 Usage (from the repo root):
   python mod_workspace/tools/bot_test.py list
   python mod_workspace/tools/bot_test.py run chest_dupe [--exe PATH] [--delay-ms 0] [--keep-open]
@@ -104,7 +114,9 @@ the game's menus change.
 from __future__ import annotations
 
 import argparse
+import hashlib
 import heapq
+import inspect
 import json
 import os
 import re
@@ -124,6 +136,7 @@ sys.path.insert(0, str(WORKSPACE))
 
 DRIVER_MARKER = b"test driver active"
 LOOPBACK_MARKER = b"network sockets bind to loopback only"  # no Windows Firewall prompts
+MUTE_MARKER = b"HRMOD_TEST_AUDIO"  # the mod's own clips and music can be silenced (src/test_audio.h)
 SERVER_PORT = 47670          # private local online server (the public one uses 47660)
 LOBBY_PORT_BASE = 47700      # bot i uses LOBBY_PORT_BASE + 2*i as netplay_port
 # Rooms pick a free block: server ROOM_PORT_FIRST + k*ROOM_PORT_STEP, lobby ports +30.. after it.
@@ -143,6 +156,8 @@ SW_SHOWNOACTIVATE = 4
 def mod_root() -> Path:
     """The main checkout (holds sandbox/); works from a git worktree too."""
     here = WORKSPACE.parent
+    if os.environ.get("HOD_BOT_ROOT"):  # test_plan.py and the offline test: no game installed
+        return Path(os.environ["HOD_BOT_ROOT"])
     if (here / "sandbox").is_dir():
         return here
     try:
@@ -752,6 +767,42 @@ GUEST_READY = [
     {"do": "press", "button": "Down", "gap_ms": 500},                # -> Ready
     {"do": "press", "button": "A", "gap_ms": 3000},
 ]
+
+SAFE_MENUS = {"BOOT": list(BOOT), "MENU_HOST": list(MENU_HOST), "HOST_FINALIZE": list(HOST_FINALIZE),
+              "MENU_GUEST": list(MENU_GUEST), "GUEST_READY": list(GUEST_READY)}
+# The same presses without the spare time: every page opens within 0.3 s of its press (logs of 40 runs), and
+# where the game needs longer (creating the room, searching for it) the script waits for that very thing.
+FAST_MENUS = {
+    "BOOT": [{"do": "wait", "ms": 1500},
+             {"do": "press_until", "button": "Start", "state": "main_menu", "every_ms": 700, "timeout_ms": 180000},
+             {"do": "wait", "ms": 700},
+             {"do": "state"}],
+    "MENU_HOST": [{"do": "press", "button": "Down", "gap_ms": 300},
+                  {"do": "press", "button": "A", "gap_ms": 900},
+                  {"do": "press", "button": "A", "gap_ms": 900},
+                  {"do": "press", "button": "Down", "count": 2, "gap_ms": 250},
+                  {"do": "press", "button": "A", "gap_ms": 1000},
+                  {"do": "press", "button": "Down", "count": 5, "gap_ms": 200},
+                  {"do": "press", "button": "A", "gap_ms": 500},
+                  {"do": "wait_for", "state": "hosting", "timeout_ms": 20000},
+                  {"do": "wait", "ms": 700}],
+    "HOST_FINALIZE": [{"do": "press", "button": "Down", "gap_ms": 300},
+                      {"do": "press", "button": "A", "gap_ms": 1500}],
+    "MENU_GUEST": [{"do": "press", "button": "Down", "gap_ms": 300},
+                   {"do": "press", "button": "A", "gap_ms": 900},
+                   {"do": "press", "button": "A", "gap_ms": 900},
+                   {"do": "press", "button": "A", "gap_ms": 500},
+                   {"do": "wait_for", "state": "peers", "n": 1, "timeout_ms": 30000},
+                   {"do": "wait", "ms": 1500}],
+    "GUEST_READY": [{"do": "press", "button": "Down", "gap_ms": 300},
+                    {"do": "press", "button": "A", "gap_ms": 900}],
+}
+
+
+def use_menus(fast: bool) -> None:
+    """Fills the menu scripts in place (scenarios hold on to these lists)."""
+    for name, steps in (FAST_MENUS if fast else SAFE_MENUS).items():
+        globals()[name][:] = [dict(s) for s in steps]
 
 
 # The same in Survival Mode, whose Create a Team page has no Chapter line
@@ -6356,6 +6407,191 @@ def menu_steps(i: int, role: str, args: argparse.Namespace) -> list[dict]:
     return BOOT + [{"do": "wait", "ms": args.idle_s * 1000}, {"do": "state"}]
 
 
+# ---- Several scenarios in one session ---------------------------------------------------
+
+LAST_ONLY = {"endless_leave"}  # the guest leaves the team: nothing can follow it
+# These count button presses on the game's own menu pages, from the cursor and difficulty of a fresh start.
+ALONE = ("menu_", "survival_", "tier_records")
+
+
+def scenario_args(args: argparse.Namespace, scen: Scenario) -> argparse.Namespace:
+    """The arguments as this scenario sees them when it runs alone."""
+    return argparse.Namespace(**{**vars(args), "scenario": scen.name})
+
+
+def scenario_settings(scen: Scenario, args: argparse.Namespace, role: str) -> tuple[dict, dict]:
+    """(mod_progress.toml keys, mod_extras.toml keys) one bot starts with."""
+    mod, extras = dict(scen.mod_settings), dict(scen.extras_settings)
+    if scen.name in ("chest_dupe", "loot_feed"):
+        mod |= {"chest_dupe_mode": 1, "chest_dupe_window_ms": args.dupe_window_ms}
+    if role == "host":
+        mod |= scen.host_mod_settings
+    if getattr(args, "no_what", False):
+        extras["level_up_what"] = False
+    return mod, extras
+
+
+def split_steps(raw: list[dict], role: str, n: int) -> tuple[list[dict], list[dict]] | None:
+    """(what it does at the main menu, what it does after the menus) of a scenario's steps."""
+    if raw[:len(BOOT)] != BOOT:
+        return None
+    if n == 1:
+        return [], raw[len(BOOT):]
+    room = into_room(role, n)[len(BOOT):]
+    for j in range(len(BOOT), len(raw) - len(room) + 1):
+        if raw[j:j + len(room)] == room:
+            return raw[len(BOOT):j], raw[j + len(room):]
+    return None
+
+
+def why_not_together(scens: list[Scenario], args: argparse.Namespace) -> str:
+    """Why these scenarios can't share a session ('' = they can)."""
+    if len({s.bots for s in scens}) > 1:
+        return "they need different numbers of bots: " + ", ".join(f"{s.name} {s.bots}" for s in scens)
+    for s in scens:
+        if s.prepare or s.palettes:
+            return f"{s.name} changes files the game reads at its start"
+        if len(scens) > 1 and s.name.startswith(ALONE):
+            return f"{s.name} needs the game's menus as they are after a fresh start"
+    for role in ("host", "guest"):
+        seen: dict = {}
+        for s in scens:
+            for part in scenario_settings(s, args, role):
+                for k, v in part.items():
+                    if seen.setdefault(k, (v, s.name))[0] != v:
+                        return f"{k} is {seen[k][0]} for {seen[k][1]} and {v} for {s.name}"
+    n = args.bots or scens[0].bots
+    rosters = []
+    for s in scens:
+        a = scenario_args(args, s)
+        a.bots = n
+        for i in range(n):
+            role = "host" if i == 0 else "guest"
+            parts = split_steps(s.build_steps(i, role, a), role, n)
+            if parts is None:
+                return f"{s.name} has its own way through the menus"
+            if any(st["do"] == "roster" for st in parts[0]) or (n == 1 and any(st["do"] == "roster" for st in parts[1])):
+                rosters.append(s.name)
+    if len(set(rosters)) > 1:  # the character picker was only ever used at a fresh main menu
+        return "more than one of them uses the character picker: " + ", ".join(dict.fromkeys(rosters))
+    if sum(s.name in LAST_ONLY for s in scens) > 1:
+        return "only one can be last"
+    return ""
+
+
+def session_order(scens: list[Scenario], args: argparse.Namespace) -> list[Scenario]:
+    """The one that picks a character on the roster first, the one that breaks up the team last."""
+    def key(s: Scenario) -> int:
+        a = scenario_args(args, s)
+        a.bots = args.bots or s.bots
+        if s.name in LAST_ONLY:
+            return 2
+        return 0 if any(st["do"] == "roster" for st in s.build_steps(0, "host", a)) else 1
+    return sorted(scens, key=key) if len(scens) > 1 else scens
+
+
+def session_steps(scens: list[Scenario], i: int, role: str, args: argparse.Namespace) -> list[dict]:
+    """One bot's script for all of them: menus once, back to the lobby (co-op) or main menu (solo) in between."""
+    n = args.bots
+    out: list[dict] = []
+    for k, scen in enumerate(scens):
+        raw = scen.build_steps(i, role, scenario_args(args, scen))
+        if len(scens) == 1:
+            return raw
+        if k == 0:
+            out += raw[:len(BOOT)] + [{"do": "mark", "name": f"part_{scen.name}_begin"}] + raw[len(BOOT):]
+        else:
+            before, body = split_steps(raw, role, n)
+            # Barrier files stay until the run ends: two scenarios with a "sync end" must not share one.
+            out += [{**st, "name": f"p{k}_{st['name']}"} if st["do"] == "sync" else st for st in before + body]
+        out.append({"do": "mark", "name": f"part_{scen.name}_end"})
+        if k == len(scens) - 1:
+            break
+        tier = {"do": "tier", "tier": scens[k + 1].mod_settings.get("selected_tier", 0)}
+        stop_rush = [{"do": "rush_stop"}] if role == "host" else []  # a Boss Rush would go on in the next stage
+        clean = [*stop_rush, {"do": "release_all"}, {"do": "god", "on": False}, {"do": "dummy", "on": False}, {"do": "enemy_hold", "on": False}]
+        leave = [{"do": "wait_for", "state": "in_stage", "not": True, "timeout_ms": 60000},
+                 # Already in the lobby: no press. Behind a results screen: A leads there.
+                 {"do": "press_until", "button": "A", "state": "lobby", "every_ms": 2500, "timeout_ms": 120000}]
+        if n > 1:
+            out += [{"do": "sync", "name": f"part{k}_over", "timeout_ms": 180000}, *clean]
+            out += [{"do": "return_lobby"}] if role == "host" else []
+            out += leave + [{"do": "wait", "ms": 3000},
+                            {"do": "wait_for", "state": "peers", "n": n - 1, "timeout_ms": 60000}]
+            out += [tier] if role == "host" else []
+            out += [{"do": "sync", "name": f"part{k}_next", "timeout_ms": 180000}]
+        else:
+            # A at the main menu opens the prep screen and B closes it, so this works from anywhere.
+            out += [*clean, {"do": "return_lobby"}, *leave, {"do": "wait", "ms": 1500}, tier,
+                    {"do": "press_until", "button": "B", "state": "main_menu", "every_ms": 2500, "timeout_ms": 60000},
+                    {"do": "wait", "ms": 1500}]
+        out.append({"do": "mark", "name": f"part_{scens[k + 1].name}_begin"})
+    return out
+
+
+STATE_LINE = re.compile(r"\[test\] state: (.*)")
+
+
+def part_log(text: str, name: str) -> str | None:
+    """What one bot logged during one scenario of a shared session (with the game's start in front of it), None if it never got to its end."""
+    m = re.search(rf"\[test\] mark part_{name}_begin [^\n]*\n(.*?)^[^\n]*\[test\] mark part_{name}_end ", text, re.M | re.S)
+    if not m:
+        return None
+    start = text[:text.rfind("\n", 0, text.index("[test] mark part_")) + 1]
+    states = STATE_LINE.findall(m.group(1))  # the driver's closing line shows the state at the end of the script
+    return start + m.group(1) + f"[test] DONE ok (its part) {states[-1] if states else ''}\n"
+
+
+# ---- Checks that already passed ---------------------------------------------------------
+
+LEDGER = "passed.json"
+
+
+def data_stamp() -> str | None:
+    """What game data the sandbox holds; None = unknown (files newer than the last data build)."""
+    manifest = SANDBOX / "installed_manifest.json"
+    try:
+        stamp = json.loads(manifest.read_text(encoding="utf-8"))["data_hash_short"]
+        built = manifest.stat().st_mtime
+        data = SANDBOX / "game" / "assets" / "data"
+        if any(f.stat().st_mtime > built + 120 for ext in ("*.dat", "*.tsv", "*.txrc") for f in data.rglob(ext)):
+            return None
+        return stamp
+    except (OSError, ValueError, KeyError):
+        return None
+
+
+def check_key(scen: Scenario, args: argparse.Namespace, exe_sha: str, data: str) -> str:
+    """Same key = the same check on the same build: exe, data, every step, settings and pass rule."""
+    a = scenario_args(args, scen)
+    a.bots = args.bots or scen.bots
+    roles = [(i, "host" if i == 0 else "guest") for i in range(a.bots)]
+    what = [scen.name, exe_sha, data, args.delay_ms, getattr(args, "wishlist", ""), os.environ.get("HOD_NODLC", ""),
+            inspect.getsource(scen.check), [scen.build_steps(i, r, a) for i, r in roles],
+            [scenario_settings(scen, a, r) for _, r in roles],
+            [scen.palettes(r, a) if scen.palettes else "" for _, r in roles]]
+    return hashlib.sha256(json.dumps(what, sort_keys=True, default=str).encode()).hexdigest()
+
+
+def ledger(update: dict | None = None) -> dict:
+    """{key: when and where it passed}, shared by every worktree on the PC. update: add these."""
+    ROOMS_DIR.mkdir(parents=True, exist_ok=True)
+    path = ROOMS_DIR / LEDGER
+    with open(ROOMS_DIR / "passed.lock", "a+") as fh:
+        _lock_blocking(fh)
+        try:
+            try:
+                known = json.loads(path.read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                known = {}
+            if update:
+                known = dict(list({**known, **update}.items())[-500:])
+                path.write_text(json.dumps(known, indent=1), encoding="utf-8")
+            return known
+        finally:
+            _unlock(fh)
+
+
 # ---- Run ----------------------------------------------------------------------------
 
 def driver_in_exe(exe: Path) -> bool:
@@ -6404,9 +6640,16 @@ def run(args: argparse.Namespace) -> int:
                         mod_settings={"god_mode": True, "chest_dupe_mode": 1,
                                       "boss_chest_sync_mode": 1, "selected_tier": 0,
                                       "free_play_unlock_all": True})
+        scens = [scen]
     else:
-        scen = SCENARIOS[args.scenario]
-    n = args.bots or scen.bots
+        scens = session_order([SCENARIOS[name] for name in args.scenario.split(",")], args)
+        reason = why_not_together(scens, args) if len(scens) > 1 else ""
+        if reason:
+            raise SystemExit(f"[ERROR] these can't share a session: {reason}. Run them one by one, "
+                             "or solo ones at the same time in rooms of their own (--room).")
+        if getattr(args, "wishlist", "") and len(scens) > 1:
+            raise SystemExit("[ERROR] --wishlist works with one scenario at a time")
+    n = args.bots or scens[0].bots
     if n > MAX_BOTS_PER_ROOM:
         raise SystemExit(f"[ERROR] at most {MAX_BOTS_PER_ROOM} bots per room")
     args.bots = n
@@ -6421,13 +6664,34 @@ def run(args: argparse.Namespace) -> int:
     if LOOPBACK_MARKER not in exe.read_bytes():
         print("  note: this exe binds the bots' sockets on all interfaces, so Windows Firewall asks "
               "(UAC) once per new bot folder. Rebuild from current main to bind loopback only.")
+    if args.sound != "play" and MUTE_MARKER not in exe.read_bytes():
+        raise SystemExit(f"[ERROR] {exe} can't silence the mod's own sounds, and tests must not be heard. Build it from "
+                         "current main (tools/re/build_exe.ps1); --sound play only if the user wants to hear it.")
+    keys: dict[str, str] = {}
+    data = data_stamp() if args.scenario != "menu" else None
+    if data:
+        exe_sha = hashlib.sha256(exe.read_bytes()).hexdigest()
+        keys = {s.name: check_key(s, args, exe_sha, data) for s in scens}
+        known = {} if args.again or args.keep_open or args.prepare_only else ledger()
+        for s in [s for s in scens if keys[s.name] in known]:
+            print(f"SKIP {s.name}: passed on this exact build ({known[keys[s.name]]}). Nothing it covers has "
+                  "changed since; --again repeats it anyway.")
+            scens.remove(s)
+        if not scens:
+            print("RESULT: PASS   nothing left to test")
+            return 0
     ticket, others = None, 0
     if not args.prepare_only:
         refuse_if_game_running()
         stop_recorded()
         ticket, others = wait_for_room_slot(n, args.max_instances, args.queue_timeout)
     try:
-        return run_admitted(args, scen, n, exe, others)
+        code, lost = run_admitted(args, scens, n, exe, others, keys)
+        if lost and not args.safe_menus and not args.keep_open:
+            print("The bots got lost in the menus: starting over once at the slow pace (--safe-menus).")
+            use_menus(False)
+            code, _ = run_admitted(args, scens, n, exe, others, keys)
+        return code
     finally:
         if ticket:
             ticket.release()
@@ -6457,7 +6721,15 @@ def wait_for_server(server: subprocess.Popen, server_log: Path, port: int,
     raise SystemExit(f"[ERROR] room server did not start listening on {port} within {timeout_s:.0f} s")
 
 
-def run_admitted(args: argparse.Namespace, scen: "Scenario", n: int, exe: Path, others: int) -> int:
+def lost_in_menus(logs: dict[str, str]) -> bool:
+    """A bot's script failed and no bot ever got as far as the finished team (co-op) or the main menu (solo)."""
+    arrived = "sync guests_ready passed" if len(logs) > 1 else "reached main_menu"
+    return any("[test] FAIL" in t for t in logs.values()) and not any(arrived in t for t in logs.values())
+
+
+def run_admitted(args: argparse.Namespace, scens: list[Scenario], n: int, exe: Path, others: int,
+                 keys: dict[str, str]) -> tuple[int, bool]:
+    """(exit code, whether the bots never got through the menus)"""
     server_port, lobby_base, claim = pick_ports(args, n)
     slow = args.slow if args.slow > 0 else (1.0 if others == 0 else 1.5)
     if slow != 1.0:
@@ -6465,23 +6737,22 @@ def run_admitted(args: argparse.Namespace, scen: "Scenario", n: int, exe: Path, 
 
     bots = [Bot(f"bot{i + 1}", i, "host" if i == 0 else "guest", []) for i in range(n)]
     for b in bots:
-        b.steps = slow_steps(scen.build_steps(b.index, b.role, args), slow)
-    mod_settings = dict(scen.mod_settings)
-    if args.scenario in ("chest_dupe", "loot_feed"):
-        mod_settings["chest_dupe_mode"] = 1
-        mod_settings["chest_dupe_window_ms"] = args.dupe_window_ms
-    print(f"Scenario {scen.name}: {scen.about}")
+        b.steps = slow_steps(session_steps(scens, b.index, b.role, args), slow)
+    for scen in scens:
+        print(f"Scenario {scen.name}: {scen.about}")
     print(f"Preparing {n} bot install(s) in {BOTS} from {SANDBOX} (exe {exe})")
     print(f"Room {ROOM or '(default)'}: server 127.0.0.1:{server_port}, lobby ports "
           f"{lobby_base}..{lobby_base + 2 * (n - 1)}")
-    extras_settings = dict(scen.extras_settings)
-    if getattr(args, "no_what", False):
-        extras_settings["level_up_what"] = False
-    if getattr(args, "wishlist", ""):
-        extras_settings["wishlist"] = wishlist_pairs(args)
-        print(f"  wishlist: {len(extras_settings['wishlist'])} item(s) {extras_settings['wishlist']}")
+    wished = {"wishlist": wishlist_pairs(args)} if getattr(args, "wishlist", "") else {}
+    if wished:
+        print(f"  wishlist: {len(wished['wishlist'])} item(s) {wished['wishlist']}")
     for b in bots:
-        settings = {**mod_settings, **scen.host_mod_settings} if b.role == "host" else mod_settings
+        settings, extras_settings = {}, dict(wished)
+        for scen in scens:
+            mod, extras = scenario_settings(scen, args, b.role)
+            settings |= mod
+            extras_settings |= extras
+        scen = scens[0]  # palettes / prepare: only ever alone (why_not_together)
         prepare_bot(b, exe, settings, extras_settings, server_port, lobby_base,
                     scen.palettes(b.role, args) if scen.palettes else None,
                     keep_save=getattr(args, "keep_save", False))
@@ -6492,7 +6763,7 @@ def run_admitted(args: argparse.Namespace, scen: "Scenario", n: int, exe: Path, 
     if args.prepare_only:
         for b in bots:
             print(f"  {b.name} ({b.role}): {b.dir}  script {b.script}")
-        return 0
+        return 0, False
 
     sync_dir = must_be_bot_path(BOTS / "sync")
     if sync_dir.exists():
@@ -6520,21 +6791,27 @@ def run_admitted(args: argparse.Namespace, scen: "Scenario", n: int, exe: Path, 
                 "HRMOD_TEST_BOTS": str(n),
                 "HRMOD_TEST_SYNC_DIR": str(sync_dir),
                 "HRMOD_TEST_FORCE_RELAY": "1" if args.delay_ms > 0 else "0",
+                "HRMOD_TEST_AUDIO": args.sound,
+                "HRMOD_TEST_AUDIO_DIR": str(b.dir / "sound"),
             })
+            if (b.dir / "sound").is_dir():
+                shutil.rmtree(must_be_bot_path(b.dir / "sound"))
+            (b.dir / "sound").mkdir()
             si = subprocess.STARTUPINFO()
             si.dwFlags |= subprocess.STARTF_USESHOWWINDOW
             si.wShowWindow = SW_SHOWNOACTIVATE
             cmd = [str(b.game / "harmonyrecomp.exe"),
                    f"--game_data_root={SANDBOX / 'game' / 'assets'}",
                    f"--user_data_root={b.user_data}",
-                   f"--log_file={b.log}", "--log_level=info"]
+                   f"--log_file={b.log}", "--log_level=info",
+                   f"--audio_mute={'false' if args.sound == 'play' else 'true'}"]
             p = subprocess.Popen(cmd, cwd=str(b.game), env=env, startupinfo=si)
             procs[b.name] = p
             entries.append({"kind": "game", "pid": p.pid, "bot": b.name})
             record_running(entries)
             print(f"  started {b.name} ({b.role}) pid {p.pid}")
             time.sleep(args.stagger_s)
-        timeout = int((args.timeout or scen.timeout_s) * max(1.0, slow))
+        timeout = int((args.timeout or sum(s.timeout_s for s in scens)) * max(1.0, slow))
         status = wait_for_bots(bots, procs, timeout)
         if args.keep_open:
             print("--keep-open: bots stay up; stop them with `bot_test.py stop`.")
@@ -6548,7 +6825,11 @@ def run_admitted(args: argparse.Namespace, scen: "Scenario", n: int, exe: Path, 
                 subprocess.run(["taskkill", "/PID", str(server.pid), "/T", "/F"],
                                capture_output=True)
             (BOTS / "running.json").unlink(missing_ok=True)
-    return report(scen, bots, status, args)
+    if args.sound == "record" and not args.keep_open:
+        for b in bots:
+            print("  sound: " + mix_sound(b))
+    lost = args.scenario != "menu" and lost_in_menus({b.name: b.whole_log() for b in bots})
+    return report(scens, bots, status, args, keys), lost
 
 
 def wishlist_pairs(args) -> list[list[int]]:
@@ -6595,8 +6876,36 @@ def wishlist_check(bots: list[Bot], logs: dict[str, str]) -> list[tuple[bool, st
     return results
 
 
-def report(scen: Scenario, bots: list[Bot], status: dict | None, args) -> int:
-    logs = {b.name: b.whole_log() for b in bots}
+def report(scens: list[Scenario], bots: list[Bot], status: dict | None, args, keys: dict[str, str] | None = None) -> int:
+    """PASS / FAIL of every scenario of the run. What passed goes into the ledger (keys)."""
+    whole = {b.name: b.whole_log() for b in bots}
+    codes = []
+    shared = len(scens) > 1 or any("[test] mark part_" in t for t in whole.values())
+    for scen in scens:
+        logs = whole
+        if shared:
+            parts = {name: part_log(text, scen.name) for name, text in whole.items()}
+            missing = [name for name, text in parts.items() if text is None]
+            if missing:
+                began = any(f"[test] mark part_{scen.name}_begin" in t for t in whole.values())
+                fails = [f"{name}: {line.split('[test]', 1)[1].strip()}" for name, text in whole.items()
+                         for line in text.splitlines() if "[test] FAIL" in line] if began else []
+                codes.append(write_report(scen, bots, args, [(False, m) for m in fails or [
+                    f"{', '.join(missing)}: {'did not finish it' if began else 'not run, the session ended before it'}"]]))
+                continue
+            logs = parts
+        codes.append(report_one(scen, bots, logs, None if shared else status, args))
+        if codes[-1] == 0 and keys and scen.name in keys:
+            ledger({keys[scen.name]: f"{time.strftime('%Y-%m-%d %H:%M')}, {BOTS / f'report_{scen.name}.txt'}"})
+    if len(scens) > 1:
+        print("SESSION: " + ", ".join(f"{s.name} {'PASS' if c == 0 else 'FAIL'}" for s, c in zip(scens, codes)))
+        if any(codes):
+            print("The same command again repeats only what has not passed.")
+    return max(codes)
+
+
+def report_one(scen: Scenario, bots: list[Bot], logs: dict[str, str], status: dict | None, args) -> int:
+    args = scenario_args(args, scen)
     checks: list[tuple[bool, str]] = []
     for b in bots:
         st = status.get(b.name) if status else None
@@ -6611,6 +6920,10 @@ def report(scen: Scenario, bots: list[Bot], status: dict | None, args) -> int:
     checks += scen.check(logs, args)
     if getattr(args, "wishlist", ""):
         checks += wishlist_check(bots, logs)
+    return write_report(scen, bots, args, checks)
+
+
+def write_report(scen: Scenario, bots: list[Bot], args, checks: list[tuple[bool, str]]) -> int:
     lines = [f"Scenario {scen.name}  ({time.strftime('%Y-%m-%d %H:%M:%S')}, {len(bots)} bots, "
              f"delay {args.delay_ms} ms)"]
     for ok, msg in checks:
@@ -6623,7 +6936,50 @@ def report(scen: Scenario, bots: list[Bot], status: dict | None, args) -> int:
     return 0 if passed else 1
 
 
-def main() -> int:
+def mix_sound(bot: Bot) -> str:
+    """Lays the game's sound and the mod's (one file per sound engine) over each other: <bot>/sound.wav."""
+    files = [f for f in sorted((bot.dir / "sound").glob("*.wav")) if f.with_name(f.name + ".start").exists()]
+    try:
+        import wave
+
+        import numpy as np
+    except ImportError:
+        return f"{bot.name}: recorded in {bot.dir / 'sound'} (one file per source; numpy would mix them)"
+    tracks = []
+    for f in files:
+        rate = int.from_bytes(f.read_bytes()[24:28], "little")
+        pcm = np.fromfile(f, dtype="<f4", offset=44)
+        pcm = pcm[:len(pcm) // 2 * 2].reshape(-1, 2)
+        if len(pcm) and np.abs(pcm).max() > 0:
+            if rate != 48000:
+                at = np.arange(int(len(pcm) * 48000 / rate)) * rate / 48000
+                pcm = np.stack([np.interp(at, np.arange(len(pcm)), pcm[:, c]) for c in (0, 1)], axis=1)
+            tracks.append((int(f.with_name(f.name + ".start").read_text()), pcm))
+    if not tracks:
+        return f"{bot.name}: nothing but silence was played"
+    first = min(t for t, _ in tracks)
+    offsets = [(t - first) * 48 for t, _ in tracks]
+    mix = np.zeros((max(o + len(p) for o, (_, p) in zip(offsets, tracks)), 2), dtype=np.float32)
+    for o, (_, pcm) in zip(offsets, tracks):
+        mix[o:o + len(pcm)] += pcm
+    out = bot.dir / "sound.wav"
+    with wave.open(str(out), "wb") as w:
+        w.setnchannels(2)
+        w.setsampwidth(2)
+        w.setframerate(48000)
+        w.writeframes((np.clip(mix, -1, 1) * 32767).astype("<i2").tobytes())
+    return f"{bot.name}: {out} ({len(mix) / 48000:.0f} s, starts at {time.strftime('%H:%M:%S', time.localtime(first / 1000))})"
+
+
+def scenario_names(value: str) -> str:
+    names = [v.strip() for v in value.split(",") if v.strip()]
+    bad = [v for v in names if v not in SCENARIOS]
+    if bad or not names:
+        raise argparse.ArgumentTypeError(f"unknown scenario {', '.join(bad) or '(none)'}; see `list`")
+    return ",".join(dict.fromkeys(names))
+
+
+def build_parser() -> argparse.ArgumentParser:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     room_opts = argparse.ArgumentParser(add_help=False)
     room_opts.add_argument("--room", help="parallel room name: own bots-<room>/ folder and free ports")
@@ -6634,6 +6990,10 @@ def main() -> int:
                        default=int(os.environ.get("HOD_BOT_MAX_INSTANCES", DEFAULT_MAX_INSTANCES)),
                        help="queue until at most this many bot games run on the PC (all rooms; "
                             "a run alone always starts). Default 4 or HOD_BOT_MAX_INSTANCES")
+        p.add_argument("--sound", choices=("mute", "record", "play"), default="mute",
+                       help="mute (default): silent; record: silent, but written to <bot folder>/sound.wav; play: out loud, "
+                            "only when the user asks to hear it")
+        p.add_argument("--safe-menus", action="store_true", help="go through the menus at the old, slow pace")
         p.add_argument("--queue-timeout", type=int, default=7200, help="seconds to wait in the queue")
         p.add_argument("--slow", type=float, default=0,
                        help="stretch waits/gaps/timeouts (default: 1, or 1.5 when other bots run)")
@@ -6725,7 +7085,8 @@ def main() -> int:
                             "of --chapter's boss chest, or 'T:ID,T:ID' (catalog type:id)")
 
     p_run = sub.add_parser("run", help="run a scenario", parents=[room_opts])
-    p_run.add_argument("scenario", choices=sorted(SCENARIOS))
+    p_run.add_argument("scenario", type=scenario_names, help="one, or several in one session: a,b,c")
+    p_run.add_argument("--again", action="store_true", help="also run what already passed on this exact build")
     p_run.add_argument("--exe", help="harmonyrecomp.exe with the test driver (default: sandbox)")
     p_run.add_argument("--timeout", type=int, default=0, help="seconds (default: scenario's)")
     p_run.add_argument("--stagger-s", type=float, default=4.0, help="seconds between launches")
@@ -6749,7 +7110,7 @@ def main() -> int:
     port_opts(p_menu)
 
     p_check = sub.add_parser("check", help="re-check the logs of the last run", parents=[room_opts])
-    p_check.add_argument("scenario", choices=sorted(SCENARIOS))
+    p_check.add_argument("scenario", type=scenario_names, help="what the last run ran, e.g. a,b,c")
     scenario_opts(p_check)
 
     sub.add_parser("list", help="list scenarios")
@@ -6762,8 +7123,13 @@ def main() -> int:
     p_serve.add_argument("--delay-ms", type=int, default=0)
     p_serve.add_argument("--log", default=str(BOTS / "server.log"))
 
-    args = ap.parse_args()
+    return ap
+
+
+def main() -> int:
+    args = build_parser().parse_args()
     use_room(getattr(args, "room", None))
+    use_menus(not getattr(args, "safe_menus", False))
     if args.cmd == "_serve":
         serve(args.port, args.delay_ms, args.log)
         return 0
@@ -6783,10 +7149,10 @@ def main() -> int:
         print(f"removed {BOTS}")
         return 0
     if args.cmd == "check":
-        scen = SCENARIOS[args.scenario]
-        args.bots = args.bots or scen.bots
+        scens = session_order([SCENARIOS[name] for name in args.scenario.split(",")], args)
+        args.bots = args.bots or scens[0].bots
         bots = [Bot(f"bot{i + 1}", i, "host" if i == 0 else "guest", []) for i in range(args.bots)]
-        return report(scen, bots, None, args)
+        return report(scens, bots, None, args)
     if args.cmd == "menu":
         args.scenario = "menu"
         args.timeout = (args.idle_s + 240) if not args.follow else 6 * 3600
