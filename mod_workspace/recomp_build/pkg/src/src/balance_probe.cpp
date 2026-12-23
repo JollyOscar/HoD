@@ -24,6 +24,9 @@
 extern "C" REX_FUNC(__imp__sub_823C4C40);
 // GetStats(r3 character id, r4 out): every total the game shows and fights with, from the save's equipment
 extern "C" REX_FUNC(__imp__sub_8245D9A0);
+// The book menu's own two calls (sub_823EBCC8): Equip(r3 loadout, r4 global item id, r5 slot), Unequip(r3 loadout, r4 slot)
+extern "C" REX_FUNC(__imp__sub_8245A400);
+extern "C" REX_FUNC(__imp__sub_8245A7D0);
 
 namespace harmony::balance_probe {
 namespace {
@@ -31,6 +34,7 @@ namespace {
 constexpr uint32_t kSaveManagerAddr = 0x82933588u;
 constexpr uint32_t kRosterPtrAddr = 0x8291D968u;  // -> {.., first record, end}
 constexpr uint32_t kPlayerDllOff = 2340u;
+constexpr uint32_t kLoadoutOff = 2504u;  // player -> its 15 equipped item ids
 constexpr uint32_t kGetCharIdVtableOff = 576u;  // character object: int GetCharacterId() (sub_8245D9A0)
 constexpr uint32_t kGetMpVtableOff = 664u;  // character object: float GetMP() (sub_8244E3C8 calls it)
 
@@ -63,10 +67,12 @@ struct State {
   float x = 0.0f, y = 0.0f, x0 = 0.0f, y0 = 0.0f, max_dx = 0.0f, max_dy = 0.0f;
   float mp0 = -1.0f, mp_min = 1e9f, mp = -1.0f;
   bool have_pos = false;
+  std::vector<std::pair<double, float>> spent;  // (time, MP) each time a skill took its MP
 };
 
 std::atomic<bool> g_armed{false};
 std::atomic<bool> g_peers{false};
+std::atomic<double> g_game_time{0.0};
 
 struct StatsJob {
   int char_id, slot;
@@ -75,6 +81,18 @@ struct StatsJob {
 std::mutex g_stats_mutex;
 std::vector<StatsJob> g_stats_jobs;
 std::atomic<bool> g_stats_pending{false};
+struct EquipJob {
+  int slot;
+  uint32_t gid;
+};
+std::vector<EquipJob> g_equip_jobs;  // under g_stats_mutex
+std::atomic<bool> g_equip_pending{false};
+
+constexpr float kArenaEvery = 0.1f;
+std::atomic<bool> g_arena{false};
+std::mutex g_arena_mutex;
+std::string g_arena_line;  // this step's colliders
+float g_arena_t = 0.0f, g_arena_next = 0.0f;
 
 State& S() {
   static State s;
@@ -119,6 +137,46 @@ float ReadMp(PPCContext& ctx, uint8_t* base, uint32_t player) {
   const double mp = ctx.f1.f64;
   ctx = saved;
   return std::isfinite(mp) ? static_cast<float>(mp) : -1.0f;
+}
+
+void OnArenaCollider(PPCContext& ctx, uint8_t* base) {
+  if (harmony::damage_meter::TestIsLocalAttack(base, ctx.r6.u32)) return;
+  const uint32_t shape = ctx.r3.u32;
+  std::string s = fmt::format(" {:x}/{:x}/{}/{}", ctx.r6.u32, ctx.r4.u32, ctx.r8.s32, LoadU32(base, shape + 4u));
+  for (uint32_t i = 0; i < 4; ++i) s += fmt::format(",{:.0f}", LoadF32(base, shape + 8u + 4u * i));
+  std::lock_guard lock(g_arena_mutex);
+  if (g_arena_line.size() < 6000) g_arena_line += s;
+}
+
+void ArenaStep(float x, float y, float dt) {
+  std::string line;
+  float t;
+  {
+    std::lock_guard lock(g_arena_mutex);
+    line.swap(g_arena_line);
+    t = g_arena_t += dt;
+    if (t < g_arena_next) return;
+    g_arena_next = t + kArenaEvery;
+  }
+  REXLOG_INFO("[test] [arena] {:.2f} {:.0f},{:.0f}{}", t, x, y, line);
+}
+
+void RunEquipJob(PPCContext& ctx, uint8_t* base, uint32_t player, const EquipJob& job) {
+  const uint32_t loadout = LoadU32(base, player + kLoadoutOff);
+  if (!IsGuestPtr(loadout)) return;
+  const PPCContext saved = ctx;
+  ctx.r3.u64 = loadout;
+  if (job.gid != 0u) {
+    ctx.r4.u64 = job.gid;
+    ctx.r5.u64 = static_cast<uint32_t>(job.slot);
+    __imp__sub_8245A400(ctx, base);
+  } else {
+    ctx.r4.u64 = static_cast<uint32_t>(job.slot);
+    __imp__sub_8245A7D0(ctx, base);
+  }
+  ctx = saved;
+  REXLOG_INFO("[test] [equip-now] slot={} gid={} now={}", job.slot, job.gid,
+              LoadU32(base, loadout + static_cast<uint32_t>(job.slot) * 4u));
 }
 
 void OnCollider(PPCContext& ctx, uint8_t* base) {
@@ -197,6 +255,7 @@ void RunStatsJob(PPCContext& ctx, uint8_t* base, const StatsJob& job) {
 }  // namespace
 
 void OnPlayerStep(PPCContext& ctx, uint8_t* base, uint32_t game_player, float x, float y, float dt) {
+  g_game_time.store(g_game_time.load(std::memory_order_relaxed) + dt, std::memory_order_relaxed);
   if (g_stats_pending.exchange(false)) {
     std::vector<StatsJob> jobs;
     {
@@ -205,6 +264,15 @@ void OnPlayerStep(PPCContext& ctx, uint8_t* base, uint32_t game_player, float x,
     }
     for (const auto& job : jobs) RunStatsJob(ctx, base, job);
   }
+  if (g_equip_pending.exchange(false)) {
+    std::vector<EquipJob> jobs;
+    {
+      std::lock_guard lock(g_stats_mutex);
+      jobs.swap(g_equip_jobs);
+    }
+    for (const auto& job : jobs) RunEquipJob(ctx, base, game_player, job);
+  }
+  if (g_arena.load(std::memory_order_relaxed)) ArenaStep(x, y, dt);
   if (!g_armed.load(std::memory_order_relaxed)) return;
   const float mp = ReadMp(ctx, base, game_player);
   const int char_id = ReadCharId(ctx, base, game_player);
@@ -221,6 +289,7 @@ void OnPlayerStep(PPCContext& ctx, uint8_t* base, uint32_t game_player, float x,
   }
   s.x = x;
   s.y = y;
+  if (s.mp >= 0.0f && s.mp - mp > 1.0f && s.spent.size() < 200) s.spent.push_back({s.time, s.mp - mp});
   s.mp = mp;
   s.mp_min = std::min(s.mp_min, mp);
   if (std::fabs(x - s.x0) > std::fabs(s.max_dx)) s.max_dx = x - s.x0;
@@ -241,6 +310,7 @@ void Start(const std::string& label, bool peers) {
   s.label = label;
   s.attacks.clear();
   s.hits.clear();
+  s.spent.clear();
   s.frame = 0;
   s.time = 0.0;
   s.max_dx = s.max_dy = 0.0f;
@@ -264,6 +334,7 @@ void Stop() {
                 s.label, a.t0, a.t1, a.frames, a.damage, a.rehit, a.owner, a.id, a.flags, a.shape, a.box[0], a.box[1],
                 a.box[2], a.box[3]);
   }
+  for (const auto& [t, cost] : s.spent) REXLOG_INFO("[test] [probe-mp] {} t={:.3f} cost={:.1f}", s.label, t, cost);
   for (const auto& h : s.hits) {
     REXLOG_INFO("[test] [probe-hit] {} t={:.3f} enemy={:#x} drop={:.2f} lethal={}", s.label, h.t, h.enemy, h.drop,
                 h.lethal);
@@ -298,6 +369,29 @@ bool TestSetEquip(int char_id, int slot, uint32_t gid) {
   if (gid != 0u && (*own >> 4) == 0) *own = static_cast<uint8_t>(0x10u | (*own & 0x0Fu));  // owned x1
   rex::memory::store_and_swap<uint32_t>(eq, gid);
   return true;
+}
+
+bool TestEquipNow(int slot, uint32_t gid) {
+  if (!harmony::testbot::Active() || slot < 0 || slot > 14 || gid >= 8331u) return false;
+  uint8_t* own = SaveByte(5120u + gid);
+  if (!own) return false;
+  // Souls, spells and martial arts get stronger with every copy: nine is the most.
+  if (gid >= 1551u) *own = static_cast<uint8_t>(0x90u | (*own & 0x0Fu));
+  else if (gid != 0u && (*own >> 4) == 0) *own = static_cast<uint8_t>(0x10u | (*own & 0x0Fu));
+  std::lock_guard lock(g_stats_mutex);
+  g_equip_jobs.push_back({slot, gid});
+  g_equip_pending = true;
+  return true;
+}
+
+double TestGameTime() { return g_game_time.load(std::memory_order_relaxed); }
+
+void TestArena(bool on) {
+  if (!harmony::testbot::Active()) return;
+  std::lock_guard lock(g_arena_mutex);
+  g_arena_line.clear();
+  g_arena_t = g_arena_next = 0.0f;
+  g_arena = on;
 }
 
 bool TestClearChapter(int chapter, bool hard) {
@@ -339,6 +433,9 @@ bool TestSetMastery(int char_id, uint32_t category, uint32_t sub_id, int level) 
 REX_HOOK_RAW(sub_823C4C40) {
   if (harmony::balance_probe::g_armed.load(std::memory_order_relaxed)) {
     harmony::balance_probe::OnCollider(ctx, base);
+  }
+  if (harmony::balance_probe::g_arena.load(std::memory_order_relaxed)) {
+    harmony::balance_probe::OnArenaCollider(ctx, base);
   }
   __imp__sub_823C4C40(ctx, base);
 }

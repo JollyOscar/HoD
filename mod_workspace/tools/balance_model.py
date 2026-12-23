@@ -41,7 +41,12 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
-sys.path.insert(0, str(HERE.parent))
+sys.path[:0] = [str(HERE), str(HERE.parent)]
+
+from patchers import sorin_gear  # noqa: E402
+
+SORIN_ITEMS = sorin_gear.item_keys()
+SORIN_TIERS = {**sorin_gear.tier_gear(), (3, 240): 2}  # and the Yamato (Legend Boss Rush only)
 
 STATS = ("STR", "INT", "CON", "MND", "LCK")
 TIERS = ("Normal", "Hard", "Hard+", "Legend")
@@ -59,6 +64,8 @@ EFFECT_DAMAGE = 43  # armour effect: damage dealt +value% (Berserker Mail; check
 SKILL_LAYOUT = {"SWPN": (10, 12, 16, 32), "SOUL": (34, 36, 42, None), "DKMG": (28, 30, 36, 44),
                 "LERN": (28, 30, 36, 44), "GLYP": (28, 30, 36, 44), "SPRT": (28, 30, 36, 44),
                 "BST4": (28, 30, 36, 44)}
+FIRST_GID = {"SWPN": 1551, "SOUL": 1651, "DKMG": 1851, "LERN": 1861, "GLYP": 2061, "SPRT": 2161, "BST4": 2211,
+             "MART": 2221}  # global id of item 0 of each kind
 ITEM_TYPE = {"SWPN": 5, "SOUL": 6, "DKMG": 7, "LERN": 8, "GLYP": 9, "SPRT": 10, "BST4": 11, "MART": 12}
 
 
@@ -98,6 +105,7 @@ class Item:
     mask: int = 0
     stats: list = field(default_factory=lambda: [0] * 5)
     hp: int = 0
+    max_mp: int = 0
     defence: int = 0
     slot: int = 0
     rarity: int = 0
@@ -106,6 +114,9 @@ class Item:
     gid: int = 0
     cls: int = 0  # weapon class (same swing animation)
     effect: tuple = (0, 0)  # (effect id, value)
+    iid: int = 0
+    elements: int = 0  # bit i = damage type i (slash, strike, pierce, fire, ice, lightning, holy, dark)
+    tier: int = 0      # lowest tier it drops on: 1 = Hard+, 2 = Legend
 
 
 @dataclass
@@ -142,24 +153,41 @@ class Data:
                     self.weapons[iid] = Item(
                         names.get((3, iid), f"weapon {iid}"), h(r, 28), h(r, 30),
                         mask=struct.unpack_from(">I", r, 52)[0] & 0xFFFF,
-                        stats=[h(r, 14 + 2 * k) for k in range(5)], hp=h(r, 24), defence=h(r, 32),
-                        rarity=h(r, 144), custom=iid >= CUSTOM_WEAPON_FIRST, gid=51 + iid, cls=h(r, 6))
+                        stats=[h(r, 14 + 2 * k) for k in range(5)], hp=h(r, 24), max_mp=h(r, 26), defence=h(r, 32),
+                        rarity=h(r, 144), gid=51 + iid, cls=h(r, 6), iid=iid,
+                        elements=struct.unpack_from(">H", r, 10)[0] & 0xFF)
+                    self._gate(self.weapons[iid], 3, CUSTOM_WEAPON_FIRST)
                 elif magic == "GURD":
                     self.guards[iid] = Item(
                         names.get((4, iid), f"armour {iid}"), mask=struct.unpack_from(">H", r, 18)[0],
-                        stats=[h(r, 46 + 2 * k) for k in range(5)], hp=h(r, 56), defence=h(r, 60),
-                        slot=h(r, 12), rarity=h(r, 72), effect=(h(r, 14), h(r, 44)), custom=iid >= CUSTOM_GUARD_FIRST, gid=551 + iid)
+                        stats=[h(r, 46 + 2 * k) for k in range(5)], hp=h(r, 56), max_mp=h(r, 58), defence=h(r, 60),
+                        slot=h(r, 12), rarity=h(r, 72), effect=(h(r, 14), h(r, 44)), gid=551 + iid, iid=iid)
+                    self._gate(self.guards[iid], 4, CUSTOM_GUARD_FIRST)
                 elif magic in SKILL_LAYOUT:
                     a1, a2, mp, mask = SKILL_LAYOUT[magic]
                     self.skills.append(Item(
                         names.get((ITEM_TYPE[magic], iid), f"{magic} {iid}"), h(r, a1), h(r, a2), h(r, mp),
-                        mask=1 if mask is None else struct.unpack_from(">H", r, mask)[0]))
+                        mask=1 if mask is None else struct.unpack_from(">H", r, mask)[0], gid=FIRST_GID[magic] + iid))
                 elif magic == "MART":
                     self.arts.append(Item(names.get((12, iid), f"art {iid}"), pct=h(r, 28), mp=h(r, 34),
-                                          mask=struct.unpack_from(">H", r, 42)[0]))
+                                          mask=struct.unpack_from(">H", r, 42)[0], gid=FIRST_GID[magic] + iid))
         self.chars = self._chars()
         self.enemies = self._enemies()
         self.mults = self._mults()
+
+    @staticmethod
+    def _gate(item: Item, itype: int, first_custom: int) -> None:
+        """When it can be found, and Sorin's bit where he may use it (his rule is code, not a mask)."""
+        key = (itype, item.iid)
+        if key in SORIN_TIERS:
+            item.tier = SORIN_TIERS[key]
+        elif item.iid >= first_custom and key not in SORIN_ITEMS:
+            item.tier = 2 if "+2" in item.name else 1
+        item.custom = item.tier > 0
+        if sorin_gear.sorin_can_use(key, item.mask):
+            item.mask |= sorin_gear.SORIN_BIT
+        else:
+            item.mask &= ~sorin_gear.SORIN_BIT
 
     def _names(self) -> dict:
         out = {}
@@ -178,7 +206,7 @@ class Data:
             n, o = struct.unpack_from(">I", d, 0)[0], 4
             while n and o + 140 <= len(d):
                 cid = struct.unpack_from(">I", d, o)[0]
-                if 1 <= cid <= 11:  # not the Axe Armor helper; Sorin comes from his draft
+                if 1 <= cid <= 12:  # not the Axe Armor helper
                     out.append(Char(d[o + 104:o + 120].split(b"\0")[0].decode("ascii", "replace"), cid,
                                     list(d[o + 34:o + 39]), h(d, o + 28), h(d, o + 30),
                                     struct.unpack_from(">8I", d, o + 44)))
@@ -194,7 +222,7 @@ class Data:
                 r = d[12 + i * 96:12 + (i + 1) * 96]
                 code = r[80:96].split(b"\0")[0].decode("ascii", "replace")
                 hp, atk, de = (struct.unpack_from(">H", r, k)[0] for k in (6, 14, 18))
-                out[code] = (hp, atk, de)
+                out[code] = (hp, atk, de, struct.unpack_from(">8h", r, 48))
         return out
 
     def _mults(self) -> dict:
@@ -211,12 +239,13 @@ class Data:
                 out[(ch, tier)] = struct.unpack_from(">6f", d, off0 + spawns * 4)
         return out
 
-    def boss(self, ch: int, tier: str, opt) -> tuple[float, float, float] | None:
+    def boss(self, ch: int, tier: str, opt) -> tuple | None:
+        """(HP, ATK, DEF, resistance % per damage type)."""
         m, base = self.mults.get((ch, tier)), self.enemies.get(BOSS[ch])
         if not m or not base:
             return None
         hp = base[0] * m[3] * (1 + (0.40 + opt.party_scale / 100.0) * (opt.players - 1)) * 1.10 ** (opt.wave - 1)
-        return hp, base[1] * m[4] * 1.05 ** (opt.wave - 1), base[2] * m[5]
+        return hp, base[1] * m[4] * 1.05 ** (opt.wave - 1), base[2] * m[5], base[3]
 
 
 # ---- Loadouts --------------------------------------------------------------------------
@@ -224,6 +253,7 @@ class Data:
 STAGES = ("start", "mid", "end", "plus", "plus2")
 STAGE_TIER = {"start": "Normal", "mid": "Hard", "end": "Hard", "plus": "Hard+", "plus2": "Legend"}
 STAGE_MASTERY = {"start": 0.0, "mid": 0.5}
+STAGE_GEAR_TIER = {"plus": 1, "plus2": 2}  # Item.tier that can be worn by then
 MID_RARITY = 3
 
 
@@ -238,6 +268,7 @@ class Loadout:
     skills: list  # (name, power per hit, hits, mp)
     slots: list = field(default_factory=list)  # (equipment slot 0..14, global item id)
     bonus: float = 1.0  # damage dealt, from armour effects
+    mp: int = 0  # added by gear
 
     def hit(self, power: float, defence: float) -> float:
         return max(damage(power, defence) * self.bonus, 1.0)
@@ -250,8 +281,7 @@ def armour(data: Data, bit: int, stage: str, stat: int, luck: int = 0) -> list[I
     out = []
     for slot in range(1, 6):
         pool = [g for g in data.guards.values() if g.slot == slot and g.mask & bit
-                and (not g.custom or stage in ("plus", "plus2"))
-                and not (g.custom and "+2" in g.name and stage != "plus2")
+                and g.tier <= STAGE_GEAR_TIER.get(stage, 0)
                 and not (stage == "mid" and g.rarity > MID_RARITY)]
         pool.sort(key=lambda g: (g.stats[stat], g.defence, sum(g.stats)), reverse=True)
         out += pool[:2 if slot == 5 else 1]
@@ -296,7 +326,8 @@ def loadout(data: Data, c: Char, stage: str, stat: int, timing: dict | None = No
     return Loadout(stats, c.hp + sum(g.hp for g in gear) + w.hp,
                    sum(g.defence for g in gear) + w.defence + stats[2] / 2.0, w.name, atk,
                    [g.name for g in gear], sorted(skills, key=lambda s: -s[1] * s[2]), slots,
-                   1.0 + sum(g.effect[1] for g in gear if g.effect[0] == EFFECT_DAMAGE) / 100.0)
+                   1.0 + sum(g.effect[1] for g in gear if g.effect[0] == EFFECT_DAMAGE) / 100.0,
+                   sum(g.max_mp for g in gear) + w.max_mp)
 
 
 def gear_bit(data: Data, c: Char) -> int:
@@ -318,7 +349,7 @@ def weapons_for(data: Data, c: Char, stage: str) -> list[Item]:
     for w in data.weapons.values():
         if not w.mask & c.bit:
             continue
-        if w.custom and (stage not in ("plus", "plus2") or ("+2" in w.name and stage != "plus2")):
+        if w.tier > STAGE_GEAR_TIER.get(stage, 0):
             continue
         if stage == "mid" and w.rarity > MID_RARITY:
             continue
@@ -330,6 +361,8 @@ def weapons_for(data: Data, c: Char, stage: str) -> list[Item]:
 
 def rate_of(timing: dict, name: str, weapon: str) -> float | None:
     mine = timing.get(name, {})
+    if weapon == "Yamato" and "Yamato" not in mine.get("weapons", {}):
+        weapon = "Muramasa"  # the same katana swing
     v = mine.get("weapons", {}).get(re.sub(r" \+\d$", "", weapon), {}).get("hps") or mine.get("attack_hps")
     return float(v) if v else None
 

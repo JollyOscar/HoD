@@ -318,6 +318,10 @@ python mod_workspace\tools\bot_test.py run stage_flow --room b   # parallel room
   `--weapons "12:170" --gear end` also runs Sorin's skill loops (`sorin_loops`), and with `--vs-boss` the same loops on a boss held still.
   `--probe-chapter 7 --vs-boss` checks real boss hits. `tools/balance_model.py --timing <room>/balance_timing.json [--draft FILE]`
   scores the cast (and a new character) per tier from your own tables. Its output is derived from game data: never commit it.
+  Faster way: `run lab --room lab --cast 1-12 --gear end` plays every weapon and skill of a character once in a single stage, on a boss that never dies
+  (`--live` = the boss moves, to see how many hits connect), and writes `lab.json`. `tools/balance_lab.py --root . --timing <lab.json> [more files]`
+  combines those moves into whole boss fights per tier for perfect, average and careless play; it reads Sorin's numbers from the C++ headers, and
+  `--set draw_power=1.2` / `--atk 174=70` try a change without a build. Martial arts, dive kicks, dual crushes and crits are not in it.
 - **Custom gear**: `bot_test.py run custom_gear --room gear --cast 1,2,6` (add `--weapons 146,155` for a few): logs the game's own stat
   totals for each custom item (`gear_stats`), then plays each custom weapon and its base weapon: same hitboxes, more damage, boss hits.
   `--cast 12` does the same for Sorin's items (needs a `HOD_SORIN=1` sandbox, ~40 min). `run custom_gear_coop` = two players take turns

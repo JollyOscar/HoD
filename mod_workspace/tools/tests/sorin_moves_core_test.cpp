@@ -28,7 +28,7 @@ int main() {
     CHECK(HoldFor(0.64f, dt, {}, false, &readies) == DrawResult::kPerfect);
     CHECK(readies == 1);
     CHECK(HoldFor(0.90f, dt) == DrawResult::kNormal);
-    CHECK(HoldFor(0.45f, dt, {}, true) == DrawResult::kPerfect);  // awakened charges faster
+    CHECK(HoldFor(0.54f, dt, {}, true) == DrawResult::kPerfect);  // awakened charges faster
     SwordTraits slow;
     slow.charge = 1.5f;
     CHECK(HoldFor(0.64f, dt, slow) == DrawResult::kNone);
