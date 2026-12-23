@@ -1,6 +1,6 @@
 // Enemy cards: the rules, without the game (offline test: mod_workspace/tools/tests/cards_core_test.cpp).
 //
-// Every enemy of the Monster Compendium has one card. It drops from that enemy on Legend only, 1% per
+// Every enemy of the Monster Compendium has one card. It drops from that enemy on Legend only, 3% per
 // kill, until it is owned: one copy each. Gold cards (bosses) give +1 Luck to every character, green ones
 // (Ch10/11 mini bosses) +1.25% MP regen, blue ones nothing.
 
@@ -19,7 +19,7 @@
 
 namespace harmony::cards {
 
-constexpr double kDropRate = 0.01;
+constexpr double kDropRate = 0.03;
 constexpr int kLegendTier = 2;  // mod_tiers::ActiveHardTierLevel()
 constexpr int kLuckPerGold = 1;
 constexpr double kMpRegenPerGreen = 0.0125;  // all 8: MP comes back 10% faster
