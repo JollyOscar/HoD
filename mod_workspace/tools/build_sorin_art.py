@@ -175,10 +175,7 @@ def build(base_path: Path, out: Path) -> dict:
     for n, a in enumerate(base.anims):               # same length and boxes as the base, more pictures in between
         old = [(s.frame, s.time) for s in a.steps]
         if n in poses.KATANA:
-            film = poses.KATANA[n]
-            hits = base.frames[old[0][0]].hits
-            assert sum(t for _, t, _ in film) == sum(t for _, t in old) and all(base.frames[f].hits == hits for f, _ in old), n
-            parts = [(None, p, t, old[0][0]) for p, t, _ in film]
+            parts = motion.lay_over(old, poses.KATANA[n], lambda f: base.frames[f].hits)
         else:
             parts = motion.split(old, poses.BASE, lambda f: base.frames[f].hits, n in poses.LOOPS, n in poses.ARMED)
         st = []
