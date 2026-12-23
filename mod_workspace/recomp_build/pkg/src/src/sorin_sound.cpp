@@ -1,0 +1,197 @@
+// See sorin_sound.h. Every voice line and sound effect of the game is a cue started by name in
+// sub_82591818(name, 0) -> handle, -1 = none. Voices get there through sub_825993B0 (with a place) or
+// sub_82599468, which first swap VX_ for VXJ_ by language. The names of Soma's lines carry the number of
+// the player's slot (VX_SOM1_ATK1 alone or for the first player).
+
+#include "sorin_sound.h"
+
+#include <algorithm>
+#include <array>
+#include <chrono>
+#include <cstring>
+#include <string_view>
+
+#include <rex/hook.h>
+#include <rex/logging.h>
+#include <rex/memory/utils.h>
+#include <rex/system/kernel_state.h>
+#include <rex/system/xmemory.h>
+#include <rex/types.h>
+
+#include "sorin_sound_core.h"
+#include "sorin_voice_core.h"
+#include "testbot.h"
+#include "weapon_sound.h"
+
+extern "C" REX_FUNC(__imp__sub_82591818);
+
+namespace harmony::sorin_sound {
+namespace {
+
+namespace ws = harmony::weapon_sound;
+using Clock = std::chrono::steady_clock;
+
+constexpr float kFriendClub = 0.5f;   // a friend's music is quieter than one's own
+constexpr float kFriendAura = 0.6f;
+constexpr uint32_t kClubKey = 1u;     // one loop for all taunting Sorins
+constexpr int kPerfectLines[] = {5, 1, 5, 3};  // short grunts, mostly the low one
+constexpr float kShoutDelay = 0.26f;  // he throws his arms out 17 ticks into the awakening
+
+// The players seen in the last moments. Game thread only.
+struct Who {
+  uint32_t player = 0;
+  bool sorin = false, local = false;
+  int slot = -1;
+  float x = 0, y = 0;
+  Clock::time_point at{};
+  // of a Sorin
+  Lasting last;
+  bool lasting_known = false;
+  float taunting = 0;  // seconds
+  harmony::sorin::AttackVoice attack;
+  size_t perfects = 0;
+};
+std::array<Who, 8> g_who{};
+uint32_t g_club_owner = 0;
+Clock::time_point g_club_at{};
+
+bool Fresh(const Who& w) { return w.player && Clock::now() - w.at < std::chrono::milliseconds(500); }
+Who* Find(uint32_t player) {
+  for (Who& w : g_who) {
+    if (w.player == player && player) return &w;
+  }
+  return nullptr;
+}
+Who* Add(uint32_t player) {
+  if (Who* w = Find(player)) return w;
+  Who* old = &g_who[0];
+  for (Who& w : g_who) {
+    if (w.at < old->at) old = &w;
+  }
+  *old = {};
+  old->player = player;
+  return old;
+}
+
+void Say(Who& w, int line, float volume = 1.0f, float delay = 0.0f) {
+  ws::PlayAt(ws::kSorinVoice + static_cast<uint32_t>(line), w.player, w.x, w.y, volume, delay);
+  if (harmony::testbot::Active()) {
+    REXLOG_INFO("[test] sorin voice {} for {}", harmony::sorin::kLineNames[line], w.local ? "him" : "a friend");
+  }
+}
+
+// Whose line is it? The number in its name, else the only player here.
+Who* Speaker(int slot) {
+  if (slot > 0) {
+    for (Who& w : g_who) {
+      if (Fresh(w) && w.slot == slot - 1) return &w;
+    }
+  }
+  Who* only = nullptr;
+  for (Who& w : g_who) {
+    if (!Fresh(w)) continue;
+    if (only) return nullptr;
+    only = &w;
+  }
+  return only;
+}
+
+// True: this was a line of Soma's that Sorin has dealt with.
+bool TakeCue(std::string_view name) {
+  harmony::sorin::Cue cue;
+  if (!harmony::sorin::ParseSomaCue(name, &cue)) return false;
+  Who* w = Speaker(cue.slot);
+  if (harmony::testbot::Active()) {
+    REXLOG_INFO("[test] soma cue {}: speaker slot {}, sorin {}", name, w ? w->slot : -9, w && w->sorin);
+  }
+  if (!w || !w->sorin) return false;
+  const int line = harmony::sorin::ClipFor(cue.line);
+  if (!ws::Ready(ws::kSorinVoice + static_cast<uint32_t>(line < 0 ? harmony::sorin::kLineDeath : line))) return false;
+  if (line < 0 || (harmony::sorin::IsAttackLine(line) && !w->attack.Speak())) return true;
+  Say(*w, line);
+  return true;
+}
+
+}  // namespace
+
+void OnPlayer(uint32_t player, bool sorin, bool local, int slot, float x, float y, float dt) {
+  Who& w = *Add(player);
+  if (w.sorin != sorin) w.last = {}, w.lasting_known = false;
+  w.sorin = sorin;
+  w.local = local;
+  w.slot = slot;
+  w.x = x;
+  w.y = y;
+  w.at = Clock::now();
+  if (dt > 0.0f && dt < 0.25f) w.attack.Step(dt);
+}
+
+void OnLasting(uint32_t player, bool local, const Lasting& now, float x, float y, float dt) {
+  Who* w = Find(player);
+  if (!w) return;
+  const Lasting was = w->lasting_known ? w->last : now;
+  w->last = now;
+  w->lasting_known = true;
+  if (now.awake) ws::KeepLoop(ws::kSorinAura, player, x, y, local ? 1.0f : kFriendAura, 0.0f);
+  if (was.awake && !now.awake) Play(ws::kSorinAwakenEnd, player, x, y);
+  if (!local && now.blades && !was.blades) Play(ws::kSorinBlades, player, x, y);
+
+  if (!now.taunt) {
+    w->taunting = 0.0f;
+    return;
+  }
+  if (w->taunting <= 0.0f) Play(ws::kSorinSigh, player, x, y);
+  w->taunting += std::max(dt, 0.0001f);
+  // One Sorin leads the music: the one who has it, unless this PC's own player wants it.
+  const auto t = Clock::now();
+  const bool free = g_club_owner == player || t - g_club_at > std::chrono::milliseconds(150);
+  if (!free && !local) return;
+  if (g_club_owner != player && harmony::testbot::Active()) {
+    REXLOG_INFO("[test] sorin club music for {}", local ? "him" : "a friend");
+  }
+  g_club_owner = player;
+  g_club_at = t;
+  ws::KeepLoop(ws::kSorinClub, kClubKey, x, y, local ? 1.0f : kFriendClub, w->taunting);
+}
+
+bool Play(uint32_t clip, uint32_t player, float x, float y, float delay) {
+  const bool own = ws::Ready(clip);
+  if (own) ws::PlayAt(clip, player, x, y, 1.0f, delay);
+  if (harmony::testbot::Active()) REXLOG_INFO("[test] sorin sound {:#x}: {}", clip, own ? "his own" : "the game's");
+  return own;
+}
+
+void Slash(uint32_t player, uint32_t weapon, uint32_t look, float x, float y) {
+  const uint32_t n = harmony::sorin::SlashOf(weapon, look);
+  if (harmony::testbot::Active()) REXLOG_INFO("[test] sorin slash weapon {} touch {}", weapon, n);
+  ws::PlayAt(ws::kSorinSlash + n, player, x, y);
+}
+
+void Perfect(uint32_t player) {
+  Who* w = Find(player);
+  if (w && w->attack.Speak()) Say(*w, kPerfectLines[w->perfects++ % std::size(kPerfectLines)]);
+}
+
+bool Awaken(uint32_t player, float x, float y) {
+  if (!Play(ws::kSorinAwaken, player, x, y)) return false;
+  if (Who* w = Find(player)) Say(*w, harmony::sorin::kLineShout, 1.0f, kShoutDelay);
+  return true;
+}
+
+}  // namespace harmony::sorin_sound
+
+// sub_82591818(cue name, start offset) -> cue handle or -1
+REX_HOOK_RAW(sub_82591818) {
+  auto* mem = REX_KERNEL_MEMORY();
+  if (mem && ctx.r3.u32 >= 0x10000u) {
+    const auto* p = mem->TranslateVirtual<const char*>(ctx.r3.u32);
+    if (p[0] == 'V' && p[1] == 'X' && harmony::sorin_sound::TakeCue({p, strnlen(p, 64)})) {
+      ctx.r3.s64 = -1;
+      return;
+    }
+    if (harmony::testbot::Active() && std::strncmp(p, "BGM", 3) != 0) {
+      REXLOG_INFO("[test] game sound {}", std::string_view(p, strnlen(p, 64)));
+    }
+  }
+  __imp__sub_82591818(ctx, base);
+}

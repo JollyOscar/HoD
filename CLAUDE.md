@@ -211,6 +211,12 @@ PowerShell session. First full build (extract, codegen, compile; 10-30 min, ~10 
   packet to other players and the damage keep the Yamato's id. Colours: row 200 of `opd/common/c_com00.col` (`yamato_look_core.h`).
 - `weapon_special.cpp` — the Yamato's command special (table `kSpecials`): 6 hits 0.10 s apart instead of 3, light and dark blue blades, up to 4 in a row with the
   full motion each time, also in the air (the player hangs there while it is out). Other weapons keep the game's special.
+- `sorin_sound.{h,cpp}` + `sorin_sound_core.h`, `sorin_voice_core.h` — everything Sorin is heard with, on every PC and for every Sorin, nothing sent for it: a touch per sword
+  over the game's slash (`SlashOf`; files `mod_assets/sorin_*.wav`, made by `tools/gen_sorin_sounds.py`), skills, sheathing, the awakened form with its fire loop, the taunt's sigh and
+  club loop (one bar = one dance of the ghost, 129 ticks; one loop however many Sorins taunt), and his voice. The voice: he runs on Soma's module, so the game asks for Soma's lines
+  (`VX_SOM2_ATK1`); the hook on `sub_82591818` (every cue of the game starts there) plays the same line of the game's Alucard instead, lowered and calmed by `MakeVoice`.
+  `game_voice.{h,cpp}` reads those clips from the player's own `sound/VXJ_ALUCARD.xwb` (else `VX_ALUCARD.xwb`, else Soma's voice stays) at startup, in memory only: never
+  write or commit them. Clips play in `weapon_sound` (`KeepLoop` for loops). Offline test `tools/tests/sorin_voice_core_test.cpp`; test builds log `[test] sorin voice|slash|sound|club`.
 - `weapon_sound.cpp` — own sound for that special: `data/hrmod/yamato_special.mp3`, copied by `build_mod.py --build` from `mod_workspace/local_assets/yamato_special.mp3`.
   Third-party audio, optional and never committed (gitignored). Without it the build prints a warning and the special plays the game's own opening and sword sounds.
 - 6-star drop chime (`card_sound::PlaySixStar`): plays when a 6-star item (`special_items`) drops for the local player (`OnLocalItemObtained`) or a teammate (their loot

@@ -52,6 +52,8 @@ set(HARMONYRECOMP_SOURCES
     src/yamato_wave.cpp
     src/weapon_special.cpp
     src/weapon_sound.cpp
+    src/game_voice.cpp
+    src/sorin_sound.cpp
     src/special_items.cpp
     src/sorin_gear.cpp
     src/mod_extras.cpp
@@ -77,6 +79,8 @@ else()
 endif()
 
 rexglue_setup_target(harmonyrecomp)
+# The SDK's XMA decoder, for the clips Sorin's voice is made from (src/game_voice.cpp).
+target_link_libraries(harmonyrecomp PRIVATE rex::libavcodec rex::libavutil)
 
 # Netplay lobby service (src/netplay/udp.cpp): Winsock and adapter enumeration;
 # winmm for the 1 ms timer resolution (harmonyrecomp_app.h).
