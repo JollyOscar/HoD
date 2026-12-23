@@ -594,6 +594,24 @@ bool RunStep(size_t index, const Step& step) {
     TEST_LOG("enemy_hold at ({:.0f}, {:.0f}) after {} ms", lx, ly, WallMs() - start);
     return true;
   }
+  if (act == "wait_pose") {
+    // Until the tracked enemy has at least `min` body boxes for a few looks in a row. The Ch1 boss has 7, but only 1 or 2
+    // with open space under them while he turns around (1.4 s, also when he is held: enemy_hold stops his place, not
+    // his animation). Goes on after the timeout.
+    const int want = static_cast<int>(ArgNum(a, "min", 5));
+    const int64_t start = WallMs(), timeout = static_cast<int64_t>(ArgNum(a, "timeout_ms", 8000));
+    int n = -1, first = -1;
+    for (int good = 0; good < 3 && WallMs() - start < timeout;) {
+      float x = 0, y = 0;
+      if (harmony::world::DebugTrackedEnemyPos(&x, &y)) n = harmony::balance_probe::TestBodyBoxes(x, y);
+      if (first < 0) first = n;
+      good = n >= want ? good + 1 : 0;
+      if (!SleepMs(30)) return false;
+    }
+    harmony::balance_probe::TestBodyBoxesOff();
+    TEST_LOG("wait_pose {} -> {} boxes after {} ms{}", first, n, WallMs() - start, n >= want ? "" : " (timed out)");
+    return true;
+  }
   if (act == "outfit") {
     // This bot's own copy of the save: the outfit colour (0..7) a character is played in.
     harmony::extras::TestOutfit(static_cast<int>(ArgNum(a, "char", 1.0)), static_cast<int>(ArgNum(a, "slot", 0.0)));
