@@ -4193,30 +4193,27 @@ def sorin_body_steps(i: int, role: str, args: argparse.Namespace) -> list[dict]:
 
 
 def sorin_charge_steps(i: int, role: str, args: argparse.Namespace) -> list[dict]:
-    """Sorin alone in Ch1: he starts a charge while he runs and must run on (first the same run without it), taps
-    attack while he runs, then uses the quick and the held distant cut on the boss, standing still and running."""
-    look = lambda label: [{"do": "sorin", "label": label}, {"do": "meter", "label": label}]
+    """Sorin alone in Ch1 with a Yamato: he charges a draw while he runs and must run on, taps attack while he runs,
+    enters the Yamato's quarter circle + attack out of a run, and gets MP back for a perfect draw."""
+    look = lambda label: [{"do": "sorin", "label": label}]
     steps = list(BOOT) + [{"do": "roster", "select": 12}, {"do": "wait", "ms": 1500},
+                          {"do": "set_equip", "char": 12, "slot": 0, "gid": 291},
                           {"do": "press_until", "button": "A", "state": "solo_prep", "every_ms": 2500, "timeout_ms": 60000},
                           {"do": "wait", "ms": 2500}, {"do": "launch", "chapter": 1, "hard": False},
                           {"do": "wait_for", "state": "chapter", "n": 1, "timeout_ms": 120000},
-                          {"do": "wait_for", "state": "player", "timeout_ms": 60000},
-                          {"do": "track_enemy", "name": BOSS_CODE[1]}, {"do": "wait", "ms": 5000}]
-    run = [{"do": "stick", "x": 1, "y": 0}, {"do": "wait", "ms": 500}]
-    stop = [{"do": "stick", "x": 0, "y": 0}, {"do": "wait", "ms": 1200}]
-    for button, label, charge in (("X", "run_draw", 0.7), ("Y", "run_far", 0.9)):
-        steps += run + look("pre_" + label) + [{"do": "hold", "button": button}, {"do": "sorin", "charge": charge}] + \
-            look("held_" + label) + [{"do": "release", "button": button}, {"do": "wait", "ms": 200}] + stop + look("post_" + label) + \
-            [{"do": "stick", "x": -1, "y": 0, "ms": 1100}, {"do": "wait", "ms": 900}]
-    steps += run + look("pre_run_tap") + [{"do": "press", "button": "X", "ms": 80}, {"do": "wait", "ms": 700}] + look("post_run_tap") + stop
-    steps += [{"do": "warp_boss", "chapter": 1}, {"do": "wait", "ms": 5000}, {"do": "fight_boss", "timeout_ms": 60000},
-              {"do": "wait", "ms": 1500}]
-    for label, acts in (("far", [{"do": "press", "button": "Y", "ms": 80}]),
-                        ("far_big", [{"do": "hold", "button": "Y"}, {"do": "sorin", "charge": 0.9}, {"do": "release", "button": "Y"}])):
-        steps += [{"do": "boss_hp_set", "frac": 1.0}, {"do": "enemy_hold"}, {"do": "warp_enemy", "dx": -110, "dy": -20, **CH1_ROOM},
-                  {"do": "wait", "ms": 300}] + look("pre_" + label) + acts + [{"do": "wait", "ms": 4000}] + look("post_" + label) + \
-                 [{"do": "enemy_hold", "on": False}, {"do": "wait", "ms": 700}]
-    return steps + [{"do": "state"}]
+                          {"do": "wait_for", "state": "player", "timeout_ms": 60000}, {"do": "wait", "ms": 5000}]
+    stick = lambda x, y, ms: [{"do": "stick", "x": x, "y": y}, {"do": "wait", "ms": ms}]
+    run, stop = stick(1, 0, 700), stick(0, 0, 1200)
+    back = [{"do": "stick", "x": -1, "y": 0, "ms": 1100}, {"do": "wait", "ms": 900}]
+    draw = [{"do": "hold", "button": "X"}, {"do": "sorin", "charge": 0.56}]
+    steps += run + look("pre_run_draw") + [{"do": "hold", "button": "X"}, {"do": "sorin", "charge": 0.7}] + look("held_run_draw") + \
+        [{"do": "release", "button": "X"}, {"do": "wait", "ms": 200}] + stop + look("post_run_draw") + back
+    steps += run + look("pre_run_tap") + [{"do": "press", "button": "X", "ms": 80}, {"do": "wait", "ms": 700}] + look("post_run_tap") + stop + back
+    steps += run + look("pre_motion") + stick(0, -1, 70) + stick(1, -1, 70) + stick(1, 0, 50) + \
+        [{"do": "press", "button": "X", "ms": 80}, {"do": "wait", "ms": 900}] + stop + look("post_motion")
+    steps += [{"do": "press", "button": "Y", "ms": 80}, {"do": "wait", "ms": 1500}] + draw + look("pre_perfect") + \
+        [{"do": "release", "button": "X"}, {"do": "wait", "ms": 250}] + look("post_perfect")
+    return steps + [{"do": "wait", "ms": 800}, {"do": "state"}]
 
 
 def sorin_charge_check(logs: dict[str, str], args: argparse.Namespace) -> list[tuple[bool, str]]:
@@ -4225,20 +4222,17 @@ def sorin_charge_check(logs: dict[str, str], args: argparse.Namespace) -> list[t
     lines = dict(SORIN_LINE.findall(text))
     num = lambda label, what: float((re.search(what + r" (-?[\d.]+)", lines.get(label, "")) or [0, "nan"])[1])
     at = lambda label: float((re.search(r"player \((-?\d+)", lines.get(label, "")) or [0, "nan"])[1])
-    # Real speed over the charge: he must cover the ground of a plain run, about 90 a second.
-    for label, seconds, counter in (("run_draw", 0.7, "draws"), ("run_far", 0.9, "big")):
-        moved, swings = at("held_" + label) - at("pre_" + label), num("held_" + label, "swings")
-        out.append((moved >= 75 * seconds and swings == 0,
-                    f"{name}: {label}: ran on {moved:.0f} units in {seconds} s of charging, {swings:.0f} swing(s)"))
-        out.append((num("post_" + label, counter) + (num("post_" + label, "perfect") if counter == "draws" else 0) == 1,
-                    f"{name}: {label}: released it"))
+    moved, swings = at("held_run_draw") - at("pre_run_draw"), num("held_run_draw", "swings")
+    out.append((moved >= 75 * 0.7 and swings == 0,  # a plain run covers about 90 a second
+                f"{name}: ran on {moved:.0f} units in 0.7 s of charging, {swings:.0f} swing(s)"))
+    out.append((num("post_run_draw", "draws") + num("post_run_draw", "perfect") == 1, f"{name}: released the draw"))
     out.append((num("post_run_tap", "swings") == 1, f"{name}: a tap while running swings {num('post_run_tap', 'swings'):.0f} time(s)"))
-    # From the hits themselves: on a slow PC the last ones land after the counters were read.
-    at_far, at_big = text.find("sorin pre_far:"), text.find("sorin pre_far_big:")
-    for label, part, hits, counter in (("far", text[at_far:at_big], 4, "far"), ("far_big", text[at_big:], 7, "big")):
-        landed = [int(n) for n in re.findall(r"sorin landed (\d+) pose", part)]
-        out.append((num("post_" + label, r"\b" + counter) == 1 and len(landed) == hits,
-                    f"{name}: {label}: hits {landed} on the boss, want {hits}; ATK {num('post_' + label, 'atk')}"))
+    part = text[text.find("sorin pre_motion:"):text.find("sorin post_motion:")]
+    pressed = re.findall(r"sorin attack pressed: (.*)", part)
+    out.append(("state 37 " in part, f"{name}: quarter circle + attack out of a run gives the Yamato's special ({pressed})"))
+    gain = num("post_perfect", "mp") - num("pre_perfect", "mp")
+    out.append((num("post_perfect", "perfect") == 1 and 7 <= gain <= 10,
+                f"{name}: a perfect draw gives back {gain:.0f} MP (8 with the Yamato, and what comes back by itself)"))
     return out
 
 
@@ -6134,10 +6128,10 @@ SCENARIOS = {
         2, sorin_colours_steps, sorin_colours_check,
         mod_settings={"god_mode": True, "selected_tier": 0, "free_play_unlock_all": True}),
     "sorin_charge": Scenario(
-        "sorin_charge", "1 solo Sorin charges a draw and the distant cut while running (he must run on), taps attack while "
-                        "running, then the quick and the held distant cut on the Ch1 boss",
+        "sorin_charge", "1 solo Sorin charges a draw while running (he must run on), taps attack while running, does quarter "
+                        "circle + attack out of a run, and gets MP for a perfect draw",
         1, sorin_charge_steps, sorin_charge_check,
-        mod_settings={"god_mode": True, "infinite_mana": True, "selected_tier": 0, "free_play_unlock_all": True}),
+        mod_settings={"god_mode": True, "selected_tier": 0, "free_play_unlock_all": True}),
     "sorin_body": Scenario(
         "sorin_body", "1 solo Sorin goes through every stance and move once: the box he can be hit in, and "
                       "whether each of his animations plays to its end (--sorin-boxes draws the boxes)",

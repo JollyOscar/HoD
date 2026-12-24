@@ -106,27 +106,27 @@ struct DrawTraits {
 };
 
 inline constexpr DrawTraits kDrawTraits[kSwordLooks] = {
-    {100, 100, 100, 1},  // 165 Threadbare Edge
-    {95, 85, 100, 2},    // 166 Ashen Reed: light and quick
-    {120, 125, 100, 2},  // 167 Widow's Hour: slow, heavy
-    {100, 90, 105, 2},   // 168 Cold Courtesy: even
-    {105, 105, 125, 2},  // 169 Last Argument: long
-    {100, 95, 115, 2},   // 170 Valcrest Unbowed
-    {105, 85, 110, 2},   // 171 Cold Courtesy +1
-    {110, 100, 130, 2},  // 172 Last Argument +1
-    {96, 95, 120, 2},    // 173 Valcrest Unbowed +1
-    {94, 95, 125, 2},    // 174 Valcrest Unbowed +2
-    {95, 85, 105, 3},    // 175 Murasame: quick, gives MP back
-    {110, 105, 105, 2},  // 176 Onimaru
-    {122, 120, 110, 2},  // 177 Dojigiri: the heaviest cut
-    {100, 90, 115, 3},   // 178 Kusanagi
-    {105, 105, 135, 3},  // 179 Starless Meridian: the longest reach
-    {118, 115, 100, 2},  // 191 the iron ones: heavy, no extra reach
-    {62, 95, 125, 2},    // 240 Yamato: long; its own attack is far above his swords, so the draw adds less
+    {100, 100, 100, 6},  // 165 Threadbare Edge
+    {95, 85, 100, 8},    // 166 Ashen Reed: light and quick
+    {120, 125, 100, 8},  // 167 Widow's Hour: slow, heavy
+    {100, 90, 105, 8},   // 168 Cold Courtesy: even
+    {105, 105, 125, 8},  // 169 Last Argument: long
+    {100, 95, 115, 8},   // 170 Valcrest Unbowed
+    {105, 85, 110, 8},   // 171 Cold Courtesy +1
+    {110, 100, 130, 8},  // 172 Last Argument +1
+    {96, 95, 120, 8},    // 173 Valcrest Unbowed +1
+    {94, 95, 125, 8},    // 174 Valcrest Unbowed +2
+    {95, 85, 105, 10},    // 175 Murasame: quick, gives MP back
+    {110, 105, 105, 8},  // 176 Onimaru
+    {122, 120, 110, 8},  // 177 Dojigiri: the heaviest cut
+    {100, 90, 115, 10},   // 178 Kusanagi
+    {105, 105, 135, 10},  // 179 Starless Meridian: the longest reach
+    {118, 115, 100, 8},  // 191 the iron ones: heavy, no extra reach
+    {62, 95, 125, 8},    // 240 Yamato: long; its own attack is far above his swords, so the draw adds less
 };
 
 // Swords borrowed from Soma and Alucard: their draw is weaker, or their +1 / +2 would beat everything of his own.
-inline constexpr DrawTraits kBorrowedTraits = {76, 105, 100, 1};
+inline constexpr DrawTraits kBorrowedTraits = {76, 105, 100, 6};
 
 // Traits by weapon id. No weapon known (yet) counts as the starting sword.
 inline constexpr const DrawTraits& TraitsForWeapon(uint32_t weapon_id) {

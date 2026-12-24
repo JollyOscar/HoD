@@ -170,7 +170,7 @@ PowerShell session. First full build (extract, codegen, compile; 10-30 min, ~10 
 - `test_audio.{h,cpp}` — silent or recorded sound of test copies (`HRMOD_TEST_AUDIO=mute|record`): the mod's miniaudio engines run on the null device, the
   game's own sound is muted by the SDK's `--audio_mute`. A new sound engine must start with `test_audio::InitEngine`. Offline test `tools/tests/test_audio_test.cpp`.
 - `sorin_moves.{h,cpp}` + `sorin_moves_core.h` — Sorin's skills (ID 12, inert for everyone else): hold X + release = quickdraw (release at the
-  glint = perfect, +1 focus), Y distant cut (held 0.8 s = the big one, `FarCharge`; a tap leaves on release), B dash cut, Up+Y orbiting blades (again = fire), Up+B awakened form (3 focus, drains MP). All
+  glint = perfect, +1 focus), Y distant cut, B dash cut, Up+Y orbiting blades (again = fire), Up+B awakened form (3 focus, drains MP). All
   numbers are in `kTune`; per-sword traits in `sorin_gear_core.h`. Only the local Sorin adds hitboxes (`sub_823C4C40`, right after
   `sub_8244A450`); friends get effects and poses on the extras sideband (type 11). The dash uses the engine's pending displacement (player
   +2520) clipped by its wall probes `sub_82456280` / `sub_82456668`; writing the physics x is undone every step. His own animations are 104-137 (perfect draw: 109 standing, 136 air, 137 crouching; boxes and ticks of 136 / 137 are those of the normal 112 / 114). Each cut of the perfect draw has its own sound, played when it hits (`CutSound`, `sorin_cut_hit1..3.wav`; echoes that miss: `sorin_cut_miss.wav`); friends hear it through the hit packet's y1 and `Fx::kMiss`.
@@ -190,7 +190,8 @@ PowerShell session. First full build (extract, codegen, compile; 10-30 min, ~10 
   Dive kick: Soma's own (state 22, enter `sub_830ADF90` / update `sub_830AE1A8` in his module: 450 px/s down, up to 260 sideways, bounces at 300; sprite
   animations 40 straight, 39 diagonal, 11 bounce), so input, damage and co-op are the game's. A pose of his hides the game's attack boxes, so no pose may
   show in state 22, nor the sheathe pose in state 10 (slide); a draw or dash started in a slide does, and `Under` then lets the slide or swing go on where it was, so it can't hit twice. A hit plays his own back flip (135) over the bounce, unless he is sheathing (the glint must stay readable); his own PC decides it and tells the others (`Fx::kFlip`). His touch is `DiveDraw`: a bounce with a draw ready opens the perfect window again; a draw let go in the kick waits for its end.
-  Attack pressed while he runs is hidden from the game (`RunHold`), so its swing does not stop him; a tap swings on release. Bot scenario `sorin_charge` (1 bot).
+  Attack pressed while he runs is hidden from the game (`RunHold`), so its swing does not stop him; a tap swings on release. With a second entry in the game's
+  list of recent inputs (player +2420) it is not hidden: motions like quarter circle + X need it. Bot scenario `sorin_charge` (1 bot).
   Flow: `GivesWay` ends a pose from its `free` tick (`kAnims`) when he runs, jumps, crouches, lands or swings; keep `free` past the last attack box of a draw.
   `Pressed` = 0.15 s input buffer for Y and B. Bot scenario `sorin_dive` (2 bots).
 - `sorin_crush.{h,cpp}` + `sorin_crush_core.h` — Sorin's dual crush with any partner: 3 s like most of the game's (`sub_8244FD40`), sixteen cuts with screen shake (camera hook `sub_82598150`), then every player's screen breaks like glass. The game gives every pair with a

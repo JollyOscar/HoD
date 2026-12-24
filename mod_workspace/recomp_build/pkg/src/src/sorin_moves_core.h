@@ -20,7 +20,7 @@ namespace harmony::sorin {
 struct Tuning {
   // Quickdraw: hold attack to sheathe, release to draw.
   float draw_charge = 0.55f;    // hold time until a draw is ready
-  float draw_window = 0.16f;    // release this soon after "ready" = perfect draw
+  float draw_window = 0.193f;   // release this soon after "ready" = perfect draw
   float draw_recover = 0.35f;   // after a draw the blade is on its way back: charging starts this much later
   float draw_power = 1.1f;
   float draw_perfect_power = 2.2f;  // twice a late one: the timing is what makes him strong
@@ -44,14 +44,6 @@ struct Tuning {
   float far_delay = 0.22f;
   float far_width = 150.0f, far_height = 100.0f;
   float far_cooldown = 0.55f;
-  // Held: a bigger one. The same damage for its MP and for each of its hits as the quick one, and about the same
-  // per second; what the wait buys is the bigger space it cuts.
-  float far_charge = 0.8f;      // hold time
-  float far_big_mp = 24.0f;
-  float far_big_power = 1.7f;
-  float far_big_width = 210.0f, far_big_height = 140.0f;
-  float far_big_cooldown = 0.9f;
-  float far_lead = 0.07f;       // a quick one leaves when the button is let go: up to this much of the press is made good
 
   // Dash cut: slide through enemies; the cut lands after he stops.
   float dash_mp = 10.0f;
@@ -101,9 +93,6 @@ struct Beat {
   float share = 1;
 };
 inline constexpr Beat kFarBeats[] = {{0.0f, 0.20f}, {0.06f, 0.20f}, {0.12f, 0.20f}, {0.20f, 0.50f}};
-inline constexpr Beat kFarBigBeats[] = {{0.0f, 0.12f},  {0.06f, 0.12f}, {0.12f, 0.12f}, {0.18f, 0.12f},
-                                        {0.24f, 0.12f}, {0.30f, 0.12f}, {0.40f, 0.38f}};
-inline bool IsBigFar(float width) { return width > (kTune.far_width + kTune.far_big_width) * 0.5f; }
 inline constexpr Beat kDashBeats[] = {{0.0f, 0.28f}, {0.07f, 0.28f}, {0.16f, 0.52f}};
 // A perfect draw: the draw itself, then two echoes along the whole way of its edge, far enough apart to
 // feel each one; the last is the heavy one. Its sound has the same beats (tools/gen_sorin_perfect.py).
@@ -391,41 +380,20 @@ struct DrawCharge {
   }
 };
 
-// The held distant cut button: a tap gives the quick one as it is let go, a full charge the big one.
-enum class FarResult : uint8_t { kNone, kReady, kQuick, kBig };
-struct FarCharge {
-  bool charging = false, ready = false;
-  float held = 0.0f;
-  void Cancel() { *this = {}; }
-  FarResult Step(bool pressed, bool held_now, float dt) {
-    if (pressed) {
-      charging = true;
-      ready = false;
-      held = 0.0f;
-    }
-    if (!charging) return FarResult::kNone;
-    if (!held_now) {
-      const bool big = ready;
-      charging = ready = false;
-      return big ? FarResult::kBig : FarResult::kQuick;
-    }
-    held += dt;
-    if (ready || held < kTune.far_charge) return FarResult::kNone;
-    ready = true;
-    return FarResult::kReady;
-  }
-};
-
 // Attack pressed while he runs: the game's swing would stop him, so it does not see the button and he runs on
 // while he charges. Let go before a draw is ready, it was a tap after all: then the swing comes.
+// `inputs` = entries in the game's list of recent inputs, which it compares with motions like quarter circle +
+// attack and empties after half a second without a new one. A plain run is one entry; with more, a motion may be
+// under way, so the game gets the button.
 struct RunHold {
   bool on = false;
   // True = he swings now. `charging`, `ready`: his draw.
-  bool Step(bool pressed, bool held, bool runs, bool charging, bool ready) {
-    if (pressed && runs) {
+  bool Step(bool pressed, bool held, bool runs, int inputs, bool charging, bool ready) {
+    if (pressed && runs && inputs <= 1) {
       on = true;
       return false;
     }
+    if (pressed) on = false;
     if (!on || held) return false;
     on = false;
     return charging && !ready;
