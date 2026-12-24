@@ -72,7 +72,7 @@ RULES = [
     Rule("party_scale.cpp party_scale.h", ("party_scale",)),
     Rule("randomizer.cpp randomizer.h", ("rando",)),
     Rule("rush_loot_core.h", note="its offline test rolls the table"),
-    Rule("sorin_moves.cpp sorin_moves.h", ("sorin_body", "sorin_moves"),
+    Rule("sorin_moves.cpp sorin_moves.h", ("sorin_charge", "sorin_body", "sorin_moves"),
          note="sorin_dive instead if only the dive kick changed; sorin_stats if damage counting did"),
     Rule("sorin_moves_fx.h", look="the changed effect (sorin_colours takes the pictures; solo clip is enough)"),
     Rule("sorin_crush.cpp sorin_crush.h", ("sorin_crush",)),

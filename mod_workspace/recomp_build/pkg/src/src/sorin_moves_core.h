@@ -20,7 +20,7 @@ namespace harmony::sorin {
 struct Tuning {
   // Quickdraw: hold attack to sheathe, release to draw.
   float draw_charge = 0.55f;    // hold time until a draw is ready
-  float draw_window = 0.16f;    // release this soon after "ready" = perfect draw
+  float draw_window = 0.193f;   // release this soon after "ready" = perfect draw
   float draw_recover = 0.35f;   // after a draw the blade is on its way back: charging starts this much later
   float draw_power = 1.1f;
   float draw_perfect_power = 2.2f;  // twice a late one: the timing is what makes him strong
@@ -379,6 +379,27 @@ struct DrawCharge {
     return over <= kTune.draw_window ? DrawResult::kPerfect : DrawResult::kNormal;
   }
 };
+
+// Attack pressed while he runs: the game's swing would stop him, so it does not see the button and he runs on
+// while he charges. Let go before a draw is ready, it was a tap after all: then the swing comes.
+// `inputs` = entries in the game's list of recent inputs, which it compares with motions like quarter circle +
+// attack and empties after half a second without a new one. A plain run is one entry; with more, a motion may be
+// under way, so the game gets the button.
+struct RunHold {
+  bool on = false;
+  // True = he swings now. `charging`, `ready`: his draw.
+  bool Step(bool pressed, bool held, bool runs, int inputs, bool charging, bool ready) {
+    if (pressed && runs && inputs <= 1) {
+      on = true;
+      return false;
+    }
+    if (pressed) on = false;
+    if (!on || held) return false;
+    on = false;
+    return charging && !ready;
+  }
+};
+inline constexpr bool IsRun(int game_anim) { return (game_anim >= 1 && game_anim <= 3) || game_anim == 98; }
 
 // The dive kick (hold Down + jump after a double jump) is the game's own, with one touch of his: when it
 // bounces off an enemy with a draw ready, the blade glints again, so letting go on the hit is a perfect

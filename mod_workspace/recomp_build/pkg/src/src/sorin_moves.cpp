@@ -59,6 +59,7 @@ constexpr uint32_t kHandleOff = 4u, kOpdOff = 44u, kSkeletonOpdOff = 52u, kFeetO
                    kCentreOff = 2284u, kActiveOff = 2321u, kIdOff = 2328u, kDllOff = 2340u,
                    kLocalOff = 2352u, kPadOff = 2356u, kScriptedOff = 2364u, kLoadoutOff = 2504u,
                    kFrozenOff = 2932u, kPosOff = 2260u, kShoveOff = 2520u,
+                   kInputCountOff = 2420u,  // entries in the list of recent inputs (sub_82449A40)
                    kRowOff = 88u;
 // Character object
 constexpr uint32_t kPhysicsOff = 88u, kGroundOff = 556u, kStateOff = 572u, kNextStateOff = 580u, kFacingLeftOff = 592u;
@@ -160,6 +161,8 @@ struct Local {
   DrawCharge draw;
   DiveDraw dive;
   Pressed sub, skill;  // Y and B, remembered for a moment
+  RunHold run_hold;
+  bool runs = false;  // the game shows him running
   Focus focus;
   std::vector<Hit> hits;
   bool attack_pressed = false, attack_held = false, sub_pressed = false, skill_pressed = false;
@@ -269,7 +272,7 @@ uint32_t g_scratch = 0;  // guest memory for the hit shape
 struct InputRead {
   uint32_t attack = kDefaultAttack, sub = kDefaultSub, skill = kDefaultSkill;
   bool attack_pressed = false, attack_held = false, sub_pressed = false, skill_pressed = false;
-  bool up = false, swing = false;
+  bool up = false, swing = false, hide_attack = false;
 };
 thread_local InputRead* t_read = nullptr;
 
@@ -867,6 +870,7 @@ bool OnButtonPressed(PPCContext& ctx, uint8_t* base) {
   const bool on = (ctx.r3.u32 & 0xFFu) != 0u;
   if (button == r->attack) {
     r->attack_pressed |= on;
+    if (r->hide_attack) ctx.r3.u64 = 0u;
     if (r->swing) ctx.r3.u64 = 1u;
   } else {
     (button == r->sub ? r->sub_pressed : r->skill_pressed) |= on;
@@ -1001,6 +1005,7 @@ void AfterPlayerStep(PPCContext& ctx, uint8_t* base, uint32_t player, uint32_t d
     L.draw.Cancel();
     L.dive = {};
   }
+  L.runs = grounded && can_act && IsRun(game_anim);
   TraceStep(player, dll, dt, state, hit_stop, scripted);
   L.far_wait = std::max(0.0f, L.far_wait - dt);
   L.dash_wait = std::max(0.0f, L.dash_wait - dt);
@@ -1706,6 +1711,25 @@ REX_HOOK_RAW(sub_824495E8) {
     read.sub = physical(kActSub, kDefaultSub);
     read.skill = physical(kActSkill, kDefaultSkill);
   }
+  if (L.player == player) {
+    bool pressed = false, held = false;
+    Guest(ctx, [&] {
+      ctx.r3.u64 = read.attack;
+      ctx.r4.u64 = pad;
+      __imp__sub_82445228(ctx, base);
+      pressed = (ctx.r3.u32 & 0xFFu) != 0u;
+      ctx.r3.u64 = read.attack;
+      ctx.r4.u64 = pad;
+      __imp__sub_824451B0(ctx, base);
+      held = (ctx.r3.u32 & 0xFFu) != 0u;
+    });
+    const int inputs = static_cast<int>(U32(player + kInputCountOff));
+    if (L.run_hold.Step(pressed, held, L.runs, inputs, L.draw.charging, L.draw.ready)) L.swing_frames = 1;
+    read.hide_attack = L.run_hold.on;
+    if (pressed && harmony::testbot::Active()) {
+      REXLOG_INFO("[test] sorin attack pressed: runs {} inputs {} hidden {}", L.runs, inputs, read.hide_attack);
+    }
+  }
   read.swing = L.player == player && L.swing_frames > 0;
   if (read.swing) --L.swing_frames;
   t_read = &read;
@@ -1728,6 +1752,7 @@ REX_HOOK_RAW(sub_824451B0) {
   if (!r) return;
   if (button == r->attack) {
     r->attack_held |= (ctx.r3.u32 & 0xFFu) != 0u;
+    if (r->hide_attack) ctx.r3.u64 = 0u;
     if (r->swing) ctx.r3.u64 = 1u;
   } else if (button == r->sub || button == r->skill) {
     ctx.r3.u64 = 0u;

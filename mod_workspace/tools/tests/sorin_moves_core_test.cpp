@@ -26,6 +26,7 @@ int main() {
     CHECK(HoldFor(0.10f, dt) == DrawResult::kNone);
     CHECK(HoldFor(0.50f, dt) == DrawResult::kNone);
     CHECK(HoldFor(0.64f, dt, {}, false, &readies) == DrawResult::kPerfect);
+    CHECK(HoldFor(0.72f, dt, {}, false) == DrawResult::kPerfect);  // the window is about 12 frames
     CHECK(readies == 1);
     CHECK(HoldFor(0.90f, dt) == DrawResult::kNormal);
     CHECK(HoldFor(0.54f, dt, {}, true) == DrawResult::kPerfect);  // awakened charges faster
@@ -153,6 +154,20 @@ int main() {
   };
   beats(kFarBeats, 1.12f);
   beats(kDashBeats, 1.12f);
+  // Attack pressed while he runs: hidden from the game until it is let go; an early release is a swing.
+  {
+    RunHold r;
+    CHECK(!r.Step(true, true, false, 1, false, false) && !r.on);  // standing: the game's own swing
+    CHECK(!r.Step(true, true, true, 3, false, false) && !r.on);   // the end of a motion: the game's too
+    CHECK(!r.Step(true, true, true, 1, false, false) && r.on);
+    CHECK(!r.Step(false, true, false, 1, true, false) && r.on);   // he stops running: still hidden
+    CHECK(r.Step(false, false, true, 1, true, false) && !r.on);   // a tap
+    r.Step(true, true, true, 0, false, false);
+    CHECK(!r.Step(false, false, true, 1, true, true));            // the draw comes instead
+    r.Step(true, true, true, 1, false, false);
+    CHECK(!r.Step(false, false, false, 1, false, false));         // a hit broke it off
+    CHECK(IsRun(1) && IsRun(3) && !IsRun(0) && !IsRun(kRunStop));
+  }
   beats(kPerfectBeats, 1.08f);
   CHECK(kTune.far_delay + LastBeat(kFarBeats) + kBeatActive <= kTune.far_cooldown);
   CHECK(kTune.dash_time + kTune.dash_delay + LastBeat(kDashBeats) + kBeatActive <= kTune.dash_cooldown);
