@@ -57,6 +57,7 @@ RULES = [
          note="IDS = only the weapons whose code changed"),
     Rule("custom_skills.*", ("custom_skills --cast IDS", "custom_skills_coop --difficulty legend"),
          note="IDS = 7 Charlotte, 8 Yoko, 11 Fuma: only the ones that changed"),
+    Rule("dead_loot.*", ("dead_loot",)),
     Rule("damage_meter.*", ("mvp_card",)),
     Rule("run_stats.*", ("results_card",)),
     Rule("endless.cpp endless.h", ("endless",), note="endless_over / endless_leave only if the end of a run changed"),
