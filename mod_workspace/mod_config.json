@@ -1,6 +1,6 @@
 {
   "mod_name": "Castlevania: Harmony of Despair - Custom Expansion Mod",
-  "mod_version": "3.2.7",
+  "mod_version": "3.2.8",
   "changelog": [
     "FIX (v3.2.8): Sorin: pressing X while running no longer stops him. Keep holding and he charges on the run; a quick tap still swings, as you let go. Quarter circle + X works as before.",
     "BALANCE (v3.2.8): Sorin: the moment for a perfect draw is 2 frames longer (about 12 instead of 10), and a perfect draw gives back 6 to 10 MP depending on the sword (was 1 to 3).",
