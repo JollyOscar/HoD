@@ -55,8 +55,9 @@ RULES = [
     Rule("crush_scale.cpp crush_scale.h", ("dual_crush --difficulty legend",)),
     Rule("custom_gear_gfx.cpp custom_gear_moves.cpp", ("custom_gear --weapons IDS", "custom_gear_coop"),
          note="IDS = only the weapons whose code changed"),
-    Rule("custom_skills.*", ("custom_skills --cast IDS", "custom_skills_coop --difficulty legend"),
-         note="IDS = 7 Charlotte, 8 Yoko, 11 Fuma: only the ones that changed"),
+    Rule("skill_levels.*", ("skill_levels --cast IDS", "skill_level_steps"), look="equipment menu: level bars (one screenshot)",
+         note="IDS = 1 Soma, 2 Alucard, 6 Shanoa, 7 Charlotte, 8 Yoko, 9 Maria, 11 Fuma: only the ones that changed"),
+    Rule("retired_skills_core.h", ("skill_levels_coop",), note="its offline test covers the save"),
     Rule("damage_meter.*", ("mvp_card",)),
     Rule("run_stats.*", ("results_card",)),
     Rule("endless.cpp endless.h", ("endless",), note="endless_over / endless_leave only if the end of a run changed"),
@@ -98,8 +99,6 @@ RULES = [
     # ---- data
     Rule("mod_workspace/patchers/gear.py mod_workspace/patchers/late_gear.py",
          note="numbers only: verify_mod is the whole check. A new weapon or base weapon: custom_gear --weapons IDS"),
-    Rule("mod_workspace/patchers/custom_skills.py",
-         note="numbers only: verify_mod. A new skill or chest odds: custom_skills --cast IDS / skill_chests"),
     Rule("mod_workspace/patchers/randomizer.py", ("rando",)),
     Rule("mod_workspace/patchers/*.py mod_workspace/mod_config.json", note="verify_mod is the whole check"),
     # ---- art

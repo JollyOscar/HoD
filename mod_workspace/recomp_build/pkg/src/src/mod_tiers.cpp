@@ -47,6 +47,7 @@
 #include "mod_extras.h"
 #include "asset_patch.h"
 #include "stage_flow.h"
+#include "skill_levels.h"
 #include "testbot.h"
 #include "netplay/netplay.h"
 #include "netplay/online.h"
@@ -56,7 +57,6 @@
 #include "level_up.h"
 #include "menu_tiers.h"
 #include "cards.h"
-#include "custom_skills.h"
 #include "pity.h"
 #include "party_scale.h"
 #include "party_scale_core.h"
@@ -1976,6 +1976,9 @@ bool EffectiveInfiniteMana() {
 }
 
 static std::atomic<bool> g_test_god{false};
+static std::atomic<uint32_t> g_test_chest_gives{0};
+void TestChestGives(uint32_t gid) { g_test_chest_gives.store(harmony::testbot::Active() ? gid : 0u, std::memory_order_relaxed); }
+
 void TestGodMode(bool on) { g_test_god.store(on, std::memory_order_relaxed); }
 
 bool EffectiveGodMode() {
@@ -2934,17 +2937,10 @@ int ReadUseMasteryLevel(uint32_t category, uint32_t sub_id, int char_id) {
     if (!tp || xp < rex::memory::load_and_swap<uint32_t>(tp)) break;
     ++level;
   }
-  return std::min(level, 9);
-}
-
-uint32_t MasteryCategory(int32_t skill_type) {
-  switch (skill_type) {
-    case 1: return 5u;   // SWPN subweapons
-    case 3: return 9u;   // GLYP Shanoa
-    case 6: return 10u;  // SPRT Yoko
-    case 7: return 11u;  // BST4 Maria
-    default: return 0u;
+  if (level >= 9 && harmony::skill_levels::Covers(static_cast<uint32_t>(char_id), category, sub_id)) {
+    return harmony::skill_levels::Level(static_cast<uint32_t>(char_id), sub_id);
   }
+  return std::min(level, 9);
 }
 
 void AddMasteryExpTimes(PPCContext& ctx, uint8_t* base, int times);
@@ -2954,15 +2950,27 @@ void AddMasteryExpTimes(PPCContext& ctx, uint8_t* base, int times);
 // Level-up popup (level_up.h): compare the level before and after the game adds the XP, so only
 // use-based level ups show (duplicates raise levels elsewhere).
 REX_HOOK_RAW(sub_8245D008) {
-  ctx.r5.u64 = harmony::custom_skills::MasteryId(ctx.r4.u32, ctx.r5.u32);  // a +1 / +2 skill levels itself
-  const uint32_t category = MasteryCategory(ctx.r4.s32);
-  const uint32_t sub_id = ctx.r5.u32;
   const int char_id = harmony::extras::ActiveCharId();
+  const uint32_t category = harmony::skill_levels::CategoryOfHit(static_cast<uint32_t>(char_id), ctx.r4.u32, ctx.r5.u32);
+  const uint32_t sub_id = ctx.r5.u32;
   const int before = category != 0u ? ReadUseMasteryLevel(category, sub_id, char_id) : -1;
   int mult = harmony::mod_tiers::EffectiveMasteryExpMultiplier();
   const int32_t skill_type = ctx.r4.s32;
   if (skill_type != 1 && skill_type != 3 && skill_type != 6 && skill_type != 7) mult = 1;
-  AddMasteryExpTimes(ctx, base, std::max(1, mult));
+  struct Hit {
+    PPCContext& ctx;
+    uint8_t* base;
+    int times;
+  } hit{ctx, base, std::max(1, mult)};
+  const bool added = category != 0u && harmony::skill_levels::Covers(static_cast<uint32_t>(char_id), category, sub_id) &&
+                     harmony::skill_levels::AddXp(static_cast<uint32_t>(char_id), category, sub_id, [](void* arg, uint32_t id) {
+                       auto& h = *static_cast<Hit*>(arg);
+                       const PPCContext saved = h.ctx;
+                       h.ctx.r5.u64 = id;
+                       AddMasteryExpTimes(h.ctx, h.base, h.times);
+                       h.ctx = saved;
+                     }, &hit);
+  if (!added) AddMasteryExpTimes(ctx, base, hit.times);
   if (harmony::testbot::Active()) {
     REXLOG_INFO("[test] mastery xp char={} category={} sub={} level={}", char_id, category, sub_id, before);
   }
@@ -3079,7 +3087,7 @@ REX_HOOK_RAW(sub_823CA1E8) {
 // sub_82459050(inventory, global_item_id, count) -> GrantInventoryItem
 // 1. When called directly from Charlotte's spell absorption (sub_8244B838, lr == 0x8244BA5C)
 //    for a LERN spell (1861..2060) with count == 1, grants EffectiveCharlotteAbsorbCopies()
-//    copies by repeating +1 grants so both runtime inventory and savedata safely clamp at 9.
+//    copies by repeating +1 grants so both runtime inventory and savedata clamp at the most the game holds (sub_823C9800).
 // 2. Forwards in-stage item drops (lr == 0x8246112C from sub_82460F40) and spell/glyph absorbs
 //    (lr == 0x8244BA5C) to harmony::extras::OnLocalItemObtained for the Live Co-op Loot Feed!
 REX_HOOK_RAW(sub_82459050) {
@@ -3376,6 +3384,10 @@ thread_local uint32_t t_chest_gives = 0;
 REX_HOOK_RAW(sub_823AA6D8) {
   if (t_chest_gives != 0u) {  // a Boss Rush exclusive: no roll, no pity, no shuffle
     ctx.r3.u64 = t_chest_gives;
+    return;
+  }
+  if (const uint32_t gid = harmony::mod_tiers::g_test_chest_gives.load(std::memory_order_relaxed)) {
+    ctx.r3.u64 = gid;
     return;
   }
   auto* mem = REX_KERNEL_MEMORY();

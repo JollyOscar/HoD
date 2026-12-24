@@ -10,7 +10,7 @@ constexpr uint32_t kMaxLevel = 9;
 
 // Skills of one item category (sub ids first..first+count-1) missing from the game's own list.
 struct Extra {
-  uint32_t category = 0;  // 5 subweapon, 9 glyph, 11 beast
+  uint32_t category = 0;  // 5 subweapon, 8 spell, 9 glyph, 11 beast
   uint32_t first = 0;
   uint32_t count = 0;
   float total = 0.0f;  // what all of them at level 9 add, as a part of the weapon's vanilla growth;
@@ -30,6 +30,8 @@ constexpr Extra ExtraFor(uint32_t char_id) {
       return {5, 12, 5, 20.0f / 50.0f};
     case 6:  // Shanoa: same rate would double her growth, so all of them together give 25%
       return {9, 4, 4, 0.25f, 4};  // Magnes, Globus, Acerbatus, Luminatio
+    case 7:  // Charlotte: a copy of an R. spell counts like one of a listed spell, so her book ends at 68 instead of 60
+      return {8, 23, 3, 0.0f};  // R. Fireball, R. Summon Skeleton, R. Deathscythe
     case 9:  // Maria
       return {11, 3, 1, 0.0f, 3};  // Xuan Wu
     default:

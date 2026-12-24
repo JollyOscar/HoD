@@ -47,6 +47,7 @@ from patchers.characters import (
 from patchers.charlotte import BOOK_OF_BINDING_ID, BOOK_OF_BINDING_PATCH, CHARLOTTE_SPELL_TUNING
 from patchers.drops import STAGE_CHAPTER, classify_chest
 from patchers.gear import (
+    ALL_GUARDS,
     ALL_WEAPONS,
     CUSTOM_GUARDS,
     CUSTOM_WEAPONS,
@@ -57,10 +58,11 @@ from patchers.gear import (
     DLC15_HASH,
     DLC16_HASH,
     LANGS,
+    LATE_GUARDS,
     LATE_WEAPONS,
     YAMATO_ID,
 )
-from patchers import custom_skills, late_gear, sorin_gear
+from patchers import late_gear, sorin_gear
 from patchers.ssd_editor import SsdFile
 from txrc_tool import TxrcFile
 from chest_model import CHAR_IDS, SORIN_ID, ItemModel, misplaced_five_stars
@@ -78,9 +80,8 @@ DIST_DIR = MOD_ROOT / "dist"
 CFG = json.loads((WORKSPACE / "mod_config.json").read_text(encoding="utf-8"))
 SORIN_ON = sorin_gear.enabled(CFG)
 SORIN_KEYS = sorin_gear.item_keys()
-SKILL_KEYS = custom_skills.item_keys()
 N_SORIN_WEAPONS = len(sorin_gear.SORIN_WEAPONS)  # his ids hold blank records while he is off
-N_SORIN_GUARDS = len(sorin_gear.SORIN_GUARDS) if SORIN_ON else 0
+N_SORIN_GUARDS = len(sorin_gear.SORIN_GUARDS)
 
 
 def verify_tables_and_txrc():
@@ -109,12 +110,13 @@ def verify_tables_and_txrc():
     # 2. Verify GURD DLC07 + 6-language TXRCs
     g07 = (USER_DLC / DLC07_HASH / "data" / "item" / "guardset_dlc07.dat").read_bytes()
     magic, ver, cnt, sid, res = struct.unpack(">4s4I", g07[:20])
-    assert magic == b"GURD" and sid == 245 and cnt == 5 + len(CUSTOM_GUARDS) + N_SORIN_GUARDS
+    assert magic == b"GURD" and sid == 245 and sid + cnt == LATE_GUARDS[-1]["id"] + 1
     assert len(g07) == 20 + cnt * 78
     for lang in LANGS:
         tx = TxrcFile.load(USER_DLC / DLC07_HASH / "data" / "text" / f"textres07_{lang}.txrc")
         assert len(tx.categories[2]) == cnt and len(tx.categories[3]) == cnt
-        for i, spec in enumerate(CUSTOM_GUARDS):
+        for spec in ALL_GUARDS:
+            i = spec["id"] - 250
             rec = g07[20 + (i + 5) * 78 : 20 + (i + 6) * 78]
             nid, did = struct.unpack(">II", rec[0:8])
             price = struct.unpack(">I", rec[66:70])[0]
@@ -137,8 +139,11 @@ def verify_tables_and_txrc():
     core = (WORKSPACE / "recomp_build" / "pkg" / "src" / "src" / "custom_gear_core.h").read_text(encoding="utf-8")
     bases = [int(n) for n in re.findall(r"^\s+(\d+),\s+// 1\d\d ", core, re.M)]
     assert bases == [w["base_id"] for w in CUSTOM_WEAPONS], "custom_gear_core.h kBaseWeapon differs from gear.py base_id"
+    late = re.search(r"kLateBaseWeapon\[\] = \{(.*?)\};", core, re.S).group(1)
+    assert [int(n) for n in re.findall(r"^\s+(\d+),", late, re.M)] == [w["base_id"] for w in LATE_WEAPONS[1:]]
+    assert f"kFirstLateWeapon = {LATE_WEAPONS[1]['id']};" in core
     print(
-        f"[PASS] WEPN (145..{144 + len(CUSTOM_WEAPONS)}), GURD (250..{249 + len(CUSTOM_GUARDS)}), "
+        f"[PASS] WEPN (145..{144 + len(CUSTOM_WEAPONS)}), GURD (250..{249 + len(CUSTOM_GUARDS)}, {LATE_GUARDS[0]['id']}..{LATE_GUARDS[-1]['id']}), "
         "12 DLC TXRCs, and pristine base textres_en.txrc verified."
     )
 
@@ -155,7 +160,7 @@ def verify_charlotte():
     assert (atk1, atk2) == (BOOK_OF_BINDING_PATCH["atk1"], BOOK_OF_BINDING_PATCH["atk2"])
     assert bonus_int == BOOK_OF_BINDING_PATCH["int"] and bonus_mnd == BOOK_OF_BINDING_PATCH["mnd"]
 
-    # 2. Verify all 26 vanilla LERN spells (the +1 / +2 ones after them: verify_custom_skills) across base learningset.dat + DLC04 learningset_dlc04.dat
+    # 2. Verify all 26 vanilla LERN spells across base learningset.dat + DLC04 learningset_dlc04.dat
     checked = 0
     for lp in (
         GAME_BASE / "player" / "learningset.dat",
@@ -166,8 +171,6 @@ def verify_charlotte():
         assert m == b"LERN" and len(raw) == 20 + c * 58
         for i in range(c):
             sp_id = s + i
-            if (8, sp_id) in SKILL_KEYS:
-                continue
             name, _, (exp_a1, exp_a2, exp_mp) = CHARLOTTE_SPELL_TUNING[sp_id]
             ro = 20 + i * 58
             a1, a2 = struct.unpack_from(">hh", raw, ro + 28)
@@ -182,8 +185,7 @@ def verify_charlotte():
 
 
 def verify_characters_vanilla():
-    """character_tlc is off: every character table must be byte-identical to vanilla (three of them hold
-    the mod's +1 / +2 skills after the vanilla records)."""
+    """character_tlc is off: every character table must be byte-identical to vanilla."""
     from patchers.characters import CHARACTER_TABLE_FILES
 
     def target_of(rel: str) -> Path:
@@ -199,11 +201,6 @@ def verify_characters_vanilla():
     for rel in rels:
         van = (MOD_ROOT / "vanilla_backup" / rel).read_bytes()
         cur = target_of(rel).read_bytes()
-        added = custom_skills.appended_count(rel)
-        if added:
-            count = struct.unpack_from(">I", van, 8)[0]
-            assert struct.unpack_from(">I", cur, 8)[0] == count + added, f"{rel}: wrong record count"
-            cur = van[:12] + cur[12:len(van)] if cur[:8] == van[:8] else cur
         assert cur == van, f"{rel} differs from vanilla"
     # Pulse Blade (ID 144) is record 0 of weaponset_dlc16.dat, which also holds the custom weapons.
     w16 = (USER_DLC / DLC16_HASH / "data" / "item" / "weaponset_dlc16.dat").read_bytes()
@@ -303,7 +300,7 @@ def verify_characters():
 
 def verify_stages():
     wep_tier = {w["id"]: w["min_tier"] for w in ALL_WEAPONS}
-    grd_tier = {g["id"]: g["min_tier"] for g in CUSTOM_GUARDS}
+    grd_tier = {g["id"]: g["min_tier"] for g in ALL_GUARDS}
 
     seen_by_tier = {0: set(), 1: set(), 2: set()}
     promoted_by_tier = {0: 0, 1: 0, 2: 0}
@@ -323,8 +320,8 @@ def verify_stages():
     model = ItemModel.from_install(GAME_BASE, USER_DLC)
     cfg = json.loads((WORKSPACE / "mod_config.json").read_text(encoding="utf-8"))
     max_pool_loss = float(cfg.get("drops", {}).get("max_pool_loss", 0.10))
-    custom_keys = ({(3, w["id"]) for w in ALL_WEAPONS} | {(4, g["id"]) for g in CUSTOM_GUARDS}
-                   | set(sorin_gear.tier_gear()) | SKILL_KEYS)
+    custom_keys = ({(3, w["id"]) for w in ALL_WEAPONS} | {(4, g["id"]) for g in ALL_GUARDS}
+                   | set(sorin_gear.tier_gear()))
     rolls_checked = 0
     pool_checked = 0
     worst_pool_ratio = 1.0
@@ -412,8 +409,7 @@ def verify_stages():
                             v_share, n = model.pool_share(vc.get_chest_drops(), pa, pb, cid)
                             if not n or v_share <= 0:
                                 continue
-                            shared = [d for d in c.get_chest_drops() if (d.item_type, d.item_id) not in SKILL_KEYS]
-                            m_share, _ = model.pool_share(shared, pa, pb, cid)
+                            m_share, _ = model.pool_share(c.get_chest_drops(), pa, pb, cid)
                             ratio = m_share / v_share
                             worst_pool_ratio = min(worst_pool_ratio, ratio)
                             assert ratio >= 1.0 - max_pool_loss - 1e-6, (
@@ -424,17 +420,6 @@ def verify_stages():
 
                 bc = cur_ssd.boss_chest(stem)
                 assert bc is not None
-                # +1 / +2 skills: exactly their odds in each boss and purple chest of their chapter, on their tier, for one character.
-                for c in cur_ssd.chests():
-                    _, _, pa, pb = c.get_chest_header()
-                    kind = classify_chest(stem, c, bc)
-                    for cid in [*CHAR_IDS, SORIN_ID]:
-                        roll = model.roll(c.get_chest_drops(), pa, pb, cid)
-                        got = {k: v[0] for k, v in roll.items() if k in SKILL_KEYS}
-                        want = {(s["type"], s["id"]): custom_skills.CHEST_ODDS[kind] for s in custom_skills.chest_skills()
-                                if kind in custom_skills.CHEST_ODDS and s["stage"] == stem and s["min_tier"] == t_lvl
-                                and cid == s["char"]}
-                        assert got == want, f"{fname} {kind} chest, char {cid}: {got}, want {want}"
                 if t_lvl >= 1:
                     # Drops are character-specific and the tiers exist to help with the harder curve:
                     # no vanilla entry (subweapons, spells, souls, glyphs, martial arts...) may be rarer
@@ -455,16 +440,11 @@ def verify_stages():
                     tot = sum(d.weight for d in drops)
                     assert tot <= 1000, f"Chest weight > 1000 on {fname}: {tot}"
                     if c is bc:
-                        shared = sum(d.weight for d in drops if (d.item_type, d.item_id) not in SORIN_KEYS | SKILL_KEYS)
+                        shared = sum(d.weight for d in drops if (d.item_type, d.item_id) not in SORIN_KEYS)
                         assert shared <= 950, f"Boss chest weight > 950 on {fname}: {shared}"
                     for d in drops:
                         if (d.item_type, d.item_id) in SORIN_KEYS:
                             assert SORIN_ON and c is bc, f"Sorin's gear in {fname}"  # see verify_sorin
-                            continue
-                        if (d.item_type, d.item_id) in SKILL_KEYS:
-                            skill = next(s for s in custom_skills.ALL_SKILLS if (s["type"], s["id"]) == (d.item_type, d.item_id))
-                            assert skill["stage"] == stem and skill["min_tier"] == t_lvl, f"{skill['name']} in {fname}"
-                            seen_by_tier[t_lvl].add(("S", d.item_type, d.item_id))
                             continue
                         if d.item_type == 3 and d.item_id >= 145:
                             assert d.item_id in wep_tier
@@ -473,7 +453,7 @@ def verify_stages():
                             )
                             seen_by_tier[t_lvl].add(("W", d.item_id))
                         elif d.item_type == 4 and d.item_id >= 250:
-                            assert d.item_id <= 249 + len(CUSTOM_GUARDS)
+                            assert d.item_id in grd_tier
                             assert grd_tier[d.item_id] <= t_lvl, (
                                 f"Guard {d.item_id} (min_tier={grd_tier[d.item_id]}) leaked into tier {t_lvl} ({fname})"
                             )
@@ -505,11 +485,9 @@ def verify_stages():
     assert total_checked == 44
     exp_t0 = set()  # Hard is vanilla: no custom gear
     exp_t1 = {("W", w["id"]) for w in ALL_WEAPONS if w["min_tier"] <= 1 and w["drops"]} | {
-        ("G", g["id"]) for g in CUSTOM_GUARDS if g["min_tier"] <= 1
+        ("G", g["id"]) for g in ALL_GUARDS if g["min_tier"] <= 1
     }
-    exp_t2 = {("W", w["id"]) for w in ALL_WEAPONS if w["drops"]} | {("G", g["id"]) for g in CUSTOM_GUARDS}
-    exp_t1 |= {("S", s["type"], s["id"]) for s in custom_skills.chest_skills() if s["min_tier"] == 1}
-    exp_t2 |= {("S", s["type"], s["id"]) for s in custom_skills.chest_skills() if s["min_tier"] == 2}
+    exp_t2 = {("W", w["id"]) for w in ALL_WEAPONS if w["drops"]} | {("G", g["id"]) for g in ALL_GUARDS}
     assert seen_by_tier[0] == exp_t0, f"Tier 0 mismatch: {seen_by_tier[0] ^ exp_t0}"
     assert seen_by_tier[1] == exp_t1, f"Tier 1 mismatch: {seen_by_tier[1] ^ exp_t1}"
     assert seen_by_tier[2] == exp_t2, f"Tier 2 mismatch: {seen_by_tier[2] ^ exp_t2}"
@@ -538,7 +516,7 @@ def verify_five_star_chests():
         five |= {(kind[0], start + i) for i in range(count)
                  if struct.unpack_from(">H", raw, 20 + i * size + kind[1])[0] == 5}
     five -= SORIN_KEYS  # his gear has no vanilla chest, see verify_sorin
-    base_of = {(3, w["id"]): (3, w["base_id"]) for w in ALL_WEAPONS} | {(4, g["id"]): (4, g["base_id"]) for g in CUSTOM_GUARDS}
+    base_of = {(3, w["id"]): (3, w["base_id"]) for w in ALL_WEAPONS} | {(4, g["id"]): (4, g["base_id"]) for g in ALL_GUARDS}
     assert {k for k in base_of if k not in five} == set(), "custom gear that is not 5-star"
 
     def chests(path):
@@ -561,7 +539,7 @@ def verify_five_star_chests():
 
 
 def verify_late_gear():
-    """Yamato: 10% above Muramasa +2, Soma, Alucard and Sorin only, own graphic bytes and icon cell."""
+    """The weapons after Sorin's ids. Yamato: 10% above Muramasa +2, Soma, Alucard and Sorin only, own graphic bytes and icon cell."""
     raw = (USER_DLC / DLC16_HASH / "data" / "item" / "weaponset_dlc16.dat").read_bytes()
     first = struct.unpack_from(">I", raw, 12)[0]
 
@@ -583,12 +561,14 @@ def verify_late_gear():
     model = ItemModel.from_install(GAME_BASE, USER_DLC)
     for spec in LATE_WEAPONS:
         rec = record(spec["id"])
-        assert model.raw_mask[(3, spec["id"])] == spec["char_mask"]
+        assert model.raw_mask[(3, spec["id"])] == spec.get("char_mask", model.raw_mask[(3, spec["base_id"])])
         assert rec[2:4] == bytes(2), f"{spec['name']} is in a chest pool"
         for lang in LANGS:
             tx = TxrcFile.load(USER_DLC / DLC16_HASH / "data" / "text" / f"textres16_{lang}.txrc")
             nid, did = struct.unpack_from(">II", rec, 56)
             assert tx.get(0, nid) == spec["name"] and tx.get(1, did) == spec["desc"]
+        if "gfx" not in spec:  # looks like the weapon it is made from
+            continue
         for char in range(16):  # its own sprite files for the characters who can use it, nobody else's changed
             own = spec["char_mask"] >> char & 1
             off = late_gear.GFX_OFF + 4 * char + 3
@@ -611,35 +591,34 @@ def verify_late_gear():
     print("[PASS] Yamato: Muramasa +2 stats x1.1, Soma, Alucard and Sorin only, own graphic bytes and icon cell, text in 6 languages (its pictures are made by the exe)")
 
 
-def verify_custom_skills():
-    """+1 / +2 subweapons and spells: the vanilla record with more attack, own text in 6 languages, and the
-    ids and bases the exe uses (custom_skills_core.h)."""
-    core = (WORKSPACE / "recomp_build/pkg/src/src/custom_skills_core.h").read_text(encoding="utf-8")
-    for magic, specs in custom_skills.CUSTOM_SKILLS.items():
-        _type, size, atk_off, text_off = custom_skills.LAYOUT[magic]
-        table, text, root = custom_skills._paths(magic, GAME_BASE, USER_DLC)
-        raw = table.read_bytes()
+def verify_skill_levels():
+    """Levels 10 to 15 (skill_levels_core.h): every skill that hits goes there, except the two that heal, and the souls
+    listed as passive are exactly those without an attack."""
+    core = (WORKSPACE / "recomp_build/pkg/src/src/skill_levels_core.h").read_text(encoding="utf-8")
+    passive = {int(n) for n in re.findall(r"\d+", re.search(r"kPassiveSouls\[\] = \{(.*?)\};", core, re.S).group(1))}
+    layout = {b"SOUL": (60, 34), b"SWPN": (70, 10), b"LERN": (58, 28), b"DKMG": (62, 28), b"GLYP": (62, 28), b"SPRT": (62, 28), b"BST4": (62, 28)}
+    attack = {m: set() for m in layout}
+    total = {m: 0 for m in layout}
+    vb = MOD_ROOT / "vanilla_backup"
+    for path in [*(vb / "base_data" / "player").glob("*.dat"), *(vb / "dlc_data").glob("*/data/item/*.dat")]:
+        raw = path.read_bytes()
+        if raw[:4] not in layout:
+            continue
+        size, at = layout[raw[:4]]
         count, start = struct.unpack_from(">II", raw, 8)
-        assert len(raw) == 20 + count * size and start + count == specs[-1]["id"] + 1
-        vanilla = custom_skills._vanilla_records(MOD_ROOT / "vanilla_backup", magic)
-        texts = [TxrcFile.load(root / text.format(lang=lang)) for lang in LANGS]
-        for spec in specs:
-            rec = raw[20 + (spec["id"] - start) * size:][:size]
-            base = bytearray(vanilla[spec["base_id"]])
-            assert struct.unpack_from(">hh", rec, atk_off) == spec["atk"]
-            assert all(new > old for new, old in zip(spec["atk"], struct.unpack_from(">hh", base, atk_off)))
-            index = struct.unpack_from(">II", rec, text_off)
-            base[atk_off:atk_off + 4], base[text_off:text_off + 8] = rec[atk_off:atk_off + 4], rec[text_off:text_off + 8]
-            assert rec == bytes(base), f"{spec['name']}: more than attack and text differs from the vanilla skill"
-            for tx in texts:
-                assert (tx.get(13, index[0]), tx.get(14, index[1])) == (spec["name"], spec["desc"])
-        name = {"SWPN": "Subweapon", "LERN": "Spell", "SPRT": "Spirit"}[magic]
-        first = int(re.search(rf"kFirst{name} = (\d+);", core).group(1))
-        rows = re.sub(r"//.*", "", re.search(rf"k{name}Base\[\] = \{{(.*?)\}};", core, re.S).group(1))
-        assert (first, [int(n) for n in re.findall(r"\d+", rows)]) == (specs[0]["id"], [s["base_id"] for s in specs]), (
-            f"custom_skills_core.h: {magic} ids differ from custom_skills.py")
-    print(f"[PASS] {len(SKILL_KEYS)} +1 / +2 subweapons and spells for Fuma, Charlotte and Yoko: vanilla records with more "
-          "attack, text in 6 languages, same ids and bases in the exe; Fuma's and Yoko's at their exact odds in their own chapter's boss and purple chests, Charlotte's in none.")
+        total[raw[:4]] += count
+        for i in range(count):
+            rec = 20 + i * size
+            low, high = struct.unpack_from(">hh", raw, rec + at)
+            soul_kind = struct.unpack_from(">H", raw, rec + 12)[0] if raw[:4] == b"SOUL" else 1
+            if high > low >= 0 and soul_kind in (1, 5, 9, 14):  # the kinds that attack
+                attack[raw[:4]].add(start + i)
+    assert set(range(total[b"SOUL"])) - attack[b"SOUL"] == passive, (
+        f"skill_levels_core.h: passive souls differ: {set(range(total[b'SOUL'])) - attack[b'SOUL'] ^ passive}")
+    want = {b"SWPN": set(range(20)), b"LERN": set(range(26)) - {2}, b"DKMG": {1, 2, 3, 4}, b"GLYP": set(range(8)) - {4},
+            b"SPRT": {0, 1, 2}, b"BST4": {0, 1, 2, 4}}  # dark magic 4, Soul Steal, stays at 9: it heals
+    assert {m: attack[m] for m in want} == want, f"skills that hit: {attack}"
+    print(f"[PASS] Skill levels 10 to 15: {sum(map(len, attack.values())) - 1} skills that hit, {len(passive)} passive souls stay at nine copies.")
 
 
 def verify_sorin():
@@ -650,6 +629,10 @@ def verify_sorin():
         for i in range(N_SORIN_WEAPONS):
             rec = w16[20 + (1 + len(CUSTOM_WEAPONS) + i) * 150:][:150]
             assert rec[52:56] == bytes(4) and rec[2:4] == bytes(2) and rec[48:52] == bytes(4), "reserved id in use"
+        g07 = (USER_DLC / DLC07_HASH / "data" / "item" / "guardset_dlc07.dat").read_bytes()
+        for i in range(N_SORIN_GUARDS):
+            rec = g07[20 + (5 + len(CUSTOM_GUARDS) + i) * 78:][:78]
+            assert rec[16:20] == bytes(4) and rec[10:12] == bytes(2) and rec[66:70] == bytes(4), "reserved armour id in use"
         print("[SKIP] Sorin's gear is off (mod_config.json sorin.enabled); nothing of it was built")
         return
     S = sorin_gear
@@ -659,7 +642,7 @@ def verify_sorin():
     ):
         raw = (USER_DLC / pkg / "data" / "item" / f"{table}_dlc{num}.dat").read_bytes()
         m, _, cnt, sid, _ = struct.unpack(">4s4I", raw[:20])
-        last = LATE_WEAPONS[-1]["id"] if num == "16" else specs[-1]["id"]
+        last = (LATE_WEAPONS if num == "16" else LATE_GUARDS)[-1]["id"]
         assert m == magic and sid + cnt == last + 1 and len(raw) == 20 + cnt * size
         for lang in LANGS:
             tx = TxrcFile.load(USER_DLC / pkg / "data" / "text" / f"textres{num}_{lang}.txrc")
@@ -710,7 +693,7 @@ def verify_sorin():
     in_exe = {i for a, b in re.findall(r"\{(\d+), (\d+)\}", ranges) for i in range(int(a), int(b) + 1)}
     assert fits == S.BORROWED_SWORDS == in_exe, f"swords he can borrow: {sorted(fits ^ S.BORROWED_SWORDS)} {sorted(fits ^ in_exe)}"
     others = [k for k in model.raw_mask if model.usable(k, SORIN_ID) and k not in SORIN_KEYS]
-    assert {k[1] for k in others if k[0] == 3} == S.BORROWED_SWORDS | {S.BARE_KNUCKLES} | {w["id"] for w in LATE_WEAPONS if w["char_mask"] & S.SORIN_BIT}
+    assert {k[1] for k in others if k[0] == 3} == S.BORROWED_SWORDS | {S.BARE_KNUCKLES} | {w["id"] for w in LATE_WEAPONS if w.get("char_mask", 0) & S.SORIN_BIT}
     assert {k[0] for k in others} == {3, 4, 13}, "Sorin can use another character's skill"
 
     seen = {m: set() for m in range(4)}
@@ -907,7 +890,7 @@ if __name__ == "__main__":
     verify_stages()
     verify_five_star_chests()
     verify_late_gear()
-    verify_custom_skills()
+    verify_skill_levels()
     verify_sorin()
     verify_card_jingles()
     verify_enemies()

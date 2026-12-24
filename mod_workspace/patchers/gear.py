@@ -134,8 +134,7 @@ CUSTOM_WEAPONS: List[dict] = [
 
     # --- Category 2: Legend-Tier +2 Upgrades of Konami's +1 Weapons (Legend Tier 3) ---
     # Attack set for Legend bosses (4x HP, 1.4x DEF): in best gear a boss takes about 2.2x the hits the vanilla
-    # weapon needs on Hard (tools/balance_model.py formulas), one step of 1.5x per tier. The +2 skills
-    # (custom_skills.py) sit at about 2x; Sorin's +2 swords have their own balance (sorin_gear.py, tools/balance_lab.py).
+    # weapon needs on Hard (tools/balance_model.py formulas), one step of 1.5x per tier. Sorin's +2 swords have their own balance (sorin_gear.py, tools/balance_lab.py).
     # Valmanway swings so fast that its hits are not compared.
     {
         "id": 159, "base_id": 139, "min_tier": 2, "name": "Valmanway +2",
@@ -193,6 +192,25 @@ LATE_WEAPONS: List[dict] = [
         # (src/yamato_look_core.h, src/asset_patch.cpp); same numbers there
         "gfx": 0xC0, "icon": 140,
         "sorin_gfx": 0xC1,  # his own drawing of it (tools/build_sorin_swords.py)
+    },
+    # Soma's 4-star weapons: they look and swing like the weapon they are made from (src/custom_gear_core.h kLateBaseWeapon)
+    {
+        "id": 241, "base_id": 1, "min_tier": 1, "name": "Golden Axe +1",
+        "desc": "Recast in purer gold, with an\nedge that splits castle walls.",
+        "atk": 85, "atk2": 85, "stats": {"str": 5},
+        "origin_tag": 403, "drops": [("stage00_02_set_hard", "boss", 34)],
+    },
+    {
+        "id": 242, "base_id": 114, "min_tier": 1, "name": "Kris Naga +1",
+        "desc": "Serpent dagger honed until its\nwavy edge sings.",
+        "atk": 62, "atk2": 62, "stats": {"str": 4},
+        "origin_tag": 406, "drops": [("stage00_08_set_hard", "boss", 34)],
+    },
+    {
+        "id": 243, "base_id": 125, "min_tier": 2, "name": "Longinus +1",
+        "desc": "The spear of divinity, its\nancient light awake once more.",
+        "atk": 84, "atk2": 84, "stats": {"str": 6},  # swings faster than Claimh Solais +2: a little below it per second
+        "origin_tag": 404, "drops": [("stage00_05_set_hard", "boss", 34)],
     },
 ]
 ALL_WEAPONS: List[dict] = CUSTOM_WEAPONS + LATE_WEAPONS
@@ -411,6 +429,105 @@ CUSTOM_GUARDS: List[dict] = [
     },
 ]
 
+# ---------------------------------------------------------------------------
+# Armor and accessories after Sorin's (282..292); written by patchers/late_gear.py. +1 of 3 and 4-star pieces only.
+# ---------------------------------------------------------------------------
+LATE_GUARDS: List[dict] = [
+    # --- Hard+ ---
+    {
+        "id": 293, "base_id": 135, "min_tier": 1, "name": "Eversing +1",
+        "desc": "Armor tempered by a waterfall\nthat never stopped singing.",
+        "stats": {"int": 14, "mnd": 14, "hp": 30, "def": 35},
+        "chest_pool": 205,  # not every green and purple chest there has the Eversing
+        "origin_tag": 404, "drops": [("stage00_07_set_hard", "purple", 15), ("stage00_04_set_hard", "green", 15), ("stage00_10_set_hard", "purple", 15)],
+    },
+    {
+        "id": 294, "base_id": 173, "min_tier": 1, "name": "Princess Coat +1",
+        "desc": "Royal coat of a lucky princess,\nnow lined for battle.",
+        "stats": {"int": 6, "mnd": 6, "lck": 20, "hp": 20, "mp": 25, "def": 28},
+        "origin_tag": 406, "drops": [("stage00_08_set_hard", "boss", 34)],
+    },
+    {
+        "id": 295, "base_id": 28, "min_tier": 1, "name": "Minerva Greaves +1",
+        "desc": "Greaves blessed once more\nby the goddess of war.",
+        "stats": {"str": 8, "int": 8, "mnd": 8, "hp": 15, "mp": 15, "def": 15},
+        "origin_tag": 410, "drops": [("stage00_10_set_hard", "boss", 34)],
+    },
+    {
+        "id": 296, "base_id": 170, "min_tier": 1, "name": "Europa's Dress +1",
+        "desc": "A dress that carries more of\nthe goddess's blessing.",
+        "stats": {"str": 11, "int": 11, "con": 11, "mnd": 11, "lck": 11, "hp": 32, "mp": 32, "def": 33},
+        "origin_tag": 410, "drops": [("stage00_10_set_hard", "boss", 34)],
+    },
+    {
+        "id": 297, "base_id": 130, "min_tier": 1, "name": "Bloodstone +1",
+        "desc": "Deep red stone that draws even\nmore healing from blood.",
+        "effect_val": 45, "stats": {"str": 3, "int": 3, "def": 3},
+        "origin_tag": 407, "drops": [("stage00_07_set_hard", "boss", 34)],
+    },
+    {
+        "id": 298, "base_id": 221, "min_tier": 1, "name": "Assassin's Cape +1",
+        "desc": "Cape of a master assassin.\nNobody saw it move.",
+        "stats": {"str": 9, "lck": 4, "hp": 15, "mp": 0, "def": 10},
+        "origin_tag": 402, "drops": [("stage00_01_set_hard", "boss", 34)],
+    },
+    # --- Legend ---
+    {
+        "id": 299, "base_id": 81, "min_tier": 2, "name": "Satan's Ring +1",
+        "desc": "The dark lord's ring, awake.\nIt slowly restores MP.",
+        "effect_id": 6, "effect_val": 1, "stats": {"str": 9, "int": 9, "con": 9, "mnd": 9, "def": 8},
+        "origin_tag": 410, "drops": [("stage00_10_set_hard", "boss", 34)],
+    },
+    {
+        "id": 300, "base_id": 176, "min_tier": 2, "name": "Miko Dress +1",
+        "desc": "Shrine dress of a high priestess\nthat speeds up MP recovery.",
+        "effect_id": 6, "effect_val": 2,
+        "stats": {"str": 4, "int": 16, "con": 8, "mnd": 18, "hp": 30, "mp": 40, "def": 35},
+        "origin_tag": 407, "drops": [("stage00_07_set_hard", "boss", 34)],
+    },
+    {
+        "id": 301, "base_id": 41, "min_tier": 2, "name": "Muse's Tiara +1",
+        "desc": "Tiara of a muse who sings\nof greater magic.",
+        "stats": {"int": 17, "mnd": 12, "mp": 45, "def": 16},
+        "origin_tag": 410, "drops": [("stage00_10_set_hard", "boss", 34)],
+    },
+    {
+        "id": 302, "base_id": 71, "min_tier": 2, "name": "Minerva Mask +1",
+        "desc": "The war goddess looks through\nthis mask herself.",
+        "stats": {"str": 8, "int": 15, "mnd": 16, "hp": 28, "mp": 30, "def": 17},
+        "origin_tag": 409, "drops": [("stage00_09_set_hard", "boss", 34)],
+    },
+    {
+        "id": 303, "base_id": 109, "min_tier": 2, "name": "Venus Brooch +1",
+        "desc": "Brooch glowing with the favor\nof the goddess of love.",
+        "stats": {"int": 9, "con": 5, "mnd": 8, "lck": 5, "hp": 15, "mp": 15, "def": 6},
+        "origin_tag": 411, "drops": [("stage00_11_set_hard", "boss", 34)],
+    },
+    {
+        "id": 304, "base_id": 218, "min_tier": 2, "name": "Black Cloak +1",
+        "desc": "Cloak dyed in the darkness\nof the castle itself.",
+        "stats": {"str": 8, "int": 6, "con": 5, "hp": 35, "mp": 35, "def": 12},
+        "origin_tag": 411, "drops": [("stage00_11_set_hard", "boss", 34)],
+    },
+    {
+        "id": 305, "base_id": 208, "min_tier": 2, "name": "God's Garb +1",
+        "desc": "Holy garb that greatly raises\nall resistances.",
+        "res": {i: 16 for i in range(10, 21)},  # twice the vanilla 8 on all eleven
+        "stats": {"con": 14, "mnd": 14, "hp": 60, "mp": 25, "def": 42},
+        "origin_tag": 406, "drops": [("stage00_08_set_hard", "purple", 15)],
+    },
+    {
+        "id": 306, "base_id": 223, "min_tier": 2, "name": "Paludamentum +1",
+        "desc": "Cloak of a general who also\nstudied the arcane.",
+        "stats": {"int": 11, "mnd": 9, "hp": 35, "mp": 40, "def": 12},
+        "origin_tag": 406, "drops": [("stage00_08_set_hard", "purple", 15)],
+    },
+]
+# Every stat these leave out is zero, also where the vanilla piece has one.
+for _g in LATE_GUARDS:
+    _g["stats"] = {**dict.fromkeys(("str", "int", "con", "mnd", "lck", "hp", "mp", "def"), 0), **_g["stats"]}
+ALL_GUARDS: List[dict] = CUSTOM_GUARDS + LATE_GUARDS
+
 
 def _load_all_weapon_records(vb_root: Path) -> Dict[int, bytes]:
     recs: Dict[int, bytes] = {}
@@ -603,8 +720,8 @@ def wire_custom_gear_drops(ssd: SsdFile, stage_stem: str, cfg: dict, tier_level:
     weight_scale = float(cfg.get("custom_gear", {}).get("drop_weight_scale", 1.0))
     # Slight upward reward lift for stepping up to Hard+ / Legend
     tier_bonus = {0: 1.0, 1: 1.08, 2: 1.15}.get(tier_level, 1.0)
-    additions: Dict[str, List[ChestDrop]] = {}
-    for item_type, specs in ((3, ALL_WEAPONS), (4, CUSTOM_GUARDS)):
+    additions: Dict[str, List[Tuple[int | None, ChestDrop]]] = {}  # (only chests with this random pool, drop)
+    for item_type, specs in ((3, ALL_WEAPONS), (4, ALL_GUARDS)):
         for spec in specs:
             if spec.get("min_tier", 0) > tier_level:
                 continue
@@ -612,17 +729,19 @@ def wire_custom_gear_drops(ssd: SsdFile, stage_stem: str, cfg: dict, tier_level:
                 assert kind in GEAR_CHESTS, f"{spec['name']}: no {kind} chests"
                 if st == stage_stem:
                     nw = max(10, int(round(w * weight_scale * tier_bonus)))
-                    additions.setdefault(kind, []).append(ChestDrop(item_type, spec["id"], nw))
+                    additions.setdefault(kind, []).append((spec.get("chest_pool"), ChestDrop(item_type, spec["id"], nw)))
 
     added = 0
     boss_c = ssd.boss_chest(stage_stem)
     for chest in ssd.chests():
         kind = classify_chest(stage_stem, chest, boss_c)
-        if kind not in additions:
+        pools = chest.get_chest_header()[2:]
+        new = [d for pool, d in additions.get(kind, ()) if pool is None or pool in pools]
+        if not new:
             continue
         drops = chest.get_chest_drops()
         existing = {(d.item_type, d.item_id) for d in drops}
-        for nd in additions[kind]:
+        for nd in new:
             if (nd.item_type, nd.item_id) not in existing:
                 drops.append(ChestDrop(nd.item_type, nd.item_id, nd.weight))
                 added += 1
