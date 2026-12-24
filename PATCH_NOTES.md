@@ -1,11 +1,21 @@
 # Patch Notes: Castlevania HoD Expansion Mod
 
-Latest: **v3.2.8**. Newest release first. Every note is the text published with that release on GitHub.
+Latest: **v3.2.9**. Newest release first. Every note is the text published with that release on GitHub.
 
 **Updating:** open `launch_modded.bat` as usual; it updates before the game starts. Everyone in a co-op room needs
 the same version: different versions can't join each other.
 
 New install: download [HoD_ModPack.zip](https://github.com/JollyOscar/HoD/releases/latest/download/HoD_ModPack.zip), extract it and run `install_mod.bat`.
+
+## v3.2.9 (2026-12-24)
+
+- **New:** 17 new +1 weapons, armor pieces and accessories. On Hard+ and Legend: Golden Axe, Kris Naga and Eversing (Soma), Princess Coat (Shanoa, Charlotte, Yoko, Maria), Minerva Greaves (Shanoa), Europa's Dress (Charlotte, Maria), Bloodstone (Alucard) and Assassin's Cape (everyone). On Legend only: Longinus and Satan's Ring (Soma), Miko Dress and Venus Brooch (Shanoa, Charlotte, Yoko, Maria), Muse's Tiara (Charlotte, Yoko, Maria), Minerva Mask (Shanoa), Black Cloak (Soma, Alucard), God's Garb and Paludamentum (everyone). They drop from chests that have the normal item on Hard.
+- **New:** Skills now go up to level 15, for everybody but Sorin, each new level as strong a step as the ones before. Levels 10 to 12 (blue on the level bar) open once you have unlocked Hard+, levels 13 to 15 (red) with Legend. Subweapons, glyphs, spirits and beasts level by use as before; souls, spells and dark magic by copies, so those now stack up to 15. Skills without an attack, Heal and Soul Steal stay at 9. Weapons stay as strong as before.
+- **Change:** The +1 and +2 subweapons and spells of Getsu Fuma, Charlotte and Yoko are gone. The new levels take their place. If you own any, they become the normal skill the first time you start this version; the levels of the +1 and +2 themselves are lost.
+- **Change:** Charlotte: her three R. spells now count toward her book too: with everything at 9 copies it reaches 68 attack instead of 60.
+- **New:** Dead players still get their chest loot in co-op. When a teammate opens a chest while you are dead or a skeleton, you get your own item or gold from it as if you were alive. Before, it was thrown away. Food is still lost, because it is eaten on the spot, and a blue chest still only pays the players who open it.
+
+Sync hash `94AA39019A16` · [Release page](https://github.com/JollyOscar/HoD/releases/tag/v3.2.9)
 
 ## v3.2.8 (2026-12-24)
 
