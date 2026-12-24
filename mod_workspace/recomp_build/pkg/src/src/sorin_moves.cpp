@@ -60,7 +60,6 @@ constexpr uint32_t kHandleOff = 4u, kOpdOff = 44u, kSkeletonOpdOff = 52u, kFeetO
                    kLocalOff = 2352u, kPadOff = 2356u, kScriptedOff = 2364u, kLoadoutOff = 2504u,
                    kFrozenOff = 2932u, kPosOff = 2260u, kShoveOff = 2520u,
                    kInputCountOff = 2420u,  // entries in the list of recent inputs (sub_82449A40)
-                  
                    kRowOff = 88u;
 // Character object
 constexpr uint32_t kPhysicsOff = 88u, kGroundOff = 556u, kStateOff = 572u, kNextStateOff = 580u, kFacingLeftOff = 592u;
