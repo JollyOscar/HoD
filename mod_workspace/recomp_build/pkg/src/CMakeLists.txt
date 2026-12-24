@@ -61,6 +61,7 @@ set(HARMONYRECOMP_SOURCES
     src/game_voice.cpp
     src/sorin_sound.cpp
     src/special_items.cpp
+    src/dead_loot.cpp
     src/sorin_gear.cpp
     src/mod_extras.cpp
     src/run_stats.cpp

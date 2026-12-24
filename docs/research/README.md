@@ -24,6 +24,7 @@ This repo is public and never holds game data or anything derived from it. Resea
 | Topic | Where |
 | --- | --- |
 | Balancing Hard+ and Legend gear: recommendations, weapon and skill math, armor, drop odds | `research/gear_balance/` |
+| Every weapon and skill measured in the game (hits, casting time, MP), and all characters compared over whole fights | `research/attack_study/` |
 | Where every character's martial arts, spells, glyphs, subweapons and souls drop, with odds | `skill_locations.md` |
 | Vanilla tables: items, enemies, chests, loot per character, one page per chapter | `README.md` |
 
