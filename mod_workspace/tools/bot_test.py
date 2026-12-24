@@ -6131,7 +6131,7 @@ SCENARIOS = {
         "sorin_charge", "1 solo Sorin charges a draw while running (he must run on), taps attack while running, does quarter "
                         "circle + attack out of a run, and gets MP for a perfect draw",
         1, sorin_charge_steps, sorin_charge_check,
-        mod_settings={"god_mode": True, "selected_tier": 0, "free_play_unlock_all": True}),
+        mod_settings={"infinite_mana": False, "god_mode": True, "selected_tier": 0, "free_play_unlock_all": True}),
     "sorin_body": Scenario(
         "sorin_body", "1 solo Sorin goes through every stance and move once: the box he can be hit in, and "
                       "whether each of his animations plays to its end (--sorin-boxes draws the boxes)",
