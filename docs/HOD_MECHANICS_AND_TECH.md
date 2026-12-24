@@ -166,7 +166,7 @@ so these can be settled by reading the code instead of running thousands of farm
   through `sub_823C9C98` (gold value), Water of Life sets player `+2684` (held revive item, not inventory), flagged
   categories go to `sub_8245B100`, everything else to `sub_82459050` (inventory add, return address `0x8246112C`, which
   is where the loot feed listens).
-  The handler first asks the character module "dying?" (vtable +156, byte +596) and "skeleton?" (+168, byte +597) and drops
+  The handler first asks the character module "dead?" (vtable +156) and "skeleton?" (+168) and drops
   the item on either: in the original game a dead player's own roll is lost. The mod lets chest items past (`dead_loot.cpp`). **[code]**
 - **Blue chests are Water of Life chests in co-op [code, bot-measured 2026-12-19]:** when a blue chest (type 3) sets up its
   list (`sub_823A8CD0`, state 1) and `sub_8243F6D0()` is true (a session with more than one player), the game drops the

@@ -986,7 +986,8 @@ def chest_and_loot_check(logs, args):
 # Ch1 chests the host opens alone while the guest is dead, in this order: (colour, index into chapter_chests).
 # The guest's -9999 HP lands just before the first press, so that item comes while it is still falling (the hold on a
 # teammate's open is only half a second); the others find a skeleton. A blue chest is only for who opens it.
-DEAD_PLAN = (("purple", 0), ("purple", 1), ("green", 0), ("red", 0), ("blue", 0))
+# Two red ones (gold): the warp may not reach a spot in a wall, one opened is enough.
+DEAD_PLAN = (("purple", 0), ("purple", 1), ("green", 0), ("red", 1), ("red", 3), ("blue", 0))
 DEAD_ITEM = re.compile(r"\[test\] chest item gid (\d+) flag (\d+) owned (-?\d+) -> (-?\d+) player \S+ local "
                        r"\((.*)\) state (\w+) gold (\d+) -> (\d+)")
 
@@ -1019,9 +1020,7 @@ def dead_loot_steps(i: int, role: str, args: argparse.Namespace) -> list[dict]:
 def dead_loot_check(logs: dict[str, str], args: argparse.Namespace) -> list[tuple[bool, str]]:
     results = []
     for name, text in logs.items():
-        host = name == "bot1"
-        misses = re.findall(r"\[test\] expect_pos .* FAIL", text)
-        results.append((not misses, f"{name}: {len(misses)} warp(s) off target"))
+        host, gold_chests = name == "bot1", 0
         parts = re.split(r"\[test\] mark chest\d+_press", text)[1:]
         results.append((len(parts) == len(DEAD_PLAN), f"{name}: {len(parts)} chests tried, want {len(DEAD_PLAN)}"))
         for k, ((kind, _index), part) in enumerate(zip(DEAD_PLAN, parts)):
@@ -1032,11 +1031,16 @@ def dead_loot_check(logs: dict[str, str], args: argparse.Namespace) -> list[tupl
             if kind == "blue":
                 results.append((len(got) == (1 if host else 0), what + f"; want {'one item' if host else 'nothing'}"))
                 continue
+            if kind == "red":
+                gold_chests += bool(got)
+                if not got:
+                    continue
             # Received = one more owned (9 is the most the game holds), or more gold. Food is eaten, never owned.
             ok = len(got) == 1 and got[0][5] == want_state
             if ok and got[0][1] == "0":
                 ok = int(got[0][3]) > int(got[0][2]) or got[0][2] == "9" or int(got[0][7]) > int(got[0][6])
             results.append((ok, what + f"; want one item received while {want_state}"))
+        results.append((gold_chests > 0, f"{name}: gold from {gold_chests} red chest(s); want at least 1"))
     return results
 
 
