@@ -2,6 +2,7 @@
   "mod_name": "Castlevania: Harmony of Despair - Custom Expansion Mod",
   "mod_version": "3.2.8",
   "changelog": [
+    "NEW (v3.2.9): Dead players still get their chest loot in co-op. When a teammate opens a chest while you are dead or a skeleton, you get your own item or gold from it as if you were alive. Before, it was thrown away. Food is still lost, because it is eaten on the spot, and a blue chest still only pays the players who open it.",
     "FIX (v3.2.8): Sorin: pressing X while running no longer stops him. Keep holding and he charges on the run; a quick tap still swings, as you let go. Quarter circle + X works as before.",
     "BALANCE (v3.2.8): Sorin: the moment for a perfect draw is 2 frames longer (about 12 instead of 10), and a perfect draw gives back 6 to 10 MP depending on the sword (was 1 to 3).",
     "NEW (v3.2.7): Pick Hard+ and Legend in the game's own menus: LB / RB on chapter select now goes through Normal, Hard, Hard+ and Legend (locked ones are skipped). The preparation screens, the lobby and the chapter title card show the real difficulty instead of Hard. F6 > Expansion still works too.",

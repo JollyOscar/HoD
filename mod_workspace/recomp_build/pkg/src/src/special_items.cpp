@@ -29,6 +29,7 @@
 #include <rex/memory/utils.h>
 #include <rex/system/kernel_state.h>
 
+#include "dead_loot.h"
 #include "mod_extras.h"
 
 extern "C" REX_FUNC(__imp__sub_823C8D50);
@@ -197,6 +198,7 @@ void Name(const std::string& name, const ImVec4& colour, bool special) {
 
 // sub_823C8D50(r3 global item id) -> text id of the item's name
 REX_HOOK_RAW(sub_823C8D50) {
+  harmony::dead_loot::OnPastDeadCheck();
   const uint32_t gid = ctx.r3.u32;
   __imp__sub_823C8D50(ctx, base);
   const uint32_t text_id = ctx.r3.u32;
