@@ -1,11 +1,18 @@
 # Patch Notes: Castlevania HoD Expansion Mod
 
-Latest: **v3.2.7**. Newest release first. Every note is the text published with that release on GitHub.
+Latest: **v3.2.8**. Newest release first. Every note is the text published with that release on GitHub.
 
 **Updating:** open `launch_modded.bat` as usual; it updates before the game starts. Everyone in a co-op room needs
 the same version: different versions can't join each other.
 
 New install: download [HoD_ModPack.zip](https://github.com/JollyOscar/HoD/releases/latest/download/HoD_ModPack.zip), extract it and run `install_mod.bat`.
+
+## v3.2.8 (2026-12-24)
+
+- **Fix:** Sorin: pressing X while running no longer stops him. Keep holding and he charges on the run; a quick tap still swings, as you let go. Quarter circle + X works as before.
+- **Balance:** Sorin: the moment for a perfect draw is 2 frames longer (about 12 instead of 10), and a perfect draw gives back 6 to 10 MP depending on the sword (was 1 to 3).
+
+Sync hash `E896CBF6A568` · [Release page](https://github.com/JollyOscar/HoD/releases/tag/v3.2.8)
 
 ## v3.2.7 (2026-12-23)
 
