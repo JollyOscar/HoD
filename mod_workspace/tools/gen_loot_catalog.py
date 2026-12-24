@@ -43,7 +43,7 @@ from patchers.ssd_editor import SsdFile  # noqa: E402
 from txrc_tool import TxrcFile  # noqa: E402
 from hod_inspector import MAGIC_TO_ITEM_TYPE, parse_item_table  # noqa: E402
 from chest_model import CHAR_IDS, SORIN_ID, ItemModel  # noqa: E402
-from patchers import custom_skills, sorin_gear  # noqa: E402
+from patchers import sorin_gear  # noqa: E402
 
 import hod_paths  # noqa: E402  (HOD_TARGET picks stable or sandbox)
 
@@ -117,8 +117,6 @@ def _add_table(path: Path, tx, meta: Dict[Tuple[int, int], Tuple[int, str]]) -> 
             if rarity <= 0:
                 # Default sensible rarities for skills/souls/consumables without explicit stars
                 rarity = 4 if itype in (6, 8, 9) else (3 if itype in (5, 7, 10, 11) else 2)
-            if (itype, int(r["id"])) in custom_skills.item_keys():
-                rarity = custom_skills.RARITY
             meta[(itype, int(r["id"]))] = (rarity, nm)
 
 

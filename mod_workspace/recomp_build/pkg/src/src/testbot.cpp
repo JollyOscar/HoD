@@ -32,7 +32,6 @@
 #include "party_scale.h"
 #include "damage_meter.h"
 #include "balance_probe.h"
-#include "custom_skills.h"
 #include "run_stats.h"
 #include "map_ping.h"
 #include "teammates.h"
@@ -44,6 +43,7 @@
 #include "netplay/online.h"
 #include "netplay/sessions.h"
 #include "stage_flow.h"
+#include "skill_levels.h"
 #include "tier_records.h"
 
 #define TEST_LOG(...) REXLOG_INFO("[test] {}", fmt::format(__VA_ARGS__))
@@ -883,10 +883,6 @@ bool RunStep(size_t index, const Step& step) {
     harmony::balance_probe::TestArena(Arg<bool>(a, "on", true));
     return true;
   }
-  if (act == "wear_skill") {
-    harmony::custom_skills::TestWear(static_cast<uint32_t>(ArgNum(a, "gid", 0)));
-    return true;
-  }
   if (act == "gear_stats") {
     return harmony::balance_probe::TestGearStats(static_cast<int>(ArgNum(a, "char", 0)), static_cast<int>(ArgNum(a, "slot", 0)),
                                                  static_cast<uint32_t>(ArgNum(a, "gid", 0)));
@@ -896,6 +892,36 @@ bool RunStep(size_t index, const Step& step) {
     const bool ok = harmony::balance_probe::TestClearChapter(ch, Arg<bool>(a, "hard", false));
     TEST_LOG("clear_chapter {} ok={}", ch, ok);
     return ok;
+  }
+  if (act == "skill_level") {
+    const uint32_t c = static_cast<uint32_t>(ArgNum(a, "char", 0)), cat = static_cast<uint32_t>(ArgNum(a, "category", 5));
+    const uint32_t id = static_cast<uint32_t>(ArgNum(a, "id", 0)), less = static_cast<uint32_t>(ArgNum(a, "less", 0));
+    const int level = static_cast<int>(ArgNum(a, "level", 9));
+    const bool ok = harmony::skill_levels::TestSetLevel(c, cat, id, level, less);
+    TEST_LOG("skill_level char {} category {} id {} level {} less {} ok={}", c, cat, id, level, less, ok);
+    return ok;
+  }
+  if (act == "chest_gives") {
+    const auto gid = static_cast<uint32_t>(ArgNum(a, "gid", 0));
+    harmony::mod_tiers::TestChestGives(gid);
+    TEST_LOG("chest_gives gid {}", gid);
+    return true;
+  }
+  if (act == "owned") {
+    const auto gid = static_cast<uint32_t>(ArgNum(a, "gid", 0));
+    TEST_LOG("owned gid {}: {}", gid, harmony::extras::TestOwnedCount(gid));
+    return true;
+  }
+  if (act == "equipped") {
+    const int c = static_cast<int>(ArgNum(a, "char", 1)), slot = static_cast<int>(ArgNum(a, "slot", 0));
+    TEST_LOG("equipped char {} slot {}: {}", c, slot, harmony::balance_probe::TestEquipped(c, slot));
+    return true;
+  }
+  if (act == "unlock_levels") {
+    const int tier = static_cast<int>(ArgNum(a, "tier", -1));
+    harmony::skill_levels::TestUnlock(tier);
+    TEST_LOG("unlock_levels {}", tier);
+    return true;
   }
   if (act == "set_mastery") {
     const int c = static_cast<int>(ArgNum(a, "char", 0)), level = static_cast<int>(ArgNum(a, "level", 1));

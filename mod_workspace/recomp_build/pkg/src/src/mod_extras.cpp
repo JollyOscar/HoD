@@ -84,8 +84,11 @@
 #include "safe_file.h"
 #include "rush_loot_core.h"
 #include "stage_flow.h"
+#include "retired_skills_core.h"
 #include "tier_records.h"
 #include "testbot.h"
+#include "skill_levels.h"
+#include "skill_levels_core.h"
 #include "skin_fx.h"
 #include "special_items.h"
 #include "card_sound.h"
@@ -404,6 +407,11 @@ std::pair<int, int> FromGlobalItemId(uint32_t gid) {
   return {0, 0};
 }
 
+// All copies of an item there can be: 9, or 15 for the skills that level by copies.
+int FullStack(int item_type, int local_id) {
+  return item_type > 0 && local_id >= 0 ? harmony::skill_levels::FullStack(static_cast<uint32_t>(item_type), static_cast<uint32_t>(local_id)) : 9;
+}
+
 int ReadOwnedCountByGid(uint32_t gid) {
   if (gid == 0u || gid >= 8331u) return 0;
   auto* mem = REX_KERNEL_MEMORY();
@@ -525,6 +533,7 @@ struct LootToast {
   std::string item_name;
   int rarity = 2;
   int new_count = 0;
+  int full = 9;  // all copies there can be
   bool is_absorb = false;
   bool is_remote = false;
   bool special = false;  // special_items.h
@@ -1913,6 +1922,7 @@ void LoadExtrasConfigLocked(ExtrasState& s) {
         const auto t = (*pair)[0].value<int64_t>();
         const auto i = (*pair)[1].value<int64_t>();
         if (!t || !i || *t < 2 || *t > 15 || *i < 0 || *i > 0xFFFF) continue;
+        if (harmony::retired_skills::Retired(static_cast<uint32_t>(*t), static_cast<uint32_t>(*i))) continue;
         s.wishlist.insert(ItemKey(static_cast<int>(*t), static_cast<int>(*i)));
       }
     }
@@ -2001,6 +2011,9 @@ void LoadLoadoutsLocked(ExtrasState& s) {
           lp.slots[i] = static_cast<uint32_t>(
               std::max<int64_t>(0, (*slots_a)[i].value_or<int64_t>(0)));
         }
+        // Presets of v3.2.6 to v3.2.8 may hold skills that are gone.
+        harmony::retired_skills::ReplaceWorn([&](uint32_t slot) { return lp.slots[slot]; },
+                                             [&](uint32_t slot, uint32_t gid) { lp.slots[slot] = gid; });
         s.loadouts[cid].push_back(std::move(lp));
       }
     }
@@ -2262,6 +2275,7 @@ void OnNetPacket(uint32_t from_vip, uint16_t /*from_port*/, const uint8_t* data,
     toast.item_name = item_name;
     toast.rarity = rarity;
     toast.new_count = pkt.new_count;
+    toast.full = FullStack(w_type, w_id);
     toast.is_absorb = (pkt.flags & 0x01u) != 0;
     toast.is_remote = true;
     toast.special = harmony::special_items::IsSpecialGid(pkt.global_item_id);
@@ -2515,9 +2529,9 @@ class ExtrasHudDialog final : public rex::ui::ImGuiDialog {
           }
           if (t.new_count > 0) {
             ImGui::SameLine(0.0f, 4.0f);
-            const ImVec4 cnt_col = (t.new_count >= 9) ? ImVec4(0.4f, 1.0f, 0.45f, alpha)
+            const ImVec4 cnt_col = (t.new_count >= t.full) ? ImVec4(0.4f, 1.0f, 0.45f, alpha)
                                                       : ImVec4(0.75f, 0.75f, 0.78f, alpha);
-            ImGui::TextColored(cnt_col, "[%d/9]", std::min(9, t.new_count));
+            ImGui::TextColored(cnt_col, "[%d/%d]", std::min(t.full, t.new_count), t.full);
           }
         }
       }
@@ -3398,6 +3412,7 @@ void OnLocalItemObtained(uint32_t global_item_id, uint32_t /*count*/, bool is_ab
       toast.item_name = item_name;
       toast.rarity = rarity;
       toast.new_count = new_cnt;
+      toast.full = FullStack(itype, iid);
       toast.is_absorb = is_absorb;
       toast.is_remote = false;
       toast.special = harmony::special_items::IsSpecial(itype, iid);
@@ -3414,7 +3429,7 @@ void OnLocalItemObtained(uint32_t global_item_id, uint32_t /*count*/, bool is_ab
       pkt.rarity = static_cast<uint8_t>(std::clamp(rarity, 1, 5));
       pkt.flags = is_absorb ? 0x01u : 0x00u;
       pkt.global_item_id = global_item_id;
-      pkt.new_count = static_cast<uint8_t>(std::clamp(new_cnt, 0, 9));
+      pkt.new_count = static_cast<uint8_t>(std::clamp(new_cnt, 0, 15));
       pkt.chapter = static_cast<uint8_t>(cur_ch);
       const std::string tag = harmony::netplay::Gamertag();
       std::snprintf(pkt.player_name, sizeof(pkt.player_name), "%s", tag.c_str());
@@ -4413,6 +4428,7 @@ void OnMainLoopTick(PPCContext& ctx, uint8_t* base) {
   harmony::endless::Tick();
   harmony::cards::OnMainLoopTick();
   harmony::menu_modes::OnMainLoopTick();
+  harmony::skill_levels::OnMainLoopTick(base);
 }
 
 // ---- Boss Rush exclusives (called from mod_tiers.cpp) --------------------------
@@ -4801,8 +4817,8 @@ void DrawWishlistPlannerLocked() {
       const int iid = static_cast<int>(key & 0xFFFFFFFFull);
       int rarity = 2;
       const std::string name = LookupItemNameLocked(s, itype, iid, &rarity);
-      const int owned = ReadOwnedCountByGid(ToGlobalItemId(itype, iid));
-      if (owned < 9) still_needed.insert(key);
+      const int owned = ReadOwnedCountByGid(ToGlobalItemId(itype, iid)), full = FullStack(itype, iid);
+      if (owned < full) still_needed.insert(key);
       const auto best = harmony::wishlist::BestSources(rows, key, s.wishlist_online, max_mode, 3);
 
       ImGui::PushID(row++);
@@ -4810,10 +4826,10 @@ void DrawWishlistPlannerLocked() {
       ImGui::TableNextColumn();
       harmony::special_items::Name(name, LootTabColor(rarity), harmony::special_items::IsSpecial(itype, iid));
       ImGui::TableNextColumn();
-      if (owned >= 9) {
-        ImGui::TextColored(ImVec4(0.38f, 0.96f, 0.48f, 1.0f), "9/9 MAX");
+      if (owned >= full) {
+        ImGui::TextColored(ImVec4(0.38f, 0.96f, 0.48f, 1.0f), "%d/%d MAX", full, full);
       } else if (owned >= 0) {
-        ImGui::Text("%d/9", owned);
+        ImGui::Text("%d/%d", owned, full);
       } else {
         ImGui::TextDisabled("--");
       }
@@ -4842,7 +4858,7 @@ void DrawWishlistPlannerLocked() {
         s.loot_viewer_chapter = best[0].chapter;
         s.loot_viewer_mode = best[0].mode;
         s.loot_viewer_class_filter = -1;
-        s.loot_viewer_missing_only = false;  // a 9/9 item would stay hidden
+        s.loot_viewer_missing_only = false;  // an item owned in full would stay hidden
         std::snprintf(s.loot_viewer_search, sizeof(s.loot_viewer_search), "%s", name.c_str());
       }
       ImGui::SameLine(0.0f, 4.0f);
@@ -4859,7 +4875,7 @@ void DrawWishlistPlannerLocked() {
 
   const auto stages = harmony::wishlist::RankStages(rows, still_needed, s.wishlist_online, max_mode, 5);
   if (still_needed.empty()) {
-    ImGui::TextColored(ImVec4(0.38f, 0.96f, 0.48f, 1.0f), "Every wished item is at 9/9.");
+    ImGui::TextColored(ImVec4(0.38f, 0.96f, 0.48f, 1.0f), "You own all copies of every wished item.");
   } else if (stages.empty()) {
     ImGui::TextDisabled("No stage has a chest with the items you still need for %s.", kCharNames[char_id]);
   } else {
@@ -4875,17 +4891,18 @@ void DrawWishlistPlannerLocked() {
 }
 
 // The Owned column of the loot tables.
-void OwnedCell(int item_type, int owned) {
+void OwnedCell(int item_type, int local_id, int owned) {
+  const int full = FullStack(item_type, local_id);
   if (item_type == 1) {
     ImGui::TextDisabled("Gold");
   } else if (owned < 0) {
     ImGui::TextDisabled("--");
-  } else if (owned >= 9) {
-    ImGui::TextColored(ImVec4(0.38f, 0.96f, 0.48f, 1.0f), "9/9 MAX");
+  } else if (owned >= full) {
+    ImGui::TextColored(ImVec4(0.38f, 0.96f, 0.48f, 1.0f), "%d/%d MAX", full, full);
   } else if (owned > 0) {
-    ImGui::TextColored(ImVec4(0.95f, 0.90f, 0.60f, 1.0f), "%d/9", owned);
+    ImGui::TextColored(ImVec4(0.95f, 0.90f, 0.60f, 1.0f), "%d/%d", owned, full);
   } else {
-    ImGui::TextDisabled("0/9");
+    ImGui::TextDisabled("0/%d", full);
   }
 }
 
@@ -4907,7 +4924,7 @@ void DrawNoDropItemsLocked(int char_id, const std::string& needle) {
     const std::string name = LookupItemNameLocked(E(), item.item_type, item.local_id, &stars);
     if (!needle.empty() && ToLowerStr(name).find(needle) == std::string::npos) continue;
     const int owned = ReadOwnedCountByGid(ToGlobalItemId(item.item_type, item.local_id));
-    if (E().loot_viewer_missing_only && owned >= 9) continue;
+    if (E().loot_viewer_missing_only && owned >= FullStack(item.item_type, item.local_id)) continue;
     harmony::special_items::Name(name, LootTabColor(stars), true);
     ImGui::SameLine(0.0f, 4.0f);
     ImGui::TextColored(LootTabColor(stars), "(%d*)", stars);
@@ -4915,7 +4932,7 @@ void DrawNoDropItemsLocked(int char_id, const std::string& needle) {
     const auto* rush_only = FindBossRushExclusive(item.item_type, item.local_id);
     ImGui::TextDisabled("%s. Owned:", rush_only ? "Boss Rush only, see the Boss Rush tab" : "No drop location yet");
     ImGui::SameLine(0.0f, 4.0f);
-    OwnedCell(item.item_type, owned);
+    OwnedCell(item.item_type, item.local_id, owned);
   }
 }
 
@@ -4983,7 +5000,7 @@ void DrawBossRushLootLocked() {
         if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s can't get this item.", kCharNames[char_id]);
       }
       ImGui::TableNextColumn();
-      OwnedCell(x.item_type, ReadOwnedCountByGid(ToGlobalItemId(x.item_type, x.item_id)));
+      OwnedCell(x.item_type, x.item_id, ReadOwnedCountByGid(ToGlobalItemId(x.item_type, x.item_id)));
       ImGui::TableNextColumn();
       if (WishCell(E(), x.item_type, x.item_id, row++)) wish_dirty = true;
     }
@@ -5245,8 +5262,8 @@ void DrawDropTablesLocked() {
       const std::string name = LookupItemNameLocked(E(), d.item_type, d.item_id, &rarity);
       if (!needle.empty() && ToLowerStr(name).find(needle) == std::string::npos) continue;
       const uint32_t gid = ToGlobalItemId(d.item_type, d.item_id);
-      const int owned = (d.item_type == 1) ? -1 : ReadOwnedCountByGid(gid);
-      if (E().loot_viewer_missing_only && (d.item_type == 1 || owned >= 9)) continue;
+      const int owned = (d.item_type == 1) ? -1 : ReadOwnedCountByGid(gid), full = FullStack(d.item_type, d.item_id);
+      if (E().loot_viewer_missing_only && (d.item_type == 1 || owned >= full)) continue;
 
       ImGui::TableNextRow();
       ImGui::TableNextColumn();
@@ -5274,7 +5291,7 @@ void DrawDropTablesLocked() {
         ImGui::Text("%.2f-%.2f%%", d.c_min / 100.0f, d.c_max / 100.0f);
       }
       ImGui::TableNextColumn();
-      OwnedCell(d.item_type, owned);
+      OwnedCell(d.item_type, d.item_id, owned);
       ImGui::TableNextColumn();
       if (WishCell(E(), d.item_type, d.item_id, shown)) wish_dirty = true;
       ++shown;
@@ -5290,8 +5307,8 @@ void DrawDropTablesLocked() {
       if (!needle.empty() && ToLowerStr(name).find(needle) == std::string::npos) continue;
 
       const uint32_t gid = ToGlobalItemId(d.item_type, d.item_id);
-      const int owned = (d.item_type == 1) ? -1 : ReadOwnedCountByGid(gid);
-      if (E().loot_viewer_missing_only && (d.item_type == 1 || owned >= 9)) continue;
+      const int owned = (d.item_type == 1) ? -1 : ReadOwnedCountByGid(gid), full = FullStack(d.item_type, d.item_id);
+      if (E().loot_viewer_missing_only && (d.item_type == 1 || owned >= full)) continue;
 
       ImGui::TableNextRow();
       ImGui::TableNextColumn();
@@ -5313,12 +5330,12 @@ void DrawDropTablesLocked() {
         ImGui::TextDisabled("Gold");
       } else if (owned < 0) {
         ImGui::TextDisabled("--");
-      } else if (owned >= 9) {
-        ImGui::TextColored(ImVec4(0.38f, 0.96f, 0.48f, 1.0f), "9/9 MAX");
+      } else if (owned >= full) {
+        ImGui::TextColored(ImVec4(0.38f, 0.96f, 0.48f, 1.0f), "%d/%d MAX", full, full);
       } else if (owned > 0) {
-        ImGui::TextColored(ImVec4(0.95f, 0.90f, 0.60f, 1.0f), "%d/9", owned);
+        ImGui::TextColored(ImVec4(0.95f, 0.90f, 0.60f, 1.0f), "%d/%d", owned, full);
       } else {
-        ImGui::TextDisabled("0/9");
+        ImGui::TextDisabled("0/%d", full);
       }
       ImGui::TableNextColumn();
       if (WishCell(E(), d.item_type, d.item_id, shown)) wish_dirty = true;

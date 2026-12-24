@@ -215,15 +215,16 @@ PowerShell session. First full build (extract, codegen, compile; 10-30 min, ~10 
   `.opd` path in `sub_8246CA28` from the record's graphic bytes (+80, 16 per-character slots x 4 bytes) and, for ids >142 in a DLC
   table, prefixes that DLC package's root (only Simon/Fuma ship sprites there). The hook on `sub_8246D800` reports the base table for
   ids >=145. Without it most custom weapons had no sprite or hitbox. Display only.
-- `custom_skills.{h,cpp}` + `custom_skills_core.h` + `patchers/custom_skills.py` — +1 / +2 subweapons and spells (24) for Getsu Fuma (SWPN 20..25),
-  Charlotte (LERN 26..37) and Yoko (SPRT 3..8). The game knows a skill by its id, so while it casts one (`sub_82450C88`, teammates' packets `sub_824626F0`)
-  the four skill slots (8..11) show the vanilla skill; only the power (`sub_82533878`, hooked in `custom_gear_moves.cpp`) uses the item really worn. Each has its own level (use:
-  the save's free XP slots by id; Charlotte: copies), which makes only that skill stronger: it never levels the vanilla one (`MasteryId`), so no stat grows. Charlotte absorbs hers from the
-  attacks that teach the vanilla spell (+1 on Hard+, +2 on Legend instead of it, hook on `sub_8244B838`); Fuma's drop in Ch11, Yoko's in Ch8, 9 and 6: +1 on Hard+, +2 on Legend,
-  exact odds per skill in `CHEST_ODDS` (boss 3.5%, each purple chest 1.4%), not held back by `drops.max_pool_loss`. Ids are save data: only add at a table's end.
-  Bases and ids must match in both files (`verify_mod`). Offline test `tools/tests/custom_skills_core_test.cpp`; bot scenarios `absorb --difficulty legend`, `skill_chests --difficulty legend`, `custom_skills` (`--cast 7,8,11`), `custom_skills_coop --difficulty legend`.
+- `skill_levels.{h,cpp}` + `skill_levels_core.h` — levels 10..15 for the skills of everybody but Sorin (`Has`): 10..12 need Hard+ unlocked, 13..15 Legend (this player's own
+  unlocks, Free Play doesn't count). They replaced the +1 / +2 subweapons and spells. Without them: skills that don't hit (18 passive souls, Magnes, Xuan Wu, Dark Metamorphosis), Heal and Soul Steal.
+  The game's level lookup `sub_823CA6D8` still says 9 at most and its other counts stop at nine copies, so weapon growth and the collection share of souls / dark magic / spells don't change. By use (subweapons, glyphs, spirits, beasts):
+  experience past 99,999 (where level 9 begins) is added by the mod into the save's own count (`sub_8245D008` hook in mod_tiers). By copies (souls, dark magic, spells): `sub_823C9800` allows 12 / 15 of them; the save has four bits, so never more than 15.
+  Power gets the real level (`sub_82533878`, r6 = level - 1; many skills throw another skill's shot: while a cast makes its shots the request `sub_8244CA98` says which skill it is, later ones are mapped back in `kBorrowed`, Tetra Spirit's ghosts by `sub_82547228`), the equipment menu gets its own 14-part bar (`sub_823F48E8`) and item details
+  the level (`sub_823E4AB0`). Host-synced: yes. The +1 / +2 skills of v3.2.6 to v3.2.8 (SWPN 20..25, LERN 26..37, SPRT 3..8)
+  are taken out of saves, presets and the wishlist by `retired_skills_core.h` (once a frame, a few bytes to look at): the owner gets at least one copy of the normal skill, their levels are lost. Never reuse these ids.
+  Offline test `tools/tests/skill_levels_core_test.cpp`; `retired_skills_core_test.cpp`; bot scenarios `skill_levels` (`--cast 1,2,6,7,8,9,11`), `skill_level_steps`, `skill_levels_coop` (old save, co-op damage, chests).
 - `mastery_growth.cpp` + `mastery_growth_core.h` — skills missing from the game's weapon growth lists (Javelin, R. Boomerang, R. Fire Bomb, R. Axe,
-  R. Dagger: the Vampire Killer tops out at 80; Shanoa's Magnes/Globus/Acerbatus/Luminatio, 25% in total; Maria's Xuan Wu; Magnes and Xuan Wu
+  R. Dagger: the Vampire Killer tops out at 80; Shanoa's Magnes/Globus/Acerbatus/Luminatio, 25% in total; Charlotte's three R. spells: her book tops out at 68; Maria's Xuan Wu; Magnes and Xuan Wu
   never gain XP, so they count at the average level of the listed skills) also raise weapon attack, past the old maximum (hook on
   `sub_8245D178`). Each client computes its own player's attack. Offline test `tools/tests/mastery_growth_core_test.cpp`; bot scenario `mastery_growth`.
 - `dead_loot.{h,cpp}` — a dead or skeleton player keeps the item or gold of chests a teammate opens (always on, each client for its own player). Hook on
@@ -252,6 +253,8 @@ PowerShell session. First full build (extract, codegen, compile; 10-30 min, ~10 
   (free if vanilla Hard has that item nowhere). `verify_mod` checks it (`misplaced_five_stars` in `tools/chest_model.py`). Lists: `drops.py` extras, `"drops"` in `gear.py`.
 - `patchers/late_gear.py` (tables and text) — weapons after the ids kept for Sorin (165..239), from 240 (`YAMATO_ID` = `src/yamato_id.h`; attack packets hold the id in one byte, so 255 is the last; the Yamato: Muramasa +2 x1.1, Soma/Alucard only;
   specs in `gear.py` `LATE_WEAPONS`). Ids Sorin doesn't use are blank records so ids never move. It reads and writes no picture files.
+  241..243 (Golden Axe, Kris Naga, Longinus +1) keep the pictures of their base weapon and attack as it (`kLateBaseWeapon`). Armour after Sorin's 282..292: `LATE_GUARDS`, 293..306, all +1
+  of 3 and 4-star pieces. `"chest_pool"` in a spec limits its drops to the chests that have the base item. New gear goes at the end of these two lists.
 - `yamato_look_core.h` — the Yamato's pictures, made by `asset_patch.cpp` from the player's own files as the game reads them. Its record has a graphic byte of its own (0xC0): opens of
   `opd/weapon/wp/?_wpc0.*` / `ar/?_arswc0.*`, which don't exist, go to the Muramasa's files and are recoloured in the buffer. The game keeps files by the name it asked for,
   so a real Muramasa in the same room stays red. Menu icon: a 16x16 drawing in cell 140 of the icon sheet (number at byte 44 of the weapon record). Wave and blade colours: rows 200/201 of `c_com00.col`.
@@ -394,7 +397,7 @@ python mod_workspace\tools\bot_test.py run stage_flow --room b   # parallel room
   (`--live` = the boss moves, to see how many hits connect), and writes `lab.json`. `tools/balance_lab.py --root . --timing <lab.json> [more files]`
   combines those moves into whole boss fights per tier for perfect, average and careless play; it reads Sorin's numbers from the C++ headers, and
   `--set draw_power=1.2` / `--atk 174=70` try a change without a build. Martial arts, dive kicks, dual crushes and crits are not in it.
-- **Custom gear**: `bot_test.py run custom_gear --room gear --cast 1,2,6` (add `--weapons 146,155` for a few): logs the game's own stat
+- **Custom gear**: `bot_test.py run custom_gear --room gear --cast 1,2,6` (add `--weapons 146,155` for a few; ids above 255 are armour, stats only): logs the game's own stat
   totals for each custom item (`gear_stats`), then plays each custom weapon and its base weapon: same hitboxes, more damage, boss hits.
   `--cast 12` does the same for Sorin's items (needs a `HOD_SORIN=1` sandbox, ~40 min). `run custom_gear_coop` = two players take turns
   attacking; the probe's `peers` mode checks the friend's game plays the same special attack with the same hitboxes.

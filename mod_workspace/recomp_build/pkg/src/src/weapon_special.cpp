@@ -50,6 +50,7 @@
 #include <rex/system/kernel_state.h>
 
 #include "asset_patch.h"
+#include "skill_levels.h"
 #include "weapon_sound.h"
 #include "weapon_special.h"
 #include "yamato_id.h"
@@ -639,7 +640,10 @@ REX_HOOK_RAW(sub_8244CA98) {
     ctx.r7.u64 = kForTime;
     ctx.f1.f64 = kLongestTime;
   }
-  __imp__sub_8244CA98(ctx, base);
+  {
+    const harmony::skill_levels::Casting casting(ctx.r5.u32, ctx.r4.u32);  // a function can only be hooked once
+    __imp__sub_8244CA98(ctx, base);
+  }
   // The game notes the action for kUntilActionEnds only; sub_8244CE88 below needs it here too.
   if (ours) StoreU(REX_KERNEL_MEMORY(), player + kEffectAction, action);
 }

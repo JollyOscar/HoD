@@ -397,6 +397,12 @@ bool TestSetEquip(int char_id, int slot, uint32_t gid) {
   return true;
 }
 
+uint32_t TestEquipped(int char_id, int slot) {
+  if (char_id < 1 || char_id > 12 || slot < 0 || slot > 14) return 0u;
+  const uint8_t* eq = SaveByte(4160u + static_cast<uint32_t>(char_id - 1) * 60u + static_cast<uint32_t>(slot) * 4u);
+  return eq ? rex::memory::load_and_swap<uint32_t>(eq) : 0u;
+}
+
 bool TestEquipNow(int slot, uint32_t gid) {
   if (!harmony::testbot::Active() || slot < 0 || slot > 14 || gid >= 8331u) return false;
   uint8_t* own = SaveByte(5120u + gid);
@@ -449,13 +455,17 @@ bool TestGearStats(int char_id, int slot, uint32_t gid) {
 
 bool TestSetMastery(int char_id, uint32_t category, uint32_t sub_id, int level) {
   auto* mem = REX_KERNEL_MEMORY();
-  if (!harmony::testbot::Active() || !mem || char_id < 1 || char_id > 12 || category > 15u || sub_id >= 50u ||
+  if (!harmony::testbot::Active() || !mem || char_id < 1 || char_id > 12 || category > 15u || sub_id >= (category == 6u || category == 8u ? 200u : 50u) ||
       level < 0 || level > 9) {
     return false;
   }
   constexpr uint32_t kItemRanges = 0x821D4878u;  // first global id per category, then the 8 XP thresholds at +72
   uint8_t* base = mem->TranslateVirtual<uint8_t*>(0u);
   uint8_t* own = SaveByte(5120u + LoadU32(base, kItemRanges + category * 4u) + sub_id);
+  if (category >= 6u && category <= 8u) {  // the level of souls, dark magic and spells is how many copies are owned
+    if (own) *own = static_cast<uint8_t>(static_cast<uint32_t>(level) << 4 | (*own & 0x0Fu));
+    return own != nullptr;
+  }
   uint8_t* xp = SaveByte(4120u + (2446u + static_cast<uint32_t>(char_id - 1) * 50u + sub_id) * 4u);
   if (!own || !xp) return false;
   *own = static_cast<uint8_t>((level > 0 ? 0x10u : 0u) | (*own & 0x0Fu));

@@ -1,5 +1,5 @@
 // Which vanilla weapon each custom +1/+2 weapon is made from. Pure data, no game memory.
-// Must match base_id in mod_workspace/patchers/gear.py CUSTOM_WEAPONS (verify_mod.py checks it).
+// Must match base_id in mod_workspace/patchers/gear.py CUSTOM_WEAPONS and LATE_WEAPONS (verify_mod.py checks it).
 // Offline test: tools/tests/custom_gear_core_test.cpp.
 #pragma once
 
@@ -32,10 +32,20 @@ constexpr uint32_t kBaseWeapon[] = {
 };
 constexpr uint32_t kWeaponCount = sizeof(kBaseWeapon) / sizeof(kBaseWeapon[0]);
 
+// After the ids kept for Sorin and the Yamato (240, which has its own attack code)
+constexpr uint32_t kFirstLateWeapon = 241;
+constexpr uint32_t kLateBaseWeapon[] = {
+    1,    // 241 Golden Axe +1
+    114,  // 242 Kris Naga +1
+    125,  // 243 Longinus +1
+};
+constexpr uint32_t kLateWeaponCount = sizeof(kLateBaseWeapon) / sizeof(kLateBaseWeapon[0]);
+
 constexpr uint32_t kBadelaire = 19;  // the game grows this one with play time, by its id
 
-// The vanilla weapon `id` is made from; any other weapon (vanilla, Sorin's swords) is its own base.
+// The vanilla weapon `id` is made from; any other weapon (vanilla, Sorin's swords, the Yamato) is its own base.
 constexpr uint32_t BaseOf(uint32_t id) {
+  if (id >= kFirstLateWeapon && id - kFirstLateWeapon < kLateWeaponCount) return kLateBaseWeapon[id - kFirstLateWeapon];
   return id >= kFirstWeapon && id - kFirstWeapon < kWeaponCount ? kBaseWeapon[id - kFirstWeapon] : id;
 }
 

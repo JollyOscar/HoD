@@ -3,7 +3,7 @@
 // The game grows a weapon from atk1 to atk2 with (sum of skill levels) / (9 * number of skills),
 // over a skill list at the end of the character's player_*.def: sub_8245D178(r3 character index,
 // r4 weapon id) -> f1 attack, with both numbers from sub_8245D320(index, u32* sum, u32* max). The
-// lists leave out five subweapons, four of Shanoa's glyphs and Maria's Xuan Wu. This adds their
+// lists leave out five subweapons, four of Shanoa's glyphs, Charlotte's three R. spells and Maria's Xuan Wu. This adds their
 // levels on top (mastery_growth_core.h), past atk2, so they raise the maximum. A skill the player
 // does not own has level 0. The whip's look (sub_8244D4E8) still follows the game's own list.
 // Each client works out its own player's attack; teammates get the finished value.
@@ -26,7 +26,7 @@ namespace {
 constexpr uint32_t kCharTable = 0x8291D968u;    // -> {?, begin, end} of 808-byte character records
 constexpr uint32_t kWeaponTable = 0x8291D970u;  // -> {?, base table, ?, DLC tables}
 constexpr uint32_t kWeaponRecordSize = 150u;
-constexpr uint32_t kUseLevelled = 2u;
+constexpr uint32_t kByCopies = 1u, kByUse = 2u;  // how the skills of a character's list level
 
 }  // namespace
 
@@ -74,7 +74,7 @@ REX_HOOK_RAW(sub_8245D178) {
   const uint32_t begin = REX_LOAD_U32(chars + 4u);
   if (index >= (REX_LOAD_U32(chars + 8u) - begin) / 808u) return;
   const uint32_t rec = begin + index * 808u;
-  if (REX_LOAD_U16(rec + 788u) != kUseLevelled) return;
+  if (const uint32_t how = REX_LOAD_U16(rec + 788u); how != kByCopies && how != kByUse) return;
   const uint32_t char_id = REX_LOAD_U32(rec);
   const Extra extra = ExtraFor(char_id);
   if (extra.count == 0u) return;

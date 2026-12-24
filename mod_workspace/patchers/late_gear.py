@@ -1,12 +1,14 @@
 #!/usr/bin/env python3
-"""Weapons added after Sorin's item ids were reserved (the Yamato).
+"""Gear added after Sorin's item ids were reserved: the Yamato, and the +1 versions of 3 and 4-star gear.
 
 Weapon ids are save data and the Fuma DLC weapon table has to stay contiguous. 165..239 are
 kept for Sorin's swords (patchers/sorin_gear.py), so these weapons start at 240. The ids he does not
 use (all of them while he is off) hold blank records: no name, no character can use them, in no chest
 and in no shop.
 
-"gfx" (the graphic byte that names a held weapon's sprite files, for each character in "char_mask") and
+Armor and accessories (LATE_GUARDS) likewise start after his 282..292, at 293, in the Ch11 DLC table.
+
+A weapon without "gfx" keeps the pictures, the icon and the characters of the weapon it is made from. "gfx" (the graphic byte that names a held weapon's sprite files, for each character in "char_mask") and
 "icon" (the number of its menu icon) belong to pictures the game does not have: the exe makes them from
 the player's own files as the game reads them (src/asset_patch.cpp, src/yamato_look_core.h). Nothing here reads or
 writes a picture file.
@@ -19,13 +21,17 @@ from pathlib import Path
 
 from .gear import (
     CUSTOM_WEAPONS,
+    DLC07_HASH,
     DLC16_HASH,
     LANGS,
+    LATE_GUARDS,
     LATE_WEAPONS,
+    _build_guard_record,
     _build_weapon_record,
+    _load_all_guard_records,
     _load_all_weapon_records,
 )
-from .sorin_gear import FIRST_WEAPON, GFX_OFF, SORIN_BIT, SORIN_ID, SORIN_WEAPONS
+from .sorin_gear import FIRST_WEAPON, GFX_OFF, SORIN_BIT, SORIN_GUARDS, SORIN_ID, SORIN_WEAPONS
 from txrc_tool import TxrcFile  # tools/ is on sys.path (patchers/gear.py adds it)
 
 ICON_OFF = 44            # u16 in the weapon record
@@ -43,8 +49,17 @@ def _blank_record(tx_idx: int) -> bytes:
     return bytes(rec)
 
 
+def _blank_guard(tx_idx: int) -> bytes:
+    rec = bytearray(78)
+    struct.pack_into(">II", rec, 0, tx_idx, tx_idx)
+    struct.pack_into(">hHH", rec, 8, 99, 0, 5)  # no chest pool, an accessory nobody can wear
+    return bytes(rec)
+
+
 def build_record(base_rec: bytes, spec: dict, tx_idx: int) -> bytes:
     rec = bytearray(_build_weapon_record(base_rec, spec, tx_idx))
+    if "gfx" not in spec:
+        return bytes(rec)
     struct.pack_into(">I", rec, 52, spec["char_mask"])
     for char in range(16):
         if spec["char_mask"] >> char & 1:
@@ -56,7 +71,7 @@ def build_record(base_rec: bytes, spec: dict, tx_idx: int) -> bytes:
 
 
 def apply(vb_root: Path, user_dlc: Path, cfg: dict) -> dict:
-    """Run after sorin_gear.apply_tables: appends to the weapon table and text it left."""
+    """Run after sorin_gear.apply_tables: appends to the tables and text it left."""
     if not enabled(cfg):
         return {"enabled": False}
     first = LATE_WEAPONS[0]["id"]
@@ -86,4 +101,34 @@ def apply(vb_root: Path, user_dlc: Path, cfg: dict) -> dict:
         buf += build_record(vanilla[spec["base_id"]], spec, count + blanks + n)
     struct.pack_into(">I", buf, 8, count + len(texts))
     table.write_bytes(buf)
-    return {"enabled": True, "weapons_added": len(LATE_WEAPONS), "blank_records": blanks}
+    return {"enabled": True, "weapons_added": len(LATE_WEAPONS), "blank_records": blanks,
+            "guards_added": len(LATE_GUARDS), "blank_guards": _apply_guards(vb_root, user_dlc)}
+
+
+def _apply_guards(vb_root: Path, user_dlc: Path) -> int:
+    first = LATE_GUARDS[0]["id"]
+    assert [g["id"] for g in LATE_GUARDS] == list(range(first, first + len(LATE_GUARDS)))
+    assert first == SORIN_GUARDS[-1]["id"] + 1
+    vanilla = _load_all_guard_records(vb_root)
+    pkg = user_dlc / DLC07_HASH / "data"
+    table = pkg / "item" / "guardset_dlc07.dat"
+    buf = bytearray(table.read_bytes())
+    _magic, _ver, count, start, _res = struct.unpack(">4s4I", buf[:20])
+    blanks = first - (start + count)
+    assert blanks in (0, len(SORIN_GUARDS)), f"{table.name} ends at id {start + count - 1}"
+
+    texts = [(" ", " ")] * blanks + [(g["name"], g["desc"]) for g in LATE_GUARDS]
+    for lang in LANGS:
+        path = pkg / "text" / f"textres07_{lang}.txrc"
+        tx = TxrcFile.load(path)
+        idx = [tx.append_pair(2, 3, name, desc) for name, desc in texts]
+        assert idx == list(range(count, count + len(texts))), f"{path.name}: text index {idx}"
+        tx.save(path)
+
+    for n in range(blanks):
+        buf += _blank_guard(count + n)
+    for n, spec in enumerate(LATE_GUARDS):
+        buf += _build_guard_record(vanilla[spec["base_id"]], spec, count + blanks + n)
+    struct.pack_into(">I", buf, 8, count + len(texts))
+    table.write_bytes(buf)
+    return blanks

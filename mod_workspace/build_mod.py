@@ -54,8 +54,8 @@ from patchers.charlotte import apply_charlotte_buffs
 from patchers.difficulty import DIFFICULTY_PRESETS, patch_stage_difficulty
 from patchers.drops import STAGE_CHAPTER, keep_vanilla_floors, patch_enemy_params, patch_stage_drops
 from patchers.randomizer import write_class_table
-from patchers.gear import ALL_WEAPONS, CUSTOM_GUARDS, DLC04_HASH, apply_custom_gear_tables, wire_custom_gear_drops
-from patchers import custom_skills, late_gear, sorin, sorin_gear
+from patchers.gear import ALL_GUARDS, ALL_WEAPONS, DLC04_HASH, apply_custom_gear_tables, wire_custom_gear_drops
+from patchers import late_gear, sorin, sorin_gear
 from patchers.ssd_editor import SsdFile
 import hod_paths
 from chest_model import ItemModel
@@ -178,11 +178,8 @@ def build_mod(cfg: dict) -> dict:
     #     and his roster record, sprites and menu pictures (generated from this install's own files)
     report["sorin_character"] = sorin.apply(VANILLA_BASE, GAME_BASE, cfg)
 
-    # 1e. Weapons after Sorin's reserved ids (Yamato)
+    # 1e. Gear after Sorin's reserved ids (Yamato, the +1 of 3 and 4-star gear)
     report["late_gear"] = late_gear.apply(VANILLA_ROOT, USER_DLC, cfg)
-
-    # 1f. +1 / +2 subweapons and spells for Fuma, Charlotte and Yoko
-    report["custom_skills"] = custom_skills.apply(VANILLA_ROOT, GAME_BASE, USER_DLC, cfg)
 
     # Chest pools as the game builds them from the item tables just written (custom gear
     # included): Hard+ / Legend additions may cost each character's random pool at most
@@ -267,7 +264,6 @@ def build_mod(cfg: dict) -> dict:
                                                                   item_model, max_pool_loss)}
                 # After every shared budget: only Sorin can roll these entries.
                 sorin_added = sorin_gear.wire_drops(ssd, stem, cfg, tier_level)
-                skills_added = custom_skills.wire_drops(ssd, stem, cfg, tier_level)
                 diff_res = patch_stage_difficulty(ssd, stem, preset_name, cfg)
 
                 out_bytes = ssd.to_bytes()
@@ -275,7 +271,7 @@ def build_mod(cfg: dict) -> dict:
                 bc = verify_ssd.boss_chest(stem)
                 assert bc is not None, f"Missing boss chest on {out_name}"
                 boss_sum = sum(d.weight for d in bc.get_chest_drops()
-                               if (d.item_type, d.item_id) not in sorin_gear.item_keys() | custom_skills.item_keys())
+                               if (d.item_type, d.item_id) not in sorin_gear.item_keys())
                 assert boss_sum <= 950, f"Boss chest weight overflow on {out_name}: {boss_sum}"
 
                 out_dst.parent.mkdir(parents=True, exist_ok=True)
@@ -288,7 +284,6 @@ def build_mod(cfg: dict) -> dict:
                     "drops": drop_res,
                     "custom_gear_entries_added": gear_added,
                     "sorin_entries_added": sorin_added,
-                    "custom_skill_entries_added": skills_added,
                     "boss_drop_count": len(bc.get_chest_drops()),
                     "boss_weight_sum": boss_sum,
                     "difficulty": diff_res,
@@ -360,7 +355,6 @@ def build_mod(cfg: dict) -> dict:
         f"Built unified 4-tier expansion mod v{report['mod_version']}: "
         f"+{report['custom_gear'].get('weapons_added', 0)} weapons, "
         f"+{report['custom_gear'].get('guards_added', 0)} armor/accessories, "
-        f"+{sum(report['custom_skills'].get('added', {}).values())} subweapons/spells, "
         f"Charlotte book + {report['charlotte_buffs'].get('spells_patched', 0)} spells checked vanilla, "
         + (
             f"All-Char TLC ({ct.get('fixed_weapons_patched', 0)} weapons/shield, "
@@ -729,13 +723,13 @@ def _render_p2p_guide(pack_hash_short: str, report: dict) -> str:
     )
     grd_lines = "\n".join(
         f"| `{g['id']}` | **{g['name']}** | `{tier_display[g.get('min_tier', 0)]}` | {fmt_drops(g)} |"
-        for g in CUSTOM_GUARDS
+        for g in ALL_GUARDS
     )
 
-    t0_cnt = sum(1 for x in ALL_WEAPONS + CUSTOM_GUARDS if x.get("min_tier", 0) == 0)
-    t1_cnt = sum(1 for x in ALL_WEAPONS + CUSTOM_GUARDS if x.get("min_tier", 0) == 1)
+    t0_cnt = sum(1 for x in ALL_WEAPONS + ALL_GUARDS if x.get("min_tier", 0) == 0)
+    t1_cnt = sum(1 for x in ALL_WEAPONS + ALL_GUARDS if x.get("min_tier", 0) == 1)
     t2_wep_cnt = sum(1 for x in ALL_WEAPONS if x.get("min_tier", 0) == 2)
-    t2_grd_cnt = sum(1 for x in CUSTOM_GUARDS if x.get("min_tier", 0) == 2)
+    t2_grd_cnt = sum(1 for x in ALL_GUARDS if x.get("min_tier", 0) == 2)
 
     sorin_section = ""
     if report.get("sorin", {}).get("enabled"):
@@ -869,7 +863,7 @@ netplay_port = 47658
 |---:|---|---|---:|---|
 {wep_lines}
 
-### Armor, Boots, Cloaks & Accessories (`IDs 250–{249 + len(CUSTOM_GUARDS)}`)
+### Armor, Boots, Cloaks & Accessories (`IDs 250–{ALL_GUARDS[-1]['id']}`)
 | ID | Name | Minimum Tier | Drop Location |
 |---:|---|---|---|
 {grd_lines}
