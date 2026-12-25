@@ -89,7 +89,10 @@ class GateTable {
   size_t Used() const { return used_; }
 
  private:
-  static size_t Hash(uint32_t v) { return static_cast<size_t>((v >> 4) * 2654435761u); }
+  // Fibonacci hashing: the product's high bits depend on every bit of the address (its low bits,
+  // which "% N" would keep, only on the address's own low bits, so objects 0x100 apart would share a
+  // handful of slots).
+  static size_t Hash(uint32_t v) { return static_cast<size_t>((uint64_t{v} * 0x9E3779B97F4A7C15ull) >> 32); }
   uint32_t keys_[N] = {};
   Gate gates_[N] = {};
   Gate spare_;

@@ -119,6 +119,14 @@ int main() {
   {
     Gate g;
     CHECK(g.Take(0.0) == 1 && g.Take(-0.01) == 1 && g.residual == 0.0);
+    CHECK(g.Take(std::nan("")) == 1 && g.residual == 0.0);  // a NaN dt counts as not known too
+  }
+  // A frame of any length (a stall, an infinite dt) moves a counter by at most cap and leaves less than
+  // a frame behind.
+  {
+    Gate g;
+    CHECK(g.Take(1e300, 4) == 4 && g.residual < 1.0 - kEarly);
+    CHECK(g.Take(HUGE_VAL) == 1 && g.residual < 1.0 - kEarly);
   }
 
   // One gate per object: two shots at 144 FPS keep their own count.
