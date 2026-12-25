@@ -458,7 +458,7 @@ python mod_workspace\tools\bot_test.py run stage_flow --room b   # parallel room
 - Backlog ideas not yet built (from the v3 ballot): party DPS meter, shared heals + friendly fire, solo dual crushes,
   turbo/challenge mutators, Ch7 trap-switch helper. A JP voices toggle that stays is in PR #148 (`voice_language`).
 - Engine known issues (`mod_workspace/recomp_build/pkg/src/README.md`, "Known issues"): text input in system dialogs needs a
-  keyboard; non-16:9 aspect ratios are experimental; above 60 FPS some enemies still act too fast (Ectoplasm, Frozen Shade projectiles; fix in progress, PR #151).
+  keyboard (on-screen keyboard in PR #156); non-16:9 aspect ratios are experimental (PR #155); above 60 FPS some enemies still act too fast (Ectoplasm, Frozen Shade projectiles; fix in progress, PR #151).
 - Out of scope (engine walls): split-screen. New characters are possible (Sorin). New castle maps are possible, not built:
   `docs/research/new_maps.md`.
 
