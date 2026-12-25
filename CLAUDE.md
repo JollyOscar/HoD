@@ -253,7 +253,7 @@ PowerShell session. First full build (extract, codegen, compile; 10-30 min, ~10 
   (free if vanilla Hard has that item nowhere). `verify_mod` checks it (`misplaced_five_stars` in `tools/chest_model.py`). Lists: `drops.py` extras, `"drops"` in `gear.py`.
 - `patchers/late_gear.py` (tables and text) — weapons after the ids kept for Sorin (165..239), from 240 (`YAMATO_ID` = `src/yamato_id.h`; attack packets hold the id in one byte, so 255 is the last; the Yamato: Muramasa +2 x1.1, Soma/Alucard only;
   specs in `gear.py` `LATE_WEAPONS`). Ids Sorin doesn't use are blank records so ids never move. It reads and writes no picture files.
-  241..248 (Golden Axe to Moon Rod +1) keep the pictures of their base weapon and attack as it (`kLateBaseWeapon`). Armour after Sorin's 282..292: `LATE_GUARDS`, 293..322, all +1
+  241..248 (Golden Axe to Moon Rod +1) keep the pictures of their base weapon and attack as it (`kLateBaseWeapon`). Armour after Sorin's 282..292: `LATE_GUARDS`, 293..324, all +1
   of 3 and 4-star pieces; `"res_scale"` multiplies the base item's resistances. `"chest_pool"` in a spec limits its drops to the chests that have the base item. New gear goes at the end of these two lists.
 - `yamato_look_core.h` — the Yamato's pictures, made by `asset_patch.cpp` from the player's own files as the game reads them. Its record has a graphic byte of its own (0xC0): opens of
   `opd/weapon/wp/?_wpc0.*` / `ar/?_arswc0.*`, which don't exist, go to the Muramasa's files and are recoloured in the buffer. The game keeps files by the name it asked for,

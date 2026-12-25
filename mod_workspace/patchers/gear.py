@@ -652,6 +652,18 @@ LATE_GUARDS: List[dict] = [
         "stats": {"con": 8, "mnd": 8, "hp": 35, "mp": 15, "def": 11},
         "origin_tag": 405, "drops": [("stage00_07_set_hard", "green", 15)],
     },
+    {
+        "id": 323, "base_id": 40, "min_tier": 1, "name": "Midnight Tiara +1",
+        "desc": "Black tiara whose jewels hold\nthe calm of midnight.",
+        "stats": {"int": 11, "mnd": 18, "hp": 25, "mp": 25, "def": 15},
+        "origin_tag": 408, "drops": [("stage00_03_set_hard", "green", 15)],
+    },
+    {
+        "id": 324, "base_id": 118, "min_tier": 1, "name": "Tough Ring +1",
+        "desc": "Ring of a fighter who shrugs off\neven the heaviest blows.",
+        "effect_val": 50, "stats": {"con": 10, "hp": 30, "def": 6},  # effect 23: shorter stun after a hit
+        "origin_tag": 401, "drops": [("stage00_00_set_hard", "boss", 34)],
+    },
 ]
 # Every stat these leave out is zero, also where the vanilla piece has one.
 for _g in LATE_GUARDS:
