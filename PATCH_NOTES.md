@@ -1,11 +1,19 @@
 # Patch Notes: Castlevania HoD Expansion Mod
 
-Latest: **v3.2.10**. Newest release first. Every note is the text published with that release on GitHub.
+Latest: **v3.2.11**. Newest release first. Every note is the text published with that release on GitHub.
 
 **Updating:** open `launch_modded.bat` as usual; it updates before the game starts. Everyone in a co-op room needs
 the same version: different versions can't join each other.
 
 New install: download [HoD_ModPack.zip](https://github.com/JollyOscar/HoD/releases/latest/download/HoD_ModPack.zip), extract it and run `install_mod.bat`.
+
+## v3.2.11 (2026-12-25)
+
+- **Fix:** The rings on the ground of six auras (Clockwork, Sun halo, Soul wisps, Blood moon, Lost skulls and Storm cloud) go behind your character's legs instead of across them.
+- **Fix:** Sorin: the red slashes that Muramasa, Muramasa +1 and other swords of that kind throw no longer cover him and his own sword when he attacks. They still hit as before. Everyone else still sees theirs.
+- **Fix:** Sorin: the cursor no longer stops on an empty row under RB on the Offensive Gear page.
+
+Sync hash `F3897A9A3D9A` · [Release page](https://github.com/JollyOscar/HoD/releases/tag/v3.2.11)
 
 ## v3.2.10 (2026-12-25)
 
