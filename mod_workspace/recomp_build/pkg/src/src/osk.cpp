@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <cstdint>
 #include <string>
+#include <string_view>
 
 #include <imgui.h>
 #include <imgui_internal.h>
@@ -103,18 +104,18 @@ const char* ActionLabel(core::Key key, core::ShiftMode shift) {
   }
 }
 
-// The box's text with a bar at the cursor; stars for a password box. Cut from the left to fit.
+// The box's text with a bar at the cursor; stars for a password box. Cut from the left to fit
+// (from the right once the bar is at the left edge, so the cursor stays in view).
 std::string Preview(const ImGuiInputTextState* state, float max_width, float font_size) {
   if (!state || state->TextA.Size == 0) return "|";
   const int len = std::clamp(state->TextLen, 0, state->TextA.Size);
-  std::string text(state->TextA.Data, static_cast<size_t>(len));
-  if (state->Flags & ImGuiInputTextFlags_Password) text.assign(text.size(), '*');
-  const int cursor = std::clamp(state->GetCursorPos(), 0, static_cast<int>(text.size()));
-  text.insert(static_cast<size_t>(cursor), 1, '|');
+  std::string text = core::PreviewText(std::string_view(state->TextA.Data, static_cast<size_t>(len)),
+                                       state->GetCursorPos(), (state->Flags & ImGuiInputTextFlags_Password) != 0);
   ImFont* font = ImGui::GetFont();
-  while (text.size() > 1 && font->CalcTextSizeA(font_size, FLT_MAX, 0.0f, text.c_str()).x > max_width) {
-    text.erase(0, 1);
-  }
+  auto too_wide = [&] { return font->CalcTextSizeA(font_size, FLT_MAX, 0.0f, text.c_str()).x > max_width; };
+  // Keep the end of the text in view, but never cut the cursor bar: past it, cut on the right.
+  while (text.size() > 1 && text[0] != '|' && too_wide()) core::DropFirstChar(text);
+  while (text.size() > 1 && too_wide()) core::DropLastChar(text);
   return text;
 }
 
@@ -199,7 +200,7 @@ void DrawHint(ImGuiIO& io) {
 
 }  // namespace
 
-// For mod_workspace/tools/tests/osk_imgui_harness.cpp (declared there, not in osk.h).
+// For mod_workspace/tools/imgui_checks/osk_harness.cpp (declared there, not in osk.h).
 const osk::core::Keyboard& OskKeyboardForTest() { return g_session.keyboard(); }
 
 bool OnScreenKeyboardEnabled() { return REXCVAR_GET(onscreen_keyboard); }

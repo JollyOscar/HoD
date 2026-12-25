@@ -324,6 +324,33 @@ int main() {
     CHECK(r.opened && r.keyboard && r.count == 0);
   }
 
+  // 11) The preview of the box (UTF-8 text, cursor as a byte offset): the bar never lands inside
+  //     a character, a password box shows one star per character, and cutting to fit drops
+  //     whole characters ("\xC3\xA9" is e acute, two bytes).
+  {
+    const std::string jose = "Jos\xC3\xA9";
+    CHECK(PreviewText(jose, 5, false) == "Jos\xC3\xA9|");
+    CHECK(PreviewText(jose, 3, false) == "Jos|\xC3\xA9");
+    CHECK(PreviewText(jose, 4, false) == "Jos|\xC3\xA9");  // inside the e acute: before it
+    CHECK(PreviewText(jose, 99, false) == "Jos\xC3\xA9|");
+    CHECK(PreviewText(jose, -1, false) == "|Jos\xC3\xA9");
+    CHECK(PreviewText(jose, 5, true) == "****|");
+    CHECK(PreviewText(jose, 3, true) == "***|*");
+    CHECK(PreviewText("", 0, false) == "|" && PreviewText("", 0, true) == "|");
+    std::string s = "\xC3\xA9t\xC3\xA9|";
+    DropFirstChar(s);
+    CHECK(s == "t\xC3\xA9|");
+    s = "|\xE2\x82\xAC\xC3\xA9";  // euro sign (3 bytes), e acute
+    DropLastChar(s);
+    CHECK(s == "|\xE2\x82\xAC");
+    DropLastChar(s);
+    CHECK(s == "|");
+    std::string empty;
+    DropFirstChar(empty);
+    DropLastChar(empty);
+    CHECK(empty.empty());
+  }
+
   if (g_fail) return 1;
   std::printf("osk_core: all checks passed\n");
   return 0;
