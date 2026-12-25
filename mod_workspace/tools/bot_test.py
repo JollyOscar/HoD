@@ -1937,7 +1937,7 @@ def rush_landing_result(name: str, seg: str, chapter: int) -> tuple[bool, str]:
     if (tx, ty) != want:
         return (False, f"{name}: Ch{chapter} ({label}): warped to ({tx},{ty}), but the table's arena spot is {want}")
     px, py = (int(v) for v in pos[-1])
-    ok = abs(px - tx) <= 24 and ty - 8 <= py <= ty + 160
+    ok = settled_on_spot(px, py, tx, ty)
     return (ok, f"{name}: Ch{chapter} ({label}): landed at ({px},{py}), arena spot ({tx},{ty}), "
                 f"dx {px - tx:+d} dy {py - ty:+d}")
 
@@ -2719,6 +2719,12 @@ WARP_CHECK = re.compile(r"\[extras\] Warp check (.+?): player at \((-?\d+), (-?\
 SETTLED_POS = re.compile(r"\[test\] state: .* pos=\((-?\d+),(-?\d+)\)")
 
 
+def settled_on_spot(px: int, py: int, tx: int, ty: int) -> bool:
+    """A warp to (tx, ty) settled at (px, py): within 24 px of its x (not shoved sideways by the game)
+    and on a floor at or below its y (not floating, not fallen far)."""
+    return abs(px - tx) <= 24 and ty - 8 <= py <= ty + 160
+
+
 def warp_spots_check(logs: dict[str, str], args: argparse.Namespace) -> list[tuple[bool, str]]:
     """Each warp must settle within 24 px of the spot's x (not shoved sideways by the game) and on
     a floor at or below the spot's y (not floating, not fallen far)."""
@@ -2751,7 +2757,7 @@ def warp_spots_check(logs: dict[str, str], args: argparse.Namespace) -> list[tup
                     continue
                 px, py = (int(v) for v in pos[-1])
                 tries = len([c for c in checks if c[0] == label])
-                ok = abs(px - tx) <= 24 and ty - 8 <= py <= ty + 160
+                ok = settled_on_spot(px, py, tx, ty)
                 results.append((ok, f"{name}: Ch{ch} {side} ({label}): settled at ({px},{py}), spot ({tx},{ty}), "
                                     f"dx {px - tx:+d} dy {py - ty:+d}, {tries} warp check(s)"
                                     f"{'' if tries == 1 else ' (re-warped)'}"))
