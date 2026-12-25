@@ -3,9 +3,10 @@
 file list, manifest and Sync Hash, its stable-install guard, and hod_paths.py. Runs on a made-up
 install in a temp folder: no game files, nothing outside the temp folder is read or written.
     python mod_workspace/tools/tests/release_pack_test.py"""
+import contextlib
 import hashlib
+import io
 import os
-import subprocess
 import sys
 import tempfile
 from pathlib import Path
@@ -61,19 +62,41 @@ finally:
 
 # ================================================================ build_mod.py guards (exit before touching anything)
 
-def run_build(*args: str) -> subprocess.CompletedProcess:
-    env = {k: v for k, v in os.environ.items() if k != "HOD_TARGET"}
-    return subprocess.run([sys.executable, str(REPO / "mod_workspace" / "build_mod.py"), *args],
-                          capture_output=True, text=True, env=env, timeout=120)
+class GotPastGuards(Exception):
+    """build_mod.main() reached bind_target(): with a broken guard it would now write a real install."""
 
 
-r = run_build("--target", "stable", "--build")
-check(r.returncode != 0 and "Refusing to write the stable install" in r.stdout + r.stderr,
+def run_build(*args: str) -> tuple[int, str]:
+    """build_mod.main() with these arguments, in this process. bind_target() is swapped for a stop, so a
+    guard that stops working fails this test instead of building into the stable install on the PC it runs on."""
+    out = io.StringIO()
+    keep_argv, keep_bind = sys.argv, B.bind_target
+
+    def stop(name: str) -> None:
+        raise GotPastGuards(name)
+
+    sys.argv, B.bind_target = ["build_mod.py", *args], stop
+    try:
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(out):
+            B.main()
+        return 0, out.getvalue()
+    except SystemExit as e:
+        return (e.code if isinstance(e.code, int) else 1), out.getvalue() + ("" if isinstance(e.code, int) or e.code is None else str(e.code))
+    except GotPastGuards as e:
+        return 99, out.getvalue() + f"got past the guards (target {e})"
+    finally:
+        sys.argv, B.bind_target = keep_argv, keep_bind
+
+
+code, text = run_build("--target", "stable", "--build")
+check(code != 0 and "Refusing to write the stable install" in text,
       "build_mod.py refuses stable without --allow-stable")
-r = run_build("--package")
-check(r.returncode != 0 and "only packages the stable install" in r.stdout + r.stderr, "build_mod.py --package refuses the sandbox")
-r = run_build()
-check(r.returncode == 0 and "usage" in r.stdout.lower(), "build_mod.py with no action only prints help")
+code, text = run_build("--package")
+check(code != 0 and "only packages the stable install" in text, "build_mod.py --package refuses the sandbox")
+code, text = run_build()
+check(code == 0 and "usage" in text.lower(), "build_mod.py with no action only prints help")
+code, text = run_build("--target", "stable", "--allow-stable", "--build")
+check(code == 99, "the stop in this test works: with --allow-stable main() goes on to bind_target")
 
 # ================================================================ file list, manifest, Sync Hash
 
