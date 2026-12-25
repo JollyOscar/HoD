@@ -785,7 +785,7 @@ Open **F6 → Expansion** anytime (or press **F8** to toggle the HUD badge) to c
   - **Co-op Boss Chest Sync (`Off / Classic 500ms [Default] / Generous 1000ms`):** Same rule for the boss (gold) chest: the whole party gets one drop per player who opened it in time.
   - **High-FPS Tech Consistency (`Off / Classic 60 FPS Feel [Default] / 30 FPS Glitch Feel`):** Keeps BDC, Ledge Cancels, Landing Cancels, Corner Boosts, Acceleration Glitch, and Jump Apex height consistent at 90/120/144/240+ FPS.
   - **Smart `F7` 30-FPS Glitch Toggle:** Toggles 30 FPS for console frame-drop skips and remembers/restores your previous FPS limit (`90/120/144/Unlocked/60`) when pressed again.
-- **Character stats are vanilla:** every character's weapons, spells, subweapons, glyphs, souls, martial arts, HP, MP and DEF are the original game's. The only character changes are the dive kicks and the faster mastery XP above. The optional host extra Bonus MP Recovery is off by default.
+- **Character stats are vanilla:** every character's weapons, spells, subweapons, glyphs, souls, martial arts, HP, MP and DEF are the original game's. The only character changes are the dive kicks, the faster mastery XP above and the blue card rewards (see Extras). The optional host extra Bonus MP Recovery is off by default.
 - **Free Play Toggle:** Check **"Free Play (Unlock Hard Mode, All Chapters & All Tiers)"** to unlock Hard Mode + Chapters 1–11 immediately without modifying your save.
 
 
@@ -804,8 +804,13 @@ Open **F6 → Expansion** anytime (or press **F8** to toggle the HUD badge) to c
 
 ### Extras (**F6 → Loot / Character / Boss Rush / Jukebox**)
 - **Loot feed + Loot History:** everyone's pickups pop up on screen; F6 → Loot keeps the whole session's list, and the lobby shows a Party Loot panel.
-- **Loadout presets and Color Palettes** per character (palettes sync to the party).
-- **Boss Rush / boss warp** and **Jukebox** (custom music, synced to the party).
+- **Loadout presets and Color Palettes** per character (palettes sync to the party). Saved loadouts can also be put on at a grimoire in the middle of a stage: press `X` on its first page, pick one and press `A`.
+- **Boss Rush / boss warp** and **Jukebox** (custom music, synced to the party). In Boss Rush and Endless the host (or a solo player) can tick **F6 → Boss Rush → Skip the lobby between bosses** (off by default): after each boss's Results screen the party goes straight into the next stage. If a skip can't happen, everyone passes through the lobby as before.
+- **Blue enemy cards give rewards:** the more blue cards you own (all characters together), the more steps you unlock: more max HP, more skill experience, better soul, spell and glyph chances, less damage taken and more damage dealt against regular enemies. Every step stays active. The empty page of the Monster Compendium lists the steps and your count.
+- **Voice language stays:** hold `RT` while you confirm your character to change it, or use **F6 → HUD → Voice language**. Online, everyone is heard in the language they picked.
+- **Achievements** (main menu or F6): with Sorin installed, he has three of his own under **SORIN VALCREST**.
+- **Sorin's Moves** (**F6 → Character**, only where Sorin is installed): every input of his with its cost, his focus rules, and what each sword changes about his draw.
+- **Typing with a controller:** move to a text box (player name, room code, palette and preset names, searches...) and press `Y`; an on-screen keyboard opens. D-pad picks a key, `A` types it, `X` deletes, `Y` adds a space, `Start` is Done, `B` closes it and keeps the text. Turn it off in **F6 → Controls → Controller**.
 
 ---
 
