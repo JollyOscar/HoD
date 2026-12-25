@@ -160,7 +160,6 @@ constexpr std::array<uint32_t, 17> kFallbackBounds = {
 };
 
 constexpr int kCharCount = 12;  // 12 = the mod's own character (sorin_slot.cpp)
-constexpr int kSorinCharId = 12;
 constexpr const char* kCharNames[kCharCount + 1] = {
     "Unknown",
     "Soma Cruz",        // 1
@@ -1591,7 +1590,8 @@ void EnsureOrigColLoadedLocked(ExtrasState& s, int char_id) {
       "", "f_soma00.csr", "T_ARU_02.CSR", "f_tpm00.csr", "f_juli00.csr", "s0_ri_00.csr",
       "f_rplay00.csr", "f_tpf00.csr", "f_yoko00.csr", "F_2P_1.CSR", "f_simon00.csr", "f_fuma00.csr",
       "f_sorin00.csr"};
-  LoadSpritePreview(s.sprites[char_id], p.parent_path(), kPreviewSheets[char_id], char_id == kSorinCharId);
+  LoadSpritePreview(s.sprites[char_id], p.parent_path(), kPreviewSheets[char_id],
+                    char_id == kCharCount);  // the last one is Sorin
 }
 
 // The character's standing sprite as a palette shows it: a skin or hair split also retouches the sheet.
