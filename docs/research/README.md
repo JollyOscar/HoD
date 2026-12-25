@@ -14,6 +14,7 @@ something again, and add your own when you finish it.** Every report is a snapsh
 | Gear and difficulty scaling in other games, and what HoD players say | [gear_scaling_in_other_games.md](gear_scaling_in_other_games.md) | 2026-12-23 | Kill-time targets, defense formulas, bad-luck protection |
 | Adding new castle maps | [new_maps.md](new_maps.md) | 2026-12-25 | It is possible: how chapters load, the existing level editor, what our mod must change, order of work |
 | HoD Tools, the existing level editor and mod loader | [hod_tools.md](hod_tools.md) | 2026-12-25 | Features, what it touches when run, which map features need its extra DLL, common mistakes |
+| Boss Rush and Endless going straight to the next stage, without the lobby | [lobby_skip.md](lobby_skip.md) | 2026-12-25 | Today's clear-to-next-stage path, what a skip must do per player, questions for the game code, co-op risks, plan |
 | Skill levels, item caps, soul odds, dual crush selection | [engine_notes.md](engine_notes.md) | 2026-12-20 to 12-23 | Function addresses and formulas read from the recompiled code |
 
 Older references: [../HOD_MECHANICS_AND_TECH.md](../HOD_MECHANICS_AND_TECH.md) (mechanics, movement tech, luck) and [../../MODDING_CONTEXT.md](../../MODDING_CONTEXT.md) (file formats).

@@ -789,6 +789,9 @@ struct BossRushState {
   int tier_mode = 2;  // 0=Normal, 1=Hard, 2=Hard+, 3=Legend
   bool auto_warp = true;
   bool auto_advance = true;
+  // Auto-advance goes from Results straight to the next stage, the party too (stage_flow lobby skip). Saved; read
+  // only by the host / solo player. Off by default while the skip is new.
+  bool skip_lobby = false;
   bool warp_into_arena = true;  // false = stop outside the boss door
   int deaths = 0;
   Clock::time_point run_start{};
@@ -1815,6 +1818,7 @@ void SaveExtrasConfigLocked(const ExtrasState& s) {
   out << "palettes_sync_enabled = " << (s.palettes_sync_enabled ? "true" : "false") << "\n";
   out << "rush_auto_warp = " << (s.rush.auto_warp ? "true" : "false") << "\n";
   out << "rush_auto_advance = " << (s.rush.auto_advance ? "true" : "false") << "\n";
+  out << "rush_skip_lobby = " << (s.rush.skip_lobby ? "true" : "false") << "\n";
   out << "boss_hp_bar = " << (harmony::boss_hud::Enabled() ? "true" : "false") << "\n";
   out << "boss_hp_numbers = " << (harmony::boss_hud::ShowNumbers() ? "true" : "false") << "\n";
   out << "mvp_card = " << (harmony::damage_meter::CardEnabled() ? "true" : "false") << "\n";
@@ -1906,6 +1910,7 @@ void LoadExtrasConfigLocked(ExtrasState& s) {
     if (auto v = tbl["palettes_sync_enabled"].value<bool>()) s.palettes_sync_enabled = *v;
     if (auto v = tbl["rush_auto_warp"].value<bool>()) s.rush.auto_warp = *v;
     if (auto v = tbl["rush_auto_advance"].value<bool>()) s.rush.auto_advance = *v;
+    if (auto v = tbl["rush_skip_lobby"].value<bool>()) s.rush.skip_lobby = *v;
     if (auto v = tbl["rush_warp_into_arena"].value<bool>()) s.rush.warp_into_arena = *v;
     if (auto v = tbl["rush_endless"].value<bool>()) s.rush.endless = *v;
     if (auto v = tbl["rush_tier_mode"].value<int64_t>()) {
@@ -4276,6 +4281,7 @@ void OnMainLoopTick(PPCContext& ctx, uint8_t* base) {
   int advance_ch = 0;
   bool advance_hard = false;
   int advance_tier = -1;  // Endless: the tier (loot) the next wave launches on
+  bool advance_skip_lobby = false;
   int restore_tier = -1;  // an Endless run just ended here: Expansion tier back to its pre-run value
   // The loaded stage, for Endless scaling (read outside our lock: mod_tiers/stage_flow locks).
   const bool stage_loaded = harmony::stage_flow::IsInStage();
@@ -4389,6 +4395,7 @@ void OnMainLoopTick(PPCContext& ctx, uint8_t* base) {
       E().rush.pending_auto_advance = false;
       advance_ch = E().rush.current_ch;
       advance_hard = (E().rush.tier_mode > 0);
+      advance_skip_lobby = E().rush.skip_lobby;
       if (E().rush.endless) advance_tier = E().rush.tier_mode;
     }
   }
@@ -4430,7 +4437,7 @@ void OnMainLoopTick(PPCContext& ctx, uint8_t* base) {
         BroadcastBossRushStateLocked(E());
       }
     }
-    harmony::stage_flow::RequestAdvanceToChapter(advance_ch, advance_hard);
+    harmony::stage_flow::RequestAdvanceToChapter(advance_ch, advance_hard, advance_skip_lobby);
   }
   harmony::endless::Tick();
   harmony::cards::OnMainLoopTick();
@@ -6522,6 +6529,16 @@ void BossRushTab::Draw() {
         if (ImGui::Checkbox("Auto-Warp to the Boss on Stage Start", &r.auto_warp)) dirty = true;
         ImGui::SameLine();
         if (ImGui::Checkbox("Auto-Advance on Boss Clear", &r.auto_advance)) dirty = true;
+        if (harmony::stage_flow::LobbySkipBuilt()) {
+          // Shown once the start step exists for at least one kind of player (stage_flow.cpp, kStartStepBuilt).
+          if (ImGui::Checkbox("Skip the lobby between bosses", &r.skip_lobby)) dirty = true;
+          if (ImGui::IsItemHovered()) {
+            ImGui::SetTooltip(
+                "After a boss clear the Results screen still saves your loot, then everyone goes straight\n"
+                "into the next stage instead of through the lobby. Guests follow the host. If the skip\n"
+                "can't happen, the party goes through the lobby as before.");
+          }
+        }
         if (ImGui::Checkbox("Endless mode: random bosses, each one stronger, from the Difficulty above to Legend",
                             &r.endless)) {
           dirty = true;
