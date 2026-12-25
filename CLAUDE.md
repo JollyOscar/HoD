@@ -327,6 +327,10 @@ Every session, both sides. Think first, test once, stop.
 1. **Ask what could break, then plan.** `python mod_workspace\tools\test_plan.py` reads your diff and prints the cheapest checks that
    prove it (`--run-offline` runs the offline ones; works in the cloud too). It can say "nothing to test": believe it. A file under
    THINK has no rule: decide, then add one. Say in the PR what each run is meant to prove.
+   GitHub runs every offline test on each pull request (`.github/workflows/offline-tests.yml`, the same as
+   `python mod_workspace/tools/ci_offline.py` locally) and puts the test plan on the run's summary page. A new
+   `tools/tests/*test*.py` or `*test*.cpp` is picked up by its name; one that needs game files goes in `ci_offline.py`'s
+   `NEEDS_GAME_FILES` (compiled, not run). Green CI proves the offline part only: bots, builds and play stay on the PC.
 2. **Collect first.** Finish every change of the round, build once, then test all of them on that build. Never test a build you are about to change.
 3. **Share the run.** Solo scenarios at the same time in rooms of their own; scenarios with compatible settings in one session:
    `bot_test.py run party_scale,mvp_card,stage_flow` (boots, opens the room and passes the menus once).
