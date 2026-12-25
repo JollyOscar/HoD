@@ -1,8 +1,8 @@
 # HoD Tools: what it does, for map work
 
 - **Date:** 2026-12-25. **Version read:** 0.10.1-SUPERALPHA (tag commit `078d83a`), by diabloterrorgf, GPL version 3 or later.
-- **How sure:** read from its 65-page guide, its docs, change log and parts of its source. **Nothing was run by us**, and nothing was tried with our
-  exe. "Tried in game" below is the makers' own statement.
+- **How sure:** read from its 65-page guide, its docs, change log and parts of its source. We started only
+  the editor, once, and used its source to build one test map ([new_maps.md](new_maps.md), "First test map"). "Tried in game" below is the makers' own statement.
 - Companion to [new_maps.md](new_maps.md), which says why and how we would use it.
 - Get it: [releases](https://github.com/diabloterrorgf/Castlevania-Harmony-of-Despair-Tools/releases), file `HoD-Editor-0.10.1-SUPERALPHA.zip`
   (100 MB, SHA-256 `d0e470c9305538764a2e5048622c37b1f62ac3554adf8037f09530353205ddd1`). The guide PDF inside is the best manual.
@@ -99,7 +99,7 @@ could borrow the idea of the set code for its own "do we have the same map" chec
 
 The project file is plain JSON: size, tile layers, one collision and room layer, and lists of enemies and objects. `tools/make_test_level.py` (source
 download only) writes a small arena level from code, and `tools/hodlib/build_package.py` turns a project into an installed package. So a script,
-or a Claude session, can draft a layout that a person then opens and finishes in the editor. Not tried yet. These scripts are GPL: use them as tools,
+or a Claude session, can draft a layout that a person then opens and finishes in the editor. Our first test map was made this way. These scripts are GPL: use them as tools,
 don't copy them into our mod.
 
 ## Enemy Maker and game mods in short

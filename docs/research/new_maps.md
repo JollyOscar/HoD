@@ -6,7 +6,8 @@
   - **[checked]** = we ran an offline script on the game's files and compared the result.
   - **[others]** = reported by another project, not repeated by us.
   - **[guess]** = our estimate.
-- **Nothing here was run in the game by us.** The first step below is that test.
+  - **[played]** = a bot played it in our build.
+- **Step 1 of the plan is done, and it passed** (same day, see "First test map"). Everything else here was not run by us.
 
 ## Answer
 
@@ -115,6 +116,21 @@ map**: she is the least picky, and she comes with the base game, so no friend ne
 6. **Loot.** Chests use the game's own pools, so a map can give existing items at once. The loot tab, randomizer and drop checks
    need an entry for the new chapter.
 
+## First test map [played]
+
+A muted bot played one small map from chapter select to the results: solo, Normal, God Mode on, on a build based on v3.2.9 in its own sandbox copy.
+
+- **The map:** 128 x 72 cells, package 20, chapter 12. Three rooms cut from the pyramid stage (start, corridor with three enemies and a chest, boss
+  room), and Astarte. A script wrote the level project, and HoD Tools' own source code built the package. No extra DLL.
+- **Works:** listed as chapter 12 with its name and small map, loads, enemies present, Astarte wakes and dies, her chest opens, results screen, no crash.
+  Our exe kept the package, because `dlc_packages.txt` had a line for it (`HoDEditor_20`, a tab, `package20`).
+- **Wrong in our mod:** results card, run log and replay prompt say "Ch. 11 - Ryukotsuki", with 0 boss damage and no boss time.
+  `ReadCurrentChapter` in `stage_flow.cpp` accepts only 1 to 11, then falls back to the save's last chapter. So "play again" would probably start
+  Chapter 11 [read]. The boss HP bar and the bots' `launch` and boss HP cheats stop at 11 too.
+- **Not tested:** co-op, Hard, Hard+, Legend, a normal character without God Mode, and the editor's own Play button.
+- **HoD Tools in that copy:** the editor started and answered, and nothing changed in any other install. With the tools folder placed inside the copy's
+  `game` folder, they found that copy even without `paths.json`.
+
 ## Risks
 
 - **Mixing the two mods.** Their loader can add its own `dxgi.dll`, which changes the running game. It is written for the stock exe,
@@ -129,7 +145,7 @@ map**: she is the least picky, and she comes with the base game, so no friend ne
 
 | Step | Done when | Effort [guess] |
 | --- | --- | --- |
-| 1. Copy the sandbox and install the editor's example castle or a one-screen test map in it | Our exe lists and starts chapter 12, and opening the boss chest ends the stage | Half a day |
+| 1. **Done, passed.** Copy the sandbox and install the editor's example castle or a one-screen test map in it | Our exe lists and starts chapter 12, and opening the boss chest ends the stage | Half a day |
 | 2. Two bots in that map | Both load it, enemies and chests agree, and the stage ends for both | Half a day |
 | 3. Mod support: items 1 to 4 above, Normal and Hard only | A guest with a missing or different map gets a clear message, and nothing breaks in the F6 tabs | 2 to 4 days |
 | 4. First real map from existing tiles, one boss, base-game content only | It is fun in a co-op session | 1 to 3 weeks, mostly design |
@@ -140,8 +156,8 @@ map**: she is the least picky, and she comes with the base game, so no friend ne
 
 ## Not known yet
 
-- Whether an exported chapter runs in our exe. Everything read says it should.
-- How our mod's overlays, damage meter and Endless code behave in a chapter numbered 12 or higher.
+- How a `.hodchapter` installed by their Mod Loader runs in our exe. Our test map was built and installed by script.
+- How Endless, Hard+ and Legend behave in a chapter numbered 12 or higher.
 - Whether chapter numbers above 15 cause trouble with leaderboards.
 - How a custom map plays online over a real connection with our build.
 
