@@ -25,6 +25,7 @@
 #include <rex/system/kernel_state.h>
 
 #include "sorin_gear_core.h"
+#include "sorin_slot.h"
 
 extern "C" REX_FUNC(__imp__sub_823C98B0);
 extern "C" REX_FUNC(__imp__sub_8246C3E8);
@@ -68,6 +69,10 @@ bool HeldBySorin(PPCContext& ctx, uint8_t* base, uint32_t handle) {
   return id == kCharId;
 }
 }  // namespace
+
+bool harmony::sorin_slot::IsSorinHandle(PPCContext& ctx, uint8_t* base, uint32_t handle) {
+  return HeldBySorin(ctx, base, handle);
+}
 
 REX_HOOK_RAW(sub_8246C3E8) {
   const uint32_t weapon = ctx.r3.u32;
