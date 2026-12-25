@@ -65,6 +65,8 @@ a picture, get a map" converter is realistic if we ever want one for route C.
 - Two kinds of file, and the difference matters to us [read in its code]. The **level project** refers to the game's tiles by number.
   The **`.hodchapter`** holds the finished pictures, so for a remixed map it contains game art.
 
+All its features, what it writes when run, and common mistakes are in [hod_tools.md](hod_tools.md).
+
 It calls itself SUPERALPHA (latest listed version 0.10.1, 2026-12-14) and changes quickly, so pin one version.
 
 **Limits it reports:**
