@@ -456,9 +456,9 @@ python mod_workspace\tools\bot_test.py run stage_flow --room b   # parallel room
   (v3.1.0), map pings (v3.1.0), Loot Randomizer with a host seed (v3.1.0), Endless mode with escalating waves (v3.1.0; from the picked difficulty since v3.2.0),
   party-size boss HP (`party_scale`, v3.2.1).
 - Backlog ideas not yet built (from the v3 ballot): party DPS meter, shared heals + friendly fire, solo dual crushes,
-  turbo/challenge mutators, JP voices toggle, Ch7 trap-switch helper.
+  turbo/challenge mutators, Ch7 trap-switch helper. A JP voices toggle that stays is in PR #148 (`voice_language`).
 - Engine known issues (`mod_workspace/recomp_build/pkg/src/README.md`, "Known issues"): text input in system dialogs needs a
-  keyboard; non-16:9 aspect ratios are experimental; above 60 FPS some enemies still act too fast (Ectoplasm, Frozen Shade projectiles).
+  keyboard; non-16:9 aspect ratios are experimental; above 60 FPS some enemies still act too fast (Ectoplasm, Frozen Shade projectiles; fix in progress, PR #151).
 - Out of scope (engine walls): split-screen. New characters are possible (Sorin). New castle maps are possible, not built:
   `docs/research/new_maps.md`.
 
