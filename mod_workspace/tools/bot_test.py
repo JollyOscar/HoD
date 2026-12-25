@@ -5808,40 +5808,44 @@ def card_rewards_steps(i: int, role: str, args: argparse.Namespace) -> list[dict
         return [{"do": "return_lobby"}, {"do": "wait_for", "state": "solo_prep", "timeout_ms": 90000}, {"do": "wait", "ms": 2500},
                 {"do": "press_until", "button": "B", "state": "main_menu", "every_ms": 2500, "timeout_ms": 60000}, {"do": "wait", "ms": 1500}]
 
-    def hit(button: str, times: int) -> list[dict]:
-        return [{"do": "warp_enemy", "dx": -60, "dy": -20, "face": True}, {"do": "press", "button": button, "ms": 80, "gap_ms": 900}] * times
+    def beside(enemy: str, dx: int = -60) -> list[dict]:
+        # Tracked anew every time: the place of one that died stays in the tracker. A Bone Pillar's fireballs pass over
+        # the head of someone further away, who stands lower.
+        return [{"do": "track_enemy", "name": enemy}, {"do": "warp_enemy", "dx": dx, "dy": -20, "face": True}]
+
+    def hit(enemy: str, times: int) -> list[dict]:
+        return [*beside(enemy), {"do": "press", "button": "X", "ms": 80, "gap_ms": 900}] * times
 
     cast, steps = parse_chapters(args.cast, 12), list(BOOT)
     if 5 in cast:
         steps += [{"do": "set_mastery", "char": 5, "category": 5, "first": LEVEL_SHOT, "level": 1},
                   {"do": "set_equip", "char": 5, "slot": 8, "gid": 1551 + LEVEL_SHOT}] + enter(5, 1)
-        for n in (0, 10, 50, 0):
+        for n in (0, 10, 50, 0, 73, 0):
             steps += [{"do": "blue_cards", "n": n}, {"do": "wait", "ms": 700}]
-        steps += [{"do": "track_enemy", "name": PILLAR}]
-        for n in (0, 60, 73):
-            steps += [{"do": "blue_cards", "n": n}] + hit("X", 2)
         steps += [{"do": "god", "on": False}]
-        for n in (0, 40):  # stands in the pillar, and in front of it for its fireballs
-            steps += [{"do": "blue_cards", "n": n}, {"do": "hp", "delta": 9999}, {"do": "warp_enemy", "dx": -5, "dy": -10}, {"do": "wait", "ms": 3000},
-                      {"do": "warp_enemy", "dx": -110, "dy": -20}, {"do": "wait", "ms": 9000}]
+        for n in (0, 40):  # its fireballs, while there are pillars left
+            steps += [{"do": "blue_cards", "n": n}, {"do": "hp", "delta": 9999}]
+            steps += [*beside(PILLAR), {"do": "wait", "ms": 7000}] * 6
+        steps += [{"do": "god", "on": True}]
+        for n, tries in ((0, 2), (60, 2), (73, 6)):  # he may miss the low ones that are left at the end
+            steps += [{"do": "blue_cards", "n": n}] + hit(PILLAR, tries)
         steps += [{"do": "god", "on": True}, {"do": "blue_cards", "n": 73, "show": True}, {"do": "wait", "ms": 7000},
                   {"do": "track_enemy", "name": BOSS_CODE[1]}, {"do": "warp_boss", "chapter": 1}, {"do": "wait", "ms": 4000}]
-        steps += (skill_to_boss() + [{"do": "press", "button": "B", "ms": 100, "gap_ms": 2400}]) * 4 + hit("X", 2)
+        steps += (skill_to_boss() + [{"do": "press", "button": "B", "ms": 100, "gap_ms": 2400}]) * 4 + hit(BOSS_CODE[1], 2)
         steps += [{"do": "god", "on": False}, {"do": "hp", "delta": 9999}, {"do": "warp_enemy", "dx": 0, "dy": 0}, {"do": "wait", "ms": 5000}]
         steps += leave()
     if 1 in cast:
-        steps += enter(1, 1) + [{"do": "blue_cards", "n": 30}, {"do": "track_enemy", "name": PILLAR}] + hit("X", 6) + leave()
+        steps += enter(1, 1) + [{"do": "blue_cards", "n": 30}, *hit(PILLAR, 6)] + leave()
     if 7 in cast:
-        steps += enter(7, 1) + [{"do": "blue_cards", "n": 30}, {"do": "track_enemy", "name": PILLAR}]
-        for button in ("Y", "X", "RB", "LB", "Up"):
-            steps += [{"do": "warp_enemy", "dx": -110, "dy": -20, "face": True}, {"do": "log", "text": f"holds {button}"},
-                      {"do": "hold", "button": button}, {"do": "wait", "ms": 9000}, {"do": "release", "button": button}]
+        steps += enter(7, 1) + [{"do": "blue_cards", "n": 30}]
+        for dx in (-60, 60) * 2:  # RB holds her book up in front of her; a fireball every five to ten seconds
+            steps += [*beside(PILLAR, dx), {"do": "press", "button": "RB", "ms": 3500, "gap_ms": 200, "count": 4}]
         steps += leave()
     if 6 in cast:
-        steps += enter(6, 2) + [{"do": "blue_cards", "n": 30}, {"do": "track_enemy", "name": "maze"}]
-        for _ in range(8):
-            steps += [{"do": "warp_enemy", "dx": -70, "dy": -20, "face": True}, {"do": "hold", "button": "Up"}, {"do": "wait", "ms": 5000},
-                      {"do": "release", "button": "Up"}]
+        steps += enter(6, 2) + [{"do": "blue_cards", "n": 30}]
+        for _ in range(3):  # Up draws in the glyph an Aliorumnas shows while she casts, every ten seconds or so
+            steps += [{"do": "track_enemy", "name": "maze"}, {"do": "warp_enemy", "dx": -40, "dy": 0, "face": True},
+                      {"do": "press", "button": "Up", "ms": 20000, "gap_ms": 200}]
         steps += leave()
     return steps + [{"do": "blue_cards", "n": -1}, {"do": "state"}]
 
