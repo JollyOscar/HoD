@@ -107,6 +107,30 @@ int main() {
     std::printf("%-16s at most %d strips\n", l.name, most);
   }
 
+  // What lies on the ground passes behind the legs, not across them. No look may cover a leg pixel all the time (a ring that
+  // stands still), and those with nothing else near the feet never. Blood runes: the front of its lower belt hangs there.
+  for (const Look& l : kLooks) {
+    auto work = std::make_unique<art::Work>();
+    const bool never = l.id == Id::kMoon || l.id == Id::kSkulls || l.id == Id::kStorm || l.id == Id::kClock;
+    std::set<int> always;
+    for (int f = 0; f < 80; ++f) {
+      Render(l, DefaultColours(l), f * 0.05, *shape, work.get(), a.get());
+      std::set<int> covered;
+      bool near_feet = false;
+      for (int y = kFeet - 9; y < kFeet - 1; ++y) {
+        for (int x = kCX - 6; x < kCX + 6; ++x) {
+          if (!shape->Body(x, y) || a->px[static_cast<size_t>((y * kW + x) * 4 + 3)] <= 0.0f) continue;
+          covered.insert(y * kW + x);
+          near_feet = near_feet || y >= kFeet - 5 || l.id == Id::kClock;
+        }
+      }
+      if (never) CHECK_FOR(!near_feet, l.name);
+      if (f == 0) always = covered;
+      else std::erase_if(always, [&](int k) { return !covered.count(k); });
+    }
+    CHECK_FOR(always.empty() || l.id == Id::kRunes, l.name);
+  }
+
   // The outline is only outside the body
   Render(*FindLook(static_cast<int>(Id::kOutline)), DefaultColours(*FindLook(static_cast<int>(Id::kOutline))), 0.5, *shape,
          std::make_unique<art::Work>().get(), a.get());
