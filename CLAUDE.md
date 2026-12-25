@@ -356,6 +356,7 @@ which carries the newest `update_mod.ps1`. The build also writes `hrmod/patch_no
 the notes tagged `(v<current version>)`, so tag every changelog entry.
 A smoke test only proves startup. In-game behavior needs real play (computer-use screenshots of the running game, or the user).
 Logs: `<install>/game/logs/harmonyrecomp_NNN.log` (line 4 shows which `User data:` root is in use).
+Several prepared PRs waiting for the PC (builds, game-code reads, bots, looks)? Finish them in one session: `docs/pc_test_session.md`.
 
 ### Automated co-op test bed (bots)
 ```powershell
