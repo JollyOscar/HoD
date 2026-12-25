@@ -18,6 +18,7 @@
 
 #include <toml++/toml.hpp>
 
+#include <rex/cvar.h>
 #include <rex/hook.h>
 #include <rex/logging.h>
 #include <rex/memory/utils.h>
@@ -29,6 +30,7 @@
 #include "menu_pages.h"
 #include "mod_tiers.h"
 #include "enemy_speed.h"
+#include "fps_probe.h"
 #include "boss_hud.h"
 #include "card_aura.h"
 #include "party_scale.h"
@@ -640,6 +642,34 @@ bool RunStep(size_t index, const Step& step) {
       harmony::world::EnemyClockStart();
       TEST_LOG("enemy_clock armed {} t={}", Arg<std::string>(a, "label", ""), WallMs());
     }
+    return true;
+  }
+  if (act == "fps") {
+    // Frame rate limit, as F6 > Graphics sets it (applies at once): rate = 30/60/90/120/144/..., 0 = unlocked.
+    const int rate = static_cast<int>(ArgNum(a, "rate", 60));
+    rex::cvar::SetFlagByName("vsync", rate > 0 ? "true" : "false");
+    if (rate > 0) rex::cvar::SetFlagByName("vsync_rate", std::to_string(rate));
+    TEST_LOG("fps limit {}", rate > 0 ? std::to_string(rate) : std::string("unlocked"));
+    return SleepMs(static_cast<int64_t>(ArgNum(a, "settle_ms", 1500)));
+  }
+  if (act == "fps_probe") {
+    // op = start: compares every object before and after its update for `seconds` (fps_probe.h), name = the
+    // enemy codename that gets enemy_bytes; waits until it ends unless wait = false. op = stop ends it early.
+    const std::string label = Arg<std::string>(a, "label", "probe");
+    if (Arg<std::string>(a, "op", "start") == "stop") {
+      TEST_LOG("fps_probe stop: {}", harmony::fps_probe::Stop());
+      return true;
+    }
+    const double seconds = ArgNum(a, "seconds", 8.0);
+    harmony::fps_probe::Start(label, seconds, Arg<std::string>(a, "name", ""),
+                              static_cast<uint32_t>(ArgNum(a, "bytes", harmony::fps_probe::kBytes)),
+                              static_cast<uint32_t>(ArgNum(a, "enemy_bytes", harmony::fps_probe::kEnemyBytes)));
+    if (!Arg<bool>(a, "wait", true)) return true;
+    const int64_t start = WallMs();
+    while (harmony::fps_probe::Running() && WallMs() - start < static_cast<int64_t>(seconds * 1000.0) + 5000) {
+      if (!SleepMs(100)) return false;
+    }
+    if (harmony::fps_probe::Running()) TEST_LOG("fps_probe stop: {}", harmony::fps_probe::Stop());  // the loop never ran
     return true;
   }
   if (act == "dump_enemies") {

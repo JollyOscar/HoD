@@ -24,6 +24,7 @@ set(HARMONYRECOMP_SOURCES
     src/crash_log.cpp
     src/dlc.cpp
     src/framerate_fixes.cpp
+    src/fps_probe.cpp
     src/game_fixes.cpp
     src/jukebox.cpp
     src/mod_tiers.cpp

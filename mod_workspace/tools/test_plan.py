@@ -100,7 +100,12 @@ RULES = [
     Rule("testbot.* balance_probe.* test_audio.cpp", note="test driver only: rerun the one scenario that uses what changed"),
     Rule("update_check.* crash_log.* main.cpp harmonyrecomp_app.h controller_remap.* saves.* dlc.*",
          note="smoke_test.ps1 (starts, loads, no error in the log)"),
-    Rule("framerate_fixes.cpp game_fixes.* widescreen.cpp", look="the place the fix is for, solo"),
+    Rule("framerate_fixes.cpp frame_step.h", ("fps_probe --fps-enemy NAME --fps-clean",),
+         look="the place the fix is for, solo, at 144 FPS",
+         note="NAME = each enemy whose fix changed, with --chapter of its stage (tools/fps_probe.py where NAME) "
+              "and --fps-classes for its shots"),
+    Rule("fps_probe.*", ("fps_probe",), note="test bed only: one probe run shows it still logs"),
+    Rule("game_fixes.* widescreen.cpp", look="the place the fix is for, solo"),
     # ---- data
     Rule("mod_workspace/patchers/gear.py mod_workspace/patchers/late_gear.py",
          note="numbers only: verify_mod is the whole check. A new weapon or base weapon: custom_gear --weapons IDS"),

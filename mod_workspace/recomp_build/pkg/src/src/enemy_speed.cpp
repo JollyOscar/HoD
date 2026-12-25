@@ -30,6 +30,8 @@
 
 #include "enemy_speed.h"
 #include "boss_hud.h"
+#include "fps_probe.h"
+#include "frame_step.h"
 #include "endless.h"
 #include "party_scale.h"
 #include "sorin_crush.h"
@@ -479,10 +481,15 @@ loc_825BF008:
     }
     if (clock) RecordClock(base, ctx.r3.u32, enemy, ctx.f31.f64, ctx.f1.f64);
   }
+  // framerate_fixes.cpp: hooks inside this object's update read the time it was given.
+  harmony::frame_step::SetLoopDt(ctx.f1.f64);
+  harmony::fps_probe::Before(base, ctx.r3.u32, ctx.r11.u32, ctx.f1.f64);  // test bed, off unless started
   ctx.r11.u64 = REX_LOAD_U32(ctx.r11.u32 + 16);
   ctx.ctr.u64 = ctx.r11.u64;
   ctx.lr = 0x825BF040;
   REX_CALL_INDIRECT_FUNC(ctx.ctr.u32);
+  harmony::fps_probe::After(base);
+  harmony::frame_step::SetLoopDt(0.0);
   ctx.r31.u64 = REX_LOAD_U32(ctx.r29.u32 + -9784);
 loc_825BF044:
   ctx.r3.s64 = ctx.r1.s64 + 80;
