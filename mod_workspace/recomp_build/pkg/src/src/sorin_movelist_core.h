@@ -139,7 +139,7 @@ struct Sword {
   const char* names;
   DrawTraits traits;
 };
-inline constexpr const char* kSwordNames[kSwordLooks] = {
+inline constexpr const char* kSwordNames[] = {
     "Threadbare Edge, Ironwood Bokken",
     "Ashen Reed",
     "Widow's Hour",
@@ -158,6 +158,8 @@ inline constexpr const char* kSwordNames[kSwordLooks] = {
     "Ironbound Sheath, Kabutowari, +1, +2",
     "Yamato",
 };
+// A new look in sorin_gear_core.h needs its row here (a missing one would be a null name on the page).
+static_assert(std::size(kSwordNames) == kSwordLooks);
 inline constexpr const char* kBorrowedName = "Soma's and Alucard's swords";
 
 inline std::vector<Sword> Swords() {
