@@ -83,6 +83,8 @@ RULES = [
     Rule("sorin_moves_fx.h", look="the changed effect (sorin_colours takes the pictures; solo clip is enough)"),
     Rule("sorin_crush.cpp sorin_crush.h", ("sorin_crush",)),
     Rule("sorin_gear.cpp", ("sorin_gear",)),
+    Rule("sorin_technique.h", ("sorin_technique", "sorin_technique --technique off"),
+         note="needs a HOD_SORIN_TECH=1 sandbox; --technique copies only if growth by copies changed"),
     Rule("sorin_slot.*", ("sorin",)),
     Rule("sorin_sound.* game_voice.* weapon_sound.*", look="listen once, solo (--sound record)"),
     Rule("yamato_wave.* weapon_special.*", ("sorin_yamato",)),

@@ -36,6 +36,7 @@
 #endif
 #include "sorin_moves_core.h"
 #include "sorin_moves_fx.h"
+#include "sorin_technique.h"
 #include "stage_flow.h"
 #include "testbot.h"
 #include "sorin_sound.h"
@@ -1115,7 +1116,9 @@ void AfterPlayerStep(PPCContext& ctx, uint8_t* base, uint32_t player, uint32_t d
       }
       Hit h;
       h.box = CentredRect(tx, ty, kTune.far_width, kTune.far_height);
-      AddBeats(h, kTune.far_delay, w.atk, kTune.far_power, {}, kFarBeats);
+      // Valcrest Techniques test (sorin_technique.h): 1 = as today, always while the test is off
+      const float grown = harmony::sorin_technique::OnUse(harmony::sorin_technique::Move::kFar);
+      AddBeats(h, kTune.far_delay, w.atk, kTune.far_power * grown, {}, kFarBeats);
       L.far_wait = kTune.far_cooldown;
       Show(ctx, base, Fx::kFar, tx - kTune.far_width * 0.5f, ty, tx + kTune.far_width * 0.5f, ty, dir,
            (L.turn_far = !L.turn_far) ? 118 : 133);

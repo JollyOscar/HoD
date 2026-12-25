@@ -53,6 +53,7 @@
 #include "mod_tiers.h"
 #include "randomizer.h"
 #include "sorin_moves.h"
+#include "sorin_technique.h"
 #include "stage_flow.h"
 #include "testbot.h"
 #include "saves.h"
@@ -113,6 +114,7 @@ class HarmonyrecompApp : public rex::ReXApp {
     }
     harmony::mod_tiers::Init(paths.user_data_root, paths.game_data_root);
     harmony::stage_flow::Init(paths.user_data_root);
+    harmony::sorin_technique::Init(paths.user_data_root);  // off without user_data/mod_sorin_tech.toml
     harmony::jukebox::Init(paths.user_data_root, rex::filesystem::GetExecutableFolder());
     harmony::extras::Init(paths.user_data_root, paths.game_data_root);
     harmony::rando::Init(paths.user_data_root, paths.game_data_root);

@@ -4972,6 +4972,94 @@ def sorin_gear_check(logs: dict[str, str], args: argparse.Namespace) -> list[tup
     return out
 
 
+
+# ---- Valcrest Techniques, first test (src/sorin_technique.h, patchers/sorin_techniques.py) ----------------------
+
+TECHNIQUE_GID = 1651 + 90          # the distant cut as an item: soul 90 (sorin_technique_core.h)
+TECHNIQUE_CASTS = 6
+TECHNIQUE_TOML = {  # what each --technique writes into the bot's own user_data/mod_sorin_tech.toml (off: no file)
+    "use": 'enabled = true\ngrowth = "use"\ntest_xp_per_use = 1000\ntest_power_step_pct = 10\n',
+    "copies": 'enabled = true\ngrowth = "copies"\ntest_power_step_pct = 10\n',
+}
+TECHNIQUE_COPIES = 3               # --technique copies: what the bot is given
+TECHNIQUE_LINE = re.compile(r"\[test\] sorin technique move=(\d+) worn=(\d) copies=(\d+) xp (\d+) -> (\d+) "
+                            r"level=(\d+) cap=(\d+) power x([\d.]+)")
+
+
+def sorin_technique_prepare(bot: Bot, args: argparse.Namespace) -> None:
+    """Switches the test on (or leaves it off) in the bot's own copy only."""
+    path = must_be_bot_path(bot.user_data) / "mod_sorin_tech.toml"
+    if args.technique in TECHNIQUE_TOML:
+        path.write_text(TECHNIQUE_TOML[args.technique], encoding="utf-8")
+    else:
+        path.unlink(missing_ok=True)
+
+
+def sorin_technique_steps(i: int, role: str, args: argparse.Namespace) -> list[dict]:
+    """Sorin alone in Ch1 with the distant cut item in his first B slot: six distant cuts on the boss, the damage
+    meter around each. Needs a sandbox built with HOD_SORIN_TECH=1."""
+    copies = TECHNIQUE_COPIES if args.technique == "copies" else 1
+    steps = list(BOOT) + [{"do": "roster", "select": 12}, {"do": "wait", "ms": 1500},
+                          {"do": "give", "gid": TECHNIQUE_GID, "count": copies},
+                          {"do": "set_equip", "char": 12, "slot": 8, "gid": TECHNIQUE_GID},
+                          {"do": "press_until", "button": "A", "state": "solo_prep", "every_ms": 2500, "timeout_ms": 60000},
+                          {"do": "wait", "ms": 2500}, {"do": "launch", "chapter": 1, "hard": False},
+                          {"do": "wait_for", "state": "chapter", "n": 1, "timeout_ms": 120000},
+                          {"do": "wait_for", "state": "player", "timeout_ms": 60000}, {"do": "wait", "ms": 5000},
+                          {"do": "owned", "gid": TECHNIQUE_GID}, {"do": "equipped", "char": 12, "slot": 8},
+                          {"do": "track_enemy", "name": BOSS_CODE[1]},
+                          {"do": "sorin", "label": "on"},
+                          {"do": "warp_boss", "chapter": 1}, {"do": "wait", "ms": 5000}]
+    for k in range(TECHNIQUE_CASTS):
+        steps += [{"do": "boss_hp_set", "frac": 1.0}, {"do": "enemy_hold"},
+                  {"do": "warp_enemy", "dx": -110, "dy": -20, **CH1_ROOM}, {"do": "wait", "ms": 200},
+                  {"do": "meter", "label": f"pre_cut{k}"},
+                  {"do": "press", "button": "Y", "ms": 200}, {"do": "wait", "ms": 2200},
+                  {"do": "meter", "label": f"post_cut{k}"},
+                  {"do": "enemy_hold", "on": False}, {"do": "wait", "ms": 700}]
+    return steps + [{"do": "owned", "gid": TECHNIQUE_GID}, {"do": "wait", "ms": 800}, {"do": "state"}]
+
+
+def sorin_technique_check(logs: dict[str, str], args: argparse.Namespace) -> list[tuple[bool, str]]:
+    """use: experience grows by the test's step with every cut, the level rises, the power follows the level.
+    copies: the level is the copies owned. off: the test never runs and the cuts hit as before."""
+    out = []
+    bot, text = next(iter(logs.items()))
+    out.append(("selected character 12 " in text, f"{bot}: plays Sorin"))
+    meters = {}
+    for label, row in SORIN_METER.findall(text):
+        own = [m for m in METER_ROW.finditer(row) if m.group(2)]
+        if own:
+            meters[label] = int(own[0].group(4))
+    dealt = [meters[f"post_cut{k}"] - meters[f"pre_cut{k}"] for k in range(TECHNIQUE_CASTS)
+             if f"pre_cut{k}" in meters and f"post_cut{k}" in meters]
+    out.append((len(dealt) == TECHNIQUE_CASTS and all(d > 0 for d in dealt), f"{bot}: every distant cut hit ({dealt})"))
+    uses = [tuple(m.groups()) for m in TECHNIQUE_LINE.finditer(text)]
+    if args.technique == "off":
+        out.append((not uses and "technique test on" not in text, f"{bot}: test off, {len(uses)} technique lines"))
+        return out
+    out.append((len(uses) == TECHNIQUE_CASTS, f"{bot}: {len(uses)} technique lines, want {TECHNIQUE_CASTS}"))
+    out.append((f"equipped char 12 slot 8: {TECHNIQUE_GID}" in text, f"{bot}: the item sits in his first B slot"))
+    out.append((all(u[1] == "1" for u in uses), f"{bot}: worn at every cut"))
+    levels = [int(u[5]) for u in uses]
+    powers = [float(u[7]) for u in uses]
+    out.append((all(abs(p - (1 + 0.1 * (lv - 1))) < 0.006 for lv, p in zip(levels, powers)),
+                f"{bot}: power follows the level at the test step (levels {levels}, power {powers})"))
+    if args.technique == "use":
+        xp = [(int(u[3]), int(u[4])) for u in uses]
+        out.append((all(b - a == 1000 for a, b in xp) and all(xp[k][0] == xp[k - 1][1] for k in range(1, len(xp))),
+                    f"{bot}: 1000 experience per cut, kept between cuts ({xp})"))
+        out.append((levels == sorted(levels) and bool(levels) and levels[-1] > levels[0],
+                    f"{bot}: the level rose with practice ({levels})"))
+    else:
+        owned = [int(n) for n in re.findall(rf"owned gid {TECHNIQUE_GID}: (\d+)", text)]
+        out.append((bool(levels) and set(levels) == {min(owned[-1], 9)} if owned else False,
+                    f"{bot}: level = copies owned ({levels}, owned {owned})"))
+    if len(dealt) == TECHNIQUE_CASTS and len(levels) == TECHNIQUE_CASTS and levels[-1] > levels[0]:
+        out.append((dealt[-1] > dealt[0], f"{bot}: a higher level hit harder ({dealt[0]} at level {levels[0]}, "
+                                          f"{dealt[-1]} at level {levels[-1]})"))
+    return out
+
 # ---- Balance harness -------------------------------------------------------------------
 
 BALANCE_CHARS = {1: "Soma", 2: "Alucard", 3: "Jonathan", 4: "Julius", 5: "Richter", 6: "Shanoa",
@@ -6175,6 +6263,12 @@ SCENARIOS = {
                       "the game builds is the one the data build predicts (--difficulty)",
         2, sorin_gear_steps, sorin_gear_check,
         mod_settings={"god_mode": True, "selected_tier": 0, "free_play_unlock_all": True}),
+    "sorin_technique": Scenario(
+        "sorin_technique", "1 solo Sorin with the distant cut as an item in his first B slot (Valcrest Technique test, "
+                           "HOD_SORIN_TECH=1 sandbox): six cuts on the Ch1 boss; --technique use|copies|off",
+        1, sorin_technique_steps, sorin_technique_check,
+        mod_settings={"infinite_mana": True, "god_mode": True, "selected_tier": 0, "free_play_unlock_all": True},
+        prepare=sorin_technique_prepare),
     "sorin": Scenario(
         "sorin", "character 12 (Sorin) in a co-op room: the host picks him (--sorin all: everyone), "
                  "every bot loads him in Ch1, moves, attacks and stays connected",
@@ -7116,6 +7210,8 @@ def build_parser() -> argparse.ArgumentParser:
         p.add_argument("--sorin-sword", type=int, default=0, metavar="ID",
                        help="sorin_moves: weapon id he holds, 165..194 or 240 (0: what the save has)")
         p.add_argument("--sorin-outfit", type=int, default=0, help="sorin_moves: his outfit colour, 0..7")
+        p.add_argument("--technique", choices=("use", "copies", "off"), default="use",
+                       help="sorin_technique: how the item levels (mod_sorin_tech.toml), or the test switched off")
         p.add_argument("--sorin-custom", action="store_true",
                        help="sorin_awake: the host wears its own colours, the guest the next outfit")
         p.add_argument("--sorin-boxes", action="store_true",

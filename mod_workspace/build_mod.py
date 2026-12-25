@@ -55,7 +55,7 @@ from patchers.difficulty import DIFFICULTY_PRESETS, patch_stage_difficulty
 from patchers.drops import STAGE_CHAPTER, keep_vanilla_floors, patch_enemy_params, patch_stage_drops
 from patchers.randomizer import write_class_table
 from patchers.gear import ALL_GUARDS, ALL_WEAPONS, DLC04_HASH, apply_custom_gear_tables, wire_custom_gear_drops
-from patchers import late_gear, sorin, sorin_gear
+from patchers import late_gear, sorin, sorin_gear, sorin_techniques
 from patchers.ssd_editor import SsdFile
 import hod_paths
 from chest_model import ItemModel
@@ -177,6 +177,8 @@ def build_mod(cfg: dict) -> dict:
     report["sorin"] = sorin_gear.apply_tables(VANILLA_ROOT, USER_DLC, cfg)
     #     and his roster record, sprites and menu pictures (generated from this install's own files)
     report["sorin_character"] = sorin.apply(VANILLA_BASE, GAME_BASE, cfg)
+    #     and the Valcrest Technique test's items in soulset.dat ("techniques_test"; writes nothing when off)
+    report["sorin_techniques"] = sorin_techniques.apply(GAME_BASE, cfg)
 
     # 1e. Gear after Sorin's reserved ids (Yamato, the +1 of 3 and 4-star gear)
     report["late_gear"] = late_gear.apply(VANILLA_ROOT, USER_DLC, cfg)

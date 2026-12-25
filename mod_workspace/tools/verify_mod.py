@@ -63,7 +63,7 @@ from patchers.gear import (
     YAMATO_ID,
     _load_all_guard_records,
 )
-from patchers import late_gear, sorin_gear
+from patchers import late_gear, sorin_gear, sorin_techniques
 from patchers.ssd_editor import SsdFile
 from txrc_tool import TxrcFile
 from chest_model import CHAR_IDS, SORIN_ID, ItemModel, misplaced_five_stars
@@ -202,6 +202,8 @@ def verify_characters_vanilla():
     for rel in rels:
         van = (MOD_ROOT / "vanilla_backup" / rel).read_bytes()
         cur = target_of(rel).read_bytes()
+        if rel.endswith("player/soulset.dat"):
+            cur = sorin_techniques.strip(cur)  # the technique test's records follow (verify_sorin_techniques)
         assert cur == van, f"{rel} differs from vanilla"
     # Pulse Blade (ID 144) is record 0 of weaponset_dlc16.dat, which also holds the custom weapons.
     w16 = (USER_DLC / DLC16_HASH / "data" / "item" / "weaponset_dlc16.dat").read_bytes()
@@ -752,6 +754,31 @@ def verify_sorin():
           f"rarest item {lowest[0]} {lowest[1][0] / 10:.1f}% at its best chest).")
 
 
+def verify_sorin_techniques():
+    """Valcrest Technique test (patchers/sorin_techniques.py): off, soulset.dat ends at soul 89 as the game's does;
+    on, its items follow it and can do nothing by themselves (no attack, no MP, in no chest)."""
+    T = sorin_techniques
+    core = (WORKSPACE / "recomp_build/pkg/src/src/skill_levels_core.h").read_text(encoding="utf-8")
+    assert int(re.search(r"kSouls = (\d+);", core).group(1)) == T.FIRST_SOUL, "skill_levels_core.h kSouls != FIRST_SOUL"
+    raw = (GAME_BASE / "player" / "soulset.dat").read_bytes()
+    cnt, sid = struct.unpack_from(">II", raw, 8)
+    if not T.enabled(CFG):
+        assert sid + cnt == T.FIRST_SOUL, f"soulset.dat ends at soul {sid + cnt - 1}, but the technique test is off"
+        print("[SKIP] Valcrest Technique test is off (mod_config.json sorin.techniques_test): soulset.dat has no items of it")
+        return
+    assert sid + cnt == T.FIRST_SOUL + len(T.TECHNIQUES), f"soulset.dat ends at soul {sid + cnt - 1}"
+    first = T.text_index()
+    for n, t in enumerate(T.TECHNIQUES):
+        rec = raw[20 + (t["id"] - sid) * T.REC_SIZE: 20 + (t["id"] - sid + 1) * T.REC_SIZE]
+        name, desc = (struct.unpack_from(">I", rec, off)[0] & 0xFFFF for off in (T.NAME_OFF, T.DESC_OFF))
+        assert (name, desc) == (first + 2 * n, first + 2 * n + 1), f"technique {t['move']}: text {name:#x} {desc:#x}"
+        assert struct.unpack_from(">hhh", rec, T.ATK1_OFF)[:2] == (0, 0), f"technique {t['move']} has an attack"
+        assert struct.unpack_from(">h", rec, T.MP_OFF)[0] == 0, f"technique {t['move']} costs MP"
+        assert struct.unpack_from(">hH", rec, T.POOL_OFF) == (T.NO_POOL, 0), f"technique {t['move']} is in a chest pool"
+        assert struct.unpack_from(">H", rec, T.KIND_OFF)[0] in (1, 5, 9, 14), f"technique {t['move']}: not an attack kind"
+    print(f"[PASS] Valcrest Technique test: {len(T.TECHNIQUES)} item(s) at souls {T.FIRST_SOUL}.., gids {T.gids()}, inert")
+
+
 def verify_card_jingles():
     """The three pickup jingles are installed. The card icons are drawn by the exe (src/asset_patch.cpp)."""
     for kind in ("blue", "green", "gold"):
@@ -902,6 +929,7 @@ if __name__ == "__main__":
     verify_late_gear()
     verify_skill_levels()
     verify_sorin()
+    verify_sorin_techniques()
     verify_card_jingles()
     verify_enemies()
     verify_rando()

@@ -21,6 +21,7 @@
 #include "generated/default/harmonyrecomp_init.h"
 
 #include "sorin_slot.h"
+#include "sorin_technique_core.h"
 #include "sorin_text.h"
 
 #include <cstdint>
@@ -178,9 +179,11 @@ REX_HOOK_RAW(sub_824457B8) {
 // a text. His name and story are in the Fuma DLC's text file; without that DLC they come from here.
 REX_HOOK_RAW(sub_825B3890) {
   const uint32_t buffer = ctx.r4.u32, room = ctx.r5.u32;
-  const char* text = harmony::sorin::TextOfParts(ctx.r6.u32, ctx.r7.u32, ctx.r8.u32);
+  // The Valcrest Technique test's items (sorin_technique_core.h): indexes no text file has, so always ours.
+  const char* technique = harmony::sorin_technique::TextOfParts(ctx.r6.u32, ctx.r8.u32);
+  const char* text = technique ? technique : harmony::sorin::TextOfParts(ctx.r6.u32, ctx.r7.u32, ctx.r8.u32);
   __imp__sub_825B3890(ctx, base);
-  if (!text || !buffer || ctx.r3.u32 == 0u || std::strlen(text) >= room) return;
+  if (!text || !buffer || (ctx.r3.u32 == 0u && !technique) || std::strlen(text) >= room) return;
   if (auto* out = REX_KERNEL_MEMORY()->TranslateVirtual<char*>(buffer)) {
     std::memcpy(out, text, std::strlen(text) + 1u);
     ctx.r3.u64 = 0;
