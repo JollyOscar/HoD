@@ -235,11 +235,14 @@ class Session {
     // the box and its B would throw the edit away.
     r.claim = true;
     const bool just_activated = !was_active_;
-    if (!kb_.open() && !dismissed_ && f.pad_connected) {
+    if (!kb_.open() && f.pad_connected) {
       const uint16_t pressed = static_cast<uint16_t>(f.buttons & ~prev_);
-      const bool by_pad = just_activated && (f.buttons != 0 || f.nav_from_pad);
+      const bool by_pad = !dismissed_ && just_activated && (f.buttons != 0 || f.nav_from_pad);
+      // After Done or B a new press opens it again: a box that is still being edited
+      // (one where Enter keeps editing) would otherwise leave the controller claimed and dead.
       if (by_pad || pressed) {
         kb_.Open(f.buttons, f.text_empty);  // the press that opened it types nothing
+        dismissed_ = false;
         r.opened = true;
       }
     }
@@ -247,8 +250,8 @@ class Session {
       r.count = kb_.Step(f.buttons, f.dt, r.events, 8);
       for (int i = 0; i < r.count; ++i) {
         if (r.events[i].out == Out::kClose || r.events[i].out == Out::kEnter) {
-          // Done or B: the box stops being edited; the keyboard stays away until the
-          // next box (or this one again) is selected.
+          // Done or B: the box stops being edited (a frame later); the keyboard stays away
+          // until the next box (or this one again) is selected, or a new press.
           kb_.Close();
           dismissed_ = true;
           r.count = i + 1;

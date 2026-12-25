@@ -305,6 +305,25 @@ int main() {
     CHECK(r.count >= 1 && r.count <= 8);
   }
 
+  // 10) Done on a box that keeps being edited after Enter (multi-line, or Dear ImGui's
+  //     ConfigInputTextEnterKeepActive): a new press opens the keyboard again, the held
+  //     Start does not, so the controller is never claimed with no keyboard to use it.
+  {
+    Rig t;
+    t.Frame(kA);
+    t.Frame(0);
+    Result r = t.Frame(kStart);
+    CHECK(!r.keyboard && r.count == 1 && r.events[0].out == Out::kEnter);
+    t.box.active = true;  // Enter did not stop the editing
+    t.box.submitted = false;
+    r = t.Frame(kStart);  // still held
+    CHECK(r.claim && !r.keyboard && !r.opened);
+    r = t.Frame(0);
+    CHECK(r.claim && !r.keyboard);
+    r = t.Frame(kA);
+    CHECK(r.opened && r.keyboard && r.count == 0);
+  }
+
   if (g_fail) return 1;
   std::printf("osk_core: all checks passed\n");
   return 0;
