@@ -21,10 +21,8 @@
 
 #include "generated/default/harmonyrecomp_init.h"
 
-#include <algorithm>
 #include <cstdio>
 #include <fstream>
-#include <map>
 #include <mutex>
 #include <random>
 #include <string>

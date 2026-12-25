@@ -12,7 +12,7 @@ from pathlib import Path
 REPO = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(REPO / "mod_workspace"))
 sys.path.insert(0, str(REPO / "mod_workspace" / "tools"))
-from patchers.ssd_editor import ChestDrop, EnemySpawn, GimmickRecord, SsdFile  # noqa: E402
+from patchers.ssd_editor import ChestDrop, EnemySpawn, SsdFile  # noqa: E402
 from txrc_tool import TxrcFile, _scramble_slice  # noqa: E402
 
 fails = 0
