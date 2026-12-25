@@ -2,6 +2,7 @@
   "mod_name": "Castlevania: Harmony of Despair - Custom Expansion Mod",
   "mod_version": "3.2.11",
   "changelog": [
+    "FIX (v3.2.12): Sorin: the color palette previews (F6 > Character > Color Palettes, Customization in the main menu, and the aura preview) show his body instead of only a white sword slash.",
     "FIX (v3.2.11): The rings on the ground of six auras (Clockwork, Sun halo, Soul wisps, Blood moon, Lost skulls and Storm cloud) go behind your character's legs instead of across them.",
     "FIX (v3.2.11): Sorin: the red slashes that Muramasa, Muramasa +1 and other swords of that kind throw no longer cover him and his own sword when he attacks. They still hit as before. Everyone else still sees theirs.",
     "FIX (v3.2.11): Sorin: the cursor no longer stops on an empty row under RB on the Offensive Gear page.",

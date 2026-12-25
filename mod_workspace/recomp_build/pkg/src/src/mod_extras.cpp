@@ -92,6 +92,7 @@
 #include "skill_levels_core.h"
 #include "skin_fx.h"
 #include "special_items.h"
+#include "sprite_preview_core.h"
 #include "card_sound.h"
 #include "yamato_id.h"
 #include "wishlist_core.h"
@@ -159,6 +160,7 @@ constexpr std::array<uint32_t, 17> kFallbackBounds = {
 };
 
 constexpr int kCharCount = 12;  // 12 = the mod's own character (sorin_slot.cpp)
+constexpr int kSorinCharId = 12;
 constexpr const char* kCharNames[kCharCount + 1] = {
     "Unknown",
     "Soma Cruz",        // 1
@@ -1475,7 +1477,8 @@ bool EqualsNoCase(std::string_view a, std::string_view b) {
   return true;
 }
 
-void LoadSpritePreview(SpritePreview& sp, const std::filesystem::path& dir, const char* sheet_name) {
+void LoadSpritePreview(SpritePreview& sp, const std::filesystem::path& dir, const char* sheet_name,
+                       bool corner_figure) {
   sp = SpritePreview{};
   std::error_code ec;
   std::filesystem::path sheet;
@@ -1504,54 +1507,13 @@ void LoadSpritePreview(SpritePreview& sp, const std::filesystem::path& dir, cons
     const uint8_t b = raw[kCsrHeader + i / 2];
     sp.idx[i] = (i & 1) ? static_cast<uint8_t>(b & 15u) : static_cast<uint8_t>(b >> 4);
   }
-  // Connected sprite blobs (8-neighbour); keep standing-figure sized ones
-  std::vector<uint8_t> seen(kDim * kDim, 0);
-  std::vector<int> stack;
-  std::vector<std::array<int, 4>> figs;
-  for (int y = 0; y < kDim; ++y) {
-    for (int x = 0; x < kDim; ++x) {
-      if (!sp.idx[y * kDim + x] || seen[y * kDim + x]) continue;
-      int x0 = x, x1 = x, y0 = y, y1 = y, n = 0;
-      stack.assign(1, y * kDim + x);
-      seen[y * kDim + x] = 1;
-      while (!stack.empty()) {
-        const int c = stack.back();
-        stack.pop_back();
-        ++n;
-        const int cx = c % kDim, cy = c / kDim;
-        x0 = std::min(x0, cx); x1 = std::max(x1, cx);
-        y0 = std::min(y0, cy); y1 = std::max(y1, cy);
-        for (int dy = -1; dy <= 1; ++dy) {
-          for (int dx = -1; dx <= 1; ++dx) {
-            const int nx = cx + dx, ny = cy + dy;
-            if (nx < 0 || ny < 0 || nx >= kDim || ny >= kDim) continue;
-            const int ni = ny * kDim + nx;
-            if (sp.idx[ni] && !seen[ni]) {
-              seen[ni] = 1;
-              stack.push_back(ni);
-            }
-          }
-        }
-      }
-      const int w = x1 + 1 - x0, h = y1 + 1 - y0;
-      if (h >= 36 && h <= 72 && w >= 10 && w <= 40 && n >= 150) {
-        figs.push_back({x0, y0, x1 + 1, y1 + 1});
-      }
-    }
-  }
-  if (figs.empty()) return;
-  std::stable_sort(figs.begin(), figs.end(), [](const auto& a, const auto& b) {
-    return (a[1] / 16 != b[1] / 16) ? (a[1] / 16 < b[1] / 16) : (a[0] < b[0]);
-  });
-  const int w0 = figs[0][2] - figs[0][0], h0 = figs[0][3] - figs[0][1];
-  for (const auto& f : figs) {
-    const int w = f[2] - f[0], h = f[3] - f[1];
-    if (std::abs(h - h0) <= 6 && std::abs(w - w0) <= 10 && sp.frames.size() < 8) {
-      sp.frames.push_back(f);
-      sp.frame_w = std::max(sp.frame_w, w);
-      sp.frame_h = std::max(sp.frame_h, h);
-    }
-  }
+  // Sorin's sheets are packed by tools/build_sorin_art.py: his standing picture is the figure at the
+  // top left. Everyone else's: the standing-sized figures (sprite_preview_core.h).
+  sprite_preview::Figures figs = corner_figure ? sprite_preview::FindCornerFigure(sp.idx.data())
+                                               : sprite_preview::FindFigures(sp.idx.data());
+  sp.frames = std::move(figs.frames);
+  sp.frame_w = figs.frame_w;
+  sp.frame_h = figs.frame_h;
   sp.ok = !sp.frames.empty();
 }
 
@@ -1629,7 +1591,7 @@ void EnsureOrigColLoadedLocked(ExtrasState& s, int char_id) {
       "", "f_soma00.csr", "T_ARU_02.CSR", "f_tpm00.csr", "f_juli00.csr", "s0_ri_00.csr",
       "f_rplay00.csr", "f_tpf00.csr", "f_yoko00.csr", "F_2P_1.CSR", "f_simon00.csr", "f_fuma00.csr",
       "f_sorin00.csr"};
-  LoadSpritePreview(s.sprites[char_id], p.parent_path(), kPreviewSheets[char_id]);
+  LoadSpritePreview(s.sprites[char_id], p.parent_path(), kPreviewSheets[char_id], char_id == kSorinCharId);
 }
 
 // The character's standing sprite as a palette shows it: a skin or hair split also retouches the sheet.
