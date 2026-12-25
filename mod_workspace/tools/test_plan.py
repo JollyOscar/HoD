@@ -49,6 +49,7 @@ RULES = [
     # ---- engine: one feature each
     Rule("boss_hud.*", ("boss_hp_bar --chapters 1",), note="other chapters only if the boss list changed"),
     Rule("achievements.* png_core.h", ("achievements_coop",), look="F6 > Achievements and a pop-up (one screenshot each)"),
+    Rule("book_loadouts.cpp book_loadouts.h", ("book_loadouts",), look="the grimoire's first page and the list (one screenshot each)"),
     Rule("menu_pages.*", ("achievements",), look="both pages (scenario achievements stops at each)"),
     Rule("card_aura.*", ("aura",)),
     Rule("card_rewards.*", ("card_rewards --cast 1,5,6,7",), look="the message and the Monster Compendium (one screenshot each)",

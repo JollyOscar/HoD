@@ -6042,7 +6042,7 @@ void BuildsTab::Draw() {
 
     if (!safe_to_apply) {
       ImGui::TextColored(ImVec4(1.0f, 0.78f, 0.35f, 1.0f),
-                         "Note: You can save presets anytime, but Equip only runs in Lobby / Menus.");
+                         "Equip here only works in the lobby and menus. In a stage, press X at a grimoire.");
     }
     if (!E().loadout_status.empty()) {
       ImGui::TextColored(ImVec4(0.55f, 0.95f, 0.65f, 1.0f), "%s", E().loadout_status.c_str());
@@ -7151,6 +7151,22 @@ bool GetStandingPicture(double seconds, StandingPicture* out) {
 }
 
 int ActiveCharId() { return ReadActiveCharId(); }
+
+std::vector<SavedLoadout> SavedLoadouts(int char_id) {
+  std::vector<SavedLoadout> out;
+  if (char_id < 1 || char_id > kCharCount) return out;
+  std::lock_guard lock(E().mutex);
+  for (const auto& preset : E().loadouts[char_id]) {
+    auto& loadout = out.emplace_back();
+    loadout.name = preset.name;
+    loadout.slots = preset.slots;
+    loadout.slot14_qty = preset.slot14_qty;
+    for (size_t s = 0; s < loadout.items.size(); ++s) loadout.items[s] = LookupItemNameByGidLocked(E(), preset.slots[s]);
+  }
+  return out;
+}
+
+const char* CharacterName(int char_id) { return kCharNames[char_id >= 1 && char_id <= kCharCount ? char_id : 0]; }
 
 std::string ItemName(uint32_t global_item_id) {
   std::lock_guard lock(E().mutex);

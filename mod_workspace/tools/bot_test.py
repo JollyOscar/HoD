@@ -57,6 +57,7 @@ Script steps (TOML [[step]] tables, `do = "<action>"`), see src/testbot.cpp:
      states: main_menu menu_row (n = chapter under the hand on chapter select, 31 Boss Rush, 32 Endless)
              lobby host_lobby guest_lobby solo_prep in_stage results online hosting
              peers (n = reachable peers) chapter (n = chapter) player (local player position known)
+             book (a grimoire's first page) mod_page (one of the mod's own pages)
   sync name [bots timeout_ms]                  file barrier shared by all bots
   warp x y [label] | warp_boss [chapter outside_door] | expect_pos x y [tolerance]
   launch chapter [hard]                        host: start a chapter from the lobby (stage_flow)
@@ -101,6 +102,9 @@ Script steps (TOML [[step]] tables, `do = "<action>"`), see src/testbot.cpp:
   clear_chapter chapter [hard]                bot's own save, in memory: chapter beaten (6 = the shop's second stock)
   set_char char | set_equip char slot gid      bot's own save, in memory: character for the next stage / one gear slot
   equip_now slot gid [ms=700]                  in a stage: change one slot at once, like the book menu (gid 0 = empty)
+  open_book                                    in a stage: the grimoire's menu, wherever the player is
+  pick_loadout [n]                             in the list opened with X at a grimoire: row n (from 0)
+  gear_now [label]                             in a stage: log the 15 items every player has on, as this bot sees them
   mana_full                                    in a stage: MP back to full
   god [on=true]                                nothing hurts this bot's own player (on top of the room's God Mode)
   status id [secs=3]                           in a stage: give it a status effect (2 = stone)
@@ -6073,6 +6077,109 @@ def custom_gear_coop_check(logs: dict[str, str], args: argparse.Namespace) -> li
     return results
 
 
+# Soma's gear when the stage starts, then his saved loadouts (slot -> item id): one with a ring in the other slot, one with a two-handed
+# weapon and more HP, and one whose weapon he may not own.
+BOOK_WORN = {0: 51 + 90, 1: 51 + 90, 3: 551 + 135, 6: 551 + 276, 8: 1651}
+BOOK_LOADOUTS = {"One-handed": {0: 51 + 17, 2: 551 + 35, 3: 551 + 135, 7: 551 + 276, 9: 1652},
+                 "Two-handed": {0: 51 + 90, 1: 51 + 90, 3: 551 + 305, 6: 551 + 276},
+                 "Rare sword": {0: 51 + 160, 2: 551 + 35, 3: 551 + 305, 6: 551 + 276}}
+BOOK_RARE = 51 + 160
+
+
+def book_slots(gear: dict[int, int]) -> list[int]:
+    return [gear.get(slot, 0) for slot in range(15)]
+
+
+def book_loadouts_prepare(bot: Bot, args: argparse.Namespace) -> None:
+    """The saved loadouts, only in the bots' own copies."""
+    text = "".join(f'[[preset]]\nchar_id = 1\nname = "{name}"\nslots = {book_slots(gear)}\nslot14_qty = 0\n\n'
+                   for name, gear in BOOK_LOADOUTS.items())
+    (must_be_bot_path(bot.user_data) / "mod_loadouts.toml").write_text(text, encoding="utf-8")
+
+
+def book_loadouts_steps(i: int, role: str, args: argparse.Namespace) -> list[dict]:
+    """The host opens the grimoire's menu and puts on each saved loadout from the list; the guest logs what its own game knows of it once the
+    book is closed, which is when the game tells friends (sub_8245F528). --bots 1 plays it in Single Player and first looks at the same page
+    on the preparations screen, where X must do nothing."""
+    own = {(slot, gid) for gear in BOOK_LOADOUTS.values() for slot, gid in gear.items() if gid != BOOK_RARE}
+    gear = [{"do": "set_char", "char": 1}, *({"do": "set_equip", "char": 1, "slot": s, "gid": g} for s, g in sorted(own)),
+            *({"do": "set_equip", "char": 1, "slot": s, "gid": g} for s, g in enumerate(book_slots(BOOK_WORN))),
+            {"do": "owned", "gid": BOOK_RARE}]
+    if args.bots == 1:
+        steps = BOOT + gear + [{"do": "press_until", "button": "A", "state": "solo_prep", "every_ms": 2500, "timeout_ms": 60000},
+                               {"do": "wait", "ms": 2500},
+                               {"do": "press", "button": "Down", "count": 2, "gap_ms": 500}, {"do": "press", "button": "A", "gap_ms": 3000},
+                               {"do": "menu_page", "label": "lobby_front"}, {"do": "wait", "ms": 2500},
+                               {"do": "press", "button": "X", "gap_ms": 1500}, {"do": "menu_page", "label": "lobby_x"},
+                               {"do": "press", "button": "B", "gap_ms": 3000},
+                               {"do": "wait_for", "state": "solo_prep", "timeout_ms": 10000}]
+    else:
+        steps = into_room(role, args.bots)
+        steps[len(BOOT):len(BOOT)] = gear
+    if role == "host":
+        steps += [{"do": "launch", "chapter": 1, "hard": False}]
+    steps += [{"do": "wait_for", "state": "chapter", "n": 1, "timeout_ms": 180000},
+              {"do": "wait_for", "state": "player", "timeout_ms": 60000}, {"do": "wait", "ms": 5000}]
+    both = [{"do": "sync", "name": "book_start", "timeout_ms": 120000}, {"do": "gear_now", "label": "start"}]
+    steps += both + ([{"do": "open_book"}, {"do": "wait_for", "state": "book", "timeout_ms": 10000}, {"do": "wait", "ms": 4000},
+                      {"do": "press", "button": "X", "gap_ms": 500}, {"do": "wait_for", "state": "mod_page", "timeout_ms": 5000},
+                      {"do": "wait", "ms": 4000}, {"do": "menu_page", "close": True, "label": "closed"}] if role == "host" else [])
+    for n, name in enumerate(BOOK_LOADOUTS):
+        if role == "host":
+            if n == 1:
+                steps += [{"do": "hp", "delta": -60}, {"do": "wait", "ms": 1000}]
+            if n > 0:
+                steps += [{"do": "open_book"}, {"do": "wait_for", "state": "book", "timeout_ms": 10000}, {"do": "wait", "ms": 2500}]
+            steps += [{"do": "press", "button": "X", "gap_ms": 500}, {"do": "wait_for", "state": "mod_page", "timeout_ms": 5000},
+                      {"do": "wait", "ms": 1500}, {"do": "pick_loadout", "n": n},
+                      {"do": "wait_for", "state": "mod_page", "not": True, "timeout_ms": 5000}, {"do": "wait", "ms": 2500},
+                      *({"do": "equipped", "char": 1, "slot": s} for s in range(15)),
+                      {"do": "press", "button": "B", "gap_ms": 2500}, {"do": "wait_for", "state": "book", "not": True, "timeout_ms": 10000},
+                      {"do": "wait", "ms": 2500}]
+        steps += [{"do": "sync", "name": f"book{n}", "timeout_ms": 120000}, {"do": "wait", "ms": 1000},
+                  {"do": "gear_now", "label": name.replace(" ", "_")},
+                  {"do": "sync", "name": f"book{n}_logged", "timeout_ms": 120000}]
+    if role == "host":
+        steps += [{"do": "press", "button": "X", "gap_ms": 1200, "count": 2}, {"do": "menu_page", "label": "after_book"}]
+    return steps + [{"do": "state"}, {"do": "sync", "name": "book_end", "timeout_ms": 120000}]
+
+
+def book_loadouts_check(logs: dict[str, str], args: argparse.Namespace) -> list[tuple[bool, str]]:
+    out = []
+    host = logs["bot1"]
+    owned = int((re.search(rf"owned gid {BOOK_RARE}: (\d+)", host) or [0, "0"])[1])
+    want = {name: book_slots(gear) for name, gear in BOOK_LOADOUTS.items()}
+    if not owned:  # he keeps the two-handed weapon he wears
+        want["Rare sword"][:2] = want["Two-handed"][:2]
+    else:  # two-handed, saved here with one hand only: the game fills both
+        want["Rare sword"][1] = BOOK_RARE
+    gears = {(bot, label.replace("_", " "), who): [int(g) for g in items.split(",")] for bot, text in logs.items()
+             for label, who, items in re.findall(r"\[gear-now\] (\S+) player=\d (own|seen) gear=(\S+)", text)}
+    out.append((gears.get(("bot1", "start", "own")) == book_slots(BOOK_WORN), f"start: {gears.get(('bot1', 'start', 'own'))}"))
+    parts = re.split(r"\[loadouts\] '", host)[1:]
+    out.append((len(parts) == len(want), f"{len(parts)} loadouts put on; want {len(want)}"))
+    for (name, items), part in zip(want.items(), parts):
+        got = gears.get(("bot1", name, "own"))
+        # An empty hand reads as bare hands
+        same = got is not None and [0 if g == 172 else g for g in got] == items
+        out.append((same, f"{name}: wears {got}; want {items}"))
+        saved = [int(g) for g in re.findall(r"equipped char 1 slot \d+: (\d+)", part)][:15]
+        out.append((saved == got, f"{name}: the save holds the same: {saved}"))
+        m = re.match(rf"{name}' put on at a grimoire: \d+ slots changed, (\d+) missing, (\d+) refused", part)
+        out.append((bool(m) and int(m[1]) == (name == "Rare sword" and not owned) and m[2] == "0", f"{name}: {part.splitlines()[0]}"))
+        if args.bots > 1:
+            seen = gears.get(("bot2", name, "seen"))
+            out.append((seen is not None and seen == got, f"{name}: the friend's game knows it once the book is closed: {seen}"))
+    pages = dict(re.findall(r"\[test\] menu_page (\S+): (\w+)", host))
+    out.append((pages.get("after_book") == "closed", f"X in the stage without a book opens nothing: {pages.get('after_book')}"))
+    if args.bots == 1:
+        out.append((pages.get("lobby_x") == "closed", f"X on the same page before the stage opens nothing: {pages.get('lobby_x')}"))
+    bars = [tuple(map(int, m)) for m in re.findall(r"\[loadouts\] HP (\d+)/(\d+) -> (\d+)/(\d+)", host)]
+    out.append((len(bars) == len(want) and all(now == (top if hp >= full else min(hp, top)) for hp, full, now, top in bars)
+                and any(hp < full for hp, full, _, _ in bars) and len({b[3] for b in bars}) > 1, f"HP before -> after: {bars}"))
+    return out
+
+
 # item category -> first global item id
 SKILL_GID = {5: 1551, 6: 1651, 7: 1851, 8: 1861, 9: 2061, 10: 2161, 11: 2211}
 def skill_to_boss() -> list[dict]:
@@ -6354,6 +6461,11 @@ SCENARIOS = {
                           "extra skills raise the weapon's maximum attack, and each one that does damage gains XP on the Ch1 boss",
         1, mastery_growth_steps, mastery_growth_check, timeout_s=2700,
         mod_settings={"god_mode": True, "infinite_mana": True, "selected_tier": 0, "free_play_unlock_all": True}),
+    "book_loadouts": Scenario(
+        "book_loadouts", "Ch1, 2 bots (or --bots 1 in Single Player): the host puts on three saved loadouts with X at a grimoire; gear, save, HP "
+                         "and what the friend's game knows of it",
+        2, book_loadouts_steps, book_loadouts_check, timeout_s=900, prepare=book_loadouts_prepare,
+        mod_settings={"god_mode": False, "selected_tier": 0, "free_play_unlock_all": True}),
     "miser_ring": Scenario(
         "miser_ring", "1 solo bot: attack from gold with the Miser Ring (up to 10 million) and the +1 (up to 20 million), "
                       "in the stat totals and in real swings",
