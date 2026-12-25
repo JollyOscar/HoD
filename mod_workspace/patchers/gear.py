@@ -661,7 +661,7 @@ LATE_GUARDS: List[dict] = [
     {
         "id": 324, "base_id": 118, "min_tier": 1, "name": "Tough Ring +1",
         "desc": "Ring of a fighter who shrugs off\neven the heaviest blows.",
-        "effect_val": 50, "stats": {"con": 10, "hp": 30, "def": 6},  # effect 23: shorter stun after a hit
+        "effect_val": -40, "stats": {"con": 10, "hp": 30, "def": 6},  # effect 23: shorter stun after a hit (tough_ring.cpp; the game's own +30 makes it longer)
         "origin_tag": 401, "drops": [("stage00_00_set_hard", "boss", 34)],
     },
 ]

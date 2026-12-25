@@ -71,6 +71,7 @@ RULES = [
     Rule("menu_tiers.cpp menu_tiers.h", ("menu_tiers",),
          note="menu_tiers_coop if what the guest sees changed, menu_tiers_locked if the unlocks did"),
     Rule("miser_ring.cpp", ("miser_ring",)),
+    Rule("tough_ring.cpp", look="solo: get hit with one and two Tough Ring +1 on (0.12 s, 0.04 s stun; without 0.2 s)"),
     Rule("party_scale.cpp party_scale.h", ("party_scale",)),
     Rule("randomizer.cpp randomizer.h", ("rando",)),
     Rule("rush_loot_core.h", note="its offline test rolls the table"),

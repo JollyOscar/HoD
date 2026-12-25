@@ -233,6 +233,9 @@ PowerShell session. First full build (extract, codegen, compile; 10-30 min, ~10 
 - `miser_ring.cpp` + `miser_ring_core.h` — the Miser Ring +1 (guard 250) gains attack up to 20 million gold (+20), the plain ring keeps the
   game's 10 million (+10; +1 attack per million). Hooks `sub_8245DF78` (marks each +1 in the effect total; with two rings each keeps its own cap) and `sub_8245F188` (the bonus).
   Offline test `tools/tests/miser_ring_core_test.cpp`; bot scenario `miser_ring`.
+- `tough_ring.cpp` + `tough_ring_core.h` — the Tough Ring +1 (guard 324, effect 23 value -40) shortens the stun after a hit: 0.2 s x (1 + total / 100), so the game's own +30 ring makes it longer.
+  The game leaves out effect values of 0 or less (only 20, 21, 22, 27 and 30 count below 0); hook on `sub_8245E2B0` adds them for effect 23, down to -80 in total (at -100 the stun never ends).
+  Offline test `tools/tests/tough_ring_core_test.cpp`.
 - `sorin_gear.cpp` + `sorin_gear_core.h` — Sorin Valcrest (character 12): which items he can use (hook on `sub_823C98B0`, the
   game's only character-mask check) and the per-sword quickdraw traits. His swords (weapons 165..194; the +1 / +2 of the five legendary blades reuse their pictures), armour (guards 282..292),
   name/bio, stats and drops are in `patchers/sorin_gear.py`, on with `mod_config.json` → `sorin.enabled` (`HOD_SORIN=0` or `1` overrides it for a
