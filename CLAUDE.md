@@ -280,6 +280,7 @@ PowerShell session. First full build (extract, codegen, compile; 10-30 min, ~10 
 - `yamato_wave.cpp` — the Yamato (`kYamatoWeaponId`) throws the Muramasa's wave after its slash, light blue. The player DLLs ask for the wave by weapon id
   (6/7/10/141/142), so their three attack-start functions are wrapped (Soma, Alucard) and see 142 only while they run; the request, the
   packet to other players and the damage keep the Yamato's id. Colours: row 200 of `opd/common/c_com00.col` (`yamato_look_core.h`).
+  For Sorin the wave of a borrowed Muramasa-type sword keeps its hit but draws no blades (they covered his own sword and slash); the Yamato's is still drawn.
 - `weapon_special.cpp` — the Yamato's command special (table `kSpecials`): 6 hits 0.10 s apart instead of 3, light and dark blue blades, up to 4 in a row with the
   full motion each time, also in the air (the player hangs there while it is out). Other weapons keep the game's special.
 - `sorin_sound.{h,cpp}` + `sorin_sound_core.h`, `sorin_voice_core.h` — everything Sorin is heard with, on every PC and for every Sorin, nothing sent for it: a touch per sword

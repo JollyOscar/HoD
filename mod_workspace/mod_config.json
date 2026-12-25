@@ -1,8 +1,10 @@
 {
   "mod_name": "Castlevania: Harmony of Despair - Custom Expansion Mod",
-  "mod_version": "3.2.10",
+  "mod_version": "3.2.11",
   "changelog": [
     "FIX (v3.2.11): The rings on the ground of six auras (Clockwork, Sun halo, Soul wisps, Blood moon, Lost skulls and Storm cloud) go behind your character's legs instead of across them.",
+    "FIX (v3.2.11): Sorin: the red slashes that Muramasa, Muramasa +1 and other swords of that kind throw no longer cover him and his own sword when he attacks. They still hit as before. Everyone else still sees theirs.",
+    "FIX (v3.2.11): Sorin: the cursor no longer stops on an empty row under RB on the Offensive Gear page.",
     "NEW (v3.2.10): Achievements work. All 12 of the game's own are back, with their pictures, and there are 25 new ones: 37 in all, 550 points. See them under Achievements in the main menu or in F6. A pop-up with a sound shows each one you win (F6 > HUD to move it or turn it off). What your save already proves is counted the first time you start.",
     "CHANGE (v3.2.10): Boned now asks that the rest of your party are skeletons when the boss dies, with 2 or more players. It used to need a full party of 6.",
     "NEW (v3.2.10): Every aura can now be unlocked on its own, with an achievement. The aura list tells you which one. Owning all 92 enemy cards still unlocks all of them.",
