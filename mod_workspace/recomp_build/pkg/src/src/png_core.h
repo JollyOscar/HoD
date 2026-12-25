@@ -100,10 +100,10 @@ inline bool Inflate(Bits in, size_t size, std::vector<uint8_t>* out) {
       distances = static_cast<int>(in.Take(5)) + 1;
       const uint32_t n = in.Take(4) + 4;
       if (literals > 286 || distances > 30) return false;
-      std::array<uint8_t, 19> small{};
-      for (uint32_t i = 0; i < n; ++i) small[kOrder[i]] = static_cast<uint8_t>(in.Take(3));
+      std::array<uint8_t, 19> order{};
+      for (uint32_t i = 0; i < n; ++i) order[kOrder[i]] = static_cast<uint8_t>(in.Take(3));
       Codes codes;
-      codes.Build(small.data(), 19);
+      codes.Build(order.data(), 19);
       for (int i = 0; i < literals + distances;) {
         const int s = codes.Read(in);
         if (s < 0 || in.bad) return false;
