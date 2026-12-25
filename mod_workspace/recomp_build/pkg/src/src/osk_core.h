@@ -9,7 +9,10 @@
 // key, and the result reaches the box as if typed on a real keyboard.
 #pragma once
 
+#include <cstddef>
 #include <cstdint>
+#include <string>
+#include <string_view>
 
 namespace harmony::osk::core {
 
@@ -199,6 +202,41 @@ class Keyboard {
   int max_ = 0;
 };
 
+// The keyboard's preview of the box: its text (UTF-8, as Dear ImGui keeps it) with a bar at
+// the cursor (a byte offset), one star per character for a password box. Cut from the left
+// or right a whole character at a time (DropFirstChar / DropLastChar), so a name with e.g.
+// "\xC3\xA9" (e acute) never shows half of it.
+inline bool IsUtf8Continuation(char c) { return (static_cast<unsigned char>(c) & 0xC0) == 0x80; }
+
+inline std::string PreviewText(std::string_view text, int cursor, bool password) {
+  size_t at = cursor < 0 ? 0 : static_cast<size_t>(cursor);
+  if (at > text.size()) at = text.size();
+  while (at > 0 && at < text.size() && IsUtf8Continuation(text[at])) --at;  // never inside a character
+  std::string out;
+  if (!password) {
+    out.reserve(text.size() + 1);
+    out.append(text.substr(0, at)).append(1, '|').append(text.substr(at));
+    return out;
+  }
+  for (size_t i = 0; i <= text.size(); ++i) {
+    if (i == at) out += '|';
+    if (i < text.size() && !IsUtf8Continuation(text[i])) out += '*';
+  }
+  return out;
+}
+
+inline void DropFirstChar(std::string& s) {
+  size_t n = s.empty() ? 0 : 1;
+  while (n < s.size() && IsUtf8Continuation(s[n])) ++n;
+  s.erase(0, n);
+}
+
+inline void DropLastChar(std::string& s) {
+  size_t n = s.size();
+  while (n > 0 && IsUtf8Continuation(s[n - 1])) --n;
+  s.erase(n > 0 ? n - 1 : 0);
+}
+
 // A on a text box starts editing it, like Y. Dear ImGui keeps no record of which kind of widget
 // the menu cursor is on, and A is its "activate" button (Y is "text input"), so a text box
 // ignores A from a controller. osk.cpp shows Dear ImGui that one A press as a keyboard press
@@ -248,11 +286,14 @@ class Session {
     // the box and its B would throw the edit away.
     r.claim = true;
     const bool just_activated = !was_active_;
-    if (!kb_.open() && !dismissed_ && f.pad_connected) {
+    if (!kb_.open() && f.pad_connected) {
       const uint16_t pressed = static_cast<uint16_t>(f.buttons & ~prev_);
-      const bool by_pad = just_activated && (f.buttons != 0 || f.nav_from_pad);
+      const bool by_pad = !dismissed_ && just_activated && (f.buttons != 0 || f.nav_from_pad);
+      // After Done or B a new press opens it again: a box that is still being edited
+      // (one where Enter keeps editing) would otherwise leave the controller claimed and dead.
       if (by_pad || pressed) {
         kb_.Open(f.buttons, f.text_empty);  // the press that opened it types nothing
+        dismissed_ = false;
         r.opened = true;
       }
     }
@@ -260,8 +301,8 @@ class Session {
       r.count = kb_.Step(f.buttons, f.dt, r.events, 8);
       for (int i = 0; i < r.count; ++i) {
         if (r.events[i].out == Out::kClose || r.events[i].out == Out::kEnter) {
-          // Done or B: the box stops being edited; the keyboard stays away until the
-          // next box (or this one again) is selected.
+          // Done or B: the box stops being edited (a frame later); the keyboard stays away
+          // until the next box (or this one again) is selected, or a new press.
           kb_.Close();
           dismissed_ = true;
           r.count = i + 1;

@@ -305,7 +305,53 @@ int main() {
     CHECK(r.count >= 1 && r.count <= 8);
   }
 
-  // 10) A on a text box: only a fresh A from the controller, with the setting on, while Dear
+  // 10) Done on a box that keeps being edited after Enter (multi-line, or Dear ImGui's
+  //     ConfigInputTextEnterKeepActive): a new press opens the keyboard again, the held
+  //     Start does not, so the controller is never claimed with no keyboard to use it.
+  {
+    Rig t;
+    t.Frame(kA);
+    t.Frame(0);
+    Result r = t.Frame(kStart);
+    CHECK(!r.keyboard && r.count == 1 && r.events[0].out == Out::kEnter);
+    t.box.active = true;  // Enter did not stop the editing
+    t.box.submitted = false;
+    r = t.Frame(kStart);  // still held
+    CHECK(r.claim && !r.keyboard && !r.opened);
+    r = t.Frame(0);
+    CHECK(r.claim && !r.keyboard);
+    r = t.Frame(kA);
+    CHECK(r.opened && r.keyboard && r.count == 0);
+  }
+
+  // 11) The preview of the box (UTF-8 text, cursor as a byte offset): the bar never lands inside
+  //     a character, a password box shows one star per character, and cutting to fit drops
+  //     whole characters ("\xC3\xA9" is e acute, two bytes).
+  {
+    const std::string jose = "Jos\xC3\xA9";
+    CHECK(PreviewText(jose, 5, false) == "Jos\xC3\xA9|");
+    CHECK(PreviewText(jose, 3, false) == "Jos|\xC3\xA9");
+    CHECK(PreviewText(jose, 4, false) == "Jos|\xC3\xA9");  // inside the e acute: before it
+    CHECK(PreviewText(jose, 99, false) == "Jos\xC3\xA9|");
+    CHECK(PreviewText(jose, -1, false) == "|Jos\xC3\xA9");
+    CHECK(PreviewText(jose, 5, true) == "****|");
+    CHECK(PreviewText(jose, 3, true) == "***|*");
+    CHECK(PreviewText("", 0, false) == "|" && PreviewText("", 0, true) == "|");
+    std::string s = "\xC3\xA9t\xC3\xA9|";
+    DropFirstChar(s);
+    CHECK(s == "t\xC3\xA9|");
+    s = "|\xE2\x82\xAC\xC3\xA9";  // euro sign (3 bytes), e acute
+    DropLastChar(s);
+    CHECK(s == "|\xE2\x82\xAC");
+    DropLastChar(s);
+    CHECK(s == "|");
+    std::string empty;
+    DropFirstChar(empty);
+    DropLastChar(empty);
+    CHECK(empty.empty());
+  }
+
+  // 12) A on a text box: only a fresh A from the controller, with the setting on, while Dear
   //     ImGui activates the selected widget and nothing is being edited.
   {
     ActivateFrame a;
