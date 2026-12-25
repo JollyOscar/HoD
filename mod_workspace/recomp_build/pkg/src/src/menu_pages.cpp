@@ -59,7 +59,6 @@ class PageDialog final : public rex::ui::ImGuiDialog {
       return;
     }
     const ImVec2 screen = io.DisplaySize;
-    ImGui::GetBackgroundDrawList()->AddRectFilled({0, 0}, screen, IM_COL32(0, 0, 0, 150));
     const float scale = TextScale(screen.y);
     const ImVec2 size(std::min(screen.x * 0.94f, screen.y * 1.35f), screen.y * 0.86f);
     ImGui::SetNextWindowPos({screen.x * 0.5f, screen.y * 0.5f}, ImGuiCond_Always, {0.5f, 0.5f});
@@ -67,12 +66,14 @@ class PageDialog final : public rex::ui::ImGuiDialog {
     // Only as it opens: later its own lists and colour pickers need the focus.
     if (!shown_) ImGui::SetNextWindowFocus();
     shown_ = true;
-    constexpr ImGuiWindowFlags kFlags = ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoSavedSettings;
+    constexpr ImGuiWindowFlags kFlags = ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoSavedSettings |
+                                        ImGuiWindowFlags_NoBackground;
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(16.0f, 14.0f));
     // A list, a colour picker or a text box takes Back for itself first.
     const bool busy = ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopup) || ImGui::IsAnyItemActive();
     bool back = false;
     if (ImGui::Begin("##hrmod_page", nullptr, kFlags)) {
+      DrawBackdrop(screen);
       ImGui::SetWindowFontScale(scale);
       ImGui::TextColored(ImVec4(1.0f, 0.86f, 0.35f, 1.0f), "%s", page_ == Page::kAchievements ? "Achievements" : "Customization");
       const char* hint = page_ == Page::kAchievements ? "B / Esc: Back" : "LB / RB: Tab   B / Esc: Back";
@@ -93,6 +94,17 @@ class PageDialog final : public rex::ui::ImGuiDialog {
   }
 
  private:
+  // From this window, so that it also covers the mod's own boxes behind it (music player, difficulty).
+  static void DrawBackdrop(ImVec2 screen) {
+    ImDrawList* draw = ImGui::GetWindowDrawList();
+    const ImVec2 from = ImGui::GetWindowPos(), size = ImGui::GetWindowSize(), to(from.x + size.x, from.y + size.y);
+    draw->PushClipRectFullScreen();
+    draw->AddRectFilled({0.0f, 0.0f}, screen, IM_COL32(0, 0, 0, 225));
+    draw->AddRectFilled(from, to, ImGui::GetColorU32(ImGuiCol_WindowBg));
+    draw->AddRect(from, to, ImGui::GetColorU32(ImGuiCol_Border));
+    draw->PopClipRect();
+  }
+
   void DrawCustomization(bool busy) {
     constexpr int kTabs = 2;
     int go = g_tab.exchange(-1, std::memory_order_relaxed);
@@ -211,7 +223,7 @@ REX_HOOK_RAW(sub_8243EE30) {
   __imp__sub_8243EE30(ctx, base);
   if (row != pages::kStorageRow) return;
   const uint32_t line = REX_LOAD_U32(menu);
-  harmony::menu_modes::SetText(ctx, base, line, "Choose your aura and the colors of your characters.");
+  harmony::menu_modes::SetText(ctx, base, line, "Choose your aura and colors.");
   const PPCContext saved = ctx;
   ctx.r3.u64 = line;
   sub_823DC8B8(ctx, base);  // puts it in the middle, by its number of lines

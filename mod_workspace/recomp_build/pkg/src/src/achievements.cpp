@@ -542,6 +542,7 @@ Row RowOf(Id id) {
   std::lock_guard lock(g_mutex);
   const Info& info = Of(id);
   Row row{&info, NameLocked(id), GoalLocked(id), DateText(g_saved.dates[Index(id)]), {}, 0.0f};
+  if (!row.goal.empty() && row.goal.back() != '.') row.goal += '.';  // as the game's own texts
   const Progress p = ProgressOf(id, g_facts);
   row.progress = ProgressText(info, p);
   if (id == Id::kFullPower && g_facts.skills_done > 0) row.progress += std::string(" (") + run_stats::CharacterName(static_cast<int>(g_facts.skills_of)) + ")";
@@ -618,12 +619,15 @@ void Draw() {
                                       ImGuiWindowFlags_NoFocusOnAppearing | ImGuiWindowFlags_NoInputs |
                                       ImGuiWindowFlags_AlwaysAutoResize;
   if (ui_layout::Begin(kOverlay, {screen.x * 0.5f, screen.y * 0.74f}, {0.5f, 1.0f}, kFlags)) {
-    const float icon = 48.0f * ui_layout::Scale(kOverlay);
+    // The mod's text is small on a big screen: twice as large from 1080p on, times the player's own size for it.
+    const float scale = ui_layout::Scale(kOverlay) * std::clamp(std::round(screen.y / 540.0f), 1.0f, 4.0f);
+    ImGui::SetWindowFontScale(scale);
+    const float icon = 48.0f * scale;
     const ImVec2 at = ImGui::GetCursorScreenPos();
     // The window's own fade doesn't reach a texture's or a medal's colours, so the picture goes with the box.
     if (alpha > 0.5f) DrawIcon(ImGui::GetWindowDrawList(), popup.id, at, icon, false);
     ImGui::Dummy({icon, icon});
-    ImGui::SameLine(0.0f, 12.0f);
+    ImGui::SameLine(0.0f, 12.0f * scale);
     ImGui::BeginGroup();
     if (popup.count > 1) {
       ImGui::TextColored(kGoldText, "%d achievements unlocked", popup.count);
