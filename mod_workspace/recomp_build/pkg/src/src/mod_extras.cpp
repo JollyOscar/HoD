@@ -7117,8 +7117,6 @@ bool GetStandingPicture(double seconds, StandingPicture* out) {
 
 int ActiveCharId() { return ReadActiveCharId(); }
 
-int OwnedCount(uint32_t global_item_id) { return ReadOwnedCountByGid(global_item_id); }
-
 std::vector<SavedLoadout> SavedLoadouts(int char_id) {
   std::vector<SavedLoadout> out;
   if (char_id < 1 || char_id > kCharCount) return out;

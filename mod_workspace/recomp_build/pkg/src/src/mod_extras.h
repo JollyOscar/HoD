@@ -187,7 +187,6 @@ struct StandingPicture {
 };
 bool GetStandingPicture(double seconds, StandingPicture* out);
 std::string ItemName(uint32_t global_item_id);
-int OwnedCount(uint32_t global_item_id);  // copies in the player's save
 
 // The loadout presets of F6 > Character for book_loadouts.cpp.
 struct SavedLoadout {
