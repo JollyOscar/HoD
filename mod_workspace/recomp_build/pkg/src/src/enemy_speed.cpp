@@ -481,15 +481,19 @@ loc_825BF008:
     }
     if (clock) RecordClock(base, ctx.r3.u32, enemy, ctx.f31.f64, ctx.f1.f64);
   }
-  // framerate_fixes.cpp: hooks inside this object's update read the time it was given.
-  harmony::frame_step::SetLoopDt(ctx.f1.f64);
-  harmony::fps_probe::Before(base, ctx.r3.u32, ctx.r11.u32, ctx.f1.f64);  // test bed, off unless started
-  ctx.r11.u64 = REX_LOAD_U32(ctx.r11.u32 + 16);
-  ctx.ctr.u64 = ctx.r11.u64;
-  ctx.lr = 0x825BF040;
-  REX_CALL_INDIRECT_FUNC(ctx.ctr.u32);
-  harmony::fps_probe::After(base);
-  harmony::frame_step::SetLoopDt(0.0);
+  {  // own scope, as above
+    // framerate_fixes.cpp: hooks inside this object's update read the time it was given. The outer
+    // value comes back after it (0 outside the loop; the object's own dt if its update runs a loop).
+    const double outer_dt = harmony::frame_step::LoopDt();
+    harmony::frame_step::SetLoopDt(ctx.f1.f64);
+    harmony::fps_probe::Before(base, ctx.r3.u32, ctx.r11.u32, ctx.f1.f64);  // test bed, off unless started
+    ctx.r11.u64 = REX_LOAD_U32(ctx.r11.u32 + 16);
+    ctx.ctr.u64 = ctx.r11.u64;
+    ctx.lr = 0x825BF040;
+    REX_CALL_INDIRECT_FUNC(ctx.ctr.u32);
+    harmony::fps_probe::After(base);
+    harmony::frame_step::SetLoopDt(outer_dt);
+  }
   ctx.r31.u64 = REX_LOAD_U32(ctx.r29.u32 + -9784);
 loc_825BF044:
   ctx.r3.s64 = ctx.r1.s64 + 80;
