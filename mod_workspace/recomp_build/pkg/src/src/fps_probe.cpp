@@ -110,12 +110,6 @@ std::string Report() {
   return sum;
 }
 
-void Finish() {
-  std::lock_guard lock(g_mutex);
-  if (!g_on.exchange(false)) return;
-  Report();
-}
-
 }  // namespace
 
 namespace harmony::fps_probe {
@@ -131,7 +125,6 @@ void Start(const std::string& label, double seconds, const std::string& name, ui
   g_skipped = 0;
   g_started = Clock::now();
   g_until = g_started + std::chrono::milliseconds(static_cast<int64_t>(seconds * 1000.0));
-  g_obj = 0;
   g_on.store(true);
   REXLOG_INFO("[test] fps_probe {} start seconds={:.1f} name={} bytes={} enemy_bytes={}", g_label, seconds,
               name.empty() ? "-" : name, g_bytes, g_enemy_bytes);
@@ -148,17 +141,23 @@ bool Running() { return g_on.load(std::memory_order_relaxed); }
 void Before(uint8_t* base, uint32_t obj, uint32_t vt, double dt) {
   g_obj = 0;
   if (!g_on.load(std::memory_order_relaxed)) return;
-  if (Clock::now() >= g_until) {
-    Finish();
-    return;
-  }
-  if (obj == 0 || obj >= 0xA0000000u) return;
-  uint32_t want = g_bytes;
-  if (!g_name.empty()) {
-    // Only look the codename up for classes that may be the enemy (a class has one codename).
+  uint32_t want = 0;
+  {
+    // g_until, g_name and the sizes are written by Start on the test thread: read them under the lock.
     std::lock_guard lock(g_mutex);
-    auto it = g_classes.find(vt);
-    if (it == g_classes.end() || it->second.name == g_name) want = g_enemy_bytes;
+    if (!g_on.load(std::memory_order_relaxed)) return;
+    if (Clock::now() >= g_until) {
+      g_on.store(false);
+      Report();
+      return;
+    }
+    if (obj == 0 || obj >= 0xA0000000u) return;
+    want = g_bytes;
+    if (!g_name.empty()) {
+      // Only look the codename up for classes that may be the enemy (a class has one codename).
+      auto it = g_classes.find(vt);
+      if (it == g_classes.end() || it->second.name == g_name) want = g_enemy_bytes;
+    }
   }
   const uint32_t len = ReadableLen(base + obj, want);
   if (len < 16) return;
