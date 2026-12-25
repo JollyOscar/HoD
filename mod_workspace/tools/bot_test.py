@@ -820,9 +820,10 @@ def into_room(role: str, n_bots: int, survival: bool = False) -> list[dict]:
     steps = list(BOOT)
     if role == "host":
         steps += SURVIVAL_HOST if survival else MENU_HOST
-        steps += [{"do": "sync", "name": "room_open"},
-                  {"do": "wait_for", "state": "peers", "n": n_bots - 1, "timeout_ms": 180000},
-                  {"do": "sync", "name": "all_joined", "timeout_ms": 240000},
+        steps += [{"do": "sync", "name": "room_open"}]
+        if n_bots > 1:  # n = 0 would wait for one
+            steps += [{"do": "wait_for", "state": "peers", "n": n_bots - 1, "timeout_ms": 180000}]
+        steps += [{"do": "sync", "name": "all_joined", "timeout_ms": 240000},
                   {"do": "wait", "ms": 2000}]
         steps += HOST_FINALIZE
         steps += [{"do": "sync", "name": "finalized"},
