@@ -1,8 +1,9 @@
 // Saved loadouts at the grimoires in a stage: see book_loadouts.h.
 //
-// The grimoire opens the same equipment page (17) as the preparation screens. Page 17's screen: +0.. its 45 texts, +188 hand, +206 on its way to
-// another page, +208 the equipment session (+0 handle of the player who opened the book, 0 outside a stage), +228 its page (+153 leaving).
-// sub_823F3498 is its step, sub_823F3E70 writes the item names and sub_823F4090 the lines about the selected slot.
+// The grimoire opens the same menu page (17) as the preparation screens: ten rows, Offensive Gear to Camera Settings. sub_823ED5A8 makes the page,
+// its screen is at page +156. Screen: +0.. its 65 texts (64 = Back), +280 row, +286 on its way to another page, +288 the equipment session (+0
+// handle of the player who opened the book, 0 outside a stage), +296 busy (0 = waits for a button), +308 its page (+153 leaving).
+// sub_823EDAA8 is its step and reads the buttons; it leaves X alone. The numbers on the page are written anew every frame (sub_823EE6E0).
 // Changing a slot in the book is sub_8245A400 (equip) or sub_8245A7D0 (empty) on the player's gear (+0.. 15 item ids); they keep the save up to date.
 
 #include "generated/default/harmonyrecomp_init.h"
@@ -29,20 +30,21 @@
 #include "mod_extras.h"
 #include "notice.h"
 
-extern "C" REX_FUNC(__imp__sub_823F3498);
-extern "C" REX_FUNC(__imp__sub_823F3E70);
+extern "C" REX_FUNC(__imp__sub_823ED5A8);
+extern "C" REX_FUNC(__imp__sub_823EDAA8);
 
 namespace harmony::book_loadouts {
 namespace {
 
 constexpr uint32_t kSave = 0x82933588u, kSavePad = 4u, kSaveCharacter = 4033u, kSaveConsumableCount = 17104u;
-constexpr uint32_t kScreenBackText = 4u * 44u, kScreenLeaving = 206u, kScreenSession = 208u, kScreenPage = 228u, kPageLeaving = 153u;
+constexpr uint32_t kPageLeaving = 153u, kPageScreen = 156u;
+constexpr uint32_t kScreenBackText = 4u * 64u, kScreenLeaving = 286u, kScreenSession = 288u, kScreenBusy = 296u, kScreenPage = 308u;
 constexpr uint32_t kFriendsPanel = 0x8291D950u;  // -> -> object: +28 there, +36 open
 constexpr uint32_t kPlayerCharacter = 2340u, kPlayerGear = 2504u;
 constexpr uint32_t kSetHp = 72u, kSetMp = 76u, kGetHp = 660u, kGetMp = 664u, kGetMaxHp = 696u, kGetMaxMp = 700u;  // methods of the character
 constexpr uint32_t kButtonX = 15u, kConfirmSound = 4u, kBackText = 0x100126u, kBuffer = 256u;
 constexpr uint32_t kTwoHanded = 0x2000u;
-constexpr size_t kConsumable = 14;
+constexpr size_t kConsumable = 14, kButtonGap = 24;
 
 using Clock = std::chrono::steady_clock;
 std::atomic<int64_t> g_seen_ms{0};
@@ -102,7 +104,7 @@ struct Bar {
   }
 };
 
-void PutOn(PPCContext& ctx, uint8_t* base, uint32_t screen, uint32_t player, const extras::SavedLoadout& loadout) {
+void PutOn(PPCContext& ctx, uint8_t* base, uint32_t player, const extras::SavedLoadout& loadout) {
   const uint32_t gear = REX_LOAD_U32(player + kPlayerGear), character = REX_LOAD_U32(player + kPlayerCharacter);
   const uint32_t who = REX_LOAD_U8(kSave + kSaveCharacter);
   if (!gear || !character) return;
@@ -139,8 +141,6 @@ void PutOn(PPCContext& ctx, uint8_t* base, uint32_t screen, uint32_t player, con
     hp.After(ctx, base, character);
     mp.After(ctx, base, character);
   }
-  Call(ctx, base, sub_823F3E70, screen);
-  Call(ctx, base, sub_823F4090, screen);
   Call(ctx, base, sub_823DC270, kConfirmSound);
 
   std::string words = "Loadout equipped: " + loadout.name;
@@ -170,13 +170,19 @@ void OpenList(PPCContext& ctx, uint8_t* base) {
   menu_pages::Open(menu_pages::Page::kLoadouts);
 }
 
+// The player who opened the book; 0 in the preparation screens
+uint32_t PlayerAtBook(PPCContext& ctx, uint8_t* base, uint32_t screen) {
+  const uint32_t session = REX_LOAD_U32(screen + kScreenSession);
+  const uint32_t handle = session ? REX_LOAD_U32(session) : 0u;
+  return handle ? Call(ctx, base, sub_8245CD58, handle) : 0u;
+}
+
 // True: the list has the player's attention, so the book must not take this step.
 bool OnStep(PPCContext& ctx, uint8_t* base) {
   const uint32_t screen = ctx.r3.u32;
-  const uint32_t session = REX_LOAD_U32(screen + kScreenSession), page = REX_LOAD_U32(screen + kScreenPage);
-  const uint32_t handle = session ? REX_LOAD_U32(session) : 0u;
-  if (!handle || REX_LOAD_U8(screen + kScreenLeaving) != 0u || REX_LOAD_U8(page + kPageLeaving) != 0u) return false;
-  const uint32_t player = Call(ctx, base, sub_8245CD58, handle);
+  const uint32_t page = REX_LOAD_U32(screen + kScreenPage);
+  if (REX_LOAD_U8(screen + kScreenLeaving) != 0u || REX_LOAD_U8(page + kPageLeaving) != 0u || REX_LOAD_U32(screen + kScreenBusy) != 0u) return false;
+  const uint32_t player = PlayerAtBook(ctx, base, screen);
   if (!player) return false;
   g_seen_ms.store(NowMs(), std::memory_order_relaxed);
 
@@ -190,23 +196,22 @@ bool OnStep(PPCContext& ctx, uint8_t* base) {
     }
     g_picked = -1;
   }
-  if (put_on) PutOn(ctx, base, screen, player, picked);
+  if (put_on) PutOn(ctx, base, player, picked);
   if (menu_pages::IsOpen()) return true;
   if (FriendsPanelOpen(base) || (Call(ctx, base, sub_82445228, kButtonX, REX_LOAD_U32(kSave + kSavePad)) & 0xFFu) == 0u) return put_on;
   OpenList(ctx, base);
   return true;
 }
 
-// "Back" in the game's language, and our button after it
+// "Back" in the game's language, and our button after it, far enough to stand on the right-hand page: the fold of the book bends words.
 void ShowButton(PPCContext& ctx, uint8_t* base, uint32_t screen) {
-  const uint32_t session = REX_LOAD_U32(screen + kScreenSession);
-  if (!session || REX_LOAD_U32(session) == 0u) return;
+  if (!screen || !PlayerAtBook(ctx, base, screen)) return;
   static const uint32_t buffer = REX_KERNEL_MEMORY()->SystemHeapAlloc(kBuffer);
   if (!buffer) return;
   REX_STORE_U8(buffer, 0u);
   Call(ctx, base, sub_823DC188, buffer, kBuffer, kBackText);
   const std::string back = REX_KERNEL_MEMORY()->TranslateVirtual<const char*>(buffer);
-  menu_modes::SetText(ctx, base, REX_LOAD_U32(screen + kScreenBackText), back + "        X: Loadouts");
+  menu_modes::SetText(ctx, base, REX_LOAD_U32(screen + kScreenBackText), back + std::string(kButtonGap, ' ') + "X: Loadouts");
 }
 
 void Line(const char* what, const extras::SavedLoadout& loadout, std::initializer_list<size_t> slots) {
@@ -261,12 +266,11 @@ void TestPick(int row) {
 
 }  // namespace harmony::book_loadouts
 
-REX_HOOK_RAW(sub_823F3498) {
-  if (!harmony::book_loadouts::OnStep(ctx, base)) __imp__sub_823F3498(ctx, base);
+REX_HOOK_RAW(sub_823ED5A8) {
+  __imp__sub_823ED5A8(ctx, base);
+  harmony::book_loadouts::ShowButton(ctx, base, REX_LOAD_U32(ctx.r3.u32 + harmony::book_loadouts::kPageScreen));
 }
 
-REX_HOOK_RAW(sub_823F3E70) {
-  const uint32_t screen = ctx.r3.u32;
-  __imp__sub_823F3E70(ctx, base);
-  harmony::book_loadouts::ShowButton(ctx, base, screen);
+REX_HOOK_RAW(sub_823EDAA8) {
+  if (!harmony::book_loadouts::OnStep(ctx, base)) __imp__sub_823EDAA8(ctx, base);
 }

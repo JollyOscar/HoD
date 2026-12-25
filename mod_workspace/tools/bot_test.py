@@ -5947,15 +5947,21 @@ def book_loadouts_prepare(bot: Bot, args: argparse.Namespace) -> None:
 
 
 def book_loadouts_steps(i: int, role: str, args: argparse.Namespace) -> list[dict]:
-    """The host opens the grimoire's menu and puts on each saved loadout from the list; the guest logs what its own game knows of it.
-    --bots 1 plays it in Single Player."""
+    """The host opens the grimoire's menu and puts on each saved loadout from the list; the guest logs what its own game knows of it once the
+    book is closed, which is when the game tells friends (sub_8245F528). --bots 1 plays it in Single Player and first looks at the same page
+    on the preparations screen, where X must do nothing."""
     own = {(slot, gid) for gear in BOOK_LOADOUTS.values() for slot, gid in gear.items() if gid != BOOK_RARE}
     gear = [{"do": "set_char", "char": 1}, *({"do": "set_equip", "char": 1, "slot": s, "gid": g} for s, g in sorted(own)),
             *({"do": "set_equip", "char": 1, "slot": s, "gid": g} for s, g in enumerate(book_slots(BOOK_WORN))),
             {"do": "owned", "gid": BOOK_RARE}]
     if args.bots == 1:
         steps = BOOT + gear + [{"do": "press_until", "button": "A", "state": "solo_prep", "every_ms": 2500, "timeout_ms": 60000},
-                               {"do": "wait", "ms": 2500}]
+                               {"do": "wait", "ms": 2500},
+                               {"do": "press", "button": "Down", "count": 2, "gap_ms": 500}, {"do": "press", "button": "A", "gap_ms": 3000},
+                               {"do": "menu_page", "label": "lobby_front"}, {"do": "wait", "ms": 2500},
+                               {"do": "press", "button": "X", "gap_ms": 1500}, {"do": "menu_page", "label": "lobby_x"},
+                               {"do": "press", "button": "B", "gap_ms": 3000},
+                               {"do": "wait_for", "state": "solo_prep", "timeout_ms": 10000}]
     else:
         steps = into_room(role, args.bots)
         steps[len(BOOT):len(BOOT)] = gear
@@ -5971,15 +5977,19 @@ def book_loadouts_steps(i: int, role: str, args: argparse.Namespace) -> list[dic
         if role == "host":
             if n == 1:
                 steps += [{"do": "hp", "delta": -60}, {"do": "wait", "ms": 1000}]
+            if n > 0:
+                steps += [{"do": "open_book"}, {"do": "wait_for", "state": "book", "timeout_ms": 10000}, {"do": "wait", "ms": 2500}]
             steps += [{"do": "press", "button": "X", "gap_ms": 500}, {"do": "wait_for", "state": "mod_page", "timeout_ms": 5000},
                       {"do": "wait", "ms": 1500}, {"do": "pick_loadout", "n": n},
                       {"do": "wait_for", "state": "mod_page", "not": True, "timeout_ms": 5000}, {"do": "wait", "ms": 2500},
-                      *({"do": "equipped", "char": 1, "slot": s} for s in range(15))]
-        steps += [{"do": "sync", "name": f"book{n}", "timeout_ms": 120000}, {"do": "gear_now", "label": name.replace(" ", "_")},
+                      *({"do": "equipped", "char": 1, "slot": s} for s in range(15)),
+                      {"do": "press", "button": "B", "gap_ms": 2500}, {"do": "wait_for", "state": "book", "not": True, "timeout_ms": 10000},
+                      {"do": "wait", "ms": 2500}]
+        steps += [{"do": "sync", "name": f"book{n}", "timeout_ms": 120000}, {"do": "wait", "ms": 1000},
+                  {"do": "gear_now", "label": name.replace(" ", "_")},
                   {"do": "sync", "name": f"book{n}_logged", "timeout_ms": 120000}]
     if role == "host":
-        steps += [{"do": "press", "button": "B", "gap_ms": 2500}, {"do": "wait_for", "state": "book", "not": True, "timeout_ms": 10000},
-                  {"do": "press", "button": "X", "gap_ms": 1200, "count": 2}]
+        steps += [{"do": "press", "button": "X", "gap_ms": 1200, "count": 2}, {"do": "menu_page", "label": "after_book"}]
     return steps + [{"do": "state"}, {"do": "sync", "name": "book_end", "timeout_ms": 120000}]
 
 
@@ -5990,6 +6000,8 @@ def book_loadouts_check(logs: dict[str, str], args: argparse.Namespace) -> list[
     want = {name: book_slots(gear) for name, gear in BOOK_LOADOUTS.items()}
     if not owned:  # he keeps the two-handed weapon he wears
         want["Rare sword"][:2] = want["Two-handed"][:2]
+    else:  # two-handed, saved here with one hand only: the game fills both
+        want["Rare sword"][1] = BOOK_RARE
     gears = {(bot, label.replace("_", " "), who): [int(g) for g in items.split(",")] for bot, text in logs.items()
              for label, who, items in re.findall(r"\[gear-now\] (\S+) player=\d (own|seen) gear=(\S+)", text)}
     out.append((gears.get(("bot1", "start", "own")) == book_slots(BOOK_WORN), f"start: {gears.get(('bot1', 'start', 'own'))}"))
@@ -6006,7 +6018,11 @@ def book_loadouts_check(logs: dict[str, str], args: argparse.Namespace) -> list[
         out.append((bool(m) and int(m[1]) == (name == "Rare sword" and not owned) and m[2] == "0", f"{name}: {part.splitlines()[0]}"))
         if args.bots > 1:
             seen = gears.get(("bot2", name, "seen"))
-            out.append((seen is not None and seen[:2] == got[:2], f"{name}: the friend's game knows the weapon {seen and seen[:2]}"))
+            out.append((seen is not None and seen == got, f"{name}: the friend's game knows it once the book is closed: {seen}"))
+    pages = dict(re.findall(r"\[test\] menu_page (\S+): (\w+)", host))
+    out.append((pages.get("after_book") == "closed", f"X in the stage without a book opens nothing: {pages.get('after_book')}"))
+    if args.bots == 1:
+        out.append((pages.get("lobby_x") == "closed", f"X on the same page before the stage opens nothing: {pages.get('lobby_x')}"))
     bars = [tuple(map(int, m)) for m in re.findall(r"\[loadouts\] HP (\d+)/(\d+) -> (\d+)/(\d+)", host)]
     out.append((len(bars) == len(want) and all(now == (top if hp >= full else min(hp, top)) for hp, full, now, top in bars)
                 and any(hp < full for hp, full, _, _ in bars) and len({b[3] for b in bars}) > 1, f"HP before -> after: {bars}"))
