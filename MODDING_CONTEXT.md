@@ -104,7 +104,7 @@ Already parsed and verified in `mod_workspace\specs\vanilla_catalog.json` via `m
 
 ### 4b. Room / Collision Maps (`stage00_XX_hit.hit2`) and Map Images (`map00_XX.dds`)
 - `hit2`: `'*HT*'`, `u16 width`, `u16 height` (cells), `u32 grid_offset` (288), `u32 room_count`, then a room
-  adjacency table, then `width*height` big-endian `u16` cells, row-major. **One cell = 32 x 16 world px**
+  adjacency table, then `width*height` big-endian `u16` cells, row-major. **One cell = 16 x 16 world px**
   (verified: every enemy/chest placement in `_set.dat` lands in an air cell of a room).
   - High byte = room id (0 = outside the castle). Low byte = collision: `0` air, `3` solid, other = slope /
     one-way platform shapes. Breakable or moving floors (e.g. Gergoth's `fafniFloor`) are gimmick objects in
