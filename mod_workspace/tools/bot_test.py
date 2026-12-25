@@ -5537,6 +5537,46 @@ def miser_ring_check(logs: dict[str, str], args: argparse.Namespace) -> list[tup
     return results
 
 
+# (who, character id, item category, id in it, item)
+FLY_CASTS = [("Richter", 5, 5, 13, 1564), ("Shanoa", 6, 9, 5, 2066), ("Yoko", 8, 10, 0, 2161), ("Maria", 9, 11, 0, 2211)]
+
+
+def fly_xp_steps(i: int, role: str, args: argparse.Namespace) -> list[dict]:
+    """One solo bot per character casts into Beelzebub's flies."""
+    steps = list(BOOT)
+    for who, cid, cat, sub, gid in FLY_CASTS:
+        steps += [{"do": "set_char", "char": cid}, {"do": "set_mastery", "char": cid, "category": cat, "first": sub, "level": 1},
+                  {"do": "set_equip", "char": cid, "slot": 8, "gid": gid}, {"do": "mark", "name": f"flies {who}"},
+                  {"do": "press_until", "button": "A", "state": "solo_prep", "every_ms": 2500, "timeout_ms": 60000},
+                  {"do": "wait", "ms": 2500}, {"do": "launch", "chapter": 9, "hard": False},
+                  {"do": "wait_for", "state": "chapter", "n": 9, "timeout_ms": 120000},
+                  {"do": "wait_for", "state": "player", "timeout_ms": 60000}, {"do": "wait", "ms": 5000},
+                  {"do": "track_enemy", "name": BOSS_CODE[9]}, {"do": "warp_boss", "chapter": 9}, {"do": "wait", "ms": 6000}]
+        for n in range(10):
+            steps += [{"do": "boss_hp_set", "frac": 1.0}, {"do": "warp_enemy", "dx": -150 if n % 2 else -80, "dy": -40, "face": True},
+                      {"do": "press", "button": "B", "ms": 100, "gap_ms": 1800}]
+        steps += [{"do": "return_lobby"}, {"do": "wait_for", "state": "solo_prep", "timeout_ms": 90000}, {"do": "wait", "ms": 2500},
+                  {"do": "press_until", "button": "B", "state": "main_menu", "every_ms": 2500, "timeout_ms": 60000}, {"do": "wait", "ms": 1500}]
+    return steps + [{"do": "mark", "name": "flies end"}, {"do": "state"}]
+
+
+def fly_xp_check(logs: dict[str, str], args: argparse.Namespace) -> list[tuple[bool, str]]:
+    text, out = "\n".join(logs.values()), []
+    for who, cid, cat, sub, _ in FLY_CASTS:
+        m = re.search(rf"\[test\] mark flies {who}\b(.*?)(?=\[test\] mark flies |\Z)", text, re.S)
+        part = m.group(1) if m else ""
+        events = re.findall(r"\[test\] fly (cast|hit)(?: char=\d+)? kind=\d+(?: id=\d+ pays=(true|false))?", part)
+        casts, hits = sum(e == "cast" for e, _ in events), [p for e, p in events if e == "hit"]
+        paid, most, now = hits.count("true"), 0, 0
+        for e, p in events:
+            now = 0 if e == "cast" else now + (p == "true")
+            most = max(most, now)
+        given = len(re.findall(rf"pays=true[^\n]*\n(?:(?!\[test\] fly )[^\n]*\n)*?[^\n]*\[test\] mastery xp char={cid} category={cat} ", part))
+        out.append((casts > 0 and paid > 0 and most == 1 and given == paid,
+                    f"{who}: {casts} casts, {len(hits)} touches of flies, {paid} paid (at most {most} per cast), experience added {given} times"))
+    return out
+
+
 def custom_gear_runs(args: argparse.Namespace) -> list[tuple[int, int]]:
     """[(character id, weapon id)], each base weapon right before its custom one. --weapons picks custom ids."""
     weapons, _, recs, _ = custom_gear_tables()
@@ -6018,6 +6058,10 @@ SCENARIOS = {
         "miser_ring", "1 solo bot: attack from gold with the Miser Ring (up to 10 million) and the +1 (up to 20 million), "
                       "in the stat totals and in real swings",
         1, miser_ring_steps, miser_ring_check, timeout_s=900,
+        mod_settings={"god_mode": True, "infinite_mana": True, "selected_tier": 0, "free_play_unlock_all": True}),
+    "fly_xp": Scenario(
+        "fly_xp", "1 solo bot (Richter, Shanoa, Yoko, Maria) casts into Beelzebub's flies: experience once per cast",
+        1, fly_xp_steps, fly_xp_check, timeout_s=1500,
         mod_settings={"god_mode": True, "infinite_mana": True, "selected_tier": 0, "free_play_unlock_all": True}),
     "custom_gear": Scenario(
         "custom_gear", "1 solo bot: the game's own stat totals for every custom +1/+2 item, then every custom weapon "
