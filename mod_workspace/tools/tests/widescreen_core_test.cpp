@@ -149,6 +149,13 @@ int main() {
     const core::Rect win{0, 0, 1920, 1080};
     CHECK(Same(f.picture, win) && Same(f.ui, win), "16:9 in 16:9: everything is the window");
   }
+  // Bit for bit, not just within 0.01 px: every 16:9 window size gives back the window itself.
+  for (int k = 1; k <= 480; ++k) {
+    const float ww = 16.0f * static_cast<float>(k), wh = 9.0f * static_cast<float>(k);
+    const core::Rect p = core::MakeFrame(ww, wh, 0, 0, true).picture;
+    CHECK(p.x == 0.0f && p.y == 0.0f && p.w == ww && p.h == wh, "%.0fx%.0f: picture %.9g,%.9g %.9gx%.9g", ww, wh,
+          p.x, p.y, p.w, p.h);
+  }
   // 16:9 on an ultrawide screen (aspect_ratio auto): pillarboxed, black bars at the sides.
   {
     const core::Frame f = core::MakeFrame(3440, 1440, 0, 0, true);
