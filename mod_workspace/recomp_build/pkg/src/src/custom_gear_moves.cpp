@@ -1,4 +1,4 @@
-// Custom +1/+2 weapons (ids 145..164, 241..243) attack exactly like the vanilla weapon they are made from.
+// Custom +1/+2 weapons (ids 145..164, 241..248) attack exactly like the vanilla weapon they are made from.
 //
 // The game does not keep a weapon's special attack in its record: the character modules and the shot
 // code compare the weapon's id. Nebula (72) homes, RPG (68) fires a rocket, Mjollnjr, Gungner,

@@ -12,6 +12,8 @@ something again, and add your own when you finish it.** Every report is a snapsh
 | How the mod starts and syncs its modes | [native_menus/mod_side_modes_and_hooks.md](native_menus/mod_side_modes_and_hooks.md) | 2026-12-23 | Launch code, packets, lock and thread rules |
 | How other recomps and ports add menu entries | [native_menus/precedents_and_game_menu_flow.md](native_menus/precedents_and_game_menu_flow.md) | 2026-12-23 | Precedents with links, known pitfalls |
 | Gear and difficulty scaling in other games, and what HoD players say | [gear_scaling_in_other_games.md](gear_scaling_in_other_games.md) | 2026-12-23 | Kill-time targets, defense formulas, bad-luck protection |
+| Adding new castle maps | [new_maps.md](new_maps.md) | 2026-12-25 | It is possible: how chapters load, the existing level editor, what our mod must change, order of work |
+| HoD Tools, the existing level editor and mod loader | [hod_tools.md](hod_tools.md) | 2026-12-25 | Features, what it touches when run, which map features need its extra DLL, common mistakes |
 | Skill levels, item caps, soul odds, dual crush selection | [engine_notes.md](engine_notes.md) | 2026-12-20 to 12-23 | Function addresses and formulas read from the recompiled code |
 
 Older references: [../HOD_MECHANICS_AND_TECH.md](../HOD_MECHANICS_AND_TECH.md) (mechanics, movement tech, luck) and [../../MODDING_CONTEXT.md](../../MODDING_CONTEXT.md) (file formats).

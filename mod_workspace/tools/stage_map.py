@@ -4,7 +4,7 @@ hit2 format (verified against enemy/chest placements, 2026-12-18):
   0x00 '*HT*'   0x04 u16 width (cells)   0x06 u16 height (cells)
   0x08 u32 offset of the cell grid (288)   0x0C u32 room count
   0x10 room adjacency table (count, neighbour ids...)   -- not needed here
-  grid: width*height big-endian u16 cells, row-major. One cell = 32 x 16 world px.
+  grid: width*height big-endian u16 cells, row-major. One cell = 16 x 16 world px.
     high byte = room id (0 = outside the castle), low byte = collision
     (0 = air, 3 = solid, other = slope / one-way platform shapes).
 

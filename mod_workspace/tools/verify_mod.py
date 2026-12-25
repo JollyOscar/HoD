@@ -61,6 +61,7 @@ from patchers.gear import (
     LATE_GUARDS,
     LATE_WEAPONS,
     YAMATO_ID,
+    _load_all_guard_records,
 )
 from patchers import late_gear, sorin_gear
 from patchers.ssd_editor import SsdFile
@@ -574,6 +575,14 @@ def verify_late_gear():
             off = late_gear.GFX_OFF + 4 * char + 3
             assert rec[off] == ((spec["sorin_gfx"] if char + 1 == SORIN_ID else spec["gfx"]) if own else muramasa2[off]), f"{spec['name']}: graphic byte {char}"
         assert struct.unpack_from(">H", rec, late_gear.ICON_OFF)[0] == spec["icon"]
+    vanilla_guards = _load_all_guard_records(MOD_ROOT / "vanilla_backup")
+    raw = (USER_DLC / DLC07_HASH / "data" / "item" / "guardset_dlc07.dat").read_bytes()
+    first = struct.unpack_from(">I", raw, 12)[0]
+    for spec in ALL_GUARDS:
+        if "res_scale" in spec:  # every resistance of the base item, multiplied
+            base = struct.unpack_from(">11h", vanilla_guards[spec["base_id"]], 20)
+            got = struct.unpack_from(">11h", raw, 20 + (spec["id"] - first) * 78 + 20)
+            assert any(base) and got == tuple(v * spec["res_scale"] for v in base), f"{spec['name']}: resistances {got}, base {base}"
     # Its pictures are made by the exe from the Muramasa's files: the numbers there match both records
     look = (WORKSPACE / "recomp_build/pkg/src/src/yamato_look_core.h").read_text(encoding="utf-8")
     gfx = lambda rec, char: rec[late_gear.GFX_OFF + 4 * (char - 1) + 3]
