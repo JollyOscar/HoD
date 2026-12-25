@@ -144,6 +144,10 @@ PowerShell session. First full build (extract, codegen, compile; 10-30 min, ~10 
   (local). Gold (boss) = +1 Luck, green (Ch10/11 mini boss) = +1.25% MP regen, both only for the player's own character. Pickup uses the game's
   item bubble; teammates see it through extras type 12 (display only). `card_icons.{h,cpp}` draws the cards in the Monster Compendium,
   `card_sound.{h,cpp}` plays the three jingles (`mod_assets/card_pickup_*.wav`, made by `tools/gen_card_pickup.py`). Offline test `tools/tests/cards_core_test.cpp`.
+- `card_rewards.{h,cpp}` + `card_rewards_core.h` — what blue cards give by how many are owned (10/20/30/40/50/60/73: max HP, skill experience, souls/spells/glyphs, damage taken and dealt).
+  Each client works it out for its own player: not host-synced, nothing sent (a teammate's screen shows damage numbers without the bonus). "Regular" = enemies with a blue card.
+  Finished damage: `sub_8245F478` hook in damage_meter (enemies and, from TakeDamage, the player); boss parts that skip it: formula hook in crush_scale. Max HP: `sub_8245AD10` and the
+  menu totals `sub_8245D9A0`. Steps 20 and 30 do nothing for Alucard and Sorin. Compendium page: `card_icons.cpp`. Offline test `tools/tests/card_rewards_core_test.cpp`; bot scenario `card_rewards`.
 - `card_aura.{h,cpp}` + `card_aura_core.h` — 24 auras round the player, each unlocked by its achievement, or all by the 92 cards (F6 > Character > Aura; choice and colours in
   `user_data/mod_aura.toml`, local). Drawn by the overlay in a stage only, never in the lobby or menus. `sub_824476B8` draws one player with all they
   hold; the sprites it hands to `sub_823D2648` give the exact picture and place of that frame, and their pixels (read from the loaded sheets) are

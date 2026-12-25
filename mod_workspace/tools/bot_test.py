@@ -81,6 +81,8 @@ Script steps (TOML [[step]] tables, `do = "<action>"`), see src/testbot.cpp:
   pity_set dry                                 pity protection: set this character's dry streak
   achievements [unlock] [popup] [label]        unlock = hand out one by its key (see achievements_core.h), popup = the sample pop-up; logs what this
                                                bot has and what is counted for it
+  blue_cards n [show]                          card rewards as if n blue cards were owned (-1 = the real number); show = the
+                                               message for that step
   menu_page [tab] [close] [label]              the mod's pages over the main menu: tab 0 Auras, 1 Color Palettes; logs open or closed
   aura [id] [colour] [rainbow] [show_team] [label]  wear a card aura (id 0 = none) as if every card were owned; logs what is drawn
   teammates [label]                            log the teammate locator view (pos, dist, down, arrow)
@@ -5726,6 +5728,96 @@ def fly_xp_check(logs: dict[str, str], args: argparse.Namespace) -> list[tuple[b
     return out
 
 
+PILLAR, PILLAR_ID, GERGOTH_ID = "honeb", 27, 46  # Bone Pillar: stands still, spits fireballs, has a soul and a spell
+
+
+def card_rewards_steps(i: int, role: str, args: argparse.Namespace) -> list[dict]:
+    """Richter: max HP, damage dealt and taken, subweapon experience, the message. Soma: souls. Charlotte: the Bone Pillar's
+    spell. Shanoa: glyphs of Aliorumnas."""
+    def enter(cid: int, chapter: int) -> list[dict]:
+        return [{"do": "set_char", "char": cid}, {"do": "mark", "name": f"rewards {cid}"},
+                {"do": "press_until", "button": "A", "state": "solo_prep", "every_ms": 2500, "timeout_ms": 60000},
+                {"do": "wait", "ms": 2500}, {"do": "launch", "chapter": chapter, "hard": False},
+                {"do": "wait_for", "state": "chapter", "n": chapter, "timeout_ms": 120000},
+                {"do": "wait_for", "state": "player", "timeout_ms": 60000}, {"do": "god", "on": True}, {"do": "wait", "ms": 5000}]
+
+    def leave() -> list[dict]:
+        return [{"do": "return_lobby"}, {"do": "wait_for", "state": "solo_prep", "timeout_ms": 90000}, {"do": "wait", "ms": 2500},
+                {"do": "press_until", "button": "B", "state": "main_menu", "every_ms": 2500, "timeout_ms": 60000}, {"do": "wait", "ms": 1500}]
+
+    def hit(button: str, times: int) -> list[dict]:
+        return [{"do": "warp_enemy", "dx": -60, "dy": -20, "face": True}, {"do": "press", "button": button, "ms": 80, "gap_ms": 900}] * times
+
+    cast, steps = parse_chapters(args.cast, 12), list(BOOT)
+    if 5 in cast:
+        steps += [{"do": "set_mastery", "char": 5, "category": 5, "first": LEVEL_SHOT, "level": 1},
+                  {"do": "set_equip", "char": 5, "slot": 8, "gid": 1551 + LEVEL_SHOT}] + enter(5, 1)
+        for n in (0, 10, 50, 0):
+            steps += [{"do": "blue_cards", "n": n}, {"do": "wait", "ms": 700}]
+        steps += [{"do": "track_enemy", "name": PILLAR}]
+        for n in (0, 60, 73):
+            steps += [{"do": "blue_cards", "n": n}] + hit("X", 2)
+        steps += [{"do": "god", "on": False}]
+        for n in (0, 40):  # stands in the pillar, and in front of it for its fireballs
+            steps += [{"do": "blue_cards", "n": n}, {"do": "hp", "delta": 9999}, {"do": "warp_enemy", "dx": -5, "dy": -10}, {"do": "wait", "ms": 3000},
+                      {"do": "warp_enemy", "dx": -110, "dy": -20}, {"do": "wait", "ms": 9000}]
+        steps += [{"do": "god", "on": True}, {"do": "blue_cards", "n": 73, "show": True}, {"do": "wait", "ms": 7000},
+                  {"do": "track_enemy", "name": BOSS_CODE[1]}, {"do": "warp_boss", "chapter": 1}, {"do": "wait", "ms": 4000}]
+        steps += (skill_to_boss() + [{"do": "press", "button": "B", "ms": 100, "gap_ms": 2400}]) * 4 + hit("X", 2)
+        steps += [{"do": "god", "on": False}, {"do": "hp", "delta": 9999}, {"do": "warp_enemy", "dx": 0, "dy": 0}, {"do": "wait", "ms": 5000}]
+        steps += leave()
+    if 1 in cast:
+        steps += enter(1, 1) + [{"do": "blue_cards", "n": 30}, {"do": "track_enemy", "name": PILLAR}] + hit("X", 6) + leave()
+    if 7 in cast:
+        steps += enter(7, 1) + [{"do": "blue_cards", "n": 30}, {"do": "track_enemy", "name": PILLAR}]
+        for button in ("Y", "X", "RB", "LB", "Up"):
+            steps += [{"do": "warp_enemy", "dx": -110, "dy": -20, "face": True}, {"do": "log", "text": f"holds {button}"},
+                      {"do": "hold", "button": button}, {"do": "wait", "ms": 9000}, {"do": "release", "button": button}]
+        steps += leave()
+    if 6 in cast:
+        steps += enter(6, 2) + [{"do": "blue_cards", "n": 30}, {"do": "track_enemy", "name": "maze"}]
+        for _ in range(8):
+            steps += [{"do": "warp_enemy", "dx": -70, "dy": -20, "face": True}, {"do": "hold", "button": "Up"}, {"do": "wait", "ms": 5000},
+                      {"do": "release", "button": "Up"}]
+        steps += leave()
+    return steps + [{"do": "blue_cards", "n": -1}, {"do": "state"}]
+
+
+def card_rewards_check(logs: dict[str, str], args: argparse.Namespace) -> list[tuple[bool, str]]:
+    text, cast, out = "\n".join(logs.values()), parse_chapters(args.cast, 12), []
+    hits = [(kind, int(blue), int(enemy), float(a), float(b)) for kind, blue, enemy, a, b in
+            re.findall(r"\[test\] reward (dealt|taken) blue=(-?\d+) enemy=(\d+) ([\d.]+) -> ([\d.]+)", text)]
+
+    def mult(kind: str, blue: int, enemy: int, want: float, what: str) -> None:
+        got = [(a, b) for k, n, e, a, b in hits if (k, n, e) == (kind, blue, enemy) and a > 0]
+        out.append((bool(got) and all(abs(b - a * want) < 0.02 for a, b in got), f"{what}, {blue} cards: {got[:3]} ({len(got)} hits), want x{want}"))
+    if 5 in cast:
+        hp = [(int(n), int(v)) for n, v in re.findall(r"\[test\] reward hp blue=(-?\d+) max=(\d+)", text)]
+        bare = next((v for n, v in hp if n == 0), 0)
+        for n, more in ((10, 10), (50, 25), (73, 25)):
+            got = {v for m, v in hp if m == n}
+            out.append((bare > 0 and got == {bare + more}, f"max HP with {n} cards: {sorted(got)}, want {bare} + {more}"))
+        for n, want in ((0, 1.0), (60, 1.1), (73, 1.15)):
+            mult("dealt", n, PILLAR_ID, want, "damage to a Bone Pillar")
+        mult("dealt", 73, GERGOTH_ID, 1.05, "damage to Gergoth")
+        for n, want in ((0, 1.0), (40, 0.9)):
+            mult("taken", n, PILLAR_ID, want, "damage from a Bone Pillar")
+        mult("taken", 73, GERGOTH_ID, 1.0, "damage from Gergoth")
+        xp = [(int(t), int(e)) for t, e in re.findall(r"\[test\] reward xp kind=\d+ id=\d+ times=(\d+) extra=(\d+)", text)]
+        times, extra = sum(t for t, _ in xp), sum(e for _, e in xp)
+        out.append((times >= 4 and extra == times // 4, f"subweapon experience: {times} hits, {extra} extra"))
+    if 1 in cast:
+        souls = [(int(a), int(b)) for a, b in re.findall(rf"\[test\] reward soul enemy={PILLAR_ID} rate=\d+ chance=(\d+) -> (\d+)", text)]
+        out.append((bool(souls) and all(abs(b - 1.25 * a) <= 1.5 for a, b in souls), f"soul chance per thousand: {souls[:4]}"))
+    if 7 in cast:
+        spells = re.findall(r"\[test\] reward absorb cat=8 percent=(\d+) chance=(\d+) -> (\d+)", text)
+        out.append((bool(spells) and all(p == "25" and int(b) == int(a) * 125 // 100 for p, a, b in spells), f"spell chance per ten thousand: {spells[:4]}"))
+    if 6 in cast:
+        glyphs = re.findall(r"\[test\] reward absorb cat=9 percent=(\d+) chance=(\d+) -> (\d+)", text)
+        out.append((bool(glyphs) and all(p == "25" and int(b) == int(a) * 125 // 100 for p, a, b in glyphs), f"glyph chance per ten thousand: {glyphs[:4]}"))
+    return out
+
+
 def custom_gear_runs(args: argparse.Namespace) -> list[tuple[int, int]]:
     """[(character id, weapon id)], each base weapon right before its custom one. --weapons picks custom ids."""
     weapons, _, recs, _ = custom_gear_tables()
@@ -6212,6 +6304,11 @@ SCENARIOS = {
         "fly_xp", "1 solo bot (Richter, Shanoa, Yoko, Maria) casts into Beelzebub's flies: experience once per cast",
         1, fly_xp_steps, fly_xp_check, timeout_s=1500,
         mod_settings={"god_mode": True, "infinite_mana": True, "selected_tier": 0, "free_play_unlock_all": True}),
+    "card_rewards": Scenario(
+        "card_rewards", "1 solo bot: what the blue cards give, on a Bone Pillar and Gergoth: max HP, damage dealt and taken, skill "
+                        "experience (Richter), souls (Soma), spells (Charlotte), glyphs (Shanoa); --cast 5 = only Richter's part",
+        1, card_rewards_steps, card_rewards_check, timeout_s=1500,
+        mod_settings={"god_mode": False, "infinite_mana": True, "selected_tier": 0, "free_play_unlock_all": True}),
     "custom_gear": Scenario(
         "custom_gear", "1 solo bot: the game's own stat totals for every custom +1/+2 item, then every custom weapon "
                        "against the vanilla weapon it is made from: same hitboxes, more damage, real boss hits "

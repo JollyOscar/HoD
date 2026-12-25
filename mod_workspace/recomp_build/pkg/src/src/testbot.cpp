@@ -31,6 +31,7 @@
 #include "enemy_speed.h"
 #include "boss_hud.h"
 #include "card_aura.h"
+#include "card_rewards.h"
 #include "party_scale.h"
 #include "damage_meter.h"
 #include "balance_probe.h"
@@ -694,6 +695,14 @@ bool RunStep(size_t index, const Step& step) {
     if (Arg<bool>(a, "popup", false)) harmony::achievements::ShowTestPopup();
     TEST_LOG("achievements {}: {}", Arg<std::string>(a, "label", ""), harmony::achievements::TestDescribe());
     return true;
+  }
+  if (act == "blue_cards") {
+    // Blue card rewards as if n of them were owned (-1 = the real number); show = the message for that step.
+    const int n = static_cast<int>(ArgNum(a, "n", -1));
+    harmony::card_rewards::TestSetBlue(n);
+    if (Arg<bool>(a, "show", false)) harmony::card_rewards::TestShow(n);
+    TEST_LOG("blue_cards {}", n);
+    return SleepMs(300);
   }
   if (act == "menu_page") {
     // The mod's pages over the main menu: tab = 0 Auras, 1 Color Palettes; close = true. The bot's pad doesn't reach them.

@@ -79,6 +79,7 @@
 #include "sorin_moves.h"
 #include "card_aura.h"
 #include "card_icons.h"
+#include "card_rewards.h"
 #include "cards.h"
 #include "party_scale.h"
 #include "run_stats.h"
@@ -2759,6 +2760,7 @@ class ExtrasHudDialog final : public rex::ui::ImGuiDialog {
     harmony::map_ping::Draw(io);
     harmony::level_up::Draw(io);
     harmony::achievements::Draw();
+    harmony::card_rewards::Draw();
     harmony::card_aura::Draw(io);
     harmony::card_icons::Draw(io);
     harmony::cards::Draw(io);

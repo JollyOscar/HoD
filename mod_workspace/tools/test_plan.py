@@ -51,6 +51,8 @@ RULES = [
     Rule("achievements.* png_core.h", ("achievements_coop",), look="F6 > Achievements and a pop-up (one screenshot each)"),
     Rule("menu_pages.*", ("achievements",), look="both pages (scenario achievements stops at each)"),
     Rule("card_aura.*", ("aura",)),
+    Rule("card_rewards.*", ("card_rewards --cast 1,5,6,7",), look="the message and the Monster Compendium (one screenshot each)",
+         note="5 = HP, damage, experience; 1 souls, 7 spells, 6 glyphs: only the ones that changed"),
     Rule("cards.*", ("aura_unlock",), note="needs a HRMOD_TEST_CARD_RATE=1 test build for the card win"),
     Rule("card_icons.* card_icon_art.h card_art.h", look="Monster Compendium (one screenshot)"),
     Rule("card_sound.*", look="listen once (--sound record)"),
@@ -135,6 +137,7 @@ WORDS = [
     (r"loot.?feed", "loot_feed"),
     (r"achievements?::", "achievements_coop"),
     (r"menu_pages::", "achievements"),
+    (r"card_rewards::", "card_rewards --cast 1,5,6,7"),
     (r"aura", "aura"),
     (r"Shielded|sorin_crush", "sorin_crush"),
 ]

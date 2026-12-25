@@ -44,6 +44,7 @@ set(HARMONYRECOMP_SOURCES
     src/asset_patch.cpp
     src/card_icons.cpp
     src/cards.cpp
+    src/card_rewards.cpp
     src/achievements.cpp
     src/card_aura.cpp
     src/menu_pages.cpp
