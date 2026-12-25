@@ -1,6 +1,7 @@
 // harmonyrecomp - in-game graphics menu (F6) and FPS counter (F2)
 
 #include "graphics_menu.h"
+#include "achievements.h"
 
 #include "ui_layout.h"
 #include "netplay/online.h"
@@ -212,10 +213,10 @@ void FpsCounterDialog::OnDraw(ImGuiIO& io) {
 //=============================================================================
 
 namespace {
-constexpr int kModuleCount = 10;
+constexpr int kModuleCount = 11;
 constexpr const char* kModuleNames[kModuleCount] = {
     "Graphics", "Controls", "Online", "Saves", "Expansion", "Loot", "Character", "Boss Rush",
-    "Jukebox", "HUD",
+    "Jukebox", "HUD", "Achievements",
 };
 // Remember which modular panels are popped out across F6 opens in this session.
 bool g_module_popped[kModuleCount] = {};
@@ -270,6 +271,9 @@ void GraphicsMenuDialog::DrawTabContent(int tab_index) {
       break;
     case 9:
       DrawHud();
+      break;
+    case 10:
+      achievements::DrawPanel();
       break;
     default:
       break;

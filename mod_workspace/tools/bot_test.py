@@ -79,6 +79,9 @@ Script steps (TOML [[step]] tables, `do = "<action>"`), see src/testbot.cpp:
   meter [label]                                log the damage meter (own + party totals)
   ping | pings [label]                         send a co-op map ping (G key path) / log pings shown
   pity_set dry                                 pity protection: set this character's dry streak
+  achievements [unlock] [popup] [label]        unlock = hand out one by its key (see achievements_core.h), popup = the sample pop-up; logs what this
+                                               bot has and what is counted for it
+  menu_page [tab] [close] [label]              the mod's pages over the main menu: tab 0 Auras, 1 Color Palettes; logs open or closed
   aura [id] [colour] [rainbow] [show_team] [label]  wear a card aura (id 0 = none) as if every card were owned; logs what is drawn
   teammates [label]                            log the teammate locator view (pos, dist, down, arrow)
   jukebox [op arg label]                       jukebox/mini player: op play N|play_pause|next|prev|seek S|
@@ -3497,6 +3500,94 @@ def aura_unlock_check(logs: dict[str, str], args: argparse.Namespace) -> list[tu
     return out
 
 
+ACHIEVEMENTS = re.compile(r"\[test\] achievements (\w+): unlocked=\[([^\]]*)\] counted=(\d) (.*)")
+GAME_ACHIEVEMENT = re.compile(r"\[test\] game achievement (\d+): (\d+) points, (.*?) \| ")
+MENU_PAGE = re.compile(r"\[test\] menu_page (\w+): (\w+)")
+GAME_ACHIEVEMENT_POINTS = {"Lifeguard": 10, "Boned": 20, "Hunter Legend": 30}  # one of each size is enough to see the ids are right
+
+
+def achievements_steps(i: int, role: str, args: argparse.Namespace) -> list[dict]:
+    """Main menu: the Achievements row, the Customization row (was Storage Device) with both tabs, then a pop-up. Stops 6 s
+    at each for a screenshot."""
+    def page(downs: int, label: str) -> list[dict]:
+        return [{"do": "press", "button": "Down", "count": downs, "gap_ms": 600}, {"do": "wait", "ms": 1500},
+                {"do": "press", "button": "A", "gap_ms": 1500}, {"do": "menu_page", "label": label}, {"do": "wait", "ms": 6000}]
+
+    def close(label: str) -> list[dict]:
+        return [{"do": "menu_page", "close": True, "label": label}, {"do": "wait", "ms": 1500}]
+    return BOOT + [{"do": "wait", "ms": 4000}, {"do": "achievements", "label": "start"}, *page(4, "achievements"), *close("closed1"),
+                   *page(2, "auras"), {"do": "menu_page", "tab": 1, "label": "palettes"}, {"do": "wait", "ms": 6000}, *close("closed2"),
+                   {"do": "wait", "ms": 6000},                              # the row's own line
+                   {"do": "achievements", "unlock": "living_legend", "label": "popup"}, {"do": "wait", "ms": 7000},
+                   {"do": "press", "button": "Up", "count": 6, "gap_ms": 600}, {"do": "press", "button": "A", "gap_ms": 3500},
+                   {"do": "wait_for", "state": "solo_prep", "timeout_ms": 20000}]  # the menu still works
+
+
+def achievements_check(logs: dict[str, str], args: argparse.Namespace) -> list[tuple[bool, str]]:
+    out = []
+    for name, text in logs.items():
+        game = {m[2]: int(m[1]) for m in GAME_ACHIEVEMENT.findall(text)}
+        out.append((len(game) == 12 and GAME_ACHIEVEMENT_POINTS.items() <= game.items(), f"{name}: the game's own: {game}"))
+        seen = dict(MENU_PAGE.findall(text))
+        want = {"achievements": "open", "closed1": "closed", "auras": "open", "palettes": "open", "closed2": "closed"}
+        out.append((seen == want, f"{name}: pages {seen}"))
+        opened = re.findall(r"\[mod\] page opened: (\w+)", text)
+        out.append((opened == ["Achievements", "Customization"], f"{name}: opened {opened}"))
+        have = {label: (keys.split(","), counted) for label, keys, counted, _ in ACHIEVEMENTS.findall(text)}
+        out.append((have.get("start", ([], "0"))[1] == "1", f"{name}: old progress counted, has {have.get('start')}"))
+        out.append(("living_legend" in have.get("popup", ([], ""))[0], f"{name}: Living Legend handed out"))
+    return out
+
+
+CARDS_AURA = 1  # Orbiting cards: Half a Deck
+
+
+def achievements_coop_prepare(bot: Bot, args: argparse.Namespace) -> None:
+    """The host owns 46 cards (Half a Deck), the guest 45; both chose the aura that comes with it. Only in the bots' own copies."""
+    text = (WORKSPACE / "recomp_build/pkg/src/src/cards_core.h").read_text(encoding="utf-8")
+    ids = [int(m) for m in re.findall(r"^    \{(\d+), Kind::", text, re.M)][:46 if bot.role == "host" else 45]
+    ud = must_be_bot_path(bot.user_data)
+    (ud / "mod_achievements.toml").unlink(missing_ok=True)
+    (ud / "mod_cards.toml").write_text(f"owned = [{', '.join(map(str, ids))}]\n", encoding="utf-8")
+    (ud / "mod_aura.toml").write_text(f"enabled = true\nshow_teammates = true\naura = {CARDS_AURA}\n", encoding="utf-8")
+
+
+def achievements_coop_steps(i: int, role: str, args: argparse.Namespace) -> list[dict]:
+    """Ch1 on Hard, God Mode off: the guest is a skeleton when the host beats Gergoth."""
+    steps = into_room(role, args.bots)
+    if role == "host":
+        steps += [{"do": "wait", "ms": 2000}, {"do": "launch", "chapter": 1, "hard": True}]
+    steps += [{"do": "wait_for", "state": "in_stage", "timeout_ms": 180000}, {"do": "wait_for", "state": "player", "timeout_ms": 60000},
+              {"do": "wait", "ms": 6000}, {"do": "sync", "name": "start", "timeout_ms": 120000},
+              {"do": "aura", "label": "start"}, {"do": "achievements", "label": "start"}, {"do": "track_enemy", "name": BOSS_CODE[1]}]
+    if role == "host":
+        steps += [{"do": "sync", "name": "skeleton", "timeout_ms": 180000}, *beat_gergoth()]
+    else:
+        steps += [{"do": "hp", "delta": -9999, "until": "dead"}, {"do": "wait", "ms": 16000},
+                  {"do": "sync", "name": "skeleton", "timeout_ms": 180000},
+                  {"do": "wait_for", "state": "results", "timeout_ms": 900000}]
+    return steps + [{"do": "wait", "ms": 5000}, {"do": "achievements", "label": "end"},
+                    {"do": "sync", "name": "end", "timeout_ms": 120000}]
+
+
+def achievements_coop_check(logs: dict[str, str], args: argparse.Namespace) -> list[tuple[bool, str]]:
+    host, guest = list(logs)[:2]
+    out = []
+    for name, own in ((host, "own"), (guest, "mate")):
+        seen = {m[1]: m[2] for m in AURA_LOG.finditer(logs[name])}
+        got = {("own" if m[1] else "mate"): int(m[2]) for m in AURA_RX.findall(seen.get("start", ""))}
+        out.append((got == {own: CARDS_AURA}, f"{name}: draws auras {got}; want only the host's"))
+    have = {name: {label: set(keys.split(",")) for label, keys, *_ in ACHIEVEMENTS.findall(text)} for name, text in logs.items()}
+    for name in (host, guest):
+        start, end = have[name].get("start", set()), have[name].get("end", set())
+        fresh = end - start
+        out.append((("half_a_deck" in start) == (name == host), f"{name}: Half a Deck at the start: {'half_a_deck' in start}"))
+        out.append((("game_8" in fresh) == (name == host), f"{name}: Boned won: {'game_8' in fresh}; want it for the host only"))
+        out.append(("tough_blood" in end and "storm_the_castle" not in fresh,
+                    f"{name}: won {sorted(fresh)}; want Tough Blood, and no Storm the Castle after a boss warp"))
+    return out
+
+
 TEAMMATES_LOG = re.compile(r"\[test\] teammates (\w+): (.*)")
 MATE_RX = re.compile(r"(\S+) (-?\d+) (-?\d+) ch(\d+) dist (\d+)((?: \w+)*)")
 STATE_POS = re.compile(r"\[test\] state: .*? pos=\((-?\d+),(-?\d+)\)")
@@ -6286,6 +6377,15 @@ SCENARIOS = {
         "short and wears none; in a test build with HRMOD_TEST_CARD_RATE=1 the guest then wins Gergoth's card and gets its aura",
         2, aura_unlock_steps, aura_unlock_check, timeout_s=1500, prepare=aura_unlock_prepare,
         mod_settings={"god_mode": True, "selected_tier": 2, "free_play_unlock_all": True}),
+    "achievements": Scenario(
+        "achievements", "Main menu, 1 bot: the names of the game's 12 achievements, the Achievements and Customization pages, a pop-up "
+        "(stops at each for a screenshot)",
+        1, achievements_steps, achievements_check, mod_settings={"god_mode": False}),
+    "achievements_coop": Scenario(
+        "achievements_coop", "Ch1 on Hard, 2 bots, the guest a skeleton when Gergoth dies: Boned for the host only, Tough Blood, no Storm the "
+        "Castle after a warp; the aura of Half a Deck shows with 46 cards and not with 45",
+        2, achievements_coop_steps, achievements_coop_check, timeout_s=1500, prepare=achievements_coop_prepare,
+        mod_settings={"god_mode": False, "selected_tier": 0, "free_play_unlock_all": True}),
     "teammates": Scenario(
         "teammates", "v3.2: 2 bots in Ch1, the guest warps far away; checks each bot's teammate "
                      "locator (distance vs the real gap, arrow only when far, DOWN for the guest's "

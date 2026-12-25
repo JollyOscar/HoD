@@ -113,7 +113,8 @@ int Call(PPCContext& ctx, uint8_t* base, PPCFunc* function, uint32_t argument) {
   return result;
 }
 
-// Writes a text of the game's; returns how many lines it takes there.
+}  // namespace
+
 uint32_t SetText(PPCContext& ctx, uint8_t* base, uint32_t widget, const std::string& words) {
   static const uint32_t buffer = REX_KERNEL_MEMORY()->SystemHeapAlloc(kBuffer);
   const uint32_t holder = widget ? U32(base, widget + 16u) : 0u;
@@ -133,6 +134,8 @@ uint32_t SetText(PPCContext& ctx, uint8_t* base, uint32_t widget, const std::str
   ctx = saved;
   return lines;
 }
+
+namespace {
 
 // A text in the place of a chapter's name: the game sets it lower or higher by its number of lines.
 void SetName(PPCContext& ctx, uint8_t* base, uint32_t widget, const std::string& words, const NamePlace& at) {

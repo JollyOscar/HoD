@@ -45,9 +45,9 @@ constexpr float kSixStarRms = 0.116f;  // 2 dB over the gold card
 
 // By cards_core.h Kind: the later, the rarer.
 constexpr const char* kFiles[] = {"card_pickup_blue.wav", "card_pickup_green.wav", "card_pickup_gold.wav",
-                                   "six_star_drop.wav"};
+                                   "achievement.wav", "six_star_drop.wav"};
 constexpr size_t kCount = std::size(kFiles);
-constexpr size_t kGoldCard = 2, kSixStar = 3;
+constexpr size_t kGoldCard = 2, kAchievement = 3, kSixStar = 4;
 
 constexpr ma_uint32 kRate = 48000;
 constexpr size_t kVoices = 2;  // per clip: one can still fade out
@@ -266,6 +266,10 @@ void Play(uint32_t kind) {
     g_queue[g_queued++] = {kind, g_sfx.load(std::memory_order_relaxed)};
   }
   g_cv.notify_one();
+}
+
+void PlayAchievement() {
+  if (Ready(kAchievement)) Play(kAchievement);
 }
 
 bool SixStarEnabled() { return g_six_star_on.load(std::memory_order_relaxed); }

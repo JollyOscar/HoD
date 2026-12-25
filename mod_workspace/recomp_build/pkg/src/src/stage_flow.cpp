@@ -28,6 +28,7 @@
 #include <rex/ui/windowed_app_context.h>
 
 #include "menu_modes.h"
+#include "menu_pages.h"
 #include "menu_tiers.h"
 #include "mod_extras.h"
 #include "mod_tiers.h"
@@ -2127,5 +2128,6 @@ REX_HOOK_RAW(sub_8243DEE8) {
     }
   }
   harmony::menu_modes::OnMainMenu();
+  if (harmony::menu_pages::OnMainMenu(ctx, base)) return;
   __imp__sub_8243DEE8(ctx, base);
 }

@@ -24,7 +24,9 @@
 #include <rex/system/kernel_state.h>
 
 #include "mod_extras.h"
+#include "achievements.h"
 #include "menu_modes.h"
+#include "menu_pages.h"
 #include "mod_tiers.h"
 #include "enemy_speed.h"
 #include "boss_hud.h"
@@ -684,6 +686,21 @@ bool RunStep(size_t index, const Step& step) {
       if (!SleepMs(300)) return false;
     }
     TEST_LOG("aura {}: {}", Arg<std::string>(a, "label", ""), harmony::card_aura::DescribeForTest());
+    return true;
+  }
+  if (act == "achievements") {
+    // unlock = the key of one to hand out (its pop-up shows), popup = the sample pop-up. Logs what this bot has.
+    if (const std::string key = Arg<std::string>(a, "unlock", ""); !key.empty()) harmony::achievements::TestUnlock(key);
+    if (Arg<bool>(a, "popup", false)) harmony::achievements::ShowTestPopup();
+    TEST_LOG("achievements {}: {}", Arg<std::string>(a, "label", ""), harmony::achievements::TestDescribe());
+    return true;
+  }
+  if (act == "menu_page") {
+    // The mod's pages over the main menu: tab = 0 Auras, 1 Color Palettes; close = true. The bot's pad doesn't reach them.
+    if (a.contains("tab")) harmony::menu_pages::TestTab(static_cast<int>(ArgNum(a, "tab", 0)));
+    if (Arg<bool>(a, "close", false)) harmony::menu_pages::Close();
+    if (!SleepMs(500)) return false;
+    TEST_LOG("menu_page {}: {}", Arg<std::string>(a, "label", ""), harmony::menu_pages::IsOpen() ? "open" : "closed");
     return true;
   }
   if (act == "party_scale") {

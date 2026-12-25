@@ -1,5 +1,6 @@
 #include "game_dialog_nav.h"
 
+#include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <cstring>
@@ -25,7 +26,7 @@ ImGuiID g_logged_modal_id = 0;
 
 // Last time a game box was drawn (steady clock, ms); 0 = none. A stale value (the
 // window stopped drawing) counts as closed, so the pad is never held back by mistake.
-std::atomic<int64_t> g_dialog_seen_ms{0};
+std::atomic<int64_t> g_dialog_seen_ms{0}, g_page_seen_ms{0};
 constexpr int64_t kDialogFreshMs = 250;
 // Game thread only: buttons (bits 0..15) and triggers (16 = LT, 17 = RT) held back.
 uint32_t g_blocked = 0;
@@ -39,9 +40,11 @@ int64_t NowMs() {
 }
 }  // namespace
 
+void KeepPadFromGame() { g_page_seen_ms.store(NowMs(), std::memory_order_relaxed); }
+
 void FilterPadForGameDialog(uint8_t* state) {
   if (!state) return;
-  const int64_t seen = g_dialog_seen_ms.load(std::memory_order_relaxed);
+  const int64_t seen = std::max(g_dialog_seen_ms.load(std::memory_order_relaxed), g_page_seen_ms.load(std::memory_order_relaxed));
   const bool open = seen != 0 && NowMs() - seen < kDialogFreshMs;
   if (!open && g_blocked == 0) return;
   // X_INPUT_STATE: +0 packet number, +4 wButtons (big-endian), +6 LT, +7 RT.

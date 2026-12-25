@@ -74,6 +74,9 @@ struct PartyRow {
 };
 std::vector<PartyRow> PartySnapshot();
 
+// "Alucard" for 2 and so on, as the log names them; "?" for anything else.
+const char* CharacterName(int id);
+
 // F6 > Expansion: what the cards show, where the log is, and a button for the last stage's card.
 void DrawMenuSection();
 

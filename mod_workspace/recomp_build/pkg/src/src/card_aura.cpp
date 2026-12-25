@@ -29,6 +29,7 @@
 #include <rex/runtime.h>
 #include <rex/system/kernel_state.h>
 
+#include "achievements.h"
 #include "card_aura_core.h"
 #include "cards.h"
 #include "cards_core.h"
@@ -179,9 +180,11 @@ Worn Chosen(const Settings& s, int id) {
   w.rainbow = r != s.rainbow.end() && r->second;
   return w;
 }
+bool Unlocked(int id) { return harmony::cards::OwnsAll() || harmony::achievements::UnlocksAura(id); }
+
 Worn WornNowLocked() {
   if (g_testing) return g_test;
-  return g_set.on && harmony::cards::OwnsAll() ? Chosen(g_set, g_set.id) : Worn{};
+  return g_set.on && Unlocked(g_set.id) ? Chosen(g_set, g_set.id) : Worn{};
 }
 
 std::string HexColour(uint32_t c) {
@@ -573,48 +576,33 @@ void DrawPreview(const Worn& worn, bool shown) {
   dl->PopClipRect();
 }
 
-// What the player has to do for this aura and how far they are. All auras have the same condition (cards::OwnsAll in WornNowLocked):
-// one with a condition of its own needs its text here too.
+// The achievement that unlocks this aura and how far the player is, then the cards, which unlock them all.
 void DrawHowToGet(const Look& look) {
-  using harmony::cards::Kind;
-  struct Row {
-    Kind kind;
-    const char* name;
-    ImVec4 colour;
-    int owned = 0, all = 0;
-  };
-  Row rows[] = {{Kind::kRegular, "Enemies", ImVec4(0.45f, 0.68f, 1.0f, 1.0f)},
-                {Kind::kMiniBoss, "Mini bosses", ImVec4(0.45f, 0.88f, 0.55f, 1.0f)},
-                {Kind::kBoss, "Bosses", ImVec4(1.0f, 0.80f, 0.35f, 1.0f)}};
-  int owned = 0;
-  for (const auto& card : harmony::cards::kCards) {
-    const bool has = harmony::cards::Owns(card.enemy_id);
-    owned += has ? 1 : 0;
-    for (Row& r : rows) {
-      if (r.kind != card.kind) continue;
-      ++r.all;
-      r.owned += has ? 1 : 0;
-    }
-  }
+  namespace ach = harmony::achievements;
+  constexpr ImVec4 kLockedText(1.0f, 0.78f, 0.35f, 1.0f), kOpenText(0.55f, 0.95f, 0.65f, 1.0f);
   constexpr int kAll = static_cast<int>(std::size(harmony::cards::kCards));
+  const int id = static_cast<int>(look.id), owned = harmony::cards::OwnedCount();
+  const bool open = Unlocked(id);
+  const float bar = std::min(260.0f, ImGui::GetContentRegionAvail().x);
   ImGui::BeginGroup();
   ImGui::PushTextWrapPos(0.0f);
   ImGui::Text("%s", look.name);
-  if (owned == kAll) {
-    ImGui::TextColored(ImVec4(0.55f, 0.95f, 0.65f, 1.0f), "Unlocked: you own all %d enemy cards.", kAll);
-  } else {
-    ImGui::TextColored(ImVec4(1.0f, 0.78f, 0.35f, 1.0f), "Locked. How to get it:");
-    ImGui::TextWrapped("Collect all %d enemy cards.", kAll);
-    ImGui::TextWrapped("Every enemy and boss of the Monster Compendium has one. Each time you beat them it has a %.0f%% chance to drop on Hard+ and %.0f%% on Legend.",
-                       harmony::cards::kDropRateHardPlus * 100.0, harmony::cards::kDropRateLegend * 100.0);
+  if (open) ImGui::TextColored(kOpenText, "Unlocked");
+  else ImGui::TextColored(kLockedText, "Locked. How to get it:");
+  if (const ach::Info* info = ach::ForAura(id)) {
+    const ach::Row row = ach::RowOf(info->id);
+    ImGui::TextWrapped("%s: %s", row.name.c_str(), row.goal.c_str());
+    if (!open && !row.progress.empty()) {
+      ImGui::ProgressBar(row.part, ImVec2(bar, ImGui::GetTextLineHeight() * 0.5f), "");
+      ImGui::TextWrapped("%s", row.progress.c_str());
+    }
   }
-  char text[32];
-  std::snprintf(text, sizeof(text), "%d of %d", owned, kAll);
-  ImGui::ProgressBar(static_cast<float>(owned) / static_cast<float>(kAll), ImVec2(std::min(260.0f, ImGui::GetContentRegionAvail().x), 0.0f), text);
-  for (const Row& r : rows) ImGui::TextColored(r.colour, "%s: %d of %d", r.name, r.owned, r.all);
-  if (owned != kAll) {
+  if (!open) {
+    ImGui::Spacing();
+    ImGui::TextWrapped("Or collect all %d enemy cards: that unlocks every aura. You have %d.", kAll, owned);
     ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
-    ImGui::TextWrapped("The Monster Compendium shows which cards you still need.");
+    ImGui::TextWrapped("Cards drop on Hard+ (%.0f%%) and Legend (%.0f%%). The Monster Compendium shows which you still need.",
+                       harmony::cards::kDropRateHardPlus * 100.0, harmony::cards::kDropRateLegend * 100.0);
     ImGui::PopStyleColor();
   }
   ImGui::PopTextWrapPos();
@@ -623,8 +611,7 @@ void DrawHowToGet(const Look& look) {
 
 }  // namespace
 
-void DrawTab() {
-  if (!ImGui::BeginTabItem("Aura")) return;
+void DrawPanel() {
   static bool unsaved = false;  // a colour is being dragged: saved once it is let go
   std::lock_guard lock(g_mutex);
   bool changed = false;
@@ -634,16 +621,25 @@ void DrawTab() {
   if (ImGui::IsItemHovered()) ImGui::SetTooltip("Off hides them on your screen only. The others still see yours.");
   ImGui::Separator();
 
-  const Look* look = FindLook(g_set.id);
+  static int viewed = 0;  // UI thread only: a locked aura can be looked at, but not worn
+  const Look* look = FindLook(viewed ? viewed : g_set.id);
   if (!look) look = &kLooks[0];
-  const float list_h = std::max(220.0f, ImGui::GetContentRegionAvail().y - 6.0f);
-  if (ImGui::BeginChild("##aura_list", ImVec2(170.0f, list_h), ImGuiChildFlags_Borders)) {
+  const float list_w = std::max(170.0f, ImGui::GetFontSize() * 13.0f), list_h = std::max(220.0f, ImGui::GetContentRegionAvail().y - 6.0f);
+  if (ImGui::BeginChild("##aura_list", ImVec2(list_w, list_h), ImGuiChildFlags_Borders | ImGuiChildFlags_NavFlattened)) {
     for (const Look& l : kLooks) {
-      if (ImGui::Selectable(l.name, l.id == look->id) && l.id != look->id) {
-        g_set.id = static_cast<int>(l.id);
+      const int id = static_cast<int>(l.id);
+      const bool open = Unlocked(id);
+      const std::string label = std::string(l.name) + (open && id == g_set.id ? "  (yours)" : "") + "##aura" + std::to_string(id);
+      if (!open) ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
+      if (ImGui::Selectable(label.c_str(), l.id == look->id)) {
+        viewed = id;
         look = &l;
-        changed = true;
+        if (open && g_set.id != id) {
+          g_set.id = id;
+          changed = true;
+        }
       }
+      if (!open) ImGui::PopStyleColor();
     }
   }
   ImGui::EndChild();
@@ -693,7 +689,6 @@ void DrawTab() {
     unsaved = false;
     SaveLocked();
   }
-  ImGui::EndTabItem();
 }
 
 // ---- Test bed ----------------------------------------------------------------------

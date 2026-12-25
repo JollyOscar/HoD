@@ -57,6 +57,7 @@
 #include <rex/ui/imgui_dialog.h>
 #include <rex/ui/windowed_app_context.h>
 
+#include "achievements.h"
 #include "mod_tiers.h"
 #include "netplay/netplay.h"
 #include "netplay/online.h"
@@ -103,7 +104,7 @@ extern "C" REX_FUNC(__imp__sub_8244E608);  // ReviveFromSkeletonEffect(game_play
 extern "C" REX_FUNC(__imp__sub_8244E268);  // ModifyHP(game_player, f1=delta_hp)
 extern "C" REX_FUNC(__imp__sub_82224B48);  // SaveAddItemCount(save_buf, gid, delta) (clamps 0..max)
 extern "C" REX_FUNC(__imp__sub_823C9C98);  // GetItemPrice(gid): buy price, gold bag value for gold
-extern "C" REX_FUNC(__imp__sub_82227480);  // UnlockAward(id): the shop calls it with 10 at >= 1,000,000 G
+REX_EXTERN(sub_82227480);  // UnlockAward(id): the shop calls it with 10 at >= 1,000,000 G
 extern "C" REX_FUNC(sub_8244E268);  // ModifyHP through the mod's hook (God Mode, run stats)
 extern "C" REX_FUNC(sub_8244DCA0);  // SetStatus(game_player, r4=id, r5=on, f1=duration)
 extern "C" REX_FUNC(__imp__sub_825FC4B0);  // Alloc(allocator, size, align)
@@ -1828,6 +1829,8 @@ void SaveExtrasConfigLocked(const ExtrasState& s) {
   out << "level_up_popup = " << (harmony::level_up::Enabled() ? "true" : "false") << "\n";
   out << "level_up_sound = " << (harmony::level_up::SoundEnabled() ? "true" : "false") << "\n";
   out << "level_up_what = " << (harmony::level_up::WhatEnabled() ? "true" : "false") << "\n";
+  out << "achievement_popup = " << (harmony::achievements::PopupEnabled() ? "true" : "false") << "\n";
+  out << "achievement_sound = " << (harmony::achievements::SoundEnabled() ? "true" : "false") << "\n";
   out << "six_star_chime = " << (harmony::card_sound::SixStarEnabled() ? "true" : "false") << "\n";
   out << "sorin_crush_effect = " << harmony::sorin_crush::ScreenEffect() << "\n";
   out << "level_up_volume = " << harmony::level_up::SoundVolume() << "\n";
@@ -1884,6 +1887,8 @@ void LoadExtrasConfigLocked(ExtrasState& s) {
     if (auto v = tbl["level_up_popup"].value<bool>()) harmony::level_up::SetEnabled(*v);
     if (auto v = tbl["level_up_sound"].value<bool>()) harmony::level_up::SetSoundEnabled(*v);
     if (auto v = tbl["level_up_what"].value<bool>()) harmony::level_up::SetWhatEnabled(*v);
+    if (auto v = tbl["achievement_popup"].value<bool>()) harmony::achievements::SetPopupEnabled(*v);
+    if (auto v = tbl["achievement_sound"].value<bool>()) harmony::achievements::SetSoundEnabled(*v);
     if (auto v = tbl["six_star_chime"].value<bool>()) harmony::card_sound::SetSixStarEnabled(*v);
     if (auto v = tbl["sorin_crush_effect"].value<int64_t>()) harmony::sorin_crush::SetScreenEffect(static_cast<int>(std::clamp<int64_t>(*v, 0, 2)));
     if (auto v = tbl["level_up_volume"].value<int64_t>()) harmony::level_up::SetSoundVolume(static_cast<int>(*v));
@@ -2753,6 +2758,7 @@ class ExtrasHudDialog final : public rex::ui::ImGuiDialog {
     harmony::teammates::Draw(io);
     harmony::map_ping::Draw(io);
     harmony::level_up::Draw(io);
+    harmony::achievements::Draw();
     harmony::card_aura::Draw(io);
     harmony::card_icons::Draw(io);
     harmony::cards::Draw(io);
@@ -3613,6 +3619,7 @@ void OnLocalPlayerTick(PPCContext& ctx, uint8_t* base, uint32_t game_player, uin
     }
 
     if (E().pending_warp) {
+      harmony::achievements::OnBossWarp();
       E().pending_warp = false;
       do_warp = true;
       warp_x = E().pending_warp_x;
@@ -4054,7 +4061,7 @@ void RunSellExtras(PPCContext& ctx, uint8_t* base, int keep_min, bool test_mode,
       if (gold_after >= 1000000u) {
         const PPCContext saved = ctx;
         ctx.r3.u64 = 10;
-        __imp__sub_82227480(ctx, base);
+        sub_82227480(ctx, base);
         ctx = saved;
       }
     }
@@ -4429,6 +4436,7 @@ void OnMainLoopTick(PPCContext& ctx, uint8_t* base) {
   harmony::cards::OnMainLoopTick();
   harmony::menu_modes::OnMainLoopTick();
   harmony::skill_levels::OnMainLoopTick(base);
+  harmony::achievements::OnMainLoopTick(ctx, base);
 }
 
 // ---- Boss Rush exclusives (called from mod_tiers.cpp) --------------------------
@@ -5367,6 +5375,609 @@ void LootTab::Draw() {
   ImGui::EndTabBar();
 }
 
+// ---- Custom Character Color Palettes (#5): F6 > Character and the main menu's Customization page ----
+
+void DrawPaletteEditor() {
+  bool should_bcast = false;
+  {
+    std::lock_guard lock(E().mutex);
+    const int live_cid = ReadActiveCharId();
+    if (E().palette_ui_char < 1 || E().palette_ui_char > kCharCount) {
+      E().palette_ui_char = (live_cid >= 1) ? live_cid : 1;
+    }
+
+    bool dirty = false;
+    ImGui::SetNextItemWidth(190.0f);
+    if (ImGui::BeginCombo("Character##pal_char", kCharNames[E().palette_ui_char])) {
+      for (int c = 1, n = ListedCharCount(); c <= n; ++c) {
+        const bool sel = (c == E().palette_ui_char);
+        std::string lbl = kCharNames[c];
+        if (c == live_cid) lbl += " (Active)";
+        if (E().palettes[c].theme_id > 0) lbl += " *";
+        if (ImGui::Selectable(lbl.c_str(), sel)) {
+          E().palette_ui_char = c;
+        }
+      }
+      ImGui::EndCombo();
+    }
+    ImGui::SameLine();
+    if (ImGui::Checkbox("Sync Palettes in Co-op", &E().palettes_sync_enabled)) {
+      dirty = true;
+      should_bcast = true;
+    }
+
+    const int cid = E().palette_ui_char;
+    EnsureOrigColLoadedLocked(E(), cid);
+    auto& spec = E().palettes[cid];
+
+    // ---- Skins: ready-made exact palettes for this character ----
+    if (ImGui::CollapsingHeader("Skins##pal_skins", ImGuiTreeNodeFlags_DefaultOpen)) {
+      auto& ex = E();
+      const SkinPreset* active = MatchSkinPreset(cid, spec);
+      int active_saved = -1;  // index into saved_palettes
+      if (!active && spec.theme_id != 0) {
+        for (size_t i = 0; i < ex.saved_palettes.size(); ++i) {
+          if (ex.saved_palettes[i].char_id == cid && SamePaletteLook(ex.saved_palettes[i].spec, spec)) {
+            active_saved = static_cast<int>(i);
+            break;
+          }
+        }
+      }
+      int n_saved = 0;
+      for (const auto& sp : ex.saved_palettes) n_saved += (sp.char_id == cid) ? 1 : 0;
+      const std::string preview =
+          active                ? std::string(active->name)
+          : active_saved >= 0   ? ex.saved_palettes[active_saved].name
+          : spec.theme_id == 0  ? std::string("None")
+                                : std::string("Your own colors (not saved)");
+      auto set_name_buf = [&](const std::string& n) {
+        std::snprintf(ex.saved_palette_name, sizeof(ex.saved_palette_name), "%s", n.c_str());
+      };
+      ImGui::SetNextItemWidth(260.0f);
+      if (ImGui::BeginCombo("Skin##pal_skin", preview.c_str())) {
+        if (ImGui::Selectable("None##skin_none", spec.theme_id == 0) && spec.theme_id != 0) {
+          const int slot = spec.target_slot;
+          spec = PaletteSpec{};
+          spec.target_slot = slot;
+          dirty = true;
+          should_bcast = true;
+        }
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip("Vanilla colors.");
+        for (const auto& sk : kSkinPresets) {
+          if (sk.char_id != cid) continue;
+          ImGui::PushID(sk.name);
+          const bool sel = (active == &sk);
+          if (ImGui::Selectable(sk.name, sel) && !sel) {
+            ApplySkinPreset(spec, sk);
+            dirty = true;
+            should_bcast = true;
+          }
+          if (sel) ImGui::SetItemDefaultFocus();
+          if (ImGui::IsItemHovered() && sk.note && *sk.note) ImGui::SetTooltip("%s", sk.note);
+          ImGui::PopID();
+        }
+        if (n_saved > 0) {
+          ImGui::Separator();
+          ImGui::TextDisabled("Your saved palettes");
+          for (size_t i = 0; i < ex.saved_palettes.size(); ++i) {
+            const auto& sp = ex.saved_palettes[i];
+            if (sp.char_id != cid) continue;
+            ImGui::PushID(static_cast<int>(i));
+            const bool sel = (active_saved == static_cast<int>(i));
+            if (ImGui::Selectable(sp.name.c_str(), sel) && !sel) {
+              const int slot = spec.target_slot;
+              spec = sp.spec;
+              spec.target_slot = slot;
+              set_name_buf(sp.name);
+              dirty = true;
+              should_bcast = true;
+            }
+            if (sel) ImGui::SetItemDefaultFocus();
+            ImGui::PopID();
+          }
+        }
+        ImGui::EndCombo();
+      }
+      if (active && active->note && *active->note && ImGui::IsItemHovered()) {
+        ImGui::SetTooltip("%s", active->note);
+      }
+
+      // Save the colors on screen under a name (overwrites a saved palette of the same name).
+      ImGui::SetNextItemWidth(180.0f);
+      ImGui::InputTextWithHint("##pal_save_name", "Name your palette", ex.saved_palette_name,
+                               sizeof(ex.saved_palette_name));
+      std::string want(ex.saved_palette_name);
+      while (!want.empty() && std::isspace(static_cast<unsigned char>(want.back()))) want.pop_back();
+      while (!want.empty() && std::isspace(static_cast<unsigned char>(want.front()))) want.erase(0, 1);
+      int same_name = -1;
+      for (size_t i = 0; i < ex.saved_palettes.size(); ++i) {
+        if (ex.saved_palettes[i].char_id == cid && EqualsNoCase(ex.saved_palettes[i].name, want)) {
+          same_name = static_cast<int>(i);
+        }
+      }
+      const bool can_save = !want.empty() && spec.theme_id != 0 &&
+                            (same_name >= 0 || n_saved < static_cast<int>(kSavedPalettesPerChar));
+      ImGui::SameLine();
+      ImGui::BeginDisabled(!can_save);
+      if (ImGui::Button(same_name >= 0 ? "Overwrite##pal_save" : "Save##pal_save")) {
+        SavedPalette sp;
+        sp.char_id = cid;
+        sp.name = want;
+        sp.spec = spec;
+        if (same_name >= 0) {
+          ex.saved_palettes[same_name] = std::move(sp);
+        } else {
+          ex.saved_palettes.push_back(std::move(sp));
+        }
+        SaveSavedPalettesLocked(ex);
+        ex.saved_palette_status = "Saved \"" + want + "\" for " + kCharNames[cid] + ".";
+        ex.saved_palette_status_at = Clock::now();
+        ex.saved_palette_delete_armed = -1;
+      }
+      ImGui::EndDisabled();
+      if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
+        if (spec.theme_id == 0) {
+          ImGui::SetTooltip("Pick or make some colors first (None is the vanilla look).");
+        } else if (want.empty()) {
+          ImGui::SetTooltip("Type a name to save these colors under.");
+        } else if (!can_save) {
+          ImGui::SetTooltip("50 saved palettes per character at most: delete one first.");
+        } else {
+          ImGui::SetTooltip("Saves the colors on screen for %s, so you can pick them again from\n"
+                            "the Skin list. Your outfit slot isn't part of it.",
+                            kCharNames[cid]);
+        }
+      }
+      if (active_saved >= 0) {
+        ImGui::SameLine();
+        const auto now = Clock::now();
+        const bool armed =
+            ex.saved_palette_delete_armed == active_saved &&
+            std::chrono::duration<double>(now - ex.saved_palette_delete_armed_at).count() < 4.0;
+        if (ImGui::Button(armed ? "Click again to delete##pal_del" : "Delete##pal_del")) {
+          if (armed) {
+            const std::string gone = ex.saved_palettes[active_saved].name;
+            ex.saved_palettes.erase(ex.saved_palettes.begin() + active_saved);
+            SaveSavedPalettesLocked(ex);
+            ex.saved_palette_status = "Deleted \"" + gone + "\" (the colors stay on until you pick another).";
+            ex.saved_palette_status_at = now;
+            ex.saved_palette_delete_armed = -1;
+          } else {
+            ex.saved_palette_delete_armed = active_saved;
+            ex.saved_palette_delete_armed_at = now;
+          }
+        }
+      }
+      if (!ex.saved_palette_status.empty() &&
+          std::chrono::duration<double>(Clock::now() - ex.saved_palette_status_at).count() < 6.0) {
+        ImGui::TextColored(ImVec4(0.55f, 0.9f, 0.55f, 1.0f), "%s", ex.saved_palette_status.c_str());
+      }
+      ImGui::TextDisabled("A skin fills in every color exactly; tweak single colors below, then save them.");
+      ImGui::Separator();
+    }
+
+    ImGui::SetNextItemWidth(220.0f);
+    if (ImGui::Combo("Color Theme", &spec.theme_id, kThemeNames, kThemeCount)) {
+      dirty = true;
+      should_bcast = true;
+    }
+
+    static constexpr const char* kSlotChoices[9] = {
+        "Auto (Your Active Color)", "Color 1", "Color 2", "Color 3", "Color 4",
+        "Color 5",                  "Color 6", "Color 7", "Color 8",
+    };
+    int slot_idx = spec.target_slot + 1;
+    ImGui::SetNextItemWidth(220.0f);
+    if (ImGui::Combo("Target Color Slot", &slot_idx, kSlotChoices, 9)) {
+      spec.target_slot = slot_idx - 1;
+      dirty = true;
+      should_bcast = true;
+    }
+    if (ImGui::IsItemHovered()) {
+      ImGui::SetTooltip(
+          "Which of the 8 outfit colors your colors replace.\n"
+          "Auto = whichever outfit color you play this character in (changes with your pick on\n"
+          "the character color screen). Click an outfit below to lock it to that one instead.\n"
+          "Teammates running the Expansion see your colors too.");
+    }
+
+    // ---- Live preview: the real character sprite, original vs yours, plus all 8 outfits ----
+    int slot_how = 0;
+    const int eff_slot = ResolvePaletteSlotLocked(spec, cid, &slot_how);
+    {
+      const ImVec4 info(0.62f, 0.85f, 1.0f, 1.0f), warn(1.0f, 0.78f, 0.35f, 1.0f);
+      switch (slot_how) {
+        case 0:
+          ImGui::TextColored(info, "Your colors go on outfit Color %d (locked). Pick Auto above to follow the outfit you play in.", eff_slot + 1);
+          break;
+        case 1:
+          ImGui::TextColored(info, "Your colors go on Color %d, the outfit you are playing %s in.", eff_slot + 1, kCharNames[cid]);
+          break;
+        case 2:
+          ImGui::TextColored(info, "Your colors go on Color %d, the outfit %s uses in your save.", eff_slot + 1, kCharNames[cid]);
+          break;
+        default:
+          ImGui::TextColored(warn, "Couldn't read which outfit color %s uses from your save (showing Color 1). Click an outfit below to choose.", kCharNames[cid]);
+          break;
+      }
+    }
+    const uint8_t* orig64 = E().orig_col_pal0_7[cid].data() + eff_slot * 64;
+    uint8_t custom64[64];
+    TransformPaletteSlot64(orig64, custom64, spec);
+    const auto& sprite = PreviewSpriteLocked(cid, spec);
+    const uint16_t hl = (std::fmod(ImGui::GetTime(), 0.7) < 0.45) ? E().palette_hover_mask : 0;
+    uint16_t hover_mask = 0;
+
+    ImGui::Spacing();
+    if (sprite.ok) {
+      ImDrawList* dl = ImGui::GetWindowDrawList();
+      const size_t frame = static_cast<size_t>(ImGui::GetTime() * 4.0);
+      const float big = 3.0f;
+      const float bw = sprite.frame_w * big + 8.0f, bh = sprite.frame_h * big + 8.0f;
+      const ImVec2 p0 = ImGui::GetCursorScreenPos();
+      const ImU32 bg = IM_COL32(26, 26, 32, 255);
+      dl->AddRectFilled(p0, ImVec2(p0.x + bw, p0.y + bh), bg, 4.0f);
+      dl->AddRectFilled(ImVec2(p0.x + bw + 8.0f, p0.y), ImVec2(p0.x + 2.0f * bw + 8.0f, p0.y + bh), bg, 4.0f);
+      DrawSpriteFrame(dl, ImVec2(p0.x + 4.0f, p0.y + 4.0f), big, E().sprites[cid], frame, orig64, hl);
+      DrawSpriteFrame(dl, ImVec2(p0.x + bw + 12.0f, p0.y + 4.0f), big, sprite, frame, custom64, hl);
+      dl->AddText(ImVec2(p0.x + 4.0f, p0.y + bh + 2.0f), IM_COL32(170, 170, 180, 255), "Original");
+      dl->AddText(ImVec2(p0.x + bw + 12.0f, p0.y + bh + 2.0f), IM_COL32(250, 210, 90, 255), "Yours");
+      ImGui::Dummy(ImVec2(2.0f * bw + 8.0f, bh + 18.0f));
+
+      ImGui::SameLine(0.0f, 18.0f);
+      ImGui::BeginGroup();
+      ImGui::TextDisabled("All 8 outfit colors - click one to recolor it:");
+      const float sm = 1.5f;
+      const float tw = sprite.frame_w * sm + 6.0f, th = sprite.frame_h * sm + 6.0f;
+      for (int slot = 0; slot < 8; ++slot) {
+        if (slot % 4 != 0) ImGui::SameLine(0.0f, 6.0f);
+        const uint8_t* src = E().orig_col_pal0_7[cid].data() + slot * 64;
+        uint8_t shown[64];
+        if (slot == eff_slot) {
+          TransformPaletteSlot64(src, shown, spec);
+        } else {
+          std::memcpy(shown, src, 64);
+        }
+        const ImVec2 q = ImGui::GetCursorScreenPos();
+        ImGui::PushID(slot);
+        if (ImGui::InvisibleButton("outfit", ImVec2(tw, th + 16.0f))) {
+          spec.target_slot = slot;
+          dirty = true;
+        }
+        const bool hov = ImGui::IsItemHovered();
+        ImGui::PopID();
+        dl->AddRectFilled(q, ImVec2(q.x + tw, q.y + th), slot == eff_slot ? IM_COL32(58, 50, 22, 255) : bg, 3.0f);
+        if (slot == eff_slot || hov) {
+          dl->AddRect(q, ImVec2(q.x + tw, q.y + th),
+                      slot == eff_slot ? IM_COL32(250, 205, 80, 255) : IM_COL32(150, 150, 170, 255), 3.0f, 0, 2.0f);
+        }
+        DrawSpriteFrame(dl, ImVec2(q.x + 3.0f, q.y + 3.0f), sm, slot == eff_slot ? sprite : E().sprites[cid], frame, shown, 0);
+        if (hov) {
+          ImGui::SetTooltip(slot == eff_slot ? "Color %d: your colors go here" : "Color %d: click to put your colors on this outfit", slot + 1);
+        }
+        char lbl[16];
+        std::snprintf(lbl, sizeof(lbl), "Color %d", slot + 1);
+        dl->AddText(ImVec2(q.x + 2.0f, q.y + th + 1.0f),
+                    slot == eff_slot ? IM_COL32(250, 210, 90, 255) : IM_COL32(170, 170, 180, 255), lbl);
+      }
+      ImGui::EndGroup();
+    } else {
+      ImGui::TextDisabled("(Sprite preview unavailable for %s - is its DLC installed?)", kCharNames[cid]);
+    }
+
+    // ---- Split shared colors: hair that shares its shades with another part gets its own ----
+    // The hair split (a sheet fx, see kHairSplitUi / skin_fx.h) moves the hair onto entries of
+    // its own as the sprites load, merging two near-identical shades elsewhere to make room.
+    if (const HairSplitUi* hs = HairSplitForChar(cid)) {
+      ImGui::Spacing();
+      const uint16_t hair_mask = HairSplitMask(*hs);
+      bool split = SpecSheetFx(cid, spec) == hs->fx;
+      if (ImGui::Checkbox(hs->label, &split)) {
+        if (split) {
+          E().hair_split_undo[cid] = spec;
+          if (spec.theme_id != kCustomThemeId) {
+            // Keep the current look: bake every shown color in before switching to Custom.
+            for (int i = 1; i < 16; ++i) {
+              if ((spec.lock_mask >> i) & 1u) continue;
+              for (int c = 0; c < 3; ++c) spec.override_rgb[i][c] = custom64[i * 4 + c];
+              spec.override_mask |= static_cast<uint16_t>(1u << i);
+            }
+            spec.theme_id = kCustomThemeId;
+          }
+          // The hair starts as it looks now: each hair entry takes its source shade's color.
+          uint8_t start[3][3];
+          for (int k = 0; k < hs->n; ++k) {
+            for (int c = 0; c < 3; ++c) start[k][c] = custom64[hs->from[k] * 4 + c];
+          }
+          for (int k = 0; k < hs->n; ++k) {
+            for (int c = 0; c < 3; ++c) spec.override_rgb[hs->entry[k]][c] = start[k][c];
+          }
+          spec.override_mask |= hair_mask;
+          spec.lock_mask &= static_cast<uint16_t>(~hair_mask);
+          spec.override_rgb[0][0] = static_cast<uint8_t>(hs->fx);
+          E().hair_split_after[cid] = spec;
+        } else if (auto& undo = E().hair_split_undo[cid];
+                   undo && undo->override_rgb[0][0] != hs->fx && E().hair_split_after[cid] &&
+                   SameOutsideHair(spec, *E().hair_split_after[cid], hair_mask)) {
+          // Back to the palette from before the tick (theme, picks and slot), so a vanilla
+          // character goes back to vanilla. Only while nothing but the hair changed since the tick;
+          // otherwise the else branch just takes the split out and keeps the other edits.
+          const int slot = spec.target_slot;
+          spec = *undo;
+          spec.target_slot = slot;
+          undo.reset();
+          E().hair_split_after[cid].reset();
+        } else {
+          E().hair_split_undo[cid].reset();
+          E().hair_split_after[cid].reset();
+          spec.override_rgb[0][0] = kSheetFxNone;
+          spec.override_mask &= static_cast<uint16_t>(~hair_mask);
+        }
+        dirty = true;
+        should_bcast = true;
+      }
+      if (ImGui::IsItemHovered()) {
+        char shades[32] = {};
+        size_t at = 0;
+        for (int k = 0; k < hs->n && at + 4 < sizeof(shades); ++k) {
+          at += std::snprintf(shades + at, sizeof(shades) - at, k ? (k + 1 == hs->n ? " and %d" : ", %d") : "%d", hs->entry[k]);
+        }
+        ImGui::SetTooltip(
+            "%s's hair shares colors with another part. This moves the hair onto colors %s\n"
+            "so you can color it on its own. To make room, %s.\n"
+            "The sprites change from the next stage you start from the menu (an F5 restart keeps\n"
+            "the old ones). In some moves a few hair pixels may keep the old colors.\n"
+            "Teammates on this build see it too.",
+            kCharNames[cid], shades, hs->merged);
+      }
+      if (split) {
+        ImGui::SameLine(0.0f, 16.0f);
+        // One pick colors every hair shade: the lightest gets it exactly, the others keep their
+        // original brightness relative to it, so the hair keeps its shading.
+        const uint8_t e0 = hs->entry[0];
+        float hair[3] = {spec.override_rgb[e0][0] / 31.0f, spec.override_rgb[e0][1] / 31.0f, spec.override_rgb[e0][2] / 31.0f};
+        if (ImGui::ColorEdit3("Hair color", hair, ImGuiColorEditFlags_NoInputs | ImGuiColorEditFlags_NoOptions)) {
+          float h = 0.0f, sat = 0.0f, v = 0.0f;
+          RgbToHsv(hair[0], hair[1], hair[2], &h, &sat, &v);
+          auto bright = [&](int e) { return std::max({orig64[e * 4], orig64[e * 4 + 1], orig64[e * 4 + 2]}) / 31.0f; };
+          const float v0 = std::max(bright(hs->from[0]), 1.0f / 31.0f);
+          for (int k = 0; k < hs->n; ++k) {
+            float rgb[3] = {hair[0], hair[1], hair[2]};
+            if (k > 0) HsvToRgb(h, sat, std::clamp(v * bright(hs->from[k]) / v0, 0.0f, 1.0f), &rgb[0], &rgb[1], &rgb[2]);
+            for (int c = 0; c < 3; ++c) {
+              spec.override_rgb[hs->entry[k]][c] = static_cast<uint8_t>(std::clamp(static_cast<int>(std::lround(rgb[c] * 31.0f)), 0, 31));
+            }
+          }
+          dirty = true;
+        }
+        if (ImGui::IsItemHovered() || ImGui::IsItemActive()) hover_mask = hair_mask;
+        ImGui::SameLine();
+        ImGui::TextDisabled("(or pick the hair shades one by one below)");
+      }
+    }
+
+    // ---- Per-color editor: exact picks + keep-original locks ----
+    ImGui::Spacing();
+    ImGui::Text("Colors of outfit Color %d: click a swatch to pick its exact color.", eff_slot + 1);
+    ImGui::SameLine();
+    ImGui::TextDisabled("Hover one to see it flash green on the sprite. Tick the box under it to keep the original (skin, eyes...).");
+    const float sw = ImGui::GetFrameHeight();
+    ImGui::TextDisabled("Original");
+    ImGui::SameLine(80.0f);
+    for (int i = 1; i < 16; ++i) {
+      if (i > 1) ImGui::SameLine(0.0f, 4.0f);
+      ImGui::PushID(100 + i);
+      ImGui::ColorButton("##orig", ImVec4(orig64[i * 4] / 31.0f, orig64[i * 4 + 1] / 31.0f, orig64[i * 4 + 2] / 31.0f, 1.0f),
+                         ImGuiColorEditFlags_NoTooltip | ImGuiColorEditFlags_NoPicker, ImVec2(sw, sw));
+      if (ImGui::IsItemHovered()) hover_mask = static_cast<uint16_t>(1u << i);
+      ImGui::PopID();
+    }
+    ImGui::TextUnformatted("Yours");
+    ImGui::SameLine(80.0f);
+    for (int i = 1; i < 16; ++i) {
+      if (i > 1) ImGui::SameLine(0.0f, 4.0f);
+      ImGui::PushID(i);
+      const uint16_t bit = static_cast<uint16_t>(1u << i);
+      float f3[3] = {custom64[i * 4] / 31.0f, custom64[i * 4 + 1] / 31.0f, custom64[i * 4 + 2] / 31.0f};
+      if (ImGui::ColorEdit3("##pick", f3,
+                            ImGuiColorEditFlags_NoInputs | ImGuiColorEditFlags_NoLabel |
+                                ImGuiColorEditFlags_NoTooltip | ImGuiColorEditFlags_NoOptions)) {
+        spec.override_mask |= bit;
+        spec.lock_mask &= static_cast<uint16_t>(~bit);
+        for (int k = 0; k < 3; ++k) {
+          spec.override_rgb[i][k] = static_cast<uint8_t>(std::clamp(static_cast<int>(std::lround(f3[k] * 31.0f)), 0, 31));
+        }
+        if (spec.theme_id == 0) spec.theme_id = 12;
+        dirty = true;
+      }
+      const ImVec2 rmin = ImGui::GetItemRectMin(), rmax = ImGui::GetItemRectMax();
+      if (ImGui::IsItemHovered()) {
+        hover_mask = static_cast<uint16_t>(1u << i);
+        ImGui::SetTooltip("Color %d: %s\nOriginal %d,%d,%d  ->  now %d,%d,%d (of 31)\nRight-click for options",
+                          i, (spec.override_mask & bit) ? "picked by you" : ((spec.lock_mask & bit) ? "kept original" : "from theme"),
+                          orig64[i * 4], orig64[i * 4 + 1], orig64[i * 4 + 2], custom64[i * 4], custom64[i * 4 + 1], custom64[i * 4 + 2]);
+      }
+      if (spec.override_mask & bit) {
+        ImGui::GetWindowDrawList()->AddCircleFilled(ImVec2(rmax.x - 3.0f, rmin.y + 3.0f), 3.0f, IM_COL32(255, 255, 255, 255));
+      }
+      if (ImGui::BeginPopupContextItem("ctx")) {
+        if (ImGui::MenuItem("Back to the theme's color", nullptr, false, (spec.override_mask & bit) != 0)) {
+          spec.override_mask &= static_cast<uint16_t>(~bit);
+          dirty = true;
+        }
+        if (ImGui::MenuItem("Keep the original color", nullptr, (spec.lock_mask & bit) != 0)) {
+          spec.lock_mask ^= bit;
+          if (spec.lock_mask & bit) spec.override_mask &= static_cast<uint16_t>(~bit);
+          if (spec.theme_id == 0) spec.theme_id = 12;
+          dirty = true;
+        }
+        ImGui::EndPopup();
+      }
+      ImGui::PopID();
+    }
+    ImGui::TextDisabled("Keep");
+    ImGui::SameLine(80.0f);
+    for (int i = 1; i < 16; ++i) {
+      if (i > 1) ImGui::SameLine(0.0f, 4.0f);
+      ImGui::PushID(200 + i);
+      const uint16_t bit = static_cast<uint16_t>(1u << i);
+      bool keep = (spec.lock_mask & bit) != 0;
+      ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2((sw - ImGui::GetFontSize()) * 0.5f, ImGui::GetStyle().FramePadding.y));
+      if (ImGui::Checkbox("##keep", &keep)) {
+        if (keep) {
+          spec.lock_mask |= bit;
+          spec.override_mask &= static_cast<uint16_t>(~bit);
+        } else {
+          spec.lock_mask &= static_cast<uint16_t>(~bit);
+        }
+        if (spec.theme_id == 0) spec.theme_id = 12;
+        dirty = true;
+      }
+      ImGui::PopStyleVar();
+      if (ImGui::IsItemHovered()) {
+        hover_mask = static_cast<uint16_t>(1u << i);
+        ImGui::SetTooltip("Keep color %d exactly as the original", i);
+      }
+      ImGui::PopID();
+    }
+    // ---- Parts: several shades recolored together with one pick, shading kept ----
+    ImGui::TextUnformatted("Part");
+    ImGui::SameLine(80.0f);
+    for (int i = 1; i < 16; ++i) {
+      if (i > 1) ImGui::SameLine(0.0f, 4.0f);
+      ImGui::PushID(300 + i);
+      const uint16_t bit = static_cast<uint16_t>(1u << i);
+      bool sel = (E().part_sel_mask & bit) != 0;
+      ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2((sw - ImGui::GetFontSize()) * 0.5f, ImGui::GetStyle().FramePadding.y));
+      if (ImGui::Checkbox("##part", &sel)) {
+        E().part_sel_mask = sel ? (E().part_sel_mask | bit) : (E().part_sel_mask & static_cast<uint16_t>(~bit));
+      }
+      ImGui::PopStyleVar();
+      if (ImGui::IsItemHovered()) {
+        hover_mask = bit;
+        ImGui::SetTooltip("Tick the shades that make up one part (a coat, its trim, hair...),\nthen pick the part's color below.");
+      }
+      ImGui::PopID();
+    }
+    {
+      const uint16_t sel_mask = E().part_sel_mask;
+      int sel_count = 0;
+      float vref = 0.0f;
+      for (int i = 1; i < 16; ++i) {
+        if (!((sel_mask >> i) & 1u)) continue;
+        ++sel_count;
+        vref = std::max(vref, std::max({orig64[i * 4], orig64[i * 4 + 1], orig64[i * 4 + 2]}) / 31.0f);
+      }
+      ImGui::BeginDisabled(sel_count == 0);
+      ImGui::SetNextItemWidth(220.0f);
+      if (ImGui::ColorEdit3("##partcolor", E().part_rgb, ImGuiColorEditFlags_NoInputs | ImGuiColorEditFlags_NoOptions) && sel_count > 0) {
+        float ph = 0.0f, ps = 0.0f, pv = 0.0f;
+        RgbToHsv(E().part_rgb[0], E().part_rgb[1], E().part_rgb[2], &ph, &ps, &pv);
+        if (vref < 1.0f / 31.0f) vref = 1.0f / 31.0f;
+        for (int i = 1; i < 16; ++i) {
+          const uint16_t bit = static_cast<uint16_t>(1u << i);
+          if (!(sel_mask & bit)) continue;
+          // The brightest ticked shade becomes exactly the picked color; darker ones keep their
+          // brightness relative to it, so folds and outlines inside the part stay visible.
+          const float vo = std::max({orig64[i * 4], orig64[i * 4 + 1], orig64[i * 4 + 2]}) / 31.0f;
+          float r = 0.0f, g = 0.0f, b = 0.0f;
+          HsvToRgb(ph, ps, std::clamp(pv * vo / vref, 0.0f, 1.0f), &r, &g, &b);
+          spec.override_rgb[i][0] = static_cast<uint8_t>(std::clamp(static_cast<int>(std::lround(r * 31.0f)), 0, 31));
+          spec.override_rgb[i][1] = static_cast<uint8_t>(std::clamp(static_cast<int>(std::lround(g * 31.0f)), 0, 31));
+          spec.override_rgb[i][2] = static_cast<uint8_t>(std::clamp(static_cast<int>(std::lround(b * 31.0f)), 0, 31));
+          spec.override_mask |= bit;
+          spec.lock_mask &= static_cast<uint16_t>(~bit);
+        }
+        if (spec.theme_id == 0) spec.theme_id = 12;
+        dirty = true;
+      }
+      if (ImGui::IsItemHovered() || ImGui::IsItemActive()) hover_mask = sel_mask;
+      ImGui::SameLine();
+      if (sel_count == 0) {
+        ImGui::TextDisabled("Tick shades in the Part row to color them together (shading is kept).");
+      } else {
+        ImGui::Text("Color the %d ticked shade%s as one part (shading kept)", sel_count, sel_count == 1 ? "" : "s");
+      }
+      ImGui::EndDisabled();
+      if (sel_count > 0) {
+        ImGui::SameLine();
+        if (ImGui::SmallButton("Untick all")) E().part_sel_mask = 0;
+      }
+    }
+    E().palette_hover_mask = hover_mask;
+
+    if (spec.theme_id > 0) {
+      if (ImGui::Checkbox("Auto-keep skin-like colors", &spec.preserve_skin)) {
+        dirty = true;
+      }
+      if (ImGui::IsItemHovered()) {
+        ImGui::SetTooltip("A guess based on color (warm, light tones). For exact control use the Keep boxes.");
+      }
+      ImGui::SameLine();
+      if (ImGui::SmallButton("Keep all skin-like colors")) {
+        for (int i = 1; i < 16; ++i) {
+          if (LooksLikeSkin5Bit(orig64[i * 4], orig64[i * 4 + 1], orig64[i * 4 + 2])) {
+            spec.lock_mask |= static_cast<uint16_t>(1u << i);
+            spec.override_mask &= static_cast<uint16_t>(~(1u << i));
+          }
+        }
+        dirty = true;
+      }
+    }
+
+    if (spec.theme_id == 12 && ImGui::CollapsingHeader("Adjust all colors at once (sliders)")) {
+      ImGui::SetNextItemWidth(220.0f);
+      if (ImGui::SliderInt("Hue Shift", &spec.hue_deg, -180, 180, "%d deg")) dirty = true;
+      ImGui::SetNextItemWidth(220.0f);
+      if (ImGui::SliderInt("Saturation", &spec.sat_pct, 0, 200, "%d%%")) dirty = true;
+      ImGui::SetNextItemWidth(220.0f);
+      if (ImGui::SliderInt("Brightness", &spec.bri_pct, 30, 180, "%d%%")) dirty = true;
+      ImGui::SetNextItemWidth(220.0f);
+      if (ImGui::ColorEdit3("Blend Color", spec.tint_rgb)) dirty = true;
+      ImGui::SetNextItemWidth(220.0f);
+      if (ImGui::SliderInt("Blend Strength", &spec.tint_pct, 0, 100, "%d%%")) dirty = true;
+      ImGui::TextDisabled("Sliders change every color you haven't picked or kept.");
+    }
+
+    ImGui::Spacing();
+    if (ImGui::SmallButton("Clear picked & kept colors")) {
+      spec.override_mask = 0;
+      spec.lock_mask = 0;
+      dirty = true;
+    }
+    ImGui::SameLine();
+    if (ImGui::SmallButton("Reset Character to Vanilla")) {
+      spec = PaletteSpec{};
+      dirty = true;
+    }
+    ImGui::TextDisabled("The preview is live. In game (and for your co-op party) the new colors show within a second.");
+
+    // Show synced peer palettes in Co-op
+    if (!E().remote_palettes.empty()) {
+      ImGui::Separator();
+      ImGui::TextColored(ImVec4(0.60f, 0.88f, 1.0f, 1.0f), "Synced Teammate Palettes:");
+      const auto now = Clock::now();
+      for (const auto& [vip, rp] : E().remote_palettes) {
+        if (std::chrono::duration<double>(now - rp.last_seen).count() > 120.0) continue;
+        ImGui::Text("  %s: %s (Color %d) -> %s", rp.player_name.c_str(),
+                    kCharNames[std::clamp(rp.char_id, 1, kCharCount)], rp.color_slot + 1,
+                    kThemeNames[std::clamp(rp.spec.theme_id, 0, kThemeCount - 1)]);
+      }
+    }
+
+    // Save + tell teammates once nothing is being dragged (not every frame of a color drag)
+    if (dirty) E().palette_save_pending = true;
+    if (E().palette_save_pending && !ImGui::IsAnyItemActive()) {
+      SaveExtrasConfigLocked(E());
+      E().palette_save_pending = false;
+      should_bcast = true;
+    }
+  }
+  if (should_bcast) {
+    BroadcastLocalPalette();
+  }
+}
+
 // ================================================================================
 // F6 Tab #2: BuildsTab (Per-Character Loadout Presets + Synced Color Palettes)
 // ================================================================================
@@ -5562,611 +6173,14 @@ void BuildsTab::Draw() {
     ImGui::EndTabItem();
   }
 
-  // ---- Sub-Tab B: Custom Character Color Palettes (#5) ----
   if (ImGui::BeginTabItem("Color Palettes (P2P)")) {
-    bool should_bcast = false;
-    {
-      std::lock_guard lock(E().mutex);
-      const int live_cid = ReadActiveCharId();
-      if (E().palette_ui_char < 1 || E().palette_ui_char > kCharCount) {
-        E().palette_ui_char = (live_cid >= 1) ? live_cid : 1;
-      }
-
-      bool dirty = false;
-      ImGui::SetNextItemWidth(190.0f);
-      if (ImGui::BeginCombo("Character##pal_char", kCharNames[E().palette_ui_char])) {
-        for (int c = 1, n = ListedCharCount(); c <= n; ++c) {
-          const bool sel = (c == E().palette_ui_char);
-          std::string lbl = kCharNames[c];
-          if (c == live_cid) lbl += " (Active)";
-          if (E().palettes[c].theme_id > 0) lbl += " *";
-          if (ImGui::Selectable(lbl.c_str(), sel)) {
-            E().palette_ui_char = c;
-          }
-        }
-        ImGui::EndCombo();
-      }
-      ImGui::SameLine();
-      if (ImGui::Checkbox("Sync Palettes in Co-op", &E().palettes_sync_enabled)) {
-        dirty = true;
-        should_bcast = true;
-      }
-
-      const int cid = E().palette_ui_char;
-      EnsureOrigColLoadedLocked(E(), cid);
-      auto& spec = E().palettes[cid];
-
-      // ---- Skins: ready-made exact palettes for this character ----
-      if (ImGui::CollapsingHeader("Skins##pal_skins", ImGuiTreeNodeFlags_DefaultOpen)) {
-        auto& ex = E();
-        const SkinPreset* active = MatchSkinPreset(cid, spec);
-        int active_saved = -1;  // index into saved_palettes
-        if (!active && spec.theme_id != 0) {
-          for (size_t i = 0; i < ex.saved_palettes.size(); ++i) {
-            if (ex.saved_palettes[i].char_id == cid && SamePaletteLook(ex.saved_palettes[i].spec, spec)) {
-              active_saved = static_cast<int>(i);
-              break;
-            }
-          }
-        }
-        int n_saved = 0;
-        for (const auto& sp : ex.saved_palettes) n_saved += (sp.char_id == cid) ? 1 : 0;
-        const std::string preview =
-            active                ? std::string(active->name)
-            : active_saved >= 0   ? ex.saved_palettes[active_saved].name
-            : spec.theme_id == 0  ? std::string("None")
-                                  : std::string("Your own colors (not saved)");
-        auto set_name_buf = [&](const std::string& n) {
-          std::snprintf(ex.saved_palette_name, sizeof(ex.saved_palette_name), "%s", n.c_str());
-        };
-        ImGui::SetNextItemWidth(260.0f);
-        if (ImGui::BeginCombo("Skin##pal_skin", preview.c_str())) {
-          if (ImGui::Selectable("None##skin_none", spec.theme_id == 0) && spec.theme_id != 0) {
-            const int slot = spec.target_slot;
-            spec = PaletteSpec{};
-            spec.target_slot = slot;
-            dirty = true;
-            should_bcast = true;
-          }
-          if (ImGui::IsItemHovered()) ImGui::SetTooltip("Vanilla colors.");
-          for (const auto& sk : kSkinPresets) {
-            if (sk.char_id != cid) continue;
-            ImGui::PushID(sk.name);
-            const bool sel = (active == &sk);
-            if (ImGui::Selectable(sk.name, sel) && !sel) {
-              ApplySkinPreset(spec, sk);
-              dirty = true;
-              should_bcast = true;
-            }
-            if (sel) ImGui::SetItemDefaultFocus();
-            if (ImGui::IsItemHovered() && sk.note && *sk.note) ImGui::SetTooltip("%s", sk.note);
-            ImGui::PopID();
-          }
-          if (n_saved > 0) {
-            ImGui::Separator();
-            ImGui::TextDisabled("Your saved palettes");
-            for (size_t i = 0; i < ex.saved_palettes.size(); ++i) {
-              const auto& sp = ex.saved_palettes[i];
-              if (sp.char_id != cid) continue;
-              ImGui::PushID(static_cast<int>(i));
-              const bool sel = (active_saved == static_cast<int>(i));
-              if (ImGui::Selectable(sp.name.c_str(), sel) && !sel) {
-                const int slot = spec.target_slot;
-                spec = sp.spec;
-                spec.target_slot = slot;
-                set_name_buf(sp.name);
-                dirty = true;
-                should_bcast = true;
-              }
-              if (sel) ImGui::SetItemDefaultFocus();
-              ImGui::PopID();
-            }
-          }
-          ImGui::EndCombo();
-        }
-        if (active && active->note && *active->note && ImGui::IsItemHovered()) {
-          ImGui::SetTooltip("%s", active->note);
-        }
-
-        // Save the colors on screen under a name (overwrites a saved palette of the same name).
-        ImGui::SetNextItemWidth(180.0f);
-        ImGui::InputTextWithHint("##pal_save_name", "Name your palette", ex.saved_palette_name,
-                                 sizeof(ex.saved_palette_name));
-        std::string want(ex.saved_palette_name);
-        while (!want.empty() && std::isspace(static_cast<unsigned char>(want.back()))) want.pop_back();
-        while (!want.empty() && std::isspace(static_cast<unsigned char>(want.front()))) want.erase(0, 1);
-        int same_name = -1;
-        for (size_t i = 0; i < ex.saved_palettes.size(); ++i) {
-          if (ex.saved_palettes[i].char_id == cid && EqualsNoCase(ex.saved_palettes[i].name, want)) {
-            same_name = static_cast<int>(i);
-          }
-        }
-        const bool can_save = !want.empty() && spec.theme_id != 0 &&
-                              (same_name >= 0 || n_saved < static_cast<int>(kSavedPalettesPerChar));
-        ImGui::SameLine();
-        ImGui::BeginDisabled(!can_save);
-        if (ImGui::Button(same_name >= 0 ? "Overwrite##pal_save" : "Save##pal_save")) {
-          SavedPalette sp;
-          sp.char_id = cid;
-          sp.name = want;
-          sp.spec = spec;
-          if (same_name >= 0) {
-            ex.saved_palettes[same_name] = std::move(sp);
-          } else {
-            ex.saved_palettes.push_back(std::move(sp));
-          }
-          SaveSavedPalettesLocked(ex);
-          ex.saved_palette_status = "Saved \"" + want + "\" for " + kCharNames[cid] + ".";
-          ex.saved_palette_status_at = Clock::now();
-          ex.saved_palette_delete_armed = -1;
-        }
-        ImGui::EndDisabled();
-        if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
-          if (spec.theme_id == 0) {
-            ImGui::SetTooltip("Pick or make some colors first (None is the vanilla look).");
-          } else if (want.empty()) {
-            ImGui::SetTooltip("Type a name to save these colors under.");
-          } else if (!can_save) {
-            ImGui::SetTooltip("50 saved palettes per character at most: delete one first.");
-          } else {
-            ImGui::SetTooltip("Saves the colors on screen for %s, so you can pick them again from\n"
-                              "the Skin list. Your outfit slot isn't part of it.",
-                              kCharNames[cid]);
-          }
-        }
-        if (active_saved >= 0) {
-          ImGui::SameLine();
-          const auto now = Clock::now();
-          const bool armed =
-              ex.saved_palette_delete_armed == active_saved &&
-              std::chrono::duration<double>(now - ex.saved_palette_delete_armed_at).count() < 4.0;
-          if (ImGui::Button(armed ? "Click again to delete##pal_del" : "Delete##pal_del")) {
-            if (armed) {
-              const std::string gone = ex.saved_palettes[active_saved].name;
-              ex.saved_palettes.erase(ex.saved_palettes.begin() + active_saved);
-              SaveSavedPalettesLocked(ex);
-              ex.saved_palette_status = "Deleted \"" + gone + "\" (the colors stay on until you pick another).";
-              ex.saved_palette_status_at = now;
-              ex.saved_palette_delete_armed = -1;
-            } else {
-              ex.saved_palette_delete_armed = active_saved;
-              ex.saved_palette_delete_armed_at = now;
-            }
-          }
-        }
-        if (!ex.saved_palette_status.empty() &&
-            std::chrono::duration<double>(Clock::now() - ex.saved_palette_status_at).count() < 6.0) {
-          ImGui::TextColored(ImVec4(0.55f, 0.9f, 0.55f, 1.0f), "%s", ex.saved_palette_status.c_str());
-        }
-        ImGui::TextDisabled("A skin fills in every color exactly; tweak single colors below, then save them.");
-        ImGui::Separator();
-      }
-
-      ImGui::SetNextItemWidth(220.0f);
-      if (ImGui::Combo("Color Theme", &spec.theme_id, kThemeNames, kThemeCount)) {
-        dirty = true;
-        should_bcast = true;
-      }
-
-      static constexpr const char* kSlotChoices[9] = {
-          "Auto (Your Active Color)", "Color 1", "Color 2", "Color 3", "Color 4",
-          "Color 5",                  "Color 6", "Color 7", "Color 8",
-      };
-      int slot_idx = spec.target_slot + 1;
-      ImGui::SetNextItemWidth(220.0f);
-      if (ImGui::Combo("Target Color Slot", &slot_idx, kSlotChoices, 9)) {
-        spec.target_slot = slot_idx - 1;
-        dirty = true;
-        should_bcast = true;
-      }
-      if (ImGui::IsItemHovered()) {
-        ImGui::SetTooltip(
-            "Which of the 8 outfit colors your colors replace.\n"
-            "Auto = whichever outfit color you play this character in (changes with your pick on\n"
-            "the character color screen). Click an outfit below to lock it to that one instead.\n"
-            "Teammates running the Expansion see your colors too.");
-      }
-
-      // ---- Live preview: the real character sprite, original vs yours, plus all 8 outfits ----
-      int slot_how = 0;
-      const int eff_slot = ResolvePaletteSlotLocked(spec, cid, &slot_how);
-      {
-        const ImVec4 info(0.62f, 0.85f, 1.0f, 1.0f), warn(1.0f, 0.78f, 0.35f, 1.0f);
-        switch (slot_how) {
-          case 0:
-            ImGui::TextColored(info, "Your colors go on outfit Color %d (locked). Pick Auto above to follow the outfit you play in.", eff_slot + 1);
-            break;
-          case 1:
-            ImGui::TextColored(info, "Your colors go on Color %d, the outfit you are playing %s in.", eff_slot + 1, kCharNames[cid]);
-            break;
-          case 2:
-            ImGui::TextColored(info, "Your colors go on Color %d, the outfit %s uses in your save.", eff_slot + 1, kCharNames[cid]);
-            break;
-          default:
-            ImGui::TextColored(warn, "Couldn't read which outfit color %s uses from your save (showing Color 1). Click an outfit below to choose.", kCharNames[cid]);
-            break;
-        }
-      }
-      const uint8_t* orig64 = E().orig_col_pal0_7[cid].data() + eff_slot * 64;
-      uint8_t custom64[64];
-      TransformPaletteSlot64(orig64, custom64, spec);
-      const auto& sprite = PreviewSpriteLocked(cid, spec);
-      const uint16_t hl = (std::fmod(ImGui::GetTime(), 0.7) < 0.45) ? E().palette_hover_mask : 0;
-      uint16_t hover_mask = 0;
-
-      ImGui::Spacing();
-      if (sprite.ok) {
-        ImDrawList* dl = ImGui::GetWindowDrawList();
-        const size_t frame = static_cast<size_t>(ImGui::GetTime() * 4.0);
-        const float big = 3.0f;
-        const float bw = sprite.frame_w * big + 8.0f, bh = sprite.frame_h * big + 8.0f;
-        const ImVec2 p0 = ImGui::GetCursorScreenPos();
-        const ImU32 bg = IM_COL32(26, 26, 32, 255);
-        dl->AddRectFilled(p0, ImVec2(p0.x + bw, p0.y + bh), bg, 4.0f);
-        dl->AddRectFilled(ImVec2(p0.x + bw + 8.0f, p0.y), ImVec2(p0.x + 2.0f * bw + 8.0f, p0.y + bh), bg, 4.0f);
-        DrawSpriteFrame(dl, ImVec2(p0.x + 4.0f, p0.y + 4.0f), big, E().sprites[cid], frame, orig64, hl);
-        DrawSpriteFrame(dl, ImVec2(p0.x + bw + 12.0f, p0.y + 4.0f), big, sprite, frame, custom64, hl);
-        dl->AddText(ImVec2(p0.x + 4.0f, p0.y + bh + 2.0f), IM_COL32(170, 170, 180, 255), "Original");
-        dl->AddText(ImVec2(p0.x + bw + 12.0f, p0.y + bh + 2.0f), IM_COL32(250, 210, 90, 255), "Yours");
-        ImGui::Dummy(ImVec2(2.0f * bw + 8.0f, bh + 18.0f));
-
-        ImGui::SameLine(0.0f, 18.0f);
-        ImGui::BeginGroup();
-        ImGui::TextDisabled("All 8 outfit colors - click one to recolor it:");
-        const float sm = 1.5f;
-        const float tw = sprite.frame_w * sm + 6.0f, th = sprite.frame_h * sm + 6.0f;
-        for (int slot = 0; slot < 8; ++slot) {
-          if (slot % 4 != 0) ImGui::SameLine(0.0f, 6.0f);
-          const uint8_t* src = E().orig_col_pal0_7[cid].data() + slot * 64;
-          uint8_t shown[64];
-          if (slot == eff_slot) {
-            TransformPaletteSlot64(src, shown, spec);
-          } else {
-            std::memcpy(shown, src, 64);
-          }
-          const ImVec2 q = ImGui::GetCursorScreenPos();
-          ImGui::PushID(slot);
-          if (ImGui::InvisibleButton("outfit", ImVec2(tw, th + 16.0f))) {
-            spec.target_slot = slot;
-            dirty = true;
-          }
-          const bool hov = ImGui::IsItemHovered();
-          ImGui::PopID();
-          dl->AddRectFilled(q, ImVec2(q.x + tw, q.y + th), slot == eff_slot ? IM_COL32(58, 50, 22, 255) : bg, 3.0f);
-          if (slot == eff_slot || hov) {
-            dl->AddRect(q, ImVec2(q.x + tw, q.y + th),
-                        slot == eff_slot ? IM_COL32(250, 205, 80, 255) : IM_COL32(150, 150, 170, 255), 3.0f, 0, 2.0f);
-          }
-          DrawSpriteFrame(dl, ImVec2(q.x + 3.0f, q.y + 3.0f), sm, slot == eff_slot ? sprite : E().sprites[cid], frame, shown, 0);
-          if (hov) {
-            ImGui::SetTooltip(slot == eff_slot ? "Color %d: your colors go here" : "Color %d: click to put your colors on this outfit", slot + 1);
-          }
-          char lbl[16];
-          std::snprintf(lbl, sizeof(lbl), "Color %d", slot + 1);
-          dl->AddText(ImVec2(q.x + 2.0f, q.y + th + 1.0f),
-                      slot == eff_slot ? IM_COL32(250, 210, 90, 255) : IM_COL32(170, 170, 180, 255), lbl);
-        }
-        ImGui::EndGroup();
-      } else {
-        ImGui::TextDisabled("(Sprite preview unavailable for %s - is its DLC installed?)", kCharNames[cid]);
-      }
-
-      // ---- Split shared colors: hair that shares its shades with another part gets its own ----
-      // The hair split (a sheet fx, see kHairSplitUi / skin_fx.h) moves the hair onto entries of
-      // its own as the sprites load, merging two near-identical shades elsewhere to make room.
-      if (const HairSplitUi* hs = HairSplitForChar(cid)) {
-        ImGui::Spacing();
-        const uint16_t hair_mask = HairSplitMask(*hs);
-        bool split = SpecSheetFx(cid, spec) == hs->fx;
-        if (ImGui::Checkbox(hs->label, &split)) {
-          if (split) {
-            E().hair_split_undo[cid] = spec;
-            if (spec.theme_id != kCustomThemeId) {
-              // Keep the current look: bake every shown color in before switching to Custom.
-              for (int i = 1; i < 16; ++i) {
-                if ((spec.lock_mask >> i) & 1u) continue;
-                for (int c = 0; c < 3; ++c) spec.override_rgb[i][c] = custom64[i * 4 + c];
-                spec.override_mask |= static_cast<uint16_t>(1u << i);
-              }
-              spec.theme_id = kCustomThemeId;
-            }
-            // The hair starts as it looks now: each hair entry takes its source shade's color.
-            uint8_t start[3][3];
-            for (int k = 0; k < hs->n; ++k) {
-              for (int c = 0; c < 3; ++c) start[k][c] = custom64[hs->from[k] * 4 + c];
-            }
-            for (int k = 0; k < hs->n; ++k) {
-              for (int c = 0; c < 3; ++c) spec.override_rgb[hs->entry[k]][c] = start[k][c];
-            }
-            spec.override_mask |= hair_mask;
-            spec.lock_mask &= static_cast<uint16_t>(~hair_mask);
-            spec.override_rgb[0][0] = static_cast<uint8_t>(hs->fx);
-            E().hair_split_after[cid] = spec;
-          } else if (auto& undo = E().hair_split_undo[cid];
-                     undo && undo->override_rgb[0][0] != hs->fx && E().hair_split_after[cid] &&
-                     SameOutsideHair(spec, *E().hair_split_after[cid], hair_mask)) {
-            // Back to the palette from before the tick (theme, picks and slot), so a vanilla
-            // character goes back to vanilla. Only while nothing but the hair changed since the tick;
-            // otherwise the else branch just takes the split out and keeps the other edits.
-            const int slot = spec.target_slot;
-            spec = *undo;
-            spec.target_slot = slot;
-            undo.reset();
-            E().hair_split_after[cid].reset();
-          } else {
-            E().hair_split_undo[cid].reset();
-            E().hair_split_after[cid].reset();
-            spec.override_rgb[0][0] = kSheetFxNone;
-            spec.override_mask &= static_cast<uint16_t>(~hair_mask);
-          }
-          dirty = true;
-          should_bcast = true;
-        }
-        if (ImGui::IsItemHovered()) {
-          char shades[32] = {};
-          size_t at = 0;
-          for (int k = 0; k < hs->n && at + 4 < sizeof(shades); ++k) {
-            at += std::snprintf(shades + at, sizeof(shades) - at, k ? (k + 1 == hs->n ? " and %d" : ", %d") : "%d", hs->entry[k]);
-          }
-          ImGui::SetTooltip(
-              "%s's hair shares colors with another part. This moves the hair onto colors %s\n"
-              "so you can color it on its own. To make room, %s.\n"
-              "The sprites change from the next stage you start from the menu (an F5 restart keeps\n"
-              "the old ones). In some moves a few hair pixels may keep the old colors.\n"
-              "Teammates on this build see it too.",
-              kCharNames[cid], shades, hs->merged);
-        }
-        if (split) {
-          ImGui::SameLine(0.0f, 16.0f);
-          // One pick colors every hair shade: the lightest gets it exactly, the others keep their
-          // original brightness relative to it, so the hair keeps its shading.
-          const uint8_t e0 = hs->entry[0];
-          float hair[3] = {spec.override_rgb[e0][0] / 31.0f, spec.override_rgb[e0][1] / 31.0f, spec.override_rgb[e0][2] / 31.0f};
-          if (ImGui::ColorEdit3("Hair color", hair, ImGuiColorEditFlags_NoInputs | ImGuiColorEditFlags_NoOptions)) {
-            float h = 0.0f, sat = 0.0f, v = 0.0f;
-            RgbToHsv(hair[0], hair[1], hair[2], &h, &sat, &v);
-            auto bright = [&](int e) { return std::max({orig64[e * 4], orig64[e * 4 + 1], orig64[e * 4 + 2]}) / 31.0f; };
-            const float v0 = std::max(bright(hs->from[0]), 1.0f / 31.0f);
-            for (int k = 0; k < hs->n; ++k) {
-              float rgb[3] = {hair[0], hair[1], hair[2]};
-              if (k > 0) HsvToRgb(h, sat, std::clamp(v * bright(hs->from[k]) / v0, 0.0f, 1.0f), &rgb[0], &rgb[1], &rgb[2]);
-              for (int c = 0; c < 3; ++c) {
-                spec.override_rgb[hs->entry[k]][c] = static_cast<uint8_t>(std::clamp(static_cast<int>(std::lround(rgb[c] * 31.0f)), 0, 31));
-              }
-            }
-            dirty = true;
-          }
-          if (ImGui::IsItemHovered() || ImGui::IsItemActive()) hover_mask = hair_mask;
-          ImGui::SameLine();
-          ImGui::TextDisabled("(or pick the hair shades one by one below)");
-        }
-      }
-
-      // ---- Per-color editor: exact picks + keep-original locks ----
-      ImGui::Spacing();
-      ImGui::Text("Colors of outfit Color %d: click a swatch to pick its exact color.", eff_slot + 1);
-      ImGui::SameLine();
-      ImGui::TextDisabled("Hover one to see it flash green on the sprite. Tick the box under it to keep the original (skin, eyes...).");
-      const float sw = ImGui::GetFrameHeight();
-      ImGui::TextDisabled("Original");
-      ImGui::SameLine(80.0f);
-      for (int i = 1; i < 16; ++i) {
-        if (i > 1) ImGui::SameLine(0.0f, 4.0f);
-        ImGui::PushID(100 + i);
-        ImGui::ColorButton("##orig", ImVec4(orig64[i * 4] / 31.0f, orig64[i * 4 + 1] / 31.0f, orig64[i * 4 + 2] / 31.0f, 1.0f),
-                           ImGuiColorEditFlags_NoTooltip | ImGuiColorEditFlags_NoPicker, ImVec2(sw, sw));
-        if (ImGui::IsItemHovered()) hover_mask = static_cast<uint16_t>(1u << i);
-        ImGui::PopID();
-      }
-      ImGui::TextUnformatted("Yours");
-      ImGui::SameLine(80.0f);
-      for (int i = 1; i < 16; ++i) {
-        if (i > 1) ImGui::SameLine(0.0f, 4.0f);
-        ImGui::PushID(i);
-        const uint16_t bit = static_cast<uint16_t>(1u << i);
-        float f3[3] = {custom64[i * 4] / 31.0f, custom64[i * 4 + 1] / 31.0f, custom64[i * 4 + 2] / 31.0f};
-        if (ImGui::ColorEdit3("##pick", f3,
-                              ImGuiColorEditFlags_NoInputs | ImGuiColorEditFlags_NoLabel |
-                                  ImGuiColorEditFlags_NoTooltip | ImGuiColorEditFlags_NoOptions)) {
-          spec.override_mask |= bit;
-          spec.lock_mask &= static_cast<uint16_t>(~bit);
-          for (int k = 0; k < 3; ++k) {
-            spec.override_rgb[i][k] = static_cast<uint8_t>(std::clamp(static_cast<int>(std::lround(f3[k] * 31.0f)), 0, 31));
-          }
-          if (spec.theme_id == 0) spec.theme_id = 12;
-          dirty = true;
-        }
-        const ImVec2 rmin = ImGui::GetItemRectMin(), rmax = ImGui::GetItemRectMax();
-        if (ImGui::IsItemHovered()) {
-          hover_mask = static_cast<uint16_t>(1u << i);
-          ImGui::SetTooltip("Color %d: %s\nOriginal %d,%d,%d  ->  now %d,%d,%d (of 31)\nRight-click for options",
-                            i, (spec.override_mask & bit) ? "picked by you" : ((spec.lock_mask & bit) ? "kept original" : "from theme"),
-                            orig64[i * 4], orig64[i * 4 + 1], orig64[i * 4 + 2], custom64[i * 4], custom64[i * 4 + 1], custom64[i * 4 + 2]);
-        }
-        if (spec.override_mask & bit) {
-          ImGui::GetWindowDrawList()->AddCircleFilled(ImVec2(rmax.x - 3.0f, rmin.y + 3.0f), 3.0f, IM_COL32(255, 255, 255, 255));
-        }
-        if (ImGui::BeginPopupContextItem("ctx")) {
-          if (ImGui::MenuItem("Back to the theme's color", nullptr, false, (spec.override_mask & bit) != 0)) {
-            spec.override_mask &= static_cast<uint16_t>(~bit);
-            dirty = true;
-          }
-          if (ImGui::MenuItem("Keep the original color", nullptr, (spec.lock_mask & bit) != 0)) {
-            spec.lock_mask ^= bit;
-            if (spec.lock_mask & bit) spec.override_mask &= static_cast<uint16_t>(~bit);
-            if (spec.theme_id == 0) spec.theme_id = 12;
-            dirty = true;
-          }
-          ImGui::EndPopup();
-        }
-        ImGui::PopID();
-      }
-      ImGui::TextDisabled("Keep");
-      ImGui::SameLine(80.0f);
-      for (int i = 1; i < 16; ++i) {
-        if (i > 1) ImGui::SameLine(0.0f, 4.0f);
-        ImGui::PushID(200 + i);
-        const uint16_t bit = static_cast<uint16_t>(1u << i);
-        bool keep = (spec.lock_mask & bit) != 0;
-        ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2((sw - ImGui::GetFontSize()) * 0.5f, ImGui::GetStyle().FramePadding.y));
-        if (ImGui::Checkbox("##keep", &keep)) {
-          if (keep) {
-            spec.lock_mask |= bit;
-            spec.override_mask &= static_cast<uint16_t>(~bit);
-          } else {
-            spec.lock_mask &= static_cast<uint16_t>(~bit);
-          }
-          if (spec.theme_id == 0) spec.theme_id = 12;
-          dirty = true;
-        }
-        ImGui::PopStyleVar();
-        if (ImGui::IsItemHovered()) {
-          hover_mask = static_cast<uint16_t>(1u << i);
-          ImGui::SetTooltip("Keep color %d exactly as the original", i);
-        }
-        ImGui::PopID();
-      }
-      // ---- Parts: several shades recolored together with one pick, shading kept ----
-      ImGui::TextUnformatted("Part");
-      ImGui::SameLine(80.0f);
-      for (int i = 1; i < 16; ++i) {
-        if (i > 1) ImGui::SameLine(0.0f, 4.0f);
-        ImGui::PushID(300 + i);
-        const uint16_t bit = static_cast<uint16_t>(1u << i);
-        bool sel = (E().part_sel_mask & bit) != 0;
-        ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2((sw - ImGui::GetFontSize()) * 0.5f, ImGui::GetStyle().FramePadding.y));
-        if (ImGui::Checkbox("##part", &sel)) {
-          E().part_sel_mask = sel ? (E().part_sel_mask | bit) : (E().part_sel_mask & static_cast<uint16_t>(~bit));
-        }
-        ImGui::PopStyleVar();
-        if (ImGui::IsItemHovered()) {
-          hover_mask = bit;
-          ImGui::SetTooltip("Tick the shades that make up one part (a coat, its trim, hair...),\nthen pick the part's color below.");
-        }
-        ImGui::PopID();
-      }
-      {
-        const uint16_t sel_mask = E().part_sel_mask;
-        int sel_count = 0;
-        float vref = 0.0f;
-        for (int i = 1; i < 16; ++i) {
-          if (!((sel_mask >> i) & 1u)) continue;
-          ++sel_count;
-          vref = std::max(vref, std::max({orig64[i * 4], orig64[i * 4 + 1], orig64[i * 4 + 2]}) / 31.0f);
-        }
-        ImGui::BeginDisabled(sel_count == 0);
-        ImGui::SetNextItemWidth(220.0f);
-        if (ImGui::ColorEdit3("##partcolor", E().part_rgb, ImGuiColorEditFlags_NoInputs | ImGuiColorEditFlags_NoOptions) && sel_count > 0) {
-          float ph = 0.0f, ps = 0.0f, pv = 0.0f;
-          RgbToHsv(E().part_rgb[0], E().part_rgb[1], E().part_rgb[2], &ph, &ps, &pv);
-          if (vref < 1.0f / 31.0f) vref = 1.0f / 31.0f;
-          for (int i = 1; i < 16; ++i) {
-            const uint16_t bit = static_cast<uint16_t>(1u << i);
-            if (!(sel_mask & bit)) continue;
-            // The brightest ticked shade becomes exactly the picked color; darker ones keep their
-            // brightness relative to it, so folds and outlines inside the part stay visible.
-            const float vo = std::max({orig64[i * 4], orig64[i * 4 + 1], orig64[i * 4 + 2]}) / 31.0f;
-            float r = 0.0f, g = 0.0f, b = 0.0f;
-            HsvToRgb(ph, ps, std::clamp(pv * vo / vref, 0.0f, 1.0f), &r, &g, &b);
-            spec.override_rgb[i][0] = static_cast<uint8_t>(std::clamp(static_cast<int>(std::lround(r * 31.0f)), 0, 31));
-            spec.override_rgb[i][1] = static_cast<uint8_t>(std::clamp(static_cast<int>(std::lround(g * 31.0f)), 0, 31));
-            spec.override_rgb[i][2] = static_cast<uint8_t>(std::clamp(static_cast<int>(std::lround(b * 31.0f)), 0, 31));
-            spec.override_mask |= bit;
-            spec.lock_mask &= static_cast<uint16_t>(~bit);
-          }
-          if (spec.theme_id == 0) spec.theme_id = 12;
-          dirty = true;
-        }
-        if (ImGui::IsItemHovered() || ImGui::IsItemActive()) hover_mask = sel_mask;
-        ImGui::SameLine();
-        if (sel_count == 0) {
-          ImGui::TextDisabled("Tick shades in the Part row to color them together (shading is kept).");
-        } else {
-          ImGui::Text("Color the %d ticked shade%s as one part (shading kept)", sel_count, sel_count == 1 ? "" : "s");
-        }
-        ImGui::EndDisabled();
-        if (sel_count > 0) {
-          ImGui::SameLine();
-          if (ImGui::SmallButton("Untick all")) E().part_sel_mask = 0;
-        }
-      }
-      E().palette_hover_mask = hover_mask;
-
-      if (spec.theme_id > 0) {
-        if (ImGui::Checkbox("Auto-keep skin-like colors", &spec.preserve_skin)) {
-          dirty = true;
-        }
-        if (ImGui::IsItemHovered()) {
-          ImGui::SetTooltip("A guess based on color (warm, light tones). For exact control use the Keep boxes.");
-        }
-        ImGui::SameLine();
-        if (ImGui::SmallButton("Keep all skin-like colors")) {
-          for (int i = 1; i < 16; ++i) {
-            if (LooksLikeSkin5Bit(orig64[i * 4], orig64[i * 4 + 1], orig64[i * 4 + 2])) {
-              spec.lock_mask |= static_cast<uint16_t>(1u << i);
-              spec.override_mask &= static_cast<uint16_t>(~(1u << i));
-            }
-          }
-          dirty = true;
-        }
-      }
-
-      if (spec.theme_id == 12 && ImGui::CollapsingHeader("Adjust all colors at once (sliders)")) {
-        ImGui::SetNextItemWidth(220.0f);
-        if (ImGui::SliderInt("Hue Shift", &spec.hue_deg, -180, 180, "%d deg")) dirty = true;
-        ImGui::SetNextItemWidth(220.0f);
-        if (ImGui::SliderInt("Saturation", &spec.sat_pct, 0, 200, "%d%%")) dirty = true;
-        ImGui::SetNextItemWidth(220.0f);
-        if (ImGui::SliderInt("Brightness", &spec.bri_pct, 30, 180, "%d%%")) dirty = true;
-        ImGui::SetNextItemWidth(220.0f);
-        if (ImGui::ColorEdit3("Blend Color", spec.tint_rgb)) dirty = true;
-        ImGui::SetNextItemWidth(220.0f);
-        if (ImGui::SliderInt("Blend Strength", &spec.tint_pct, 0, 100, "%d%%")) dirty = true;
-        ImGui::TextDisabled("Sliders change every color you haven't picked or kept.");
-      }
-
-      ImGui::Spacing();
-      if (ImGui::SmallButton("Clear picked & kept colors")) {
-        spec.override_mask = 0;
-        spec.lock_mask = 0;
-        dirty = true;
-      }
-      ImGui::SameLine();
-      if (ImGui::SmallButton("Reset Character to Vanilla")) {
-        spec = PaletteSpec{};
-        dirty = true;
-      }
-      ImGui::TextDisabled("The preview is live. In game (and for your co-op party) the new colors show within a second.");
-
-      // Show synced peer palettes in Co-op
-      if (!E().remote_palettes.empty()) {
-        ImGui::Separator();
-        ImGui::TextColored(ImVec4(0.60f, 0.88f, 1.0f, 1.0f), "Synced Teammate Palettes:");
-        const auto now = Clock::now();
-        for (const auto& [vip, rp] : E().remote_palettes) {
-          if (std::chrono::duration<double>(now - rp.last_seen).count() > 120.0) continue;
-          ImGui::Text("  %s: %s (Color %d) -> %s", rp.player_name.c_str(),
-                      kCharNames[std::clamp(rp.char_id, 1, kCharCount)], rp.color_slot + 1,
-                      kThemeNames[std::clamp(rp.spec.theme_id, 0, kThemeCount - 1)]);
-        }
-      }
-
-      // Save + tell teammates once nothing is being dragged (not every frame of a color drag)
-      if (dirty) E().palette_save_pending = true;
-      if (E().palette_save_pending && !ImGui::IsAnyItemActive()) {
-        SaveExtrasConfigLocked(E());
-        E().palette_save_pending = false;
-        should_bcast = true;
-      }
-    }
-    if (should_bcast) {
-      BroadcastLocalPalette();
-    }
+    DrawPaletteEditor();
     ImGui::EndTabItem();
   }
-
-  // ---- Sub-Tab C: the aura for owning every enemy card ----
-  harmony::card_aura::DrawTab();
+  if (ImGui::BeginTabItem("Aura")) {
+    harmony::card_aura::DrawPanel();
+    ImGui::EndTabItem();
+  }
 
   ImGui::EndTabBar();
 }
@@ -6253,6 +6267,20 @@ void DrawHudToggles() {
   if (ImGui::Checkbox("Skeleton self-revive progress##hud", &E().skeleton_revive_hud)) dirty = true;
   tip("Bottom centre while you are a skeleton. Reviving still works when hidden.");
   if (harmony::level_up::DrawSettings()) dirty = true;
+  bool popup = harmony::achievements::PopupEnabled();
+  if (ImGui::Checkbox("Achievement pop-ups##hud", &popup)) {
+    harmony::achievements::SetPopupEnabled(popup);
+    dirty = true;
+  }
+  tip("Lower middle, when you unlock an achievement. The list is in the Achievements tab and the main menu.");
+  ImGui::SameLine();
+  bool popup_sound = harmony::achievements::SoundEnabled();
+  if (ImGui::Checkbox("Sound##hud_achievement", &popup_sound)) {
+    harmony::achievements::SetSoundEnabled(popup_sound);
+    dirty = true;
+  }
+  ImGui::SameLine();
+  if (ImGui::SmallButton("Test##hud_achievement")) harmony::achievements::ShowTestPopup();
   bool chime = harmony::card_sound::SixStarEnabled();
   if (ImGui::Checkbox("6-star drop chime##hud", &chime)) {
     harmony::card_sound::SetSixStarEnabled(chime);
@@ -6926,6 +6954,23 @@ RushBest BestRun(int start_ch, int end_ch, int tier) {
   if (start_ch == 1 && end_ch == 6) best.boss_rush_ms = r.pb_base_ms[tier];
   if (start_ch == 7 && end_ch == 11) best.boss_rush_ms = r.pb_dlc_ms[tier];
   return best;
+}
+
+harmony::achievements::Rush RushNow() {
+  std::lock_guard lock(E().mutex);
+  const auto& r = E().rush;
+  return {r.active && !r.finished, r.endless, r.start_ch, r.end_ch, r.wave};
+}
+
+std::vector<uint32_t> PlusItems() {
+  std::vector<uint32_t> out;
+  std::lock_guard lock(E().mutex);
+  for (const auto& [key, item] : E().item_meta) {
+    const int type = static_cast<int>(key >> 32), id = static_cast<int>(key & 0xFFFFFFFFu);
+    if ((type != 3 && type != 4) || !(item.name.ends_with(" +1") || item.name.ends_with(" +2"))) continue;
+    if (const uint32_t gid = ToGlobalItemId(type, id)) out.push_back(gid);
+  }
+  return out;
 }
 
 void BeginRushFromMenu(bool endless, int first_ch, int start_ch, int end_ch, int tier) {
