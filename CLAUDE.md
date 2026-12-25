@@ -201,6 +201,10 @@ PowerShell session. First full build (extract, codegen, compile; 10-30 min, ~10 
   list of recent inputs (player +2420) it is not hidden: motions like quarter circle + X need it. Bot scenario `sorin_charge` (1 bot).
   Flow: `GivesWay` ends a pose from its `free` tick (`kAnims`) when he runs, jumps, crouches, lands or swings; keep `free` past the last attack box of a draw.
   `Pressed` = 0.15 s input buffer for Y and B. Bot scenario `sorin_dive` (2 bots).
+  Counter draw, a test (#146 idea 5; `sorin_counter.h` + `sorin_counter_core.h`, code in `sorin_moves.cpp`): off unless `user_data/mod_sorin_counter.toml`
+  has `enabled = true`. Then crouch + B (else his dash cut) holds the hilt for `window` s: a hit in it goes through the dash's "ignore this hit" path
+  (`OnTakeDamage`) and is answered by a free perfect draw. Every number in its `kTune` is a proposal for Dennis. Offline test
+  `tools/tests/sorin_counter_core_test.cpp`; bot scenario `sorin_counter` (`--counter off`).
 - `sorin_crush.{h,cpp}` + `sorin_crush_core.h` — Sorin's dual crush with any partner: 3 s like most of the game's (`sub_8244FD40`), sixteen cuts with screen shake (camera hook `sub_82598150`), then every player's screen breaks like glass. The game gives every pair with a
   character above 9 its Aura Blast (crush id 8, object vtable 0x821EDF60); that object, its id and the 60 MP stay, its shockwaves become seventeen hit boxes, one per cut and the big one at the break (540 power in all,
   Sorin counts with STR if that beats his INT). The game's own picture (`Presenter::CaptureGuestOutput`) stands still and breaks for the whole room;

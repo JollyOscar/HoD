@@ -25,6 +25,7 @@
 #include <rex/logging.h>
 #include <rex/memory/utils.h>
 #include <rex/system/kernel_state.h>
+#include <toml++/toml.hpp>
 
 #include "mod_extras.h"
 #include "netplay/online.h"
@@ -34,6 +35,7 @@
 #include "sorin_gear_core.h"
 #define SORIN_HAS_GEAR 1
 #endif
+#include "sorin_counter.h"
 #include "sorin_moves_core.h"
 #include "sorin_moves_fx.h"
 #include "stage_flow.h"
@@ -164,6 +166,7 @@ struct Local {
   RunHold run_hold;
   bool runs = false;  // the game shows him running
   Focus focus;
+  harmony::sorin::counter::Counter counter;  // the counter draw test (sorin_counter.h), idle while it is off
   std::vector<Hit> hits;
   bool attack_pressed = false, attack_held = false, sub_pressed = false, skill_pressed = false;
   bool up = false;
@@ -1005,6 +1008,10 @@ void AfterPlayerStep(PPCContext& ctx, uint8_t* base, uint32_t player, uint32_t d
     L.draw.Cancel();
     L.dive = {};
   }
+  if (L.counter.Guarding() && (!crouching || !can_act)) L.counter.Cancel();  // left the stance: as if it caught nothing
+  if (L.counter.Step(dt) == harmony::sorin::counter::Event::kWhiff && harmony::testbot::Active()) {
+    REXLOG_INFO("[test] sorin counter whiff");
+  }
   L.runs = grounded && can_act && IsRun(game_anim);
   TraceStep(player, dll, dt, state, hit_stop, scripted);
   L.far_wait = std::max(0.0f, L.far_wait - dt);
@@ -1029,10 +1036,17 @@ void AfterPlayerStep(PPCContext& ctx, uint8_t* base, uint32_t player, uint32_t d
 
   // Quickdraw
   const bool sheathes = L.attack_pressed || (L.attack_held && !L.draw.charging);  // still held after a dash or a hit
-  const DrawResult d = L.dive.Step(
+  DrawResult d = L.dive.Step(
       dives, state == kStateJump,
       L.draw.Step(sheathes && (can_act || (dives && !hurt && !scripted)), L.attack_held, dt, w.traits, L.focus.awake),
       L.draw, w.traits, L.focus.awake, dt);
+  // Counter draw test: a hit caught in the stance is answered now by a perfect draw that costs nothing.
+  const bool countered = L.counter.TakeStrike();
+  if (countered) {
+    L.draw.Cancel();
+    d = DrawResult::kPerfect;
+    if (harmony::testbot::Active()) REXLOG_INFO("[test] sorin counter strike crouching {} can_act {}", crouching, can_act);
+  }
   if (d == DrawResult::kReady) {
     if (!harmony::sorin_sound::Play(harmony::weapon_sound::kSorinReady, player, cx, cy)) PlayAt(ctx, base, kSeReady, cx, cy);
     if (grounded && !crouching && rests) PlayPose(player, 106);  // the hilt flashes
@@ -1056,7 +1070,8 @@ void AfterPlayerStep(PPCContext& ctx, uint8_t* base, uint32_t player, uint32_t d
     }
     h.strong = perfect;
     h.cut = perfect ? 1 : 0;
-    const float perfect_power = kTune.draw_perfect_power * L.focus.PerfectPower();
+    const float perfect_power =
+        kTune.draw_perfect_power * L.focus.PerfectPower() * (countered ? harmony::sorin::counter::kTune.power : 1.0f);
     h.damage = MoveDamage(w.atk, perfect ? perfect_power * kPerfectBeats[0].share : kTune.draw_power,
                           w.traits, L.focus);
     h.attack_id = NewAttackId();
@@ -1073,8 +1088,10 @@ void AfterPlayerStep(PPCContext& ctx, uint8_t* base, uint32_t player, uint32_t d
       e.box = EchoRect(cx, h.y, dir, reach);
       e.cut = 1;  // AddBeats counts on from the draw itself
       AddBeats(e, 0.0f, w.atk, perfect_power, w.traits, std::span(kPerfectBeats).subspan(1));
-      L.focus.OnPerfect();
-      if (w.traits.perfect_mp > 0.0f && !L.focus.awake) AddMp(ctx, base, player, w.traits.perfect_mp);
+      if (!countered || harmony::sorin::counter::kTune.focus) L.focus.OnPerfect();
+      if (w.traits.perfect_mp > 0.0f && !L.focus.awake && (!countered || harmony::sorin::counter::kTune.mp_back)) {
+        AddMp(ctx, base, player, w.traits.perfect_mp);
+      }
     }
     Show(ctx, base, perfect ? Fx::kPerfect : Fx::kDraw, cx, cy, cx + dir * reach, cy, dir, anim);
     if (anim == kPerfectStand && HasOwnAnims(player)) {  // every second perfect draw ends in a spinning sheathe
@@ -1136,6 +1153,17 @@ void AfterPlayerStep(PPCContext& ctx, uint8_t* base, uint32_t player, uint32_t d
       } else {
         PlayAt(ctx, base, kSeNo, cx, cy);
       }
+    } else if (harmony::sorin_counter::On() && crouching) {  // Down + B with the counter draw test on
+      L.skill.Use();
+      const float mp = harmony::sorin::counter::kTune.stance_mp;
+      if (L.counter.Ready() && (mp <= 0.0f || spend(mp))) {
+        L.counter.Start(harmony::sorin_counter::Window());
+        L.draw.Cancel();
+        if (!harmony::sorin_sound::Play(harmony::weapon_sound::kSorinReady, player, cx, cy)) PlayAt(ctx, base, kSeReady, cx, cy);
+        if (harmony::testbot::Active()) REXLOG_INFO("[test] sorin counter stance {:.2f} s", L.counter.guard);
+      } else if (!L.counter.Ready()) {
+        PlayAt(ctx, base, kSeNo, cx, cy);
+      }
     } else if (L.dash_wait <= 0.0f && L.skill.Use() && spend(kTune.dash_mp)) {
       L.draw.Cancel();
       L.dash_left = kTune.dash_time;
@@ -1184,7 +1212,8 @@ void AfterPlayerStep(PPCContext& ctx, uint8_t* base, uint32_t player, uint32_t d
     Pose* pose = PoseOf(player, true);
     const bool stance = L.draw.charging && L.draw.held > 0.2f && !IsSwing(game_anim) && !dives && state != kStateSlide;
     int want = 0;
-    if (stance && crouching) want = 113;
+    if (L.counter.Guarding() && crouching) want = 113;  // counter draw test: his crouched sheathe stands in
+    else if (stance && crouching) want = 113;
     else if (stance && !grounded) want = 111;
     else if (stance && rests) want = L.draw.ready ? 131 : 105;
     else if (L.up_time >= kTauntWait) want = kTauntAnim;
@@ -1430,6 +1459,12 @@ bool OnTakeDamage(uint32_t player, double damage) {
     Count(&Shared::n_iframes);
     return true;
   }
+  if (harmony::sorin_counter::On() && L.counter.OnHit()) {  // the counter draw test: caught from the sheath
+    if (harmony::testbot::Active()) {
+      REXLOG_INFO("[test] sorin counter caught damage {:.0f} n {} answer {}", damage, L.counter.caught, L.counter.strike);
+    }
+    return true;
+  }
   if (damage > 0.0) {
     L.draw.Cancel();
     L.focus.OnHurt();
@@ -1448,6 +1483,7 @@ uint32_t AwakenedRow(uint8_t* base, uint32_t player) {
 }
 
 void Init(const std::filesystem::path& user_data_root, const std::filesystem::path& game_data_root) {
+  harmony::sorin_counter::Init(user_data_root);  // off without user_data/mod_sorin_counter.toml
   const auto dir = !game_data_root.empty() ? game_data_root : user_data_root.parent_path() / "game" / "assets";
   std::ifstream in(dir / "data" / "hrmod" / "sorin_ghost.bin", std::ios::binary);
   const std::vector<char> b((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
@@ -1758,3 +1794,30 @@ REX_HOOK_RAW(sub_824451B0) {
     ctx.r3.u64 = 0u;
   }
 }
+
+// ---- Counter draw, a test (sorin_counter.h) ------------------------------------------------------
+
+namespace {
+std::atomic<bool> g_counter_on{false};
+std::atomic<float> g_counter_window{harmony::sorin::counter::kTune.window};
+}  // namespace
+
+void harmony::sorin_counter::Init(const std::filesystem::path& user_data_root) {
+  std::ifstream in(user_data_root / "mod_sorin_counter.toml", std::ios::binary);
+  if (!in) return;  // no file: off
+  try {
+    const auto tbl = toml::parse(in, std::string_view("mod_sorin_counter.toml"));
+    g_counter_on = tbl["enabled"].value_or(false);
+    const double w = tbl["test_window"].value_or(static_cast<double>(harmony::sorin::counter::kTune.window));
+    g_counter_window = static_cast<float>(std::clamp(std::isfinite(w) ? w : 0.3, 0.05, 5.0));
+  } catch (const toml::parse_error& err) {
+    REXLOG_WARN("[sorin] mod_sorin_counter.toml can't be read, the counter draw test stays off: {}", err.what());
+    g_counter_on = false;
+    return;
+  }
+  if (g_counter_on) REXLOG_INFO("[sorin] counter draw test on: crouch + B, stance {:.2f} s", g_counter_window.load());
+}
+
+bool harmony::sorin_counter::On() { return g_counter_on.load(std::memory_order_relaxed); }
+
+float harmony::sorin_counter::Window() { return g_counter_window.load(std::memory_order_relaxed); }
