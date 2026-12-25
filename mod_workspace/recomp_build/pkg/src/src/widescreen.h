@@ -8,9 +8,6 @@
 
 namespace harmony::widescreen {
 
-// The back buffer once the aspect_ratio setting changed it; 0 x 0 when it is the game's own (16:9).
-void PictureSize(uint32_t* width, uint32_t* height);
-
 // The window (io.DisplaySize), the game's picture in it and its HUD / menu area. At 16:9 in a
 // 16:9 window all three are the whole window.
 core::Frame FrameFor(float window_w, float window_h);

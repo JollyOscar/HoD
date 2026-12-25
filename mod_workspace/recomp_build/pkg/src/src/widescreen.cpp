@@ -65,7 +65,6 @@ std::atomic<uint64_t> g_view_logged{0};
 void HarmonyBackBufferSize(PPCRegister& r10, PPCRegister& r11) {
   const uint32_t width = r11.u32;
   const uint32_t height = r10.u32;
-  int num = 16, den = 9;
   std::string setting = REXCVAR_GET(aspect_ratio);
   if (setting == "auto") {
     // On a Steam Deck: render at its screen's native 1280x800 (16:10)
@@ -74,8 +73,6 @@ void HarmonyBackBufferSize(PPCRegister& r10, PPCRegister& r11) {
   }
   core::BackBuffer size;
   if (!core::ResolveBackBuffer(setting, width, height, &size)) return;
-  num = size.num;
-  den = size.den;
   const uint32_t new_width = size.width;
   const uint32_t new_height = size.height;
   if (size.exact && !size.fits_edram) {
@@ -83,7 +80,7 @@ void HarmonyBackBufferSize(PPCRegister& r10, PPCRegister& r11) {
                 "rows will show a copy of the top", new_width, new_height);
   }
   REXLOG_INFO("[widescreen] back buffer {}x{} -> {}x{} ({}:{})", width, height, new_width,
-              new_height, num, den);
+              new_height, size.num, size.den);
   r11.u64 = new_width;
   r10.u64 = new_height;
   g_width.store(new_width);
@@ -142,17 +139,14 @@ void HarmonyUiPerspectiveAspect(PPCRegister& f0) {
 
 namespace harmony::widescreen {
 
-void PictureSize(uint32_t* width, uint32_t* height) {
-  *width = g_width.load();
-  *height = g_height.load();
-}
-
 core::Frame FrameFor(float window_w, float window_h) {
   return core::MakeFrame(window_w, window_h, g_width.load(), g_height.load(), REXCVAR_GET(aspect_ratio_ui_fix));
 }
 
 void NoteWorldView(float view_w, float view_h, float zoom) {
-  if (!(view_w > 0.0f) || !(view_h > 0.0f) || !(zoom > 0.0f)) return;
+  // Also keeps the float -> uint32_t casts below defined (a garbage read can be inf or huge).
+  constexpr float kMax = 1.0e6f;
+  if (!(view_w > 0.0f && view_w < kMax) || !(view_h > 0.0f && view_h < kMax) || !(zoom > 0.0f && zoom < kMax)) return;
   const uint64_t key = (uint64_t(uint32_t(view_w)) << 40) ^ (uint64_t(uint32_t(view_h)) << 20) ^
                        uint64_t(uint32_t(zoom * 1000.0f));
   if (g_view_logged.exchange(key) == key) return;

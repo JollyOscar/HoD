@@ -154,10 +154,6 @@ inline Frame MakeFrame(float window_w, float window_h, uint32_t picture_w, uint3
   return f;
 }
 
-// A point given as a fraction of a rectangle (0..1 on each axis), in window pixels.
-inline float AtX(const Rect& r, float fx) { return r.x + r.w * fx; }
-inline float AtY(const Rect& r, float fy) { return r.y + r.h * fy; }
-
 // The game's world view (view_w x view_h units, from 0x8291CFB8 / 0x8291CFAC) drawn into the
 // picture. Fit keeps the view's shape (what cards.cpp and card_aura.cpp did with the window);
 // at 16:9 it is the picture itself. Whether the game widens view_w with the picture is one of
