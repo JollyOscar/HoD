@@ -6450,12 +6450,6 @@ SCENARIOS = {
         2, boss_rush_steps, boss_rush_check,
         mod_settings={"god_mode": True, "selected_tier": 0, "free_play_unlock_all": True},
         extras_settings={"rush_auto_warp": True, "rush_auto_advance": False}),
-    "rush_skip": Scenario(
-        "rush_skip", "Boss Rush Ch1 -> Ch2 with \"skip the lobby\" on: after the Ch1 clear every bot goes from Results into "
-                     "Ch2 (--want-skip solo|host|guest: roles that must skip the lobby; --bots 1 = solo)",
-        2, rush_skip_steps, rush_skip_check, timeout_s=1800,
-        mod_settings={"god_mode": True, "boss_chest_sync_mode": 1, "selected_tier": 0, "free_play_unlock_all": True},
-        extras_settings={"rush_auto_warp": True, "rush_auto_advance": True, "rush_skip_lobby": True}),
     "endless_over": Scenario(
         "endless_over", "End of an Endless run in co-op (Legend, Ch1): the ENDLESS OVER HUD hides after 10 s on "
                         "every bot, the scoreboard card closes after 10 s, the host's Difficulty stays on its Legend "
@@ -6463,6 +6457,12 @@ SCENARIOS = {
         2, endless_over_steps, endless_over_check, timeout_s=1800,
         mod_settings={"god_mode": True, "selected_tier": 0, "free_play_unlock_all": True},
         extras_settings={"endless_card": True, "rush_auto_warp": False, "rush_auto_advance": False}),
+    "rush_skip": Scenario(
+        "rush_skip", "Boss Rush Ch1 -> Ch2 with \"skip the lobby\" on: after the Ch1 clear every bot goes from Results into "
+                     "Ch2 (--want-skip solo|host|guest: roles that must skip the lobby; --bots 1 = solo)",
+        2, rush_skip_steps, rush_skip_check, timeout_s=1800,
+        mod_settings={"god_mode": True, "boss_chest_sync_mode": 1, "selected_tier": 0, "free_play_unlock_all": True},
+        extras_settings={"rush_auto_warp": True, "rush_auto_advance": True, "rush_skip_lobby": True}),
     "endless_leave": Scenario(
         "endless_leave", "a guest leaves the team during the host's Endless run (wave 8) and starts Ch1 alone; "
                          "checks the run ended for it and its enemies have normal HP",
