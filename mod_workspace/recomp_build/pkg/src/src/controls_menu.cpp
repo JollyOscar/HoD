@@ -9,6 +9,7 @@
 #include <rex/cvar.h>
 
 #include "controller_remap.h"
+#include "osk.h"
 #include "settings_tabs.h"
 
 namespace harmony {
@@ -144,8 +145,18 @@ void ControlsTab::DrawController() {
   Help("On (recommended): any connected controller plays, also when Windows sees\n"
        "extra devices (wheels, headsets, virtual pads of DS4Windows or Steam).\n"
        "Off: each controller is a separate player; only the first one is player 1.");
+  bool osk = OnScreenKeyboardEnabled();
+  if (ImGui::Checkbox("On-screen keyboard", &osk)) {
+    SetOnScreenKeyboardEnabled(osk);
+  }
+  Help("Type into text boxes (player name, room code, palette and preset names,\n"
+       "searches, the game's name box) with the controller: move to the box and\n"
+       "press Y. D-pad picks a key, A types it, X deletes, Y adds a space,\n"
+       "LB / RB move the cursor, Back is Shift, Start is Done, B closes it.\n"
+       "Off: Dear ImGui's own controls (Steam's keyboard still types).");
   ImGui::TextDisabled("Which button does what in the game. Applies immediately;\n"
-                      "menus like this one always use A to confirm, B to go back.");
+                      "menus like this one always use A to confirm, B to go back,\n"
+                      "Y on a text box to type.");
   size_t count = 0;
   const PadButton* buttons = PadButtons(&count);
   bool changed = false;

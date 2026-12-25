@@ -34,6 +34,7 @@ set(HARMONYRECOMP_SOURCES
     src/boss_hud.cpp
     src/level_up.cpp
     src/game_dialog_nav.cpp
+    src/osk.cpp
     src/damage_meter.cpp
     src/balance_probe.cpp
     src/endless.cpp
