@@ -67,6 +67,7 @@
 #include "sorin_crush.h"
 #include "sorin_moves.h"
 #include "endless.h"
+#include "voice_language.h"
 #include "weapon_special.h"
 #include "yamato_wave.h"
 
@@ -4410,6 +4411,7 @@ REX_HOOK_RAW(sub_82446AD8) {
     harmony::extras::OnLocalPlayerTick(ctx, base, game_player, player_dll, dt);
   }
   harmony::sorin_moves::AfterPlayerStep(ctx, base, game_player, player_dll, is_local, dt);
+  if (mem) harmony::voice_language::OnPlayer(ctx, base, game_player, is_local, harmony::party_scale::SlotOf(base, game_player));
 
   const int tech_mode = harmony::mod_tiers::EffectiveTechFpsMode();
   if (!is_local || !mem || !player_dll || tech_mode <= 0 || !std::isfinite(dt) || dt <= 0.0002f ||

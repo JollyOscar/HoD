@@ -41,6 +41,7 @@ set(HARMONYRECOMP_SOURCES
     src/crush_scale.cpp
     src/map_ping.cpp
     src/teammates.cpp
+    src/voice_language.cpp
     src/asset_patch.cpp
     src/card_icons.cpp
     src/cards.cpp

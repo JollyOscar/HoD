@@ -190,5 +190,7 @@ std::string ItemName(uint32_t global_item_id);
 // F6 > HUD tab: on/off checkboxes for the extras overlays (boss HP bar, MVP card, loot feed,
 // lobby loot panel, Boss Rush timer, skeleton revive, Quick Farm banner). UI thread.
 void DrawHudToggles();
+// Writes mod_extras.toml after another file of the mod changed one of its settings. Not while E() is locked.
+void SaveSettings();
 
 }  // namespace harmony::extras
