@@ -38,6 +38,7 @@
 #include "png_core.h"
 #include "run_stats.h"
 #include "safe_file.h"
+#include "sorin_moves.h"
 #include "stage_flow.h"
 #include "testbot.h"
 #include "tier_records.h"
@@ -86,9 +87,11 @@ std::array<Words, kGameCount> g_words;  // from the player's game files
 bool g_words_read = false;
 std::deque<Popup> g_popups;
 Run g_run;
+SorinStage g_sorin;  // the local Sorin in this stage
 Rush g_stage_rush;  // the run the stage belongs to
 bool g_stage_god = false, g_stage_warped = false;
 bool g_ready = false;  // the save has been read
+std::atomic<bool> g_has_sorin{false};  // this install lists him (game thread writes, the lists read)
 Clock::time_point g_menu_at{}, g_next{};
 
 std::array<std::atomic<bool>, kCount> g_has{};
@@ -482,6 +485,7 @@ void OnMainLoopTick(PPCContext& ctx, uint8_t* base) {
   const auto now = Clock::now();
   const bool in_stage = stage_flow::IsInStage(), god = in_stage && mod_tiers::GodModeSetting();
   const Rush rush = in_stage ? extras::RushNow() : Rush{};
+  g_has_sorin.store(extras::HasSorin(), std::memory_order_relaxed);
   bool read_words = false;
   {
     std::lock_guard lock(g_mutex);
@@ -504,6 +508,7 @@ void OnStageStarted() {
   std::lock_guard lock(g_mutex);
   g_stage_god = g_stage_warped = false;
   g_stage_rush = {};
+  g_sorin.OnStageStarted();
 }
 
 void OnStageEnded(const StageEnd& end) {
@@ -517,11 +522,15 @@ void OnStageEnded(const StageEnd& end) {
   Set earned;
   if (end.cleared) {
     const Clear clear{end.chapter, end.tier, end.character, end.deaths, end.heals, end.ms, g_stage_warped, g_stage_god};
-    earned = OnClear(clear, &g_saved.record);
+    earned = OnClear(clear, &g_saved.record) | g_sorin.OnClear(clear);
   }
   REXLOG_INFO("[achievements] stage over: chapter {} tier {} character {} cleared {} deaths {} heals {} {} ms{}{}{}", end.chapter,
               end.tier, end.character, end.cleared, end.deaths, end.heals, end.ms, g_stage_warped ? ", warped" : "",
               g_stage_god ? ", God Mode" : "", run.active ? (run.endless ? ", Endless" : ", Boss Rush") : "");
+  if (end.character == kSorinCharacter) {
+    REXLOG_INFO("[achievements] Sorin's stage: best run of perfect draws {}, normal swings {}", g_sorin.Best(),
+                g_sorin.Swung() ? "yes" : "none");
+  }
   if (g_saved.record != before) SaveLocked();
   UnlockLocked(earned, false);
 }
@@ -537,6 +546,45 @@ void OnBossDownAmongSkeletons() {
   std::lock_guard lock(g_mutex);
   UnlockLocked(earned, false);
 }
+
+void OnBossDown(uint32_t enemy) {
+  const auto last = sorin_moves::LastLocalHitOn(enemy);  // before our lock: never call another module under it
+  if (last.ago < 0.0f || mod_tiers::GodModeSetting()) return;
+  if (testbot::Active()) {
+    REXLOG_INFO("[test] sorin boss down {:#x}: his last hit {:.2f} s before, perfect {}", enemy, last.ago, last.perfect);
+  }
+  if (!FinishedByPerfectDraw(last.ago, last.perfect)) return;
+  Set earned;
+  earned.set(Index(Id::kOneDraw));
+  std::lock_guard lock(g_mutex);
+  UnlockLocked(earned, false);
+}
+
+void OnSorinDraw(bool perfect) {
+  std::lock_guard lock(g_mutex);
+  g_sorin.OnDraw(perfect);
+}
+
+void OnSorinPerfectLanded() {
+  const bool god = mod_tiers::GodModeSetting();
+  std::lock_guard lock(g_mutex);
+  const Set earned = g_sorin.OnPerfectLanded();
+  if (testbot::Active()) REXLOG_INFO("[test] sorin perfect landed: {} in a row", g_sorin.Streak());
+  if (!god) UnlockLocked(earned, false);
+}
+
+void OnSorinHurt() {
+  std::lock_guard lock(g_mutex);
+  g_sorin.OnHurt();
+}
+
+void OnSorinSwing() {
+  std::lock_guard lock(g_mutex);
+  if (testbot::Active() && !g_sorin.Swung()) REXLOG_INFO("[test] sorin normal swing: Nothing to Discuss is off for this stage");
+  g_sorin.OnSwing();
+}
+
+bool Listed(Id id) { return !IsSorins(id) || g_has_sorin.load(std::memory_order_relaxed) || Has(id); }
 
 Row RowOf(Id id) {
   std::lock_guard lock(g_mutex);
@@ -562,13 +610,16 @@ void DrawIcon(ImDrawList* draw, Id id, ImVec2 at, float size, bool locked) {
 
 void DrawPanel() {
   int have = 0, points = 0, all_points = 0;
+  int listed = 0;
   for (const Info& info : kInfos) {
+    if (!Listed(info.id)) continue;
+    ++listed;
     all_points += info.points;
     if (!Has(info.id)) continue;
     ++have;
     points += info.points;
   }
-  ImGui::TextColored(kGoldText, "%d of %d unlocked, %d of %d points", have, static_cast<int>(kCount), points, all_points);
+  ImGui::TextColored(kGoldText, "%d of %d unlocked, %d of %d points", have, listed, points, all_points);
   ImGui::Separator();
   const float scale = ImGui::GetFontSize() / ImGui::GetStyle().FontSizeBase;  // a child starts at the normal size
   if (ImGui::BeginChild("##achievement_list", ImVec2(0.0f, 0.0f), ImGuiChildFlags_NavFlattened)) {
@@ -576,9 +627,10 @@ void DrawPanel() {
     const float width = ImGui::GetContentRegionAvail().x;
     ImGui::TextDisabled("THE GAME'S OWN");
     for (const Info& info : kInfos) {
-      if (info.id == Id::kFirstCard) {
+      if (!Listed(info.id)) continue;
+      if (info.id == Id::kFirstCard || info.id == Id::kOneDraw) {
         ImGui::Spacing();
-        ImGui::TextDisabled("EXPANSION MOD");
+        ImGui::TextDisabled(info.id == Id::kFirstCard ? "EXPANSION MOD" : "SORIN VALCREST");
       }
       DrawRow(info.id, width);
     }
@@ -673,7 +725,9 @@ std::string TestDescribe() {
          " gold=" + std::to_string(f.gold) + " types=" + std::to_string(f.item_types) + " harpy=" + std::to_string(f.harpies) +
          " shade=" + std::to_string(f.frozen_shades) + " plant=" + std::to_string(f.plants) + " eye=" + std::to_string(f.eyes) +
          " souls=" + std::to_string(f.souls) + " top=" + std::to_string(f.top_skill) + " power=" + std::to_string(f.skills_done) + "/" +
-         std::to_string(f.skills_all) + " cards=" + std::to_string(f.cards) + " endless=" + std::to_string(f.record.endless_bosses);
+         std::to_string(f.skills_all) + " cards=" + std::to_string(f.cards) + " endless=" + std::to_string(f.record.endless_bosses) +
+         " sorin_streak=" + std::to_string(g_sorin.Streak()) + " sorin_swung=" + (g_sorin.Swung() ? "1" : "0") +
+         " has_sorin=" + (g_has_sorin.load(std::memory_order_relaxed) ? "1" : "0");
 }
 
 }  // namespace harmony::achievements
