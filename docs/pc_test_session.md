@@ -8,7 +8,7 @@ It adds to CLAUDE.md ("Workflow", "Testing: only what the change needs", "Build 
 ## 1. Before you start
 
 - Do CLAUDE.md's start-of-session workflow. List the PRs this session finishes, each with its branch and what is left for the PC
-  (most prepared PRs say so in their description, under something like "To check on the PC" or "Still to do").
+  (most prepared PRs say so in their description, under "Left for the PC" or something like it).
 - Order them **cheapest first**: checks-only PRs, then small edits, then work that needs the game code read and new code built.
   If the session ends early, the cheap ones are already finished.
 - Note any check that needs the build **before** a PR's change (a stat, a save, a screen as it is today). Do those on a build without
@@ -43,9 +43,9 @@ It adds to CLAUDE.md ("Workflow", "Testing: only what the change needs", "Build 
 
 ## 5. Finish each PR as soon as its checks pass
 
-- In its worktree: `git status`, push, then replace the description's "not tested" part with what was run and what each run proved.
+- In its worktree: `git status`, push, then replace the description's "Left for the PC" (or "not tested") part with what was run and what each run proved.
   Say "tested on one combined local build with #…", say what was not tested, keep "host-synced: yes/no".
-- Mark it ready for review only when every check passed. Otherwise leave it a draft and say why in a comment.
+- Mark it ready for review only when every check passed. Otherwise leave it a draft (or, if it is already marked ready, leave it as it is) and say why in a comment.
 - Nobody merges from this session, and nothing is published.
 
 ## 6. Stopping early
