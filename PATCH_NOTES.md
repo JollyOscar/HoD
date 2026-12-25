@@ -1,11 +1,23 @@
 # Patch Notes: Castlevania HoD Expansion Mod
 
-Latest: **v3.2.9**. Newest release first. Every note is the text published with that release on GitHub.
+Latest: **v3.2.10**. Newest release first. Every note is the text published with that release on GitHub.
 
 **Updating:** open `launch_modded.bat` as usual; it updates before the game starts. Everyone in a co-op room needs
 the same version: different versions can't join each other.
 
 New install: download [HoD_ModPack.zip](https://github.com/JollyOscar/HoD/releases/latest/download/HoD_ModPack.zip), extract it and run `install_mod.bat`.
+
+## v3.2.10 (2026-12-25)
+
+- **New:** Achievements work. All 12 of the game's own are back, with their pictures, and there are 25 new ones: 37 in all, 550 points. See them under Achievements in the main menu or in F6. A pop-up with a sound shows each one you win (F6 > HUD to move it or turn it off). What your save already proves is counted the first time you start.
+- **Change:** Boned now asks that the rest of your party are skeletons when the boss dies, with 2 or more players. It used to need a full party of 6.
+- **New:** Every aura can now be unlocked on its own, with an achievement. The aura list tells you which one. Owning all 92 enemy cards still unlocks all of them.
+- **New:** Storage Device in the main menu is now Customization: pick your aura and your color palettes there, with a controller too. Both are still in F6.
+- **New:** 23 more +1 items. On Hard+ and Legend: Simon's Bandanna and Sandals (Jonathan, Julius, Richter, Simon), Lorica (they and Fuma), Attica Helmet (they, Fuma, Soma and Alucard), Kaladbolg and Brionac (Soma), Osafune (Soma, Alucard), Shotel and Moon Rod (Alucard), Crimson Mail, Mask and Greaves (Shanoa), Diamond Shoes (Shanoa, Charlotte, Yoko, Maria), Lilith Corset (Charlotte, Yoko), Midnight Tiara (Shanoa, Charlotte, Yoko, Maria), Elven Cape, Holy Mantle and Tough Ring (everyone). On Legend only: Samurai Plate, Helmet and Leggings (Soma, Alucard, Fuma, Jonathan, Julius, Richter, Simon), Demon's Mail (Soma, Alucard, Shanoa, Fuma) and Staurolite (Jonathan, Julius, Richter, Simon, Fuma). The Tough Ring +1 shortens the stun after a hit. Each one drops from chests that give the normal version on Hard.
+- **New:** The flies around Beelzebub (Ch. 9) now give skill experience to subweapons, glyphs, spirits and beasts. Each cast counts them once, as one hit on an enemy, however many flies it touches.
+- **Fix:** The end-of-boss damage card counts all your damage again when you play alone while connected online, in single player or in a room with nobody else in it. Before, only killing blows were counted.
+
+Sync hash `9DE0B0B403C6` · [Release page](https://github.com/JollyOscar/HoD/releases/tag/v3.2.10)
 
 ## v3.2.9 (2026-12-24)
 
