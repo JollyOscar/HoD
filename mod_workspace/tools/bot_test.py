@@ -3506,6 +3506,14 @@ MENU_PAGE = re.compile(r"\[test\] menu_page (\w+): (\w+)")
 GAME_ACHIEVEMENT_POINTS = {"Lifeguard": 10, "Boned": 20, "Hunter Legend": 30}  # one of each size is enough to see the ids are right
 
 
+HANDED_OUT = "untouchable_legend"  # no old save can bring it, so it is always new here
+
+
+def achievements_prepare(bot: Bot, args: argparse.Namespace) -> None:
+    """A first start: the old progress is counted in every run."""
+    (must_be_bot_path(bot.user_data) / "mod_achievements.toml").unlink(missing_ok=True)
+
+
 def achievements_steps(i: int, role: str, args: argparse.Namespace) -> list[dict]:
     """Main menu: the Achievements row, the Customization row (was Storage Device) with both tabs, then a pop-up. Stops 6 s
     at each for a screenshot."""
@@ -3518,7 +3526,7 @@ def achievements_steps(i: int, role: str, args: argparse.Namespace) -> list[dict
     return BOOT + [{"do": "wait", "ms": 4000}, {"do": "achievements", "label": "start"}, *page(4, "achievements"), *close("closed1"),
                    *page(2, "auras"), {"do": "menu_page", "tab": 1, "label": "palettes"}, {"do": "wait", "ms": 6000}, *close("closed2"),
                    {"do": "wait", "ms": 6000},                              # the row's own line
-                   {"do": "achievements", "unlock": "living_legend", "label": "popup"}, {"do": "wait", "ms": 7000},
+                   {"do": "achievements", "unlock": HANDED_OUT, "label": "popup"}, {"do": "wait", "ms": 7000},
                    {"do": "press", "button": "Up", "count": 6, "gap_ms": 600}, {"do": "press", "button": "A", "gap_ms": 3500},
                    {"do": "wait_for", "state": "solo_prep", "timeout_ms": 20000}]  # the menu still works
 
@@ -3535,7 +3543,8 @@ def achievements_check(logs: dict[str, str], args: argparse.Namespace) -> list[t
         out.append((opened == ["Achievements", "Customization"], f"{name}: opened {opened}"))
         have = {label: (keys.split(","), counted) for label, keys, counted, _ in ACHIEVEMENTS.findall(text)}
         out.append((have.get("start", ([], "0"))[1] == "1", f"{name}: old progress counted, has {have.get('start')}"))
-        out.append(("living_legend" in have.get("popup", ([], ""))[0], f"{name}: Living Legend handed out"))
+        new = set(have.get("popup", ([], ""))[0]) - set(have.get("start", ([], ""))[0])
+        out.append((HANDED_OUT in new, f"{name}: new with the pop-up: {sorted(new)}; want {HANDED_OUT}"))
     return out
 
 
@@ -3561,7 +3570,8 @@ def achievements_coop_steps(i: int, role: str, args: argparse.Namespace) -> list
               {"do": "wait", "ms": 6000}, {"do": "sync", "name": "start", "timeout_ms": 120000},
               {"do": "aura", "label": "start"}, {"do": "achievements", "label": "start"}, {"do": "track_enemy", "name": BOSS_CODE[1]}]
     if role == "host":
-        steps += [{"do": "sync", "name": "skeleton", "timeout_ms": 180000}, *beat_gergoth()]
+        # Gergoth on Hard kills this bot. The bot's own god isn't the God Mode setting, which achievements don't count with.
+        steps += [{"do": "god"}, {"do": "sync", "name": "skeleton", "timeout_ms": 180000}, *beat_gergoth()]
     else:
         steps += [{"do": "hp", "delta": -9999, "until": "dead"}, {"do": "wait", "ms": 16000},
                   {"do": "sync", "name": "skeleton", "timeout_ms": 180000},
@@ -6380,12 +6390,12 @@ SCENARIOS = {
     "achievements": Scenario(
         "achievements", "Main menu, 1 bot: the names of the game's 12 achievements, the Achievements and Customization pages, a pop-up "
         "(stops at each for a screenshot)",
-        1, achievements_steps, achievements_check, mod_settings={"god_mode": False}),
+        1, achievements_steps, achievements_check, prepare=achievements_prepare, mod_settings={"god_mode": False}),
     "achievements_coop": Scenario(
         "achievements_coop", "Ch1 on Hard, 2 bots, the guest a skeleton when Gergoth dies: Boned for the host only, Tough Blood, no Storm the "
         "Castle after a warp; the aura of Half a Deck shows with 46 cards and not with 45",
         2, achievements_coop_steps, achievements_coop_check, timeout_s=1500, prepare=achievements_coop_prepare,
-        mod_settings={"god_mode": False, "selected_tier": 0, "free_play_unlock_all": True}),
+        mod_settings={"god_mode": False, "skeleton_revive_mode": 0, "selected_tier": 0, "free_play_unlock_all": True}),
     "teammates": Scenario(
         "teammates", "v3.2: 2 bots in Ch1, the guest warps far away; checks each bot's teammate "
                      "locator (distance vs the real gap, arrow only when far, DOWN for the guest's "

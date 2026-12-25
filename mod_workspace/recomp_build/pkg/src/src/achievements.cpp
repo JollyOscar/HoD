@@ -480,7 +480,7 @@ bool UnlocksAura(int aura) {
 
 void OnMainLoopTick(PPCContext& ctx, uint8_t* base) {
   const auto now = Clock::now();
-  const bool in_stage = stage_flow::IsInStage(), god = in_stage && mod_tiers::EffectiveGodMode();
+  const bool in_stage = stage_flow::IsInStage(), god = in_stage && mod_tiers::GodModeSetting();
   const Rush rush = in_stage ? extras::RushNow() : Rush{};
   bool read_words = false;
   {
@@ -507,7 +507,7 @@ void OnStageStarted() {
 }
 
 void OnStageEnded(const StageEnd& end) {
-  const bool god = mod_tiers::EffectiveGodMode();
+  const bool god = mod_tiers::GodModeSetting();
   const Rush rush = extras::RushNow();
   std::lock_guard lock(g_mutex);
   g_stage_god = g_stage_god || god;
