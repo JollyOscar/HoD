@@ -625,7 +625,9 @@ void DrawPanel() {
   const Look* look = FindLook(viewed ? viewed : g_set.id);
   if (!look) look = &kLooks[0];
   const float list_w = std::max(170.0f, ImGui::GetFontSize() * 13.0f), list_h = std::max(220.0f, ImGui::GetContentRegionAvail().y - 6.0f);
+  const float scale = ImGui::GetFontSize() / ImGui::GetStyle().FontSizeBase;  // a child starts at the normal size
   if (ImGui::BeginChild("##aura_list", ImVec2(list_w, list_h), ImGuiChildFlags_Borders | ImGuiChildFlags_NavFlattened)) {
+    ImGui::SetWindowFontScale(scale);
     for (const Look& l : kLooks) {
       const int id = static_cast<int>(l.id);
       const bool open = Unlocked(id);

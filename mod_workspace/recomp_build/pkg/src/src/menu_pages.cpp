@@ -102,7 +102,11 @@ class PageDialog final : public rex::ui::ImGuiDialog {
     const auto tab = [&](int index, const char* name, void (*draw)()) {
       if (!ImGui::BeginTabItem(name, nullptr, go == index ? ImGuiTabItemFlags_SetSelected : ImGuiTabItemFlags_None)) return;
       tab_ = index;
-      if (ImGui::BeginChild("##page", ImVec2(0.0f, 0.0f), ImGuiChildFlags_NavFlattened)) draw();
+      const float scale = ImGui::GetFontSize() / ImGui::GetStyle().FontSizeBase;  // a child starts at the normal size
+      if (ImGui::BeginChild("##page", ImVec2(0.0f, 0.0f), ImGuiChildFlags_NavFlattened)) {
+        ImGui::SetWindowFontScale(scale);
+        draw();
+      }
       ImGui::EndChild();
       ImGui::EndTabItem();
     };

@@ -5387,7 +5387,11 @@ void DrawPaletteEditor() {
     }
 
     bool dirty = false;
-    ImGui::SetNextItemWidth(190.0f);
+    // The main menu's page has larger text than F6: sizes go with it.
+    const float ui = std::max(1.0f, ImGui::GetFontSize() / ImGui::GetStyle().FontSizeBase);
+    const float names_w = std::max(80.0f, ImGui::CalcTextSize("Original").x + 16.0f);  // the names left of the swatches
+    ImGui::PushTextWrapPos(0.0f);
+    ImGui::SetNextItemWidth(190.0f * ui);
     if (ImGui::BeginCombo("Character##pal_char", kCharNames[E().palette_ui_char])) {
       for (int c = 1, n = ListedCharCount(); c <= n; ++c) {
         const bool sel = (c == E().palette_ui_char);
@@ -5433,7 +5437,7 @@ void DrawPaletteEditor() {
       auto set_name_buf = [&](const std::string& n) {
         std::snprintf(ex.saved_palette_name, sizeof(ex.saved_palette_name), "%s", n.c_str());
       };
-      ImGui::SetNextItemWidth(260.0f);
+      ImGui::SetNextItemWidth(260.0f * ui);
       if (ImGui::BeginCombo("Skin##pal_skin", preview.c_str())) {
         if (ImGui::Selectable("None##skin_none", spec.theme_id == 0) && spec.theme_id != 0) {
           const int slot = spec.target_slot;
@@ -5483,7 +5487,7 @@ void DrawPaletteEditor() {
       }
 
       // Save the colors on screen under a name (overwrites a saved palette of the same name).
-      ImGui::SetNextItemWidth(180.0f);
+      ImGui::SetNextItemWidth(180.0f * ui);
       ImGui::InputTextWithHint("##pal_save_name", "Name your palette", ex.saved_palette_name,
                                sizeof(ex.saved_palette_name));
       std::string want(ex.saved_palette_name);
@@ -5556,7 +5560,7 @@ void DrawPaletteEditor() {
       ImGui::Separator();
     }
 
-    ImGui::SetNextItemWidth(220.0f);
+    ImGui::SetNextItemWidth(220.0f * ui);
     if (ImGui::Combo("Color Theme", &spec.theme_id, kThemeNames, kThemeCount)) {
       dirty = true;
       should_bcast = true;
@@ -5567,7 +5571,7 @@ void DrawPaletteEditor() {
         "Color 5",                  "Color 6", "Color 7", "Color 8",
     };
     int slot_idx = spec.target_slot + 1;
-    ImGui::SetNextItemWidth(220.0f);
+    ImGui::SetNextItemWidth(220.0f * ui);
     if (ImGui::Combo("Target Color Slot", &slot_idx, kSlotChoices, 9)) {
       spec.target_slot = slot_idx - 1;
       dirty = true;
@@ -5612,7 +5616,7 @@ void DrawPaletteEditor() {
     if (sprite.ok) {
       ImDrawList* dl = ImGui::GetWindowDrawList();
       const size_t frame = static_cast<size_t>(ImGui::GetTime() * 4.0);
-      const float big = 3.0f;
+      const float big = 3.0f * ui;
       const float bw = sprite.frame_w * big + 8.0f, bh = sprite.frame_h * big + 8.0f;
       const ImVec2 p0 = ImGui::GetCursorScreenPos();
       const ImU32 bg = IM_COL32(26, 26, 32, 255);
@@ -5622,13 +5626,14 @@ void DrawPaletteEditor() {
       DrawSpriteFrame(dl, ImVec2(p0.x + bw + 12.0f, p0.y + 4.0f), big, sprite, frame, custom64, hl);
       dl->AddText(ImVec2(p0.x + 4.0f, p0.y + bh + 2.0f), IM_COL32(170, 170, 180, 255), "Original");
       dl->AddText(ImVec2(p0.x + bw + 12.0f, p0.y + bh + 2.0f), IM_COL32(250, 210, 90, 255), "Yours");
-      ImGui::Dummy(ImVec2(2.0f * bw + 8.0f, bh + 18.0f));
+      ImGui::Dummy(ImVec2(2.0f * bw + 8.0f, bh + ImGui::GetTextLineHeight() + 6.0f));
 
       ImGui::SameLine(0.0f, 18.0f);
       ImGui::BeginGroup();
       ImGui::TextDisabled("All 8 outfit colors - click one to recolor it:");
-      const float sm = 1.5f;
+      const float sm = 1.5f * ui;
       const float tw = sprite.frame_w * sm + 6.0f, th = sprite.frame_h * sm + 6.0f;
+      const float cell = std::max(tw, ImGui::CalcTextSize("Color 8").x + 4.0f);  // a narrow sprite leaves room for its name
       for (int slot = 0; slot < 8; ++slot) {
         if (slot % 4 != 0) ImGui::SameLine(0.0f, 6.0f);
         const uint8_t* src = E().orig_col_pal0_7[cid].data() + slot * 64;
@@ -5640,7 +5645,7 @@ void DrawPaletteEditor() {
         }
         const ImVec2 q = ImGui::GetCursorScreenPos();
         ImGui::PushID(slot);
-        if (ImGui::InvisibleButton("outfit", ImVec2(tw, th + 16.0f))) {
+        if (ImGui::InvisibleButton("outfit", ImVec2(cell, th + ImGui::GetTextLineHeight() + 4.0f))) {
           spec.target_slot = slot;
           dirty = true;
         }
@@ -5759,11 +5764,10 @@ void DrawPaletteEditor() {
     // ---- Per-color editor: exact picks + keep-original locks ----
     ImGui::Spacing();
     ImGui::Text("Colors of outfit Color %d: click a swatch to pick its exact color.", eff_slot + 1);
-    ImGui::SameLine();
     ImGui::TextDisabled("Hover one to see it flash green on the sprite. Tick the box under it to keep the original (skin, eyes...).");
     const float sw = ImGui::GetFrameHeight();
     ImGui::TextDisabled("Original");
-    ImGui::SameLine(80.0f);
+    ImGui::SameLine(names_w);
     for (int i = 1; i < 16; ++i) {
       if (i > 1) ImGui::SameLine(0.0f, 4.0f);
       ImGui::PushID(100 + i);
@@ -5773,7 +5777,7 @@ void DrawPaletteEditor() {
       ImGui::PopID();
     }
     ImGui::TextUnformatted("Yours");
-    ImGui::SameLine(80.0f);
+    ImGui::SameLine(names_w);
     for (int i = 1; i < 16; ++i) {
       if (i > 1) ImGui::SameLine(0.0f, 4.0f);
       ImGui::PushID(i);
@@ -5816,7 +5820,7 @@ void DrawPaletteEditor() {
       ImGui::PopID();
     }
     ImGui::TextDisabled("Keep");
-    ImGui::SameLine(80.0f);
+    ImGui::SameLine(names_w);
     for (int i = 1; i < 16; ++i) {
       if (i > 1) ImGui::SameLine(0.0f, 4.0f);
       ImGui::PushID(200 + i);
@@ -5842,7 +5846,7 @@ void DrawPaletteEditor() {
     }
     // ---- Parts: several shades recolored together with one pick, shading kept ----
     ImGui::TextUnformatted("Part");
-    ImGui::SameLine(80.0f);
+    ImGui::SameLine(names_w);
     for (int i = 1; i < 16; ++i) {
       if (i > 1) ImGui::SameLine(0.0f, 4.0f);
       ImGui::PushID(300 + i);
@@ -5869,7 +5873,7 @@ void DrawPaletteEditor() {
         vref = std::max(vref, std::max({orig64[i * 4], orig64[i * 4 + 1], orig64[i * 4 + 2]}) / 31.0f);
       }
       ImGui::BeginDisabled(sel_count == 0);
-      ImGui::SetNextItemWidth(220.0f);
+      ImGui::SetNextItemWidth(220.0f * ui);
       if (ImGui::ColorEdit3("##partcolor", E().part_rgb, ImGuiColorEditFlags_NoInputs | ImGuiColorEditFlags_NoOptions) && sel_count > 0) {
         float ph = 0.0f, ps = 0.0f, pv = 0.0f;
         RgbToHsv(E().part_rgb[0], E().part_rgb[1], E().part_rgb[2], &ph, &ps, &pv);
@@ -5926,15 +5930,15 @@ void DrawPaletteEditor() {
     }
 
     if (spec.theme_id == 12 && ImGui::CollapsingHeader("Adjust all colors at once (sliders)")) {
-      ImGui::SetNextItemWidth(220.0f);
+      ImGui::SetNextItemWidth(220.0f * ui);
       if (ImGui::SliderInt("Hue Shift", &spec.hue_deg, -180, 180, "%d deg")) dirty = true;
-      ImGui::SetNextItemWidth(220.0f);
+      ImGui::SetNextItemWidth(220.0f * ui);
       if (ImGui::SliderInt("Saturation", &spec.sat_pct, 0, 200, "%d%%")) dirty = true;
-      ImGui::SetNextItemWidth(220.0f);
+      ImGui::SetNextItemWidth(220.0f * ui);
       if (ImGui::SliderInt("Brightness", &spec.bri_pct, 30, 180, "%d%%")) dirty = true;
-      ImGui::SetNextItemWidth(220.0f);
+      ImGui::SetNextItemWidth(220.0f * ui);
       if (ImGui::ColorEdit3("Blend Color", spec.tint_rgb)) dirty = true;
-      ImGui::SetNextItemWidth(220.0f);
+      ImGui::SetNextItemWidth(220.0f * ui);
       if (ImGui::SliderInt("Blend Strength", &spec.tint_pct, 0, 100, "%d%%")) dirty = true;
       ImGui::TextDisabled("Sliders change every color you haven't picked or kept.");
     }
@@ -5964,6 +5968,8 @@ void DrawPaletteEditor() {
                     kThemeNames[std::clamp(rp.spec.theme_id, 0, kThemeCount - 1)]);
       }
     }
+
+    ImGui::PopTextWrapPos();
 
     // Save + tell teammates once nothing is being dragged (not every frame of a color drag)
     if (dirty) E().palette_save_pending = true;

@@ -431,7 +431,6 @@ void DrawRow(Id id, float width) {
   // An item of its own, so that a controller can go down the list
   ImGui::Selectable("##row", false, ImGuiSelectableFlags_None, ImVec2(width, height));
   ImGui::PopID();
-  const ImVec2 after = ImGui::GetCursorScreenPos();
   auto* draw = ImGui::GetWindowDrawList();
   DrawIcon(draw, id, {p.x + pad, p.y + pad}, icon, locked);
   const ImU32 bright = ImGui::GetColorU32(locked ? ImVec4(0.78f, 0.78f, 0.82f, 1.0f) : ImVec4(1.0f, 1.0f, 1.0f, 1.0f));
@@ -451,7 +450,6 @@ void DrawRow(Id id, float width) {
     draw->AddRectFilled({left, bottom - 3.0f}, {left + long_w, bottom}, IM_COL32(60, 60, 72, 255));
     draw->AddRectFilled({left, bottom - 3.0f}, {left + long_w * row.part, bottom}, IM_COL32(240, 196, 84, 255));
   }
-  ImGui::SetCursorScreenPos(after);
 }
 
 }  // namespace
@@ -571,7 +569,9 @@ void DrawPanel() {
   }
   ImGui::TextColored(kGoldText, "%d of %d unlocked, %d of %d points", have, static_cast<int>(kCount), points, all_points);
   ImGui::Separator();
+  const float scale = ImGui::GetFontSize() / ImGui::GetStyle().FontSizeBase;  // a child starts at the normal size
   if (ImGui::BeginChild("##achievement_list", ImVec2(0.0f, 0.0f), ImGuiChildFlags_NavFlattened)) {
+    ImGui::SetWindowFontScale(scale);
     const float width = ImGui::GetContentRegionAvail().x;
     ImGui::TextDisabled("THE GAME'S OWN");
     for (const Info& info : kInfos) {
