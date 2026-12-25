@@ -129,7 +129,7 @@ PowerShell session. First full build (extract, codegen, compile; 10-30 min, ~10 
   character select changes it, or F6 > HUD), and everyone is heard in their own (extras type 15, display only). The game's global `0x8291CB84`
   (1 = Japanese) is reset at boot, on character select (`sub_82411980`) and at every stage end. Hooks: `sub_824537B8` loads a player's voice bank,
   `sub_825919B0` starts a voice cue; the number in a cue's name (`VX_SOM2_ATK1`) is the speaker's place. Replays are left alone (SaveManager +4040).
-  Offline test `tools/tests/voice_language_core_test.cpp`; bot scenario `voice_language` (`--cast 1,2` = two characters).
+  Offline test `tools/tests/voice_language_core_test.cpp`; bot scenario `voice_language` (`--cast 3,1` = two characters).
 - `stage_flow.{h,cpp}` — mid-stage restart, return to lobby, post-boss quick farm (F5). Port **47661**.
 - `endless.{h,cpp}` + `endless_core.h` — Endless mode (random boss of the Boss Rush route each wave, always auto-warped in; each boss
   = a wave: enemy HP x1.10, damage x1.05 per wave compounding, speed +2%/wave, cap x1.30, on top of the run's start tier = the Boss Rush

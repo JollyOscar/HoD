@@ -87,7 +87,7 @@ RULES = [
     Rule("sorin_sound.* game_voice.* weapon_sound.*", look="listen once, solo (--sound record)"),
     Rule("yamato_wave.* weapon_special.*", ("sorin_yamato",)),
     Rule("teammates.*", ("teammates",)),
-    Rule("voice_language.cpp voice_language.h", ("voice_language",), note="--cast 1,2 too if the loading changed"),
+    Rule("voice_language.cpp voice_language.h", ("voice_language",), note="--cast 3,1 too if the loading changed"),
     Rule("tier_records.cpp tier_records.h", ("tier_records",), note="tier_records_coop if the co-op clear changed"),
     Rule("stage_flow.*", ("stage_flow", "boss_rush")),
     Rule("netplay/*", ("stage_flow --delay-ms 120",)),

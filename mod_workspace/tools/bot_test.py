@@ -3484,10 +3484,11 @@ VOICE_CUE = re.compile(r"\[test\] voice cue (VXJ?)_([A-Z]{3})(\d)_\w+ -> played"
 
 
 def voice_language_steps(i: int, role: str, args: argparse.Namespace) -> list[dict]:
-    """The host picks Japanese on character select (RT + A), the guest stays on English. Two stages in a row with
-    nothing touched in between, then the guest changes to Japanese in the stage. Both play Soma, so both languages of
-    one character are needed at once; `--cast 1,2` = two characters."""
-    cast = [int(c) for c in args.cast.split(",")] if "," in args.cast else [1, 1]
+    """The host picks Japanese on character select (RT + A), the guest stays on English. Two stages in a row, the
+    first one cleared, with nothing touched in between, then the guest changes to Japanese in the stage. The host's A
+    presses pick Jonathan, where the cursor starts; the guest plays him too, so both languages of one character are
+    needed at once. `--cast 3,1` = the guest is someone else."""
+    cast = [int(c) for c in args.cast.split(",")] if "," in args.cast else [3, 3]
     steps = into_room(role, args.bots)
     steps.insert(len(BOOT), {"do": "set_char", "char": cast[i % len(cast)]})
     if role == "host":
@@ -3511,10 +3512,13 @@ def voice_language_steps(i: int, role: str, args: argparse.Namespace) -> list[di
                      {"do": "wait_for", "state": "player", "timeout_ms": 60000}, {"do": "wait", "ms": 5000},
                      *attacks(label)]
 
-    steps += stage("first")
-    if role == "host":
-        steps += [{"do": "return_lobby"}]
-    steps += [{"do": "wait_for", "state": "lobby", "timeout_ms": 120000}, {"do": "wait", "ms": 5000}, *stage("second")]
+    dx = -10 if role == "host" else 10
+    steps += [*stage("first"),
+              {"do": "kill_boss"}, {"do": "warp_boss_chest", "dx": dx, "dy": -24}, {"do": "sync", "name": "chest"},
+              {"do": "open_boss_chest", "dx": dx, "tries": 6},
+              {"do": "wait_for", "state": "results", "timeout_ms": 60000}, {"do": "wait", "ms": 3000},
+              {"do": "press_until", "button": "A", "state": "lobby", "every_ms": 2500, "timeout_ms": 120000},
+              {"do": "wait", "ms": 5000}, *stage("second")]
     if role != "host":
         steps += [{"do": "voice", "choice": 1}]
     return steps + [{"do": "wait", "ms": 6000}, *attacks("changed"), {"do": "sync", "name": "end", "timeout_ms": 60000}]
@@ -3524,6 +3528,7 @@ def voice_language_check(logs: dict[str, str], args: argparse.Namespace) -> list
     host = next(iter(logs.values()))
     out = [("Voice language on character select: Japanese (changed)" in host, "host: RT + A on character select picks Japanese")]
     for name, text in logs.items():
+        out.append(("[stage_flow] Stage ended: boss clear" in text, f"{name}: the first stage was cleared"))
         for label, want in (("first", {"1": {"VXJ"}, "2": {"VX"}}), ("second", {"1": {"VXJ"}, "2": {"VX"}}),
                             ("changed", {"1": {"VXJ"}, "2": {"VXJ"}})):
             part = text.partition(f"voices {label}")[2].partition("voices off")[0]
