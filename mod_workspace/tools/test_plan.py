@@ -59,7 +59,7 @@ RULES = [
          note="IDS = 1 Soma, 2 Alucard, 6 Shanoa, 7 Charlotte, 8 Yoko, 9 Maria, 11 Fuma: only the ones that changed"),
     Rule("retired_skills_core.h", ("skill_levels_coop",), note="its offline test covers the save"),
     Rule("dead_loot.*", ("dead_loot",)),
-    Rule("damage_meter.*", ("mvp_card",)),
+    Rule("damage_meter.*", ("mvp_card", "meter_alone")),
     Rule("run_stats.*", ("results_card",)),
     Rule("endless.cpp endless.h", ("endless",), note="endless_over / endless_leave only if the end of a run changed"),
     Rule("enemy_speed.*", ("results_card",)),
