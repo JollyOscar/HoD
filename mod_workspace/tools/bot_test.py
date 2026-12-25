@@ -3482,6 +3482,65 @@ def aura_check(logs: dict[str, str], args: argparse.Namespace) -> list[tuple[boo
                   want(guest, "host_dead", 17, None)]
 
 
+VOICE_CUE = re.compile(r"\[test\] voice cue (VXJ?)_([A-Z]{3})(\d)_\w+ -> played")
+
+
+def voice_language_steps(i: int, role: str, args: argparse.Namespace) -> list[dict]:
+    """The host picks Japanese on character select (RT + A), the guest stays on English. Two stages in a row, the
+    first one cleared, with nothing touched in between, then the guest changes to Japanese in the stage. The host's A
+    presses pick Jonathan, where the cursor starts; the guest plays him too, so both languages of one character are
+    needed at once. `--cast 3,1` = the guest is someone else."""
+    cast = [int(c) for c in args.cast.split(",")] if "," in args.cast else [3, 3]
+    steps = into_room(role, args.bots)
+    steps.insert(len(BOOT), {"do": "set_char", "char": cast[i % len(cast)]})
+    if role == "host":
+        steps += [{"do": "press", "button": "A", "gap_ms": 1500},        # Preparations
+                  {"do": "press", "button": "A", "gap_ms": 3500},        # Change Characters
+                  {"do": "press", "button": "A", "gap_ms": 1500},        # the character -> its colour
+                  {"do": "hold", "button": "RT"}, {"do": "wait", "ms": 400},
+                  {"do": "press", "button": "A", "gap_ms": 400}, {"do": "release", "button": "RT"},
+                  {"do": "wait", "ms": 3000}, {"do": "press", "button": "B", "gap_ms": 1500}]  # out of Preparations
+
+    def attacks(label: str) -> list[dict]:
+        return [{"do": "sync", "name": label, "timeout_ms": 120000}, {"do": "log", "text": f"voices {label}"},
+                {"do": "press", "button": "X", "count": 20, "gap_ms": 600}, {"do": "wait", "ms": 1500},
+                {"do": "sync", "name": f"{label}_done", "timeout_ms": 120000}, {"do": "log", "text": "voices off"}]
+
+    def stage(label: str) -> list[dict]:
+        go = [{"do": "sync", "name": f"go_{label}", "timeout_ms": 120000}]
+        if role == "host":
+            go += [{"do": "launch", "chapter": 1, "hard": False}]
+        return go + [{"do": "wait_for", "state": "in_stage", "timeout_ms": 180000},
+                     {"do": "wait_for", "state": "player", "timeout_ms": 60000}, {"do": "wait", "ms": 5000},
+                     *attacks(label)]
+
+    dx = -10 if role == "host" else 10
+    steps += [*stage("first"),
+              {"do": "kill_boss"}, {"do": "warp_boss_chest", "dx": dx, "dy": -24}, {"do": "sync", "name": "chest"},
+              {"do": "open_boss_chest", "dx": dx, "tries": 6},
+              {"do": "wait_for", "state": "results", "timeout_ms": 60000}, {"do": "wait", "ms": 3000},
+              {"do": "press_until", "button": "A", "state": "lobby", "every_ms": 2500, "timeout_ms": 120000},
+              {"do": "wait", "ms": 5000}, *stage("second")]
+    if role != "host":
+        steps += [{"do": "voice", "choice": 1}]
+    return steps + [{"do": "wait", "ms": 6000}, *attacks("changed"), {"do": "sync", "name": "end", "timeout_ms": 60000}]
+
+
+def voice_language_check(logs: dict[str, str], args: argparse.Namespace) -> list[tuple[bool, str]]:
+    host = next(iter(logs.values()))
+    out = [("Voice language on character select: Japanese (changed)" in host, "host: RT + A on character select picks Japanese")]
+    for name, text in logs.items():
+        out.append(("[stage_flow] Stage ended: boss clear" in text, f"{name}: the first stage was cleared"))
+        for label, want in (("first", {"1": {"VXJ"}, "2": {"VX"}}), ("second", {"1": {"VXJ"}, "2": {"VX"}}),
+                            ("changed", {"1": {"VXJ"}, "2": {"VXJ"}})):
+            part = text.partition(f"voices {label}")[2].partition("voices off")[0]
+            got: dict[str, set[str]] = {}
+            for lang, _, place in VOICE_CUE.findall(part):
+                got.setdefault(place, set()).add(lang)
+            out.append((got == want, f"{name}: {label}: languages heard by player {got}; want {want}"))
+    return out
+
+
 LAST_CARD = 46  # Gergoth's, the boss of Ch1
 
 
@@ -6515,6 +6574,12 @@ SCENARIOS = {
         2, palette_sync_steps, palette_sync_check,
         mod_settings={"god_mode": True, "selected_tier": 0, "free_play_unlock_all": True},
         extras_settings={"palettes_sync_enabled": True}, palettes=palette_tables),
+    "voice_language": Scenario(
+        "voice_language", "the host picks Japanese voices on character select, the guest keeps English: every bot hears "
+                          "each player in their own language, in two stages in a row, and a change in the stage",
+        2, voice_language_steps, voice_language_check,
+        mod_settings={"god_mode": True, "selected_tier": 0, "free_play_unlock_all": True},
+        extras_settings={"voice_language": "game"}),
     "pity_ping": Scenario(
         "pity_ping", "v3.1: 2 bots in Ch1 Hard (use --chapter 7 --hard for pity) ping each other (checks every bot shows both pings), "
                      "then open the boss chest with their pity streak at cap - 1 (Strong); checks the "

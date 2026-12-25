@@ -75,6 +75,7 @@
 #include "map_ping.h"
 #include "menu_modes.h"
 #include "teammates.h"
+#include "voice_language.h"
 #include "sorin_crush.h"
 #include "sorin_moves.h"
 #include "card_aura.h"
@@ -1822,6 +1823,11 @@ void SaveExtrasConfigLocked(const ExtrasState& s) {
   out << "damage_share = " << (harmony::damage_meter::ShareEnabled() ? "true" : "false") << "\n";
   out << "map_pings = " << (harmony::map_ping::Enabled() ? "true" : "false") << "\n";
   out << "teammate_arrows = " << (harmony::teammates::Enabled() ? "true" : "false") << "\n";
+  {
+    const auto voice = harmony::voice_language::Choice();
+    out << "voice_language = \"" << (voice == harmony::voice_language::Voice::kGame ? "game"
+                                      : voice == harmony::voice_language::Voice::kJapanese ? "japanese" : "english") << "\"\n";
+  }
   out << "map_ping_pad = " << (harmony::map_ping::PadCombo() ? "true" : "false") << "\n";
   out << "rush_warp_into_arena = " << (s.rush.warp_into_arena ? "true" : "false") << "\n";
   out << "rush_endless = " << (s.rush.endless ? "true" : "false") << "\n";
@@ -1884,6 +1890,11 @@ void LoadExtrasConfigLocked(ExtrasState& s) {
     if (auto v = tbl["damage_share"].value<bool>()) harmony::damage_meter::SetShareEnabled(*v);
     if (auto v = tbl["map_pings"].value<bool>()) harmony::map_ping::SetEnabled(*v);
     if (auto v = tbl["map_ping_pad"].value<bool>()) harmony::map_ping::SetPadCombo(*v);
+    if (auto v = tbl["voice_language"].value<std::string>()) {
+      harmony::voice_language::SetChoice(*v == "japanese"  ? harmony::voice_language::Voice::kJapanese
+                                         : *v == "english" ? harmony::voice_language::Voice::kEnglish
+                                                           : harmony::voice_language::Voice::kGame);
+    }
     if (auto v = tbl["teammate_arrows"].value<bool>()) harmony::teammates::SetEnabled(*v);
     if (auto v = tbl["level_up_popup"].value<bool>()) harmony::level_up::SetEnabled(*v);
     if (auto v = tbl["level_up_sound"].value<bool>()) harmony::level_up::SetSoundEnabled(*v);
@@ -2234,6 +2245,10 @@ void OnNetPacket(uint32_t from_vip, uint16_t /*from_port*/, const uint8_t* data,
   }
   if (type == harmony::card_aura::kPktAura) {
     harmony::card_aura::OnNetPacket(from_vip, data, len);
+    return;
+  }
+  if (type == harmony::voice_language::kPktVoice) {
+    harmony::voice_language::OnNetPacket(from_vip, data, len);
     return;
   }
   if (type == kPktRunStats) {
@@ -4437,6 +4452,7 @@ void OnMainLoopTick(PPCContext& ctx, uint8_t* base) {
   harmony::endless::Tick();
   harmony::cards::OnMainLoopTick();
   harmony::menu_modes::OnMainLoopTick();
+  harmony::voice_language::OnMainLoopTick(base);
   harmony::skill_levels::OnMainLoopTick(base);
   harmony::achievements::OnMainLoopTick(ctx, base);
 }
@@ -6197,6 +6213,11 @@ void BuildsTab::Draw() {
 // F6 > HUD tab: on/off for every extras overlay (all local, saved in mod_extras.toml)
 // ================================================================================
 
+void SaveSettings() {
+  std::lock_guard lock(E().mutex);
+  SaveExtrasConfigLocked(E());
+}
+
 void DrawHudToggles() {
   std::unique_lock lock(E().mutex);
   bool dirty = false;
@@ -6261,6 +6282,18 @@ void DrawHudToggles() {
     dirty = true;
   }
   tip("Copies of each item Sell Extras always keeps (at least 2).");
+
+  ImGui::Spacing();
+  ImGui::TextDisabled("Voices");
+  int voice = static_cast<int>(harmony::voice_language::Choice()) + 1;
+  ImGui::SetNextItemWidth(160.0f);
+  if (ImGui::Combo("Voice language##hud", &voice, "The game's language\0English\0Japanese\0")) {
+    harmony::voice_language::SetChoice(static_cast<harmony::voice_language::Voice>(voice - 1));
+    dirty = true;
+  }
+  tip("The language your character speaks. It stays until you change it, here or on character select\n"
+      "(hold RT while you confirm your character: the other language).\n"
+      "Teammates hear you in it, and you hear each of them in theirs.");
 
   ImGui::Spacing();
   ImGui::TextDisabled("Other");

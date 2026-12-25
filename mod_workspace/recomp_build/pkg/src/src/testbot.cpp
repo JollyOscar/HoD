@@ -38,6 +38,7 @@
 #include "run_stats.h"
 #include "map_ping.h"
 #include "teammates.h"
+#include "voice_language.h"
 #include "sorin_crush.h"
 #include "sorin_moves.h"
 #include "jukebox.h"
@@ -687,6 +688,12 @@ bool RunStep(size_t index, const Step& step) {
       if (!SleepMs(300)) return false;
     }
     TEST_LOG("aura {}: {}", Arg<std::string>(a, "label", ""), harmony::card_aura::DescribeForTest());
+    return true;
+  }
+  if (act == "voice") {
+    // choice = -1 the game's language, 0 English, 1 Japanese: as F6 > HUD does it.
+    harmony::voice_language::SetChoice(static_cast<harmony::voice_language::Voice>(ArgNum(a, "choice", -1)));
+    TEST_LOG("voice choice {}", static_cast<int>(harmony::voice_language::Choice()));
     return true;
   }
   if (act == "achievements") {
