@@ -636,18 +636,20 @@ inline bool GivesWay(const Pose& p, Stance from, int game_anim, bool swing) {
 }
 
 // World to window: the camera shows view_w x view_h units / zoom from (cam_x, cam_y), and the
-// picture sits letterboxed in the middle of the window.
+// picture sits letterboxed in the middle of the window. win_x / win_y / win_w / win_h: the area the
+// view is fitted into, the whole window or, at another aspect ratio, the game's picture in it
+// (src/widescreen_core.h).
 struct View {
   float cam_x = 0, cam_y = 0, zoom = 1, view_w = 1920, view_h = 1080;
-  float win_w = 1920, win_h = 1080;
+  float win_x = 0, win_y = 0, win_w = 1920, win_h = 1080;
   bool Valid() const {
     return std::isfinite(cam_x) && std::isfinite(cam_y) && zoom > 0.01f && zoom < 100.0f &&
            view_w > 0 && view_h > 0 && win_w > 0 && win_h > 0;
   }
   float Fit() const { return std::min(win_w / view_w, win_h / view_h); }
   float Scale() const { return zoom * Fit(); }  // window pixels per world unit
-  float X(float wx) const { return (win_w - view_w * Fit()) * 0.5f + (wx - cam_x) * Scale(); }
-  float Y(float wy) const { return (win_h - view_h * Fit()) * 0.5f + (wy - cam_y) * Scale(); }
+  float X(float wx) const { return win_x + (win_w - view_w * Fit()) * 0.5f + (wx - cam_x) * Scale(); }
+  float Y(float wy) const { return win_y + (win_h - view_h * Fit()) * 0.5f + (wy - cam_y) * Scale(); }
 };
 
 }  // namespace harmony::sorin

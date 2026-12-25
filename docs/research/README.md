@@ -8,6 +8,7 @@ something again, and add your own when you finish it.** Every report is a snapsh
 | Topic | File | Date | Read it for |
 | --- | --- | --- | --- |
 | Putting Hard+, Legend, Boss Rush, Endless and the randomizer in the game's own menus | [native_menus/report.md](native_menus/report.md) | 2026-12-23 | The plan, a hook table, risks. Four background notes sit beside it |
+| Other aspect ratios (16:10, 21:9, 32:9): what works, what breaks at each, what the PC must check | [widescreen.md](widescreen.md) | 2026-12-25 | Back buffer sizes per setting, which overlays use the window and which the picture, open questions, a screenshot list |
 | How the game's menu pages work | [chapter select and lobbies](native_menus/chapter_difficulty_lobby_screens.md), [main menu, text, input](native_menus/main_menu_internals.md) | 2026-12-23 | Page numbers, object layouts, where difficulty and chapter are stored |
 | How the mod starts and syncs its modes | [native_menus/mod_side_modes_and_hooks.md](native_menus/mod_side_modes_and_hooks.md) | 2026-12-23 | Launch code, packets, lock and thread rules |
 | How other recomps and ports add menu entries | [native_menus/precedents_and_game_menu_flow.md](native_menus/precedents_and_game_menu_flow.md) | 2026-12-23 | Precedents with links, known pitfalls |
