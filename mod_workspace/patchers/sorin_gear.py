@@ -59,6 +59,7 @@ BORROWED_SWORDS = frozenset((*range(6, 15), 16, *range(18, 34), *range(35, 50), 
 BARE_KNUCKLES = 121  # what an empty hand holds: "Unequip" equips it; in no chest pool
 FIRST_GUARD = 282
 SOMA_ONLY_SLOT = 13
+Y_HAND_SLOT = 1    # the second hand (Y): his skills took that button in #64, so a sword there never swings
 WEAPON_GID = 51   # global item id = base + id
 GUARD_GID = 551
 
@@ -448,8 +449,9 @@ def patch_character_record(rec: bytes) -> bytes:
     struct.pack_into(">HH", out, 28, BASE_HP, BASE_MP)
     out[34:39] = bytes(STATS[k] for k in ("str", "int", "con", "mnd", "lck"))
     # +40: which of the 15 gear slots the equipment menu lets the cursor stop on. Slot 13 (Soma's ability soul) is
-    # drawn for Soma alone, so on his page it was an empty row.
+    # drawn for Soma alone, so on his page it was an empty row. Slot 1 (the Y hand) does nothing for him: Y is his
+    # distant cut (sorin_moves.cpp hides the button from the game), so a sword put there never swings.
     slots = struct.unpack_from(">H", out, 40)[0]
-    struct.pack_into(">H", out, 40, slots & ~(1 << SOMA_ONLY_SLOT))
+    struct.pack_into(">H", out, 40, slots & ~(1 << SOMA_ONLY_SLOT | 1 << Y_HAND_SLOT))
     struct.pack_into(">15I", out, 44, *STARTING_GIDS)
     return bytes(out)
