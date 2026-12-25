@@ -20,7 +20,7 @@ namespace harmony::achievements {
 
 // The first twelve are the game's own, in the order of its ids 1 to 12.
 enum class Id : uint8_t {
-  kLifeguard, kGrimSynergy, kBoneColdJustice, kSlickKick, kPoeticJustice, kVampireHunter, kGrasshopper, kBoned, kPackRat,
+  kLifeguard, kSlickKick, kBoneColdJustice, kGrimSynergy, kPoeticJustice, kVampireHunter, kGrasshopper, kBoned, kPackRat,
   kDeepPockets, kSlaughtervania, kHunterLegend,
   kFirstCard, kPlusOne, kBeyondHard, kBossRusher, kEndlessNight, kClippedWings, kColdSnap, kWeedKiller, kStaringContest,
   kStormTheCastle, kDeathsDoor, kCherryBlossomRoad, kGoldCollector, kPastTheLimit, kUntouchableLegend, kHalfADeck, kSoulKeeper,
@@ -53,9 +53,9 @@ constexpr int A(Aura aura) { return static_cast<int>(aura); }
 
 constexpr Info kInfos[] = {
     {Id::kLifeguard, "game_1", "Lifeguard", "Revive a fallen teammate", 10, 0, nullptr},
-    {Id::kGrimSynergy, "game_2", "Grim Synergy", "Finish a boss with a Dual Crush", 10, 0, nullptr},
+    {Id::kSlickKick, "game_2", "Slick Kick", "Finish a boss with a slide", 10, 0, nullptr},
     {Id::kBoneColdJustice, "game_3", "Bone Cold Justice", "Kill an enemy with a Skeleton's own bone", 10, 0, nullptr},
-    {Id::kSlickKick, "game_4", "Slick Kick", "Finish a boss with a slide", 10, 0, nullptr},
+    {Id::kGrimSynergy, "game_4", "Grim Synergy", "Finish a boss with a Dual Crush", 10, 0, nullptr},
     {Id::kPoeticJustice, "game_5", "Poetic Justice", "Defeat a teammate the enemy has charmed", 15, 0, nullptr},
     {Id::kVampireHunter, "game_6", "Vampire Hunter", "Beat Dracula on Normal", 15, A(Aura::kBats), nullptr},
     {Id::kGrasshopper, "game_7", "Grasshopper", "30 jump kicks without touching the ground", 20, 0, nullptr},
