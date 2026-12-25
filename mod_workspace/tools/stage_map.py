@@ -40,6 +40,7 @@ BOSS_CODE = {1: "fafni", 2: "puppet", 3: "last", 4: "brau", 5: "death", 6: "x1dr
              7: "asyu", 8: "DLL_Region", 9: "DLL_PsBeel", 10: "DLL_FcDracula",
              11: "DLL_Ryukotsu"}
 SOLID = 3
+DECOR = ("candle", "candleDlc", "gearobj")  # stage objects left out of the object lists
 
 
 def find_file(root_game: str, root_user: str, name: str) -> str | None:
@@ -234,7 +235,7 @@ def pick_spots(hm: HitMap, rid: int, boss_c, doors, prefer_xy):
     return None, None
 
 
-def stage_objects(hm: HitMap, objs, finds=None, skip=("candle", "candleDlc", "gearobj")):
+def stage_objects(hm: HitMap, objs, finds=None, skip=DECOR):
     """[(name, x, y, room, collision)] of the stage file's objects, in file order.
 
     finds: lower-case substrings; an object is kept when its name contains any of them
@@ -406,7 +407,7 @@ def main():
         else:
             cpp.append((ch, name, wx, wy, ax, ay))
         near = [(n, x, y) for n, x, y in objs if hm.at(*hm.cell(x, y))[0] == rid
-                and n not in ("candle", "candleDlc", "gearobj")]
+                and n not in DECOR]
         if near:
             print("      objects in boss room:", ", ".join(f"{n}@{x},{y}" for n, x, y in near))
         if a.png:
