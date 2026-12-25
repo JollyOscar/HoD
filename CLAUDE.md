@@ -206,6 +206,9 @@ PowerShell session. First full build (extract, codegen, compile; 10-30 min, ~10 
   Sorin counts with STR if that beats his INT). The game's own picture (`Presenter::CaptureGuestOutput`) stands still and breaks for the whole room;
   meanwhile enemies run at 2% speed (`EnemyClock`, in the `sub_825BEF78` loop) and no player can be hurt (`Shielded`, hooks in `mod_tiers.cpp`). `sorin_crush_effect` (F6 > HUD), sounds `mod_assets/sorin_crush_cuts.wav` + `sorin_shatter.wav` (`tools/gen_sorin_crush.py`, times copied from the core header).
   Offline test `tools/tests/sorin_crush_core_test.cpp`; bot scenarios `sorin_crush` (`--sorin host|all`, `--bots 3`) and `sorin_crush_hurt`.
+- `sorin_movelist.{h,cpp}` + `sorin_movelist_core.h` — F6 > Character > Sorin's Moves (only where the install has him): every input, MP cost and effect,
+  focus, and each sword's draw traits. Display only. The words are built from `kTune`, the beats and `kDrawTraits`, so a balance change updates the page;
+  a new move or input needs a row in `Moves()`. Offline test `tools/tests/sorin_movelist_core_test.cpp` (run from the repo root: it checks the sword names against `patchers/sorin_gear.py`).
 - `randomizer.{h,cpp}` — v3.1 Loot Randomizer: one seeded permutation of items (host-synced `rando_mode`/`rando_seed`, wire v10 bytes
   [22..26]) applied to chest rolls (`sub_823AA6D8` return, after pity, hook in mod_tiers), enemy item drops (`sub_82242F18`, enemy+62360) and
   soul drops (`sub_82239560` r6). Classes come from `hrmod/rando_classes.tsv` (`patchers/randomizer.py`, which is the reference
