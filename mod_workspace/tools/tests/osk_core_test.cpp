@@ -305,6 +305,26 @@ int main() {
     CHECK(r.count >= 1 && r.count <= 8);
   }
 
+  // 10) A on a text box: only a fresh A from the controller, with the setting on, while Dear
+  //     ImGui activates the selected widget and nothing is being edited.
+  {
+    ActivateFrame a;
+    a.pad_nav = a.activate = a.a_pressed = true;
+    CHECK(EditOnA(a));
+    ActivateFrame off = a;
+    off.enabled = false;  // setting off: A behaves as before
+    CHECK(!EditOnA(off));
+    ActivateFrame kb = a;
+    kb.pad_nav = false;  // a keyboard player: Space and Enter already edit the box
+    CHECK(!EditOnA(kb));
+    ActivateFrame held = a;
+    held.a_pressed = false;  // A held from before (another widget took it): no new start
+    CHECK(!EditOnA(held));
+    ActivateFrame none = a;
+    none.activate = false;  // no activation this frame (a box already edited, or Y)
+    CHECK(!EditOnA(none));
+  }
+
   if (g_fail) return 1;
   std::printf("osk_core: all checks passed\n");
   return 0;

@@ -119,7 +119,7 @@ Settings live in `harmonyrecomp.toml` next to the exe (copied there on the first
 
 A controller (XInput, or any controller SDL supports) works out of the box, also in the game's system dialogs ("create a new save?", sign-in) and in the F6 menu: D-pad or left stick to move, A to confirm, B to go back, LB/RB to switch tabs. Its buttons can be remapped in F6 > Controls > Controller (stored as `remap_a = "B"` and so on; the dialogs always use the unmapped A/B).
 
-Text boxes (F6 player name, server, room code, palette and preset names, searches, and the game's own name box) can be typed into with the controller: move to the box and press Y (the game's name box opens ready; press any button). An on-screen keyboard appears: D-pad picks a key, A types it, X deletes, Y adds a space, LB/RB move the cursor, Back is Shift, Start is Done, B closes it and keeps the text. Off in F6 > Controls > Controller (`onscreen_keyboard = false`), e.g. to use Steam's keyboard instead.
+Text boxes (F6 player name, server, room code, palette and preset names, searches, and the game's own name box) can be typed into with the controller: move to the box and press A or Y (the game's name box opens ready; press any button). An on-screen keyboard appears: D-pad picks a key, A types it, X deletes, Y adds a space, LB/RB move the cursor, Back is Shift, Start is Done, B closes it and keeps the text. Off in F6 > Controls > Controller (`onscreen_keyboard = false`), e.g. to use Steam's keyboard instead.
 
 All connected controllers control player 1 (`merge_controllers`, F6 > Controls > Controller), so an extra device such as a wheel or the virtual pad of DS4Windows/Steam does not take over.
 

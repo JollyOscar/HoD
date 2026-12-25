@@ -197,6 +197,55 @@ void DrawHint(ImGuiIO& io) {
   dl->AddText(font, fs, ImVec2(p0.x + pad, p0.y + pad), IM_COL32(230, 230, 230, 255), text);
 }
 
+// A on a text box (osk_core.h, EditOnA). Two hooks on Dear ImGui's frame, so it works
+// whatever order the windows draw in: right after NewFrame, an A press from the controller
+// that activates the selected widget is shown as a keyboard press (a text box then starts
+// editing, as for Enter; no other widget treats the two differently); before EndFrame the
+// controller is put back as the source. No menu code changes.
+bool g_source_swapped = false;
+
+void AfterNewFrame(ImGuiContext* ctx, ImGuiContextHook*) {
+  ImGuiContext& g = *ctx;
+  g_source_swapped = false;
+  const ImGuiIO& io = g.IO;
+  const ImGuiKeyData* a = ImGui::GetKeyData(ctx, ImGuiKey_NavGamepadActivate);
+  core::ActivateFrame f;
+  f.enabled = OnScreenKeyboardEnabled();
+  f.pad_nav = g.NavInputSource == ImGuiInputSource_Gamepad && (io.ConfigFlags & ImGuiConfigFlags_NavEnableGamepad) &&
+              (io.BackendFlags & ImGuiBackendFlags_HasGamepad);
+  f.activate = g.ActiveId == 0 && g.NavActivateId != 0 && g.NavActivateFlags == ImGuiActivateFlags_PreferTweak;
+  f.a_pressed = a->Down && a->DownDuration == 0.0f;
+  if (!core::EditOnA(f)) return;
+  g.NavInputSource = ImGuiInputSource_Keyboard;
+  g_source_swapped = true;
+}
+
+void BeforeEndFrame(ImGuiContext* ctx, ImGuiContextHook*) {
+  if (!g_source_swapped) return;
+  g_source_swapped = false;
+  ImGuiContext& g = *ctx;
+  g.NavInputSource = ImGuiInputSource_Gamepad;
+  // A widget that A started this frame was started by the controller.
+  if (g.ActiveIdIsJustActivated && g.ActiveIdSource == ImGuiInputSource_Keyboard) {
+    g.ActiveIdSource = ImGuiInputSource_Gamepad;
+  }
+}
+
+// Once per Dear ImGui context (the hooks live in it and go with it).
+void InstallHooks(ImGuiContext& g) {
+  for (const ImGuiContextHook& h : g.Hooks) {
+    if (h.Owner == Owner()) return;
+  }
+  ImGuiContextHook hook;
+  hook.Owner = Owner();
+  hook.Type = ImGuiContextHookType_NewFramePost;
+  hook.Callback = AfterNewFrame;
+  ImGui::AddContextHook(&g, &hook);
+  hook.Type = ImGuiContextHookType_EndFramePre;
+  hook.Callback = BeforeEndFrame;
+  ImGui::AddContextHook(&g, &hook);
+}
+
 }  // namespace
 
 // For mod_workspace/tools/tests/osk_imgui_harness.cpp (declared there, not in osk.h).
@@ -209,6 +258,7 @@ void OnScreenKeyboardDialog::OnDraw(ImGuiIO& io) {
   ImGuiContext* ctx = ImGui::GetCurrentContext();
   if (!ctx) return;
   ImGuiContext& g = *ctx;
+  InstallHooks(g);
   // B on the keyboard: the box stops being edited and keeps its text (Escape would revert it).
   if (g_close_in > 0 && --g_close_in == 0 && ActiveText(g)) {
     ImGui::ClearActiveID();

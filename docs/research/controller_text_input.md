@@ -46,7 +46,7 @@ F6 and before any game box. Each frame:
 5. **Draw** on the foreground draw list (over modals, never takes focus or the mouse): the box's text with a cursor bar,
    four rows of keys plus Shift / Space / Delete / Done, and the button hints.
 
-Opening: at once if the box became active with a pad button down or after a pad nav move (Y in F6), else on the first pad
+Opening: at once if the box became active with a pad button down or after a pad nav move (A or Y in F6), else on the first pad
 press (the game's box opens focused, and SDK change 16 hides the A still held from the game's menu); that press types
 nothing. A keyboard player who never touches the pad sees only a one-line hint, and only if a pad is connected.
 A box that opens with all its text selected (Dear ImGui does that on focus) gets End first, so the first key adds to the
@@ -61,6 +61,26 @@ Setting: `onscreen_keyboard` (default on), F6 > Controls > Controller, local onl
 No SDK change: the SDK's own box is a Dear ImGui `InputText` too, so the same window serves it. That keeps the SDK patch
 hash (and with it the SDK rebuild and codegen) unchanged; the PC needs an incremental exe build only.
 
+## A on a text box (follow-up, branch `claude/controller-text-input-a`)
+
+Dear ImGui keeps no record of which kind of widget has the nav cursor, so A cannot simply ask for text input
+(`PreferInput` on A would turn sliders and drags into number boxes). But `InputTextEx` also starts editing on a plain nav
+activation when `g.NavInputSource == ImGuiInputSource_Keyboard` (Space or Enter on a box), and no other widget treats a
+keyboard activation differently from a pad one in that frame (buttons, checkboxes, combos, selectables and sliders check
+`ActiveIdSource` for "keyboard or gamepad" alike, sliders and drags only take text input with `PreferInput`).
+
+So `osk.cpp` adds two Dear ImGui context hooks (`AddContextHook`, installed once per context from the keyboard window):
+
+- `NewFramePost`: if the setting is on, nothing is active, the nav source is the pad, the pad's A went down this frame and
+  Dear ImGui is activating the selected widget the A way (`NavActivateFlags == PreferTweak`), set the nav source to the
+  keyboard for this frame (`osk_core.h` `EditOnA`, offline-tested).
+- `EndFramePre`: put the pad back as the nav source, and as the `ActiveIdSource` of a widget started this frame.
+
+The box then starts editing like with Y (text selected, `ActiveIdIsJustActivated` keeps that A from confirming it), and the
+keyboard opens the next frame with A held (the press that opened it types nothing). Hooks run outside the windows, so the
+order in which windows draw does not matter. No menu file changes: the 12 text boxes (and the randomizer's seed, an
+`InputScalar`, which is a text box too) work as they are. With the setting off, A does what it did before.
+
 ## Other ways looked at
 
 - **An SDK hook in `FeedGamepad`** (a filter that eats the pad before Dear ImGui sees it): works, but changes the SDK patch
@@ -68,9 +88,8 @@ hash (and with it the SDK rebuild and codegen) unchanged; the PC needs an increm
 - **Steam's keyboard**: on Steam Deck or in Big Picture, Steam's own keyboard (Steam + X) types real key presses, which
   already reach an edited box. `ShowGamepadTextInput` (Steamworks) needs the game to run as a Steam app with the Steamworks
   library loaded, which this build is not. Turning `onscreen_keyboard` off leaves the Steam path as it was.
-- **A opens the keyboard too**: Dear ImGui keeps no record of which kind of widget has nav focus, and `PreferInput` on A
-  would also turn sliders into number boxes. It needs a small call after each of the 12 `InputText` calls (4 files, one of
-  them `mod_extras.cpp`); left as a follow-up so this branch stays out of the shared files.
+- **A opens the keyboard too, by a call after each box**: a small call after each of the 12 `InputText` calls (4 files, one
+  of them `mod_extras.cpp`). Not needed: the hooks above do it from `osk.cpp` alone.
 
 ## Checked here
 
@@ -78,9 +97,13 @@ hash (and with it the SDK rebuild and codegen) unchanged; the PC needs an increm
   opens and closes, event list bounds.
 - `tools/imgui_checks/run_osk_harness.py` with the SDK's Dear ImGui 1.92.5, pad fed like `FeedGamepad`:
   without the keyboard, B reverts and nothing can be typed (the bug); with it, "Alex" typed and submitted with Start, X and
-  Y, B keeps the text, D-pad + A does nothing on a box while Y opens it, and the SDK's `KeyboardInputDialog` (as build.py
+  Y, B keeps the text, D-pad + A does nothing on a box while Y opens it (setting off), and the SDK's `KeyboardInputDialog` (as build.py
   patches it) with `GameDialogNavDialog` drawn first: a press opens the keyboard without answering the box, A types, B
   keeps the text, D-pad to OK and A answers it with the typed name.
+- Follow-up (A on a box), harness scenario 5, run with the keyboard window drawn before and after the menu: D-pad + A on a
+  box starts editing and opens the keyboard (that A neither types nor confirms), "X" typed, Start submits; A on a button
+  clicks it once, A ticks a checkbox, A on a slider starts tweaking it (no number box), and after every A frame Dear ImGui's
+  nav source and active source are the pad again.
 
 ## Left for the PC
 
@@ -88,3 +111,5 @@ hash (and with it the SDK rebuild and codegen) unchanged; the PC needs an increm
   with `ppcgrep.py`); if it does, open that box once with a pad.
 - One incremental exe build, `smoke_test.ps1`, and a look with a real controller in F6 > Online (screenshot with the
   keyboard up), and once with keyboard only (nothing changes).
+- Follow-up (A on a box): with a real pad, A on F6 > Online "Player name" opens the keyboard; A on F6's buttons,
+  checkboxes, sliders and combos does what it did before.
