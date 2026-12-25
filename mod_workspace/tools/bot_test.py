@@ -5538,13 +5538,19 @@ def miser_ring_check(logs: dict[str, str], args: argparse.Namespace) -> list[tup
 
 
 # (who, character id, item category, id in it, item)
-FLY_CASTS = [("Richter", 5, 5, 13, 1564), ("Shanoa", 6, 9, 5, 2066), ("Yoko", 8, 10, 0, 2161), ("Maria", 9, 11, 0, 2211)]
+FLY_CASTS = [("Richter", 5, 5, 13, 1564), ("Shanoa", 6, 9, 5, 2066), ("Yoko", 8, 10, 0, 2161),
+             ("Yoko2", 8, 10, 1, 2162), ("Yoko3", 8, 10, 2, 2163), ("Maria", 9, 11, 0, 2211)]
+FLY_IN_AIR = (2161, 2162)  # short spirits: cast from the floor they stay below the flies
+
+
+def fly_casts(args: argparse.Namespace) -> list:
+    return [c for c in FLY_CASTS if c[1] in parse_chapters(args.cast, 12)]
 
 
 def fly_xp_steps(i: int, role: str, args: argparse.Namespace) -> list[dict]:
     """One solo bot per character casts into Beelzebub's flies."""
     steps = list(BOOT)
-    for who, cid, cat, sub, gid in FLY_CASTS:
+    for who, cid, cat, sub, gid in fly_casts(args):
         steps += [{"do": "set_char", "char": cid}, {"do": "set_mastery", "char": cid, "category": cat, "first": sub, "level": 1},
                   {"do": "set_equip", "char": cid, "slot": 8, "gid": gid}, {"do": "mark", "name": f"flies {who}"},
                   {"do": "press_until", "button": "A", "state": "solo_prep", "every_ms": 2500, "timeout_ms": 60000},
@@ -5553,8 +5559,10 @@ def fly_xp_steps(i: int, role: str, args: argparse.Namespace) -> list[dict]:
                   {"do": "wait_for", "state": "player", "timeout_ms": 60000}, {"do": "wait", "ms": 5000},
                   {"do": "track_enemy", "name": BOSS_CODE[9]}, {"do": "warp_boss", "chapter": 9}, {"do": "wait", "ms": 6000}]
         for n in range(10):
-            steps += [{"do": "boss_hp_set", "frac": 1.0}, {"do": "warp_enemy", "dx": -150 if n % 2 else -80, "dy": -40, "face": True},
-                      {"do": "press", "button": "B", "ms": 100, "gap_ms": 1800}]
+            steps += [{"do": "boss_hp_set", "frac": 1.0}, {"do": "warp_enemy", "dx": -150 if n % 2 else -80, "dy": -40, "face": True}]
+            if gid in FLY_IN_AIR:
+                steps += [{"do": "warp_enemy", "dx": -105 if n % 2 else -80, "dy": -90}]
+            steps += [{"do": "press", "button": "B", "ms": 100, "gap_ms": 1800}]
         steps += [{"do": "return_lobby"}, {"do": "wait_for", "state": "solo_prep", "timeout_ms": 90000}, {"do": "wait", "ms": 2500},
                   {"do": "press_until", "button": "B", "state": "main_menu", "every_ms": 2500, "timeout_ms": 60000}, {"do": "wait", "ms": 1500}]
     return steps + [{"do": "mark", "name": "flies end"}, {"do": "state"}]
@@ -5562,7 +5570,7 @@ def fly_xp_steps(i: int, role: str, args: argparse.Namespace) -> list[dict]:
 
 def fly_xp_check(logs: dict[str, str], args: argparse.Namespace) -> list[tuple[bool, str]]:
     text, out = "\n".join(logs.values()), []
-    for who, cid, cat, sub, _ in FLY_CASTS:
+    for who, cid, cat, sub, _ in fly_casts(args):
         m = re.search(rf"\[test\] mark flies {who}\b(.*?)(?=\[test\] mark flies |\Z)", text, re.S)
         part = m.group(1) if m else ""
         events = re.findall(r"\[test\] fly (cast|hit)(?: char=\d+)? kind=\d+(?: id=\d+ pays=(true|false))?", part)
@@ -7008,7 +7016,7 @@ def build_parser() -> argparse.ArgumentParser:
                        help="boss_chest: guest's RT press after the host's, ms")
         p.add_argument("--aura-cast", default="", metavar="IDS",
                        help='aura: these characters wear a few auras instead, one bot each, e.g. "12,2,7" (set --bots to match), in --chapter')
-        p.add_argument("--cast", default="1-11", help="balance, mastery_growth: character ids, e.g. 1-11 or 4,12")
+        p.add_argument("--cast", default="1-11", help="balance, mastery_growth, fly_xp: character ids, e.g. 1-11 or 4,12")
         p.add_argument("--skills", default="", help="skill_levels: only these skill ids, e.g. 3,16")
         p.add_argument("--weapons", default="",
                        help='balance: only the attack button, one run per weapon id, e.g. "1:18,6;2:16"; '
