@@ -17,22 +17,27 @@
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
+#include <cstdlib>
 #include <string>
 
 namespace harmony::widescreen::core {
 
 // ---- The back buffer size (moved here unchanged from widescreen.cpp) ------------------------
 
-// "21:9" -> 21, 9; "1280x800" -> 1280, 800; false for anything else.
+// "21:9" -> 21, 9; "1280x800" -> 1280, 800; false for anything else. Each part is 1 to
+// kMaxRatioPart: no picture is bigger, and the size math below stays inside its integers
+// (sscanf's %d had no limit: "99999999999:9" was undefined behaviour).
+constexpr long kMaxRatioPart = 16384;
 inline bool ParseRatio(const std::string& text, int* num, int* den) {
-  int a = 0, b = 0;
-  char sep = 0;
-  if (std::sscanf(text.c_str(), "%d%c%d", &a, &sep, &b) != 3 || (sep != ':' && sep != 'x') || a <= 0 ||
-      b <= 0) {
-    return false;
-  }
-  *num = a;
-  *den = b;
+  const char* p = text.c_str();
+  char* end = nullptr;
+  const long a = std::strtol(p, &end, 10);
+  if (end == p || (*end != ':' && *end != 'x')) return false;
+  const char* q = end + 1;
+  const long b = std::strtol(q, &end, 10);
+  if (end == q || a <= 0 || b <= 0 || a > kMaxRatioPart || b > kMaxRatioPart) return false;
+  *num = static_cast<int>(a);
+  *den = static_cast<int>(b);
   return true;
 }
 

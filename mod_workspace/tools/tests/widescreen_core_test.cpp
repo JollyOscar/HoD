@@ -83,6 +83,15 @@ int main() {
     CHECK(!core::ResolveBackBuffer("1920x1080", 1920, 1080, &b), "an exact 16:9 size leaves it alone");
     CHECK(!core::ResolveBackBuffer("wide", 1920, 1080, &b), "nonsense leaves it alone");
     CHECK(!core::ResolveBackBuffer("0:9", 1920, 1080, &b), "zero leaves it alone");
+    CHECK(!core::ResolveBackBuffer("99999999999:9", 1920, 1080, &b), "a number past int leaves it alone");
+    CHECK(!core::ResolveBackBuffer("21:99999", 1920, 1080, &b), "a part past 16384 leaves it alone");
+    CHECK(!core::ResolveBackBuffer("-21:9", 1920, 1080, &b), "a negative part leaves it alone");
+    CHECK(!core::ResolveBackBuffer("21 :9", 1920, 1080, &b), "a space before the separator leaves it alone");
+    {
+      int n = 0, d = 0;
+      CHECK(core::ParseRatio(" 21: 9", &n, &d) && n == 21 && d == 9, "spaces before each number are read, as before");
+      CHECK(core::ParseRatio("16384x16384", &n, &d) && n == 16384, "16384 is the largest part");
+    }
   }
   struct Want {
     const char* setting;
