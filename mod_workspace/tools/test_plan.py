@@ -135,8 +135,8 @@ WORDS = [
     (r"loot.?feed", "loot_feed"),
     (r"achievements?::", "achievements_coop"),
     (r"menu_pages::", "achievements"),
-    (r"sprite_preview|SpritePreview", "achievements"),  # opens Color Palettes (Soma); Sorin's preview: look in F6
     (r"aura", "aura"),
+    (r"sprite_preview|SpritePreview", "achievements"),  # opens Color Palettes (Soma); Sorin's preview: look in F6
     (r"Shielded|sorin_crush", "sorin_crush"),
 ]
 
