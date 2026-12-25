@@ -1936,7 +1936,12 @@ def rush_skip_check(logs: dict[str, str], args: argparse.Namespace) -> list[tupl
     to the lobby, and the report says which."""
     results = []
     want_hard = args.rush_tier > 0
-    want_skip = {w for w in (args.want_skip or "").split(",") if w}
+    want_skip = {w.strip() for w in (args.want_skip or "").split(",") if w.strip()}
+    roles = {"solo"} if args.bots == 1 else {"host", "guest"}
+    if want_skip - roles:
+        # A typo or a role no bot plays here (host with --bots 1) would otherwise pass unchecked.
+        results.append((False, f"--want-skip {sorted(want_skip - roles)}: no bot plays that role here "
+                               f"(roles: {', '.join(sorted(roles))})"))
     seen = {}
     for k, (name, text) in enumerate(logs.items()):
         role = "solo" if args.bots == 1 else "host" if k == 0 else "guest"
@@ -1966,7 +1971,6 @@ def rush_skip_check(logs: dict[str, str], args: argparse.Namespace) -> list[tupl
     if len(set(seen.values())) > 1:
         results.append((False, f"bots loaded different stages: {seen}"))
     return results
-
 
 
 def boss_rush_check(logs: dict[str, str], args: argparse.Namespace) -> list[tuple[bool, str]]:
