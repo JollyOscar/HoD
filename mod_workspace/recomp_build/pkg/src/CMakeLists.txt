@@ -47,6 +47,7 @@ set(HARMONYRECOMP_SOURCES
     src/achievements.cpp
     src/card_aura.cpp
     src/menu_pages.cpp
+    src/book_loadouts.cpp
     src/card_sound.cpp
     src/pity.cpp
     src/enemy_speed.cpp

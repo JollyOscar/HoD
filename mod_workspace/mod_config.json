@@ -2,6 +2,7 @@
   "mod_name": "Castlevania: Harmony of Despair - Custom Expansion Mod",
   "mod_version": "3.2.10",
   "changelog": [
+    "NEW (v3.2.11): Load your saved loadouts at a grimoire in the middle of a stage: press X on its first page, pick one and press A. Loadouts are saved in F6 > Character, as before.",
     "FIX (v3.2.11): The rings on the ground of six auras (Clockwork, Sun halo, Soul wisps, Blood moon, Lost skulls and Storm cloud) go behind your character's legs instead of across them.",
     "NEW (v3.2.10): Achievements work. All 12 of the game's own are back, with their pictures, and there are 25 new ones: 37 in all, 550 points. See them under Achievements in the main menu or in F6. A pop-up with a sound shows each one you win (F6 > HUD to move it or turn it off). What your save already proves is counted the first time you start.",
     "CHANGE (v3.2.10): Boned now asks that the rest of your party are skeletons when the boss dies, with 2 or more players. It used to need a full party of 6.",

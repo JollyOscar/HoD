@@ -25,6 +25,7 @@
 
 #include "mod_extras.h"
 #include "achievements.h"
+#include "book_loadouts.h"
 #include "menu_modes.h"
 #include "menu_pages.h"
 #include "mod_tiers.h"
@@ -216,6 +217,8 @@ std::optional<bool> StateReached(const std::string& state, int64_t n) {
   if (state == "in_stage") return sf::IsInStage();
   if (state == "sell_menu") return harmony::extras::TestSellMenuOpen();
   if (state == "results") return sf::IsOnResultsScreen();
+  if (state == "book") return harmony::book_loadouts::BookOpen();
+  if (state == "mod_page") return harmony::menu_pages::IsOpen();
   if (state == "online") return harmony::netplay::online::Connected();
   if (state == "hosting") return harmony::netplay::sessions::IsHosting();
   if (state == "peers") return ReachablePeers() >= static_cast<size_t>(std::max<int64_t>(n, 1));
@@ -875,6 +878,19 @@ bool RunStep(size_t index, const Step& step) {
     const int slot = static_cast<int>(ArgNum(a, "slot", 0));
     const bool ok = harmony::balance_probe::TestEquipNow(slot, static_cast<uint32_t>(ArgNum(a, "gid", 0)));
     return SleepMs(static_cast<int>(ArgNum(a, "ms", 700))) && ok;
+  }
+  if (act == "open_book") {
+    harmony::balance_probe::TestOpenBook();
+    return true;
+  }
+  if (act == "pick_loadout") {
+    // The open list at a grimoire: the row n (from 0), as if A was pressed on it. The bot's pad doesn't reach the mod's pages.
+    harmony::book_loadouts::TestPick(static_cast<int>(ArgNum(a, "n", 0)));
+    return true;
+  }
+  if (act == "gear_now") {
+    harmony::balance_probe::TestGearNow(Arg<std::string>(a, "label", ""));
+    return SleepMs(500);
   }
   if (act == "mana_full") {
     harmony::mod_tiers::SetInfiniteMana(true);  // this bot's own settings, for a moment
