@@ -810,7 +810,7 @@ Open **F6 → Expansion** anytime (or press **F8** to toggle the HUD badge) to c
 - **Voice language stays:** hold `RT` while you confirm your character to change it, or use **F6 → HUD → Voice language**. Online, everyone is heard in the language they picked.
 - **Achievements** (main menu or F6): with Sorin installed, he has three of his own under **SORIN VALCREST**.
 - **Sorin's Moves** (**F6 → Character**, only where Sorin is installed): every input of his with its cost, his focus rules, and what each sword changes about his draw.
-- **Typing with a controller:** move to a text box (player name, room code, palette and preset names, searches...) and press `Y`; an on-screen keyboard opens. D-pad picks a key, `A` types it, `X` deletes, `Y` adds a space, `Start` is Done, `B` closes it and keeps the text. Turn it off in **F6 → Controls → Controller**.
+- **Typing with a controller:** move to a text box (player name, room code, palette and preset names, searches...) and press `A` or `Y`; an on-screen keyboard opens. D-pad picks a key, `A` types it, `X` deletes, `Y` adds a space, `Start` is Done, `B` closes it and keeps the text. Turn it off in **F6 → Controls → Controller**.
 
 ---
 

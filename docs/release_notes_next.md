@@ -34,7 +34,7 @@ that ships it needs a new netplay build tag.
 - **New:** Skip the lobby between bosses (F6 > Boss Rush, off by default). After a boss's Results screen, which still saves your loot, the whole party goes straight into the next stage; the host leads and guests follow. If a skip can't happen, everyone goes through the lobby as before. `#145 · draft: the step that starts the next stage is still to be built on the PC`
 
 ### Controller and screens
-- **New:** Type in text boxes with a controller. Move to a box (player name, server, room code, palette and preset names, searches, randomizer seed) and press Y; the game's own name box opens ready, so any button brings the keyboard up there. On the on-screen keyboard, the D-pad picks a key, A types it, X deletes, Y adds a space, LB and RB move the cursor, Back is Shift (twice for caps lock), Start is Done, and B closes it and keeps the text. Keyboard players see no change. Turn it off in F6 > Controls > Controller, for example to use Steam's keyboard. `#156 · draft, PC build and one look with a controller`
+- **New:** Type in text boxes with a controller. Move to a box (player name, server, room code, palette and preset names, searches, randomizer seed) and press A (or Y); the game's own name box opens ready, so any button brings the keyboard up there. On the on-screen keyboard, the D-pad picks a key, A types it, X deletes, Y adds a space, LB and RB move the cursor, Back is Shift (twice for caps lock), Start is Done, and B closes it and keeps the text. Keyboard players see no change. Turn it off in F6 > Controls > Controller, for example to use Steam's keyboard. `#156 · draft, PC build and one look with a controller` `A on a box: #162 · draft, stacked on #156, same look`
 - **Change:** With F6 > Graphics > Aspect ratio set to 16:10, 21:9 or 32:9, or a 16:9 picture on an ultrawide screen, ping and teammate arrows, Sorin's move effects, his dual crush's screen break and card auras follow the game's picture instead of the window, so they no longer sit in the black bars or off target. Nothing moves at 16:9 on a 16:9 screen. The tier badge, loot feed, Boss Rush timer and other corner overlays stay where they are for now. `#155 · draft, PC checks; part of it waits for #148`
 
 ## Fixes
@@ -47,6 +47,7 @@ that ships it needs a new netplay build tag.
 ## Not in this release: test only
 
 - **Test only, off by default:** Sorin's distant cut as an item in his B slots that levels up with use. It needs a special data build and a settings file to switch on, and every number in it is a placeholder. It is a test for Alex and Dennis to decide on whether his skills should level, and it must not be listed in the published notes. `#159 · draft, stays a draft`
+- **Test only, off by default:** Sorin's counter draw: crouch + B holds the hilt for a moment, and a hit in it does him no harm and is answered by a free perfect draw. It needs a settings file to switch on, and every number in it is a placeholder for Dennis. Not for the published notes. `#161 · draft, stays a draft`
 
 ## Behind the scenes (no change in play)
 
@@ -59,7 +60,7 @@ These change nothing players see. They can be left out of the published notes or
 ## Known issues to publish with it
 
 Only the lines whose PR ships go in.
-- Controller keyboard (#156): in F6, Y opens a text box, not A. The left stick doesn't move the keys; use the D-pad. If a text box doesn't bring the keyboard up, please report where it was.
+- Controller keyboard (#156): the left stick doesn't move the keys; use the D-pad. If #162 hasn't merged, add: in F6, Y opens a text box, not A. If a text box doesn't bring the keyboard up, please report where it was.
 - Card rewards (#148): a teammate's screen shows your damage numbers without your card bonus. The damage itself is right.
 - Other aspect ratios (#155): still experimental. The HUD, menus and corner overlays keep their 16:9 shape in the middle, and the title picture is cut at the top and bottom on ultrawide screens.
 - Above 60 FPS (#151): other enemies may still count frames instead of time. Please report them with their name.
@@ -69,4 +70,5 @@ Only the lines whose PR ships go in.
 - Every line here is worded for players already; it can go into the changelog as `NEW (v3.2.12): ...` / `FIX (v3.2.12): ...` without the PR tag.
 - #143 and #148 already add their own changelog lines; the rest added none to avoid clashes, and their wording is here.
 - Merge this PR after the feature PRs it describes, or remove the lines of any that didn't merge before it does. The same goes for the
-  player guide (`P2P_SETUP_GUIDE.md`, written by `build_mod.py`), which this PR updates for #145, #148, #150, #154 and #156.
+  player guide (`P2P_SETUP_GUIDE.md`, written by `build_mod.py`), which this PR updates for #145, #148, #150, #154, #156 and #162.
+  Its controller line says A opens a box; if #156 ships without #162, change that to Y.
