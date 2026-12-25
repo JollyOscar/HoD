@@ -1884,8 +1884,11 @@ def boss_rush_steps(i: int, role: str, args: argparse.Namespace) -> list[dict]:
         steps += [{"do": "wait", "ms": 2000},
                   {"do": "boss_rush", "start": args.rush_chapter, "end": args.rush_chapter,
                    "tier": args.rush_tier}]
+    # The run's own warp goes 1.5 s after the player appears (Ch2: the door lever first, ~2 s more);
+    # every bot logs where it stands 4 s after that, like warp_spots.
     steps += [{"do": "wait_for", "state": "chapter", "n": args.rush_chapter, "timeout_ms": 180000},
-              {"do": "wait", "ms": 6000},
+              {"do": "wait_for", "state": "player", "timeout_ms": 60000},
+              {"do": "wait", "ms": 8500 if args.rush_chapter == 2 else 5500},
               {"do": "state"},
               {"do": "sync", "name": "end", "timeout_ms": 60000}]
     return steps
@@ -1910,9 +1913,33 @@ def boss_rush_check(logs: dict[str, str], args: argparse.Namespace) -> list[tupl
                             f"{args.rush_chapter} on {'Hard' if want_hard else 'Normal'} (co-op)"))
         mismatch = "Boss Rush mismatch" in text
         results.append((not mismatch, f"{name}: {'a' if mismatch else 'no'} 'Boss Rush mismatch' warning"))
+        if int(ch) == args.rush_chapter:
+            last_start = [m.start() for m in STAGE_LINE.finditer(text)][-1]
+            results.append(rush_landing_result(name, text[last_start:], args.rush_chapter))
     if len(set(seen.values())) > 1:
         results.append((False, f"bots loaded different stages: {seen}"))
     return results
+
+
+def rush_landing_result(name: str, seg: str, chapter: int) -> tuple[bool, str]:
+    """Where the run's own warp put this bot (host or guest: guests take the host's spot): the
+    warp's target must be the chapter's arena spot in kBossWarps (the scenario turns
+    rush_warp_into_arena on), and the bot must stand there 4 s later, by warp_spots' rule:
+    within 24 px of its x, on a floor at or below its y."""
+    want = boss_warp_table()[chapter][0]
+    checks = WARP_CHECK.findall(seg)
+    pos = SETTLED_POS.findall(seg)
+    if not checks or not pos:
+        return (False, f"{name}: Ch{chapter}: no Boss Rush warp ({len(checks)} warp checks, "
+                       f"{'a' if pos else 'no'} settled position)")
+    label, _, _, tx, ty, _ = checks[-1]
+    tx, ty = int(tx), int(ty)
+    if (tx, ty) != want:
+        return (False, f"{name}: Ch{chapter} ({label}): warped to ({tx},{ty}), but the table's arena spot is {want}")
+    px, py = (int(v) for v in pos[-1])
+    ok = abs(px - tx) <= 24 and ty - 8 <= py <= ty + 160
+    return (ok, f"{name}: Ch{chapter} ({label}): landed at ({px},{py}), arena spot ({tx},{ty}), "
+                f"dx {px - tx:+d} dy {py - ty:+d}")
 
 
 def endless_steps(i: int, role: str, args: argparse.Namespace) -> list[dict]:
@@ -6371,10 +6398,11 @@ SCENARIOS = {
         extras_settings={"boss_hp_bar": True, "mvp_card": True, "damage_share": True}),
     "boss_rush": Scenario(
         "boss_rush", "host starts Boss Rush (Hard by default) from the lobby; checks the guest "
-                     "loads the same chapter and difficulty",
+                     "loads the same chapter and difficulty, and that every bot lands on the "
+                     "chapter's arena spot (--rush-chapter 3: the hammer)",
         2, boss_rush_steps, boss_rush_check,
         mod_settings={"god_mode": True, "selected_tier": 0, "free_play_unlock_all": True},
-        extras_settings={"rush_auto_warp": True, "rush_auto_advance": False}),
+        extras_settings={"rush_auto_warp": True, "rush_auto_advance": False, "rush_warp_into_arena": True}),
     "endless_over": Scenario(
         "endless_over", "End of an Endless run in co-op (Legend, Ch1): the ENDLESS OVER HUD hides after 10 s on "
                         "every bot, the scoreboard card closes after 10 s, the host's Difficulty stays on its Legend "
