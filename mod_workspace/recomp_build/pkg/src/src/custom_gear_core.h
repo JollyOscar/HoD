@@ -38,6 +38,11 @@ constexpr uint32_t kLateBaseWeapon[] = {
     1,    // 241 Golden Axe +1
     114,  // 242 Kris Naga +1
     125,  // 243 Longinus +1
+    18,   // 244 Kaladbolg +1
+    127,  // 245 Brionac +1
+    8,    // 246 Osafune +1
+    106,  // 247 Shotel +1
+    62,   // 248 Moon Rod +1
 };
 constexpr uint32_t kLateWeaponCount = sizeof(kLateBaseWeapon) / sizeof(kLateBaseWeapon[0]);
 

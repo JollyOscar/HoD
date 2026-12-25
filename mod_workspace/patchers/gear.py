@@ -212,6 +212,36 @@ LATE_WEAPONS: List[dict] = [
         "atk": 84, "atk2": 84, "stats": {"str": 6},  # swings faster than Claimh Solais +2: a little below it per second
         "origin_tag": 404, "drops": [("stage00_05_set_hard", "boss", 34)],
     },
+    {
+        "id": 244, "base_id": 18, "min_tier": 1, "name": "Kaladbolg +1",
+        "desc": "Demonic sword the faeries were\nasked to temper once more.",
+        "atk": 58, "atk2": 58, "stats": {"str": 5},
+        "origin_tag": 410, "drops": [("stage00_10_set_hard", "green", 15)],
+    },
+    {
+        "id": 245, "base_id": 127, "min_tier": 1, "name": "Brionac +1",
+        "desc": "Five prongs, five wounds. Now\nthe demon inside is awake.",
+        "atk": 52, "atk2": 52, "stats": {"str": 4},
+        "origin_tag": 403, "drops": [("stage00_02_set_hard", "purple", 15)],
+    },
+    {
+        "id": 246, "base_id": 8, "min_tier": 1, "name": "Osafune +1",
+        "desc": "Nagamitsu's long sword, folded\nand polished again.",
+        "atk": 48, "atk2": 48, "stats": {"str": 4},
+        "origin_tag": 404, "drops": [("stage00_05_set_hard", "purple", 15)],
+    },
+    {
+        "id": 247, "base_id": 106, "min_tier": 1, "name": "Shotel +1",
+        "desc": "Its deeper curve reaches around\nevery guard.",
+        "atk": 52, "atk2": 52, "stats": {"str": 4},
+        "origin_tag": 408, "drops": [("stage00_03_set_hard", "green", 15)],
+    },
+    {
+        "id": 248, "base_id": 62, "min_tier": 1, "name": "Moon Rod +1",
+        "desc": "Scepter that has soaked up the\nlight of a full moon.",
+        "atk": 52, "atk2": 52, "stats": {"str": 3, "int": 5},
+        "origin_tag": 407, "drops": [("stage00_04_set_hard", "purple", 15)],
+    },
 ]
 ALL_WEAPONS: List[dict] = CUSTOM_WEAPONS + LATE_WEAPONS
 
@@ -522,6 +552,118 @@ LATE_GUARDS: List[dict] = [
         "stats": {"int": 11, "mnd": 9, "hp": 35, "mp": 40, "def": 12},
         "origin_tag": 406, "drops": [("stage00_08_set_hard", "purple", 15)],
     },
+    # --- Samurai set, the rest of Simon's set and 3 / 4-star favourites: Legend ---
+    {
+        "id": 307, "base_id": 177, "min_tier": 2, "name": "Samurai Plate +1",
+        "desc": "Armor of a warlord who never\ntook a step back.",
+        "stats": {"str": 11, "int": 6, "con": 9, "mnd": 6, "hp": 60, "def": 37},
+        "origin_tag": 404, "drops": [("stage00_05_set_hard", "boss", 34)],
+    },
+    {
+        "id": 308, "base_id": 43, "min_tier": 2, "name": "Samurai Helmet +1",
+        "desc": "Crested helmet of a warlord,\nscarred but unbroken.",
+        "stats": {"str": 10, "con": 8, "hp": 30, "def": 17},
+        "origin_tag": 406, "drops": [("stage00_08_set_hard", "green", 15)],
+    },
+    {
+        "id": 309, "base_id": 5, "min_tier": 2, "name": "Samurai Leggings +1",
+        "desc": "Leggings of a warlord who\nmarched through a hundred wars.",
+        "stats": {"str": 8, "con": 5, "hp": 30, "def": 15},
+        "origin_tag": 407, "drops": [("stage00_04_set_hard", "green", 15)],
+    },
+    {
+        "id": 310, "base_id": 132, "min_tier": 2, "name": "Staurolite +1",
+        "desc": "Cross-shaped crystal that greatly\nstrengthens the Cross.",
+        "stats": {"str": 5, "int": 8, "mnd": 4, "def": 5},
+        "effect_val": 20, "chest_pool": 201,  # only two of the four green chests in Ch10 have the Staurolite
+        "origin_tag": 401, "drops": [("stage00_00_set_hard", "purple", 15), ("stage00_10_set_hard", "green", 15)],
+    },
+    {
+        "id": 311, "base_id": 136, "min_tier": 2, "name": "Demon's Mail +1",
+        "desc": "Mail whose dark powers no\nlonger sleep.",
+        "stats": {"str": 14, "con": 10, "hp": 35, "def": 40},
+        "origin_tag": 409, "drops": [("stage00_09_set_hard", "purple", 15)],
+    },
+    # --- Hard+ ---
+    {
+        "id": 312, "base_id": 70, "min_tier": 1, "name": "Simon's Bandanna +1",
+        "desc": "Bandanna of the Belmonts, tied\nfor another long night.",
+        "stats": {"str": 9, "int": 3, "con": 4, "mnd": 6, "hp": 25, "def": 16},
+        "origin_tag": 408, "drops": [("stage00_03_set_hard", "purple", 15)],
+    },
+    {
+        "id": 313, "base_id": 27, "min_tier": 1, "name": "Simon's Sandals +1",
+        "desc": "Sandals of the Belmonts, resoled\nfor one more castle.",
+        "stats": {"str": 7, "int": 3, "con": 3, "mnd": 5, "hp": 20, "def": 14},
+        "origin_tag": 409, "drops": [("stage00_09_set_hard", "purple", 15)],
+    },
+    {
+        "id": 314, "base_id": 222, "min_tier": 1, "name": "Elven Cape +1",
+        "desc": "Cape rewoven by elves. Its magic\nprotection is twice as strong.",
+        "stats": {"int": 5, "con": 3, "mnd": 12, "hp": 20, "mp": 20, "def": 10},
+        "res_scale": 2,
+        "origin_tag": 406, "drops": [("stage00_08_set_hard", "green", 15)],
+    },
+    {
+        "id": 315, "base_id": 206, "min_tier": 1, "name": "Crimson Mail +1",
+        "desc": "Translucent red armor that\nhardens with every battle.",
+        "stats": {"str": 14, "int": 4, "con": 5, "mnd": 5, "hp": 35, "mp": 20, "def": 31},
+        "origin_tag": 404, "drops": [("stage00_05_set_hard", "purple", 15)],
+    },
+    {
+        "id": 316, "base_id": 73, "min_tier": 1, "name": "Crimson Mask +1",
+        "desc": "Translucent crimson mask that\nsharpens the wearer's strikes.",
+        "stats": {"str": 9, "int": 3, "mnd": 4, "hp": 18, "mp": 18, "def": 14},
+        "origin_tag": 403, "drops": [("stage00_02_set_hard", "purple", 15)],
+    },
+    {
+        "id": 317, "base_id": 31, "min_tier": 1, "name": "Crimson Greaves +1",
+        "desc": "Deep red greaves made for\na merciless advance.",
+        "stats": {"str": 9, "int": 3, "mnd": 3, "hp": 12, "mp": 12, "def": 13},
+        "origin_tag": 404, "drops": [("stage00_05_set_hard", "green", 15)],
+    },
+    {
+        "id": 318, "base_id": 172, "min_tier": 1, "name": "Lorica +1",
+        "desc": "Muscled armor of a general who\nfought in the front line.",
+        "stats": {"str": 10, "con": 6, "mnd": 10, "hp": 40, "def": 35},
+        "origin_tag": 409, "drops": [("stage00_09_set_hard", "green", 15)],
+    },
+    {
+        "id": 319, "base_id": 37, "min_tier": 1, "name": "Attica Helmet +1",
+        "desc": "Its feathered crest has been\ndyed for victory.",
+        "stats": {"str": 8, "con": 4, "hp": 25, "def": 15},
+        "origin_tag": 411, "drops": [("stage00_11_set_hard", "green", 15)],
+    },
+    {
+        "id": 320, "base_id": 184, "min_tier": 1, "name": "Lilith Corset +1",
+        "desc": "The enchanting demon's favorite.\nSpells come easily in it.",
+        "stats": {"int": 15, "mnd": 6, "lck": 6, "hp": 10, "mp": 35, "def": 27},
+        "origin_tag": 402, "drops": [("stage00_01_set_hard", "purple", 15)],
+    },
+    {
+        "id": 321, "base_id": 2, "min_tier": 1, "name": "Diamond Shoes +1",
+        "desc": "Shoes cut from flawless diamond.\nNothing scratches them.",
+        "stats": {"int": 4, "con": 8, "hp": 35, "def": 17},
+        "origin_tag": 405, "drops": [("stage00_07_set_hard", "green", 15)],
+    },
+    {
+        "id": 322, "base_id": 225, "min_tier": 1, "name": "Holy Mantle +1",
+        "desc": "Cape of a saint, blessed against\nall that hunts at night.",
+        "stats": {"con": 8, "mnd": 8, "hp": 35, "mp": 15, "def": 11},
+        "origin_tag": 405, "drops": [("stage00_07_set_hard", "green", 15)],
+    },
+    {
+        "id": 323, "base_id": 40, "min_tier": 1, "name": "Midnight Tiara +1",
+        "desc": "Black tiara whose jewels hold\nthe calm of midnight.",
+        "stats": {"int": 11, "mnd": 18, "hp": 25, "mp": 25, "def": 15},
+        "origin_tag": 408, "drops": [("stage00_03_set_hard", "green", 15)],
+    },
+    {
+        "id": 324, "base_id": 118, "min_tier": 1, "name": "Tough Ring +1",
+        "desc": "Ring of a fighter who shrugs off\neven the heaviest blows.",
+        "effect_val": -40, "stats": {"con": 10, "hp": 30, "def": 6},  # effect 23: shorter stun after a hit (tough_ring.cpp; the game's own +30 makes it longer)
+        "origin_tag": 401, "drops": [("stage00_00_set_hard", "boss", 34)],
+    },
 ]
 # Every stat these leave out is zero, also where the vanilla piece has one.
 for _g in LATE_GUARDS:
@@ -607,6 +749,10 @@ def _build_guard_record(base_rec: bytes, spec: dict, tx_idx: int) -> bytes:
     # Optional resistance overrides (i16[10..20] -> byte 20..42)
     for idx_u16, val in spec.get("res", {}).items():
         struct.pack_into(">h", rec, int(idx_u16) * 2, int(val))
+    # Or every resistance of the base item times "res_scale"
+    for off in range(20, 42, 2):
+        if "res_scale" in spec:
+            struct.pack_into(">h", rec, off, struct.unpack_from(">h", rec, off)[0] * spec["res_scale"])
     # Stat overrides i16[23..30]: str, int, con, mnd, lck, hp, mp, def
     stat_offsets = {"str": 46, "int": 48, "con": 50, "mnd": 52, "lck": 54, "hp": 56, "mp": 58, "def": 60}
     for k, val in spec.get("stats", {}).items():

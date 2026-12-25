@@ -236,6 +236,9 @@ PowerShell session. First full build (extract, codegen, compile; 10-30 min, ~10 
 - `miser_ring.cpp` + `miser_ring_core.h` — the Miser Ring +1 (guard 250) gains attack up to 20 million gold (+20), the plain ring keeps the
   game's 10 million (+10; +1 attack per million). Hooks `sub_8245DF78` (marks each +1 in the effect total; with two rings each keeps its own cap) and `sub_8245F188` (the bonus).
   Offline test `tools/tests/miser_ring_core_test.cpp`; bot scenario `miser_ring`.
+- `tough_ring.cpp` + `tough_ring_core.h` — the Tough Ring +1 (guard 324, effect 23 value -40) shortens the stun after a hit: 0.2 s x (1 + total / 100), so the game's own +30 ring makes it longer.
+  The game leaves out effect values of 0 or less (only 20, 21, 22, 27 and 30 count below 0); hook on `sub_8245E2B0` adds them for effect 23, down to -80 in total (at -100 the stun never ends).
+  Offline test `tools/tests/tough_ring_core_test.cpp`.
 - `sorin_gear.cpp` + `sorin_gear_core.h` — Sorin Valcrest (character 12): which items he can use (hook on `sub_823C98B0`, the
   game's only character-mask check) and the per-sword quickdraw traits. His swords (weapons 165..194; the +1 / +2 of the five legendary blades reuse their pictures), armour (guards 282..292),
   name/bio, stats and drops are in `patchers/sorin_gear.py`, on with `mod_config.json` → `sorin.enabled` (`HOD_SORIN=0` or `1` overrides it for a
@@ -256,8 +259,8 @@ PowerShell session. First full build (extract, codegen, compile; 10-30 min, ~10 
   (free if vanilla Hard has that item nowhere). `verify_mod` checks it (`misplaced_five_stars` in `tools/chest_model.py`). Lists: `drops.py` extras, `"drops"` in `gear.py`.
 - `patchers/late_gear.py` (tables and text) — weapons after the ids kept for Sorin (165..239), from 240 (`YAMATO_ID` = `src/yamato_id.h`; attack packets hold the id in one byte, so 255 is the last; the Yamato: Muramasa +2 x1.1, Soma/Alucard only;
   specs in `gear.py` `LATE_WEAPONS`). Ids Sorin doesn't use are blank records so ids never move. It reads and writes no picture files.
-  241..243 (Golden Axe, Kris Naga, Longinus +1) keep the pictures of their base weapon and attack as it (`kLateBaseWeapon`). Armour after Sorin's 282..292: `LATE_GUARDS`, 293..306, all +1
-  of 3 and 4-star pieces. `"chest_pool"` in a spec limits its drops to the chests that have the base item. New gear goes at the end of these two lists.
+  241..248 (Golden Axe to Moon Rod +1) keep the pictures of their base weapon and attack as it (`kLateBaseWeapon`). Armour after Sorin's 282..292: `LATE_GUARDS`, 293..324, all +1
+  of 3 and 4-star pieces; `"res_scale"` multiplies the base item's resistances. `"chest_pool"` in a spec limits its drops to the chests that have the base item. New gear goes at the end of these two lists.
 - `yamato_look_core.h` — the Yamato's pictures, made by `asset_patch.cpp` from the player's own files as the game reads them. Its record has a graphic byte of its own (0xC0): opens of
   `opd/weapon/wp/?_wpc0.*` / `ar/?_arswc0.*`, which don't exist, go to the Muramasa's files and are recoloured in the buffer. The game keeps files by the name it asked for,
   so a real Muramasa in the same room stays red. Menu icon: a 16x16 drawing in cell 140 of the icon sheet (number at byte 44 of the weapon record). Wave and blade colours: rows 200/201 of `c_com00.col`.
