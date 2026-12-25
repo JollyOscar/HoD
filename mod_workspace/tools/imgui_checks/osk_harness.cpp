@@ -35,8 +35,8 @@ namespace {
 struct Harness {
   harmony::OnScreenKeyboardDialog osk{nullptr};
   char buf[32] = {};
+  int buf_size = sizeof(buf);  // what InputText is told (smaller: a box that fills up)
   bool submitted = false;
-  bool cancelled_menu = false;  // B reached the menu (Dear ImGui's nav cancel)
   int frames = 0;
   bool draw_osk = true;
   bool focus_first = true;  // false: the player selects the box with the D-pad and A
@@ -65,11 +65,9 @@ struct Harness {
     ImGui::SetNextWindowSize(ImVec2(400, 200));
     ImGui::Begin("F6 menu");
     if (frames == 0 && focus_first) ImGui::SetKeyboardFocusHere();  // the SDK's name box focuses its field like this
-    if (ImGui::InputText("##name", buf, sizeof(buf), ImGuiInputTextFlags_EnterReturnsTrue)) submitted = true;
+    if (ImGui::InputText("##name", buf, static_cast<size_t>(buf_size), ImGuiInputTextFlags_EnterReturnsTrue)) submitted = true;
     ImGui::Button("OK");
     ImGui::End();
-    ImGuiContext& g = *GImGui;
-    (void)g;
     ImGui::Render();
     ++frames;
   }
@@ -154,6 +152,39 @@ int main() {
     CHECK(h.submitted);
     CHECK(!h.Active());
     CHECK(std::string(h.buf) == "Ale ");
+  }
+
+  // 1b) What the real box does with the keys: X on a two-byte character ("\xC3\xA9", e acute)
+  //     deletes all of it, and a full box (3 characters + terminator) takes no more and stays
+  //     terminated inside its size.
+  {
+    NewContext();
+    Harness h;
+    std::strcpy(h.buf, "Jos\xC3\xA9");
+    h.Frame(0);
+    h.Frame(0);
+    h.Tap(core::kA);
+    CHECK(harmony::OskKeyboardForTest().open());
+    h.Tap(core::kX);
+    CHECK(std::string(h.buf) == "Jos");
+    h.Tap(core::kX);
+    CHECK(std::string(h.buf) == "Jo");
+  }
+  {
+    NewContext();
+    Harness h;
+    h.buf_size = 4;
+    std::strcpy(h.buf, "abc");
+    h.Frame(0);
+    h.Frame(0);
+    h.Tap(core::kA);
+    const core::Keyboard& kb = harmony::OskKeyboardForTest();
+    Type(h, kb, '1');
+    h.Tap(core::kY);
+    CHECK(std::string(h.buf) == "abc" && h.buf[3] == 0 && h.buf[4] == 0);
+    h.Tap(core::kX);
+    Type(h, kb, '1');
+    CHECK(std::string(h.buf) == "ab1");
   }
 
   // 2) B closes the keyboard and keeps the text (Dear ImGui's B alone would revert it).
