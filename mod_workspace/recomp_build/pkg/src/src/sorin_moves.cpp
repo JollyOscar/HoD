@@ -1808,8 +1808,9 @@ void harmony::sorin_counter::Init(const std::filesystem::path& user_data_root) {
   try {
     const auto tbl = toml::parse(in, std::string_view("mod_sorin_counter.toml"));
     g_counter_on = tbl["enabled"].value_or(false);
-    const double w = tbl["test_window"].value_or(static_cast<double>(harmony::sorin::counter::kTune.window));
-    g_counter_window = static_cast<float>(std::clamp(std::isfinite(w) ? w : 0.3, 0.05, 5.0));
+    const double proposal = harmony::sorin::counter::kTune.window;
+    const double w = tbl["test_window"].value_or(proposal);
+    g_counter_window = static_cast<float>(std::clamp(std::isfinite(w) ? w : proposal, 0.05, 5.0));
   } catch (const toml::parse_error& err) {
     REXLOG_WARN("[sorin] mod_sorin_counter.toml can't be read, the counter draw test stays off: {}", err.what());
     g_counter_on = false;
