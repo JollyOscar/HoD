@@ -2758,6 +2758,45 @@ def mvp_card_steps(i: int, role: str, args: argparse.Namespace) -> list[dict]:
     return steps
 
 
+def meter_alone_steps(i: int, role: str, args: argparse.Namespace) -> list[dict]:
+    """One player with nobody else, connected to the online server all along: Ch1's boss in single player."""
+    return BOOT + [
+        {"do": "wait_for", "state": "online", "timeout_ms": 30000},
+        {"do": "press_until", "button": "A", "state": "solo_prep", "every_ms": 2500, "timeout_ms": 60000},
+        {"do": "wait", "ms": 2500},
+        {"do": "launch", "chapter": 1, "hard": False},
+        {"do": "wait_for", "state": "chapter", "n": 1, "timeout_ms": 120000},
+        {"do": "wait_for", "state": "player", "timeout_ms": 60000},
+        {"do": "track_enemy", "name": BOSS_CODE[1]},
+        {"do": "wait", "ms": 3000},
+        {"do": "warp_boss", "chapter": 1},
+        {"do": "wait", "ms": 4000},
+        {"do": "fight_boss", "timeout_ms": 60000},
+    ] + boss_attack_round(2) + [
+        {"do": "wait", "ms": 1500},
+        {"do": "state"},
+        {"do": "meter", "label": "end"}]
+
+
+def meter_alone_check(logs: dict[str, str], args: argparse.Namespace) -> list[tuple[bool, str]]:
+    results = []
+    for name, text in logs.items():
+        stage = STAGE_LINE.findall(text)
+        results.append((bool(stage) and stage[-1][2] == "solo", f"{name}: stage started {stage[-1:]}; want solo"))
+        results.append(("in_stage=true" in text and re.search(r"in_stage=true .*online=true", text) is not None,
+                        f"{name}: connected to the online server while in the stage"))
+        end = re.search(r"\[test\] meter end: .*? rows=(.*?) boss_seen=(\d+)", text)
+        mine = [r for r in METER_ROW.findall(end.group(1)) if r[1] == "*"] if end else []
+        if not mine:
+            results.append((False, f"{name}: no meter line"))
+            continue
+        dealt, hits, lost = int(mine[0][2]), int(mine[0][5]), int(end.group(2))
+        results.append((hits >= 2 and lost > 0, f"{name}: {hits} hits, the boss lost {lost} HP; want at least 2 hits"))
+        results.append((abs(dealt - lost) <= max(2, lost * 0.02),
+                        f"{name}: the meter counted {dealt} of the {lost} HP the boss lost; want all of it"))
+    return results
+
+
 METER_LINE = re.compile(r"\[test\] meter (mid|end): chapter=\d+ boss_down=(true|false) local_player=\S+ rows=(.*)")
 METER_ROW = re.compile(r"\[([^\]]*?)(\*?) boss=(\d+) total=(\d+) kills=(\d+) hits=(\d+)\]")
 
@@ -6164,6 +6203,11 @@ SCENARIOS = {
         2, results_card_steps, results_card_check, timeout_s=3600,
         mod_settings={"god_mode": False, "boss_chest_sync_mode": 1, "selected_tier": 0,
                       "free_play_unlock_all": True},
+        extras_settings={"boss_hp_bar": True, "mvp_card": True, "damage_share": True}),
+    "meter_alone": Scenario(
+        "meter_alone", "1 bot, solo while connected online: the damage meter counts all the HP Ch1's boss loses",
+        1, meter_alone_steps, meter_alone_check,
+        mod_settings={"god_mode": True, "selected_tier": 0, "free_play_unlock_all": True},
         extras_settings={"boss_hp_bar": True, "mvp_card": True, "damage_share": True}),
     "mvp_card": Scenario(
         "mvp_card", "2 bots fight Ch1's boss to the end; checks each bot's own damage count, the totals "
