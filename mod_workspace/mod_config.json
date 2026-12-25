@@ -1,6 +1,6 @@
 {
   "mod_name": "Castlevania: Harmony of Despair - Custom Expansion Mod",
-  "mod_version": "3.2.9",
+  "mod_version": "3.2.10",
   "changelog": [
     "NEW (v3.2.10): Achievements work. All 12 of the game's own are back, with their pictures, and there are 25 new ones: 37 in all, 550 points. See them under Achievements in the main menu or in F6. A pop-up with a sound shows each one you win (F6 > HUD to move it or turn it off). What your save already proves is counted the first time you start.",
     "CHANGE (v3.2.10): Boned now asks that the rest of your party are skeletons when the boss dies, with 2 or more players. It used to need a full party of 6.",
