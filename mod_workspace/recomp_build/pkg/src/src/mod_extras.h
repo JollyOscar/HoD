@@ -17,6 +17,10 @@
 #include <utility>
 #include <vector>
 
+namespace harmony::achievements {
+struct Rush;
+}
+
 struct PPCContext;
 
 namespace rex::ui {
@@ -101,6 +105,9 @@ class BossRushTab {
   void Draw();
 };
 
+// The colour palettes of every character: a tab of BuildsTab and of the main menu's Customization page.
+void DrawPaletteEditor();
+
 // Quick hotkey actions
 void WarpToBossHotkey();
 
@@ -115,6 +122,8 @@ struct RushBest {
   int endless_bosses = 0;
 };
 RushBest BestRun(int start_ch, int end_ch, int tier);
+harmony::achievements::Rush RushNow();  // the run this player is in, their own or the host's
+std::vector<uint32_t> PlusItems();      // global ids of every +1 and +2 weapon and armour
 // The game is loading `first_ch` on `tier`, as the player picked in its menus: a run begins with it.
 void BeginRushFromMenu(bool endless, int first_ch, int start_ch, int end_ch, int tier);
 

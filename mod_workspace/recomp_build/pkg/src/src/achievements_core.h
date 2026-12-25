@@ -1,0 +1,373 @@
+// Achievements: the list, what each one needs, which aura it unlocks and the text of the saved file.
+// No game code in here (offline test: tools/tests/achievements_core_test.cpp).
+
+#pragma once
+
+#include <algorithm>
+#include <array>
+#include <bitset>
+#include <cstddef>
+#include <cstdint>
+#include <iterator>
+#include <string>
+#include <string_view>
+#include <vector>
+
+#include "card_aura_core.h"
+#include "skill_levels_core.h"
+
+namespace harmony::achievements {
+
+// The first twelve are the game's own, in the order of its ids 1 to 12.
+enum class Id : uint8_t {
+  kLifeguard, kSlickKick, kBoneColdJustice, kGrimSynergy, kPoeticJustice, kVampireHunter, kGrasshopper, kBoned, kPackRat,
+  kDeepPockets, kSlaughtervania, kHunterLegend,
+  kFirstCard, kPlusOne, kBeyondHard, kBossRusher, kEndlessNight, kClippedWings, kColdSnap, kWeedKiller, kStaringContest,
+  kStormTheCastle, kDeathsDoor, kCherryBlossomRoad, kGoldCollector, kPastTheLimit, kUntouchableLegend, kHalfADeck, kSoulKeeper,
+  kToughBlood, kFullCast, kFullPower, kLivingLegend, kSleepless, kJudgment, kFullDeck, kLordOfTheCastle,
+  kCount
+};
+constexpr size_t kCount = static_cast<size_t>(Id::kCount), kGameCount = 12;
+using Set = std::bitset<kCount>;
+
+constexpr size_t Index(Id id) { return static_cast<size_t>(id); }
+constexpr bool IsGames(Id id) { return Index(id) < kGameCount; }
+constexpr int GameId(Id id) { return static_cast<int>(id) + 1; }  // as sub_82227480 and the picture files count
+
+// The little picture of one of the mod's own.
+enum class Symbol : uint8_t { kCard, kPlus, kTower, kSkull, kMoon, kWing, kClock, kSoul, kHeart, kPeople, kSword, kCrown };
+
+struct Info {
+  Id id;
+  const char* key;   // in the saved file: never change one
+  const char* name;  // of the game's own: used only when the player's game files don't tell
+  const char* goal;
+  int points;
+  int aura;          // card_aura::Id it unlocks, 0 = none
+  const char* unit;  // of the progress, null = done or not
+  Symbol symbol = Symbol::kSword;
+};
+
+using Aura = card_aura::Id;
+constexpr int A(Aura aura) { return static_cast<int>(aura); }
+
+constexpr Info kInfos[] = {
+    {Id::kLifeguard, "game_1", "Lifeguard", "Revive a fallen teammate", 10, 0, nullptr},
+    {Id::kSlickKick, "game_2", "Slick Kick", "Finish a boss with a slide", 10, 0, nullptr},
+    {Id::kBoneColdJustice, "game_3", "Bone Cold Justice", "Kill an enemy with a Skeleton's own bone", 10, 0, nullptr},
+    {Id::kGrimSynergy, "game_4", "Grim Synergy", "Finish a boss with a Dual Crush", 10, 0, nullptr},
+    {Id::kPoeticJustice, "game_5", "Poetic Justice", "Defeat a teammate the enemy has charmed", 15, 0, nullptr},
+    {Id::kVampireHunter, "game_6", "Vampire Hunter", "Beat Dracula on Normal", 15, A(Aura::kBats), nullptr},
+    {Id::kGrasshopper, "game_7", "Grasshopper", "30 jump kicks without touching the ground", 20, 0, nullptr},
+    {Id::kBoned, "game_8", "Boned", "Beat a boss while the rest of your party are skeletons", 20, A(Aura::kChains), nullptr},
+    {Id::kPackRat, "game_9", "Pack Rat", "Collect 300 different item types", 20, 0, "item types"},
+    {Id::kDeepPockets, "game_10", "Wicked Deep Pockets", "Hold 1,000,000 gold", 20, 0, "gold"},
+    {Id::kSlaughtervania, "game_11", "Slaughtervania", "10,000 kills, all characters together", 20, A(Aura::kSkulls), "kills"},
+    {Id::kHunterLegend, "game_12", "Hunter Legend", "Beat Dracula on Hard", 30, A(Aura::kMoon), nullptr},
+
+    {Id::kFirstCard, "first_card", "First Card", "Get any enemy card", 5, 0, nullptr, Symbol::kCard},
+    {Id::kPlusOne, "plus_one", "Plus One", "Get any +1 or +2 item", 5, A(Aura::kOutline), nullptr, Symbol::kPlus},
+    {Id::kBeyondHard, "beyond_hard", "Beyond Hard", "Clear Chapter 6 on Hard+", 10, 0, nullptr, Symbol::kTower},
+    {Id::kBossRusher, "boss_rusher", "Boss Rusher", "Finish a Boss Rush through all 11 chapters", 10, A(Aura::kClock), nullptr,
+     Symbol::kSkull},
+    {Id::kEndlessNight, "endless_night", "Endless Night", "Beat 10 bosses in one Endless run", 10, A(Aura::kCandles), "bosses",
+     Symbol::kMoon},
+    {Id::kClippedWings, "clipped_wings", "Clipped Wings", "Defeat 100 Harpies", 10, A(Aura::kRavens), "Harpies", Symbol::kWing},
+    {Id::kColdSnap, "cold_snap", "Cold Snap", "Defeat 40 Frozen Shades", 10, A(Aura::kFrost), "Frozen Shades", Symbol::kSkull},
+    {Id::kWeedKiller, "weed_killer", "Weed Killer", "Defeat 40 Man-eating Plants", 10, A(Aura::kRoses), "Man-eating Plants",
+     Symbol::kSkull},
+    {Id::kStaringContest, "staring_contest", "Staring Contest", "Defeat 50 Peeping Eyes", 10, A(Aura::kEyes), "Peeping Eyes",
+     Symbol::kSkull},
+    {Id::kStormTheCastle, "storm_the_castle", "Storm the Castle", "Clear a chapter in under 5 minutes, without a boss warp", 10,
+     A(Aura::kStorm), nullptr, Symbol::kClock},
+    {Id::kDeathsDoor, "deaths_door", "Death's Door", "Beat Death on Hard or higher", 10, A(Aura::kHands), nullptr, Symbol::kSkull},
+    {Id::kCherryBlossomRoad, "cherry_blossom_road", "Cherry Blossom Road", "Clear Chapter 11", 10, A(Aura::kSakura), nullptr,
+     Symbol::kTower},
+    {Id::kGoldCollector, "gold_collector", "Gold Collector", "Get every gold boss card", 15, A(Aura::kSun), "gold cards",
+     Symbol::kCard},
+    {Id::kPastTheLimit, "past_the_limit", "Past the Limit", "Get a subweapon, spell or soul to level 15", 15, 0, "levels",
+     Symbol::kPlus},
+    {Id::kUntouchableLegend, "untouchable_legend", "Untouchable Legend", "Clear a chapter on Legend without dying", 15,
+     A(Aura::kSparks), nullptr, Symbol::kHeart},
+    {Id::kHalfADeck, "half_a_deck", "Half a Deck", "Get 46 of the 92 enemy cards", 15, A(Aura::kCards), "cards", Symbol::kCard},
+    {Id::kSoulKeeper, "soul_keeper", "Soul Keeper", "Collect 25 different souls with Soma", 15, A(Aura::kWisps), "souls",
+     Symbol::kSoul},
+    {Id::kToughBlood, "tough_blood", "Tough Blood", "Clear a chapter on Hard or higher without healing items", 15,
+     A(Aura::kRibbon), nullptr, Symbol::kHeart},
+    {Id::kFullCast, "full_cast", "Full Cast", "Clear chapters with 6 different characters", 15, A(Aura::kMusic), "characters",
+     Symbol::kPeople},
+    {Id::kFullPower, "full_power", "Full Power",
+     "Get all spells or subweapons of one character to level 9 (not Soma, Yoko, Maria, Getsu Fuma or Sorin)", 15,
+     A(Aura::kEnergy), "skills", Symbol::kPlus},
+    {Id::kLivingLegend, "living_legend", "Living Legend", "Clear Chapter 6 on Legend", 20, A(Aura::kRunes), nullptr,
+     Symbol::kTower},
+    {Id::kSleepless, "sleepless", "Sleepless", "Beat 20 bosses in one Endless run", 20, A(Aura::kStars), "bosses", Symbol::kMoon},
+    {Id::kJudgment, "judgment", "Judgment", "Get the Yamato", 20, 0, nullptr, Symbol::kSword},
+    {Id::kFullDeck, "full_deck", "Full Deck", "Get all 92 enemy cards", 30, 0, "cards", Symbol::kCard},
+    {Id::kLordOfTheCastle, "lord_of_the_castle", "Lord of the Castle", "Clear all 11 chapters on Legend", 30, A(Aura::kGlass),
+     "chapters", Symbol::kCrown},
+};
+static_assert(std::size(kInfos) == kCount);
+
+constexpr const Info& Of(Id id) { return kInfos[Index(id)]; }
+
+// The achievement that unlocks an aura, null = none does.
+constexpr const Info* ForAura(int aura) {
+  for (const Info& info : kInfos) {
+    if (aura != 0 && info.aura == aura) return &info;
+  }
+  return nullptr;
+}
+
+// ---- What is known about the player ------------------------------------------------
+
+constexpr int kChapters = 11;
+constexpr uint32_t kAllChapters = (1u << kChapters) - 1u;
+constexpr uint32_t Bit(int chapter) { return 1u << (chapter - 1); }
+
+// The mod's own record. Kept apart from its older files because those also count what was done in God Mode.
+struct Record {
+  std::array<uint32_t, 4> cleared{};  // Normal, Hard, Hard+, Legend: a bit per chapter
+  uint32_t cast = 0;                  // bit id - 1 of every character that cleared a chapter
+  int endless_bosses = 0;             // most in one run
+  bool boss_rush = false;             // a run through all chapters
+  bool operator==(const Record&) const = default;
+};
+
+struct Facts {
+  Record record;
+  // From the game's save
+  uint32_t kills = 0, gold = 0, item_types = 0;
+  uint32_t harpies = 0, frozen_shades = 0, plants = 0, eyes = 0;
+  int souls = 0;
+  int top_skill = 0;                   // highest level of a skill that can go past 9
+  int skills_done = 0, skills_all = 0; // of the character with the largest part of their skills at level 9 ..
+  uint32_t skills_of = 0;              // .. and who that is
+  bool plus_item = false, yamato = false;
+  int cards = 0, all_cards = 0, gold_cards = 0, all_gold_cards = 0;
+};
+
+struct Progress {
+  uint32_t now = 0, goal = 1;
+  constexpr bool Done() const { return goal > 0 && now >= goal; }
+};
+
+inline int CountBits(uint32_t v) { return static_cast<int>(std::bitset<32>(v).count()); }
+
+// How far one is, by what is recorded. goal 0 = only the moment itself can tell.
+inline Progress ProgressOf(Id id, const Facts& f) {
+  const Record& r = f.record;
+  const auto n = [](int v) { return static_cast<uint32_t>(std::max(0, v)); };
+  const auto done = [](bool v) { return Progress{v ? 1u : 0u, 1u}; };
+  const uint32_t hard_up = r.cleared[1] | r.cleared[2] | r.cleared[3];
+  switch (id) {
+    case Id::kVampireHunter: return done(r.cleared[0] & Bit(6));
+    case Id::kHunterLegend: return done(hard_up & Bit(6));
+    case Id::kPackRat: return {f.item_types, 300};
+    case Id::kDeepPockets: return {f.gold, 1000000};
+    case Id::kSlaughtervania: return {f.kills, 10000};
+    case Id::kFirstCard: return {n(f.cards), 1};
+    case Id::kPlusOne: return done(f.plus_item);
+    case Id::kBeyondHard: return done(r.cleared[2] & Bit(6));
+    case Id::kBossRusher: return done(r.boss_rush);
+    case Id::kEndlessNight: return {n(r.endless_bosses), 10};
+    case Id::kClippedWings: return {f.harpies, 100};
+    case Id::kColdSnap: return {f.frozen_shades, 40};
+    case Id::kWeedKiller: return {f.plants, 40};
+    case Id::kStaringContest: return {f.eyes, 50};
+    case Id::kDeathsDoor: return done(hard_up & Bit(5));
+    case Id::kCherryBlossomRoad: return done((r.cleared[0] | hard_up) & Bit(11));
+    case Id::kGoldCollector: return {n(f.gold_cards), n(f.all_gold_cards)};
+    case Id::kPastTheLimit: return {n(f.top_skill), 15};
+    case Id::kHalfADeck: return {n(f.cards), 46};
+    case Id::kSoulKeeper: return {n(f.souls), 25};
+    case Id::kFullCast: return {n(CountBits(r.cast)), 6};
+    case Id::kFullPower: return {n(f.skills_done), n(f.skills_all)};
+    case Id::kLivingLegend: return done(r.cleared[3] & Bit(6));
+    case Id::kSleepless: return {n(r.endless_bosses), 20};
+    case Id::kJudgment: return done(f.yamato);
+    case Id::kFullDeck: return {n(f.cards), n(f.all_cards)};
+    case Id::kLordOfTheCastle: return {n(CountBits(r.cleared[3] & kAllChapters)), kChapters};
+    default: return {0, 0};
+  }
+}
+
+inline Set Reached(const Facts& facts) {
+  Set out;
+  for (const Info& info : kInfos) out[Index(info.id)] = ProgressOf(info.id, facts).Done();
+  return out;
+}
+
+// ---- A cleared chapter ----------------------------------------------------------------
+
+struct Clear {
+  int chapter = 0;    // 1..11
+  int tier = 0;       // 0 Normal .. 3 Legend
+  int character = 0;  // 1..12, 0 = not known
+  int deaths = 0, heals = 0;
+  uint32_t ms = 0;    // from the start of the stage to its end, 0 = not known
+  bool warped = false, god = false;
+};
+constexpr uint32_t kStormMs = 5 * 60 * 1000;
+
+// Adds a clear to the record and returns what the clear itself has earned.
+inline Set OnClear(const Clear& c, Record* record) {
+  Set out;
+  if (c.god || c.chapter < 1 || c.chapter > kChapters || c.tier < 0 || c.tier > 3) return out;
+  record->cleared[static_cast<size_t>(c.tier)] |= Bit(c.chapter);
+  if (c.character >= 1 && c.character <= 31) record->cast |= 1u << (c.character - 1);
+  out[Index(Id::kStormTheCastle)] = c.ms > 0 && c.ms < kStormMs && !c.warped;
+  out[Index(Id::kUntouchableLegend)] = c.tier == 3 && c.deaths == 0;
+  out[Index(Id::kToughBlood)] = c.tier >= 1 && c.heals == 0;
+  return out;
+}
+
+// The Boss Rush or Endless run a stage belongs to.
+struct Rush {
+  bool active = false, endless = false;
+  int first = 1, last = 11, wave = 0;
+};
+
+// This player's own part of a run, counted by the stages they cleared: a guest who joins late starts at zero.
+class Run {
+ public:
+  // A stage is over. `god` = God Mode was on in it.
+  void OnStageEnd(const Rush& rush, int chapter, bool cleared, bool ended_by_mod, bool god, Record* record) {
+    if (!rush.active) {
+      *this = {};
+      return;
+    }
+    const bool begins = rush.endless ? rush.wave <= 1 : chapter == rush.first;
+    if (rush.endless != endless_ || begins) *this = {};
+    endless_ = rush.endless;
+    god_ = god_ || god;
+    if (!cleared) {
+      if (rush.endless && !ended_by_mod) *this = {};  // that ends an Endless run
+      return;
+    }
+    if (chapter < 1 || chapter > kChapters) return;
+    ++bosses_;
+    chapters_ |= Bit(chapter);
+    if (god_) return;
+    if (rush.endless) record->endless_bosses = std::max(record->endless_bosses, bosses_);
+    else if (rush.first == 1 && rush.last == kChapters && chapters_ == kAllChapters) record->boss_rush = true;
+  }
+
+ private:
+  bool endless_ = false, god_ = false;
+  int bosses_ = 0;
+  uint32_t chapters_ = 0;
+};
+
+// ---- Full Power ---------------------------------------------------------------------------
+
+struct SkillList {
+  uint32_t character = 0, category = 0;
+  uint32_t ids = 0;  // a bit per id in the category
+};
+constexpr uint32_t kWhipSkills = 0x1F00Fu;  // Knife, Axe, Holy Water, Cross, Javelin and the four R. ones
+constexpr SkillList kFullPower[] = {
+    {2, skill_levels::kDarkMagic, 0x1Fu},                 // Alucard
+    {3, skill_levels::kSubweapon, 0x1FFFFu},              // Jonathan
+    {4, skill_levels::kSubweapon, kWhipSkills | 0x30u},   // Julius: also Ricochet Rock and Bible
+    {5, skill_levels::kSubweapon, kWhipSkills | 0x30u},   // Richter: the same
+    {6, skill_levels::kGlyph, 0xEFu},                     // Shanoa, without Magnes, which gains no level
+    {7, skill_levels::kSpell, 0x3FFFFFFu},                // Charlotte
+    {10, skill_levels::kSubweapon, kWhipSkills | 0x20u},  // Simon: also Bible
+};
+
+// Level of a skill that levels by use. The game's own steps (table 0x821D4878 + 72), then the mod's.
+constexpr int LevelOfXp(uint32_t xp) {
+  constexpr uint32_t kSteps[] = {16, 64, 256, 1024, 4096, 16384, 32768, skill_levels::kGameMaxXp};
+  if (xp >= skill_levels::kGameMaxXp) return skill_levels::LevelOf(xp, skill_levels::kMax);
+  int level = xp ? 1 : 0;  // never used, or not owned
+  for (const uint32_t step : kSteps) level += xp >= step ? 1 : 0;
+  return level;
+}
+
+// ---- Old progress ---------------------------------------------------------------------------
+
+inline std::vector<std::string_view> Columns(std::string_view line) {
+  std::vector<std::string_view> out;
+  while (!line.empty() && (line.back() == '\r' || line.back() == '\n')) line.remove_suffix(1);
+  for (size_t at = 0;;) {
+    const size_t tab = line.find('\t', at);
+    out.push_back(line.substr(at, tab == std::string_view::npos ? tab : tab - at));
+    if (tab == std::string_view::npos) return out;
+    at = tab + 1;
+  }
+}
+
+// Every character that cleared a chapter, from the mod's stage log (run_stats.tsv; the local player is its first
+// player). `names[i]` = character i.
+inline uint32_t CastFromLog(std::string_view log, const char* const* names, int count) {
+  uint32_t cast = 0;
+  size_t chapter = SIZE_MAX, result = SIZE_MAX, who = SIZE_MAX;
+  while (!log.empty()) {
+    const size_t end = log.find('\n');
+    const auto cells = Columns(log.substr(0, end));
+    log.remove_prefix(end == std::string_view::npos ? log.size() : end + 1);
+    if (cells[0] == "date") {
+      const auto find = [&](std::string_view name) {
+        const auto it = std::find(cells.begin(), cells.end(), name);
+        return it == cells.end() ? SIZE_MAX : static_cast<size_t>(it - cells.begin());
+      };
+      chapter = find("chapter");
+      result = find("result");
+      who = find("p1_character");
+      continue;
+    }
+    if (std::max({chapter, result, who}) >= cells.size()) continue;
+    if (cells[result] != "clear" || cells[chapter] == "0" || cells[chapter].empty()) continue;
+    for (int i = 1; i < count; ++i) {
+      if (cells[who] == names[i]) cast |= 1u << (i - 1);
+    }
+  }
+  return cast;
+}
+
+// ---- The saved file -----------------------------------------------------------------------------
+
+struct Saved {
+  bool counted = false;  // the progress from before this version has been looked up
+  Record record;
+  std::array<std::string, kCount> dates{};  // "2026-12-24", empty = locked
+  bool Has(Id id) const { return !dates[Index(id)].empty(); }
+};
+
+inline std::string FileText(const Saved& s) {
+  std::string out = "# Achievements (display only, nothing goes to Xbox Live)\n";
+  out += std::string("counted_old_progress = ") + (s.counted ? "true" : "false") + "\n\n[progress]\ncleared = [";
+  for (size_t i = 0; i < s.record.cleared.size(); ++i) out += (i ? ", " : "") + std::to_string(s.record.cleared[i]);
+  out += "]\ncast = " + std::to_string(s.record.cast) + "\nendless_bosses = " + std::to_string(s.record.endless_bosses) +
+         "\nboss_rush = " + (s.record.boss_rush ? "true" : "false") + "\n\n[unlocked]\n";
+  for (const Info& info : kInfos) {
+    if (s.Has(info.id)) out += std::string(info.key) + " = \"" + s.dates[Index(info.id)] + "\"\n";
+  }
+  return out;
+}
+
+// ---- Words -----------------------------------------------------------------------------------------
+
+inline std::string Number(uint32_t v) {
+  std::string s = std::to_string(v);
+  for (int at = static_cast<int>(s.size()) - 3; at > 0; at -= 3) s.insert(static_cast<size_t>(at), ",");
+  return s;
+}
+
+// "61 of 92 cards", or nothing for one that is simply done or not.
+inline std::string ProgressText(const Info& info, const Progress& p) {
+  if (!info.unit || p.goal == 0) return {};
+  return Number(std::min(p.now, p.goal)) + " of " + Number(p.goal) + " " + info.unit;
+}
+
+// "24 Dec 2026" from "2026-12-24"; anything else stays as it is.
+inline std::string DateText(const std::string& date) {
+  constexpr const char* kMonths[] = {"Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"};
+  if (date.size() != 10 || date[4] != '-' || date[7] != '-') return date;
+  const int month = (date[5] - '0') * 10 + date[6] - '0';
+  if (month < 1 || month > 12) return date;
+  return (date[8] == '0' ? date.substr(9) : date.substr(8)) + " " + kMonths[month - 1] + " " + date.substr(0, 4);
+}
+
+}  // namespace harmony::achievements

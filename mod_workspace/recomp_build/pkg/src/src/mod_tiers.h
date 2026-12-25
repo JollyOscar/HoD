@@ -155,6 +155,7 @@ void SetInfiniteMana(bool enabled);
 bool GodMode();
 void SetGodMode(bool enabled);
 void TestChestGives(uint32_t gid);  // test bed: every chest this player opens gives this item, 0 = its own again
+bool GodModeSetting();         // the host's setting alone, without the test bed's
 void TestGodMode(bool on);  // test bed: this game's own player only, on top of the host's setting
 
 int ChestDupeMode();

@@ -48,6 +48,8 @@ NOTHING = "no game needed"
 RULES = [
     # ---- engine: one feature each
     Rule("boss_hud.*", ("boss_hp_bar --chapters 1",), note="other chapters only if the boss list changed"),
+    Rule("achievements.* png_core.h", ("achievements_coop",), look="F6 > Achievements and a pop-up (one screenshot each)"),
+    Rule("menu_pages.*", ("achievements",), look="both pages (scenario achievements stops at each)"),
     Rule("card_aura.*", ("aura",)),
     Rule("cards.*", ("aura_unlock",), note="needs a HRMOD_TEST_CARD_RATE=1 test build for the card win"),
     Rule("card_icons.* card_icon_art.h card_art.h", look="Monster Compendium (one screenshot)"),
@@ -131,6 +133,8 @@ WORDS = [
     (r"warp", "warp_spots --chapters 1"),
     (r"party_scal|party_boss", "party_scale"),
     (r"loot.?feed", "loot_feed"),
+    (r"achievements?::", "achievements_coop"),
+    (r"menu_pages::", "achievements"),
     (r"aura", "aura"),
     (r"Shielded|sorin_crush", "sorin_crush"),
 ]

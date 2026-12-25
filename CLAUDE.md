@@ -144,12 +144,19 @@ PowerShell session. First full build (extract, codegen, compile; 10-30 min, ~10 
   (local). Gold (boss) = +1 Luck, green (Ch10/11 mini boss) = +1.25% MP regen, both only for the player's own character. Pickup uses the game's
   item bubble; teammates see it through extras type 12 (display only). `card_icons.{h,cpp}` draws the cards in the Monster Compendium,
   `card_sound.{h,cpp}` plays the three jingles (`mod_assets/card_pickup_*.wav`, made by `tools/gen_card_pickup.py`). Offline test `tools/tests/cards_core_test.cpp`.
-- `card_aura.{h,cpp}` + `card_aura_core.h` — the reward for all 92 cards: 24 auras round the player (F6 > Character > Aura; choice and colours in
+- `card_aura.{h,cpp}` + `card_aura_core.h` — 24 auras round the player, each unlocked by its achievement, or all by the 92 cards (F6 > Character > Aura; choice and colours in
   `user_data/mod_aura.toml`, local). Drawn by the overlay in a stage only, never in the lobby or menus. `sub_824476B8` draws one player with all they
   hold; the sprites it hands to `sub_823D2648` give the exact picture and place of that frame, and their pixels (read from the loaded sheets) are
   left out of what belongs behind the character. Every client draws everyone's from extras type 13 (display only); "Show teammates' auras" is
   local. A new aura = a drawing function in `art`, an `Id` and a line in `kLooks`. The F6 preview uses the same code on the standing sprite.
   Offline test `tools/tests/card_aura_core_test.cpp`; bot action `aura`.
+- `achievements.{h,cpp}` + `achievements_core.h` — 37 achievements, 550 points: the game's 12 (caught in `sub_82227480`, where the game unlocks them; its names, texts and
+  pictures `x_rslt01..12.png` are read from the player's own files, `png_core.h`) and 25 of the mod's (list, rules, aura pairs: `kInfos`). Local only, not host-synced, nothing goes to Xbox
+  Live. Kept in `user_data/mod_achievements.toml` with a small record of cleared chapters, because the older files also count God Mode; old progress is counted once, on the first start.
+  Boned differs from the Xbox rule: the whole rest of the party (2+ players) must be skeletons. Every aura has one achievement that unlocks it (`UnlocksAura`); all 92 cards still unlock all.
+  Never call another module while holding its lock. Offline test `tools/tests/achievements_core_test.cpp`; bot scenarios `achievements` (menu pages), `achievements_coop`.
+- `menu_pages.{h,cpp}` — the mod's pages over the main menu: the Achievements row opens the list (hook on `sub_826564E8`, the Xbox call that shows nothing here), and the Storage Device
+  row (6) is "Customization": auras and color palettes, the same panels as in F6 (`card_aura::DrawPanel`, `extras::DrawPaletteEditor`). The game stands still under an open page.
 - `asset_patch.{h,cpp}` — changes to the game's own picture files, made in memory as the game reads them (file hooks in `mod_tiers.cpp`), so the build
   needs none of them and no game art is shipped. The bubble's card icons go into empty cells 253..255 of `gimmick/icon/icon00_weapon.dds`
   (`icon_sheet_core.h`, art in `card_icon_art.h`; a cell in use is left alone and the item's normal icon shows). A new icon = one more entry in `Icons()`.

@@ -26,6 +26,7 @@
 #include <rex/memory/utils.h>
 #include <rex/system/kernel_state.h>
 
+#include "achievements.h"
 #include "asset_patch.h"
 #include "card_art.h"
 #include "card_sound.h"
@@ -382,6 +383,22 @@ uint32_t PlayerInSlot(uint32_t slot) {
   return U32(entry) == handle ? U32(entry + 4u) : 0u;
 }
 
+// There is a party, and everybody in it but the local player is a skeleton.
+bool AmongSkeletons() {
+  const auto skeleton = [](uint32_t p) { return U32(p + 44u) != 0u && U32(p + 44u) == U32(p + 52u); };  // looks like one
+  int others = 0;
+  bool here = false;
+  for (uint32_t i = 0; i < kSlots; ++i) {
+    const uint32_t p = PlayerInSlot(i);
+    if (!IsGuestPtr(p)) continue;
+    const bool local = U32(p + kPlayerIsLocal) == 1u;
+    if (skeleton(p) == local) return false;
+    here = here || local;
+    others += local ? 0 : 1;
+  }
+  return here && others > 0;
+}
+
 void TellTeam(uint32_t game_player, const Card& card) {
   if (!harmony::netplay::online::Connected()) return;
   CardPickupPacket pkt{};
@@ -702,6 +719,8 @@ REX_HOOK_RAW(sub_82247990) {
   if (cards::g_in_dracula_death) id = cards::kDraculaId;
   else if (id == cards::kDraculaId) return;
   cards::OnKill(ctx, base, enemy, id);
+  const cards::Card* card = cards::Find(id);
+  if (card && card->kind == cards::Kind::kBoss && cards::AmongSkeletons()) harmony::achievements::OnBossDownAmongSkeletons();
 }
 
 REX_HOOK_RAW(sub_82285218) {

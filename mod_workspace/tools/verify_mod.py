@@ -756,7 +756,8 @@ def verify_card_jingles():
     """The three pickup jingles are installed. The card icons are drawn by the exe (src/asset_patch.cpp)."""
     for kind in ("blue", "green", "gold"):
         assert (GAME_BASE / "hrmod" / f"card_pickup_{kind}.wav").is_file(), f"no {kind} card jingle"
-    print("[OK] Enemy card pickup jingles")
+    assert (GAME_BASE / "hrmod" / "achievement.wav").is_file(), "no achievement sound"
+    print("[OK] Enemy card pickup jingles and the achievement sound")
 
 
 def verify_enemies():

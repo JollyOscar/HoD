@@ -1981,8 +1981,9 @@ void TestChestGives(uint32_t gid) { g_test_chest_gives.store(harmony::testbot::A
 
 void TestGodMode(bool on) { g_test_god.store(on, std::memory_order_relaxed); }
 
-bool EffectiveGodMode() {
-  if (g_test_god.load(std::memory_order_relaxed)) return true;
+bool EffectiveGodMode() { return g_test_god.load(std::memory_order_relaxed) || GodModeSetting(); }
+
+bool GodModeSetting() {
   std::lock_guard lock(S().mutex);
   return S().host_override.has_value() ? S().host_override->god_mode : S().god_mode;
 }

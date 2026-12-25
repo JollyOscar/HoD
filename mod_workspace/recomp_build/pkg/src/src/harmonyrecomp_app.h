@@ -60,6 +60,8 @@
 #include "notice.h"
 #include "ui_layout.h"
 #include "level_up.h"
+#include "achievements.h"
+#include "menu_pages.h"
 #include "card_sound.h"
 #include "weapon_sound.h"
 #include "update_check.h"
@@ -117,6 +119,7 @@ class HarmonyrecompApp : public rex::ReXApp {
     harmony::run_stats::Init(paths.user_data_root);
     harmony::ui_layout::Init(paths.user_data_root);
     harmony::level_up::Init(paths.user_data_root, paths.game_data_root);
+    harmony::achievements::Init(paths.user_data_root, paths.game_data_root);
     harmony::card_sound::Init(paths.user_data_root, paths.game_data_root);
     harmony::weapon_sound::Init(paths.user_data_root, paths.game_data_root);
     harmony::sorin_moves::Init(paths.user_data_root, paths.game_data_root);
@@ -167,6 +170,7 @@ class HarmonyrecompApp : public rex::ReXApp {
     if (auto* gpu = static_cast<rex::graphics::GraphicsSystem*>(runtime() ? runtime()->graphics_system() : nullptr)) {
       harmony::sorin_crush::InitUi(immediate_drawer(), gpu->presenter());
     }
+    harmony::achievements::InitUi(immediate_drawer());
     harmony::InstallGameFixes(runtime());
     harmony::InstallControllerRemap(runtime());
     harmony::mod_tiers::LogStatus();
@@ -221,6 +225,7 @@ class HarmonyrecompApp : public rex::ReXApp {
     harmony::mod_tiers::InitPatchNotesUi(drawer, &app_context());
     harmony::stage_flow::InitUi(drawer, &app_context());
     harmony::extras::InitUi(drawer, &app_context());
+    harmony::menu_pages::InitUi(drawer, &app_context());
     harmony::run_stats::InitUi(drawer, &app_context());
     rex::ui::RegisterBind("bind_boss_warp", "F3", "Boss Practice Warp (Host / Solo)",
                           [] { harmony::extras::WarpToBossHotkey(); });
@@ -330,6 +335,8 @@ class HarmonyrecompApp : public rex::ReXApp {
     fps_counter_.reset();
     tier_hud_.reset();
     game_dialog_nav_.reset();
+    harmony::menu_pages::Shutdown();
+    harmony::achievements::Shutdown();
     harmony::sorin_crush::Shutdown();
     harmony::run_stats::Shutdown();
     harmony::level_up::Shutdown();

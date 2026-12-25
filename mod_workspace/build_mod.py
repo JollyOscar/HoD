@@ -333,6 +333,9 @@ def build_mod(cfg: dict) -> dict:
     # 6b2. The 6-star drop chime (src/card_sound.cpp), our own too: tools/gen_six_star_drop.py.
     shutil.copyfile(Path(__file__).resolve().parent / "mod_assets" / "six_star_drop.wav", GAME_BASE / "hrmod" / "six_star_drop.wav")
 
+    # 6b2b. The sound of an unlocked achievement (src/achievements.cpp), our own too: tools/gen_achievement.py.
+    shutil.copyfile(Path(__file__).resolve().parent / "mod_assets" / "achievement.wav", GAME_BASE / "hrmod" / "achievement.wav")
+
     # 6b3. Sorin's sounds (src/weapon_sound.cpp), our own too: tools/gen_sorin_perfect.py, gen_sorin_crush.py and
     #      gen_sorin_sounds.py. (His voice is made by the game as it starts, from the player's own files.)
     for src in sorted((Path(__file__).resolve().parent / "mod_assets").glob("sorin_*.wav")):

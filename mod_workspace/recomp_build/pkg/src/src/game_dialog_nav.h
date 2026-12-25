@@ -14,6 +14,8 @@ namespace harmony {
 // stays hidden until it is released. Called from the XInputGetState hook
 // (testbot.cpp) with the X_INPUT_STATE the game reads (big-endian, guest memory).
 void FilterPadForGameDialog(uint8_t* x_input_state);
+// The same for a page of the mod's own (menu_pages.cpp), every frame it is drawn.
+void KeepPadFromGame();
 
 // Keeps a button selected in the game's own message boxes ("Any unsaved data
 // will be lost. Are you sure?" after Exit Game, save prompts...).
