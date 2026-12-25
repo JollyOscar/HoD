@@ -50,6 +50,7 @@
 #include <rex/system/kernel_state.h>
 
 #include "asset_patch.h"
+#include "fly_xp.h"
 #include "skill_levels.h"
 #include "weapon_sound.h"
 #include "weapon_special.h"
@@ -641,6 +642,7 @@ REX_HOOK_RAW(sub_8244CA98) {
     ctx.f1.f64 = kLongestTime;
   }
   {
+    if (player && LoadU(REX_KERNEL_MEMORY(), player + kLocalPlayer) == 1u) harmony::fly_xp::OnCast(ctx.r5.u32);
     const harmony::skill_levels::Casting casting(ctx.r5.u32, ctx.r4.u32);  // a function can only be hooked once
     __imp__sub_8244CA98(ctx, base);
   }

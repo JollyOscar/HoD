@@ -227,6 +227,9 @@ PowerShell session. First full build (extract, codegen, compile; 10-30 min, ~10 
   R. Dagger: the Vampire Killer tops out at 80; Shanoa's Magnes/Globus/Acerbatus/Luminatio, 25% in total; Charlotte's three R. spells: her book tops out at 68; Maria's Xuan Wu; Magnes and Xuan Wu
   never gain XP, so they count at the average level of the listed skills) also raise weapon attack, past the old maximum (hook on
   `sub_8245D178`). Each client computes its own player's attack. Offline test `tools/tests/mastery_growth_core_test.cpp`; bot scenario `mastery_growth`.
+- `fly_xp.{h,cpp}` + `fly_xp_core.h` — Beelzebub's flies (enemy shots of dllshotPsBeelShot) give skill experience, once per cast (`sub_8244CA98`, hooked in
+  weapon_special). The seven hit functions of shots only count enemies and bosses (object flags 0x4 / 0x40), so other projectiles still give none. Each client
+  adds its own player's; not host-synced. Offline test `tools/tests/fly_xp_core_test.cpp`; bot scenario `fly_xp`.
 - `dead_loot.{h,cpp}` — a dead or skeleton player keeps the item or gold of chests a teammate opens (always on, each client for its own player). Hook on
   `sub_82460F40`: the character module gets a copy of its method table whose "dead?" (+156) and "skeleton?" (+168) answer no, only until both are asked (`OnPastDeadCheck`, first thing in the
   `sub_823C8D50` hook). Not food (eaten on the spot), Water of Life, souls or enemy drops. Bot scenario `dead_loot`.
@@ -444,7 +447,7 @@ python mod_workspace\tools\bot_test.py run stage_flow --room b   # parallel room
 - Backlog ideas not yet built (from the v3 ballot): bad-luck pity protection, boss HP bar / party DPS / MVP screen,
   shared heals + friendly fire, solo dual crushes / party boss scaling, map pings, endless escalation mode,
   host-seeded randomizer, turbo/challenge mutators, JP voices toggle, Ch7 trap-switch helper.
-- Out of scope (engine walls): new characters, new castle maps, split-screen.
+- Out of scope (engine walls): new characters, split-screen. New castle maps are possible, not built: `docs/research/new_maps.md`.
 
 ## Owner notes (JollyOscar)
 - The user's friends play online co-op (host-synced settings); online correctness matters most.

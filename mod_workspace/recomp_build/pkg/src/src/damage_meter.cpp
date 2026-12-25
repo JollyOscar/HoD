@@ -36,6 +36,7 @@ extern "C" REX_FUNC(__imp__sub_822BB528);  // enemy hit handler
 extern "C" REX_FUNC(__imp__sub_824F97A8);  // enemy hit handler
 extern "C" REX_FUNC(__imp__sub_8245F3C8);  // ScaleDefByAttacker(f1 DEF, r4 attack handle)
 extern "C" REX_FUNC(__imp__sub_8245F478);  // ScaleDamageByAttacker(f1 damage, r4 attack handle)
+extern "C" REX_FUNC(__imp__sub_8243F6D0);  // r3 = 1 in a session with more than one player
 
 namespace harmony::damage_meter {
 namespace {
@@ -673,34 +674,45 @@ float LoadF32At(uint8_t* base, uint32_t addr) {
   return std::isfinite(f) ? f : 0.0f;
 }
 float LoadHp(uint8_t* base, uint32_t enemy) { return LoadF32At(base, enemy + 152u); }
-// Damage-taken accumulator: online, sub_82246DF0 adds each hit's final damage here (also when the
+// Damage-taken accumulator: with other players, sub_82246DF0 adds each hit's final damage here (also when the
 // HP itself is left to the host), so it is the game's own number for the hit.
 float LoadAcc(uint8_t* base, uint32_t enemy) { return LoadF32At(base, enemy + 556u); }
+
+// The game's own test for "playing with others", the one its hit handlers use to decide whether a hit
+// goes to the accumulator. Being connected to the online server is not that: single player and a room
+// with nobody else in it take the plain HP path while connected.
+bool WithOthers(PPCContext& ctx, uint8_t* base) {
+  const PPCContext saved = ctx;
+  __imp__sub_8243F6D0(ctx, base);
+  const bool with_others = (ctx.r3.u32 & 0xFFu) != 0u;
+  ctx = saved;
+  return with_others;
+}
 
 // After a hit handler ran: remember how much HP the local player's attack took off this enemy.
 // The first three handlers write HP (+152) themselves right after sub_8245F3C8, so the drop is
 // measured exactly; sub_824F97A8 doesn't, so its next drop is credited once.
 void RecordLocalHit(uint32_t enemy, int local_attack, bool measured, float hp_drop, float acc_gain,
-                    float attack_dmg, bool lethal) {
+                    float attack_dmg, bool lethal, bool with_others) {
   if (local_attack == 0) return;
   harmony::sorin_moves::OnLocalHit(enemy, measured ? hp_drop : attack_dmg);
   harmony::balance_probe::OnLocalHit(enemy, measured ? hp_drop : attack_dmg, lethal);
   const bool dual = local_attack == 2;
   float amount = 0.0f;
-  // Online, sub_82246DF0 adds every hit that lands to the accumulator (+556). A local hit that
+  // With others, sub_82246DF0 adds every hit that lands to the accumulator (+556). A local hit that
   // leaves it alone while HP moves is someone else's damage (a partner's hit or a synced HP change
-  // landing in the window), so online the accumulator must grow. Solo it never does: use HP.
+  // landing in the window), so the accumulator must grow then. Alone it never does: use HP.
   const bool acc_grew = acc_gain > 0.0f && acc_gain < 1e6f;
   if (lethal && harmony::testbot::Active()) {
     REXLOG_INFO("[test] meter lethal hit on {:#x}: hp drop {:.1f}, acc +{:.1f}, measured {}, counted {}", enemy,
-                hp_drop, acc_gain, measured, acc_grew || measured || !harmony::netplay::online::Connected());
+                hp_drop, acc_gain, measured, acc_grew || measured || !with_others);
   }
   // Exception: our own handler taking HP to 0 is our lethal hit (the game skips the accumulator then).
   // A dual crush belongs to the player who started it: only their game takes the HP (sub_82246DF0 skips
   // the rest for everyone else), so the partner's game works the hit out, changes nothing, and gets the
   // new HP a moment later. The partner's half is credited from that.
-  const bool partner = dual && !acc_grew && !(measured && lethal) && harmony::netplay::online::Connected();
-  if (!acc_grew && !(measured && lethal) && !partner && harmony::netplay::online::Connected()) return;
+  const bool partner = dual && !acc_grew && !(measured && lethal) && with_others;
+  if (!acc_grew && !(measured && lethal) && !partner && with_others) return;
   if (partner) {
     if (!(attack_dmg > 0.0f) || attack_dmg > 1e6f) return;
     amount = attack_dmg * 0.5f;
@@ -779,7 +791,8 @@ void RecordLocalHit(uint32_t enemy, int local_attack, bool measured, float hp_dr
       acc_gain = dm::LoadAcc(base, enemy) - acc_before;                                 \
       dm::RecordLocalHit(enemy, dm::t_local_attack, measured, hp_drop - dm::t_nested_hp, \
                          acc_gain - dm::t_nested_acc, dm::t_attack_dmg,                 \
-                         hp_before > 0.0f && hp_after <= 0.0f);                         \
+                         hp_before > 0.0f && hp_after <= 0.0f,                          \
+                         dm::t_local_attack != 0 && dm::WithOthers(ctx, base));         \
     }                                                                                   \
     dm::t_hit_enemy = prev_enemy;                                                       \
     dm::t_local_attack = prev_local;                                                    \
