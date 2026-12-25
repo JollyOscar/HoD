@@ -6148,10 +6148,9 @@ void BuildsTab::Draw() {
           ImGui::SameLine(0.0f, 0.0f);
           harmony::special_items::Name(w0, dim, harmony::special_items::IsSpecialGid(preset.slots[0]));
           ImGui::SameLine(0.0f, 0.0f);
-          // Sorin (12) has no Y hand: Y is his distant cut and the row is off in his record (patchers/sorin_gear.py),
-          // so no "/ (Empty)" for him. A sword still in that slot from an older save is shown.
-          constexpr int kSorinCharId = 12;
-          if (cid != kSorinCharId || preset.slots[1] != 0u) {
+          // Sorin (kCharCount, the last one) has no Y hand: Y is his distant cut and the row is off in his record
+          // (patchers/sorin_gear.py), so no "/ (Empty)" for him. A sword still in that slot from an older save is shown.
+          if (cid != kCharCount || preset.slots[1] != 0u) {
             ImGui::TextDisabled(" / ");
             ImGui::SameLine(0.0f, 0.0f);
             harmony::special_items::Name(w1, dim, harmony::special_items::IsSpecialGid(preset.slots[1]));
