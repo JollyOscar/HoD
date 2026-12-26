@@ -32,6 +32,7 @@
 #include "card_rewards.h"
 #include "card_sound.h"
 #include "cards_core.h"
+#include "extras_packet.h"
 #include "mod_extras.h"
 #include "mod_tiers.h"
 #include "netplay/online.h"
@@ -372,7 +373,7 @@ struct CardPickupPacket {
   uint64_t session_id;  // pickups from another party are dropped
 };
 #pragma pack(pop)
-constexpr uint8_t kPktCardPickup = 12;  // extras sideband packet type (11 = sorin_moves)
+static_assert(sizeof(CardPickupPacket) == 28, "extras packets are on the wire: their size must not change");
 constexpr uint32_t kSlots = 6;
 
 // The player object in a place of the game's player list, or 0 (sub_8245CD58).
@@ -406,9 +407,7 @@ void TellTeam(uint32_t game_player, const Card& card) {
   CardPickupPacket pkt{};
   pkt.session_id = harmony::netplay::sessions::CurrentSessionId();
   if (pkt.session_id == 0u) return;
-  pkt.magic = harmony::extras::ExtrasNetMagic();
-  pkt.version = harmony::extras::ExtrasNetWireVersion();
-  pkt.type = kPktCardPickup;
+  harmony::extras_packet::Stamp(pkt, harmony::extras_packet::kPktCardPickup);
   while (pkt.slot < kSlots && PlayerInSlot(pkt.slot) != game_player) ++pkt.slot;
   pkt.chapter = static_cast<uint8_t>(std::clamp(harmony::stage_flow::CurrentStageChapter(), 0, 255));
   pkt.enemy_id = card.enemy_id;
@@ -579,6 +578,8 @@ bool OwnsAll() { return OwnedCount() == static_cast<int>(std::size(kCards)); }
 
 int LuckBonusNow() { return g_luck.load(std::memory_order_relaxed); }
 
+namespace {
+
 // Every character's update adds (base +44, gear +56 and, in some states, +68) x dt to the MP (+8) of its
 // stats object. All three are raised for this one step and put back, so nothing else sees them.
 RegenBoost BeginRegen(uint32_t player_dll) {
@@ -606,6 +607,8 @@ void EndRegen(const RegenBoost& b) {
     }
   }
 }
+
+}  // namespace
 
 void OnLocalPlayerTick(PPCContext& ctx, uint8_t* base, uint32_t game_player, float dt, bool skeleton) {
   ShowTeamPickups(ctx, base);
@@ -758,7 +761,7 @@ REX_HOOK_RAW(sub_823C9448) {
 // Green cards: the local player's own MP regen.
 REX_HOOK_RAW(sub_82447D40) {
   const uint32_t player = ctx.r3.u32;
-  const bool own = cards::U32(player + 2352u) == 1u;
+  const bool own = cards::U32(player + cards::kPlayerIsLocal) == 1u;
   const auto boost = cards::BeginRegen(own ? cards::U32(player + cards::kPlayerDll) : 0u);
   __imp__sub_82447D40(ctx, base);
   cards::EndRegen(boost);

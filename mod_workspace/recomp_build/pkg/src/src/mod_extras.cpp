@@ -1,4 +1,4 @@
-// harmonyrecomp - Expansion v3.0.0 Extras
+// harmonyrecomp - Expansion Extras (v3 and later)
 //
 // Subsystems implemented here:
 //   #1  In-Game Drop Table Viewer + Live Co-op Loot Feed (P2P port 47662)
@@ -8,6 +8,7 @@
 //   #13 11-Boss Rush Gauntlet & Boss Practice Warp (verified 11-boss coords + stage_flow chaining)
 
 #include "mod_extras.h"
+#include "extras_packet.h"
 #include "ui_layout.h"
 #include "pity.h"
 
@@ -23,6 +24,7 @@
 #include <ctime>
 #include <deque>
 #include <filesystem>
+#include <limits>
 #include <fstream>
 #include <map>
 #include <mutex>
@@ -163,23 +165,40 @@ constexpr std::array<uint32_t, 17> kFallbackBounds = {
     0u,    1u,    41u,   51u,   551u,  1551u, 1651u, 1851u, 1861u,
     2061u, 2161u, 2211u, 2221u, 2321u, 7321u, 8321u, 8331u,
 };
+constexpr uint32_t kItemIdEnd = 8331u;  // one past the last global item id
+static_assert(kFallbackBounds.back() == kItemIdEnd);
 
 constexpr int kCharCount = 12;  // 12 = the mod's own character (sorin_slot.cpp)
-constexpr const char* kCharNames[kCharCount + 1] = {
-    "Unknown",
-    "Soma Cruz",        // 1
-    "Alucard",          // 2
-    "Jonathan Morris",  // 3
-    "Julius Belmont",   // 4
-    "Richter Belmont",  // 5
-    "Shanoa",           // 6
-    "Charlotte Aulin",  // 7
-    "Yoko Belnades",    // 8
-    "Maria Renard",     // 9
-    "Simon Belmont",    // 10
-    "Getsu Fuma",       // 11
-    "Sorin Valcrest",   // 12
+// Everything per character, by char id (0 = none). folder: under data/opd/player/, in the base game or a DLC
+// package (dlc). col: the character's palette file there. preview: a standing-pose sprite sheet next to it.
+struct CharInfo {
+  const char* name;
+  const char* folder;
+  const char* col;
+  const char* preview;
+  bool dlc;
 };
+constexpr CharInfo kChars[kCharCount + 1] = {
+    {"Unknown", "", nullptr, "", false},
+    {"Soma Cruz", "soma", "c_soma.col", "f_soma00.csr", false},              // 1
+    {"Alucard", "aru", "C_X2BASE.COL", "T_ARU_02.CSR", false},               // 2
+    {"Jonathan Morris", "tpm", "c_tpm.col", "f_tpm00.csr", false},           // 3
+    {"Julius Belmont", "julius", "c_juli.col", "f_juli00.csr", true},        // 4
+    {"Richter Belmont", "ric", "c_0s_ric.col", "s0_ri_00.csr", true},        // 5
+    {"Shanoa", "syanoa", "c_rplay.col", "f_rplay00.csr", false},             // 6
+    {"Charlotte Aulin", "tpf", "C_TPF.COL", "f_tpf00.csr", false},           // 7
+    {"Yoko Belnades", "yoko", "c_yoko.col", "f_yoko00.csr", true},           // 8
+    {"Maria Renard", "maria", "C_2PLAY.COL", "F_2P_1.CSR", true},            // 9
+    {"Simon Belmont", "simon", "c_simon.col", "f_simon00.csr", true},        // 10
+    {"Getsu Fuma", "fuma", "c_fuma.col", "f_fuma00.csr", true},              // 11
+    {"Sorin Valcrest", "sorin", "c_sorin.col", "f_sorin00.csr", false},      // 12
+};
+static_assert(std::size(kChars) == kCharCount + 1);
+constexpr auto kCharNames = [] {
+  std::array<const char*, kCharCount + 1> names{};
+  for (int i = 0; i <= kCharCount; ++i) names[i] = kChars[i].name;
+  return names;
+}();
 
 // The roster the game built at boot: a vector of 808-byte records, sorted by ID.
 constexpr uint32_t kRosterPtrAddr = 0x8291D968u;
@@ -241,26 +260,14 @@ constexpr BossWarpTarget kBossWarps[12] = {
 };
 
 // ---- Virtual UDP Sideband Protocol (Port 47662) --------------------------------
-constexpr uint16_t kExtrasNetPort = 47662u;
-constexpr uint32_t kExtrasMagic = 0x48525833u;  // 'HRX3'
-constexpr uint8_t kExtrasWireVer = 2u;  // v2: palette packets carry picked/locked colors
-
-enum ExtrasPktType : uint8_t {
-  kPktLootPull = 1,
-  kPktPaletteSync = 2,
-  kPktBossWarp = 3,
-  kPktBossRushState = 4,
-  kPktSkeletonReviveToast = 5,
-  kPktChestPress = 6,
-  kPktDamageStats = 7,  // damage_meter.cpp
-  kPktRunStats = 8,     // run_stats.cpp (stage results)
-  kPktMapPing = 9,      // map_ping.cpp
-  kPktTeammatePos = 10, // teammates.cpp (locator arrows)
-                        // 11 = sorin_moves.h kPktSorin
-  kPktCardPickup = 12,  // cards.cpp (a teammate's card bubble)
-                        // 13 = card_aura.h kPktAura
-                        // 14 = menu_modes.h kPktMenuMode
-};
+// Port, magic, wire version and every packet type: extras_packet.h.
+using namespace harmony::extras_packet;
+constexpr uint16_t kExtrasNetPort = kPort;
+constexpr uint32_t kExtrasMagic = kMagic;
+constexpr uint8_t kExtrasWireVer = kWireVer;
+static_assert(harmony::sorin_moves::kPktSorin == kPktSorin && harmony::card_aura::kPktAura == kPktAura &&
+                  harmony::menu_modes::kPktMenuMode == kPktMenuMode && harmony::voice_language::kPktVoice == kPktVoice,
+              "a module's own packet type differs from extras_packet.h");
 
 #pragma pack(push, 1)
 struct LootPullPacket {
@@ -349,6 +356,10 @@ struct ChestPressPacket {
   char player_name[28];
 };
 #pragma pack(pop)
+static_assert(sizeof(LootPullPacket) == 44 && sizeof(PaletteSyncPacket) == 100 && sizeof(BossWarpPacket) == 48 &&
+                  sizeof(BossRushStatePacket) == 72 && sizeof(SkeletonReviveToastPacket) == 36 &&
+                  sizeof(ChestPressPacket) == 44,
+              "extras packets are on the wire: their size must not change");
 
 // ---- Helpers -------------------------------------------------------------------
 
@@ -420,7 +431,7 @@ int FullStack(int item_type, int local_id) {
 }
 
 int ReadOwnedCountByGid(uint32_t gid) {
-  if (gid == 0u || gid >= 8331u) return 0;
+  if (gid == 0u || gid >= kItemIdEnd) return 0;
   auto* mem = REX_KERNEL_MEMORY();
   if (!mem) return -1;
   const auto* p = mem->TranslateVirtual<const uint8_t*>(kSaveManagerAddr + kSaveInvCountOff + gid);
@@ -707,11 +718,6 @@ constexpr SkinPreset kSkinPresets[] = {
      kSheetFxSomaGreenHair},
 };
 
-// Sprite sheet folders under data/opd/player/ (base game or DLC package), by char id.
-constexpr const char* kCsrFolder[] = {"",    "soma",   "aru",  "tpm",   "julius", "ric",
-                                      "syanoa", "tpf", "yoko", "maria", "simon",  "fuma",
-                                      "sorin"};
-static_assert(std::size(kCsrFolder) == kCharCount + 1);
 
 // One sprite sheet (.CSR: 4bpp 128x128 indices after a 560-byte header) for the live preview
 struct SpritePreview {
@@ -861,7 +867,7 @@ struct ExtrasState {
   int loot_viewer_chapter = 1;
   int loot_viewer_mode = 1;
   int loot_viewer_class_filter = -1;  // -1=All, 0..5=boss/purple/green/blue/brown/red
-  int loot_viewer_char = 0;           // 0 = the character I'm playing, 1..11 = that character
+  int loot_viewer_char = 0;           // 0 = the character I'm playing, 1..kCharCount = that character
   bool loot_viewer_missing_only = false;
   char loot_viewer_search[64] = {};
   std::deque<LootToast> loot_toasts;
@@ -878,7 +884,7 @@ struct ExtrasState {
   bool wishlist_online = true;         // plan for online co-op (blue chests give Water of Life)
   bool wishlist_locked_tiers = false;  // also rank tiers this profile hasn't unlocked
 
-  // #3 Per-Character Loadout Presets (index 1..11)
+  // #3 Per-Character Loadout Presets (index 1..kCharCount)
   std::array<std::vector<LoadoutPreset>, kCharCount + 1> loadouts;
   int loadout_ui_char = 1;
   char loadout_new_name[48] = {};
@@ -910,7 +916,7 @@ struct ExtrasState {
   uint32_t sell_done_seq = 0;
   std::vector<std::pair<uint32_t, int>> test_give;  // bot test "give": {global item id, count}
 
-  // #5 Custom Character Color Palettes (index 1..11)
+  // #5 Custom Character Color Palettes (index 1..kCharCount)
   std::array<PaletteSpec, kCharCount + 1> palettes;
   int palette_ui_char = 1;
   bool palettes_sync_enabled = true;
@@ -1005,6 +1011,45 @@ ExtrasState& E() {
   static ExtrasState s;
   return s;
 }
+
+// Milliseconds from t to now, as the rush timers keep them.
+uint32_t MsSince(Clock::time_point t, Clock::time_point now) {
+  return static_cast<uint32_t>(std::chrono::duration_cast<std::chrono::milliseconds>(now - t).count());
+}
+
+// The personal best on a tier for a route: Ch 1..11, 1..6 or 7..11; nullptr for any other route.
+template <typename Rush>  // BossRushState or const BossRushState
+auto* PbFor(Rush& r, int start_ch, int end_ch, int tier) {
+  tier = std::clamp(tier, 0, 3);
+  decltype(&r.pb_full_ms[0]) pb = nullptr;
+  if (start_ch == 1 && end_ch == 11) pb = &r.pb_full_ms[tier];
+  if (start_ch == 1 && end_ch == 6) pb = &r.pb_base_ms[tier];
+  if (start_ch == 7 && end_ch == 11) pb = &r.pb_dlc_ms[tier];
+  return pb;
+}
+
+// The scoreboard summary of our own Endless run as it stands (total_ms = the frozen total).
+harmony::endless::RunSummary MakeRunSummary(const BossRushState& r, const std::string& reason) {
+  harmony::endless::RunSummary sum;
+  sum.wave = std::max(1, r.wave);
+  sum.waves_cleared = sum.wave - 1;
+  sum.loop = harmony::endless::core::LoopOf(sum.wave, r.start_ch, r.end_ch);
+  sum.tier_mode = std::clamp(r.tier_mode, 0, 3);
+  sum.start_tier = std::clamp(r.endless_start_tier, 0, 3);
+  sum.total_ms = r.frozen_total_ms;
+  sum.last_chapter = r.current_ch;
+  sum.reason = reason;
+  return sum;
+}
+
+constexpr size_t kMaxLootToasts = 32;      // the loot feed keeps the newest ones
+constexpr double kPeerTimeoutSec = 120.0;  // a quiet teammate's palette is dropped after this long
+
+// The name a teammate's packet carries, or "Teammate" when it has none.
+std::string PeerName(const char* packet_name) { return packet_name[0] ? std::string(packet_name) : "Teammate"; }
+
+// Our own gamertag, or "You" when there is none (offline).
+std::string OwnName(const std::string& tag) { return tag.empty() ? "You" : tag; }
 
 void RecordLootLocked(ExtrasState& s, const std::string& player, const std::string& item_name,
                       int rarity, int new_count, int chapter, bool is_absorb, bool is_remote,
@@ -1277,6 +1322,26 @@ void HsvToRgb(float h, float s, float v, float* r, float* g, float* b) {
 
 // Effective transform parameters for built-in curated themes vs custom sliders.
 constexpr int kCustomThemeId = kThemeCount - 1;  // "Custom (pick any colors)"
+static_assert(kCustomThemeId == 12, "theme 12 is Custom in saved palettes and on the wire");
+
+// A 0..1 color channel as the game's 5-bit channel (0..31).
+uint8_t To5Bit(float v) { return static_cast<uint8_t>(std::clamp(static_cast<int>(std::lround(v * 31.0f)), 0, 31)); }
+
+// Every field of a palette into its valid range: what a saved palette or a teammate's packet may hold.
+void ClampPaletteRanges(PaletteSpec& p) {
+  p.theme_id = std::clamp(p.theme_id, 0, kThemeCount - 1);
+  p.target_slot = std::clamp(p.target_slot, -1, 7);
+  p.hue_deg = std::clamp(p.hue_deg, -180, 180);
+  p.sat_pct = std::clamp(p.sat_pct, 0, 200);
+  p.bri_pct = std::clamp(p.bri_pct, 30, 180);
+  for (float& c : p.tint_rgb) c = std::clamp(c, 0.0f, 1.0f);
+  p.tint_pct = std::clamp(p.tint_pct, 0, 100);
+  p.override_mask &= 0xFFFEu;  // entry 0 is never a color
+  p.lock_mask &= 0xFFFEu;
+  for (auto& rgb : p.override_rgb) {
+    for (uint8_t& c : rgb) c = std::min<uint8_t>(c, 31);
+  }
+}
 
 // A palette's sprite sheet fx rides in the unused entry 0 (override_rgb[0][0], 0 = none), so it
 // goes over the existing palette packet, is kept in saved palettes and survives single-color
@@ -1332,7 +1397,7 @@ void ApplySkinPreset(PaletteSpec& spec, const SkinPreset& sk) {
 }
 
 PaletteSpec ResolveThemeParams(const PaletteSpec& raw) {
-  if (raw.theme_id <= 0 || raw.theme_id == 12) return raw;
+  if (raw.theme_id <= 0 || raw.theme_id == kCustomThemeId) return raw;
   PaletteSpec p = raw;
   p.hue_deg = 0;
   p.sat_pct = 100;
@@ -1427,9 +1492,9 @@ void TransformPaletteColor5Bit(uint8_t in_r, uint8_t in_g, uint8_t in_b, const P
     b = b * (1.0f - t) + tb * t;
   }
 
-  *out_r = static_cast<uint8_t>(std::clamp(static_cast<int>(std::lround(r * 31.0f)), 0, 31));
-  *out_g = static_cast<uint8_t>(std::clamp(static_cast<int>(std::lround(g * 31.0f)), 0, 31));
-  *out_b = static_cast<uint8_t>(std::clamp(static_cast<int>(std::lround(b * 31.0f)), 0, 31));
+  *out_r = To5Bit(r);
+  *out_g = To5Bit(g);
+  *out_b = To5Bit(b);
 }
 
 // One palette entry: a locked entry keeps the original, a picked entry is exactly the picked
@@ -1616,21 +1681,9 @@ void EnsureOrigColLoadedLocked(ExtrasState& s, int char_id) {
     return {};
   };
 
-  switch (char_id) {
-    case 1: p = base_opd / "soma" / "c_soma.col"; break;
-    case 2: p = base_opd / "aru" / "C_X2BASE.COL"; break;
-    case 3: p = base_opd / "tpm" / "c_tpm.col"; break;
-    case 4: p = find_dlc_col("julius/c_juli.col"); break;
-    case 5: p = find_dlc_col("ric/c_0s_ric.col"); break;
-    case 6: p = base_opd / "syanoa" / "c_rplay.col"; break;
-    case 7: p = base_opd / "tpf" / "C_TPF.COL"; break;
-    case 8: p = find_dlc_col("yoko/c_yoko.col"); break;
-    case 9: p = find_dlc_col("maria/C_2PLAY.COL"); break;
-    case 10: p = find_dlc_col("simon/c_simon.col"); break;
-    case 11: p = find_dlc_col("fuma/c_fuma.col"); break;
-    case 12: p = base_opd / "sorin" / "c_sorin.col"; break;
-    default: break;
-  }
+  const CharInfo& info = kChars[char_id];
+  const std::string rel = std::string(info.folder) + "/" + info.col;
+  p = info.dlc ? find_dlc_col(rel.c_str()) : base_opd / info.folder / info.col;
   if (p.empty() || !std::filesystem::exists(p, ec)) return;
   {
     std::ifstream in(p, std::ios::binary);
@@ -1640,14 +1693,10 @@ void EnsureOrigColLoadedLocked(ExtrasState& s, int char_id) {
   }
   SwapColRedBlue(s.orig_col_pal0_7[char_id].data(), 128);  // keep RGB in memory
   // A standing-pose sprite sheet from the same folder, for the live preview
-  static constexpr const char* kPreviewSheets[kCharCount + 1] = {
-      "", "f_soma00.csr", "T_ARU_02.CSR", "f_tpm00.csr", "f_juli00.csr", "s0_ri_00.csr",
-      "f_rplay00.csr", "f_tpf00.csr", "f_yoko00.csr", "F_2P_1.CSR", "f_simon00.csr", "f_fuma00.csr",
-      "f_sorin00.csr"};
   for (const StandingSource& source : kStandingSources) {
     if (source.char_id == char_id && LoadStandingPreview(s.sprites[char_id], p.parent_path(), source)) return;
   }
-  LoadSpritePreview(s.sprites[char_id], p.parent_path(), kPreviewSheets[char_id],
+  LoadSpritePreview(s.sprites[char_id], p.parent_path(), info.preview,
                     char_id == kCharCount);  // the last one is Sorin
 }
 
@@ -1710,41 +1759,29 @@ void WritePaletteSpecToml(std::ostream& out, const PaletteSpec& p) {
 }
 
 void ReadPaletteSpecToml(const toml::table& pt, PaletteSpec& p) {
-  if (auto v = pt["theme_id"].value<int64_t>()) {
-    p.theme_id = static_cast<int>(std::clamp<int64_t>(*v, 0, kThemeCount - 1));
+  const auto read_int = [&](const char* key, int& out) {
+    if (auto v = pt[key].value<int64_t>()) {
+      out = static_cast<int>(std::clamp<int64_t>(*v, std::numeric_limits<int>::min(), std::numeric_limits<int>::max()));
+    }
+  };
+  read_int("theme_id", p.theme_id);
+  read_int("target_slot", p.target_slot);
+  read_int("hue_deg", p.hue_deg);
+  read_int("sat_pct", p.sat_pct);
+  read_int("bri_pct", p.bri_pct);
+  const char* const tint_keys[3] = {"tint_r", "tint_g", "tint_b"};
+  for (int c = 0; c < 3; ++c) {
+    if (auto v = pt[tint_keys[c]].value<int64_t>()) p.tint_rgb[c] = static_cast<float>(*v) / 255.0f;
   }
-  if (auto v = pt["target_slot"].value<int64_t>()) {
-    p.target_slot = static_cast<int>(std::clamp<int64_t>(*v, -1, 7));
-  }
-  if (auto v = pt["hue_deg"].value<int64_t>()) {
-    p.hue_deg = static_cast<int>(std::clamp<int64_t>(*v, -180, 180));
-  }
-  if (auto v = pt["sat_pct"].value<int64_t>()) {
-    p.sat_pct = static_cast<int>(std::clamp<int64_t>(*v, 0, 200));
-  }
-  if (auto v = pt["bri_pct"].value<int64_t>()) {
-    p.bri_pct = static_cast<int>(std::clamp<int64_t>(*v, 30, 180));
-  }
-  if (auto v = pt["tint_r"].value<int64_t>()) {
-    p.tint_rgb[0] = std::clamp(static_cast<float>(*v) / 255.0f, 0.0f, 1.0f);
-  }
-  if (auto v = pt["tint_g"].value<int64_t>()) {
-    p.tint_rgb[1] = std::clamp(static_cast<float>(*v) / 255.0f, 0.0f, 1.0f);
-  }
-  if (auto v = pt["tint_b"].value<int64_t>()) {
-    p.tint_rgb[2] = std::clamp(static_cast<float>(*v) / 255.0f, 0.0f, 1.0f);
-  }
-  if (auto v = pt["tint_pct"].value<int64_t>()) {
-    p.tint_pct = static_cast<int>(std::clamp<int64_t>(*v, 0, 100));
-  }
+  read_int("tint_pct", p.tint_pct);
   if (auto v = pt["preserve_skin"].value<bool>()) {
     p.preserve_skin = *v;
   }
   if (auto v = pt["override_mask"].value<int64_t>()) {
-    p.override_mask = static_cast<uint16_t>(*v & 0xFFFE);
+    p.override_mask = static_cast<uint16_t>(*v);
   }
   if (auto v = pt["lock_mask"].value<int64_t>()) {
-    p.lock_mask = static_cast<uint16_t>(*v & 0xFFFE);
+    p.lock_mask = static_cast<uint16_t>(*v);
   }
   if (auto* arr = pt["override_colors"].as_array()) {
     for (size_t k = 0; k < arr->size() && k < 48; ++k) {
@@ -1753,6 +1790,7 @@ void ReadPaletteSpecToml(const toml::table& pt, PaletteSpec& p) {
       }
     }
   }
+  ClampPaletteRanges(p);
 }
 
 // Same colors on screen: everything but the outfit slot (a saved palette keeps your slot).
@@ -2076,25 +2114,25 @@ void BroadcastLocalPalette() {
     if (cid < 1 || cid > kCharCount) return;
     const auto& spec = E().palettes[cid];
     const int slot = ResolvePaletteSlotLocked(spec, cid);
-    pkt.magic = kExtrasMagic;
-    pkt.version = kExtrasWireVer;
-    pkt.type = static_cast<uint8_t>(kPktPaletteSync);
+    Stamp(pkt, kPktPaletteSync);
     pkt.char_id = static_cast<uint8_t>(cid);
     pkt.color_slot = static_cast<uint8_t>(std::clamp(slot, 0, 7));
     pkt.theme_id = static_cast<uint8_t>(spec.theme_id);
     pkt.preserve_skin = spec.preserve_skin ? 1u : 0u;
-    pkt.hue_deg = static_cast<int16_t>(std::clamp(spec.hue_deg, -180, 180));
-    pkt.sat_pct = static_cast<uint16_t>(std::clamp(spec.sat_pct, 0, 200));
-    pkt.bri_pct = static_cast<uint16_t>(std::clamp(spec.bri_pct, 30, 180));
-    pkt.tint_r = static_cast<uint8_t>(std::clamp(static_cast<int>(std::lround(spec.tint_rgb[0] * 255.0f)), 0, 255));
-    pkt.tint_g = static_cast<uint8_t>(std::clamp(static_cast<int>(std::lround(spec.tint_rgb[1] * 255.0f)), 0, 255));
-    pkt.tint_b = static_cast<uint8_t>(std::clamp(static_cast<int>(std::lround(spec.tint_rgb[2] * 255.0f)), 0, 255));
-    pkt.tint_pct = static_cast<uint8_t>(std::clamp(spec.tint_pct, 0, 100));
+    PaletteSpec clamped = spec;
+    ClampPaletteRanges(clamped);  // only the slider fields are sent from it: theme and masks go as they are
+    pkt.hue_deg = static_cast<int16_t>(clamped.hue_deg);
+    pkt.sat_pct = static_cast<uint16_t>(clamped.sat_pct);
+    pkt.bri_pct = static_cast<uint16_t>(clamped.bri_pct);
+    pkt.tint_r = static_cast<uint8_t>(std::lround(clamped.tint_rgb[0] * 255.0f));
+    pkt.tint_g = static_cast<uint8_t>(std::lround(clamped.tint_rgb[1] * 255.0f));
+    pkt.tint_b = static_cast<uint8_t>(std::lround(clamped.tint_rgb[2] * 255.0f));
+    pkt.tint_pct = static_cast<uint8_t>(clamped.tint_pct);
     pkt.override_mask = spec.override_mask;
     pkt.lock_mask = spec.lock_mask;
     std::memcpy(pkt.override_rgb, spec.override_rgb, sizeof(pkt.override_rgb));
     const std::string tag = harmony::netplay::Gamertag();
-    std::snprintf(pkt.player_name, sizeof(pkt.player_name), "%s", tag.c_str());
+    CopyName(pkt.player_name, tag);
     should_send = true;
   }
   if (should_send) {
@@ -2105,9 +2143,7 @@ void BroadcastLocalPalette() {
 void BroadcastBossRushStateLocked(const ExtrasState& s) {
   if (!harmony::netplay::online::Connected() || !harmony::netplay::sessions::IsHosting()) return;
   BossRushStatePacket pkt{};
-  pkt.magic = kExtrasMagic;
-  pkt.version = kExtrasWireVer;
-  pkt.type = static_cast<uint8_t>(kPktBossRushState);
+  Stamp(pkt, kPktBossRushState);
   pkt.active = s.rush.active ? 1u : 0u;
   pkt.current_ch = static_cast<uint8_t>(s.rush.current_ch);
   pkt.start_ch = static_cast<uint8_t>(s.rush.start_ch);
@@ -2119,10 +2155,8 @@ void BroadcastBossRushStateLocked(const ExtrasState& s) {
   pkt.endless_start_tier = static_cast<uint8_t>(std::clamp(s.rush.endless_start_tier, 0, 3));
   const auto now = Clock::now();
   if (s.rush.active && !s.rush.finished) {
-    pkt.total_elapsed_ms = static_cast<uint32_t>(
-        std::chrono::duration_cast<std::chrono::milliseconds>(now - s.rush.run_start).count());
-    pkt.split_elapsed_ms = static_cast<uint32_t>(
-        std::chrono::duration_cast<std::chrono::milliseconds>(now - s.rush.split_start).count());
+    pkt.total_elapsed_ms = MsSince(s.rush.run_start, now);
+    pkt.split_elapsed_ms = MsSince(s.rush.split_start, now);
   } else {
     pkt.total_elapsed_ms = s.rush.frozen_total_ms;
     pkt.split_elapsed_ms = s.rush.frozen_split_ms;
@@ -2200,15 +2234,13 @@ void TriggerBossWarpInternal(int chapter, bool use_alt, bool broadcast_party) {
     if (broadcast_party && harmony::netplay::online::Connected() &&
         harmony::netplay::sessions::IsHosting()) {
       E().warp_seq_id++;
-      pkt.magic = kExtrasMagic;
-      pkt.version = kExtrasWireVer;
-      pkt.type = static_cast<uint8_t>(kPktBossWarp);
+      Stamp(pkt, kPktBossWarp);
       pkt.chapter = static_cast<uint8_t>(chapter);
       pkt.seq_id = E().warp_seq_id;
       pkt.x = wx;
       pkt.y = wy;
       const std::string tag = harmony::netplay::Gamertag();
-      std::snprintf(pkt.host_name, sizeof(pkt.host_name), "%s", tag.c_str());
+      CopyName(pkt.host_name, tag);
       send_pkt = true;
     }
   }
@@ -2303,7 +2335,7 @@ void OnNetPacket(uint32_t from_vip, uint16_t /*from_port*/, const uint8_t* data,
     const int rarity =
         harmony::special_items::Stars(w_type, w_id, std::clamp(static_cast<int>(pkt.rarity), 1, 5));
     const std::string item_name = LookupItemNameByGidLocked(E(), pkt.global_item_id, nullptr);
-    RecordLootLocked(E(), pkt.player_name[0] ? std::string(pkt.player_name) : "Teammate", item_name,
+    RecordLootLocked(E(), PeerName(pkt.player_name), item_name,
                      rarity, pkt.new_count, pkt.chapter, (pkt.flags & 0x01u) != 0, true,
                      harmony::special_items::IsSpecialGid(pkt.global_item_id));
     const bool wished = E().wishlist.count(ItemKey(w_type, w_id)) != 0;
@@ -2315,7 +2347,7 @@ void OnNetPacket(uint32_t from_vip, uint16_t /*from_port*/, const uint8_t* data,
     if (rarity < E().loot_feed_min_rarity && !wished) return;
     LootToast toast;
     toast.wished = wished;
-    toast.player = pkt.player_name[0] ? std::string(pkt.player_name) : "Teammate";
+    toast.player = PeerName(pkt.player_name);
     toast.item_name = item_name;
     toast.rarity = rarity;
     toast.new_count = pkt.new_count;
@@ -2325,7 +2357,7 @@ void OnNetPacket(uint32_t from_vip, uint16_t /*from_port*/, const uint8_t* data,
     toast.special = harmony::special_items::IsSpecialGid(pkt.global_item_id);
     toast.created = Clock::now();
     E().loot_toasts.push_back(std::move(toast));
-    while (E().loot_toasts.size() > 32) E().loot_toasts.pop_front();
+    while (E().loot_toasts.size() > kMaxLootToasts) E().loot_toasts.pop_front();
   } else if (type == kPktPaletteSync && len >= sizeof(PaletteSyncPacket)) {
     PaletteSyncPacket pkt{};
     std::memcpy(&pkt, data, sizeof(pkt));
@@ -2334,26 +2366,23 @@ void OnNetPacket(uint32_t from_vip, uint16_t /*from_port*/, const uint8_t* data,
     std::lock_guard lock(E().mutex);
     RemotePeerPalette rp;
     rp.vip = from_vip;
-    rp.player_name = pkt.player_name[0] ? std::string(pkt.player_name) : "Teammate";
+    rp.player_name = PeerName(pkt.player_name);
     rp.char_id = pkt.char_id;
     rp.color_slot = pkt.color_slot;
-    rp.spec.theme_id = std::clamp<int>(pkt.theme_id, 0, kThemeCount - 1);
+    rp.spec.theme_id = pkt.theme_id;
     rp.spec.target_slot = pkt.color_slot;
     rp.spec.preserve_skin = (pkt.preserve_skin != 0);
-    rp.spec.hue_deg = std::clamp<int>(pkt.hue_deg, -180, 180);
-    rp.spec.sat_pct = std::clamp<int>(pkt.sat_pct, 0, 200);
-    rp.spec.bri_pct = std::clamp<int>(pkt.bri_pct, 30, 180);
+    rp.spec.hue_deg = pkt.hue_deg;
+    rp.spec.sat_pct = pkt.sat_pct;
+    rp.spec.bri_pct = pkt.bri_pct;
     rp.spec.tint_rgb[0] = pkt.tint_r / 255.0f;
     rp.spec.tint_rgb[1] = pkt.tint_g / 255.0f;
     rp.spec.tint_rgb[2] = pkt.tint_b / 255.0f;
-    rp.spec.tint_pct = std::clamp<int>(pkt.tint_pct, 0, 100);
-    rp.spec.override_mask = static_cast<uint16_t>(pkt.override_mask & 0xFFFEu);
-    rp.spec.lock_mask = static_cast<uint16_t>(pkt.lock_mask & 0xFFFEu);
-    for (int i = 0; i < 16; ++i) {
-      for (int k = 0; k < 3; ++k) {
-        rp.spec.override_rgb[i][k] = std::min<uint8_t>(pkt.override_rgb[i][k], 31);
-      }
-    }
+    rp.spec.tint_pct = pkt.tint_pct;
+    rp.spec.override_mask = pkt.override_mask;
+    rp.spec.lock_mask = pkt.lock_mask;
+    std::memcpy(rp.spec.override_rgb, pkt.override_rgb, sizeof(rp.spec.override_rgb));
+    ClampPaletteRanges(rp.spec);
     rp.last_seen = Clock::now();
     const auto prev = E().remote_palettes.find(from_vip);
     if (prev == E().remote_palettes.end() || prev->second.char_id != rp.char_id ||
@@ -2438,7 +2467,7 @@ void OnNetPacket(uint32_t from_vip, uint16_t /*from_port*/, const uint8_t* data,
     SkeletonReviveToastPacket pkt{};
     std::memcpy(&pkt, data, sizeof(pkt));
     pkt.player_name[sizeof(pkt.player_name) - 1] = '\0';
-    std::string nm = pkt.player_name[0] ? std::string(pkt.player_name) : "Teammate";
+    std::string nm = PeerName(pkt.player_name);
     std::string detail = (pkt.reason == 1)
                              ? (" (" + std::to_string(pkt.value) + " Skeleton kills)")
                              : (" (" + std::to_string(pkt.value) + "s timer)");
@@ -2734,12 +2763,8 @@ class ExtrasHudDialog final : public rex::ui::ImGuiDialog {
       uint32_t total_ms = rush_snap.frozen_total_ms;
       uint32_t split_ms = rush_snap.frozen_split_ms;
       if (rush_snap.active && !rush_snap.finished && !rush_snap.is_remote_mirror) {
-        total_ms = static_cast<uint32_t>(
-            std::chrono::duration_cast<std::chrono::milliseconds>(now - rush_snap.run_start)
-                .count());
-        split_ms = static_cast<uint32_t>(
-            std::chrono::duration_cast<std::chrono::milliseconds>(now - rush_snap.split_start)
-                .count());
+        total_ms = MsSince(rush_snap.run_start, now);
+        split_ms = MsSince(rush_snap.split_start, now);
       }
       ImGui::SetNextWindowBgAlpha(0.80f);
       ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 6.0f);
@@ -2908,23 +2933,13 @@ std::string EndEndlessRunLocked(ExtrasState& e, const std::string& reason) {
   auto& r = e.rush;
   if (!r.endless || !r.active || r.is_remote_mirror) return {};
   const auto now = Clock::now();
-  r.frozen_total_ms = static_cast<uint32_t>(
-      std::chrono::duration_cast<std::chrono::milliseconds>(now - r.run_start).count());
-  r.frozen_split_ms = static_cast<uint32_t>(
-      std::chrono::duration_cast<std::chrono::milliseconds>(now - r.split_start).count());
+  r.frozen_total_ms = MsSince(r.run_start, now);
+  r.frozen_split_ms = MsSince(r.split_start, now);
   r.active = false;
   r.finished = true;
   r.pending_auto_warp = false;
   r.pending_auto_advance = false;
-  harmony::endless::RunSummary sum;
-  sum.wave = std::max(1, r.wave);
-  sum.waves_cleared = sum.wave - 1;
-  sum.loop = harmony::endless::core::LoopOf(sum.wave, r.start_ch, r.end_ch);
-  sum.tier_mode = std::clamp(r.tier_mode, 0, 3);
-  sum.start_tier = std::clamp(r.endless_start_tier, 0, 3);
-  sum.total_ms = r.frozen_total_ms;
-  sum.last_chapter = r.current_ch;
-  sum.reason = reason;
+  harmony::endless::RunSummary sum = MakeRunSummary(r, reason);
   // The Difficulty pick and the Expansion tier go back to what they were before the run (the loot
   // steps don't stick): a run started from Hard ends on Hard, a Legend player stays on Legend.
   r.tier_mode = sum.start_tier;
@@ -2975,9 +2990,6 @@ bool LaunchBossRush(int start_ch, bool is_hard, int tier_mode) {
   return false;
 }
 
-// After an Endless launch: a tier the host hasn't unlocked falls back to the highest unlocked one
-// (mod_tiers), so the run's start tier and loot tier follow what applied, and the loot steps stop
-// at the highest unlocked tier. Called outside our lock (mod_tiers takes its own lock).
 // Before an Endless launch sets the Expansion tier: remember the one the host/solo player had, once
 // per run (a Skip mid-run launches again and must not overwrite it). Outside our lock.
 void RememberPreRunTier() {
@@ -2988,6 +3000,9 @@ void RememberPreRunTier() {
   r.pre_run_hard_tier = std::clamp(tier, 0, 2);
 }
 
+// After an Endless launch: a tier the host hasn't unlocked falls back to the highest unlocked one
+// (mod_tiers), so the run's start tier and loot tier follow what applied, and the loot steps stop
+// at the highest unlocked tier. Called outside our lock (mod_tiers takes its own lock).
 void SyncEndlessStartTier(int requested_tier) {
   using harmony::mod_tiers::HardTier;
   const int cap = harmony::mod_tiers::IsTierSelectable(HardTier::kLegend)     ? 3
@@ -2999,8 +3014,7 @@ void SyncEndlessStartTier(int requested_tier) {
   if (!r.endless || !r.active || r.is_remote_mirror || r.wave > 1) return;
   r.endless_tier_cap = std::max(cap, applied);
   if (requested_tier <= 0 || applied == requested_tier) return;
-  r.endless_start_tier = applied;
-  r.endless_tier_cap = std::max(cap, applied);
+  r.endless_start_tier = applied;  // the cap was set above
   r.tier_mode = applied;
   BroadcastBossRushStateLocked(E());
 }
@@ -3090,7 +3104,7 @@ int IdentifyPlayerCsrCharId(const std::string& path) {
   if (lower.size() < 4 || lower.compare(lower.size() - 4, 4, ".csr") != 0) return 0;
   for (int cid = 1; cid <= kCharCount; ++cid) {
     for (const char* sep : {"\\", "/"}) {
-      const std::string dir = std::string("opd") + sep + "player" + sep + kCsrFolder[cid] + sep;
+      const std::string dir = std::string("opd") + sep + "player" + sep + kChars[cid].folder + sep;
       const auto pos = lower.rfind(dir);
       // the sheet must sit directly in that folder
       if (pos != std::string::npos &&
@@ -3114,7 +3128,7 @@ int ActiveSheetFxLocked(int char_id) {
   const auto now = Clock::now();
   for (const auto& [vip, rp] : E().remote_palettes) {
     if (rp.char_id != char_id ||
-        std::chrono::duration<double>(now - rp.last_seen).count() >= 120.0) {
+        std::chrono::duration<double>(now - rp.last_seen).count() >= kPeerTimeoutSec) {
       continue;
     }
     if (const int fx = SpecSheetFx(char_id, rp.spec); fx != kSheetFxNone) return fx;
@@ -3220,7 +3234,7 @@ void GatherColSlotSpecsLocked(int char_id, std::array<PaletteSpec, 8>& slot_spec
   const auto now = Clock::now();
   for (const auto& [vip, rp] : E().remote_palettes) {
     if (rp.char_id == char_id && rp.spec.theme_id > 0 && rp.color_slot >= 0 && rp.color_slot < 8 &&
-        std::chrono::duration<double>(now - rp.last_seen).count() < 120.0) {
+        std::chrono::duration<double>(now - rp.last_seen).count() < kPeerTimeoutSec) {
       slot_specs[rp.color_slot] = rp.spec;
       slot_active[rp.color_slot] = true;
     }
@@ -3442,7 +3456,7 @@ void OnLocalItemObtained(uint32_t global_item_id, uint32_t /*count*/, bool is_ab
     const int cur_ch = std::clamp(harmony::stage_flow::CurrentStageChapter(), 0, 11);
     {
       const std::string tag = harmony::netplay::Gamertag();
-      RecordLootLocked(E(), tag.empty() ? "You" : tag, item_name, std::clamp(rarity, 1, 6), new_cnt,
+      RecordLootLocked(E(), OwnName(tag), item_name, std::clamp(rarity, 1, 6), new_cnt,
                        cur_ch, is_absorb, false, harmony::special_items::IsSpecial(itype, iid));
     }
 
@@ -3454,7 +3468,7 @@ void OnLocalItemObtained(uint32_t global_item_id, uint32_t /*count*/, bool is_ab
       LootToast toast;
       toast.wished = wished;
       const std::string tag = harmony::netplay::Gamertag();
-      toast.player = tag.empty() ? "You" : tag;
+      toast.player = OwnName(tag);
       toast.item_name = item_name;
       toast.rarity = rarity;
       toast.new_count = new_cnt;
@@ -3464,21 +3478,19 @@ void OnLocalItemObtained(uint32_t global_item_id, uint32_t /*count*/, bool is_ab
       toast.special = harmony::special_items::IsSpecial(itype, iid);
       toast.created = Clock::now();
       E().loot_toasts.push_back(std::move(toast));
-      while (E().loot_toasts.size() > 32) E().loot_toasts.pop_front();
+      while (E().loot_toasts.size() > kMaxLootToasts) E().loot_toasts.pop_front();
     }
 
     // Share every non-gold pull; each teammate's own filter decides what their HUD shows.
     if (E().loot_feed_broadcast && harmony::netplay::online::Connected()) {
-      pkt.magic = kExtrasMagic;
-      pkt.version = kExtrasWireVer;
-      pkt.type = static_cast<uint8_t>(kPktLootPull);
+      Stamp(pkt, kPktLootPull);
       pkt.rarity = static_cast<uint8_t>(std::clamp(rarity, 1, 5));
       pkt.flags = is_absorb ? 0x01u : 0x00u;
       pkt.global_item_id = global_item_id;
       pkt.new_count = static_cast<uint8_t>(std::clamp(new_cnt, 0, 15));
       pkt.chapter = static_cast<uint8_t>(cur_ch);
       const std::string tag = harmony::netplay::Gamertag();
-      std::snprintf(pkt.player_name, sizeof(pkt.player_name), "%s", tag.c_str());
+      CopyName(pkt.player_name, tag);
       should_bcast = true;
     }
   }
@@ -3702,14 +3714,12 @@ void OnLocalPlayerTick(PPCContext& ctx, uint8_t* base, uint32_t game_player, uin
       E().warp_seq_id++;
       pkt.seq_id = E().warp_seq_id;
     }
-    pkt.magic = kExtrasMagic;
-    pkt.version = kExtrasWireVer;
-    pkt.type = static_cast<uint8_t>(kPktBossWarp);
+    Stamp(pkt, kPktBossWarp);
     pkt.chapter = static_cast<uint8_t>(bcast_auto_warp_ch);
     pkt.x = warp_x;
     pkt.y = warp_y;
     const std::string tag = harmony::netplay::Gamertag();
-    std::snprintf(pkt.host_name, sizeof(pkt.host_name), "%s", tag.c_str());
+    CopyName(pkt.host_name, tag);
     BroadcastNetBytes(&pkt, sizeof(pkt));
   }
 
@@ -3797,13 +3807,11 @@ void OnLocalPlayerTick(PPCContext& ctx, uint8_t* base, uint32_t game_player, uin
     // Notify co-op party over sideband channel
     if (harmony::netplay::online::Connected()) {
       SkeletonReviveToastPacket pkt{};
-      pkt.magic = kExtrasMagic;
-      pkt.version = kExtrasWireVer;
-      pkt.type = static_cast<uint8_t>(kPktSkeletonReviveToast);
+      Stamp(pkt, kPktSkeletonReviveToast);
       pkt.reason = revive_reason;
       pkt.value = revive_val;
       const std::string tag = harmony::netplay::Gamertag();
-      std::snprintf(pkt.player_name, sizeof(pkt.player_name), "%s", tag.c_str());
+      CopyName(pkt.player_name, tag);
       BroadcastNetBytes(&pkt, sizeof(pkt));
     }
   }
@@ -3965,13 +3973,13 @@ std::vector<SellLine> BuildSellPlan(PPCContext& ctx, uint8_t* base, int keep_min
   uint64_t room = kGoldMax - std::min(kGoldMax, ReadGold());
   auto* mem = REX_KERNEL_MEMORY();
   if (!mem) return plan;
-  std::vector<int> must_keep(8331, 0);
+  std::vector<int> must_keep(kItemIdEnd, 0);
   for (int cid = 1; cid <= kCharCount; ++cid) {
     const uint32_t base_off = kSaveEquipBaseOff + static_cast<uint32_t>(cid - 1) * 60u;
     for (uint32_t s = 0; s < 15; ++s) {
       const auto* sp = mem->TranslateVirtual<const uint8_t*>(kSaveManagerAddr + base_off + s * 4u);
       const uint32_t gid = sp ? rex::memory::load_and_swap<uint32_t>(sp) : 0u;
-      if (gid == 0u || gid >= 8331u) continue;
+      if (gid == 0u || gid >= kItemIdEnd) continue;
       int need = 1;
       if (s == 14) {
         if (const auto* qp = mem->TranslateVirtual<const uint8_t*>(
@@ -3986,7 +3994,7 @@ std::vector<SellLine> BuildSellPlan(PPCContext& ctx, uint8_t* base, int keep_min
   for (int t = 0; t < 16; ++t) {
     if (!IsSellableCategory(t)) continue;
     for (uint32_t gid = b[static_cast<size_t>(t)];
-         gid < b[static_cast<size_t>(t + 1)] && gid < 8331u; ++gid) {
+         gid < b[static_cast<size_t>(t + 1)] && gid < kItemIdEnd; ++gid) {
       const int owned = ReadOwnedCountByGid(gid);
       const int keep = std::max(keep_min, must_keep[gid]);
       if (owned <= keep) continue;
@@ -4010,7 +4018,7 @@ void SeedSellTestInventory(PPCContext& ctx, uint8_t* base) {
   const auto b = ReadCategoryBounds();
   for (int t : {3, 4, 13, 5, 6, 8, 12}) {
     for (uint32_t gid = b[static_cast<size_t>(t)];
-         gid < b[static_cast<size_t>(t + 1)] && gid < 8331u; ++gid) {
+         gid < b[static_cast<size_t>(t + 1)] && gid < kItemIdEnd; ++gid) {
       if (IsSellableCategory(t) && GuestItemPrice(ctx, base, gid) < 4) continue;
       if (!IsSellableCategory(t) && gid == b[static_cast<size_t>(t)]) continue;  // skip id 0
       GuestAddSaveItem(ctx, base, gid, 9);
@@ -4071,9 +4079,9 @@ void RunSellExtras(PPCContext& ctx, uint8_t* base, int keep_min, bool test_mode,
         }
       }
     }
-    std::vector<int> before(8331, 0);
+    std::vector<int> before(kItemIdEnd, 0);
     const bool verify = test_mode || harmony::testbot::Active();
-    if (verify) for (uint32_t g = 1; g < 8331u; ++g) before[g] = ReadOwnedCountByGid(g);
+    if (verify) for (uint32_t g = 1; g < kItemIdEnd; ++g) before[g] = ReadOwnedCountByGid(g);
     const uint32_t gold_before = ReadGold();
 
     bool capped = false;
@@ -4118,7 +4126,7 @@ void RunSellExtras(PPCContext& ctx, uint8_t* base, int keep_min, bool test_mode,
     if (verify) {
       int changed = 0, bad = 0;
       const auto bnd = ReadCategoryBounds();
-      for (uint32_t g = 1; g < 8331u; ++g) {
+      for (uint32_t g = 1; g < kItemIdEnd; ++g) {
         const int now = ReadOwnedCountByGid(g);
         if (now == before[g]) continue;
         ++changed;
@@ -4381,16 +4389,7 @@ void OnMainLoopTick(PPCContext& ctx, uint8_t* base) {
       auto& r = E().rush;
       if (r.active) REXLOG_INFO("[extras] Left the host's {} run", r.endless ? "Endless" : "Boss Rush");
       if (r.active && r.endless) {
-        harmony::endless::RunSummary sum;
-        sum.wave = std::max(1, r.wave);
-        sum.waves_cleared = sum.wave - 1;
-        sum.loop = harmony::endless::core::LoopOf(sum.wave, r.start_ch, r.end_ch);
-        sum.tier_mode = std::clamp(r.tier_mode, 0, 3);
-        sum.start_tier = std::clamp(r.endless_start_tier, 0, 3);
-        sum.total_ms = r.frozen_total_ms;
-        sum.last_chapter = r.current_ch;
-        sum.reason = "you left the host's room";
-        harmony::endless::OnRunEnded(sum);
+        harmony::endless::OnRunEnded(MakeRunSummary(r, "you left the host's room"));
       }
       r.is_remote_mirror = r.active = r.finished = r.endless = false;
       r.wave = 0;
@@ -4520,14 +4519,12 @@ uint32_t RollBossRushExclusive() {
 void BroadcastChestPress(uint32_t chest_type, int x, int y) {
   if (!harmony::netplay::online::Connected()) return;
   ChestPressPacket pkt{};
-  pkt.magic = kExtrasMagic;
-  pkt.version = kExtrasWireVer;
-  pkt.type = static_cast<uint8_t>(kPktChestPress);
+  Stamp(pkt, kPktChestPress);
   pkt.chest_type = static_cast<uint8_t>(chest_type);
   pkt.x = x;
   pkt.y = y;
   const std::string tag = harmony::netplay::Gamertag();
-  std::snprintf(pkt.player_name, sizeof(pkt.player_name), "%s", tag.c_str());
+  CopyName(pkt.player_name, tag);
   BroadcastNetBytes(&pkt, sizeof(pkt));
 }
 
@@ -4575,9 +4572,7 @@ void OnStageLifecycleEvent(int event_type, int chapter, bool /*is_hard*/, int en
       // Boss cleared!
       if (E().rush.active && !E().rush.finished && !E().rush.is_remote_mirror &&
           chapter >= 1 && chapter <= 11) {
-        const uint32_t split_ms = static_cast<uint32_t>(
-            std::chrono::duration_cast<std::chrono::milliseconds>(now - E().rush.split_start)
-                .count());
+        const uint32_t split_ms = MsSince(E().rush.split_start, now);
         E().rush.splits_ms[chapter - 1] = split_ms;
         if (E().rush.endless) {
           // Endless: the route loops and the next boss is a wave stronger.
@@ -4603,32 +4598,18 @@ void OnStageLifecycleEvent(int event_type, int chapter, bool /*is_hard*/, int en
                       chapter, split_ms, E().rush.wave, E().rush.current_ch);
           BroadcastBossRushStateLocked(E());
         } else if (chapter >= E().rush.end_ch) {
-          const uint32_t total_ms = static_cast<uint32_t>(
-              std::chrono::duration_cast<std::chrono::milliseconds>(now - E().rush.run_start)
-                  .count());
+          const uint32_t total_ms = MsSince(E().rush.run_start, now);
           E().rush.finished = true;
           E().rush.active = false;
           E().rush.ended_at = now;
           E().rush.frozen_total_ms = total_ms;
           E().rush.frozen_split_ms = split_ms;
           // Record Personal Best!
-          const int tm = std::clamp(E().rush.tier_mode, 0, 3);
           bool is_pb = false;
-          if (E().rush.start_ch == 1 && E().rush.end_ch == 11) {
-            if (E().rush.pb_full_ms[tm] == 0 || total_ms < E().rush.pb_full_ms[tm]) {
-              E().rush.pb_full_ms[tm] = total_ms;
-              is_pb = true;
-            }
-          } else if (E().rush.start_ch == 1 && E().rush.end_ch == 6) {
-            if (E().rush.pb_base_ms[tm] == 0 || total_ms < E().rush.pb_base_ms[tm]) {
-              E().rush.pb_base_ms[tm] = total_ms;
-              is_pb = true;
-            }
-          } else if (E().rush.start_ch == 7 && E().rush.end_ch == 11) {
-            if (E().rush.pb_dlc_ms[tm] == 0 || total_ms < E().rush.pb_dlc_ms[tm]) {
-              E().rush.pb_dlc_ms[tm] = total_ms;
-              is_pb = true;
-            }
+          if (uint32_t* pb = PbFor(E().rush, E().rush.start_ch, E().rush.end_ch, E().rush.tier_mode);
+              pb && (*pb == 0 || total_ms < *pb)) {
+            *pb = total_ms;
+            is_pb = true;
           }
           if (is_pb) SaveExtrasConfigLocked(E());
           toast = "BOSS RUSH COMPLETE! Total: " + FormatTimerMs(total_ms) +
@@ -4666,7 +4647,7 @@ void CycleLootFeedPlayerHotkey() {
   {
     std::lock_guard lock(E().mutex);
     std::vector<std::string> players;
-    const std::string me = harmony::netplay::Gamertag().empty() ? "You" : harmony::netplay::Gamertag();
+    const std::string me = OwnName(harmony::netplay::Gamertag());
     players.push_back(me);
     for (const auto& e : E().loot_history) {
       if (std::find(players.begin(), players.end(), e.player) == players.end()) {
@@ -4988,7 +4969,7 @@ void DrawNoDropItemsLocked(int char_id, const std::string& needle) {
   }
 }
 
-// The Character pick, shared by both Loot sub-tabs. Returns the character shown (1..11).
+// The Character pick, shared by both Loot sub-tabs. Returns the character shown (1..kCharCount).
 int LootCharacterComboLocked(ExtrasState& s) {
   const int shown = WishlistCharLocked(s);
   ImGui::SetNextItemWidth(170.0f);
@@ -5127,12 +5108,13 @@ void DrawDropTablesLocked() {
     ImGui::SameLine();
     if (ImGui::SmallButton("Test Toast")) {
       LootToast t;
-      t.player = harmony::netplay::Gamertag().empty() ? "You" : harmony::netplay::Gamertag();
+      t.player = OwnName(harmony::netplay::Gamertag());
       t.item_name = "Yasutsuna +2";
       t.rarity = 5;
       t.new_count = 1;
       t.created = Clock::now();
       E().loot_toasts.push_back(std::move(t));
+      while (E().loot_toasts.size() > kMaxLootToasts) E().loot_toasts.pop_front();
     }
     if (dirty) SaveExtrasConfigLocked(E());
   }
@@ -5265,7 +5247,7 @@ void DrawDropTablesLocked() {
     if (active) ImGui::PopStyleColor();
   }
   ImGui::SameLine();
-  ImGui::Checkbox("Missing (<9)", &E().loot_viewer_missing_only);
+  ImGui::Checkbox("Missing (not full)", &E().loot_viewer_missing_only);
   if (E().loot_viewer_class_filter < 0 || E().loot_viewer_class_filter == 3) {
     ImGui::TextDisabled(
         "Online co-op: every blue chest gives Water of Life (base game rule). The blue tables here "
@@ -5378,17 +5360,7 @@ void DrawDropTablesLocked() {
       }
 
       ImGui::TableNextColumn();
-      if (d.item_type == 1) {
-        ImGui::TextDisabled("Gold");
-      } else if (owned < 0) {
-        ImGui::TextDisabled("--");
-      } else if (owned >= full) {
-        ImGui::TextColored(ImVec4(0.38f, 0.96f, 0.48f, 1.0f), "%d/%d MAX", full, full);
-      } else if (owned > 0) {
-        ImGui::TextColored(ImVec4(0.95f, 0.90f, 0.60f, 1.0f), "%d/%d", owned, full);
-      } else {
-        ImGui::TextDisabled("0/%d", full);
-      }
+      OwnedCell(d.item_type, d.item_id, owned);
       ImGui::TableNextColumn();
       if (WishCell(E(), d.item_type, d.item_id, shown)) wish_dirty = true;
       ++shown;
@@ -5794,7 +5766,7 @@ void DrawPaletteEditor() {
             float rgb[3] = {hair[0], hair[1], hair[2]};
             if (k > 0) HsvToRgb(h, sat, std::clamp(v * bright(hs->from[k]) / v0, 0.0f, 1.0f), &rgb[0], &rgb[1], &rgb[2]);
             for (int c = 0; c < 3; ++c) {
-              spec.override_rgb[hs->entry[k]][c] = static_cast<uint8_t>(std::clamp(static_cast<int>(std::lround(rgb[c] * 31.0f)), 0, 31));
+              spec.override_rgb[hs->entry[k]][c] = To5Bit(rgb[c]);
             }
           }
           dirty = true;
@@ -5833,9 +5805,9 @@ void DrawPaletteEditor() {
         spec.override_mask |= bit;
         spec.lock_mask &= static_cast<uint16_t>(~bit);
         for (int k = 0; k < 3; ++k) {
-          spec.override_rgb[i][k] = static_cast<uint8_t>(std::clamp(static_cast<int>(std::lround(f3[k] * 31.0f)), 0, 31));
+          spec.override_rgb[i][k] = To5Bit(f3[k]);
         }
-        if (spec.theme_id == 0) spec.theme_id = 12;
+        if (spec.theme_id == 0) spec.theme_id = kCustomThemeId;
         dirty = true;
       }
       const ImVec2 rmin = ImGui::GetItemRectMin(), rmax = ImGui::GetItemRectMax();
@@ -5856,7 +5828,7 @@ void DrawPaletteEditor() {
         if (ImGui::MenuItem("Keep the original color", nullptr, (spec.lock_mask & bit) != 0)) {
           spec.lock_mask ^= bit;
           if (spec.lock_mask & bit) spec.override_mask &= static_cast<uint16_t>(~bit);
-          if (spec.theme_id == 0) spec.theme_id = 12;
+          if (spec.theme_id == 0) spec.theme_id = kCustomThemeId;
           dirty = true;
         }
         ImGui::EndPopup();
@@ -5878,7 +5850,7 @@ void DrawPaletteEditor() {
         } else {
           spec.lock_mask &= static_cast<uint16_t>(~bit);
         }
-        if (spec.theme_id == 0) spec.theme_id = 12;
+        if (spec.theme_id == 0) spec.theme_id = kCustomThemeId;
         dirty = true;
       }
       ImGui::PopStyleVar();
@@ -5930,13 +5902,13 @@ void DrawPaletteEditor() {
           const float vo = std::max({orig64[i * 4], orig64[i * 4 + 1], orig64[i * 4 + 2]}) / 31.0f;
           float r = 0.0f, g = 0.0f, b = 0.0f;
           HsvToRgb(ph, ps, std::clamp(pv * vo / vref, 0.0f, 1.0f), &r, &g, &b);
-          spec.override_rgb[i][0] = static_cast<uint8_t>(std::clamp(static_cast<int>(std::lround(r * 31.0f)), 0, 31));
-          spec.override_rgb[i][1] = static_cast<uint8_t>(std::clamp(static_cast<int>(std::lround(g * 31.0f)), 0, 31));
-          spec.override_rgb[i][2] = static_cast<uint8_t>(std::clamp(static_cast<int>(std::lround(b * 31.0f)), 0, 31));
+          spec.override_rgb[i][0] = To5Bit(r);
+          spec.override_rgb[i][1] = To5Bit(g);
+          spec.override_rgb[i][2] = To5Bit(b);
           spec.override_mask |= bit;
           spec.lock_mask &= static_cast<uint16_t>(~bit);
         }
-        if (spec.theme_id == 0) spec.theme_id = 12;
+        if (spec.theme_id == 0) spec.theme_id = kCustomThemeId;
         dirty = true;
       }
       if (ImGui::IsItemHovered() || ImGui::IsItemActive()) hover_mask = sel_mask;
@@ -5973,7 +5945,7 @@ void DrawPaletteEditor() {
       }
     }
 
-    if (spec.theme_id == 12 && ImGui::CollapsingHeader("Adjust all colors at once (sliders)")) {
+    if (spec.theme_id == kCustomThemeId && ImGui::CollapsingHeader("Adjust all colors at once (sliders)")) {
       ImGui::SetNextItemWidth(220.0f * ui);
       if (ImGui::SliderInt("Hue Shift", &spec.hue_deg, -180, 180, "%d deg")) dirty = true;
       ImGui::SetNextItemWidth(220.0f * ui);
@@ -6006,7 +5978,7 @@ void DrawPaletteEditor() {
       ImGui::TextColored(ImVec4(0.60f, 0.88f, 1.0f, 1.0f), "Synced Teammate Palettes:");
       const auto now = Clock::now();
       for (const auto& [vip, rp] : E().remote_palettes) {
-        if (std::chrono::duration<double>(now - rp.last_seen).count() > 120.0) continue;
+        if (std::chrono::duration<double>(now - rp.last_seen).count() > kPeerTimeoutSec) continue;
         ImGui::Text("  %s: %s (Color %d) -> %s", rp.player_name.c_str(),
                     kCharNames[std::clamp(rp.char_id, 1, kCharCount)], rp.color_slot + 1,
                     kThemeNames[std::clamp(rp.spec.theme_id, 0, kThemeCount - 1)]);
@@ -6522,9 +6494,7 @@ void BossRushTab::Draw() {
         const uint32_t tot =
             r.is_remote_mirror
                 ? r.frozen_total_ms
-                : static_cast<uint32_t>(
-                      std::chrono::duration_cast<std::chrono::milliseconds>(now - r.run_start)
-                          .count());
+                : MsSince(r.run_start, now);
         ImGui::TextColored(ImVec4(1.0f, 0.84f, 0.32f, 1.0f),
                            "GAUNTLET ACTIVE: Ch. %d -> Ch. %d (%s) | Current: %s", r.start_ch,
                            r.end_ch, kTierModeNames[std::clamp(r.tier_mode, 0, 3)],
@@ -6545,21 +6515,14 @@ void BossRushTab::Draw() {
             stop_rush = true;
           }
           ImGui::SameLine();
-          if (ImGui::Button("Skip / Force Next Boss")) {
-            if (r.endless) {
-              // Skipping doesn't count as a wave: same strength, next chapter of the loop.
-              r.current_ch = harmony::endless::core::NextChapter(r.current_ch, r.start_ch, r.end_ch);
-              start_ch_req = r.current_ch;
-              start_hard_req = (r.tier_mode > 0);
-              start_tier_mode = r.tier_mode;
-              start_rush = true;
-            } else if (r.current_ch < r.end_ch) {
-              r.current_ch++;
-              start_ch_req = r.current_ch;
-              start_hard_req = (r.tier_mode > 0);
-              start_tier_mode = r.tier_mode;
-              start_rush = true;
-            }
+          if (ImGui::Button("Skip / Force Next Boss") && (r.endless || r.current_ch < r.end_ch)) {
+            // Endless: skipping doesn't count as a wave: same strength, next chapter of the loop.
+            r.current_ch = r.endless ? harmony::endless::core::NextChapter(r.current_ch, r.start_ch, r.end_ch)
+                                     : r.current_ch + 1;
+            start_ch_req = r.current_ch;
+            start_hard_req = (r.tier_mode > 0);
+            start_tier_mode = r.tier_mode;
+            start_rush = true;
           }
         }
       } else {
@@ -6763,7 +6726,7 @@ bool OutfitHasCustomColours(int char_id, int outfit) {
 
 void TestOutfit(int char_id, int slot) {
   auto* mem = REX_KERNEL_MEMORY();
-  if (!mem || char_id < 1 || char_id > 15) return;
+  if (!mem || char_id < 1 || char_id > kCharCount) return;  // the outfit table has one byte per character
   const uint8_t v = static_cast<uint8_t>(std::clamp(slot, 0, 7));
   auto* p = mem->TranslateVirtual<uint8_t*>(kSaveManagerAddr);
   p[kSaveCharColorBaseOff + static_cast<uint32_t>(char_id)] = v;
@@ -7036,9 +6999,7 @@ RushBest BestRun(int start_ch, int end_ch, int tier) {
   const auto& r = E().rush;
   RushBest best;
   best.endless_bosses = r.endless_best[tier];
-  if (start_ch == 1 && end_ch == 11) best.boss_rush_ms = r.pb_full_ms[tier];
-  if (start_ch == 1 && end_ch == 6) best.boss_rush_ms = r.pb_base_ms[tier];
-  if (start_ch == 7 && end_ch == 11) best.boss_rush_ms = r.pb_dlc_ms[tier];
+  if (const uint32_t* pb = PbFor(r, start_ch, end_ch, tier)) best.boss_rush_ms = *pb;
   return best;
 }
 
@@ -7118,7 +7079,7 @@ uint32_t TestSellExtras(int keep, bool seed, int64_t gold) {
 
 void TestGiveItems(uint32_t first_gid, uint32_t last_gid, int count) {
   std::lock_guard lock(E().mutex);
-  for (uint32_t gid = first_gid; gid <= last_gid && gid < 8331u; ++gid) {
+  for (uint32_t gid = first_gid; gid <= last_gid && gid < kItemIdEnd; ++gid) {
     E().test_give.emplace_back(gid, count);
   }
 }

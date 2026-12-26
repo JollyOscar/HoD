@@ -185,7 +185,10 @@ void Open(Page page) {
   if (!g_app || g_open.exchange(true)) return;
   REXLOG_INFO("[mod] page opened: {}", NameOf(page));
   g_app->CallInUIThreadDeferred([page] {
-    if (!g_drawer) return;
+    if (!g_drawer) {
+      g_open.store(false, std::memory_order_relaxed);  // no page was made, so nothing would ever close it
+      return;
+    }
     Remove();
     g_over_main_menu = stage_flow::IsOnMainMenu();
     g_page = new PageDialog(g_drawer, page);
