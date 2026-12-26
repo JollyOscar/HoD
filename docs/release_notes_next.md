@@ -2,7 +2,7 @@
 
 **This is a draft, not a release.** Everything below is in `main` and has its line in the `changelog` of `mod_config.json`
 (the in-game F9 notes). `PATCH_NOTES.md` is written from published releases by `tools/gen_patch_notes.py`.
-v3.2.14 is the live release; this lists what `main` has on top of it (#174 to #181, and Dennis's clean-up rounds #182 and #184, which change nothing in play but the two small fixes at the end of Fixes).
+v3.2.14 is the live release; this lists what `main` has on top of it (#174 to #181, and Dennis's clean-up rounds #182, #184 and #185, which change nothing in play but the two small fixes at the end of Fixes).
 
 ## New
 
