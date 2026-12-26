@@ -681,7 +681,7 @@ void Show(PPCContext& ctx, uint8_t* base, Fx kind, float x0, float y0, float x1,
           int pose, int blade = 0, float age = 0.0f) {
   if (pose) {
     if (HasOwnAnims(L.player)) {
-      PlayPose(L.player, harmony::sorin::BodyOf(pose));
+      PlayPose(L.player, pose);
     } else if (kind != Fx::kAwaken) {
       L.swing_frames = 1;
     }
@@ -699,14 +699,15 @@ void Show(PPCContext& ctx, uint8_t* base, Fx kind, float x0, float y0, float x1,
 }
 
 // Nearest living enemy ahead (or on either side), or false.
-bool FindTarget(float cx, float cy, int dir, bool both_sides, float* tx, float* ty) {
+// `blades`: for the orbiting blades, which fly at enemies on both sides.
+bool FindTarget(float cx, float cy, int dir, bool blades, float* tx, float* ty) {
   float best = -1.0f;
   const auto now = Clock::now();
   std::lock_guard lock(S().mutex);
   for (const auto& [obj, e] : S().enemies) {
     if (e.hp <= 0.0f || now - e.at > std::chrono::milliseconds(150)) continue;
-    float score = TargetScore(e.x - cx, e.y - cy, dir);
-    if (score < 0.0f && both_sides) score = TargetScore(e.x - cx, e.y - cy, -dir);
+    float score = TargetScore(e.x - cx, e.y - cy, dir, blades);
+    if (score < 0.0f && blades) score = TargetScore(e.x - cx, e.y - cy, -dir, true);
     if (score < 0.0f || (best >= 0.0f && score >= best)) continue;
     best = score;
     *tx = e.x;
@@ -755,7 +756,7 @@ void ResetLocal(uint32_t player) {
 }
 
 void FireBlades(PPCContext& ctx, uint8_t* base, float cx, float cy, int dir, float atk, bool send_pose) {
-  float tx = cx + dir * kTune.far_default, ty = cy;
+  float tx = cx + dir * kTune.blade_default, ty = cy;
   FindTarget(cx, cy, dir, true, &tx, &ty);
   for (int i = 0; i < kBlades; ++i) {
     float bx, by;
@@ -875,7 +876,7 @@ void PlayRemoteSounds(PPCContext& ctx, uint8_t* base) {
           }
         }
       }
-      if (who) PlayPose(who, harmony::sorin::BodyOf(f.pose));
+      if (who) PlayPose(who, f.pose);
     }
     if (f.kind == Fx::kFlip) continue;
     if (f.kind == Fx::kHit || f.kind == Fx::kMiss) {
@@ -1312,7 +1313,7 @@ void AfterPlayerStep(PPCContext& ctx, uint8_t* base, uint32_t player, uint32_t d
       dives, state == kStateJump,
       L.draw.Step(sheathes && (can_act || (dives && !hurt && !scripted)), L.attack_held, dt, w.traits, L.focus.awake),
       L.draw, w.traits, L.focus.awake, dt);
-  // Counter draw test: a hit caught in the stance is answered now by a perfect draw that costs nothing.
+  // Counter: a hit caught in the stance is answered now by two slashes that count as a perfect draw and cost nothing.
   const bool countered = L.counter.TakeStrike();
   if (countered) {
     L.draw.Cancel();
@@ -1331,13 +1332,15 @@ void AfterPlayerStep(PPCContext& ctx, uint8_t* base, uint32_t player, uint32_t d
       L.chain = (L.chain + 1) % static_cast<int>(std::size(kCutChain));
       L.chain_left = kChainTime;
     }
+    const bool two = countered && grounded;  // his counter: two slashes, no flying edge
+    if (two) anim = kCounterCut;
     Hit h;  // the slash his sprite draws, then its edge flying on; one attack, so one hit per enemy
     if (HasOwnAnims(player)) {
       h.shape = HitShape::kSprite;
       h.anim = anim;
       h.left = 1.0f;
     } else {
-      h.box = AheadRect(cx, cy, dir, kTune.wave_from, 44.0f);
+      h.box = AheadRect(cx, cy, dir, 74.0f, 44.0f);
       h.left = 0.10f;
     }
     h.strong = perfect;
@@ -1347,20 +1350,21 @@ void AfterPlayerStep(PPCContext& ctx, uint8_t* base, uint32_t player, uint32_t d
         kTune.draw_perfect_power * L.focus.PerfectPower() * (countered ? harmony::sorin::counter::kTune.power : 1.0f);
     h.damage = SkillDamage(h.skill, w.atk, perfect ? perfect_power * kPerfectBeats[0].share : kTune.draw_power, w.traits);
     h.attack_id = NewAttackId();
-    L.hits.push_back(h);
+    if (!two) L.hits.push_back(h);
     h.shape = HitShape::kWave;
     h.x = cx;
     h.y = WaveMid(cy, perfect);
     h.dir = dir;
     h.reach = reach;
     h.left = kTune.wave_delay + kTune.wave_time;
-    L.hits.push_back(h);
+    if (!two) L.hits.push_back(h);
     if (perfect) {
       Hit e;
-      e.box = EchoRect(cx, h.y, dir, reach);
+      e.box = two ? harmony::sorin::CounterRect(cx, h.y, dir, reach) : EchoRect(cx, h.y, dir, reach);
       e.cut = 1;  // AddBeats counts on from the draw itself
       e.skill = h.skill;
-      AddBeats(e, 0.0f, w.atk, perfect_power, w.traits, std::span(kPerfectBeats).subspan(1));
+      AddBeats(e, 0.0f, w.atk, perfect_power, w.traits,
+               two ? std::span<const Beat>(harmony::sorin::kCounterBeats) : std::span<const Beat>(kPerfectBeats).subspan(1));
       if (!countered || harmony::sorin::counter::kTune.focus) {
         const bool was_full = L.focus.bright >= ultimate::kTune.cost;
         L.focus.OnPerfect();
@@ -1373,8 +1377,7 @@ void AfterPlayerStep(PPCContext& ctx, uint8_t* base, uint32_t player, uint32_t d
         AddMp(ctx, base, player, back);
       }
     }
-    Show(ctx, base, perfect ? Fx::kPerfect : Fx::kDraw, cx, cy, cx + dir * reach, cy, dir,
-         countered && anim == kPerfectCrouch ? harmony::sorin::kCounterCut : anim);
+    Show(ctx, base, perfect ? Fx::kPerfect : Fx::kDraw, cx, cy, cx + dir * reach, cy, dir, anim);
     if (anim == kPerfectStand && HasOwnAnims(player)) {  // every second perfect draw ends in a spinning sheathe
       if (L.turn_sheathe) PoseOf(player, true)->follow = 132;
       L.turn_sheathe = !L.turn_sheathe;
@@ -1422,6 +1425,7 @@ void AfterPlayerStep(PPCContext& ctx, uint8_t* base, uint32_t player, uint32_t d
       const float width = big ? kTune.far_big_width : kTune.far_width, lead = big ? 0.0f : L.far_lead;
       float tx = cx + dir * kTune.far_default, ty = cy;
       const bool aimed = FindTarget(cx, cy, dir, false, &tx, &ty);
+      if ((tx - cx) * dir < kTune.far_open) tx = cx + dir * kTune.far_open;
       if (harmony::testbot::Active()) {
         REXLOG_INFO("[test] sorin far target {} at ({:.0f}, {:.0f}) from ({:.0f}, {:.0f}) dir {}", aimed, tx, ty,
                     cx, cy, dir);
@@ -1913,7 +1917,7 @@ void OnNetPacket(uint32_t from_vip, const uint8_t* data, size_t len) {
   }
   if (s.fx.size() > 64 || s.remote_sounds.size() > 64) return;
   FxItem f{static_cast<Fx>(p.kind), p.x0, p.y0, p.x1, p.y1, p.dir < 0 ? -1 : 1, now,
-           p.ox, p.oy, FindAnim(harmony::sorin::BodyOf(p.pose)) ? p.pose : 0};
+           p.ox, p.oy, FindAnim(p.pose) ? p.pose : 0};
   f.sword = PackedLook(p.flags);
   f.other = true;
   if (f.kind == Fx::kShot) f.delay = kTune.blade_shot_gap * static_cast<float>(PackedExtra(p.flags));

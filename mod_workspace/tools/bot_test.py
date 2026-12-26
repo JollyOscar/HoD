@@ -4218,18 +4218,20 @@ SORIN_MOVES = [
     ("tap", -70, [{"do": "press", "button": "X", "ms": 200}], None, None),
     ("early", -70, [{"do": "hold", "button": "X"}, {"do": "sorin", "charge": 0.2}, {"do": "release", "button": "X"}], None, None),
     ("perfect", -110, [{"do": "hold", "button": "X"}, {"do": "sorin", "charge": 0.56}, {"do": "release", "button": "X"}], "perfect", 1),
-    ("late", -110, [{"do": "hold", "button": "X"}, {"do": "sorin", "charge": 1.0}, {"do": "release", "button": "X"}], "draws", 0),
-    ("chain", -110, [{"do": "hold", "button": "X"}, {"do": "sorin", "charge": 0.8}, {"do": "release", "button": "X"},
+    ("late", -80, [{"do": "hold", "button": "X"}, {"do": "sorin", "charge": 1.0}, {"do": "release", "button": "X"}], "draws", 0),
+    ("chain", -80, [{"do": "hold", "button": "X"}, {"do": "sorin", "charge": 0.8}, {"do": "release", "button": "X"},
                      {"do": "wait", "ms": 700}] * 3, "draws", 0),  # three plain draws: three different cuts
-    ("air", -110, [{"do": "hold", "button": "X"}, {"do": "sorin", "charge": 0.8}, {"do": "press", "button": "A", "ms": 200},
+    ("air", -80, [{"do": "hold", "button": "X"}, {"do": "sorin", "charge": 0.8}, {"do": "press", "button": "A", "ms": 200},
                    {"do": "release", "button": "X"}, {"do": "wait", "ms": 1500},
-                   {"do": "warp_enemy", "dx": -110, "dy": -20, **CH1_ROOM}] * 2, "draws", 0),  # twice: the boss may jump over one
-    ("crouch", -110, [{"do": "hold", "button": "Down"}, {"do": "wait", "ms": 400}, {"do": "hold", "button": "X"},
+                   {"do": "warp_enemy", "dx": -80, "dy": -20, **CH1_ROOM}] * 2, "draws", 0),  # twice: the boss may jump over one
+    ("crouch", -80, [{"do": "hold", "button": "Down"}, {"do": "wait", "ms": 400}, {"do": "hold", "button": "X"},
                       {"do": "sorin", "charge": 0.8}, {"do": "release", "button": "X"}, {"do": "wait", "ms": 900},
                       {"do": "release", "button": "Down"}], "draws", 0),
     ("swing_air", -70, SWING_AIR + SECOND_TRY + SWING_AIR, None, None),
     ("swing_low", -70, SWING_LOW + SECOND_TRY + SWING_LOW, None, None),
     ("far", -110, [{"do": "press", "button": "Y", "ms": 200}], "far", 2),
+    ("far_close", -10, [{"do": "press", "button": "Y", "ms": 200}], "far", 2),  # right in front of him
+    ("far_end", -230, [{"do": "press", "button": "Y", "ms": 200}], "far", 2),   # near the end of its range
     ("far_big", -110, [{"do": "hold", "button": "Y"}, {"do": "sorin", "charge": 0.9}, {"do": "release", "button": "Y"}], "big", 2),
     ("dash", -110, [{"do": "press", "button": "Right+B", "ms": 200}], "dash", 3),
     ("blades", -80, [{"do": "press", "button": "Up+Y", "ms": 200}, {"do": "wait", "ms": 5200}], "blades", 4),
@@ -4242,7 +4244,7 @@ SORIN_MOVES = [
 # How often each move hits an enemy that stands still in it (kFarBeats and friends in sorin_moves_core.h);
 # the swing that starts every charge may reach the boss too, once per press.
 SORIN_PRESSES = {"perfect": 1, "awake_draw": 1, "late": 1, "crouch": 1, "chain": 3}
-SORIN_HITS = {"perfect": 3, "awake_draw": 3, "late": 1, "crouch": 1, "chain": 3, "far": 4, "far_big": 7, "dash": 3}
+SORIN_HITS = {"perfect": 3, "awake_draw": 3, "late": 1, "crouch": 1, "chain": 3, "far": 4, "far_close": 4, "far_end": 4, "far_big": 7, "dash": 3}
 
 
 def sorin_moves_steps(i: int, role: str, args: argparse.Namespace) -> list[dict]:
@@ -4274,7 +4276,7 @@ def sorin_moves_steps(i: int, role: str, args: argparse.Namespace) -> list[dict]
             steps += [{"do": "boss_hp_set", "frac": 1.0},
                       {"do": "enemy_hold"},  # a miss is then the move's fault, not the boss jumping away
                       {"do": "warp_enemy", "dx": dx, "dy": -20, **CH1_ROOM},
-                      {"do": "wait", "ms": 200},
+                      {"do": "wait", "ms": 200}, NOT_TURNING,
                       {"do": "sorin", "label": "pre_" + label},
                       {"do": "meter", "label": "pre_" + label}]
             # the charge times are the starting sword's
