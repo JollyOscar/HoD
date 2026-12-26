@@ -24,7 +24,6 @@
 #include <deque>
 #include <filesystem>
 #include <fstream>
-#include <iterator>
 #include <map>
 #include <mutex>
 #include <optional>
@@ -719,7 +718,6 @@ struct SpritePreview {
   std::vector<std::array<int, 4>> frames;  // x0, y0, x1, y1 (exclusive) of similar standing poses
   int frame_w = 0;
   int frame_h = 0;
-  int origin_x = -1;  // sheet column the game stands the figure on (Sorin, from his .opd), -1 = box middle
 };
 
 // A palette the player saved under a name (F6 > Color Palettes > Skins), per character.
@@ -1481,6 +1479,52 @@ bool EqualsNoCase(std::string_view a, std::string_view b) {
   return true;
 }
 
+// Characters whose first sheet doesn't show them standing, or not centred on their feet: their animation file
+// and the animation in it. Sorin's standing picture has the sheath on one side, so centred by its box he
+// stood off the middle of the aura preview; his file is made by tools/build_sorin_art.py (anim 0 = idle).
+struct StandingSource {
+  int char_id;
+  const char* opd;
+  int anim;
+};
+constexpr StandingSource kStandingSources[] = {
+    {2, "P_ARU_00.OPD", 0}, {6, "p_rplay.opd", 0}, {9, "P_2P_0.OPD", 0}, {10, "p_simon.opd", 0}, {11, "p_fuma.opd", 1},
+    {12, "p_sorin.opd", 0}};
+
+// False when a file is missing or not what it should be: then the first sheet is searched, as for the others.
+bool LoadStandingPreview(SpritePreview& sp, const std::filesystem::path& dir, const StandingSource& source) {
+  std::error_code ec;
+  const auto read = [&](std::string_view name) {
+    std::vector<uint8_t> data;
+    try {
+      for (const auto& entry : std::filesystem::directory_iterator(dir, ec)) {
+        if (!EqualsNoCase(entry.path().filename().string(), name)) continue;
+        std::ifstream in(entry.path(), std::ios::binary);
+        data.assign(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
+        break;
+      }
+    } catch (const std::exception&) {
+    }
+    return data;
+  };
+  const std::vector<uint8_t> opd = read(source.opd);
+  const sprite_preview::Standing standing = sprite_preview::ReadStanding(opd.data(), opd.size(), source.anim);
+  std::map<int, std::vector<uint8_t>> sheets;
+  const auto sheet = [&](int i) -> const uint8_t* {
+    if (i < 0 || i >= static_cast<int>(standing.sheets.size())) return nullptr;
+    const auto [it, first] = sheets.try_emplace(i);
+    if (first) it->second = sprite_preview::SheetPixels(read(standing.sheets[static_cast<size_t>(i)]));
+    return it->second.empty() ? nullptr : it->second.data();
+  };
+  sprite_preview::Figures figs = sprite_preview::BuildStanding(standing, sheet, &sp.idx);
+  sp.frames = std::move(figs.frames);
+  sp.frame_w = figs.frame_w;
+  sp.frame_h = figs.frame_h;
+  sp.ok = !sp.frames.empty();
+  if (!sp.ok) REXLOG_WARN("[extras] no standing picture in {}: the preview takes a figure from the first sheet", source.opd);
+  return sp.ok;
+}
+
 void LoadSpritePreview(SpritePreview& sp, const std::filesystem::path& dir, const char* sheet_name,
                        bool corner_figure) {
   sp = SpritePreview{};
@@ -1519,23 +1563,6 @@ void LoadSpritePreview(SpritePreview& sp, const std::filesystem::path& dir, cons
   sp.frame_w = figs.frame_w;
   sp.frame_h = figs.frame_h;
   sp.ok = !sp.frames.empty();
-  // Sorin: his standing picture has the sheath on one side, so the middle of its box is not where he
-  // stands. His .opd says where frame 1 (that picture) has its origin.
-  if (corner_figure && sp.ok) {
-    try {
-      for (const auto& entry : std::filesystem::directory_iterator(dir, ec)) {
-        if (!EqualsNoCase(entry.path().filename().string(), "p_sorin.opd")) continue;
-        std::ifstream in(entry.path(), std::ios::binary);
-        const std::vector<uint8_t> opd((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
-        const int x = sprite_preview::OpdFrameOriginColumn(opd.data(), opd.size(), 1);
-        const auto& f = sp.frames[0];
-        if (x > f[0] && x < f[2]) sp.origin_x = x;  // only a point inside his picture
-        REXLOG_INFO("[extras] Sorin preview origin: column {} (picture {}..{})", x, f[0], f[2]);
-        break;
-      }
-    } catch (const std::exception&) {
-    }
-  }
 }
 
 // Draws one sprite frame with a 5-bit palette, bottom-centred in a frame_w x frame_h box.
@@ -1612,6 +1639,9 @@ void EnsureOrigColLoadedLocked(ExtrasState& s, int char_id) {
       "", "f_soma00.csr", "T_ARU_02.CSR", "f_tpm00.csr", "f_juli00.csr", "s0_ri_00.csr",
       "f_rplay00.csr", "f_tpf00.csr", "f_yoko00.csr", "F_2P_1.CSR", "f_simon00.csr", "f_fuma00.csr",
       "f_sorin00.csr"};
+  for (const StandingSource& source : kStandingSources) {
+    if (source.char_id == char_id && LoadStandingPreview(s.sprites[char_id], p.parent_path(), source)) return;
+  }
   LoadSpritePreview(s.sprites[char_id], p.parent_path(), kPreviewSheets[char_id],
                     char_id == kCharCount);  // the last one is Sorin
 }
@@ -2752,13 +2782,13 @@ class ExtrasHudDialog final : public rex::ui::ImGuiDialog {
     harmony::damage_meter::Draw(io);
     harmony::endless::Draw(io);
     harmony::sorin_moves::Draw(io);
+    harmony::card_aura::Draw(io);  // before the crush: its darkness and its glass lie over the auras
     harmony::sorin_crush::Draw(io);
     harmony::teammates::Draw(io);
     harmony::map_ping::Draw(io);
     harmony::level_up::Draw(io);
     harmony::achievements::Draw();
     harmony::card_rewards::Draw();
-    harmony::card_aura::Draw(io);
     harmony::card_icons::Draw(io);
     harmony::cards::Draw(io);
     harmony::jukebox::DrawMiniPlayer(io);
@@ -7124,15 +7154,8 @@ bool GetStandingPicture(double seconds, StandingPicture* out) {
   const auto& f = sp.frames[static_cast<size_t>(seconds * 4.0) % sp.frames.size()];
   out->w = sp.frame_w;
   out->h = f[3] - f[1];
-  int left = (out->w - (f[2] - f[0])) / 2;
-  if (sp.origin_x > f[0] && sp.origin_x < f[2]) {
-    // Where he stands goes in the middle (the aura is drawn round the middle), so the picture is made
-    // as wide as its wider side needs.
-    const int half = std::max(sp.origin_x - f[0], f[2] - sp.origin_x);
-    out->w = 2 * half;
-    left = half - (sp.origin_x - f[0]);
-  }
   out->rgb.assign(static_cast<size_t>(out->w * out->h), 0u);
+  const int left = (out->w - (f[2] - f[0])) / 2;
   for (int y = 0; y < out->h; ++y) {
     for (int x = f[0]; x < f[2]; ++x) {
       const uint8_t v = sp.idx[static_cast<size_t>((f[1] + y) * 128 + x)];

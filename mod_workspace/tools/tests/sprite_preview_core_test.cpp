@@ -123,6 +123,54 @@ static bool ReadCsr(const char* path, Sheet& s) {
   return true;
 }
 
+// An animation file with only what ReadStanding looks at (layout: tools/opd_tool.py).
+struct TestPart {
+  int x, y, sheet, u, v, w, h, flip;
+};
+struct TestPicture {
+  int origin_x, origin_y, hits;
+  std::vector<TestPart> parts;
+};
+static std::vector<uint8_t> MakeOpd(const std::vector<std::string>& sheets, const std::vector<TestPicture>& pictures,
+                                    const std::vector<std::vector<std::array<int, 2>>>& anims) {
+  std::vector<uint8_t> b(0x118, 0);
+  const auto set16 = [&](size_t o, int v) { b[o] = static_cast<uint8_t>((v >> 8) & 255); b[o + 1] = static_cast<uint8_t>(v & 255); };
+  const auto set32 = [&](size_t o, size_t v) { set16(o, static_cast<int>(v >> 16)); set16(o + 2, static_cast<int>(v & 0xFFFF)); };
+  const auto add = [&](size_t n) { const size_t o = b.size(); b.resize(o + n, 0); return o; };
+  const auto table = [&](size_t field, size_t count) { const size_t o = add(16); set32(field, o); set16(o, static_cast<int>(count)); };
+  table(0x34, sheets.size());
+  for (const auto& name : sheets) {
+    const size_t o = add(38);
+    b[o] = static_cast<uint8_t>(name.size());
+    std::copy(name.begin(), name.end(), b.begin() + static_cast<long>(o) + 1);
+  }
+  table(0x3C, pictures.size());
+  for (const auto& f : pictures) {
+    const size_t o = add(45 + 8 * static_cast<size_t>(f.hits));
+    set16(o + 33, f.origin_x);
+    set16(o + 35, f.origin_y);
+    b[o + 40] = static_cast<uint8_t>(f.hits);
+    b[o + 42] = static_cast<uint8_t>(f.parts.size());
+    for (const TestPart& q : f.parts) {
+      const size_t e = add(22);
+      const int v[] = {q.x, q.y, q.sheet, q.u, q.v, q.w, q.h};
+      for (size_t k = 0; k < 7; ++k) set16(e + 2 * k, v[k]);
+      b[e + 15] = static_cast<uint8_t>(q.flip);
+    }
+  }
+  table(0x44, anims.size());
+  for (const auto& a : anims) {
+    b[add(39) + 34] = static_cast<uint8_t>(a.size());
+    for (const auto& step : a) {
+      const size_t o = add(21);
+      set16(o, step[0]);
+      set16(o + 2, step[1]);
+    }
+  }
+  set32(0x20, b.size());
+  return b;
+}
+
 static void Print(const char* what, const Figures& f) {
   std::printf("%s: %zu frame(s), %d x %d\n", what, f.frames.size(), f.frame_w, f.frame_h);
   for (const Box& b : f.frames) std::printf("  at %d,%d to %d,%d\n", b[0], b[1], b[2], b[3]);
@@ -195,35 +243,75 @@ int main(int argc, char** argv) {
     CHECK(FindCornerFigure(s.data()).frames.empty());
     CHECK(FindFigures(Empty().data()).frames.empty());
   }
-  // 4b. Sorin's frame origin from his .opd: the aura preview stands him on it, not on his box's middle
-  //     (the sheath made his body sit off the aura).
+  // 5. The standing animation from an animation file: a body and a head from another sheet, mirrored, with a sword to the
+  //    left; the second picture stands one pixel lower. What the figure stands on is in the middle of the box.
   {
-    std::vector<uint8_t> b(0x50 + 16 + 2 * 45 + 8 + 3 * 22, 0);
-    const auto put16 = [&](size_t o, int v) { b[o] = static_cast<uint8_t>((v >> 8) & 0xFF); b[o + 1] = static_cast<uint8_t>(v & 0xFF); };
-    const auto put32 = [&](size_t o, uint32_t v) { put16(o, static_cast<int>(v >> 16)); put16(o + 2, static_cast<int>(v & 0xFFFF)); };
-    put32(0x20, static_cast<uint32_t>(b.size()));
-    put32(0x20 + 7 * 4, 0x50);       // frame section
-    put16(0x50, 2);                  // two frames
-    size_t p = 0x50 + 16;
-    b[p + 42] = 1;                   // frame 0: one part
-    p += 45;
-    put16(p + 4, 0); put16(p + 6, 70); put16(p + 8, 70);
-    p += 22;
-    const size_t h1 = p;
-    put16(h1 + 33, 3);               // frame 1: header offset 3, one hit box, two parts
-    b[h1 + 40] = 1;
-    b[h1 + 42] = 2;
-    p += 45 + 8;
-    put16(p, static_cast<uint16_t>(-30)); put16(p + 4, 1); put16(p + 6, 0); put16(p + 8, 0);  // on sheet 1
-    p += 22;
-    put16(p, static_cast<uint16_t>(-20)); put16(p + 4, 0); put16(p + 6, 1); put16(p + 8, 1);  // sheet 0, top left
-    CHECK(OpdFrameOriginColumn(b.data(), b.size(), 1) == 1 + 20 + 3);
-    CHECK(OpdFrameOriginColumn(b.data(), b.size(), 0) == 70);
-    CHECK(OpdFrameOriginColumn(b.data(), b.size(), 2) == -1);                 // no such frame
-    CHECK(OpdFrameOriginColumn(b.data(), b.size() - 1, 1) == -1);             // size field wrong: not an opd
-    CHECK(OpdFrameOriginColumn(b.data(), 0x40, 1) == -1);
+    Sheet body = Empty(), head = Empty();
+    Fill(body, 10, 20, 12, 30, 4);
+    Fill(body, 10, 40, 1, 10, 5);  // left edge: on the right when mirrored
+    Fill(body, 60, 0, 30, 2, 9);   // sword
+    Fill(head, 0, 0, 8, 10, 7);
+    const std::vector<TestPicture> pictures = {
+        {0, 0, 0, {{-60, -60, 0, 0, 0, 128, 128, 0}}},  // not in the animation
+        {100, 50, 2, {{94, 20, 0, 10, 20, 12, 30, 2}, {96, 10, 1, 0, 0, 8, 10, 0}, {64, 30, 0, 60, 0, 30, 2, 0}}},
+        {0, 0, 1, {{-6, -30, 0, 10, 20, 12, 30, 0}, {-4, -39, 1, 0, 0, 8, 10, 0}}}};
+    const auto opd = MakeOpd({"A.CSR", "b.csr"}, pictures, {{{0, 5}}, {{1, 60}, {2, 6}, {1, 30}}});
+    const Standing st = ReadStanding(opd.data(), opd.size(), 1);
+    CHECK(st.sheets.size() == 2 && st.sheets[0] == "A.CSR" && st.sheets[1] == "b.csr");
+    CHECK(st.pictures.size() == 2 && st.steps.size() == 3 && st.steps[2].picture == 0 && st.steps[1].ticks == 6);
+    CHECK(st.pictures[0].size() == 3 && st.pictures[0][0].x == -6 && st.pictures[0][0].y == -30 && st.pictures[0][0].flip_x);
+    const auto sheet = [&](int i) { return i == 0 ? body.data() : i == 1 ? head.data() : nullptr; };
+    std::vector<uint8_t> idx;
+    const Figures f = BuildStanding(st, sheet, &idx);
+    // 36 px of sword to the left, so 36 to the right as well; 40 high. A second shown, a moment, half a second.
+    CHECK(f.frame_w == 72 && f.frame_h == 40 && f.frames.size() == 4 + 1 + 2);
+    if (f.frames.size() == 7) {
+      CHECK(f.frames[0] == f.frames[3] && f.frames[0] == f.frames[5] && f.frames[4] != f.frames[0]);
+      const auto at = [&](const Box& b, int x, int y) { return idx[static_cast<size_t>((b[1] + y) * kDim + b[0] + x)]; };
+      const Box &one = f.frames[0], &two = f.frames[4];
+      CHECK(at(one, 36, 0) == 7 && at(one, 32, 0) == 7 && at(one, 31, 0) == 0 && at(one, 40, 0) == 0);  // head, round the middle
+      CHECK(at(one, 41, 39) == 5 && at(one, 30, 39) == 4 && at(one, 0, 20) == 9);
+      CHECK(at(two, 30, 39) == 5 && at(two, 41, 39) == 4 && at(two, 0, 20) == 0 && at(two, 36, 0) == 0 && at(two, 36, 1) == 7);
+      // Nothing of one picture in the other, and a gap between them, so each stays a figure by itself.
+      CHECK(one[2] < two[0] || one[3] < two[1]);
+      CHECK(FindBlobs(idx.data()).size() == 2);
+    }
+    // More pictures than the sheet has room for: the first ones, never a cut one.
+    std::vector<TestPicture> many;
+    std::vector<std::array<int, 2>> steps;
+    for (int i = 0; i < 20; ++i) {
+      many.push_back(pictures[2]);
+      steps.push_back({i, 6});
+    }
+    const auto big = MakeOpd({"A.CSR", "b.csr"}, many, {steps});
+    const Figures g = BuildStanding(ReadStanding(big.data(), big.size(), 0), sheet, &idx);
+    CHECK(g.frame_w == 12 && g.frame_h == 39 && g.frames.size() == 20);
+    for (const Box& b : g.frames) CHECK(b[0] >= 0 && b[1] >= 0 && b[2] <= kDim && b[3] <= kDim);
+    std::vector<TestPicture> wide(9, pictures[1]);
+    const auto wide_opd = MakeOpd({"A.CSR", "b.csr"}, wide, {{{0, 6}, {1, 6}, {2, 6}, {3, 6}, {4, 6}, {5, 6}}});
+    CHECK(BuildStanding(ReadStanding(wide_opd.data(), wide_opd.size(), 0), sheet, &idx).frames.size() == 3);
+    // Not there, cut off or not such a file: nothing, so the search on the first sheet is used.
+    CHECK(ReadStanding(opd.data(), opd.size(), 2).steps.empty() && ReadStanding(opd.data(), opd.size(), -1).steps.empty());
+    CHECK(ReadStanding(opd.data(), opd.size() - 1, 1).steps.empty() && ReadStanding(nullptr, 0, 0).steps.empty());
+    CHECK(BuildStanding(Standing{}, sheet, &idx).frames.empty());
+    CHECK(BuildStanding(st, [&](int i) { return i == 0 ? body.data() : nullptr; }, &idx).frames.empty());
+    auto bad = opd;
+    for (size_t i = 0x24; i < bad.size(); ++i) {  // any damaged byte: no crash, no read outside
+      const uint8_t was = bad[i];
+      bad[i] = 0xFF;
+      const Standing s = ReadStanding(bad.data(), bad.size(), 1);
+      const Figures d = BuildStanding(s, sheet, &idx);
+      for (const Box& b : d.frames) CHECK(b[0] >= 0 && b[1] >= 0 && b[2] <= kDim && b[3] <= kDim);
+      bad[i] = was;
+    }
+    std::vector<uint8_t> csr(560 + kDim * kDim / 2, 0);
+    csr[560] = 0x3A;
+    const auto px = SheetPixels(csr);
+    CHECK(px.size() == static_cast<size_t>(kDim * kDim) && px[0] == 3 && px[1] == 10 && px[2] == 0);
+    csr.pop_back();
+    CHECK(SheetPixels(csr).empty());
   }
-  // 5. Optional: your own sheet.
+  // 6. Optional: your own sheet.
   if (argc >= 2) {
     Sheet s;
     if (!ReadCsr(argv[1], s)) {
