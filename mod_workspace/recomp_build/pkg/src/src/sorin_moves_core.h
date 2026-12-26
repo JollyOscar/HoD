@@ -447,6 +447,19 @@ struct Pressed {
   void Step(float dt) { left = std::max(0.0f, left - dt); }
 };
 
+// A hit on him (TakeDamage). The game can still turn it away inside that call: while he blinks after a
+// hit, or for a teammate's swing, which hurts nobody. Only a hit that took HP stops his draw and costs a
+// focus pip. hp < 0 = it could not be read: counted as a hit, as before.
+inline bool HitLanded(double damage, float hp_before, float hp_after) {
+  if (!(damage > 0.0)) return false;
+  if (hp_before < 0.0f || hp_after < 0.0f) return true;
+  return hp_after < hp_before;
+}
+// The game's hurt states stop his draw only after a hit that landed (HitLanded) this long ago or less:
+// a flinch that took no HP leaves the draw charging.
+inline constexpr float kHurtAfterHit = 1.0f;
+inline bool HurtStopsDraw(bool hurt, float since_hit) { return hurt && since_hit <= kHurtAfterHit; }
+
 struct Focus {
   int pips = 0;
   float idle = 0.0f;
