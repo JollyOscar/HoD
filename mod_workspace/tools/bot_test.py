@@ -4486,7 +4486,7 @@ def sorin_ultimate_steps(i: int, role: str, args: argparse.Namespace) -> list[di
             "air": (-110, ready + [{"do": "hold", "button": "A"}, game(200),
                                    {"do": "press", "button": "B", "ms": 80, "gap_ms": 80, "game": True},
                                    {"do": "release", "button": "A"}, game(1200)]),
-            "bright_dash": (-110, [{"do": "mana_full"}, {"do": "sorin", "bright": 5}, game(100), side_b, game(900)]),
+            "bright_dash": (-110, awaken + [{"do": "mana_full"}, {"do": "sorin", "bright": 5}, game(100), side_b, game(900)]),
             "awaken": (-110, awaken),
             "tap": (-110, [plain_b, game(900)]),
             "earn": (-110, perfect),
