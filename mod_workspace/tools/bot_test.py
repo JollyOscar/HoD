@@ -65,6 +65,7 @@ Script steps (TOML [[step]] tables, `do = "<action>"`), see src/testbot.cpp:
   rush_stop | rush_state [label]               host: F6 Stop / End Endless Run; log Boss Rush + Endless state
   palette_scan [char=1]                        dev: log where guest memory holds that character's palettes
   kill_boss                                    force this client's boss chest out of idle
+  abort                                        end the game with abort(), like the SDK on a lost graphics device (crash file check)
   warp_boss_chest [dx dy state timeout_ms]     warp to the boss chest once it settled (state>=5)
   hp delta [until=dead tries=10] | tier n | return_lobby | restart_stage | follow path
   open_boss_chest [dx tries=6]                 warp onto the settled boss chest + RT, retried until results
