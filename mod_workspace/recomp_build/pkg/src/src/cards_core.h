@@ -2,7 +2,7 @@
 //
 // Every enemy of the Monster Compendium has one card. It drops from that enemy on Hard+ (1% per kill) and
 // Legend (3%), until it is owned: one copy each. Gold cards (bosses) give +1 Luck to every character, green ones
-// (Ch10/11 mini bosses) +1.25% MP regen, blue ones nothing.
+// (Ch10/11 mini bosses) +1.25% MP regen, blue ones count together: card_rewards_core.h.
 
 #pragma once
 
