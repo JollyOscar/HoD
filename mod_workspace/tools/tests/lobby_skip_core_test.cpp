@@ -36,19 +36,22 @@ int main() {
   CHECK(!ShouldSkip(true, true, Role::kGuest, 12u), "a guest never takes the host page");
   CHECK(!ShouldSkip(true, true, Role::kSolo, 12u), "solo never takes a lobby page");
 
-  CHECK(HostMayStart(0, 0, 0.0), "no guests: at once");
-  CHECK(!HostMayStart(2, 1, 1.0), "one guest still saving: wait");
-  CHECK(HostMayStart(2, 2, 0.1), "every guest saved: go");
-  CHECK(HostMayStart(2, 3, 0.1), "an extra ack (left and came back) still counts");
-  CHECK(HostMayStart(2, 0, kAckWaitSec), "no acks: go after the wait");
-  CHECK(!HostMayStart(1, 0, kAckWaitSec - 0.01), "just before the wait ends");
+  CHECK(!HostMayStart(0, true, 0), "no session yet: wait");
+  CHECK(HostMayStart(1, true, 0), "alone in a private room: at once");
+  CHECK(!HostMayStart(1, false, 0), "alone in a public room: the game doesn't start there either");
+  CHECK(!HostMayStart(3, true, 1), "one guest still saving: wait");
+  CHECK(!HostMayStart(3, true, 0), "nobody has saved: wait, however long (GiveUp ends it)");
+  CHECK(HostMayStart(3, false, 2), "every guest saved: go");
+  CHECK(HostMayStart(2, true, 2), "an extra ack (left and came back) still counts");
+  CHECK(HostMayStart(2, false, 1), "the guest that didn't ack has left the room: go");
 
-  CHECK(!GiveUp(0.0, false), "Results has just saved");
-  CHECK(!GiveUp(kGiveUpSec - 0.01, false), "still in time");
-  CHECK(GiveUp(kGiveUpSec, false), "too long: the lobby takes over");
-  CHECK(!GiveUp(60.0, true), "the screen has gone on: nothing to give up");
-  CHECK(kAckWaitSec < kGiveUpSec, "the host starts (acks or not) before it would give up");
-  CHECK(kGiveUpSec < 15.0, "gives up well before the lobby's own 15 s watchdog");
+  for (Role role : {Role::kSolo, Role::kHost, Role::kGuest}) {
+    CHECK(!GiveUp(role, 0.0), "Results has just saved");
+    CHECK(!GiveUp(role, kHostGiveUpSec - 0.01), "still in time");
+    CHECK(GiveUp(role, kGuestGiveUpSec), "too long: the lobby takes over");
+  }
+  CHECK(GiveUp(Role::kHost, kHostGiveUpSec) && !GiveUp(Role::kGuest, kHostGiveUpSec), "the host gives up first");
+  CHECK(kGuestGiveUpSec < 15.0, "gives up well before the lobby's own 15 s watchdog");
 
   CHECK(kFlagSkipLobby == 4u, "flags bit 2 (bits 0 and 1 are taken: save pickups, Boss Rush override)");
 

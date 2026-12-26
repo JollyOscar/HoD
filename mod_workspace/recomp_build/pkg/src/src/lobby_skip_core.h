@@ -2,11 +2,8 @@
 // the next stage's loading page (34), instead of through the preparation screen (40 solo, 12 host, 13 guest).
 // No game code in here (tools/tests/lobby_skip_core_test.cpp).
 //
-// STATUS (2026-12-25, written in the cloud without the recompiled game code): the decisions below are complete
-// and tested offline. The step that actually starts the stage without the lobby (stage_flow.cpp, `StartStage`)
-// is NOT built: it needs the Start branches of sub_8243CE40 (40), sub_824077B8 (12) and sub_82405AD0 (13), read on
-// the PC with tools/re/ppcgrep.py. Until it is, every skip falls back to today's lobby pass. See
-// docs/research/lobby_skip.md.
+// The decisions only; the start steps are in stage_flow.cpp (`StartStage`). What the game does on Start, and why the
+// skip is safe, is in docs/research/lobby_skip.md.
 
 #pragma once
 
@@ -35,21 +32,22 @@ constexpr bool ShouldSkip(bool armed, bool built, Role role, uint32_t next_page)
   return armed && built && next_page == LobbyPageOf(role);
 }
 
-// Host only: start the next stage once every guest has finished saving its Results (they send an ack), or after
-// kAckWaitSec without them. Starting earlier can send the stage start while a guest is still saving (co-op risk 1 in
-// docs/research/lobby_skip.md). expected = guests reachable in the room.
-constexpr double kAckWaitSec = 4.0;
-constexpr bool HostMayStart(int expected, int acked, double waited_sec) {
-  return expected <= 0 || acked >= expected || waited_sec >= kAckWaitSec;
+// Host only: start the next stage once every guest in the room is past its Results (they send an ack). There is no
+// "start anyway": the constructor of the guest's own lobby page (13) clears the flag that the host's stage start sets,
+// so a guest that gets there late would wait for its seed forever. A guest that never acks means the lobby (GiveUp).
+// members = players in the hosted session, the host too. alone_ok = the room may start with one player (private rooms;
+// the game's own Start has the same rule).
+constexpr bool HostMayStart(int members, bool alone_ok, int acked) {
+  return members <= 1 ? (members == 1 && alone_ok) : acked >= members - 1;
 }
 
-// The skip may keep a Results screen that has saved (state 7) waiting at most this long: a host for its guests' acks
-// and the start step, a guest for the host's stage start. After it the screen goes to the lobby as it does today,
-// where the lobby pass that is still armed underneath (auto-ready and launch, 15 s watchdog) takes over.
-// left = the screen has already gone on (to the loading page or the lobby): nothing to give up.
-constexpr double kGiveUpSec = 6.0;
-constexpr bool GiveUp(double waited_sec, bool left) {
-  return !left && waited_sec >= kGiveUpSec;
+// How long a Results screen that has saved (state 7) may wait: a host for its guests' acks and the session start, a
+// guest for the host's. After it the screen goes to the lobby as it does without the skip, where the lobby pass that is
+// still armed underneath (auto-ready and launch, 15 s watchdog) takes over. The host gives up first and says so in its
+// repeated packet, so its guests don't have to wait for their own limit.
+constexpr double kHostGiveUpSec = 6.0, kGuestGiveUpSec = 8.0;
+constexpr bool GiveUp(Role role, double waited_sec) {
+  return waited_sec >= (role == Role::kGuest ? kGuestGiveUpSec : kHostGiveUpSec);
 }
 
 }  // namespace harmony::lobby_skip

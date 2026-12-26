@@ -1,12 +1,12 @@
 # Boss Rush and Endless without the lobby: how a stage clear can go straight to the next stage
 
-> 2026-12-25, `main` at `5d3c0e4` (v3.2.11). Written in a cloud session **without** the recompiled game code (`generated/default/*.cpp`), the game or the toolchain. Everything here was **read** in the mod's code and in `docs/research/native_menus/`, nothing was run. Game functions are named from those notes and still have to be read on a PC with the game code (`tools/re/ppcgrep.py`). Branch `claude/rush-skip-lobby` has the mod-side groundwork; it was not compiled here.
+> Planned 2026-12-25 in a cloud session from the mod's code and `docs/research/native_menus/`. **Built and tested 2026-12-26** on a PC with the game code, for all three kinds of player (solo, host, guest). Setting: F6 > Boss Rush > "Skip the lobby between bosses", off by default.
 
 **Ask (JollyOscar, 2026-12-25):** in Boss Rush and Endless a stage clear should go straight to the next stage, without the lobby, and it has to work in co-op (the host leads, guests follow).
 
 **What stays:** the Results screen after a boss clear. The game saves the boss chest, gold, souls, mastery and clear flags there (page 38's SaveTask, states 2 → 3 → 7), and `stage_flow.cpp` never skips it after a clear. The skip starts where Results would hand over to the preparation screen.
 
-## 1. Today's path from a boss clear to the next stage
+## 1. The path from a boss clear to the next stage with the skip off
 
 All read in the mod's code. Times are the mod's own constants, not measurements.
 
@@ -43,53 +43,55 @@ So the lobby costs at least 12 frames, the guests' Ready round trip and 0.3 s, p
 | `src/stage_flow.h/.cpp` | `RequestAdvanceToChapter(int, bool, bool skip_lobby = false)`, `LobbySkipBuilt()` | Arms the skip with the advance (only from Results or a stage) |
 | `src/stage_flow.cpp` | `StageFlowPacket.flags` bit 2 = `lobby_skip::kFlagSkipLobby`; `MakeHostPacketLocked`, `OnNetPacket` | Host tells guests (host-synced: new build tag at release) |
 | `src/stage_flow.cpp` | `kPktGuestResultsSaved = 6` | Guest → host: its Results has saved (sent at state 7 while a skip is armed); a guest's lobby Ready ack counts too |
-| `src/stage_flow.cpp` | Results hook `sub_8241E600`, block "Boss Rush / Endless lobby skip" after the game's update | Sees the pending page change (parent +153 = 1, +136 = 40 / 12 / 13) and calls `StartStage` |
-| `src/stage_flow.cpp` | `StartStage(...)` **stub, returns false**; `kStartStepBuilt[3]` all false | The one piece to build on the PC, per role |
-| `src/stage_flow.cpp` | `[test] prep screen 12/13/40 entered`, `[test] lobby skip: <role> fallback / gave up / skipped to chapter N` | For the bot check |
-| `src/lobby_skip_core.h` | `LobbyPageOf`, `ShouldSkip`, `HostMayStart` (4 s ack wait), `GiveUp` (6 s) | Decisions, offline test `tools/tests/lobby_skip_core_test.cpp` |
-| `tools/bot_test.py` | scenario `rush_skip` (`--want-skip solo,host,guest`, `--bots 1` = solo) | Drafted, never run |
+| `src/stage_flow.cpp` | Results hook `sub_8241E600`, two blocks around the game's update | Before it, in state 7: wait, ack, start the session. After it: the page the game just asked for (40 / 12 / 13) becomes 34 |
+| `src/stage_flow.cpp` | `WriteNextStage`, `StartSession`, `SessionInPlay`, `GoToLoadingPage`; `kStartStepBuilt[3]` | The start step. A role set to false there goes through the lobby |
+| `src/stage_flow.cpp` | `[test] prep screen 12/13/40 entered`, `[test] lobby skip: <role> fallback / gave up / skipped to chapter N` | For the bot check. `[test] stage start: chapter N hard H seed X` (co-op) is the seed proof |
+| `src/lobby_skip_core.h` | `LobbyPageOf`, `ShouldSkip`, `HostMayStart`, `GiveUp` (host 6 s, guest 8 s) | Decisions, offline test `tools/tests/lobby_skip_core_test.cpp` |
+| `tools/bot_test.py` | scenario `rush_skip` (`--want-skip solo,host,guest`, `--bots 1` = solo, `--skip-endless`, `--skip-lost-acks`) | Checks the stage, the seed, the enemies and the chest's loot after the skip |
 
-With the branch as it is, nothing changes in play: the setting is hidden, and an armed skip only logs `fallback` and goes through the lobby as today.
+## 4. How it works
 
-## 4. Plan (on the PC)
+1. **Results saves first**, exactly as before (page 38, states 2 → 3 → 7). Nothing is skipped until state 7.
+2. **Waiting in state 7** is a frame in which the hook doesn't run the page's own update. In that state the update only picks the next page and asks for it, so nothing else stops.
+3. **Solo:** writes the next chapter and difficulty, lets the game ask for page 40 and turns that into 34.
+4. **Guest:** once the last session has ended, sends "my Results has saved" (packet type 6) every 0.25 s. When the host's session is in play, writes the chapter and goes to 34.
+5. **Host:** waits until the last session has ended and every member of the session has answered, then calls the game's own session start, writes the chapter (LN+208 too) and goes to 34.
+6. **The seed is the game's own.** The host arrives in the stage without one (LN+235 = 0), and the stage scene then makes the seed and sends the stage-start packet itself; the guests' scenes wait there for it. The mod makes and sends no seed.
+7. **Giving up:** the host after 6 s, a guest after 8 s. The page then goes to the lobby as it does with the skip off, and the lobby pass (section 1, steps 9 to 11) starts the stage. The host's repeated command says that it gave up, so its guests don't wait on.
 
-1. **Timeline first, no code.** Run `bot_test.py run endless --room skip` once on the current build. In each bot's log, line up `[stage_flow] Stage ended`, `[test] results`, the `[netplay] XSessionEnd / XSessionStart` lines and `[stage_flow] Stage started`. That shows which session calls the lobby's Start makes.
-2. **Read the game code** (`python mod_workspace\tools\re\ppcgrep.py --func sub_X --lines 600`) and answer §5.
-3. **Solo first.** Fill in `StartStage` for `Role::kSolo` (what page 40's Start does, after writing the target chapter), set `kStartStepBuilt[0] = true`. Test: `bot_test.py run rush_skip --bots 1 --want-skip solo`.
-4. **Host next, guests on the native follow.** Fill in `Role::kHost`: wait for `HostMayStart`, write the chapter bytes including LN+208, call the game's own start (seed packet + session start), then page 34. Guests still take page 13 for a moment and the game's own code there follows the host. Test: `rush_skip --want-skip host`, then `--bots 3`, then `--delay-ms 120`.
-5. **Guests last, if page 13 is still seen.** `Role::kGuest`: hold Results until LN+235 = 1 (the host's start packet arrived), do what page 13 does on its way to 34, then 34. Test: `rush_skip --want-skip host,guest`.
-6. **Regression:** `endless`, `boss_rush`, `stage_flow`, `menu_modes_coop` (what `test_plan.py` lists, plus `endless`, which is the existing test of auto-advance). Then add `rush_skip` to `test_plan.py`'s `stage_flow.*` rule.
-7. **PR:** "host-synced: yes" (packet flag + new packet type: the netplay build tag must change at the next release, which is the owner's job). Changelog line tagged with the next version.
+The host never starts without an answer from every guest that is still in the session. A guest on its own lobby page would have its "seed arrived" flag cleared by that page, and could then wait in the stage for good.
 
-Stop at any step that doesn't pass and keep that role unbuilt: the lobby path still works for it.
+## 5. What the game code does
 
-## 5. Questions for the game code
+Addresses only; LN = the lobby object (pointer at SAVE+19228), SAVE = `0x82933588`.
 
-| # | Question | Read |
+| # | Question | Answer |
 | --- | --- | --- |
-| 1 | What exactly does page 12's Start branch do between "all Ready" and "next page 34"? Is there one function (call it "begin stage") that builds the type 4 packet, sends it and starts the session? Is it safe to call outside page 12 (which object does it take: the page, LN, SAVE)? | `sub_824077B8` |
-| 2 | Where is the seed made, and is it written anywhere the next stage reads (SAVE, LN, StageMgr)? | `sub_824077B8`, `sub_82441518` callers, `sub_8247CA48` |
-| 3 | What is "session state 4..6" that page 13 waits for, and what sets it on host and guest? Does XSessionStart happen there? | `sub_82405AD0`, step 1's timeline |
-| 4 | Does the guest need page 13 for anything on its way to 34 (reads LN+235, resets something)? Does `sub_8247CA48` run while the guest is on Results (page 38)? | `sub_82405AD0`, `sub_8247CA48` callers |
-| 5 | What does page 40's Start do besides going to 34 (seed, SAVE+4038, music)? | `sub_8243CE40` |
-| 6 | Can Results be held at state 7: does clearing parent +153 keep it there, and does setting +153 = 1 later leave cleanly? | `sub_8241E600` |
-| 7 | Do pages 34 / 35 need anything the lobby set (LN+72 team table from page 12 init, member Ready flags)? | `sub_82422A10`, `sub_824073A0` |
-| 8 | Does the start packet carry Hard when only LN+2353 was written (the lobby pass never writes LN+208)? | type 4 builder; or log byte 4 of the packet in a test build |
+| 1 | What does page 12's Start do? | `sub_824077B8`: with everybody ready, and more than one player or LN+4 set (a private room may start alone), it starts the online session (`sub_82441970`, does nothing unless this is the host and the session is in its lobby state), makes a seed, sends the 21-byte type 4 packet, stores seed and random bytes in LN (`sub_82401E90`; LN+240, LN+264, LN+235 = 1), clears a flag of every member (`sub_82402560`) and goes to page 34. It isn't one function that can be called from elsewhere. The session start is |
+| 2 | Where is the seed? | LN+240, copied when the stage is built. **The stage scene can do it alone:** `sub_82479998` in state 1 makes the seed, sends the packet and sets LN+235 when the host arrives with LN+235 = 0. A guest stays in state 1 until LN+235 = 1. Stage cleanup (`sub_8247C4E0`) clears LN+235 |
+| 3 | What is "session state 4..6"? | The state of the game's own session object: 3 lobby, 4 registering, 5 starting, 6 playing, 7 ending. `sub_82441FB0` returns 1 when there is no session or it isn't in play. `sub_82441970` on the host moves everyone to it, and XSessionStart happens there. The constructor of Results (`sub_8241E538`) ends the session |
+| 4 | Does a guest need page 13? | No. `sub_82405AD0` only waits for the session, hides its widgets, clears the member flags and goes to 34. But its constructor (`sub_824057E0`) **clears LN+235**. The packet handler `sub_8247CA48` is always registered, so it also works on Results; it ignores a packet when LN+235 is already 1 |
+| 5 | What does page 40's Start do? | Only the fade, the sound and page 34. No seed, no writes to SAVE |
+| 6 | Can Results be held at state 7? | Yes: don't run its update |
+| 7 | Do pages 34 to 36 need the lobby? | No. The per-member "loaded" flags belong to page 37, and setting the seed resets them |
+| 8 | Does the packet carry Hard? | Only from LN+208. The skip writes it. The lobby pass doesn't (section 7) |
 
 ## 6. Co-op risks
 
-1. **Seed.** Every player must load the stage with the host's seed, or enemies, drops and chests drift apart. Never make or send a seed of the mod's own: call the game's own start code. Proof: both bots log the same stage and the chest-sync and loot checks of `endless` still pass.
-2. **Guest still saving.** The host could start while a guest is still on Results. The branch has the barrier: guests send `kPktGuestResultsSaved`, and `HostMayStart` waits up to 4 s for all of them. Check what a guest on page 38 does with an early start packet (question 4).
-3. **Guest follow.** Guests reach 34 today through the game's page 13 code. Keeping that (step 4 of the plan) is the safe first version; a full guest skip depends on question 4.
-4. **Disconnect or late guest.** A guest that drops during the skip must not leave the host waiting: the ack wait is capped (4 s) and the skip gives up after 6 s, back to the lobby pass and its 15 s watchdog. A guest whose packet was lost goes through its lobby and still follows the host's session. Test with `--delay-ms 120` and `--bots 3`.
-5. **Mixed builds.** An older guest ignores flags bit 2 and packet type 6, waits in its lobby and may or may not follow. Host-synced: the build tag must change at the release that ships it.
-6. **What the lobby did on the side.** Page 12 init recomputes the team table (LN+72) and the difficulty; menu_tiers, sell extras and `menu_modes::OnStart` run from the lobby hooks. During a run the chapter route was already checked at the start, and `menu_modes` forgets its pick when a stage is on, so none of them should matter, but question 7 has to confirm it.
-7. **LN+208.** The lobby pass writes LN+2353 but not LN+208; the skip path must write both (question 8).
-8. **Ch6 credits (solo).** Results goes to page 62 after a solo Ch6 clear; the skip leaves that alone (`ShouldSkip` only takes the role's own preparation page), so the credits redirect to 40 and the lobby pass still runs there.
+1. **Seed.** Every player must load the stage with the host's seed, or enemies, drops and chests drift apart. Proof: `rush_skip` compares the seed, chapter, difficulty and the full enemy list between the bots.
+2. **Guest still saving.** The host waits for every guest's answer, which a guest only sends after its save.
+3. **The last session's rest.** "In play" could still be the stage that just ended. Host and guests only believe it after they saw the session not in play.
+4. **A guest that leaves or freezes.** It holds the others until the room drops it (3 s in the tests), then the host goes on with the rest. A frozen game that comes back is on its own in a lobby.
+5. **Mixed builds.** An older guest ignores flags bit 2 and packet type 6 and goes to its lobby. Not tested. Host-synced: the build tag must change at the release that ships it.
+6. **What the lobby did on the side.** Page 12 init recomputes the team table (LN+72) and the difficulty; menu_tiers, sell extras and `menu_modes::OnStart` run from the lobby hooks. During a run the chapter route was already checked at the start, and `menu_modes` forgets its pick when a stage is on. Guests take the host's tier before the stage loads, not in the lobby (`SyncHostTierBeforeStageLoad`).
+7. **LN+208.** The lobby pass writes LN+2353 but not LN+208; the skip path writes both (question 8).
+8. **Ch6 credits (solo).** Results asks for page 62 after a solo Ch6 clear. The mod turns that into 40 first, and the skip then takes 40. Not run by a bot.
 9. **Survival, Quick Farm, F5 restart, return to lobby:** never armed (only a Boss Rush / Endless advance with the setting on).
-10. **Players lose the lobby between bosses**, where they could change character or gear. It is a setting (off by default), so they can turn it off.
+10. **Players lose the lobby between bosses**, where they could change character or gear, and where new players could join. It is a setting (off by default), so they can turn it off.
 
-## 7. What was not done here
+## 7. Tests and what is left
 
-- No build, no game, no bot run: the branch was not compiled. `test_plan.py --run-offline` passed (`lobby_skip_core_test.cpp`), and `tests/test_plan_test.py` passes.
-- The `rush_skip` scenario's steps and check were dry-run on fake logs only.
+Bot runs on 2026-12-26 (local server, sandbox): `rush_skip` solo, 2 and 3 players, and 2 players with 120 ms delay; Endless wave 8 → 9 with the Normal → Hard step (`--skip-endless`), solo and co-op; the boss chest's item still owned after a restart of the game; a guest whose game was closed or frozen on Results; and `--skip-lost-acks`, where everybody has to go back to the lobby and start from there. With the skip off: `endless`, `boss_rush`, `stage_flow`, `menu_modes_coop`. The wait after Results was 0.0 to 0.3 s.
+
+- **Not tested:** real internet play, four or more players, mixed mod versions, a whole Boss Rush over all chapters, the solo Ch6 credits.
+- **Old and unchanged:** with the skip off the lobby pass still doesn't write LN+208, so on a Normal → Hard loot step the host's packet says Normal. The guests' own mod writes Hard on page 13, which is why it works.

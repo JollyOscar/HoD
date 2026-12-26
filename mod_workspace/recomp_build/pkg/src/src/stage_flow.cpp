@@ -39,6 +39,11 @@
 #include "run_stats.h"
 #include "safe_file.h"
 
+extern "C" REX_FUNC(__imp__sub_82441970);  // StartOnlineSession(): host, session in its lobby state
+extern "C" REX_FUNC(__imp__sub_82441FB0);  // SessionNotInPlay()
+extern "C" REX_FUNC(__imp__sub_82402560);  // ClearMemberFlags(LN)
+extern "C" REX_FUNC(__imp__sub_825926B0);  // ChapterNumToStageIdx(chapter_1_to_11) -> stage_idx
+
 namespace harmony::stage_flow {
 namespace detail {
 
@@ -80,7 +85,8 @@ enum PktType : uint8_t {
   kPktQuickFarmReplay = 3,
   kPktCancel = 4,
   kPktGuestLobbyReadyAck = 5,
-  // Guest -> host, only while a lobby skip is armed: this guest's Results has saved (lobby_skip_core.h).
+  // Guest -> host, only while a lobby skip is armed: this guest's Results has saved, the stage may start
+  // (lobby_skip_core.h).
   kPktGuestResultsSaved = 6,
 };
 
@@ -276,6 +282,7 @@ struct State {
   bool skip_lobby = false;
   bool skip_fallback_logged = false;
   Clock::time_point skip_waiting_since{};          // Results saved (state 7) and held for the skip
+  bool skip_session_idle = false;                  // the last stage's session was seen ended while waiting
   std::unordered_set<uint32_t> saved_guest_vips;   // host: guests whose Results has saved
   Clock::time_point last_guest_saved_sent{};       // guest: rate limit of its "saved" ack
   bool pending_stage_abort = false;     // Waiting for sub_8247C050 to inject reason=0
@@ -356,14 +363,14 @@ void ResetTransitionLocked(State& s) {
   s.skip_lobby = false;
   s.skip_fallback_logged = false;
   s.skip_waiting_since = {};
+  s.skip_session_idle = false;
   s.saved_guest_vips.clear();
 }
 
 // ---- Boss Rush / Endless lobby skip (lobby_skip_core.h, docs/research/lobby_skip.md) ----
 
-// Which players have a start step. All false until it is built on the PC from the game's own Start code; while a
-// role's is false, every skip it is asked for falls back to today's lobby pass (logged once per advance).
-constexpr bool kStartStepBuilt[3] = {false /* solo */, false /* host */, false /* guest */};
+// Which players have a start step. A role without one goes through the lobby pass (logged once per advance).
+constexpr bool kStartStepBuilt[3] = {true /* solo */, true /* host */, true /* guest */};
 constexpr bool BuiltFor(harmony::lobby_skip::Role role) { return kStartStepBuilt[static_cast<int>(role)]; }
 
 const char* RoleName(harmony::lobby_skip::Role role) {
@@ -371,30 +378,86 @@ const char* RoleName(harmony::lobby_skip::Role role) {
   return role == Role::kSolo ? "solo" : role == Role::kHost ? "host" : "guest";
 }
 
-// Takes this player from a Results screen that has saved straight to the loading page (34). Called from the Results
-// hook (sub_8241E600) right after the game's own update, while its page change to the preparation screen is pending
-// (parent page manager +153 = 1, +136 = 40 / 12 / 13). Returns true once the page change goes to 34.
-// Returns false to keep waiting (the caller gives up after lobby_skip::kGiveUpSec and lets the lobby pass run).
-//
-// NOT BUILT. Fill it in on the PC (docs/research/lobby_skip.md, "Plan"), one role at a time, and flip its
-// kStartStepBuilt entry. Everything below "PC-VERIFY" is read from research notes, never run:
-//  - solo: do what page 40's Start does on its way to 34 (sub_8243CE40: button 13 with cursor +80 = 4), with the
-//    target chapter written first: SAVE+4035 = sub_825926B0(chapter), SAVE+4036 = is_hard, SAVE+18196 = chapter.
-//    Then parent+136 = 34.
-//  - host: wait for lobby_skip::HostMayStart (saved_guest_vips). Write the same SAVE bytes and LN+200 = index,
-//    LN+208 = is_hard (the lobby pass never writes LN+208: check that the start packet carries Hard), LN+2353 = 2 / 1,
-//    LN+2356 = chapter. Then run what page 12's Start runs (sub_824077B8: button 13 with +92 = 1 and +113 = 1): the
-//    stage-start packet (type 4: seed, chapter | 0x80, 16 random bytes, sent through sub_82441518) and whatever moves
-//    the game's session state to the one guests follow (4..6). Never make a seed of our own: the game's code makes and
-//    sends it. Then parent+136 = 34.
-//  - guest: first version, keep it unbuilt. The guest takes page 13 for a moment and the game's own code there follows
-//    the host to 34 (sub_82405AD0, session state 4..6). Full version: wait for the host's stage-start packet
-//    (sub_8247CA48 sets LN+235 = 1), do what page 13 does when it leaves for 34, then parent+136 = 34.
-//  - holding the screen while waiting: PC-VERIFY that clearing parent+153 keeps page 38 in state 7 and that setting it
-//    back to 1 later still leaves cleanly. If it doesn't, wait on the preparation screen instead (pages 12 / 40 hooks).
-bool StartStage(PPCContext& /*ctx*/, uint8_t* /*base*/, harmony::lobby_skip::Role /*role*/, uint32_t /*parent*/,
-                int /*chapter*/, bool /*is_hard*/) {
-  return false;
+uint32_t LobbyNet(const uint8_t* base) { return ReadGuestU32(base, kSaveManagerAddr + 19228u); }
+
+// The online session runs a stage (the game's session state 4..6: registering, starting, playing). Page 13 takes a
+// guest to the loading page on exactly this.
+bool SessionInPlay(PPCContext& ctx, uint8_t* base) {
+  const PPCContext saved = ctx;
+  __imp__sub_82441FB0(ctx, base);  // 1 = no session, or not in play
+  const bool in_play = (ctx.r3.u32 & 0xFFu) == 0u;
+  ctx = saved;
+  return in_play;
+}
+
+// The chapter and difficulty the next stage loads, in every place the lobby keeps them. LN+200 / +208 are what the
+// game builds its stage-start packet from.
+bool WriteNextStage(PPCContext& ctx, uint8_t* base, int chapter, bool is_hard, bool online) {
+  const PPCContext saved = ctx;
+  ctx.r3.u64 = static_cast<uint64_t>(chapter);
+  __imp__sub_825926B0(ctx, base);
+  const int32_t index = ctx.r3.s32;
+  ctx = saved;
+  const uint32_t lobby_net = LobbyNet(base);
+  if (index < 0 || (online && !IsValidGuestPtr(lobby_net))) return false;
+  WriteGuestU8(base, kSaveManagerAddr + kSaveMgrStageIdxOff, static_cast<uint8_t>(index));
+  WriteGuestU8(base, kSaveManagerAddr + 18196u, static_cast<uint8_t>(chapter));
+  WriteGuestU8(base, kSaveManagerAddr + kSaveMgrIsHardOff, is_hard ? 1u : 0u);
+  if (online) {
+    WriteGuestU32(base, lobby_net + 200u, static_cast<uint32_t>(index));
+    WriteGuestU8(base, lobby_net + 208u, is_hard ? 1u : 0u);
+    WriteGuestU8(base, lobby_net + 2353u, is_hard ? 2u : 1u);
+    WriteGuestU8(base, lobby_net + 2356u, static_cast<uint8_t>(chapter));
+  }
+  return true;
+}
+
+// Host: the next stage's session start, by the game's own function (what page 12's Start calls first). The seed and the
+// stage-start packet are not made here: the host's stage scene (sub_82479998, state 1) makes both by itself when it
+// arrives without a seed (LN+235 = 0), and the guests' scenes wait there for the packet.
+// True once the session is in play. False = not yet (still ending the last stage), try again.
+bool StartSession(PPCContext& ctx, uint8_t* base) {
+  if (SessionInPlay(ctx, base)) return true;
+  const PPCContext saved = ctx;
+  __imp__sub_82441970(ctx, base);  // does nothing unless the session is back in its lobby state
+  ctx = saved;
+  return SessionInPlay(ctx, base);
+}
+
+// A Results screen that has just asked for this role's preparation screen goes to the loading page (34) instead. This
+// is all the preparation screens do on their way there: 40 only sets the page, 12 and 13 also clear a per-member flag.
+void GoToLoadingPage(PPCContext& ctx, uint8_t* base, harmony::lobby_skip::Role role, uint32_t parent) {
+  WriteGuestU32(base, parent + 136u, harmony::lobby_skip::kPageLoading);
+  WriteGuestU32(base, parent + 140u, 0u);
+  if (role == harmony::lobby_skip::Role::kSolo) return;
+  const PPCContext saved = ctx;
+  ctx.r3.u64 = LobbyNet(base);
+  __imp__sub_82402560(ctx, base);
+  ctx = saved;
+}
+
+// Host: guests of the hosted session that are past their Results. Peers of the room that aren't reachable don't count.
+int GuestsPastResults() {
+  if (!harmony::netplay::online::Connected()) return 0;
+  const uint32_t self_vip = harmony::netplay::online::VirtualIp();
+  const auto peers = harmony::netplay::online::Peers();
+  std::lock_guard lock(S().mutex);
+  int count = 0;
+  for (const auto& p : peers) {
+    if (p.vip != 0u && p.vip != self_vip && p.reachable && S().saved_guest_vips.count(p.vip) != 0u) ++count;
+  }
+  return count;
+}
+
+// Guest: "my Results has saved", for the host's lobby skip.
+StageFlowPacket MakeGuestSavedPacketLocked(const State& s) {
+  StageFlowPacket pkt{};
+  pkt.magic = kPktMagic;
+  pkt.version = kPktVersion;
+  pkt.type = static_cast<uint8_t>(kPktGuestResultsSaved);
+  pkt.seq_id = s.seq_id;
+  pkt.session_id = harmony::netplay::sessions::CurrentSessionId();
+  return pkt;
 }
 
 // Broadcast a StageFlowPacket to all online room peers (must NOT hold S().mutex).
@@ -651,6 +714,7 @@ void OnNetPacket(uint32_t src_vip, uint16_t /*src_port*/, const uint8_t* data, s
     }
     if (pkt.type == kPktGuestResultsSaved) {
       if (!hosting || S().mode == FlowMode::kIdle || !S().skip_lobby || pkt.seq_id != S().seq_id) return;
+      if (harmony::testbot::DropSkipAcks()) return;
       if (S().saved_guest_vips.insert(src_vip).second) {
         REXLOG_INFO("[stage_flow] lobby skip: a guest's Results has saved ({} so far)", S().saved_guest_vips.size());
       }
@@ -672,6 +736,8 @@ void OnNetPacket(uint32_t src_vip, uint16_t /*src_port*/, const uint8_t* data, s
                pkt.type == kPktQuickFarmReplay) {
       // Deduplicate re-broadcasts for the exact same (host, seq_id).
       if (pkt.seq_id == S().last_recv_seq_id && src_vip == S().last_recv_host_vip) {
+        // The host gave up its lobby skip: don't keep our Results waiting for it.
+        if ((pkt.flags & harmony::lobby_skip::kFlagSkipLobby) == 0u) S().skip_lobby = false;
         return;
       }
       S().last_recv_seq_id = pkt.seq_id;
@@ -693,6 +759,7 @@ void OnNetPacket(uint32_t src_vip, uint16_t /*src_port*/, const uint8_t* data, s
       S().skip_lobby = is_rush && (pkt.flags & harmony::lobby_skip::kFlagSkipLobby) != 0u;
       S().skip_fallback_logged = false;
       S().skip_waiting_since = {};
+      S().skip_session_idle = false;
       if (is_rush) {
         S().rush_guest_ch = S().target_chapter;
         S().rush_guest_hard = S().target_is_hard;
@@ -1422,7 +1489,6 @@ extern "C" REX_FUNC(__imp__sub_82405AD0);  // Page 13: Co-op Guest Lobby Update
 extern "C" REX_FUNC(__imp__sub_8243CE40);  // Page 40: Solo Chapter Prep Update
 extern "C" REX_FUNC(__imp__sub_8243DEE8);  // Page 39: Main Menu Update
 extern "C" REX_FUNC(__imp__sub_82445228);  // MenuInputPressed(button_id, pad_idx)
-extern "C" REX_FUNC(__imp__sub_825926B0);  // ChapterNumToStageIdx(chapter_1_to_11) -> stage_idx
 
 // Hook 1: sub_82445228(button_id, pad_idx) -> Menu edge-triggered button check.
 // Only synthesizes A (button 13) when g_fake_press_a is armed on the current thread inside one
@@ -1494,6 +1560,10 @@ REX_HOOK_RAW(sub_82479998) {
           should_clear_chests = true;  // fresh stage: forget the previous stage's chest syncs
           REXLOG_INFO("[stage_flow] Stage started: Chapter {} on {} ({})", ch,
                       is_hard ? "Hard" : "Normal", is_solo ? "solo" : "co-op");
+          if (harmony::testbot::Active() && !is_solo && IsValidGuestPtr(LobbyNet(base))) {
+            REXLOG_INFO("[test] stage start: chapter {} hard {} seed {:08X}", ch, is_hard ? 1 : 0,
+                        ReadGuestU32(base, LobbyNet(base) + 240u));
+          }
           if (S().rush_guest_ch != 0) {
             if (S().rush_guest_ch == ch && S().rush_guest_hard != is_hard) {
               REXLOG_WARN("[stage_flow] Boss Rush mismatch: host asked for {}, this stage loaded {}",
@@ -1736,78 +1806,85 @@ REX_HOOK_RAW(sub_8241E600) {
     state = 7u;
   }
 
-  {
-    ScopedFakePressA fake_a(synth_press_a_for_save);
-    __imp__sub_8241E600(ctx, base);
-  }
-
-  // Boss Rush / Endless lobby skip: on its way to the preparation screen, go to the stage instead.
-  {
-    using harmony::lobby_skip::Role;
-    const Role role = is_solo ? Role::kSolo
-                              : harmony::netplay::sessions::IsHosting() ? Role::kHost : Role::kGuest;
-    const uint32_t state_now = ReadGuestU32(base, page38 + 352u);
-    const uint32_t parent = ReadGuestU32(base, page38 + 336u);
-    const bool leaving = IsValidGuestPtr(parent) && ReadGuestU8(base, parent + 153u) == 1u;
-    const uint32_t next_page = leaving ? ReadGuestU32(base, parent + 136u) : 0u;
-    bool armed = false, call_start = false, log_fallback = false, log_gave_up = false, send_saved = false;
+  // Boss Rush / Endless lobby skip, first half: Results has saved (state 7) and its next update leaves for the
+  // preparation screen. A host waits here for its guests and starts the session; a guest waits for the host's session.
+  // The wait is a frame without the game's update, which does nothing else in this state.
+  using harmony::lobby_skip::Role;
+  const Role role = is_solo ? Role::kSolo : harmony::netplay::sessions::IsHosting() ? Role::kHost : Role::kGuest;
+  const uint32_t pages = ReadGuestU32(base, page38 + 336u);
+  const bool about_to_leave = state == 7u && IsValidGuestPtr(pages) && ReadGuestU8(base, pages + 153u) == 0u;
+  bool skip_now = false;  // go to the loading page in this update
+  if (about_to_leave) {
+    bool armed = false, gave_up = false, log_fallback = false, send_saved = false;
     int target_ch = 0;
     bool target_hard = false;
+    double waited = 0.0;
+    // "In play" only counts after the last stage's session was seen ended, so its rest is never taken for the next
+    // stage's start. A guest acks after that too, and no host starts before the ack.
+    const bool in_play = role != Role::kSolo && SessionInPlay(ctx, base);
+    bool idle_seen = false;
     StageFlowPacket saved_pkt{};
     uint32_t host_vip = 0u;
     {
       std::lock_guard lock(S().mutex);
       armed = S().skip_lobby && S().mode == FlowMode::kQuickFarmReplay && S().override_chapter_in_lobby &&
-              S().relaunch_after_lobby && !is_survival;
+              S().relaunch_after_lobby && !is_survival && (role == Role::kGuest) == S().is_remote_guest_cmd;
       target_ch = S().target_chapter;
       target_hard = S().target_is_hard;
-      if (armed && role == Role::kGuest && S().is_remote_guest_cmd && state_now == 7u &&
-          std::chrono::duration<double>(now - S().last_guest_saved_sent).count() >= 0.25) {
-        S().last_guest_saved_sent = now;
-        saved_pkt.magic = kPktMagic;
-        saved_pkt.version = kPktVersion;
-        saved_pkt.type = static_cast<uint8_t>(kPktGuestResultsSaved);
-        saved_pkt.seq_id = S().seq_id;
-        saved_pkt.session_id = harmony::netplay::sessions::CurrentSessionId();
-        host_vip = S().last_recv_host_vip;
-        send_saved = true;
+      if (armed && !BuiltFor(role)) {
+        armed = false;
+        log_fallback = !S().skip_fallback_logged;
+        S().skip_fallback_logged = true;
       }
-      if (armed && leaving && next_page == harmony::lobby_skip::LobbyPageOf(role)) {
-        if (!BuiltFor(role)) {
-          log_fallback = !S().skip_fallback_logged;
-          S().skip_fallback_logged = true;
-        } else {
-          if (S().skip_waiting_since == Clock::time_point{}) S().skip_waiting_since = now;
-          const double waited = std::chrono::duration<double>(now - S().skip_waiting_since).count();
-          if (harmony::lobby_skip::GiveUp(waited, false)) {
-            S().skip_lobby = false;  // the lobby pass underneath takes over
-            log_gave_up = true;
-          } else {
-            call_start = true;
-          }
+      if (armed) {
+        if (S().skip_waiting_since == Clock::time_point{}) S().skip_waiting_since = now;
+        waited = std::chrono::duration<double>(now - S().skip_waiting_since).count();
+        if (!in_play) S().skip_session_idle = true;
+        idle_seen = S().skip_session_idle;
+        gave_up = harmony::lobby_skip::GiveUp(role, waited);
+        if (gave_up) {
+          S().skip_lobby = false;  // the lobby pass underneath takes over; a host's next packet tells its guests
+          armed = false;
+        } else if (role == Role::kGuest && idle_seen &&
+                   std::chrono::duration<double>(now - S().last_guest_saved_sent).count() >= 0.25) {
+          S().last_guest_saved_sent = now;
+          saved_pkt = MakeGuestSavedPacketLocked(S());
+          host_vip = S().last_recv_host_vip;
+          send_saved = true;
         }
       }
     }
-    if (send_saved) {
-      if (host_vip != 0u) {
-        SendPacketTo(host_vip, saved_pkt);
-      } else {
-        BroadcastPacket(saved_pkt);
+    if (send_saved) SendPacketTo(host_vip, saved_pkt);
+    if (armed) {
+      const uint32_t lobby_net = LobbyNet(base);
+      if (role == Role::kSolo) {
+        skip_now = true;
+      } else if (role == Role::kGuest) {
+        skip_now = idle_seen && in_play;
+      } else if (idle_seen && IsValidGuestPtr(lobby_net) && ReadGuestU8(base, lobby_net + 235u) == 0u &&
+                 harmony::lobby_skip::HostMayStart(harmony::netplay::sessions::HostedMemberCount(),
+                                                   ReadGuestU8(base, lobby_net + 4u) != 0u, GuestsPastResults())) {
+        skip_now = StartSession(ctx, base);
       }
-    }
-    if (log_fallback) {
-      REXLOG_INFO("[stage_flow] lobby skip: no start step for the {} yet; going through the lobby", RoleName(role));
-      if (harmony::testbot::Active()) REXLOG_INFO("[test] lobby skip: {} fallback", RoleName(role));
-    }
-    if (log_gave_up) {
-      REXLOG_WARN("[stage_flow] lobby skip: the {} gave up after {:.0f} s; going through the lobby", RoleName(role),
-                  harmony::lobby_skip::kGiveUpSec);
-      if (harmony::testbot::Active()) REXLOG_INFO("[test] lobby skip: {} gave up", RoleName(role));
-    }
-    if (call_start && StartStage(ctx, base, role, parent, target_ch, target_hard)) {
-      REXLOG_INFO("[stage_flow] lobby skip: {} goes from Results straight to Chapter {}", RoleName(role), target_ch);
+      if (skip_now) skip_now = WriteNextStage(ctx, base, target_ch, target_hard, role != Role::kSolo);
+      if (!skip_now) return;
+      REXLOG_INFO("[stage_flow] lobby skip: {} goes from Results straight to Chapter {} on {} (waited {:.1f} s)",
+                  RoleName(role), target_ch, target_hard ? "Hard" : "Normal", waited);
       if (harmony::testbot::Active()) REXLOG_INFO("[test] lobby skip: {} skipped to chapter {}", RoleName(role), target_ch);
     }
+    if (log_fallback) {
+      REXLOG_INFO("[stage_flow] lobby skip: no start step for the {}; going through the lobby", RoleName(role));
+      if (harmony::testbot::Active()) REXLOG_INFO("[test] lobby skip: {} fallback", RoleName(role));
+    }
+    if (gave_up) {
+      REXLOG_WARN("[stage_flow] lobby skip: the {} gave up after {:.0f} s; going through the lobby", RoleName(role), waited);
+      if (harmony::testbot::Active()) REXLOG_INFO("[test] lobby skip: {} gave up", RoleName(role));
+    }
+  }
+
+  {
+    ScopedFakePressA fake_a(synth_press_a_for_save);
+    __imp__sub_8241E600(ctx, base);
   }
 
   // After state 7 exits: if Quick Farming Ch. 6 in Solo, skip Credits (Page 62) -> Solo Prep (Page 40).
@@ -1818,6 +1895,11 @@ REX_HOOK_RAW(sub_8241E600) {
       WriteGuestU32(base, parent_page + 136u, 40u);
       REXLOG_INFO("[stage_flow] Solo Ch.6 Quick Farm: redirected Credits (62) -> Solo Prep (40)");
     }
+  }
+  // Lobby skip, second half: the game has just asked for the preparation screen (or, solo, the credits above did).
+  if (skip_now && ReadGuestU8(base, pages + 153u) == 1u &&
+      harmony::lobby_skip::ShouldSkip(true, true, role, ReadGuestU32(base, pages + 136u))) {
+    GoToLoadingPage(ctx, base, role, pages);
   }
 }
 

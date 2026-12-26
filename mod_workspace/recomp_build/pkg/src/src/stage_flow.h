@@ -41,7 +41,7 @@ bool RequestPostBossQuickFarm();
 // v3 Boss Rush: auto-saves (if on Results), advances chapter in Lobby/Solo Prep to next_chapter
 // (1..11) + difficulty is_hard, auto-readies Co-op peers, and launches the next boss chapter.
 // skip_lobby (host / solo, from Results or a stage): go from Results straight to the stage, the party too
-// (lobby_skip_core.h). Falls back to the lobby pass for every player whose start step isn't built.
+// (lobby_skip_core.h). A player it doesn't work out for (a guest that never answers) goes through the lobby pass.
 bool RequestAdvanceToChapter(int next_chapter, bool is_hard, bool skip_lobby = false);
 // The lobby skip can happen for at least one kind of player in this build (F6 shows its setting only then).
 bool LobbySkipBuilt();
