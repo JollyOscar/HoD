@@ -3,6 +3,7 @@
   "mod_version": "3.2.13",
   "changelog": [
     "NEW (v3.2.14): Boss Rush and Endless can go straight from a boss's Results screen into the next stage, without the lobby in between. Turn it on in F6 > Boss Rush: \"Skip the lobby between bosses\" (off by default). In co-op the host's setting counts for everyone. Leave it off if you want to change gear or characters between bosses.",
+    "FIX (v3.2.14): Boss Rush: Chapter 3 now starts the whole party on the hammer instead of behind Menace. The Endless and F3 boss warps use the same spot.",
     "NEW (v3.2.14): You can type with a controller. Press A on a text box, in F6 or in Customization, and an on-screen keyboard opens: D-pad moves, A types, X deletes, Y is space, Start is done, B closes it and keeps the text. Off switch: F6 > Controls > Controller.",
     "NEW (v3.2.14): Sorin has a counter: Down + B. He holds the hilt for a moment, and a hit in that moment does him no harm and is answered by a free perfect draw. If nothing hits him, he has to wait a second before the next one. His dash cut stays on B while standing.",
     "CHANGE (v3.2.14): Sorin: his Y hand is gone from the Offensive Gear page, because Y is his distant cut. A sword that was still in it comes off by itself and no longer adds its stats; you still own it.",
