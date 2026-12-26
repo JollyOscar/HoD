@@ -1209,6 +1209,11 @@ bool ForceRelay() {
   return on;
 }
 
+bool DropSkipAcks() {
+  static const bool on = Active() && Env("HRMOD_TEST_DROP_SKIP_ACKS") == "1";
+  return on;
+}
+
 void Start() {
   if (!Active()) return;
   auto& d = D();
