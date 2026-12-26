@@ -159,6 +159,10 @@ class SsdFile:
         assert sec2_pad_len >= 0
 
         end3 = off3 + sec3_sz
+        if end3 > len(data):
+            # A cut-off file would otherwise parse quietly with a shorter last record (slices
+            # never fail) and be written back shorter still.
+            raise ValueError(f"SSD* file is cut off: section 3 ends at {end3:#x}, file has {len(data):#x} bytes")
         gimmicks: List[GimmickRecord] = []
         pos = off3
         while pos < end3:

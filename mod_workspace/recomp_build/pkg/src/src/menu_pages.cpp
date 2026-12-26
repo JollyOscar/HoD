@@ -20,6 +20,7 @@
 #include <rex/ui/windowed_app_context.h>
 
 #include "achievements.h"
+#include "book_loadouts.h"
 #include "card_aura.h"
 #include "game_dialog_nav.h"
 #include "menu_modes.h"
@@ -47,6 +48,10 @@ rex::ui::WindowedAppContext* g_app = nullptr;
 // The mod's text is small: whole steps keep its letters sharp.
 float TextScale(float height) { return std::clamp(std::round(height / 540.0f), 1.0f, 4.0f); }
 
+const char* NameOf(Page page) {
+  return page == Page::kAchievements ? "Achievements" : page == Page::kLoadouts ? "Loadouts" : "Customization";
+}
+
 class PageDialog final : public rex::ui::ImGuiDialog {
  public:
   PageDialog(rex::ui::ImGuiDrawer* drawer, Page page) : ImGuiDialog(drawer), page_(page) {}
@@ -54,7 +59,8 @@ class PageDialog final : public rex::ui::ImGuiDialog {
  protected:
   void OnDraw(ImGuiIO& io) override {
     KeepPadFromGame();
-    if (g_over_main_menu && !stage_flow::IsOnMainMenu()) {  // an invitation was accepted
+    // An invitation was accepted; the player died at the book.
+    if ((g_over_main_menu && !stage_flow::IsOnMainMenu()) || (page_ == Page::kLoadouts && !book_loadouts::BookOpen())) {
       menu_pages::Close();
       return;
     }
@@ -75,13 +81,14 @@ class PageDialog final : public rex::ui::ImGuiDialog {
     if (ImGui::Begin("##hrmod_page", nullptr, kFlags)) {
       DrawBackdrop(screen);
       ImGui::SetWindowFontScale(scale);
-      ImGui::TextColored(ImVec4(1.0f, 0.86f, 0.35f, 1.0f), "%s", page_ == Page::kAchievements ? "Achievements" : "Customization");
-      const char* hint = page_ == Page::kAchievements ? "B / Esc: Back" : "LB / RB: Tab   B / Esc: Back";
+      ImGui::TextColored(ImVec4(1.0f, 0.86f, 0.35f, 1.0f), "%s", NameOf(page_));
+      const char* hint = page_ == Page::kCustomization ? "LB / RB: Tab   B / Esc: Back" : "B / Esc: Back";
       const float button = ImGui::CalcTextSize(hint).x + 16.0f;
       ImGui::SameLine(std::max(0.0f, ImGui::GetWindowWidth() - button - 16.0f));
       back = ImGui::Button(hint, ImVec2(button, 0.0f));
       ImGui::Separator();
       if (page_ == Page::kAchievements) achievements::DrawPanel();
+      else if (page_ == Page::kLoadouts) DrawChild(book_loadouts::DrawPanel);
       else DrawCustomization(busy);
     }
     ImGui::End();
@@ -105,6 +112,15 @@ class PageDialog final : public rex::ui::ImGuiDialog {
     draw->PopClipRect();
   }
 
+  static void DrawChild(void (*draw)()) {
+    const float scale = ImGui::GetFontSize() / ImGui::GetStyle().FontSizeBase;  // a child starts at the normal size
+    if (ImGui::BeginChild("##page", ImVec2(0.0f, 0.0f), ImGuiChildFlags_NavFlattened)) {
+      ImGui::SetWindowFontScale(scale);
+      draw();
+    }
+    ImGui::EndChild();
+  }
+
   void DrawCustomization(bool busy) {
     constexpr int kTabs = 2;
     int go = g_tab.exchange(-1, std::memory_order_relaxed);
@@ -114,12 +130,7 @@ class PageDialog final : public rex::ui::ImGuiDialog {
     const auto tab = [&](int index, const char* name, void (*draw)()) {
       if (!ImGui::BeginTabItem(name, nullptr, go == index ? ImGuiTabItemFlags_SetSelected : ImGuiTabItemFlags_None)) return;
       tab_ = index;
-      const float scale = ImGui::GetFontSize() / ImGui::GetStyle().FontSizeBase;  // a child starts at the normal size
-      if (ImGui::BeginChild("##page", ImVec2(0.0f, 0.0f), ImGuiChildFlags_NavFlattened)) {
-        ImGui::SetWindowFontScale(scale);
-        draw();
-      }
-      ImGui::EndChild();
+      DrawChild(draw);
       ImGui::EndTabItem();
     };
     tab(0, "Auras", card_aura::DrawPanel);
@@ -172,7 +183,7 @@ void Shutdown() {
 
 void Open(Page page) {
   if (!g_app || g_open.exchange(true)) return;
-  REXLOG_INFO("[mod] page opened: {}", page == Page::kAchievements ? "Achievements" : "Customization");
+  REXLOG_INFO("[mod] page opened: {}", NameOf(page));
   g_app->CallInUIThreadDeferred([page] {
     if (!g_drawer) return;
     Remove();

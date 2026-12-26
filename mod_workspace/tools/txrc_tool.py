@@ -104,6 +104,9 @@ class TxrcFile:
                 if slen == 0:
                     cat_strs.append("")
                 else:
+                    if text_off + soff + slen > len(dec):
+                        # Slices never fail: a cut-off file would read short strings quietly.
+                        raise ValueError(f"TXRC file is cut off: string {start_idx + k} ends past the end of the file")
                     sbytes = bytes(dec[text_off + soff : text_off + soff + slen])
                     cat_strs.append(sbytes.decode("utf-8"))
             categories.append(cat_strs)

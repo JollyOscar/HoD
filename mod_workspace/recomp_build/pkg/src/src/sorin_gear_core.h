@@ -135,4 +135,16 @@ inline constexpr const DrawTraits& TraitsForWeapon(uint32_t weapon_id) {
              : IsBorrowedSword(weapon_id) ? kBorrowedTraits : kDrawTraits[0];
 }
 
+// His Y hand: the equipment menu skips it (Y_HAND_SLOT in patchers/sorin_gear.py), because Y is his distant cut. A sword left there by an
+// older save or loadout would still add its stats with no way to take it off, so it comes off by itself. True = there was one; it stays
+// owned. Bare hands are what the game itself may write into an empty hand.
+constexpr uint32_t kYHandSlot = 1u;
+template <typename Get, typename Set>
+constexpr bool EmptyYHand(Get get, Set set) {
+  const uint32_t gid = get(kYHandSlot);
+  if (gid == 0u || gid == kWeaponGidBase + kBareKnucklesId) return false;
+  set(kYHandSlot, 0u);
+  return true;
+}
+
 }  // namespace harmony::sorin
