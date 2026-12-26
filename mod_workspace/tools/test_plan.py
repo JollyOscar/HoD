@@ -141,6 +141,7 @@ WORDS = [
     (r"menu_pages::", "achievements"),
     (r"card_rewards::", "card_rewards --cast 1,5,6,7"),
     (r"aura", "aura"),
+    (r"sprite_preview|SpritePreview", "achievements"),  # opens Color Palettes (Soma); Sorin's preview: look in F6
     (r"Shielded|sorin_crush", "sorin_crush"),
 ]
 

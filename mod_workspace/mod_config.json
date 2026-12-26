@@ -6,6 +6,7 @@
     "NEW (v3.2.12): The voice language you pick stays. Hold RT while you confirm your character to change it (English or Japanese), or use F6 > HUD > Voice language. Before, it went back after every stage.",
     "NEW (v3.2.12): Online, everyone is heard in the voice language they picked, also when two of you play the same character in different languages.",
     "NEW (v3.2.12): Load your saved loadouts at a grimoire in the middle of a stage: press X on its first page, pick one and press A. Loadouts are saved in F6 > Character, as before.",
+    "FIX (v3.2.12): Sorin: the color palette previews (F6 > Character > Color Palettes, Customization in the main menu, and the aura preview) show his body instead of only a white sword slash.",
     "FIX (v3.2.11): The rings on the ground of six auras (Clockwork, Sun halo, Soul wisps, Blood moon, Lost skulls and Storm cloud) go behind your character's legs instead of across them.",
     "FIX (v3.2.11): Sorin: the red slashes that Muramasa, Muramasa +1 and other swords of that kind throw no longer cover him and his own sword when he attacks. They still hit as before. Everyone else still sees theirs.",
     "FIX (v3.2.11): Sorin: the cursor no longer stops on an empty row under RB on the Offensive Gear page.",
