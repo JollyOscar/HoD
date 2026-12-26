@@ -328,8 +328,8 @@ PowerShell session. First full build (extract, codegen, compile; 10-30 min, ~10 
   from `sub_82615BE8` inside `sub_823CBD10`). `sub_82616180` releases a handle reference: never call it on its own.
   Players can also save their own palettes under a name (Skin list, `user_data/mod_saved_palettes.toml`, local only; the colours sync like any palette).
   The previews draw the standing figure of each character's first sprite sheet (`sprite_preview_core.h`, offline test `tools/tests/sprite_preview_core_test.cpp`):
-  Alucard, Shanoa, Maria, Simon and Fuma are put together from their standing animation instead (`BuildStanding`, files in `kStandingSources`), because one sheet doesn't hold their figure cleanly; the others:
-  standing-sized figures for the game's characters, for Sorin the figure at the top left, where `build_sorin_art.py` always packs his standing picture.
+  Alucard, Shanoa, Maria, Simon, Fuma and Sorin are put together from their standing animation instead (`BuildStanding`, files in `kStandingSources`), because one sheet doesn't hold their figure cleanly (Sorin: his sheath put the box's middle off his feet); the others:
+  standing-sized figures for the game's characters. Without Sorin's `.opd`, his figure is the one at the top left, where `build_sorin_art.py` always packs his standing picture.
 - `level_up.{h,cpp}` — LEVEL UP pop-up + jingle for use-levelled items. Jingle order: the player's own `user_data/hrmod/level_up.*`,
   then the bundled "What!?" clip `game/assets/data/hrmod/level_up_what.mp3` (toggle `level_up_what`, F6 > HUD), else the game's
   `SE_SYS_LEVELUP`. The clip is Konami audio: never committed; the owner keeps it in `mod_workspace/local_assets/` (gitignored)

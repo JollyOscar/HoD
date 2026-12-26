@@ -1479,14 +1479,17 @@ bool EqualsNoCase(std::string_view a, std::string_view b) {
   return true;
 }
 
-// Five characters whose first sheet doesn't show them standing: their animation file and the animation in it.
+// Characters whose first sheet doesn't show them standing, or not centred on their feet: their animation file
+// and the animation in it. Sorin's standing picture has the sheath on one side, so centred by its box he
+// stood off the middle of the aura preview; his file is made by tools/build_sorin_art.py (anim 0 = idle).
 struct StandingSource {
   int char_id;
   const char* opd;
   int anim;
 };
 constexpr StandingSource kStandingSources[] = {
-    {2, "P_ARU_00.OPD", 0}, {6, "p_rplay.opd", 0}, {9, "P_2P_0.OPD", 0}, {10, "p_simon.opd", 0}, {11, "p_fuma.opd", 1}};
+    {2, "P_ARU_00.OPD", 0}, {6, "p_rplay.opd", 0}, {9, "P_2P_0.OPD", 0}, {10, "p_simon.opd", 0}, {11, "p_fuma.opd", 1},
+    {12, "p_sorin.opd", 0}};
 
 // False when a file is missing or not what it should be: then the first sheet is searched, as for the others.
 bool LoadStandingPreview(SpritePreview& sp, const std::filesystem::path& dir, const StandingSource& source) {
