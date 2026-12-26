@@ -19,8 +19,8 @@ inline void DrawRise(ImDrawList* dl, const View& v, const FxItem& f, const Sword
     const float a = 1.0f - s, go = 1.0f - a * a, y = v.Y(feet);
     for (const float side : {-1.0f, 1.0f}) {
       const float near = v.X(f.x0 + side * (5.0f + 20.0f * go)), far = v.X(f.x0 + side * (14.0f + 38.0f * go));
-      Crescent(dl, ImVec2(near, y), ImVec2(far, y), -side * 2.0f * k, -side * 7.0f * k * a, Col(l.mid, 0.6f * a));
-      Crescent(dl, ImVec2(near, y), ImVec2(far, y), 0.0f, -side * 2.5f * k * a, Col(l.core, 0.8f * a));
+      Crescent(dl, ImVec2(near, y), ImVec2(far, y), -side * 1.0f * k, -side * 3.5f * k * a, Col(l.mid, 0.6f * a));
+      Crescent(dl, ImVec2(near, y), ImVec2(far, y), 0.0f, -side * 1.5f * k * a, Col(l.core, 0.8f * a));
     }
   }
   // Streaks of air under him while he flies.

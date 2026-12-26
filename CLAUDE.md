@@ -232,6 +232,10 @@ PowerShell session. First full build (extract, codegen, compile; 10-30 min, ~10 
   hit sound (`SE_HIT_...`, a slap) is left out of its hits (`HitSoundIsOurs`). The little air in the ultimate's sound is the game's own
   blade swings, mixed in at startup from the player's sound banks (`sorin_ultimate_sound_core.h`, offline test `tools/tests/sorin_ultimate_sound_core_test.cpp`): never commit them.
   Offline test `tools/tests/sorin_ultimate_core_test.cpp`; bot scenario `sorin_ultimate` (2 bots).
+- `sorin_rise_core.h` + `sorin_rise_fx.h` (engine side in `sorin_moves.cpp`: `StartRise` / `StepRise`) — his rising cut, Up + B on the ground (in the air Up + B is the dash cut). The leap is the game's own jump
+  (next state 11), only its speed is held while he cuts, so swing, draw, second jump and dive kick follow from it. Three hits, each with its own ticks of animation 139 and that frame's attack box; pose and flight
+  both wait in the pause of a hit. The drawn slash (`fx/rise.png`) is as wide and high as the boxes: change `front` / `blade` and `takes.json` together. Display packet `Fx::kRise`; host-synced: no.
+  Offline test `tools/tests/sorin_rise_core_test.cpp`; bot scenario `sorin_rise` (2 bots).
 - `sorin_skills.{h,cpp}` + `sorin_skills_core.h` — six of his skills level up with use (dash cut, awakened form, distant cut, blades, counter, rising cut). They are no items: ids 40..45 of the
   spirit category exist only as entries of his row of the save's experience (save data: only append, never renumber) and on the menu pages. While one of the game's page functions runs for him
   (`ShownSlots`), his empty skill slots hold those ids; they are put back before it returns, because the game takes an item it doesn't know out of a slot. Name, text, icon, MP and level are

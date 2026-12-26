@@ -1104,6 +1104,10 @@ static void StepRise(uint32_t player, uint32_t dll, bool still, bool broken, flo
     std::erase_if(L.hits, [](const Hit& h) { return h.shape == HitShape::kSprite && h.anim == rise::kAnim; });
     if (harmony::testbot::Active()) REXLOG_INFO("[test] sorin rise broken off at {:.2f} s", from);
   }
+  if (L.rise.wait > 0.0f && harmony::testbot::Active()) {  // the leap, and the fall after it
+    REXLOG_INFO("[test] sorin rise {:.3f} s step {} state {} feet {:.1f} still {}", rise::kTune.cooldown - L.rise.wait, static_cast<int>(now),
+                U32(dll + kStateOff), F32(player + kFeetOff + 4u), still);
+  }
   const uint32_t phys = U32(dll + kPhysicsOff);
   if (now == Do::kNothing || !Ok(phys)) return;
   PutF32(phys + kPhysVx, 0.0f);
@@ -1113,10 +1117,6 @@ static void StepRise(uint32_t player, uint32_t dll, bool still, bool broken, flo
     PutU32(dll + kNextPoseOff, 0u);
   } else if (now == Do::kFly || now == Do::kLetGo) {
     PutF32(phys + kPhysVy, now == Do::kFly ? -rise::kTune.speed : -rise::kTune.carry);
-  }
-  if (harmony::testbot::Active()) {
-    REXLOG_INFO("[test] sorin rise {:.3f} s step {} state {} feet {:.1f} still {}", L.rise.t, static_cast<int>(now),
-                U32(dll + kStateOff), F32(player + kFeetOff + 4u), still);
   }
 }
 
