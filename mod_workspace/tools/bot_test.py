@@ -4539,7 +4539,7 @@ def sorin_ultimate_check(logs: dict[str, str], args: argparse.Namespace) -> list
 
     want("dash", "a direction + B is the dash cut", dash=1, awakened=0, awake=0)
     want("late", "so is a direction 0.05 s after B", dash=1, awakened=0, awake=0)
-    want("up", "Up + B does nothing", dash=0, awakened=0, awake=0)
+    want("up", "Up + B is the rising cut", rises=1, dash=0, awakened=0, awake=0)
     want("air", "B in the air is the dash cut", dash=1, awakened=0, awake=0)
     want("bright_dash", "awakened with five bright diamonds, a direction + B is still the dash cut", dash=1, ults=0, awake=1)
     want("awaken", "all five diamonds awaken him", awakened=1, awake=1, pips=0, bright=0)
@@ -4570,6 +4570,105 @@ def sorin_ultimate_check(logs: dict[str, str], args: argparse.Namespace) -> list
     for name, other in logs.items():
         if name != host:
             out.append((other.count(f"[test] sorin effect {ULT_EFFECT} received") == 2 + ULT_SAFE, f"{name}: saw every ultimate"))
+    return out
+
+
+RISE_ROUNDS = ("plain", "boss", "swing", "jump", "air", "crouch", "awake")
+
+
+def sorin_rise_steps(i: int, role: str, args: argparse.Namespace) -> list[dict]:
+    """The host's Sorin does the rising cut (Up + B): away from the boss (how high, how he comes down), at the boss, with a
+    swing or a second jump out of it, crouching, awakened; in the air the same buttons are the dash cut."""
+    steps = into_room(role, args.bots)
+    if role == "host":
+        at = len(BOOT)
+        steps[at:at] = [{"do": "roster", "select": 12}, {"do": "wait", "ms": 1500}, {"do": "roster"}]
+        if args.sorin_sword:
+            steps += [{"do": "set_equip", "char": 12, "slot": 0, "gid": 51 + args.sorin_sword}]
+        steps += [{"do": "wait", "ms": 2000}, {"do": "launch", "chapter": 1, "hard": False}]
+    steps += [{"do": "wait_for", "state": "in_stage", "timeout_ms": 180000},
+              {"do": "wait_for", "state": "player", "timeout_ms": 60000}]
+    steps += [{"do": "wait", "ms": 4000}, {"do": "sync", "name": "start", "timeout_ms": 120000}]
+    game = lambda ms: {"do": "wait", "ms": ms, "game": True}
+    tap = lambda b, ms=80: {"do": "press", "button": b, "ms": ms, "gap_ms": 60, "game": True}
+    if role == "host":
+        up = tap("Up+B")
+        rounds = {
+            "plain": (-190, [up, game(1500)]),
+            "boss": (-35, [up, game(1500)]),
+            "swing": (-190, [up, game(300), tap("X"), game(1200)]),
+            "jump": (-190, [up, game(350), tap("A"), game(1500)]),
+            "air": (-190, [{"do": "hold", "button": "A"}, game(200), up, {"do": "release", "button": "A"}, game(1200)]),
+            "crouch": (-190, [{"do": "hold", "button": "Down"}, game(300), {"do": "release", "button": "Down"}, up, game(1500)]),
+            "awake": (-35, [{"do": "sorin", "focus": 5}, game(100), tap("B"), game(900), {"do": "mana_full"}, up, game(1500)]),
+        }
+        steps += [{"do": "god"}, {"do": "sorin", "label": "on", "boxes": bool(args.sorin_boxes)},
+                  {"do": "warp_boss", "chapter": 1}, {"do": "wait", "ms": 5000},
+                  {"do": "fight_boss", "timeout_ms": 60000}, {"do": "wait", "ms": 1500}]
+        for label in RISE_ROUNDS:
+            dx, acts = rounds[label]
+            steps += [{"do": "boss_hp_set", "frac": 1.0}, {"do": "mana_full"}, {"do": "track_enemy", "name": BOSS_CODE[1]}, game(300),
+                      {"do": "enemy_hold"}, {"do": "warp_enemy", "dx": dx, "dy": -20, "face": True, **CH1_ROOM},
+                      {"do": "track_enemy", "name": ""}, game(500),
+                      {"do": "sorin", "label": "pre_" + label}, {"do": "meter", "label": "pre_" + label}]
+            steps += acts
+            steps += [{"do": "meter", "label": "post_" + label}, {"do": "sorin", "label": "post_" + label},
+                      {"do": "enemy_hold", "on": False}, game(200)]
+    return steps + [{"do": "sync", "name": "end", "timeout_ms": 300000}, {"do": "state"}]
+
+
+def sorin_rise_check(logs: dict[str, str], args: argparse.Namespace) -> list[tuple[bool, str]]:
+    out = []
+    host, text = next(iter(logs.items()))
+    lines, meters = dict(SORIN_LINE.findall(text)), {}
+    for label, row in SORIN_METER.findall(text):
+        own = [m for m in METER_ROW.finditer(row) if m.group(2)]
+        if own:
+            meters[label] = (int(own[0].group(4)), int(own[0].group(6)))
+    part = {k: text.split(f"sorin pre_{k}:", 1)[-1].split(f"sorin post_{k}:", 1)[0] for k in RISE_ROUNDS}
+
+    def want(label: str, what: str, **values: int) -> None:
+        got = {}
+        for k in values:
+            m = re.search(rf"\b{k} (-?\d+)", lines.get("post_" + label, ""))
+            got[k] = int(m.group(1)) if m else -1
+        out.append((got == values, f"{host}: {label}: {what} ({got})"))
+
+    def path(label: str) -> list[tuple[float, int, int, float]]:
+        return [(float(t), int(s), int(st), float(y)) for t, s, st, y in
+                re.findall(r"sorin rise ([\d.]+) s step (\d) state (\d+) feet (-?[\d.]+)", part[label])]
+
+    want("plain", "one rising cut, nothing else", rises=1, dash=0, awakened=0)
+    p = path("plain")
+    if p:
+        ground = p[0][3]
+        cut = ground - min((y for _, s, _, y in p if s in (2, 3, 4)), default=ground)
+        top = ground - min(y for *_, y in p)
+        out.append((90 <= cut <= 120, f"{host}: plain: {cut:.0f} px up while he cuts (107 by the numbers), {top:.0f} px at the top"))
+        fly = {st for _, s, st, _ in p if s == 3}
+        out.append((bool(fly) and fly <= {11, 14, 16}, f"{host}: plain: he is in the game's jump while he flies: states {sorted(fly)}"))
+        # the turn has to last until he is down: the pose gives way to the game's landing (19), not to its fall (9)
+        after = re.search(r"sorin body pose 139 .*?sorin body pose 0 game (\d+)", part["plain"], re.S)
+        out.append((top < 160 and bool(after) and after.group(1) == "19",
+                    f"{host}: plain: {top:.0f} px at the top, the turn ends in the landing (game animation {after.group(1) if after else 'none'})"))
+    else:
+        out.append((False, f"{host}: plain: no path in the log"))
+    want("boss", "one rising cut", rises=1)
+    a, b = meters.get("pre_boss"), meters.get("post_boss")
+    dealt = (b[0] - a[0], b[1] - a[1]) if a and b else (0, 0)
+    out.append((dealt[1] in (2, 3) and dealt[0] > 0, f"{host}: boss: {dealt[0]} damage in {dealt[1]} of 3 hits"))
+    want("swing", "a swing out of it", rises=1, swings=1)
+    want("jump", "one rising cut", rises=1)
+    q = path("jump")
+    high = [max(r[0][3] - y for *_, y in r) if r else 0.0 for r in (p, q)]
+    out.append((high[1] > high[0] + 10, f"{host}: jump: a second jump takes him higher: {high[1]:.0f} px, without it {high[0]:.0f} px"))
+    want("air", "in the air Up + B is the dash cut", rises=0, dash=1)
+    want("crouch", "also right out of a crouch", rises=1)
+    want("awake", "also in the awakened form", rises=1, awake=1, ults=0)
+    for name, other in logs.items():
+        if name != host:
+            seen = other.count(f"[test] sorin effect {ULT_EFFECT + 1} received")
+            out.append((seen == 6, f"{name}: saw all six rising cuts ({seen})"))
     return out
 
 
@@ -5987,6 +6086,8 @@ def mastery_growth_steps(i: int, role: str, args: argparse.Namespace) -> list[di
 
 # Sorin's leveling skills: name in the log and what uses it (the counter: crouch + B, then into the boss's touch).
 SORIN_SKILLS = [("Dash Cut", [{"do": "press", "button": "Right+B", "ms": 200}]),
+                ("Rising Cut", [{"do": "warp_enemy", "dx": -40, "dy": -20, **CH1_ROOM}, {"do": "wait", "ms": 800},
+                                {"do": "press", "button": "Up+B", "ms": 200}]),
                 ("Distant Cut", [{"do": "warp_enemy", "dx": -200, "dy": -20, **CH1_ROOM}, {"do": "wait", "ms": 300},  # not nearer than far_near
                                  {"do": "press", "button": "Y", "ms": 80}, {"do": "wait", "ms": 1500}, {"do": "press", "button": "Y", "ms": 1500}]),  # quick, then charged
                 ("Orbiting Blades", [{"do": "press", "button": "RB", "ms": 200}]),
@@ -7010,6 +7111,11 @@ SCENARIOS = {
                           "guest sees it",
         2, sorin_ultimate_steps, sorin_ultimate_check,
         mod_settings={"god_mode": False, "selected_tier": 0, "free_play_unlock_all": True}),
+    "sorin_rise": Scenario(
+        "sorin_rise", "the host's Sorin does the rising cut (Up + B): height and fall, hits on the Ch1 boss, swing and second "
+                      "jump out of it, crouching, awakened, and what the guest sees",
+        2, sorin_rise_steps, sorin_rise_check,
+        mod_settings={"god_mode": True, "selected_tier": 0, "free_play_unlock_all": True}),
     "sorin_dive": Scenario(
         "sorin_dive", "the host's Sorin dive kicks the Ch1 boss: plain, while sheathing, letting go of a draw in the "
                       "kick, with a dash before or in it; checks bounces, that no pose hides the kick and what the guest sees",

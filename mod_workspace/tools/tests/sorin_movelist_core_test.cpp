@@ -49,7 +49,7 @@ int main() {
 
   const auto moves = Moves();
   CHECK(Moves(false).size() == moves.size() - 1u);  // the counter's row only while it is on
-  CHECK(moves.size() == 13u);
+  CHECK(moves.size() == 14u);
   for (const Move& m : moves) {
     CHECK(!m.input.empty() && !m.name.empty() && !m.what.empty());
     for (const std::string* s : {&m.input, &m.name, &m.cost, &m.what}) {
@@ -98,6 +98,9 @@ int main() {
 
   CHECK(awake->input == "B, no direction" && awake->cost == "5 focus, then 6 MP a second");
   CHECK(Has(awake->what, Times(t.awake_power)) && Has(awake->what, Pct(t.awake_charge)) && Has(awake->what, "50% of their MP"));
+  const Move* up = Find(moves, "Rising cut");
+  CHECK(up && up->input == "Up + B" && up->cost == "7 MP" && Has(up->what, "3 cuts") && Has(up->what, Times(rise::kTune.power)) &&
+        Has(up->what, Px(rise::kTune.front)) && Has(up->what, Px(rise::kTop)));
   const Move* ult = Find(moves, "Final Draw");
   CHECK(ult && ult->input == "B, awakened" && ult->cost == "5 bright diamonds");
   CHECK(ult && Has(ult->what, "14 cuts") && Has(ult->what, "7.5x his attack") && Has(ult->what, "230 px") && Has(ult->what, "2 s"));

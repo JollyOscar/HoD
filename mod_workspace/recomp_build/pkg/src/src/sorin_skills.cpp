@@ -27,6 +27,7 @@
 #include "skill_levels.h"
 #include "sorin_counter.h"
 #include "sorin_moves_core.h"
+#include "sorin_rise_core.h"
 #include "testbot.h"
 
 extern "C" REX_FUNC(__imp__sub_823CA6D8);
@@ -103,7 +104,8 @@ uint32_t MpOf(Skill s) {
     case kDistant: return static_cast<uint32_t>(std::lround(kTune.far_mp));
     case kBlades: return static_cast<uint32_t>(std::lround(kTune.blade_mp));
     case kCounter: return static_cast<uint32_t>(std::lround(harmony::sorin::counter::kTune.stance_mp));
-    default: return 0u;  // the awakened form costs focus; the rising cut has no number yet
+    case kRising: return static_cast<uint32_t>(std::lround(harmony::sorin::rise::kTune.mp));
+    default: return 0u;  // the awakened form costs focus
   }
 }
 
