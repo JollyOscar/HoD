@@ -56,6 +56,8 @@
 #include "randomizer.h"
 #include "level_up.h"
 #include "menu_tiers.h"
+#include "card_rewards.h"
+#include "card_rewards_core.h"
 #include "cards.h"
 #include "pity.h"
 #include "party_scale.h"
@@ -67,6 +69,7 @@
 #include "sorin_crush.h"
 #include "sorin_moves.h"
 #include "endless.h"
+#include "voice_language.h"
 #include "weapon_special.h"
 #include "yamato_wave.h"
 
@@ -2963,6 +2966,7 @@ REX_HOOK_RAW(sub_8245D008) {
     uint8_t* base;
     int times;
   } hit{ctx, base, std::max(1, mult)};
+  hit.times += harmony::card_rewards::ExtraXp(ctx, base, ctx.r3.u32, ctx.r4.u32, sub_id, hit.times);
   const bool added = category != 0u && harmony::skill_levels::Covers(static_cast<uint32_t>(char_id), category, sub_id) &&
                      harmony::skill_levels::AddXp(static_cast<uint32_t>(char_id), category, sub_id, [](void* arg, uint32_t id) {
                        auto& h = *static_cast<Hit*>(arg);
@@ -3031,12 +3035,17 @@ REX_HOOK_RAW(sub_823CA1E8) {
     }
   }
 
+  // Blue card rewards. The caller of a spell's roll (sub_8244B838) keeps the absorbed shot in r27.
+  int bonus = 0;
+  if (cat == 9u) bonus = harmony::card_rewards::AbsorbPercent(base, 0u);
+  else if (cat == 8u && ctx.lr == 0x8244BA3Cu) bonus = harmony::card_rewards::AbsorbPercent(base, ctx.r27.u32);
+
   bool guaranteed = false;
   uint64_t effective_mult = 1ull;
   if (cat == 8u) {
     guaranteed = harmony::mod_tiers::EffectiveCharlotteAbsorbGuaranteed();
     const int mult = harmony::mod_tiers::EffectiveCharlotteAbsorbMultiplier();
-    if (!guaranteed && mult <= 1) {
+    if (!guaranteed && mult <= 1 && bonus == 0) {
       __imp__sub_823CA1E8(ctx, base);
       return;
     }
@@ -3044,7 +3053,7 @@ REX_HOOK_RAW(sub_823CA1E8) {
   } else if (cat == 9u) {
     guaranteed = harmony::mod_tiers::EffectiveShanoaAbsorbGuaranteed();
     const int mult = harmony::mod_tiers::EffectiveShanoaAbsorbMultiplier();
-    if (!guaranteed && mult <= 1) {
+    if (!guaranteed && mult <= 1 && bonus == 0) {
       __imp__sub_823CA1E8(ctx, base);
       return;
     }
@@ -3080,7 +3089,12 @@ REX_HOOK_RAW(sub_823CA1E8) {
     return;
   }
   const uint64_t lck_bonus = static_cast<uint64_t>(std::max<int32_t>(0, player_lck)) * 10ull;
-  const uint64_t threshold = static_cast<uint64_t>(base_rate) * effective_mult + lck_bonus;
+  const uint64_t threshold =
+      harmony::card_rewards::AbsorbThreshold(static_cast<uint64_t>(base_rate) * effective_mult + lck_bonus, bonus);
+  if (harmony::testbot::Active()) {
+    REXLOG_INFO("[test] reward absorb cat={} percent={} chance={} -> {}", cat, bonus,
+                static_cast<uint64_t>(base_rate) * effective_mult + lck_bonus, threshold);
+  }
   const uint32_t roll = rng_val % 10000u;
   ctx.r3.u64 = (roll < threshold) ? 1u : 0u;
 }
@@ -3135,6 +3149,8 @@ REX_HOOK_RAW(sub_82452ED0) {
       ctx.f1.f64 = static_cast<double>(
           static_cast<float>(ctx.f1.f64 + static_cast<double>(bonus)));
     }
+    // Blue card rewards: the caller keeps the enemy in r30 and the luck it adds to the soul's rate in f31.
+    ctx.f31.f64 += harmony::card_rewards::SoulLuck(base, ctx.r30.u32, static_cast<float>(ctx.f31.f64), static_cast<float>(ctx.f1.f64));
   }
 }
 
@@ -4410,6 +4426,7 @@ REX_HOOK_RAW(sub_82446AD8) {
     harmony::extras::OnLocalPlayerTick(ctx, base, game_player, player_dll, dt);
   }
   harmony::sorin_moves::AfterPlayerStep(ctx, base, game_player, player_dll, is_local, dt);
+  if (mem) harmony::voice_language::OnPlayer(ctx, base, game_player, is_local, harmony::party_scale::SlotOf(base, game_player));
 
   const int tech_mode = harmony::mod_tiers::EffectiveTechFpsMode();
   if (!is_local || !mem || !player_dll || tech_mode <= 0 || !std::isfinite(dt) || dt <= 0.0002f ||

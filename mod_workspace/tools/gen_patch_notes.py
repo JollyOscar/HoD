@@ -55,17 +55,24 @@ def fetch_releases() -> list[dict]:
         [gh, "api", f"repos/{REPO}/releases", "--paginate"],
         check=True, capture_output=True, text=True, encoding="utf-8",
     ).stdout
-    # --paginate concatenates JSON arrays ("][")
-    rels: list[dict] = []
-    for chunk in re.split(r"\]\s*\[", out.strip()):
-        chunk = chunk.strip()
-        if not chunk.startswith("["):
-            chunk = "[" + chunk
-        if not chunk.endswith("]"):
-            chunk = chunk + "]"
-        rels.extend(json.loads(chunk))
-    rels = [r for r in rels if not r.get("draft")]
+    rels = [r for r in parse_pages(out) if not r.get("draft")]
     return sorted(rels, key=lambda r: r["published_at"])
+
+
+def parse_pages(out: str) -> list[dict]:
+    """`gh api --paginate` prints one JSON array per page, back to back ("][").
+    Decoded one array after the other: splitting the text on "][" would also split a release
+    body that holds "] [" or "][" (key names like [F5] [F6], Markdown links) and crash."""
+    dec = json.JSONDecoder()
+    rels: list[dict] = []
+    pos = 0
+    while True:
+        while pos < len(out) and out[pos].isspace():
+            pos += 1
+        if pos >= len(out):
+            return rels
+        page, pos = dec.raw_decode(out, pos)
+        rels.extend(page)
 
 
 def whats_new(body: str) -> list[str]:

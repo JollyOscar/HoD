@@ -49,8 +49,11 @@ RULES = [
     # ---- engine: one feature each
     Rule("boss_hud.*", ("boss_hp_bar --chapters 1",), note="other chapters only if the boss list changed"),
     Rule("achievements.* png_core.h", ("achievements_coop",), look="F6 > Achievements and a pop-up (one screenshot each)"),
+    Rule("book_loadouts.cpp book_loadouts.h", ("book_loadouts",), look="the grimoire's first page and the list (one screenshot each)"),
     Rule("menu_pages.*", ("achievements",), look="both pages (scenario achievements stops at each)"),
     Rule("card_aura.*", ("aura",)),
+    Rule("card_rewards.*", ("card_rewards --cast 1,5,6,7",), look="the message and the Monster Compendium (one screenshot each)",
+         note="5 = HP, damage, experience; 1 souls, 7 spells, 6 glyphs: only the ones that changed"),
     Rule("cards.*", ("aura_unlock",), note="needs a HRMOD_TEST_CARD_RATE=1 test build for the card win"),
     Rule("card_icons.* card_icon_art.h card_art.h", look="Monster Compendium (one screenshot)"),
     Rule("card_sound.*", look="listen once (--sound record)"),
@@ -87,6 +90,7 @@ RULES = [
     Rule("sorin_sound.* game_voice.* weapon_sound.*", look="listen once, solo (--sound record)"),
     Rule("yamato_wave.* weapon_special.*", ("sorin_yamato",)),
     Rule("teammates.*", ("teammates",)),
+    Rule("voice_language.cpp voice_language.h", ("voice_language",), note="--cast 3,1 too if the loading changed"),
     Rule("tier_records.cpp tier_records.h", ("tier_records",), note="tier_records_coop if the co-op clear changed"),
     Rule("stage_flow.*", ("stage_flow", "boss_rush")),
     Rule("netplay/*", ("stage_flow --delay-ms 120",)),
@@ -135,6 +139,7 @@ WORDS = [
     (r"loot.?feed", "loot_feed"),
     (r"achievements?::", "achievements_coop"),
     (r"menu_pages::", "achievements"),
+    (r"card_rewards::", "card_rewards --cast 1,5,6,7"),
     (r"aura", "aura"),
     (r"sprite_preview|SpritePreview", "achievements"),  # opens Color Palettes (Soma); Sorin's preview: look in F6
     (r"Shielded|sorin_crush", "sorin_crush"),

@@ -13,7 +13,7 @@ class WindowedAppContext;
 
 namespace harmony::menu_pages {
 
-enum class Page : uint8_t { kAchievements, kCustomization };
+enum class Page : uint8_t { kAchievements, kCustomization, kLoadouts };  // kLoadouts: at a grimoire in a stage (book_loadouts.h)
 
 void InitUi(rex::ui::ImGuiDrawer* drawer, rex::ui::WindowedAppContext* app_context);
 void Shutdown();

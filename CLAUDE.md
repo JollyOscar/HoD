@@ -125,6 +125,11 @@ PowerShell session. First full build (extract, codegen, compile; 10-30 min, ~10 
 - `teammates.{h,cpp}` + `teammate_core.h` — teammate locator arrows: each client sends its own position 4x/s in a stage (extras type 10),
   far teammates in the same chapter get an edge arrow (placement = `map_ping_core.h`), red DOWN when a skeleton. Display only,
   toggle `teammate_arrows` (F6 > HUD). Offline test `tools/tests/teammate_core_test.cpp`; bot action `teammates` logs what a bot sees.
+- `voice_language.{h,cpp}` + `voice_language_core.h` — the voice language a player picks stays (`voice_language` in `mod_extras.toml`; RT + A on
+  character select changes it, or F6 > HUD), and everyone is heard in their own (extras type 15, display only). The game's global `0x8291CB84`
+  (1 = Japanese) is reset at boot, on character select (`sub_82411980`) and at every stage end. Hooks: `sub_824537B8` loads a player's voice bank,
+  `sub_825919B0` starts a voice cue; the number in a cue's name (`VX_SOM2_ATK1`) is the speaker's place. Replays are left alone (SaveManager +4040).
+  Offline test `tools/tests/voice_language_core_test.cpp`; bot scenario `voice_language` (`--cast 3,1` = two characters).
 - `stage_flow.{h,cpp}` — mid-stage restart, return to lobby, post-boss quick farm (F5). Port **47661**.
 - `endless.{h,cpp}` + `endless_core.h` — Endless mode (random boss of the Boss Rush route each wave, always auto-warped in; each boss
   = a wave: enemy HP x1.10, damage x1.05 per wave compounding, speed +2%/wave, cap x1.30, on top of the run's start tier = the Boss Rush
@@ -144,6 +149,10 @@ PowerShell session. First full build (extract, codegen, compile; 10-30 min, ~10 
   (local). Gold (boss) = +1 Luck, green (Ch10/11 mini boss) = +1.25% MP regen, both only for the player's own character. Pickup uses the game's
   item bubble; teammates see it through extras type 12 (display only). `card_icons.{h,cpp}` draws the cards in the Monster Compendium,
   `card_sound.{h,cpp}` plays the three jingles (`mod_assets/card_pickup_*.wav`, made by `tools/gen_card_pickup.py`). Offline test `tools/tests/cards_core_test.cpp`.
+- `card_rewards.{h,cpp}` + `card_rewards_core.h` — what blue cards give by how many are owned (10/20/30/40/50/60/73: max HP, skill experience, souls/spells/glyphs, damage taken and dealt).
+  Each client works it out for its own player: not host-synced, nothing sent (a teammate's screen shows damage numbers without the bonus). "Regular" = enemies with a blue card.
+  Finished damage: `sub_8245F478` hook in damage_meter (enemies and, from TakeDamage, the player); boss parts that skip it: formula hook in crush_scale. Max HP: `sub_8245AD10` and the
+  menu totals `sub_8245D9A0`. Steps 20 and 30 do nothing for Alucard and Sorin. Compendium page: `card_icons.cpp`. Offline test `tools/tests/card_rewards_core_test.cpp`; bot scenario `card_rewards`.
 - `card_aura.{h,cpp}` + `card_aura_core.h` — 24 auras round the player, each unlocked by its achievement, or all by the 92 cards (F6 > Character > Aura; choice and colours in
   `user_data/mod_aura.toml`, local). Drawn by the overlay in a stage only, never in the lobby or menus. `sub_824476B8` draws one player with all they
   hold; the sprites it hands to `sub_823D2648` give the exact picture and place of that frame, and their pixels (read from the loaded sheets) are
@@ -157,6 +166,9 @@ PowerShell session. First full build (extract, codegen, compile; 10-30 min, ~10 
   Never call another module while holding its lock. Offline test `tools/tests/achievements_core_test.cpp`; bot scenarios `achievements` (menu pages), `achievements_coop`.
 - `menu_pages.{h,cpp}` — the mod's pages over the main menu: the Achievements row opens the list (hook on `sub_826564E8`, the Xbox call that shows nothing here), and the Storage Device
   row (6) is "Customization": auras and color palettes, the same panels as in F6 (`card_aura::DrawPanel`, `extras::DrawPaletteEditor`). The game stands still under an open page.
+- `book_loadouts.{h,cpp}` + `book_loadouts_core.h` — saved loadouts at the grimoires in a stage: X on the book's first page (menu page 17, made by `sub_823ED5A8`, step `sub_823EDAA8`) opens the list as a page of
+  `menu_pages`, A puts one on through the game's own equip calls (`sub_8245A400` / `sub_8245A7D0`), so nothing new is sent (host-synced: no). The lobby uses the same page 17 and stays as it is:
+  only a book in a stage has a player handle in its session. Items the player no longer has keep what is worn. Offline test `tools/tests/book_loadouts_core_test.cpp`; bot scenario `book_loadouts`.
 - `asset_patch.{h,cpp}` — changes to the game's own picture files, made in memory as the game reads them (file hooks in `mod_tiers.cpp`), so the build
   needs none of them and no game art is shipped. The bubble's card icons go into empty cells 253..255 of `gimmick/icon/icon00_weapon.dds`
   (`icon_sheet_core.h`, art in `card_icon_art.h`; a cell in use is left alone and the item's normal icon shows). A new icon = one more entry in `Icons()`.
@@ -329,6 +341,10 @@ Every session, both sides. Think first, test once, stop.
 1. **Ask what could break, then plan.** `python mod_workspace\tools\test_plan.py` reads your diff and prints the cheapest checks that
    prove it (`--run-offline` runs the offline ones; works in the cloud too). It can say "nothing to test": believe it. A file under
    THINK has no rule: decide, then add one. Say in the PR what each run is meant to prove.
+   GitHub runs every offline test on each pull request (`.github/workflows/offline-tests.yml`, the same as
+   `python mod_workspace/tools/ci_offline.py` locally) and puts the test plan on the run's summary page. A new
+   `tools/tests/*test*.py` or `*test*.cpp` is picked up by its name; one that needs game files goes in `ci_offline.py`'s
+   `NEEDS_GAME_FILES` (compiled, not run). Green CI proves the offline part only: bots, builds and play stay on the PC.
 2. **Collect first.** Finish every change of the round, build once, then test all of them on that build. Never test a build you are about to change.
 3. **Share the run.** Solo scenarios at the same time in rooms of their own; scenarios with compatible settings in one session:
    `bot_test.py run party_scale,mvp_card,stage_flow` (boots, opens the room and passes the menus once).
@@ -358,6 +374,7 @@ which carries the newest `update_mod.ps1`. The build also writes `hrmod/patch_no
 the notes tagged `(v<current version>)`, so tag every changelog entry.
 A smoke test only proves startup. In-game behavior needs real play (computer-use screenshots of the running game, or the user).
 Logs: `<install>/game/logs/harmonyrecomp_NNN.log` (line 4 shows which `User data:` root is in use).
+Several prepared PRs waiting for the PC (builds, game-code reads, bots, looks)? Finish them in one session: `docs/pc_test_session.md`.
 
 ### Automated co-op test bed (bots)
 ```powershell
@@ -439,25 +456,30 @@ python mod_workspace\tools\bot_test.py run stage_flow --room b   # parallel room
   logs each roll's full list as `[test] chest roll entries`). Bots all play one character, so per-character loot
   coverage is checked from the data, not by bots.
 
-## Status (as of 2026-12-18, v3.0.10)
-- **Unreleased (next: v3.0.11, in main, changelog tagged):** Hard+/Legend no longer make vanilla drops rarer than Hard
-  (v3.0.10 cut subweapons, dark magic and martial arts, e.g. Ch1 Hard+ Summon Spirit 6% vs 20%); `verify_mod` now enforces it.
-  Loot viewer / dupe tooltip say online blue chests are Water of Life. Ship with a version bump + exe build + `publish_update.bat`.
-- Live release **v3.0.10** (sync hash `C2A7B1E994F8`). Per-release details are in `mod_config.json` → `changelog` (also the in-game F9 notes).
-  v3.0.10: character stats vanilla; Normal and Hard byte-identical to vanilla (verify_mod checks it); Hard+/Legend 2x/4x HP, 1.5x/2.25x ATK,
-  1.15x/1.3x enemy speed (`enemy_speed.cpp`, a port of the actor update loop `sub_825BEF78`), +15/+30 LCK and +1/+2 Soul Eater; every chest
-  colour dupes with names; boss clear held for the dupe window; boss-down revive; chest colour from the type byte; Ch2 boss warp pulls the lever itself.
+## Status (as of 2026-12-25, v3.2.11)
+- Live release **v3.2.11** (sync hash `F3897A9A3D9A`, 2026-12-25). Per-release details are in `PATCH_NOTES.md` and
+  `mod_config.json` → `changelog` (also the in-game F9 notes). GitHub (open PRs, releases) is the source of truth; this is a summary.
+- Still true from v3.0.10: character stats vanilla; Normal and Hard byte-identical to vanilla (verify_mod checks it); Hard+/Legend
+  2x/4x HP, 1.5x/2.25x ATK, 1.15x/1.3x enemy speed (`enemy_speed.cpp`, a port of the actor update loop `sub_825BEF78`), and since
+  v3.0.11 no vanilla drop is rarer on Hard+/Legend than on Hard (verify_mod enforces it).
+- Sorin Valcrest, the mod's own 12th playable character, shipped in v3.2.2. His balance waits on recorded play (issue #141,
+  Dennis decides the numbers).
 - **Bot test bed** (merged into main 2026-12-19 from `test/coop-integration`; installs in untracked `bots/`):
   3 local instances in a real co-op lobby, driven by `mod_workspace/tools/bot_test.py` + `testbot.cpp` actions (warp, press, kill_boss, probe, scan...).
-  Verified with it on v3.0.10: chest dupe for every colour incl. boss, names of who missed, boss-down revive, Hard+ redirect for guests, Ch2 lever.
-  Not verified: enemy speed by eye, custom gear damage math, XP rates, return-to-lobby with squad. No human co-op session since v3.0.4.
+  Verified with it on v3.0.10 (later scenarios are listed under Build & test): chest dupe for every colour incl. boss, names of who missed, boss-down revive, Hard+ redirect for guests, Ch2 lever.
+  Not verified: enemy speed by eye, custom gear damage math, XP rates, return-to-lobby with squad. No human co-op session since v3.0.4 (as last recorded here on 2026-12-18).
 - Past bugs friends hit (fixed in 2.x, regressions possible): Charlotte dive kick not damaging / crashing / removing everyone's
   double jump, broken enemy animations, jukebox crash when a friend adds custom music, freeze opening the music folder,
   UI stretching on "Loading" at press-start.
-- Backlog ideas not yet built (from the v3 ballot): bad-luck pity protection, boss HP bar / party DPS / MVP screen,
-  shared heals + friendly fire, solo dual crushes / party boss scaling, map pings, endless escalation mode,
-  host-seeded randomizer, turbo/challenge mutators, JP voices toggle, Ch7 trap-switch helper.
-- Out of scope (engine walls): new characters, split-screen. New castle maps are possible, not built: `docs/research/new_maps.md`.
+- Built since the v3 ballot: rare drop pity protection (v3.1.0), boss HP bar (v3.0.12), MVP card (v3.0.13) and stage results
+  (v3.1.0), map pings (v3.1.0), Loot Randomizer with a host seed (v3.1.0), Endless mode with escalating waves (v3.1.0; from the picked difficulty since v3.2.0),
+  party-size boss HP (`party_scale`, v3.2.1).
+- Backlog ideas not yet built (from the v3 ballot): party DPS meter, shared heals + friendly fire, solo dual crushes,
+  turbo/challenge mutators, Ch7 trap-switch helper. A JP voices toggle that stays is in PR #148 (`voice_language`).
+- Engine known issues (`mod_workspace/recomp_build/pkg/src/README.md`, "Known issues"): text input in system dialogs needs a
+  keyboard (on-screen keyboard in PR #156); non-16:9 aspect ratios are experimental (PR #155); above 60 FPS some enemies still act too fast (Ectoplasm, Frozen Shade projectiles; fix in progress, PR #151).
+- Out of scope (engine walls): split-screen. New characters are possible (Sorin). New castle maps are possible, not built:
+  `docs/research/new_maps.md`.
 
 ## Owner notes (JollyOscar)
 - The user's friends play online co-op (host-synced settings); online correctness matters most.
