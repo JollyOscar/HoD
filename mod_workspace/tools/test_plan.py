@@ -86,6 +86,7 @@ RULES = [
     Rule("sorin_counter.h", ("sorin_counter", "sorin_counter --counter off"),
          note="the counter draw; its rules alone: sorin_counter_core_test"),
     Rule("sorin_moves_fx.h", look="the changed effect (sorin_colours takes the pictures; solo clip is enough)"),
+    Rule("sorin_fx_art.h", look="the changed effect (sorin_colours takes the pictures; solo clip is enough)"),
     Rule("sorin_crush.cpp sorin_crush.h", ("sorin_crush",)),
     Rule("sorin_movelist.*", look="F6 > Character > Sorin's Moves, playing him and not (`bot_test.py menu --keep-open`, one screenshot each)"),
     Rule("sorin_gear.cpp", ("sorin_gear",)),
