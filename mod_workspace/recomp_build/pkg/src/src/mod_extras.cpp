@@ -24,6 +24,7 @@
 #include <ctime>
 #include <deque>
 #include <filesystem>
+#include <limits>
 #include <fstream>
 #include <map>
 #include <mutex>
@@ -1300,6 +1301,26 @@ void HsvToRgb(float h, float s, float v, float* r, float* g, float* b) {
 
 // Effective transform parameters for built-in curated themes vs custom sliders.
 constexpr int kCustomThemeId = kThemeCount - 1;  // "Custom (pick any colors)"
+static_assert(kCustomThemeId == 12, "theme 12 is Custom in saved palettes and on the wire");
+
+// A 0..1 color channel as the game's 5-bit channel (0..31).
+uint8_t To5Bit(float v) { return static_cast<uint8_t>(std::clamp(static_cast<int>(std::lround(v * 31.0f)), 0, 31)); }
+
+// Every field of a palette into its valid range: what a saved palette or a teammate's packet may hold.
+void ClampPaletteRanges(PaletteSpec& p) {
+  p.theme_id = std::clamp(p.theme_id, 0, kThemeCount - 1);
+  p.target_slot = std::clamp(p.target_slot, -1, 7);
+  p.hue_deg = std::clamp(p.hue_deg, -180, 180);
+  p.sat_pct = std::clamp(p.sat_pct, 0, 200);
+  p.bri_pct = std::clamp(p.bri_pct, 30, 180);
+  for (float& c : p.tint_rgb) c = std::clamp(c, 0.0f, 1.0f);
+  p.tint_pct = std::clamp(p.tint_pct, 0, 100);
+  p.override_mask &= 0xFFFEu;  // entry 0 is never a color
+  p.lock_mask &= 0xFFFEu;
+  for (auto& rgb : p.override_rgb) {
+    for (uint8_t& c : rgb) c = std::min<uint8_t>(c, 31);
+  }
+}
 
 // A palette's sprite sheet fx rides in the unused entry 0 (override_rgb[0][0], 0 = none), so it
 // goes over the existing palette packet, is kept in saved palettes and survives single-color
@@ -1355,7 +1376,7 @@ void ApplySkinPreset(PaletteSpec& spec, const SkinPreset& sk) {
 }
 
 PaletteSpec ResolveThemeParams(const PaletteSpec& raw) {
-  if (raw.theme_id <= 0 || raw.theme_id == 12) return raw;
+  if (raw.theme_id <= 0 || raw.theme_id == kCustomThemeId) return raw;
   PaletteSpec p = raw;
   p.hue_deg = 0;
   p.sat_pct = 100;
@@ -1450,9 +1471,9 @@ void TransformPaletteColor5Bit(uint8_t in_r, uint8_t in_g, uint8_t in_b, const P
     b = b * (1.0f - t) + tb * t;
   }
 
-  *out_r = static_cast<uint8_t>(std::clamp(static_cast<int>(std::lround(r * 31.0f)), 0, 31));
-  *out_g = static_cast<uint8_t>(std::clamp(static_cast<int>(std::lround(g * 31.0f)), 0, 31));
-  *out_b = static_cast<uint8_t>(std::clamp(static_cast<int>(std::lround(b * 31.0f)), 0, 31));
+  *out_r = To5Bit(r);
+  *out_g = To5Bit(g);
+  *out_b = To5Bit(b);
 }
 
 // One palette entry: a locked entry keeps the original, a picked entry is exactly the picked
@@ -1733,41 +1754,29 @@ void WritePaletteSpecToml(std::ostream& out, const PaletteSpec& p) {
 }
 
 void ReadPaletteSpecToml(const toml::table& pt, PaletteSpec& p) {
-  if (auto v = pt["theme_id"].value<int64_t>()) {
-    p.theme_id = static_cast<int>(std::clamp<int64_t>(*v, 0, kThemeCount - 1));
+  const auto read_int = [&](const char* key, int& out) {
+    if (auto v = pt[key].value<int64_t>()) {
+      out = static_cast<int>(std::clamp<int64_t>(*v, std::numeric_limits<int>::min(), std::numeric_limits<int>::max()));
+    }
+  };
+  read_int("theme_id", p.theme_id);
+  read_int("target_slot", p.target_slot);
+  read_int("hue_deg", p.hue_deg);
+  read_int("sat_pct", p.sat_pct);
+  read_int("bri_pct", p.bri_pct);
+  const char* const tint_keys[3] = {"tint_r", "tint_g", "tint_b"};
+  for (int c = 0; c < 3; ++c) {
+    if (auto v = pt[tint_keys[c]].value<int64_t>()) p.tint_rgb[c] = static_cast<float>(*v) / 255.0f;
   }
-  if (auto v = pt["target_slot"].value<int64_t>()) {
-    p.target_slot = static_cast<int>(std::clamp<int64_t>(*v, -1, 7));
-  }
-  if (auto v = pt["hue_deg"].value<int64_t>()) {
-    p.hue_deg = static_cast<int>(std::clamp<int64_t>(*v, -180, 180));
-  }
-  if (auto v = pt["sat_pct"].value<int64_t>()) {
-    p.sat_pct = static_cast<int>(std::clamp<int64_t>(*v, 0, 200));
-  }
-  if (auto v = pt["bri_pct"].value<int64_t>()) {
-    p.bri_pct = static_cast<int>(std::clamp<int64_t>(*v, 30, 180));
-  }
-  if (auto v = pt["tint_r"].value<int64_t>()) {
-    p.tint_rgb[0] = std::clamp(static_cast<float>(*v) / 255.0f, 0.0f, 1.0f);
-  }
-  if (auto v = pt["tint_g"].value<int64_t>()) {
-    p.tint_rgb[1] = std::clamp(static_cast<float>(*v) / 255.0f, 0.0f, 1.0f);
-  }
-  if (auto v = pt["tint_b"].value<int64_t>()) {
-    p.tint_rgb[2] = std::clamp(static_cast<float>(*v) / 255.0f, 0.0f, 1.0f);
-  }
-  if (auto v = pt["tint_pct"].value<int64_t>()) {
-    p.tint_pct = static_cast<int>(std::clamp<int64_t>(*v, 0, 100));
-  }
+  read_int("tint_pct", p.tint_pct);
   if (auto v = pt["preserve_skin"].value<bool>()) {
     p.preserve_skin = *v;
   }
   if (auto v = pt["override_mask"].value<int64_t>()) {
-    p.override_mask = static_cast<uint16_t>(*v & 0xFFFE);
+    p.override_mask = static_cast<uint16_t>(*v);
   }
   if (auto v = pt["lock_mask"].value<int64_t>()) {
-    p.lock_mask = static_cast<uint16_t>(*v & 0xFFFE);
+    p.lock_mask = static_cast<uint16_t>(*v);
   }
   if (auto* arr = pt["override_colors"].as_array()) {
     for (size_t k = 0; k < arr->size() && k < 48; ++k) {
@@ -1776,6 +1785,7 @@ void ReadPaletteSpecToml(const toml::table& pt, PaletteSpec& p) {
       }
     }
   }
+  ClampPaletteRanges(p);
 }
 
 // Same colors on screen: everything but the outfit slot (a saved palette keeps your slot).
@@ -2104,13 +2114,15 @@ void BroadcastLocalPalette() {
     pkt.color_slot = static_cast<uint8_t>(std::clamp(slot, 0, 7));
     pkt.theme_id = static_cast<uint8_t>(spec.theme_id);
     pkt.preserve_skin = spec.preserve_skin ? 1u : 0u;
-    pkt.hue_deg = static_cast<int16_t>(std::clamp(spec.hue_deg, -180, 180));
-    pkt.sat_pct = static_cast<uint16_t>(std::clamp(spec.sat_pct, 0, 200));
-    pkt.bri_pct = static_cast<uint16_t>(std::clamp(spec.bri_pct, 30, 180));
-    pkt.tint_r = static_cast<uint8_t>(std::clamp(static_cast<int>(std::lround(spec.tint_rgb[0] * 255.0f)), 0, 255));
-    pkt.tint_g = static_cast<uint8_t>(std::clamp(static_cast<int>(std::lround(spec.tint_rgb[1] * 255.0f)), 0, 255));
-    pkt.tint_b = static_cast<uint8_t>(std::clamp(static_cast<int>(std::lround(spec.tint_rgb[2] * 255.0f)), 0, 255));
-    pkt.tint_pct = static_cast<uint8_t>(std::clamp(spec.tint_pct, 0, 100));
+    PaletteSpec clamped = spec;
+    ClampPaletteRanges(clamped);  // only the slider fields are sent from it: theme and masks go as they are
+    pkt.hue_deg = static_cast<int16_t>(clamped.hue_deg);
+    pkt.sat_pct = static_cast<uint16_t>(clamped.sat_pct);
+    pkt.bri_pct = static_cast<uint16_t>(clamped.bri_pct);
+    pkt.tint_r = static_cast<uint8_t>(std::lround(clamped.tint_rgb[0] * 255.0f));
+    pkt.tint_g = static_cast<uint8_t>(std::lround(clamped.tint_rgb[1] * 255.0f));
+    pkt.tint_b = static_cast<uint8_t>(std::lround(clamped.tint_rgb[2] * 255.0f));
+    pkt.tint_pct = static_cast<uint8_t>(clamped.tint_pct);
     pkt.override_mask = spec.override_mask;
     pkt.lock_mask = spec.lock_mask;
     std::memcpy(pkt.override_rgb, spec.override_rgb, sizeof(pkt.override_rgb));
@@ -2352,23 +2364,20 @@ void OnNetPacket(uint32_t from_vip, uint16_t /*from_port*/, const uint8_t* data,
     rp.player_name = pkt.player_name[0] ? std::string(pkt.player_name) : "Teammate";
     rp.char_id = pkt.char_id;
     rp.color_slot = pkt.color_slot;
-    rp.spec.theme_id = std::clamp<int>(pkt.theme_id, 0, kThemeCount - 1);
+    rp.spec.theme_id = pkt.theme_id;
     rp.spec.target_slot = pkt.color_slot;
     rp.spec.preserve_skin = (pkt.preserve_skin != 0);
-    rp.spec.hue_deg = std::clamp<int>(pkt.hue_deg, -180, 180);
-    rp.spec.sat_pct = std::clamp<int>(pkt.sat_pct, 0, 200);
-    rp.spec.bri_pct = std::clamp<int>(pkt.bri_pct, 30, 180);
+    rp.spec.hue_deg = pkt.hue_deg;
+    rp.spec.sat_pct = pkt.sat_pct;
+    rp.spec.bri_pct = pkt.bri_pct;
     rp.spec.tint_rgb[0] = pkt.tint_r / 255.0f;
     rp.spec.tint_rgb[1] = pkt.tint_g / 255.0f;
     rp.spec.tint_rgb[2] = pkt.tint_b / 255.0f;
-    rp.spec.tint_pct = std::clamp<int>(pkt.tint_pct, 0, 100);
-    rp.spec.override_mask = static_cast<uint16_t>(pkt.override_mask & 0xFFFEu);
-    rp.spec.lock_mask = static_cast<uint16_t>(pkt.lock_mask & 0xFFFEu);
-    for (int i = 0; i < 16; ++i) {
-      for (int k = 0; k < 3; ++k) {
-        rp.spec.override_rgb[i][k] = std::min<uint8_t>(pkt.override_rgb[i][k], 31);
-      }
-    }
+    rp.spec.tint_pct = pkt.tint_pct;
+    rp.spec.override_mask = pkt.override_mask;
+    rp.spec.lock_mask = pkt.lock_mask;
+    std::memcpy(rp.spec.override_rgb, pkt.override_rgb, sizeof(rp.spec.override_rgb));
+    ClampPaletteRanges(rp.spec);
     rp.last_seen = Clock::now();
     const auto prev = E().remote_palettes.find(from_vip);
     if (prev == E().remote_palettes.end() || prev->second.char_id != rp.char_id ||
@@ -5762,7 +5771,7 @@ void DrawPaletteEditor() {
             float rgb[3] = {hair[0], hair[1], hair[2]};
             if (k > 0) HsvToRgb(h, sat, std::clamp(v * bright(hs->from[k]) / v0, 0.0f, 1.0f), &rgb[0], &rgb[1], &rgb[2]);
             for (int c = 0; c < 3; ++c) {
-              spec.override_rgb[hs->entry[k]][c] = static_cast<uint8_t>(std::clamp(static_cast<int>(std::lround(rgb[c] * 31.0f)), 0, 31));
+              spec.override_rgb[hs->entry[k]][c] = To5Bit(rgb[c]);
             }
           }
           dirty = true;
@@ -5801,9 +5810,9 @@ void DrawPaletteEditor() {
         spec.override_mask |= bit;
         spec.lock_mask &= static_cast<uint16_t>(~bit);
         for (int k = 0; k < 3; ++k) {
-          spec.override_rgb[i][k] = static_cast<uint8_t>(std::clamp(static_cast<int>(std::lround(f3[k] * 31.0f)), 0, 31));
+          spec.override_rgb[i][k] = To5Bit(f3[k]);
         }
-        if (spec.theme_id == 0) spec.theme_id = 12;
+        if (spec.theme_id == 0) spec.theme_id = kCustomThemeId;
         dirty = true;
       }
       const ImVec2 rmin = ImGui::GetItemRectMin(), rmax = ImGui::GetItemRectMax();
@@ -5824,7 +5833,7 @@ void DrawPaletteEditor() {
         if (ImGui::MenuItem("Keep the original color", nullptr, (spec.lock_mask & bit) != 0)) {
           spec.lock_mask ^= bit;
           if (spec.lock_mask & bit) spec.override_mask &= static_cast<uint16_t>(~bit);
-          if (spec.theme_id == 0) spec.theme_id = 12;
+          if (spec.theme_id == 0) spec.theme_id = kCustomThemeId;
           dirty = true;
         }
         ImGui::EndPopup();
@@ -5846,7 +5855,7 @@ void DrawPaletteEditor() {
         } else {
           spec.lock_mask &= static_cast<uint16_t>(~bit);
         }
-        if (spec.theme_id == 0) spec.theme_id = 12;
+        if (spec.theme_id == 0) spec.theme_id = kCustomThemeId;
         dirty = true;
       }
       ImGui::PopStyleVar();
@@ -5898,13 +5907,13 @@ void DrawPaletteEditor() {
           const float vo = std::max({orig64[i * 4], orig64[i * 4 + 1], orig64[i * 4 + 2]}) / 31.0f;
           float r = 0.0f, g = 0.0f, b = 0.0f;
           HsvToRgb(ph, ps, std::clamp(pv * vo / vref, 0.0f, 1.0f), &r, &g, &b);
-          spec.override_rgb[i][0] = static_cast<uint8_t>(std::clamp(static_cast<int>(std::lround(r * 31.0f)), 0, 31));
-          spec.override_rgb[i][1] = static_cast<uint8_t>(std::clamp(static_cast<int>(std::lround(g * 31.0f)), 0, 31));
-          spec.override_rgb[i][2] = static_cast<uint8_t>(std::clamp(static_cast<int>(std::lround(b * 31.0f)), 0, 31));
+          spec.override_rgb[i][0] = To5Bit(r);
+          spec.override_rgb[i][1] = To5Bit(g);
+          spec.override_rgb[i][2] = To5Bit(b);
           spec.override_mask |= bit;
           spec.lock_mask &= static_cast<uint16_t>(~bit);
         }
-        if (spec.theme_id == 0) spec.theme_id = 12;
+        if (spec.theme_id == 0) spec.theme_id = kCustomThemeId;
         dirty = true;
       }
       if (ImGui::IsItemHovered() || ImGui::IsItemActive()) hover_mask = sel_mask;
@@ -5941,7 +5950,7 @@ void DrawPaletteEditor() {
       }
     }
 
-    if (spec.theme_id == 12 && ImGui::CollapsingHeader("Adjust all colors at once (sliders)")) {
+    if (spec.theme_id == kCustomThemeId && ImGui::CollapsingHeader("Adjust all colors at once (sliders)")) {
       ImGui::SetNextItemWidth(220.0f * ui);
       if (ImGui::SliderInt("Hue Shift", &spec.hue_deg, -180, 180, "%d deg")) dirty = true;
       ImGui::SetNextItemWidth(220.0f * ui);
