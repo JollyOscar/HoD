@@ -20,6 +20,7 @@
 #include <rex/system/xmemory.h>
 #include <rex/types.h>
 
+#include "sorin_moves.h"
 #include "sorin_sound_core.h"
 #include "sorin_voice_core.h"
 #include "testbot.h"
@@ -195,6 +196,11 @@ REX_HOOK_RAW(sub_82591818) {
   if (mem && ctx.r3.u32 >= 0x10000u) {
     const auto* p = mem->TranslateVirtual<const char*>(ctx.r3.u32);
     if (p[0] == 'V' && p[1] == 'X' && harmony::sorin_sound::TakeCue({p, strnlen(p, 64)})) {
+      ctx.r3.s64 = -1;
+      return;
+    }
+    if (std::strncmp(p, "SE_HIT_", 7) == 0 && harmony::sorin_moves::HitSoundIsOurs()) {
+      if (harmony::testbot::Active()) REXLOG_INFO("[test] sorin ultimate keeps {} quiet", std::string_view(p, strnlen(p, 64)));
       ctx.r3.s64 = -1;
       return;
     }

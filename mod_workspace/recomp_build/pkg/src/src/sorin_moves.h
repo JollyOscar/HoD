@@ -66,6 +66,9 @@ struct LastHit {
 };
 LastHit LastLocalHitOn(uint32_t enemy);
 
+// The game's slap of a hit (SE_HIT_...) starts now, but the hit is his ultimate's, whose own sound has it already.
+bool HitSoundIsOurs();
+
 // The camera hook (sorin_crush.cpp): adds the shake of his own ultimate, in heights of the view.
 void UltimateShake(float* x, float* y);
 

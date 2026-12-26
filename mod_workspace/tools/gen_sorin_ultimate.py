@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Synthesize the sounds of Sorin's ultimate, timed to its picture (sorin_ultimate_core.h):
-  sorin_ultimate.wav   a breath in, fourteen thin airy cuts that come faster and climb, silence with a faint ring of
-                       steel in it, then every line opens at once and one last long cut goes through
+  sorin_ultimate.wav   fourteen razor strokes that come faster and climb, silence with one thin note in it, then every
+                       line opens at once and one last long cut goes through and rings on. Only edges and steel: nothing
+                       low, no thud, no slap
   sorin_ult_ready.wav  the fifth bright diamond: three small clear notes
 The click of the guard itself is his own sheathing sound, which the game starts with the picture.
 
@@ -27,44 +28,65 @@ def side(x, pan):
     return x * np.array((np.sqrt(1 - pan), np.sqrt(1 + pan)))
 
 
-def cut(note, seconds):
-    """One line drawn through the air: a quick breath with a hair of steel in it."""
-    x = g.breath(seconds, 900 * note, 5200, 0.006, 5.0 / seconds)
-    g.add(x, 0.0, g.shing(g.BASE * note, seconds, 11.0, 0.02, 0.25)[:len(x)], 0.16)
-    return x * np.minimum(1, (seconds - g.times(len(x) / SR)[:len(x)]) * 80)[:, None]
+def edge(seconds, high, low, fall):
+    """A razor going past: a thin hiss that starts at once and drops from `high` to `low` Hz. Nothing under it, so no slap."""
+    t = g.times(seconds)
+    f = low * (high / low) ** np.exp(-t * 5.0 / seconds)
+    phase = 2 * np.pi * np.cumsum(f) / SR
+    env = np.minimum(1, t / 0.0015) * np.exp(-t * fall) * np.minimum(1, (seconds - t) * 90)
+    out = np.zeros((len(t), 2))
+    for ch in (0, 1):
+        out[:, ch] = g.band(len(t), 30, 1300) * np.cos(phase) + g.band(len(t), 30, 1300) * np.sin(phase)
+    return out * env[:, None]
 
 
-def ultimate():
-    mix = np.zeros((int(LENGTH * SR), 2))
-    t = g.times(CUTS[0])  # the breath in
-    inhale = np.stack([g.band(len(t), 250, 1800) for _ in range(2)], axis=1)
-    g.add(mix, 0.0, inhale * ((t / t[-1]) ** 2.2)[:, None] * np.minimum(1, (t[-1] - t) * 90)[:, None], 0.16)
-    steel = np.zeros_like(mix)
+def cut(note, ring):
+    """One stroke: the edge, and the note the blade is left with."""
+    x = 0.38 * g.shing(g.BASE * note, ring + 0.1, 3.2 / ring, 0.012, 0.0)
+    g.add(x, 0.0, edge(0.11, 12500, 4300, 30), 1.0)
+    return x * np.minimum(1, (len(x) - np.arange(len(x))) / (0.05 * SR))[:, None]
+
+
+def tear(seconds, high, low, fall):
+    """The space parts along a whole line: the same edge, longer, with a grain in it like silk under a razor."""
+    x = edge(seconds, high, low, fall)
+    t = g.times(seconds)[:len(x)]
+    return x * (0.72 + 0.28 * np.sign(np.sin(2 * np.pi * np.cumsum(170 * np.exp(-t * 2.5)) / SR)))[:, None]
+
+
+def ultimate(version=1):
+    """1: one blade. Quick bright strokes, then a single huge draw of steel that rings on for two seconds.
+    2: many blades. Every stroke leaves its own note, they pile up into a chord, and all fourteen go off like a fan."""
+    mix, steel = np.zeros((int(LENGTH * SR), 2)), np.zeros((int(LENGTH * SR), 2))
+    g.add(steel, 0.05, g.shing(g.BASE * 0.749, 0.5, 6.0, 0.16, 0.55), 0.16)  # the hilt loosens
+    scale = (1.0, 1.122, 1.26, 1.498, 1.682)
     for i, at in enumerate(CUTS):
-        seconds = 0.26 - 0.010 * i
-        level = 0.34 + 0.016 * i
-        g.add(mix, at, side(cut(2 ** (i / 14.0) * 0.85, seconds), PAN[i]), level)
-    # Silence: what is left of the flurry is cut off, one thin note swells under it.
+        note = (0.89 * 2 ** (i / 20.0)) if version == 1 else 0.749 * scale[i % 5] * (1.0 if i < 5 else 1.335 if i < 10 else 1.498)
+        g.add(steel, at, side(cut(note, 0.22 if version == 1 else 1.1), PAN[i]), (0.46 if version == 1 else 0.34) + 0.010 * i)
     n = int(HUSH * SR)
-    gone = int(0.06 * SR)
-    mix[n:n + gone] *= np.linspace(1, 0, gone)[:, None]
-    mix[n + gone:] = 0
-    t = g.times(BURST - HUSH - 0.03)
-    u = t / t[-1]
-    for k, f in enumerate((g.BASE * 0.5, g.BASE * 0.749, g.BASE * 1.0015)):
-        g.add(mix, HUSH, g.tone(np.full(len(t), f)) * u ** 2.5 * np.minimum(1, (t[-1] - t) * 60), 0.030 / (k + 1))
-    # All the lines open: a wide tear made of many small ones, then the long cut and the ring that stays.
-    for i in range(14):
-        g.add(mix, BURST + 0.006 * i, side(g.psh(g.BASE * (0.62 + 0.055 * i), i % 4 == 0), PAN[i]), 0.17)
-    g.add(mix, BURST, g.breath(0.34, 220, 1500, 0.004, 13), 0.30)  # body without a thud
-    g.add(mix, LAST, g.breath(0.70, 420, 4200, 0.010, 6.5), 0.52)
-    g.add(mix, LAST, g.psh(g.BASE * 0.75, True), 0.50)
-    g.add(steel, BURST, g.shing(g.BASE * 0.749, 1.7, 2.4, 0.05, 0.2), 0.10)
-    g.add(steel, LAST, g.shing(g.BASE, 1.6, 2.2, 0.10, 0.35), 0.17)
-    mix += g.room(steel, 0.7, 0.22)
-    fade = int(1.0 * SR)
+    if version == 1:  # cut off short; one thin note is left in the silence
+        steel[n:] *= np.maximum(0.05, np.exp(-np.arange(len(steel) - n) / SR * 16))[:, None]
+        steel[int(BURST * SR):] = 0
+        t = g.times(BURST - HUSH)
+        g.add(steel, HUSH, g.tone(np.full(len(t), g.BASE * 1.498)) * (t / t[-1]) ** 2 * np.minimum(1, (t[-1] - t) * 200), 0.045)
+    else:  # the chord hangs in the air and thins out
+        steel[n:] *= np.exp(-np.arange(len(steel) - n) / SR * 4)[:, None]
+        steel[int(BURST * SR):] *= 0.3
+    if version == 1:
+        g.add(mix, BURST, tear(0.30, 14000, 3200, 8), 0.95)
+        g.add(steel, BURST, g.shing(g.BASE * 0.749, 1.8, 2.2, 0.05, 0.5), 0.26)
+        g.add(steel, BURST + 0.08, g.shing(g.BASE, 1.7, 2.2, 0.05, 0.4), 0.22)
+    else:
+        for i in range(14):
+            g.add(steel, BURST + 0.012 * i, side(cut(0.749 * scale[i % 5] * 2 ** (i // 5 * 0.5), 0.5), PAN[i]), 0.42)
+            g.add(mix, BURST + 0.012 * i, side(edge(0.12, 14000 - 350 * i, 4300, 26), PAN[i]), 0.42)
+    g.add(mix, LAST, tear(0.55, 15000, 2600, 6), 1.25)  # the long cut, from edge to edge
+    g.add(steel, LAST, g.shing(g.BASE * 0.749, 1.67, 1.5, 0.07, 0.5), 0.42)
+    g.add(steel, LAST, g.shing(g.BASE * (1.122 if version == 1 else 1.498), 1.67, 1.7, 0.09, 0.3), 0.26)
+    mix += g.room(steel, 0.9, 0.24)
+    fade = int(0.9 * SR)
     mix[-fade:] *= np.linspace(1, 0, fade)[:, None] ** 1.5
-    return np.tanh(1.15 * mix)
+    return mix
 
 
 def ready():

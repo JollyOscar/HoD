@@ -282,6 +282,8 @@ Shared& S() {
 
 std::atomic<bool> g_test_act_as{false}, g_test_boxes{false};
 std::atomic<int> g_test_focus{-1}, g_test_bright{-1};
+int64_t SteadyMs() { return std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now().time_since_epoch()).count(); }
+std::atomic<int64_t> g_ult_hit_ms{0};  // when a hit of his ultimate was last put into the game
 std::atomic<float> g_ult_age{-1.0f};  // his own ultimate, for the camera; below 0 = none
 std::atomic<int> g_test_look{-1};  // test bed: the colours of this sword, whatever he holds
 std::atomic<bool> g_local_sorin{false};
@@ -573,6 +575,7 @@ Weapon ReadWeapon(PPCContext& ctx, uint8_t* base, uint32_t player) {
 // Puts one hit box into this frame's collision, like the game's own sword boxes.
 void AddBox(PPCContext& ctx, uint8_t* base, uint32_t player, const Hit& h, const Rect& box,
             uint32_t flags) {
+  if (L.ult.on) g_ult_hit_ms.store(SteadyMs(), std::memory_order_relaxed);
   if (!g_scratch) g_scratch = REX_KERNEL_MEMORY()->SystemHeapAlloc(64);
   const uint32_t map = U32(kMapPtr);
   if (!g_scratch || !Ok(map)) return;
@@ -991,6 +994,11 @@ static void StepUltimate(PPCContext& ctx, uint8_t* base, uint32_t player, uint32
   if (now.burst) L.focus.End();
   g_ult_age.store(L.ult.on ? L.ult.t : -1.0f, std::memory_order_relaxed);
   if (now.over && harmony::testbot::Active()) REXLOG_INFO("[test] sorin ultimate over");
+}
+
+bool HitSoundIsOurs() {
+  return harmony::weapon_sound::Ready(harmony::weapon_sound::kSorinUltimate) &&
+         SteadyMs() - g_ult_hit_ms.load(std::memory_order_relaxed) < 80;
 }
 
 void UltimateShake(float* x, float* y) {

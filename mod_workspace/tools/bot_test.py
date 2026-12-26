@@ -4465,7 +4465,7 @@ def sorin_ultimate_steps(i: int, role: str, args: argparse.Namespace) -> list[di
             "awaken": (-110, awaken),
             "tap": (-110, [up_b, game(900)]),
             "earn": (-110, perfect),
-            "ult": (-20, [{"do": "mana_full"}, {"do": "sorin", "bright": 5}, {"do": "god", "on": False}, game(100), up_b,
+            "ult": (-20, awaken + [{"do": "mana_full"}, {"do": "sorin", "bright": 5}, {"do": "god", "on": False}, game(100), up_b,
                           {"do": "enemy_hold", "on": False}, game(300),  # let the boss hit him in it
                           {"do": "press", "button": "A", "ms": 80, "game": True},
                           {"do": "press", "button": "X", "ms": 80, "game": True},
@@ -4524,6 +4524,8 @@ def sorin_ultimate_check(logs: dict[str, str], args: argparse.Namespace) -> list
     out.append((text.count("sorin ultimate over") == 1 and "sorin ultimate broken off" not in text,
                 f"{host}: ult: ran to its end"))
     out.append(("sorin ultimate sound: his own" in text, f"{host}: ult: its own sound"))
+    quiet = text.count("sorin ultimate keeps SE_HIT_")
+    out.append((quiet == 7, f"{host}: ult: the game's hit sound is left out of its 7 hits ({quiet})"))
     for name, other in logs.items():
         if name != host:
             out.append((other.count(f"[test] sorin effect {ULT_EFFECT} received") == 1, f"{name}: saw the ultimate once"))
