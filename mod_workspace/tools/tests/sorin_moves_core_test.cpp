@@ -320,6 +320,16 @@ int main() {
   for (int i = 0; i < 60; ++i) au.Step(px, 200, false, 1 / 60.0f);
   CHECK(au.level == 0.0f);
 
+  // Only a hit that took HP counts (bugs: teammates' presses stopped his draw, focus pips vanished).
+  CHECK(HitLanded(30.0, 200.0f, 170.0f));
+  CHECK(!HitLanded(30.0, 200.0f, 200.0f));   // turned away: blinking after a hit, a teammate's swing
+  CHECK(!HitLanded(0.0, 200.0f, 170.0f));    // no damage asked for
+  CHECK(!HitLanded(-20.0, 170.0f, 190.0f));  // a heal
+  CHECK(HitLanded(30.0, -1.0f, 170.0f));     // HP unreadable: as before
+  CHECK(HitLanded(30.0, 200.0f, -1.0f));
+  CHECK(HurtStopsDraw(true, 0.0f) && HurtStopsDraw(true, kHurtAfterHit));
+  CHECK(!HurtStopsDraw(true, kHurtAfterHit + 0.1f) && !HurtStopsDraw(false, 0.0f));
+
   View v;
   v.cam_x = 1000; v.cam_y = 500;
   v.win_w = 1280; v.win_h = 720;

@@ -4284,7 +4284,20 @@ REX_HOOK_RAW(sub_8244BF10) {
     const float m = harmony::endless::EnemyAtkMult();
     if (m != 1.0f) ctx.f1.f64 *= static_cast<double>(m);
   }
+  // Sorin: the game can turn the hit away inside this call (blinking after a hit, a teammate's swing).
+  // Only HP really lost stops his draw and costs a focus pip.
+  const uint32_t hit_player = ctx.r3.u32;
+  const double hit_damage = ctx.f1.f64;
+  if (!harmony::sorin_moves::IsLocalSorin(hit_player)) {
+    __imp__sub_8244BF10(ctx, base);
+    return;
+  }
+  const float hp_before = harmony::run_stats::ReadPlayerHp(ctx, base, hit_player);
   __imp__sub_8244BF10(ctx, base);
+  const uint32_t result = ctx.r3.u32;
+  const float hp_after = harmony::run_stats::ReadPlayerHp(ctx, base, hit_player);
+  ctx.r3.u64 = result;
+  harmony::sorin_moves::AfterTakeDamage(hit_player, hit_damage, hp_before, hp_after);
 }
 
 // sub_8244E268(game_player, f1=delta_hp) -> ModifyHP

@@ -211,6 +211,9 @@ PowerShell session. First full build (extract, codegen, compile; 10-30 min, ~10 
   show in state 22, nor the sheathe pose in state 10 (slide); a draw or dash started in a slide does, and `Under` then lets the slide or swing go on where it was, so it can't hit twice. A hit plays his own back flip (135) over the bounce, unless he is sheathing (the glint must stay readable); his own PC decides it and tells the others (`Fx::kFlip`). His touch is `DiveDraw`: a bounce with a draw ready opens the perfect window again; a draw let go in the kick waits for its end.
   Attack pressed while he runs is hidden from the game (`RunHold`), so its swing does not stop him; a tap swings on release. With a second entry in the game's
   list of recent inputs (player +2420) it is not hidden: motions like quarter circle + X need it. Bot scenario `sorin_charge` (1 bot).
+  Hits: the TakeDamage hook (`sub_8244BF10`, mod_tiers) reads his HP around the game's own call; only a hit that took HP stops the draw and
+  costs a pip (`AfterTakeDamage`, `HitLanded`): the game turns some hits away inside that call. A hurt state stops the draw only within
+  `kHurtAfterHit` of such a hit. Every stopped draw logs `[sorin] draw stopped: <why>`.
   Flow: `GivesWay` ends a pose from its `free` tick (`kAnims`) when he runs, jumps, crouches, lands or swings; keep `free` past the last attack box of a draw.
   `Pressed` = 0.15 s input buffer for Y and B. Bot scenario `sorin_dive` (2 bots).
 - `sorin_crush.{h,cpp}` + `sorin_crush_core.h` — Sorin's dual crush with any partner: 3 s like most of the game's (`sub_8244FD40`), sixteen cuts with screen shake (camera hook `sub_82598150`), then every player's screen breaks like glass. The game gives every pair with a

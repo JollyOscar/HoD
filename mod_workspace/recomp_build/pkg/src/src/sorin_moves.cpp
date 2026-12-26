@@ -164,6 +164,8 @@ struct Local {
   RunHold run_hold;
   bool runs = false;  // the game shows him running
   Focus focus;
+  bool hit_pending = false;  // TakeDamage asked about a hit: AfterTakeDamage says whether it took HP
+  float since_hit = 99.0f;   // seconds since a hit that took HP
   std::vector<Hit> hits;
   bool attack_pressed = false, attack_held = false, sub_pressed = false, skill_pressed = false;
   bool up = false;
@@ -1001,10 +1003,14 @@ void AfterPlayerStep(PPCContext& ctx, uint8_t* base, uint32_t player, uint32_t d
   const bool hit_stop = U32(player + kFrozenOff) != 0u;  // the pause when a swing lands
   const bool dives = state == kStateDive || U32(dll + kNextStateOff) == kStateDive;  // the game allows no attack in it
   const bool can_act = !hurt && !scripted && !dives && L.dash_left <= 0.0f;
-  if (hurt || scripted) {
+  L.since_hit = std::min(L.since_hit + dt, 99.0f);
+  // A flinch that took no HP (a hit the game turned away) leaves the draw charging; a real hit has
+  // already stopped it in AfterTakeDamage.
+  if (HurtStopsDraw(hurt, L.since_hit) || scripted) {
+    if (L.draw.charging) REXLOG_INFO("[sorin] draw stopped: {}", scripted ? "scripted (dual crush or a cutscene)" : "hurt");
     L.draw.Cancel();
-    L.dive = {};
   }
+  if (hurt || scripted) L.dive = {};
   L.runs = grounded && can_act && IsRun(game_anim);
   TraceStep(player, dll, dt, state, hit_stop, scripted);
   L.far_wait = std::max(0.0f, L.far_wait - dt);
@@ -1423,6 +1429,8 @@ uint32_t PoseAnim(uint32_t player, uint32_t anim) {
 
 bool OnlyBodyBox(uint32_t player) { return PoseAnim(player, 0xFFFFFFFFu) != 0xFFFFFFFFu; }
 
+bool IsLocalSorin(uint32_t player) { return player && player == L.player && IsSorin(player) && IsLocal(player); }
+
 bool OnTakeDamage(uint32_t player, double damage) {
   if (damage < 0.0 || !player || player != L.player) return false;
   if (!IsSorin(player) || !IsLocal(player)) return false;
@@ -1430,11 +1438,24 @@ bool OnTakeDamage(uint32_t player, double damage) {
     Count(&Shared::n_iframes);
     return true;
   }
-  if (damage > 0.0) {
-    L.draw.Cancel();
-    L.focus.OnHurt();
-  }
+  L.hit_pending = damage > 0.0;  // the game may still turn it away: AfterTakeDamage decides
   return false;
+}
+
+void AfterTakeDamage(uint32_t player, double damage, float hp_before, float hp_after) {
+  if (!player || player != L.player || !std::exchange(L.hit_pending, false)) return;
+  if (!HitLanded(damage, hp_before, hp_after)) {
+    static int told = 0;  // a few lines, to see what turns hits away
+    if (told < 20) {
+      ++told;
+      REXLOG_INFO("[sorin] hit of {:.0f} took no HP ({:.0f}): draw and focus kept", damage, hp_after);
+    }
+    return;
+  }
+  if (L.draw.charging) REXLOG_INFO("[sorin] draw stopped: hit, HP {:.0f} -> {:.0f}", hp_before, hp_after);
+  L.since_hit = 0.0f;
+  L.draw.Cancel();
+  L.focus.OnHurt();
 }
 
 // The palette row he is drawn with (player +88, 0..7 = his outfit): rows 16..23 of c_sorin.col are
