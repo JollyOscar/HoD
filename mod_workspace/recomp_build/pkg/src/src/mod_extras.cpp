@@ -167,21 +167,36 @@ constexpr std::array<uint32_t, 17> kFallbackBounds = {
 };
 
 constexpr int kCharCount = 12;  // 12 = the mod's own character (sorin_slot.cpp)
-constexpr const char* kCharNames[kCharCount + 1] = {
-    "Unknown",
-    "Soma Cruz",        // 1
-    "Alucard",          // 2
-    "Jonathan Morris",  // 3
-    "Julius Belmont",   // 4
-    "Richter Belmont",  // 5
-    "Shanoa",           // 6
-    "Charlotte Aulin",  // 7
-    "Yoko Belnades",    // 8
-    "Maria Renard",     // 9
-    "Simon Belmont",    // 10
-    "Getsu Fuma",       // 11
-    "Sorin Valcrest",   // 12
+// Everything per character, by char id (0 = none). folder: under data/opd/player/, in the base game or a DLC
+// package (dlc). col: the character's palette file there. preview: a standing-pose sprite sheet next to it.
+struct CharInfo {
+  const char* name;
+  const char* folder;
+  const char* col;
+  const char* preview;
+  bool dlc;
 };
+constexpr CharInfo kChars[kCharCount + 1] = {
+    {"Unknown", "", nullptr, "", false},
+    {"Soma Cruz", "soma", "c_soma.col", "f_soma00.csr", false},              // 1
+    {"Alucard", "aru", "C_X2BASE.COL", "T_ARU_02.CSR", false},               // 2
+    {"Jonathan Morris", "tpm", "c_tpm.col", "f_tpm00.csr", false},           // 3
+    {"Julius Belmont", "julius", "c_juli.col", "f_juli00.csr", true},        // 4
+    {"Richter Belmont", "ric", "c_0s_ric.col", "s0_ri_00.csr", true},        // 5
+    {"Shanoa", "syanoa", "c_rplay.col", "f_rplay00.csr", false},             // 6
+    {"Charlotte Aulin", "tpf", "C_TPF.COL", "f_tpf00.csr", false},           // 7
+    {"Yoko Belnades", "yoko", "c_yoko.col", "f_yoko00.csr", true},           // 8
+    {"Maria Renard", "maria", "C_2PLAY.COL", "F_2P_1.CSR", true},            // 9
+    {"Simon Belmont", "simon", "c_simon.col", "f_simon00.csr", true},        // 10
+    {"Getsu Fuma", "fuma", "c_fuma.col", "f_fuma00.csr", true},              // 11
+    {"Sorin Valcrest", "sorin", "c_sorin.col", "f_sorin00.csr", false},      // 12
+};
+static_assert(std::size(kChars) == kCharCount + 1);
+constexpr auto kCharNames = [] {
+  std::array<const char*, kCharCount + 1> names{};
+  for (int i = 0; i <= kCharCount; ++i) names[i] = kChars[i].name;
+  return names;
+}();
 
 // The roster the game built at boot: a vector of 808-byte records, sorted by ID.
 constexpr uint32_t kRosterPtrAddr = 0x8291D968u;
@@ -701,11 +716,6 @@ constexpr SkinPreset kSkinPresets[] = {
      kSheetFxSomaGreenHair},
 };
 
-// Sprite sheet folders under data/opd/player/ (base game or DLC package), by char id.
-constexpr const char* kCsrFolder[] = {"",    "soma",   "aru",  "tpm",   "julius", "ric",
-                                      "syanoa", "tpf", "yoko", "maria", "simon",  "fuma",
-                                      "sorin"};
-static_assert(std::size(kCsrFolder) == kCharCount + 1);
 
 // One sprite sheet (.CSR: 4bpp 128x128 indices after a 560-byte header) for the live preview
 struct SpritePreview {
@@ -855,7 +865,7 @@ struct ExtrasState {
   int loot_viewer_chapter = 1;
   int loot_viewer_mode = 1;
   int loot_viewer_class_filter = -1;  // -1=All, 0..5=boss/purple/green/blue/brown/red
-  int loot_viewer_char = 0;           // 0 = the character I'm playing, 1..11 = that character
+  int loot_viewer_char = 0;           // 0 = the character I'm playing, 1..kCharCount = that character
   bool loot_viewer_missing_only = false;
   char loot_viewer_search[64] = {};
   std::deque<LootToast> loot_toasts;
@@ -872,7 +882,7 @@ struct ExtrasState {
   bool wishlist_online = true;         // plan for online co-op (blue chests give Water of Life)
   bool wishlist_locked_tiers = false;  // also rank tiers this profile hasn't unlocked
 
-  // #3 Per-Character Loadout Presets (index 1..11)
+  // #3 Per-Character Loadout Presets (index 1..kCharCount)
   std::array<std::vector<LoadoutPreset>, kCharCount + 1> loadouts;
   int loadout_ui_char = 1;
   char loadout_new_name[48] = {};
@@ -904,7 +914,7 @@ struct ExtrasState {
   uint32_t sell_done_seq = 0;
   std::vector<std::pair<uint32_t, int>> test_give;  // bot test "give": {global item id, count}
 
-  // #5 Custom Character Color Palettes (index 1..11)
+  // #5 Custom Character Color Palettes (index 1..kCharCount)
   std::array<PaletteSpec, kCharCount + 1> palettes;
   int palette_ui_char = 1;
   bool palettes_sync_enabled = true;
@@ -1660,21 +1670,9 @@ void EnsureOrigColLoadedLocked(ExtrasState& s, int char_id) {
     return {};
   };
 
-  switch (char_id) {
-    case 1: p = base_opd / "soma" / "c_soma.col"; break;
-    case 2: p = base_opd / "aru" / "C_X2BASE.COL"; break;
-    case 3: p = base_opd / "tpm" / "c_tpm.col"; break;
-    case 4: p = find_dlc_col("julius/c_juli.col"); break;
-    case 5: p = find_dlc_col("ric/c_0s_ric.col"); break;
-    case 6: p = base_opd / "syanoa" / "c_rplay.col"; break;
-    case 7: p = base_opd / "tpf" / "C_TPF.COL"; break;
-    case 8: p = find_dlc_col("yoko/c_yoko.col"); break;
-    case 9: p = find_dlc_col("maria/C_2PLAY.COL"); break;
-    case 10: p = find_dlc_col("simon/c_simon.col"); break;
-    case 11: p = find_dlc_col("fuma/c_fuma.col"); break;
-    case 12: p = base_opd / "sorin" / "c_sorin.col"; break;
-    default: break;
-  }
+  const CharInfo& info = kChars[char_id];
+  const std::string rel = std::string(info.folder) + "/" + info.col;
+  p = info.dlc ? find_dlc_col(rel.c_str()) : base_opd / info.folder / info.col;
   if (p.empty() || !std::filesystem::exists(p, ec)) return;
   {
     std::ifstream in(p, std::ios::binary);
@@ -1684,14 +1682,10 @@ void EnsureOrigColLoadedLocked(ExtrasState& s, int char_id) {
   }
   SwapColRedBlue(s.orig_col_pal0_7[char_id].data(), 128);  // keep RGB in memory
   // A standing-pose sprite sheet from the same folder, for the live preview
-  static constexpr const char* kPreviewSheets[kCharCount + 1] = {
-      "", "f_soma00.csr", "T_ARU_02.CSR", "f_tpm00.csr", "f_juli00.csr", "s0_ri_00.csr",
-      "f_rplay00.csr", "f_tpf00.csr", "f_yoko00.csr", "F_2P_1.CSR", "f_simon00.csr", "f_fuma00.csr",
-      "f_sorin00.csr"};
   for (const StandingSource& source : kStandingSources) {
     if (source.char_id == char_id && LoadStandingPreview(s.sprites[char_id], p.parent_path(), source)) return;
   }
-  LoadSpritePreview(s.sprites[char_id], p.parent_path(), kPreviewSheets[char_id],
+  LoadSpritePreview(s.sprites[char_id], p.parent_path(), info.preview,
                     char_id == kCharCount);  // the last one is Sorin
 }
 
@@ -3100,7 +3094,7 @@ int IdentifyPlayerCsrCharId(const std::string& path) {
   if (lower.size() < 4 || lower.compare(lower.size() - 4, 4, ".csr") != 0) return 0;
   for (int cid = 1; cid <= kCharCount; ++cid) {
     for (const char* sep : {"\\", "/"}) {
-      const std::string dir = std::string("opd") + sep + "player" + sep + kCsrFolder[cid] + sep;
+      const std::string dir = std::string("opd") + sep + "player" + sep + kChars[cid].folder + sep;
       const auto pos = lower.rfind(dir);
       // the sheet must sit directly in that folder
       if (pos != std::string::npos &&
@@ -4965,7 +4959,7 @@ void DrawNoDropItemsLocked(int char_id, const std::string& needle) {
   }
 }
 
-// The Character pick, shared by both Loot sub-tabs. Returns the character shown (1..11).
+// The Character pick, shared by both Loot sub-tabs. Returns the character shown (1..kCharCount).
 int LootCharacterComboLocked(ExtrasState& s) {
   const int shown = WishlistCharLocked(s);
   ImGui::SetNextItemWidth(170.0f);
