@@ -36,6 +36,7 @@
 #include <rex/ui/presenter.h>
 
 #include "sorin_crush_core.h"
+#include "sorin_sound.h"
 #include "stage_flow.h"
 #include "testbot.h"
 #include "weapon_sound.h"
@@ -372,7 +373,9 @@ void Tick(PPCContext& ctx, uint8_t* base, uint32_t obj, Crush& c) {
     } else if (!harmony::weapon_sound::Ready(harmony::weapon_sound::kSorinCuts)) {
       PlaySe(ctx, base, c.beats_heard + 1 == core::kCuts ? kSeHeavy : kSeCut, x, y);
     }
-    ++c.beats_heard;
+    if (++c.beats_heard == core::kCuts) {  // the last, heavy cut
+      for (const uint32_t off : {kOwner, kPartner}) harmony::sorin_sound::CrushShout(ObjectOf(U32(obj + off)));
+    }
   }
   // By the crush's own clock, like its hits. Two pairs at once: the longer one counts.
   g_shield_left.store(std::max(g_shield_left.load(), core::ShieldLeft(age)), std::memory_order_relaxed);
@@ -661,6 +664,7 @@ REX_HOOK_RAW(sub_8244FD40) {
       sub_8246EF10(ctx, base);
       rec = ctx.r3.u32;
     });
+    harmony::sorin_sound::OnCrush(self, mate);
   }
   // Players are updated on several threads, and every network update of a waiting player comes through here.
   static std::mutex mutex;

@@ -2,6 +2,9 @@
   "mod_name": "Castlevania: Harmony of Despair - Custom Expansion Mod",
   "mod_version": "3.2.14",
   "changelog": [
+    "CHANGE (v3.2.15): Sorin's voice is a little higher. It is still lower than Soma's.",
+    "CHANGE (v3.2.15): Sorin awakens with a powerful \"hmph\" instead of a roar, and he has a long, dramatic death cry.",
+    "FIX (v3.2.15): In a dual crush with Sorin nobody shouts \"Aura Blast\" anymore, which is another attack. The partner gives a battle cry, and Sorin shouts on the last cut before the glass breaks.",
     "FIX (v3.2.14): Above 60 FPS, Ectoplasm's charge and the ice shards of Frozen Shade are no longer faster than at 60. At 144 FPS they were more than twice as fast.",
     "NEW (v3.2.14): Boss Rush and Endless can go straight from a boss's Results screen into the next stage, without the lobby in between. Turn it on in F6 > Boss Rush: \"Skip the lobby between bosses\" (off by default). In co-op the host's setting counts for everyone. Leave it off if you want to change gear or characters between bosses.",
     "FIX (v3.2.14): Boss Rush: Chapter 3 now starts the whole party on the hammer instead of behind Menace. The Endless and F3 boss warps use the same spot.",

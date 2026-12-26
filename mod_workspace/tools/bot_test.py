@@ -2670,7 +2670,7 @@ def sorin_crush_steps(i: int, role: str, args: argparse.Namespace) -> list[dict]
     ch, tier = args.chapter, CRUSH_TIER[args.difficulty]
     steps = into_room(role, args.bots or 2)
     pick = args.sorin == "all" or (role == "host" and args.sorin == "host")
-    steps[len(BOOT):len(BOOT)] = [{"do": "roster", "select": 12 if pick else 2}, {"do": "wait", "ms": 1500}]
+    steps[len(BOOT):len(BOOT)] = [{"do": "roster", "select": 12 if pick else args.partner}, {"do": "wait", "ms": 1500}]
     if role == "host":
         if tier >= 1:
             steps += [{"do": "tier", "tier": tier - 1}, {"do": "wait", "ms": 4000}]
@@ -2764,6 +2764,13 @@ def sorin_crush_check(logs: dict[str, str], args: argparse.Namespace) -> list[tu
         else:
             out.append((all(b[5] == "false" for b in began), f"{name}: only watches"))
         out.append((any(e[3] == "still" for e in ends), f"{name}: the game's own picture broke"))
+        # Nobody shouts the name of the crush Sorin's is built on; he shouts at the last cut.
+        names = re.findall(r"\[test\] game sound (VXJ?_[A-Z]{3}\d?_WAZA\d+)", text)
+        cries = re.findall(r"\[test\] crush name (\S+ -> \S+)", text)
+        if args.sorin == "host":
+            out.append((not names and len(cries) == len(began), f"{name}: the partner cries instead of naming a crush {cries} {names}"))
+        shouts = len(re.findall(r"\[test\] sorin voice CRUSH for", text))
+        out.append((shouts == len(ends) * (2 if args.sorin == "all" else 1), f"{name}: Sorin's shout heard {shouts} times"))
         for m in re.findall(r"\[test\] sorin crush breaks: .*", text):
             out.append(("enemies x0.02 shield on" in m, f"{name}: {m[7:]}"))
         for m in re.findall(r"\[test\] boss_bar.*", text):
@@ -7773,6 +7780,7 @@ def build_parser() -> argparse.ArgumentParser:
                        help="sorin_moves: outline his live damage boxes on screen")
         p.add_argument("--sorin", choices=("host", "all", "none"), default="host",
                        help="sorin: who picks character 12 (none: whatever the save holds)")
+        p.add_argument("--partner", type=int, default=2, help="sorin_crush: who does it with Sorin (6 = Shanoa; default 2, Alucard)")
         p.add_argument("--keep-save", action="store_true",
                        help="bots keep the profile and save of their last run instead of a fresh sandbox copy")
         p.add_argument("--pal-slot", type=int, choices=range(-1, 8), default=-1,

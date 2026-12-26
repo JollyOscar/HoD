@@ -117,7 +117,7 @@ constexpr auto kEntries = [] {
   std::array<Entry, kEntryCount> all{};
   for (size_t i = 0; i < kFileCount; ++i) all[i] = kFiles[i];
   for (int i = 0; i < harmony::sorin::kVoiceLines; ++i) {
-    const float loud = i == harmony::sorin::kLineShout ? 1.5f : harmony::sorin::IsAttackLine(i) ? 0.75f : 0.95f;
+    const float loud = harmony::sorin::ToneOf(i) != harmony::sorin::Tone::kCalm ? 1.5f : harmony::sorin::IsAttackLine(i) ? 0.75f : 0.95f;
     all[kFileCount + static_cast<size_t>(i)] = {kSorinVoice + static_cast<uint32_t>(i), nullptr, loud, Kind::kVoice, i};
   }
   return all;
@@ -286,11 +286,8 @@ void LoadVoice(ma_engine* engine, std::array<Clip, kEntryCount>& clips) {
     for (size_t i = kFileCount; i < kEntryCount; ++i) {
       const int line = kEntries[i].line;
       harmony::game_voice::Wave wave;
-      if (!bank.Decode(static_cast<size_t>(line), &wave)) continue;
-      const auto tone = line == sorin::kLineShout   ? sorin::Tone::kShout
-                        : line == sorin::kLineDeath ? sorin::Tone::kDeath
-                                                    : sorin::Tone::kCalm;
-      const std::vector<float> mono = sorin::MakeVoice(wave.pcm, wave.rate, tone, static_cast<uint32_t>(line) + 1u);
+      if (!bank.Decode(static_cast<size_t>(sorin::BankClip(line)), &wave)) continue;
+      const std::vector<float> mono = sorin::MakeVoice(wave.pcm, wave.rate, sorin::ToneOf(line), static_cast<uint32_t>(line) + 1u);
       std::vector<float> both(mono.size() * 2);
       for (size_t k = 0; k < mono.size(); ++k) both[2 * k] = both[2 * k + 1] = mono[k];
       const bool ok = !both.empty() && Load(engine, kEntries[i], std::move(both), &clips[i]);

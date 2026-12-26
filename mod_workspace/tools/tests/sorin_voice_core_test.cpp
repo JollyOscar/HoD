@@ -21,6 +21,21 @@ int main() {
   Check(ClipFor("ATK1") == 1 && ClipFor("TITLE") == 46 && ClipFor("CHAT_09") == 16, "clip numbers");
   Check(ClipFor("OUT1") == kLineDeath && ClipFor("WAZA17") == 42 && ClipFor("PROVOC") == kSilent && ClipFor("?") == kSilent,
         "death, attack names, taunt");
+  Check(CrushCryFor("VX_SHA2_WAZA10").name == "VX_SHA2_ATK4" && CrushCryFor("VX_SHA2_WAZA10").slot == 2 &&
+            CrushCryFor("VXJ_ALC_WAZA08").name == "VXJ_ALC_ATK4" && CrushCryFor("VXJ_ALC_WAZA08").slot == 0,
+        "a crush's name becomes a battle cry");
+  bool none = true;
+  for (const char* n : {"VX_SHA2_START_WAZA", "VX_SHA2_ANSWER_WAZA", "VX_ASH_WAZA_A", "SE_WAZA_KO1", "VX_SHA2_WAZA", "VX_SHA9_WAZA1", "VX_", ""}) {
+    none &= CrushCryFor(n).name.empty();
+  }
+  Check(none, "calls, bosses and effects keep their cue");
+  Check(ToneOf(kLineCrush) == Tone::kShout && BankClip(kLineCrush) == 4 && BankClip(12) == 12 && kLineNames[kLineCrush] == "CRUSH" &&
+            ToneOf(kLineAwaken) == Tone::kHmph && BankClip(kLineAwaken) == 5 && kLineNames[kLineAwaken] == "HMPH" &&
+            ToneOf(kLineDeath) == Tone::kDeath && ClipFor("HMPH") == kLineAwaken,
+        "the crush's shout, the hmph, the death cry");
+  bool below = true;  // Soma's voice is about two semitones above the clips
+  for (Tone t : {Tone::kCalm, Tone::kDeath, Tone::kShout}) below &= TuneOf(t).semitones >= 0.5f && TuneOf(t).semitones < 3.0f;
+  Check(below, "higher than in v3.2.14, lower than Soma");
   bool all = true;
   for (uint32_t id = kFirstWeaponId; id < kFirstWeaponId + kWeaponCount; ++id) all &= SlashOf(id, 0) < kSlashSounds;
   for (uint32_t look = 0; look < 64; ++look) all &= SlashOf(20, look) < kSlashSounds;
@@ -34,7 +49,7 @@ int main() {
 
   std::vector<float> in(22050);
   for (size_t i = 0; i < in.size(); ++i) in[i] = 0.7f * std::sin(6.2831853f * 200 * i / 22050) * (i < 11025 ? 1.0f : 0.3f);
-  for (Tone t : {Tone::kCalm, Tone::kDeath, Tone::kShout}) {
+  for (Tone t : {Tone::kCalm, Tone::kDeath, Tone::kShout, Tone::kHmph}) {
     const auto out = MakeVoice(in, 22050, t, 1);
     float peak = 0;
     int crossings = 0;
@@ -47,7 +62,7 @@ int main() {
       if (i >= from && i < to && last < 0 && y >= 0) ++crossings;
       last = y;
     }
-    const float hz = crossings / 0.4f, want = 200 * std::pow(2.0f, -TuneOf(t).semitones / 12);
+    const float hz = crossings / 0.4f, want = 200 * std::pow(2.0f, -(TuneOf(t).semitones + 0.35f * TuneOf(t).fall) / 12);
     std::printf("     tone %d: %zu samples, peak %.2f, %.0f Hz (want %.0f)\n", int(t), out.size(), peak, hz, want);
     Check(std::fabs(peak - 0.6f) < 0.01f && std::fabs(hz - want) < 8, "pitch and peak");
     Check(std::fabs(out.back()) < 0.01f, "ends quietly");

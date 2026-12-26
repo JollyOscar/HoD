@@ -312,6 +312,7 @@ PowerShell session. First full build (extract, codegen, compile; 10-30 min, ~10 
   over the game's slash (`SlashOf`; files `mod_assets/sorin_*.wav`, made by `tools/gen_sorin_sounds.py`), skills, sheathing, the awakened form with its fire loop, the taunt's sigh and
   club loop (one bar = one dance of the ghost, 129 ticks; one loop however many Sorins taunt), and his voice. The voice: he runs on Soma's module, so the game asks for Soma's lines
   (`VX_SOM2_ATK1`); the hook on `sub_82591818` (every cue of the game starts there) plays the same line of the game's Alucard instead, lowered and calmed by `MakeVoice`.
+  In a dual crush with him the game has both shout the name of the crush his is built on (`WAZA10`, Aura Blast): the partner's cue becomes their battle cry `ATK4` (`CrushCryFor`), he shouts at the last cut (`CrushShout`).
   `game_voice.{h,cpp}` reads those clips from the player's own `sound/VXJ_ALUCARD.xwb` (else `VX_ALUCARD.xwb`, else Soma's voice stays) at startup, in memory only: never
   write or commit them. Clips play in `weapon_sound` (`KeepLoop` for loops). Offline test `tools/tests/sorin_voice_core_test.cpp`; test builds log `[test] sorin voice|slash|sound|club`.
   The game's own swing sound stays under every slash: it is the halfword at +46 of the weapon record, and for katanas that is cue 63,
