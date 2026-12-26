@@ -24,11 +24,12 @@ struct Tuning {
   float draw_recover = 0.35f;   // after a draw the blade is on its way back: charging starts this much later
   float draw_power = 1.1f;
   float draw_perfect_power = 2.2f;  // twice a late one: the timing is what makes him strong
-  float draw_reach = 170.0f;
-  float draw_perfect_reach = 230.0f;
+  // Chosen by the attack boxes of the game's own weapons: past its swords and spears, about as far as the longest whip.
+  float draw_reach = 110.0f;
+  float draw_perfect_reach = 145.0f;
   // The flying edge carries on where the slash in his sprite ends.
   float wave_delay = 0.05f;
-  float wave_from = 74.0f, wave_perfect_from = 104.0f;
+  float wave_from = 50.0f, wave_perfect_from = 70.0f;
   float wave_time = 0.10f;
   float wave_width = 34.0f;
   float wave_half = 32.0f, wave_perfect_half = 44.0f;  // half its height
@@ -36,10 +37,11 @@ struct Tuning {
   // Distant cut: a slash that opens on an enemy across the room.
   float far_mp = 10.5f;
   float far_power = 1.0f;
-  float far_range = 760.0f;     // furthest target
-  float far_near = 60.0f;       // closer than this it is no distant cut: aim past it
-  float far_rise = 280.0f;      // furthest target above / below
-  float far_default = 380.0f;   // no target: opens this far ahead
+  float far_range = 260.0f;     // furthest target
+  float far_near = -90.0f;      // nearest: the middle of a big enemy he stands in may already be behind him
+  float far_open = 20.0f;       // but the cut never opens closer than this ahead of him
+  float far_rise = 150.0f;      // furthest target above / below
+  float far_default = 170.0f;   // no target: opens this far ahead
   float aim_rise = 24.0f;       // an enemy stands on its position: aim at its middle
   float far_delay = 0.22f;
   float far_width = 150.0f, far_height = 100.0f;
@@ -56,7 +58,7 @@ struct Tuning {
   // Dash cut: slide through enemies; the cut lands after he stops.
   float dash_mp = 7.0f;
   float dash_power = 1.35f;
-  float dash_speed = 1700.0f;
+  float dash_speed = 1120.0f;   // 190 px in all
   float dash_time = 0.17f;      // no damage taken while dashing
   float dash_delay = 0.23f;     // the click of the sheath in his dash_end animation
   float dash_height = 52.0f;
@@ -75,6 +77,8 @@ struct Tuning {
   float blade_shot_speed = 1100.0f;
   float blade_shot_time = 0.7f;
   float blade_shot_gap = 0.07f;    // between two blades leaving
+  float blade_near = 60.0f, blade_range = 760.0f, blade_rise = 280.0f;  // the enemies they fly at
+  float blade_default = 380.0f;    // no target: where they cross
 
   float input_buffer = 0.15f;   // a skill button pressed this much too early still counts
   float dive_early = 0.08f;     // letting go this soon before a dive kick lands is as good as on the hit
@@ -109,6 +113,9 @@ inline constexpr Beat kDashBeats[] = {{0.0f, 0.28f}, {0.07f, 0.28f}, {0.16f, 0.5
 // A perfect draw: the draw itself, then two echoes along the whole way of its edge, far enough apart to
 // feel each one; the last is the heavy one. Its sound has the same beats (tools/gen_sorin_perfect.py).
 inline constexpr Beat kPerfectBeats[] = {{0.0f, 0.50f}, {0.15f, 0.20f}, {0.30f, 0.36f}};
+// The answer of his counter: two slashes and no flying edge. Together they are worth what the three cuts of a perfect
+// draw are, in the same box, and the last lands at the same moment.
+inline constexpr Beat kCounterBeats[] = {{0.10f, 0.53f}, {0.30f, 0.53f}};
 inline constexpr float kStrongShare = 0.35f;  // a cut with this much of the power throws the big sparks
 inline constexpr float kBeatActive = 0.05f;
 inline constexpr float kEchoFrom = 18.0f;    // an echo starts this far ahead of him
@@ -164,6 +171,14 @@ inline Rect WaveRect(const Wave& w, float x, float cy, int dir, bool perfect) {
 inline Rect EchoRect(float x, float mid, int dir, float reach) {
   const float a = x + static_cast<float>(dir) * kEchoFrom, b = x + static_cast<float>(dir) * reach;
   return {std::min(a, b), mid - kTune.wave_perfect_half, std::max(a, b), mid + kTune.wave_perfect_half};
+}
+
+// The two slashes of his counter: as far and as high as the echoes, and from right in front of him, because what he
+// catches usually touches him.
+inline Rect CounterRect(float x, float mid, int dir, float reach) {
+  Rect r = EchoRect(x, mid, dir, reach);
+  (dir > 0 ? r.x0 : r.x1) = x + static_cast<float>(dir) * 2.0f;
+  return r;
 }
 
 // A box of a sprite frame (pixels from his feet, x forward) in the room.
@@ -226,7 +241,7 @@ inline constexpr Spot SheathOf(int pose) {
   switch (pose) {
     case 109: return {-8, -2.5f};  // the perfect draws: standing, in the air, crouching
     case 136: return {-10, -1.0f};
-    case 137: case 138: return {-11, 0.0f};
+    case 137: return {-11, 0.0f};
     case 112: return kSheathAir;  // charging in the air, crouching, else standing
     case 114: return kSheathCrouch;
     default: return kSheathStand;
@@ -598,13 +613,15 @@ inline int MoveDamage(float weapon_atk, float move_power, const SwordTraits& t, 
   return static_cast<int>(std::clamp(d + 0.5f, 1.0f, 9999.0f));
 }
 
-// Is an enemy at offset (dx, dy) a valid distant-cut target, and how good (smaller = better)?
+// Is an enemy at offset (dx, dy) a valid target for the distant cut (`blades`: for the orbiting blades), and how
+// good (smaller = better)?
 // Negative = not a target.
-inline float TargetScore(float dx, float dy, int dir) {
+inline float TargetScore(float dx, float dy, int dir, bool blades = false) {
   if (!std::isfinite(dx) || !std::isfinite(dy)) return -1.0f;
   const float ahead = dx * static_cast<float>(dir);
-  if (ahead < kTune.far_near || ahead > kTune.far_range || std::fabs(dy) > kTune.far_rise) return -1.0f;
-  return ahead + std::fabs(dy) * 1.5f;
+  const float near = blades ? kTune.blade_near : kTune.far_near, range = blades ? kTune.blade_range : kTune.far_range;
+  if (ahead < near || ahead > range || std::fabs(dy) > (blades ? kTune.blade_rise : kTune.far_rise)) return -1.0f;
+  return (ahead < 0.0f ? range - ahead : ahead) + std::fabs(dy) * 1.5f;  // whoever is ahead of him comes first
 }
 
 inline void BladePos(float cx, float cy, float age, int i, float* x, float* y) {
@@ -624,9 +641,8 @@ struct Anim {
 inline constexpr int kAnimCount = 140;
 inline constexpr int kDiveBounce = 135;  // a back flip off what his dive kick hit
 inline constexpr int kPerfectStand = 109, kPerfectAir = 136, kPerfectCrouch = 137;  // boxes and ticks of 109 / 112 / 114
-// The answer of his counter: its own effect (sorin_moves_fx.h). His body still shows the crouched perfect draw.
+// The answer of his counter: parry, a slash up, a slash down, on the beats of kCounterBeats.
 inline constexpr int kCounterCut = 138;
-inline constexpr int BodyOf(int pose) { return pose == kCounterCut ? kPerfectCrouch : pose; }
 inline constexpr int kTauntAnim = 124;       // he looks bored while his ghost dances
 inline constexpr int kGameTaunt = 25;        // the game's own taunt: it plays this while Up is held
 inline constexpr float kTauntWait = 0.35f;  // seconds of holding Up; Up + Y is quicker
@@ -639,6 +655,7 @@ inline constexpr Anim kAnims[] = {
     {131, 24, true, 0},      {132, 40, false, 0},     {133, 34, false, 0, 16}, {134, 31, false, 0, 15},
     {124, 182, true, 0},     {kDiveBounce, 33, false, 0},
     {kPerfectAir, 13, false, 0, 8}, {kPerfectCrouch, 14, false, 0, 8},
+    {kCounterCut, 27, false, 0, 21},  // free once the second slash is out; it hits by itself, not with his frames
     {139, 85, false, 0, 19},  // the rising cut (sorin_rise_core.h): the turn on the way down ends with the landing
 };
 // What he is doing, from the game's own animation (it runs on underneath his poses): the ground flag
