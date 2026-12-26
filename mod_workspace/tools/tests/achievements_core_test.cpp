@@ -131,6 +131,9 @@ int main() {
   CHECK(FinishedByPerfectDraw(0.0f, true) && FinishedByPerfectDraw(kOneDrawSeconds, true));
   CHECK(!FinishedByPerfectDraw(kOneDrawSeconds + 0.01f, true) && !FinishedByPerfectDraw(0.1f, false));
   CHECK(!FinishedByPerfectDraw(-1.0f, true));  // he never hit it
+  // The hit that kills is told just after the death was counted.
+  CHECK(WasKillingHit(7u, 0.0f, 7u) && WasKillingHit(7u, kKillingHitSeconds, 7u));
+  CHECK(!WasKillingHit(7u, 0.5f, 7u) && !WasKillingHit(8u, 0.0f, 7u) && !WasKillingHit(0u, 0.0f, 0u));
   {
     SorinStage st;
     for (int i = 1; i < kUnbrokenDraws; ++i) {

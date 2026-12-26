@@ -283,6 +283,13 @@ constexpr bool FinishedByPerfectDraw(float last_hit_ago, bool perfect) {
   return perfect && last_hit_ago >= 0.0f && last_hit_ago <= kOneDrawSeconds;
 }
 
+// The hit that kills a boss is told after the game has counted the death, in the same step. `down_ago` = seconds
+// since that boss was counted as beaten.
+constexpr float kKillingHitSeconds = 0.1f;
+constexpr bool WasKillingHit(uint32_t down, float down_ago, uint32_t enemy) {
+  return enemy != 0 && down == enemy && down_ago >= 0.0f && down_ago <= kKillingHitSeconds;
+}
+
 // What the local Sorin does in one stage.
 class SorinStage {
  public:

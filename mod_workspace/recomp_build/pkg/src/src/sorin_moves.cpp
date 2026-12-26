@@ -1399,6 +1399,7 @@ void OnLocalHit(uint32_t enemy, float damage) {
     std::erase_if(L.last_hit, [&](const auto& kv) { return now - kv.second.at > std::chrono::seconds(10); });
   }
   L.last_hit[enemy] = {now, on_perfect};
+  if (on_perfect) harmony::achievements::OnSorinPerfectHit(enemy);
   if (on_perfect && !L.landed) {
     L.landed = true;
     harmony::achievements::OnSorinPerfectLanded();

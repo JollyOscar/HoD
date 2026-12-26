@@ -44,6 +44,7 @@ void OnBossDownAmongSkeletons();     // a boss has died while the rest of the pa
 void OnBossDown(uint32_t enemy);     // the game has counted a boss as beaten (cards.cpp's kill count hook)
 // Sorin's own (sorin_moves.cpp, only for the local Sorin and his own moves)
 void OnSorinDraw(bool perfect);      // a quickdraw was let go
+void OnSorinPerfectHit(uint32_t enemy);  // every cut of a perfect draw that lands, also the one that kills a boss
 void OnSorinPerfectLanded();         // a cut of that perfect draw went into an enemy: once per draw
 void OnSorinHurt();                  // a hit hurt him
 void OnSorinSwing();                 // the game's own sword swing began

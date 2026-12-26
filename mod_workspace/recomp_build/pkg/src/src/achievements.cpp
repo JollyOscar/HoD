@@ -88,6 +88,8 @@ bool g_words_read = false;
 std::deque<Popup> g_popups;
 Run g_run;
 SorinStage g_sorin;  // the local Sorin in this stage
+uint32_t g_boss_down = 0;  // the last boss counted as beaten without One Draw: his killing hit is told right after
+Clock::time_point g_boss_down_at{};
 Rush g_stage_rush;  // the run the stage belongs to
 bool g_stage_god = false, g_stage_warped = false;
 bool g_ready = false;  // the save has been read
@@ -509,6 +511,7 @@ void OnStageStarted() {
   g_stage_god = g_stage_warped = false;
   g_stage_rush = {};
   g_sorin.OnStageStarted();
+  g_boss_down = 0;
 }
 
 void OnStageEnded(const StageEnd& end) {
@@ -549,14 +552,29 @@ void OnBossDownAmongSkeletons() {
 
 void OnBossDown(uint32_t enemy) {
   const auto last = sorin_moves::LastLocalHitOn(enemy);  // before our lock: never call another module under it
-  if (last.ago < 0.0f || mod_tiers::GodModeSetting()) return;
+  if (mod_tiers::GodModeSetting()) return;
   if (testbot::Active()) {
     REXLOG_INFO("[test] sorin boss down {:#x}: his last hit {:.2f} s before, perfect {}", enemy, last.ago, last.perfect);
   }
-  if (!FinishedByPerfectDraw(last.ago, last.perfect)) return;
+  std::lock_guard lock(g_mutex);
+  if (!FinishedByPerfectDraw(last.ago, last.perfect)) {
+    g_boss_down = enemy;
+    g_boss_down_at = Clock::now();
+    return;
+  }
   Set earned;
   earned.set(Index(Id::kOneDraw));
+  UnlockLocked(earned, false);
+}
+
+void OnSorinPerfectHit(uint32_t enemy) {
+  if (mod_tiers::GodModeSetting()) return;
   std::lock_guard lock(g_mutex);
+  if (!WasKillingHit(g_boss_down, std::chrono::duration<float>(Clock::now() - g_boss_down_at).count(), enemy)) return;
+  g_boss_down = 0;
+  if (testbot::Active()) REXLOG_INFO("[test] sorin boss down {:#x}: by this perfect cut", enemy);
+  Set earned;
+  earned.set(Index(Id::kOneDraw));
   UnlockLocked(earned, false);
 }
 
