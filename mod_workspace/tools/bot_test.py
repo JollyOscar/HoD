@@ -4490,7 +4490,7 @@ def sorin_ultimate_steps(i: int, role: str, args: argparse.Namespace) -> list[di
             "awaken": (-110, awaken),
             "tap": (-110, [plain_b, game(900)]),
             "earn": (-110, perfect),
-            "ult": (-20, awaken + ult),
+            "ult": (-20, [{"do": "sorin", "bright": 0}, game(100)] + awaken + ult),  # none left from the round before
             "after": (-110, [plain_b, game(900)]),  # no diamonds left: nothing happens
             # Y held into the ultimate and let go in it: no charge is left over, and the next tap is a plain distant cut
             "held_y": (-20, awaken + [{"do": "mana_full"}, {"do": "sorin", "bright": 5}, game(100),
