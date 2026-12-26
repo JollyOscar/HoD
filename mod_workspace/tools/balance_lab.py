@@ -26,7 +26,7 @@ import json
 import random
 import re
 import sys
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -470,7 +470,8 @@ def check(kit: dict, path: Path) -> int:
             draws = 8
             # When the bot let go of the button: 8 draws over the recording, minus its settle time.
             secs = mv["secs"] - 0.7
-            play = Play(1, 1, 1, 1e9, 1.0 if perfect else 0.0, 0.03, 0.30)
+            # space=0: the recording's boss stands still and every recorded box counts, so every hit connects.
+            play = Play(1, 1, 1, 1e9, 1.0 if perfect else 0.0, 0.03, 0.30, space=0.0)
             f = sorin_fight(kit, trait, play, secs + 0.35, 1.0, 0.0, moves=frozenset(("swing", "draw")))
             model = sum(p for t, p, _ in f.hits)
             off = model / total - 1.0

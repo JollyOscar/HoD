@@ -25,6 +25,7 @@ enum class Id : uint8_t {
   kFirstCard, kPlusOne, kBeyondHard, kBossRusher, kEndlessNight, kClippedWings, kColdSnap, kWeedKiller, kStaringContest,
   kStormTheCastle, kDeathsDoor, kCherryBlossomRoad, kGoldCollector, kPastTheLimit, kUntouchableLegend, kHalfADeck, kSoulKeeper,
   kToughBlood, kFullCast, kFullPower, kLivingLegend, kSleepless, kJudgment, kFullDeck, kLordOfTheCastle,
+  kOneDraw, kUnbroken, kNothingToDiscuss,  // Sorin's own: listed only where the install has him
   kCount
 };
 constexpr size_t kCount = static_cast<size_t>(Id::kCount), kGameCount = 12;
@@ -33,6 +34,7 @@ using Set = std::bitset<kCount>;
 constexpr size_t Index(Id id) { return static_cast<size_t>(id); }
 constexpr bool IsGames(Id id) { return Index(id) < kGameCount; }
 constexpr int GameId(Id id) { return static_cast<int>(id) + 1; }  // as sub_82227480 and the picture files count
+constexpr bool IsSorins(Id id) { return Index(id) >= Index(Id::kOneDraw); }  // earned only while playing Sorin
 
 // The little picture of one of the mod's own.
 enum class Symbol : uint8_t { kCard, kPlus, kTower, kSkull, kMoon, kWing, kClock, kSoul, kHeart, kPeople, kSword, kCrown };
@@ -106,6 +108,13 @@ constexpr Info kInfos[] = {
     {Id::kFullDeck, "full_deck", "Full Deck", "Get all 92 enemy cards", 30, 0, "cards", Symbol::kCard},
     {Id::kLordOfTheCastle, "lord_of_the_castle", "Lord of the Castle", "Clear all 11 chapters on Legend", 30, A(Aura::kGlass),
      "chapters", Symbol::kCrown},
+
+    // Sorin's own. Every count, time and point here is a proposal for Dennis (his balance, issue #141).
+    {Id::kOneDraw, "one_draw", "One Draw", "As Sorin, finish a boss with a perfect draw", 10, 0, nullptr, Symbol::kSword},
+    {Id::kUnbroken, "unbroken", "Unbroken", "As Sorin, land 5 perfect draws in a row without being hit", 15, 0, nullptr,
+     Symbol::kHeart},
+    {Id::kNothingToDiscuss, "nothing_to_discuss", "Nothing to Discuss",
+     "As Sorin, clear a chapter on Hard+ or Legend without a single normal sword swing", 20, 0, nullptr, Symbol::kSword},
 };
 static_assert(std::size(kInfos) == kCount);
 
@@ -257,6 +266,63 @@ class Run {
   bool endless_ = false, god_ = false;
   int bosses_ = 0;
   uint32_t chapters_ = 0;
+};
+
+// ---- Sorin's own ----------------------------------------------------------------------------
+// Only the local Sorin's own moves count (sorin_moves.cpp tells), never God Mode. Nothing is saved but the unlock.
+
+constexpr int kSorinCharacter = 12;
+// Proposals for Dennis, like every number of Sorin's.
+constexpr int kUnbrokenDraws = 5;           // perfect draws that landed, in a row
+constexpr float kOneDrawSeconds = 2.0f;     // his last hit on the boss, at most this long before the game counts its death
+constexpr int kNothingToDiscussTier = 2;    // Hard+ and Legend
+
+// One Draw: the game has counted a boss as beaten. `last_hit_ago` = seconds since the local Sorin last hit it
+// (negative = never), `perfect` = that hit was a cut of a perfect draw.
+constexpr bool FinishedByPerfectDraw(float last_hit_ago, bool perfect) {
+  return perfect && last_hit_ago >= 0.0f && last_hit_ago <= kOneDrawSeconds;
+}
+
+// The hit that kills a boss is told after the game has counted the death, in the same step. `down_ago` = seconds
+// since that boss was counted as beaten.
+constexpr float kKillingHitSeconds = 0.1f;
+constexpr bool WasKillingHit(uint32_t down, float down_ago, uint32_t enemy) {
+  return enemy != 0 && down == enemy && down_ago >= 0.0f && down_ago <= kKillingHitSeconds;
+}
+
+// What the local Sorin does in one stage.
+class SorinStage {
+ public:
+  void OnStageStarted() { *this = {}; }
+  // A quickdraw was let go. One that isn't perfect breaks the run of perfect ones.
+  void OnDraw(bool perfect) {
+    if (!perfect) streak_ = 0;
+  }
+  // A cut of a perfect draw went into an enemy: called once for each draw. Returns Unbroken when that is earned.
+  Set OnPerfectLanded() {
+    ++streak_;
+    ++landed_;
+    best_ = std::max(best_, streak_);
+    Set out;
+    out[Index(Id::kUnbroken)] = streak_ >= kUnbrokenDraws;
+    return out;
+  }
+  void OnHurt() { streak_ = 0; }  // a hit that hurt him (the dash cut's dodge doesn't count)
+  void OnSwing() { swung_ = true; }  // the game's own sword swing, not one of his moves
+  // A cleared stage: Nothing to Discuss. Needs at least one perfect draw that landed, so a party can't win it for him.
+  Set OnClear(const Clear& c) const {
+    Set out;
+    out[Index(Id::kNothingToDiscuss)] = c.character == kSorinCharacter && !c.god && c.chapter >= 1 && c.chapter <= kChapters &&
+                                         c.tier >= kNothingToDiscussTier && c.tier <= 3 && !swung_ && landed_ > 0;
+    return out;
+  }
+  int Streak() const { return streak_; }
+  int Best() const { return best_; }
+  bool Swung() const { return swung_; }
+
+ private:
+  int streak_ = 0, best_ = 0, landed_ = 0;
+  bool swung_ = false;
 };
 
 // ---- Full Power ---------------------------------------------------------------------------

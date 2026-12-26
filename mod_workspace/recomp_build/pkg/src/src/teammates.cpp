@@ -23,6 +23,7 @@
 #include "netplay/sessions.h"
 #include "stage_flow.h"
 #include "teammate_core.h"
+#include "widescreen.h"
 
 namespace harmony::teammates {
 namespace {
@@ -177,13 +178,17 @@ void Draw(ImGuiIO& io) {
   if (live.empty()) return;
 
   ImDrawList* dl = ImGui::GetForegroundDrawList();
-  const float w = io.DisplaySize.x, h = io.DisplaySize.y;
+  // Around the game's picture, like the ping arrows (map_ping.cpp).
+  const harmony::widescreen::core::Rect pic =
+      harmony::widescreen::FrameFor(io.DisplaySize.x, io.DisplaySize.y).picture;
+  if (!pic.Valid()) return;
+  const float w = pic.w, h = pic.h;
   const float t = static_cast<float>(std::chrono::duration<double>(now.time_since_epoch()).count());
   std::vector<ImVec2> placed;  // arrow spots already used: teammates the same way get stacked
   for (const auto& m : live) {
     const float dx = m.x - lx, dy = m.y - ly;
     if (!ShouldShow(dx, dy, m.down)) continue;
-    const harmony::map_ping::Marker mk = harmony::map_ping::PlaceMarker(dx, dy, w, h);
+    const harmony::map_ping::Marker mk = harmony::map_ping::PlaceMarkerIn(dx, dy, pic.x, pic.y, w, h);
     if (mk.here) continue;
     ImVec4 c = m.down ? ImVec4(1.0f, 0.35f, 0.30f, 1.0f) : kColours[m.colour % kColourCount];
     c.w = 0.85f;
@@ -213,8 +218,8 @@ void Draw(ImGuiIO& io) {
     const ImVec2 ts = ImGui::CalcTextSize(label);
     ImVec2 tp(back.x - mk.dir_x * (ts.x * 0.5f + 8.0f) - ts.x * 0.5f,
               back.y - mk.dir_y * (ts.y + 8.0f) - ts.y * 0.5f + stack * (ts.y + 2.0f));
-    tp.x = std::clamp(tp.x, 4.0f, std::max(4.0f, w - ts.x - 4.0f));
-    tp.y = std::clamp(tp.y, 4.0f, std::max(4.0f, h - ts.y - 4.0f));
+    tp.x = std::clamp(tp.x, pic.x + 4.0f, std::max(pic.x + 4.0f, pic.Right() - ts.x - 4.0f));
+    tp.y = std::clamp(tp.y, pic.y + 4.0f, std::max(pic.y + 4.0f, pic.Bottom() - ts.y - 4.0f));
     dl->AddText(ImVec2(tp.x + 1, tp.y + 1), shadow, label);
     dl->AddText(tp, col, label);
   }
