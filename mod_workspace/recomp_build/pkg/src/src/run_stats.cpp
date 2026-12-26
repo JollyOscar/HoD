@@ -30,6 +30,7 @@
 
 #include "achievements.h"
 #include "damage_meter.h"
+#include "extras_packet.h"
 #include "mod_extras.h"
 #include "mod_tiers.h"
 #include "netplay/netplay.h"
@@ -71,7 +72,6 @@ constexpr const char* kTierNames[4] = {"Normal", "Hard", "Hard+", "Legend"};
 constexpr const char* kResultNames[4] = {"?", "clear", "fail", "abort"};
 
 // ---- Wire format (extras sideband, type 8; type 7 is the damage meter) -----------------
-constexpr uint8_t kPktRunStats = 8u;
 constexpr uint8_t kStatsWireVer = 1u;
 
 #pragma pack(push, 1)
@@ -367,9 +367,7 @@ PlayerStats LocalRowLocked(const State& s, Clock::time_point now) {
 RunStatsPacket BuildPacketLocked(const State& s, const PlayerStats& me, int result) {
   const auto& r = s.rec;
   RunStatsPacket pkt{};
-  pkt.magic = harmony::extras::ExtrasNetMagic();
-  pkt.version = harmony::extras::ExtrasNetWireVersion();
-  pkt.type = kPktRunStats;
+  harmony::extras_packet::Stamp(pkt, harmony::extras_packet::kPktRunStats);
   pkt.stats_ver = kStatsWireVer;
   pkt.chapter = static_cast<uint8_t>(r.survival ? 0 : std::clamp(r.chapter, 0, 11));
   pkt.tier_mode = static_cast<uint8_t>(r.tier_mode);

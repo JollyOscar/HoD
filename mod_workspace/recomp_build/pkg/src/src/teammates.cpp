@@ -17,6 +17,7 @@
 #include <rex/logging.h>
 
 #include "map_ping_core.h"
+#include "extras_packet.h"
 #include "mod_extras.h"
 #include "netplay/netplay.h"
 #include "netplay/online.h"
@@ -30,7 +31,6 @@ namespace {
 
 using Clock = std::chrono::steady_clock;
 
-constexpr uint8_t kPktTeammatePos = 10;  // extras sideband packet type (9 = map pings)
 
 #pragma pack(push, 1)
 struct TeammatePosPacket {
@@ -46,6 +46,7 @@ struct TeammatePosPacket {
   char player_name[28];
 };
 #pragma pack(pop)
+static_assert(sizeof(TeammatePosPacket) == 56, "extras packets are on the wire: their size must not change");
 
 struct Mate {
   uint32_t from = 0;  // sender's virtual IP
@@ -107,9 +108,7 @@ void SetLocalState(float x, float y, bool skeleton) {
     const uint64_t session = harmony::netplay::sessions::CurrentSessionId();
     if (session == 0u) return;  // not in a co-op session: nobody to show us to
     s.last_send = now;
-    pkt.magic = harmony::extras::ExtrasNetMagic();
-    pkt.version = harmony::extras::ExtrasNetWireVersion();
-    pkt.type = kPktTeammatePos;
+    harmony::extras_packet::Stamp(pkt, harmony::extras_packet::kPktTeammatePos);
     pkt.chapter = static_cast<uint8_t>(
         std::clamp(harmony::stage_flow::CurrentStageChapter(), 0, 255));
     pkt.flags = skeleton ? 0x01u : 0x00u;
