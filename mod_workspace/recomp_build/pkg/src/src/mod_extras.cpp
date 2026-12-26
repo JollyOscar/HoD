@@ -1479,6 +1479,49 @@ bool EqualsNoCase(std::string_view a, std::string_view b) {
   return true;
 }
 
+// Five characters whose first sheet doesn't show them standing: their animation file and the animation in it.
+struct StandingSource {
+  int char_id;
+  const char* opd;
+  int anim;
+};
+constexpr StandingSource kStandingSources[] = {
+    {2, "P_ARU_00.OPD", 0}, {6, "p_rplay.opd", 0}, {9, "P_2P_0.OPD", 0}, {10, "p_simon.opd", 0}, {11, "p_fuma.opd", 1}};
+
+// False when a file is missing or not what it should be: then the first sheet is searched, as for the others.
+bool LoadStandingPreview(SpritePreview& sp, const std::filesystem::path& dir, const StandingSource& source) {
+  std::error_code ec;
+  const auto read = [&](std::string_view name) {
+    std::vector<uint8_t> data;
+    try {
+      for (const auto& entry : std::filesystem::directory_iterator(dir, ec)) {
+        if (!EqualsNoCase(entry.path().filename().string(), name)) continue;
+        std::ifstream in(entry.path(), std::ios::binary);
+        data.assign(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
+        break;
+      }
+    } catch (const std::exception&) {
+    }
+    return data;
+  };
+  const std::vector<uint8_t> opd = read(source.opd);
+  const sprite_preview::Standing standing = sprite_preview::ReadStanding(opd.data(), opd.size(), source.anim);
+  std::map<int, std::vector<uint8_t>> sheets;
+  const auto sheet = [&](int i) -> const uint8_t* {
+    if (i < 0 || i >= static_cast<int>(standing.sheets.size())) return nullptr;
+    const auto [it, first] = sheets.try_emplace(i);
+    if (first) it->second = sprite_preview::SheetPixels(read(standing.sheets[static_cast<size_t>(i)]));
+    return it->second.empty() ? nullptr : it->second.data();
+  };
+  sprite_preview::Figures figs = sprite_preview::BuildStanding(standing, sheet, &sp.idx);
+  sp.frames = std::move(figs.frames);
+  sp.frame_w = figs.frame_w;
+  sp.frame_h = figs.frame_h;
+  sp.ok = !sp.frames.empty();
+  if (!sp.ok) REXLOG_WARN("[extras] no standing picture in {}: the preview takes a figure from the first sheet", source.opd);
+  return sp.ok;
+}
+
 void LoadSpritePreview(SpritePreview& sp, const std::filesystem::path& dir, const char* sheet_name,
                        bool corner_figure) {
   sp = SpritePreview{};
@@ -1593,6 +1636,9 @@ void EnsureOrigColLoadedLocked(ExtrasState& s, int char_id) {
       "", "f_soma00.csr", "T_ARU_02.CSR", "f_tpm00.csr", "f_juli00.csr", "s0_ri_00.csr",
       "f_rplay00.csr", "f_tpf00.csr", "f_yoko00.csr", "F_2P_1.CSR", "f_simon00.csr", "f_fuma00.csr",
       "f_sorin00.csr"};
+  for (const StandingSource& source : kStandingSources) {
+    if (source.char_id == char_id && LoadStandingPreview(s.sprites[char_id], p.parent_path(), source)) return;
+  }
   LoadSpritePreview(s.sprites[char_id], p.parent_path(), kPreviewSheets[char_id],
                     char_id == kCharCount);  // the last one is Sorin
 }
@@ -2733,13 +2779,13 @@ class ExtrasHudDialog final : public rex::ui::ImGuiDialog {
     harmony::damage_meter::Draw(io);
     harmony::endless::Draw(io);
     harmony::sorin_moves::Draw(io);
+    harmony::card_aura::Draw(io);  // before the crush: its darkness and its glass lie over the auras
     harmony::sorin_crush::Draw(io);
     harmony::teammates::Draw(io);
     harmony::map_ping::Draw(io);
     harmony::level_up::Draw(io);
     harmony::achievements::Draw();
     harmony::card_rewards::Draw();
-    harmony::card_aura::Draw(io);
     harmony::card_icons::Draw(io);
     harmony::cards::Draw(io);
     harmony::jukebox::DrawMiniPlayer(io);
