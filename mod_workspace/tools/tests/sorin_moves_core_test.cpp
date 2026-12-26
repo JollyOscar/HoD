@@ -320,12 +320,27 @@ int main() {
   for (int i = 0; i < 60; ++i) au.Step(px, 200, false, 1 / 60.0f);
   CHECK(au.level == 0.0f);
 
+  // Only a hit that took HP counts (bugs: teammates' presses stopped his draw, focus pips vanished).
+  CHECK(HitLanded(30.0, 200.0f, 170.0f));
+  CHECK(!HitLanded(30.0, 200.0f, 200.0f));   // turned away: blinking after a hit, a teammate's swing
+  CHECK(!HitLanded(0.0, 200.0f, 170.0f));    // no damage asked for
+  CHECK(!HitLanded(-20.0, 170.0f, 190.0f));  // a heal
+  CHECK(HitLanded(30.0, -1.0f, 170.0f));     // HP unreadable: as before
+  CHECK(HitLanded(30.0, 200.0f, -1.0f));
+  CHECK(HurtStopsDraw(true, 0.0f) && HurtStopsDraw(true, kHurtAfterHit));
+  CHECK(!HurtStopsDraw(true, kHurtAfterHit + 0.1f) && !HurtStopsDraw(false, 0.0f));
+
   View v;
   v.cam_x = 1000; v.cam_y = 500;
   v.win_w = 1280; v.win_h = 720;
   CHECK(std::fabs(v.X(1960) - 640) < 0.01f && std::fabs(v.Y(1040) - 360) < 0.01f);
   v.win_h = 800;  // letterboxed: 40 px bars
   CHECK(std::fabs(v.Y(500) - 40) < 0.01f);
+  // Fitted into the game's picture, not the window: a 16:9 picture pillarboxed on 3440x1440.
+  View p;
+  p.cam_x = 1000; p.cam_y = 500;
+  p.win_x = 440; p.win_y = 0; p.win_w = 2560; p.win_h = 1440;
+  CHECK(std::fabs(p.X(1000) - 440) < 0.01f && std::fabs(p.X(1960) - 1720) < 0.01f && std::fabs(p.Y(1040) - 720) < 0.01f);
   v.zoom = 0;
   CHECK(!v.Valid());
 

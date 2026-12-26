@@ -1,11 +1,28 @@
 # Patch Notes: Castlevania HoD Expansion Mod
 
-Latest: **v3.2.11**. Newest release first. Every note is the text published with that release on GitHub.
+Latest: **v3.2.13**. Newest release first. Every note is the text published with that release on GitHub.
 
 **Updating:** open `launch_modded.bat` as usual; it updates before the game starts. Everyone in a co-op room needs
 the same version: different versions can't join each other.
 
 New install: download [HoD_ModPack.zip](https://github.com/JollyOscar/HoD/releases/latest/download/HoD_ModPack.zip), extract it and run `install_mod.bat`.
+
+## v3.2.13 (2026-12-26)
+
+- **Fix:** The aura of a teammate who is off your screen no longer floats in the middle of the screen, with nobody in it.
+
+Sync hash `082115DAB5D4` · [Release page](https://github.com/JollyOscar/HoD/releases/tag/v3.2.13)
+
+## v3.2.12 (2026-12-26)
+
+- **New:** Blue enemy cards now give rewards by how many you own, for all your characters, and every step stays active: 10 = +10 max HP, 20 = +25% skill experience, 30 = 25% better chance for souls, spells and glyphs from regular enemies, 40 = 10% less damage from regular enemies, 50 = +15 max HP, 60 = +10% damage to regular enemies, all 73 = +5% damage to all enemies, bosses too. Cards you already own count. The Monster Compendium shows your count and the next step.
+- **New:** The voice language you pick stays. Hold RT while you confirm your character to change it (English or Japanese), or use F6 > HUD > Voice language. Before, it went back after every stage.
+- **New:** Online, everyone is heard in the voice language they picked, also when two of you play the same character in different languages.
+- **New:** Load your saved loadouts at a grimoire in the middle of a stage: press X on its first page, pick one and press A. Loadouts are saved in F6 > Character, as before.
+- **New:** Sorin's Moves, a page in F6 > Character (only where Sorin is installed): every input with its cost and effect, his focus rules, and what each sword changes about his draw.
+- **Fix:** Sorin: the color palette previews (F6 > Character > Color Palettes, Customization in the main menu, and the aura preview) show his body instead of only a white sword slash.
+
+Sync hash `3522D1B942BB` · [Release page](https://github.com/JollyOscar/HoD/releases/tag/v3.2.12)
 
 ## v3.2.11 (2026-12-25)
 
