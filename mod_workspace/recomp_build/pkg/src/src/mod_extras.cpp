@@ -79,6 +79,7 @@
 #include "sorin_crush.h"
 #include "sorin_moves.h"
 #include "card_aura.h"
+#include "sorin_movelist.h"
 #include "card_icons.h"
 #include "card_rewards.h"
 #include "cards.h"
@@ -6165,6 +6166,11 @@ void BuildsTab::Draw() {
   }
   if (ImGui::BeginTabItem("Aura")) {
     harmony::card_aura::DrawPanel();
+    ImGui::EndTabItem();
+  }
+  // Sorin's move list: only where this install has him.
+  if (ListedCharCount() == kCharCount && ImGui::BeginTabItem("Sorin's Moves")) {
+    harmony::sorin_movelist::DrawPanel(ReadActiveCharId() == kCharCount);
     ImGui::EndTabItem();
   }
 
