@@ -48,6 +48,9 @@ int main(int argc, char** argv) {
 
   // Buttons: 8 B, 9 Up + B, 10 Forward + B, 11 Down + B, 12 RB
   CHECK(SkillInSlot(8, true) == kDash && SkillInSlot(9, true) == kAwaken && SkillInSlot(10, true) == kDash);
+  int skill_rows = 0;
+  for (uint32_t row = 0; row < 8; ++row) skill_rows += IsSkillSlot(SlotOfRow(row));
+  CHECK(skill_rows == 5 && !IsSkillSlot(SlotOfRow(0)) && !IsSkillSlot(SlotOfRow(3)) && SlotOfRow(2) == 12 && !IsSkillSlot(SlotOfRow(99)));
   CHECK(SkillInSlot(11, true) == kCounter && SkillInSlot(11, false) == kDash && SkillInSlot(12, false) == kBlades);
   CHECK(SkillInSlot(7, true) == kNone && SkillInSlot(13, true) == kNone);
 

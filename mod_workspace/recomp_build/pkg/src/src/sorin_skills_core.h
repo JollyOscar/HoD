@@ -62,6 +62,11 @@ constexpr Skill SkillInSlot(uint32_t slot, bool counter) {
   return s == kCounter && !counter ? kDash : s;
 }
 
+// The rows of the game's Offensive Gear page, from the top (its table at 0x821D29C4): both hands, RB, slot 13, the B row's four.
+constexpr uint32_t kRowSlots[8] = {0, 1, 12, 13, 8, 9, 10, 11};
+constexpr uint32_t SlotOfRow(uint32_t row) { return row < 8u ? kRowSlots[row] : 0u; }
+constexpr bool IsSkillSlot(uint32_t slot) { return slot >= kFirstSlot && slot < kFirstSlot + kSlots; }
+
 // ---- Texts ----
 struct Info {
   const char* name;

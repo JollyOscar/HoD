@@ -5838,12 +5838,12 @@ def mastery_growth_steps(i: int, role: str, args: argparse.Namespace) -> list[di
 
 # Sorin's leveling skills: name in the log and what uses it (the counter: crouch + B, then into the boss's touch).
 SORIN_SKILLS = [("Dash Cut", [{"do": "press", "button": "B", "ms": 200}]),
-                ("Distant Cut", [{"do": "press", "button": "Y", "ms": 200}]),
+                ("Distant Cut", [{"do": "press", "button": "Y", "ms": 80}]),
                 ("Orbiting Blades", [{"do": "press", "button": "RB", "ms": 200}]),
-                ("Counter Draw", [{"do": "enemy_hold", "on": False}, {"do": "hold", "button": "Down"}, {"do": "wait", "ms": 400, "game": True},
+                ("Counter Draw", [{"do": "god", "on": False}] + [{"do": "enemy_hold", "on": False}, {"do": "hold", "button": "Down"}, {"do": "wait", "ms": 400, "game": True},
                                   {"do": "press", "button": "B", "ms": 100, "gap_ms": 100, "game": True},
                                   {"do": "warp_enemy", "dx": -20, "dy": -8, **CH1_ROOM}, {"do": "wait", "ms": 1000, "game": True},
-                                  {"do": "release", "button": "Down"}])]
+                                  {"do": "release", "button": "Down"}, {"do": "wait", "ms": 1500}] * 2 + [{"do": "god"}])]  # twice: the boss may miss him
 SORIN_SKILL_TOP = 1.28  # damage at level 15 over level 1 (kPowerPerLevel in sorin_skills_core.h)
 SORIN_SKILL_ID = 40  # the first of five, in his row of the save's experience
 
@@ -5862,7 +5862,7 @@ def sorin_skills_steps(i: int, role: str, args: argparse.Namespace) -> list[dict
               {"do": "wait_for", "state": "player", "timeout_ms": 60000}, {"do": "wait", "ms": 5000},
               {"do": "track_enemy", "name": BOSS_CODE[1]}, {"do": "warp_boss", "chapter": 1}, {"do": "wait", "ms": 5000},
               {"do": "fight_boss", "timeout_ms": 60000}, {"do": "wait", "ms": 1500}]
-    ready = [{"do": "boss_hp_set", "frac": 1.0}, {"do": "hp", "delta": 999}, {"do": "sorin", "focus": 0}, {"do": "enemy_hold"},
+    ready = [{"do": "god"}, {"do": "boss_hp_set", "frac": 1.0}, {"do": "hp", "delta": 999}, {"do": "sorin", "focus": 0}, {"do": "enemy_hold"},
              {"do": "warp_enemy", "dx": -110, "dy": -20, **CH1_ROOM}, {"do": "wait", "ms": 300}]
     for n in (1, 15):
         for name, use in SORIN_SKILLS:
@@ -5887,14 +5887,16 @@ def sorin_skills_check(logs: dict[str, str], args: argparse.Namespace) -> list[t
             continue
         wrong = [o for o in names if o != name and f"sorin skill {o} hits" in text]
         out.append((not wrong, f"{name}: no other skill gains from it {wrong}"))
-        low, high = (max([float(x) for x in re.findall(r"sorin landed (\d+)", seen.get((name, n), ""))], default=0.0) for n in (1, 15))
-        # What the hits ask for is the mod's own number. What lands also depends on the boss.
-        asked = [[(float(a), float(p)) for a, p in re.findall(rf"sorin skill {name} asks \d+: attack ([\d.]+) power ([\d.]+) level {n}\b", seen.get((name, n), ""))]
-                 for n in (1, 15)]
-        (atk1, p1), (atk15, p15) = (max(a, key=lambda v: v[1], default=(0.0, 0.0)) for a in asked)
-        out.append((p1 > 0 and atk1 == atk15 and abs(p15 / p1 - SORIN_SKILL_TOP) < 0.005,
-                    f"{name}: its hardest hit asks for {p1} and {p15} x attack at level 1 and 15 (want x{SORIN_SKILL_TOP}), attack {atk1} and {atk15}"))
-        out.append((0 < low < high, f"{name}: its hardest hit that landed at level 1 and 15: {low:.0f}, {high:.0f}"))
+        # What lands also depends on the boss (the same cut can land at half or double), so only what the hits ask for is
+        # compared, and only the same kind of hit: a touch of a circling blade is not a fired one.
+        asked = [[(float(a), float(p), int(l)) for a, p, l in
+                  re.findall(rf"sorin skill {name} asks \d+: attack ([\d.]+) power ([\d.]+) level (\d+)", seen.get((name, n), ""))] for n in (1, 15)]
+        atk, top, level = max(asked[1], key=lambda v: v[1], default=(0.0, 0.0, 0))
+        same = [(a, p, l) for a, p, l in asked[0] if abs(p / (1 + 0.02 * (l - 1)) - top / SORIN_SKILL_TOP) < 0.001]  # he may level up on the way
+        out.append((level == 15 and any(a == atk and l < 9 for a, _, l in same),
+                    f"{name}: its hardest hit asks for {top} x attack {atk} at level {level}, the same hit before (attack, power, level): {same[:2]}, want x{SORIN_SKILL_TOP} from level 1"))
+        landed = [re.findall(r"sorin landed (\d+)", seen.get((name, n), "")) for n in (1, 15)]
+        out.append((all(landed), f"{name}: landed at level 1 and 15 (for reading only): {landed}"))
     return out
 
 

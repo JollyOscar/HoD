@@ -33,9 +33,9 @@ extern "C" REX_FUNC(__imp__sub_823CA298);
 extern "C" REX_FUNC(__imp__sub_823C90C0);
 extern "C" REX_FUNC(__imp__sub_823E60C8);
 extern "C" REX_FUNC(__imp__sub_823E5950);
-extern "C" REX_FUNC(__imp__sub_823E56E8);
 extern "C" REX_FUNC(__imp__sub_823E6340);
 extern "C" REX_FUNC(__imp__sub_823ED0A0);
+extern "C" REX_FUNC(__imp__sub_823F3498);
 extern "C" REX_FUNC(__imp__sub_823F36F8);
 extern "C" REX_FUNC(__imp__sub_823F3E70);
 extern "C" REX_FUNC(__imp__sub_823F4090);
@@ -46,7 +46,7 @@ namespace {
 constexpr uint32_t kSaveManager = 0x82933588u;
 constexpr uint32_t kSaveData = kSaveManager + 4120u;
 constexpr uint32_t kCurrentCharacter = kSaveManager + 4033u;  // u8, from 1
-constexpr uint32_t kPageRow = 192u, kButtonA = 13u;           // of the page of slots 8 and up: the row he is on; the game's number for A
+constexpr uint32_t kPageRow = 200u, kButtonA = 13u;           // of the Offensive Gear page: the row he is on; the game's number for A
 constexpr uint32_t kThresholds = 0x821D4878u + 72u;           // eight u32
 
 // Equipment in the save: 15 u32 per character.
@@ -92,7 +92,7 @@ class ShownSlots {
 };
 thread_local bool ShownSlots::t_shown = false;
 
-// While the page of his skills reads the pad with one of them selected.
+// While the Offensive Gear page reads the pad with one of his skills selected.
 thread_local bool t_on_skill = false;
 
 uint32_t MpOf(Skill s) {
@@ -158,10 +158,10 @@ REX_HOOK_RAW(sub_823E5950) {
   const ShownSlots shown(base);
   __imp__sub_823E5950(ctx, base);
 }
-// The page's step. A opens the list of what can go into the slot: for his skills it would be empty.
-REX_HOOK_RAW(sub_823E56E8) {
-  t_on_skill = REX_LOAD_U8(kCurrentCharacter) == kSorin && REX_LOAD_U32(ctx.r3.u32 + kPageRow) < kSlots;
-  __imp__sub_823E56E8(ctx, base);
+// The step of the Offensive Gear page. A opens the list of what can go into the slot: for his skills it would be empty.
+REX_HOOK_RAW(sub_823F3498) {
+  t_on_skill = REX_LOAD_U8(kCurrentCharacter) == kSorin && IsSkillSlot(SlotOfRow(REX_LOAD_U32(ctx.r3.u32 + kPageRow)));
+  __imp__sub_823F3498(ctx, base);
   t_on_skill = false;
 }
 REX_HOOK_RAW(sub_823ED0A0) {
