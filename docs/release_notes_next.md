@@ -2,14 +2,14 @@
 
 **This is a draft, not a release.** Everything below is in `main` and has its line in the `changelog` of `mod_config.json`
 (the in-game F9 notes). `PATCH_NOTES.md` is written from published releases by `tools/gen_patch_notes.py`.
-v3.2.14 is the live release; this lists what `main` has on top of it (#173 to #182, #184, #185, the grimoire fix, the counter with shorter reach and the rising cut).
+v3.2.14 is the live release; this lists what `main` has on top of it (#173 to #182, #184, #185, #189, #191, #192).
 
 ## New
 
 - Sorin has an ultimate, Final Draw. In his awakened form, perfect draws earn bright diamonds (a hit that takes HP costs one). With five of them, press B without a direction on the ground: he draws again and again, everything goes quiet, and all the cuts open at once on everything round him. Nothing can hurt him while it lasts, and it ends the awakened form.
 - Sorin: Y can be charged. Hold it until his sheath glints, then let go: a bigger distant cut with seven hits instead of four, for 18 MP. A quick press is the same cut as before and now leaves when you let go of Y. Without the MP for the big one, the normal one comes.
 - Sorin's skills level up with use, like the other hunters' subweapons: Awakened Form, Dash Cut, Rising Cut, Counter Draw, Distant Cut and Orbiting Blades. A skill starts at 80% of its damage, passes 100% at level 7 and reaches 128% at level 15. Levels 10 to 12 need Hard+ unlocked, 13 to 15 Legend.
-- Sorin has a rising cut: press Up + B on the ground and he leaps up with an upward slash.
+- Sorin has a rising cut: press Up + B on the ground and he leaps up swinging his sword from below like an uppercut, hits up to three times and spins once around on the way down. 7 MP.
 - When the game closes itself because the graphics card stopped responding, it now leaves a crash file in `game/logs`. Send that file and the newest `.log` next to it when you report a crash.
 
 ## Changes
@@ -17,8 +17,9 @@ v3.2.14 is the live release; this lists what `main` has on top of it (#173 to #1
 - Sorin's buttons: B with no direction, on the ground, starts the awakened form (was Up + B), and in it the ultimate. Press B twice quickly to leave the form early. The dash cut needs left or right + B on the ground; in the air B alone still does it. Down + B is still the counter. Up + B is his new rising cut. RB sends out the orbiting blades too, like Up + Y.
 - Sorin's awakened form costs all five diamonds instead of three and makes him 20% stronger instead of 5%. It uses 6 MP a second instead of 9, and perfect draws give half their usual MP back in it (before: none).
 - Sorin's skills cost less MP: distant cut 10.5 (was 14), dash cut 7 (was 10), orbiting blades 16 (was 22).
-- Sorin's attack effects are redrawn. The perfect draw tears a ragged rift open, the distant cut is one big stroke, the dash is a single cut instead of three claw marks, and the counter has its own effect. The colours still follow his sword.
-- Sorin is as tall as the rest of the cast, with shorter legs, a leaner stance, a smaller run and a shorter sheath. His slashes, dash and distant cut no longer reach as far, in line with the rest of the cast.
+- Sorin's attack effects are redrawn. The perfect draw tears a ragged rift open, the distant cut is one big stroke, the dash is a single cut instead of three claw marks, and the counter is two big slashes with a move of its own instead of a perfect draw. The colours still follow his sword.
+- Sorin is as tall as the rest of the cast, with shorter legs, a leaner stance, a smaller run and a shorter sheath.
+- Sorin reaches less far, closer to the other characters: quickdraw 110 px (was 170), perfect draw and counter 145 (was 230), dash cut 190 (was 289), distant cut on enemies up to 260 away (was 760). The distant cut can now also hit an enemy right in front of him.
 - Sorin's voice is a little higher (still lower than Soma's). He awakens with a powerful "hmph" instead of a roar, and he has a long death cry.
 - Sorin's slashes, skills and fire are a little quieter, and other players hear him by distance: normal near them, silent about three screens away. His dual crush is still heard by everyone.
 
