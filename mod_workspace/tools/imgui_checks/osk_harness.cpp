@@ -91,23 +91,28 @@ void NewContext() {
   io.Fonts->Build();
 }
 
-// Type one character by walking the keyboard's highlight there.
-void Type(Harness& h, const core::Keyboard& kb, char c) {
+// Type one character by walking the keyboard's highlight there (tap: press and release a button).
+template <class Tap>
+void TypeWith(Tap&& tap, const core::Keyboard& kb, char c) {
   for (int guard = 0; guard < 100; ++guard) {
     bool done = false, moved = false;
     for (int row = 0; row < core::kCharRows && !moved && !done; ++row) {
       for (int col = 0; col < core::kCols; ++col) {
         if ((kb.upper() ? core::kUpper : core::kLower)[row][col] != c) continue;
-        if (kb.row() != row) h.Tap(core::kDown);
-        else if (kb.col() != col) h.Tap(col > kb.col() ? core::kRight : core::kLeft);
-        else { h.Tap(core::kA); done = true; }
+        if (kb.row() != row) tap(core::kDown);
+        else if (kb.col() != col) tap(col > kb.col() ? core::kRight : core::kLeft);
+        else { tap(core::kA); done = true; }
         moved = true;
         break;
       }
     }
     if (done) return;
-    if (!moved) h.Tap(core::kBack);
+    if (!moved) tap(core::kBack);
   }
+}
+
+void Type(Harness& h, const core::Keyboard& kb, char c) {
+  TypeWith([&](uint16_t b) { h.Tap(b); }, kb, c);
 }
 
 }  // namespace
@@ -205,9 +210,9 @@ int main() {
     CHECK(std::string(h.buf) == "Sorin2");
   }
 
-  // 3) Selected in a menu with the D-pad (Dear ImGui's own navigation): A does nothing on a
-  //    text box (Dear ImGui: A activates, Y is "text input"), Y starts editing and opens the
-  //    keyboard, and Start submits what was typed.
+  // 3) Selected in a menu with the D-pad (Dear ImGui's own navigation): with the setting off,
+  //    A does nothing on a text box (Dear ImGui: A activates, Y is "text input"); Y starts
+  //    editing and opens the keyboard, and Start submits what was typed.
   {
     NewContext();
     Harness h;
@@ -219,8 +224,10 @@ int main() {
     h.Tap(core::kUp);
     CHECK(GImGui->NavId == ImHashStr("##name", 0, ImGui::FindWindowByName("F6 menu")->ID));
     CHECK(!h.Active());
+    harmony::SetOnScreenKeyboardEnabled(false);
     h.Tap(core::kA);
     CHECK(!h.Active());
+    harmony::SetOnScreenKeyboardEnabled(true);
     h.Tap(core::kY);
     CHECK(h.Active());
     const core::Keyboard& kb = harmony::OskKeyboardForTest();
@@ -297,6 +304,88 @@ int main() {
     tap(core::kDown);  // from the box to OK
     tap(core::kA);
     CHECK(closed && !cancelled && result == "Hero5");
+  }
+
+  // 5) A on a text box: in a menu with a box, a button, a checkbox and a slider, driven only
+  //    with the D-pad and A, A starts editing the box and opens the keyboard (the A that
+  //    opened it types nothing and does not confirm), Start submits; A still clicks the
+  //    button once, ticks the checkbox and starts tweaking the slider (no number box); and
+  //    Dear ImGui is left with the controller as its input source after every frame.
+  //    Run twice: keyboard window drawn before the menu (as in the game) and after it.
+  for (int osk_first = 1; osk_first >= 0; --osk_first) {
+    NewContext();
+    harmony::OnScreenKeyboardDialog osk(nullptr);
+    char box[32] = "";
+    bool box_submitted = false, check = false;
+    int clicks = 0;
+    float slider = 0.5f;
+    ImGuiID box_id = 0, button_id = 0, check_id = 0, slider_id = 0;
+    bool source_ok = true;
+    auto frame = [&](uint16_t buttons) {
+      Harness feed;
+      feed.Feed(buttons);
+      ImGuiIO& io = ImGui::GetIO();
+      io.DeltaTime = 1.0f / 60.0f;
+      io.DisplaySize = ImVec2(1280, 720);
+      ImGui::NewFrame();
+      if (osk_first) osk.Draw();
+      ImGui::SetNextWindowPos(ImVec2(100, 100));
+      ImGui::SetNextWindowSize(ImVec2(400, 300));
+      ImGui::Begin("F6 menu");
+      if (ImGui::InputText("##box", box, sizeof(box), ImGuiInputTextFlags_EnterReturnsTrue)) box_submitted = true;
+      box_id = ImGui::GetItemID();
+      if (ImGui::Button("Apply")) ++clicks;
+      button_id = ImGui::GetItemID();
+      ImGui::Checkbox("Show", &check);
+      check_id = ImGui::GetItemID();
+      ImGui::SliderFloat("Volume", &slider, 0.0f, 1.0f);
+      slider_id = ImGui::GetItemID();
+      ImGui::End();
+      if (!osk_first) osk.Draw();
+      ImGui::Render();
+      // After a frame with A down, Dear ImGui must see the controller again (the keyboard's own
+      // Enter for Done does switch it to the keyboard, as any real Enter would).
+      if (buttons == core::kA) {
+        if (GImGui->NavInputSource != ImGuiInputSource_Gamepad) source_ok = false;
+        if (GImGui->ActiveId != 0 && GImGui->ActiveIdSource != ImGuiInputSource_Gamepad) source_ok = false;
+      }
+    };
+    auto tap = [&](uint16_t b) { frame(b); frame(0); frame(0); };
+    auto editing = [&] { return GImGui->ActiveId == box_id && GImGui->InputTextState.ID == box_id; };
+    frame(0);
+    ImGui::SetWindowFocus("F6 menu");
+    frame(0);
+    tap(core::kDown);  // the nav cursor shows after a move
+    while (GImGui->NavId != box_id) tap(core::kUp);
+    CHECK(!editing());
+    const core::Keyboard& kb = harmony::OskKeyboardForTest();
+    tap(core::kA);
+    CHECK(editing());
+    CHECK(kb.open());
+    CHECK(box[0] == 0 && !box_submitted);
+    TypeWith(tap, kb, 'X');
+    CHECK(std::string(box) == "X" && editing() && !box_submitted);  // empty box: Shift once
+    tap(core::kStart);
+    CHECK(box_submitted && !editing());
+
+    // Button: A clicks it once, nothing else becomes active.
+    while (GImGui->NavId != button_id) tap(core::kDown);
+    tap(core::kA);
+    CHECK(clicks == 1 && !editing() && !kb.open());
+    // Checkbox: A ticks it.
+    while (GImGui->NavId != check_id) tap(core::kDown);
+    tap(core::kA);
+    CHECK(check && !kb.open());
+    // Slider: A starts tweaking (active, no number box), B leaves it.
+    while (GImGui->NavId != slider_id) tap(core::kDown);
+    frame(core::kA);
+    CHECK(GImGui->ActiveId == slider_id && !ImGui::TempInputIsActive(slider_id));
+    frame(0);
+    frame(0);
+    CHECK(GImGui->ActiveId == slider_id && !ImGui::TempInputIsActive(slider_id) && !kb.open());
+    tap(core::kB);
+    CHECK(GImGui->ActiveId == 0);
+    CHECK(source_ok);
   }
 
   ImGui::DestroyContext();

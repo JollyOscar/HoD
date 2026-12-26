@@ -151,12 +151,12 @@ void ControlsTab::DrawController() {
   }
   Help("Type into text boxes (player name, room code, palette and preset names,\n"
        "searches, the game's name box) with the controller: move to the box and\n"
-       "press Y. D-pad picks a key, A types it, X deletes, Y adds a space,\n"
+       "press A. D-pad picks a key, A types it, X deletes, Y adds a space,\n"
        "LB / RB move the cursor, Back is Shift, Start is Done, B closes it.\n"
-       "Off: Dear ImGui's own controls (Steam's keyboard still types).");
+       "Off: Dear ImGui's own controls, Y starts a box (Steam's keyboard still types).");
   ImGui::TextDisabled("Which button does what in the game. Applies immediately;\n"
                       "menus like this one always use A to confirm, B to go back,\n"
-                      "Y on a text box to type.");
+                      "A or Y on a text box to type.");
   size_t count = 0;
   const PadButton* buttons = PadButtons(&count);
   bool changed = false;

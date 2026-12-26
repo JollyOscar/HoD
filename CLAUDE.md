@@ -327,7 +327,8 @@ PowerShell session. First full build (extract, codegen, compile; 10-30 min, ~10 
 - `osk.{h,cpp}` + `osk_core.h` — controller on-screen keyboard for every Dear ImGui text box (F6 boxes, the SDK's XamShowKeyboardUI name box). While a box is
   edited, the invisible `OnScreenKeyboardDialog` (created right after `GameDialogNavDialog`, before any window with a box) owns every gamepad key (`SetKeyOwner`,
   LockUntilRelease, claimed each frame), so Dear ImGui's A (confirm) and B (revert) never reach the box; it reads the raw key state, draws on the foreground list and types
-  with `io.AddInputCharacter` / Backspace / arrows / Enter; B = `ClearActiveID` a frame later (keeps the text). Dear ImGui starts editing a box from the pad with Y, not A.
+  with `io.AddInputCharacter` / Backspace / arrows / Enter; B = `ClearActiveID` a frame later (keeps the text). A or Y starts editing a box: Dear ImGui's own rule is Y only, so two context hooks
+  (after NewFrame, before EndFrame) show a pad A that activates the selected widget as a keyboard press for that one frame (`EditOnA`); only InputText reacts.
   Toggle `onscreen_keyboard` (F6 > Controls > Controller), local only. Offline test `tools/tests/osk_core_test.cpp`; against the SDK's real Dear ImGui:
   `tools/imgui_checks/run_osk_harness.py` (needs the SDK clone). No bot can test it (bots drive the game's XInput, not the SDK's UI pad): a look with a real pad.
 - `skin_fx.h` — palette skins (F6 > Color Palettes > Skins dropdown, presets in `mod_extras.cpp` `kSkinPresets`): exact 15-colour palettes that sync like

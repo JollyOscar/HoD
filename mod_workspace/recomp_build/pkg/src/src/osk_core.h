@@ -237,6 +237,19 @@ inline void DropLastChar(std::string& s) {
   s.erase(n > 0 ? n - 1 : 0);
 }
 
+// A on a text box starts editing it, like Y. Dear ImGui keeps no record of which kind of widget
+// the menu cursor is on, and A is its "activate" button (Y is "text input"), so a text box
+// ignores A from a controller. osk.cpp shows Dear ImGui that one A press as a keyboard press
+// instead, for that frame only: a text box then starts editing (as it does for Space or Enter),
+// and buttons, checkboxes, sliders and the rest act exactly as they do for A.
+struct ActivateFrame {
+  bool enabled = true;     // F6 > Controls > Controller, "On-screen keyboard"
+  bool pad_nav = false;    // the menu is driven by a controller (Dear ImGui's nav source)
+  bool activate = false;   // Dear ImGui is activating the selected widget the A way, nothing else active
+  bool a_pressed = false;  // the controller's A went down this frame
+};
+inline bool EditOnA(const ActivateFrame& f) { return f.enabled && f.pad_nav && f.activate && f.a_pressed; }
+
 // When the keyboard takes the controller. Once a frame, with what Dear ImGui knew after
 // the last frame.
 struct Frame {
