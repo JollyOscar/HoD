@@ -28,8 +28,8 @@ struct VoiceTune {
 // Soma speaks about two semitones above Alucard, so everything here stays well below Soma.
 inline constexpr VoiceTune TuneOf(Tone tone) {
   switch (tone) {
-    case Tone::kDeath: return {1.5f, 0.10f, 0.10f, 0.0f, 2.8f, 2.5f, 0.5f};
-    case Tone::kHmph: return {4.0f, 0.02f, 0.0f, 3.2f, 0.6f, 1.5f, 0.12f, 1.0f};
+    case Tone::kDeath: return {0.5f, 0.10f, 0.10f, 0.0f, 2.8f, 2.5f, 0.5f};
+    case Tone::kHmph: return {0.5f, 0.02f, 0.0f, 3.2f, 0.6f, 0.0f, 0.12f, 1.0f};
     case Tone::kShout: return {0.5f, 0.05f, 0.0f, 2.2f, 0.95f};
     default: return {0.5f, 0.12f, 0.12f, 0.0f, 4.0f};
   }
