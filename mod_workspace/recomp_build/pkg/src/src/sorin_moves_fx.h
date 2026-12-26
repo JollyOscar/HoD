@@ -16,11 +16,12 @@
 #include "sorin_fx_art.h"
 #include "sorin_ghost_core.h"
 #include "sorin_moves_core.h"
+#include "sorin_rise_core.h"
 #include "sorin_ultimate_core.h"
 
 namespace harmony::sorin {
 
-enum class Fx : uint8_t { kDraw, kPerfect, kFar, kDash, kShot, kAwaken, kState, kHit, kSwing, kFlip, kMiss, kUltimate, kCount };  // kFlip: only his picture; kMiss: only a sound
+enum class Fx : uint8_t { kDraw, kPerfect, kFar, kDash, kShot, kAwaken, kState, kHit, kSwing, kFlip, kMiss, kUltimate, kRise, kCount };  // kFlip: only his picture; kMiss: only a sound
 
 struct FxItem {
   Fx kind = Fx::kDraw;
@@ -130,7 +131,9 @@ inline void DrawPiece(ImDrawList* dl, const View& v, Piece piece, const Placed& 
     const float up = (static_cast<float>(r.y) + 0.5f) / h * 2.0f - 1.0f;
     float x0 = mid - half, x1 = mid + half;
     if (p.to < 1.0f) {
-      if (p.how != Break::kCurve) {
+      if (p.how == Break::kRise) {
+        if (0.5f - 0.5f * up > p.to) continue;
+      } else if (p.how != Break::kCurve) {
         x1 = std::min(x1, (p.to * 1.35f - 0.35f * std::fabs(up)) * w);
       } else if (AlongCrescent(mid / w, 0.5f + 0.5f * up) > p.to) {
         continue;
@@ -251,6 +254,7 @@ inline float FxLife(const FxItem& f) {
     case Fx::kHit: return 0.6f;
     case Fx::kSwing: return 0.55f;
     case Fx::kUltimate: return ultimate::kTune.burst + 0.85f;
+    case Fx::kRise: return rise::kEndTick * rise::kTick + kFxTail;
     default: return kTune.wave_delay + kTune.wave_time + kFxTail;
   }
 }

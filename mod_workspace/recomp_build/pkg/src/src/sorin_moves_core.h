@@ -468,7 +468,7 @@ struct Pressed {
 
 // B: with a side direction, or pressed in the air, the dash cut; alone on the ground the awakened form, and in it
 // his ultimate or the way out. The two are told apart by the stick, which can come a moment after the button, so
-// B alone waits kPlainWait for it. Up + B is kept free for a move of its own.
+// B alone waits kPlainWait for it. Up + B is the rising cut (sorin_rise_core.h), in the air the dash cut like any B there.
 inline constexpr float kPlainWait = 0.10f;
 struct SkillPress : Pressed {
   enum class What { kWait, kDash, kUp, kPlain };
@@ -585,7 +585,7 @@ struct Anim {
   int next = 0;       // plays after it while he stands still (0 = none)
   int free = 0;       // from this tick on, walking off, jumping, crouching or landing ends it
 };
-inline constexpr int kAnimCount = 138;
+inline constexpr int kAnimCount = 140;
 inline constexpr int kDiveBounce = 135;  // a back flip off what his dive kick hit
 inline constexpr int kPerfectStand = 109, kPerfectAir = 136, kPerfectCrouch = 137;  // boxes and ticks of 109 / 112 / 114
 // The answer of his counter: its own effect (sorin_moves_fx.h). His body still shows the crouched perfect draw.
@@ -603,6 +603,7 @@ inline constexpr Anim kAnims[] = {
     {131, 24, true, 0},      {132, 40, false, 0},     {133, 34, false, 0, 16}, {134, 31, false, 0, 15},
     {124, 182, true, 0},     {kDiveBounce, 33, false, 0},
     {kPerfectAir, 13, false, 0, 8}, {kPerfectCrouch, 14, false, 0, 8},
+    {139, 28, false, 0, 25},  // the rising cut (sorin_rise_core.h)
 };
 // What he is doing, from the game's own animation (it runs on underneath his poses): the ground flag
 // and the logical animation lag behind while a swing or a jump is on.
