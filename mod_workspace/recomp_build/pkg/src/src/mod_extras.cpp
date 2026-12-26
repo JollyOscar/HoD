@@ -915,6 +915,32 @@ std::string PeerName(const char* packet_name) { return packet_name[0] ? std::str
 // Our own gamertag, or "You" when there is none (offline).
 std::string OwnName(const std::string& tag) { return tag.empty() ? "You" : tag; }
 
+// Into the loot feed, stamped now; only the newest kMaxLootToasts stay.
+void PushLootToastLocked(LootToast toast) {
+  toast.created = Clock::now();
+  E().loot_toasts.push_back(std::move(toast));
+  while (E().loot_toasts.size() > kMaxLootToasts) E().loot_toasts.pop_front();
+}
+
+// A player name into a list of names, once, in the order first seen.
+void AddPlayerOnce(std::vector<std::string>& players, const std::string& name) {
+  if (std::find(players.begin(), players.end(), name) == players.end()) players.push_back(name);
+}
+
+// A character's gear as the save holds it now (15 slots and the slot 14 count), into a loadout.
+void ReadEquippedBuild(int cid, LoadoutPreset& lp) {
+  auto* mem = REX_KERNEL_MEMORY();
+  if (!mem) return;
+  const uint32_t base_off = kSaveEquipBaseOff + static_cast<uint32_t>(cid - 1) * 60u;
+  for (int s = 0; s < 15; ++s) {
+    const auto* sp = mem->TranslateVirtual<const uint8_t*>(kSaveManagerAddr + base_off + s * 4u);
+    lp.slots[s] = sp ? rex::memory::load_and_swap<uint32_t>(sp) : 0u;
+  }
+  const auto* qp = mem->TranslateVirtual<const uint8_t*>(kSaveManagerAddr + kSaveSlot14QtyOff +
+                                                         static_cast<uint32_t>(cid - 1));
+  lp.slot14_qty = qp ? *qp : 0u;
+}
+
 void RecordLootLocked(ExtrasState& s, const std::string& player, const std::string& item_name,
                       int rarity, int new_count, int chapter, bool is_absorb, bool is_remote,
                       bool special);
@@ -1998,9 +2024,7 @@ void OnNetPacket(uint32_t from_vip, uint16_t /*from_port*/, const uint8_t* data,
     toast.is_absorb = (pkt.flags & 0x01u) != 0;
     toast.is_remote = true;
     toast.special = harmony::special_items::IsSpecialGid(pkt.global_item_id);
-    toast.created = Clock::now();
-    E().loot_toasts.push_back(std::move(toast));
-    while (E().loot_toasts.size() > kMaxLootToasts) E().loot_toasts.pop_front();
+    PushLootToastLocked(std::move(toast));
   } else if (type == kPktPaletteSync && len >= sizeof(PaletteSyncPacket)) {
     PaletteSyncPacket pkt{};
     std::memcpy(&pkt, data, sizeof(pkt));
@@ -3152,9 +3176,7 @@ void OnLocalItemObtained(uint32_t global_item_id, uint32_t /*count*/, bool is_ab
       toast.is_absorb = is_absorb;
       toast.is_remote = false;
       toast.special = harmony::special_items::IsSpecial(itype, iid);
-      toast.created = Clock::now();
-      E().loot_toasts.push_back(std::move(toast));
-      while (E().loot_toasts.size() > kMaxLootToasts) E().loot_toasts.pop_front();
+      PushLootToastLocked(std::move(toast));
     }
 
     // Share every non-gold pull; each teammate's own filter decides what their HUD shows.
@@ -3678,6 +3700,13 @@ uint32_t ReadGold() {
   return p ? rex::memory::load_and_swap<uint32_t>(p) : 0u;
 }
 
+void WriteGold(uint32_t gold) {
+  auto* mem = REX_KERNEL_MEMORY();
+  if (auto* p = mem ? mem->TranslateVirtual<uint8_t*>(kSaveManagerAddr + kSaveGoldOff) : nullptr) {
+    rex::memory::store_and_swap<uint32_t>(p, gold);
+  }
+}
+
 int32_t GuestItemPrice(PPCContext& ctx, uint8_t* base, uint32_t gid) {
   const PPCContext saved = ctx;
   ctx.r3.u64 = gid;
@@ -3806,12 +3835,7 @@ void RunSellExtras(PPCContext& ctx, uint8_t* base, int keep_min, bool test_mode,
   } else {
     if (test_mode) SeedSellTestInventory(ctx, base);
     if (test_mode && test_gold >= 0) {
-      if (auto* mem = REX_KERNEL_MEMORY()) {
-        if (auto* gp = mem->TranslateVirtual<uint8_t*>(kSaveManagerAddr + kSaveGoldOff)) {
-          rex::memory::store_and_swap<uint32_t>(
-              gp, static_cast<uint32_t>(std::min<int64_t>(test_gold, kGoldMax)));
-        }
-      }
+      WriteGold(static_cast<uint32_t>(std::min<int64_t>(test_gold, kGoldMax)));
     }
     std::vector<int> before(kItemIdEnd, 0);
     const bool verify = test_mode || harmony::testbot::Active();
@@ -3835,11 +3859,7 @@ void RunSellExtras(PPCContext& ctx, uint8_t* base, int keep_min, bool test_mode,
     const uint64_t gold_after64 = std::min<uint64_t>(kGoldMax, uint64_t{gold_before} + gained);
     const uint32_t gold_after = static_cast<uint32_t>(gold_after64);
     if (gained > 0u) {
-      if (auto* mem = REX_KERNEL_MEMORY()) {
-        if (auto* gp = mem->TranslateVirtual<uint8_t*>(kSaveManagerAddr + kSaveGoldOff)) {
-          rex::memory::store_and_swap<uint32_t>(gp, gold_after);
-        }
-      }
+      WriteGold(gold_after);
       if (gold_after >= 1000000u) {
         const PPCContext saved = ctx;
         ctx.r3.u64 = 10;
@@ -4383,16 +4403,8 @@ void CycleLootFeedPlayerHotkey() {
     std::vector<std::string> players;
     const std::string me = OwnName(harmony::netplay::Gamertag());
     players.push_back(me);
-    for (const auto& e : E().loot_history) {
-      if (std::find(players.begin(), players.end(), e.player) == players.end()) {
-        players.push_back(e.player);
-      }
-    }
-    for (const auto& t : E().loot_toasts) {
-      if (std::find(players.begin(), players.end(), t.player) == players.end()) {
-        players.push_back(t.player);
-      }
-    }
+    for (const auto& e : E().loot_history) AddPlayerOnce(players, e.player);
+    for (const auto& t : E().loot_toasts) AddPlayerOnce(players, t.player);
     // Order: All -> players[0] -> players[1] -> ... -> All
     if (E().loot_feed_player.empty()) {
       E().loot_feed_player = players.front();
@@ -4813,11 +4825,7 @@ void DrawDropTablesLocked() {
     }
     {
       std::vector<std::string> players;
-      for (const auto& e : E().loot_history) {
-        if (std::find(players.begin(), players.end(), e.player) == players.end()) {
-          players.push_back(e.player);
-        }
-      }
+      for (const auto& e : E().loot_history) AddPlayerOnce(players, e.player);
       ImGui::SetNextItemWidth(170.0f);
       if (ImGui::BeginCombo("Feed Player (F1)", E().loot_feed_player.empty()
                                                     ? "All players"
@@ -4846,9 +4854,7 @@ void DrawDropTablesLocked() {
       t.item_name = "Yasutsuna +2";
       t.rarity = 5;
       t.new_count = 1;
-      t.created = Clock::now();
-      E().loot_toasts.push_back(std::move(t));
-      while (E().loot_toasts.size() > kMaxLootToasts) E().loot_toasts.pop_front();
+      PushLootToastLocked(std::move(t));
     }
     if (dirty) SaveExtrasConfigLocked(E());
   }
@@ -4856,11 +4862,7 @@ void DrawDropTablesLocked() {
   // ---- Loot History (everyone's pulls this session) ----
   if (ImGui::CollapsingHeader("Loot History (everyone, this session)")) {
     std::vector<std::string> players;
-    for (const auto& e : E().loot_history) {
-      if (std::find(players.begin(), players.end(), e.player) == players.end()) {
-        players.push_back(e.player);
-      }
-    }
+    for (const auto& e : E().loot_history) AddPlayerOnce(players, e.player);
     ImGui::SetNextItemWidth(170.0f);
     if (ImGui::BeginCombo("Player##lh_pl",
                           E().loot_hist_player.empty() ? "All players" : E().loot_hist_player.c_str())) {
@@ -5887,14 +5889,7 @@ void BuildsTab::Draw() {
       }
       LoadoutPreset lp;
       lp.name = nm;
-      const uint32_t base_off = kSaveEquipBaseOff + static_cast<uint32_t>(cid - 1) * 60u;
-      for (int s = 0; s < 15; ++s) {
-        const auto* sp = mem->TranslateVirtual<const uint8_t*>(kSaveManagerAddr + base_off + s * 4u);
-        lp.slots[s] = sp ? rex::memory::load_and_swap<uint32_t>(sp) : 0u;
-      }
-      const auto* qp = mem->TranslateVirtual<const uint8_t*>(kSaveManagerAddr + kSaveSlot14QtyOff +
-                                                             static_cast<uint32_t>(cid - 1));
-      lp.slot14_qty = qp ? *qp : 0u;
+      ReadEquippedBuild(cid, lp);
 
       // Replace if same name exists, else append
       bool replaced = false;
@@ -5963,14 +5958,7 @@ void BuildsTab::Draw() {
           ImGui::SameLine();
           if (!have_save) ImGui::BeginDisabled();
           if (ImGui::SmallButton("Overwrite")) {
-            const uint32_t base_off = kSaveEquipBaseOff + static_cast<uint32_t>(cid - 1) * 60u;
-            for (int s = 0; s < 15; ++s) {
-              const auto* sp = mem->TranslateVirtual<const uint8_t*>(kSaveManagerAddr + base_off + s * 4u);
-              preset.slots[s] = sp ? rex::memory::load_and_swap<uint32_t>(sp) : 0u;
-            }
-            const auto* qp = mem->TranslateVirtual<const uint8_t*>(
-                kSaveManagerAddr + kSaveSlot14QtyOff + static_cast<uint32_t>(cid - 1));
-            preset.slot14_qty = qp ? *qp : 0u;
+            ReadEquippedBuild(cid, preset);
             SaveLoadoutsLocked(E());
             E().loadout_status = "Overwrote '" + preset.name + "' with current gear!";
           }
