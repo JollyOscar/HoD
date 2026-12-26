@@ -556,6 +556,9 @@ MORE.append(("dive_bounce", False, []))
 MORE += [("iai_perfect_air", False, []), ("iai_perfect_crouch", False, [])]
 # his counter: parry, one slash up, one down, made of pictures of 118 and 133. No boxes: the game code places the hits
 MORE.append(("counter_cut", False, []))
+# 139: the rising cut (Up + B): the sword swings up from below, then one full turn on the way down (sorin_rise_fx.h draws
+# the slash, over the boxes given here; kTip in sorin_rise_core.h = the point of the sword in each picture)
+MORE.append(("rising_cut", False, []))
 
 # awakened: a pale rim around his body, part of what friends see (the flame behind him is drawn by the game code)
 RIM = {121: lambda t: [aura(t * 0.8, min(1.4, (t - 4) * 0.12))] if t >= 6 else [],

@@ -13,7 +13,7 @@ from PIL import Image
 
 HERE = Path(__file__).resolve().parent
 OUT = HERE.parent / "mod_assets" / "sorin_fx.bin"
-PIECES = ["line", "rift", "burst", "wave", "wave_small", "crescent", "dash", "hit", "parry", "counter", "cut"]
+PIECES = ["line", "rift", "burst", "wave", "wave_small", "crescent", "dash", "hit", "parry", "counter", "cut", "rise"]
 SOURCE = {"cut": "line"}  # the crossing cuts of a perfect draw: the same stroke, shorter
 # As long as the box they fill in the game, so that one pixel of the picture stays one pixel there.
 WIDTH = {"rift": 104, "burst": 104, "dash": 214, "cut": 131}
