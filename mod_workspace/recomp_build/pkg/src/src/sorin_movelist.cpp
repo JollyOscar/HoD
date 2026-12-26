@@ -9,6 +9,7 @@
 
 #include "sorin_counter.h"
 #include "sorin_movelist_core.h"
+#include "sorin_skills.h"
 
 namespace harmony::sorin_movelist {
 
@@ -36,6 +37,7 @@ void DrawMoves() {
     ImGui::TextWrapped("%s", m.input.c_str());
     ImGui::TableSetColumnIndex(1);
     ImGui::TextWrapped("%s", m.name.c_str());
+    if (m.skill != sorin_skills::kNone) ImGui::TextDisabled("Level %d", sorin_skills::Level(m.skill));
     ImGui::TableSetColumnIndex(2);
     if (m.cost.empty()) {
       ImGui::TextDisabled("-");
