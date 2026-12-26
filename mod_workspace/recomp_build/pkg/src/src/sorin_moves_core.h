@@ -34,7 +34,7 @@ struct Tuning {
   float wave_half = 32.0f, wave_perfect_half = 44.0f;  // half its height
 
   // Distant cut: a slash that opens on an enemy across the room.
-  float far_mp = 14.0f;
+  float far_mp = 10.5f;
   float far_power = 1.0f;
   float far_range = 760.0f;     // furthest target
   float far_near = 60.0f;       // closer than this it is no distant cut: aim past it
@@ -47,7 +47,7 @@ struct Tuning {
   // Held: a bigger one. The same damage for its MP and for each of its hits as the quick one, and about the same
   // per second; what the wait buys is the bigger space it cuts.
   float far_charge = 0.8f;      // hold time
-  float far_big_mp = 24.0f;
+  float far_big_mp = 18.0f;
   float far_big_power = 1.7f;
   float far_big_width = 210.0f, far_big_height = 140.0f;
   float far_big_cooldown = 0.9f;

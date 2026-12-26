@@ -78,11 +78,11 @@ int main() {
         Has(perfect->what, "+1 focus"));
   CHECK(perfect->cost == "gives 6-10 MP back" && PerfectMpLow() == 6 && PerfectMpHigh() == 10);
 
-  CHECK(far->input == "Y" && far->cost == "14 MP");
+  CHECK(far->input == "Y" && far->cost == "10.5 MP");
   CHECK(Has(far->what, Px(t.far_near)) && Has(far->what, Px(t.far_range)) && Has(far->what, Px(t.far_rise)) &&
         Has(far->what, Px(t.far_default)) && Has(far->what, "4 cuts") && Has(far->what, Times(t.far_power)));
   const Move* great = Find(moves, "Great distant cut");
-  CHECK(great && great->input == "Hold Y, let go" && great->cost == "24 MP" && Has(great->what, Secs(t.far_charge)) &&
+  CHECK(great && great->input == "Hold Y, let go" && great->cost == "18 MP" && Has(great->what, Secs(t.far_charge)) &&
         Has(great->what, Px(t.far_big_width)) && Has(great->what, "7 cuts") && Has(great->what, Times(t.far_big_power)));
   float hardest = 0;
   for (const Beat& b : kFarBeats) hardest = std::max(hardest, b.share);
