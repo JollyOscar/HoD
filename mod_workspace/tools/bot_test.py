@@ -1903,6 +1903,131 @@ def boss_rush_steps(i: int, role: str, args: argparse.Namespace) -> list[dict]:
 STAGE_LINE = re.compile(r"\[stage_flow\] Stage started: Chapter (\d+) on (Normal|Hard) \((solo|co-op)\)")
 
 
+# The item each bot's boss chest gives in rush_skip: another one per bot, so a mix-up shows.
+SKIP_LOOT = (746, 739, 704)
+
+
+def rush_skip_steps(i: int, role: str, args: argparse.Namespace) -> list[dict]:
+    """Boss Rush Ch1 -> Ch2 with "skip the lobby" on (--bots 1: solo, from the preparation screen). The party clears
+    Ch1's boss and opens its chest; auto-advance must take every bot from Results into Ch2 (lobby_skip_core.h).
+    Each bot's boss chest gives it an item of its own, counted again in the next stage. --skip-endless: Endless on
+    Ch1 from wave 8 instead, so the skip crosses the first loot step (wave 9: the next tier up)."""
+    solo = args.bots == 1
+    endless = args.skip_endless
+    gid = SKIP_LOOT[i % len(SKIP_LOOT)]
+    if solo:
+        steps = BOOT + [{"do": "press_until", "button": "A", "state": "solo_prep", "every_ms": 2500, "timeout_ms": 60000},
+                        {"do": "wait", "ms": 2500}]
+    else:
+        steps = into_room(role, args.bots)
+    if role == "host":
+        steps += [{"do": "wait", "ms": 2000},
+                  {"do": "boss_rush", "start": 1, "end": 1, "tier": args.endless_tier, "endless": True, "wave": 8}
+                  if endless else {"do": "boss_rush", "start": 1, "end": 2, "tier": args.rush_tier}]
+    dx = -10 if role == "host" else 10
+    steps += [{"do": "wait_for", "state": "chapter", "n": 1, "timeout_ms": 180000},
+              {"do": "wait_for", "state": "player", "timeout_ms": 120000},
+              {"do": "wait", "ms": 4000},
+              {"do": "sync", "name": "kill", "timeout_ms": 120000},
+              {"do": "owned", "gid": gid},
+              {"do": "chest_gives", "gid": gid},
+              {"do": "kill_boss"},
+              {"do": "warp_boss_chest", "dx": dx, "dy": -24},
+              {"do": "sync", "name": "chest"},
+              {"do": "open_boss_chest", "dx": dx, "tries": 6},
+              {"do": "wait_for", "state": "results", "timeout_ms": 60000},
+              {"do": "mark", "name": "results"},
+              {"do": "wait_for", "state": "in_stage", "not": True, "timeout_ms": 60000},
+              {"do": "wait_for", "state": "in_stage", "timeout_ms": 180000},
+              {"do": "wait_for", "state": "player", "timeout_ms": 120000},
+              {"do": "mark", "name": "next_stage"},
+              {"do": "wait", "ms": 1000},
+              {"do": "dump_enemies", "len": 256, "label": "next_stage"},
+              {"do": "wait", "ms": 3000},
+              {"do": "owned", "gid": gid},
+              {"do": "rush_state", "label": "next"},
+              {"do": "state"},
+              {"do": "sync", "name": "end", "timeout_ms": 60000}]
+    return steps
+
+
+SKIP_LINE = re.compile(r"\[test\] lobby skip: (solo|host|guest) (fallback|gave up|skipped to chapter (\d+))")
+OWNED_LINE = re.compile(r"\[test\] owned gid (\d+): (-?\d+)")
+SEED_LINE = re.compile(r"\[test\] stage start: chapter (\d+) hard (\d) seed ([0-9A-F]{8})")
+ENEMY_DUMP = re.compile(r"\[test\] enemy dump \d+ obj=\S+ vt=\S+ name=(\S+)")
+PREP_LINE = re.compile(r"\[test\] prep screen (12|13|40) entered")
+
+
+def rush_skip_check(logs: dict[str, str], args: argparse.Namespace) -> list[tuple[bool, str]]:
+    """Every bot reaches Ch2 on the run's difficulty. A role in --want-skip (solo, host, guest) must have skipped:
+    a "skipped to chapter 2" line and no preparation screen after the Ch1 clear. Any other role may skip or fall back
+    to the lobby, and the report says which. The boss chest's item is still owned in the next stage, and in co-op
+    both stages started on one seed for everybody, with the same enemies in the next one."""
+    results = []
+    want_ch = 1 if args.skip_endless else 2
+    want_hard = min(3, args.endless_tier + 1) > 0 if args.skip_endless else args.rush_tier > 0
+    want_skip = {w.strip() for w in (args.want_skip or "").split(",") if w.strip()}
+    roles = {"solo"} if args.bots == 1 else {"host", "guest"}
+    if want_skip - roles:
+        # A typo or a role no bot plays here (host with --bots 1) would otherwise pass unchecked.
+        results.append((False, f"--want-skip {sorted(want_skip - roles)}: no bot plays that role here "
+                               f"(roles: {', '.join(sorted(roles))})"))
+    seen = {}
+    seeds, enemies = {}, {}
+    for k, (name, text) in enumerate(logs.items()):
+        role = "solo" if args.bots == 1 else "host" if k == 0 else "guest"
+        got = [int(m.group(2)) for m in OWNED_LINE.finditer(text)]
+        adds = [m for m in ITEM_ADD.finditer(text) if int(m.group(1)) == SKIP_LOOT[k % len(SKIP_LOOT)]]
+        last = int(adds[-1].group(4)) if adds else None
+        ok = len(got) == 2 and last is not None and got[1] == last > got[0]
+        results.append((ok, f"{name}: boss chest item owned {got[0] if got else '?'} before, {last} after the chest, "
+                            f"{got[1] if len(got) > 1 else '?'} in the next stage"))
+        if args.skip_endless:
+            m = next((m for m in RUSH_STATE.finditer(text) if m.group(1) == "next"), None)
+            tier = min(3, args.endless_tier + 1)
+            ok = bool(m) and m.group(5) == "true" and int(m.group(6)) == 9 and int(m.group(7)) == tier
+            results.append((ok, f"{name}: Endless wave {m.group(6) if m else '?'}, loot tier {m.group(7) if m else '?'}; "
+                                f"want wave 9, tier {tier}"))
+        seeds[name] = [m.groups() for m in SEED_LINE.finditer(text)]
+        enemies[name] = sorted(ENEMY_DUMP.findall(text))
+        cleared = text.find("[stage_flow] Stage ended: boss clear")
+        after = text[cleared:] if cleared >= 0 else ""
+        results.append((cleared >= 0, f"{name}: Ch1 boss clear {'logged' if cleared >= 0 else 'missing'}"))
+        stages = [m for m in STAGE_LINE.finditer(after)]
+        if not stages:
+            results.append((False, f"{name}: no stage started after the Ch1 clear"))
+            continue
+        ch, diff, mode = stages[0].groups()
+        seen[name] = (int(ch), diff)
+        ok = int(ch) == want_ch and (diff == "Hard") == want_hard and mode == ("solo" if args.bots == 1 else "co-op")
+        results.append((ok, f"{name}: next stage Chapter {ch} on {diff} ({mode}); want Chapter {want_ch} on "
+                            f"{'Hard' if want_hard else 'Normal'}"))
+        between = after[:stages[0].start()]
+        skip = [m.group(2) for m in SKIP_LINE.finditer(between) if m.group(1) == role]
+        preps = PREP_LINE.findall(between)
+        how = (skip[-1] if skip else "no lobby skip line") + (f", prep screen {'/'.join(preps)} shown" if preps else
+                                                              ", no prep screen")
+        if args.skip_lost_acks:
+            ok = not any(s.startswith("skipped") for s in skip) and bool(preps) and (role != "host" or "gave up" in skip)
+            results.append((ok, f"{name} ({role}): {how}; want no skip and the lobby shown"))
+        elif role in want_skip:
+            ok = bool(skip) and skip[-1] == f"skipped to chapter {want_ch}" and not preps
+            results.append((ok, f"{name} ({role}): {how}; want skipped to chapter {want_ch} with no prep screen"))
+        else:
+            results.append((True, f"{name} ({role}): {how}"))
+        results.append(("Boss Rush mismatch" not in text, f"{name}: no 'Boss Rush mismatch' warning"))
+    if len(set(seen.values())) > 1:
+        results.append((False, f"bots loaded different stages: {seen}"))
+    if args.bots > 1:
+        first = next(iter(seeds.values()))
+        ok = len(first) == 2 and first[0][2] != first[1][2] and all(s == first for s in seeds.values())
+        results.append((ok, f"stage starts (chapter, hard, seed) {seeds}; want two, the same on every bot"))
+        one = next(iter(enemies.values()))
+        results.append((bool(one) and all(e == one for e in enemies.values()),
+                        f"enemies in the next stage: {({n: len(e) for n, e in enemies.items()})}; want the same list on every bot"))
+    return results
+
+
 def boss_rush_check(logs: dict[str, str], args: argparse.Namespace) -> list[tuple[bool, str]]:
     results = []
     want_hard = args.rush_tier > 0
@@ -6811,6 +6936,12 @@ SCENARIOS = {
         2, endless_over_steps, endless_over_check, timeout_s=1800,
         mod_settings={"god_mode": True, "selected_tier": 0, "free_play_unlock_all": True},
         extras_settings={"endless_card": True, "rush_auto_warp": False, "rush_auto_advance": False}),
+    "rush_skip": Scenario(
+        "rush_skip", "Boss Rush Ch1 -> Ch2 with \"skip the lobby\" on: after the Ch1 clear every bot goes from Results into "
+                     "Ch2 (--want-skip solo|host|guest: roles that must skip the lobby; --bots 1 = solo)",
+        2, rush_skip_steps, rush_skip_check, timeout_s=1800,
+        mod_settings={"god_mode": True, "boss_chest_sync_mode": 1, "selected_tier": 0, "free_play_unlock_all": True},
+        extras_settings={"rush_auto_warp": True, "rush_auto_advance": True, "rush_skip_lobby": True}),
     "endless_leave": Scenario(
         "endless_leave", "a guest leaves the team during the host's Endless run (wave 8) and starts Ch1 alone; "
                          "checks the run ended for it and its enemies have normal HP",
@@ -7330,6 +7461,7 @@ def run_admitted(args: argparse.Namespace, scens: list[Scenario], n: int, exe: P
                 "HRMOD_TEST_BOTS": str(n),
                 "HRMOD_TEST_SYNC_DIR": str(sync_dir),
                 "HRMOD_TEST_FORCE_RELAY": "1" if args.delay_ms > 0 else "0",
+                "HRMOD_TEST_DROP_SKIP_ACKS": "1" if getattr(args, "skip_lost_acks", False) else "0",
                 "HRMOD_TEST_AUDIO": args.sound,
                 "HRMOD_TEST_AUDIO_DIR": str(b.dir / "sound"),
             })
@@ -7590,6 +7722,13 @@ def build_parser() -> argparse.ArgumentParser:
         p.add_argument("--chest-dy", type=int, default=0,
                        help="endless: warp this many px off the boss chest's resting y (0 = on the ground "
                             "where it landed; -24 left the Normal run's bots hovering over it, 2026-12-20)")
+        p.add_argument("--want-skip", default="",
+                       help="rush_skip: comma list of roles (solo, host, guest) that must skip the lobby")
+        p.add_argument("--skip-lost-acks", action="store_true",
+                       help="rush_skip: the host never hears its guests' \"Results saved\", so everyone must give up the "
+                            "skip and still get to the next stage through the lobby")
+        p.add_argument("--skip-endless", action="store_true",
+                       help="rush_skip: Endless on Ch1 from wave 8 (loot tier step in the skip) instead of Boss Rush Ch1 -> Ch2")
         p.add_argument("--menu-mode", choices=tuple(MENU_ROW), default="boss_rush",
                        help="menu_modes_coop: the row the host picks")
         p.add_argument("--endless-tier", type=int, choices=(0, 1, 2, 3), default=0,

@@ -36,6 +36,10 @@ bool Active();
 // HRMOD_TEST_FORCE_RELAY=1 while Active().
 bool ForceRelay();
 
+// HRMOD_TEST_DROP_SKIP_ACKS=1 while Active(): the host ignores its guests' "Results saved" (stage_flow.cpp), so the
+// lobby skip has to give up and go through the lobby.
+bool DropSkipAcks();
+
 // Loads the script and starts the step thread (call after netplay::Startup()).
 void Start();
 void Shutdown();
