@@ -24,6 +24,7 @@
 #include "notice.h"
 #include "stage_flow.h"
 #include "testbot.h"
+#include "widescreen.h"
 
 namespace harmony::map_ping {
 namespace {
@@ -212,8 +213,13 @@ void Draw(ImGuiIO& io) {
   if (live.empty() || !have_local) return;
 
   ImDrawList* dl = ImGui::GetForegroundDrawList();
-  const float w = io.DisplaySize.x, h = io.DisplaySize.y;
-  const ImVec2 centre(w * 0.5f, h * 0.5f);
+  // Around the game's picture, not the window: at another aspect ratio, or a 16:9 picture on an
+  // ultrawide screen, the window has black bars the arrows would sit in.
+  const harmony::widescreen::core::Rect pic =
+      harmony::widescreen::FrameFor(io.DisplaySize.x, io.DisplaySize.y).picture;
+  if (!pic.Valid()) return;
+  const float w = pic.w, h = pic.h;
+  const ImVec2 centre(pic.CentreX(), pic.CentreY());
   const float t = static_cast<float>(
       std::chrono::duration<double>(now.time_since_epoch()).count());
   for (const auto& p : live) {
@@ -226,7 +232,7 @@ void Draw(ImGuiIO& io) {
                            : mine ? ImGui::GetColorU32(ImVec4(0.65f, 0.96f, 0.65f, alpha))
                                   : ImGui::GetColorU32(ImVec4(0.60f, 0.88f, 1.0f, alpha));
     const ImU32 shadow = ImGui::GetColorU32(ImVec4(0.0f, 0.0f, 0.0f, 0.75f * alpha));
-    const Marker m = PlaceMarker(p.x - lx, p.y - ly, w, h);
+    const Marker m = PlaceMarkerIn(p.x - lx, p.y - ly, pic.x, pic.y, w, h);
     const float pulse = 1.0f + 0.15f * std::sin(t * 6.0f);
     char label[96];
     if (m.here) {
@@ -257,8 +263,8 @@ void Draw(ImGuiIO& io) {
     // Label on the inner side of the arrow, kept on screen.
     ImVec2 tp(back.x - m.dir_x * (ts.x * 0.5f + 10.0f) - ts.x * 0.5f,
               back.y - m.dir_y * (ts.y + 10.0f) - ts.y * 0.5f);
-    tp.x = std::clamp(tp.x, 4.0f, w - ts.x - 4.0f);
-    tp.y = std::clamp(tp.y, 4.0f, h - ts.y - 4.0f);
+    tp.x = std::clamp(tp.x, pic.x + 4.0f, std::max(pic.x + 4.0f, pic.Right() - ts.x - 4.0f));
+    tp.y = std::clamp(tp.y, pic.y + 4.0f, std::max(pic.y + 4.0f, pic.Bottom() - ts.y - 4.0f));
     dl->AddText(ImVec2(tp.x + 1, tp.y + 1), shadow, label);
     dl->AddText(tp, col, label);
   }

@@ -4,6 +4,7 @@
 
 #include "damage_meter.h"
 #include "balance_probe.h"
+#include "card_rewards.h"
 #include "crush_scale.h"
 #include "sorin_moves.h"
 #include "ui_layout.h"
@@ -622,6 +623,8 @@ void Draw(ImGuiIO& io) {
   ImGui::PopStyleVar(3);
 }
 
+uint32_t AttackOwner(uint8_t* base, uint32_t attack_handle) { return ResolveAttack(base, attack_handle).p0; }
+
 bool TestIsLocalAttack(uint8_t* base, uint32_t attack_handle) {
   const uint32_t me = S().local_player.load(std::memory_order_relaxed);
   if (!me) return false;
@@ -830,8 +833,13 @@ REX_HOOK_RAW(sub_8245F3C8) {
 }
 
 // sub_8245F478(f1 = damage, r4 = attack handle) -> the hit's final damage (the attacker's effect 43).
-// Every hit handler calls it right after the damage formula.
+// Every hit handler calls it right after the damage formula, and so does TakeDamage (sub_8244BF10, r31 = the player hit).
+// Blue card rewards come on top, for the local player only.
 REX_HOOK_RAW(sub_8245F478) {
+  const uint32_t attack = ctx.r4.u32;
+  const bool player_hit = ctx.lr == 0x8244C420u;
   __imp__sub_8245F478(ctx, base);
+  if (player_hit) ctx.f1.f64 = harmony::card_rewards::Taken(base, ctx.f1.f64, ctx.r31.u32, attack);
+  else if (dm::t_hit_enemy != 0) ctx.f1.f64 = harmony::card_rewards::Dealt(base, ctx.f1.f64, dm::t_hit_enemy, attack);
   if (dm::t_hit_enemy != 0 && dm::t_local_attack != 0) dm::t_attack_dmg = static_cast<float>(ctx.f1.f64);
 }

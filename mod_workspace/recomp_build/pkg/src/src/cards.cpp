@@ -29,6 +29,7 @@
 #include "achievements.h"
 #include "asset_patch.h"
 #include "card_art.h"
+#include "card_rewards.h"
 #include "card_sound.h"
 #include "cards_core.h"
 #include "mod_extras.h"
@@ -154,9 +155,10 @@ constexpr double kPickupDelay = 0.6;      // the card is seen before a player st
 
 // ---- mod_cards.toml --------------------------------------------------------------
 
-void PublishLocked() {
+void PublishLocked(bool at_start = false) {
   for (size_t i = 0; i < g_owns.size(); ++i) g_owns[i].store(g_owned.test(i), std::memory_order_relaxed);
   g_luck.store(LuckBonus(g_owned), std::memory_order_relaxed);
+  harmony::card_rewards::SetOwned(CountOwned(g_owned, Kind::kRegular), at_start);
   g_count.store(CountOwned(g_owned, Kind::kRegular) + CountOwned(g_owned, Kind::kMiniBoss) + CountOwned(g_owned, Kind::kBoss),
                 std::memory_order_relaxed);
   g_regen.store(static_cast<float>(MpRegenMult(g_owned)), std::memory_order_relaxed);
@@ -515,6 +517,14 @@ void MoveDropsLocked(PPCContext& ctx, uint8_t* base, uint32_t game_player, float
 
 // ---- Pickup ----------------------------------------------------------------------
 
+// The blue cards the player has seen come in: all but the ones still on their way.
+int BlueCollected() {
+  std::lock_guard lock(g_mutex);
+  int n = CountOwned(g_owned, Kind::kRegular);
+  for (const Drop& d : g_drops) n -= d.card->kind == Kind::kRegular ? 1 : 0;
+  return n;
+}
+
 // Cards of a player who has no step to show them in any more: only the jingle of the rarest.
 void Collect(const std::vector<Drop>& drops, const char* why) {
   const Card* best = nullptr;
@@ -524,6 +534,7 @@ void Collect(const std::vector<Drop>& drops, const char* why) {
   }
   if (!best) return;
   harmony::card_sound::Play(static_cast<uint32_t>(best->kind));
+  harmony::card_rewards::OnCardsShown(BlueCollected());
 }
 
 void PickUp(PPCContext& ctx, uint8_t* base, uint32_t game_player, const Drop& d) {
@@ -532,6 +543,7 @@ void PickUp(PPCContext& ctx, uint8_t* base, uint32_t game_player, const Drop& d)
   else PlayPickupSound(ctx, base);
   const bool shown = ShowBubble(ctx, base, game_player, *d.card);
   TellTeam(game_player, *d.card);
+  harmony::card_rewards::OnCardsShown(BlueCollected());
   REXLOG_INFO("[cards] {} card picked up {}{}", d.card->name,
               d.now              ? "as the stage ended"
               : d.dying          ? "while the player was dying"
@@ -549,7 +561,7 @@ void Init(const std::filesystem::path& user_data_root) {
   std::lock_guard lock(g_mutex);
   g_path = user_data_root / "mod_cards.toml";
   LoadLocked();
-  PublishLocked();
+  PublishLocked(true);
   char line[160];
   std::snprintf(line, sizeof(line), "%d owned (%d gold: +%d luck, %d green: MP regen x%.4f), drop rate Hard+ %g%%, Legend %g%%",
                 static_cast<int>(g_owned.count()), static_cast<int>(CountOwned(g_owned, Kind::kBoss)), LuckBonus(g_owned),
@@ -597,6 +609,7 @@ void EndRegen(const RegenBoost& b) {
 
 void OnLocalPlayerTick(PPCContext& ctx, uint8_t* base, uint32_t game_player, float dt, bool skeleton) {
   ShowTeamPickups(ctx, base);
+  harmony::card_rewards::OnLocalPlayerTick(ctx, base, game_player, skeleton);
   std::vector<Drop> got;
   {
     std::lock_guard lock(g_mutex);
@@ -753,7 +766,14 @@ REX_HOOK_RAW(sub_82447D40) {
 
 REX_HOOK_RAW(sub_8245D9A0) {
   const uint32_t out = ctx.r4.u32;
+  const bool in_stage = ctx.r3.s32 == 0;  // else a character in the menus, whose HP (+0) is shown full
   __imp__sub_8245D9A0(ctx, base);
+  if (const int hp = harmony::card_rewards::MaxHpNow(); hp > 0 && out) {
+    for (const uint32_t at : {out, out + 8u}) {
+      if (at == out && in_stage) continue;
+      cards::SetU32(at, cards::AsBits(cards::F32(at) + static_cast<float>(hp)));
+    }
+  }
   if (const int luck = cards::LuckBonusNow(); luck > 0 && out) {
     cards::SetU32(out + 44u, cards::AsBits(cards::F32(out + 44u) + static_cast<float>(luck)));
   }

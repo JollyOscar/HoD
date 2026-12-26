@@ -12,15 +12,18 @@
 // texts move with the paper, so the cards only show while the book lies flat.
 // The list has no numbers and its hand cursor bobs right up to the names, so the names move kListShift
 // to the right and the card goes between the hand and the name.
+// The page next to the list is empty in the game; the blue card rewards are drawn there (DrawRewards).
 
 #include "generated/default/harmonyrecomp_init.h"
 
 #include "card_icons.h"
 
 #include <algorithm>
+#include <cfloat>
 #include <chrono>
 #include <cmath>
 #include <cstdint>
+#include <cstdio>
 #include <cstring>
 #include <mutex>
 #include <vector>
@@ -33,6 +36,8 @@
 #include <rex/system/kernel_state.h>
 
 #include "card_icon_art.h"
+#include "card_rewards.h"
+#include "card_rewards_core.h"
 #include "cards.h"
 #include "cards_core.h"
 
@@ -168,15 +173,53 @@ void Hide(Screen& screen) {
   screen.icons.clear();
 }
 
-void DrawCard(ImDrawList* dl, float x, float y, float px, const Icon& icon) {
+// The blue card rewards, on the empty page left of the list: how many cards are owned, what the next step needs and all
+// steps, the ones not reached yet pale. The vine of the page leaves room from about 385 to 715.
+void DrawRewards(ImDrawList* dl, float left, float top, float scale, float alpha) {
+  namespace rewards = harmony::card_rewards;
+  constexpr float kMiddle = 550.0f, kHeadY = 446.0f, kFirstY = 476.0f, kPitch = 19.0f, kCardX = 386.0f, kTextX = 430.0f;
+  constexpr float kHeadSize = 16.0f, kSize = 14.0f;
+  const auto ink = [&](float a) { return IM_COL32(0x3a, 0x22, 0x14, static_cast<int>(255.0f * a * alpha)); };
+  ImFont* font = ImGui::GetFont();
+  const auto text = [&](float x, float y, float size, float a, const char* s, float align) {
+    const ImVec2 box = font->CalcTextSizeA(size * scale, FLT_MAX, 0.0f, s);
+    dl->AddText(font, size * scale, {std::round(left + x * scale - box.x * align), std::round(top + y * scale - box.y * 0.5f)},
+                ink(a), s);
+  };
+  const int blue = rewards::OwnedNow();
+  char line[64];
+  if (const rewards::Step* next = rewards::NextStep(blue)) {
+    std::snprintf(line, sizeof(line), "%d / %d blue cards, next at %d", blue, rewards::kAllBlue, next->cards);
+  } else {
+    std::snprintf(line, sizeof(line), "All %d blue cards", rewards::kAllBlue);
+  }
+  text(kMiddle, kHeadY, kHeadSize, 1.0f, line, 0.5f);
+  const float px = std::max(1.0f, std::round(scale));
+  float y = kFirstY;
+  for (const rewards::Step& step : rewards::kSteps) {
+    const bool reached = blue >= step.cards;
+    harmony::card_icons::DrawCard(dl, std::round(left + kCardX * scale), std::round(top + y * scale - px * kArt * 0.5f), px,
+                                  Kind::kRegular, reached, alpha);
+    std::snprintf(line, sizeof(line), "%d", step.cards);
+    text(kTextX - 7.0f, y, kSize, reached ? 1.0f : 0.55f, line, 1.0f);
+    text(kTextX, y, kSize, reached ? 1.0f : 0.55f, step.text, 0.0f);
+    y += kPitch;
+  }
+}
+
+}  // namespace
+
+namespace harmony::card_icons {
+
+void DrawCard(ImDrawList* dl, float x, float y, float px, cards::Kind kind, bool owned, float alpha) {
   const auto fade = [&](ImU32 c) {
-    const auto a = static_cast<ImU32>(static_cast<float>(c >> IM_COL32_A_SHIFT) * icon.alpha);
+    const auto a = static_cast<ImU32>(static_cast<float>(c >> IM_COL32_A_SHIFT) * alpha);
     return (c & ~IM_COL32_A_MASK) | (a << IM_COL32_A_SHIFT);
   };
-  const auto& colours = harmony::card_icons::kCardColours[static_cast<int>(icon.kind)];
+  const auto& colours = harmony::card_icons::kCardColours[static_cast<int>(kind)];
   const ImU32 outline = fade(Solid(colours.outline)), light = fade(Solid(colours.light)), hole = fade(kHole);
-  const ImU32 frame = fade(icon.owned ? Solid(colours.frame) : kEmptyFrame[static_cast<int>(icon.kind)]);
-  const auto& art = icon.owned ? kFull : kEmpty;
+  const ImU32 frame = fade(owned ? Solid(colours.frame) : kEmptyFrame[static_cast<int>(kind)]);
+  const auto& art = owned ? kFull : kEmpty;
   for (int row = 0; row < kArt; ++row) {
     for (int from = 0; from < kArt;) {  // runs of one colour
       const char c = art[row][from];
@@ -192,15 +235,13 @@ void DrawCard(ImDrawList* dl, float x, float y, float px, const Icon& icon) {
   }
 }
 
-}  // namespace
-
-namespace harmony::card_icons {
-
 void Draw(ImGuiIO& io) {
   std::vector<Icon> icons;
+  float list_alpha = 0.0f;
   {
     std::lock_guard lock(g_mutex);
     const auto now = Clock::now();
+    if (now - g_list.at < kFresh && !g_list.icons.empty()) list_alpha = g_list.icons.front().alpha;
     for (const auto* screen : {&g_list, &g_detail}) {
       if (now - screen->at < kFresh) icons.insert(icons.end(), screen->icons.begin(), screen->icons.end());
     }
@@ -213,8 +254,9 @@ void Draw(ImGuiIO& io) {
   auto* dl = ImGui::GetBackgroundDrawList();                    // under the mod's own windows
   for (const auto& icon : icons) {
     DrawCard(dl, std::round(left + icon.x * scale - px * kArt * 0.5f),
-             std::round(top + icon.y * scale - px * kArt * 0.5f), px, icon);
+             std::round(top + icon.y * scale - px * kArt * 0.5f), px, icon.kind, icon.owned, icon.alpha);
   }
+  if (list_alpha > 0.0f) DrawRewards(dl, left, top, scale, list_alpha);
 }
 
 }  // namespace harmony::card_icons

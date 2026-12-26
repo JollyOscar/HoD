@@ -1,0 +1,177 @@
+// The words of Sorin's move list (F6 > Character > Sorin's Moves), built from the numbers his moves use, so the
+// page can't say something the game doesn't do. No engine: offline test in
+// mod_workspace/tools/tests/sorin_movelist_core_test.cpp.
+//
+// Every number comes from sorin_moves_core.h (kTune, the beats, the focus rules) or sorin_gear_core.h (the
+// per-sword traits). Change a move there and the page follows; nothing here changes how he plays.
+// Buttons are the game's defaults (X attack, Y, B); his moves follow the game's own button remapping.
+
+#pragma once
+
+#include <algorithm>
+#include <cmath>
+#include <cstddef>
+#include <cstdio>
+#include <string>
+#include <vector>
+
+#include "sorin_gear_core.h"
+#include "sorin_moves_core.h"
+
+namespace harmony::sorin::movelist {
+
+// A number as people write it: 1.1, 0.55, 14, never 14.000.
+inline std::string Num(double v) {
+  char b[32];
+  std::snprintf(b, sizeof(b), "%.2f", v);
+  std::string s(b);
+  while (!s.empty() && s.back() == '0') s.pop_back();
+  if (!s.empty() && s.back() == '.') s.pop_back();
+  return s == "-0" ? "0" : s;
+}
+inline std::string Times(double v) { return Num(v) + "x"; }
+inline std::string Secs(double v) { return Num(v) + " s"; }
+inline std::string Px(double v) { return Num(std::round(v)) + " px"; }
+inline std::string Pct(double v) { return Num(std::round(v * 100.0)) + "%"; }
+inline int Frames(double secs) { return static_cast<int>(std::lround(secs * 60.0)); }
+
+template <size_t N>
+constexpr int Cuts(const Beat (&)[N]) { return static_cast<int>(N); }
+
+// MP a perfect draw gives back, lowest and highest over every sword he can hold.
+inline int PerfectMpLow() {
+  int low = kBorrowedTraits.perfect_mp;
+  for (const DrawTraits& t : kDrawTraits) low = std::min(low, t.perfect_mp);
+  return low;
+}
+inline int PerfectMpHigh() {
+  int high = kBorrowedTraits.perfect_mp;
+  for (const DrawTraits& t : kDrawTraits) high = std::max(high, t.perfect_mp);
+  return high;
+}
+
+inline constexpr float kHeight = 50.0f;  // he stands about this tall (sorin_moves_core.h)
+
+struct Move {
+  std::string input, name, cost, what;
+};
+
+inline std::vector<Move> Moves() {
+  const auto& t = kTune;
+  std::vector<Move> m;
+  m.push_back({"X", "Swing", "",
+               "The game's own swing with the sword in his hand. Pressed while he runs, he keeps running and "
+               "swings when you let go."});
+  m.push_back({"Hold X, let go", "Quickdraw", "",
+               "Hold to sheathe. After " + Secs(t.draw_charge) + " (your sword and the awakened form change this) "
+               "a sound plays, the bar under him turns white and his sheath glints: the draw is ready. "
+               "Let go for one cut of " + Times(t.draw_power) + " his attack, about " + Px(t.draw_reach) +
+               " long. Works standing, crouching and in the air. On the ground, " +
+               std::to_string(std::size(kCutChain)) + " draws in a row are one combination; a pause of " +
+               Secs(kChainTime) + " starts it over. Getting hit drops the charge."});
+  m.push_back({"Let go on the glint", "Perfect draw",
+               "gives " + std::to_string(PerfectMpLow()) + "-" + std::to_string(PerfectMpHigh()) + " MP back",
+               "Let go within about " + std::to_string(Frames(t.draw_window)) + " frames (" + Secs(t.draw_window) +
+               ") of the glint: " + Times(t.draw_perfect_power) + " his attack (" + Times(t.draw_perfect_power / t.draw_power) +
+               " a late draw) in " +
+               std::to_string(Cuts(kPerfectBeats)) + " cuts, about " + Px(t.draw_perfect_reach) +
+               " long, and +1 focus. Let go later and it is a normal draw. His whole strength rests on this one."});
+  m.push_back({"Y", "Distant cut", Num(t.far_mp) + " MP",
+               "A slash opens on the nearest enemy ahead, " + Px(t.far_near) + " to " + Px(t.far_range) +
+               " away and up to " + Px(t.far_rise) + " above or below him. With no enemy there it opens " +
+               Px(t.far_default) + " ahead. " + std::to_string(Cuts(kFarBeats)) + " cuts worth " +
+               Times(t.far_power) + " his attack between them, the last one hardest."});
+  m.push_back({"B", "Dash cut", Num(t.dash_mp) + " MP",
+               "He slides about " + Px(t.dash_speed * t.dash_time) + " forward and can't be hurt while he slides. " +
+               Secs(t.dash_delay) + " after he stops, " + std::to_string(Cuts(kDashBeats)) +
+               " cuts run along the whole path, worth " + Times(t.dash_power) +
+               " his attack between them. Keep X held through it and he starts sheathing as it ends."});
+  m.push_back({"Up + Y", "Orbiting blades", Num(t.blade_mp) + " MP",
+               std::to_string(kBlades) + " blades circle him for " + Secs(t.blade_time) + "; each touch is " +
+               Times(t.blade_power) + " his attack, again every " + Secs(t.blade_rehit) +
+               ". Up + Y again fires them early at the nearest enemy ahead, at no cost; after " +
+               Secs(t.blade_time) + " they fly by themselves. Each blade fired hits for " +
+               Times(t.blade_shot_power) + "."});
+  m.push_back({"Up + B", "Awakened form",
+               std::to_string(t.focus_awaken) + " focus, then " + Num(t.awake_mp_per_s) + " MP a second",
+               "He takes on his awakened colours and a pale blue flame, his damage is " + Times(t.awake_power) +
+               " and a draw is ready in " + Pct(t.awake_charge) + " of the time. Up + B again ends it, and so "
+               "does running out of MP. While it burns, focus stays as it is and perfect draws give no MP back."});
+  m.push_back({"Dive kick, X held", "Draw off a dive kick", "",
+               "Keep X held through the game's dive kick (Down + jump after a double jump). When it bounces off "
+               "an enemy with a draw ready, the glint comes again: let go right then for a perfect draw (up to " +
+               Secs(t.dive_early) + " early still counts). Let go during the kick and the draw comes at the "
+               "bounce or the landing."});
+  m.push_back({"Hold Up", "Taunt", "",
+               "Standing still, after " + Secs(kTauntWait) + ": his ghost dances while he looks bored. "
+               "Looks only."});
+  m.push_back({"Dual crush", "Dual crush", "",
+               "With any partner, the same way as everyone's: sixteen cuts, then every player's screen breaks "
+               "like glass."});
+  return m;
+}
+
+// Under the table.
+inline std::vector<std::string> InputNotes() {
+  return {
+      "Y and B pressed up to " + Secs(kTune.input_buffer) + " too early still count.",
+      "These are the game's default buttons. If you changed them in the game's own button settings, his moves "
+      "follow the new ones.",
+      "He is about " + Px(kHeight) + " tall, for the lengths above. Damage is his attack with the sword in "
+      "hand (strength, gear and all), then the enemy's defence as usual.",
+  };
+}
+
+inline std::vector<std::string> FocusNotes() {
+  const auto& t = kTune;
+  return {
+      "Up to " + std::to_string(t.focus_max) + " pips, the diamonds under his feet.",
+      "Each perfect draw adds one. Each hit he takes removes one, and one fades after " + Secs(t.focus_hold) +
+          " without a perfect draw.",
+      "Each pip adds " + Pct(t.focus_power) + " to the damage of his draws and skills, and another " +
+          Pct(t.focus_perfect) + " to perfect draws.",
+      std::to_string(t.focus_awaken) + " pips pay for the awakened form (Up + B).",
+  };
+}
+
+// The quickdraw traits of each sword, in percent of the starting sword (kDrawTraits order).
+struct Sword {
+  const char* names;
+  DrawTraits traits;
+};
+inline constexpr const char* kSwordNames[] = {
+    "Threadbare Edge, Ironwood Bokken",
+    "Ashen Reed",
+    "Widow's Hour",
+    "Cold Courtesy",
+    "Last Argument",
+    "Valcrest Unbowed",
+    "Cold Courtesy +1",
+    "Last Argument +1",
+    "Valcrest Unbowed +1",
+    "Valcrest Unbowed +2",
+    "Murasame, +1, +2",
+    "Onimaru, +1, +2",
+    "Dojigiri, +1, +2",
+    "Kusanagi, +1, +2",
+    "Starless Meridian, +1, +2",
+    "Ironbound Sheath, Kabutowari, +1, +2",
+    "Yamato",
+};
+// A new look in sorin_gear_core.h needs its row here (a missing one would be a null name on the page).
+static_assert(std::size(kSwordNames) == kSwordLooks);
+inline constexpr const char* kBorrowedName = "Soma's and Alucard's swords";
+
+inline std::vector<Sword> Swords() {
+  std::vector<Sword> s;
+  for (uint32_t i = 0; i < kSwordLooks; ++i) s.push_back({kSwordNames[i], kDrawTraits[i]});
+  s.push_back({kBorrowedName, kBorrowedTraits});
+  return s;
+}
+
+inline constexpr const char* kSwordNote =
+    "Each sword changes his draws only (normal and perfect): their damage, how long until the glint, how far "
+    "the cut reaches and the MP a perfect draw gives back. 100% = the starting sword. His skills on Y and B "
+    "use the sword's attack but not these.";
+
+}  // namespace harmony::sorin::movelist
