@@ -6098,10 +6098,11 @@ SORIN_SKILLS = [("Dash Cut", [{"do": "press", "button": "Right+B", "ms": 200}]),
                 ("Distant Cut", [{"do": "warp_enemy", "dx": -200, "dy": -20, **CH1_ROOM}, {"do": "wait", "ms": 300},  # not nearer than far_near
                                  {"do": "press", "button": "Y", "ms": 80}, {"do": "wait", "ms": 1500}, {"do": "press", "button": "Y", "ms": 1500}]),  # quick, then charged
                 ("Orbiting Blades", [{"do": "press", "button": "RB", "ms": 200}]),
-                ("Counter Draw", [{"do": "god", "on": False}] + [{"do": "enemy_hold", "on": False}, {"do": "hold", "button": "Down"}, {"do": "wait", "ms": 400, "game": True},
-                                  {"do": "press", "button": "B", "ms": 100, "gap_ms": 100, "game": True},
-                                  {"do": "warp_enemy", "dx": -20, "dy": -8, **CH1_ROOM}, {"do": "wait", "ms": 1000, "game": True},
-                                  {"do": "release", "button": "Down"}, {"do": "wait", "ms": 1500}] * 2 + [{"do": "god"}])]  # twice: the boss may miss him
+                # He takes the stance beside the held boss, then is put into its body: that touch is the hit he catches. Crouching next to
+                # it is not enough, in some of its poses the body is above him. God mode is off only for that moment.
+                ("Counter Draw", [{"do": "hold", "button": "Down"}, {"do": "wait", "ms": 500, "game": True}, {"do": "press", "button": "B", "ms": 60, "gap_ms": 20, "game": True},
+                                  {"do": "god", "on": False}, {"do": "warp_enemy", "dx": -20, "dy": -8, **CH1_ROOM}, {"do": "god"}, {"do": "wait", "ms": 900, "game": True},
+                                  {"do": "release", "button": "Down"}, {"do": "wait", "ms": 1500}, {"do": "warp_enemy", "dx": -110, "dy": -20, **CH1_ROOM}, {"do": "wait", "ms": 800}] * 2)]
 SORIN_SKILL_POWER = (0.80, 1.28)  # damage at level 1 and level 15 (kPowerFirst, kPowerTop in sorin_skills_core.h)
 SORIN_SKILL_ID = 40  # the first of six, in his row of the save's experience
 
@@ -6122,13 +6123,21 @@ def sorin_skills_steps(i: int, role: str, args: argparse.Namespace) -> list[dict
               {"do": "fight_boss", "timeout_ms": 60000}, {"do": "wait", "ms": 1500}]
     ready = [{"do": "god"}, {"do": "boss_hp_set", "frac": 1.0}, {"do": "hp", "delta": 999}, {"do": "sorin", "focus": 0}, {"do": "enemy_hold"},
              {"do": "warp_enemy", "dx": -110, "dy": -20, **CH1_ROOM}, {"do": "wait", "ms": 300}]
-    for n in (1, 15):
-        for name, use in SORIN_SKILLS:
-            steps += level(n) + ready + [{"do": "log", "text": f"skill {name} at {n}"}] + use + [{"do": "wait", "ms": 6000}]
+    # In two runs this boss broke the floor during the level 15 blades (setting its HP back didn't stop that) and both fell. So the counter,
+    # which needs the boss beside him, comes first at level 15 and the blades last, with the awakened form before all of them.
+    def rounds(n: int, names: list[str]) -> list[dict]:
+        out = []
+        for name in names:
+            out += level(n) + ready + [{"do": "log", "text": f"skill {name} at {n}"}] + dict(SORIN_SKILLS)[name] + [{"do": "wait", "ms": 6000}]
+        return out
+    names = [name for name, _ in SORIN_SKILLS]
+    steps += rounds(1, names)
     steps += level(1) + ready + [{"do": "log", "text": "skill Awakened Form at 1"}, {"do": "sorin", "focus": 5},
                                  {"do": "wait", "ms": 200}, {"do": "press", "button": "B", "ms": 200},
                                  {"do": "wait", "ms": 2500}, {"do": "warp_enemy", "dx": -70, "dy": -20, **CH1_ROOM},
                                  {"do": "press", "button": "X", "ms": 80, "gap_ms": 700, "count": 5}]
+    steps += [{"do": "wait", "ms": 1500}, END_FORM, {"do": "wait", "ms": 1500}] + \
+        rounds(15, ["Counter Draw"] + [n for n in names if n not in ("Counter Draw", "Orbiting Blades")] + ["Orbiting Blades"])
     return steps + [{"do": "wait", "ms": 2000}, {"do": "log", "text": "skill end"}, {"do": "state"}]
 
 
