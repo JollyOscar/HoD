@@ -1,11 +1,28 @@
 # Patch Notes: Castlevania HoD Expansion Mod
 
-Latest: **v3.2.13**. Newest release first. Every note is the text published with that release on GitHub.
+Latest: **v3.2.14**. Newest release first. Every note is the text published with that release on GitHub.
 
 **Updating:** open `launch_modded.bat` as usual; it updates before the game starts. Everyone in a co-op room needs
 the same version: different versions can't join each other.
 
 New install: download [HoD_ModPack.zip](https://github.com/JollyOscar/HoD/releases/latest/download/HoD_ModPack.zip), extract it and run `install_mod.bat`.
+
+## v3.2.14 (2026-12-26)
+
+- **Fix:** Above 60 FPS, Ectoplasm's charge and the ice shards of Frozen Shade are no longer faster than at 60. At 144 FPS they were more than twice as fast.
+- **New:** Boss Rush and Endless can go straight from a boss's Results screen into the next stage, without the lobby in between. Turn it on in F6 > Boss Rush: "Skip the lobby between bosses" (off by default). In co-op the host's setting counts for everyone. Leave it off if you want to change gear or characters between bosses.
+- **Fix:** Boss Rush: Chapter 3 now starts the whole party on the hammer instead of behind Menace. The Endless and F3 boss warps use the same spot.
+- **New:** You can type with a controller. Press A on a text box, in F6 or in Customization, and an on-screen keyboard opens: D-pad moves, A types, X deletes, Y is space, Start is done, B closes it and keeps the text. Off switch: F6 > Controls > Controller.
+- **New:** Sorin has a counter: Down + B. He holds the hilt for a moment, and a hit in that moment does him no harm and is answered by a free perfect draw. If nothing hits him, he has to wait a second before the next one. His dash cut stays on B while standing.
+- **Change:** Sorin: his Y hand is gone from the Offensive Gear page, because Y is his distant cut. A sword that was still in it comes off by itself and no longer adds its stats; you still own it.
+- **Fix:** Sorin: only a hit that takes HP stops his quickdraw or costs a focus pip. A hit the game turned away (no HP lost) used to do both.
+- **Fix:** Auras: the previews in F6 > Character > Aura and in Color Palettes show Alucard, Shanoa, Maria, Simon and Fuma as one standing figure in the middle. An aura fades out with a dying character, no longer blinks after a short stutter, and lies under the darkness and the breaking glass of Sorin's dual crush, not over them.
+- **New:** Sorin has three achievements of his own, under SORIN VALCREST in the Achievements list: One Draw (finish a boss with a perfect draw), Unbroken (land 5 perfect draws in a row without being hit) and Nothing to Discuss (clear a chapter on Hard+ or Legend without a single normal sword swing).
+- **Change:** Sorin: Cold Courtesy +1, Silver Hair Cord +1, Mourning Half-Cape +1 and Measured Steps +1 show 4 stars instead of 5. Their stats and drops stay the same.
+- **Fix:** Sorin stands in the middle of his aura in the aura preview, with his idle animation playing.
+- **Fix:** With an aspect ratio other than 16:9, ping and teammate arrows, Sorin's effects and card auras follow the game's picture and no longer sit in the black bars or off target. Other aspect ratios are still experimental.
+
+Sync hash `771577E85906` · [Release page](https://github.com/JollyOscar/HoD/releases/tag/v3.2.14)
 
 ## v3.2.13 (2026-12-26)
 
