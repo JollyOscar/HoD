@@ -4705,6 +4705,7 @@ def sorin_tour() -> list[tuple[str, list[dict]]]:
             ("charge", hold(2.0)), ("chain", hold(0.8, 500) * 3 + [{"do": "wait", "ms": 1200}]),
             ("perfect", hold(0.57, 2500) * 2),
             ("charge_low", low + hold(1.5) + up),
+            ("perfect_low", low + hold(0.57, 2500) + up),
             ("draw_air", [{"do": "hold", "button": "X"}, {"do": "sorin", "charge": 0.8}] + jump +
              [{"do": "release", "button": "X"}, {"do": "wait", "ms": 1800}]),
             ("perfect_air", ([{"do": "hold", "button": "A"}, {"do": "wait", "ms": 80}, {"do": "hold", "button": "X"},
