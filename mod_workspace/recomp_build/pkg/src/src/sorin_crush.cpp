@@ -35,6 +35,7 @@
 #include <rex/ui/immediate_drawer.h>
 #include <rex/ui/presenter.h>
 
+#include "guest_mem.h"
 #include "sorin_crush_core.h"
 #include "sorin_moves.h"
 #include "sorin_sound.h"
@@ -68,12 +69,8 @@ constexpr uint32_t kViewHeight = 0x8291CFACu;
 constexpr uint32_t kSeCut = 45u, kSeHeavy = 172u;
 constexpr uint32_t kAttackId = 0x7000u;
 
-bool Ok(uint32_t p) { return p >= 0x10000u && p < 0xF0000000u; }
-uint8_t* At(uint32_t a) { return REX_KERNEL_MEMORY()->TranslateVirtual<uint8_t*>(a); }
-uint32_t U32(uint32_t a) { return rex::memory::load_and_swap<uint32_t>(At(a)); }
-void PutU32(uint32_t a, uint32_t v) { rex::memory::store_and_swap<uint32_t>(At(a), v); }
-float F32(uint32_t a) { return rex::memory::load_and_swap<float>(At(a)); }
-void PutF32(uint32_t a, float v) { rex::memory::store_and_swap<float>(At(a), v); }
+bool Ok(uint32_t p) { return harmony::guest::IsGuestPtr(p); }
+using namespace harmony::guest::raw;  // At, U32, F32, PutU32, PutF32: unchecked, after Ok()
 
 uint32_t ObjectOf(uint32_t handle) {
   const uint32_t world = U32(kWorldPtr);

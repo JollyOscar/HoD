@@ -4903,8 +4903,14 @@ def sorin_charge_steps(i: int, role: str, args: argparse.Namespace) -> list[dict
     steps += hold("turn", stick(1, 0, 500) + stick(-1, 0, 50), [])
     steps += hold("landing", stick(1, 0, 300) + [{"do": "press", "button": "A", "ms": 60}, {"do": "wait", "ms": 900}], []) + back + stop
     steps += look("pre_stand_tap") + probe("stand_tap", [{"do": "press", "button": "X", "ms": 80}]) + look("post_stand_tap")
-    steps += [{"do": "press", "button": "Y", "ms": 80}, {"do": "wait", "ms": 1500}] + draw + look("pre_perfect") + \
+    steps += look("pre_tap_y") + [{"do": "press", "button": "Y", "ms": 80}, {"do": "wait", "ms": 300}] + look("post_tap_y") + \
+        [{"do": "wait", "ms": 1200}] + draw + look("pre_perfect") + \
         [{"do": "release", "button": "X"}, {"do": "wait", "ms": 250}] + look("post_perfect")
+    # Behind an open grimoire his buttons are the book's: back (B) and Y do nothing. The two B at the end close it again.
+    steps += [{"do": "wait", "ms": 800}] + look("pre_book") + [{"do": "open_book"}, {"do": "wait", "ms": 1500}]
+    for button in ("A", "Y", "RB", "Right+B", "B"):
+        steps += [{"do": "press", "button": button, "ms": 80}, {"do": "wait", "ms": 1200}]
+    steps += look("post_book") + [{"do": "press", "button": "Right+B", "ms": 80}, {"do": "wait", "ms": 1500}] + look("post_book_dash") + back
     # Y held while he runs (its hits on the boss: sorin_moves)
     steps += [{"do": "wait", "ms": 800}] + back + run + look("pre_run_far") + [{"do": "hold", "button": "Y"}, {"do": "sorin", "charge": 0.9}] + \
         look("held_run_far") + [{"do": "release", "button": "Y"}, {"do": "wait", "ms": 200}] + stop + look("post_run_far")
@@ -4934,11 +4940,15 @@ def sorin_charge_check(logs: dict[str, str], args: argparse.Namespace) -> list[t
     gain = num("post_perfect", "mp") - num("pre_perfect", "mp")
     out.append((num("post_perfect", "perfect") == 1 and 7 <= gain <= 10,
                 f"{name}: a perfect draw gives back {gain:.0f} MP (8 with the Yamato, and what comes back by itself)"))
+    out.append((num("post_book", "dash") == 0 and num("post_book", r"\bfar") == 0 and num("post_book", "blades") == 0 and num("post_book_dash", "dash") == 1,
+                f"{name}: B, Y and RB in a grimoire set off none of his skills; the book closed, B is his dash cut again"))
+    paid = num("pre_tap_y", "mp") - num("post_tap_y", "mp")
+    out.append((num("post_tap_y", r"\bfar") == 1 and 9 <= paid <= 11, f"{name}: a tap on Y costs {paid:.0f} MP (10.5)"))
     moved = at("held_run_far") - at("pre_run_far")
     paid = num("held_run_far", "mp") - num("post_run_far", "mp")
-    out.append((moved >= 75 * 0.9 and num("post_run_far", "big") == 1 and 14 < paid <= 24,
+    out.append((moved >= 75 * 0.9 and num("post_run_far", "big") == 1 and 15 <= paid <= 18,
                 f"{name}: ran on {moved:.0f} units in 0.9 s of charging Y, then the big distant cut for {paid:.0f} MP "
-                f"(24, and some comes back by itself)"))
+                f"(18, and some comes back by itself)"))
     return out
 
 

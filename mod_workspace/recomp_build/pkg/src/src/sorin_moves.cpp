@@ -91,6 +91,10 @@ constexpr uint32_t kRectVtable = 0x821E10C0u, kRectType = 1u;
 constexpr uint32_t kElementFlags = 0x821CA1E4u;  // 12 hit-flag words, one per element bit
 constexpr uint32_t kPlayerAttackFlags = 0x80000001u;
 
+// The game's menu manager and its state: 3 no menu, 4 one opens (a grimoire), 5 it is open, 6 it closes. The book itself asks this
+// byte whether it is still being read (sub_82399608).
+constexpr uint32_t kMenuManagerPtr = 0x8291D954u, kMenuState = 916u, kMenuOpens = 4u, kMenuCloses = 6u;
+
 // Buttons as the game numbers them, and where the save keeps the remapping (sub_824495E8)
 constexpr uint32_t kRemapOff = 4120u;
 constexpr uint32_t kPhysical[9] = {13, 14, 15, 16, 7, 8, 9, 10, 6};
@@ -1000,6 +1004,13 @@ static void TraceStep(uint32_t player, uint32_t dll, float dt, uint32_t state, b
               dt, state, U32(dll + kGroundOff), hit_stop, scripted, L.attack_held, L.attack_pressed, L.draw.held,
               L.dash_left, F32(player + kCentreOff), Ok(phys) ? F32(phys + kPhysX) : 0.0f,
               Ok(phys) ? F32(phys + kPhysVx) : 0.0f, Ok(phys) ? F32(phys + kPhysVy) : 0.0f);
+}
+
+bool BookOpen() {
+  const uint32_t at = U32(kMenuManagerPtr), menu = Ok(at) ? U32(at) : 0u;
+  if (!Ok(menu)) return false;
+  const uint8_t state = U8(menu + kMenuState);
+  return state >= kMenuOpens && state <= kMenuCloses;
 }
 
 bool OnButtonPressed(PPCContext& ctx, uint8_t* base) {
@@ -2115,6 +2126,16 @@ REX_HOOK_RAW(sub_824495E8) {
     PutU32(player + kScriptedPressedOff, pressed);
     L.attack_pressed = L.sub_pressed = L.skill_pressed = L.rb_pressed = L.attack_held = L.sub_held = L.up = L.down = L.side = false;
     L.run_hold = {};
+    return;
+  }
+  if (BookOpen()) {  // the buttons are the book's: B there is "back", not his dash cut
+    __imp__sub_824495E8(ctx, base);
+    if (L.player == player) {
+      L.attack_pressed = L.sub_pressed = L.skill_pressed = L.attack_held = L.sub_held = L.up = L.down = L.side = false;
+      L.draw.Cancel();
+      L.far.Cancel();
+      L.run_hold = {};
+    }
     return;
   }
   InputRead read;
