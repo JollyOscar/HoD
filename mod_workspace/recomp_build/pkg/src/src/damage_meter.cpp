@@ -23,6 +23,7 @@
 #include <rex/hook.h>
 #include <rex/logging.h>
 
+#include "extras_packet.h"
 #include "mod_extras.h"
 #include "netplay/netplay.h"
 #include "netplay/online.h"
@@ -44,7 +45,6 @@ namespace {
 
 using Clock = std::chrono::steady_clock;
 
-constexpr uint8_t kPktDamageStats = 7;  // extras sideband packet type
 constexpr uint32_t kWorldPtrAddr = 0x8291D9F0u;  // *(this): world; world+172 = handle table
 constexpr uint32_t kPlayerListPtrAddr = 0x8291D968u;  // *(this)+20: the 6 player handles (sub_8245CD58)
 
@@ -67,6 +67,7 @@ struct DamageStatsPacket {
   char player_name[28];
 };
 #pragma pack(pop)
+static_assert(sizeof(DamageStatsPacket) == 72, "extras packets are on the wire: their size must not change");
 
 struct Stats {
   uint32_t vip = 0;  // the sender's sideband address (0 = this client)
@@ -209,9 +210,7 @@ void SendLocked(State& s, bool final_pkt) {
   if (!s.share_enabled.load(std::memory_order_relaxed)) return;
   if (!harmony::netplay::online::Connected()) return;
   DamageStatsPacket pkt{};
-  pkt.magic = harmony::extras::ExtrasNetMagic();
-  pkt.version = harmony::extras::ExtrasNetWireVersion();
-  pkt.type = kPktDamageStats;
+  harmony::extras_packet::Stamp(pkt, harmony::extras_packet::kPktDamageStats);
   pkt.chapter = static_cast<uint8_t>(std::clamp(s.chapter, 0, 255));
   pkt.flags = final_pkt ? 1u : 0u;
   pkt.boss_damage = s.mine.boss_damage;

@@ -30,6 +30,8 @@
 
 #include "achievements.h"
 #include "damage_meter.h"
+#include "extras_packet.h"
+#include "guest_mem.h"
 #include "mod_extras.h"
 #include "mod_tiers.h"
 #include "netplay/netplay.h"
@@ -71,7 +73,6 @@ constexpr const char* kTierNames[4] = {"Normal", "Hard", "Hard+", "Legend"};
 constexpr const char* kResultNames[4] = {"?", "clear", "fail", "abort"};
 
 // ---- Wire format (extras sideband, type 8; type 7 is the damage meter) -----------------
-constexpr uint8_t kPktRunStats = 8u;
 constexpr uint8_t kStatsWireVer = 1u;
 
 #pragma pack(push, 1)
@@ -183,7 +184,7 @@ std::atomic<bool> g_active{false};
 std::atomic<uint32_t> g_local_player{0};
 
 // Sorin's method table is the mod's own copy and lies low in guest memory (seen at 0x3011E010).
-bool IsGuestPtr(uint32_t a) { return a >= 0x10000u && a < 0xF0000000u; }
+using harmony::guest::IsGuestPtr;
 
 uint32_t LoadU32(uint32_t addr) {
   auto* mem = REX_KERNEL_MEMORY();
@@ -367,9 +368,7 @@ PlayerStats LocalRowLocked(const State& s, Clock::time_point now) {
 RunStatsPacket BuildPacketLocked(const State& s, const PlayerStats& me, int result) {
   const auto& r = s.rec;
   RunStatsPacket pkt{};
-  pkt.magic = harmony::extras::ExtrasNetMagic();
-  pkt.version = harmony::extras::ExtrasNetWireVersion();
-  pkt.type = kPktRunStats;
+  harmony::extras_packet::Stamp(pkt, harmony::extras_packet::kPktRunStats);
   pkt.stats_ver = kStatsWireVer;
   pkt.chapter = static_cast<uint8_t>(r.survival ? 0 : std::clamp(r.chapter, 0, 11));
   pkt.tier_mode = static_cast<uint8_t>(r.tier_mode);
