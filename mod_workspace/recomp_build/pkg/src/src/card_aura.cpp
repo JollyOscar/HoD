@@ -33,6 +33,7 @@
 #include "card_aura_core.h"
 #include "cards.h"
 #include "cards_core.h"
+#include "guest_mem.h"
 #include "mod_extras.h"
 #include "netplay/online.h"
 #include "netplay/sessions.h"
@@ -54,31 +55,17 @@ namespace {
 
 using Clock = std::chrono::steady_clock;
 
-uint8_t* At(uint32_t address) {
-  auto* mem = REX_KERNEL_MEMORY();
-  return mem && address ? mem->TranslateVirtual<uint8_t*>(address) : nullptr;
-}
-uint32_t U32(uint32_t a) {
-  const uint8_t* p = At(a);
-  return p ? rex::memory::load_and_swap<uint32_t>(p) : 0u;
-}
-uint32_t U16(uint32_t a) {
-  const uint8_t* p = At(a);
-  return p ? rex::memory::load_and_swap<uint16_t>(p) : 0u;
-}
+using harmony::guest::At;
+using harmony::guest::F32;
+using harmony::guest::PlayerInSlot;
+using harmony::guest::U16;
+using harmony::guest::U32;
 int S16(uint32_t a) { return static_cast<int16_t>(U16(a)); }
-float F32(uint32_t a) {
-  const uint32_t bits = U32(a);
-  float v;
-  std::memcpy(&v, &bits, sizeof(v));
-  return v;
-}
-bool Ok(uint32_t p) { return p >= 0x10000u && p < 0xF0000000u; }
+bool Ok(uint32_t p) { return harmony::guest::IsGuestPtr(p); }
 
 constexpr uint32_t kOpdLayer = 120u, kOpd = 44u, kSkeletonOpd = 52u, kPlayerCharacter = 2328u, kPlayerIsLocal = 2352u, kPlayerControl = 2380u;
-constexpr uint32_t kPlayerListPtr = 0x8291D968u, kObjectsPtr = 0x8291D9F0u;
 constexpr uint32_t kCameraPtr = 0x8291D9B8u, kViewW = 0x8291CFB8u, kViewH = 0x8291CFACu;
-constexpr uint32_t kSlots = 6;
+constexpr uint32_t kSlots = harmony::guest::kPlayerSlots;
 
 // Layers 7 to 10 are drawn at a place on the screen instead of in the stage (sub_823D69E0). A player who is off the
 // screen is drawn there: the small picture in the game's pointer to them.
@@ -307,14 +294,6 @@ void AddSprite(const Sprite& s, int x, int y, Shape* shape) {
   }
 }
 
-uint32_t PlayerInSlot(uint32_t slot) {  // sub_8245CD58
-  const uint32_t list = U32(kPlayerListPtr), objects = U32(kObjectsPtr);
-  const uint32_t handles = list ? U32(list + 20u) : 0u, table = objects ? U32(objects + 172u) : 0u;
-  const uint32_t handle = handles && slot < kSlots ? U32(handles + 4u * slot) : 0u;
-  if (!handle || !table) return 0;
-  const uint32_t entry = table + ((handle << 4) & 0xFFFF0u);
-  return U32(entry) == handle ? U32(entry + 4u) : 0u;
-}
 uint32_t SlotOf(uint32_t player) {
   uint32_t slot = 0;
   while (slot < kSlots && PlayerInSlot(slot) != player) ++slot;

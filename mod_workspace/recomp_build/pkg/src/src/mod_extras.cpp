@@ -10,6 +10,7 @@
 #include "mod_extras.h"
 #include "extras_packet.h"
 #include "extras_palette.h"
+#include "guest_mem.h"
 #include "ui_layout.h"
 #include "pity.h"
 
@@ -202,7 +203,7 @@ constexpr auto kCharNames = [] {
 }();
 
 // The roster the game built at boot: a vector of 808-byte records, sorted by ID.
-constexpr uint32_t kRosterPtrAddr = 0x8291D968u;
+constexpr uint32_t kRosterPtrAddr = harmony::guest::kPlayerListPtr;  // the player manager: +4 / +8 its roster
 constexpr uint32_t kRosterStride = 808u;
 
 constexpr const char* kSlotLabels[15] = {
@@ -3628,11 +3629,7 @@ void OnLocalPlayerTick(PPCContext& ctx, uint8_t* base, uint32_t game_player, uin
   }
 
   // 1. Detect Skeleton state cleanly via OPD pointer comparison (opd_cur == opd_skl).
-  const auto* opd_cur_p = mem->TranslateVirtual<const uint8_t*>(game_player + 44u);
-  const auto* opd_skl_p = mem->TranslateVirtual<const uint8_t*>(game_player + 52u);
-  const uint32_t opd_cur = opd_cur_p ? rex::memory::load_and_swap<uint32_t>(opd_cur_p) : 0u;
-  const uint32_t opd_skl = opd_skl_p ? rex::memory::load_and_swap<uint32_t>(opd_skl_p) : 0u;
-  const bool in_skl = (opd_cur != 0u && opd_skl != 0u && opd_cur == opd_skl);
+  const bool in_skl = harmony::guest::LooksLikeSkeleton(game_player);
   harmony::cards::OnLocalPlayerTick(ctx, base, game_player, dt, in_skl);
   harmony::card_aura::OnLocalPlayerTick(game_player);
   if (ReadLocalPos(game_player, &pos_x, &pos_y)) {  // read again: the card step above may have moved things
@@ -3776,8 +3773,8 @@ int LoadedPlayersForSell(bool log) {
     const auto* p = a ? mem->TranslateVirtual<const uint8_t*>(a) : nullptr;
     return p ? rex::memory::load_and_swap<uint32_t>(p) : 0u;
   };
-  const uint32_t mgr = rd(0x8291D968u);
-  const uint32_t tblh = rd(0x8291D9F0u);
+  const uint32_t mgr = rd(harmony::guest::kPlayerListPtr);
+  const uint32_t tblh = rd(harmony::guest::kObjectsPtr);
   const uint32_t tbl = tblh ? rd(tblh + 172u) : 0u;
   std::string s;
   if (mgr) {

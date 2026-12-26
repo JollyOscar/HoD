@@ -33,6 +33,7 @@
 #include "card_sound.h"
 #include "cards_core.h"
 #include "extras_packet.h"
+#include "guest_mem.h"
 #include "mod_extras.h"
 #include "mod_tiers.h"
 #include "netplay/online.h"
@@ -70,35 +71,12 @@ using Clock = std::chrono::steady_clock;
 
 // ---- Guest memory ----------------------------------------------------------------
 
-uint8_t* At(uint32_t address) {
-  auto* mem = REX_KERNEL_MEMORY();
-  return mem && address ? mem->TranslateVirtual<uint8_t*>(address) : nullptr;
-}
-uint32_t U32(uint32_t address) {
-  const uint8_t* p = At(address);
-  return p ? rex::memory::load_and_swap<uint32_t>(p) : 0u;
-}
-void SetU32(uint32_t address, uint32_t v) {
-  if (uint8_t* p = At(address)) rex::memory::store_and_swap<uint32_t>(p, v);
-}
-float AsFloat(uint32_t bits) {
-  float v;
-  std::memcpy(&v, &bits, sizeof(v));
-  return v;
-}
-uint32_t AsBits(float v) {
-  uint32_t bits;
-  std::memcpy(&bits, &v, sizeof(bits));
-  return bits;
-}
-float F32(uint32_t address) { return AsFloat(U32(address)); }
-bool IsGuestPtr(uint32_t p) { return p >= 0x10000u && p < 0xF0000000u; }
+using namespace harmony::guest;  // At, U32, F32, SetU32, AsFloat, AsBits, IsGuestPtr, PlayerInSlot
 
 constexpr uint32_t kEnemyX = 88, kEnemyY = 92, kEnemyRecord = 192, kEnemyCounted = 62369;
 constexpr uint32_t kPlayerX = 2260, kPlayerY = 2264, kPlayerDll = 2340, kGetHpVtable = 660;
 constexpr uint32_t kPlayerIsLocal = 2352, kPlayerBox = 2432, kPlayerBubble = 2972;  // box: 4 floats from kPlayerX/Y
 constexpr uint32_t kPlayerControl = 2380;  // 0 = playing, 1 = in one of the menus of the stage, 3 = event
-constexpr uint32_t kPlayerListPtr = 0x8291D968u, kObjectsPtr = 0x8291D9F0u;
 constexpr uint32_t kCameraPtr = 0x8291D9B8u, kViewW = 0x8291CFB8u, kViewH = 0x8291CFACu;
 constexpr uint32_t kMapPtr = 0x8291D918u;
 
@@ -374,28 +352,17 @@ struct CardPickupPacket {
 };
 #pragma pack(pop)
 static_assert(sizeof(CardPickupPacket) == 28, "extras packets are on the wire: their size must not change");
-constexpr uint32_t kSlots = 6;
-
-// The player object in a place of the game's player list, or 0 (sub_8245CD58).
-uint32_t PlayerInSlot(uint32_t slot) {
-  const uint32_t list = U32(kPlayerListPtr), objects = U32(kObjectsPtr);
-  const uint32_t handles = list ? U32(list + 20u) : 0u, table = objects ? U32(objects + 172u) : 0u;
-  const uint32_t handle = handles && slot < kSlots ? U32(handles + 4u * slot) : 0u;
-  if (!handle || !table) return 0;
-  const uint32_t entry = table + ((handle << 4) & 0xFFFF0u);
-  return U32(entry) == handle ? U32(entry + 4u) : 0u;
-}
+constexpr uint32_t kSlots = kPlayerSlots;
 
 // There is a party, and everybody in it but the local player is a skeleton.
 bool AmongSkeletons() {
-  const auto skeleton = [](uint32_t p) { return U32(p + 44u) != 0u && U32(p + 44u) == U32(p + 52u); };  // looks like one
   int others = 0;
   bool here = false;
   for (uint32_t i = 0; i < kSlots; ++i) {
     const uint32_t p = PlayerInSlot(i);
     if (!IsGuestPtr(p)) continue;
     const bool local = U32(p + kPlayerIsLocal) == 1u;
-    if (skeleton(p) == local) return false;
+    if (LooksLikeSkeleton(p) == local) return false;
     here = here || local;
     others += local ? 0 : 1;
   }
