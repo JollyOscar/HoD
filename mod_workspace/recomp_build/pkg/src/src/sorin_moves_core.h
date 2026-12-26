@@ -447,6 +447,19 @@ struct Pressed {
   void Step(float dt) { left = std::max(0.0f, left - dt); }
 };
 
+// A hit on him (TakeDamage). The game can still turn it away inside that call: while he blinks after a
+// hit, or for a teammate's swing, which hurts nobody. Only a hit that took HP stops his draw and costs a
+// focus pip. hp < 0 = it could not be read: counted as a hit, as before.
+inline bool HitLanded(double damage, float hp_before, float hp_after) {
+  if (!(damage > 0.0)) return false;
+  if (hp_before < 0.0f || hp_after < 0.0f) return true;
+  return hp_after < hp_before;
+}
+// The game's hurt states stop his draw only after a hit that landed (HitLanded) this long ago or less:
+// a flinch that took no HP leaves the draw charging.
+inline constexpr float kHurtAfterHit = 1.0f;
+inline bool HurtStopsDraw(bool hurt, float since_hit) { return hurt && since_hit <= kHurtAfterHit; }
+
 struct Focus {
   int pips = 0;
   float idle = 0.0f;
@@ -636,18 +649,20 @@ inline bool GivesWay(const Pose& p, Stance from, int game_anim, bool swing) {
 }
 
 // World to window: the camera shows view_w x view_h units / zoom from (cam_x, cam_y), and the
-// picture sits letterboxed in the middle of the window.
+// picture sits letterboxed in the middle of the window. win_x / win_y / win_w / win_h: the area the
+// view is fitted into, the whole window or, at another aspect ratio, the game's picture in it
+// (src/widescreen_core.h).
 struct View {
   float cam_x = 0, cam_y = 0, zoom = 1, view_w = 1920, view_h = 1080;
-  float win_w = 1920, win_h = 1080;
+  float win_x = 0, win_y = 0, win_w = 1920, win_h = 1080;
   bool Valid() const {
     return std::isfinite(cam_x) && std::isfinite(cam_y) && zoom > 0.01f && zoom < 100.0f &&
            view_w > 0 && view_h > 0 && win_w > 0 && win_h > 0;
   }
   float Fit() const { return std::min(win_w / view_w, win_h / view_h); }
   float Scale() const { return zoom * Fit(); }  // window pixels per world unit
-  float X(float wx) const { return (win_w - view_w * Fit()) * 0.5f + (wx - cam_x) * Scale(); }
-  float Y(float wy) const { return (win_h - view_h * Fit()) * 0.5f + (wy - cam_y) * Scale(); }
+  float X(float wx) const { return win_x + (win_w - view_w * Fit()) * 0.5f + (wx - cam_x) * Scale(); }
+  float Y(float wy) const { return win_y + (win_h - view_h * Fit()) * 0.5f + (wy - cam_y) * Scale(); }
 };
 
 }  // namespace harmony::sorin
