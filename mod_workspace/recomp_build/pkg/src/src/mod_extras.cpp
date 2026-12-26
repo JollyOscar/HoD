@@ -79,6 +79,7 @@
 #include "sorin_crush.h"
 #include "sorin_gear_core.h"
 #include "sorin_moves.h"
+#include "sorin_skills_core.h"
 #include "sorin_slot.h"
 #include "card_aura.h"
 #include "sorin_movelist.h"
@@ -7216,6 +7217,9 @@ std::vector<SavedLoadout> SavedLoadouts(int char_id) {
 const char* CharacterName(int char_id) { return kCharNames[char_id >= 1 && char_id <= kCharCount ? char_id : 0]; }
 
 std::string ItemName(uint32_t global_item_id) {
+  if (const auto skill = sorin_skills::SkillOfGid(global_item_id); skill != sorin_skills::kNone) {
+    return sorin_skills::kInfo[skill].name;  // the level-up pop-up
+  }
   std::lock_guard lock(E().mutex);
   return LookupItemNameByGidLocked(E(), global_item_id, nullptr);
 }

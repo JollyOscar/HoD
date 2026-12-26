@@ -89,7 +89,7 @@ int main() {
   CHECK(Has(dash->what, Px(t.dash_speed * t.dash_time)) && Has(dash->what, Secs(t.dash_delay)) &&
         Has(dash->what, "3 cuts") && Has(dash->what, Times(t.dash_power)) && Has(dash->what, "can't be hurt"));
 
-  CHECK(blades->input == "Up + Y" && blades->cost == "22 MP");
+  CHECK(blades->input == "Up + Y or RB" && blades->cost == "22 MP");
   CHECK(Has(blades->what, "4 blades") && Has(blades->what, Secs(t.blade_time)) && Has(blades->what, Times(t.blade_power)) &&
         Has(blades->what, Secs(t.blade_rehit)) && Has(blades->what, Times(t.blade_shot_power)));
 
@@ -99,7 +99,7 @@ int main() {
   CHECK(Has(dive->what, Secs(t.dive_early)) && Has(taunt->what, Secs(kTauntWait)));
 
   const auto input = InputNotes();
-  CHECK(input.size() == 3u && Has(input[0], Secs(t.input_buffer)));
+  CHECK(input.size() == 4u && Has(input[0], "up to level 15") && Has(input[1], Secs(t.input_buffer)));
   const auto focus = FocusNotes();
   CHECK(focus.size() == 4u && Has(focus[0], "Up to 5 pips") && Has(focus[1], Secs(t.focus_hold)) &&
         Has(focus[2], Pct(t.focus_power)) && Has(focus[2], Pct(t.focus_perfect)) && Has(focus[3], "3 pips"));

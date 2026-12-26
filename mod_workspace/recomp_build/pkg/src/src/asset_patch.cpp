@@ -13,6 +13,7 @@
 #include "card_icon_art.h"
 #include "dlc.h"
 #include "icon_sheet_core.h"
+#include "sorin_skills_core.h"
 #include "sorin_text.h"
 #include "yamato_look_core.h"
 
@@ -32,6 +33,12 @@ icon_sheet::Patcher& Icons() {  // every icon of the mod on that sheet
   return patcher;
 }
 
+icon_sheet::Patcher& SubIcons() {  // the same for the subweapon sheet
+  using namespace sorin_skills;
+  static icon_sheet::Patcher patcher({SheetIcon(kDash), SheetIcon(kAwaken), SheetIcon(kDistant), SheetIcon(kBlades), SheetIcon(kCounter)});
+  return patcher;
+}
+
 // Lower case, forward slashes
 std::string Normal(const std::string& path) {
   std::string out = path;
@@ -46,11 +53,10 @@ File FileOf(Sprite s) { return static_cast<File>(static_cast<int>(File::kSomaOpd
 static_assert(static_cast<int>(File::kAlucardCol) - static_cast<int>(File::kSomaOpd) ==
               static_cast<int>(Sprite::kAlucardCol) - static_cast<int>(Sprite::kSomaOpd));
 
-void OnIconSheet(uint64_t offset, uint8_t* buf, uint32_t size) {
+void OnIconSheet(icon_sheet::Patcher& icons, uint32_t file_size, uint64_t offset, uint8_t* buf, uint32_t size) {
   std::lock_guard lock(g_mutex);
-  auto& icons = Icons();
   icons.OnRead(offset, buf, size);
-  if (offset + size < icon_sheet::kFileSize) return;
+  if (offset + size < file_size) return;
   size_t drawn = 0;
   for (const auto& icon : icons.icons()) drawn += icons.Drawn(icon.cell) ? 1u : 0u;
   if (drawn == icons.icons().size()) {
@@ -84,6 +90,7 @@ bool RecolourSprite(File file, uint8_t* buf, uint32_t size) {
 File Identify(const std::string& guest_path) {
   const std::string path = Normal(guest_path);
   if (path.ends_with("/gimmick/icon/icon00_weapon.dds")) return File::kIconSheet;
+  if (path.ends_with("/gimmick/icon/icon00_sub.dds")) return File::kSubIconSheet;
   if (path.ends_with("/opd/common/c_com00.col")) return File::kSharedPalette;
   if (path.ends_with("/player/player_default.def")) return File::kCharacters;
   if (const auto* sprite = yamato_look::FindSprite(path)) return FileOf(sprite->kind);
@@ -99,7 +106,8 @@ std::string Redirect(const std::string& guest_path) {
 
 void OnRead(File file, uint64_t offset, uint8_t* buf, uint32_t size) {
   if (!buf || size == 0u || file == File::kNone) return;
-  if (file == File::kIconSheet) return OnIconSheet(offset, buf, size);
+  if (file == File::kIconSheet) return OnIconSheet(Icons(), icon_sheet::kFileSize, offset, buf, size);
+  if (file == File::kSubIconSheet) return OnIconSheet(SubIcons(), sorin_skills::kSubSheetFile, offset, buf, size);
   if (file == File::kCharacters) {
     if (offset == 0u && !HasFumaDlc() && sorin::GiveSpareSword(buf, size)) {
       REXLOG_INFO("[sorin] no Fuma DLC: he starts with a sword of the base game");

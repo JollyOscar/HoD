@@ -39,6 +39,7 @@
 #include "sorin_counter.h"
 #include "sorin_moves_core.h"
 #include "sorin_moves_fx.h"
+#include "sorin_skills.h"
 #include "stage_flow.h"
 #include "testbot.h"
 #include "sorin_sound.h"
@@ -91,8 +92,8 @@ constexpr uint32_t kPlayerAttackFlags = 0x80000001u;
 // Buttons as the game numbers them, and where the save keeps the remapping (sub_824495E8)
 constexpr uint32_t kRemapOff = 4120u;
 constexpr uint32_t kPhysical[9] = {13, 14, 15, 16, 7, 8, 9, 10, 6};
-constexpr uint32_t kActAttack = 0u, kActSub = 1u, kActSkill = 3u;
-constexpr uint32_t kDefaultAttack = 15u, kDefaultSub = 16u, kDefaultSkill = 14u;
+constexpr uint32_t kActAttack = 0u, kActSub = 1u, kActRb = 2u, kActSkill = 3u;
+constexpr uint32_t kDefaultAttack = 15u, kDefaultSub = 16u, kDefaultRb = 8u, kDefaultSkill = 14u;
 constexpr uint32_t kDpadUp = 1u, kDpadDown = 2u, kDpadLeft = 3u, kDpadRight = 4u;
 // Bits of the game's list of recent inputs
 constexpr uint32_t kInLeft = 1u, kInRight = 2u, kInUp = 4u, kInDown = 8u, kInAttack = 0x20u;
@@ -124,6 +125,7 @@ struct Hit {
   int damage = 1;
   uint32_t attack_id = 0;
   int cut = 0;           // 1..3: which cut of a perfect draw, for CutSound()
+  sorin_skills::Skill skill = sorin_skills::kNone;  // what levels up from it, and whose level makes it stronger
   float vx = 0, vy = 0;  // blades in flight
 };
 
@@ -177,6 +179,7 @@ struct Local {
   float since_hit = 99.0f;   // seconds since a hit that took HP
   std::vector<Hit> hits;
   bool attack_pressed = false, attack_held = false, sub_pressed = false, skill_pressed = false;
+  bool rb_pressed = false;
   bool up = false, down = false;
   int chain = 0;  // which cut of the combination comes next
   float chain_left = 0;
@@ -195,7 +198,12 @@ struct Local {
   bool state_was_live = false;
   int dir = 1, sword = 0;
   uint32_t weapon = 0;
-  std::vector<std::pair<Rect, bool>> live;      // the boxes of this frame, true = a strong cut
+  struct Live {
+    Rect box;
+    bool strong = false;
+    sorin_skills::Skill skill = sorin_skills::kNone;
+  };
+  std::vector<Live> live;  // the boxes of this frame
   struct {  // the cut of a perfect draw that is out now or was the last one
     uint32_t attack_id = 0;
     int cut = 0, frames = 0;
@@ -290,8 +298,8 @@ uint32_t g_scratch = 0;  // guest memory for the hit shape
 uint32_t g_inputs = 0;   // the same for MotionWith()
 
 struct InputRead {
-  uint32_t attack = kDefaultAttack, sub = kDefaultSub, skill = kDefaultSkill;
-  bool attack_pressed = false, attack_held = false, sub_pressed = false, skill_pressed = false;
+  uint32_t attack = kDefaultAttack, sub = kDefaultSub, rb = kDefaultRb, skill = kDefaultSkill;
+  bool attack_pressed = false, attack_held = false, sub_pressed = false, skill_pressed = false, rb_pressed = false;
   bool up = false, down = false, swing = false, hide_attack = false;
 };
 thread_local InputRead* t_read = nullptr;
@@ -674,8 +682,12 @@ bool FindTarget(float cx, float cy, int dir, bool both_sides, float* tx, float* 
   return best >= 0.0f;
 }
 
+// The level of a skill makes its hits stronger.
+float SkillPower(sorin_skills::Skill s) { return s == sorin_skills::kNone ? 1.0f : sorin_skills::Power(sorin_skills::Level(s)); }
+
 // One hit per beat in the same box, each its own attack; the biggest one lands heavy.
 void AddBeats(Hit h, float delay, float atk, float power, const SwordTraits& traits, std::span<const Beat> beats) {
+  power *= SkillPower(h.skill);
   for (const Beat& b : beats) {
     if (h.cut) ++h.cut;
     h.delay = delay + b.at;
@@ -702,6 +714,7 @@ void FireBlades(PPCContext& ctx, uint8_t* base, float cx, float cy, int dir, flo
     BladePos(cx, cy, L.blade_age, i, &bx, &by);
     const float d = std::max(std::hypot(tx - bx, ty - by), 1.0f);
     Hit h;
+    h.skill = sorin_skills::kBlades;
     h.box = CentredRect(bx, by, kTune.blade_size, kTune.blade_size);
     h.delay = kTune.blade_shot_gap * static_cast<float>(i);
     h.left = kTune.blade_shot_time;
@@ -953,7 +966,7 @@ bool OnButtonPressed(PPCContext& ctx, uint8_t* base) {
   InputRead* r = t_read;
   if (!r) return false;
   const uint32_t button = ctx.r3.u32;
-  if (button != r->attack && button != r->sub && button != r->skill) return false;
+  if (button != r->attack && button != r->sub && button != r->skill && button != r->rb) return false;
   __imp__sub_82445228(ctx, base);
   const bool on = (ctx.r3.u32 & 0xFFu) != 0u;
   if (button == r->attack) {
@@ -961,7 +974,7 @@ bool OnButtonPressed(PPCContext& ctx, uint8_t* base) {
     if (r->hide_attack) ctx.r3.u64 = 0u;
     if (r->swing) ctx.r3.u64 = 1u;
   } else {
-    (button == r->sub ? r->sub_pressed : r->skill_pressed) |= on;
+    (button == r->sub ? r->sub_pressed : button == r->skill ? r->skill_pressed : r->rb_pressed) |= on;
     ctx.r3.u64 = 0u;
   }
   return true;
@@ -1071,6 +1084,7 @@ void AfterPlayerStep(PPCContext& ctx, uint8_t* base, uint32_t player, uint32_t d
   L.x = cx;
   L.y = cy;
   L.dt = dt;
+  if (U32(player + kIdOff) == kSorinId) sorin_skills::AddXp(ctx, base, U32(player + kHandleOff));  // not a test's stand-in
   // His dive kick hit: he flips off it. Not while he sheathes: the glint at the sheath must stay readable.
   if (StepPose(player, dll, dt) && !L.draw.charging && HasOwnAnims(player)) {
     PlayPose(player, kDiveBounce);
@@ -1164,9 +1178,10 @@ void AfterPlayerStep(PPCContext& ctx, uint8_t* base, uint32_t player, uint32_t d
     }
     h.strong = perfect;
     h.cut = perfect ? 1 : 0;
+    if (countered) h.skill = sorin_skills::kCounter;
     const float perfect_power =
         kTune.draw_perfect_power * L.focus.PerfectPower() * (countered ? harmony::sorin::counter::kTune.power : 1.0f);
-    h.damage = MoveDamage(w.atk, perfect ? perfect_power * kPerfectBeats[0].share : kTune.draw_power,
+    h.damage = MoveDamage(w.atk, perfect ? perfect_power * SkillPower(h.skill) * kPerfectBeats[0].share : kTune.draw_power,
                           w.traits, L.focus);
     h.attack_id = NewAttackId();
     L.hits.push_back(h);
@@ -1181,6 +1196,7 @@ void AfterPlayerStep(PPCContext& ctx, uint8_t* base, uint32_t player, uint32_t d
       Hit e;
       e.box = EchoRect(cx, h.y, dir, reach);
       e.cut = 1;  // AddBeats counts on from the draw itself
+      e.skill = h.skill;
       AddBeats(e, 0.0f, w.atk, perfect_power, w.traits, std::span(kPerfectBeats).subspan(1));
       if (!countered || harmony::sorin::counter::kTune.focus) L.focus.OnPerfect();
       if (w.traits.perfect_mp > 0.0f && !L.focus.awake && (!countered || harmony::sorin::counter::kTune.mp_back)) {
@@ -1197,8 +1213,8 @@ void AfterPlayerStep(PPCContext& ctx, uint8_t* base, uint32_t player, uint32_t d
     if (perfect) L.landed = false;
   }
 
-  // Y: distant cut, Up + Y: blades
-  if (L.sub_pressed) L.sub.Press(L.up);
+  // Y: distant cut, Up + Y or RB: blades. Where the skill page shows them: kSlotSkill in sorin_skills_core.h.
+  if (L.sub_pressed || L.rb_pressed) L.sub.Press(L.rb_pressed || L.up);
   if (L.skill_pressed) L.skill.Press(L.up);
   if (L.sub.Waits() && can_act) {
     if (L.sub.up) {
@@ -1227,6 +1243,7 @@ void AfterPlayerStep(PPCContext& ctx, uint8_t* base, uint32_t player, uint32_t d
         }
       }
       Hit h;
+      h.skill = sorin_skills::kDistant;
       h.box = CentredRect(tx, ty, kTune.far_width, kTune.far_height);
       AddBeats(h, kTune.far_delay, w.atk, kTune.far_power, {}, kFarBeats);
       L.far_wait = kTune.far_cooldown;
@@ -1275,8 +1292,8 @@ void AfterPlayerStep(PPCContext& ctx, uint8_t* base, uint32_t player, uint32_t d
   L.sub.Step(dt);
   L.skill.Step(dt);
   const bool still = grounded && !crouching && can_act && rests && !L.draw.charging && !L.attack_held;
-  L.up_time = L.up && still && !L.attack_pressed && !L.sub_pressed && !L.skill_pressed ? L.up_time + dt : 0.0f;
-  L.attack_pressed = L.sub_pressed = L.skill_pressed = false;
+  L.up_time = L.up && still && !L.attack_pressed && !L.sub_pressed && !L.skill_pressed && !L.rb_pressed ? L.up_time + dt : 0.0f;
+  L.attack_pressed = L.sub_pressed = L.skill_pressed = L.rb_pressed = false;
 
   if (L.dash_left > 0.0f && (!hit_stop || dives)) {
     const uint32_t phys = U32(dll + kPhysicsOff);
@@ -1294,6 +1311,7 @@ void AfterPlayerStep(PPCContext& ctx, uint8_t* base, uint32_t player, uint32_t d
     if (L.dash_left <= 0.0f) {
       const float to = cx + L.dash_dir * kTune.dash_speed * step;
       Hit h;
+      h.skill = sorin_skills::kDash;
       h.box = {std::min(L.dash_from, to) - kTune.dash_past, cy - kTune.dash_height * 0.5f,
                std::max(L.dash_from, to) + kTune.dash_past, cy + kTune.dash_height * 0.5f};
       AddBeats(h, kTune.dash_delay, w.atk, kTune.dash_power, {}, kDashBeats);
@@ -1333,7 +1351,7 @@ void AfterPlayerStep(PPCContext& ctx, uint8_t* base, uint32_t player, uint32_t d
     if (L.blade_age >= kTune.blade_time) FireBlades(ctx, base, cx, cy, dir, w.atk, false);
   }
   if (L.focus.awake) {
-    L.mp_debt += kTune.awake_mp_per_s * dt;
+    L.mp_debt += kTune.awake_mp_per_s * sorin_skills::Drain(sorin_skills::Level(sorin_skills::kAwaken)) * dt;
     if (L.mp_debt >= 1.0f) {
       const float whole = std::floor(L.mp_debt);
       L.mp_debt -= whole;
@@ -1427,7 +1445,7 @@ void AfterHitboxes(PPCContext& ctx, uint8_t* base, uint32_t player) {
   const Weapon w = ReadWeapon(ctx, base, player);
   const auto add = [&](const Hit& h, const Rect& box) {
     AddBox(ctx, base, player, h, box, w.flags);
-    L.live.push_back({box, h.strong});
+    L.live.push_back({box, h.strong, h.skill});
     if (h.cut) {
       L.perfect.push_back(box);
       // The end of one cut may share a frame with the start of the next: only ever go on to a newer one.
@@ -1484,8 +1502,9 @@ void AfterHitboxes(PPCContext& ctx, uint8_t* base, uint32_t player) {
       float bx, by;
       BladePos(cx, cy, L.blade_age, i, &bx, &by);
       Hit h;
+      h.skill = sorin_skills::kBlades;
       h.rehit = kTune.blade_rehit;
-      h.damage = MoveDamage(w.atk, kTune.blade_power, {}, L.focus);
+      h.damage = MoveDamage(w.atk, kTune.blade_power * SkillPower(h.skill), {}, L.focus);
       h.attack_id = L.blade_id + static_cast<uint32_t>(i);
       add(h, CentredRect(bx, by, kTune.blade_size, kTune.blade_size));
     }
@@ -1493,7 +1512,7 @@ void AfterHitboxes(PPCContext& ctx, uint8_t* base, uint32_t player) {
   std::lock_guard lock(S().mutex);
   S().n_boxes += static_cast<int>(L.live.size());
   S().boxes.clear();
-  for (const auto& b : L.live) S().boxes.push_back(b.first);
+  for (const auto& b : L.live) S().boxes.push_back(b.box);
 }
 
 // Sparks where his sword meets the enemy: the point of the cut nearest to the enemy's middle.
@@ -1533,13 +1552,17 @@ void OnLocalHit(uint32_t enemy, float damage) {
   Rect best = AheadRect(L.x, L.y, L.dir, 55.0f, 40.0f);  // a normal swing: the game has its box
   bool strong = false;
   float nearest = -1.0f;
-  for (const auto& [box, heavy] : L.live) {
+  sorin_skills::Skill used = sorin_skills::kNone;
+  for (const auto& [box, heavy, skill] : L.live) {
     const float d = std::hypot(ex - std::clamp(ex, box.x0, box.x1), ey - std::clamp(ey, box.y0, box.y1));
     if (nearest >= 0.0f && d >= nearest) continue;
     nearest = d;
     best = box;
     strong = heavy;
+    used = d < 150.0f ? skill : sorin_skills::kNone;  // farther: a swing hit, and a skill is out somewhere else
   }
+  sorin_skills::CountHit(used);
+  if (L.focus.awake) sorin_skills::CountHit(sorin_skills::kAwaken);  // it levels with everything he lands in it
   const float x = std::clamp(ex, best.x0, best.x1), y = std::clamp(ey, best.y0, best.y1);
   if (std::hypot(x - ex, y - ey) > 400.0f) return;
   FxItem f{Fx::kHit, x, y, strong ? 1.6f : 1.0f, 0.0f, L.dir};
@@ -1891,6 +1914,7 @@ REX_HOOK_RAW(sub_824495E8) {
     };
     read.attack = physical(kActAttack, kDefaultAttack);
     read.sub = physical(kActSub, kDefaultSub);
+    read.rb = physical(kActRb, kDefaultRb);
     read.skill = physical(kActSkill, kDefaultSkill);
   }
   if (L.player == player) {
@@ -1932,6 +1956,7 @@ REX_HOOK_RAW(sub_824495E8) {
   L.attack_pressed |= read.attack_pressed;
   L.sub_pressed |= read.sub_pressed;
   L.skill_pressed |= read.skill_pressed;
+  L.rb_pressed |= read.rb_pressed;
   L.attack_held = read.attack_held;
   L.up = read.up;
   L.down = read.down;
@@ -1948,7 +1973,7 @@ REX_HOOK_RAW(sub_824451B0) {
     r->attack_held |= (ctx.r3.u32 & 0xFFu) != 0u;
     if (r->hide_attack) ctx.r3.u64 = 0u;
     if (r->swing) ctx.r3.u64 = 1u;
-  } else if (button == r->sub || button == r->skill) {
+  } else if (button == r->sub || button == r->skill || button == r->rb) {
     ctx.r3.u64 = 0u;
   }
 }

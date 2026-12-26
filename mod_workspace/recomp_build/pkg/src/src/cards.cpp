@@ -37,6 +37,7 @@
 #include "netplay/online.h"
 #include "netplay/sessions.h"
 #include "notice.h"
+#include "sorin_skills_core.h"
 #include "stage_flow.h"
 #include "yamato_look_core.h"
 
@@ -747,6 +748,10 @@ REX_HOOK_RAW(sub_82285218) {
 REX_HOOK_RAW(sub_823C9448) {
   if (cards::t_icon_cell != 0) {
     ctx.r3.u64 = cards::t_icon_cell;
+    return;
+  }
+  if (const auto skill = harmony::sorin_skills::SkillOfGid(ctx.r3.u32); skill != harmony::sorin_skills::kNone) {
+    ctx.r3.u64 = harmony::sorin_skills::CellOf(skill);
     return;
   }
   __imp__sub_823C9448(ctx, base);

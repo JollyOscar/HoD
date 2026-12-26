@@ -1,4 +1,4 @@
-// Levels 10 to 15 for everybody's skills but Sorin's (who has them and numbers: skill_levels_core.h).
+// Levels 10 to 15 for everybody's skills (who has them and numbers: skill_levels_core.h).
 //
 // The game's level lookup (sub_823CA6D8) keeps answering 9 at most, and its other counts stop at nine copies. So everything
 // that counts levels stays as it was, the attack of weapons that grow with skills above all (sub_8245D178, mastery_growth.cpp).

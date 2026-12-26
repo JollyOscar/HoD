@@ -20,7 +20,8 @@ int main() {
   };
   CHECK(count(0) == 0 && count(1) == 72 && count(2) == 3 && count(6) == 7 && count(7) == 25 && count(8) == 3 && count(9) == 4 && count(11) == 3);
   for (uint32_t c : {3u, 4u, 5u, 10u}) CHECK(count(c) == 17 && HasGid(c, 1551) && HasGid(c, 1567) && !HasGid(c, 1568));
-  for (uint32_t c = 12; c <= 16; ++c) CHECK(count(c) == 0);  // Sorin
+  CHECK(count(12) == 5);  // Sorin: sorin_skills_core_test.cpp
+  for (uint32_t c = 13; c <= 16; ++c) CHECK(count(c) == 0);
   CHECK(!Has(7, kSpell, 2) && !Has(2, kDarkMagic, 4) && !Has(2, kDarkMagic, 0) && !Has(6, kGlyph, 4) && !Has(9, kBeast, 3) && !Has(1, kSoul, 47));
   CHECK(ItemOf(1550).category == 0 && ItemOf(2221).category == 0 && ItemOf(1861).category == kSpell && ItemOf(1860).category == kDarkMagic);
   for (uint32_t gid = 1551; gid < 2221; ++gid) CHECK(GidOf(ItemOf(gid)) == gid);

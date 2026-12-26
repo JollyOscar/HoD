@@ -15,6 +15,20 @@ Read in the recompiled TU2 2.04 code between 2026-12-20 and 2026-12-23. **Nothin
 - **Weapon growth** (`sub_8245D320` -> `sub_8245D178`): attack = atk1 + (atk2 - atk1) * sum of levels / (9 * number of listed skills). The list is at the
   end of each character's `player_*.def`. Only weapon attack grows. The mod's additions are in `mastery_growth_core.h`.
 
+## Equipment and skill pages
+
+Read in the code, not seen in the game. All of them take the character from SaveManager + 4033 (u8, from 1) and an equipped item from
+`savedata + (character * 15 + slot - 5) * 4`. Slots 8..11 are B, Up + B, Forward + B, Down + B; 12 is RB.
+
+- **Offensive / other gear page:** `sub_823E60C8` writes the names, `sub_823E6340` the selected item's details, `sub_823E5950` draws (icon).
+- **Skill page:** `sub_823F3E70` names, `sub_823F4090` details, `sub_823F36F8` draws and calls `sub_823F48E8` for the level bars.
+- **Shop:** `sub_823ED0A0` lists what the character wears.
+- None of them checks who can use an item (`sub_823C98B0`) or how many are owned.
+- **What a page asks about an item:** `sub_823C8D50` name text id, `sub_823C90C0` description text id, `sub_823C9448` icon cell, `sub_823E4AB0` numbers
+  (for skills the level from `sub_823CA6D8` and the MP from `sub_823CA298`), `sub_823E5050` how far the bar is filled.
+- **Text ids** are package << 26 | category << 16 | index. An id of a package that isn't there gives no text and no crash.
+- Icons of categories 5..12 are cells of `gimmick/icon/icon00_sub.dds` (256x128, 16 a row); cells 37..127 are empty.
+
 ## Owned items stop at 9
 
 - `sub_823C9800(gid)` returns the most you can own: 0, 1 or a hardcoded 9, by item category.

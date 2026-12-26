@@ -5816,6 +5816,60 @@ def mastery_growth_steps(i: int, role: str, args: argparse.Namespace) -> list[di
     return steps + [{"do": "state"}]
 
 
+# Sorin's leveling skills: name in the log and what uses it (the counter: crouch + B, then into the boss's touch).
+SORIN_SKILLS = [("Dash Cut", [{"do": "press", "button": "B", "ms": 200}]),
+                ("Distant Cut", [{"do": "press", "button": "Y", "ms": 200}]),
+                ("Orbiting Blades", [{"do": "press", "button": "RB", "ms": 200}]),
+                ("Counter Draw", [{"do": "enemy_hold", "on": False}, {"do": "hold", "button": "Down"}, {"do": "wait", "ms": 400, "game": True},
+                                  {"do": "press", "button": "B", "ms": 100, "gap_ms": 100, "game": True},
+                                  {"do": "warp_enemy", "dx": -20, "dy": -8, **CH1_ROOM}, {"do": "wait", "ms": 1000, "game": True},
+                                  {"do": "release", "button": "Down"}])]
+SORIN_SKILL_ID = 40  # the first of five, in his row of the save's experience
+
+
+def sorin_skills_steps(i: int, role: str, args: argparse.Namespace) -> list[dict]:
+    """Sorin uses each skill on the Ch1 boss with its level at 1, then at 15, then lands swings while awakened."""
+    def level(n: int) -> list[dict]:
+        if n == 1:
+            return [{"do": "set_mastery", "char": 12, "category": 10, "first": SORIN_SKILL_ID, "count": 5, "level": 1}]
+        return [{"do": "skill_level", "char": 12, "category": 10, "id": SORIN_SKILL_ID + k, "level": n, "less": 0} for k in range(5)]
+    steps = BOOT + [{"do": "set_char", "char": 12}, {"do": "unlock_levels", "tier": 2}] + level(1)
+    steps += [{"do": "press_until", "button": "A", "state": "solo_prep", "every_ms": 2500, "timeout_ms": 60000},
+              {"do": "wait", "ms": 2500}, {"do": "launch", "chapter": 1, "hard": False},
+              {"do": "wait_for", "state": "chapter", "n": 1, "timeout_ms": 120000},
+              {"do": "wait_for", "state": "player", "timeout_ms": 60000}, {"do": "wait", "ms": 5000},
+              {"do": "track_enemy", "name": BOSS_CODE[1]}, {"do": "warp_boss", "chapter": 1}, {"do": "wait", "ms": 5000},
+              {"do": "fight_boss", "timeout_ms": 60000}, {"do": "wait", "ms": 1500}]
+    ready = [{"do": "boss_hp_set", "frac": 1.0}, {"do": "hp", "delta": 999}, {"do": "enemy_hold"},
+             {"do": "warp_enemy", "dx": -110, "dy": -20, **CH1_ROOM}, {"do": "wait", "ms": 300}]
+    for n in (1, 15):
+        for name, use in SORIN_SKILLS:
+            steps += level(n) + ready + [{"do": "log", "text": f"skill {name} at {n}"}] + use + [{"do": "wait", "ms": 6000}]
+    steps += level(1) + ready + [{"do": "log", "text": "skill Awakened Form at 1"}, {"do": "sorin", "focus": 5},
+                                 {"do": "wait", "ms": 200}, {"do": "press", "button": "Up+B", "ms": 200},
+                                 {"do": "wait", "ms": 2500}, {"do": "warp_enemy", "dx": -70, "dy": -20, **CH1_ROOM},
+                                 {"do": "press", "button": "X", "ms": 80, "gap_ms": 700, "count": 5}]
+    return steps + [{"do": "wait", "ms": 2000}, {"do": "log", "text": "skill end"}, {"do": "state"}]
+
+
+def sorin_skills_check(logs: dict[str, str], args: argparse.Namespace) -> list[tuple[bool, str]]:
+    parts = re.split(r"skill ([A-Z][A-Za-z ]+) at (\d+)|skill end", logs.get("bot1", ""))
+    seen = {(parts[k], int(parts[k + 1])): parts[k + 2] for k in range(1, len(parts) - 2, 3) if parts[k]}
+    names = [s[0] for s in SORIN_SKILLS]
+    out = []
+    for name in names + ["Awakened Form"]:
+        text = seen.get((name, 1), "")
+        xp = [int(x) for x in re.findall(rf"sorin skill {name} hits \d+ xp (\d+)", text)]
+        out.append((bool(xp) and xp == sorted(xp) and xp[-1] > 0, f"{name}: its hits give it XP: {xp}"))
+        if name == "Awakened Form":
+            continue
+        wrong = [o for o in names if o != name and f"sorin skill {o} hits" in text]
+        out.append((not wrong, f"{name}: no other skill gains from it {wrong}"))
+        low, high = (max([float(x) for x in re.findall(r"sorin landed (\d+)", seen.get((name, n), ""))], default=0.0) for n in (1, 15))
+        out.append((0 < low < high, f"{name}: its hardest hit at level 1 and 15: {low:.0f}, {high:.0f}"))
+    return out
+
+
 LEVEL_SHOT = 13  # R. Boomerang
 # (label, unlocked tier, level, experience short of it, level its shots should have)
 LEVEL_CASTS = [("9", 2, 9, 0, 9), ("12", 2, 12, 0, 12), ("15", 2, 15, 0, 15), ("15 locked", 1, 15, 0, 12), ("12 locked", 0, 12, 0, 9)]
@@ -6815,6 +6869,10 @@ SCENARIOS = {
                  "every bot loads him in Ch1, moves, attacks and stays connected",
         2, sorin_steps, sorin_check,
         mod_settings={"god_mode": True, "selected_tier": 0, "free_play_unlock_all": True}),
+    "sorin_skills": Scenario(
+        "sorin_skills", "1 solo bot: Sorin's leveling skills gain experience from their own hits and hit harder at level 15",
+        1, sorin_skills_steps, sorin_skills_check,
+        mod_settings={"god_mode": False, "infinite_mana": True, "selected_tier": 0, "free_play_unlock_all": True}),
     "skill_levels": Scenario(
         "skill_levels", "1 solo bot: every skill of everybody but Sorin and the whip users (a few of Soma's souls) at level 9 and 15 deals what equal steps "
                         "give, one per character goes on to level 10 by use, copies stop at 9 / 12 / 15 (--cast, --skills = ids)",

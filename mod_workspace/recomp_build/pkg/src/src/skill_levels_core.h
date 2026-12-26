@@ -1,4 +1,4 @@
-// Levels 10 to 15 for the skills of everybody but Sorin: subweapons, glyphs, spirits and beasts, which level by use, and souls,
+// Levels 10 to 15 for everybody's skills: subweapons, glyphs, spirits and beasts, which level by use, and souls,
 // dark magic and spells, which level by the copies owned.
 // Pure arithmetic, no game memory. Offline test: tools/tests/skill_levels_core_test.cpp.
 #pragma once
@@ -34,7 +34,7 @@ constexpr bool Has(uint32_t character, uint32_t category, uint32_t id) {
     case kDarkMagic: return character == 2 && id >= 1 && id <= 3;
     case kSpell: return character == 7 && id < 26 && id != 2;
     case kGlyph: return character == 6 && id < 8 && id != 4;
-    case kSpirit: return character == 8 && id < 3;
+    case kSpirit: return character == 8 ? id < 3 : character == 12 && id >= 40 && id < 45;  // 12: Sorin's own (sorin_skills_core.h)
     case kBeast: return character == 9 && id < 5 && id != 3;
     default: return false;
   }
