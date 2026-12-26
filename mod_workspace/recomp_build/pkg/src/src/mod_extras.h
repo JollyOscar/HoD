@@ -11,6 +11,7 @@
 #pragma once
 
 #include <cstddef>
+#include <array>
 #include <cstdint>
 #include <filesystem>
 #include <string>
@@ -124,6 +125,7 @@ struct RushBest {
 RushBest BestRun(int start_ch, int end_ch, int tier);
 harmony::achievements::Rush RushNow();  // the run this player is in, their own or the host's
 std::vector<uint32_t> PlusItems();      // global ids of every +1 and +2 weapon and armour
+bool HasSorin();                        // this install has Sorin (the game's roster lists character 12)
 // The game is loading `first_ch` on `tier`, as the player picked in its menus: a run begins with it.
 void BeginRushFromMenu(bool endless, int first_ch, int start_ch, int end_ch, int tier);
 
@@ -187,8 +189,20 @@ struct StandingPicture {
 bool GetStandingPicture(double seconds, StandingPicture* out);
 std::string ItemName(uint32_t global_item_id);
 
+// The loadout presets of F6 > Character for book_loadouts.cpp.
+struct SavedLoadout {
+  std::string name;
+  std::array<uint32_t, 15> slots{};  // global item ids
+  int slot14_qty = 0;
+  std::array<std::string, 15> items;  // their names
+};
+std::vector<SavedLoadout> SavedLoadouts(int char_id);
+const char* CharacterName(int char_id);
+
 // F6 > HUD tab: on/off checkboxes for the extras overlays (boss HP bar, MVP card, loot feed,
 // lobby loot panel, Boss Rush timer, skeleton revive, Quick Farm banner). UI thread.
 void DrawHudToggles();
+// Writes mod_extras.toml after another file of the mod changed one of its settings. Not while E() is locked.
+void SaveSettings();
 
 }  // namespace harmony::extras

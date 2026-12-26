@@ -8,6 +8,7 @@
 // letterboxes it into the window. What the game does with the extra room
 // (camera, HUD) is what this experiment is for.
 
+#include <atomic>
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
@@ -17,6 +18,8 @@
 #include <rex/cvar.h>
 #include <rex/logging.h>
 #include <rex/ppc/context.h>
+
+#include "widescreen.h"
 
 REXCVAR_DEFINE_STRING(aspect_ratio, "auto", "Video",
                       "Experimental: the game's picture aspect ratio, e.g. 16:10, 21:9, 32:9, or "
@@ -29,58 +32,7 @@ REXCVAR_DEFINE_BOOL(aspect_ratio_ui_fix, true, "Video",
 
 namespace {
 
-// "21:9" -> 21, 9; false for anything else.
-bool ParseRatio(const std::string& text, int* num, int* den) {
-  int a = 0, b = 0;
-  char sep = 0;
-  if (std::sscanf(text.c_str(), "%d%c%d", &a, &sep, &b) != 3 || (sep != ':' && sep != 'x') ||
-      a <= 0 || b <= 0) {
-    return false;
-  }
-  *num = a;
-  *den = b;
-  return true;
-}
-
-uint32_t RoundTo(double value, uint32_t step) {
-  return static_cast<uint32_t>((value + step / 2.0) / step) * step;
-}
-
-// The Xbox 360 renders into 10 MB of EDRAM. The game always splits the screen
-// into two horizontal strips (predicated tiling), each of which must fit with
-// 8 bytes per pixel (colour + depth): at 2560 wide only 512 of 540 rows fit,
-// and the missing bottom rows showed a copy of the top. 2400x1080 fits.
-constexpr uint64_t kEdramBytes = 10ull * 1024 * 1024;
-bool FitsEdram(uint32_t width, uint32_t height) {
-  const uint64_t rows = (height / 2 + 15) / 16 * 16;  // one strip, in whole 16-row tiles
-  return uint64_t(width) * rows * 8 <= kEdramBytes;
-}
-
-// The biggest picture of the ratio num:den that fits, starting at the game's
-// own size: width in steps of 160 (two 80-pixel tiles), height in steps of 16.
-// Of the heights that fit (up to 64 rows below the first), the one whose
-// rounded width comes closest to the ratio wins.
-void FitRatio(int num, int den, uint32_t width, uint32_t height, uint32_t* out_w,
-              uint32_t* out_h) {
-  const double ratio = double(num) / den;
-  uint32_t start = num * 9 > den * 16 ? height : RoundTo(double(width) * den / num, 16);
-  *out_w = width;
-  *out_h = height;
-  double best = 1e9;
-  uint32_t first = 0;
-  for (uint32_t h = start; h >= height / 2; h -= 16) {
-    const uint32_t w = RoundTo(h * ratio, 160);
-    if (!FitsEdram(w, h)) continue;
-    if (!first) first = h;
-    if (h + 64 < first) break;
-    const double error = std::abs(double(w) / h - ratio) / ratio;
-    if (error < best - 0.001) {
-      best = error;
-      *out_w = w;
-      *out_h = h;
-    }
-  }
-}
+namespace core = harmony::widescreen::core;
 
 // Steam sets SteamDeck=1 for games it starts on a Steam Deck; started from
 // the desktop without Steam, the board name tells (Jupiter: LCD, Galileo: OLED).
@@ -99,9 +51,13 @@ bool IsSteamDeck() {
   return false;
 }
 
-// The picture the game renders, once HarmonyBackBufferSize changed it (0: unchanged).
-uint32_t g_width = 0;
-uint32_t g_height = 0;
+// The picture the game renders, once HarmonyBackBufferSize changed it (0: unchanged). Written
+// once at startup on the game's thread, read by the mod's overlays on the UI thread.
+std::atomic<uint32_t> g_width{0};
+std::atomic<uint32_t> g_height{0};
+
+// The last world view NoteWorldView logged.
+std::atomic<uint64_t> g_view_logged{0};
 
 }  // namespace
 
@@ -109,33 +65,26 @@ uint32_t g_height = 0;
 void HarmonyBackBufferSize(PPCRegister& r10, PPCRegister& r11) {
   const uint32_t width = r11.u32;
   const uint32_t height = r10.u32;
-  int num = 16, den = 9;
   std::string setting = REXCVAR_GET(aspect_ratio);
   if (setting == "auto") {
     // On a Steam Deck: render at its screen's native 1280x800 (16:10)
     // instead of 16:9 with black bars.
     setting = IsSteamDeck() ? "1280x800" : "16:9";
   }
-  if (!ParseRatio(setting, &num, &den) || num * 9 == den * 16) return;
-  uint32_t new_width = width;
-  uint32_t new_height = height;
-  if (num >= 320 && den >= 180) {
-    // An exact size ("2400x1080"), used as it is.
-    new_width = static_cast<uint32_t>(num);
-    new_height = static_cast<uint32_t>(den);
-    if (!FitsEdram(new_width, new_height)) {
-      REXLOG_WARN("[widescreen] {}x{} is too big for the game's EDRAM tiling: the bottom "
-                  "rows will show a copy of the top", new_width, new_height);
-    }
-  } else {
-    FitRatio(num, den, width, height, &new_width, &new_height);
+  core::BackBuffer size;
+  if (!core::ResolveBackBuffer(setting, width, height, &size)) return;
+  const uint32_t new_width = size.width;
+  const uint32_t new_height = size.height;
+  if (size.exact && !size.fits_edram) {
+    REXLOG_WARN("[widescreen] {}x{} is too big for the game's EDRAM tiling: the bottom "
+                "rows will show a copy of the top", new_width, new_height);
   }
   REXLOG_INFO("[widescreen] back buffer {}x{} -> {}x{} ({}:{})", width, height, new_width,
-              new_height, num, den);
+              new_height, size.num, size.den);
   r11.u64 = new_width;
   r10.u64 = new_height;
-  g_width = new_width;
-  g_height = new_height;
+  g_width.store(new_width);
+  g_height.store(new_height);
   // The presenter shapes the picture by the video mode (16:9); make it use the
   // picture's own shape, so it is letterboxed instead of squeezed (SDK change 31).
   rex::cvar::SetFlagByName("present_guest_aspect", "true");
@@ -155,8 +104,9 @@ void HarmonyBackBufferSize(PPCRegister& r10, PPCRegister& r11) {
 // 1080 rows), a taller one (16:10) a taller span (it keeps its 1920 columns),
 // so nothing of the UI is cut off.
 void HarmonyUiOrthoScale(PPCVRegister& v63) {
-  if (!g_width || !g_height || !REXCVAR_GET(aspect_ratio_ui_fix)) return;
-  const double aspect = double(g_width) / double(g_height);
+  const uint32_t pic_w = g_width.load(), pic_h = g_height.load();
+  if (!pic_w || !pic_h || !REXCVAR_GET(aspect_ratio_ui_fix)) return;
+  const double aspect = double(pic_w) / double(pic_h);
   const bool wider = aspect * 9.0 > 16.0;
   const float find = wider ? 1.0f / 960.0f : 1.0f / 540.0f;
   const float half = wider ? float(540.0 * aspect) : float(960.0 / aspect);
@@ -175,11 +125,33 @@ void HarmonyUiOrthoScale(PPCVRegister& v63) {
 // that turns the vertical scale into the horizontal one. Only for wider
 // pictures: on a taller one this would cut the sides off.
 void HarmonyUiPerspectiveAspect(PPCRegister& f0) {
-  if (!g_width || !g_height || !REXCVAR_GET(aspect_ratio_ui_fix)) return;
-  if (uint64_t(g_width) * 9 <= uint64_t(g_height) * 16) return;
+  const uint32_t pic_w = g_width.load(), pic_h = g_height.load();
+  if (!pic_w || !pic_h || !REXCVAR_GET(aspect_ratio_ui_fix)) return;
+  if (uint64_t(pic_w) * 9 <= uint64_t(pic_h) * 16) return;
   if (std::abs(f0.f64 - 0.5625) > 1e-6) {
     REXLOG_WARN("[widescreen] UI perspective: unexpected factor {}", f0.f64);
     return;
   }
-  f0.f64 = double(g_height) / double(g_width);
+  f0.f64 = double(pic_h) / double(pic_w);
 }
+
+// ---- For the mod's overlays (widescreen.h) ------------------------------------------------------
+
+namespace harmony::widescreen {
+
+core::Frame FrameFor(float window_w, float window_h) {
+  return core::MakeFrame(window_w, window_h, g_width.load(), g_height.load(), REXCVAR_GET(aspect_ratio_ui_fix));
+}
+
+void NoteWorldView(float view_w, float view_h, float zoom) {
+  // Also keeps the float -> uint32_t casts below defined (a garbage read can be inf or huge).
+  constexpr float kMax = 1.0e6f;
+  if (!(view_w > 0.0f && view_w < kMax) || !(view_h > 0.0f && view_h < kMax) || !(zoom > 0.0f && zoom < kMax)) return;
+  const uint64_t key = (uint64_t(uint32_t(view_w)) << 40) ^ (uint64_t(uint32_t(view_h)) << 20) ^
+                       uint64_t(uint32_t(zoom * 1000.0f));
+  if (g_view_logged.exchange(key) == key) return;
+  REXLOG_INFO("[widescreen] world view {:.0f}x{:.0f} zoom {:.3f}, picture {}x{} ({})", view_w, view_h, zoom,
+              g_width.load(), g_height.load(), g_width.load() ? "aspect_ratio set" : "16:9");
+}
+
+}  // namespace harmony::widescreen
