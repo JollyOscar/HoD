@@ -25,7 +25,7 @@ static int g_fail = 0;
 
 int main(int argc, char** argv) {
   // Ids are in players' saves: these must never change.
-  CHECK(IdOf(kDash) == 40 && IdOf(kAwaken) == 41 && IdOf(kDistant) == 42 && IdOf(kBlades) == 43 && IdOf(kCounter) == 44);
+  CHECK(IdOf(kDash) == 40 && IdOf(kAwaken) == 41 && IdOf(kDistant) == 42 && IdOf(kBlades) == 43 && IdOf(kCounter) == 44 && IdOf(kRising) == 45);
   CHECK(GidOf(kDash) == 2201);
   CHECK(IdOf(static_cast<Skill>(kSkills - 1)) < 50);  // entries per character in the save
   for (int i = 0; i < kSkills; ++i) {
@@ -71,7 +71,7 @@ int main(int argc, char** argv) {
   std::vector<uint8_t> sheet(kSubSheetFile);
   std::memcpy(sheet.data(), "DDS ", 4);
   harmony::icon_sheet::Patcher p({SheetIcon(kDash), SheetIcon(kAwaken), SheetIcon(kDistant), SheetIcon(kBlades),
-                                    SheetIcon(kCounter)});
+                                    SheetIcon(kCounter), SheetIcon(kRising)});
   sheet[harmony::icon_sheet::PixelOffset(CellOf(kBlades), 5)] = 0xFF;
   p.OnRead(0, sheet.data(), kSubSheetFile);
   for (int i = 0; i < kSkills; ++i) {

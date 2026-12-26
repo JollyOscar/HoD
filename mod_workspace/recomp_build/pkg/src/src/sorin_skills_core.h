@@ -15,7 +15,7 @@
 
 namespace harmony::sorin_skills {
 
-enum Skill : int { kNone = -1, kDash = 0, kAwaken, kDistant, kBlades, kCounter, kSkills };
+enum Skill : int { kNone = -1, kDash = 0, kAwaken, kDistant, kBlades, kCounter, kRising, kSkills };
 
 constexpr uint32_t kSorin = 12;                         // his character number
 constexpr uint32_t kCategory = 10, kCategoryGid = 2161; // spirits: they level by use
@@ -78,6 +78,7 @@ inline constexpr Info kInfo[kSkills] = {
     {"Distant Cut", "Opens on an enemy across the room.\nPress Y to use it."},
     {"Orbiting Blades", "Four blades circle him. Use it\nagain to fire them. Also Up + Y."},
     {"Counter Draw", "Crouch: a hit taken in the stance\nis answered by a perfect draw."},
+    {"Rising Cut", "Cuts upward and leaps with it.\nReaches enemies above him."},
 };
 
 // Text ids: package << 26 | category << 16 | index. No text file has package 40, so the game finds nothing there
@@ -93,7 +94,7 @@ constexpr const char* TextOfParts(uint32_t top, uint32_t category, uint32_t inde
 }
 
 // ---- Icons, on the game's subweapon sheet (icon00_sub.dds, 256x128, cells 0..36 in use) ----
-constexpr uint32_t kFirstCell = 120;  // 124..127 stay free for more skills
+constexpr uint32_t kFirstCell = 120;  // 126 and 127 stay free for more skills
 constexpr uint32_t kSubSheetFile = icon_sheet::kHeader + 2u * icon_sheet::kWidth * 128u;
 constexpr uint32_t CellOf(Skill s) { return kFirstCell + static_cast<uint32_t>(s); }
 
@@ -114,6 +115,9 @@ inline constexpr const char* kArt[kSkills][16] = {
     {"................", "...........g....", "...........g....", ".........ggwgg..", "...........g....", ".........k.g....",
      "........kgk.....", ".......kggk.....", "......kdkkk.....", ".....kdsk.......", "....kdsk...e....", "...kdsk...e.....",
      "..kdsk...ee.e...", ".kdsk...ee.e....", ".kkk...ee.e.....", "................"},
+    {"..........h.....", ".......kk..hh...", "......kwsk..hf..", "......kwsk...hf.", "......kwsk...hf.", "......kwsk....hf",
+     "......kwsk....hf", "......kwsk....hf", "......kwsk....fe", "......kwsk...hfe", "......kwsk...fe.", "....kggggggk.fe.",
+     ".....kkddkk.fe..", "......kddk.fe...", "......kddkee....", ".......kk......."},
 };
 
 constexpr icon_sheet::Icon SheetIcon(Skill s) {

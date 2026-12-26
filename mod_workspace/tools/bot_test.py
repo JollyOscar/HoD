@@ -5845,15 +5845,15 @@ SORIN_SKILLS = [("Dash Cut", [{"do": "press", "button": "B", "ms": 200}]),
                                   {"do": "warp_enemy", "dx": -20, "dy": -8, **CH1_ROOM}, {"do": "wait", "ms": 1000, "game": True},
                                   {"do": "release", "button": "Down"}, {"do": "wait", "ms": 1500}] * 2 + [{"do": "god"}])]  # twice: the boss may miss him
 SORIN_SKILL_TOP = 1.28  # damage at level 15 over level 1 (kPowerPerLevel in sorin_skills_core.h)
-SORIN_SKILL_ID = 40  # the first of five, in his row of the save's experience
+SORIN_SKILL_ID = 40  # the first of six, in his row of the save's experience
 
 
 def sorin_skills_steps(i: int, role: str, args: argparse.Namespace) -> list[dict]:
     """Sorin uses each skill on the Ch1 boss with its level at 1, then at 15, then lands swings while awakened."""
     def level(n: int) -> list[dict]:
         if n == 1:
-            return [{"do": "set_mastery", "char": 12, "category": 10, "first": SORIN_SKILL_ID, "count": 5, "level": 1}]
-        return [{"do": "skill_level", "char": 12, "category": 10, "id": SORIN_SKILL_ID + k, "level": n, "less": 0} for k in range(5)]
+            return [{"do": "set_mastery", "char": 12, "category": 10, "first": SORIN_SKILL_ID, "count": 6, "level": 1}]
+        return [{"do": "skill_level", "char": 12, "category": 10, "id": SORIN_SKILL_ID + k, "level": n, "less": 0} for k in range(6)]
     steps = BOOT + [{"do": "set_char", "char": 12}, {"do": "set_equip", "char": 12, "slot": 0, "gid": 51 + 168},  # strong enough for 0.3 x attack to grow
                     {"do": "unlock_levels", "tier": 2}] + level(1)
     steps += [{"do": "press_until", "button": "A", "state": "solo_prep", "every_ms": 2500, "timeout_ms": 60000},

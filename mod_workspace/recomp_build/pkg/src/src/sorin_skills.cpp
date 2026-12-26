@@ -102,7 +102,7 @@ uint32_t MpOf(Skill s) {
     case kDistant: return static_cast<uint32_t>(kTune.far_mp);
     case kBlades: return static_cast<uint32_t>(kTune.blade_mp);
     case kCounter: return static_cast<uint32_t>(harmony::sorin::counter::kTune.stance_mp);
-    default: return 0u;  // the awakened form costs focus
+    default: return 0u;  // the awakened form costs focus; the rising cut has no number yet
   }
 }
 

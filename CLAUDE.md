@@ -222,7 +222,7 @@ PowerShell session. First full build (extract, codegen, compile; 10-30 min, ~10 
   Counter draw (#146 idea 5; `sorin_counter.h` + `sorin_counter_core.h`, code in `sorin_moves.cpp`): crouch + B holds the hilt for `window` s: a hit in it
   goes through the dash's "ignore this hit" path (`OnTakeDamage`) and is answered by a free perfect draw. `user_data/mod_sorin_counter.toml` with
   `enabled = false` makes it his dash cut again. Offline test `tools/tests/sorin_counter_core_test.cpp`; bot scenario `sorin_counter` (`--counter off`).
-- `sorin_skills.{h,cpp}` + `sorin_skills_core.h` — five of his skills level up with use (dash cut, awakened form, distant cut, blades, counter). They are no items: ids 40..44 of the
+- `sorin_skills.{h,cpp}` + `sorin_skills_core.h` — six of his skills level up with use (dash cut, awakened form, distant cut, blades, counter, rising cut). They are no items: ids 40..45 of the
   spirit category exist only as entries of his row of the save's experience (save data: only append, never renumber) and on the menu pages. While one of the game's page functions runs for him
   (`ShownSlots`), his empty skill slots hold those ids; they are put back before it returns, because the game takes an item it doesn't know out of a slot. Name, text, icon, MP and level are
   answered by hooks. A hit counts for the skill whose box it landed in (`Hit::skill`), through the game's own `sub_8245D008`; past 9 `skill_levels` takes over. What a level gives = `kPowerPerLevel` /

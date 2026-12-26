@@ -34,7 +34,7 @@ constexpr bool Has(uint32_t character, uint32_t category, uint32_t id) {
     case kDarkMagic: return character == 2 && id >= 1 && id <= 3;
     case kSpell: return character == 7 && id < 26 && id != 2;
     case kGlyph: return character == 6 && id < 8 && id != 4;
-    case kSpirit: return character == 8 ? id < 3 : character == 12 && id >= 40 && id < 45;  // 12: Sorin's own (sorin_skills_core.h)
+    case kSpirit: return character == 8 ? id < 3 : character == 12 && id >= 40 && id < 46;  // 12: Sorin's own (sorin_skills_core.h)
     case kBeast: return character == 9 && id < 5 && id != 3;
     default: return false;
   }
