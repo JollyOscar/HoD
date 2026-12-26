@@ -1372,7 +1372,7 @@ void AfterPlayerStep(PPCContext& ctx, uint8_t* base, uint32_t player, uint32_t d
   }
 
   // Y: distant cut (held: a big one), Up + Y or RB: blades. Where the skill page shows them: kSlotSkill in sorin_skills_core.h.
-  if ((L.sub_pressed && L.up) || L.rb_pressed) L.sub.Press(true);
+  if (L.rb_pressed || (L.sub_pressed && L.up)) L.sub.Press(true);
   if (!hurt && !scripted) {
     switch (L.far.Step(L.sub_pressed && !L.up, L.sub_held, dt)) {
       case FarResult::kReady:
@@ -2116,7 +2116,7 @@ REX_HOOK_RAW(sub_824495E8) {
     *At(player + kScriptedOff) = 0u;
     PutU32(player + kScriptedHeldOff, held);
     PutU32(player + kScriptedPressedOff, pressed);
-    L.attack_pressed = L.sub_pressed = L.skill_pressed = L.attack_held = L.sub_held = L.up = L.down = L.side = false;
+    L.attack_pressed = L.sub_pressed = L.skill_pressed = L.rb_pressed = L.attack_held = L.sub_held = L.up = L.down = L.side = false;
     L.run_hold = {};
     return;
   }

@@ -13,6 +13,7 @@
 
 #include "sorin_skills.h"
 
+#include <cmath>
 #include <algorithm>
 #include <array>
 #include <atomic>
@@ -99,11 +100,11 @@ thread_local bool t_on_skill = false;
 uint32_t MpOf(Skill s) {
   using harmony::sorin::kTune;
   switch (s) {
-    case kDash: return static_cast<uint32_t>(kTune.dash_mp);
-    case kDistant: return static_cast<uint32_t>(kTune.far_mp);
-    case kBlades: return static_cast<uint32_t>(kTune.blade_mp);
-    case kCounter: return static_cast<uint32_t>(harmony::sorin::counter::kTune.stance_mp);
-    case kRising: return static_cast<uint32_t>(harmony::sorin::rise::kTune.mp);
+    case kDash: return static_cast<uint32_t>(std::lround(kTune.dash_mp));
+    case kDistant: return static_cast<uint32_t>(std::lround(kTune.far_mp));
+    case kBlades: return static_cast<uint32_t>(std::lround(kTune.blade_mp));
+    case kCounter: return static_cast<uint32_t>(std::lround(harmony::sorin::counter::kTune.stance_mp));
+    case kRising: return static_cast<uint32_t>(std::lround(harmony::sorin::rise::kTune.mp));
     default: return 0u;  // the awakened form costs focus
   }
 }

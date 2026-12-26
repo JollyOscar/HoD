@@ -6075,13 +6075,14 @@ def mastery_growth_steps(i: int, role: str, args: argparse.Namespace) -> list[di
 SORIN_SKILLS = [("Dash Cut", [{"do": "press", "button": "Right+B", "ms": 200}]),
                 ("Rising Cut", [{"do": "warp_enemy", "dx": -40, "dy": -20, **CH1_ROOM}, {"do": "wait", "ms": 800},
                                 {"do": "press", "button": "Up+B", "ms": 200}]),
-                ("Distant Cut", [{"do": "press", "button": "Y", "ms": 80}]),
+                ("Distant Cut", [{"do": "warp_enemy", "dx": -200, "dy": -20, **CH1_ROOM}, {"do": "wait", "ms": 300},  # not nearer than far_near
+                                 {"do": "press", "button": "Y", "ms": 80}, {"do": "wait", "ms": 1500}, {"do": "press", "button": "Y", "ms": 1500}]),  # quick, then charged
                 ("Orbiting Blades", [{"do": "press", "button": "RB", "ms": 200}]),
                 ("Counter Draw", [{"do": "god", "on": False}] + [{"do": "enemy_hold", "on": False}, {"do": "hold", "button": "Down"}, {"do": "wait", "ms": 400, "game": True},
                                   {"do": "press", "button": "B", "ms": 100, "gap_ms": 100, "game": True},
                                   {"do": "warp_enemy", "dx": -20, "dy": -8, **CH1_ROOM}, {"do": "wait", "ms": 1000, "game": True},
                                   {"do": "release", "button": "Down"}, {"do": "wait", "ms": 1500}] * 2 + [{"do": "god"}])]  # twice: the boss may miss him
-SORIN_SKILL_TOP = 1.28  # damage at level 15 over level 1 (kPowerPerLevel in sorin_skills_core.h)
+SORIN_SKILL_POWER = (0.80, 1.28)  # damage at level 1 and level 15 (kPowerFirst, kPowerTop in sorin_skills_core.h)
 SORIN_SKILL_ID = 40  # the first of six, in his row of the save's experience
 
 
@@ -6105,7 +6106,7 @@ def sorin_skills_steps(i: int, role: str, args: argparse.Namespace) -> list[dict
         for name, use in SORIN_SKILLS:
             steps += level(n) + ready + [{"do": "log", "text": f"skill {name} at {n}"}] + use + [{"do": "wait", "ms": 6000}]
     steps += level(1) + ready + [{"do": "log", "text": "skill Awakened Form at 1"}, {"do": "sorin", "focus": 5},
-                                 {"do": "wait", "ms": 200}, {"do": "press", "button": "B", "ms": 80},
+                                 {"do": "wait", "ms": 200}, {"do": "press", "button": "B", "ms": 200},
                                  {"do": "wait", "ms": 2500}, {"do": "warp_enemy", "dx": -70, "dy": -20, **CH1_ROOM},
                                  {"do": "press", "button": "X", "ms": 80, "gap_ms": 700, "count": 5}]
     return steps + [{"do": "wait", "ms": 2000}, {"do": "log", "text": "skill end"}, {"do": "state"}]
@@ -6129,9 +6130,10 @@ def sorin_skills_check(logs: dict[str, str], args: argparse.Namespace) -> list[t
         asked = [[(float(a), float(p), int(l)) for a, p, l in
                   re.findall(rf"sorin skill {name} asks \d+: attack ([\d.]+) power ([\d.]+) level (\d+)", seen.get((name, n), ""))] for n in (1, 15)]
         atk, top, level = max(asked[1], key=lambda v: v[1], default=(0.0, 0.0, 0))
-        same = [(a, p, l) for a, p, l in asked[0] if abs(p / (1 + 0.02 * (l - 1)) - top / SORIN_SKILL_TOP) < 0.001]  # he may level up on the way
+        low, high = SORIN_SKILL_POWER
+        same = [(a, p, l) for a, p, l in asked[0] if abs(p / (low + (high - low) * (l - 1) / 14) - top / high) < 0.001]  # he may level up on the way
         out.append((level == 15 and any(a == atk and l < 9 for a, _, l in same),
-                    f"{name}: its hardest hit asks for {top} x attack {atk} at level {level}, the same hit before (attack, power, level): {same[:2]}, want x{SORIN_SKILL_TOP} from level 1"))
+                    f"{name}: its hardest hit asks for {top} x attack {atk} at level {level}, the same hit before (attack, power, level): {same[:2]}, want x{high / low:.2f} from level 1"))
         landed = [re.findall(r"sorin landed (\d+)", seen.get((name, n), "")) for n in (1, 15)]
         out.append((all(landed), f"{name}: landed at level 1 and 15 (for reading only): {landed}"))
     return out

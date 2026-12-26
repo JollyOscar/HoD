@@ -22,14 +22,15 @@ constexpr uint32_t kCategory = 10, kCategoryGid = 2161; // spirits: they level b
 constexpr uint32_t kXpKind = 6;                         // the same in the game's XP function
 constexpr uint32_t kFirstId = 40;
 
-// ---- Levels (BALANCE: these two numbers are all of it) ----
+// ---- Levels (BALANCE: these three numbers are all of it) ----
 // Up to 15 like everybody's (skill_levels_core.h): past 9 with Hard+ unlocked, past 12 with Legend.
 constexpr int kMaxLevel = skill_levels::kMax;
-constexpr float kPowerPerLevel = 0.02f;  // damage of all but the awakened form: +16% at level 9, +28% at 15
+// Damage of all but the awakened form (Alex, 2026-12-26): a new skill hits for less than its number in kTune and grows past it at level 7.
+constexpr float kPowerFirst = 0.80f, kPowerTop = 1.28f;  // at level 1 and at kMaxLevel, even steps between (level 9: 107%)
 constexpr float kDrainPerLevel = 0.02f;  // the awakened form drains this much less MP: -16% at level 9, -28% at 15
 
 constexpr int ClampLevel(int level) { return level < 1 ? 1 : level > kMaxLevel ? kMaxLevel : level; }
-constexpr float Power(int level) { return 1.0f + kPowerPerLevel * static_cast<float>(ClampLevel(level) - 1); }
+constexpr float Power(int level) { return kPowerFirst + (kPowerTop - kPowerFirst) * static_cast<float>(ClampLevel(level) - 1) / static_cast<float>(kMaxLevel - 1); }
 constexpr float Drain(int level) { return 1.0f - kDrainPerLevel * static_cast<float>(ClampLevel(level) - 1); }
 
 // Level 1..9 for `xp` (9 = skill_levels goes on from there), from the game's own eight thresholds (the same for every skill that levels by use).
@@ -44,7 +45,7 @@ constexpr int LevelOf(uint32_t xp, const uint32_t (&thresholds)[8]) {
 
 // ---- Ids ----
 constexpr uint32_t IdOf(Skill s) { return kFirstId + static_cast<uint32_t>(s); }
-constexpr uint32_t GidOf(Skill s) { return kCategoryGid + IdOf(s); }
+constexpr uint32_t GidOf(Skill s) { return s == kNone ? 0u : kCategoryGid + IdOf(s); }  // 0 = an empty slot
 constexpr Skill SkillOfId(uint32_t category, uint32_t id) {
   return category == kCategory && id >= kFirstId && id < kFirstId + kSkills ? static_cast<Skill>(id - kFirstId) : kNone;
 }

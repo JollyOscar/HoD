@@ -155,9 +155,10 @@ inline std::vector<Move> Moves(bool counter = true) {
 inline std::vector<std::string> InputNotes() {
   return {
       "The moves with a level get better the more they hit, up to level " + std::to_string(sorin_skills::kMaxLevel) +
-          " (past 9 with Hard+ unlocked, past 12 with Legend): " + Pct(sorin_skills::kPowerPerLevel) +
-          " more damage a level. The awakened form levels with every hit he lands in it and drains " +
-          Pct(sorin_skills::kDrainPerLevel) + " less MP a level. The numbers in the table are those of level 1.",
+          " (past 9 with Hard+ unlocked, past 12 with Legend). Level 1 deals " + Pct(sorin_skills::kPowerFirst) +
+          " of the damage in the table, level " + std::to_string(sorin_skills::kMaxLevel) + " " + Pct(sorin_skills::kPowerTop) +
+          ". The awakened form levels with every hit he lands in it and drains " +
+          Pct(sorin_skills::kDrainPerLevel) + " less MP a level.",
       "Y and B pressed up to " + Secs(kTune.input_buffer) + " too early still count. A direction may come up to " + Secs(kPlainWait) + " after B.",
       "These are the game's default buttons. If you changed them in the game's own button settings, his moves "
       "follow the new ones.",

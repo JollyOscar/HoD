@@ -225,6 +225,11 @@ PowerShell session. First full build (extract, codegen, compile; 10-30 min, ~10 
   Counter draw (#146 idea 5; `sorin_counter.h` + `sorin_counter_core.h`, code in `sorin_moves.cpp`): crouch + B holds the hilt for `window` s: a hit in it
   goes through the dash's "ignore this hit" path (`OnTakeDamage`) and is answered by a free perfect draw. `user_data/mod_sorin_counter.toml` with
   `enabled = false` makes it his dash cut again. Offline test `tools/tests/sorin_counter_core_test.cpp`; bot scenario `sorin_counter` (`--counter off`).
+- `sorin_skills.{h,cpp}` + `sorin_skills_core.h` — six of his skills level up with use (dash cut, awakened form, distant cut, blades, counter, rising cut). They are no items: ids 40..45 of the
+  spirit category exist only as entries of his row of the save's experience (save data: only append, never renumber) and on the menu pages. While one of the game's page functions runs for him
+  (`ShownSlots`), his empty skill slots hold those ids; they are put back before it returns, because the game takes an item it doesn't know out of a slot. Name, text, icon, MP and level are
+  answered by hooks. A hit counts for the skill whose box it landed in (`Hit::skill`), through the game's own `sub_8245D008`; past 9 `skill_levels` takes over. What a level gives = `kPowerFirst` .. `kPowerTop` /
+  `kDrainPerLevel`. A new skill: `Skill`, `kInfo`, `kArt`, `MpOf`, `kSlotSkill`, `skill_levels::Has`. Offline test `tools/tests/sorin_skills_core_test.cpp`; bot scenario `sorin_skills`.
 - `sorin_ultimate_core.h` + `sorin_ultimate_fx.h` (engine side in `sorin_moves.cpp`: `StartUltimate` / `StepUltimate`) — his ultimate, Final Draw. Awakened, perfect draws fill `Focus::bright`
   instead of the pips; five of them and B alone on the ground = 14 cuts, a silence, then all lines open (7 hits, 2 s, `kBeats`), and the form ends at the burst. During it he can't be hurt, his MP
   drain rests and the game reads an empty pad (the scripted-input byte, player +2364, set only around `sub_824495E8`). Display packet `Fx::kUltimate` (host-synced: no); a friend's is drawn with about half the lines,
@@ -234,13 +239,8 @@ PowerShell session. First full build (extract, codegen, compile; 10-30 min, ~10 
   Offline test `tools/tests/sorin_ultimate_core_test.cpp`; bot scenario `sorin_ultimate` (2 bots).
 - `sorin_rise_core.h` + `sorin_rise_fx.h` (engine side in `sorin_moves.cpp`: `StartRise` / `StepRise`) — his rising cut, Up + B on the ground (in the air Up + B is the dash cut). The leap is the game's own jump
   (next state 11), only its speed is held while he cuts, so swing, draw, second jump and dive kick follow from it. Three hits, each with its own ticks of animation 139 and that frame's attack box; pose and flight
-  both wait in the pause of a hit. The drawn slash (`fx/rise.png`) is as wide and high as the boxes: change `front` / `blade` and `takes.json` together. Display packet `Fx::kRise`; host-synced: no.
+  both wait in the pause of a hit. After the cut the pose is one full turn, as long as the fall to flat ground; landing, a swing or a second jump ends it (`StepPose`). `kTip` = the point of the sword per tick, where the slash ends. The drawn slash (`fx/rise.png`) is as wide and high as the boxes: change `front` / `blade` and `takes.json` together. Display packet `Fx::kRise`; host-synced: no.
   Offline test `tools/tests/sorin_rise_core_test.cpp`; bot scenario `sorin_rise` (2 bots).
-- `sorin_skills.{h,cpp}` + `sorin_skills_core.h` — six of his skills level up with use (dash cut, awakened form, distant cut, blades, counter, rising cut). They are no items: ids 40..45 of the
-  spirit category exist only as entries of his row of the save's experience (save data: only append, never renumber) and on the menu pages. While one of the game's page functions runs for him
-  (`ShownSlots`), his empty skill slots hold those ids; they are put back before it returns, because the game takes an item it doesn't know out of a slot. Name, text, icon, MP and level are
-  answered by hooks. A hit counts for the skill whose box it landed in (`Hit::skill`), through the game's own `sub_8245D008`; past 9 `skill_levels` takes over. What a level gives = `kPowerPerLevel` /
-  `kDrainPerLevel`, Dennis's call. A new skill: `Skill`, `kInfo`, `kArt`, `MpOf`, `kSlotSkill`, `skill_levels::Has`. Offline test `tools/tests/sorin_skills_core_test.cpp`; bot scenario `sorin_skills`.
 - `sorin_crush.{h,cpp}` + `sorin_crush_core.h` — Sorin's dual crush with any partner: 3 s like most of the game's (`sub_8244FD40`), sixteen cuts with screen shake (camera hook `sub_82598150`), then every player's screen breaks like glass. The game gives every pair with a
   character above 9 its Aura Blast (crush id 8, object vtable 0x821EDF60); that object, its id and the 60 MP stay, its shockwaves become seventeen hit boxes, one per cut and the big one at the break (540 power in all,
   Sorin counts with STR if that beats his INT). The game's own picture (`Presenter::CaptureGuestOutput`) stands still and breaks for the whole room;

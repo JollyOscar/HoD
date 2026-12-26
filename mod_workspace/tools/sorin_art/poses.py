@@ -554,8 +554,9 @@ MORE: list[tuple[str, bool, list]] = [
 MORE.append(("dive_bounce", False, []))
 # the perfect draw in the air and crouching: ticks and boxes of 112 and 114
 MORE += [("iai_perfect_air", False, []), ("iai_perfect_crouch", False, [])]
-# 138: the number of the counter's answer (kCounterCut), which still shows 137. 139: the rising cut (Up + B): low draw,
-# then the body of 136 on its way up, without a drawn slash (sorin_rise_fx.h draws it, over the boxes given here)
+# 138: the number of the counter's answer (kCounterCut), which still shows 137. 139: the rising cut (Up + B): the sword
+# swings up from below, then one full turn on the way down (sorin_rise_fx.h draws the slash, over the boxes given here;
+# kTip in sorin_rise_core.h = the point of the sword in each picture)
 MORE += [("counter_answer", False, []), ("rising_cut", False, [])]
 
 # awakened: a pale rim around his body, part of what friends see (the flame behind him is drawn by the game code)
