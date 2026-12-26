@@ -4228,6 +4228,7 @@ SORIN_MOVES = [
     ("swing_air", -70, SWING_AIR + SECOND_TRY + SWING_AIR, None, None),
     ("swing_low", -70, SWING_LOW + SECOND_TRY + SWING_LOW, None, None),
     ("far", -110, [{"do": "press", "button": "Y", "ms": 200}], "far", 2),
+    ("far_big", -110, [{"do": "hold", "button": "Y"}, {"do": "sorin", "charge": 0.9}, {"do": "release", "button": "Y"}], "big", 2),
     ("dash", -110, [{"do": "press", "button": "B", "ms": 200}], "dash", 3),
     ("blades", -80, [{"do": "press", "button": "Up+Y", "ms": 200}, {"do": "wait", "ms": 5200}], "blades", 4),
     ("awaken", -110, [{"do": "sorin", "focus": 5}, {"do": "wait", "ms": 100},
@@ -4239,7 +4240,7 @@ SORIN_MOVES = [
 # How often each move hits an enemy that stands still in it (kFarBeats and friends in sorin_moves_core.h);
 # the swing that starts every charge may reach the boss too, once per press.
 SORIN_PRESSES = {"perfect": 1, "awake_draw": 1, "late": 1, "crouch": 1, "chain": 3}
-SORIN_HITS = {"perfect": 3, "awake_draw": 3, "late": 1, "crouch": 1, "chain": 3, "far": 4, "dash": 3}
+SORIN_HITS = {"perfect": 3, "awake_draw": 3, "late": 1, "crouch": 1, "chain": 3, "far": 4, "far_big": 7, "dash": 3}
 
 
 def sorin_moves_steps(i: int, role: str, args: argparse.Namespace) -> list[dict]:
@@ -4713,12 +4714,13 @@ def sorin_tour() -> list[tuple[str, list[dict]]]:
             ("charge", hold(2.0)), ("chain", hold(0.8, 500) * 3 + [{"do": "wait", "ms": 1200}]),
             ("perfect", hold(0.57, 2500) * 2),
             ("charge_low", low + hold(1.5) + up),
+            ("perfect_low", low + hold(0.57, 2500) + up),
             ("draw_air", [{"do": "hold", "button": "X"}, {"do": "sorin", "charge": 0.8}] + jump +
              [{"do": "release", "button": "X"}, {"do": "wait", "ms": 1800}]),
             ("perfect_air", ([{"do": "hold", "button": "A"}, {"do": "wait", "ms": 80}, {"do": "hold", "button": "X"},
                               {"do": "sorin", "charge": 0.56}, {"do": "release", "button": "X"}, {"do": "wait", "ms": 200},
                               {"do": "release", "button": "A"}, {"do": "wait", "ms": 1800}]) * 2),
-            ("far", tap("Y") * 2), ("dash", tap("B") + tap("B")),
+            ("far", tap("Y") * 2), ("far_big", [{"do": "hold", "button": "Y"}, {"do": "sorin", "charge": 0.9}, {"do": "release", "button": "Y"}, {"do": "wait", "ms": 1800}]), ("dash", tap("B") + tap("B")),
             ("blades", tap("Up+Y") + tap("Up+Y")),
             ("awake", [{"do": "sorin", "focus": 5}, {"do": "wait", "ms": 200}] + tap("Up+B", 2500) + hold(0.48, 2500) +
              [{"do": "stick", "x": 0, "y": 1}, {"do": "wait", "ms": 2500}, {"do": "stick", "x": 0, "y": 0}, {"do": "wait", "ms": 1500}] +
@@ -4771,7 +4773,10 @@ def sorin_charge_steps(i: int, role: str, args: argparse.Namespace) -> list[dict
     steps += look("pre_stand_tap") + probe("stand_tap", [{"do": "press", "button": "X", "ms": 80}]) + look("post_stand_tap")
     steps += [{"do": "press", "button": "Y", "ms": 80}, {"do": "wait", "ms": 1500}] + draw + look("pre_perfect") + \
         [{"do": "release", "button": "X"}, {"do": "wait", "ms": 250}] + look("post_perfect")
-    return steps + [{"do": "wait", "ms": 800}, {"do": "state"}]
+    # Y held while he runs (its hits on the boss: sorin_moves)
+    steps += [{"do": "wait", "ms": 800}] + back + run + look("pre_run_far") + [{"do": "hold", "button": "Y"}, {"do": "sorin", "charge": 0.9}] + \
+        look("held_run_far") + [{"do": "release", "button": "Y"}, {"do": "wait", "ms": 200}] + stop + look("post_run_far")
+    return steps + [{"do": "state"}]
 
 
 def sorin_charge_check(logs: dict[str, str], args: argparse.Namespace) -> list[tuple[bool, str]]:
@@ -4797,6 +4802,11 @@ def sorin_charge_check(logs: dict[str, str], args: argparse.Namespace) -> list[t
     gain = num("post_perfect", "mp") - num("pre_perfect", "mp")
     out.append((num("post_perfect", "perfect") == 1 and 7 <= gain <= 10,
                 f"{name}: a perfect draw gives back {gain:.0f} MP (8 with the Yamato, and what comes back by itself)"))
+    moved = at("held_run_far") - at("pre_run_far")
+    paid = num("held_run_far", "mp") - num("post_run_far", "mp")
+    out.append((moved >= 75 * 0.9 and num("post_run_far", "big") == 1 and 14 < paid <= 24,
+                f"{name}: ran on {moved:.0f} units in 0.9 s of charging Y, then the big distant cut for {paid:.0f} MP "
+                f"(24, and some comes back by itself)"))
     return out
 
 
@@ -6800,7 +6810,7 @@ SCENARIOS = {
         mod_settings={"god_mode": True, "selected_tier": 0, "free_play_unlock_all": True}),
     "sorin_charge": Scenario(
         "sorin_charge", "1 solo Sorin charges a draw while running (he must run on), taps attack while running, does quarter "
-                        "circle + attack out of a run, and gets MP for a perfect draw",
+                        "circle + attack out of a run, gets MP for a perfect draw, and charges Y while running",
         1, sorin_charge_steps, sorin_charge_check,
         mod_settings={"infinite_mana": False, "god_mode": True, "selected_tier": 0, "free_play_unlock_all": True}),
     "sorin_body": Scenario(

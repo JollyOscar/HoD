@@ -34,7 +34,7 @@ struct Tuning {
   float wave_half = 32.0f, wave_perfect_half = 44.0f;  // half its height
 
   // Distant cut: a slash that opens on an enemy across the room.
-  float far_mp = 14.0f;
+  float far_mp = 10.5f;
   float far_power = 1.0f;
   float far_range = 760.0f;     // furthest target
   float far_near = 60.0f;       // closer than this it is no distant cut: aim past it
@@ -44,6 +44,14 @@ struct Tuning {
   float far_delay = 0.22f;
   float far_width = 150.0f, far_height = 100.0f;
   float far_cooldown = 0.55f;
+  // Held: a bigger one. The same damage for its MP and for each of its hits as the quick one, and about the same
+  // per second; what the wait buys is the bigger space it cuts.
+  float far_charge = 0.8f;      // hold time
+  float far_big_mp = 18.0f;
+  float far_big_power = 1.7f;
+  float far_big_width = 210.0f, far_big_height = 140.0f;
+  float far_big_cooldown = 0.9f;
+  float far_lead = 0.07f;       // a quick one leaves when the button is let go: up to this much of the press is made good
 
   // Dash cut: slide through enemies; the cut lands after he stops.
   float dash_mp = 10.0f;
@@ -93,6 +101,9 @@ struct Beat {
   float share = 1;
 };
 inline constexpr Beat kFarBeats[] = {{0.0f, 0.20f}, {0.06f, 0.20f}, {0.12f, 0.20f}, {0.20f, 0.50f}};
+inline constexpr Beat kFarBigBeats[] = {{0.0f, 0.12f},  {0.06f, 0.12f}, {0.12f, 0.12f}, {0.18f, 0.12f},
+                                        {0.24f, 0.12f}, {0.30f, 0.12f}, {0.40f, 0.38f}};
+inline bool IsBigFar(float width) { return width > (kTune.far_width + kTune.far_big_width) * 0.5f; }
 inline constexpr Beat kDashBeats[] = {{0.0f, 0.28f}, {0.07f, 0.28f}, {0.16f, 0.52f}};
 // A perfect draw: the draw itself, then two echoes along the whole way of its edge, far enough apart to
 // feel each one; the last is the heavy one. Its sound has the same beats (tools/gen_sorin_perfect.py).
@@ -377,6 +388,31 @@ struct DrawCharge {
     if (!was_ready) return DrawResult::kNone;
     wait = kTune.draw_recover;
     return over <= kTune.draw_window ? DrawResult::kPerfect : DrawResult::kNormal;
+  }
+};
+
+// The held distant cut button: a tap gives the quick one as it is let go, a full charge the big one.
+enum class FarResult : uint8_t { kNone, kReady, kQuick, kBig };
+struct FarCharge {
+  bool charging = false, ready = false;
+  float held = 0.0f;
+  void Cancel() { *this = {}; }
+  FarResult Step(bool pressed, bool held_now, float dt) {
+    if (pressed) {
+      charging = true;
+      ready = false;
+      held = 0.0f;
+    }
+    if (!charging) return FarResult::kNone;
+    if (!held_now) {
+      const bool big = ready;
+      charging = ready = false;
+      return big ? FarResult::kBig : FarResult::kQuick;
+    }
+    held += dt;
+    if (ready || held < kTune.far_charge) return FarResult::kNone;
+    ready = true;
+    return FarResult::kReady;
   }
 };
 

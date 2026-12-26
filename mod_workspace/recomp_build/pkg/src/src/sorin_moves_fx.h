@@ -9,6 +9,7 @@
 #include <cmath>
 #include <cstdint>
 #include <cstdlib>
+#include <span>
 #include <utility>
 
 #include <imgui.h>
@@ -242,7 +243,7 @@ inline constexpr float kFxTail = 0.30f;  // sparks and light that stay after the
 
 inline float FxLife(const FxItem& f) {
   switch (f.kind) {
-    case Fx::kFar: return kTune.far_delay + LastBeat(kFarBeats) + kBeatActive + kFxTail;
+    case Fx::kFar: return kTune.far_delay + (IsBigFar(f.x1 - f.x0) ? LastBeat(kFarBigBeats) : LastBeat(kFarBeats)) + kBeatActive + kFxTail;
     case Fx::kDash: return kTune.dash_delay + LastBeat(kDashBeats) + kBeatActive + kFxTail;
     case Fx::kPerfect: return LastBeat(kPerfectBeats) + kBeatActive + kFxTail;
     case Fx::kShot: return f.delay + kTune.blade_shot_time;
@@ -441,7 +442,10 @@ inline void DrawPerfect(ImDrawList* dl, const View& v, const FxItem& f, const Sw
 
 inline void DrawFar(ImDrawList* dl, const View& v, const FxItem& f, const SwordLook& l) {
   const float k = v.Scale(), cx = (f.x0 + f.x1) * 0.5f, d = static_cast<float>(f.dir);
-  const float hw = (f.x1 - f.x0) * 0.5f, hh = kTune.far_height * 0.5f;
+  const bool big = IsBigFar(f.x1 - f.x0);
+  const float hw = (f.x1 - f.x0) * 0.5f, hh = (big ? kTune.far_big_height : kTune.far_height) * 0.5f;
+  const std::span<const Beat> beats = big ? std::span<const Beat>(kFarBigBeats) : std::span<const Beat>(kFarBeats);
+  const int heavy = static_cast<int>(beats.size()) - 1;
   const ImVec2 c(v.X(cx), v.Y(f.y0));
   if (f.age < kTune.far_delay) {  // where the cut will open: the air is drawn together into one bright seam
     const float g = f.age / kTune.far_delay;
@@ -456,18 +460,18 @@ inline void DrawFar(ImDrawList* dl, const View& v, const FxItem& f, const SwordL
     Shine(dl, c, 0.25f + 0.45f * g, k, 0.0f, l, g);
     return;
   }
-  const float on = f.age - kTune.far_delay, heavy = LastBeat(kFarBeats), last = on - heavy;
+  const float on = f.age - kTune.far_delay, last = on - beats.back().at;
   // One cut per light hit, from edge to edge of the box. Each stays as a thread of light until the heavy hit.
-  constexpr float kEnds[][2] = {{-1.0f, -0.78f}, {-1.0f, 0.8f}, {-1.0f, -0.12f}};
-  for (int i = 0; i < 3; ++i) {
-    const float t = on - kFarBeats[i].at, ex = kEnds[i][0] * hw * d, ey = kEnds[i][1] * hh;
+  constexpr float kEnds[][2] = {{-1.0f, -0.78f}, {-1.0f, 0.8f}, {-1.0f, -0.12f}, {-0.7f, -1.0f}, {-0.6f, 1.0f}, {-1.0f, 0.36f}};
+  for (int i = 0; i < std::min(heavy, 6); ++i) {
+    const float t = on - beats[static_cast<size_t>(i)].at, ex = kEnds[i][0] * hw * d, ey = kEnds[i][1] * hh;
     if (t < 0.0f || last > 0.05f) continue;
     Thread(dl, ImVec2(v.X(cx + ex), v.Y(f.y0 + ey)), ImVec2(v.X(cx - ex), v.Y(f.y0 - ey)), (last < 0.0f ? 1.0f : 1.8f) * k, l, 1.0f);
     Placed p;
     p.x = cx;
     p.y = f.y0;
     p.dir = f.dir;
-    p.turn = std::atan2(-ey, hw);
+    p.turn = std::atan2(-ey, std::fabs(ex));
     p.sx = 2.0f * std::hypot(ex, ey) / static_cast<float>(std::max(1, g_fx_art[Piece::kLine].w));
     p.sy = 0.6f;
     p.to = std::clamp((t + 0.017f) / 0.034f, 0.0f, 1.0f);
@@ -490,8 +494,8 @@ inline void DrawFar(ImDrawList* dl, const View& v, const FxItem& f, const SwordL
     p.spread = 7.0f;
     DrawPiece(dl, v, Piece::kCrescent, p, l);
   }
-  for (int i = 0; i < 3; ++i) Burst(dl, v, cx, f.y0, l, f.seed + 900u * static_cast<uint32_t>(i), 4, on - kFarBeats[i].at, 0.0f, 6.28f, 300.0f);
-  Burst(dl, v, cx, f.y0, l, f.seed + 4000u, 16, last, 0.0f, 6.28f, 460.0f);
+  for (int i = 0; i < heavy; ++i) Burst(dl, v, cx, f.y0, l, f.seed + 900u * static_cast<uint32_t>(i), 4, on - beats[static_cast<size_t>(i)].at, 0.0f, 6.28f, 300.0f);
+  Burst(dl, v, cx, f.y0, l, f.seed + 9000u, big ? 24 : 16, last, 0.0f, 6.28f, 460.0f);
 }
 
 // One cut along the whole path: a thread of light while he sheathes, brighter on the second hit, and on the click
