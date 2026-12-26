@@ -1,4 +1,4 @@
-// Offline test of Sorin's counter draw test (sorin_counter_core.h):
+// Offline test of Sorin's counter draw (sorin_counter_core.h):
 //   g++ -std=c++20 -I mod_workspace/recomp_build/pkg/src/src mod_workspace/tools/tests/sorin_counter_core_test.cpp
 // Checks the rules, not the numbers: every number is a proposal for Dennis, so this test reads them from kTune.
 #include <cmath>

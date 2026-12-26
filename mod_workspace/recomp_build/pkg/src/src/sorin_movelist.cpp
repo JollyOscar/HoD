@@ -7,6 +7,7 @@
 
 #include <imgui.h>
 
+#include "sorin_counter.h"
 #include "sorin_movelist_core.h"
 
 namespace harmony::sorin_movelist {
@@ -29,7 +30,7 @@ void DrawMoves() {
   ImGui::TableSetupColumn("Cost", ImGuiTableColumnFlags_WidthFixed, em * 7.0f);
   ImGui::TableSetupColumn("What it does", ImGuiTableColumnFlags_WidthStretch);
   ImGui::TableHeadersRow();
-  for (const auto& m : sorin::movelist::Moves()) {
+  for (const auto& m : sorin::movelist::Moves(sorin_counter::On())) {
     ImGui::TableNextRow();
     ImGui::TableSetColumnIndex(0);
     ImGui::TextWrapped("%s", m.input.c_str());

@@ -4181,20 +4181,17 @@ STATS_MOVES = [  # what the host's Sorin does alone, and how far from the boss
 ]
 
 
-# ---- Counter draw, a test (src/sorin_counter.h) -------------------------------------------------------------
+# ---- Counter draw (src/sorin_counter.h) -------------------------------------------------------------
 
-COUNTER_TOML = 'enabled = true\ntest_window = 5.0\n'  # the bot's own user_data/mod_sorin_counter.toml (--counter off: no file)
+COUNTER_TOML = {"on": "enabled = true\ntest_window = 5.0\n", "off": "enabled = false\n"}  # the bot's own user_data/mod_sorin_counter.toml
 COUNTER_COUNTS = re.compile(r"\[test\] sorin (\w+): draws (\d+) perfect (\d+) far (\d+) dash (\d+)")
 COUNTER_ROUNDS = ("catch", "whiff", "stand")
 
 
 def sorin_counter_prepare(bot: Bot, args: argparse.Namespace) -> None:
-    """Switches the test on (stance stretched to 5 s so the bot can walk into a hit) or off, in the bot's own copy only."""
+    """Leaves the counter on (stance stretched to 5 s so the bot can walk into a hit) or off, in the bot's own copy only."""
     path = must_be_bot_path(bot.user_data) / "mod_sorin_counter.toml"
-    if args.counter == "on":
-        path.write_text(COUNTER_TOML, encoding="utf-8")
-    else:
-        path.unlink(missing_ok=True)
+    path.write_text(COUNTER_TOML[args.counter], encoding="utf-8")
 
 
 def sorin_counter_steps(i: int, role: str, args: argparse.Namespace) -> list[dict]:
@@ -4246,11 +4243,11 @@ def sorin_counter_check(logs: dict[str, str], args: argparse.Namespace) -> list[
             meters[label] = int(own[0].group(4))
     dealt = {lab: meters.get("post_" + lab, 0) - meters.get("pre_" + lab, 0) for lab in COUNTER_ROUNDS}
     if args.counter == "off":
-        out.append(("[test] sorin counter" not in text and "counter draw test on" not in text,
-                    f"{bot}: test off, no counter lines"))
+        out.append(("[test] sorin counter" not in text and "[sorin] counter draw off" in text,
+                    f"{bot}: switched off, no counter lines"))
         out.append((counts.get("post_catch", (0, 0, 0, 0))[3] >= 1, f"{bot}: crouch + B is the dash cut ({counts.get('post_catch')})"))
         return out
-    out.append(("counter draw test on" in text, f"{bot}: the switch was read"))
+    out.append(("[sorin] counter draw on: stance 5.00 s" in text, f"{bot}: the switch was read"))
     catch, whiff, stand = (parts.get(lab, "") for lab in COUNTER_ROUNDS)
     out.append((catch.count("sorin counter stance") == 1, f"{bot}: catch: one stance"))
     out.append(("sorin counter caught" in catch, f"{bot}: catch: the boss's touch was caught"))
@@ -6501,7 +6498,7 @@ SCENARIOS = {
         2, sorin_dive_legend_steps, sorin_dive_legend_check, timeout_s=2400,
         mod_settings={"god_mode": False, "infinite_mana": False, "selected_tier": 0, "free_play_unlock_all": True}),
     "sorin_counter": Scenario(
-        "sorin_counter", "1 solo Sorin, counter draw test (user_data/mod_sorin_counter.toml): crouch + B catches the Ch1 "
+        "sorin_counter", "1 solo Sorin, counter draw (user_data/mod_sorin_counter.toml): crouch + B catches the Ch1 "
                          "boss's touch and answers with a perfect draw, an empty stance whiffs, B standing still dashes; "
                          "--counter off: crouch + B is the dash cut",
         1, sorin_counter_steps, sorin_counter_check,
@@ -7508,7 +7505,7 @@ def build_parser() -> argparse.ArgumentParser:
         p.add_argument("--sorin-custom", action="store_true",
                        help="sorin_awake: the host wears its own colours, the guest the next outfit")
         p.add_argument("--counter", choices=("on", "off"), default="on",
-                       help="sorin_counter: the counter draw test switched on (mod_sorin_counter.toml) or off")
+                       help="sorin_counter: the counter draw on or switched off (mod_sorin_counter.toml)")
         p.add_argument("--sorin-boxes", action="store_true",
                        help="sorin_moves: outline his live damage boxes on screen")
         p.add_argument("--sorin", choices=("host", "all", "none"), default="host",

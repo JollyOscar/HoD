@@ -168,7 +168,7 @@ struct Local {
   RunHold run_hold;
   bool runs = false;  // the game shows him running
   Focus focus;
-  harmony::sorin::counter::Counter counter;  // the counter draw test (sorin_counter.h), idle while it is off
+  harmony::sorin::counter::Counter counter;  // Down + B (sorin_counter.h)
   bool hit_pending = false;  // TakeDamage asked about a hit: AfterTakeDamage says whether it took HP
   float since_hit = 99.0f;   // seconds since a hit that took HP
   std::vector<Hit> hits;
@@ -1172,7 +1172,7 @@ void AfterPlayerStep(PPCContext& ctx, uint8_t* base, uint32_t player, uint32_t d
       } else {
         PlayAt(ctx, base, kSeNo, cx, cy);
       }
-    } else if (harmony::sorin_counter::On() && crouching) {  // Down + B with the counter draw test on
+    } else if (harmony::sorin_counter::On() && crouching) {  // Down + B
       L.skill.Use();
       const float mp = harmony::sorin::counter::kTune.stance_mp;
       if (L.counter.Ready() && (mp <= 0.0f || spend(mp))) {
@@ -1231,7 +1231,7 @@ void AfterPlayerStep(PPCContext& ctx, uint8_t* base, uint32_t player, uint32_t d
     Pose* pose = PoseOf(player, true);
     const bool stance = L.draw.charging && L.draw.held > 0.2f && !IsSwing(game_anim) && !dives && state != kStateSlide;
     int want = 0;
-    if (L.counter.Guarding() && crouching) want = 113;  // counter draw test: his crouched sheathe stands in
+    if (L.counter.Guarding() && crouching) want = 113;  // the counter's stance: his crouched sheathe stands in
     else if (stance && crouching) want = 113;
     else if (stance && !grounded) want = 111;
     else if (stance && rests) want = L.draw.ready ? 131 : 105;
@@ -1502,7 +1502,7 @@ bool OnTakeDamage(uint32_t player, double damage) {
     Count(&Shared::n_iframes);
     return true;
   }
-  if (harmony::sorin_counter::On() && L.counter.OnHit()) {  // the counter draw test: caught from the sheath
+  if (harmony::sorin_counter::On() && L.counter.OnHit()) {  // caught from the sheath
     if (harmony::testbot::Active()) {
       REXLOG_INFO("[test] sorin counter caught damage {:.0f} n {} answer {}", damage, L.counter.caught, L.counter.strike);
     }
@@ -1540,7 +1540,7 @@ uint32_t AwakenedRow(uint8_t* base, uint32_t player) {
 }
 
 void Init(const std::filesystem::path& user_data_root, const std::filesystem::path& game_data_root) {
-  harmony::sorin_counter::Init(user_data_root);  // off without user_data/mod_sorin_counter.toml
+  harmony::sorin_counter::Init(user_data_root);  // a mod_sorin_counter.toml can switch the counter off
   const auto dir = !game_data_root.empty() ? game_data_root : user_data_root.parent_path() / "game" / "assets";
   std::ifstream in(dir / "data" / "hrmod" / "sorin_ghost.bin", std::ios::binary);
   const std::vector<char> b((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
@@ -1856,10 +1856,10 @@ REX_HOOK_RAW(sub_824451B0) {
   }
 }
 
-// ---- Counter draw, a test (sorin_counter.h) ------------------------------------------------------
+// ---- Counter draw (sorin_counter.h) ------------------------------------------------------
 
 namespace {
-std::atomic<bool> g_counter_on{false};
+std::atomic<bool> g_counter_on{true};
 std::atomic<float> g_counter_window{harmony::sorin::counter::kTune.window};
 }  // namespace
 
@@ -1868,16 +1868,15 @@ void harmony::sorin_counter::Init(const std::filesystem::path& user_data_root) {
   if (!in) return;  // no file: off
   try {
     const auto tbl = toml::parse(in, std::string_view("mod_sorin_counter.toml"));
-    g_counter_on = tbl["enabled"].value_or(false);
+    g_counter_on = tbl["enabled"].value_or(true);
     const double proposal = harmony::sorin::counter::kTune.window;
     const double w = tbl["test_window"].value_or(proposal);
     g_counter_window = static_cast<float>(std::clamp(std::isfinite(w) ? w : proposal, 0.05, 5.0));
   } catch (const toml::parse_error& err) {
-    REXLOG_WARN("[sorin] mod_sorin_counter.toml can't be read, the counter draw test stays off: {}", err.what());
-    g_counter_on = false;
+    REXLOG_WARN("[sorin] mod_sorin_counter.toml can't be read, the counter draw stays as it is: {}", err.what());
     return;
   }
-  if (g_counter_on) REXLOG_INFO("[sorin] counter draw test on: crouch + B, stance {:.2f} s", g_counter_window.load());
+  REXLOG_INFO("[sorin] counter draw {}: stance {:.2f} s", g_counter_on ? "on" : "off", g_counter_window.load());
 }
 
 bool harmony::sorin_counter::On() { return g_counter_on.load(std::memory_order_relaxed); }

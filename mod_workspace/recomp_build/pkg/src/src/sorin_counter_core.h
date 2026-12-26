@@ -1,11 +1,11 @@
-// Sorin's counter draw, a test (#146 idea 5, "a parry from the sheath"): pure rules, no engine, so
+// Sorin's counter draw (#146 idea 5, "a parry from the sheath"): pure rules, no engine, so
 // tools/tests/sorin_counter_core_test.cpp can check them offline. Engine side: sorin_moves.cpp; switch: sorin_counter.h.
 //
-// Crouch and press B (Down + B) with the test on: he holds the hilt for `window` seconds. A hit in that moment
+// Crouch and press B (Down + B): he holds the hilt for `window` seconds. A hit in that moment
 // does him no harm and is answered at once by a perfect draw that costs no MP (the same cut, sound and pose as
 // one let go on the glint, times `power`). A stance that catches nothing leaves him open for `whiff_wait`.
 //
-// Every number here is a proposal for Dennis (Sorin's balance is his, #141). None of it runs while the test is off.
+// Every number here is a proposal for Dennis (Sorin's balance is his, #141).
 
 #pragma once
 

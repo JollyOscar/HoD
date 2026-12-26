@@ -15,6 +15,7 @@
 #include <string>
 #include <vector>
 
+#include "sorin_counter_core.h"
 #include "sorin_gear_core.h"
 #include "sorin_moves_core.h"
 
@@ -56,7 +57,8 @@ struct Move {
   std::string input, name, cost, what;
 };
 
-inline std::vector<Move> Moves() {
+// counter: his counter draw is on (sorin_counter::On).
+inline std::vector<Move> Moves(bool counter = true) {
   const auto& t = kTune;
   std::vector<Move> m;
   m.push_back({"X", "Swing", "",
@@ -86,6 +88,13 @@ inline std::vector<Move> Moves() {
                Secs(t.dash_delay) + " after he stops, " + std::to_string(Cuts(kDashBeats)) +
                " cuts run along the whole path, worth " + Times(t.dash_power) +
                " his attack between them. Keep X held through it and he starts sheathing as it ends."});
+  if (counter) {
+    const auto& c = harmony::sorin::counter::kTune;
+    m.push_back({"Down + B", "Counter draw", c.stance_mp > 0.0f ? Num(c.stance_mp) + " MP" : "",
+                 "Crouching, he holds the hilt for " + Secs(c.window) + ". A hit in that moment does him no harm and is "
+                 "answered at once by a perfect draw. If nothing hits him, he has to wait " + Secs(c.whiff_wait) +
+                 " before the next one."});
+  }
   m.push_back({"Up + Y", "Orbiting blades", Num(t.blade_mp) + " MP",
                std::to_string(kBlades) + " blades circle him for " + Secs(t.blade_time) + "; each touch is " +
                Times(t.blade_power) + " his attack, again every " + Secs(t.blade_rehit) +
