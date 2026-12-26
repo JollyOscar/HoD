@@ -165,6 +165,8 @@ constexpr std::array<uint32_t, 17> kFallbackBounds = {
     0u,    1u,    41u,   51u,   551u,  1551u, 1651u, 1851u, 1861u,
     2061u, 2161u, 2211u, 2221u, 2321u, 7321u, 8321u, 8331u,
 };
+constexpr uint32_t kItemIdEnd = 8331u;  // one past the last global item id
+static_assert(kFallbackBounds.back() == kItemIdEnd);
 
 constexpr int kCharCount = 12;  // 12 = the mod's own character (sorin_slot.cpp)
 // Everything per character, by char id (0 = none). folder: under data/opd/player/, in the base game or a DLC
@@ -429,7 +431,7 @@ int FullStack(int item_type, int local_id) {
 }
 
 int ReadOwnedCountByGid(uint32_t gid) {
-  if (gid == 0u || gid >= 8331u) return 0;
+  if (gid == 0u || gid >= kItemIdEnd) return 0;
   auto* mem = REX_KERNEL_MEMORY();
   if (!mem) return -1;
   const auto* p = mem->TranslateVirtual<const uint8_t*>(kSaveManagerAddr + kSaveInvCountOff + gid);
@@ -1039,6 +1041,15 @@ harmony::endless::RunSummary MakeRunSummary(const BossRushState& r, const std::s
   sum.reason = reason;
   return sum;
 }
+
+constexpr size_t kMaxLootToasts = 32;      // the loot feed keeps the newest ones
+constexpr double kPeerTimeoutSec = 120.0;  // a quiet teammate's palette is dropped after this long
+
+// The name a teammate's packet carries, or "Teammate" when it has none.
+std::string PeerName(const char* packet_name) { return packet_name[0] ? std::string(packet_name) : "Teammate"; }
+
+// Our own gamertag, or "You" when there is none (offline).
+std::string OwnName(const std::string& tag) { return tag.empty() ? "You" : tag; }
 
 void RecordLootLocked(ExtrasState& s, const std::string& player, const std::string& item_name,
                       int rarity, int new_count, int chapter, bool is_absorb, bool is_remote,
@@ -2324,7 +2335,7 @@ void OnNetPacket(uint32_t from_vip, uint16_t /*from_port*/, const uint8_t* data,
     const int rarity =
         harmony::special_items::Stars(w_type, w_id, std::clamp(static_cast<int>(pkt.rarity), 1, 5));
     const std::string item_name = LookupItemNameByGidLocked(E(), pkt.global_item_id, nullptr);
-    RecordLootLocked(E(), pkt.player_name[0] ? std::string(pkt.player_name) : "Teammate", item_name,
+    RecordLootLocked(E(), PeerName(pkt.player_name), item_name,
                      rarity, pkt.new_count, pkt.chapter, (pkt.flags & 0x01u) != 0, true,
                      harmony::special_items::IsSpecialGid(pkt.global_item_id));
     const bool wished = E().wishlist.count(ItemKey(w_type, w_id)) != 0;
@@ -2336,7 +2347,7 @@ void OnNetPacket(uint32_t from_vip, uint16_t /*from_port*/, const uint8_t* data,
     if (rarity < E().loot_feed_min_rarity && !wished) return;
     LootToast toast;
     toast.wished = wished;
-    toast.player = pkt.player_name[0] ? std::string(pkt.player_name) : "Teammate";
+    toast.player = PeerName(pkt.player_name);
     toast.item_name = item_name;
     toast.rarity = rarity;
     toast.new_count = pkt.new_count;
@@ -2346,7 +2357,7 @@ void OnNetPacket(uint32_t from_vip, uint16_t /*from_port*/, const uint8_t* data,
     toast.special = harmony::special_items::IsSpecialGid(pkt.global_item_id);
     toast.created = Clock::now();
     E().loot_toasts.push_back(std::move(toast));
-    while (E().loot_toasts.size() > 32) E().loot_toasts.pop_front();
+    while (E().loot_toasts.size() > kMaxLootToasts) E().loot_toasts.pop_front();
   } else if (type == kPktPaletteSync && len >= sizeof(PaletteSyncPacket)) {
     PaletteSyncPacket pkt{};
     std::memcpy(&pkt, data, sizeof(pkt));
@@ -2355,7 +2366,7 @@ void OnNetPacket(uint32_t from_vip, uint16_t /*from_port*/, const uint8_t* data,
     std::lock_guard lock(E().mutex);
     RemotePeerPalette rp;
     rp.vip = from_vip;
-    rp.player_name = pkt.player_name[0] ? std::string(pkt.player_name) : "Teammate";
+    rp.player_name = PeerName(pkt.player_name);
     rp.char_id = pkt.char_id;
     rp.color_slot = pkt.color_slot;
     rp.spec.theme_id = pkt.theme_id;
@@ -2456,7 +2467,7 @@ void OnNetPacket(uint32_t from_vip, uint16_t /*from_port*/, const uint8_t* data,
     SkeletonReviveToastPacket pkt{};
     std::memcpy(&pkt, data, sizeof(pkt));
     pkt.player_name[sizeof(pkt.player_name) - 1] = '\0';
-    std::string nm = pkt.player_name[0] ? std::string(pkt.player_name) : "Teammate";
+    std::string nm = PeerName(pkt.player_name);
     std::string detail = (pkt.reason == 1)
                              ? (" (" + std::to_string(pkt.value) + " Skeleton kills)")
                              : (" (" + std::to_string(pkt.value) + "s timer)");
@@ -3117,7 +3128,7 @@ int ActiveSheetFxLocked(int char_id) {
   const auto now = Clock::now();
   for (const auto& [vip, rp] : E().remote_palettes) {
     if (rp.char_id != char_id ||
-        std::chrono::duration<double>(now - rp.last_seen).count() >= 120.0) {
+        std::chrono::duration<double>(now - rp.last_seen).count() >= kPeerTimeoutSec) {
       continue;
     }
     if (const int fx = SpecSheetFx(char_id, rp.spec); fx != kSheetFxNone) return fx;
@@ -3223,7 +3234,7 @@ void GatherColSlotSpecsLocked(int char_id, std::array<PaletteSpec, 8>& slot_spec
   const auto now = Clock::now();
   for (const auto& [vip, rp] : E().remote_palettes) {
     if (rp.char_id == char_id && rp.spec.theme_id > 0 && rp.color_slot >= 0 && rp.color_slot < 8 &&
-        std::chrono::duration<double>(now - rp.last_seen).count() < 120.0) {
+        std::chrono::duration<double>(now - rp.last_seen).count() < kPeerTimeoutSec) {
       slot_specs[rp.color_slot] = rp.spec;
       slot_active[rp.color_slot] = true;
     }
@@ -3445,7 +3456,7 @@ void OnLocalItemObtained(uint32_t global_item_id, uint32_t /*count*/, bool is_ab
     const int cur_ch = std::clamp(harmony::stage_flow::CurrentStageChapter(), 0, 11);
     {
       const std::string tag = harmony::netplay::Gamertag();
-      RecordLootLocked(E(), tag.empty() ? "You" : tag, item_name, std::clamp(rarity, 1, 6), new_cnt,
+      RecordLootLocked(E(), OwnName(tag), item_name, std::clamp(rarity, 1, 6), new_cnt,
                        cur_ch, is_absorb, false, harmony::special_items::IsSpecial(itype, iid));
     }
 
@@ -3457,7 +3468,7 @@ void OnLocalItemObtained(uint32_t global_item_id, uint32_t /*count*/, bool is_ab
       LootToast toast;
       toast.wished = wished;
       const std::string tag = harmony::netplay::Gamertag();
-      toast.player = tag.empty() ? "You" : tag;
+      toast.player = OwnName(tag);
       toast.item_name = item_name;
       toast.rarity = rarity;
       toast.new_count = new_cnt;
@@ -3467,7 +3478,7 @@ void OnLocalItemObtained(uint32_t global_item_id, uint32_t /*count*/, bool is_ab
       toast.special = harmony::special_items::IsSpecial(itype, iid);
       toast.created = Clock::now();
       E().loot_toasts.push_back(std::move(toast));
-      while (E().loot_toasts.size() > 32) E().loot_toasts.pop_front();
+      while (E().loot_toasts.size() > kMaxLootToasts) E().loot_toasts.pop_front();
     }
 
     // Share every non-gold pull; each teammate's own filter decides what their HUD shows.
@@ -3962,13 +3973,13 @@ std::vector<SellLine> BuildSellPlan(PPCContext& ctx, uint8_t* base, int keep_min
   uint64_t room = kGoldMax - std::min(kGoldMax, ReadGold());
   auto* mem = REX_KERNEL_MEMORY();
   if (!mem) return plan;
-  std::vector<int> must_keep(8331, 0);
+  std::vector<int> must_keep(kItemIdEnd, 0);
   for (int cid = 1; cid <= kCharCount; ++cid) {
     const uint32_t base_off = kSaveEquipBaseOff + static_cast<uint32_t>(cid - 1) * 60u;
     for (uint32_t s = 0; s < 15; ++s) {
       const auto* sp = mem->TranslateVirtual<const uint8_t*>(kSaveManagerAddr + base_off + s * 4u);
       const uint32_t gid = sp ? rex::memory::load_and_swap<uint32_t>(sp) : 0u;
-      if (gid == 0u || gid >= 8331u) continue;
+      if (gid == 0u || gid >= kItemIdEnd) continue;
       int need = 1;
       if (s == 14) {
         if (const auto* qp = mem->TranslateVirtual<const uint8_t*>(
@@ -3983,7 +3994,7 @@ std::vector<SellLine> BuildSellPlan(PPCContext& ctx, uint8_t* base, int keep_min
   for (int t = 0; t < 16; ++t) {
     if (!IsSellableCategory(t)) continue;
     for (uint32_t gid = b[static_cast<size_t>(t)];
-         gid < b[static_cast<size_t>(t + 1)] && gid < 8331u; ++gid) {
+         gid < b[static_cast<size_t>(t + 1)] && gid < kItemIdEnd; ++gid) {
       const int owned = ReadOwnedCountByGid(gid);
       const int keep = std::max(keep_min, must_keep[gid]);
       if (owned <= keep) continue;
@@ -4007,7 +4018,7 @@ void SeedSellTestInventory(PPCContext& ctx, uint8_t* base) {
   const auto b = ReadCategoryBounds();
   for (int t : {3, 4, 13, 5, 6, 8, 12}) {
     for (uint32_t gid = b[static_cast<size_t>(t)];
-         gid < b[static_cast<size_t>(t + 1)] && gid < 8331u; ++gid) {
+         gid < b[static_cast<size_t>(t + 1)] && gid < kItemIdEnd; ++gid) {
       if (IsSellableCategory(t) && GuestItemPrice(ctx, base, gid) < 4) continue;
       if (!IsSellableCategory(t) && gid == b[static_cast<size_t>(t)]) continue;  // skip id 0
       GuestAddSaveItem(ctx, base, gid, 9);
@@ -4068,9 +4079,9 @@ void RunSellExtras(PPCContext& ctx, uint8_t* base, int keep_min, bool test_mode,
         }
       }
     }
-    std::vector<int> before(8331, 0);
+    std::vector<int> before(kItemIdEnd, 0);
     const bool verify = test_mode || harmony::testbot::Active();
-    if (verify) for (uint32_t g = 1; g < 8331u; ++g) before[g] = ReadOwnedCountByGid(g);
+    if (verify) for (uint32_t g = 1; g < kItemIdEnd; ++g) before[g] = ReadOwnedCountByGid(g);
     const uint32_t gold_before = ReadGold();
 
     bool capped = false;
@@ -4115,7 +4126,7 @@ void RunSellExtras(PPCContext& ctx, uint8_t* base, int keep_min, bool test_mode,
     if (verify) {
       int changed = 0, bad = 0;
       const auto bnd = ReadCategoryBounds();
-      for (uint32_t g = 1; g < 8331u; ++g) {
+      for (uint32_t g = 1; g < kItemIdEnd; ++g) {
         const int now = ReadOwnedCountByGid(g);
         if (now == before[g]) continue;
         ++changed;
@@ -4636,7 +4647,7 @@ void CycleLootFeedPlayerHotkey() {
   {
     std::lock_guard lock(E().mutex);
     std::vector<std::string> players;
-    const std::string me = harmony::netplay::Gamertag().empty() ? "You" : harmony::netplay::Gamertag();
+    const std::string me = OwnName(harmony::netplay::Gamertag());
     players.push_back(me);
     for (const auto& e : E().loot_history) {
       if (std::find(players.begin(), players.end(), e.player) == players.end()) {
@@ -5097,12 +5108,13 @@ void DrawDropTablesLocked() {
     ImGui::SameLine();
     if (ImGui::SmallButton("Test Toast")) {
       LootToast t;
-      t.player = harmony::netplay::Gamertag().empty() ? "You" : harmony::netplay::Gamertag();
+      t.player = OwnName(harmony::netplay::Gamertag());
       t.item_name = "Yasutsuna +2";
       t.rarity = 5;
       t.new_count = 1;
       t.created = Clock::now();
       E().loot_toasts.push_back(std::move(t));
+      while (E().loot_toasts.size() > kMaxLootToasts) E().loot_toasts.pop_front();
     }
     if (dirty) SaveExtrasConfigLocked(E());
   }
@@ -5966,7 +5978,7 @@ void DrawPaletteEditor() {
       ImGui::TextColored(ImVec4(0.60f, 0.88f, 1.0f, 1.0f), "Synced Teammate Palettes:");
       const auto now = Clock::now();
       for (const auto& [vip, rp] : E().remote_palettes) {
-        if (std::chrono::duration<double>(now - rp.last_seen).count() > 120.0) continue;
+        if (std::chrono::duration<double>(now - rp.last_seen).count() > kPeerTimeoutSec) continue;
         ImGui::Text("  %s: %s (Color %d) -> %s", rp.player_name.c_str(),
                     kCharNames[std::clamp(rp.char_id, 1, kCharCount)], rp.color_slot + 1,
                     kThemeNames[std::clamp(rp.spec.theme_id, 0, kThemeCount - 1)]);
@@ -7067,7 +7079,7 @@ uint32_t TestSellExtras(int keep, bool seed, int64_t gold) {
 
 void TestGiveItems(uint32_t first_gid, uint32_t last_gid, int count) {
   std::lock_guard lock(E().mutex);
-  for (uint32_t gid = first_gid; gid <= last_gid && gid < 8331u; ++gid) {
+  for (uint32_t gid = first_gid; gid <= last_gid && gid < kItemIdEnd; ++gid) {
     E().test_give.emplace_back(gid, count);
   }
 }
