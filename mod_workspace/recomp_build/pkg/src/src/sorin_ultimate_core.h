@@ -3,9 +3,9 @@
 // which copies the times below.
 //
 // Awakened, his perfect draws earn bright diamonds (Focus::bright in sorin_moves_core.h). With `cost` of them,
-// Up + B on the ground: he draws again and again, faster and faster, and every cut stays in the air as a thin
+// B alone on the ground: he draws again and again, faster and faster, and every cut stays in the air as a thin
 // line. Then nothing moves. The guard clicks shut, all the lines open at once, and the awakened form is over.
-// With fewer, Up + B twice within `tap_gap` ends the form.
+// With fewer, B twice within `tap_gap` ends the form.
 //
 // Every number here is a proposal for Dennis (Sorin's balance is his, #141).
 
@@ -31,7 +31,7 @@ struct Tuning {
   float hush = 1.36f;     // the last cut is over: silence
   float burst = 1.75f;    // the guard clicks shut and every line opens
   float time = 2.0f;      // he can't be hurt and can't act this long
-  float tap_gap = 0.40f;  // the second Up + B this soon after the first ends the form
+  float tap_gap = 0.40f;  // the second B this soon after the first ends the form
 };
 inline constexpr Tuning kTune{};
 
@@ -131,7 +131,7 @@ inline Kick KickAt(float t) {
   return {a * std::sin(t * 97.0f), a * std::sin(t * 71.0f + 1.0f)};
 }
 
-// Up + B with too few bright diamonds: the second one in time ends the form.
+// B with too few bright diamonds: the second one in time ends the form.
 struct DoubleTap {
   float left = 0;
   bool Press() {

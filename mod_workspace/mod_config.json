@@ -2,8 +2,9 @@
   "mod_name": "Castlevania: Harmony of Despair - Custom Expansion Mod",
   "mod_version": "3.2.14",
   "changelog": [
-    "NEW (v3.3.0): Sorin has an ultimate, Final Draw. In his awakened form, perfect draws earn bright diamonds. With five of them, press Up + B on the ground: he draws again and again, everything goes quiet, and all the cuts open at once. Nothing can hurt him while it lasts, and it ends the awakened form.",
-    "CHANGE (v3.3.0): Sorin: the awakened form costs all five diamonds instead of three and makes him 20% stronger instead of 5%. It uses 6 MP a second instead of 9, and perfect draws give half their usual MP back in it (before: none). Press Up + B twice quickly to leave it early.",
+    "NEW (v3.3.0): Sorin has an ultimate, Final Draw. In his awakened form, perfect draws earn bright diamonds. With five of them, press B without a direction on the ground: he draws again and again, everything goes quiet, and all the cuts open at once. Nothing can hurt him while it lasts, and it ends the awakened form.",
+    "CHANGE (v3.3.0): Sorin: the awakened form costs all five diamonds instead of three and makes him 20% stronger instead of 5%. It uses 6 MP a second instead of 9, and perfect draws give half their usual MP back in it (before: none). You now start it with B alone on the ground instead of Up + B. Press B twice quickly to leave it early.",
+    "CHANGE (v3.3.0): Sorin's dash cut needs a direction on the ground: hold left or right and press B. In the air B alone still does it. Up + B is free for now.",
     "CHANGE (v3.3.0): Sorin's skills cost less MP: distant cut 10.5 (was 14), dash cut 7 (was 10), orbiting blades 16 (was 22).",
     "CHANGE (v3.3.0): Sorin is as tall as the rest of the cast now, with shorter legs, a leaner stance, a smaller run and a shorter sheath. His attacks reach as far as before.",
     "CHANGE (v3.3.0): Sorin's voice is a little higher. It is still lower than Soma's.",

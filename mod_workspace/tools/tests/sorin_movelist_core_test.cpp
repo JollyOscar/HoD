@@ -85,7 +85,7 @@ int main() {
   for (const Beat& b : kFarBeats) hardest = std::max(hardest, b.share);
   CHECK(kFarBeats[std::size(kFarBeats) - 1].share == hardest);  // "the last one hardest"
 
-  CHECK(dash->input == "B" && dash->cost == "7 MP");
+  CHECK(dash->input == "Left / right + B" && dash->cost == "7 MP");
   CHECK(Has(dash->what, Px(t.dash_speed * t.dash_time)) && Has(dash->what, Secs(t.dash_delay)) &&
         Has(dash->what, "3 cuts") && Has(dash->what, Times(t.dash_power)) && Has(dash->what, "can't be hurt"));
 
@@ -93,10 +93,10 @@ int main() {
   CHECK(Has(blades->what, "4 blades") && Has(blades->what, Secs(t.blade_time)) && Has(blades->what, Times(t.blade_power)) &&
         Has(blades->what, Secs(t.blade_rehit)) && Has(blades->what, Times(t.blade_shot_power)));
 
-  CHECK(awake->input == "Up + B" && awake->cost == "5 focus, then 6 MP a second");
+  CHECK(awake->input == "B, no direction" && awake->cost == "5 focus, then 6 MP a second");
   CHECK(Has(awake->what, Times(t.awake_power)) && Has(awake->what, Pct(t.awake_charge)) && Has(awake->what, "50% of their MP"));
   const Move* ult = Find(moves, "Final Draw");
-  CHECK(ult && ult->input == "Up + B, awakened" && ult->cost == "5 bright diamonds");
+  CHECK(ult && ult->input == "B, awakened" && ult->cost == "5 bright diamonds");
   CHECK(ult && Has(ult->what, "14 cuts") && Has(ult->what, "7.5x his attack") && Has(ult->what, "230 px") && Has(ult->what, "2 s"));
 
   CHECK(Has(dive->what, Secs(t.dive_early)) && Has(taunt->what, Secs(kTauntWait)));

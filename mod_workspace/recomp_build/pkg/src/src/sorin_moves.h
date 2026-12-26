@@ -5,8 +5,8 @@
 //           (released right on the glint = perfect draw: stronger, longer, +1 focus)
 //           Pressed while he runs, he runs on; a tap then swings as the button is let go.
 //   Y: distant cut      Up + Y: orbiting blades (again = fire them early)
-//   B: dash cut         Up + B: awakened form (costs 5 focus, drains MP; twice quickly = end it)
-//   Awakened, perfect draws earn bright diamonds; with 5 of them Up + B is his ultimate (sorin_ultimate_core.h)
+//   B + side, or in the air: dash cut   B alone: awakened form (costs 5 focus, drains MP; twice quickly = end it)
+//   Awakened, perfect draws earn bright diamonds; with 5 of them B alone is his ultimate (sorin_ultimate_core.h)
 //   hold Up while standing: taunt, his ghost dances around him (drawing only)
 //
 // Only his own player's input is read, after the game's button remapping; every other character

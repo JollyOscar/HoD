@@ -167,20 +167,21 @@ struct Local {
   float dt = 1.0f / 60.0f;  // the last step's game time
   DrawCharge draw;
   DiveDraw dive;
-  Pressed sub, skill;  // Y and B, remembered for a moment
+  Pressed sub;       // Y, remembered for a moment
+  SkillPress skill;  // B
   RunHold run_hold;
   bool walks = false;       // on the ground and free to walk
   float swing_age = -1.0f;  // seconds into the standing swing he is in, below 0 = none
   float swing_length = 0;
   Focus focus;
   harmony::sorin::counter::Counter counter;  // Down + B (sorin_counter.h)
-  ultimate::Ultimate ult;     // Up + B with five bright diamonds (sorin_ultimate_core.h)
-  ultimate::DoubleTap leave;  // Up + B twice ends the awakened form
+  ultimate::Ultimate ult;     // B alone with five bright diamonds (sorin_ultimate_core.h)
+  ultimate::DoubleTap leave;  // B alone twice ends the awakened form
   bool hit_pending = false;  // TakeDamage asked about a hit: AfterTakeDamage says whether it took HP
   float since_hit = 99.0f;   // seconds since a hit that took HP
   std::vector<Hit> hits;
   bool attack_pressed = false, attack_held = false, sub_pressed = false, skill_pressed = false;
-  bool up = false, down = false;
+  bool up = false, down = false, side = false;
   int chain = 0;  // which cut of the combination comes next
   float chain_left = 0;
   bool turn_far = false, turn_dash = false, turn_sheathe = false;  // alternate poses
@@ -298,7 +299,7 @@ uint32_t g_inputs = 0;   // the same for MotionWith()
 struct InputRead {
   uint32_t attack = kDefaultAttack, sub = kDefaultSub, skill = kDefaultSkill;
   bool attack_pressed = false, attack_held = false, sub_pressed = false, skill_pressed = false;
-  bool up = false, down = false, swing = false, hide_attack = false;
+  bool up = false, down = false, side = false, swing = false, hide_attack = false;
 };
 thread_local InputRead* t_read = nullptr;
 
@@ -1274,7 +1275,8 @@ void AfterPlayerStep(PPCContext& ctx, uint8_t* base, uint32_t player, uint32_t d
 
   // Y: distant cut, Up + Y: blades
   if (L.sub_pressed) L.sub.Press(L.up);
-  if (L.skill_pressed) L.skill.Press(L.up);
+  if (L.skill_pressed) L.skill.Press(L.up, L.side, !grounded);
+  L.skill.See(L.up, L.side);
   if (L.sub.Waits() && can_act) {
     if (L.sub.up) {
       L.sub.Use();
@@ -1311,29 +1313,11 @@ void AfterPlayerStep(PPCContext& ctx, uint8_t* base, uint32_t player, uint32_t d
     }
   }
 
-  // B: dash cut, Up + B: awakened form
+  // B: dash cut, awakened form, ultimate or counter (SkillPress)
   if (L.skill.Waits() && can_act) {
-    if (L.skill.up && L.focus.awake && L.focus.bright >= ultimate::kTune.cost) {
-      if (grounded && !crouching) {  // in the air the press waits a moment for the ground, like any early one
-        L.skill.Use();
-        StartUltimate(ctx, base, player, w, dir);
-      }
-    } else if (L.skill.up) {
-      L.skill.Use();
-      if (L.focus.awake) {
-        if (L.leave.Press()) {
-          L.focus.End();
-          PlayPose(player, 123);
-        } else {
-          PlayAt(ctx, base, kSeNo, cx, cy);  // not enough bright diamonds yet
-        }
-      } else if (L.focus.Awaken()) {
-        Show(ctx, base, Fx::kAwaken, cx, cy, cx, cy, dir, 121);
-        Count(&Shared::n_awake);
-      } else {
-        PlayAt(ctx, base, kSeNo, cx, cy);
-      }
-    } else if (harmony::sorin_counter::On() && crouching) {  // Down + B
+    using What = SkillPress::What;
+    const What what = L.skill.Which();
+    if (harmony::sorin_counter::On() && crouching && what != What::kUp) {  // Down + B
       L.skill.Use();
       const float mp = harmony::sorin::counter::kTune.stance_mp;
       if (L.counter.Ready() && (mp <= 0.0f || spend(mp))) {
@@ -1346,7 +1330,29 @@ void AfterPlayerStep(PPCContext& ctx, uint8_t* base, uint32_t player, uint32_t d
       }
     } else if (harmony::sorin_counter::On() && L.down && grounded) {
       // Down and B together: he crouches a few frames after Down, so the press waits for that (kTune.input_buffer)
-      // instead of becoming the dash cut.
+      // instead of becoming something else.
+    } else if (what == What::kWait) {
+    } else if (what == What::kUp) {
+      L.skill.Use();  // free: the rising cut comes here
+    } else if (what == What::kPlain && grounded && !crouching) {
+      const bool twice = L.skill.twice;
+      L.skill.Use();
+      if (L.focus.awake && L.focus.bright >= ultimate::kTune.cost) {
+        StartUltimate(ctx, base, player, w, dir);
+      } else if (L.focus.awake) {
+        if (L.leave.Press() || twice) {
+          L.leave = {};
+          L.focus.End();
+          PlayPose(player, 123);
+        } else {
+          PlayAt(ctx, base, kSeNo, cx, cy);  // not enough bright diamonds yet
+        }
+      } else if (L.focus.Awaken()) {
+        Show(ctx, base, Fx::kAwaken, cx, cy, cx, cy, dir, 121);
+        Count(&Shared::n_awake);
+      } else {
+        PlayAt(ctx, base, kSeNo, cx, cy);
+      }
     } else if (L.dash_wait <= 0.0f && L.skill.Use() && spend(kTune.dash_mp)) {
       L.draw.Cancel();
       L.dash_left = kTune.dash_time;
@@ -1972,7 +1978,7 @@ REX_HOOK_RAW(sub_824495E8) {
     *At(player + kScriptedOff) = 0u;
     PutU32(player + kScriptedHeldOff, held);
     PutU32(player + kScriptedPressedOff, pressed);
-    L.attack_pressed = L.sub_pressed = L.skill_pressed = L.attack_held = L.up = L.down = false;
+    L.attack_pressed = L.sub_pressed = L.skill_pressed = L.attack_held = L.up = L.down = L.side = false;
     L.run_hold = {};
     return;
   }
@@ -2018,6 +2024,7 @@ REX_HOOK_RAW(sub_824495E8) {
       held = (ctx.r3.u32 & 0xFFu) != 0u;
     });
     const uint32_t dirs = Directions(ctx, base, pad);
+    read.side = (dirs & (kInLeft | kInRight)) != 0u;
     const bool pushes = (dirs & (kInLeft | kInRight)) != 0u && !(dirs & kInDown);
     const float dt = std::isfinite(ctx.f1.f64) ? std::clamp(static_cast<float>(ctx.f1.f64), 0.0f, 0.25f) : 0.0f;
     const bool motion = pressed && MotionWith(ctx, base, player, dirs | kInAttack);
@@ -2047,6 +2054,7 @@ REX_HOOK_RAW(sub_824495E8) {
   L.attack_held = read.attack_held;
   L.up = read.up;
   L.down = read.down;
+  L.side = read.side;
 }
 
 // sub_824451B0(button, pad) -> is it held

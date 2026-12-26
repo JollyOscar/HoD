@@ -192,8 +192,8 @@ PowerShell session. First full build (extract, codegen, compile; 10-30 min, ~10 
 - `test_audio.{h,cpp}` — silent or recorded sound of test copies (`HRMOD_TEST_AUDIO=mute|record`): the mod's miniaudio engines run on the null device, the
   game's own sound is muted by the SDK's `--audio_mute`. A new sound engine must start with `test_audio::InitEngine`. Offline test `tools/tests/test_audio_test.cpp`.
 - `sorin_moves.{h,cpp}` + `sorin_moves_core.h` — Sorin's skills (ID 12, inert for everyone else): hold X + release = quickdraw (release at the
-  glint = perfect, +1 focus), Y distant cut, B dash cut, Up+Y orbiting blades (again = fire), Up+B awakened form (5 focus, drains MP;
-  Up+B twice ends it, `END_FORM` in the bot scripts). All numbers are in `kTune`; per-sword traits in `sorin_gear_core.h`. Only the local Sorin adds hitboxes (`sub_823C4C40`, right after
+  glint = perfect, +1 focus), Y distant cut, side+B (or B in the air) dash cut, Up+Y orbiting blades (again = fire), B alone awakened form (5 focus, drains MP;
+  B twice ends it, `END_FORM` in the bot scripts; `SkillPress` tells the kinds of B apart and gives a late direction 0.10 s; Up+B is free for the rising cut). All numbers are in `kTune`; per-sword traits in `sorin_gear_core.h`. Only the local Sorin adds hitboxes (`sub_823C4C40`, right after
   `sub_8244A450`); friends get effects and poses on the extras sideband (type 11). The dash uses the engine's pending displacement (player
   +2520) clipped by its wall probes `sub_82456280` / `sub_82456668`; writing the physics x is undone every step. His own animations are 104-137 (perfect draw: 109 standing, 136 air, 137 crouching; boxes and ticks of 136 / 137 are those of the normal 112 / 114). Each cut of the perfect draw has its own sound, played when it hits (`CutSound`, `sorin_cut_hit1..3.wav`; echoes that miss: `sorin_cut_miss.wav`); friends hear it through the hit packet's y1 and `Fx::kMiss`.
   `sorin_moves_fx.h` draws every effect (colours per sword: `kLooks`). Damage follows the picture: a draw hits with the attack boxes of the
@@ -223,7 +223,7 @@ PowerShell session. First full build (extract, codegen, compile; 10-30 min, ~10 
   goes through the dash's "ignore this hit" path (`OnTakeDamage`) and is answered by a free perfect draw. `user_data/mod_sorin_counter.toml` with
   `enabled = false` makes it his dash cut again. Offline test `tools/tests/sorin_counter_core_test.cpp`; bot scenario `sorin_counter` (`--counter off`).
 - `sorin_ultimate_core.h` + `sorin_ultimate_fx.h` (engine side in `sorin_moves.cpp`: `StartUltimate` / `StepUltimate`) — his ultimate, Final Draw. Awakened, perfect draws fill `Focus::bright`
-  instead of the pips; five of them and Up+B on the ground = 14 cuts, a silence, then all lines open (7 hits, 2 s, `kBeats`), and the form ends at the burst. During it he can't be hurt, his MP
+  instead of the pips; five of them and B alone on the ground = 14 cuts, a silence, then all lines open (7 hits, 2 s, `kBeats`), and the form ends at the burst. During it he can't be hurt, his MP
   drain rests and the game reads an empty pad (the scripted-input byte, player +2364, set only around `sub_824495E8`). Display packet `Fx::kUltimate` (host-synced: no); a friend's is drawn with about half the lines,
   weaker, without the dimming, flash and shake. No art of its own: animations 131, 109, 107, 108, 130, 132. Sounds `tools/gen_sorin_ultimate.py` (times copied from the core header); the game's own
   hit sound (`SE_HIT_...`, a slap) is left out of its hits (`HitSoundIsOurs`). The little air in the ultimate's sound is the game's own

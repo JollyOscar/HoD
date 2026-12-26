@@ -2709,13 +2709,13 @@ def sorin_crush_steps(i: int, role: str, args: argparse.Namespace) -> list[dict]
         steps += [{"do": "warp_enemy", "dx": -300, "dy": -8}, {"do": "wait", "ms": 3000},
                   {"do": "stick", "x": 0, "y": 1}, {"do": "wait", "ms": 5000}, {"do": "stick", "x": 0, "y": 0},
                   {"do": "wait", "ms": 1500}, {"do": "sorin", "focus": 5, "label": "awake"},
-                  {"do": "press", "button": "Up+B", "ms": 200, "gap_ms": 5000},
+                  {"do": "press", "button": "B", "ms": 200, "gap_ms": 5000},
                   END_FORM, {"do": "wait", "ms": 2500}]
     return steps + [{"do": "sync", "name": "end", "timeout_ms": 120000}, {"do": "state"}]
 
 
-# Ends Sorin's awakened form: Up + B twice within ultimate::kTune.tap_gap (one press keeps it).
-END_FORM = {"do": "press", "button": "Up+B", "ms": 120, "count": 2, "gap_ms": 120}
+# Ends Sorin's awakened form: B twice within ultimate::kTune.tap_gap (one press keeps it).
+END_FORM = {"do": "press", "button": "B", "ms": 120, "count": 2, "gap_ms": 120}
 SORIN_CRUSH = re.compile(r"\[test\] sorin crush \S+: characters (\d+) \+ (\d+), power ([\d.]+), .*?cut ([\d.]+), "
                          r"break ([\d.]+), local in it (true|false)")
 SORIN_CRUSH_END = re.compile(r"\[test\] sorin crush \S+ over: boxes ([\d ]+), HP ([\d.]+) -> ([\d.]+), picture (\w+)")
@@ -3560,7 +3560,7 @@ def aura_cast_steps(i: int, args: argparse.Namespace) -> list[dict]:
                   {"do": "wait", "ms": 1300}]
     if char == 12:
         steps += [{"do": "sorin", "focus": 5, "label": "ready"}, {"do": "aura", "id": 0, "label": "plain"},
-                  {"do": "press", "button": "Up+B", "ms": 250}, {"do": "wait", "ms": 2000},
+                  {"do": "press", "button": "B", "ms": 250}, {"do": "wait", "ms": 2000},
                   {"do": "sorin", "label": "awake"}, {"do": "aura", "label": "awake0"}, {"do": "wait", "ms": 600}]
         for a in (1, 32):
             steps += [{"do": "aura", "id": a, "label": f"awake{a}"}, {"do": "wait", "ms": 1200},
@@ -4230,10 +4230,10 @@ SORIN_MOVES = [
     ("swing_air", -70, SWING_AIR + SECOND_TRY + SWING_AIR, None, None),
     ("swing_low", -70, SWING_LOW + SECOND_TRY + SWING_LOW, None, None),
     ("far", -110, [{"do": "press", "button": "Y", "ms": 200}], "far", 2),
-    ("dash", -110, [{"do": "press", "button": "B", "ms": 200}], "dash", 3),
+    ("dash", -110, [{"do": "press", "button": "Right+B", "ms": 200}], "dash", 3),
     ("blades", -80, [{"do": "press", "button": "Up+Y", "ms": 200}, {"do": "wait", "ms": 5200}], "blades", 4),
     ("awaken", -110, [{"do": "sorin", "focus": 5}, {"do": "wait", "ms": 100},
-                      {"do": "press", "button": "Up+B", "ms": 200}, {"do": "wait", "ms": 600}], "awakened", 5),
+                      {"do": "press", "button": "B", "ms": 200}, {"do": "wait", "ms": 600}], "awakened", 5),
     ("awake_draw", -110, [{"do": "hold", "button": "X"}, {"do": "sorin", "charge": 0.48}, {"do": "release", "button": "X"}], "perfect", 1),
 ]
 
@@ -4286,7 +4286,7 @@ def sorin_moves_steps(i: int, role: str, args: argparse.Namespace) -> list[dict]
                   {"do": "stick", "x": 1, "y": 0, "ms": 2200}, {"do": "wait", "ms": 900},
                   {"do": "stick", "x": -1, "y": 0, "ms": 1500}, {"do": "wait", "ms": 900},
                   {"do": "press", "button": "A", "ms": 400}, {"do": "wait", "ms": 900},
-                  {"do": "press", "button": "B", "ms": 200}, {"do": "wait", "ms": 1200}]
+                  {"do": "press", "button": "Right+B", "ms": 200}, {"do": "wait", "ms": 1200}]
         steps += [END_FORM, {"do": "wait", "ms": 3000}]  # back to normal
     steps += [{"do": "sync", "name": "end", "timeout_ms": 240000}, {"do": "state"}]
     return steps
@@ -4393,7 +4393,7 @@ def sorin_counter_steps(i: int, role: str, args: argparse.Namespace) -> list[dic
                              {"do": "release", "button": "Down"}],
         # the boss held still: an attack of its own would be caught, and this round wants nothing caught
         "whiff": [{"do": "enemy_hold"}] + crouch_b + [game(5500), {"do": "release", "button": "Down"}],
-        "stand": [{"do": "enemy_hold"}, {"do": "press", "button": "B", "ms": 100, "game": True}, game(800)],
+        "stand": [{"do": "enemy_hold"}, {"do": "press", "button": "Right+B", "ms": 100, "game": True}, game(800)],
     }
     for label in COUNTER_ROUNDS:
         steps += [{"do": "boss_hp_set", "frac": 1.0}, {"do": "mana_full"},
@@ -4408,7 +4408,7 @@ def sorin_counter_steps(i: int, role: str, args: argparse.Namespace) -> list[dic
 
 def sorin_counter_check(logs: dict[str, str], args: argparse.Namespace) -> list[tuple[bool, str]]:
     """on: one stance per crouch + B, the hit caught and answered by one perfect draw that hits the boss, the empty
-    stance ends in one whiff, B standing is still the dash cut. off: crouch + B dashes and no counter line shows."""
+    stance ends in one whiff, B with a direction is still the dash cut. off: crouch + B dashes and no counter line shows."""
     out = []
     bot, text = next(iter(logs.items()))
     out.append(("selected character 12 " in text, f"{bot}: plays Sorin"))
@@ -4440,17 +4440,17 @@ def sorin_counter_check(logs: dict[str, str], args: argparse.Namespace) -> list[
     w = counts.get("post_whiff", (0, 0, 0, 0))
     out.append((w[1] == 0 and w[3] == 0, f"{bot}: whiff: no draw, no dash ({w})"))
     s = counts.get("post_stand", (0, 0, 0, 0))
-    out.append((s[3] == 1 and "sorin counter" not in stand, f"{bot}: stand: B standing is still the dash cut ({s})"))
+    out.append((s[3] == 1 and "sorin counter" not in stand, f"{bot}: stand: B with a direction is still the dash cut ({s})"))
     return out
 
 
 ULT_EFFECT = 11  # Fx::kUltimate in sorin_moves_fx.h
-ULT_ROUNDS = ("awaken", "tap", "earn", "ult", "after", "again", "leave", "safe")
+ULT_ROUNDS = ("dash", "late", "up", "air", "awaken", "tap", "earn", "bright_dash", "ult", "after", "again", "leave", "safe")
 ULT_SAFE = 6  # ultimates beside the boss while he is free to attack
 
 
 def sorin_ultimate_steps(i: int, role: str, args: argparse.Namespace) -> list[dict]:
-    """The host's Sorin at the held Ch1 boss: five diamonds awaken him, one Up + B keeps the form, a perfect draw earns a
+    """The host's Sorin at the held Ch1 boss: five diamonds awaken him, one B keeps the form, a perfect draw earns a
     bright diamond, five of them pay for the ultimate (started inside the boss, God Mode off, with buttons pressed
     during it), and the double press ends a second form. The guest watches."""
     steps = into_room(role, args.bots)
@@ -4465,23 +4465,34 @@ def sorin_ultimate_steps(i: int, role: str, args: argparse.Namespace) -> list[di
     steps += [{"do": "wait", "ms": 4000}, {"do": "sync", "name": "start", "timeout_ms": 120000}]
     game = lambda ms: {"do": "wait", "ms": ms, "game": True}
     if role == "host":
-        up_b = {"do": "press", "button": "Up+B", "ms": 80, "gap_ms": 80, "game": True}
+        plain_b = {"do": "press", "button": "B", "ms": 80, "gap_ms": 80, "game": True}
         slow = SORIN_CHARGE.get(args.sorin_sword, 1.0)
         perfect = [{"do": "hold", "button": "X"}, {"do": "sorin", "charge": round(0.48 * slow, 3)},
                    {"do": "release", "button": "X"}, game(1500)]
-        awaken = [{"do": "mana_full"}, {"do": "sorin", "focus": 5}, game(100), up_b, game(900)]
-        ult = [{"do": "mana_full"}, {"do": "sorin", "bright": 5}, game(100), up_b, game(100), {"do": "god", "on": False}, game(200),
+        awaken = [{"do": "mana_full"}, {"do": "sorin", "focus": 5}, game(100), plain_b, game(900)]
+        ult = [{"do": "mana_full"}, {"do": "sorin", "bright": 5}, game(100), plain_b, game(100), {"do": "god", "on": False}, game(200),
                {"do": "press", "button": "A", "ms": 80, "game": True},  # nothing he presses breaks it off
                {"do": "press", "button": "X", "ms": 80, "game": True},
                game(900), {"do": "god", "on": True}, game(1400)]
+        side_b = {"do": "press", "button": "Right+B", "ms": 80, "gap_ms": 80, "game": True}
+        ready = [{"do": "mana_full"}, {"do": "sorin", "focus": 5}, game(100)]
         rounds = {
+            # with the diamonds for the form in hand: only B alone on the ground may start it
+            "dash": (-110, ready + [side_b, game(900)]),
+            "late": (-110, ready + [{"do": "hold", "button": "B"}, game(50), {"do": "hold", "button": "Right"}, game(150),
+                                    {"do": "release", "button": "B"}, {"do": "release", "button": "Right"}, game(900)]),
+            "up": (-110, ready + [{"do": "press", "button": "Up+B", "ms": 80, "gap_ms": 80, "game": True}, game(900)]),
+            "air": (-110, ready + [{"do": "hold", "button": "A"}, game(200),
+                                   {"do": "press", "button": "B", "ms": 80, "gap_ms": 80, "game": True},
+                                   {"do": "release", "button": "A"}, game(1200)]),
+            "bright_dash": (-110, [{"do": "mana_full"}, {"do": "sorin", "bright": 5}, game(100), side_b, game(900)]),
             "awaken": (-110, awaken),
-            "tap": (-110, [up_b, game(900)]),
+            "tap": (-110, [plain_b, game(900)]),
             "earn": (-110, perfect),
             "ult": (-20, awaken + ult),
-            "after": (-110, [up_b, game(900)]),  # no diamonds left: nothing happens
+            "after": (-110, [plain_b, game(900)]),  # no diamonds left: nothing happens
             "again": (-110, awaken),
-            "leave": (-110, [up_b, up_b, game(700)]),
+            "leave": (-110, [plain_b, plain_b, game(700)]),
             # God Mode is off only during each ultimate, so a hit there is either turned away or shows as damage taken
             "safe": (-20, [{"do": "enemy_hold", "on": False}] + ([{"do": "boss_hp_set", "frac": 1.0}] + awaken + ult) * ULT_SAFE),
         }
@@ -4519,13 +4530,18 @@ def sorin_ultimate_check(logs: dict[str, str], args: argparse.Namespace) -> list
         got = {k: count(label, k) for k in values}
         out.append((got == values, f"{host}: {label}: {what} ({got})"))
 
+    want("dash", "a direction + B is the dash cut", dash=1, awakened=0, awake=0)
+    want("late", "so is a direction 0.05 s after B", dash=1, awakened=0, awake=0)
+    want("up", "Up + B does nothing", dash=0, awakened=0, awake=0)
+    want("air", "B in the air is the dash cut", dash=1, awakened=0, awake=0)
+    want("bright_dash", "awakened with five bright diamonds, a direction + B is still the dash cut", dash=1, ults=0, awake=1)
     want("awaken", "all five diamonds awaken him", awakened=1, awake=1, pips=0, bright=0)
-    want("tap", "one Up + B keeps the form", awake=1, ults=0)
+    want("tap", "one B keeps the form", awake=1, ults=0)
     want("earn", "a perfect draw earns a bright diamond", perfect=1, bright=1, awake=1)
     want("ult", "one ultimate, all diamonds spent, the form is over", ults=1, bright=0, awake=0, draws=0)
-    want("after", "without diamonds Up + B does nothing", awake=0, ults=0, awakened=0)
+    want("after", "without diamonds B does nothing", awake=0, ults=0, awakened=0)
     want("again", "he can awaken again", awake=1, awakened=1)
-    want("leave", "Up + B twice ends the form", awake=0, ults=0)
+    want("leave", "B twice ends the form", awake=0, ults=0)
     a, b = meters.get("pre_ult"), meters.get("post_ult")
     dealt = (b[0] - a[0], b[1] - a[1]) if a and b else (0, 0)
     atk = re.search(r"sorin ultimate starts at .* atk ([\d.]+)", text)
@@ -4703,14 +4719,14 @@ def sorin_colours_steps(i: int, role: str, args: argparse.Namespace) -> list[dic
         for look in (3, 9, 13, 14):
             steps += [{"do": "sorin", "look": look, "focus": 5, "label": f"lasting_{look}"},
                       {"do": "press", "button": "Up+Y", "ms": 200, "gap_ms": 900},
-                      {"do": "press", "button": "Up+B", "ms": 200, "gap_ms": 2600},
+                      {"do": "press", "button": "B", "ms": 200, "gap_ms": 2600},
                       END_FORM, {"do": "wait", "ms": 6000}]
         # The taunt: long enough for two dances, then a skill breaks it off.
         steps += [{"do": "sorin", "label": "taunt"}, {"do": "stick", "x": 0, "y": 1}, {"do": "wait", "ms": 5500},
                   {"do": "press", "button": "Y", "ms": 200, "gap_ms": 700}, {"do": "sorin", "label": "taunt_cut"},
                   {"do": "stick", "x": 0, "y": 0}, {"do": "wait", "ms": 1500}]
         # Awakened: the taunt, then back to his awakened stance.
-        steps += [{"do": "sorin", "focus": 5, "label": "awake_taunt"}, {"do": "press", "button": "Up+B", "ms": 200, "gap_ms": 2600},
+        steps += [{"do": "sorin", "focus": 5, "label": "awake_taunt"}, {"do": "press", "button": "B", "ms": 200, "gap_ms": 2600},
                   {"do": "stick", "x": 0, "y": 1}, {"do": "wait", "ms": 3500}, {"do": "stick", "x": 0, "y": 0},
                   {"do": "wait", "ms": 2500}, {"do": "sorin", "label": "awake_after"},
                   END_FORM, {"do": "wait", "ms": 2500}]
@@ -4824,9 +4840,9 @@ def sorin_tour() -> list[tuple[str, list[dict]]]:
             ("perfect_air", ([{"do": "hold", "button": "A"}, {"do": "wait", "ms": 80}, {"do": "hold", "button": "X"},
                               {"do": "sorin", "charge": 0.56}, {"do": "release", "button": "X"}, {"do": "wait", "ms": 200},
                               {"do": "release", "button": "A"}, {"do": "wait", "ms": 1800}]) * 2),
-            ("far", tap("Y") * 2), ("dash", tap("B") + tap("B")),
+            ("far", tap("Y") * 2), ("dash", tap("Right+B") + tap("Right+B")),
             ("blades", tap("Up+Y") + tap("Up+Y")),
-            ("awake", [{"do": "sorin", "focus": 5}, {"do": "wait", "ms": 200}] + tap("Up+B", 2500) + hold(0.48, 2500) +
+            ("awake", [{"do": "sorin", "focus": 5}, {"do": "wait", "ms": 200}] + tap("B", 2500) + hold(0.48, 2500) +
              [{"do": "stick", "x": 0, "y": 1}, {"do": "wait", "ms": 2500}, {"do": "stick", "x": 0, "y": 0}, {"do": "wait", "ms": 1500}] +
              [END_FORM, {"do": "wait", "ms": 1500}]),
             ("hurt", [{"do": "hp", "delta": -30}, {"do": "wait", "ms": 1800}])]
@@ -5129,7 +5145,7 @@ def sorin_awake_steps(i: int, role: str, args: argparse.Namespace) -> list[dict]
                 {"do": "wait_for", "state": "player", "timeout_ms": 60000}, {"do": "wait", "ms": 5000},
                 {"do": "press", "button": "RS", "gap_ms": 1500}]  # camera zoom, for screenshots
     awaken = [{"do": "sorin", "focus": 5, "label": "ready"}, {"do": "wait", "ms": 300},
-              {"do": "press", "button": "Up+B", "ms": 250}, {"do": "wait", "ms": 2500}]
+              {"do": "press", "button": "B", "ms": 250}, {"do": "wait", "ms": 2500}]
     if role == "host":
         steps += [{"do": "wait", "ms": 2000}, {"do": "launch", "chapter": 1, "hard": False}]
 
@@ -5496,9 +5512,9 @@ def sorin_loops(weapon: int, n: int, gap: int = 50) -> list[tuple[str, list[dict
             ("mash_perfect", [], draw(ready + 0.03) * n, 700),
             ("mash_draw", [], draw(ready + 0.3) * n, 700),
             ("mash_far", rest, [{**tap, "button": "Y", "count": 1500 // gap - 5}], 700),
-            ("mash_dash", rest, [{**tap, "button": "B", "count": 1500 // gap - 5}], 700),
+            ("mash_dash", rest, [{**tap, "button": "Right+B", "count": 1500 // gap - 5}], 700),
             ("mash_awake", rest + [{"do": "sorin", "focus": 5}, {"do": "wait", "ms": 200},
-                                   {"do": "press", "button": "Up+B", "ms": gap * 2, "gap_ms": 700 + gap * 4}],
+                                   {"do": "press", "button": "B", "ms": gap * 2, "gap_ms": 700 + gap * 4}],
              draw(ready * 0.85 + 0.03) * n, 700)]
 
 
@@ -6889,14 +6905,14 @@ SCENARIOS = {
         mod_settings={"god_mode": False, "infinite_mana": False, "selected_tier": 0, "free_play_unlock_all": True}),
     "sorin_counter": Scenario(
         "sorin_counter", "1 solo Sorin, counter draw (user_data/mod_sorin_counter.toml): crouch + B catches the Ch1 "
-                         "boss's touch and answers with a perfect draw, an empty stance whiffs, B standing still dashes; "
+                         "boss's touch and answers with a perfect draw, an empty stance whiffs, B with a direction dashes; "
                          "--counter off: crouch + B is the dash cut",
         1, sorin_counter_steps, sorin_counter_check,
         mod_settings={"infinite_mana": True, "god_mode": False, "selected_tier": 0, "free_play_unlock_all": True},
         prepare=sorin_counter_prepare),
     "sorin_ultimate": Scenario(
         "sorin_ultimate", "the host's Sorin awakens for five diamonds, earns a bright one, spends five on his ultimate inside "
-                          "the Ch1 boss (7 hits, unhurt, God Mode off), and leaves a second form with Up + B twice; the "
+                          "the Ch1 boss (7 hits, unhurt, God Mode off), and leaves a second form with B twice; the "
                           "guest sees it",
         2, sorin_ultimate_steps, sorin_ultimate_check,
         mod_settings={"god_mode": False, "selected_tier": 0, "free_play_unlock_all": True}),

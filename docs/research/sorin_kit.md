@@ -47,8 +47,8 @@ idea, a swordsman built around one well-timed draw.
 | Distant cut | Y, 10.5 MP: a slash opens on the nearest enemy ahead, up to 760 px | `kTune.far_*`, `kFarBeats` |
 | Dash cut | B, 7 MP: slide through enemies, no damage taken while dashing, the cut lands after | `kTune.dash_*`, `kDashBeats` |
 | Orbiting blades | Up+Y, 16 MP: four blades circle 4 s, press again to fire them | `kTune.blade_*` |
-| Awakened form | Up+B with 5 focus: 1.20x damage, 0.85x charge time, 6 MP/s, half the MP back per perfect draw, own colours and aura; Up+B twice ends it | `kTune.awake_*`, `Aura` |
-| Ultimate, Final Draw | awakened, 5 bright diamonds from perfect draws, then Up+B: 7.5x ATK in 7 hits over 2 s, unhurt, ends the form | `sorin_ultimate_core.h` |
+| Awakened form | B without a direction with 5 focus: 1.20x damage, 0.85x charge time, 6 MP/s, half the MP back per perfect draw, own colours and aura; B twice ends it | `kTune.awake_*`, `Aura` |
+| Ultimate, Final Draw | awakened, 5 bright diamonds from perfect draws, then B without a direction: 7.5x ATK in 7 hits over 2 s, unhurt, ends the form | `sorin_ultimate_core.h` |
 | Focus meter | 5 pips from perfect draws, lose one when hit or after 12 s idle | `Focus` |
 | Dual crush | with any partner: sixteen cuts, the screen shatters | `sorin_crush*.{h,cpp}` (#89, #90) |
 | Movement | the game's own: double jump, slide, backdash, dive kick, plus a draw off the dive kick's bounce | #94 |
@@ -79,7 +79,7 @@ Open at the time of writing: #141 (his balance, from recorded play, Dennis's cal
 - The box of four B slots on his Offensive Gear page is always empty, because he can't hold souls (seen in #140's screenshot).
 
 ### 3. Nothing in the game explains him
-- His inputs are only in the patch notes. Nothing in the game says that holding X does anything, where the glint is, or what Up+B needs.
+- His inputs are only in the patch notes. Nothing in the game says that holding X does anything, where the glint is, or what the awakened form needs.
 - His balance assumes perfect draws ("the timing is what makes him strong", #100). A player who never learns the timing plays a character
   about 25% below the cast on Legend (#100's table, careless play).
 

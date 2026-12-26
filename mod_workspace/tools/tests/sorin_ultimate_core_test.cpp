@@ -63,7 +63,7 @@ int main() {
   for (const u::Step& s : u::kPoses) CHECK(FindAnim(s.anim));
   CHECK(std::fabs(u::kPoses[std::size(u::kPoses) - 1].at + u::kSheatheClick / 60.0f - u::kTune.burst) < 0.001f);
 
-  // Up + B twice in time ends the form; two slow ones don't, and the pair is used up.
+  // B twice in time ends the form; two slow ones don't, and the pair is used up.
   u::DoubleTap tap;
   CHECK(!tap.Press());
   tap.Step(u::kTune.tap_gap * 0.5f);

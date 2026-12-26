@@ -466,6 +466,35 @@ struct Pressed {
   void Step(float dt) { left = std::max(0.0f, left - dt); }
 };
 
+// B: with a side direction, or pressed in the air, the dash cut; alone on the ground the awakened form, and in it
+// his ultimate or the way out. The two are told apart by the stick, which can come a moment after the button, so
+// B alone waits kPlainWait for it. Up + B is kept free for a move of its own.
+inline constexpr float kPlainWait = 0.10f;
+struct SkillPress : Pressed {
+  enum class What { kWait, kDash, kUp, kPlain };
+  bool side = false, air = false;
+  bool twice = false;  // pressed again before the first press was over: a very fast double press
+  void Press(bool with_up, bool with_side, bool in_air) {
+    twice = Waits() && Alone() && !with_up && !with_side && !in_air;
+    Pressed::Press(with_up);
+    side = with_side;
+    air = in_air;
+  }
+  void See(bool up_now, bool side_now) {  // each step: a direction that comes late still counts
+    if (!Waits() || !Alone()) return;
+    side = side_now;
+    up = up_now && !side_now;
+  }
+  bool Alone() const { return !up && !side && !air; }
+  What Which() const {
+    if (side) return What::kDash;
+    if (up) return What::kUp;
+    if (air) return What::kDash;
+    return twice || kTune.input_buffer - left >= kPlainWait - 0.0005f ? What::kPlain : What::kWait;
+  }
+};
+static_assert(kPlainWait + 0.034f < kTune.input_buffer);  // the wait must end while the press still counts, at 30 FPS too
+
 // A hit on him (TakeDamage). The game can still turn it away inside that call: while he blinks after a
 // hit, or for a teammate's swing, which hurts nobody. Only a hit that took HP stops his draw and costs a
 // focus pip. hp < 0 = it could not be read: counted as a hit, as before.
@@ -561,7 +590,7 @@ inline constexpr int kDiveBounce = 135;  // a back flip off what his dive kick h
 inline constexpr int kPerfectStand = 109, kPerfectAir = 136, kPerfectCrouch = 137;  // boxes and ticks of 109 / 112 / 114
 inline constexpr int kTauntAnim = 124;       // he looks bored while his ghost dances
 inline constexpr int kGameTaunt = 25;        // the game's own taunt: it plays this while Up is held
-inline constexpr float kTauntWait = 0.35f;  // seconds of holding Up; Up + Y and Up + B are quicker
+inline constexpr float kTauntWait = 0.35f;  // seconds of holding Up; Up + Y is quicker
 inline constexpr Anim kAnims[] = {
     {104, 5, false, 105},    {105, 24, true, 0},      {107, 16, false, 0, 8},  {109, 21, false, 110, 8},
     {110, 33, false, 0},     {111, 10, true, 0},      {112, 13, false, 0, 8},  {113, 12, true, 0},
