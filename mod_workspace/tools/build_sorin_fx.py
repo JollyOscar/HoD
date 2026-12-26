@@ -13,18 +13,32 @@ from PIL import Image
 
 HERE = Path(__file__).resolve().parent
 OUT = HERE.parent / "mod_assets" / "sorin_fx.bin"
-PIECES = ["line", "rift", "burst", "wave", "wave_small", "crescent", "dash", "hit", "parry", "counter", "rise"]
-MIRRORED = {"line", "rift", "burst"}  # the same on both sides of their middle
+PIECES = ["line", "rift", "burst", "wave", "wave_small", "crescent", "dash", "hit", "parry", "counter", "cut", "rise"]
+SOURCE = {"cut": "line"}  # the crossing cuts of a perfect draw: the same stroke, shorter
+# As long as the box they fill in the game, so that one pixel of the picture stays one pixel there.
+WIDTH = {"rift": 104, "burst": 104, "dash": 214, "cut": 131}
+MIRRORED = {"line", "rift", "burst", "cut"}  # the same on both sides of their middle
 PALETTE = np.array([(10, 2, 8), (90, 8, 24), (170, 14, 44), (238, 52, 74), (255, 206, 206), (255, 255, 255)])
+
+
+def shorten(s: np.ndarray, width: int) -> np.ndarray:
+    """Each new pixel takes the shade that fills most of its place (of two equals the brighter one), so nothing blurs."""
+    edges = np.linspace(0, s.shape[1], width + 1)
+    x = np.arange(s.shape[1])
+    part = np.clip(np.minimum(edges[1:, None], x + 1) - np.maximum(edges[:-1, None], x), 0, None)
+    share = np.stack([(s == v).astype(float) @ part.T for v in range(-1, len(PALETTE))])
+    return len(PALETTE) - 1 - (share[::-1] + 1e-9 * np.arange(len(share), 0, -1)[:, None, None]).argmax(0)
 
 
 def shades(name: str) -> np.ndarray:
     """-1 = empty, else 0..5, cropped to what is drawn."""
-    a = np.asarray(Image.open(HERE / "sorin_art" / "fx" / f"{name}.png").convert("RGBA")).astype(int)
+    a = np.asarray(Image.open(HERE / "sorin_art" / "fx" / f"{SOURCE.get(name, name)}.png").convert("RGBA")).astype(int)
     near = np.abs(a[..., None, :3] - PALETTE).sum(-1).argmin(-1)
     s = np.where(a[..., 3] >= 128, near, -1)
     ys, xs = np.nonzero(s >= 0)
     s = s[ys.min():ys.max() + 1, xs.min():xs.max() + 1]
+    if name in WIDTH and name != "rift":
+        s = shorten(s, WIDTH[name])
     if name in MIRRORED:
         half = s[:, :s.shape[1] // 2]
         s = np.concatenate([half, half[:, ::-1]], axis=1)
@@ -34,7 +48,7 @@ def shades(name: str) -> np.ndarray:
         lens = 1.5 + (np.abs(np.nonzero((s == 0).sum(1) > w * 0.12)[0] - h / 2).max() + 2) * (1 - u ** 2)
         rows = np.abs(np.arange(h) - (h - 1) / 2)[:, None]
         s = np.where(rows <= lens[None, :], s, -1)
-        s = s[(s >= 0).any(1)]
+        s = shorten(s[(s >= 0).any(1)], WIDTH[name])
     return s
 
 

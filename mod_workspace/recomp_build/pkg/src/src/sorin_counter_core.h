@@ -2,8 +2,8 @@
 // tools/tests/sorin_counter_core_test.cpp can check them offline. Engine side: sorin_moves.cpp; switch: sorin_counter.h.
 //
 // Crouch and press B (Down + B): he holds the hilt for `window` seconds. A hit in that moment
-// does him no harm and is answered at once by a perfect draw that costs no MP (the same cut, sound and pose as
-// one let go on the glint, times `power`). A stance that catches nothing leaves him open for `whiff_wait`.
+// does him no harm and is answered at once by two slashes that count as a perfect draw and cost no MP
+// (kCounterBeats: the power and reach of one let go on the glint, times `power`). A stance that catches nothing leaves him open for `whiff_wait`.
 //
 // Every number here is a proposal for Dennis (Sorin's balance is his, #141).
 
