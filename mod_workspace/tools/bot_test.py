@@ -92,6 +92,12 @@ Script steps (TOML [[step]] tables, `do = "<action>"`), see src/testbot.cpp:
   wish type id [on=true]                       tick/untick a wishlist item (saves mod_extras.toml)
   dump_enemies [label name len follow]         log enemy objects as hex (RE probe)
   enemy_clock [op=start|stop label]            measure the dt the update loop gives enemies vs everything else
+  fps rate [settle_ms=1500]                    frame rate limit at once, as F6 > Graphics (0 = unlocked)
+  fps_probe [op=start|stop label seconds name bytes enemy_bytes wait=true]  log which object fields step per
+                                               frame (src/fps_probe.h; tools/fps_probe.py reads it); motion=true: also
+                                               every object's place per frame, fps_motion_<label>.csv in the game folder,
+                                               with extra words watch / watch_shot ("62372,128"); hurt_ms=N: the enemy
+                                               reacts to a hit every N ms; fields=false: only that
   sorin [act_as focus boxes label]              Sorin's moves: give them to this bot, set focus, log counters
   probe op=start|stop [label peers]            balance harness: record every attack the player makes (peers=true: the
                                                others' attacks as this machine plays them), then log it
@@ -6645,6 +6651,77 @@ def skill_levels_coop_check(logs: dict[str, str], args: argparse.Namespace) -> l
     return out
 
 
+# ---- fps_probe: game logic that counts frames instead of time (tools/fps_probe.py) ----------------
+
+def fps_rates(args: argparse.Namespace) -> list[int]:
+    return [int(r) for r in str(args.fps_rates).split(",") if r.strip()]
+
+
+def fps_spot(args: argparse.Namespace) -> tuple[int, int] | None:
+    """Where the bot warps first: --fps-at, else the enemy's first placement in --chapter's stage file
+    (None without one: the bot then only looks for it from where it stands)."""
+    if args.fps_at:
+        x, y = (int(v) for v in args.fps_at.split(","))
+        return x, y
+    import stage_map
+    st = stage_map.CHAPTER_STAGE[args.chapter]
+    path = stage_map.find_file(str(SANDBOX / "game"), str(SANDBOX / "user_data"),
+                               f"stage00_{st}_set{'_hard' if args.hard else ''}.dat")
+    spots = [(x, y) for n, x, y in (stage_map.read_set(path)[0] if path else []) if n == args.fps_enemy]
+    return spots[0] if spots else None
+
+
+def fps_probe_steps(i: int, role: str, args: argparse.Namespace) -> list[dict]:
+    """1 solo bot next to one enemy (--fps-enemy, a codename) in --chapter: probes it and its shots at each
+    rate of --fps-rates, frame rate changed in the same stage."""
+    spot = fps_spot(args)
+    steps = list(BOOT) + [
+        {"do": "press_until", "button": "A", "state": "solo_prep", "every_ms": 2500, "timeout_ms": 60000},
+        {"do": "wait", "ms": 2500}, {"do": "launch", "chapter": args.chapter, "hard": args.hard},
+        {"do": "wait_for", "state": "chapter", "n": args.chapter, "timeout_ms": 120000},
+        {"do": "wait_for", "state": "player", "timeout_ms": 60000}, {"do": "wait", "ms": 4000},
+        {"do": "god"}, {"do": "track_enemy", "name": args.fps_enemy}]
+    if spot is None:
+        steps.append({"do": "log", "text": f"fps_probe: no {args.fps_enemy} placed in Ch{args.chapter} "
+                                           f"(tools/fps_probe.py where {args.fps_enemy}, then --chapter or --fps-at)"})
+    for rate in fps_rates(args):
+        steps += [{"do": "fps", "rate": rate}]
+        if spot:
+            steps += [{"do": "warp", "x": spot[0], "y": spot[1] - 16, "label": "fps_spot"}, {"do": "wait", "ms": 1500}]
+        steps += [{"do": "warp_enemy", "dx": -args.fps_dx, "dy": -16, "face": True}, {"do": "wait", "ms": 1000},
+                  {"do": "fps_probe", "label": f"r{rate}", "seconds": args.fps_seconds, "name": args.fps_enemy,
+                   "motion": args.fps_motion, "hurt_ms": args.fps_hurt_ms}]
+    return steps + [{"do": "fps", "rate": 60}, {"do": "state"}]
+
+
+def fps_probe_check(logs: dict[str, str], args: argparse.Namespace) -> list[tuple[bool, str]]:
+    import io
+    import fps_probe
+    text = "\n".join(logs.values())
+    probes, out = fps_probe.parse(text), []
+    for rate in fps_rates(args):
+        p = probes.get(f"r{rate}")
+        seen = p.fps if p else 0.0
+        out.append((p is not None and abs(seen - rate) <= 0.15 * rate,
+                    f"probe at {rate} FPS: {'ran at %.0f FPS' % seen if p else 'missing'}"))
+        named = [k for k in (p.classes.values() if p else []) if k.name == args.fps_enemy]
+        out.append((bool(named), f"{args.fps_enemy} updated during the {rate} FPS probe: {len(named)} class(es)"))
+    if "warp_enemy: tracked enemy not seen" in text or "fps_probe: no " in text:
+        out.append((False, f"{args.fps_enemy} never came into view: try --fps-at near it (tools/fps_probe.py where)"))
+    buf = io.StringIO()
+    rows = fps_probe.report(text, out=buf)
+    print(buf.getvalue())
+    mine = {int(v, 16) for v in args.fps_classes.split(",") if v.strip()}
+    watched = [r for r in rows if r.verdict == "FRAMES" and (r.klass.name == args.fps_enemy or r.klass.vt in mine)]
+    if args.fps_clean:
+        out.append((not watched, f"{args.fps_enemy} and its shots count no frames: "
+                                 f"{[fps_probe.fmt_row(r) for r in watched] or 'none left'}"))
+    else:
+        out.append((True, f"frame-counting fields of {args.fps_enemy}{' and ' + args.fps_classes if mine else ''}: "
+                          f"{len(watched)} (the list above; --fps-clean makes them a failure)"))
+    return out
+
+
 SCENARIOS = {
     "sorin_moves": Scenario(
         "sorin_moves", "the host plays Sorin and uses each of his skills on the Ch1 boss (--sorin none: "
@@ -6756,6 +6833,11 @@ SCENARIOS = {
                       "in the stat totals and in real swings",
         1, miser_ring_steps, miser_ring_check, timeout_s=900,
         mod_settings={"god_mode": True, "infinite_mana": True, "selected_tier": 0, "free_play_unlock_all": True}),
+    "fps_probe": Scenario(
+        "fps_probe", "1 solo bot next to one enemy (--fps-enemy codename, --chapter): which fields of it and of every "
+                     "other object step per frame instead of per second, at 60 and 144 FPS (tools/fps_probe.py)",
+        1, fps_probe_steps, fps_probe_check, timeout_s=900,
+        mod_settings={"god_mode": True, "selected_tier": 0, "free_play_unlock_all": True}),
     "fly_xp": Scenario(
         "fly_xp", "1 solo bot (Richter, Shanoa, Yoko, Maria) casts into Beelzebub's flies: experience once per cast",
         1, fly_xp_steps, fly_xp_check, timeout_s=1500,
@@ -7747,6 +7829,19 @@ def build_parser() -> argparse.ArgumentParser:
                        help="boss_chest: guest's RT press after the host's, ms")
         p.add_argument("--aura-cast", default="", metavar="IDS",
                        help='aura: these characters wear a few auras instead, one bot each, e.g. "12,2,7" (set --bots to match), in --chapter')
+        p.add_argument("--fps-enemy", default="oferia", help="fps_probe: enemy codename (oferia = Frozen Shade)")
+        p.add_argument("--fps-rates", default="60,144", help="fps_probe: frame rate limits to probe at, lowest first")
+        p.add_argument("--fps-at", default="", metavar="X,Y", help="fps_probe: warp here first (default: its first placement)")
+        p.add_argument("--fps-dx", type=int, default=96, help="fps_probe: stand this far left of the enemy")
+        p.add_argument("--fps-seconds", type=float, default=8.0, help="fps_probe: length of each probe")
+        p.add_argument("--fps-classes", default="", metavar="VTS",
+                       help="fps_probe: classes (vtables, e.g. 0x821E1234) of the enemy's shots to watch too")
+        p.add_argument("--fps-motion", action="store_true",
+                       help="fps_probe: also write every object's place per frame (tools/fps_probe.py motion)")
+        p.add_argument("--fps-hurt-ms", type=int, default=0,
+                       help="fps_probe: the enemy reacts to a hit every so many ms (0 = never; Ectoplasm charges after one)")
+        p.add_argument("--fps-clean", action="store_true",
+                       help="fps_probe: fail if the enemy or --fps-classes still count frames (after the fix)")
         p.add_argument("--cast", default="1-11", help="balance, mastery_growth, fly_xp: character ids, e.g. 1-11 or 4,12")
         p.add_argument("--skills", default="", help="skill_levels: only these skill ids, e.g. 3,16")
         p.add_argument("--weapons", default="",

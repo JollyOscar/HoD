@@ -351,6 +351,10 @@ PowerShell session. First full build (extract, codegen, compile; 10-30 min, ~10 
   then the bundled "What!?" clip `game/assets/data/hrmod/level_up_what.mp3` (toggle `level_up_what`, F6 > HUD), else the game's
   `SE_SYS_LEVELUP`. The clip is Konami audio: never committed; the owner keeps it in `mod_workspace/local_assets/` (gitignored)
   and `build_mod.py --build` copies it into the hrmod assets the release package ships.
+- `framerate_fixes.cpp` + `frame_step_core.h` — logic that adds a fixed step every frame instead of time (fast above 60 FPS): mid-asm hooks
+  in `harmonyrecomp_config_tu2.toml` that scale the step above 60 FPS (Amalaric Sniper upstream; Ectoplasm, Frozen Shade; which hook fits
+  what: `docs/research/fps_enemy_logic.md`). Toml changes need `scripts/build.py` (codegen). Offline test `tools/tests/frame_step_core_test.cpp`.
+  Finding the field: bot scenario `fps_probe` (`src/fps_probe.cpp`, test bed) + `tools/fps_probe.py where|report|motion`.
 - `jukebox.{h,cpp}` — BGM switching + custom music (miniaudio/stb_vorbis), P2P sync/streaming. Port **47659**.
 - Modified upstream files: `graphics_menu.*` (F6 tabs), `harmonyrecomp_app.h` (hooks/hotkeys/build tag), `netplay/{lobby,netplay,sessions}.*`,
   `notice.cpp`, `saves.cpp`, `CMakeLists.txt`, `scripts/build.py` (pre-applied TU in `assets/default.xexp`).
