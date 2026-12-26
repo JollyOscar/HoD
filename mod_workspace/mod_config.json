@@ -2,6 +2,7 @@
   "mod_name": "Castlevania: Harmony of Despair - Custom Expansion Mod",
   "mod_version": "3.2.14",
   "changelog": [
+    "NEW (v3.2.15): Sorin's skills level up with use, like the other hunters' subweapons: Dash Cut (B), Awakened Form (Up + B), Counter Draw (Down + B), Distant Cut (Y) and Orbiting Blades (Up + Y, and now RB too). They have names, icons and level bars on his Offensive Gear page, and F6 > Character > Sorin's Moves shows every level. Each level makes a skill 2% stronger, and the Awakened Form drains 2% less MP. Levels 10 to 12 need Hard+ unlocked, 13 to 15 Legend.",
     "FIX (v3.2.14): Above 60 FPS, Ectoplasm's charge and the ice shards of Frozen Shade are no longer faster than at 60. At 144 FPS they were more than twice as fast.",
     "NEW (v3.2.14): Boss Rush and Endless can go straight from a boss's Results screen into the next stage, without the lobby in between. Turn it on in F6 > Boss Rush: \"Skip the lobby between bosses\" (off by default). In co-op the host's setting counts for everyone. Leave it off if you want to change gear or characters between bosses.",
     "FIX (v3.2.14): Boss Rush: Chapter 3 now starts the whole party on the hammer instead of behind Menace. The Endless and F3 boss warps use the same spot.",

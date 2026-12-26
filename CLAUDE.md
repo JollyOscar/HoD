@@ -222,6 +222,11 @@ PowerShell session. First full build (extract, codegen, compile; 10-30 min, ~10 
   Counter draw (#146 idea 5; `sorin_counter.h` + `sorin_counter_core.h`, code in `sorin_moves.cpp`): crouch + B holds the hilt for `window` s: a hit in it
   goes through the dash's "ignore this hit" path (`OnTakeDamage`) and is answered by a free perfect draw. `user_data/mod_sorin_counter.toml` with
   `enabled = false` makes it his dash cut again. Offline test `tools/tests/sorin_counter_core_test.cpp`; bot scenario `sorin_counter` (`--counter off`).
+- `sorin_skills.{h,cpp}` + `sorin_skills_core.h` — five of his skills level up with use (dash cut, awakened form, distant cut, blades, counter). They are no items: ids 40..44 of the
+  spirit category exist only as entries of his row of the save's experience (save data: only append, never renumber) and on the menu pages. While one of the game's page functions runs for him
+  (`ShownSlots`), his empty skill slots hold those ids; they are put back before it returns, because the game takes an item it doesn't know out of a slot. Name, text, icon, MP and level are
+  answered by hooks. A hit counts for the skill whose box it landed in (`Hit::skill`), through the game's own `sub_8245D008`; past 9 `skill_levels` takes over. What a level gives = `kPowerPerLevel` /
+  `kDrainPerLevel`, Dennis's call. A new skill: `Skill`, `kInfo`, `kArt`, `MpOf`, `kSlotSkill`, `skill_levels::Has`. Offline test `tools/tests/sorin_skills_core_test.cpp`; bot scenario `sorin_skills`.
 - `sorin_crush.{h,cpp}` + `sorin_crush_core.h` — Sorin's dual crush with any partner: 3 s like most of the game's (`sub_8244FD40`), sixteen cuts with screen shake (camera hook `sub_82598150`), then every player's screen breaks like glass. The game gives every pair with a
   character above 9 its Aura Blast (crush id 8, object vtable 0x821EDF60); that object, its id and the 60 MP stay, its shockwaves become seventeen hit boxes, one per cut and the big one at the break (540 power in all,
   Sorin counts with STR if that beats his INT). The game's own picture (`Presenter::CaptureGuestOutput`) stands still and breaks for the whole room;
@@ -246,7 +251,7 @@ PowerShell session. First full build (extract, codegen, compile; 10-30 min, ~10 
   `.opd` path in `sub_8246CA28` from the record's graphic bytes (+80, 16 per-character slots x 4 bytes) and, for ids >142 in a DLC
   table, prefixes that DLC package's root (only Simon/Fuma ship sprites there). The hook on `sub_8246D800` reports the base table for
   ids >=145. Without it most custom weapons had no sprite or hitbox. Display only.
-- `skill_levels.{h,cpp}` + `skill_levels_core.h` — levels 10..15 for the skills of everybody but Sorin (`Has`): 10..12 need Hard+ unlocked, 13..15 Legend (this player's own
+- `skill_levels.{h,cpp}` + `skill_levels_core.h` — levels 10..15 for everybody's skills (`Has`; Sorin's: `sorin_skills`): 10..12 need Hard+ unlocked, 13..15 Legend (this player's own
   unlocks, Free Play doesn't count). They replaced the +1 / +2 subweapons and spells. Without them: skills that don't hit (18 passive souls, Magnes, Xuan Wu, Dark Metamorphosis), Heal and Soul Steal.
   The game's level lookup `sub_823CA6D8` still says 9 at most and its other counts stop at nine copies, so weapon growth and the collection share of souls / dark magic / spells don't change. By use (subweapons, glyphs, spirits, beasts):
   experience past 99,999 (where level 9 begins) is added by the mod into the save's own count (`sub_8245D008` hook in mod_tiers). By copies (souls, dark magic, spells): `sub_823C9800` allows 12 / 15 of them; the save has four bits, so never more than 15.
