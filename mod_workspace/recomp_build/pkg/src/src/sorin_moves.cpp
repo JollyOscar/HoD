@@ -1949,7 +1949,7 @@ void Draw(ImGuiIO& io) {
   ImDrawList* dl = ImGui::GetBackgroundDrawList();  // under the F6 menu and the mod's own overlays
   for (const auto& f : s.fx) {
     if (f.kind == Fx::kUltimate) DrawUltimate(dl, v, f);
-    if (f.kind == Fx::kRise) {  // drawn by its own file
+    else if (f.kind == Fx::kRise) {  // drawn by its own file
       const Fade fade(f.other);
       DrawRise(dl, v, f, LookOf(f.sword));
     } else {
