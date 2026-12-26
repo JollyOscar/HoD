@@ -685,15 +685,30 @@ bool FindTarget(float cx, float cy, int dir, bool both_sides, float* tx, float* 
 // The level of a skill makes its hits stronger.
 float SkillPower(sorin_skills::Skill s) { return s == sorin_skills::kNone ? 1.0f : sorin_skills::Power(sorin_skills::Level(s)); }
 
+// What a hit of a skill asks for, with its level in it: all of his hits with a skill go through here.
+int SkillDamage(sorin_skills::Skill s, float atk, float power, const SwordTraits& traits) {
+  power *= SkillPower(s);
+  const int damage = MoveDamage(atk, power, traits, L.focus);
+  if (s != sorin_skills::kNone && harmony::testbot::Active()) {  // the circling blades ask every frame: only what is new
+    static sorin_skills::Skill last_skill = sorin_skills::kNone;
+    static int last_damage = 0;
+    if (s != last_skill || damage != last_damage) {
+      REXLOG_INFO("[test] sorin skill {} asks {}: attack {:.1f} power {:.4f} level {}", sorin_skills::kInfo[s].name, damage, atk,
+                  power, sorin_skills::Level(s));
+    }
+    last_skill = s, last_damage = damage;
+  }
+  return damage;
+}
+
 // One hit per beat in the same box, each its own attack; the biggest one lands heavy.
 void AddBeats(Hit h, float delay, float atk, float power, const SwordTraits& traits, std::span<const Beat> beats) {
-  power *= SkillPower(h.skill);
   for (const Beat& b : beats) {
     if (h.cut) ++h.cut;
     h.delay = delay + b.at;
     h.left = kBeatActive;
     h.strong = b.share >= kStrongShare;
-    h.damage = MoveDamage(atk, power * b.share, traits, L.focus);
+    h.damage = SkillDamage(h.skill, atk, power * b.share, traits);
     h.attack_id = NewAttackId();
     L.hits.push_back(h);
   }
@@ -720,7 +735,7 @@ void FireBlades(PPCContext& ctx, uint8_t* base, float cx, float cy, int dir, flo
     h.left = kTune.blade_shot_time;
     h.vx = (tx - bx) / d * kTune.blade_shot_speed;
     h.vy = (ty - by) / d * kTune.blade_shot_speed;
-    h.damage = MoveDamage(atk, kTune.blade_shot_power, {}, L.focus);
+    h.damage = SkillDamage(h.skill, atk, kTune.blade_shot_power, {});
     h.attack_id = NewAttackId();
     L.hits.push_back(h);
     const float reach = kTune.blade_shot_speed * kTune.blade_shot_time;
@@ -1181,8 +1196,7 @@ void AfterPlayerStep(PPCContext& ctx, uint8_t* base, uint32_t player, uint32_t d
     if (countered) h.skill = sorin_skills::kCounter;
     const float perfect_power =
         kTune.draw_perfect_power * L.focus.PerfectPower() * (countered ? harmony::sorin::counter::kTune.power : 1.0f);
-    h.damage = MoveDamage(w.atk, perfect ? perfect_power * SkillPower(h.skill) * kPerfectBeats[0].share : kTune.draw_power,
-                          w.traits, L.focus);
+    h.damage = SkillDamage(h.skill, w.atk, perfect ? perfect_power * kPerfectBeats[0].share : kTune.draw_power, w.traits);
     h.attack_id = NewAttackId();
     L.hits.push_back(h);
     h.shape = HitShape::kWave;
@@ -1504,7 +1518,7 @@ void AfterHitboxes(PPCContext& ctx, uint8_t* base, uint32_t player) {
       Hit h;
       h.skill = sorin_skills::kBlades;
       h.rehit = kTune.blade_rehit;
-      h.damage = MoveDamage(w.atk, kTune.blade_power * SkillPower(h.skill), {}, L.focus);
+      h.damage = SkillDamage(h.skill, w.atk, kTune.blade_power, {});
       h.attack_id = L.blade_id + static_cast<uint32_t>(i);
       add(h, CentredRect(bx, by, kTune.blade_size, kTune.blade_size));
     }
@@ -1520,8 +1534,9 @@ void OnLocalHit(uint32_t enemy, float damage) {
   if (!g_local_sorin.load(std::memory_order_relaxed) || !L.player || !Ok(enemy)) return;
   if (harmony::testbot::Active()) {
     const PoseSlot* slot = SlotOf(L.player);
-    REXLOG_INFO("[test] sorin landed {:.0f} pose {} game {} boxes {}", damage, slot ? slot->pose.id : 0,
-                slot ? slot->game_anim : 0, L.live.size());
+    // +176 DEF, +196 resistance to slashes in %, +544 petrified (DEF gone, damage doubled: sub_82246DF0)
+    REXLOG_INFO("[test] sorin landed {:.0f} pose {} game {} boxes {} on {:#x} def {:.1f} resists {} stone {}", damage, slot ? slot->pose.id : 0,
+                slot ? slot->game_anim : 0, L.live.size(), enemy, F32(enemy + 176u), static_cast<int16_t>(U16(enemy + 196u)), U8(enemy + 544u));
   }
   const float ex = F32(enemy + kEnemyPosOff), ey = F32(enemy + kEnemyPosOff + 4u);
   if (!std::isfinite(ex) || !std::isfinite(ey)) return;

@@ -21,6 +21,7 @@ Read in the code, not seen in the game. All of them take the character from Save
 `savedata + (character * 15 + slot - 5) * 4`. Slots 8..11 are B, Up + B, Forward + B, Down + B; 12 is RB.
 
 - **Offensive / other gear page:** `sub_823E60C8` writes the names, `sub_823E6340` the selected item's details, `sub_823E5950` draws (icon).
+  Its step is `sub_823E56E8`: the row is the word at page + 192 (row 0 = slot 8), and A (button 13 of `sub_82445228`) opens the list of items for the slot.
 - **Skill page:** `sub_823F3E70` names, `sub_823F4090` details, `sub_823F36F8` draws and calls `sub_823F48E8` for the level bars.
 - **Shop:** `sub_823ED0A0` lists what the character wears.
 - None of them checks who can use an item (`sub_823C98B0`) or how many are owned.
