@@ -5066,13 +5066,18 @@ def sorin_check(logs: dict[str, str], args: argparse.Namespace) -> list[tuple[bo
 SORIN_CHESTS = (("brown", 0), ("brown", 1), ("purple", 0), ("purple", 1))
 
 
+Y_HAND_SWORD = 51 + 6  # one that Alucard and Sorin can both hold
+
+
 def sorin_gear_steps(i: int, role: str, args: argparse.Namespace) -> list[dict]:
     """The host plays Sorin, the guest Alucard; both open the same Ch1 chests."""
     hard, tier = DIFFICULTY[args.difficulty]
     steps = into_room(role, args.bots or 2)
     at = len(BOOT)
     steps[at:at] = [{"do": "roster", "select": 12 if role == "host" else 2},
-                    {"do": "wait", "ms": 1500}]
+                    {"do": "wait", "ms": 1500},
+                    *({"do": "set_equip", "char": c, "slot": 1, "gid": Y_HAND_SWORD} for c in (2, 12)), {"do": "wait", "ms": 1500},
+                    *({"do": "equipped", "char": c, "slot": 1} for c in (2, 12)), {"do": "owned", "gid": Y_HAND_SWORD}]
     if role == "host":
         if tier:
             steps += [{"do": "tier", "tier": tier}, {"do": "wait", "ms": 4000}]
@@ -5120,6 +5125,10 @@ def sorin_gear_check(logs: dict[str, str], args: argparse.Namespace) -> list[tup
     for n, (bot, text) in enumerate(logs.items()):
         cid = 12 if n == 0 else 2
         out.append((f"selected character {cid} " in text, f"{bot}: plays character {cid}"))
+        hands = {int(c): int(g) for c, g in re.findall(r"equipped char (\d+) slot 1: (\d+)", text)}
+        owned = int((re.search(rf"owned gid {Y_HAND_SWORD}: (\d+)", text) or [0, "0"])[1])
+        out.append((hands == {2: Y_HAND_SWORD, 12: 0} and owned >= 1,
+                    f"{bot}: a sword in the Y hand (character: item) {hands}, owned {owned}; want it off Sorin only, still owned"))
         rolls = roll_entries_after_presses(text)
         checked = 0
         for k, chest in enumerate(chests):

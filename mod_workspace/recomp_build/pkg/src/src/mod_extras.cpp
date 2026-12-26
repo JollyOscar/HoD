@@ -77,7 +77,9 @@
 #include "teammates.h"
 #include "voice_language.h"
 #include "sorin_crush.h"
+#include "sorin_gear_core.h"
 #include "sorin_moves.h"
+#include "sorin_slot.h"
 #include "card_aura.h"
 #include "sorin_movelist.h"
 #include "card_icons.h"
@@ -2043,6 +2045,10 @@ void LoadLoadoutsLocked(ExtrasState& s) {
         // Presets of v3.2.6 to v3.2.8 may hold skills that are gone.
         harmony::retired_skills::ReplaceWorn([&](uint32_t slot) { return lp.slots[slot]; },
                                              [&](uint32_t slot, uint32_t gid) { lp.slots[slot] = gid; });
+        if (cid == static_cast<int>(harmony::sorin::kCharId)) {
+          harmony::sorin::EmptyYHand([&](uint32_t slot) { return lp.slots[slot]; },
+                                     [&](uint32_t slot, uint32_t gid) { lp.slots[slot] = gid; });
+        }
         s.loadouts[cid].push_back(std::move(lp));
       }
     }
@@ -4466,6 +4472,7 @@ void OnMainLoopTick(PPCContext& ctx, uint8_t* base) {
   harmony::menu_modes::OnMainLoopTick();
   harmony::voice_language::OnMainLoopTick(base);
   harmony::skill_levels::OnMainLoopTick(base);
+  harmony::sorin_slot::OnMainLoopTick(base);
   harmony::achievements::OnMainLoopTick(ctx, base);
 }
 
@@ -6178,10 +6185,14 @@ void BuildsTab::Draw() {
           ImGui::SameLine(0.0f, 0.0f);
           harmony::special_items::Name(w0, dim, harmony::special_items::IsSpecialGid(preset.slots[0]));
           ImGui::SameLine(0.0f, 0.0f);
-          ImGui::TextDisabled(" / ");
-          ImGui::SameLine(0.0f, 0.0f);
-          harmony::special_items::Name(w1, dim, harmony::special_items::IsSpecialGid(preset.slots[1]));
-          ImGui::SameLine(0.0f, 0.0f);
+          // Sorin (kCharCount, the last one) has no Y hand: Y is his distant cut and the row is off in his record
+          // (patchers/sorin_gear.py), so no "/ (Empty)" for him. LoadLoadoutsLocked empties it in older loadouts.
+          if (cid != kCharCount) {
+            ImGui::TextDisabled(" / ");
+            ImGui::SameLine(0.0f, 0.0f);
+            harmony::special_items::Name(w1, dim, harmony::special_items::IsSpecialGid(preset.slots[1]));
+            ImGui::SameLine(0.0f, 0.0f);
+          }
           ImGui::TextDisabled(" | Body: %s", body.c_str());
           ImGui::TextDisabled("  Acc: %s, %s", a1.c_str(), a2.c_str());
           if (ImGui::TreeNode("All 15 Slots")) {
