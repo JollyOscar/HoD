@@ -154,19 +154,59 @@ int main() {
   };
   beats(kFarBeats, 1.12f);
   beats(kDashBeats, 1.12f);
-  // Attack pressed while he runs: hidden from the game until it is let go; an early release is a swing.
+  // Attack with the stick held to a side: hidden from the game until it is let go; an early release is a swing.
   {
+    constexpr float dt = 1.0f / 60.0f;
     RunHold r;
-    CHECK(!r.Step(true, true, false, 1, false, false) && !r.on);  // standing: the game's own swing
-    CHECK(!r.Step(true, true, true, 3, false, false) && !r.on);   // the end of a motion: the game's too
-    CHECK(!r.Step(true, true, true, 1, false, false) && r.on);
-    CHECK(!r.Step(false, true, false, 1, true, false) && r.on);   // he stops running: still hidden
-    CHECK(r.Step(false, false, true, 1, true, false) && !r.on);   // a tap
-    r.Step(true, true, true, 0, false, false);
-    CHECK(!r.Step(false, false, true, 1, true, true));            // the draw comes instead
-    r.Step(true, true, true, 1, false, false);
-    CHECK(!r.Step(false, false, false, 1, false, false));         // a hit broke it off
-    CHECK(IsRun(1) && IsRun(3) && !IsRun(0) && !IsRun(kRunStop));
+    CHECK(!r.Step(true, true, false, false, false, false, dt) && !r.on);  // standing: the game's own swing
+    CHECK(!r.Step(true, true, true, true, false, false, dt) && !r.on);    // the end of a motion: the game's too
+    CHECK(!r.Step(true, true, true, false, false, false, dt) && r.on);
+    for (int i = 0; i < 12; ++i) CHECK(!r.Step(false, true, false, false, true, false, dt) && r.on);  // he stops: still hidden
+    CHECK(r.Step(false, false, true, false, true, false, dt) && !r.on);   // a tap
+    CHECK(!r.Step(false, false, true, false, true, false, dt));           // one swing only
+    r.Step(true, true, true, false, false, false, dt);
+    CHECK(!r.Step(false, false, true, false, true, true, dt));            // the draw comes instead
+    r.Step(true, true, true, false, false, false, dt);
+    CHECK(!r.Step(false, false, false, false, false, false, dt));         // a hit broke it off
+  }
+  // Attack pressed standing still, then the stick: a held button breaks off the swing, a tap does not.
+  for (int late = 0; late < 30; ++late) {
+    constexpr float dt = 1.0f / 60.0f, length = 0.4f;
+    RunHold r;
+    r.Step(true, true, false, false, false, false, dt);
+    float t = 0;
+    int cuts = 0, swings = 0;
+    for (int i = 1; i < 60; ++i) {
+      t += dt;
+      const bool held = i < 40;
+      swings += r.Step(false, held, i >= late, false, true, i >= 33, dt);
+      if (t < length && r.Cuts(held, i >= late, t, length)) {
+        ++cuts;
+        CHECK(t >= RunHold::kCutAfter - dt && !r.tap && std::fabs(r.rest - (length - t)) < 1e-4f);
+      }
+    }
+    CHECK(cuts == (static_cast<float>(late) * dt < length - dt ? 1 : 0) || late * dt > length - 2 * dt);
+    CHECK(swings == 0);  // he held on: a draw
+  }
+  {
+    constexpr float dt = 1.0f / 60.0f;
+    RunHold r;
+    r.Step(true, true, false, false, false, false, dt);
+    CHECK(!r.Cuts(true, true, 0.05f, 0.4f));   // still a tap
+    r.age = 0.12f;
+    CHECK(!r.Cuts(false, true, 0.12f, 0.4f) && !r.Cuts(true, false, 0.12f, 0.4f));
+    CHECK(r.Cuts(true, true, 0.12f, 0.4f) && r.on && !r.tap);
+    // Pressing again at once gives no swing before the old one would have been over.
+    float t = 0.12f;
+    int swings = 0;
+    for (int i = 0; i < 60; ++i) {
+      t += dt;
+      if (r.Step(i % 6 == 0, i % 6 < 3, true, false, i % 6 > 0, false, dt)) {
+        if (!swings) CHECK(t >= 0.4f - dt);
+        ++swings;
+      }
+    }
+    CHECK(swings > 0);
   }
   beats(kPerfectBeats, 1.08f);
   CHECK(kTune.far_delay + LastBeat(kFarBeats) + kBeatActive <= kTune.far_cooldown);
