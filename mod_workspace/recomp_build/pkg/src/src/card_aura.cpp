@@ -38,6 +38,7 @@
 #include "netplay/sessions.h"
 #include "stage_flow.h"
 #include "testbot.h"
+#include "widescreen.h"
 
 // Draws a player and all they hold (r3 = player)
 extern "C" REX_FUNC(__imp__sub_824476B8);
@@ -478,8 +479,14 @@ void Draw(ImGuiIO& io) {
   if (!view) return;
   const View v = *view;
   if (g_in_menu || !(v.w > 0.0f) || !(v.h > 0.0f) || !(v.zoom > 0.0f) || !(v.zoom < 100.0f)) return;
-  const float fit = std::min(io.DisplaySize.x / v.w, io.DisplaySize.y / v.h);
-  const ImVec2 org((io.DisplaySize.x - v.w * fit) * 0.5f, (io.DisplaySize.y - v.h * fit) * 0.5f);
+  // The view inside the game's picture (src/widescreen_core.h). At 16:9 the picture's own shape
+  // and the window's are the same, and this is the window fit it always was.
+  harmony::widescreen::NoteWorldView(v.w, v.h, v.zoom);
+  const harmony::widescreen::core::ViewMap map = harmony::widescreen::core::FitView(
+      harmony::widescreen::FrameFor(io.DisplaySize.x, io.DisplaySize.y).picture, v.w, v.h);
+  if (!map.area.Valid()) return;
+  const float fit = map.fit;
+  const ImVec2 org(map.org_x, map.org_y);
   auto* dl = ImGui::GetBackgroundDrawList();  // over the game, under the mod's own windows
   const auto now = Clock::now();
   g_last_draw.clear();

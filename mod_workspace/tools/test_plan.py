@@ -100,6 +100,7 @@ RULES = [
          look="the item in the equip menu (one screenshot)"),
     Rule("ui_layout.* graphics_menu.* settings_tabs.h notice.* controls_menu.cpp online_menu.cpp",
          look="the changed panel (`bot_test.py menu --keep-open`, one screenshot)"),
+    Rule("widescreen.h", look="one overlay that uses it, at 16:9 and at the aspect ratio it is for (docs/research/widescreen.md)"),
     Rule("game_dialog_nav.*", look="Exit Game box with keyboard and pad"),
     Rule("safe_file.h test_audio.h sorin_text.h *_core.h", note="its offline test is the whole check"),
     Rule("testbot.* balance_probe.* test_audio.cpp", note="test driver only: rerun the one scenario that uses what changed"),

@@ -40,6 +40,7 @@
 #include "testbot.h"
 #include "sorin_sound.h"
 #include "weapon_sound.h"
+#include "widescreen.h"
 
 extern "C" REX_FUNC(__imp__sub_82449C30);  // UpdateSprite(player)
 extern "C" REX_FUNC(__imp__sub_824495E8);  // ReadPlayerInput(player, dt)
@@ -1549,8 +1550,12 @@ void Draw(ImGuiIO& io) {
   std::lock_guard lock(s.mutex);
   std::erase_if(s.fx, [&](const FxItem& f) { return f.age > FxLife(f) || age(f.at) > 4.0f; });
   View v = s.view;
-  v.win_w = io.DisplaySize.x;
-  v.win_h = io.DisplaySize.y;
+  // The game's picture in the window (the whole window at 16:9).
+  const harmony::widescreen::core::Rect pic = harmony::widescreen::FrameFor(io.DisplaySize.x, io.DisplaySize.y).picture;
+  v.win_x = pic.x;
+  v.win_y = pic.y;
+  v.win_w = pic.w;
+  v.win_h = pic.h;
   if (harmony::testbot::Active()) {
     static Clock::time_point last{};
     if (now - last > std::chrono::seconds(2)) {

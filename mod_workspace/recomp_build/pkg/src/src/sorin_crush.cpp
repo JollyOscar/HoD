@@ -39,6 +39,7 @@
 #include "stage_flow.h"
 #include "testbot.h"
 #include "weapon_sound.h"
+#include "widescreen.h"
 
 extern "C" REX_FUNC(__imp__sub_8250A1A8);  // Aura Blast: sprites and sound
 extern "C" REX_FUNC(__imp__sub_8244FD40);  // starts a pair's crush
@@ -604,16 +605,18 @@ void Draw(ImGuiIO& io) {
   }
   lock.unlock();
 
-  Frame f;  // the game keeps 16:9 inside the window
-  constexpr float kGame = 16.0f / 9.0f;
+  // The game's picture in the window: 16:9, or the aspect_ratio setting's shape (src/widescreen.cpp),
+  // letterboxed or pillarboxed. The picture's shape is set once at startup, so the cached glass keeps it.
+  Frame f;
   const ImVec2 win = io.DisplaySize;
   if (win.x < 16.0f || win.y < 16.0f) return;
-  f.size = win.x / win.y > kGame ? ImVec2(win.y * kGame, win.y) : ImVec2(win.x, win.x / kGame);
-  f.at = {(win.x - f.size.x) * 0.5f, (win.y - f.size.y) * 0.5f};
-  f.aspect = kGame;
+  const harmony::widescreen::core::Frame frame = harmony::widescreen::FrameFor(win.x, win.y);
+  f.size = ImVec2(frame.picture.w, frame.picture.h);
+  f.at = {frame.picture.x, frame.picture.y};
+  f.aspect = frame.picture_aspect;
   if (g_glass_of != show) {
     g_glass_of = show;
-    g_glass = core::Break(show, kGame);
+    g_glass = core::Break(show, f.aspect);
   }
   auto* draw = ImGui::GetBackgroundDrawList();
   const ImVec2 end{f.at.x + f.size.x, f.at.y + f.size.y};
@@ -623,7 +626,7 @@ void Draw(ImGuiIO& io) {
   if (k.still) {
     const core::P s = core::ShakeAt(g_glass, t);
     const float grow = t < core::kBreak ? core::kMaxShake * 0.5f : 0.0f;
-    moved.at.x += (s.x - grow * kGame) * f.size.y;
+    moved.at.x += (s.x - grow * f.aspect) * f.size.y;
     moved.at.y += (s.y - grow) * f.size.y;
     moved.size = {f.size.x * (1.0f + 2.0f * grow), f.size.y * (1.0f + 2.0f * grow)};
   }
