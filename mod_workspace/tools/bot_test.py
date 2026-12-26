@@ -4181,6 +4181,91 @@ STATS_MOVES = [  # what the host's Sorin does alone, and how far from the boss
 ]
 
 
+# ---- Counter draw (src/sorin_counter.h) -------------------------------------------------------------
+
+COUNTER_TOML = {"on": "enabled = true\ntest_window = 5.0\n", "off": "enabled = false\n"}  # the bot's own user_data/mod_sorin_counter.toml
+COUNTER_COUNTS = re.compile(r"\[test\] sorin (\w+): draws (\d+) perfect (\d+) far (\d+) dash (\d+)")
+COUNTER_ROUNDS = ("catch", "whiff", "stand")
+
+
+def sorin_counter_prepare(bot: Bot, args: argparse.Namespace) -> None:
+    """Leaves the counter on (stance stretched to 5 s so the bot can walk into a hit) or off, in the bot's own copy only."""
+    path = must_be_bot_path(bot.user_data) / "mod_sorin_counter.toml"
+    path.write_text(COUNTER_TOML[args.counter], encoding="utf-8")
+
+
+def sorin_counter_steps(i: int, role: str, args: argparse.Namespace) -> list[dict]:
+    """Sorin alone at the Ch1 boss, God Mode off. catch: crouch + B away from the boss, then warp into its touch
+    (caught, answered by a perfect draw). whiff: crouch + B and wait the stance out. stand: B standing (still the
+    dash cut). With --counter off, crouch + B is the dash cut and nothing is caught."""
+    steps = list(BOOT) + [{"do": "roster", "select": 12}, {"do": "wait", "ms": 1500},
+                          {"do": "press_until", "button": "A", "state": "solo_prep", "every_ms": 2500, "timeout_ms": 60000},
+                          {"do": "wait", "ms": 2500}, {"do": "launch", "chapter": 1, "hard": False},
+                          {"do": "wait_for", "state": "chapter", "n": 1, "timeout_ms": 120000},
+                          {"do": "wait_for", "state": "player", "timeout_ms": 60000}, {"do": "wait", "ms": 5000},
+                          {"do": "track_enemy", "name": BOSS_CODE[1]},
+                          {"do": "sorin", "label": "on"},
+                          {"do": "warp_boss", "chapter": 1}, {"do": "wait", "ms": 5000}]
+    # Waits in game time: the game runs several times slower than the clock while track_enemy is on, and a B before he
+    # has landed and crouched is his dash cut.
+    game = lambda ms: {"do": "wait", "ms": ms, "game": True}
+    crouch_b = [{"do": "hold", "button": "Down"}, game(400), {"do": "press", "button": "B", "ms": 100, "gap_ms": 100, "game": True}]
+    rounds = {
+        "catch": crouch_b + [{"do": "warp_enemy", "dx": -20, "dy": -8, **CH1_ROOM}, game(1000),
+                             {"do": "release", "button": "Down"}],
+        # the boss held still: an attack of its own would be caught, and this round wants nothing caught
+        "whiff": [{"do": "enemy_hold"}] + crouch_b + [game(5500), {"do": "release", "button": "Down"}],
+        "stand": [{"do": "enemy_hold"}, {"do": "press", "button": "B", "ms": 100, "game": True}, game(800)],
+    }
+    for label in COUNTER_ROUNDS:
+        steps += [{"do": "boss_hp_set", "frac": 1.0}, {"do": "mana_full"},
+                  {"do": "warp_enemy", "dx": -170, "dy": -20, **CH1_ROOM}, game(900),
+                  {"do": "sorin", "label": "pre_" + label}, {"do": "meter", "label": "pre_" + label}]
+        steps += rounds[label]
+        steps += [{"do": "wait", "ms": 1200}, {"do": "meter", "label": "post_" + label},
+                  {"do": "sorin", "label": "post_" + label}, {"do": "enemy_hold", "on": False},
+                  game(1500)]  # the whiff wait runs out
+    return steps + [{"do": "state"}]
+
+
+def sorin_counter_check(logs: dict[str, str], args: argparse.Namespace) -> list[tuple[bool, str]]:
+    """on: one stance per crouch + B, the hit caught and answered by one perfect draw that hits the boss, the empty
+    stance ends in one whiff, B standing is still the dash cut. off: crouch + B dashes and no counter line shows."""
+    out = []
+    bot, text = next(iter(logs.items()))
+    out.append(("selected character 12 " in text, f"{bot}: plays Sorin"))
+    parts = {lab: text.split(f"sorin pre_{lab}:", 1)[1].split(f"sorin post_{lab}:", 1)[0]
+             for lab in COUNTER_ROUNDS if f"sorin pre_{lab}:" in text and f"sorin post_{lab}:" in text}
+    out.append((len(parts) == len(COUNTER_ROUNDS), f"{bot}: every round ran ({sorted(parts)})"))
+    counts = {m.group(1): tuple(int(g) for g in m.groups()[1:]) for m in COUNTER_COUNTS.finditer(text)}
+    meters = {}
+    for label, row in SORIN_METER.findall(text):
+        own = [m for m in METER_ROW.finditer(row) if m.group(2)]
+        if own:
+            meters[label] = int(own[0].group(4))
+    dealt = {lab: meters.get("post_" + lab, 0) - meters.get("pre_" + lab, 0) for lab in COUNTER_ROUNDS}
+    if args.counter == "off":
+        # The game reads the file before this log opens; the dash on crouch + B below shows that it was read.
+        out.append(("[test] sorin counter" not in text, f"{bot}: switched off, no counter lines"))
+        out.append((counts.get("post_catch", (0, 0, 0, 0))[3] >= 1, f"{bot}: crouch + B is the dash cut ({counts.get('post_catch')})"))
+        return out
+    out.append(("[test] sorin counter stance 5.00 s" in text, f"{bot}: on, and the file's 5 s stance was read"))
+    catch, whiff, stand = (parts.get(lab, "") for lab in COUNTER_ROUNDS)
+    out.append((catch.count("sorin counter stance") == 1, f"{bot}: catch: one stance"))
+    out.append(("sorin counter caught" in catch, f"{bot}: catch: the boss's touch was caught"))
+    out.append((catch.count("sorin counter strike") == 1, f"{bot}: catch: answered once"))
+    c = counts.get("post_catch", (0, 0, 0, 0))
+    out.append((c[1] == 1 and c[3] == 0, f"{bot}: catch: one perfect draw, no dash (draws, perfect, far, dash = {c})"))
+    out.append((dealt["catch"] > 0, f"{bot}: catch: the answer hit the boss ({dealt['catch']} damage)"))
+    out.append((whiff.count("sorin counter stance") == 1 and whiff.count("sorin counter whiff") == 1
+                and "sorin counter caught" not in whiff, f"{bot}: whiff: one stance, one whiff, nothing caught"))
+    w = counts.get("post_whiff", (0, 0, 0, 0))
+    out.append((w[1] == 0 and w[3] == 0, f"{bot}: whiff: no draw, no dash ({w})"))
+    s = counts.get("post_stand", (0, 0, 0, 0))
+    out.append((s[3] == 1 and "sorin counter" not in stand, f"{bot}: stand: B standing is still the dash cut ({s})"))
+    return out
+
+
 STATS_CRUSHES = [(f"crush_{who}{k}", who) for who in ("guest", "host") for k in range(3)]
 
 
@@ -6423,6 +6508,13 @@ SCENARIOS = {
         "sorin_dive_legend", "three rounds of Sorin's dive kicks and slide on the Ch1 Legend boss, with every collider in the log",
         2, sorin_dive_legend_steps, sorin_dive_legend_check, timeout_s=2400,
         mod_settings={"god_mode": False, "infinite_mana": False, "selected_tier": 0, "free_play_unlock_all": True}),
+    "sorin_counter": Scenario(
+        "sorin_counter", "1 solo Sorin, counter draw (user_data/mod_sorin_counter.toml): crouch + B catches the Ch1 "
+                         "boss's touch and answers with a perfect draw, an empty stance whiffs, B standing still dashes; "
+                         "--counter off: crouch + B is the dash cut",
+        1, sorin_counter_steps, sorin_counter_check,
+        mod_settings={"infinite_mana": True, "god_mode": False, "selected_tier": 0, "free_play_unlock_all": True},
+        prepare=sorin_counter_prepare),
     "sorin_dive": Scenario(
         "sorin_dive", "the host's Sorin dive kicks the Ch1 boss: plain, while sheathing, letting go of a draw in the "
                       "kick, with a dash before or in it; checks bounces, that no pose hides the kick and what the guest sees",
@@ -7423,6 +7515,8 @@ def build_parser() -> argparse.ArgumentParser:
         p.add_argument("--sorin-outfit", type=int, default=0, help="sorin_moves: his outfit colour, 0..7")
         p.add_argument("--sorin-custom", action="store_true",
                        help="sorin_awake: the host wears its own colours, the guest the next outfit")
+        p.add_argument("--counter", choices=("on", "off"), default="on",
+                       help="sorin_counter: the counter draw on or switched off (mod_sorin_counter.toml)")
         p.add_argument("--sorin-boxes", action="store_true",
                        help="sorin_moves: outline his live damage boxes on screen")
         p.add_argument("--sorin", choices=("host", "all", "none"), default="host",

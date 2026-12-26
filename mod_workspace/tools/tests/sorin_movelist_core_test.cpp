@@ -48,7 +48,8 @@ int main() {
   CHECK(Frames(kTune.draw_window) == 12);  // the patch notes say "about 12 frames"
 
   const auto moves = Moves();
-  CHECK(moves.size() == 10u);
+  CHECK(Moves(false).size() == moves.size() - 1u);  // the counter's row only while it is on
+  CHECK(moves.size() == 11u);
   for (const Move& m : moves) {
     CHECK(!m.input.empty() && !m.name.empty() && !m.what.empty());
     for (const std::string* s : {&m.input, &m.name, &m.cost, &m.what}) {
