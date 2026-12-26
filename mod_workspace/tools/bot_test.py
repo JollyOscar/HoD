@@ -4214,9 +4214,12 @@ SECOND_TRY = [{"do": "wait", "ms": 1500}, {"do": "meter", "label": "try1"},
 SWING_AIR = [{"do": "press", "button": "A", "ms": 200}, {"do": "press", "button": "X", "ms": 200}]
 SWING_LOW = [{"do": "hold", "button": "Down"}, {"do": "wait", "ms": 400}, {"do": "press", "button": "X", "ms": 200},
              {"do": "wait", "ms": 900}, {"do": "release", "button": "Down"}]
+SWING = [{"do": "press", "button": "X", "ms": 200}]
+SWING_EARLY = [{"do": "hold", "button": "X"}, {"do": "sorin", "charge": 0.2}, {"do": "release", "button": "X"}]
 SORIN_MOVES = [
-    ("tap", -70, [{"do": "press", "button": "X", "ms": 200}], None, None),
-    ("early", -70, [{"do": "hold", "button": "X"}, {"do": "sorin", "charge": 0.2}, {"do": "release", "button": "X"}], None, None),
+    # Three tries: from the same spot beside the held boss 6 of 20 early ones and 9 of 20 taps hit nothing (2026-12-26)
+    ("tap", -70, (SWING + SECOND_TRY) * 2 + SWING, None, None),
+    ("early", -70, (SWING_EARLY + SECOND_TRY) * 2 + SWING_EARLY, None, None),
     ("perfect", -110, [{"do": "hold", "button": "X"}, {"do": "sorin", "charge": 0.56}, {"do": "release", "button": "X"}], "perfect", 1),
     ("late", -80, [{"do": "hold", "button": "X"}, {"do": "sorin", "charge": 1.0}, {"do": "release", "button": "X"}], "draws", 0),
     ("chain", -80, [{"do": "hold", "button": "X"}, {"do": "sorin", "charge": 0.8}, {"do": "release", "button": "X"},
