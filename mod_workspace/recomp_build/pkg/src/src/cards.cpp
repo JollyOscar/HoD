@@ -32,6 +32,7 @@
 #include "card_rewards.h"
 #include "card_sound.h"
 #include "cards_core.h"
+#include "extras_packet.h"
 #include "mod_extras.h"
 #include "mod_tiers.h"
 #include "netplay/online.h"
@@ -372,7 +373,7 @@ struct CardPickupPacket {
   uint64_t session_id;  // pickups from another party are dropped
 };
 #pragma pack(pop)
-constexpr uint8_t kPktCardPickup = 12;  // extras sideband packet type (11 = sorin_moves)
+static_assert(sizeof(CardPickupPacket) == 28, "extras packets are on the wire: their size must not change");
 constexpr uint32_t kSlots = 6;
 
 // The player object in a place of the game's player list, or 0 (sub_8245CD58).
@@ -406,9 +407,7 @@ void TellTeam(uint32_t game_player, const Card& card) {
   CardPickupPacket pkt{};
   pkt.session_id = harmony::netplay::sessions::CurrentSessionId();
   if (pkt.session_id == 0u) return;
-  pkt.magic = harmony::extras::ExtrasNetMagic();
-  pkt.version = harmony::extras::ExtrasNetWireVersion();
-  pkt.type = kPktCardPickup;
+  harmony::extras_packet::Stamp(pkt, harmony::extras_packet::kPktCardPickup);
   while (pkt.slot < kSlots && PlayerInSlot(pkt.slot) != game_player) ++pkt.slot;
   pkt.chapter = static_cast<uint8_t>(std::clamp(harmony::stage_flow::CurrentStageChapter(), 0, 255));
   pkt.enemy_id = card.enemy_id;

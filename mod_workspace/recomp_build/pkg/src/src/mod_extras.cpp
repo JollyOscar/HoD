@@ -8,6 +8,7 @@
 //   #13 11-Boss Rush Gauntlet & Boss Practice Warp (verified 11-boss coords + stage_flow chaining)
 
 #include "mod_extras.h"
+#include "extras_packet.h"
 #include "ui_layout.h"
 #include "pity.h"
 
@@ -241,26 +242,14 @@ constexpr BossWarpTarget kBossWarps[12] = {
 };
 
 // ---- Virtual UDP Sideband Protocol (Port 47662) --------------------------------
-constexpr uint16_t kExtrasNetPort = 47662u;
-constexpr uint32_t kExtrasMagic = 0x48525833u;  // 'HRX3'
-constexpr uint8_t kExtrasWireVer = 2u;  // v2: palette packets carry picked/locked colors
-
-enum ExtrasPktType : uint8_t {
-  kPktLootPull = 1,
-  kPktPaletteSync = 2,
-  kPktBossWarp = 3,
-  kPktBossRushState = 4,
-  kPktSkeletonReviveToast = 5,
-  kPktChestPress = 6,
-  kPktDamageStats = 7,  // damage_meter.cpp
-  kPktRunStats = 8,     // run_stats.cpp (stage results)
-  kPktMapPing = 9,      // map_ping.cpp
-  kPktTeammatePos = 10, // teammates.cpp (locator arrows)
-                        // 11 = sorin_moves.h kPktSorin
-  kPktCardPickup = 12,  // cards.cpp (a teammate's card bubble)
-                        // 13 = card_aura.h kPktAura
-                        // 14 = menu_modes.h kPktMenuMode
-};
+// Port, magic, wire version and every packet type: extras_packet.h.
+using namespace harmony::extras_packet;
+constexpr uint16_t kExtrasNetPort = kPort;
+constexpr uint32_t kExtrasMagic = kMagic;
+constexpr uint8_t kExtrasWireVer = kWireVer;
+static_assert(harmony::sorin_moves::kPktSorin == kPktSorin && harmony::card_aura::kPktAura == kPktAura &&
+                  harmony::menu_modes::kPktMenuMode == kPktMenuMode && harmony::voice_language::kPktVoice == kPktVoice,
+              "a module's own packet type differs from extras_packet.h");
 
 #pragma pack(push, 1)
 struct LootPullPacket {
@@ -349,6 +338,10 @@ struct ChestPressPacket {
   char player_name[28];
 };
 #pragma pack(pop)
+static_assert(sizeof(LootPullPacket) == 44 && sizeof(PaletteSyncPacket) == 100 && sizeof(BossWarpPacket) == 48 &&
+                  sizeof(BossRushStatePacket) == 72 && sizeof(SkeletonReviveToastPacket) == 36 &&
+                  sizeof(ChestPressPacket) == 44,
+              "extras packets are on the wire: their size must not change");
 
 // ---- Helpers -------------------------------------------------------------------
 
@@ -2076,9 +2069,7 @@ void BroadcastLocalPalette() {
     if (cid < 1 || cid > kCharCount) return;
     const auto& spec = E().palettes[cid];
     const int slot = ResolvePaletteSlotLocked(spec, cid);
-    pkt.magic = kExtrasMagic;
-    pkt.version = kExtrasWireVer;
-    pkt.type = static_cast<uint8_t>(kPktPaletteSync);
+    Stamp(pkt, kPktPaletteSync);
     pkt.char_id = static_cast<uint8_t>(cid);
     pkt.color_slot = static_cast<uint8_t>(std::clamp(slot, 0, 7));
     pkt.theme_id = static_cast<uint8_t>(spec.theme_id);
@@ -2094,7 +2085,7 @@ void BroadcastLocalPalette() {
     pkt.lock_mask = spec.lock_mask;
     std::memcpy(pkt.override_rgb, spec.override_rgb, sizeof(pkt.override_rgb));
     const std::string tag = harmony::netplay::Gamertag();
-    std::snprintf(pkt.player_name, sizeof(pkt.player_name), "%s", tag.c_str());
+    CopyName(pkt.player_name, tag);
     should_send = true;
   }
   if (should_send) {
@@ -2105,9 +2096,7 @@ void BroadcastLocalPalette() {
 void BroadcastBossRushStateLocked(const ExtrasState& s) {
   if (!harmony::netplay::online::Connected() || !harmony::netplay::sessions::IsHosting()) return;
   BossRushStatePacket pkt{};
-  pkt.magic = kExtrasMagic;
-  pkt.version = kExtrasWireVer;
-  pkt.type = static_cast<uint8_t>(kPktBossRushState);
+  Stamp(pkt, kPktBossRushState);
   pkt.active = s.rush.active ? 1u : 0u;
   pkt.current_ch = static_cast<uint8_t>(s.rush.current_ch);
   pkt.start_ch = static_cast<uint8_t>(s.rush.start_ch);
@@ -2200,15 +2189,13 @@ void TriggerBossWarpInternal(int chapter, bool use_alt, bool broadcast_party) {
     if (broadcast_party && harmony::netplay::online::Connected() &&
         harmony::netplay::sessions::IsHosting()) {
       E().warp_seq_id++;
-      pkt.magic = kExtrasMagic;
-      pkt.version = kExtrasWireVer;
-      pkt.type = static_cast<uint8_t>(kPktBossWarp);
+      Stamp(pkt, kPktBossWarp);
       pkt.chapter = static_cast<uint8_t>(chapter);
       pkt.seq_id = E().warp_seq_id;
       pkt.x = wx;
       pkt.y = wy;
       const std::string tag = harmony::netplay::Gamertag();
-      std::snprintf(pkt.host_name, sizeof(pkt.host_name), "%s", tag.c_str());
+      CopyName(pkt.host_name, tag);
       send_pkt = true;
     }
   }
@@ -3469,16 +3456,14 @@ void OnLocalItemObtained(uint32_t global_item_id, uint32_t /*count*/, bool is_ab
 
     // Share every non-gold pull; each teammate's own filter decides what their HUD shows.
     if (E().loot_feed_broadcast && harmony::netplay::online::Connected()) {
-      pkt.magic = kExtrasMagic;
-      pkt.version = kExtrasWireVer;
-      pkt.type = static_cast<uint8_t>(kPktLootPull);
+      Stamp(pkt, kPktLootPull);
       pkt.rarity = static_cast<uint8_t>(std::clamp(rarity, 1, 5));
       pkt.flags = is_absorb ? 0x01u : 0x00u;
       pkt.global_item_id = global_item_id;
       pkt.new_count = static_cast<uint8_t>(std::clamp(new_cnt, 0, 15));
       pkt.chapter = static_cast<uint8_t>(cur_ch);
       const std::string tag = harmony::netplay::Gamertag();
-      std::snprintf(pkt.player_name, sizeof(pkt.player_name), "%s", tag.c_str());
+      CopyName(pkt.player_name, tag);
       should_bcast = true;
     }
   }
@@ -3702,14 +3687,12 @@ void OnLocalPlayerTick(PPCContext& ctx, uint8_t* base, uint32_t game_player, uin
       E().warp_seq_id++;
       pkt.seq_id = E().warp_seq_id;
     }
-    pkt.magic = kExtrasMagic;
-    pkt.version = kExtrasWireVer;
-    pkt.type = static_cast<uint8_t>(kPktBossWarp);
+    Stamp(pkt, kPktBossWarp);
     pkt.chapter = static_cast<uint8_t>(bcast_auto_warp_ch);
     pkt.x = warp_x;
     pkt.y = warp_y;
     const std::string tag = harmony::netplay::Gamertag();
-    std::snprintf(pkt.host_name, sizeof(pkt.host_name), "%s", tag.c_str());
+    CopyName(pkt.host_name, tag);
     BroadcastNetBytes(&pkt, sizeof(pkt));
   }
 
@@ -3797,13 +3780,11 @@ void OnLocalPlayerTick(PPCContext& ctx, uint8_t* base, uint32_t game_player, uin
     // Notify co-op party over sideband channel
     if (harmony::netplay::online::Connected()) {
       SkeletonReviveToastPacket pkt{};
-      pkt.magic = kExtrasMagic;
-      pkt.version = kExtrasWireVer;
-      pkt.type = static_cast<uint8_t>(kPktSkeletonReviveToast);
+      Stamp(pkt, kPktSkeletonReviveToast);
       pkt.reason = revive_reason;
       pkt.value = revive_val;
       const std::string tag = harmony::netplay::Gamertag();
-      std::snprintf(pkt.player_name, sizeof(pkt.player_name), "%s", tag.c_str());
+      CopyName(pkt.player_name, tag);
       BroadcastNetBytes(&pkt, sizeof(pkt));
     }
   }
@@ -4520,14 +4501,12 @@ uint32_t RollBossRushExclusive() {
 void BroadcastChestPress(uint32_t chest_type, int x, int y) {
   if (!harmony::netplay::online::Connected()) return;
   ChestPressPacket pkt{};
-  pkt.magic = kExtrasMagic;
-  pkt.version = kExtrasWireVer;
-  pkt.type = static_cast<uint8_t>(kPktChestPress);
+  Stamp(pkt, kPktChestPress);
   pkt.chest_type = static_cast<uint8_t>(chest_type);
   pkt.x = x;
   pkt.y = y;
   const std::string tag = harmony::netplay::Gamertag();
-  std::snprintf(pkt.player_name, sizeof(pkt.player_name), "%s", tag.c_str());
+  CopyName(pkt.player_name, tag);
   BroadcastNetBytes(&pkt, sizeof(pkt));
 }
 
@@ -5265,7 +5244,7 @@ void DrawDropTablesLocked() {
     if (active) ImGui::PopStyleColor();
   }
   ImGui::SameLine();
-  ImGui::Checkbox("Missing (<9)", &E().loot_viewer_missing_only);
+  ImGui::Checkbox("Missing (not full)", &E().loot_viewer_missing_only);
   if (E().loot_viewer_class_filter < 0 || E().loot_viewer_class_filter == 3) {
     ImGui::TextDisabled(
         "Online co-op: every blue chest gives Water of Life (base game rule). The blue tables here "
@@ -6763,7 +6742,7 @@ bool OutfitHasCustomColours(int char_id, int outfit) {
 
 void TestOutfit(int char_id, int slot) {
   auto* mem = REX_KERNEL_MEMORY();
-  if (!mem || char_id < 1 || char_id > 15) return;
+  if (!mem || char_id < 1 || char_id > kCharCount) return;  // the outfit table has one byte per character
   const uint8_t v = static_cast<uint8_t>(std::clamp(slot, 0, 7));
   auto* p = mem->TranslateVirtual<uint8_t*>(kSaveManagerAddr);
   p[kSaveCharColorBaseOff + static_cast<uint32_t>(char_id)] = v;
