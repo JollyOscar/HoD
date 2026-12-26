@@ -17,6 +17,7 @@
 #include <rex/logging.h>
 
 #include "map_ping_core.h"
+#include "extras_packet.h"
 #include "mod_extras.h"
 #include "netplay/netplay.h"
 #include "netplay/online.h"
@@ -31,7 +32,6 @@ namespace {
 
 using Clock = std::chrono::steady_clock;
 
-constexpr uint8_t kPktMapPing = 9;  // extras sideband packet type (8 = run_stats)
 constexpr double kShowSeconds = 8.0;
 constexpr double kFadeSeconds = 2.0;
 constexpr auto kSendGap = std::chrono::milliseconds(1000);
@@ -51,6 +51,7 @@ struct MapPingPacket {
   char player_name[28];
 };
 #pragma pack(pop)
+static_assert(sizeof(MapPingPacket) == 56, "extras packets are on the wire: their size must not change");
 
 struct Ping {
   uint32_t from = 0;  // sender's virtual IP, 0 = this client
@@ -124,9 +125,7 @@ bool SendPing() {
     if (!s.have_local || now - s.local_at > std::chrono::seconds(1)) return false;
     if (s.last_send != Clock::time_point{} && now - s.last_send < kSendGap) return false;
     s.last_send = now;
-    pkt.magic = harmony::extras::ExtrasNetMagic();
-    pkt.version = harmony::extras::ExtrasNetWireVersion();
-    pkt.type = kPktMapPing;
+    harmony::extras_packet::Stamp(pkt, harmony::extras_packet::kPktMapPing);
     pkt.chapter = static_cast<uint8_t>(
         std::clamp(harmony::stage_flow::CurrentStageChapter(), 0, 255));
     pkt.kind = s.skeleton ? 1u : 0u;
