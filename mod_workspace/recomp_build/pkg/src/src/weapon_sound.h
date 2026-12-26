@@ -36,6 +36,9 @@ inline constexpr uint32_t kSorinSlash = 0x10100u;    // + SlashOf (sorin_sound_c
 // wave bank). Never written to disk. Not Ready() without that bank: then the game's voice stays.
 inline constexpr uint32_t kSorinVoice = 0x10200u;
 
+// Game thread, every step of this PC's player: where Sorins of others are heard from.
+void Listener(uint32_t player, float x, float y);
+
 // Startup: a worker thread decodes the clips and opens the audio device, so that playing one later
 // reads no file and allocates nothing.
 void Init(const std::filesystem::path& user_data_root, const std::filesystem::path& game_data_root);
