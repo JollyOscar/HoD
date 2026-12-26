@@ -2,6 +2,7 @@
 
 #include "stage_flow.h"
 #include "sorin_moves.h"
+#include "sorin_skills.h"
 #include "ui_layout.h"
 #include "testbot.h"
 
@@ -1500,6 +1501,10 @@ REX_HOOK_RAW(sub_82445228) {
     return;
   }
   if (harmony::sorin_moves::OnButtonPressed(ctx, base)) return;  // Sorin's skill buttons
+  if (harmony::sorin_skills::HidesPress(ctx.r3.u32)) {  // A on one of his skills in the equipment menu: there is nothing to pick
+    ctx.r3.u64 = 0u;
+    return;
+  }
   __imp__sub_82445228(ctx, base);
 }
 
