@@ -1,15 +1,16 @@
 #!/usr/bin/env python3
 """Synthesize the sounds of Sorin's ultimate, timed to its picture (sorin_ultimate_core.h):
-  sorin_ultimate.wav   fourteen razor strokes that come faster and climb, silence with one thin note in it, then every
-                       line opens at once and one last long cut goes through and rings on. Only edges and steel: nothing
-                       low, no thud, no slap
+  sorin_ultimate.wav   the steel of it: a deep draw, fourteen cuts that bite hard and die at once while a low rumble
+                       grows, silence, then every line opens and one deep, heavy cut goes through
   sorin_ult_ready.wav  the fifth bright diamond: three small clear notes
-The click of the guard itself is his own sheathing sound, which the game starts with the picture.
+The little air there is comes from the game's own blade swings, which the game adds from the player's own files when it
+starts (sorin_ultimate_sound_core.h). The click of the guard is his own sheathing sound.
 
-Original sounds made from sine waves and noise, with the voices of his perfect draw (gen_sorin_perfect.py).
+Original sounds: noise and sine waves, and pieces of his perfect draw and sheathing in the same folder. No game audio.
 Usage: python gen_sorin_ultimate.py mod_workspace/mod_assets   (needs numpy)
 """
 import sys
+import wave
 from pathlib import Path
 
 import numpy as np
@@ -20,72 +21,94 @@ SR = g.SR
 # sorin_ultimate_core.h: kCuts, hush, burst, the last of kBeats
 CUTS = [0.32, 0.48, 0.62, 0.74, 0.845, 0.935, 1.01, 1.075, 1.13, 1.175, 1.215, 1.25, 1.285, 1.32]
 HUSH, BURST, LAST = 1.36, 1.75, 1.93
-LENGTH = 3.6
-PAN = (0.5, -0.5, 0.3, -0.7, 0.6, -0.3, 0.7, -0.6, 0.4, -0.7, 0.6, -0.4, 0.7, 0.0)
+LENGTH = 3.1
+# kAirPan, kAirNote and kSteelScale in sorin_ultimate_sound_core.h
+PAN = (0.5, -0.5, 0.3, -0.6, 0.6, -0.3, 0.6, -0.6, 0.4, -0.6, 0.5, -0.4, 0.6, 0)
+NOTE = (0.92, 1.06, 0.88, 1.10, 0.96, 1.14, 1.0, 1.18, 0.95, 1.2, 1.04, 1.24, 1.1, 0.9)
+STEEL_SCALE = 0.4
+STEEL = (1290, 1940, 2870, 3650, 4730, 6080, 7350, 8900)
+rng = None
+
+
+def read(path):
+    with wave.open(str(path)) as w:
+        x = np.frombuffer(w.readframes(w.getnframes()), "<i2").reshape(-1, w.getnchannels()) / 32768
+    return np.repeat(x, 2, 1) if x.shape[1] == 1 else x
+
+
+def played(x, note):
+    """Faster and higher, or slower and lower."""
+    t = np.arange(int(len(x) / note)) * note
+    return np.stack([np.interp(t, np.arange(len(x)), x[:, c]) for c in (0, 1)], 1)
 
 
 def side(x, pan):
+    x = x if x.ndim == 2 else np.stack([x, x], 1)
     return x * np.array((np.sqrt(1 - pan), np.sqrt(1 + pan)))
 
 
-def edge(seconds, high, low, fall):
-    """A razor going past: a thin hiss that starts at once and drops from `high` to `low` Hz. Nothing under it, so no slap."""
-    t = g.times(seconds)
-    f = low * (high / low) ** np.exp(-t * 5.0 / seconds)
-    phase = 2 * np.pi * np.cumsum(f) / SR
-    env = np.minimum(1, t / 0.0015) * np.exp(-t * fall) * np.minimum(1, (seconds - t) * 90)
-    out = np.zeros((len(t), 2))
-    for ch in (0, 1):
-        out[:, ch] = g.band(len(t), 30, 1300) * np.cos(phase) + g.band(len(t), 30, 1300) * np.sin(phase)
-    return out * env[:, None]
+def scrape(n, freq, width):
+    """Metal that scrapes instead of ringing: a very narrow band of noise."""
+    k = np.arange(int(3 * SR / width)) / SR
+    z = rng.standard_normal(n + len(k)) + 1j * rng.standard_normal(n + len(k))
+    size = 2 * len(z)
+    b = np.fft.ifft(np.fft.fft(z, size) * np.fft.fft(np.exp(-np.pi * width * k), size))[len(k):len(k) + n]
+    b /= np.sqrt((abs(b) ** 2).mean())
+    return (b * np.exp(2j * np.pi * freq * np.arange(n) / SR)).real
 
 
-def cut(note, ring):
-    """One stroke: the edge, and the note the blade is left with."""
-    x = 0.38 * g.shing(g.BASE * note, ring + 0.1, 3.2 / ring, 0.012, 0.0)
-    g.add(x, 0.0, edge(0.11, 12500, 4300, 30), 1.0)
-    return x * np.minimum(1, (len(x) - np.arange(len(x))) / (0.05 * SR))[:, None]
+def bite(seconds, note=1.0, decay=0.06, bright=1.0, lowest=0):
+    """An edge biting: a hard click, then rough steel that dies at once. No tone lasts long enough to sound like a bell."""
+    n = int(seconds * SR)
+    t = np.arange(n) / SR
+    x = np.zeros(n)
+    for j, f in enumerate(STEEL[lowest:]):
+        f *= note * rng.uniform(0.96, 1.04)
+        x += scrape(n, f, rng.uniform(25, 90)) * np.exp(-t / (decay * rng.uniform(0.6, 1.2) * (1.25 - 0.09 * j))) * (1 if j < 4 else bright)
+    hiss = np.diff(rng.standard_normal(n + 1))
+    x += 2.2 * hiss * np.exp(-t / 0.006) + 0.3 * bright * hiss * np.exp(-t / (decay * 0.5))
+    x *= np.minimum(t / 0.0006, 1) * np.minimum((seconds - t) / 0.01, 1)
+    x = np.tanh(x / 4)
+    return x / abs(x).max()
 
 
-def tear(seconds, high, low, fall):
-    """The space parts along a whole line: the same edge, longer, with a grain in it like silk under a razor."""
-    x = edge(seconds, high, low, fall)
-    t = g.times(seconds)[:len(x)]
-    return x * (0.72 + 0.28 * np.sign(np.sin(2 * np.pi * np.cumsum(170 * np.exp(-t * 2.5)) / SR)))[:, None]
+def rumble(n, low, high):
+    f = np.fft.rfftfreq(2 * n, 1 / SR)
+    x = np.fft.irfft(np.fft.rfft(rng.standard_normal(n), 2 * n) * (f / low) ** 3 / (1 + (f / low) ** 3) / (1 + (f / high) ** 6), 2 * n)[:n]
+    return x / np.sqrt((x * x).mean())
 
 
-def ultimate(version=1):
-    """1: one blade. Quick bright strokes, then a single huge draw of steel that rings on for two seconds.
-    2: many blades. Every stroke leaves its own note, they pile up into a chord, and all fourteen go off like a fan."""
-    mix, steel = np.zeros((int(LENGTH * SR), 2)), np.zeros((int(LENGTH * SR), 2))
-    g.add(steel, 0.05, g.shing(g.BASE * 0.749, 0.5, 6.0, 0.16, 0.55), 0.16)  # the hilt loosens
-    scale = (1.0, 1.122, 1.26, 1.498, 1.682)
-    for i, at in enumerate(CUTS):
-        note = (0.89 * 2 ** (i / 20.0)) if version == 1 else 0.749 * scale[i % 5] * (1.0 if i < 5 else 1.335 if i < 10 else 1.498)
-        g.add(steel, at, side(cut(note, 0.22 if version == 1 else 1.1), PAN[i]), (0.46 if version == 1 else 0.34) + 0.010 * i)
+def ultimate(folder):
+    draw, slide = read(folder / "sorin_perfect.wav"), read(folder / "sorin_sheathe.wav")
+    tear, last_tear = read(folder / "sorin_cut_hit1.wav"), read(folder / "sorin_cut_hit3.wav")
+    draw = draw * np.exp(-np.maximum(0, np.arange(len(draw)) / SR - 0.16) * 9)[:, None]  # short: no long tones
+    mix = np.zeros((int(LENGTH * SR), 2))
+    g.add(mix, 0, played(draw, 0.62), 0.42)
+    g.add(mix, 0, played(slide, 1.15), 0.40)
     n = int(HUSH * SR)
-    if version == 1:  # cut off short; one thin note is left in the silence
-        steel[n:] *= np.maximum(0.05, np.exp(-np.arange(len(steel) - n) / SR * 16))[:, None]
-        steel[int(BURST * SR):] = 0
-        t = g.times(BURST - HUSH)
-        g.add(steel, HUSH, g.tone(np.full(len(t), g.BASE * 1.498)) * (t / t[-1]) ** 2 * np.minimum(1, (t[-1] - t) * 200), 0.045)
-    else:  # the chord hangs in the air and thins out
-        steel[n:] *= np.exp(-np.arange(len(steel) - n) / SR * 4)[:, None]
-        steel[int(BURST * SR):] *= 0.3
-    if version == 1:
-        g.add(mix, BURST, tear(0.30, 14000, 3200, 8), 0.95)
-        g.add(steel, BURST, g.shing(g.BASE * 0.749, 1.8, 2.2, 0.05, 0.5), 0.26)
-        g.add(steel, BURST + 0.08, g.shing(g.BASE, 1.7, 2.2, 0.05, 0.4), 0.22)
-    else:
-        for i in range(14):
-            g.add(steel, BURST + 0.012 * i, side(cut(0.749 * scale[i % 5] * 2 ** (i // 5 * 0.5), 0.5), PAN[i]), 0.42)
-            g.add(mix, BURST + 0.012 * i, side(edge(0.12, 14000 - 350 * i, 4300, 26), PAN[i]), 0.42)
-    g.add(mix, LAST, tear(0.55, 15000, 2600, 6), 1.25)  # the long cut, from edge to edge
-    g.add(steel, LAST, g.shing(g.BASE * 0.749, 1.67, 1.5, 0.07, 0.5), 0.42)
-    g.add(steel, LAST, g.shing(g.BASE * (1.122 if version == 1 else 1.498), 1.67, 1.7, 0.09, 0.3), 0.26)
-    mix += g.room(steel, 0.9, 0.24)
-    fade = int(0.9 * SR)
-    mix[-fade:] *= np.linspace(1, 0, fade)[:, None] ** 1.5
+    t = np.arange(n) / SR
+    g.add(mix, 0, side(rumble(n, 60, 260) * (t / HUSH) ** 1.3, 0), 0.07)
+    for i, at in enumerate(CUTS):
+        big = 1 if i in (0, 2, 5, 13) else 0.78
+        g.add(mix, at + 0.035, side(bite(0.20, NOTE[i], 0.04, 1.1, i % 3), PAN[i]), 0.38 * big)
+        g.add(mix, at, side(played(tear, NOTE[i] * 1.05), PAN[i]), 0.15 * big)
+    mix[n:] *= np.exp(-np.arange(len(mix) - n) / SR * 30)[:, None]
+    mix[int((BURST - 0.05) * SR):] = 0
+    for i, (late, pan, note, low) in enumerate(((0, -0.6, 1.1, 0.82), (0.045, 0.6, 0.95, 0.9), (0.09, -0.2, 1.18, 0.75), (0.135, 0.3, 1.0, 0.86))):
+        g.add(mix, BURST + late, side(bite(0.16, note, 0.045, 1, i % 2), pan), 0.50)
+        g.add(mix, BURST + late, side(played(tear, low), pan), 0.18)
+    # the last cut: bite, tear, weight, short dark steel
+    g.add(mix, LAST, side(bite(0.9, 0.80, 0.10), 0), 1.0)
+    g.add(mix, LAST + 0.022, side(bite(0.5, 0.66, 0.10, 0.7), 0.4), 0.55)
+    g.add(mix, LAST + 0.05, side(bite(0.4, 0.9, 0.07, 0.8), -0.5), 0.40)
+    g.add(mix, LAST, played(last_tear, 0.72), 0.62)
+    n = int(1.1 * SR)
+    t = np.arange(n) / SR
+    boom = np.sin(2 * np.pi * np.cumsum(58 + 130 * np.exp(-t / 0.035)) / SR) * np.exp(-t / 0.20) + 0.5 * rumble(n, 110, 320) * np.exp(-t / 0.20)
+    g.add(mix, LAST, side(np.tanh(1.6 * boom) * np.minimum(t / 0.002, 1) * np.minimum((1.1 - t) / 0.2, 1), 0), 0.60)
+    g.add(mix, LAST - 0.01, played(draw, 0.60), 0.50)
+    fade = int(0.3 * SR)
+    mix[-fade:] *= np.linspace(1, 0, fade)[:, None]
     return mix
 
 
@@ -99,10 +122,15 @@ def ready():
 
 
 def main(folder):
-    g.rng = np.random.default_rng(31)  # fixed seed, and the call order matters: same files every time
-    for name, x in (("sorin_ultimate.wav", ultimate()), ("sorin_ult_ready.wav", ready())):
-        g.save(Path(folder) / name, x * 0.85 / np.abs(x).max())
+    global rng
+    rng = np.random.default_rng(77)  # fixed seed, and the call order matters: same files every time
+    x = ultimate(folder) * STEEL_SCALE
+    assert np.abs(x).max() < 1, "STEEL_SCALE is too high"
+    g.save(folder / "sorin_ultimate.wav", x)
+    g.rng = np.random.default_rng(31)
+    x = ready()
+    g.save(folder / "sorin_ult_ready.wav", x * 0.85 / np.abs(x).max())
 
 
 if __name__ == "__main__":
-    main(sys.argv[1])
+    main(Path(sys.argv[1]))
