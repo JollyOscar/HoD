@@ -86,7 +86,13 @@ inline std::vector<Move> Moves(bool counter = true) {
                "A slash opens on the nearest enemy ahead, " + Px(t.far_near) + " to " + Px(t.far_range) +
                " away and up to " + Px(t.far_rise) + " above or below him. With no enemy there it opens " +
                Px(t.far_default) + " ahead. " + std::to_string(Cuts(kFarBeats)) + " cuts worth " +
-               Times(t.far_power) + " his attack between them, the last one hardest.",
+               Times(t.far_power) + " his attack between them, the last one hardest. It leaves when you let go.",
+               sorin_skills::kDistant});
+  m.push_back({"Hold Y, let go", "Great distant cut", Num(t.far_big_mp) + " MP",
+               "Hold for " + Secs(t.far_charge) + " until the glint, then let go: a bigger one, " + Px(t.far_big_width) +
+               " wide and " + Px(t.far_big_height) + " high, with " + std::to_string(Cuts(kFarBigBeats)) + " cuts worth " +
+               Times(t.far_big_power) + " his attack between them. He can walk and jump while he charges; getting hit "
+               "drops it. Without the MP for it, the normal one comes.",
                sorin_skills::kDistant});
   m.push_back({"Left / right + B", "Dash cut", Num(t.dash_mp) + " MP",
                "He slides about " + Px(t.dash_speed * t.dash_time) + " forward and can't be hurt while he slides. " +
