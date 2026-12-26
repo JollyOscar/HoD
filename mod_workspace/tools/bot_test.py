@@ -4398,7 +4398,8 @@ def sorin_counter_steps(i: int, role: str, args: argparse.Namespace) -> list[dic
         "catch": crouch_b + [{"do": "warp_enemy", "dx": -20, "dy": -8, **CH1_ROOM}, game(1000),
                              {"do": "release", "button": "Down"}],
         # the boss held still: an attack of its own would be caught, and this round wants nothing caught
-        "whiff": [{"do": "enemy_hold"}] + crouch_b + [game(5500), {"do": "release", "button": "Down"}],
+        # and far from it, because its body still moves in its pose and touched him after 4 of the 5 s
+        "whiff": [{"do": "enemy_hold"}, {"do": "warp_enemy", "dx": -300, "dy": -20, **CH1_ROOM}, game(900)] + crouch_b + [game(5500), {"do": "release", "button": "Down"}],
         "stand": [{"do": "enemy_hold"}, {"do": "press", "button": "Right+B", "ms": 100, "game": True}, game(800)],
     }
     for label in COUNTER_ROUNDS:
@@ -6098,10 +6099,10 @@ SORIN_SKILLS = [("Dash Cut", [{"do": "press", "button": "Right+B", "ms": 200}]),
                 ("Distant Cut", [{"do": "warp_enemy", "dx": -200, "dy": -20, **CH1_ROOM}, {"do": "wait", "ms": 300},  # not nearer than far_near
                                  {"do": "press", "button": "Y", "ms": 80}, {"do": "wait", "ms": 1500}, {"do": "press", "button": "Y", "ms": 1500}]),  # quick, then charged
                 ("Orbiting Blades", [{"do": "press", "button": "RB", "ms": 200}]),
-                # He takes the stance beside the held boss, then is put into its body: that touch is the hit he catches. Crouching next to
-                # it is not enough, in some of its poses the body is above him. God mode is off only for that moment.
-                ("Counter Draw", [{"do": "hold", "button": "Down"}, {"do": "wait", "ms": 500, "game": True}, {"do": "press", "button": "B", "ms": 60, "gap_ms": 20, "game": True},
-                                  {"do": "god", "on": False}, {"do": "warp_enemy", "dx": -20, "dy": -8, **CH1_ROOM}, {"do": "god"}, {"do": "wait", "ms": 900, "game": True},
+                # He takes the stance (5 s long, see sorin_counter_prepare) beside the held boss, then is put into its body: that touch is the hit he catches. Crouching next to
+                # it is not enough, in some of its poses the body is above him. God mode is off until it is answered.
+                ("Counter Draw", [{"do": "god", "on": False}, {"do": "hold", "button": "Down"}, {"do": "wait", "ms": 500, "game": True}, {"do": "press", "button": "B", "ms": 60, "gap_ms": 20, "game": True},
+                                  {"do": "warp_enemy", "dx": -20, "dy": -8, **CH1_ROOM}, {"do": "wait", "ms": 900, "game": True}, {"do": "god"},
                                   {"do": "release", "button": "Down"}, {"do": "wait", "ms": 1500}, {"do": "warp_enemy", "dx": -110, "dy": -20, **CH1_ROOM}, {"do": "wait", "ms": 800}] * 2)]
 SORIN_SKILL_POWER = (0.80, 1.28)  # damage at level 1 and level 15 (kPowerFirst, kPowerTop in sorin_skills_core.h)
 SORIN_SKILL_ID = 40  # the first of six, in his row of the save's experience
@@ -7180,7 +7181,7 @@ SCENARIOS = {
         mod_settings={"god_mode": True, "selected_tier": 0, "free_play_unlock_all": True}),
     "sorin_skills": Scenario(
         "sorin_skills", "1 solo bot: Sorin's leveling skills gain experience from their own hits and hit harder at level 15",
-        1, sorin_skills_steps, sorin_skills_check,
+        1, sorin_skills_steps, sorin_skills_check, prepare=sorin_counter_prepare,
         mod_settings={"god_mode": False, "infinite_mana": True, "selected_tier": 0, "free_play_unlock_all": True}),
     "skill_levels": Scenario(
         "skill_levels", "1 solo bot: every skill of everybody but Sorin and the whip users (a few of Soma's souls) at level 9 and 15 deals what equal steps "
