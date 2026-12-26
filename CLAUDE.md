@@ -454,25 +454,30 @@ python mod_workspace\tools\bot_test.py run stage_flow --room b   # parallel room
   logs each roll's full list as `[test] chest roll entries`). Bots all play one character, so per-character loot
   coverage is checked from the data, not by bots.
 
-## Status (as of 2026-12-18, v3.0.10)
-- **Unreleased (next: v3.0.11, in main, changelog tagged):** Hard+/Legend no longer make vanilla drops rarer than Hard
-  (v3.0.10 cut subweapons, dark magic and martial arts, e.g. Ch1 Hard+ Summon Spirit 6% vs 20%); `verify_mod` now enforces it.
-  Loot viewer / dupe tooltip say online blue chests are Water of Life. Ship with a version bump + exe build + `publish_update.bat`.
-- Live release **v3.0.10** (sync hash `C2A7B1E994F8`). Per-release details are in `mod_config.json` → `changelog` (also the in-game F9 notes).
-  v3.0.10: character stats vanilla; Normal and Hard byte-identical to vanilla (verify_mod checks it); Hard+/Legend 2x/4x HP, 1.5x/2.25x ATK,
-  1.15x/1.3x enemy speed (`enemy_speed.cpp`, a port of the actor update loop `sub_825BEF78`), +15/+30 LCK and +1/+2 Soul Eater; every chest
-  colour dupes with names; boss clear held for the dupe window; boss-down revive; chest colour from the type byte; Ch2 boss warp pulls the lever itself.
+## Status (as of 2026-12-25, v3.2.11)
+- Live release **v3.2.11** (sync hash `F3897A9A3D9A`, 2026-12-25). Per-release details are in `PATCH_NOTES.md` and
+  `mod_config.json` → `changelog` (also the in-game F9 notes). GitHub (open PRs, releases) is the source of truth; this is a summary.
+- Still true from v3.0.10: character stats vanilla; Normal and Hard byte-identical to vanilla (verify_mod checks it); Hard+/Legend
+  2x/4x HP, 1.5x/2.25x ATK, 1.15x/1.3x enemy speed (`enemy_speed.cpp`, a port of the actor update loop `sub_825BEF78`), and since
+  v3.0.11 no vanilla drop is rarer on Hard+/Legend than on Hard (verify_mod enforces it).
+- Sorin Valcrest, the mod's own 12th playable character, shipped in v3.2.2. His balance waits on recorded play (issue #141,
+  Dennis decides the numbers).
 - **Bot test bed** (merged into main 2026-12-19 from `test/coop-integration`; installs in untracked `bots/`):
   3 local instances in a real co-op lobby, driven by `mod_workspace/tools/bot_test.py` + `testbot.cpp` actions (warp, press, kill_boss, probe, scan...).
-  Verified with it on v3.0.10: chest dupe for every colour incl. boss, names of who missed, boss-down revive, Hard+ redirect for guests, Ch2 lever.
-  Not verified: enemy speed by eye, custom gear damage math, XP rates, return-to-lobby with squad. No human co-op session since v3.0.4.
+  Verified with it on v3.0.10 (later scenarios are listed under Build & test): chest dupe for every colour incl. boss, names of who missed, boss-down revive, Hard+ redirect for guests, Ch2 lever.
+  Not verified: enemy speed by eye, custom gear damage math, XP rates, return-to-lobby with squad. No human co-op session since v3.0.4 (as last recorded here on 2026-12-18).
 - Past bugs friends hit (fixed in 2.x, regressions possible): Charlotte dive kick not damaging / crashing / removing everyone's
   double jump, broken enemy animations, jukebox crash when a friend adds custom music, freeze opening the music folder,
   UI stretching on "Loading" at press-start.
-- Backlog ideas not yet built (from the v3 ballot): bad-luck pity protection, boss HP bar / party DPS / MVP screen,
-  shared heals + friendly fire, solo dual crushes / party boss scaling, map pings, endless escalation mode,
-  host-seeded randomizer, turbo/challenge mutators, JP voices toggle, Ch7 trap-switch helper.
-- Out of scope (engine walls): new characters, split-screen. New castle maps are possible, not built: `docs/research/new_maps.md`.
+- Built since the v3 ballot: rare drop pity protection (v3.1.0), boss HP bar (v3.0.12), MVP card (v3.0.13) and stage results
+  (v3.1.0), map pings (v3.1.0), Loot Randomizer with a host seed (v3.1.0), Endless mode with escalating waves (v3.1.0; from the picked difficulty since v3.2.0),
+  party-size boss HP (`party_scale`, v3.2.1).
+- Backlog ideas not yet built (from the v3 ballot): party DPS meter, shared heals + friendly fire, solo dual crushes,
+  turbo/challenge mutators, Ch7 trap-switch helper. A JP voices toggle that stays is in PR #148 (`voice_language`).
+- Engine known issues (`mod_workspace/recomp_build/pkg/src/README.md`, "Known issues"): text input in system dialogs needs a
+  keyboard (on-screen keyboard in PR #156); non-16:9 aspect ratios are experimental (PR #155); above 60 FPS some enemies still act too fast (Ectoplasm, Frozen Shade projectiles; fix in progress, PR #151).
+- Out of scope (engine walls): split-screen. New characters are possible (Sorin). New castle maps are possible, not built:
+  `docs/research/new_maps.md`.
 
 ## Owner notes (JollyOscar)
 - The user's friends play online co-op (host-synced settings); online correctness matters most.
