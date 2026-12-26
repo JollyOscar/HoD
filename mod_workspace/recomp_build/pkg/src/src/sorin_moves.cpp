@@ -93,7 +93,7 @@ constexpr uint32_t kRemapOff = 4120u;
 constexpr uint32_t kPhysical[9] = {13, 14, 15, 16, 7, 8, 9, 10, 6};
 constexpr uint32_t kActAttack = 0u, kActSub = 1u, kActSkill = 3u;
 constexpr uint32_t kDefaultAttack = 15u, kDefaultSub = 16u, kDefaultSkill = 14u;
-constexpr uint32_t kDpadUp = 1u;
+constexpr uint32_t kDpadUp = 1u, kDpadDown = 2u;
 
 // The game's own sound effects
 enum Se : uint32_t {
@@ -173,7 +173,7 @@ struct Local {
   float since_hit = 99.0f;   // seconds since a hit that took HP
   std::vector<Hit> hits;
   bool attack_pressed = false, attack_held = false, sub_pressed = false, skill_pressed = false;
-  bool up = false;
+  bool up = false, down = false;
   int chain = 0;  // which cut of the combination comes next
   float chain_left = 0;
   bool turn_far = false, turn_dash = false, turn_sheathe = false;  // alternate poses
@@ -287,7 +287,7 @@ uint32_t g_scratch = 0;  // guest memory for the hit shape
 struct InputRead {
   uint32_t attack = kDefaultAttack, sub = kDefaultSub, skill = kDefaultSkill;
   bool attack_pressed = false, attack_held = false, sub_pressed = false, skill_pressed = false;
-  bool up = false, swing = false, hide_attack = false;
+  bool up = false, down = false, swing = false, hide_attack = false;
 };
 thread_local InputRead* t_read = nullptr;
 
@@ -1183,6 +1183,9 @@ void AfterPlayerStep(PPCContext& ctx, uint8_t* base, uint32_t player, uint32_t d
       } else if (!L.counter.Ready()) {
         PlayAt(ctx, base, kSeNo, cx, cy);
       }
+    } else if (harmony::sorin_counter::On() && L.down && grounded) {
+      // Down and B together: he crouches a few frames after Down, so the press waits for that (kTune.input_buffer)
+      // instead of becoming the dash cut.
     } else if (L.dash_wait <= 0.0f && L.skill.Use() && spend(kTune.dash_mp)) {
       L.draw.Cancel();
       L.dash_left = kTune.dash_time;
@@ -1794,10 +1797,15 @@ REX_HOOK_RAW(sub_824495E8) {
     ctx.r4.u64 = pad;
     sub_82445380(ctx, base);
     read.up = ctx.f1.f64 > 0.5;
+    read.down = ctx.f1.f64 < -0.5;
     ctx.r3.u64 = kDpadUp;
     ctx.r4.u64 = pad;
     __imp__sub_824451B0(ctx, base);
     read.up |= (ctx.r3.u32 & 0xFFu) != 0u;
+    ctx.r3.u64 = kDpadDown;
+    ctx.r4.u64 = pad;
+    __imp__sub_824451B0(ctx, base);
+    read.down |= (ctx.r3.u32 & 0xFFu) != 0u;
   });
   if (Ok(save)) {
     const auto physical = [&](uint32_t action, uint32_t fallback) {
@@ -1838,6 +1846,7 @@ REX_HOOK_RAW(sub_824495E8) {
   L.skill_pressed |= read.skill_pressed;
   L.attack_held = read.attack_held;
   L.up = read.up;
+  L.down = read.down;
 }
 
 // sub_824451B0(button, pad) -> is it held
@@ -1865,7 +1874,7 @@ std::atomic<float> g_counter_window{harmony::sorin::counter::kTune.window};
 
 void harmony::sorin_counter::Init(const std::filesystem::path& user_data_root) {
   std::ifstream in(user_data_root / "mod_sorin_counter.toml", std::ios::binary);
-  if (!in) return;  // no file: off
+  if (!in) return;  // no file: on, as shipped
   try {
     const auto tbl = toml::parse(in, std::string_view("mod_sorin_counter.toml"));
     g_counter_on = tbl["enabled"].value_or(true);

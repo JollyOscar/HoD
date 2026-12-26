@@ -4206,23 +4206,25 @@ def sorin_counter_steps(i: int, role: str, args: argparse.Namespace) -> list[dic
                           {"do": "track_enemy", "name": BOSS_CODE[1]},
                           {"do": "sorin", "label": "on"},
                           {"do": "warp_boss", "chapter": 1}, {"do": "wait", "ms": 5000}]
-    crouch_b = [{"do": "hold", "button": "Down"}, {"do": "wait", "ms": 400},
-                {"do": "press", "button": "B", "ms": 150}, {"do": "wait", "ms": 200}]
+    # Waits in game time: the game runs several times slower than the clock while track_enemy is on, and a B before he
+    # has landed and crouched is his dash cut.
+    game = lambda ms: {"do": "wait", "ms": ms, "game": True}
+    crouch_b = [{"do": "hold", "button": "Down"}, game(400), {"do": "press", "button": "B", "ms": 100, "gap_ms": 100, "game": True}]
     rounds = {
-        "catch": crouch_b + [{"do": "warp_enemy", "dx": -20, "dy": -8, **CH1_ROOM}, {"do": "wait", "ms": 4000},
+        "catch": crouch_b + [{"do": "warp_enemy", "dx": -20, "dy": -8, **CH1_ROOM}, game(1000),
                              {"do": "release", "button": "Down"}],
         # the boss held still: an attack of its own would be caught, and this round wants nothing caught
-        "whiff": [{"do": "enemy_hold"}] + crouch_b + [{"do": "wait", "ms": 6500}, {"do": "release", "button": "Down"}],
-        "stand": [{"do": "enemy_hold"}, {"do": "press", "button": "B", "ms": 150}, {"do": "wait", "ms": 1500}],
+        "whiff": [{"do": "enemy_hold"}] + crouch_b + [game(5500), {"do": "release", "button": "Down"}],
+        "stand": [{"do": "enemy_hold"}, {"do": "press", "button": "B", "ms": 100, "game": True}, game(800)],
     }
     for label in COUNTER_ROUNDS:
         steps += [{"do": "boss_hp_set", "frac": 1.0}, {"do": "mana_full"},
-                  {"do": "warp_enemy", "dx": -170, "dy": -20, **CH1_ROOM}, {"do": "wait", "ms": 600},
+                  {"do": "warp_enemy", "dx": -170, "dy": -20, **CH1_ROOM}, game(900),
                   {"do": "sorin", "label": "pre_" + label}, {"do": "meter", "label": "pre_" + label}]
         steps += rounds[label]
         steps += [{"do": "wait", "ms": 1200}, {"do": "meter", "label": "post_" + label},
                   {"do": "sorin", "label": "post_" + label}, {"do": "enemy_hold", "on": False},
-                  {"do": "wait", "ms": 1800}]  # the whiff wait runs out
+                  game(1500)]  # the whiff wait runs out
     return steps + [{"do": "state"}]
 
 
@@ -4243,11 +4245,11 @@ def sorin_counter_check(logs: dict[str, str], args: argparse.Namespace) -> list[
             meters[label] = int(own[0].group(4))
     dealt = {lab: meters.get("post_" + lab, 0) - meters.get("pre_" + lab, 0) for lab in COUNTER_ROUNDS}
     if args.counter == "off":
-        out.append(("[test] sorin counter" not in text and "[sorin] counter draw off" in text,
-                    f"{bot}: switched off, no counter lines"))
+        # The game reads the file before this log opens; the dash on crouch + B below shows that it was read.
+        out.append(("[test] sorin counter" not in text, f"{bot}: switched off, no counter lines"))
         out.append((counts.get("post_catch", (0, 0, 0, 0))[3] >= 1, f"{bot}: crouch + B is the dash cut ({counts.get('post_catch')})"))
         return out
-    out.append(("[sorin] counter draw on: stance 5.00 s" in text, f"{bot}: the switch was read"))
+    out.append(("[test] sorin counter stance 5.00 s" in text, f"{bot}: on, and the file's 5 s stance was read"))
     catch, whiff, stand = (parts.get(lab, "") for lab in COUNTER_ROUNDS)
     out.append((catch.count("sorin counter stance") == 1, f"{bot}: catch: one stance"))
     out.append(("sorin counter caught" in catch, f"{bot}: catch: the boss's touch was caught"))
