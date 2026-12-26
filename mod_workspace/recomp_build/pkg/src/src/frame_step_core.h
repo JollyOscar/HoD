@@ -2,59 +2,79 @@
 // Pure math, no game memory. Offline test: tools/tests/frame_step_core_test.cpp.
 //
 // The game hands every object the frame's time in seconds (dt) and most code multiplies it by 60.
-// A few places add a fixed step every frame instead (a counter +1, a float timer +1.0, a position
+// A few places do a fixed amount every frame instead (a counter +1, a speed += 0.04, a position
 // += speed), written for the Xbox's fixed 60 FPS; at 144 FPS those run 2.4 times as fast. The hooks
-// in framerate_fixes.cpp run right before the game's own add and use this file to add the
-// difference, so after the game's add the total is "step x frames at 60 FPS".
+// in framerate_fixes.cpp scale that amount by the frame's share of a 60 FPS frame: 1 at 60 FPS,
+// 0.42 at 144.
 //
-// dt <= 0 means "not known here" (a hook outside the update loop): then nothing changes.
+// Only above 60 FPS: at 60 and below the share is exactly 1, so the game plays as it always did.
 #pragma once
 
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 
 namespace harmony::frame_step {
 
 constexpr double kConsoleFps = 60.0;
-// One very long frame (a hitch, a loading stall) never adds more than this many console frames.
-constexpr double kMaxFrames = 4.0;
-// A whole counter ticks once the time left over reaches 1 - kEarly frames, so a 60 FPS clock that
-// jitters a little (16.4 ms, 16.9 ms, ...) still gives exactly one tick per frame, as on the Xbox.
-// The total over time stays exact: what fires early is taken from the next frame.
+// Average frames of at least this many 60 FPS frames count as "60 FPS or less" (66 FPS and up are faster).
+constexpr double kFull = 0.9;
+// A whole counter ticks once the time left over reaches 1 - kEarly frames, so uneven frames still tick
+// evenly. The total over time stays exact: what fires early is taken from the next frame.
 constexpr double kEarly = 0.25;
 
-// How many 60 FPS frames this frame's time is worth (1 when dt is not known).
-constexpr double FramesAt60(double dt) {
-  if (!(dt > 0.0)) return 1.0;
-  const double f = dt * kConsoleFps;
-  return f > kMaxFrames ? kMaxFrames : f;
-}
+// The current frame's share of a 60 FPS frame, from every frame's time. Single frames are uneven (at
+// 60 FPS every tenth one is shorter than 15 ms), so the running average decides whether the game runs
+// faster than 60 FPS at all; only then the frame's own time counts.
+class FrameShare {
+ public:
+  void OnFrame(double dt) {
+    if (!(dt > 0.0)) {  // not known, or the game stands still: the usual frame
+      share_ = average_ >= kFull ? 1.0 : average_;
+      return;
+    }
+    const double frames = dt * kConsoleFps;
+    const double capped = frames > 2.0 ? 2.0 : frames;  // a hitch must not fill the average
+    average_ += (capped - average_) * 0.05;
+    share_ = average_ >= kFull || frames >= 1.0 ? 1.0 : frames;
+  }
+  double Get() const { return share_; }
 
-// Float that the game moves by `step` every frame (acc += step): what to add to acc before the
-// game's own add. At 60 FPS 0, at 144 FPS -0.583 x step, at 30 FPS +1 x step.
-constexpr double FloatExtra(double step, double dt) { return step * (FramesAt60(dt) - 1.0); }
+ private:
+  double average_ = 1.0;  // starts as 60 FPS; a faster game is known after about 20 frames
+  double share_ = 1.0;
+};
+
+// The game adds `step` right after the hook: what to add before, so that the total is step x share.
+constexpr double Extra(double step, double share) { return step * (share - 1.0); }
+
+// A value the game multiplies by `factor` every frame (0.95: it dies down): the factor for this frame.
+inline double Decay(double factor, double share) { return share >= 1.0 ? factor : std::pow(factor, share); }
+
+// "direction = old x keep + new x (1 - keep), then made one long again", every frame: what to scale `new`
+// by, so that the direction turns as far in a second as at 60 FPS (only the ratio of the two counts).
+inline double BlendScale(double keep, double share) {
+  if (share >= 1.0) return 1.0;
+  const double k = std::pow(keep, share);
+  return ((1.0 - k) / k) / ((1.0 - keep) / keep);
+}
 
 // Whole counter that the game moves by 1 every frame. Keeps the part of a frame not yet counted.
 struct Gate {
   double residual = 0.0;
 
-  // Console frames this frame covers, 0..cap. With cap 1 (the default) a counter never jumps a
-  // value, so a check like "== 40" still sees 40; below 60 FPS it then runs slow, as it does today.
-  int Take(double dt, int cap = 1) {
-    if (!(dt > 0.0)) return 1;
-    residual += FramesAt60(dt);
-    int n = 0;
-    while (n < cap && residual >= 1.0 - kEarly) {
-      ++n;
-      residual -= 1.0;
-    }
-    if (residual >= 1.0 - kEarly) residual = 1.0 - kEarly - 1e-9;  // capped: drop the rest
-    return n;
+  // 1 = this frame counts, 0 = it doesn't. Never more, so a check like "== 48" still sees 48.
+  int Take(double share) {
+    if (share >= 1.0) return 1;
+    residual += share;
+    if (residual < 1.0 - kEarly) return 0;
+    residual -= 1.0;
+    return 1;
   }
 };
 
 // What to add to a counter before the game's own +1 (0 at 60 FPS, -1 on the frames that don't count).
-inline int CounterExtra(Gate& g, double dt, int cap = 1) { return g.Take(dt, cap) - 1; }
+inline int CounterExtra(Gate& g, double share) { return g.Take(share) - 1; }
 
 // One gate per object for one patched place in the code. Objects are keyed by their guest address;
 // a table that fills up starts over (a lost residual is less than one frame). Game thread only.
@@ -78,7 +98,7 @@ class GateTable {
     used_ = 1;
     return gates_[Hash(obj) % N];
   }
-  int Extra(uint32_t obj, double dt, int cap = 1) { return CounterExtra(For(obj), dt, cap); }
+  int Extra(uint32_t obj, double share) { return CounterExtra(For(obj), share); }
   void Clear() {
     for (size_t i = 0; i < N; ++i) {
       keys_[i] = 0;

@@ -12,6 +12,7 @@
 #include <fstream>
 #include <mutex>
 #include <optional>
+#include <sstream>
 #include <string>
 #include <thread>
 #include <vector>
@@ -666,9 +667,18 @@ bool RunStep(size_t index, const Step& step) {
       return true;
     }
     const double seconds = ArgNum(a, "seconds", 8.0);
-    harmony::fps_probe::Start(label, seconds, Arg<std::string>(a, "name", ""),
-                              static_cast<uint32_t>(ArgNum(a, "bytes", harmony::fps_probe::kBytes)),
-                              static_cast<uint32_t>(ArgNum(a, "enemy_bytes", harmony::fps_probe::kEnemyBytes)));
+    harmony::fps_probe::Options opt;
+    opt.name = Arg<std::string>(a, "name", "");
+    opt.bytes = static_cast<uint32_t>(ArgNum(a, "bytes", opt.bytes));
+    opt.enemy_bytes = static_cast<uint32_t>(ArgNum(a, "enemy_bytes", opt.enemy_bytes));
+    opt.fields = Arg<bool>(a, "fields", true);
+    opt.motion = Arg<bool>(a, "motion", false);
+    opt.hurt_ms = static_cast<uint32_t>(ArgNum(a, "hurt_ms", 0));
+    for (auto [key, out] : {std::pair{"watch", &opt.watch}, std::pair{"watch_shot", &opt.watch_shot}}) {
+      std::stringstream list(Arg<std::string>(a, key, ""));
+      for (std::string off; std::getline(list, off, ',');) out->push_back(static_cast<uint32_t>(std::stoul(off, nullptr, 0)));
+    }
+    harmony::fps_probe::Start(label, seconds, opt);
     if (!Arg<bool>(a, "wait", true)) return true;
     const int64_t start = WallMs();
     while (harmony::fps_probe::Running() && WallMs() - start < static_cast<int64_t>(seconds * 1000.0) + 5000) {

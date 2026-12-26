@@ -235,7 +235,7 @@ Tested with 12 DLC packages: the DLC characters and the Dracula's Castle, Legion
 
 - The controller on-screen keyboard for text boxes is new: a text box where it does not appear, please report it with where it was.
 - Other aspect ratios are experimental: the HUD and menus keep their shape and stay in the middle 16:9 area, and the title picture is cut at the top and bottom on ultrawide screens.
-- Above 60 FPS a few enemies may still act faster than intended (logic that counts frames), e.g. Ectoplasm and Frozen Shade projectiles. The Amalaric Sniper is fixed; please report others with their name.
+- Above 60 FPS a few enemies may still act faster than intended (logic that counts frames). The Amalaric Sniper, Ectoplasm and Frozen Shade are fixed; please report others with their name.
 
 ## Planned
 

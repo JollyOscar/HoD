@@ -6,6 +6,7 @@
 #include <atomic>
 #include <chrono>
 #include <cstring>
+#include <fstream>
 #include <map>
 #include <mutex>
 #include <string>
@@ -45,8 +46,8 @@ struct Class {
 
 std::atomic<bool> g_on{false};
 std::mutex g_mutex;  // the tables below (game thread writes, test thread reads at the end)
-std::string g_label, g_name;
-uint32_t g_bytes = harmony::fps_probe::kBytes, g_enemy_bytes = harmony::fps_probe::kEnemyBytes;
+std::string g_label;
+harmony::fps_probe::Options g_opt;
 Clock::time_point g_until;
 Clock::time_point g_started;
 uint64_t g_skipped = 0;  // objects left out (unreadable, freed during their update, tables full)
@@ -55,7 +56,13 @@ std::unordered_map<uint32_t, Class> g_classes;  // by vtable
 // The object being updated (game thread only).
 uint32_t g_obj = 0, g_vt = 0, g_len = 0;
 double g_dt = 0.0;
-std::vector<uint8_t> g_before;
+std::vector<uint8_t> g_before, g_after;
+std::unordered_map<uint32_t, Clock::time_point> g_hurt;  // last time per object
+
+// Motion: one row per object and update.
+constexpr uint32_t kEnemyPosOff = 88u, kShotPosOff = 44u, kObjIdOff = 4u;
+constexpr size_t kMaxCsv = 64u << 20;
+std::string g_csv;
 
 uint32_t U32(const uint8_t* p) {
   uint32_t v;
@@ -63,21 +70,33 @@ uint32_t U32(const uint8_t* p) {
   return __builtin_bswap32(v);
 }
 
-// Readable length at p, up to want (0 if none).
-uint32_t ReadableLen(const void* p, uint32_t want) {
-  MEMORY_BASIC_INFORMATION mbi{};
-  if (!VirtualQuery(p, &mbi, sizeof(mbi))) return 0;
-  if (mbi.State != MEM_COMMIT || (mbi.Protect & (PAGE_NOACCESS | PAGE_GUARD))) return 0;
-  const auto end = reinterpret_cast<uintptr_t>(mbi.BaseAddress) + mbi.RegionSize;
-  const auto have = end - reinterpret_cast<uintptr_t>(p);
-  return static_cast<uint32_t>(std::min<uintptr_t>(have, want)) & ~3u;
+// Copies up to want bytes from p, fewer at the end of readable memory; returns how many. A copy that may
+// fail, not VirtualQuery: that one walks the emulator's 4 GB block and took the game to 3 FPS here.
+uint32_t Read(const void* p, uint32_t want, std::vector<uint8_t>& out) {
+  want &= ~3u;
+  while (want >= 4u) {
+    if (out.size() < want) out.resize(want);
+    SIZE_T got = 0;
+    if (ReadProcessMemory(GetCurrentProcess(), p, out.data(), want, &got) && got == want) return want;
+    want = (want / 2u) & ~3u;
+  }
+  return 0;
+}
+
+bool ReadU32(const void* p, uint32_t* v) {
+  uint32_t raw = 0;
+  SIZE_T got = 0;
+  if (!ReadProcessMemory(GetCurrentProcess(), p, &raw, 4, &got) || got != 4) return false;
+  *v = __builtin_bswap32(raw);
+  return true;
 }
 
 std::string Codename(uint8_t* base, uint32_t obj) {
-  if (ReadableLen(base + obj, kEnemyParamPtrOff + 4) < kEnemyParamPtrOff + 4) return {};
-  const uint32_t rec = U32(base + obj + kEnemyParamPtrOff);
-  if (rec < 0x40000000u || rec >= 0xA0000000u || ReadableLen(base + rec, 96) < 96) return {};
-  const uint8_t* s = base + rec + kRecordNameOff;
+  uint32_t rec = 0;
+  uint8_t s[16];
+  SIZE_T got = 0;
+  if (!ReadU32(base + obj + kEnemyParamPtrOff, &rec) || rec < 0x40000000u || rec >= 0xA0000000u) return {};
+  if (!ReadProcessMemory(GetCurrentProcess(), base + rec + kRecordNameOff, s, sizeof(s), &got) || got != sizeof(s)) return {};
   std::string out;
   for (size_t n = 0; n < 16 && s[n]; ++n) {
     const uint8_t c = s[n];
@@ -85,6 +104,12 @@ std::string Codename(uint8_t* base, uint32_t obj) {
     out += static_cast<char>(c);
   }
   return out.size() >= 2 && out.size() < 16 ? out : std::string{};
+}
+
+float F32(uint32_t bits) {
+  float v;
+  std::memcpy(&v, &bits, 4);
+  return v;
 }
 
 std::string Hex8(uint32_t v) { return fmt::format("{:08x}", v); }
@@ -106,6 +131,11 @@ std::string Report() {
   }
   const std::string sum = fmt::format("{} seconds {:.1f} classes {} fields {} skipped {}", g_label, secs,
                                       g_classes.size(), fields, g_skipped);
+  if (g_opt.motion) {
+    std::ofstream(fmt::format("fps_motion_{}.csv", g_label), std::ios::binary) << g_csv;
+    g_csv.clear();
+    g_csv.shrink_to_fit();
+  }
   REXLOG_INFO("[test] fps_probe {} end", sum);
   return sum;
 }
@@ -114,20 +144,26 @@ std::string Report() {
 
 namespace harmony::fps_probe {
 
-void Start(const std::string& label, double seconds, const std::string& name, uint32_t bytes,
-           uint32_t enemy_bytes) {
+void Start(const std::string& label, double seconds, const Options& options) {
   std::lock_guard lock(g_mutex);
   g_classes.clear();
   g_label = label.empty() ? "probe" : label;
-  g_name = name;
-  g_bytes = std::clamp<uint32_t>(bytes & ~3u, 0x100u, 0x10000u);
-  g_enemy_bytes = std::clamp<uint32_t>(enemy_bytes & ~3u, g_bytes, 0x20000u);
+  g_opt = options;
+  g_opt.bytes = std::clamp<uint32_t>(g_opt.bytes & ~3u, 0x200u, 0x10000u);
+  g_opt.enemy_bytes = std::clamp<uint32_t>(g_opt.enemy_bytes & ~3u, g_opt.bytes, 0x20000u);
   g_skipped = 0;
+  g_hurt.clear();
+  g_csv.clear();
+  if (g_opt.motion) {
+    g_csv = "ms,dt,vt,obj,id,enemy,x,y";
+    for (size_t i = 0; i < std::max(g_opt.watch.size(), g_opt.watch_shot.size()); ++i) g_csv += fmt::format(",w{}", i);
+    g_csv += "\n";
+  }
   g_started = Clock::now();
   g_until = g_started + std::chrono::milliseconds(static_cast<int64_t>(seconds * 1000.0));
   g_on.store(true);
   REXLOG_INFO("[test] fps_probe {} start seconds={:.1f} name={} bytes={} enemy_bytes={}", g_label, seconds,
-              name.empty() ? "-" : name, g_bytes, g_enemy_bytes);
+              g_opt.name.empty() ? "-" : g_opt.name, g_opt.bytes, g_opt.enemy_bytes);
 }
 
 std::string Stop() {
@@ -143,7 +179,7 @@ void Before(uint8_t* base, uint32_t obj, uint32_t vt, double dt) {
   if (!g_on.load(std::memory_order_relaxed)) return;
   uint32_t want = 0;
   {
-    // g_until, g_name and the sizes are written by Start on the test thread: read them under the lock.
+    // g_until and the options are written by Start on the test thread: read them under the lock.
     std::lock_guard lock(g_mutex);
     if (!g_on.load(std::memory_order_relaxed)) return;
     if (Clock::now() >= g_until) {
@@ -152,16 +188,15 @@ void Before(uint8_t* base, uint32_t obj, uint32_t vt, double dt) {
       return;
     }
     if (obj == 0 || obj >= 0xA0000000u) return;
-    want = g_bytes;
-    if (!g_name.empty()) {
+    want = g_opt.bytes;
+    if (!g_opt.name.empty()) {
       // Only look the codename up for classes that may be the enemy (a class has one codename).
       auto it = g_classes.find(vt);
-      if (it == g_classes.end() || it->second.name == g_name) want = g_enemy_bytes;
+      if (it == g_classes.end() || it->second.name == g_opt.name) want = g_opt.enemy_bytes;
     }
   }
-  const uint32_t len = ReadableLen(base + obj, want);
+  const uint32_t len = Read(base + obj, want, g_before);
   if (len < 16) return;
-  g_before.assign(base + obj, base + obj + len);
   g_obj = obj, g_vt = vt, g_len = len, g_dt = dt;
 }
 
@@ -172,7 +207,7 @@ void After(uint8_t* base) {
   std::lock_guard lock(g_mutex);
   if (!g_on.load(std::memory_order_relaxed)) return;
   // Freed or reused during its own update (a shot that hit): its bytes say nothing.
-  if (ReadableLen(base + obj, g_len) < g_len || U32(base + obj) != g_vt) {
+  if (Read(base + obj, g_len, g_after) < g_len || U32(g_after.data()) != g_vt) {
     ++g_skipped;
     return;
   }
@@ -184,7 +219,7 @@ void After(uint8_t* base) {
     }
     it = g_classes.emplace(g_vt, Class{}).first;
     Class& c = it->second;
-    if (ReadableLen(base + g_vt, 20) == 20) c.update = U32(base + g_vt + 16);
+    ReadU32(base + g_vt + 16, &c.update);
     c.name = Codename(base, obj);
   }
   Class& c = it->second;
@@ -193,7 +228,20 @@ void After(uint8_t* base) {
   if (c.objs.size() < kObjsPerClass && std::find(c.objs.begin(), c.objs.end(), obj) == c.objs.end()) {
     c.objs.push_back(obj);
   }
-  const uint8_t* now = base + obj;
+  const uint8_t* now = g_after.data();
+  if (g_opt.motion && g_csv.size() < kMaxCsv && g_len >= 0x100u) {
+    const uint32_t pos = c.name.empty() ? kShotPosOff : kEnemyPosOff;
+    const double ms = std::chrono::duration<double, std::milli>(Clock::now() - g_started).count();
+    g_csv += fmt::format("{:.3f},{:.6f},{:x},{:x},{},{},{:.4f},{:.4f}", ms, g_dt, g_vt, obj, U32(now + kObjIdOff),
+                         c.name.empty() ? "-" : c.name, F32(U32(now + pos)), F32(U32(now + pos + 4)));
+    if (c.name.empty() || c.name == g_opt.name) {
+      for (uint32_t off : c.name.empty() ? g_opt.watch_shot : g_opt.watch) {
+        g_csv += off + 4 <= g_len ? "," + Hex8(U32(now + off)) : std::string(",");
+      }
+    }
+    g_csv += '\n';
+  }
+  if (!g_opt.fields) return;
   for (uint32_t off = 4; off + 4 <= g_len; off += 4) {  // +0 is the vtable
     if (std::memcmp(g_before.data() + off, now + off, 4) == 0) continue;
     auto f = c.fields.find(off);
@@ -206,6 +254,19 @@ void After(uint8_t* base) {
       f->second.samples.emplace_back(U32(g_before.data() + off), U32(now + off));
     }
   }
+}
+
+bool HurtNow(uint8_t* base, uint32_t obj, uint32_t vt) {
+  if (!g_on.load(std::memory_order_relaxed)) return false;
+  std::lock_guard lock(g_mutex);
+  if (g_opt.hurt_ms == 0) return false;
+  const auto it = g_classes.find(vt);
+  if (it == g_classes.end() || it->second.name.empty() || it->second.name != g_opt.name) return false;
+  const auto now = Clock::now();
+  const auto [last, first] = g_hurt.try_emplace(obj, now);
+  if (!first && now - last->second < std::chrono::milliseconds(g_opt.hurt_ms)) return false;
+  last->second = now;
+  return true;
 }
 
 }  // namespace harmony::fps_probe

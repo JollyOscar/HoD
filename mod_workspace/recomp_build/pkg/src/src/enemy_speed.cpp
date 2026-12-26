@@ -56,12 +56,12 @@ std::mutex g_mutex;
 std::unordered_map<uint32_t, ClassInfo> g_classes;  // by vtable
 
 bool Readable(const void* p, size_t len) {
-  MEMORY_BASIC_INFORMATION mbi{};
-  if (!VirtualQuery(p, &mbi, sizeof(mbi))) return false;
-  if (mbi.State != MEM_COMMIT) return false;
-  if (mbi.Protect & (PAGE_NOACCESS | PAGE_GUARD)) return false;
-  const auto end = reinterpret_cast<uintptr_t>(mbi.BaseAddress) + mbi.RegionSize;
-  return reinterpret_cast<uintptr_t>(p) + len <= end;
+  // A copy that may fail, not VirtualQuery: that one is slow in the emulator's 4 GB block (3 FPS with
+  // an enemy tracked every frame).
+  static thread_local std::vector<uint8_t> buf;
+  if (buf.size() < len) buf.resize(len);
+  SIZE_T got = 0;
+  return ReadProcessMemory(GetCurrentProcess(), p, buf.data(), len, &got) && got == len;
 }
 
 bool LooksLikeCodename(const uint8_t* p, std::string* out) {
@@ -379,6 +379,7 @@ REX_HOOK_RAW(sub_825BEF78) {
   REX_FUNC_PROLOGUE();
   uint32_t ea{};
   harmony::sorin_crush::OnStep(static_cast<float>(ctx.f1.f64));
+  harmony::frame_step::OnFrame(ctx.f1.f64);  // framerate_fixes.cpp
   const float speed = harmony::mod_tiers::TierEnemySpeed() * harmony::endless::EnemySpeedMult() *
                       harmony::sorin_crush::EnemyClock() * g_test_hold.load(std::memory_order_relaxed);
   harmony::party_scale::OnUpdateLoop(base);
@@ -482,17 +483,18 @@ loc_825BF008:
     if (clock) RecordClock(base, ctx.r3.u32, enemy, ctx.f31.f64, ctx.f1.f64);
   }
   {  // own scope, as above
-    // framerate_fixes.cpp: hooks inside this object's update read the time it was given. The outer
-    // value comes back after it (0 outside the loop; the object's own dt if its update runs a loop).
-    const double outer_dt = harmony::frame_step::LoopDt();
-    harmony::frame_step::SetLoopDt(ctx.f1.f64);
+    if (harmony::fps_probe::HurtNow(base, ctx.r3.u32, ctx.r11.u32)) {  // test bed, off unless asked for
+      const PPCContext saved = ctx;
+      ctx.ctr.u64 = REX_LOAD_U32(ctx.r11.u32 + 132);
+      REX_CALL_INDIRECT_FUNC(ctx.ctr.u32);
+      ctx = saved;
+    }
     harmony::fps_probe::Before(base, ctx.r3.u32, ctx.r11.u32, ctx.f1.f64);  // test bed, off unless started
     ctx.r11.u64 = REX_LOAD_U32(ctx.r11.u32 + 16);
     ctx.ctr.u64 = ctx.r11.u64;
     ctx.lr = 0x825BF040;
     REX_CALL_INDIRECT_FUNC(ctx.ctr.u32);
     harmony::fps_probe::After(base);
-    harmony::frame_step::SetLoopDt(outer_dt);
   }
   ctx.r31.u64 = REX_LOAD_U32(ctx.r29.u32 + -9784);
 loc_825BF044:

@@ -147,3 +147,217 @@ registers = ["f0", "f28"]
 address = 0x822F0384
 name = "HarmonyFrameStep"
 registers = ["f0", "f28"]
+
+# The same file's generic hooks: a fixed amount per frame, scaled to the frame's time above 60 FPS
+# (docs/research/fps_enemy_logic.md lists what each place does).
+# Frozen Shade: ice shards (sub_824DC668, their own move sub_824DCFA0): flight, fading out, push off a wall.
+[[midasm_hook]]
+address = 0x824DD08C
+name = "HarmonyFrameScale"
+registers = ["f0"]
+
+[[midasm_hook]]
+address = 0x824DC82C
+name = "HarmonyFrameScale"
+registers = ["f1"]
+
+[[midasm_hook]]
+address = 0x824DC834
+name = "HarmonyFrameAdd"
+registers = ["f13", "f0"]
+
+[[midasm_hook]]
+address = 0x824DCC90
+name = "HarmonyFrameScale"
+registers = ["f0"]
+
+# Frozen Shade: an icicle that was knocked away (sub_824D0388): spin and fall.
+[[midasm_hook]]
+address = 0x824D052C
+name = "HarmonyFrameAdd"
+registers = ["f0", "f13"]
+
+[[midasm_hook]]
+address = 0x824D05E4
+name = "HarmonyIcicleFall"
+registers = ["f0"]
+
+# Frozen Shade itself (sub_82340788, sub_82340EC8): speeding up, slowing down and its alpha.
+[[midasm_hook]]
+address = 0x82340804
+name = "HarmonyFrameSub"
+registers = ["f0", "f13"]
+
+[[midasm_hook]]
+address = 0x823408C0
+name = "HarmonyFrameSub"
+registers = ["f0", "f12"]
+
+[[midasm_hook]]
+address = 0x82341554
+name = "HarmonyFrameSub"
+registers = ["f0", "f13"]
+
+[[midasm_hook]]
+address = 0x82341570
+name = "HarmonyFrameAdd"
+registers = ["f0", "f13"]
+
+[[midasm_hook]]
+address = 0x8234173C
+name = "HarmonyFrameSub"
+registers = ["f0", "f30"]
+
+[[midasm_hook]]
+address = 0x8234174C
+name = "HarmonyFrameAdd"
+registers = ["f0", "f30"]
+
+[[midasm_hook]]
+address = 0x82341788
+name = "HarmonyFrameDecay"
+registers = ["f0"]
+
+[[midasm_hook]]
+address = 0x823418B4
+name = "HarmonyFrameAdd"
+registers = ["f0", "f13"]
+
+# Frozen Shade: breaking apart when it dies (sub_82340EC8, pieces sub_82342290).
+[[midasm_hook]]
+address = 0x82341124
+name = "HarmonyFrameAdd"
+registers = ["f11", "f0"]
+
+[[midasm_hook]]
+address = 0x82341154
+name = "HarmonyFrameScale"
+registers = ["f12"]
+
+[[midasm_hook]]
+address = 0x823411EC
+name = "HarmonyFrameScale"
+registers = ["f31"]
+
+[[midasm_hook]]
+address = 0x82342354
+name = "HarmonyFrameScale"
+registers = ["f13"]
+
+[[midasm_hook]]
+address = 0x823423B0
+name = "HarmonyFrameScale"
+registers = ["f12"]
+
+[[midasm_hook]]
+address = 0x8234242C
+name = "HarmonyFrameAdd"
+registers = ["f0", "f24"]
+
+[[midasm_hook]]
+address = 0x82342598
+name = "HarmonyFrameScale"
+registers = ["f0"]
+
+[[midasm_hook]]
+address = 0x823425D8
+name = "HarmonyFrameScale"
+registers = ["f13"]
+
+[[midasm_hook]]
+address = 0x82342610
+name = "HarmonyFrameScale"
+registers = ["f0"]
+
+[[midasm_hook]]
+address = 0x823426D4
+name = "HarmonyFrameAdd"
+registers = ["f0", "f24"]
+
+# Ectoplasm (sub_822CFF10): its charge. Speed, distance per frame and the turn towards the player.
+[[midasm_hook]]
+address = 0x822D04D0
+name = "HarmonyFrameSub"
+registers = ["f0", "f13"]
+
+[[midasm_hook]]
+address = 0x822D04E0
+name = "HarmonyFrameScale"
+registers = ["f0"]
+
+[[midasm_hook]]
+address = 0x822D0640
+name = "HarmonyEctoplasmTurn"
+registers = ["f0", "f13"]
+
+[[midasm_hook]]
+address = 0x822D075C
+name = "HarmonyFrameAdd"
+registers = ["f0", "f13"]
+
+[[midasm_hook]]
+address = 0x822D0778
+name = "HarmonyFrameScale"
+registers = ["f12"]
+
+[[midasm_hook]]
+address = 0x822D0C50
+name = "HarmonyFrameAdd"
+registers = ["f0", "f13"]
+
+[[midasm_hook]]
+address = 0x822D0C8C
+name = "HarmonyFrameScale"
+registers = ["f12"]
+
+# Ectoplasm: turning while it drifts, circling, wobble and the wind-up after a hit.
+[[midasm_hook]]
+address = 0x822D0974
+name = "HarmonyFrameScale"
+registers = ["f0"]
+
+[[midasm_hook]]
+address = 0x822D1384
+name = "HarmonyFrameScale2"
+registers = ["f0", "f31"]
+
+[[midasm_hook]]
+address = 0x822D1824
+name = "HarmonyEctoplasmWindUp"
+registers = ["r11", "r31"]
+
+[[midasm_hook]]
+address = 0x822D18B8
+name = "HarmonyFrameSub"
+registers = ["f0", "f24"]
+
+[[midasm_hook]]
+address = 0x822D18C8
+name = "HarmonyFrameAdd"
+registers = ["f0", "f24"]
+
+# Ectoplasm: the trail behind it (sub_822D18F8) and its death (rising, shrinking, fading).
+[[midasm_hook]]
+address = 0x822D1C88
+name = "HarmonyFrameScale"
+registers = ["f13"]
+
+[[midasm_hook]]
+address = 0x822D1CC8
+name = "HarmonyFrameScale"
+registers = ["f12"]
+
+[[midasm_hook]]
+address = 0x822D00EC
+name = "HarmonyFrameScale"
+registers = ["f0"]
+
+[[midasm_hook]]
+address = 0x822D0350
+name = "HarmonyFrameScale"
+registers = ["f13"]
+
+[[midasm_hook]]
+address = 0x822D03BC
+name = "HarmonyFrameAdd"
+registers = ["f0", "f25"]

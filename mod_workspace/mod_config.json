@@ -2,6 +2,7 @@
   "mod_name": "Castlevania: Harmony of Despair - Custom Expansion Mod",
   "mod_version": "3.2.13",
   "changelog": [
+    "FIX (v3.2.14): Above 60 FPS, Ectoplasm's charge and the ice shards of Frozen Shade are no longer faster than at 60. At 144 FPS they were more than twice as fast.",
     "NEW (v3.2.14): You can type with a controller. Press A on a text box, in F6 or in Customization, and an on-screen keyboard opens: D-pad moves, A types, X deletes, Y is space, Start is done, B closes it and keeps the text. Off switch: F6 > Controls > Controller.",
     "NEW (v3.2.14): Sorin has a counter: Down + B. He holds the hilt for a moment, and a hit in that moment does him no harm and is answered by a free perfect draw. If nothing hits him, he has to wait a second before the next one. His dash cut stays on B while standing.",
     "CHANGE (v3.2.14): Sorin: his Y hand is gone from the Offensive Gear page, because Y is his distant cut. A sword that was still in it comes off by itself and no longer adds its stats; you still own it.",

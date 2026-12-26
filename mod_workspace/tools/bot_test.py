@@ -94,7 +94,10 @@ Script steps (TOML [[step]] tables, `do = "<action>"`), see src/testbot.cpp:
   enemy_clock [op=start|stop label]            measure the dt the update loop gives enemies vs everything else
   fps rate [settle_ms=1500]                    frame rate limit at once, as F6 > Graphics (0 = unlocked)
   fps_probe [op=start|stop label seconds name bytes enemy_bytes wait=true]  log which object fields step per
-                                               frame (src/fps_probe.h; tools/fps_probe.py reads it)
+                                               frame (src/fps_probe.h; tools/fps_probe.py reads it); motion=true: also
+                                               every object's place per frame, fps_motion_<label>.csv in the game folder,
+                                               with extra words watch / watch_shot ("62372,128"); hurt_ms=N: the enemy
+                                               reacts to a hit every N ms; fields=false: only that
   sorin [act_as focus boxes label]              Sorin's moves: give them to this bot, set focus, log counters
   probe op=start|stop [label peers]            balance harness: record every attack the player makes (peers=true: the
                                                others' attacks as this machine plays them), then log it
@@ -6524,7 +6527,8 @@ def fps_probe_steps(i: int, role: str, args: argparse.Namespace) -> list[dict]:
         if spot:
             steps += [{"do": "warp", "x": spot[0], "y": spot[1] - 16, "label": "fps_spot"}, {"do": "wait", "ms": 1500}]
         steps += [{"do": "warp_enemy", "dx": -args.fps_dx, "dy": -16, "face": True}, {"do": "wait", "ms": 1000},
-                  {"do": "fps_probe", "label": f"r{rate}", "seconds": args.fps_seconds, "name": args.fps_enemy}]
+                  {"do": "fps_probe", "label": f"r{rate}", "seconds": args.fps_seconds, "name": args.fps_enemy,
+                   "motion": args.fps_motion, "hurt_ms": args.fps_hurt_ms}]
     return steps + [{"do": "fps", "rate": 60}, {"do": "state"}]
 
 
@@ -7655,6 +7659,10 @@ def build_parser() -> argparse.ArgumentParser:
         p.add_argument("--fps-seconds", type=float, default=8.0, help="fps_probe: length of each probe")
         p.add_argument("--fps-classes", default="", metavar="VTS",
                        help="fps_probe: classes (vtables, e.g. 0x821E1234) of the enemy's shots to watch too")
+        p.add_argument("--fps-motion", action="store_true",
+                       help="fps_probe: also write every object's place per frame (tools/fps_probe.py motion)")
+        p.add_argument("--fps-hurt-ms", type=int, default=0,
+                       help="fps_probe: the enemy reacts to a hit every so many ms (0 = never; Ectoplasm charges after one)")
         p.add_argument("--fps-clean", action="store_true",
                        help="fps_probe: fail if the enemy or --fps-classes still count frames (after the fix)")
         p.add_argument("--cast", default="1-11", help="balance, mastery_growth, fly_xp: character ids, e.g. 1-11 or 4,12")

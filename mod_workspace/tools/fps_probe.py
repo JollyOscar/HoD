@@ -5,6 +5,7 @@
   python mod_workspace/tools/fps_probe.py where Ectoplasm --hard
   python mod_workspace/tools/fps_probe.py report <bot log>         # read the probes of one bot log
   python mod_workspace/tools/fps_probe.py report <log> --all       # also the fields that count time
+  python mod_workspace/tools/fps_probe.py motion <csv> [<csv> ...] # how fast each class moved, per second
 
 How it works: the bot action `fps_probe` (src/fps_probe.cpp) compares every object's bytes before
 and after its update for a few seconds and logs, per class (vtable) and offset, the first changes.
@@ -15,14 +16,21 @@ update function and offset, which is where to start reading the code:
 
   python mod_workspace/tools/re/ppcgrep.py --func sub_<update> --lines 3000 | findstr "+ <offset>)"
 
+The list covers the object's main update only. An enemy's own logic and a shot's movement run in a second
+loop (docs/research/fps_enemy_logic.md) and are not in it. `motion` then shows the effect: scenario `fps_probe
+--fps-motion` writes fps_motion_<label>.csv per rate (in the bot's game folder), and the same class must
+be as fast and live as long in both.
+
 Offline test: mod_workspace/tools/tests/fps_probe_test.py (made-up log, no game).
 """
 from __future__ import annotations
 
 import argparse
+import csv
 import math
 import os
 import re
+import statistics
 import struct
 import sys
 from dataclasses import dataclass, field
@@ -169,7 +177,7 @@ def step_of(f: Field) -> Step:
 
 @dataclass
 class Row:
-    verdict: str  # FRAMES, TIME, UNSURE, ONE RATE
+    verdict: str  # FRAMES, TIME, UNSURE, ONCE, ONE RATE
     klass: Klass
     off: int
     kind: str
@@ -179,6 +187,18 @@ class Row:
     changes: int
 
 
+def holds_frame_time(f: Field, k: Klass) -> bool:
+    """The frame's own time, kept in the object: it goes up and down, but it is no step."""
+    vals = [as_float(b) for _, b in f.samples]
+    return bool(vals) and all(math.isfinite(v) and 0 < v < 0.1 for v in vals) and \
+        abs(math.log(statistics.median(vals) * k.fps)) < TOLERANCE
+
+
+def once_per_object(f: Field, k: Klass) -> bool:
+    """Set a few times in an object's life (a flag, a state), not frame after frame."""
+    return f.changes <= 3 * k.objs
+
+
 def compare(a: Probe, b: Probe) -> list[Row]:
     """Fields of the classes seen in both probes, a at the lower frame rate."""
     rows = []
@@ -186,6 +206,8 @@ def compare(a: Probe, b: Probe) -> list[Row]:
         fb = b.fields.get((vt, off))
         ka, kb = a.classes.get(vt), b.classes.get(vt)
         if not fb or not ka or not kb or ka.fps <= 0 or kb.fps <= 0:
+            continue
+        if holds_frame_time(fa, ka) and holds_frame_time(fb, kb):
             continue
         sa, sb = step_of(fa), step_of(fb)
         if not sa.kind or sa.kind != sb.kind or sa.step == 0.0 or sb.step == 0.0 or (sa.step > 0) != (sb.step > 0):
@@ -199,8 +221,12 @@ def compare(a: Probe, b: Probe) -> list[Row]:
             verdict = "TIME"
         else:
             verdict = "UNSURE"
+        if verdict == "FRAMES" and once_per_object(fa, ka) and once_per_object(fb, kb):
+            verdict = "ONCE"
+        if verdict == "FRAMES" and not (sa.steady and sb.steady):
+            verdict = "UNSURE"  # steps of all sizes (a place drifting about): equal medians are chance
         rows.append(Row(verdict, kb, off, sa.kind, sa.step, sb.step, ratio, fa.changes + fb.changes))
-    order = {"FRAMES": 0, "UNSURE": 1, "TIME": 2}
+    order = {"FRAMES": 0, "UNSURE": 1, "ONCE": 2, "TIME": 3}
     rows.sort(key=lambda r: (order[r.verdict], r.klass.name == "-", r.klass.vt, r.off))
     return rows
 
@@ -250,13 +276,70 @@ def report(text: str, show_all: bool = False, names: list[str] | None = None, ou
               f"({ordered[-1].fps:.0f} FPS):", file=out)
     if names:
         rows = [r for r in rows if r.klass.name in names or r.klass.name == "-"]
-    shown = [r for r in rows if show_all or r.verdict != "TIME"]
+    shown = [r for r in rows if show_all or r.verdict not in ("TIME", "ONCE")]
     for r in shown:
         print("  " + fmt_row(r), file=out)
     n_frames = sum(r.verdict in ("FRAMES", "ONE RATE") for r in rows)
     print(f"{n_frames} field(s) count frames, {sum(r.verdict == 'TIME' for r in rows)} count time"
           f"{'' if show_all else ' (--all lists them)'}.", file=out)
     return rows
+
+
+# ---- motion: where every object was, frame by frame ------------------------------------------------
+
+@dataclass
+class Motion:
+    vt: str
+    name: str      # enemy codename, "-" for anything else
+    objs: int      # objects of this class seen
+    speed: float   # px per second of its own frame time: median over the objects, of an enemy the fastest one
+    life: float    # seconds, median over the objects born and gone during the probe (0 = none)
+    gap_ms: float  # median time between two of them appearing
+
+
+def motion_rows(lines) -> tuple[float, list[Motion]]:
+    """(frames per second, one row per class that moved) of one fps_motion CSV."""
+    objs: dict[tuple[str, str, str, str], list[tuple[float, float, float, float]]] = {}
+    end = 0.0
+    for r in csv.DictReader(lines):
+        ms = float(r["ms"])
+        end = max(end, ms)
+        objs.setdefault((r["vt"], r["enemy"], r["obj"], r["id"]), []).append(
+            (ms, float(r["dt"]), float(r["x"]), float(r["y"])))
+    if not objs or end <= 0:
+        return 0.0, []
+    fps = max(len(v) for v in objs.values()) / (end / 1000)
+    classes: dict[tuple[str, str], list[list[tuple[float, float, float, float]]]] = {}
+    for (vt, name, _, _), v in objs.items():
+        classes.setdefault((vt, name), []).append(v)
+    rows = []
+    for (vt, name), all_ in classes.items():
+        speeds, lives = [], []
+        for v in all_:
+            time = sum(p[1] for p in v[1:])
+            path = sum(math.dist(a[2:], b[2:]) for a, b in zip(v, v[1:]))
+            if time > 0:
+                speeds.append(path / time)
+                if v[0][0] > 50 and v[-1][0] < end - 100:
+                    lives.append(time)
+        if not speeds or max(speeds) < 1:
+            continue
+        born = sorted(v[0][0] for v in all_)
+        gaps = [b - a for a, b in zip(born, born[1:])]
+        rows.append(Motion(vt, name, len(all_), statistics.median(speeds) if name == "-" else max(speeds),
+                           statistics.median(lives) if lives else 0.0, statistics.median(gaps) if gaps else 0.0))
+    rows.sort(key=lambda m: (m.name == "-", m.vt))
+    return fps, rows
+
+
+def motion(paths: list[Path], out=sys.stdout) -> None:
+    for p in paths:
+        with p.open(encoding="utf-8", newline="") as f:
+            fps, rows = motion_rows(f)
+        print(f"{p.name}: {fps:.0f} FPS", file=out)
+        for m in rows:
+            print(f"  vt 0x{m.vt} {m.name:<10} x{m.objs:<4} {m.speed:7.1f} px/s"
+                  f"{f'  life {m.life:.3f} s' if m.life else ''}{f'  one every {m.gap_ms:.0f} ms' if m.gap_ms >= 1 else ''}", file=out)
 
 
 # ---- where an enemy stands -----------------------------------------------------------------------
@@ -321,9 +404,14 @@ def main() -> int:
     r.add_argument("log", type=Path)
     r.add_argument("--all", action="store_true", help="also list the fields that count time")
     r.add_argument("--enemy", action="append", help="only this enemy's class (and the classes that aren't enemies)")
+    m = sub.add_parser("motion", help="read fps_motion_<label>.csv files")
+    m.add_argument("csv", type=Path, nargs="+")
     a = ap.parse_args()
     if a.cmd == "where":
         return where(a.enemy, a.hard, a.target)
+    if a.cmd == "motion":
+        motion(a.csv)
+        return 0
     report(a.log.read_text(encoding="utf-8", errors="replace"), a.all, a.enemy)
     return 0
 

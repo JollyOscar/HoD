@@ -45,6 +45,18 @@ def int_steps(start: int, step: int, n: int = 16, shift: int = 0, rest: int = 0)
     return ",".join(out)
 
 
+def frame_times(fps: float) -> str:
+    vals = [(1 + 0.1 * (-1) ** i) / fps for i in range(17)]
+    return ",".join(f"{fbits(a):08x}:{fbits(b):08x}" for a, b in zip(vals, vals[1:]))
+
+
+def drift() -> str:
+    vals = [1300.0]
+    for i in range(16):
+        vals.append(vals[-1] + 0.05 + 0.02 * i)
+    return ",".join(f"{fbits(a):08x}:{fbits(b):08x}" for a, b in zip(vals, vals[1:]))
+
+
 def probe(label: str, fps: float) -> str:
     dt, calls = 8.0, int(8.0 * fps)
     k = 60.0 / fps  # a time-based step shrinks by this much per update
@@ -61,7 +73,12 @@ def probe(label: str, fps: float) -> str:
         f"[test] fps_probe {label} field vt=0x821e2000 off=128 changes=900 s={float_steps(0.0, 1.0)}",
         f"[test] fps_probe {label} field vt=0x821e2000 off=132 changes=900 s={int_steps(1, 1, shift=8, rest=0x7f000003)}",
         f"[test] fps_probe {label} field vt=0x821e2000 off=96 changes=900 s={float_steps(-40.0, -3.0 * k)}",
-        f"[test] fps_probe {label} seconds 8.0 classes 2 fields 6 skipped 0 end",
+        # a place that drifts about: steps of all sizes, the same median at both rates by chance
+        f"[test] fps_probe {label} field vt=0x821e1000 off=336 changes=400 s={drift()}",
+        # the frame's own time kept in the shot, and a flag set once per shot
+        f"[test] fps_probe {label} field vt=0x821e2000 off=332 changes=900 s={frame_times(fps)}",
+        f"[test] fps_probe {label} field vt=0x821e2000 off=340 changes=6 s=00000001:00000003,00000001:00000003",
+        f"[test] fps_probe {label} seconds 8.0 classes 2 fields 9 skipped 0 end",
     ]
     return "\n".join(lines)
 
@@ -83,6 +100,9 @@ def main() -> int:
     check(got.get((0x821E2000, 128)) == "FRAMES", f"shot float timer +128: {got.get((0x821E2000, 128))}")
     check(got.get((0x821E2000, 134)) == "FRAMES", f"shot byte counter at +134 (byte 2 of +132): {got}")
     check(got.get((0x821E2000, 96)) == "TIME", f"shot speed +96: {got.get((0x821E2000, 96))}")
+    check(got.get((0x821E1000, 336)) == "UNSURE", f"drifting place +336: {got.get((0x821E1000, 336))}")
+    check((0x821E2000, 332) not in got, "the frame's own time is no step")
+    check(got.get((0x821E2000, 340)) == "ONCE", f"flag set once per shot +340: {got.get((0x821E2000, 340))}")
     check(rows and rows[0].verdict == "FRAMES", "frame counters first")
     check("sub_822F0000 +240" in text and "3 field(s) count frames, 2 count time" in text, text)
 
@@ -96,6 +116,20 @@ def main() -> int:
     rows = fps_probe.report(probe("r144", 144.0), out=out)
     check({(r.klass.vt, fps_probe.real_offset(r)) for r in rows} == {(0x821E1000, 240), (0x821E2000, 128), (0x821E2000, 134)},
           f"one-rate suspects: {[(hex(r.klass.vt), r.off) for r in rows]}")
+
+    # motion: a shot at 120 px/s that lives half a second, one every 200 ms, at 100 FPS.
+    lines = ["ms,dt,vt,obj,id,enemy,x,y,w0"]
+    for i in range(400):
+        lines.append(f"{i * 10},0.010000,821e1000,40001000,1,oferia,{500 + i * 0.1:.4f},900,0")
+        for n in range(15):
+            age = i - 10 - 20 * n
+            if 0 <= age <= 50:
+                lines.append(f"{i * 10},0.010000,821e2000,{0x40002000 + n % 3:08x},{100 + n},-,{500 + age * 1.2:.4f},880,0")
+    fps, got_m = fps_probe.motion_rows(lines)
+    check(abs(fps - 100) < 1 and [m.name for m in got_m] == ["oferia", "-"], f"motion: {fps:.1f} FPS, {got_m}")
+    shot = got_m[-1]
+    check(abs(shot.speed - 120) < 0.1 and abs(shot.life - 0.5) < 0.001 and shot.objs == 15 and shot.gap_ms == 200,
+          f"motion of the shot: {shot}")
 
     # where: names and codenames match the same way (part of either, case and spaces ignored).
     names = {"oferia": "Frozen Shade", "ecto01": "Ectoplasm", "harpy": "Harpy"}
