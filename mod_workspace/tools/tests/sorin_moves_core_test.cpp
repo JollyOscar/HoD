@@ -3,6 +3,7 @@
 #include <cstdio>
 #include <cstdlib>
 
+#include "sorin_fx_art.h"
 #include "sorin_ghost_core.h"
 #include "sorin_moves_core.h"
 
@@ -67,6 +68,33 @@ int main() {
     }
   }
 
+  {  // the effect pictures: file format, how they break up, the counter's own pose
+    std::vector<uint8_t> b{'S', 'F', 'X', '1', static_cast<uint8_t>(Piece::kCount)};
+    for (int i = 0; i < static_cast<int>(Piece::kCount); ++i) {
+      for (const int n : {40, 0, 10, 0, 2, 0, /*run*/ 0, 0, 0, 30, 0, /*run*/ 30, 0, 9, 10, 5}) b.push_back(static_cast<uint8_t>(n));
+    }
+    FxArt art;
+    CHECK(art.Load(b) && art[Piece::kRift].w == 40 && art[Piece::kRift].runs.size() == 2);
+    const FxPicture pic = art[Piece::kRift];
+    for (const Break how : {Break::kCore, Break::kFront, Break::kCurve}) {
+      for (const FxRun& r : pic.runs) {
+        CHECK(RunLeft(pic, r, how, 0.0f) == 1.0f && RunLeft(pic, r, how, 1.0f) == 0.0f);
+        float last = 1.0f;
+        for (int i = 0; i <= 20; ++i) {
+          const float left = RunLeft(pic, r, how, static_cast<float>(i) / 20.0f);
+          CHECK(left <= last);
+          last = left;
+        }
+      }
+    }
+    CHECK(AlongCrescent(0.0f, 1.0f) < 0.2f && AlongCrescent(0.6f, 0.0f) > 0.8f);
+    b[5 + 6 + 3] = 41;  // a run past the edge of its picture
+    CHECK(!art.Load(b) && art[Piece::kRift].runs.empty());
+    b[5 + 6 + 3] = 30;
+    b.pop_back();
+    CHECK(!art.Load(b));
+    CHECK(BodyOf(kCounterCut) == kPerfectCrouch && BodyOf(kPerfectAir) == kPerfectAir);
+  }
   {  // the taunt's ghost: file format and dance
     const uint8_t file[] = {'S', 'G', 'H', '1', 2, 4, 1, 0, 0xFE, 0xC0, 3, 200, 6, 0, 0};
     GhostArt art;

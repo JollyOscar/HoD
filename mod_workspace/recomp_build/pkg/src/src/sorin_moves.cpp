@@ -636,7 +636,7 @@ void Show(PPCContext& ctx, uint8_t* base, Fx kind, float x0, float y0, float x1,
           int pose, int blade = 0) {
   if (pose) {
     if (HasOwnAnims(L.player)) {
-      PlayPose(L.player, pose);
+      PlayPose(L.player, harmony::sorin::BodyOf(pose));
     } else if (kind != Fx::kAwaken) {
       L.swing_frames = 1;
     }
@@ -809,7 +809,7 @@ void PlayRemoteSounds(PPCContext& ctx, uint8_t* base) {
           }
         }
       }
-      if (who) PlayPose(who, f.pose);
+      if (who) PlayPose(who, harmony::sorin::BodyOf(f.pose));
     }
     if (f.kind == Fx::kFlip) continue;
     if (f.kind == Fx::kHit || f.kind == Fx::kMiss) {
@@ -1110,7 +1110,8 @@ void AfterPlayerStep(PPCContext& ctx, uint8_t* base, uint32_t player, uint32_t d
         AddMp(ctx, base, player, w.traits.perfect_mp);
       }
     }
-    Show(ctx, base, perfect ? Fx::kPerfect : Fx::kDraw, cx, cy, cx + dir * reach, cy, dir, anim);
+    Show(ctx, base, perfect ? Fx::kPerfect : Fx::kDraw, cx, cy, cx + dir * reach, cy, dir,
+         countered && anim == kPerfectCrouch ? harmony::sorin::kCounterCut : anim);
     if (anim == kPerfectStand && HasOwnAnims(player)) {  // every second perfect draw ends in a spinning sheathe
       if (L.turn_sheathe) PoseOf(player, true)->follow = 132;
       L.turn_sheathe = !L.turn_sheathe;
@@ -1545,9 +1546,14 @@ uint32_t AwakenedRow(uint8_t* base, uint32_t player) {
 void Init(const std::filesystem::path& user_data_root, const std::filesystem::path& game_data_root) {
   harmony::sorin_counter::Init(user_data_root);  // a mod_sorin_counter.toml can switch the counter off
   const auto dir = !game_data_root.empty() ? game_data_root : user_data_root.parent_path() / "game" / "assets";
-  std::ifstream in(dir / "data" / "hrmod" / "sorin_ghost.bin", std::ios::binary);
-  const std::vector<char> b((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+  const auto read = [&](const char* name) {
+    std::ifstream in(dir / "data" / "hrmod" / name, std::ios::binary);
+    return std::vector<char>((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+  };
+  const std::vector<char> b = read("sorin_ghost.bin"), fx = read("sorin_fx.bin");
   std::lock_guard lock(S().mutex);
+  const bool fx_ok = harmony::sorin::g_fx_art.Load({reinterpret_cast<const uint8_t*>(fx.data()), fx.size()});
+  REXLOG_INFO("[mod] Sorin's effect pictures: {}", fx_ok ? "loaded" : "sorin_fx.bin not found, his skills show only lines and sparks");
   const bool ok = S().ghost_art.Load({reinterpret_cast<const uint8_t*>(b.data()), b.size()});
   REXLOG_INFO("[mod] Sorin's taunt ghost: {}", ok ? "loaded" : "sorin_ghost.bin not found, he taunts without it");
 }
@@ -1594,7 +1600,7 @@ void OnNetPacket(uint32_t from_vip, const uint8_t* data, size_t len) {
   }
   if (s.fx.size() > 64 || s.remote_sounds.size() > 64) return;
   FxItem f{static_cast<Fx>(p.kind), p.x0, p.y0, p.x1, p.y1, p.dir < 0 ? -1 : 1, now,
-           p.ox, p.oy, FindAnim(p.pose) ? p.pose : 0};
+           p.ox, p.oy, FindAnim(harmony::sorin::BodyOf(p.pose)) ? p.pose : 0};
   f.sword = PackedLook(p.flags);
   f.other = true;
   if (f.kind == Fx::kShot) f.delay = kTune.blade_shot_gap * static_cast<float>(PackedExtra(p.flags));

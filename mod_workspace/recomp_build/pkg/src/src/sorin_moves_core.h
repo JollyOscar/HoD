@@ -214,7 +214,7 @@ inline constexpr Spot SheathOf(int pose) {
   switch (pose) {
     case 109: return {-8, -2.5f};  // the perfect draws: standing, in the air, crouching
     case 136: return {-10, -1.0f};
-    case 137: return {-11, 0.0f};
+    case 137: case 138: return {-11, 0.0f};
     case 112: return kSheathAir;  // charging in the air, crouching, else standing
     case 114: return kSheathCrouch;
     default: return kSheathStand;
@@ -530,6 +530,9 @@ struct Anim {
 inline constexpr int kAnimCount = 138;
 inline constexpr int kDiveBounce = 135;  // a back flip off what his dive kick hit
 inline constexpr int kPerfectStand = 109, kPerfectAir = 136, kPerfectCrouch = 137;  // boxes and ticks of 109 / 112 / 114
+// The answer of his counter: its own effect (sorin_moves_fx.h). His body still shows the crouched perfect draw.
+inline constexpr int kCounterCut = 138;
+inline constexpr int BodyOf(int pose) { return pose == kCounterCut ? kPerfectCrouch : pose; }
 inline constexpr int kTauntAnim = 124;       // he looks bored while his ghost dances
 inline constexpr int kGameTaunt = 25;        // the game's own taunt: it plays this while Up is held
 inline constexpr float kTauntWait = 0.35f;  // seconds of holding Up; Up + Y and Up + B are quicker
