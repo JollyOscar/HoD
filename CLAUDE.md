@@ -225,8 +225,8 @@ PowerShell session. First full build (extract, codegen, compile; 10-30 min, ~10 
 - `sorin_skills.{h,cpp}` + `sorin_skills_core.h` — six of his skills level up with use (dash cut, awakened form, distant cut, blades, counter, rising cut). They are no items: ids 40..45 of the
   spirit category exist only as entries of his row of the save's experience (save data: only append, never renumber) and on the menu pages. While one of the game's page functions runs for him
   (`ShownSlots`), his empty skill slots hold those ids; they are put back before it returns, because the game takes an item it doesn't know out of a slot. Name, text, icon, MP and level are
-  answered by hooks. A hit counts for the skill whose box it landed in (`Hit::skill`), through the game's own `sub_8245D008`; past 9 `skill_levels` takes over. What a level gives = `kPowerPerLevel` /
-  `kDrainPerLevel`, Dennis's call. A new skill: `Skill`, `kInfo`, `kArt`, `MpOf`, `kSlotSkill`, `skill_levels::Has`. Offline test `tools/tests/sorin_skills_core_test.cpp`; bot scenario `sorin_skills`.
+  answered by hooks. A hit counts for the skill whose box it landed in (`Hit::skill`), through the game's own `sub_8245D008`; past 9 `skill_levels` takes over. What a level gives = `kPowerFirst` .. `kPowerTop` /
+  `kDrainPerLevel`. A new skill: `Skill`, `kInfo`, `kArt`, `MpOf`, `kSlotSkill`, `skill_levels::Has`. Offline test `tools/tests/sorin_skills_core_test.cpp`; bot scenario `sorin_skills`.
 - `sorin_crush.{h,cpp}` + `sorin_crush_core.h` — Sorin's dual crush with any partner: 3 s like most of the game's (`sub_8244FD40`), sixteen cuts with screen shake (camera hook `sub_82598150`), then every player's screen breaks like glass. The game gives every pair with a
   character above 9 its Aura Blast (crush id 8, object vtable 0x821EDF60); that object, its id and the 60 MP stay, its shockwaves become seventeen hit boxes, one per cut and the big one at the break (540 power in all,
   Sorin counts with STR if that beats his INT). The game's own picture (`Presenter::CaptureGuestOutput`) stands still and breaks for the whole room;

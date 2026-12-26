@@ -39,7 +39,7 @@ int main(int argc, char** argv) {
   const uint32_t t[8] = {10, 20, 40, 80, 160, 320, 640, 1280};
   CHECK(LevelOf(0, t) == 1 && LevelOf(9, t) == 1 && LevelOf(10, t) == 2 && LevelOf(1279, t) == 8 && LevelOf(1280, t) == 9);
   CHECK(LevelOf(0xFFFFFFFFu, t) == harmony::skill_levels::kGameMax);
-  CHECK(Power(1) == 1.0f && Drain(1) == 1.0f && Power(0) == Power(1) && Power(99) == Power(kMaxLevel) && Drain(99) == Drain(kMaxLevel));
+  CHECK(Power(1) == kPowerFirst && std::fabs(Power(kMaxLevel) - kPowerTop) < 1e-5f && Power(6) < 1.0f && Power(7) > 1.0f && Drain(1) == 1.0f && Power(0) == Power(1) && Power(99) == Power(kMaxLevel) && Drain(99) == Drain(kMaxLevel));
   for (int l = 2; l <= kMaxLevel; ++l) CHECK(Power(l) > Power(l - 1) && Drain(l) < Drain(l - 1) && Drain(l) > 0.5f);
 
   // Past 9 the levels are skill_levels': it must know exactly these ids.

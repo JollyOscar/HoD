@@ -5844,7 +5844,7 @@ SORIN_SKILLS = [("Dash Cut", [{"do": "press", "button": "B", "ms": 200}]),
                                   {"do": "press", "button": "B", "ms": 100, "gap_ms": 100, "game": True},
                                   {"do": "warp_enemy", "dx": -20, "dy": -8, **CH1_ROOM}, {"do": "wait", "ms": 1000, "game": True},
                                   {"do": "release", "button": "Down"}, {"do": "wait", "ms": 1500}] * 2 + [{"do": "god"}])]  # twice: the boss may miss him
-SORIN_SKILL_TOP = 1.28  # damage at level 15 over level 1 (kPowerPerLevel in sorin_skills_core.h)
+SORIN_SKILL_POWER = (0.80, 1.28)  # damage at level 1 and level 15 (kPowerFirst, kPowerTop in sorin_skills_core.h)
 SORIN_SKILL_ID = 40  # the first of six, in his row of the save's experience
 
 
@@ -5892,9 +5892,10 @@ def sorin_skills_check(logs: dict[str, str], args: argparse.Namespace) -> list[t
         asked = [[(float(a), float(p), int(l)) for a, p, l in
                   re.findall(rf"sorin skill {name} asks \d+: attack ([\d.]+) power ([\d.]+) level (\d+)", seen.get((name, n), ""))] for n in (1, 15)]
         atk, top, level = max(asked[1], key=lambda v: v[1], default=(0.0, 0.0, 0))
-        same = [(a, p, l) for a, p, l in asked[0] if abs(p / (1 + 0.02 * (l - 1)) - top / SORIN_SKILL_TOP) < 0.001]  # he may level up on the way
+        low, high = SORIN_SKILL_POWER
+        same = [(a, p, l) for a, p, l in asked[0] if abs(p / (low + (high - low) * (l - 1) / 14) - top / high) < 0.001]  # he may level up on the way
         out.append((level == 15 and any(a == atk and l < 9 for a, _, l in same),
-                    f"{name}: its hardest hit asks for {top} x attack {atk} at level {level}, the same hit before (attack, power, level): {same[:2]}, want x{SORIN_SKILL_TOP} from level 1"))
+                    f"{name}: its hardest hit asks for {top} x attack {atk} at level {level}, the same hit before (attack, power, level): {same[:2]}, want x{high / low:.2f} from level 1"))
         landed = [re.findall(r"sorin landed (\d+)", seen.get((name, n), "")) for n in (1, 15)]
         out.append((all(landed), f"{name}: landed at level 1 and 15 (for reading only): {landed}"))
     return out
