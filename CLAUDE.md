@@ -158,7 +158,6 @@ PowerShell session. First full build (extract, codegen, compile; 10-30 min, ~10 
   hold; the sprites it hands to `sub_823D2648` give the exact picture and place of that frame, and their pixels (read from the loaded sheets) are
   left out of what belongs behind the character. Every client draws everyone's from extras type 13 (display only); "Show teammates' auras" is
   local. A new aura = a drawing function in `art`, an `Id` and a line in `kLooks`. The F6 preview uses the same code on the standing sprite.
-  Sorin's preview comes from his standing animation in `p_sorin.opd` (`kStandingSources`, centred on his feet; the sheath put the box's middle off him); without the file, `FindCornerFigure` as before.
   Offline test `tools/tests/card_aura_core_test.cpp`; bot action `aura`.
 - `achievements.{h,cpp}` + `achievements_core.h` — 37 achievements, 550 points: the game's 12 (caught in `sub_82227480`, where the game unlocks them; its names, texts and
   pictures `x_rslt01..12.png` are read from the player's own files, `png_core.h`) and 25 of the mod's (list, rules, aura pairs: `kInfos`). Local only, not host-synced, nothing goes to Xbox
@@ -329,8 +328,8 @@ PowerShell session. First full build (extract, codegen, compile; 10-30 min, ~10 
   from `sub_82615BE8` inside `sub_823CBD10`). `sub_82616180` releases a handle reference: never call it on its own.
   Players can also save their own palettes under a name (Skin list, `user_data/mod_saved_palettes.toml`, local only; the colours sync like any palette).
   The previews draw the standing figure of each character's first sprite sheet (`sprite_preview_core.h`, offline test `tools/tests/sprite_preview_core_test.cpp`):
-  Alucard, Shanoa, Maria, Simon and Fuma are put together from their standing animation instead (`BuildStanding`, files in `kStandingSources`), because one sheet doesn't hold their figure cleanly; the others:
-  standing-sized figures for the game's characters, for Sorin the figure at the top left, where `build_sorin_art.py` always packs his standing picture.
+  Alucard, Shanoa, Maria, Simon, Fuma and Sorin are put together from their standing animation instead (`BuildStanding`, files in `kStandingSources`), because one sheet doesn't hold their figure cleanly (Sorin: his sheath put the box's middle off his feet); the others:
+  standing-sized figures for the game's characters. Without Sorin's `.opd`, his figure is the one at the top left, where `build_sorin_art.py` always packs his standing picture.
 - `level_up.{h,cpp}` — LEVEL UP pop-up + jingle for use-levelled items. Jingle order: the player's own `user_data/hrmod/level_up.*`,
   then the bundled "What!?" clip `game/assets/data/hrmod/level_up_what.mp3` (toggle `level_up_what`, F6 > HUD), else the game's
   `SE_SYS_LEVELUP`. The clip is Konami audio: never committed; the owner keeps it in `mod_workspace/local_assets/` (gitignored)
