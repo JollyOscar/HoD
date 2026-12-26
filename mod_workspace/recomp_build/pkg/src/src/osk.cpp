@@ -54,9 +54,10 @@ ImGuiID Owner() {
 
 // Raw state, past key ownership: the keyboard reads the keys it keeps from everyone else.
 uint16_t ReadPad() {
+  ImGuiContext* ctx = ImGui::GetCurrentContext();  // the SDK does not export GImGui
   uint16_t buttons = 0;
   for (const PadKey& k : kPadKeys) {
-    if (ImGui::GetKeyData(k.key)->Down) buttons |= k.bit;
+    if (ImGui::GetKeyData(ctx, k.key)->Down) buttons |= k.bit;
   }
   return buttons;
 }
@@ -128,11 +129,11 @@ void DrawKeyboard(ImGuiIO& io, const core::Keyboard& kb, const ImGuiInputTextSta
   const float gap = std::max(3.0f, key_w * 0.08f);
   const float pad = key_w * 0.30f;
   const float fs = std::clamp(key_h * 0.48f, 13.0f, 30.0f);
-  const float small = fs * 0.78f;
+  const float small_fs = fs * 0.78f;
   const float grid_w = core::kCols * key_w + (core::kCols - 1) * gap;
   const float grid_h = core::kRows * key_h + (core::kRows - 1) * gap;
   const float panel_w = grid_w + 2 * pad;
-  const float panel_h = pad + fs * 1.5f + gap * 2 + grid_h + gap * 2 + small * 1.4f + pad;
+  const float panel_h = pad + fs * 1.5f + gap * 2 + grid_h + gap * 2 + small_fs * 1.4f + pad;
   const ImVec2 p0((display_w - panel_w) * 0.5f, display_h - panel_h - std::max(8.0f, display_h * 0.02f));
   const ImVec2 p1(p0.x + panel_w, p0.y + panel_h);
   const float round = key_w * 0.12f;
@@ -168,14 +169,14 @@ void DrawKeyboard(ImGuiIO& io, const core::Keyboard& kb, const ImGuiInputTextSta
       dl->AddRectFilled(k0, k1, bg, round);
       char ch_label[2] = {cell.ch, 0};
       const char* label = cell.key == core::Key::kChar ? ch_label : ActionLabel(cell.key, kb.shift());
-      const float lfs = cell.key == core::Key::kChar ? fs : small;
+      const float lfs = cell.key == core::Key::kChar ? fs : small_fs;
       const ImVec2 size = font->CalcTextSizeA(lfs, FLT_MAX, 0.0f, label);
       dl->AddText(font, lfs, ImVec2((k0.x + k1.x - size.x) * 0.5f, (k0.y + k1.y - size.y) * 0.5f), fg, label);
     }
   }
 
   const char* hints = "A type   X delete   Y space   LB/RB cursor   Back shift   Start done   B close";
-  float hfs = small;
+  float hfs = small_fs;
   ImVec2 hs = font->CalcTextSizeA(hfs, FLT_MAX, 0.0f, hints);
   if (hs.x > grid_w) {  // shrink to the panel's width
     hfs *= grid_w / hs.x;
