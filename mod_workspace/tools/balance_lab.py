@@ -87,6 +87,9 @@ def read_kit(changes: dict | None = None) -> dict:
         text = re.search(name + r"\[\] = \{(.*?)\};", core, re.S).group(1)
         kit[name] = [(float(a), float(b)) for a, b in re.findall(r"\{([\d.]+)f, ([\d.]+)f\}", text)]
     rows = re.search(r"kDrawTraits\[kSwordLooks\] = \{(.*?)\n\};", gear, re.S).group(1)
+    ult = (SRC / "sorin_ultimate_core.h").read_text(encoding="utf-8")
+    for name in ("cost", "power", "time", "burst"):  # his ultimate, as ult_cost and so on
+        kit["ult_" + name] = float(re.search(r"(?:int|float) " + name + r" = ([\d.]+)", ult).group(1))
     kit["traits"] = [tuple(int(x) for x in m) for m in re.findall(r"\{(\d+), (\d+), (\d+), (\d+)\}", rows)]
     borrowed = re.search(r"kBorrowedTraits = \{(\d+), (\d+), (\d+), (\d+)\}", gear)
     kit["borrowed"] = tuple(map(int, borrowed.groups())) if borrowed else kit["traits"][0]
@@ -138,7 +141,7 @@ def sorin_fight(kit: dict, trait: tuple, play: Play, seconds: float, mp_max: flo
     hits, spent = [], {}
     mp, t = mp_max, 0.0
     held, wait, idle = 0.0, 0.0, 0.0
-    awake = False
+    awake, bright = False, 0
     blade_age, far_wait, busy = -1.0, 0.0, 0.0
     next_hurt = play.hurt_every
     letting_go = None  # seconds after the glint this draw is let go
@@ -168,7 +171,7 @@ def sorin_fight(kit: dict, trait: tuple, play: Play, seconds: float, mp_max: flo
         if awake:
             mp -= kit["awake_mp_per_s"] * STEP
             if mp <= 0.0:
-                mp, awake = 0.0, False
+                mp, awake, bright = 0.0, False, 0
         elif pips:
             idle += STEP
             if idle >= kit["focus_hold"]:
@@ -176,7 +179,9 @@ def sorin_fight(kit: dict, trait: tuple, play: Play, seconds: float, mp_max: flo
         if t >= next_hurt:
             next_hurt += play.hurt_every
             down, busy = False, 0.4
-            if not awake:
+            if awake:
+                bright = max(bright - 1, 0)
+            else:
                 pips = max(pips - 1, 0)
         if blade_age >= 0.0:
             before = int(blade_age / kit["blade_rehit"])
@@ -208,13 +213,20 @@ def sorin_fight(kit: dict, trait: tuple, play: Play, seconds: float, mp_max: flo
                     if not awake:
                         pips, idle = min(pips + 1, int(kit["focus_max"])), 0.0
                         mp = min(mp + back, mp_max)
+                    else:
+                        bright = min(bright + 1, int(kit["focus_max"]))
+                        mp = min(mp + back * kit["awake_perfect_mp"], mp_max)
                 else:
                     hit(t, kit["draw_power"] * power * focus(), "draw")
                 # What a break between two draws looks like: he walks, dodges or waits for an opening.
                 busy = max(0.0, (need + kit["draw_recover"] + letting_go) * (1.0 / play.uptime - 1.0))
         if "awake" in moves and not awake and pips >= int(kit["focus_max"]) and mp >= 0.6 * mp_max:
             pips -= int(kit["focus_awaken"])
-            awake = True
+            awake, bright = True, 0
+        if awake and bright >= int(kit["ult_cost"]) and not down and near:  # the ultimate: all its hits at the burst
+            hit(t + kit["ult_burst"], kit["ult_power"] * focus(), "ultimate")
+            awake, bright, busy = False, 0, kit["ult_time"]
+            continue
         if rng.random() < play.skills:
             if near and "blades" in moves and blade_age < 0.0 and spend(kit["blade_mp"], "blades"):
                 blade_age = 0.0

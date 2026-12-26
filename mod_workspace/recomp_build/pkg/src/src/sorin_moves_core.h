@@ -34,7 +34,7 @@ struct Tuning {
   float wave_half = 32.0f, wave_perfect_half = 44.0f;  // half its height
 
   // Distant cut: a slash that opens on an enemy across the room.
-  float far_mp = 14.0f;
+  float far_mp = 10.5f;
   float far_power = 1.0f;
   float far_range = 760.0f;     // furthest target
   float far_near = 60.0f;       // closer than this it is no distant cut: aim past it
@@ -46,7 +46,7 @@ struct Tuning {
   float far_cooldown = 0.55f;
 
   // Dash cut: slide through enemies; the cut lands after he stops.
-  float dash_mp = 10.0f;
+  float dash_mp = 7.0f;
   float dash_power = 1.35f;
   float dash_speed = 1700.0f;
   float dash_time = 0.17f;      // no damage taken while dashing
@@ -56,7 +56,7 @@ struct Tuning {
   float dash_cooldown = 0.65f;
 
   // Orbiting blades: four blades circle him, then fly at a target.
-  float blade_mp = 22.0f;
+  float blade_mp = 16.0f;
   float blade_power = 0.15f;       // per touch while circling
   float blade_shot_power = 0.30f;  // per blade fired
   float blade_time = 4.0f;
@@ -73,14 +73,15 @@ struct Tuning {
 
   // Focus: perfect draws fill it, hits taken empty one pip; it powers the awakened form.
   int focus_max = 5;
-  int focus_awaken = 3;
+  int focus_awaken = 5;     // all of them
   float focus_power = 0.02f;       // skill power per pip
   float focus_perfect = 0.02f;     // on top of that, perfect draws only: the reward for keeping the meter full
   float focus_hold = 12.0f;        // a pip fades after this long without a perfect draw
 
   // Awakened form.
-  float awake_mp_per_s = 9.0f;
-  float awake_power = 1.05f;
+  float awake_mp_per_s = 6.0f;
+  float awake_power = 1.20f;       // about what the five pips it costs gave a perfect draw (1.10 x 1.10)
+  float awake_perfect_mp = 0.5f;   // a perfect draw gives this much of the sword's MP back while awakened
   float awake_charge = 0.85f;      // draw charge time multiplier
 };
 inline constexpr Tuning kTune{};
@@ -465,6 +466,35 @@ struct Pressed {
   void Step(float dt) { left = std::max(0.0f, left - dt); }
 };
 
+// B: with a side direction, or pressed in the air, the dash cut; alone on the ground the awakened form, and in it
+// his ultimate or the way out. The two are told apart by the stick, which can come a moment after the button, so
+// B alone waits kPlainWait for it. Up + B is kept free for a move of its own.
+inline constexpr float kPlainWait = 0.10f;
+struct SkillPress : Pressed {
+  enum class What { kWait, kDash, kUp, kPlain };
+  bool side = false, air = false;
+  bool twice = false;  // pressed again before the first press was over: a very fast double press
+  void Press(bool with_up, bool with_side, bool in_air) {
+    twice = Waits() && Alone() && !with_up && !with_side && !in_air;
+    Pressed::Press(with_up);
+    side = with_side;
+    air = in_air;
+  }
+  void See(bool up_now, bool side_now) {  // each step: a direction that comes late still counts
+    if (!Waits() || !Alone()) return;
+    side = side_now;
+    up = up_now && !side_now;
+  }
+  bool Alone() const { return !up && !side && !air; }
+  What Which() const {
+    if (side) return What::kDash;
+    if (up) return What::kUp;
+    if (air) return What::kDash;
+    return twice || kTune.input_buffer - left >= kPlainWait - 0.0005f ? What::kPlain : What::kWait;
+  }
+};
+static_assert(kPlainWait + 0.034f < kTune.input_buffer);  // the wait must end while the press still counts, at 30 FPS too
+
 // A hit on him (TakeDamage). The game can still turn it away inside that call: while he blinks after a
 // hit, or for a teammate's swing, which hurts nobody. Only a hit that took HP stops his draw and costs a
 // focus pip. hp < 0 = it could not be read: counted as a hit, as before.
@@ -480,23 +510,33 @@ inline bool HurtStopsDraw(bool hurt, float since_hit) { return hurt && since_hit
 
 struct Focus {
   int pips = 0;
+  int bright = 0;  // the diamonds of the awakened form: they pay for his ultimate (sorin_ultimate_core.h)
   float idle = 0.0f;
   bool awake = false;
 
   void OnPerfect() {
-    if (awake) return;  // the awakened form burns on what is left; the meter fills again afterwards
+    if (awake) {
+      bright = std::min(bright + 1, kTune.focus_max);
+      return;
+    }
     pips = std::min(pips + 1, kTune.focus_max);
     idle = 0.0f;
   }
   void OnHurt() {
-    if (!awake) pips = std::max(pips - 1, 0);
+    int& meter = awake ? bright : pips;
+    meter = std::max(meter - 1, 0);
   }
   bool CanAwaken() const { return !awake && pips >= kTune.focus_awaken; }
   bool Awaken() {
     if (!CanAwaken()) return false;
     pips -= kTune.focus_awaken;
+    bright = 0;
     awake = true;
     return true;
+  }
+  void End() {  // the form is over, however it ended
+    awake = false;
+    bright = 0;
   }
   void Step(float dt) {
     if (pips == 0 || awake) {
@@ -553,7 +593,7 @@ inline constexpr int kCounterCut = 138;
 inline constexpr int BodyOf(int pose) { return pose == kCounterCut ? kPerfectCrouch : pose; }
 inline constexpr int kTauntAnim = 124;       // he looks bored while his ghost dances
 inline constexpr int kGameTaunt = 25;        // the game's own taunt: it plays this while Up is held
-inline constexpr float kTauntWait = 0.35f;  // seconds of holding Up; Up + Y and Up + B are quicker
+inline constexpr float kTauntWait = 0.35f;  // seconds of holding Up; Up + Y is quicker
 inline constexpr Anim kAnims[] = {
     {104, 5, false, 105},    {105, 24, true, 0},      {107, 16, false, 0, 8},  {109, 21, false, 110, 8},
     {110, 33, false, 0},     {111, 10, true, 0},      {112, 13, false, 0, 8},  {113, 12, true, 0},

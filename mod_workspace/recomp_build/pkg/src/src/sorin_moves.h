@@ -5,7 +5,8 @@
 //           (released right on the glint = perfect draw: stronger, longer, +1 focus)
 //           Pressed while he runs, he runs on; a tap then swings as the button is let go.
 //   Y: distant cut      Up + Y: orbiting blades (again = fire them early)
-//   B: dash cut         Up + B: awakened form (needs 3 focus, drains MP; again = end it)
+//   B + side, or in the air: dash cut   B alone: awakened form (costs 5 focus, drains MP; twice quickly = end it)
+//   Awakened, perfect draws earn bright diamonds; with 5 of them B alone is his ultimate (sorin_ultimate_core.h)
 //   hold Up while standing: taunt, his ghost dances around him (drawing only)
 //
 // Only his own player's input is read, after the game's button remapping; every other character
@@ -65,6 +66,12 @@ struct LastHit {
 };
 LastHit LastLocalHitOn(uint32_t enemy);
 
+// The game's slap of a hit (SE_HIT_...) starts now, but the hit is his ultimate's, whose own sound has it already.
+bool HitSoundIsOurs();
+
+// The camera hook (sorin_crush.cpp): adds the shake of his own ultimate, in heights of the view.
+void UltimateShake(float* x, float* y);
+
 void OnNetPacket(uint32_t from_vip, const uint8_t* data, size_t len);
 void Draw(ImGuiIO& io);
 
@@ -72,6 +79,7 @@ void Draw(ImGuiIO& io);
 void TestActAs(bool on);
 void TestShowBoxes(bool on);  // outline his live damage boxes
 void TestSetFocus(int pips);
+void TestSetBright(int n);  // diamonds of the awakened form
 void TestSetLook(int look);  // the colours of sword look N, -1 = what he holds
 float TestCharge();  // seconds of game time the current quickdraw was held
 std::string DescribeForTest();
