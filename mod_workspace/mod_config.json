@@ -2,6 +2,7 @@
   "mod_name": "Castlevania: Harmony of Despair - Custom Expansion Mod",
   "mod_version": "3.2.14",
   "changelog": [
+    "FIX (v3.3.0): Sorin's Final Draw: when a partner starts a dual crush with him before its lines open, he gets his five bright diamonds back and stays in his awakened form, so he can use it again after the crush. Before, the diamonds and the form were lost.",
     "NEW (v3.3.0): Sorin has an ultimate, Final Draw. In his awakened form, perfect draws earn bright diamonds. With five of them, press B without a direction on the ground: he draws again and again, everything goes quiet, and all the cuts open at once. Nothing can hurt him while it lasts, and it ends the awakened form.",
     "CHANGE (v3.3.0): Sorin: the awakened form costs all five diamonds instead of three and makes him 20% stronger instead of 5%. It uses 6 MP a second instead of 9, and perfect draws give half their usual MP back in it (before: none). You now start it with B alone on the ground instead of Up + B. Press B twice quickly to leave it early.",
     "CHANGE (v3.3.0): Sorin's dash cut needs a direction on the ground: hold left or right and press B. In the air B alone still does it. Up + B is free for now.",

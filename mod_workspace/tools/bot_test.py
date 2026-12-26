@@ -4573,6 +4573,55 @@ def sorin_ultimate_check(logs: dict[str, str], args: argparse.Namespace) -> list
     return out
 
 
+def sorin_ult_crush_steps(i: int, role: str, args: argparse.Namespace) -> list[dict]:
+    """The host's Sorin starts his ultimate beside the Ch1 boss and the guest presses RT for a dual crush during it.
+    If the crush takes him out of it before the lines open, his five bright diamonds come back and he stays
+    awakened (ultimate::BreakOff); after the crush he can start it again."""
+    steps = into_room(role, args.bots)
+    if role == "host":
+        at = len(BOOT)
+        steps[at:at] = [{"do": "roster", "select": 12}, {"do": "wait", "ms": 1500}, {"do": "roster"}]
+        steps += [{"do": "wait", "ms": 2000}, {"do": "launch", "chapter": 1, "hard": False}]
+    steps += [{"do": "wait_for", "state": "in_stage", "timeout_ms": 180000},
+              {"do": "wait_for", "state": "player", "timeout_ms": 60000},
+              {"do": "wait", "ms": 4000}, {"do": "sync", "name": "start", "timeout_ms": 120000},
+              {"do": "god"}, {"do": "warp_boss", "chapter": 1}, {"do": "wait", "ms": 5000}, {"do": "mana_full"}]
+    game = lambda ms: {"do": "wait", "ms": ms, "game": True}
+    plain_b = {"do": "press", "button": "B", "ms": 80, "gap_ms": 80, "game": True}
+    if role == "host":
+        steps += [{"do": "sorin", "label": "on"}, {"do": "boss_hp_set", "frac": 1.0}, {"do": "enemy_hold"},
+                  {"do": "warp_enemy", "dx": -60, "dy": -8, **CH1_ROOM}, game(400),
+                  {"do": "sorin", "focus": 5}, game(100), plain_b, game(900),  # awakened
+                  {"do": "sorin", "label": "pre_crush"}, {"do": "sync", "name": "ult", "timeout_ms": 120000},
+                  {"do": "mana_full"}, {"do": "sorin", "bright": 5}, game(100), plain_b,
+                  {"do": "wait", "ms": 17000},  # the crush is over, also in slow copies
+                  {"do": "sorin", "label": "after_crush"}, {"do": "mana_full"}, game(300), plain_b, game(2600),
+                  {"do": "sorin", "label": "again"}]
+    else:
+        steps += [{"do": "sync", "name": "ult", "timeout_ms": 120000}, game(500),  # he is in the flurry by now
+                  {"do": "press", "button": "RT", "ms": 150, "gap_ms": 100}, {"do": "wait", "ms": 20000}]
+    return steps + [{"do": "sync", "name": "end", "timeout_ms": 300000}, {"do": "state"}]
+
+
+def sorin_ult_crush_check(logs: dict[str, str], args: argparse.Namespace) -> list[tuple[bool, str]]:
+    host, text = next(iter(logs.items()))
+    lines = dict(SORIN_LINE.findall(text))
+    part = text.split("sorin pre_crush:", 1)[-1].split("sorin after_crush:", 1)[0]
+    broken = re.search(r"sorin ultimate broken off at ([\d.]+) s back (\d)", part)
+    after, again = lines.get("after_crush", ""), lines.get("again", "")
+    out = [("sorin ultimate starts" in part, f"{host}: the ultimate started before the crush")]
+    if not broken:
+        # the game may not pull a player in his ultimate into a crush: then it simply runs to its end
+        out.append(("sorin ultimate over" in part, f"{host}: the crush did not take him out of it, and it ran to its end"))
+        return out
+    t, back = float(broken.group(1)), broken.group(2) == "1"
+    out.append((back == (t < 1.75), f"{host}: taken out at {t:.2f} s; diamonds back: {back} (only before the burst at 1.75 s)"))
+    if back:
+        out.append((" bright 5 " in after and " awake 1 " in after, f"{host}: after the crush still awakened with 5 bright diamonds ({after[:160]})"))
+        out.append((" ults 1 " in again, f"{host}: and the ultimate starts again ({again[:120]})"))
+    return out
+
+
 STATS_CRUSHES = [(f"crush_{who}{k}", who) for who in ("guest", "host") for k in range(3)]
 
 
@@ -6934,6 +6983,11 @@ SCENARIOS = {
                           "guest sees it",
         2, sorin_ultimate_steps, sorin_ultimate_check,
         mod_settings={"god_mode": False, "selected_tier": 0, "free_play_unlock_all": True}),
+    "sorin_ult_crush": Scenario(
+        "sorin_ult_crush", "the guest starts a dual crush while the host's Sorin is in his ultimate: before its burst the "
+                           "five bright diamonds come back and he stays awakened, and he can start it again",
+        2, sorin_ult_crush_steps, sorin_ult_crush_check,
+        mod_settings={"god_mode": True, "selected_tier": 0, "free_play_unlock_all": True}),
     "sorin_dive": Scenario(
         "sorin_dive", "the host's Sorin dive kicks the Ch1 boss: plain, while sheathing, letting go of a draw in the "
                       "kick, with a dash before or in it; checks bounces, that no pose hides the kick and what the guest sees",

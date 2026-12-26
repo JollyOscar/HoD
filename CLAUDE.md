@@ -232,7 +232,7 @@ PowerShell session. First full build (extract, codegen, compile; 10-30 min, ~10 
 - `sorin_ultimate_core.h` + `sorin_ultimate_fx.h` (engine side in `sorin_moves.cpp`: `StartUltimate` / `StepUltimate`) — his ultimate, Final Draw. Awakened, perfect draws fill `Focus::bright`
   instead of the pips; five of them and B alone on the ground = 14 cuts, a silence, then all lines open (7 hits, 2 s, `kBeats`), and the form ends at the burst. During it he can't be hurt, his MP
   drain rests and the game reads an empty pad (the scripted-input byte, player +2364, set only around `sub_824495E8`). Display packet `Fx::kUltimate` (host-synced: no); a friend's is drawn with about half the lines,
-  weaker, without the dimming, flash and shake. No art of its own: animations 131, 109, 107, 108, 130, 132. Sounds `tools/gen_sorin_ultimate.py` (times copied from the core header); the game's own
+  weaker, without the dimming, flash and shake. Taken out of it before the burst (a partner's dual crush, a cutscene: `scripted`), `BreakOff` gives the diamonds back and keeps the form; bot scenario `sorin_ult_crush`. No art of its own: animations 131, 109, 107, 108, 130, 132. Sounds `tools/gen_sorin_ultimate.py` (times copied from the core header); the game's own
   hit sound (`SE_HIT_...`, a slap) is left out of its hits (`HitSoundIsOurs`). The little air in the ultimate's sound is the game's own
   blade swings, mixed in at startup from the player's sound banks (`sorin_ultimate_sound_core.h`, offline test `tools/tests/sorin_ultimate_sound_core_test.cpp`): never commit them.
   Offline test `tools/tests/sorin_ultimate_core_test.cpp`; bot scenario `sorin_ultimate` (2 bots).
