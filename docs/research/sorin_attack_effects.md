@@ -1,6 +1,6 @@
 # How Sorin's attack effects are drawn, and why they look like this
 
-2026-12-26, for v3.2.15. Web research for style only; the art is original. The timing and size facts are read from the code.
+2026-12-26, for v3.3.0. Web research for style only; the art is original. The timing and size facts are read from the code.
 
 ## What anime and pixel sword effects have in common
 

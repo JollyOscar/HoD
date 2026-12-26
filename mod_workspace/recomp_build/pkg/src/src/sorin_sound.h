@@ -20,5 +20,8 @@ bool Play(uint32_t clip, uint32_t player, float x, float y, float delay = 0.0f);
 void Slash(uint32_t player, uint32_t weapon, uint32_t look, float x, float y);
 void Perfect(uint32_t player);
 bool Awaken(uint32_t player, float x, float y);
+// These two start a dual crush with a Sorin in it: for a moment neither shouts the name of an attack.
+void OnCrush(uint32_t player, uint32_t partner);
+void CrushShout(uint32_t player);  // its last cut; nothing for anyone but a Sorin
 
 }  // namespace harmony::sorin_sound
