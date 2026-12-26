@@ -107,6 +107,30 @@ int main() {
     std::printf("%-16s at most %d strips\n", l.name, most);
   }
 
+  // What lies on the ground passes behind the legs, not across them. No look may cover a leg pixel all the time (a ring that
+  // stands still), and those with nothing else near the feet never. Blood runes: the front of its lower belt hangs there.
+  for (const Look& l : kLooks) {
+    auto work = std::make_unique<art::Work>();
+    const bool never = l.id == Id::kMoon || l.id == Id::kSkulls || l.id == Id::kStorm || l.id == Id::kClock;
+    std::set<int> always;
+    for (int f = 0; f < 80; ++f) {
+      Render(l, DefaultColours(l), f * 0.05, *shape, work.get(), a.get());
+      std::set<int> covered;
+      bool near_feet = false;
+      for (int y = kFeet - 9; y < kFeet - 1; ++y) {
+        for (int x = kCX - 6; x < kCX + 6; ++x) {
+          if (!shape->Body(x, y) || a->px[static_cast<size_t>((y * kW + x) * 4 + 3)] <= 0.0f) continue;
+          covered.insert(y * kW + x);
+          near_feet = near_feet || y >= kFeet - 5 || l.id == Id::kClock;
+        }
+      }
+      if (never) CHECK_FOR(!near_feet, l.name);
+      if (f == 0) always = covered;
+      else std::erase_if(always, [&](int k) { return !covered.count(k); });
+    }
+    CHECK_FOR(always.empty() || l.id == Id::kRunes, l.name);
+  }
+
   // The outline is only outside the body
   Render(*FindLook(static_cast<int>(Id::kOutline)), DefaultColours(*FindLook(static_cast<int>(Id::kOutline))), 0.5, *shape,
          std::make_unique<art::Work>().get(), a.get());
@@ -115,6 +139,22 @@ int main() {
       if (shape->Body(x, y)) CHECK(a->px[static_cast<size_t>((y * kW + x) * 4 + 3)] == 0.0f);
     }
   }
+
+  // The picture on the screen: the newest one not ahead of it, also when the count starts again from 0
+  struct Seen {
+    uint32_t swap = 0;
+  };
+  std::array<Seen, kHistory> seen{};
+  CHECK(AtSwap(seen, 5) == nullptr);
+  for (uint32_t swap = 1; swap <= 12; ++swap) seen[swap % kHistory].swap = swap;
+  CHECK(AtSwap(seen, 12)->swap == 12 && AtSwap(seen, 11)->swap == 11 && AtSwap(seen, 40)->swap == 12);
+  CHECK(AtSwap(seen, 4) == nullptr);
+  seen[0].swap = 0xFFFFFFFFu;
+  CHECK(AtSwap(seen, 0)->swap == 0xFFFFFFFFu);
+  // An aura goes with the picture its player is in, however long that one stays, and ends soon after the player's last
+  CHECK(StillThere(100, 100) && StillThere(100, 101) && StillThere(100, 103) && !StillThere(100, 104) && !StillThere(100, 5000));
+  CHECK(StillThere(0xFFFFFFFFu, 1) && !StillThere(101, 100));
+  CHECK(Solidity(0xFFFFFFFFu) == 1.0f && Solidity(0xFF000000u) == 0.0f && Solidity(0xFF808080u) > 0.5f && Solidity(0xFF808080u) < 0.51f);
 
   // An empty shape (nothing read) must not crash
   auto none = std::make_unique<Shape>();

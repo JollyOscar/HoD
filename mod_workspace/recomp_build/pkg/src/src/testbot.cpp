@@ -12,30 +12,37 @@
 #include <fstream>
 #include <mutex>
 #include <optional>
+#include <sstream>
 #include <string>
 #include <thread>
 #include <vector>
 
 #include <toml++/toml.hpp>
 
+#include <rex/cvar.h>
 #include <rex/hook.h>
 #include <rex/logging.h>
 #include <rex/memory/utils.h>
 #include <rex/system/kernel_state.h>
 
 #include "mod_extras.h"
+#include "achievements.h"
+#include "book_loadouts.h"
 #include "menu_modes.h"
+#include "menu_pages.h"
 #include "mod_tiers.h"
 #include "enemy_speed.h"
+#include "fps_probe.h"
 #include "boss_hud.h"
 #include "card_aura.h"
+#include "card_rewards.h"
 #include "party_scale.h"
 #include "damage_meter.h"
 #include "balance_probe.h"
-#include "custom_skills.h"
 #include "run_stats.h"
 #include "map_ping.h"
 #include "teammates.h"
+#include "voice_language.h"
 #include "sorin_crush.h"
 #include "sorin_moves.h"
 #include "jukebox.h"
@@ -44,6 +51,7 @@
 #include "netplay/online.h"
 #include "netplay/sessions.h"
 #include "stage_flow.h"
+#include "skill_levels.h"
 #include "tier_records.h"
 
 #define TEST_LOG(...) REXLOG_INFO("[test] {}", fmt::format(__VA_ARGS__))
@@ -214,6 +222,8 @@ std::optional<bool> StateReached(const std::string& state, int64_t n) {
   if (state == "in_stage") return sf::IsInStage();
   if (state == "sell_menu") return harmony::extras::TestSellMenuOpen();
   if (state == "results") return sf::IsOnResultsScreen();
+  if (state == "book") return harmony::book_loadouts::BookOpen();
+  if (state == "mod_page") return harmony::menu_pages::IsOpen();
   if (state == "online") return harmony::netplay::online::Connected();
   if (state == "hosting") return harmony::netplay::sessions::IsHosting();
   if (state == "peers") return ReachablePeers() >= static_cast<size_t>(std::max<int64_t>(n, 1));
@@ -640,6 +650,43 @@ bool RunStep(size_t index, const Step& step) {
     }
     return true;
   }
+  if (act == "fps") {
+    // Frame rate limit, as F6 > Graphics sets it (applies at once): rate = 30/60/90/120/144/..., 0 = unlocked.
+    const int rate = static_cast<int>(ArgNum(a, "rate", 60));
+    rex::cvar::SetFlagByName("vsync", rate > 0 ? "true" : "false");
+    if (rate > 0) rex::cvar::SetFlagByName("vsync_rate", std::to_string(rate));
+    TEST_LOG("fps limit {}", rate > 0 ? std::to_string(rate) : std::string("unlocked"));
+    return SleepMs(static_cast<int64_t>(ArgNum(a, "settle_ms", 1500)));
+  }
+  if (act == "fps_probe") {
+    // op = start: compares every object before and after its update for `seconds` (fps_probe.h), name = the
+    // enemy codename that gets enemy_bytes; waits until it ends unless wait = false. op = stop ends it early.
+    const std::string label = Arg<std::string>(a, "label", "probe");
+    if (Arg<std::string>(a, "op", "start") == "stop") {
+      TEST_LOG("fps_probe stop: {}", harmony::fps_probe::Stop());
+      return true;
+    }
+    const double seconds = ArgNum(a, "seconds", 8.0);
+    harmony::fps_probe::Options opt;
+    opt.name = Arg<std::string>(a, "name", "");
+    opt.bytes = static_cast<uint32_t>(ArgNum(a, "bytes", opt.bytes));
+    opt.enemy_bytes = static_cast<uint32_t>(ArgNum(a, "enemy_bytes", opt.enemy_bytes));
+    opt.fields = Arg<bool>(a, "fields", true);
+    opt.motion = Arg<bool>(a, "motion", false);
+    opt.hurt_ms = static_cast<uint32_t>(ArgNum(a, "hurt_ms", 0));
+    for (auto [key, out] : {std::pair{"watch", &opt.watch}, std::pair{"watch_shot", &opt.watch_shot}}) {
+      std::stringstream list(Arg<std::string>(a, key, ""));
+      for (std::string off; std::getline(list, off, ',');) out->push_back(static_cast<uint32_t>(std::stoul(off, nullptr, 0)));
+    }
+    harmony::fps_probe::Start(label, seconds, opt);
+    if (!Arg<bool>(a, "wait", true)) return true;
+    const int64_t start = WallMs();
+    while (harmony::fps_probe::Running() && WallMs() - start < static_cast<int64_t>(seconds * 1000.0) + 5000) {
+      if (!SleepMs(100)) return false;
+    }
+    if (harmony::fps_probe::Running()) TEST_LOG("fps_probe stop: {}", harmony::fps_probe::Stop());  // the loop never ran
+    return true;
+  }
   if (act == "dump_enemies") {
     harmony::world::DebugDumpEnemies(Arg<std::string>(a, "name", ""),
                                       static_cast<uint32_t>(ArgNum(a, "len", 0x800)),
@@ -684,6 +731,35 @@ bool RunStep(size_t index, const Step& step) {
       if (!SleepMs(300)) return false;
     }
     TEST_LOG("aura {}: {}", Arg<std::string>(a, "label", ""), harmony::card_aura::DescribeForTest());
+    return true;
+  }
+  if (act == "voice") {
+    // choice = -1 the game's language, 0 English, 1 Japanese: as F6 > HUD does it.
+    harmony::voice_language::SetChoice(static_cast<harmony::voice_language::Voice>(ArgNum(a, "choice", -1)));
+    TEST_LOG("voice choice {}", static_cast<int>(harmony::voice_language::Choice()));
+    return true;
+  }
+  if (act == "achievements") {
+    // unlock = the key of one to hand out (its pop-up shows), popup = the sample pop-up. Logs what this bot has.
+    if (const std::string key = Arg<std::string>(a, "unlock", ""); !key.empty()) harmony::achievements::TestUnlock(key);
+    if (Arg<bool>(a, "popup", false)) harmony::achievements::ShowTestPopup();
+    TEST_LOG("achievements {}: {}", Arg<std::string>(a, "label", ""), harmony::achievements::TestDescribe());
+    return true;
+  }
+  if (act == "blue_cards") {
+    // Blue card rewards as if n of them were owned (-1 = the real number); show = the message for that step.
+    const int n = static_cast<int>(ArgNum(a, "n", -1));
+    harmony::card_rewards::TestSetBlue(n);
+    if (Arg<bool>(a, "show", false)) harmony::card_rewards::TestShow(n);
+    TEST_LOG("blue_cards {}", n);
+    return SleepMs(300);
+  }
+  if (act == "menu_page") {
+    // The mod's pages over the main menu: tab = 0 Auras, 1 Color Palettes; close = true. The bot's pad doesn't reach them.
+    if (a.contains("tab")) harmony::menu_pages::TestTab(static_cast<int>(ArgNum(a, "tab", 0)));
+    if (Arg<bool>(a, "close", false)) harmony::menu_pages::Close();
+    if (!SleepMs(500)) return false;
+    TEST_LOG("menu_page {}: {}", Arg<std::string>(a, "label", ""), harmony::menu_pages::IsOpen() ? "open" : "closed");
     return true;
   }
   if (act == "party_scale") {
@@ -859,6 +935,19 @@ bool RunStep(size_t index, const Step& step) {
     const bool ok = harmony::balance_probe::TestEquipNow(slot, static_cast<uint32_t>(ArgNum(a, "gid", 0)));
     return SleepMs(static_cast<int>(ArgNum(a, "ms", 700))) && ok;
   }
+  if (act == "open_book") {
+    harmony::balance_probe::TestOpenBook();
+    return true;
+  }
+  if (act == "pick_loadout") {
+    // The open list at a grimoire: the row n (from 0), as if A was pressed on it. The bot's pad doesn't reach the mod's pages.
+    harmony::book_loadouts::TestPick(static_cast<int>(ArgNum(a, "n", 0)));
+    return true;
+  }
+  if (act == "gear_now") {
+    harmony::balance_probe::TestGearNow(Arg<std::string>(a, "label", ""));
+    return SleepMs(500);
+  }
   if (act == "mana_full") {
     harmony::mod_tiers::SetInfiniteMana(true);  // this bot's own settings, for a moment
     const bool ok = SleepGameMs(200);
@@ -883,10 +972,6 @@ bool RunStep(size_t index, const Step& step) {
     harmony::balance_probe::TestArena(Arg<bool>(a, "on", true));
     return true;
   }
-  if (act == "wear_skill") {
-    harmony::custom_skills::TestWear(static_cast<uint32_t>(ArgNum(a, "gid", 0)));
-    return true;
-  }
   if (act == "gear_stats") {
     return harmony::balance_probe::TestGearStats(static_cast<int>(ArgNum(a, "char", 0)), static_cast<int>(ArgNum(a, "slot", 0)),
                                                  static_cast<uint32_t>(ArgNum(a, "gid", 0)));
@@ -896,6 +981,36 @@ bool RunStep(size_t index, const Step& step) {
     const bool ok = harmony::balance_probe::TestClearChapter(ch, Arg<bool>(a, "hard", false));
     TEST_LOG("clear_chapter {} ok={}", ch, ok);
     return ok;
+  }
+  if (act == "skill_level") {
+    const uint32_t c = static_cast<uint32_t>(ArgNum(a, "char", 0)), cat = static_cast<uint32_t>(ArgNum(a, "category", 5));
+    const uint32_t id = static_cast<uint32_t>(ArgNum(a, "id", 0)), less = static_cast<uint32_t>(ArgNum(a, "less", 0));
+    const int level = static_cast<int>(ArgNum(a, "level", 9));
+    const bool ok = harmony::skill_levels::TestSetLevel(c, cat, id, level, less);
+    TEST_LOG("skill_level char {} category {} id {} level {} less {} ok={}", c, cat, id, level, less, ok);
+    return ok;
+  }
+  if (act == "chest_gives") {
+    const auto gid = static_cast<uint32_t>(ArgNum(a, "gid", 0));
+    harmony::mod_tiers::TestChestGives(gid);
+    TEST_LOG("chest_gives gid {}", gid);
+    return true;
+  }
+  if (act == "owned") {
+    const auto gid = static_cast<uint32_t>(ArgNum(a, "gid", 0));
+    TEST_LOG("owned gid {}: {}", gid, harmony::extras::TestOwnedCount(gid));
+    return true;
+  }
+  if (act == "equipped") {
+    const int c = static_cast<int>(ArgNum(a, "char", 1)), slot = static_cast<int>(ArgNum(a, "slot", 0));
+    TEST_LOG("equipped char {} slot {}: {}", c, slot, harmony::balance_probe::TestEquipped(c, slot));
+    return true;
+  }
+  if (act == "unlock_levels") {
+    const int tier = static_cast<int>(ArgNum(a, "tier", -1));
+    harmony::skill_levels::TestUnlock(tier);
+    TEST_LOG("unlock_levels {}", tier);
+    return true;
   }
   if (act == "set_mastery") {
     const int c = static_cast<int>(ArgNum(a, "char", 0)), level = static_cast<int>(ArgNum(a, "level", 1));
@@ -1094,6 +1209,11 @@ bool ForceRelay() {
   return on;
 }
 
+bool DropSkipAcks() {
+  static const bool on = Active() && Env("HRMOD_TEST_DROP_SKIP_ACKS") == "1";
+  return on;
+}
+
 void Start() {
   if (!Active()) return;
   auto& d = D();
@@ -1146,7 +1266,6 @@ void Shutdown() {
 
 extern "C" REX_FUNC(__imp__sub_82765818);
 extern "C" REX_FUNC(__imp__sub_82765810);
-extern "C" REX_FUNC(__imp__sub_82460F40);
 
 namespace {
 constexpr uint32_t kErrorSuccess = 0;
@@ -1210,33 +1329,4 @@ REX_HOOK_RAW(sub_82765810) {
   p[6] = 0xFF;
   p[7] = 0xFF;
   ctx.r3.u64 = kErrorSuccess;
-}
-
-// sub_82460F40(game_player, event) -> the player's handler for event 260 (a chest hands this
-// player its roll: +20 global item id, +24 flag) and 261. Dev-only: logs each chest item and the
-// owned count before / after, so bot tests count the drops that really reach the inventory.
-REX_HOOK_RAW(sub_82460F40) {
-  auto* mem = harmony::testbot::Active() ? REX_KERNEL_MEMORY() : nullptr;
-  const uint32_t player = ctx.r3.u32;
-  const uint32_t ev = ctx.r4.u32;
-  uint32_t id = 0, gid = 0;
-  uint8_t flag = 0;
-  if (mem && ev) {
-    if (const auto* p = mem->TranslateVirtual<const uint8_t*>(ev)) {
-      id = rex::memory::load_and_swap<uint32_t>(p + 4) & 0x7FFFFFFFu;
-      gid = rex::memory::load_and_swap<uint32_t>(p + 20);
-      flag = p[24];
-    }
-  }
-  if (id != 260u) {
-    __imp__sub_82460F40(ctx, base);
-    return;
-  }
-  const int before = harmony::extras::TestOwnedCount(gid);
-  __imp__sub_82460F40(ctx, base);
-  const int after = harmony::extras::TestOwnedCount(gid);
-  const bool local = player == harmony::extras::TestLocalPlayer();
-  REXLOG_INFO("[test] chest item gid {} flag {} owned {} -> {} player {:#010x} {} ({})", gid, flag,
-              before, after, player, local ? "local" : "teammate",
-              harmony::extras::TestDescribeItem(gid));
 }

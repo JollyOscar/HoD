@@ -24,6 +24,7 @@ set(HARMONYRECOMP_SOURCES
     src/crash_log.cpp
     src/dlc.cpp
     src/framerate_fixes.cpp
+    src/fps_probe.cpp
     src/game_fixes.cpp
     src/jukebox.cpp
     src/mod_tiers.cpp
@@ -34,6 +35,7 @@ set(HARMONYRECOMP_SOURCES
     src/boss_hud.cpp
     src/level_up.cpp
     src/game_dialog_nav.cpp
+    src/osk.cpp
     src/damage_meter.cpp
     src/balance_probe.cpp
     src/endless.cpp
@@ -41,26 +43,34 @@ set(HARMONYRECOMP_SOURCES
     src/crush_scale.cpp
     src/map_ping.cpp
     src/teammates.cpp
+    src/voice_language.cpp
     src/asset_patch.cpp
     src/card_icons.cpp
     src/cards.cpp
+    src/card_rewards.cpp
+    src/achievements.cpp
     src/card_aura.cpp
+    src/menu_pages.cpp
+    src/book_loadouts.cpp
     src/card_sound.cpp
     src/pity.cpp
     src/enemy_speed.cpp
     src/randomizer.cpp
     src/custom_gear_gfx.cpp
     src/custom_gear_moves.cpp
-    src/custom_skills.cpp
+    src/skill_levels.cpp
     src/sorin_slot.cpp
     src/mastery_growth.cpp
     src/miser_ring.cpp
+    src/tough_ring.cpp
+    src/fly_xp.cpp
     src/yamato_wave.cpp
     src/weapon_special.cpp
     src/weapon_sound.cpp
     src/game_voice.cpp
     src/sorin_sound.cpp
     src/special_items.cpp
+    src/dead_loot.cpp
     src/sorin_gear.cpp
     src/mod_extras.cpp
     src/run_stats.cpp
@@ -70,6 +80,7 @@ set(HARMONYRECOMP_SOURCES
     src/sorin_moves.cpp
     src/sorin_skills.cpp
     src/sorin_crush.cpp
+    src/sorin_movelist.cpp
     third_party/stb_vorbis.c
     src/netplay/gamesock.cpp
     src/netplay/hooks.cpp

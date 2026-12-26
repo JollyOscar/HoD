@@ -67,6 +67,14 @@ int main() {
     CHECK(t.reach_pct >= 100 && t.reach_pct <= 135);
     CHECK(t.perfect_mp >= 0 && t.perfect_mp <= 10);
   }
+  // His Y hand: a sword comes off, an empty or bare hand and every other slot stay as they are.
+  uint32_t gear[15] = {51 + 168, 51 + 165, 7, 551 + 163};
+  const auto get = [&](uint32_t slot) { return gear[slot]; };
+  const auto set = [&](uint32_t slot, uint32_t gid) { gear[slot] = gid; };
+  CHECK(EmptyYHand(get, set) && gear[0] == 51 + 168 && gear[1] == 0 && gear[2] == 7 && gear[3] == 551 + 163);
+  CHECK(!EmptyYHand(get, set));
+  gear[1] = 172;  // bare hands
+  CHECK(!EmptyYHand(get, set) && gear[1] == 172);
   std::printf(failures ? "%d FAILED\n" : "sorin_gear_core_test: all passed\n", failures);
   return failures != 0;
 }

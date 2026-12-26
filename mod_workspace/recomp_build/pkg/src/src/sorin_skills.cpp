@@ -13,6 +13,7 @@
 
 #include "sorin_skills.h"
 
+#include <algorithm>
 #include <array>
 #include <atomic>
 #include <cstdint>
@@ -22,6 +23,8 @@
 #include <rex/memory/utils.h>
 #include <rex/system/kernel_state.h>
 
+#include "skill_levels.h"
+#include "sorin_counter.h"
 #include "sorin_moves_core.h"
 #include "testbot.h"
 
@@ -29,6 +32,8 @@ extern "C" REX_FUNC(__imp__sub_823CA6D8);
 extern "C" REX_FUNC(__imp__sub_823CA298);
 extern "C" REX_FUNC(__imp__sub_823C90C0);
 extern "C" REX_FUNC(__imp__sub_823E60C8);
+extern "C" REX_FUNC(__imp__sub_823E5950);
+extern "C" REX_FUNC(__imp__sub_823E6340);
 extern "C" REX_FUNC(__imp__sub_823ED0A0);
 extern "C" REX_FUNC(__imp__sub_823F36F8);
 extern "C" REX_FUNC(__imp__sub_823F3E70);
@@ -64,7 +69,9 @@ class ShownSlots {
     }
     outer_ = !t_shown;
     t_shown = true;
-    for (uint32_t i = 0; i < kSlots; ++i) REX_STORE_U32(SlotAt(kFirstSlot + i), GidOf(kSlotSkill[i]));
+    for (uint32_t i = 0; i < kSlots; ++i) {
+      REX_STORE_U32(SlotAt(kFirstSlot + i), GidOf(SkillInSlot(kFirstSlot + i, harmony::sorin_counter::On())));
+    }
   }
   ~ShownSlots() {
     if (!on_ || !outer_) return;
@@ -89,6 +96,7 @@ uint32_t MpOf(Skill s) {
     case kDash: return static_cast<uint32_t>(kTune.dash_mp);
     case kDistant: return static_cast<uint32_t>(kTune.far_mp);
     case kBlades: return static_cast<uint32_t>(kTune.blade_mp);
+    case kCounter: return static_cast<uint32_t>(harmony::sorin::counter::kTune.stance_mp);
     default: return 0u;  // the awakened form costs focus
   }
 }
@@ -99,7 +107,8 @@ int Level(Skill s) {
   if (s <= kNone || s >= kSkills || !REX_KERNEL_MEMORY()) return 1;
   uint32_t thresholds[8];
   for (uint32_t i = 0; i < 8u; ++i) thresholds[i] = Load(kThresholds + i * 4u);
-  return LevelOf(Load(XpAt(s)), thresholds);
+  const int level = LevelOf(Load(XpAt(s)), thresholds);
+  return level < skill_levels::kGameMax ? level : skill_levels::Level(kSorin, IdOf(s));
 }
 
 void CountHit(Skill s) {
@@ -128,10 +137,19 @@ void AddXp(PPCContext& ctx, uint8_t* base, uint32_t handle) {
 
 using namespace harmony::sorin_skills;
 
-// The pages: the names of all slots (two of them), the skill page's names, its details and its drawing.
+// The pages: the equipment page's names, details and drawing, the shop's list of what he wears, and the skill page's
+// names, details and drawing.
 REX_HOOK_RAW(sub_823E60C8) {
   const ShownSlots shown(base);
   __imp__sub_823E60C8(ctx, base);
+}
+REX_HOOK_RAW(sub_823E6340) {
+  const ShownSlots shown(base);
+  __imp__sub_823E6340(ctx, base);
+}
+REX_HOOK_RAW(sub_823E5950) {
+  const ShownSlots shown(base);
+  __imp__sub_823E5950(ctx, base);
 }
 REX_HOOK_RAW(sub_823ED0A0) {
   const ShownSlots shown(base);
@@ -150,14 +168,14 @@ REX_HOOK_RAW(sub_823F36F8) {
   __imp__sub_823F36F8(ctx, base);
 }
 
-// sub_823CA6D8(r3 character, r4 item category, r5 id) -> level 1..9, 0 = not owned
+// sub_823CA6D8(r3 character, r4 item category, r5 id) -> level 1..9, 0 = not owned. More than 9 is for skill_levels.cpp to say.
 REX_HOOK_RAW(sub_823CA6D8) {
   const Skill s = ctx.r3.u32 == kSorin ? SkillOfId(ctx.r4.u32, ctx.r5.u32) : kNone;
   if (s == kNone) {
     __imp__sub_823CA6D8(ctx, base);
     return;
   }
-  ctx.r3.u64 = static_cast<uint32_t>(Level(s));
+  ctx.r3.u64 = static_cast<uint32_t>(std::min(Level(s), harmony::skill_levels::kGameMax));
 }
 
 // sub_823CA298(r3 item category, r4 id) -> MP it costs, 0 = none

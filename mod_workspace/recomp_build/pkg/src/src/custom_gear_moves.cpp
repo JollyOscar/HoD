@@ -1,4 +1,4 @@
-// Custom +1/+2 weapons (ids 145..164) attack exactly like the vanilla weapon they are made from.
+// Custom +1/+2 weapons (ids 145..164, 241..248) attack exactly like the vanilla weapon they are made from.
 //
 // The game does not keep a weapon's special attack in its record: the character modules and the shot
 // code compare the weapon's id. Nebula (72) homes, RPG (68) fires a rocket, Mjollnjr, Gungner,
@@ -25,7 +25,7 @@
 
 #include "crush_scale.h"
 #include "custom_gear_core.h"
-#include "custom_skills.h"
+#include "skill_levels.h"
 #include "testbot.h"
 
 extern "C" REX_FUNC(__imp__sub_8246C4B0);
@@ -77,8 +77,8 @@ REX_HOOK_RAW(sub_824519C8) {
 }
 
 // sub_82533878(r3 category, r4 id, r5 owner handle, r6) -> f1 power of a shot or skill. Also the hook
-// for the power of dual crushes (category 9, crush_scale.cpp) and of +1 / +2 subweapons and spells
-// (custom_skills.cpp): a function can only be hooked once.
+// for the power of dual crushes (category 9, crush_scale.cpp) and of skills past level 9 (skill_levels.cpp): a function
+// can only be hooked once.
 REX_HOOK_RAW(sub_82533878) {
   const uint32_t category = ctx.r3.u32, owner_handle = ctx.r5.u32;
   if (category == kShotFromWeapon) {
@@ -89,8 +89,7 @@ REX_HOOK_RAW(sub_82533878) {
     ctx = saved;
     ctx.r4.u64 = Held(base, player, ctx.r4.u32, true);
   }
-  harmony::custom_skills::BeforeSkillPower(ctx, base);
+  harmony::skill_levels::BeforePower(ctx, base);
   __imp__sub_82533878(ctx, base);
-  harmony::custom_skills::AfterSkillPower();
   harmony::crush_scale::OnSkillPower(ctx, base, category, owner_handle);
 }

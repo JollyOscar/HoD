@@ -28,6 +28,7 @@
 #include <rex/ui/imgui_dialog.h>
 #include <rex/ui/windowed_app_context.h>
 
+#include "achievements.h"
 #include "damage_meter.h"
 #include "mod_extras.h"
 #include "mod_tiers.h"
@@ -535,6 +536,8 @@ ResultsCardDialog* g_card = nullptr;
 
 // ---- Public API -----------------------------------------------------------------------
 
+const char* CharacterName(int id) { return CharName(id); }
+
 void Init(const std::filesystem::path& user_data_root) {
   std::lock_guard lock(S().mutex);
   S().tsv_path = user_data_root / "hrmod" / "run_stats.tsv";
@@ -563,6 +566,7 @@ void Shutdown() {
 void OnStageStarted(int chapter, bool is_hard, bool is_solo, bool is_survival) {
   const int hard_level = harmony::mod_tiers::ActiveHardTierLevel();  // 0 Hard, 1 Hard+, 2 Legend
   const int cid = ReadLocalCharId();
+  harmony::achievements::OnStageStarted();
   std::lock_guard lock(S().mutex);
   auto& s = S();
   FinalizeLocked(s);  // the previous stage's line, if its teammates never answered
@@ -596,6 +600,7 @@ void OnStageStarted(int chapter, bool is_hard, bool is_solo, bool is_survival) {
 void OnStageEnded(int result) {
   RunStatsPacket pkt{};
   bool send = false;
+  harmony::achievements::StageEnd end;
   {
     std::lock_guard lock(S().mutex);
     auto& s = S();
@@ -643,9 +648,11 @@ void OnStageEnded(int result) {
       s.next_resend = now + std::chrono::milliseconds(1500);
       send = true;
     }
+    end = {r.survival ? 0 : r.chapter, r.tier_mode, me.char_id, me.deaths, me.heals, r.clear_ms, result == 1, result == 3};
     if (FinalCount(r) >= r.expected) FinalizeLocked(s);
   }
   if (send) SendPacket(pkt);
+  harmony::achievements::OnStageEnded(end);
 }
 
 void OnBossDown() {

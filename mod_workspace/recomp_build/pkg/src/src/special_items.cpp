@@ -29,6 +29,7 @@
 #include <rex/memory/utils.h>
 #include <rex/system/kernel_state.h>
 
+#include "dead_loot.h"
 #include "mod_extras.h"
 #include "sorin_skills_core.h"
 
@@ -198,6 +199,7 @@ void Name(const std::string& name, const ImVec4& colour, bool special) {
 
 // sub_823C8D50(r3 global item id) -> text id of the item's name
 REX_HOOK_RAW(sub_823C8D50) {
+  harmony::dead_loot::OnPastDeadCheck();
   const uint32_t gid = ctx.r3.u32;
   if (const auto skill = harmony::sorin_skills::SkillOfGid(gid); skill != harmony::sorin_skills::kNone) {
     ctx.r3.u64 = harmony::sorin_skills::TextId(skill, true);

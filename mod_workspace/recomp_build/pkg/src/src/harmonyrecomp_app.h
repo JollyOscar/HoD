@@ -47,6 +47,7 @@
 #include "graphics_menu.h"
 #include "jukebox.h"
 #include "map_ping.h"
+#include "osk.h"
 #include "sorin_crush.h"
 #include "mod_extras.h"
 #include "run_stats.h"
@@ -60,6 +61,8 @@
 #include "notice.h"
 #include "ui_layout.h"
 #include "level_up.h"
+#include "achievements.h"
+#include "menu_pages.h"
 #include "card_sound.h"
 #include "weapon_sound.h"
 #include "update_check.h"
@@ -117,6 +120,7 @@ class HarmonyrecompApp : public rex::ReXApp {
     harmony::run_stats::Init(paths.user_data_root);
     harmony::ui_layout::Init(paths.user_data_root);
     harmony::level_up::Init(paths.user_data_root, paths.game_data_root);
+    harmony::achievements::Init(paths.user_data_root, paths.game_data_root);
     harmony::card_sound::Init(paths.user_data_root, paths.game_data_root);
     harmony::weapon_sound::Init(paths.user_data_root, paths.game_data_root);
     harmony::sorin_moves::Init(paths.user_data_root, paths.game_data_root);
@@ -167,6 +171,7 @@ class HarmonyrecompApp : public rex::ReXApp {
     if (auto* gpu = static_cast<rex::graphics::GraphicsSystem*>(runtime() ? runtime()->graphics_system() : nullptr)) {
       harmony::sorin_crush::InitUi(immediate_drawer(), gpu->presenter());
     }
+    harmony::achievements::InitUi(immediate_drawer());
     harmony::InstallGameFixes(runtime());
     harmony::InstallControllerRemap(runtime());
     harmony::mod_tiers::LogStatus();
@@ -174,7 +179,7 @@ class HarmonyrecompApp : public rex::ReXApp {
     harmony::rando::LogStatus();
     // Other players must run the same game + expansion mod version; DLC differences
     // are only pointed out (see netplay/lobby.cpp).
-    harmony::netplay::SetBuildInfo(title_update_ ? "2.04-ExMod3.2.7" : "1.04-ExMod3.2.7",
+    harmony::netplay::SetBuildInfo(title_update_ ? "2.04-ExMod3.2.14" : "1.04-ExMod3.2.14",
                                    harmony::BuiltDlcPackages());
     harmony::netplay::Startup();
     harmony::jukebox::StartNetSync();
@@ -217,10 +222,14 @@ class HarmonyrecompApp : public rex::ReXApp {
     HideLauncherConsole();
     // Before any game dialog in the draw order, so it can fix the box's selection each frame.
     game_dialog_nav_ = std::make_unique<harmony::GameDialogNavDialog>(drawer);
+    // Also before every window with a text box (F6, the game's name box): it claims the
+    // controller for the box being edited before they read it.
+    onscreen_keyboard_ = std::make_unique<harmony::OnScreenKeyboardDialog>(drawer);
     harmony::notice::Init(drawer, &app_context());
     harmony::mod_tiers::InitPatchNotesUi(drawer, &app_context());
     harmony::stage_flow::InitUi(drawer, &app_context());
     harmony::extras::InitUi(drawer, &app_context());
+    harmony::menu_pages::InitUi(drawer, &app_context());
     harmony::run_stats::InitUi(drawer, &app_context());
     rex::ui::RegisterBind("bind_boss_warp", "F3", "Boss Practice Warp (Host / Solo)",
                           [] { harmony::extras::WarpToBossHotkey(); });
@@ -330,6 +339,9 @@ class HarmonyrecompApp : public rex::ReXApp {
     fps_counter_.reset();
     tier_hud_.reset();
     game_dialog_nav_.reset();
+    onscreen_keyboard_.reset();
+    harmony::menu_pages::Shutdown();
+    harmony::achievements::Shutdown();
     harmony::sorin_crush::Shutdown();
     harmony::run_stats::Shutdown();
     harmony::level_up::Shutdown();
@@ -536,4 +548,5 @@ class HarmonyrecompApp : public rex::ReXApp {
   std::unique_ptr<MusicMouseDialog> music_mouse_;
   std::unique_ptr<harmony::mod_tiers::TierHudDialog> tier_hud_;
   std::unique_ptr<harmony::GameDialogNavDialog> game_dialog_nav_;
+  std::unique_ptr<harmony::OnScreenKeyboardDialog> onscreen_keyboard_;
 };

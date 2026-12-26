@@ -24,7 +24,9 @@
 #include <rex/memory/utils.h>
 #include <rex/system/kernel_state.h>
 
+#include "notice.h"
 #include "sorin_gear_core.h"
+#include "sorin_slot.h"
 
 extern "C" REX_FUNC(__imp__sub_823C98B0);
 extern "C" REX_FUNC(__imp__sub_8246C3E8);
@@ -34,6 +36,7 @@ extern "C" REX_FUNC(sub_8246D8E8);
 namespace {
 using namespace harmony::sorin;
 
+constexpr uint32_t kSaveGear = 0x82933588u + 4160u + (kCharId - 1u) * 60u;  // SaveManager: his 15 equipped items
 constexpr uint32_t kObjectTablePtr = 0x8291D9F0u;  // -> +172: 16-byte entries {handle, object}
 constexpr uint32_t kWeaponTablePtr = 0x8291D970u;  // -> +4 record data, +12 table list
 constexpr uint32_t kWeaponRecordSize = 150u;
@@ -68,6 +71,20 @@ bool HeldBySorin(PPCContext& ctx, uint8_t* base, uint32_t handle) {
   return id == kCharId;
 }
 }  // namespace
+
+bool harmony::sorin_slot::IsSorinHandle(PPCContext& ctx, uint8_t* base, uint32_t handle) {
+  return HeldBySorin(ctx, base, handle);
+}
+
+void harmony::sorin_slot::OnMainLoopTick(uint8_t* base) {
+  // Every frame and not once at the start: the game reads the save late, and again when another profile is picked.
+  const auto at = [](uint32_t slot) { return kSaveGear + slot * 4u; };
+  const bool emptied = EmptyYHand([&](uint32_t slot) { return REX_LOAD_U32(at(slot)); },
+                                  [&](uint32_t slot, uint32_t gid) { REX_STORE_U32(at(slot), gid); });
+  if (!emptied) return;
+  REXLOG_INFO("[mod] Sorin's Y hand is empty now: the sword in it is back among his items");
+  harmony::notice::Post("Sorin no longer holds a sword in his Y hand. You still own it.", 8.0);
+}
 
 REX_HOOK_RAW(sub_8246C3E8) {
   const uint32_t weapon = ctx.r3.u32;

@@ -9,6 +9,9 @@ using namespace harmony::custom_gear;
 static_assert(kWeaponCount == 20);
 static_assert(BaseOf(145) == 0 && BaseOf(152) == 68 && BaseOf(164) == 136);
 static_assert(BaseOf(0) == 0 && BaseOf(144) == 144 && BaseOf(165) == 165 && BaseOf(0xFFFFFFFFu) == 0xFFFFFFFFu);
+static_assert(BaseOf(240) == 240 && BaseOf(241) == 1 && BaseOf(242) == 114 && BaseOf(243) == 125 && BaseOf(244) == 18 &&
+              BaseOf(246) == 8 && BaseOf(248) == 62 && BaseOf(249) == 249);
+static_assert(HeldFor(125, 243, kFirstWeapon, 0) == 243);  // Longinus +1
 constexpr uint32_t kNone = 0xFFFFFFFFu;
 static_assert(HeldFor(68, 152, kNone, 0) == 152);   // RPG +1: its rocket hits with +1 attack
 static_assert(HeldFor(68, 68, kNone, 0) == 68);     // vanilla stays vanilla

@@ -3,9 +3,10 @@
 //
 //   attack: tap = the game's own sword swing; hold until the glint, release = quickdraw
 //           (released right on the glint = perfect draw: stronger, longer, +1 focus)
-//   Y or RB: distant cut            Up + Y or Down + B: orbiting blades (again = fire them early)
-//   B: dash cut                     Up + B: awakened form (needs 3 focus, drains MP; again = end it)
-//   (these four level up with use: sorin_skills.h)
+//           Pressed while he runs, he runs on; a tap then swings as the button is let go.
+//   Y: distant cut      Up + Y: orbiting blades, RB as well (again = fire them early)
+//   B: dash cut         Up + B: awakened form (needs 3 focus, drains MP; again = end it)
+//   Dash cut, awakened form, distant cut, blades and counter level up with use: sorin_skills.h
 //   hold Up while standing: taunt, his ghost dances around him (drawing only)
 //
 // Only his own player's input is read, after the game's button remapping; every other character
@@ -46,6 +47,11 @@ uint32_t PoseAnim(uint32_t player, uint32_t anim);
 bool OnlyBodyBox(uint32_t player);
 // A hit on a player (sub_8244BF10). True = ignore it (he is dashing).
 bool OnTakeDamage(uint32_t player, double damage);
+// Right after the game's own TakeDamage ran: only a hit that took HP stops his draw and costs a
+// focus pip (the game turns some away inside the call). hp < 0 = not read.
+void AfterTakeDamage(uint32_t player, double damage, float hp_before, float hp_after);
+// Is this the local Sorin (his HP is worth reading around a hit)?
+bool IsLocalSorin(uint32_t player);
 
 // Enemy positions for aiming, from the enemy update loop.
 bool WantsEnemies();
@@ -53,6 +59,12 @@ void OnEnemyUpdate(uint32_t obj);
 
 // The local player's attack landed on this enemy (damage_meter's hit handlers): sparks.
 void OnLocalHit(uint32_t enemy, float damage);
+// The local Sorin's last hit on this enemy (achievements: One Draw). ago < 0 = he hasn't hit it in this stage.
+struct LastHit {
+  float ago = -1.0f;     // seconds
+  bool perfect = false;  // a cut of a perfect draw
+};
+LastHit LastLocalHitOn(uint32_t enemy);
 
 void OnNetPacket(uint32_t from_vip, const uint8_t* data, size_t len);
 void Draw(ImGuiIO& io);

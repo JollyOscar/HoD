@@ -22,6 +22,7 @@
 # our own sounds, made by mod_workspace/tools/gen_card_pickup.py, gen_six_star_drop.py and gen_sorin_*.py
 !/mod_workspace/mod_assets/card_pickup_*.wav
 !/mod_workspace/mod_assets/six_star_drop.wav
+!/mod_workspace/mod_assets/achievement.wav
 !/mod_workspace/mod_assets/sorin_*.wav
 __pycache__/
 *.pyc

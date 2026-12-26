@@ -54,13 +54,12 @@ GOLDEN = 0x9E3779B97F4A7C15
 
 
 def custom_gear_keys() -> Set[Key]:
-    """The mod's tier-gated +1 / +2 gear and skills (never shuffled in or out)."""
-    from patchers import custom_skills
-    from patchers.gear import ALL_WEAPONS, CUSTOM_GUARDS
+    """The mod's tier-gated +1 / +2 gear (never shuffled in or out)."""
+    from patchers.gear import ALL_GUARDS, ALL_WEAPONS
     from patchers.sorin_gear import tier_gear
 
-    return ({(3, w["id"]) for w in ALL_WEAPONS} | {(4, g["id"]) for g in CUSTOM_GUARDS}
-            | set(tier_gear()) | custom_skills.item_keys())
+    return ({(3, w["id"]) for w in ALL_WEAPONS} | {(4, g["id"]) for g in ALL_GUARDS}
+            | set(tier_gear()))
 
 
 def _class_order(key: tuple) -> tuple:

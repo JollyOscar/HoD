@@ -125,6 +125,11 @@ PowerShell session. First full build (extract, codegen, compile; 10-30 min, ~10 
 - `teammates.{h,cpp}` + `teammate_core.h` — teammate locator arrows: each client sends its own position 4x/s in a stage (extras type 10),
   far teammates in the same chapter get an edge arrow (placement = `map_ping_core.h`), red DOWN when a skeleton. Display only,
   toggle `teammate_arrows` (F6 > HUD). Offline test `tools/tests/teammate_core_test.cpp`; bot action `teammates` logs what a bot sees.
+- `voice_language.{h,cpp}` + `voice_language_core.h` — the voice language a player picks stays (`voice_language` in `mod_extras.toml`; RT + A on
+  character select changes it, or F6 > HUD), and everyone is heard in their own (extras type 15, display only). The game's global `0x8291CB84`
+  (1 = Japanese) is reset at boot, on character select (`sub_82411980`) and at every stage end. Hooks: `sub_824537B8` loads a player's voice bank,
+  `sub_825919B0` starts a voice cue; the number in a cue's name (`VX_SOM2_ATK1`) is the speaker's place. Replays are left alone (SaveManager +4040).
+  Offline test `tools/tests/voice_language_core_test.cpp`; bot scenario `voice_language` (`--cast 3,1` = two characters).
 - `stage_flow.{h,cpp}` — mid-stage restart, return to lobby, post-boss quick farm (F5). Port **47661**.
 - `endless.{h,cpp}` + `endless_core.h` — Endless mode (random boss of the Boss Rush route each wave, always auto-warped in; each boss
   = a wave: enemy HP x1.10, damage x1.05 per wave compounding, speed +2%/wave, cap x1.30, on top of the run's start tier = the Boss Rush
@@ -144,12 +149,29 @@ PowerShell session. First full build (extract, codegen, compile; 10-30 min, ~10 
   (local). Gold (boss) = +1 Luck, green (Ch10/11 mini boss) = +1.25% MP regen, both only for the player's own character. Pickup uses the game's
   item bubble; teammates see it through extras type 12 (display only). `card_icons.{h,cpp}` draws the cards in the Monster Compendium,
   `card_sound.{h,cpp}` plays the three jingles (`mod_assets/card_pickup_*.wav`, made by `tools/gen_card_pickup.py`). Offline test `tools/tests/cards_core_test.cpp`.
-- `card_aura.{h,cpp}` + `card_aura_core.h` — the reward for all 92 cards: 24 auras round the player (F6 > Character > Aura; choice and colours in
+- `card_rewards.{h,cpp}` + `card_rewards_core.h` — what blue cards give by how many are owned (10/20/30/40/50/60/73: max HP, skill experience, souls/spells/glyphs, damage taken and dealt).
+  Each client works it out for its own player: not host-synced, nothing sent (a teammate's screen shows damage numbers without the bonus). "Regular" = enemies with a blue card.
+  Finished damage: `sub_8245F478` hook in damage_meter (enemies and, from TakeDamage, the player); boss parts that skip it: formula hook in crush_scale. Max HP: `sub_8245AD10` and the
+  menu totals `sub_8245D9A0`. Steps 20 and 30 do nothing for Alucard and Sorin. Compendium page: `card_icons.cpp`. Offline test `tools/tests/card_rewards_core_test.cpp`; bot scenario `card_rewards`.
+- `card_aura.{h,cpp}` + `card_aura_core.h` — 24 auras round the player, each unlocked by its achievement, or all by the 92 cards (F6 > Character > Aura; choice and colours in
   `user_data/mod_aura.toml`, local). Drawn by the overlay in a stage only, never in the lobby or menus. `sub_824476B8` draws one player with all they
   hold; the sprites it hands to `sub_823D2648` give the exact picture and place of that frame, and their pixels (read from the loaded sheets) are
   left out of what belongs behind the character. Every client draws everyone's from extras type 13 (display only); "Show teammates' auras" is
   local. A new aura = a drawing function in `art`, an `Id` and a line in `kLooks`. The F6 preview uses the same code on the standing sprite.
   Offline test `tools/tests/card_aura_core_test.cpp`; bot action `aura`.
+- `achievements.{h,cpp}` + `achievements_core.h` — 40 achievements, 595 points: the game's 12 (caught in `sub_82227480`, where the game unlocks them; its names, texts and
+  pictures `x_rslt01..12.png` are read from the player's own files, `png_core.h`) and 28 of the mod's (list, rules, aura pairs: `kInfos`). The last three are Sorin's
+  (`IsSorins`, rules in `SorinStage`; listed only where the roster has him, `extras::HasSorin`): One Draw (his last hit on a boss, a perfect-draw cut, at most 2 s before
+  the kill count hook in `cards.cpp` sees it die, `sorin_moves::LastLocalHitOn`), Unbroken (5 landed perfect draws in a row; a plain draw or a hit that hurts starts over),
+  Nothing to Discuss (Hard+ / Legend clear as Sorin, no normal swing (`WatchSwing`), at least one perfect draw landed). Their numbers are proposals for Dennis. Local only, not host-synced, nothing goes to Xbox
+  Live. Kept in `user_data/mod_achievements.toml` with a small record of cleared chapters, because the older files also count God Mode; old progress is counted once, on the first start.
+  Boned differs from the Xbox rule: the whole rest of the party (2+ players) must be skeletons. Every aura has one achievement that unlocks it (`UnlocksAura`); all 92 cards still unlock all.
+  Never call another module while holding its lock. Offline test `tools/tests/achievements_core_test.cpp`; bot scenarios `achievements` (menu pages), `achievements_coop`.
+- `menu_pages.{h,cpp}` — the mod's pages over the main menu: the Achievements row opens the list (hook on `sub_826564E8`, the Xbox call that shows nothing here), and the Storage Device
+  row (6) is "Customization": auras and color palettes, the same panels as in F6 (`card_aura::DrawPanel`, `extras::DrawPaletteEditor`). The game stands still under an open page.
+- `book_loadouts.{h,cpp}` + `book_loadouts_core.h` — saved loadouts at the grimoires in a stage: X on the book's first page (menu page 17, made by `sub_823ED5A8`, step `sub_823EDAA8`) opens the list as a page of
+  `menu_pages`, A puts one on through the game's own equip calls (`sub_8245A400` / `sub_8245A7D0`), so nothing new is sent (host-synced: no). The lobby uses the same page 17 and stays as it is:
+  only a book in a stage has a player handle in its session. Items the player no longer has keep what is worn. Offline test `tools/tests/book_loadouts_core_test.cpp`; bot scenario `book_loadouts`.
 - `asset_patch.{h,cpp}` — changes to the game's own picture files, made in memory as the game reads them (file hooks in `mod_tiers.cpp`), so the build
   needs none of them and no game art is shipped. The bubble's card icons go into empty cells 253..255 of `gimmick/icon/icon00_weapon.dds`
   (`icon_sheet_core.h`, art in `card_icon_art.h`; a cell in use is left alone and the item's normal icon shows). A new icon = one more entry in `Icons()`.
@@ -190,13 +212,24 @@ PowerShell session. First full build (extract, codegen, compile; 10-30 min, ~10 
   Dive kick: Soma's own (state 22, enter `sub_830ADF90` / update `sub_830AE1A8` in his module: 450 px/s down, up to 260 sideways, bounces at 300; sprite
   animations 40 straight, 39 diagonal, 11 bounce), so input, damage and co-op are the game's. A pose of his hides the game's attack boxes, so no pose may
   show in state 22, nor the sheathe pose in state 10 (slide); a draw or dash started in a slide does, and `Under` then lets the slide or swing go on where it was, so it can't hit twice. A hit plays his own back flip (135) over the bounce, unless he is sheathing (the glint must stay readable); his own PC decides it and tells the others (`Fx::kFlip`). His touch is `DiveDraw`: a bounce with a draw ready opens the perfect window again; a draw let go in the kick waits for its end.
+  Attack pressed while he runs is hidden from the game (`RunHold`), so its swing does not stop him; a tap swings on release. With a second entry in the game's
+  list of recent inputs (player +2420) it is not hidden: motions like quarter circle + X need it. Bot scenario `sorin_charge` (1 bot).
+  Hits: the TakeDamage hook (`sub_8244BF10`, mod_tiers) reads his HP around the game's own call; only a hit that took HP stops the draw and
+  costs a pip (`AfterTakeDamage`, `HitLanded`): the game turns some hits away inside that call. A hurt state stops the draw only within
+  `kHurtAfterHit` of such a hit. Every stopped draw logs `[sorin] draw stopped: <why>`.
   Flow: `GivesWay` ends a pose from its `free` tick (`kAnims`) when he runs, jumps, crouches, lands or swings; keep `free` past the last attack box of a draw.
   `Pressed` = 0.15 s input buffer for Y and B. Bot scenario `sorin_dive` (2 bots).
+  Counter draw (#146 idea 5; `sorin_counter.h` + `sorin_counter_core.h`, code in `sorin_moves.cpp`): crouch + B holds the hilt for `window` s: a hit in it
+  goes through the dash's "ignore this hit" path (`OnTakeDamage`) and is answered by a free perfect draw. `user_data/mod_sorin_counter.toml` with
+  `enabled = false` makes it his dash cut again. Offline test `tools/tests/sorin_counter_core_test.cpp`; bot scenario `sorin_counter` (`--counter off`).
 - `sorin_crush.{h,cpp}` + `sorin_crush_core.h` — Sorin's dual crush with any partner: 3 s like most of the game's (`sub_8244FD40`), sixteen cuts with screen shake (camera hook `sub_82598150`), then every player's screen breaks like glass. The game gives every pair with a
   character above 9 its Aura Blast (crush id 8, object vtable 0x821EDF60); that object, its id and the 60 MP stay, its shockwaves become seventeen hit boxes, one per cut and the big one at the break (540 power in all,
   Sorin counts with STR if that beats his INT). The game's own picture (`Presenter::CaptureGuestOutput`) stands still and breaks for the whole room;
   meanwhile enemies run at 2% speed (`EnemyClock`, in the `sub_825BEF78` loop) and no player can be hurt (`Shielded`, hooks in `mod_tiers.cpp`). `sorin_crush_effect` (F6 > HUD), sounds `mod_assets/sorin_crush_cuts.wav` + `sorin_shatter.wav` (`tools/gen_sorin_crush.py`, times copied from the core header).
   Offline test `tools/tests/sorin_crush_core_test.cpp`; bot scenarios `sorin_crush` (`--sorin host|all`, `--bots 3`) and `sorin_crush_hurt`.
+- `sorin_movelist.{h,cpp}` + `sorin_movelist_core.h` — F6 > Character > Sorin's Moves (only where the install has him): every input, MP cost and effect,
+  focus, and each sword's draw traits. Display only. The words are built from `kTune`, the beats and `kDrawTraits`, so a balance change updates the page;
+  a new move or input needs a row in `Moves()`. Offline test `tools/tests/sorin_movelist_core_test.cpp` (run from the repo root: it checks the sword names against `patchers/sorin_gear.py`).
 - `randomizer.{h,cpp}` — v3.1 Loot Randomizer: one seeded permutation of items (host-synced `rando_mode`/`rando_seed`, wire v10 bytes
   [22..26]) applied to chest rolls (`sub_823AA6D8` return, after pity, hook in mod_tiers), enemy item drops (`sub_82242F18`, enemy+62360) and
   soul drops (`sub_82239560` r6). Classes come from `hrmod/rando_classes.tsv` (`patchers/randomizer.py`, which is the reference
@@ -213,24 +246,35 @@ PowerShell session. First full build (extract, codegen, compile; 10-30 min, ~10 
   `.opd` path in `sub_8246CA28` from the record's graphic bytes (+80, 16 per-character slots x 4 bytes) and, for ids >142 in a DLC
   table, prefixes that DLC package's root (only Simon/Fuma ship sprites there). The hook on `sub_8246D800` reports the base table for
   ids >=145. Without it most custom weapons had no sprite or hitbox. Display only.
-- `custom_skills.{h,cpp}` + `custom_skills_core.h` + `patchers/custom_skills.py` — +1 / +2 subweapons and spells (24) for Getsu Fuma (SWPN 20..25),
-  Charlotte (LERN 26..37) and Yoko (SPRT 3..8). The game knows a skill by its id, so while it casts one (`sub_82450C88`, teammates' packets `sub_824626F0`)
-  the four skill slots (8..11) show the vanilla skill; only the power (`sub_82533878`, hooked in `custom_gear_moves.cpp`) uses the item really worn. Each has its own level (use:
-  the save's free XP slots by id; Charlotte: copies), which makes only that skill stronger: it never levels the vanilla one (`MasteryId`), so no stat grows. Charlotte absorbs hers from the
-  attacks that teach the vanilla spell (+1 on Hard+, +2 on Legend instead of it, hook on `sub_8244B838`); Fuma's drop in Ch11, Yoko's in Ch8, 9 and 6: +1 on Hard+, +2 on Legend,
-  exact odds per skill in `CHEST_ODDS` (boss 3.5%, each purple chest 1.4%), not held back by `drops.max_pool_loss`. Ids are save data: only add at a table's end.
-  Bases and ids must match in both files (`verify_mod`). Offline test `tools/tests/custom_skills_core_test.cpp`; bot scenarios `absorb --difficulty legend`, `skill_chests --difficulty legend`, `custom_skills` (`--cast 7,8,11`), `custom_skills_coop --difficulty legend`.
+- `skill_levels.{h,cpp}` + `skill_levels_core.h` — levels 10..15 for the skills of everybody but Sorin (`Has`): 10..12 need Hard+ unlocked, 13..15 Legend (this player's own
+  unlocks, Free Play doesn't count). They replaced the +1 / +2 subweapons and spells. Without them: skills that don't hit (18 passive souls, Magnes, Xuan Wu, Dark Metamorphosis), Heal and Soul Steal.
+  The game's level lookup `sub_823CA6D8` still says 9 at most and its other counts stop at nine copies, so weapon growth and the collection share of souls / dark magic / spells don't change. By use (subweapons, glyphs, spirits, beasts):
+  experience past 99,999 (where level 9 begins) is added by the mod into the save's own count (`sub_8245D008` hook in mod_tiers). By copies (souls, dark magic, spells): `sub_823C9800` allows 12 / 15 of them; the save has four bits, so never more than 15.
+  Power gets the real level (`sub_82533878`, r6 = level - 1; many skills throw another skill's shot: while a cast makes its shots the request `sub_8244CA98` says which skill it is, later ones are mapped back in `kBorrowed`, Tetra Spirit's ghosts by `sub_82547228`), the equipment menu gets its own 14-part bar (`sub_823F48E8`) and item details
+  the level (`sub_823E4AB0`). Host-synced: yes. The +1 / +2 skills of v3.2.6 to v3.2.8 (SWPN 20..25, LERN 26..37, SPRT 3..8)
+  are taken out of saves, presets and the wishlist by `retired_skills_core.h` (once a frame, a few bytes to look at): the owner gets at least one copy of the normal skill, their levels are lost. Never reuse these ids.
+  Offline test `tools/tests/skill_levels_core_test.cpp`; `retired_skills_core_test.cpp`; bot scenarios `skill_levels` (`--cast 1,2,6,7,8,9,11`), `skill_level_steps`, `skill_levels_coop` (old save, co-op damage, chests).
 - `mastery_growth.cpp` + `mastery_growth_core.h` — skills missing from the game's weapon growth lists (Javelin, R. Boomerang, R. Fire Bomb, R. Axe,
-  R. Dagger: the Vampire Killer tops out at 80; Shanoa's Magnes/Globus/Acerbatus/Luminatio, 25% in total; Maria's Xuan Wu; Magnes and Xuan Wu
+  R. Dagger: the Vampire Killer tops out at 80; Shanoa's Magnes/Globus/Acerbatus/Luminatio, 25% in total; Charlotte's three R. spells: her book tops out at 68; Maria's Xuan Wu; Magnes and Xuan Wu
   never gain XP, so they count at the average level of the listed skills) also raise weapon attack, past the old maximum (hook on
   `sub_8245D178`). Each client computes its own player's attack. Offline test `tools/tests/mastery_growth_core_test.cpp`; bot scenario `mastery_growth`.
+- `fly_xp.{h,cpp}` + `fly_xp_core.h` — Beelzebub's flies (enemy shots of dllshotPsBeelShot) give skill experience, once per cast (`sub_8244CA98`, hooked in
+  weapon_special). The seven hit functions of shots only count enemies and bosses (object flags 0x4 / 0x40), so other projectiles still give none. Each client
+  adds its own player's; not host-synced. Offline test `tools/tests/fly_xp_core_test.cpp`; bot scenario `fly_xp`.
+- `dead_loot.{h,cpp}` — a dead or skeleton player keeps the item or gold of chests a teammate opens (always on, each client for its own player). Hook on
+  `sub_82460F40`: the character module gets a copy of its method table whose "dead?" (+156) and "skeleton?" (+168) answer no, only until both are asked (`OnPastDeadCheck`, first thing in the
+  `sub_823C8D50` hook). Not food (eaten on the spot), Water of Life, souls or enemy drops. Bot scenario `dead_loot`.
 - `miser_ring.cpp` + `miser_ring_core.h` — the Miser Ring +1 (guard 250) gains attack up to 20 million gold (+20), the plain ring keeps the
   game's 10 million (+10; +1 attack per million). Hooks `sub_8245DF78` (marks each +1 in the effect total; with two rings each keeps its own cap) and `sub_8245F188` (the bonus).
   Offline test `tools/tests/miser_ring_core_test.cpp`; bot scenario `miser_ring`.
+- `tough_ring.cpp` + `tough_ring_core.h` — the Tough Ring +1 (guard 324, effect 23 value -40) shortens the stun after a hit: 0.2 s x (1 + total / 100), so the game's own +30 ring makes it longer.
+  The game leaves out effect values of 0 or less (only 20, 21, 22, 27 and 30 count below 0); hook on `sub_8245E2B0` adds them for effect 23, down to -80 in total (at -100 the stun never ends).
+  Offline test `tools/tests/tough_ring_core_test.cpp`.
 - `sorin_gear.cpp` + `sorin_gear_core.h` — Sorin Valcrest (character 12): which items he can use (hook on `sub_823C98B0`, the
   game's only character-mask check) and the per-sword quickdraw traits. His swords (weapons 165..194; the +1 / +2 of the five legendary blades reuse their pictures), armour (guards 282..292),
   name/bio, stats and drops are in `patchers/sorin_gear.py`, on with `mod_config.json` → `sorin.enabled` (`HOD_SORIN=0` or `1` overrides it for a
   test build of both `build_mod.py` and `verify_mod.py`). Offline test `tools/tests/sorin_gear_core_test.cpp`.
+  His Y hand (slot 1) is off in the equipment menu; `EmptyYHand` takes a sword out of it in the save and in saved loadouts (it would still add its stats).
   Ids 190..194 are his blunt (strike) weapons, look 15. He can hold the Yamato (240, look 16, its own picture for him `p_wpc1`, graphic byte 0xC1).
   He can also hold the one-handed swords, katanas and maces of Soma and Alucard (`kBorrowedSwords` / `BORROWED_SWORDS`, checked against the tables
   by `verify_mod`): in his hands the class reads as katana (`sub_8246C3E8`) and the record in memory gets one of his own sword pictures
@@ -247,6 +291,8 @@ PowerShell session. First full build (extract, codegen, compile; 10-30 min, ~10 
   (free if vanilla Hard has that item nowhere). `verify_mod` checks it (`misplaced_five_stars` in `tools/chest_model.py`). Lists: `drops.py` extras, `"drops"` in `gear.py`.
 - `patchers/late_gear.py` (tables and text) — weapons after the ids kept for Sorin (165..239), from 240 (`YAMATO_ID` = `src/yamato_id.h`; attack packets hold the id in one byte, so 255 is the last; the Yamato: Muramasa +2 x1.1, Soma/Alucard only;
   specs in `gear.py` `LATE_WEAPONS`). Ids Sorin doesn't use are blank records so ids never move. It reads and writes no picture files.
+  241..248 (Golden Axe to Moon Rod +1) keep the pictures of their base weapon and attack as it (`kLateBaseWeapon`). Armour after Sorin's 282..292: `LATE_GUARDS`, 293..324, all +1
+  of 3 and 4-star pieces; `"res_scale"` multiplies the base item's resistances. `"chest_pool"` in a spec limits its drops to the chests that have the base item. New gear goes at the end of these two lists.
 - `yamato_look_core.h` — the Yamato's pictures, made by `asset_patch.cpp` from the player's own files as the game reads them. Its record has a graphic byte of its own (0xC0): opens of
   `opd/weapon/wp/?_wpc0.*` / `ar/?_arswc0.*`, which don't exist, go to the Muramasa's files and are recoloured in the buffer. The game keeps files by the name it asked for,
   so a real Muramasa in the same room stays red. Menu icon: a 16x16 drawing in cell 140 of the icon sheet (number at byte 44 of the weapon record). Wave and blade colours: rows 200/201 of `c_com00.col`.
@@ -259,6 +305,7 @@ PowerShell session. First full build (extract, codegen, compile; 10-30 min, ~10 
 - `yamato_wave.cpp` — the Yamato (`kYamatoWeaponId`) throws the Muramasa's wave after its slash, light blue. The player DLLs ask for the wave by weapon id
   (6/7/10/141/142), so their three attack-start functions are wrapped (Soma, Alucard) and see 142 only while they run; the request, the
   packet to other players and the damage keep the Yamato's id. Colours: row 200 of `opd/common/c_com00.col` (`yamato_look_core.h`).
+  For Sorin the wave of a borrowed Muramasa-type sword keeps its hit but draws no blades (they covered his own sword and slash); the Yamato's is still drawn.
 - `weapon_special.cpp` — the Yamato's command special (table `kSpecials`): 6 hits 0.10 s apart instead of 3, light and dark blue blades, up to 4 in a row with the
   full motion each time, also in the air (the player hangs there while it is out). Other weapons keep the game's special.
 - `sorin_sound.{h,cpp}` + `sorin_sound_core.h`, `sorin_voice_core.h` — everything Sorin is heard with, on every PC and for every Sorin, nothing sent for it: a touch per sword
@@ -277,6 +324,13 @@ PowerShell session. First full build (extract, codegen, compile; 10-30 min, ~10 
   `ui_layout::Begin(id, default_pos, pivot, flags)` instead of SetNextWindowPos + Begin (ids listed in `kOverlays`); drag to
   move, wheel to resize, placeholders for overlays not on screen, Lock in saves `user_data/mod_ui_layout.toml`. Local only.
   Every overlay is kept fully on screen (`ui_layout_core.h` ClampAxis, from its last drawn size; offline test `tools/tests/ui_layout_core_test.cpp`).
+- `osk.{h,cpp}` + `osk_core.h` — controller on-screen keyboard for every Dear ImGui text box (F6 boxes, the SDK's XamShowKeyboardUI name box). While a box is
+  edited, the invisible `OnScreenKeyboardDialog` (created right after `GameDialogNavDialog`, before any window with a box) owns every gamepad key (`SetKeyOwner`,
+  LockUntilRelease, claimed each frame), so Dear ImGui's A (confirm) and B (revert) never reach the box; it reads the raw key state, draws on the foreground list and types
+  with `io.AddInputCharacter` / Backspace / arrows / Enter; B = `ClearActiveID` a frame later (keeps the text). A or Y starts editing a box: Dear ImGui's own rule is Y only, so two context hooks
+  (after NewFrame, before EndFrame) show a pad A that activates the selected widget as a keyboard press for that one frame (`EditOnA`); only InputText reacts.
+  Toggle `onscreen_keyboard` (F6 > Controls > Controller), local only. Offline test `tools/tests/osk_core_test.cpp`; against the SDK's real Dear ImGui:
+  `tools/imgui_checks/run_osk_harness.py` (needs the SDK clone). No bot can test it (bots drive the game's XInput, not the SDK's UI pad): a look with a real pad.
 - `skin_fx.h` — palette skins (F6 > Color Palettes > Skins dropdown, presets in `mod_extras.cpp` `kSkinPresets`): exact 15-colour palettes that sync like
   any palette; a skin can also retouch a character's sprite sheets (`.CSR`: 560-byte header + 128x128 4bpp) as the game reads them
   (`OnPlayerCsrRead`, from the user's own files, nothing shipped), for every client whose party has that skin. Python reference/preview:
@@ -290,10 +344,17 @@ PowerShell session. First full build (extract, codegen, compile; 10-30 min, ~10 
   mod converts the file again and re-fills the texture with `sub_826163F0(handle,1,1,{16384,16384,buf})` (handle captured
   from `sub_82615BE8` inside `sub_823CBD10`). `sub_82616180` releases a handle reference: never call it on its own.
   Players can also save their own palettes under a name (Skin list, `user_data/mod_saved_palettes.toml`, local only; the colours sync like any palette).
+  The previews draw the standing figure of each character's first sprite sheet (`sprite_preview_core.h`, offline test `tools/tests/sprite_preview_core_test.cpp`):
+  Alucard, Shanoa, Maria, Simon, Fuma and Sorin are put together from their standing animation instead (`BuildStanding`, files in `kStandingSources`), because one sheet doesn't hold their figure cleanly (Sorin: his sheath put the box's middle off his feet); the others:
+  standing-sized figures for the game's characters. Without Sorin's `.opd`, his figure is the one at the top left, where `build_sorin_art.py` always packs his standing picture.
 - `level_up.{h,cpp}` — LEVEL UP pop-up + jingle for use-levelled items. Jingle order: the player's own `user_data/hrmod/level_up.*`,
   then the bundled "What!?" clip `game/assets/data/hrmod/level_up_what.mp3` (toggle `level_up_what`, F6 > HUD), else the game's
   `SE_SYS_LEVELUP`. The clip is Konami audio: never committed; the owner keeps it in `mod_workspace/local_assets/` (gitignored)
   and `build_mod.py --build` copies it into the hrmod assets the release package ships.
+- `framerate_fixes.cpp` + `frame_step_core.h` — logic that adds a fixed step every frame instead of time (fast above 60 FPS): mid-asm hooks
+  in `harmonyrecomp_config_tu2.toml` that scale the step above 60 FPS (Amalaric Sniper upstream; Ectoplasm, Frozen Shade; which hook fits
+  what: `docs/research/fps_enemy_logic.md`). Toml changes need `scripts/build.py` (codegen). Offline test `tools/tests/frame_step_core_test.cpp`.
+  Finding the field: bot scenario `fps_probe` (`src/fps_probe.cpp`, test bed) + `tools/fps_probe.py where|report|motion`.
 - `jukebox.{h,cpp}` — BGM switching + custom music (miniaudio/stb_vorbis), P2P sync/streaming. Port **47659**.
 - Modified upstream files: `graphics_menu.*` (F6 tabs), `harmonyrecomp_app.h` (hooks/hotkeys/build tag), `netplay/{lobby,netplay,sessions}.*`,
   `notice.cpp`, `saves.cpp`, `CMakeLists.txt`, `scripts/build.py` (pre-applied TU in `assets/default.xexp`).
@@ -305,6 +366,10 @@ Every session, both sides. Think first, test once, stop.
 1. **Ask what could break, then plan.** `python mod_workspace\tools\test_plan.py` reads your diff and prints the cheapest checks that
    prove it (`--run-offline` runs the offline ones; works in the cloud too). It can say "nothing to test": believe it. A file under
    THINK has no rule: decide, then add one. Say in the PR what each run is meant to prove.
+   GitHub runs every offline test on each pull request (`.github/workflows/offline-tests.yml`, the same as
+   `python mod_workspace/tools/ci_offline.py` locally) and puts the test plan on the run's summary page. A new
+   `tools/tests/*test*.py` or `*test*.cpp` is picked up by its name; one that needs game files goes in `ci_offline.py`'s
+   `NEEDS_GAME_FILES` (compiled, not run). Green CI proves the offline part only: bots, builds and play stay on the PC.
 2. **Collect first.** Finish every change of the round, build once, then test all of them on that build. Never test a build you are about to change.
 3. **Share the run.** Solo scenarios at the same time in rooms of their own; scenarios with compatible settings in one session:
    `bot_test.py run party_scale,mvp_card,stage_flow` (boots, opens the room and passes the menus once).
@@ -334,6 +399,7 @@ which carries the newest `update_mod.ps1`. The build also writes `hrmod/patch_no
 the notes tagged `(v<current version>)`, so tag every changelog entry.
 A smoke test only proves startup. In-game behavior needs real play (computer-use screenshots of the running game, or the user).
 Logs: `<install>/game/logs/harmonyrecomp_NNN.log` (line 4 shows which `User data:` root is in use).
+Several prepared PRs waiting for the PC (builds, game-code reads, bots, looks)? Finish them in one session: `docs/pc_test_session.md`.
 
 ### Automated co-op test bed (bots)
 ```powershell
@@ -389,7 +455,7 @@ python mod_workspace\tools\bot_test.py run stage_flow --room b   # parallel room
   (`--live` = the boss moves, to see how many hits connect), and writes `lab.json`. `tools/balance_lab.py --root . --timing <lab.json> [more files]`
   combines those moves into whole boss fights per tier for perfect, average and careless play; it reads Sorin's numbers from the C++ headers, and
   `--set draw_power=1.2` / `--atk 174=70` try a change without a build. Martial arts, dive kicks, dual crushes and crits are not in it.
-- **Custom gear**: `bot_test.py run custom_gear --room gear --cast 1,2,6` (add `--weapons 146,155` for a few): logs the game's own stat
+- **Custom gear**: `bot_test.py run custom_gear --room gear --cast 1,2,6` (add `--weapons 146,155` for a few; ids above 255 are armour, stats only): logs the game's own stat
   totals for each custom item (`gear_stats`), then plays each custom weapon and its base weapon: same hitboxes, more damage, boss hits.
   `--cast 12` does the same for Sorin's items (needs a `HOD_SORIN=1` sandbox, ~40 min). `run custom_gear_coop` = two players take turns
   attacking; the probe's `peers` mode checks the friend's game plays the same special attack with the same hitboxes.
@@ -415,25 +481,30 @@ python mod_workspace\tools\bot_test.py run stage_flow --room b   # parallel room
   logs each roll's full list as `[test] chest roll entries`). Bots all play one character, so per-character loot
   coverage is checked from the data, not by bots.
 
-## Status (as of 2026-12-18, v3.0.10)
-- **Unreleased (next: v3.0.11, in main, changelog tagged):** Hard+/Legend no longer make vanilla drops rarer than Hard
-  (v3.0.10 cut subweapons, dark magic and martial arts, e.g. Ch1 Hard+ Summon Spirit 6% vs 20%); `verify_mod` now enforces it.
-  Loot viewer / dupe tooltip say online blue chests are Water of Life. Ship with a version bump + exe build + `publish_update.bat`.
-- Live release **v3.0.10** (sync hash `C2A7B1E994F8`). Per-release details are in `mod_config.json` → `changelog` (also the in-game F9 notes).
-  v3.0.10: character stats vanilla; Normal and Hard byte-identical to vanilla (verify_mod checks it); Hard+/Legend 2x/4x HP, 1.5x/2.25x ATK,
-  1.15x/1.3x enemy speed (`enemy_speed.cpp`, a port of the actor update loop `sub_825BEF78`), +15/+30 LCK and +1/+2 Soul Eater; every chest
-  colour dupes with names; boss clear held for the dupe window; boss-down revive; chest colour from the type byte; Ch2 boss warp pulls the lever itself.
+## Status (as of 2026-12-25, v3.2.11)
+- Live release **v3.2.11** (sync hash `F3897A9A3D9A`, 2026-12-25). Per-release details are in `PATCH_NOTES.md` and
+  `mod_config.json` → `changelog` (also the in-game F9 notes). GitHub (open PRs, releases) is the source of truth; this is a summary.
+- Still true from v3.0.10: character stats vanilla; Normal and Hard byte-identical to vanilla (verify_mod checks it); Hard+/Legend
+  2x/4x HP, 1.5x/2.25x ATK, 1.15x/1.3x enemy speed (`enemy_speed.cpp`, a port of the actor update loop `sub_825BEF78`), and since
+  v3.0.11 no vanilla drop is rarer on Hard+/Legend than on Hard (verify_mod enforces it).
+- Sorin Valcrest, the mod's own 12th playable character, shipped in v3.2.2. His balance waits on recorded play (issue #141,
+  Dennis decides the numbers).
 - **Bot test bed** (merged into main 2026-12-19 from `test/coop-integration`; installs in untracked `bots/`):
   3 local instances in a real co-op lobby, driven by `mod_workspace/tools/bot_test.py` + `testbot.cpp` actions (warp, press, kill_boss, probe, scan...).
-  Verified with it on v3.0.10: chest dupe for every colour incl. boss, names of who missed, boss-down revive, Hard+ redirect for guests, Ch2 lever.
-  Not verified: enemy speed by eye, custom gear damage math, XP rates, return-to-lobby with squad. No human co-op session since v3.0.4.
+  Verified with it on v3.0.10 (later scenarios are listed under Build & test): chest dupe for every colour incl. boss, names of who missed, boss-down revive, Hard+ redirect for guests, Ch2 lever.
+  Not verified: enemy speed by eye, custom gear damage math, XP rates, return-to-lobby with squad. No human co-op session since v3.0.4 (as last recorded here on 2026-12-18).
 - Past bugs friends hit (fixed in 2.x, regressions possible): Charlotte dive kick not damaging / crashing / removing everyone's
   double jump, broken enemy animations, jukebox crash when a friend adds custom music, freeze opening the music folder,
   UI stretching on "Loading" at press-start.
-- Backlog ideas not yet built (from the v3 ballot): bad-luck pity protection, boss HP bar / party DPS / MVP screen,
-  shared heals + friendly fire, solo dual crushes / party boss scaling, map pings, endless escalation mode,
-  host-seeded randomizer, turbo/challenge mutators, JP voices toggle, Ch7 trap-switch helper.
-- Out of scope (engine walls): new characters, new castle maps, split-screen.
+- Built since the v3 ballot: rare drop pity protection (v3.1.0), boss HP bar (v3.0.12), MVP card (v3.0.13) and stage results
+  (v3.1.0), map pings (v3.1.0), Loot Randomizer with a host seed (v3.1.0), Endless mode with escalating waves (v3.1.0; from the picked difficulty since v3.2.0),
+  party-size boss HP (`party_scale`, v3.2.1).
+- Backlog ideas not yet built (from the v3 ballot): party DPS meter, shared heals + friendly fire, solo dual crushes,
+  turbo/challenge mutators, Ch7 trap-switch helper. A JP voices toggle that stays is in PR #148 (`voice_language`).
+- Engine known issues (`mod_workspace/recomp_build/pkg/src/README.md`, "Known issues"): text input in system dialogs needs a
+  keyboard (on-screen keyboard in PR #156); non-16:9 aspect ratios are experimental (PR #155); above 60 FPS some enemies still act too fast (Ectoplasm, Frozen Shade projectiles; fix in progress, PR #151).
+- Out of scope (engine walls): split-screen. New characters are possible (Sorin). New castle maps are possible, not built:
+  `docs/research/new_maps.md`.
 
 ## Owner notes (JollyOscar)
 - The user's friends play online co-op (host-synced settings); online correctness matters most.

@@ -1,11 +1,82 @@
 # Patch Notes: Castlevania HoD Expansion Mod
 
-Latest: **v3.2.7**. Newest release first. Every note is the text published with that release on GitHub.
+Latest: **v3.2.14**. Newest release first. Every note is the text published with that release on GitHub.
 
 **Updating:** open `launch_modded.bat` as usual; it updates before the game starts. Everyone in a co-op room needs
 the same version: different versions can't join each other.
 
 New install: download [HoD_ModPack.zip](https://github.com/JollyOscar/HoD/releases/latest/download/HoD_ModPack.zip), extract it and run `install_mod.bat`.
+
+## v3.2.14 (2026-12-26)
+
+- **Fix:** Above 60 FPS, Ectoplasm's charge and the ice shards of Frozen Shade are no longer faster than at 60. At 144 FPS they were more than twice as fast.
+- **New:** Boss Rush and Endless can go straight from a boss's Results screen into the next stage, without the lobby in between. Turn it on in F6 > Boss Rush: "Skip the lobby between bosses" (off by default). In co-op the host's setting counts for everyone. Leave it off if you want to change gear or characters between bosses.
+- **Fix:** Boss Rush: Chapter 3 now starts the whole party on the hammer instead of behind Menace. The Endless and F3 boss warps use the same spot.
+- **New:** You can type with a controller. Press A on a text box, in F6 or in Customization, and an on-screen keyboard opens: D-pad moves, A types, X deletes, Y is space, Start is done, B closes it and keeps the text. Off switch: F6 > Controls > Controller.
+- **New:** Sorin has a counter: Down + B. He holds the hilt for a moment, and a hit in that moment does him no harm and is answered by a free perfect draw. If nothing hits him, he has to wait a second before the next one. His dash cut stays on B while standing.
+- **Change:** Sorin: his Y hand is gone from the Offensive Gear page, because Y is his distant cut. A sword that was still in it comes off by itself and no longer adds its stats; you still own it.
+- **Fix:** Sorin: only a hit that takes HP stops his quickdraw or costs a focus pip. A hit the game turned away (no HP lost) used to do both.
+- **Fix:** Auras: the previews in F6 > Character > Aura and in Color Palettes show Alucard, Shanoa, Maria, Simon and Fuma as one standing figure in the middle. An aura fades out with a dying character, no longer blinks after a short stutter, and lies under the darkness and the breaking glass of Sorin's dual crush, not over them.
+- **New:** Sorin has three achievements of his own, under SORIN VALCREST in the Achievements list: One Draw (finish a boss with a perfect draw), Unbroken (land 5 perfect draws in a row without being hit) and Nothing to Discuss (clear a chapter on Hard+ or Legend without a single normal sword swing).
+- **Change:** Sorin: Cold Courtesy +1, Silver Hair Cord +1, Mourning Half-Cape +1 and Measured Steps +1 show 4 stars instead of 5. Their stats and drops stay the same.
+- **Fix:** Sorin stands in the middle of his aura in the aura preview, with his idle animation playing.
+- **Fix:** With an aspect ratio other than 16:9, ping and teammate arrows, Sorin's effects and card auras follow the game's picture and no longer sit in the black bars or off target. Other aspect ratios are still experimental.
+
+Sync hash `771577E85906` · [Release page](https://github.com/JollyOscar/HoD/releases/tag/v3.2.14)
+
+## v3.2.13 (2026-12-26)
+
+- **Fix:** The aura of a teammate who is off your screen no longer floats in the middle of the screen, with nobody in it.
+
+Sync hash `082115DAB5D4` · [Release page](https://github.com/JollyOscar/HoD/releases/tag/v3.2.13)
+
+## v3.2.12 (2026-12-26)
+
+- **New:** Blue enemy cards now give rewards by how many you own, for all your characters, and every step stays active: 10 = +10 max HP, 20 = +25% skill experience, 30 = 25% better chance for souls, spells and glyphs from regular enemies, 40 = 10% less damage from regular enemies, 50 = +15 max HP, 60 = +10% damage to regular enemies, all 73 = +5% damage to all enemies, bosses too. Cards you already own count. The Monster Compendium shows your count and the next step.
+- **New:** The voice language you pick stays. Hold RT while you confirm your character to change it (English or Japanese), or use F6 > HUD > Voice language. Before, it went back after every stage.
+- **New:** Online, everyone is heard in the voice language they picked, also when two of you play the same character in different languages.
+- **New:** Load your saved loadouts at a grimoire in the middle of a stage: press X on its first page, pick one and press A. Loadouts are saved in F6 > Character, as before.
+- **New:** Sorin's Moves, a page in F6 > Character (only where Sorin is installed): every input with its cost and effect, his focus rules, and what each sword changes about his draw.
+- **Fix:** Sorin: the color palette previews (F6 > Character > Color Palettes, Customization in the main menu, and the aura preview) show his body instead of only a white sword slash.
+
+Sync hash `3522D1B942BB` · [Release page](https://github.com/JollyOscar/HoD/releases/tag/v3.2.12)
+
+## v3.2.11 (2026-12-25)
+
+- **Fix:** The rings on the ground of six auras (Clockwork, Sun halo, Soul wisps, Blood moon, Lost skulls and Storm cloud) go behind your character's legs instead of across them.
+- **Fix:** Sorin: the red slashes that Muramasa, Muramasa +1 and other swords of that kind throw no longer cover him and his own sword when he attacks. They still hit as before. Everyone else still sees theirs.
+- **Fix:** Sorin: the cursor no longer stops on an empty row under RB on the Offensive Gear page.
+
+Sync hash `F3897A9A3D9A` · [Release page](https://github.com/JollyOscar/HoD/releases/tag/v3.2.11)
+
+## v3.2.10 (2026-12-25)
+
+- **New:** Achievements work. All 12 of the game's own are back, with their pictures, and there are 25 new ones: 37 in all, 550 points. See them under Achievements in the main menu or in F6. A pop-up with a sound shows each one you win (F6 > HUD to move it or turn it off). What your save already proves is counted the first time you start.
+- **Change:** Boned now asks that the rest of your party are skeletons when the boss dies, with 2 or more players. It used to need a full party of 6.
+- **New:** Every aura can now be unlocked on its own, with an achievement. The aura list tells you which one. Owning all 92 enemy cards still unlocks all of them.
+- **New:** Storage Device in the main menu is now Customization: pick your aura and your color palettes there, with a controller too. Both are still in F6.
+- **New:** 23 more +1 items. On Hard+ and Legend: Simon's Bandanna and Sandals (Jonathan, Julius, Richter, Simon), Lorica (they and Fuma), Attica Helmet (they, Fuma, Soma and Alucard), Kaladbolg and Brionac (Soma), Osafune (Soma, Alucard), Shotel and Moon Rod (Alucard), Crimson Mail, Mask and Greaves (Shanoa), Diamond Shoes (Shanoa, Charlotte, Yoko, Maria), Lilith Corset (Charlotte, Yoko), Midnight Tiara (Shanoa, Charlotte, Yoko, Maria), Elven Cape, Holy Mantle and Tough Ring (everyone). On Legend only: Samurai Plate, Helmet and Leggings (Soma, Alucard, Fuma, Jonathan, Julius, Richter, Simon), Demon's Mail (Soma, Alucard, Shanoa, Fuma) and Staurolite (Jonathan, Julius, Richter, Simon, Fuma). The Tough Ring +1 shortens the stun after a hit. Each one drops from chests that give the normal version on Hard.
+- **New:** The flies around Beelzebub (Ch. 9) now give skill experience to subweapons, glyphs, spirits and beasts. Each cast counts them once, as one hit on an enemy, however many flies it touches.
+- **Fix:** The end-of-boss damage card counts all your damage again when you play alone while connected online, in single player or in a room with nobody else in it. Before, only killing blows were counted.
+
+Sync hash `9DE0B0B403C6` · [Release page](https://github.com/JollyOscar/HoD/releases/tag/v3.2.10)
+
+## v3.2.9 (2026-12-24)
+
+- **New:** 17 new +1 weapons, armor pieces and accessories. On Hard+ and Legend: Golden Axe, Kris Naga and Eversing (Soma), Princess Coat (Shanoa, Charlotte, Yoko, Maria), Minerva Greaves (Shanoa), Europa's Dress (Charlotte, Maria), Bloodstone (Alucard) and Assassin's Cape (everyone). On Legend only: Longinus and Satan's Ring (Soma), Miko Dress and Venus Brooch (Shanoa, Charlotte, Yoko, Maria), Muse's Tiara (Charlotte, Yoko, Maria), Minerva Mask (Shanoa), Black Cloak (Soma, Alucard), God's Garb and Paludamentum (everyone). They drop from chests that have the normal item on Hard.
+- **New:** Skills now go up to level 15, for everybody but Sorin, each new level as strong a step as the ones before. Levels 10 to 12 (blue on the level bar) open once you have unlocked Hard+, levels 13 to 15 (red) with Legend. Subweapons, glyphs, spirits and beasts level by use as before; souls, spells and dark magic by copies, so those now stack up to 15. Skills without an attack, Heal and Soul Steal stay at 9. Weapons stay as strong as before.
+- **Change:** The +1 and +2 subweapons and spells of Getsu Fuma, Charlotte and Yoko are gone. The new levels take their place. If you own any, they become the normal skill the first time you start this version; the levels of the +1 and +2 themselves are lost.
+- **Change:** Charlotte: her three R. spells now count toward her book too: with everything at 9 copies it reaches 68 attack instead of 60.
+- **New:** Dead players still get their chest loot in co-op. When a teammate opens a chest while you are dead or a skeleton, you get your own item or gold from it as if you were alive. Before, it was thrown away. Food is still lost, because it is eaten on the spot, and a blue chest still only pays the players who open it.
+
+Sync hash `94AA39019A16` · [Release page](https://github.com/JollyOscar/HoD/releases/tag/v3.2.9)
+
+## v3.2.8 (2026-12-24)
+
+- **Fix:** Sorin: pressing X while running no longer stops him. Keep holding and he charges on the run; a quick tap still swings, as you let go. Quarter circle + X works as before.
+- **Balance:** Sorin: the moment for a perfect draw is 2 frames longer (about 12 instead of 10), and a perfect draw gives back 6 to 10 MP depending on the sword (was 1 to 3).
+
+Sync hash `E896CBF6A568` · [Release page](https://github.com/JollyOscar/HoD/releases/tag/v3.2.8)
 
 ## v3.2.7 (2026-12-23)
 

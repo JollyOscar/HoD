@@ -15,6 +15,9 @@
 //  2. sub_8248A0E0 creates the wave for the Yamato too, with its own weapon record.
 //  3. The wave uses the Yamato's row of the shared palette. This depends on the id in the request, so
 //     a Muramasa's wave in the same room stays red.
+//
+// Sorin with a borrowed sword of that family: the wave keeps its hit but is not drawn. Its curved blades are
+// made for Soma's swing and lay over Sorin's own sword and slash. Every client leaves them out for itself.
 
 #include "generated/default/harmonyrecomp_init.h"
 
@@ -53,6 +56,10 @@ constexpr uint32_t kRequestSize = 44u;
 constexpr uint32_t kWavePartRow = 110u;
 constexpr uint16_t kWavePalette = static_cast<uint16_t>((harmony::yamato_look::kWaveRow - kWavePartRow) & 0xFFu);
 constexpr uint32_t kWavePaletteOffset = 404u;  // u16 in the wave object
+// f32 in the wave object: seconds gathered towards its next blade. Far below 0 = none in its half second of life;
+// the hitbox (sub_82584A50) goes by the object's clock (+368) alone.
+constexpr uint32_t kWaveNextBlade = 396u;
+constexpr float kNoBlades = -1000.0f;
 
 uint32_t Load(rex::memory::Memory* mem, uint32_t addr) {
   const auto* p = mem->TranslateVirtual<const uint8_t*>(addr);
@@ -147,8 +154,14 @@ REX_HOOK_RAW(sub_8248B3F0) {
 // sub_825841B8(r3 this, r4 owner, r5 position, r6 direction, r7 weapon id, r8): the wave
 REX_HOOK_RAW(sub_825841B8) {
   const uint32_t self = ctx.r3.u32;
+  const uint32_t owner = ctx.r4.u32;
   const bool yamato = ctx.r7.u32 == kYamatoId;
   __imp__sub_825841B8(ctx, base);
+  if (!yamato && self && harmony::sorin_slot::IsSorinHandle(ctx, base, owner)) {
+    if (auto* next = REX_KERNEL_MEMORY()->TranslateVirtual<uint8_t*>(self + kWaveNextBlade)) {
+      rex::memory::store_and_swap<float>(next, kNoBlades);
+    }
+  }
   if (!yamato || !self || !harmony::asset_patch::HasYamatoRows()) return;
   auto* mem = REX_KERNEL_MEMORY();
   auto* palette = mem ? mem->TranslateVirtual<uint8_t*>(self + kWavePaletteOffset) : nullptr;

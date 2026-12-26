@@ -35,7 +35,7 @@ icon_sheet::Patcher& Icons() {  // every icon of the mod on that sheet
 
 icon_sheet::Patcher& SubIcons() {  // the same for the subweapon sheet
   using namespace sorin_skills;
-  static icon_sheet::Patcher patcher({SheetIcon(kDash), SheetIcon(kAwaken), SheetIcon(kDistant), SheetIcon(kBlades)});
+  static icon_sheet::Patcher patcher({SheetIcon(kDash), SheetIcon(kAwaken), SheetIcon(kDistant), SheetIcon(kBlades), SheetIcon(kCounter)});
   return patcher;
 }
 

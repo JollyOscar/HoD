@@ -1,7 +1,7 @@
 // Offline unit test for Sorin's leveling skills (src/sorin_skills_core.h).
 //   g++ -std=c++20 -O2 -I mod_workspace/recomp_build/pkg/src/src
 //       mod_workspace/tools/tests/sorin_skills_core_test.cpp -o sorin_skills_core_test   (one line)
-// Exit code 0 = every check passed. With a file name it also writes the four icons there (.ppm, 8x).
+// Exit code 0 = every check passed. With a file name it also writes the icons there (.ppm, 8x).
 
 #include "sorin_moves_core.h"
 #include "sorin_skills_core.h"
@@ -9,7 +9,6 @@
 #include <cmath>
 #include <cstdio>
 #include <cstring>
-#include <set>
 #include <string>
 #include <vector>
 
@@ -25,8 +24,8 @@ static int g_fail = 0;
   } while (0)
 
 int main(int argc, char** argv) {
-  // Ids are in players' saves: these four must never change.
-  CHECK(IdOf(kDash) == 40 && IdOf(kAwaken) == 41 && IdOf(kDistant) == 42 && IdOf(kBlades) == 43);
+  // Ids are in players' saves: these must never change.
+  CHECK(IdOf(kDash) == 40 && IdOf(kAwaken) == 41 && IdOf(kDistant) == 42 && IdOf(kBlades) == 43 && IdOf(kCounter) == 44);
   CHECK(GidOf(kDash) == 2201);
   CHECK(IdOf(static_cast<Skill>(kSkills - 1)) < 50);  // entries per character in the save
   for (int i = 0; i < kSkills; ++i) {
@@ -39,16 +38,18 @@ int main(int argc, char** argv) {
   // Levels
   const uint32_t t[8] = {10, 20, 40, 80, 160, 320, 640, 1280};
   CHECK(LevelOf(0, t) == 1 && LevelOf(9, t) == 1 && LevelOf(10, t) == 2 && LevelOf(1279, t) == 8 && LevelOf(1280, t) == 9);
-  CHECK(LevelOf(0xFFFFFFFFu, t) == kMaxLevel);
-  CHECK(Power(1) == 1.0f && Drain(1) == 1.0f && Power(0) == Power(1) && Power(99) == Power(9) && Drain(99) == Drain(9));
+  CHECK(LevelOf(0xFFFFFFFFu, t) == harmony::skill_levels::kGameMax);
+  CHECK(Power(1) == 1.0f && Drain(1) == 1.0f && Power(0) == Power(1) && Power(99) == Power(kMaxLevel) && Drain(99) == Drain(kMaxLevel));
   for (int l = 2; l <= kMaxLevel; ++l) CHECK(Power(l) > Power(l - 1) && Drain(l) < Drain(l - 1) && Drain(l) > 0.5f);
 
-  // Buttons: every skill has one, B stays the dash cut, standing or running
-  std::set<Skill> placed(std::begin(kSlotSkill), std::end(kSlotSkill));
-  CHECK(placed.size() == kSkills && !placed.count(kNone));
-  CHECK(SkillInSlot(SlotOfB(false, false)) == kDash && SkillInSlot(10) == kDash);  // 10 = Forward + B on the page
-  CHECK(SkillInSlot(SlotOfB(true, false)) == kAwaken && SkillInSlot(SlotOfB(false, true)) == kBlades);
-  CHECK(SkillInSlot(kRbSlot) == kDistant && SkillInSlot(7) == kNone && SkillInSlot(13) == kNone);
+  // Past 9 the levels are skill_levels': it must know exactly these ids.
+  for (uint32_t id = 0; id < 50; ++id) CHECK(harmony::skill_levels::Has(kSorin, kCategory, id) == (SkillOfId(kCategory, id) != kNone));
+  CHECK(harmony::skill_levels::GidOf({kCategory, IdOf(kDash)}) == GidOf(kDash) && harmony::skill_levels::CategoryOfKind(kXpKind) == kCategory);
+
+  // Buttons: 8 B, 9 Up + B, 10 Forward + B, 11 Down + B, 12 RB
+  CHECK(SkillInSlot(8, true) == kDash && SkillInSlot(9, true) == kAwaken && SkillInSlot(10, true) == kDash);
+  CHECK(SkillInSlot(11, true) == kCounter && SkillInSlot(11, false) == kDash && SkillInSlot(12, false) == kBlades);
+  CHECK(SkillInSlot(7, true) == kNone && SkillInSlot(13, true) == kNone);
 
   // Texts: found through the way the game splits an id, and short enough for its boxes
   for (int i = 0; i < kSkills; ++i) {
@@ -66,7 +67,8 @@ int main(int argc, char** argv) {
   // Icons: own cells of the 128 pixel high sheet, every letter has a colour, and a cell in use is left alone
   std::vector<uint8_t> sheet(kSubSheetFile);
   std::memcpy(sheet.data(), "DDS ", 4);
-  harmony::icon_sheet::Patcher p({SheetIcon(kDash), SheetIcon(kAwaken), SheetIcon(kDistant), SheetIcon(kBlades)});
+  harmony::icon_sheet::Patcher p({SheetIcon(kDash), SheetIcon(kAwaken), SheetIcon(kDistant), SheetIcon(kBlades),
+                                    SheetIcon(kCounter)});
   sheet[harmony::icon_sheet::PixelOffset(CellOf(kBlades), 5)] = 0xFF;
   p.OnRead(0, sheet.data(), kSubSheetFile);
   for (int i = 0; i < kSkills; ++i) {

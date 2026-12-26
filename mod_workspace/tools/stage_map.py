@@ -4,14 +4,22 @@ hit2 format (verified against enemy/chest placements, 2026-12-18):
   0x00 '*HT*'   0x04 u16 width (cells)   0x06 u16 height (cells)
   0x08 u32 offset of the cell grid (288)   0x0C u32 room count
   0x10 room adjacency table (count, neighbour ids...)   -- not needed here
-  grid: width*height big-endian u16 cells, row-major. One cell = 32 x 16 world px.
+  grid: width*height big-endian u16 cells, row-major. One cell = 16 x 16 world px.
     high byte = room id (0 = outside the castle), low byte = collision
     (0 = air, 3 = solid, other = slope / one-way platform shapes).
 
 Usage:
-  python tools/stage_map.py [--target sandbox] [--png OUTDIR]
+  python tools/stage_map.py [--target sandbox] [--png OUTDIR] [--chapter N]
 Prints, for each chapter, the boss room, its doorways and how the Boss Rush warp
 targets in mod_extras.cpp relate to it, plus a suggested in-room landing spot.
+
+Finding a landing spot next to a stage object (e.g. the Ch3 hammer that hits Menace):
+  python tools/stage_map.py --chapter 3 --objects                 # every object of the stage file
+  python tools/stage_map.py --chapter 3 --find hammer --find lever  # only names containing these
+  python tools/stage_map.py --chapter 3 --land-near X Y            # standable spots closest to (X, Y)
+Object x/y are printed as the stage file stores them. Enemy x is in half pixels (verified);
+for objects the unit is NOT verified yet: confirm a spot with a warp (bot `warp` action or
+`bot_test.py run warp_spots --chapters N`) before it goes in kBossWarps.
 """
 from __future__ import annotations
 
@@ -32,6 +40,7 @@ BOSS_CODE = {1: "fafni", 2: "puppet", 3: "last", 4: "brau", 5: "death", 6: "x1dr
              7: "asyu", 8: "DLL_Region", 9: "DLL_PsBeel", 10: "DLL_FcDracula",
              11: "DLL_Ryukotsu"}
 SOLID = 3
+DECOR = ("candle", "candleDlc", "gearobj")  # stage objects left out of the object lists
 
 
 def find_file(root_game: str, root_user: str, name: str) -> str | None:
@@ -226,6 +235,54 @@ def pick_spots(hm: HitMap, rid: int, boss_c, doors, prefer_xy):
     return None, None
 
 
+def stage_objects(hm: HitMap, objs, finds=None, skip=DECOR):
+    """[(name, x, y, room, collision)] of the stage file's objects, in file order.
+
+    finds: lower-case substrings; an object is kept when its name contains any of them
+    (then nothing is skipped). Without finds, the decoration in `skip` is left out."""
+    out = []
+    for n, x, y in objs:
+        if finds:
+            if not any(f in n.lower() for f in finds):
+                continue
+        elif n in skip:
+            continue
+        r, col = hm.at(*hm.cell(x, y))
+        out.append((n, x, y, r, col))
+    return out
+
+
+def landing_spots(hm: HitMap, x: float, y: float, count: int = 5, radius: int = 24, prefer_room: int | None = None):
+    """Standable cells closest to world (x, y): [(dist_px, spot_x, spot_y, room)], nearest first.
+
+    The spot is spot_xy() of the cell (16 px above its floor, the kBossWarps convention).
+    With prefer_room, cells of that room come before cells of other rooms."""
+    cx0, cy0 = hm.cell(x, y)
+    found = []
+    for cy in range(cy0 - radius, cy0 + radius + 1):
+        for cx in range(cx0 - radius, cx0 + radius + 1):
+            r, col = hm.at(cx, cy)
+            if col != 0 or not hm.standable(cx, cy):
+                continue
+            sx, sy = spot_xy((cx, cy))
+            d = ((sx - x) ** 2 + (sy - y) ** 2) ** 0.5
+            other = 0 if prefer_room is None or r == prefer_room else 1
+            found.append((other, d, sx, sy, r))
+    found.sort()
+    return [(round(d), sx, sy, r) for _o, d, sx, sy, r in found[:count]]
+
+
+def describe_spot(hm: HitMap, x: float, y: float, boss_rid: int) -> str:
+    """Room, cell kind and floor under a world spot (as the report does for the warp table)."""
+    c = hm.cell(x, y)
+    r, col = hm.at(*c)
+    fy, dist = hm.floor_below(*c)
+    where = "BOSS ROOM" if r == boss_rid else f"room {r}"
+    kind = "SOLID" if col == SOLID else ("air" if col == 0 else f"shape {col}")
+    floor = f"floor {dist} rows below" if dist is not None else "no floor in the collision map"
+    return f"{where}, cell {kind}, {floor}"
+
+
 def spot_xy(cell):
     """World position 16 px above the floor of a standable cell (the old warp table's convention)."""
     return cell[0] * CELL_W + CELL_W // 2, (cell[1] + 1) * CELL_H - 16
@@ -250,17 +307,68 @@ def render(hm: HitMap, path: str, marks, crop=None, scale=4):
     im.save(path)
 
 
+def boss_of(enemies, ch: int):
+    return next(((x, y) for n, x, y in enemies if n == BOSS_CODE[ch]), None)
+
+
+def object_report(ch: int, hm: HitMap, enemies, objs, a) -> None:
+    """--objects / --find / --land-near for one chapter."""
+    warps = load_warps()
+    boss = boss_of(enemies, ch)
+    rid = hm.at(*hm.cell(*boss))[0] if boss else -1
+    name = warps[ch][0] if ch in warps else f"Ch{ch}"
+    print(f"Ch{ch} {name}: map {hm.w}x{hm.h} cells, boss {BOSS_CODE[ch]} at "
+          f"{boss if boss else 'not found'} in room {rid}")
+    if a.objects or a.find:
+        finds = [f.lower() for f in a.find] if a.find else None
+        rows = stage_objects(hm, objs, finds)
+        print(f"  {len(rows)} object(s){' matching ' + ', '.join(a.find) if a.find else ''} "
+              f"(x, y as stored; room {rid} = boss room):")
+        for n, x, y, r, col in rows:
+            side = ""
+            if boss:
+                side = " left of the boss" if x < boss[0] else (" right of the boss" if x > boss[0] else " level with the boss")
+            print(f"    {n:<24} ({x:>5},{y:>5})  room {r:>3}{' (BOSS ROOM)' if r == rid else ''}{side}")
+            if finds:
+                for d, sx, sy, r2 in landing_spots(hm, x, y, count=3, prefer_room=r or rid):
+                    print(f"        stand at ({sx}, {sy}): {d} px away, room {r2}")
+    if a.land_near:
+        x, y = a.land_near
+        print(f"  ({x:.0f}, {y:.0f}) itself: {describe_spot(hm, x, y, rid)}")
+        if boss:
+            print(f"  boss at ({boss[0]}, {boss[1]}): this point is {x - boss[0]:+.0f} px in x, {y - boss[1]:+.0f} px in y from it")
+        here = hm.at(*hm.cell(x, y))[0]
+        spots = landing_spots(hm, x, y, count=5, prefer_room=here or rid)  # the point's own room first
+        if not spots:
+            print("  no standable cell within 24 cells (the spot may stand on a gimmick that the collision map lacks)")
+        for d, sx, sy, r in spots:
+            print(f"    stand at ({sx}, {sy}): {d} px away, room {r}{' (BOSS ROOM)' if r == rid else ''}")
+        if spots and ch in warps:
+            _n, wx, wy, ax, ay = warps[ch]
+            sx, sy = spots[0][1], spots[0][2]
+            print(f"  kBossWarps row with the nearest spot as the arena spot (door spot unchanged):")
+            print(f'    {{"{name}", {sx:.1f}f, {sy:.1f}f, {ax:.1f}f, {ay:.1f}f, "..."}},')
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--target", default="sandbox")
     ap.add_argument("--png", default=None, help="write one overlay PNG per chapter here")
     ap.add_argument("--cpp", action="store_true", help="print a kBossWarps-style table")
+    ap.add_argument("--chapter", type=int, choices=range(1, 12), metavar="1-11", help="only this chapter")
+    ap.add_argument("--objects", action="store_true", help="list the stage file's objects (needs --chapter)")
+    ap.add_argument("--find", action="append", metavar="TEXT",
+                    help="only objects whose name contains TEXT (any case; repeatable), with spots to stand on")
+    ap.add_argument("--land-near", nargs=2, type=float, metavar=("X", "Y"),
+                    help="standable spots closest to this world point (needs --chapter)")
     a = ap.parse_args()
+    if (a.objects or a.find or a.land_near) and not a.chapter:
+        ap.error("--objects, --find and --land-near need --chapter")
     game = str(hod_paths.game_dir(a.target))
     user = str(hod_paths.user_root(a.target))
     warps = load_warps()
     cpp = []
-    for ch in range(1, 12):
+    for ch in ([a.chapter] if a.chapter else range(1, 12)):
         st = CHAPTER_STAGE[ch]
         hp = find_file(game, user, f"stage00_{st}_hit.hit2")
         sp = find_file(game, user, f"stage00_{st}_set.dat")
@@ -269,7 +377,10 @@ def main():
             continue
         hm = HitMap(hp)
         enemies, objs = read_set(sp)
-        boss = next(((x, y) for n, x, y in enemies if n == BOSS_CODE[ch]), None)
+        if a.objects or a.find or a.land_near:
+            object_report(ch, hm, enemies, objs, a)
+            continue
+        boss = boss_of(enemies, ch)
         bc = hm.cell(*boss)
         rid = hm.at(*bc)[0]
         bb = hm.bbox(rid)
@@ -286,15 +397,8 @@ def main():
             print(f"      doorway to room {r2}: x {min(xs)*CELL_W}-{(max(xs)+1)*CELL_W} "
                   f"y {min(ys)*CELL_H}-{(max(ys)+1)*CELL_H}")
         for tag, x, y in (("warp", wx, wy), ("alt ", ax, ay)):
-            c = hm.cell(x, y)
-            r, col = hm.at(*c)
-            fy, dist = hm.floor_below(*c)
-            where = "BOSS ROOM" if r == rid else f"room {r}"
-            kind = "SOLID" if col == SOLID else ("air" if col == 0 else f"shape {col}")
-            floor = f"floor {dist} rows below" if dist is not None else "no floor in the collision map"
-            print(f"      {tag} ({x:.0f},{y:.0f}): {where}, cell {kind}, {floor}")
+            print(f"      {tag} ({x:.0f},{y:.0f}): {describe_spot(hm, x, y, rid)}")
         arena, door = pick_spots(hm, rid, bc, doors, boss)
-        sug = (0,) + arena if arena else None
         if arena:
             ax2, ay2 = spot_xy(arena)
             dx2, dy2 = spot_xy(door) if door else (ax2, ay2)
@@ -303,7 +407,7 @@ def main():
         else:
             cpp.append((ch, name, wx, wy, ax, ay))
         near = [(n, x, y) for n, x, y in objs if hm.at(*hm.cell(x, y))[0] == rid
-                and n not in ("candle", "candleDlc", "gearobj")]
+                and n not in DECOR]
         if near:
             print("      objects in boss room:", ", ".join(f"{n}@{x},{y}" for n, x, y in near))
         if a.png:
@@ -316,6 +420,7 @@ def main():
                 pts.append(spot_xy(arena) + ((0, 255, 0),))
             if door:
                 pts.append(spot_xy(door) + ((255, 255, 0),))
+            pts += [(x, y, (255, 0, 255)) for n, x, y in near]
             render(hm, os.path.join(a.png, f"ch{ch:02d}_boss.png"), {"room": rid, "points": pts}, crop)
 
     if a.cpp:

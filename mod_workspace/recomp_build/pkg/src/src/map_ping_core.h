@@ -45,4 +45,13 @@ inline Marker PlaceMarker(float dx, float dy, float screen_w, float screen_h) {
   return m;
 }
 
+// The same inside one part of the window, e.g. the game's picture when it is letterboxed or
+// pillarboxed (src/widescreen_core.h): the ring is that part's, the point in window pixels.
+inline Marker PlaceMarkerIn(float dx, float dy, float left, float top, float w, float h) {
+  Marker m = PlaceMarker(dx, dy, w, h);
+  m.x += left;
+  m.y += top;
+  return m;
+}
+
 }  // namespace harmony::map_ping

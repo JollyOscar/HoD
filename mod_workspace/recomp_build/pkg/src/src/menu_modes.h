@@ -5,6 +5,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <string>
 
 #include <rex/ppc/context.h>
 
@@ -31,6 +32,9 @@ void OnMainLoopTick();
 // The host tells its guests what is picked, for their screens only (extras sideband).
 constexpr uint8_t kPktMenuMode = 14;
 void OnNetPacket(const uint8_t* data, size_t len);
+
+// Writes a text of the game's (a widget of one of its pages); returns how many lines it takes there.
+uint32_t SetText(PPCContext& ctx, uint8_t* base, uint32_t widget, const std::string& words);
 
 // Test driver: the chapter number of the row the hand is on (31 Boss Rush, 32 Endless), 0 = not open.
 int TestRow();

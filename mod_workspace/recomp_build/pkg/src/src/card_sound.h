@@ -29,6 +29,9 @@ void SetSixStarEnabled(bool on);
 void PlaySixStar();
 bool SixStarPlaying();
 
+// Any thread: an achievement is unlocked. Goes before the card jingles; quiet while the 6-star chime plays.
+void PlayAchievement();
+
 // Game thread: the game set the volume (0..127) of one of its sound categories.
 void OnCategoryVolume(uint32_t category, uint32_t volume);
 

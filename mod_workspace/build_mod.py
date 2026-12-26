@@ -54,8 +54,8 @@ from patchers.charlotte import apply_charlotte_buffs
 from patchers.difficulty import DIFFICULTY_PRESETS, patch_stage_difficulty
 from patchers.drops import STAGE_CHAPTER, keep_vanilla_floors, patch_enemy_params, patch_stage_drops
 from patchers.randomizer import write_class_table
-from patchers.gear import ALL_WEAPONS, CUSTOM_GUARDS, DLC04_HASH, apply_custom_gear_tables, wire_custom_gear_drops
-from patchers import custom_skills, late_gear, sorin, sorin_gear
+from patchers.gear import ALL_GUARDS, ALL_WEAPONS, DLC04_HASH, apply_custom_gear_tables, wire_custom_gear_drops
+from patchers import late_gear, sorin, sorin_gear
 from patchers.ssd_editor import SsdFile
 import hod_paths
 from chest_model import ItemModel
@@ -178,11 +178,8 @@ def build_mod(cfg: dict) -> dict:
     #     and his roster record, sprites and menu pictures (generated from this install's own files)
     report["sorin_character"] = sorin.apply(VANILLA_BASE, GAME_BASE, cfg)
 
-    # 1e. Weapons after Sorin's reserved ids (Yamato)
+    # 1e. Gear after Sorin's reserved ids (Yamato, the +1 of 3 and 4-star gear)
     report["late_gear"] = late_gear.apply(VANILLA_ROOT, USER_DLC, cfg)
-
-    # 1f. +1 / +2 subweapons and spells for Fuma, Charlotte and Yoko
-    report["custom_skills"] = custom_skills.apply(VANILLA_ROOT, GAME_BASE, USER_DLC, cfg)
 
     # Chest pools as the game builds them from the item tables just written (custom gear
     # included): Hard+ / Legend additions may cost each character's random pool at most
@@ -267,7 +264,6 @@ def build_mod(cfg: dict) -> dict:
                                                                   item_model, max_pool_loss)}
                 # After every shared budget: only Sorin can roll these entries.
                 sorin_added = sorin_gear.wire_drops(ssd, stem, cfg, tier_level)
-                skills_added = custom_skills.wire_drops(ssd, stem, cfg, tier_level)
                 diff_res = patch_stage_difficulty(ssd, stem, preset_name, cfg)
 
                 out_bytes = ssd.to_bytes()
@@ -275,7 +271,7 @@ def build_mod(cfg: dict) -> dict:
                 bc = verify_ssd.boss_chest(stem)
                 assert bc is not None, f"Missing boss chest on {out_name}"
                 boss_sum = sum(d.weight for d in bc.get_chest_drops()
-                               if (d.item_type, d.item_id) not in sorin_gear.item_keys() | custom_skills.item_keys())
+                               if (d.item_type, d.item_id) not in sorin_gear.item_keys())
                 assert boss_sum <= 950, f"Boss chest weight overflow on {out_name}: {boss_sum}"
 
                 out_dst.parent.mkdir(parents=True, exist_ok=True)
@@ -288,7 +284,6 @@ def build_mod(cfg: dict) -> dict:
                     "drops": drop_res,
                     "custom_gear_entries_added": gear_added,
                     "sorin_entries_added": sorin_added,
-                    "custom_skill_entries_added": skills_added,
                     "boss_drop_count": len(bc.get_chest_drops()),
                     "boss_weight_sum": boss_sum,
                     "difficulty": diff_res,
@@ -338,6 +333,9 @@ def build_mod(cfg: dict) -> dict:
     # 6b2. The 6-star drop chime (src/card_sound.cpp), our own too: tools/gen_six_star_drop.py.
     shutil.copyfile(Path(__file__).resolve().parent / "mod_assets" / "six_star_drop.wav", GAME_BASE / "hrmod" / "six_star_drop.wav")
 
+    # 6b2b. The sound of an unlocked achievement (src/achievements.cpp), our own too: tools/gen_achievement.py.
+    shutil.copyfile(Path(__file__).resolve().parent / "mod_assets" / "achievement.wav", GAME_BASE / "hrmod" / "achievement.wav")
+
     # 6b3. Sorin's sounds (src/weapon_sound.cpp), our own too: tools/gen_sorin_perfect.py, gen_sorin_crush.py and
     #      gen_sorin_sounds.py. (His voice is made by the game as it starts, from the player's own files.)
     for src in sorted((Path(__file__).resolve().parent / "mod_assets").glob("sorin_*.wav")):
@@ -360,7 +358,6 @@ def build_mod(cfg: dict) -> dict:
         f"Built unified 4-tier expansion mod v{report['mod_version']}: "
         f"+{report['custom_gear'].get('weapons_added', 0)} weapons, "
         f"+{report['custom_gear'].get('guards_added', 0)} armor/accessories, "
-        f"+{sum(report['custom_skills'].get('added', {}).values())} subweapons/spells, "
         f"Charlotte book + {report['charlotte_buffs'].get('spells_patched', 0)} spells checked vanilla, "
         + (
             f"All-Char TLC ({ct.get('fixed_weapons_patched', 0)} weapons/shield, "
@@ -729,13 +726,13 @@ def _render_p2p_guide(pack_hash_short: str, report: dict) -> str:
     )
     grd_lines = "\n".join(
         f"| `{g['id']}` | **{g['name']}** | `{tier_display[g.get('min_tier', 0)]}` | {fmt_drops(g)} |"
-        for g in CUSTOM_GUARDS
+        for g in ALL_GUARDS
     )
 
-    t0_cnt = sum(1 for x in ALL_WEAPONS + CUSTOM_GUARDS if x.get("min_tier", 0) == 0)
-    t1_cnt = sum(1 for x in ALL_WEAPONS + CUSTOM_GUARDS if x.get("min_tier", 0) == 1)
+    t0_cnt = sum(1 for x in ALL_WEAPONS + ALL_GUARDS if x.get("min_tier", 0) == 0)
+    t1_cnt = sum(1 for x in ALL_WEAPONS + ALL_GUARDS if x.get("min_tier", 0) == 1)
     t2_wep_cnt = sum(1 for x in ALL_WEAPONS if x.get("min_tier", 0) == 2)
-    t2_grd_cnt = sum(1 for x in CUSTOM_GUARDS if x.get("min_tier", 0) == 2)
+    t2_grd_cnt = sum(1 for x in ALL_GUARDS if x.get("min_tier", 0) == 2)
 
     sorin_section = ""
     if report.get("sorin", {}).get("enabled"):
@@ -788,7 +785,7 @@ Open **F6 → Expansion** anytime (or press **F8** to toggle the HUD badge) to c
   - **Co-op Boss Chest Sync (`Off / Classic 500ms [Default] / Generous 1000ms`):** Same rule for the boss (gold) chest: the whole party gets one drop per player who opened it in time.
   - **High-FPS Tech Consistency (`Off / Classic 60 FPS Feel [Default] / 30 FPS Glitch Feel`):** Keeps BDC, Ledge Cancels, Landing Cancels, Corner Boosts, Acceleration Glitch, and Jump Apex height consistent at 90/120/144/240+ FPS.
   - **Smart `F7` 30-FPS Glitch Toggle:** Toggles 30 FPS for console frame-drop skips and remembers/restores your previous FPS limit (`90/120/144/Unlocked/60`) when pressed again.
-- **Character stats are vanilla:** every character's weapons, spells, subweapons, glyphs, souls, martial arts, HP, MP and DEF are the original game's. The only character changes are the dive kicks and the faster mastery XP above. The optional host extra Bonus MP Recovery is off by default.
+- **Character stats are vanilla:** every character's weapons, spells, subweapons, glyphs, souls, martial arts, HP, MP and DEF are the original game's. The only character changes are the dive kicks, the faster mastery XP above and the blue card rewards (see Extras). The optional host extra Bonus MP Recovery is off by default.
 - **Free Play Toggle:** Check **"Free Play (Unlock Hard Mode, All Chapters & All Tiers)"** to unlock Hard Mode + Chapters 1–11 immediately without modifying your save.
 
 
@@ -807,8 +804,13 @@ Open **F6 → Expansion** anytime (or press **F8** to toggle the HUD badge) to c
 
 ### Extras (**F6 → Loot / Character / Boss Rush / Jukebox**)
 - **Loot feed + Loot History:** everyone's pickups pop up on screen; F6 → Loot keeps the whole session's list, and the lobby shows a Party Loot panel.
-- **Loadout presets and Color Palettes** per character (palettes sync to the party).
-- **Boss Rush / boss warp** and **Jukebox** (custom music, synced to the party).
+- **Loadout presets and Color Palettes** per character (palettes sync to the party). Saved loadouts can also be put on at a grimoire in the middle of a stage: press `X` on its first page, pick one and press `A`.
+- **Boss Rush / boss warp** and **Jukebox** (custom music, synced to the party). In Boss Rush and Endless the host (or a solo player) can tick **F6 → Boss Rush → Skip the lobby between bosses** (off by default): after each boss's Results screen the party goes straight into the next stage. If a skip can't happen, everyone passes through the lobby as before.
+- **Blue enemy cards give rewards:** the more blue cards you own (all characters together), the more steps you unlock: more max HP, more skill experience, better soul, spell and glyph chances, less damage taken and more damage dealt against regular enemies. Every step stays active. The empty page of the Monster Compendium lists the steps and your count.
+- **Voice language stays:** hold `RT` while you confirm your character to change it, or use **F6 → HUD → Voice language**. Online, everyone is heard in the language they picked.
+- **Achievements** (main menu or F6): with Sorin installed, he has three of his own under **SORIN VALCREST**.
+- **Sorin's Moves** (**F6 → Character**, only where Sorin is installed): every input of his with its cost, his focus rules, and what each sword changes about his draw.
+- **Typing with a controller:** move to a text box (player name, room code, palette and preset names, searches...) and press `A` or `Y`; an on-screen keyboard opens. D-pad picks a key, `A` types it, `X` deletes, `Y` adds a space, `Start` is Done, `B` closes it and keeps the text. Turn it off in **F6 → Controls → Controller**.
 
 ---
 
@@ -869,7 +871,7 @@ netplay_port = 47658
 |---:|---|---|---:|---|
 {wep_lines}
 
-### Armor, Boots, Cloaks & Accessories (`IDs 250–{249 + len(CUSTOM_GUARDS)}`)
+### Armor, Boots, Cloaks & Accessories (`IDs 250–{ALL_GUARDS[-1]['id']}`)
 | ID | Name | Minimum Tier | Drop Location |
 |---:|---|---|---|
 {grd_lines}

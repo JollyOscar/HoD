@@ -47,6 +47,7 @@
 #include "mod_extras.h"
 #include "asset_patch.h"
 #include "stage_flow.h"
+#include "skill_levels.h"
 #include "testbot.h"
 #include "netplay/netplay.h"
 #include "netplay/online.h"
@@ -55,8 +56,9 @@
 #include "randomizer.h"
 #include "level_up.h"
 #include "menu_tiers.h"
+#include "card_rewards.h"
+#include "card_rewards_core.h"
 #include "cards.h"
-#include "custom_skills.h"
 #include "pity.h"
 #include "party_scale.h"
 #include "party_scale_core.h"
@@ -68,6 +70,7 @@
 #include "sorin_moves.h"
 #include "sorin_skills_core.h"
 #include "endless.h"
+#include "voice_language.h"
 #include "weapon_special.h"
 #include "yamato_wave.h"
 
@@ -123,7 +126,7 @@ constexpr uint32_t kSaveManagerResultOff = 4028;
 constexpr uint32_t kSaveManagerIsHardOff = 4036;
 constexpr uint32_t kSaveManagerBufferOff = 4120;
 
-constexpr const char* kCurrentModVersion = "3.2.7";
+constexpr const char* kCurrentModVersion = "3.2.14";
 // Bumped when stat-changing defaults change; older settings files get them reset once on load.
 constexpr int kStatDefaultsRev = 1;
 
@@ -1977,10 +1980,14 @@ bool EffectiveInfiniteMana() {
 }
 
 static std::atomic<bool> g_test_god{false};
+static std::atomic<uint32_t> g_test_chest_gives{0};
+void TestChestGives(uint32_t gid) { g_test_chest_gives.store(harmony::testbot::Active() ? gid : 0u, std::memory_order_relaxed); }
+
 void TestGodMode(bool on) { g_test_god.store(on, std::memory_order_relaxed); }
 
-bool EffectiveGodMode() {
-  if (g_test_god.load(std::memory_order_relaxed)) return true;
+bool EffectiveGodMode() { return g_test_god.load(std::memory_order_relaxed) || GodModeSetting(); }
+
+bool GodModeSetting() {
   std::lock_guard lock(S().mutex);
   return S().host_override.has_value() ? S().host_override->god_mode : S().god_mode;
 }
@@ -2937,17 +2944,10 @@ int ReadUseMasteryLevel(uint32_t category, uint32_t sub_id, int char_id) {
     if (!tp || xp < rex::memory::load_and_swap<uint32_t>(tp)) break;
     ++level;
   }
-  return std::min(level, 9);
-}
-
-uint32_t MasteryCategory(int32_t skill_type) {
-  switch (skill_type) {
-    case 1: return 5u;   // SWPN subweapons
-    case 3: return 9u;   // GLYP Shanoa
-    case 6: return 10u;  // SPRT Yoko
-    case 7: return 11u;  // BST4 Maria
-    default: return 0u;
+  if (level >= 9 && harmony::skill_levels::Covers(static_cast<uint32_t>(char_id), category, sub_id)) {
+    return harmony::skill_levels::Level(static_cast<uint32_t>(char_id), sub_id);
   }
+  return std::min(level, 9);
 }
 
 void AddMasteryExpTimes(PPCContext& ctx, uint8_t* base, int times);
@@ -2957,15 +2957,28 @@ void AddMasteryExpTimes(PPCContext& ctx, uint8_t* base, int times);
 // Level-up popup (level_up.h): compare the level before and after the game adds the XP, so only
 // use-based level ups show (duplicates raise levels elsewhere).
 REX_HOOK_RAW(sub_8245D008) {
-  ctx.r5.u64 = harmony::custom_skills::MasteryId(ctx.r4.u32, ctx.r5.u32);  // a +1 / +2 skill levels itself
-  const uint32_t category = MasteryCategory(ctx.r4.s32);
-  const uint32_t sub_id = ctx.r5.u32;
   const int char_id = harmony::extras::ActiveCharId();
+  const uint32_t category = harmony::skill_levels::CategoryOfHit(static_cast<uint32_t>(char_id), ctx.r4.u32, ctx.r5.u32);
+  const uint32_t sub_id = ctx.r5.u32;
   const int before = category != 0u ? ReadUseMasteryLevel(category, sub_id, char_id) : -1;
   int mult = harmony::mod_tiers::EffectiveMasteryExpMultiplier();
   const int32_t skill_type = ctx.r4.s32;
   if (skill_type != 1 && skill_type != 3 && skill_type != 6 && skill_type != 7) mult = 1;
-  AddMasteryExpTimes(ctx, base, std::max(1, mult));
+  struct Hit {
+    PPCContext& ctx;
+    uint8_t* base;
+    int times;
+  } hit{ctx, base, std::max(1, mult)};
+  hit.times += harmony::card_rewards::ExtraXp(ctx, base, ctx.r3.u32, ctx.r4.u32, sub_id, hit.times);
+  const bool added = category != 0u && harmony::skill_levels::Covers(static_cast<uint32_t>(char_id), category, sub_id) &&
+                     harmony::skill_levels::AddXp(static_cast<uint32_t>(char_id), category, sub_id, [](void* arg, uint32_t id) {
+                       auto& h = *static_cast<Hit*>(arg);
+                       const PPCContext saved = h.ctx;
+                       h.ctx.r5.u64 = id;
+                       AddMasteryExpTimes(h.ctx, h.base, h.times);
+                       h.ctx = saved;
+                     }, &hit);
+  if (!added) AddMasteryExpTimes(ctx, base, hit.times);
   if (harmony::testbot::Active()) {
     REXLOG_INFO("[test] mastery xp char={} category={} sub={} level={}", char_id, category, sub_id, before);
   }
@@ -3025,12 +3038,17 @@ REX_HOOK_RAW(sub_823CA1E8) {
     }
   }
 
+  // Blue card rewards. The caller of a spell's roll (sub_8244B838) keeps the absorbed shot in r27.
+  int bonus = 0;
+  if (cat == 9u) bonus = harmony::card_rewards::AbsorbPercent(base, 0u);
+  else if (cat == 8u && ctx.lr == 0x8244BA3Cu) bonus = harmony::card_rewards::AbsorbPercent(base, ctx.r27.u32);
+
   bool guaranteed = false;
   uint64_t effective_mult = 1ull;
   if (cat == 8u) {
     guaranteed = harmony::mod_tiers::EffectiveCharlotteAbsorbGuaranteed();
     const int mult = harmony::mod_tiers::EffectiveCharlotteAbsorbMultiplier();
-    if (!guaranteed && mult <= 1) {
+    if (!guaranteed && mult <= 1 && bonus == 0) {
       __imp__sub_823CA1E8(ctx, base);
       return;
     }
@@ -3038,7 +3056,7 @@ REX_HOOK_RAW(sub_823CA1E8) {
   } else if (cat == 9u) {
     guaranteed = harmony::mod_tiers::EffectiveShanoaAbsorbGuaranteed();
     const int mult = harmony::mod_tiers::EffectiveShanoaAbsorbMultiplier();
-    if (!guaranteed && mult <= 1) {
+    if (!guaranteed && mult <= 1 && bonus == 0) {
       __imp__sub_823CA1E8(ctx, base);
       return;
     }
@@ -3074,7 +3092,12 @@ REX_HOOK_RAW(sub_823CA1E8) {
     return;
   }
   const uint64_t lck_bonus = static_cast<uint64_t>(std::max<int32_t>(0, player_lck)) * 10ull;
-  const uint64_t threshold = static_cast<uint64_t>(base_rate) * effective_mult + lck_bonus;
+  const uint64_t threshold =
+      harmony::card_rewards::AbsorbThreshold(static_cast<uint64_t>(base_rate) * effective_mult + lck_bonus, bonus);
+  if (harmony::testbot::Active()) {
+    REXLOG_INFO("[test] reward absorb cat={} percent={} chance={} -> {}", cat, bonus,
+                static_cast<uint64_t>(base_rate) * effective_mult + lck_bonus, threshold);
+  }
   const uint32_t roll = rng_val % 10000u;
   ctx.r3.u64 = (roll < threshold) ? 1u : 0u;
 }
@@ -3082,7 +3105,7 @@ REX_HOOK_RAW(sub_823CA1E8) {
 // sub_82459050(inventory, global_item_id, count) -> GrantInventoryItem
 // 1. When called directly from Charlotte's spell absorption (sub_8244B838, lr == 0x8244BA5C)
 //    for a LERN spell (1861..2060) with count == 1, grants EffectiveCharlotteAbsorbCopies()
-//    copies by repeating +1 grants so both runtime inventory and savedata safely clamp at 9.
+//    copies by repeating +1 grants so both runtime inventory and savedata clamp at the most the game holds (sub_823C9800).
 // 2. Forwards in-stage item drops (lr == 0x8246112C from sub_82460F40) and spell/glyph absorbs
 //    (lr == 0x8244BA5C) to harmony::extras::OnLocalItemObtained for the Live Co-op Loot Feed!
 REX_HOOK_RAW(sub_82459050) {
@@ -3129,6 +3152,8 @@ REX_HOOK_RAW(sub_82452ED0) {
       ctx.f1.f64 = static_cast<double>(
           static_cast<float>(ctx.f1.f64 + static_cast<double>(bonus)));
     }
+    // Blue card rewards: the caller keeps the enemy in r30 and the luck it adds to the soul's rate in f31.
+    ctx.f31.f64 += harmony::card_rewards::SoulLuck(base, ctx.r30.u32, static_cast<float>(ctx.f31.f64), static_cast<float>(ctx.f1.f64));
   }
 }
 
@@ -3379,6 +3404,10 @@ thread_local uint32_t t_chest_gives = 0;
 REX_HOOK_RAW(sub_823AA6D8) {
   if (t_chest_gives != 0u) {  // a Boss Rush exclusive: no roll, no pity, no shuffle
     ctx.r3.u64 = t_chest_gives;
+    return;
+  }
+  if (const uint32_t gid = harmony::mod_tiers::g_test_chest_gives.load(std::memory_order_relaxed)) {
+    ctx.r3.u64 = gid;
     return;
   }
   auto* mem = REX_KERNEL_MEMORY();
@@ -4258,7 +4287,20 @@ REX_HOOK_RAW(sub_8244BF10) {
     const float m = harmony::endless::EnemyAtkMult();
     if (m != 1.0f) ctx.f1.f64 *= static_cast<double>(m);
   }
+  // Sorin: the game can turn the hit away inside this call (blinking after a hit, a teammate's swing).
+  // Only HP really lost stops his draw and costs a focus pip.
+  const uint32_t hit_player = ctx.r3.u32;
+  const double hit_damage = ctx.f1.f64;
+  if (!harmony::sorin_moves::IsLocalSorin(hit_player)) {
+    __imp__sub_8244BF10(ctx, base);
+    return;
+  }
+  const float hp_before = harmony::run_stats::ReadPlayerHp(ctx, base, hit_player);
   __imp__sub_8244BF10(ctx, base);
+  const uint32_t result = ctx.r3.u32;
+  const float hp_after = harmony::run_stats::ReadPlayerHp(ctx, base, hit_player);
+  ctx.r3.u64 = result;
+  harmony::sorin_moves::AfterTakeDamage(hit_player, hit_damage, hp_before, hp_after);
 }
 
 // sub_8244E268(game_player, f1=delta_hp) -> ModifyHP
@@ -4400,6 +4442,7 @@ REX_HOOK_RAW(sub_82446AD8) {
     harmony::extras::OnLocalPlayerTick(ctx, base, game_player, player_dll, dt);
   }
   harmony::sorin_moves::AfterPlayerStep(ctx, base, game_player, player_dll, is_local, dt);
+  if (mem) harmony::voice_language::OnPlayer(ctx, base, game_player, is_local, harmony::party_scale::SlotOf(base, game_player));
 
   const int tech_mode = harmony::mod_tiers::EffectiveTechFpsMode();
   if (!is_local || !mem || !player_dll || tech_mode <= 0 || !std::isfinite(dt) || dt <= 0.0002f ||

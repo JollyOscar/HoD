@@ -20,7 +20,7 @@ namespace harmony::sorin {
 struct Tuning {
   // Quickdraw: hold attack to sheathe, release to draw.
   float draw_charge = 0.55f;    // hold time until a draw is ready
-  float draw_window = 0.16f;    // release this soon after "ready" = perfect draw
+  float draw_window = 0.193f;   // release this soon after "ready" = perfect draw
   float draw_recover = 0.35f;   // after a draw the blade is on its way back: charging starts this much later
   float draw_power = 1.1f;
   float draw_perfect_power = 2.2f;  // twice a late one: the timing is what makes him strong
@@ -380,6 +380,27 @@ struct DrawCharge {
   }
 };
 
+// Attack pressed while he runs: the game's swing would stop him, so it does not see the button and he runs on
+// while he charges. Let go before a draw is ready, it was a tap after all: then the swing comes.
+// `inputs` = entries in the game's list of recent inputs, which it compares with motions like quarter circle +
+// attack and empties after half a second without a new one. A plain run is one entry; with more, a motion may be
+// under way, so the game gets the button.
+struct RunHold {
+  bool on = false;
+  // True = he swings now. `charging`, `ready`: his draw.
+  bool Step(bool pressed, bool held, bool runs, int inputs, bool charging, bool ready) {
+    if (pressed && runs && inputs <= 1) {
+      on = true;
+      return false;
+    }
+    if (pressed) on = false;
+    if (!on || held) return false;
+    on = false;
+    return charging && !ready;
+  }
+};
+inline constexpr bool IsRun(int game_anim) { return (game_anim >= 1 && game_anim <= 3) || game_anim == 98; }
+
 // The dive kick (hold Down + jump after a double jump) is the game's own, with one touch of his: when it
 // bounces off an enemy with a draw ready, the blade glints again, so letting go on the hit is a perfect
 // draw. The game allows no attack during the kick, so a draw let go in it waits for the bounce or landing.
@@ -425,6 +446,19 @@ struct Pressed {
   }
   void Step(float dt) { left = std::max(0.0f, left - dt); }
 };
+
+// A hit on him (TakeDamage). The game can still turn it away inside that call: while he blinks after a
+// hit, or for a teammate's swing, which hurts nobody. Only a hit that took HP stops his draw and costs a
+// focus pip. hp < 0 = it could not be read: counted as a hit, as before.
+inline bool HitLanded(double damage, float hp_before, float hp_after) {
+  if (!(damage > 0.0)) return false;
+  if (hp_before < 0.0f || hp_after < 0.0f) return true;
+  return hp_after < hp_before;
+}
+// The game's hurt states stop his draw only after a hit that landed (HitLanded) this long ago or less:
+// a flinch that took no HP leaves the draw charging.
+inline constexpr float kHurtAfterHit = 1.0f;
+inline bool HurtStopsDraw(bool hurt, float since_hit) { return hurt && since_hit <= kHurtAfterHit; }
 
 struct Focus {
   int pips = 0;
@@ -615,18 +649,20 @@ inline bool GivesWay(const Pose& p, Stance from, int game_anim, bool swing) {
 }
 
 // World to window: the camera shows view_w x view_h units / zoom from (cam_x, cam_y), and the
-// picture sits letterboxed in the middle of the window.
+// picture sits letterboxed in the middle of the window. win_x / win_y / win_w / win_h: the area the
+// view is fitted into, the whole window or, at another aspect ratio, the game's picture in it
+// (src/widescreen_core.h).
 struct View {
   float cam_x = 0, cam_y = 0, zoom = 1, view_w = 1920, view_h = 1080;
-  float win_w = 1920, win_h = 1080;
+  float win_x = 0, win_y = 0, win_w = 1920, win_h = 1080;
   bool Valid() const {
     return std::isfinite(cam_x) && std::isfinite(cam_y) && zoom > 0.01f && zoom < 100.0f &&
            view_w > 0 && view_h > 0 && win_w > 0 && win_h > 0;
   }
   float Fit() const { return std::min(win_w / view_w, win_h / view_h); }
   float Scale() const { return zoom * Fit(); }  // window pixels per world unit
-  float X(float wx) const { return (win_w - view_w * Fit()) * 0.5f + (wx - cam_x) * Scale(); }
-  float Y(float wy) const { return (win_h - view_h * Fit()) * 0.5f + (wy - cam_y) * Scale(); }
+  float X(float wx) const { return win_x + (win_w - view_w * Fit()) * 0.5f + (wx - cam_x) * Scale(); }
+  float Y(float wy) const { return win_y + (win_h - view_h * Fit()) * 0.5f + (wy - cam_y) * Scale(); }
 };
 
 }  // namespace harmony::sorin

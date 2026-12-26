@@ -88,6 +88,8 @@ struct EquipJob {
 };
 std::vector<EquipJob> g_equip_jobs;  // under g_stats_mutex
 std::atomic<bool> g_equip_pending{false};
+std::atomic<bool> g_book_pending{false}, g_gear_pending{false};
+std::string g_gear_label;  // under g_stats_mutex
 
 constexpr float kArenaEvery = 0.1f;
 std::atomic<bool> g_arena{false};
@@ -204,6 +206,44 @@ void RunEquipJob(PPCContext& ctx, uint8_t* base, uint32_t player, const EquipJob
               LoadU32(base, loadout + static_cast<uint32_t>(job.slot) * 4u));
 }
 
+// What the book object does (sub_82399608) after its opening animation: menu 17, then no more input for the players.
+void OpenBook(PPCContext& ctx, uint8_t* base) {
+  constexpr uint32_t kMenuManagerPtr = 0x8291D954u, kOpen = 917u, kMenu = 920u;
+  const uint32_t menu = LoadU32(base, LoadU32(base, kMenuManagerPtr));
+  if (!IsGuestPtr(menu)) return;
+  const PPCContext saved = ctx;
+  base[menu + kOpen] = 1;
+  rex::memory::store_and_swap<uint32_t>(base + menu + kMenu, 17u);
+  ctx.r3.u64 = 2u;
+  __imp__sub_82401300(ctx, base);
+  ctx = saved;
+  REXLOG_INFO("[test] open_book");
+}
+
+void LogGearNow(PPCContext& ctx, uint8_t* base, uint32_t local) {
+  constexpr uint32_t kPlayerListPtr = 0x8291D968u;
+  std::string label;
+  {
+    std::lock_guard lock(g_stats_mutex);
+    label = g_gear_label;
+  }
+  const uint32_t handles = LoadU32(base, LoadU32(base, kPlayerListPtr) + 20u);
+  for (uint32_t i = 0; IsGuestPtr(handles) && i < 6u; ++i) {
+    const uint32_t handle = LoadU32(base, handles + 4u * i);
+    if (handle == 0u) continue;
+    const PPCContext saved = ctx;
+    ctx.r3.u64 = handle;
+    __imp__sub_8245CD58(ctx, base);
+    const uint32_t player = ctx.r3.u32;
+    ctx = saved;
+    const uint32_t gear = LoadU32(base, player + kLoadoutOff);
+    if (!IsGuestPtr(gear)) continue;
+    std::string items;
+    for (uint32_t slot = 0; slot < 15u; ++slot) items += fmt::format("{}{}", slot ? "," : "", LoadU32(base, gear + 4u * slot));
+    REXLOG_INFO("[test] [gear-now] {} player={} {} gear={}", label, i, player == local ? "own" : "seen", items);
+  }
+}
+
 void OnCollider(PPCContext& ctx, uint8_t* base) {
   const int32_t damage = ctx.r8.s32;
   if (g_peers.load(std::memory_order_relaxed) ? !harmony::damage_meter::TestIsPeerAttack(base, ctx.r6.u32)
@@ -297,6 +337,8 @@ void OnPlayerStep(PPCContext& ctx, uint8_t* base, uint32_t game_player, float x,
     }
     for (const auto& job : jobs) RunEquipJob(ctx, base, game_player, job);
   }
+  if (g_book_pending.exchange(false)) OpenBook(ctx, base);
+  if (g_gear_pending.exchange(false)) LogGearNow(ctx, base, game_player);
   if (g_arena.load(std::memory_order_relaxed)) ArenaStep(x, y, dt);
   if (g_boxes.load(std::memory_order_relaxed)) BoxesStep();
   if (!g_armed.load(std::memory_order_relaxed)) return;
@@ -397,6 +439,12 @@ bool TestSetEquip(int char_id, int slot, uint32_t gid) {
   return true;
 }
 
+uint32_t TestEquipped(int char_id, int slot) {
+  if (char_id < 1 || char_id > 12 || slot < 0 || slot > 14) return 0u;
+  const uint8_t* eq = SaveByte(4160u + static_cast<uint32_t>(char_id - 1) * 60u + static_cast<uint32_t>(slot) * 4u);
+  return eq ? rex::memory::load_and_swap<uint32_t>(eq) : 0u;
+}
+
 bool TestEquipNow(int slot, uint32_t gid) {
   if (!harmony::testbot::Active() || slot < 0 || slot > 14 || gid >= 8331u) return false;
   uint8_t* own = SaveByte(5120u + gid);
@@ -408,6 +456,14 @@ bool TestEquipNow(int slot, uint32_t gid) {
   g_equip_jobs.push_back({slot, gid});
   g_equip_pending = true;
   return true;
+}
+
+void TestOpenBook() { g_book_pending = harmony::testbot::Active(); }
+
+void TestGearNow(const std::string& label) {
+  std::lock_guard lock(g_stats_mutex);
+  g_gear_label = label;
+  g_gear_pending = harmony::testbot::Active();
 }
 
 double TestGameTime() { return g_game_time.load(std::memory_order_relaxed); }
@@ -449,13 +505,17 @@ bool TestGearStats(int char_id, int slot, uint32_t gid) {
 
 bool TestSetMastery(int char_id, uint32_t category, uint32_t sub_id, int level) {
   auto* mem = REX_KERNEL_MEMORY();
-  if (!harmony::testbot::Active() || !mem || char_id < 1 || char_id > 12 || category > 15u || sub_id >= 50u ||
+  if (!harmony::testbot::Active() || !mem || char_id < 1 || char_id > 12 || category > 15u || sub_id >= (category == 6u || category == 8u ? 200u : 50u) ||
       level < 0 || level > 9) {
     return false;
   }
   constexpr uint32_t kItemRanges = 0x821D4878u;  // first global id per category, then the 8 XP thresholds at +72
   uint8_t* base = mem->TranslateVirtual<uint8_t*>(0u);
   uint8_t* own = SaveByte(5120u + LoadU32(base, kItemRanges + category * 4u) + sub_id);
+  if (category >= 6u && category <= 8u) {  // the level of souls, dark magic and spells is how many copies are owned
+    if (own) *own = static_cast<uint8_t>(static_cast<uint32_t>(level) << 4 | (*own & 0x0Fu));
+    return own != nullptr;
+  }
   uint8_t* xp = SaveByte(4120u + (2446u + static_cast<uint32_t>(char_id - 1) * 50u + sub_id) * 4u);
   if (!own || !xp) return false;
   *own = static_cast<uint8_t>((level > 0 ? 0x10u : 0u) | (*own & 0x0Fu));

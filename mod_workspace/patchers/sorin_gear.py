@@ -58,6 +58,8 @@ FIRST_WEAPON = 165
 BORROWED_SWORDS = frozenset((*range(6, 15), 16, *range(18, 34), *range(35, 50), *range(60, 66), 135, 141, 142, 147, 149, 161, 162, 163))
 BARE_KNUCKLES = 121  # what an empty hand holds: "Unequip" equips it; in no chest pool
 FIRST_GUARD = 282
+SOMA_ONLY_SLOT = 13
+Y_HAND_SLOT = 1    # the second hand (Y): his skills took that button in #64, so a sword there never swings
 WEAPON_GID = 51   # global item id = base + id
 GUARD_GID = 551
 
@@ -121,8 +123,8 @@ SORIN_WEAPONS: List[dict] = [
      "stats": {"str": 2, "lck": 2},
      "desc": "The heirloom the fire left alone.\nIt knew who was coming back.",
      "pool": 0},
-    # Hard+ / Legend
-    {"id": 171, "base_id": 8, "name": "Cold Courtesy +1", "rarity": 5, "atk": 48,
+    # Hard+ / Legend. Stars: a +1 is one star above the item it comes from (a 3-star base gives 4), a +2 is 5.
+    {"id": 171, "base_id": 8, "name": "Cold Courtesy +1", "rarity": 4, "atk": 48,
      "stats": {"str": 3, "lck": 3},
      "desc": "Reforged. The courtesy is colder,\nthe apology still absent.",
      "min_tier": 1, "drops": [("stage00_01_set_hard", 36), ("stage00_03_set_hard", 34)]},
@@ -248,23 +250,23 @@ SORIN_GUARDS: List[dict] = [
     {"id": 287, "base_id": 84, "name": "Broken Sheath", "rarity": 3,
      "desc": "Split by one draw too fast.\nHolding it slowly restores MP.",
      "effect": (6, 1), "stats": {"lck": 2, "def": 1}, "pool": 5},
-    # Hard+ / Legend
+    # Hard+ / Legend. Stars: one above the item each comes from (see the swords).
     {"id": 288, "base_id": 189, "name": "Valcrest Greatcoat +1", "rarity": 5,
      "desc": "Restitched in gold. The mourning\nis over; the tailoring is not.",
      "effect": (0, 0),
      "stats": {"str": 10, "int": 4, "con": 4, "mnd": 6, "lck": 9, "hp": 30, "mp": 30, "def": 34},
      "min_tier": 1, "drops": [("stage00_08_set_hard", 32), ("stage00_09_set_hard", 34)]},
-    {"id": 289, "base_id": 59, "name": "Silver Hair Cord +1", "rarity": 5,
+    {"id": 289, "base_id": 59, "name": "Silver Hair Cord +1", "rarity": 4,
      "desc": "Spun from better silver.\nThe hair was always this good.",
      "effect": (0, 0),
      "stats": {"str": 4, "mnd": 6, "lck": 9, "hp": 15, "mp": 25, "def": 15},
      "min_tier": 1, "drops": [("stage00_02_set_hard", 35), ("stage00_05_set_hard", 34)]},
-    {"id": 290, "base_id": 218, "name": "Mourning Half-Cape +1", "rarity": 5,
+    {"id": 290, "base_id": 218, "name": "Mourning Half-Cape +1", "rarity": 4,
      "desc": "Grief, relined.\nIt hangs better than it used to.",
      "effect": (0, 0),
      "stats": {"str": 5, "con": 3, "mnd": 4, "lck": 3, "hp": 25, "mp": 25, "def": 12},
      "min_tier": 1, "drops": [("stage00_05_set_hard", 34), ("stage00_03_set_hard", 34)]},
-    {"id": 291, "base_id": 26, "name": "Measured Steps +1", "rarity": 5,
+    {"id": 291, "base_id": 26, "name": "Measured Steps +1", "rarity": 4,
      "desc": "An even longer back dash.\nThe exit was always part of it.",
      "effect": (36, 45), "stats": {"str": 4, "lck": 6, "hp": 10, "mp": 10, "def": 13},
      "min_tier": 1, "drops": [("stage00_00_set_hard", 38), ("stage00_10_set_hard", 32)]},
@@ -446,5 +448,11 @@ def patch_character_record(rec: bytes) -> bytes:
     struct.pack_into(">3I", out, 4, *TEXT_IDS)
     struct.pack_into(">HH", out, 28, BASE_HP, BASE_MP)
     out[34:39] = bytes(STATS[k] for k in ("str", "int", "con", "mnd", "lck"))
+    # +40: which of the 15 gear slots the equipment menu lets the cursor stop on. Slot 13 (Soma's ability soul) is
+    # drawn for Soma alone, so on his page it was an empty row. Slot 1 (the Y hand) does nothing for him: Y is his
+    # distant cut (sorin_moves.cpp hides the button from the game), so a sword put there never swings;
+    # the exe takes one out that is still there (EmptyYHand in sorin_gear_core.h).
+    slots = struct.unpack_from(">H", out, 40)[0]
+    struct.pack_into(">H", out, 40, slots & ~(1 << SOMA_ONLY_SLOT | 1 << Y_HAND_SLOT))
     struct.pack_into(">15I", out, 44, *STARTING_GIDS)
     return bytes(out)

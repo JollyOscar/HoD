@@ -29,6 +29,7 @@
 #include <rex/runtime.h>
 #include <rex/system/kernel_state.h>
 
+#include "achievements.h"
 #include "card_aura_core.h"
 #include "cards.h"
 #include "cards_core.h"
@@ -37,6 +38,7 @@
 #include "netplay/sessions.h"
 #include "stage_flow.h"
 #include "testbot.h"
+#include "widescreen.h"
 
 // Draws a player and all they hold (r3 = player)
 extern "C" REX_FUNC(__imp__sub_824476B8);
@@ -73,10 +75,17 @@ float F32(uint32_t a) {
 }
 bool Ok(uint32_t p) { return p >= 0x10000u && p < 0xF0000000u; }
 
-constexpr uint32_t kOpd = 44u, kSkeletonOpd = 52u, kPlayerCharacter = 2328u, kPlayerIsLocal = 2352u, kPlayerControl = 2380u;
+constexpr uint32_t kOpdLayer = 120u, kOpd = 44u, kSkeletonOpd = 52u, kPlayerCharacter = 2328u, kPlayerIsLocal = 2352u, kPlayerControl = 2380u;
 constexpr uint32_t kPlayerListPtr = 0x8291D968u, kObjectsPtr = 0x8291D9F0u;
 constexpr uint32_t kCameraPtr = 0x8291D9B8u, kViewW = 0x8291CFB8u, kViewH = 0x8291CFACu;
 constexpr uint32_t kSlots = 6;
+
+// Layers 7 to 10 are drawn at a place on the screen instead of in the stage (sub_823D69E0). A player who is off the
+// screen is drawn there: the small picture in the game's pointer to them.
+bool InStage(uint32_t opd) {
+  const uint32_t layer = U32(opd + kOpdLayer);
+  return layer < 7u || layer > 10u;
+}
 
 // How far a character's feet are below the point their pictures hang on. Most stand right on it.
 int FeetBelow(uint32_t character) {
@@ -109,9 +118,6 @@ std::filesystem::path g_path;
 Worn g_test;
 bool g_testing = false;
 
-// The game works ahead of the screen: while picture n is shown it already draws n + 1. The last few pictures are
-// kept, and the aura is drawn for the one on the screen, else it would run ahead of a moving player.
-constexpr uint32_t kHistory = 8;
 std::atomic<uint32_t> g_swaps{0};  // pictures the game has finished
 
 uint32_t SwapsShown() {  // pictures that have reached the screen
@@ -126,6 +132,7 @@ struct Body {  // one player as the game drew them in one picture
   Shape shape;
   int x = 0, y = 0;  // their feet in the stage
   double height = 0.0;
+  float solid = 1.0f;  // 0 = see-through
   bool local = false, visible = false;
   Clock::time_point at{};
 };
@@ -140,17 +147,6 @@ struct View {
   float zoom = 1.0f, off_x = 0.0f, off_y = 0.0f, w = 0.0f, h = 0.0f;
 };
 std::array<View, kHistory> g_views;
-
-// The one that belongs to picture `shown`: the newest that is not newer. Null when there is none.
-template <typename T>
-const T* AtSwap(const std::array<T, kHistory>& all, uint32_t shown) {
-  const T* best = nullptr;
-  for (const T& e : all) {
-    if (e.swap == 0u || static_cast<int32_t>(e.swap - shown) > 0) continue;
-    if (!best || static_cast<int32_t>(e.swap - best->swap) > 0) best = &e;
-  }
-  return best;
-}
 bool g_in_menu = false;  // the local player has one of the stage's menus open
 
 struct Mate {
@@ -179,9 +175,11 @@ Worn Chosen(const Settings& s, int id) {
   w.rainbow = r != s.rainbow.end() && r->second;
   return w;
 }
+bool Unlocked(int id) { return harmony::cards::OwnsAll() || harmony::achievements::UnlocksAura(id); }
+
 Worn WornNowLocked() {
   if (g_testing) return g_test;
-  return g_set.on && harmony::cards::OwnsAll() ? Chosen(g_set, g_set.id) : Worn{};
+  return g_set.on && Unlocked(g_set.id) ? Chosen(g_set, g_set.id) : Worn{};
 }
 
 std::string HexColour(uint32_t c) {
@@ -257,6 +255,7 @@ struct Sprite {
   int x = 0, y = 0;
   uint32_t mirror = 0;
   bool held = false;
+  uint32_t colour = ~0u;  // what the game draws it in: red, green, blue, opacity
 };
 // Set while the game draws a player. The game's worker threads take turns at that, so each has its own.
 thread_local uint32_t t_player = 0, t_player_opd = 0;
@@ -353,6 +352,7 @@ void OnPlayerDrawn(uint32_t player) {
   const auto now = Clock::now();
   const double dt = std::chrono::duration<double>(now - b.at).count();
   b.at = now;
+  b.solid = Solidity(body->colour);
   b.x = body->x;
   b.y = body->y + FeetBelow(U32(player + kPlayerCharacter));
   uint64_t key = 14695981039346656037ull;
@@ -390,7 +390,7 @@ struct AuraPacket {
 constexpr double kResend = 2.0, kForget = 7.0;  // seconds
 
 // One aura on the screen or in the preview. Returns the number of strips drawn.
-int Paint(ImDrawList* dl, const Worn& worn, const Shape& shape, art::Work* work, float left, float top, float px) {
+int Paint(ImDrawList* dl, const Worn& worn, const Shape& shape, art::Work* work, float left, float top, float px, float solid = 1.0f) {
   static Canvas canvas;  // UI thread only
   const Look* look = FindLook(worn.id);
   if (!look) return 0;
@@ -409,7 +409,7 @@ int Paint(ImDrawList* dl, const Worn& worn, const Shape& shape, art::Work* work,
   const auto ex = [&](int x) { return std::round(left + px * static_cast<float>(x)); };
   const auto ey = [&](int y) { return std::round(top + px * static_cast<float>(y)); };
   Strips(canvas, [&](int x0, int x1, int y, int r, int g, int b, int a) {
-    dl->AddRectFilled(ImVec2(ex(x0), ey(y)), ImVec2(ex(x1), ey(y + 1)), IM_COL32(r, g, b, a));
+    dl->AddRectFilled(ImVec2(ex(x0), ey(y)), ImVec2(ex(x1), ey(y + 1)), IM_COL32(r, g, b, static_cast<int>(std::lround(static_cast<float>(a) * solid))));
     ++n;
   });
   return n;
@@ -479,8 +479,14 @@ void Draw(ImGuiIO& io) {
   if (!view) return;
   const View v = *view;
   if (g_in_menu || !(v.w > 0.0f) || !(v.h > 0.0f) || !(v.zoom > 0.0f) || !(v.zoom < 100.0f)) return;
-  const float fit = std::min(io.DisplaySize.x / v.w, io.DisplaySize.y / v.h);
-  const ImVec2 org((io.DisplaySize.x - v.w * fit) * 0.5f, (io.DisplaySize.y - v.h * fit) * 0.5f);
+  // The view inside the game's picture (src/widescreen_core.h). At 16:9 the picture's own shape
+  // and the window's are the same, and this is the window fit it always was.
+  harmony::widescreen::NoteWorldView(v.w, v.h, v.zoom);
+  const harmony::widescreen::core::ViewMap map = harmony::widescreen::core::FitView(
+      harmony::widescreen::FrameFor(io.DisplaySize.x, io.DisplaySize.y).picture, v.w, v.h);
+  if (!map.area.Valid()) return;
+  const float fit = map.fit;
+  const ImVec2 org(map.org_x, map.org_y);
   auto* dl = ImGui::GetBackgroundDrawList();  // over the game, under the mod's own windows
   const auto now = Clock::now();
   g_last_draw.clear();
@@ -490,7 +496,7 @@ void Draw(ImGuiIO& io) {
       const Body* at = AtSwap(g_players[slot].bodies, shown);
       if (!at) continue;
       const Body& b = *at;
-      if (b.local != (pass == 1) || !b.visible || now - b.at > std::chrono::milliseconds(150)) continue;
+      if (b.local != (pass == 1) || !b.visible || !StillThere(b.swap, shown)) continue;
       Worn worn;
       if (b.local) worn = WornNowLocked();
       else if (g_set.show_team && now - g_mates[slot].at < std::chrono::duration<double>(kForget)) worn = g_mates[slot].worn;
@@ -499,11 +505,11 @@ void Draw(ImGuiIO& io) {
                   top = org.y + (static_cast<float>(b.y) * v.zoom + v.off_y) * fit;
       const float reach = px * static_cast<float>(kW);
       if (left < -reach || left > io.DisplaySize.x + reach || top < -reach || top > io.DisplaySize.y + reach) continue;
-      const int strips = Paint(dl, worn, b.shape, &g_players[slot].work, left, top, px);
+      const int strips = Paint(dl, worn, b.shape, &g_players[slot].work, left, top, px, b.solid);
       if (harmony::testbot::Active()) {
-        char buf[128];
-        std::snprintf(buf, sizeof(buf), "%splace %u%s aura %d strips %d at (%.0f, %.0f) height %.0f", g_last_draw.empty() ? "" : "; ", slot,
-                      b.local ? " own" : "", worn.id, strips, left, top, b.shape.height);
+        char buf[144];
+        std::snprintf(buf, sizeof(buf), "%splace %u%s aura %d strips %d at (%.0f, %.0f) height %.0f solid %.2f", g_last_draw.empty() ? "" : "; ", slot,
+                      b.local ? " own" : "", worn.id, strips, left, top, b.shape.height, b.solid);
         g_last_draw += buf;
         g_last_lead = static_cast<int>(g_swaps.load(std::memory_order_relaxed) - b.swap);
       }
@@ -573,48 +579,33 @@ void DrawPreview(const Worn& worn, bool shown) {
   dl->PopClipRect();
 }
 
-// What the player has to do for this aura and how far they are. All auras have the same condition (cards::OwnsAll in WornNowLocked):
-// one with a condition of its own needs its text here too.
+// The achievement that unlocks this aura and how far the player is, then the cards, which unlock them all.
 void DrawHowToGet(const Look& look) {
-  using harmony::cards::Kind;
-  struct Row {
-    Kind kind;
-    const char* name;
-    ImVec4 colour;
-    int owned = 0, all = 0;
-  };
-  Row rows[] = {{Kind::kRegular, "Enemies", ImVec4(0.45f, 0.68f, 1.0f, 1.0f)},
-                {Kind::kMiniBoss, "Mini bosses", ImVec4(0.45f, 0.88f, 0.55f, 1.0f)},
-                {Kind::kBoss, "Bosses", ImVec4(1.0f, 0.80f, 0.35f, 1.0f)}};
-  int owned = 0;
-  for (const auto& card : harmony::cards::kCards) {
-    const bool has = harmony::cards::Owns(card.enemy_id);
-    owned += has ? 1 : 0;
-    for (Row& r : rows) {
-      if (r.kind != card.kind) continue;
-      ++r.all;
-      r.owned += has ? 1 : 0;
-    }
-  }
+  namespace ach = harmony::achievements;
+  constexpr ImVec4 kLockedText(1.0f, 0.78f, 0.35f, 1.0f), kOpenText(0.55f, 0.95f, 0.65f, 1.0f);
   constexpr int kAll = static_cast<int>(std::size(harmony::cards::kCards));
+  const int id = static_cast<int>(look.id), owned = harmony::cards::OwnedCount();
+  const bool open = Unlocked(id);
+  const float bar = std::min(260.0f, ImGui::GetContentRegionAvail().x);
   ImGui::BeginGroup();
   ImGui::PushTextWrapPos(0.0f);
   ImGui::Text("%s", look.name);
-  if (owned == kAll) {
-    ImGui::TextColored(ImVec4(0.55f, 0.95f, 0.65f, 1.0f), "Unlocked: you own all %d enemy cards.", kAll);
-  } else {
-    ImGui::TextColored(ImVec4(1.0f, 0.78f, 0.35f, 1.0f), "Locked. How to get it:");
-    ImGui::TextWrapped("Collect all %d enemy cards.", kAll);
-    ImGui::TextWrapped("Every enemy and boss of the Monster Compendium has one. Each time you beat them it has a %.0f%% chance to drop on Hard+ and %.0f%% on Legend.",
-                       harmony::cards::kDropRateHardPlus * 100.0, harmony::cards::kDropRateLegend * 100.0);
+  if (open) ImGui::TextColored(kOpenText, "Unlocked");
+  else ImGui::TextColored(kLockedText, "Locked. How to get it:");
+  if (const ach::Info* info = ach::ForAura(id)) {
+    const ach::Row row = ach::RowOf(info->id);
+    ImGui::TextWrapped("%s: %s", row.name.c_str(), row.goal.c_str());
+    if (!open && !row.progress.empty()) {
+      ImGui::ProgressBar(row.part, ImVec2(bar, ImGui::GetTextLineHeight() * 0.5f), "");
+      ImGui::TextWrapped("%s", row.progress.c_str());
+    }
   }
-  char text[32];
-  std::snprintf(text, sizeof(text), "%d of %d", owned, kAll);
-  ImGui::ProgressBar(static_cast<float>(owned) / static_cast<float>(kAll), ImVec2(std::min(260.0f, ImGui::GetContentRegionAvail().x), 0.0f), text);
-  for (const Row& r : rows) ImGui::TextColored(r.colour, "%s: %d of %d", r.name, r.owned, r.all);
-  if (owned != kAll) {
+  if (!open) {
+    ImGui::Spacing();
+    ImGui::TextWrapped("Or collect all %d enemy cards: that unlocks every aura. You have %d.", kAll, owned);
     ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
-    ImGui::TextWrapped("The Monster Compendium shows which cards you still need.");
+    ImGui::TextWrapped("Cards drop on Hard+ (%.0f%%) and Legend (%.0f%%). The Monster Compendium shows which you still need.",
+                       harmony::cards::kDropRateHardPlus * 100.0, harmony::cards::kDropRateLegend * 100.0);
     ImGui::PopStyleColor();
   }
   ImGui::PopTextWrapPos();
@@ -623,8 +614,7 @@ void DrawHowToGet(const Look& look) {
 
 }  // namespace
 
-void DrawTab() {
-  if (!ImGui::BeginTabItem("Aura")) return;
+void DrawPanel() {
   static bool unsaved = false;  // a colour is being dragged: saved once it is let go
   std::lock_guard lock(g_mutex);
   bool changed = false;
@@ -634,16 +624,27 @@ void DrawTab() {
   if (ImGui::IsItemHovered()) ImGui::SetTooltip("Off hides them on your screen only. The others still see yours.");
   ImGui::Separator();
 
-  const Look* look = FindLook(g_set.id);
+  static int viewed = 0;  // UI thread only: a locked aura can be looked at, but not worn
+  const Look* look = FindLook(viewed ? viewed : g_set.id);
   if (!look) look = &kLooks[0];
-  const float list_h = std::max(220.0f, ImGui::GetContentRegionAvail().y - 6.0f);
-  if (ImGui::BeginChild("##aura_list", ImVec2(170.0f, list_h), ImGuiChildFlags_Borders)) {
+  const float list_w = std::max(170.0f, ImGui::GetFontSize() * 13.0f), list_h = std::max(220.0f, ImGui::GetContentRegionAvail().y - 6.0f);
+  const float scale = ImGui::GetFontSize() / ImGui::GetStyle().FontSizeBase;  // a child starts at the normal size
+  if (ImGui::BeginChild("##aura_list", ImVec2(list_w, list_h), ImGuiChildFlags_Borders | ImGuiChildFlags_NavFlattened)) {
+    ImGui::SetWindowFontScale(scale);
     for (const Look& l : kLooks) {
-      if (ImGui::Selectable(l.name, l.id == look->id) && l.id != look->id) {
-        g_set.id = static_cast<int>(l.id);
+      const int id = static_cast<int>(l.id);
+      const bool open = Unlocked(id);
+      const std::string label = std::string(l.name) + (open && id == g_set.id ? "  (yours)" : "") + "##aura" + std::to_string(id);
+      if (!open) ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
+      if (ImGui::Selectable(label.c_str(), l.id == look->id)) {
+        viewed = id;
         look = &l;
-        changed = true;
+        if (open && g_set.id != id) {
+          g_set.id = id;
+          changed = true;
+        }
       }
+      if (!open) ImGui::PopStyleColor();
     }
   }
   ImGui::EndChild();
@@ -693,7 +694,6 @@ void DrawTab() {
     unsaved = false;
     SaveLocked();
   }
-  ImGui::EndTabItem();
 }
 
 // ---- Test bed ----------------------------------------------------------------------
@@ -744,8 +744,8 @@ REX_HOOK_RAW(sub_824699B8) {
 
 REX_HOOK_RAW(sub_823D2648) {
   using namespace harmony::card_aura;
-  if (t_player && (t_held || ctx.r3.u32 == t_player_opd) && t_sprites.size() < 8) {
-    t_sprites.push_back({ctx.r3.u32, ctx.r4.u32 & 0xFFFFu, ctx.r5.s32, ctx.r6.s32, ctx.r7.u32 & 3u, t_held});
+  if (t_player && (t_held || ctx.r3.u32 == t_player_opd) && InStage(ctx.r3.u32) && t_sprites.size() < 8) {
+    t_sprites.push_back({ctx.r3.u32, ctx.r4.u32 & 0xFFFFu, ctx.r5.s32, ctx.r6.s32, ctx.r7.u32 & 3u, t_held, ctx.r8.u32});
   }
   __imp__sub_823D2648(ctx, base);
 }

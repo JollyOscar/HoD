@@ -21,6 +21,7 @@
 #include <rex/hook.h>
 #include <rex/logging.h>
 
+#include "card_rewards.h"
 #include "crush_scale_core.h"
 #include "endless.h"
 #include "testbot.h"
@@ -46,6 +47,8 @@ std::atomic<uint32_t> g_stage{0};  // chapter | tier << 8 | start_tier << 12 | w
 
 // Game thread: the enemy whose damage is worked out next, when a dual crush hits it.
 thread_local uint32_t t_crush_enemy = 0;
+// The same inside a boss part's hit function, for any attack: these take the formula's damage as it is.
+thread_local uint32_t t_part_enemy = 0, t_part_attack = 0;
 
 core::Stage LoadedStage() {
   const uint32_t v = g_stage.load(std::memory_order_relaxed);
@@ -129,12 +132,18 @@ core::HitScale ScaleForEnemy(PPCContext& ctx, uint8_t* base, uint32_t enemy, con
 
 // A boss part's hit function: r3 = the enemy, r4 = the attack (*(r4)+16 = its handle).
 struct PartHit {
-  uint32_t prev = t_crush_enemy;
+  uint32_t prev = t_crush_enemy, prev_enemy = t_part_enemy, prev_attack = t_part_attack;
   PartHit(const PPCContext& ctx, const uint8_t* base) {
     const uint32_t handle = LoadU32(base, LoadU32(base, ctx.r4.u32) + 16u);
     t_crush_enemy = core::Active(LoadedStage()) && IsCrush(base, handle) ? ctx.r3.u32 : 0u;
+    t_part_enemy = ctx.r3.u32;
+    t_part_attack = handle;
   }
-  ~PartHit() { t_crush_enemy = prev; }
+  ~PartHit() {
+    t_crush_enemy = prev;
+    t_part_enemy = prev_enemy;
+    t_part_attack = prev_attack;
+  }
 };
 
 }  // namespace
@@ -171,12 +180,7 @@ void harmony::crush_scale::OnSkillPower(PPCContext& ctx, uint8_t* base, uint32_t
   }
 }
 
-REX_HOOK_RAW(sub_82227B70) {
-  const uint32_t enemy = ctx.r6.u32 - cs::kEnemyResistOff;
-  if (cs::t_crush_enemy == 0 || cs::t_crush_enemy != enemy) {
-    __imp__sub_82227B70(ctx, base);
-    return;
-  }
+static void CrushFormula(PPCContext& ctx, uint8_t* base, uint32_t enemy) {
   const cs::core::Stage s = cs::LoadedStage();
   const cs::core::HitScale k = cs::ScaleForEnemy(ctx, base, enemy, s);
   const double power = ctx.f1.f64, def = ctx.f2.f64;
@@ -193,6 +197,15 @@ REX_HOOK_RAW(sub_82227B70) {
                   enemy, s.chapter, s.tier, s.wave, s.start_tier, power, def, def * k.def, hit, k.damage,
                   ctx.f1.f64);
     }
+  }
+}
+
+REX_HOOK_RAW(sub_82227B70) {
+  const uint32_t enemy = ctx.r6.u32 - cs::kEnemyResistOff;
+  if (cs::t_crush_enemy != 0 && cs::t_crush_enemy == enemy) CrushFormula(ctx, base, enemy);
+  else __imp__sub_82227B70(ctx, base);
+  if (cs::t_part_enemy != 0 && cs::t_part_enemy == enemy) {
+    ctx.f1.f64 = harmony::card_rewards::Dealt(base, ctx.f1.f64, enemy, cs::t_part_attack);
   }
 }
 

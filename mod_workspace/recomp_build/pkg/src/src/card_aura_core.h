@@ -36,6 +36,32 @@ constexpr Rgb Unpack(uint32_t c) {
   return {static_cast<double>((c >> 16) & 0xFF), static_cast<double>((c >> 8) & 0xFF), static_cast<double>(c & 0xFF)};
 }
 
+// ---- Which picture is on the screen ----------------------------------------------
+
+// The game works ahead of the screen: while picture n is shown it already draws n + 1. The last few pictures are
+// kept, and the aura is drawn for the one on the screen, else it would run ahead of a moving player.
+constexpr uint32_t kHistory = 8;
+
+// The one that belongs to picture `shown`: the newest that is not newer. Null when there is none.
+template <typename T>
+const T* AtSwap(const std::array<T, kHistory>& all, uint32_t shown) {
+  const T* best = nullptr;
+  for (const T& e : all) {
+    if (e.swap == 0u || static_cast<int32_t>(e.swap - shown) > 0) continue;
+    if (!best || static_cast<int32_t>(e.swap - best->swap) > 0) best = &e;
+  }
+  return best;
+}
+
+// Whether a player last drawn in picture `drawn` is still in the one on the screen. Counted in pictures, not in time:
+// a hitch leaves an old picture on the screen with the player in it. Every picture normally has the player, a few
+// may be missed.
+constexpr uint32_t kMissedPictures = 3;
+constexpr bool StillThere(uint32_t drawn, uint32_t shown) { return shown - drawn <= kMissedPictures; }
+
+// How solid the game draws a body: the last byte of the colour it draws it in. It fades out on death.
+constexpr float Solidity(uint32_t colour) { return static_cast<float>(colour & 0xFFu) / 255.0f; }
+
 // ---- The auras and their colours -------------------------------------------------
 
 // How the shades follow from a picked colour. The default colour always uses the shades of the approved picture.
@@ -252,6 +278,9 @@ inline Al Vis(double z) {
   return {v, z < 0.0};
 }
 
+// Things lying on the ground round the feet, s = sin of the angle: the far half passes behind the legs.
+inline Al Ground(double s, double al) { return {al, s < 0.0}; }
+
 struct Key {
   char ch;
   Rgb c;
@@ -300,7 +329,7 @@ inline void Ring(Canvas& c, double rx, double ry, double y, const Rgb& col, doub
   for (int i = 0; i < n; ++i) {
     const double th = kTau * i / n;
     const int px = Int(kCX + rx * cos(th)), py = Int(y + ry * sin(th));
-    if (seen.Fresh(px, py)) c.Put(px, py, col, al * (sin(th) >= 0.0 ? 1.0 : 0.55));
+    if (seen.Fresh(px, py)) c.Put(px, py, col, Ground(sin(th), al * (sin(th) >= 0.0 ? 1.0 : 0.55)));
   }
 }
 struct Orbit {
@@ -385,7 +414,7 @@ inline void Sun(Canvas& c, double t, double sh, const Ramp& R) {
     const double th = kTau * (i / 16.0 + t / kLoop / 4), l = i % 2 ? 1.0 : 0.72;
     for (int q = 0; q < 12; ++q) {
       const double r = 19 + (10 * l) * q / 11, a = th + 0.05 * q / 11;
-      c.Put(kCX + r * cos(a), g + r * 0.245 * sin(a), R[i % 2 ? 2 : 1], (0.95 - 0.05 * q) * pul);
+      c.Put(kCX + r * cos(a), g + r * 0.245 * sin(a), R[i % 2 ? 2 : 1], Ground(sin(a), (0.95 - 0.05 * q) * pul));
     }
   }
   const double hy = kFeet - sh + 5;  // halo round the head
@@ -403,7 +432,7 @@ inline void Sun(Canvas& c, double t, double sh, const Ramp& R) {
   for (int i = 0; i < 18; ++i) {  // rising light
     const double ph = Frac(t / kLoop * (1 + i % 2) + Rnd(i)), th = kTau * (i * 0.382 + 0.1 * Rnd(i, 2));
     const double x = kCX + (20 + 13 * Rnd(i, 3)) * cos(th), y = g + 8 * sin(th) - ph * 46, al = sin(ph * kTau / 2);
-    for (int q = 0; q < 4 + Int(4 * Rnd(i, 5)); ++q) c.Put(x, y + q, R[q == 0 ? 3 : 2], al * (1 - q / 8.0) * 0.85);
+    for (int q = 0; q < 4 + Int(4 * Rnd(i, 5)); ++q) c.Put(x, y + q, R[q == 0 ? 3 : 2], Ground(sin(th), al * (1 - q / 8.0) * 0.85));
   }
 }
 
@@ -437,7 +466,8 @@ inline void Wisps(Canvas& c, double t, const Ramp* ramps) {
   }
   for (int i = 0; i < 70; ++i) {
     const double th = kTau * i / 70;
-    c.Put(kCX + 22 * cos(th), kFeet - 1 + 5 * sin(th), ramps[0][1], 0.35 + 0.25 * sin(th * 3 + kTau * t / kLoop * 2));
+    c.Put(kCX + 22 * cos(th), kFeet - 1 + 5 * sin(th), ramps[0][1],
+          Ground(sin(th), 0.35 + 0.25 * sin(th * 3 + kTau * t / kLoop * 2)));
   }
 }
 
@@ -497,7 +527,7 @@ inline void Moon(Canvas& c, double t, double sh, const Ramp& R, const Ramp& B) {
   }
   for (int i = 0; i < 80; ++i) {
     const double th = kTau * i / 80;
-    c.Put(kCX + 18 * cos(th), kFeet + 4 * sin(th), R[1], (sin(th) > 0 ? 0.6 : 0.35) * pul);
+    c.Put(kCX + 18 * cos(th), kFeet + 4 * sin(th), R[1], Ground(sin(th), (sin(th) > 0 ? 0.6 : 0.35) * pul));
   }
 }
 
@@ -710,7 +740,8 @@ inline void Skulls(Canvas& c, double t, const Ramp& R) {
   }
   for (int i = 0; i < 60; ++i) {
     const double th = kTau * i / 60;
-    c.Put(kCX + 20 * cos(th), kFeet + 4 * sin(th), R[0], 0.6 + 0.3 * sin(th * 4 + kTau * t / kLoop * 2));
+    c.Put(kCX + 20 * cos(th), kFeet + 4 * sin(th), R[0],
+          Ground(sin(th), 0.6 + 0.3 * sin(th * 4 + kTau * t / kLoop * 2)));
   }
 }
 
@@ -898,15 +929,15 @@ inline void Clock(Canvas& c, double t, const Ramp& R) {
   for (int i = 0; i < 12; ++i) {
     const double th = kTau * i / 12;
     for (int q = 0; q < (i % 3 == 0 ? 4 : 2); ++q) {
-      c.Put(kCX + (28 - q) * cos(th), kFeet + (6.6 - q * 0.24) * sin(th), R[i % 3 == 0 ? 3 : 2], 0.95);
+      c.Put(kCX + (28 - q) * cos(th), kFeet + (6.6 - q * 0.24) * sin(th), R[i % 3 == 0 ? 3 : 2], Ground(sin(th), 0.95));
     }
   }
   const double hand[2] = {kTau * (Int(t / kLoop * 16) / 16.0), kTau * t / kLoop - 1.2};
   for (int h = 0; h < 2; ++h) {
     for (int q = 6; q < (h ? 17 : 25); ++q) {
       const double x = kCX + q * cos(hand[h]), y = kFeet + q * 0.245 * sin(hand[h]);
-      c.Put(x, y, R[h ? 3 : 2], 0.95);
-      c.Put(x, y + 1, R[0], 0.7);
+      c.Put(x, y, R[h ? 3 : 2], Ground(sin(hand[h]), 0.95));
+      c.Put(x, y + 1, R[0], Ground(sin(hand[h]), 0.7));
     }
   }
   constexpr double G[5][5] = {{-25, -36, 6, 1, 8}, {-34, -24, 4, -1.6, 5}, {26, -22, 5.5, -1, 8}, {31, -36, 4, 1.5, 5}, {20, -47, 3.4, -2, 5}};
