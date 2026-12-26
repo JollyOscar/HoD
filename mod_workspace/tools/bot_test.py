@@ -4276,7 +4276,7 @@ def sorin_moves_steps(i: int, role: str, args: argparse.Namespace) -> list[dict]
             steps += [{"do": "boss_hp_set", "frac": 1.0},
                       {"do": "enemy_hold"},  # a miss is then the move's fault, not the boss jumping away
                       {"do": "warp_enemy", "dx": dx, "dy": -20, **CH1_ROOM},
-                      {"do": "wait", "ms": 200},
+                      {"do": "wait", "ms": 200}, NOT_TURNING,
                       {"do": "sorin", "label": "pre_" + label},
                       {"do": "meter", "label": "pre_" + label}]
             # the charge times are the starting sword's
