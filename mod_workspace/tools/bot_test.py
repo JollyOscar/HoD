@@ -3399,7 +3399,8 @@ def aura_cast(args: argparse.Namespace) -> list[int]:
 
 def aura_steps(i: int, role: str, args: argparse.Namespace) -> list[dict]:
     """Ch1 Normal, side by side. The host wears all 24 auras one after the other, the guest a green Frost. Then the host
-    hides teammates' auras, jumps, walks and attacks in its own, wears a rainbow, takes it off, and dies in one (Skeleton)."""
+    hides teammates' auras, jumps, walks and attacks in its own, wears a rainbow, takes it off, and dies in one (Skeleton).
+    Before that the guest goes far away, where the game's pointer shows a small picture of it, and comes back."""
     if args.aura_cast:
         return aura_cast_steps(i, args)
     steps = into_room(role, args.bots)
@@ -3417,6 +3418,13 @@ def aura_steps(i: int, role: str, args: argparse.Namespace) -> list[dict]:
                   {"do": "wait", "ms": 1500}, {"do": "aura", "label": "sees_host"},
                   {"do": "sync", "name": "off", "timeout_ms": 60000},
                   {"do": "wait", "ms": 1500}, {"do": "aura", "label": "host_off"},
+                  {"do": "sync", "name": "again", "timeout_ms": 60000},
+                  {"do": "warp", "x": AURA_AWAY[0], "y": AURA_AWAY[1], "label": "away"}, {"do": "wait", "ms": 2500},
+                  {"do": "expect_pos", "x": AURA_AWAY[0], "y": AURA_AWAY[1], "tolerance": 64},
+                  {"do": "sync", "name": "away", "timeout_ms": 60000}, {"do": "wait", "ms": 1500},
+                  {"do": "aura", "label": "away"}, {"do": "sync", "name": "seen_away", "timeout_ms": 60000},
+                  {"do": "warp", "x": AURA_LEDGE[0] + 40, "y": AURA_LEDGE[1], "label": "back"}, {"do": "wait", "ms": 2500},
+                  {"do": "sync", "name": "back", "timeout_ms": 60000},
                   {"do": "sync", "name": "dead", "timeout_ms": 60000},
                   {"do": "aura", "label": "host_dead"}]
         return steps + [{"do": "sync", "name": "end", "timeout_ms": 60000}]
@@ -3431,14 +3439,23 @@ def aura_steps(i: int, role: str, args: argparse.Namespace) -> list[dict]:
               {"do": "aura", "id": 1, "rainbow": True, "label": "rainbow"}, {"do": "wait", "ms": 2500},
               {"do": "aura", "id": 0, "label": "none"},
               {"do": "sync", "name": "off", "timeout_ms": 60000}, {"do": "wait", "ms": 3000},
-              {"do": "aura", "id": 5, "label": "again"}, {"do": "wait", "ms": 1000},
-              {"do": "hp", "delta": -9999}, {"do": "wait", "ms": 5000},
+              {"do": "aura", "id": 5, "label": "again"}, {"do": "sync", "name": "again", "timeout_ms": 60000},
+              {"do": "sync", "name": "away", "timeout_ms": 60000},
+              {"do": "warp", "x": AURA_LEDGE[0], "y": AURA_LEDGE[1], "label": "ledge"}, {"do": "wait", "ms": 2500},
+              {"do": "expect_pos", "x": AURA_LEDGE[0], "y": AURA_LEDGE[1], "tolerance": 64},
+              {"do": "aura", "label": "mate_away"}, {"do": "sync", "name": "seen_away", "timeout_ms": 60000},
+              {"do": "sync", "name": "back", "timeout_ms": 60000}, {"do": "wait", "ms": 1000},
+              {"do": "aura", "label": "mate_back"}, {"do": "wait", "ms": 1000},
+              {"do": "hp", "delta": -9999, "until": "dead"}, {"do": "wait", "ms": 5000},
               {"do": "aura", "label": "dead"},
               {"do": "sync", "name": "dead", "timeout_ms": 60000},
               {"do": "sync", "name": "end", "timeout_ms": 60000}]
     return steps
 
 
+# Ch1 Normal: a ledge in the middle, where the camera is far enough in that a wrongly placed aura would be in the picture,
+# and the far right end of the stage.
+AURA_LEDGE, AURA_AWAY = (1600, 968), (3950, 2120)
 AURA_LOG = re.compile(r"\[test\] aura (\w+): (.*)")
 AURA_RX = re.compile(r"place (\d+)( own)? aura (\d+) strips (\d+) at \((-?\d+), (-?\d+)\)")
 
@@ -3482,6 +3499,7 @@ def aura_check(logs: dict[str, str], args: argparse.Namespace) -> list[tuple[boo
     return out + [want(host, "alone", 32, None), want(host, "jump", 32, None), want(host, "attack", 32, None),
                   want(host, "rainbow", 1, 17),
                   want(host, "none", None, 17), want(host, "again", 5, 17), want(host, "dead", None, 17),
+                  want(host, "mate_away", 5, None), want(host, "mate_back", 5, 17), want(guest, "away", 17, None),
                   want(guest, "sees_host", 17, AURA_IDS[-1]), want(guest, "host_off", 17, None),
                   want(guest, "host_dead", 17, None)]
 
