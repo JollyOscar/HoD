@@ -24,6 +24,7 @@
 #include <rex/memory/utils.h>
 #include <rex/system/kernel_state.h>
 
+#include "guest_mem.h"
 #include "notice.h"
 #include "sorin_gear_core.h"
 #include "sorin_slot.h"
@@ -46,9 +47,9 @@ constexpr uint32_t kOwnPictures = 0xFFFFFFB0u;  // p_wpb0..bf.opd
 constexpr uint32_t kPlayerDllOff = 2340u;
 constexpr uint32_t kGetCharIdSlot = 576u;
 
-bool Ok(uint32_t p) { return p >= 0x10000u && p < 0xF0000000u; }
-uint8_t* At(uint32_t a) { return REX_KERNEL_MEMORY()->TranslateVirtual<uint8_t*>(a); }
-uint32_t U32(uint32_t a) { return rex::memory::load_and_swap<uint32_t>(At(a)); }
+bool Ok(uint32_t p) { return harmony::guest::IsGuestPtr(p); }
+using harmony::guest::raw::At;   // unchecked, after Ok()
+using harmony::guest::raw::U32;
 
 // The player's own answer (the call the game makes for the same question): it is there before the
 // id field of the player is filled in.

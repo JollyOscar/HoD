@@ -31,6 +31,7 @@
 #include "achievements.h"
 #include "damage_meter.h"
 #include "extras_packet.h"
+#include "guest_mem.h"
 #include "mod_extras.h"
 #include "mod_tiers.h"
 #include "netplay/netplay.h"
@@ -183,7 +184,7 @@ std::atomic<bool> g_active{false};
 std::atomic<uint32_t> g_local_player{0};
 
 // Sorin's method table is the mod's own copy and lies low in guest memory (seen at 0x3011E010).
-bool IsGuestPtr(uint32_t a) { return a >= 0x10000u && a < 0xF0000000u; }
+using harmony::guest::IsGuestPtr;
 
 uint32_t LoadU32(uint32_t addr) {
   auto* mem = REX_KERNEL_MEMORY();
