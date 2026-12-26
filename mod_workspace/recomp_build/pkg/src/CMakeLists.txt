@@ -73,6 +73,7 @@ set(HARMONYRECOMP_SOURCES
     src/dead_loot.cpp
     src/sorin_gear.cpp
     src/mod_extras.cpp
+    src/extras_palette.cpp
     src/run_stats.cpp
     src/ui_layout.cpp
     src/testbot.cpp

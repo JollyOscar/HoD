@@ -103,6 +103,7 @@ RULES = [
          note="rush_skip --bots 1 --want-skip solo and rush_skip --skip-lost-acks too if the lobby skip changed"),
     Rule("netplay/*", ("stage_flow --delay-ms 120",)),
     Rule("skin_fx.h", ("palette_sync",)),
+    Rule("extras_palette.*", ("palette_sync",), look="F6 > Character: the palette preview and a skin (one screenshot)"),
     Rule("asset_patch.* icon_sheet_core.h yamato_look_core.h yamato_id.h special_items.*",
          look="the item in the equip menu (one screenshot)"),
     Rule("ui_layout.* graphics_menu.* settings_tabs.h notice.* controls_menu.cpp online_menu.cpp",

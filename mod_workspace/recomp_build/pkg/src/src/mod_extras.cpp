@@ -9,6 +9,7 @@
 
 #include "mod_extras.h"
 #include "extras_packet.h"
+#include "extras_palette.h"
 #include "ui_layout.h"
 #include "pity.h"
 
@@ -262,6 +263,7 @@ constexpr BossWarpTarget kBossWarps[12] = {
 // ---- Virtual UDP Sideband Protocol (Port 47662) --------------------------------
 // Port, magic, wire version and every packet type: extras_packet.h.
 using namespace harmony::extras_packet;
+using namespace harmony::extras::palette;
 constexpr uint16_t kExtrasNetPort = kPort;
 constexpr uint32_t kExtrasMagic = kMagic;
 constexpr uint8_t kExtrasWireVer = kWireVer;
@@ -579,145 +581,6 @@ struct LoadoutPreset {
   std::array<uint32_t, 15> slots{};
   uint8_t slot14_qty = 0;
 };
-
-// #5 Custom Color Palettes
-constexpr int kThemeCount = 13;
-constexpr const char* kThemeNames[kThemeCount] = {
-    "Vanilla (Default)",
-    "Dark Alucard",
-    "SotN Richter",
-    "Classic Simon",
-    "Crimson Soma",
-    "Midnight Charlotte",
-    "Gilded Shanoa",
-    "Frost Yoko",
-    "Shadow Julius",
-    "Emerald Maria",
-    "Neon Cyber",
-    "Golden Holy",
-    "Custom (pick any colors)",
-};
-
-struct PaletteSpec {
-  int theme_id = 0;        // 0 = Vanilla (off), 1..11 = curated, 12 = custom sliders
-  int target_slot = -1;    // -1 = character's active color slot, or explicit 0..7
-  int hue_deg = 0;         // -180..+180
-  int sat_pct = 100;       // 0..200
-  int bri_pct = 100;       // 30..180
-  float tint_rgb[3] = {1.0f, 1.0f, 1.0f};
-  int tint_pct = 0;        // 0..100
-  bool preserve_skin = true;
-  uint16_t override_mask = 0;   // bit i (1..15): entry i is exactly override_rgb[i]
-  uint16_t lock_mask = 0;       // bit i (1..15): entry i keeps the original color
-  uint8_t override_rgb[16][3] = {};  // 5-bit (0..31) channels
-};
-
-// Skins: hand-made palettes for one character, every entry 1..15 set exactly (5-bit R,G,B).
-// Picking one is the Custom theme with all 15 entries picked, so it works on any outfit slot and
-// reaches co-op peers through the normal palette packet (no wire change).
-// A skin can also retouch the character's sprite sheets as the game reads them (`sheet_fx`),
-// computed from the player's own game files, so there is nothing extra to install or ship.
-// Every client applies it while the skin is in use, by you or by a co-op peer whose synced
-// palette matches it, so the whole party sees it.
-struct SkinPreset {
-  int char_id;
-  const char* name;
-  const char* note;
-  uint8_t rgb[16][3];      // [0] unused (transparent)
-  int sheet_fx;            // 0 = palette only, else a SheetFx
-};
-enum SheetFx : int {
-  kSheetFxNone = skin_fx::kNone,
-  kSheetFxSomaGreenHair = skin_fx::kSomaGreenHair,
-  kSheetFxJonathanHair = skin_fx::kJonathanHair,
-  kSheetFxRichterHair = skin_fx::kRichterHair,
-  kSheetFxShanoaHair = skin_fx::kShanoaHair,
-};
-
-// "Separate hair" in the palette editor: characters whose hair shares its shades with another
-// part get a sheet fx that moves the hair onto entries of its own (see skin_fx.h). `entry[k]`
-// starts as (and, for outfits without the split, shows) the color of original entry `from[k]`;
-// entry[0] is the lightest hair shade. Julius and Alucard are left out: their hair is drawn in
-// exactly their coat/cape shades and couldn't be told apart reliably (2026-12-20).
-struct HairSplitUi {
-  int char_id;
-  int fx;
-  int n;
-  uint8_t entry[3];
-  uint8_t from[3];
-  const char* label;
-  const char* merged;  // what gives up its own color to make room
-};
-constexpr HairSplitUi kHairSplitUi[] = {
-    {1, kSheetFxSomaGreenHair, 2, {12, 11, 0}, {2, 5, 0}, "Separate hair from coat",
-     "color 11 (a skin tone) merges into 9 and color 12 (small white highlights) into 2"},
-    {3, kSheetFxJonathanHair, 3, {10, 14, 7}, {10, 9, 8}, "Separate hair from skin",
-     "color 7 (lightest grey) merges into 6 and color 14 (coat highlight) into 13"},
-    {5, kSheetFxRichterHair, 2, {4, 15, 0}, {14, 7, 0}, "Separate hair from tunic",
-     "color 4 (a trouser grey) merges into 3 and color 15 (a rare red) into 13"},
-    {6, kSheetFxShanoaHair, 2, {8, 10, 0}, {12, 11, 0}, "Separate hair from legs",
-     "color 8 (dress highlight) merges into 7 and color 10 (lining orange) into 9"},
-};
-const HairSplitUi* HairSplitForChar(int char_id) {
-  for (const auto& h : kHairSplitUi) {
-    if (h.char_id == char_id) return &h;
-  }
-  return nullptr;
-}
-const HairSplitUi* HairSplitForFx(int fx) {
-  for (const auto& h : kHairSplitUi) {
-    if (h.fx == fx) return &h;
-  }
-  return nullptr;
-}
-uint16_t HairSplitMask(const HairSplitUi& h) {
-  uint16_t m = 0;
-  for (int k = 0; k < h.n; ++k) m = static_cast<uint16_t>(m | (1u << h.entry[k]));
-  return m;
-}
-// True when a and b are the same palette apart from the hair entries (and the outfit slot).
-bool SameOutsideHair(const PaletteSpec& a, const PaletteSpec& b, uint16_t hair_mask) {
-  if (a.theme_id != b.theme_id || a.hue_deg != b.hue_deg || a.sat_pct != b.sat_pct ||
-      a.bri_pct != b.bri_pct || a.tint_pct != b.tint_pct || a.preserve_skin != b.preserve_skin ||
-      a.tint_rgb[0] != b.tint_rgb[0] || a.tint_rgb[1] != b.tint_rgb[1] || a.tint_rgb[2] != b.tint_rgb[2]) {
-    return false;
-  }
-  const uint16_t keep = static_cast<uint16_t>(~hair_mask);
-  if ((a.override_mask & keep) != (b.override_mask & keep) || (a.lock_mask & keep) != (b.lock_mask & keep)) {
-    return false;
-  }
-  for (int i = 0; i < 16; ++i) {
-    if ((hair_mask >> i) & 1u) continue;
-    if (std::memcmp(a.override_rgb[i], b.override_rgb[i], 3) != 0) return false;
-  }
-  return true;
-}
-// Soma entries (from c_soma.col Color 1): 1 outline, 2..8 coat + hair ramp (light -> dark, shared,
-// so hair can't differ from the coat), 9/11/13 skin, 10 coat lining, 12 small highlights,
-// 14 lining + face shadow, 15 shirt.
-// kSheetFxSomaGreenHair moves Soma's hair onto entries 11 and 12 (their old pixels become 9 and
-// 2), so those two can be the green hair. Reference: tools/skin_sheet_fx.py.
-constexpr SkinPreset kSkinPresets[] = {
-    // Reference: Terumi's Color 1 art (orange hooded coat, dark brown lining, charcoal suit,
-    // teal accents). Soma's light coat shades (2..4) become the orange coat and hood (his hair
-    // shares them, so it reads as the hood); the dark shades (5..8) become the charcoal suit.
-    {1, "Dio",
-     "Yuki Terumi's Color 1 (BlazBlue): orange hooded coat, dark brown lining, charcoal suit,\n"
-     "teal accents, pale skin. Soma's hair shares the coat colors, so it reads as the hood.",
-     {{0, 0, 0}, {3, 3, 3}, {31, 25, 8}, {29, 19, 4}, {23, 13, 2}, {11, 10, 10}, {8, 7, 8},
-      {5, 5, 6}, {3, 3, 4}, {30, 27, 24}, {9, 6, 3}, {27, 22, 18}, {20, 29, 28}, {22, 17, 15},
-      {6, 4, 2}, {7, 7, 8}},
-     kSheetFxNone},
-    {1, "Yuki Terumi",
-     "Dio's colors with Terumi's green hair. Soma's hair is recolored as his sprites load, so\n"
-     "it shows once you start a stage from the menu (an F5 restart keeps the old sprites);\n"
-     "teammates on this build see it too.",
-     {{0, 0, 0}, {3, 3, 3}, {31, 25, 8}, {29, 19, 4}, {23, 13, 2}, {11, 10, 10}, {8, 7, 8},
-      {5, 5, 6}, {3, 3, 4}, {30, 27, 24}, {9, 6, 3}, {7, 16, 5}, {14, 25, 9}, {22, 17, 15},
-      {6, 4, 2}, {7, 7, 8}},
-     kSheetFxSomaGreenHair},
-};
-
 
 // One sprite sheet (.CSR: 4bpp 128x128 indices after a 560-byte header) for the live preview
 struct SpritePreview {
@@ -1284,260 +1147,6 @@ void LoadLootCatalogLocked(ExtrasState& s) {
 
 // ---- #5 Palette Color Math & .COL File Preview Loader --------------------------
 
-void RgbToHsv(float r, float g, float b, float* h, float* s, float* v) {
-  const float mx = std::max({r, g, b});
-  const float mn = std::min({r, g, b});
-  const float d = mx - mn;
-  *v = mx;
-  *s = (mx > 1e-5f) ? (d / mx) : 0.0f;
-  if (d <= 1e-5f) {
-    *h = 0.0f;
-  } else if (mx == r) {
-    *h = 60.0f * std::fmod(((g - b) / d), 6.0f);
-  } else if (mx == g) {
-    *h = 60.0f * (((b - r) / d) + 2.0f);
-  } else {
-    *h = 60.0f * (((r - g) / d) + 4.0f);
-  }
-  if (*h < 0.0f) *h += 360.0f;
-}
-
-void HsvToRgb(float h, float s, float v, float* r, float* g, float* b) {
-  h = std::fmod(h, 360.0f);
-  if (h < 0.0f) h += 360.0f;
-  const float c = v * s;
-  const float x = c * (1.0f - std::fabs(std::fmod(h / 60.0f, 2.0f) - 1.0f));
-  const float m = v - c;
-  float rr = 0.0f, gg = 0.0f, bb = 0.0f;
-  if (h < 60.0f) { rr = c; gg = x; bb = 0.0f; }
-  else if (h < 120.0f) { rr = x; gg = c; bb = 0.0f; }
-  else if (h < 180.0f) { rr = 0.0f; gg = c; bb = x; }
-  else if (h < 240.0f) { rr = 0.0f; gg = x; bb = c; }
-  else if (h < 300.0f) { rr = x; gg = 0.0f; bb = c; }
-  else { rr = c; gg = 0.0f; bb = x; }
-  *r = std::clamp(rr + m, 0.0f, 1.0f);
-  *g = std::clamp(gg + m, 0.0f, 1.0f);
-  *b = std::clamp(bb + m, 0.0f, 1.0f);
-}
-
-// Effective transform parameters for built-in curated themes vs custom sliders.
-constexpr int kCustomThemeId = kThemeCount - 1;  // "Custom (pick any colors)"
-static_assert(kCustomThemeId == 12, "theme 12 is Custom in saved palettes and on the wire");
-
-// A 0..1 color channel as the game's 5-bit channel (0..31).
-uint8_t To5Bit(float v) { return static_cast<uint8_t>(std::clamp(static_cast<int>(std::lround(v * 31.0f)), 0, 31)); }
-
-// Every field of a palette into its valid range: what a saved palette or a teammate's packet may hold.
-void ClampPaletteRanges(PaletteSpec& p) {
-  p.theme_id = std::clamp(p.theme_id, 0, kThemeCount - 1);
-  p.target_slot = std::clamp(p.target_slot, -1, 7);
-  p.hue_deg = std::clamp(p.hue_deg, -180, 180);
-  p.sat_pct = std::clamp(p.sat_pct, 0, 200);
-  p.bri_pct = std::clamp(p.bri_pct, 30, 180);
-  for (float& c : p.tint_rgb) c = std::clamp(c, 0.0f, 1.0f);
-  p.tint_pct = std::clamp(p.tint_pct, 0, 100);
-  p.override_mask &= 0xFFFEu;  // entry 0 is never a color
-  p.lock_mask &= 0xFFFEu;
-  for (auto& rgb : p.override_rgb) {
-    for (uint8_t& c : rgb) c = std::min<uint8_t>(c, 31);
-  }
-}
-
-// A palette's sprite sheet fx rides in the unused entry 0 (override_rgb[0][0], 0 = none), so it
-// goes over the existing palette packet, is kept in saved palettes and survives single-color
-// tweaks. Builds without skins ignore entry 0 (it is the transparent color). Only the Custom
-// theme carries one, and only on the character the fx was made for.
-int FxCharId(int fx) {
-  const HairSplitUi* h = HairSplitForFx(fx);
-  return h ? h->char_id : 0;
-}
-
-int SpecSheetFx(int char_id, const PaletteSpec& spec) {
-  if (spec.theme_id != kCustomThemeId) return kSheetFxNone;
-  const int fx = spec.override_rgb[0][0];
-  if (fx == kSheetFxNone || FxCharId(fx) != char_id) return kSheetFxNone;
-  // The retouch gives the hair entries of its own: only use it while all of them are picked.
-  const uint16_t hair = HairSplitMask(*HairSplitForFx(fx));
-  return ((spec.override_mask & hair) == hair) ? fx : kSheetFxNone;
-}
-
-bool SkinPresetActive(const PaletteSpec& spec, const SkinPreset& sk) {
-  if (spec.theme_id != kCustomThemeId || spec.override_mask != 0xFFFEu || spec.lock_mask != 0u) {
-    return false;
-  }
-  if (SpecSheetFx(sk.char_id, spec) != sk.sheet_fx) return false;
-  for (int i = 1; i < 16; ++i) {
-    for (int c = 0; c < 3; ++c) {
-      if (spec.override_rgb[i][c] != sk.rgb[i][c]) return false;
-    }
-  }
-  return true;
-}
-
-// The skin preset this palette is (all 15 picked colors equal), or nullptr.
-const SkinPreset* MatchSkinPreset(int char_id, const PaletteSpec& spec) {
-  if (spec.theme_id != kCustomThemeId) return nullptr;
-  for (const auto& sk : kSkinPresets) {
-    if (sk.char_id == char_id && SkinPresetActive(spec, sk)) return &sk;
-  }
-  return nullptr;
-}
-
-// Keeps the outfit slot the player chose; everything else becomes the skin's exact colors.
-void ApplySkinPreset(PaletteSpec& spec, const SkinPreset& sk) {
-  const int slot = spec.target_slot;
-  spec = PaletteSpec{};
-  spec.target_slot = slot;
-  spec.theme_id = kCustomThemeId;
-  spec.override_mask = 0xFFFEu;
-  for (int i = 1; i < 16; ++i) {
-    for (int c = 0; c < 3; ++c) spec.override_rgb[i][c] = std::min<uint8_t>(sk.rgb[i][c], 31);
-  }
-  spec.override_rgb[0][0] = static_cast<uint8_t>(sk.sheet_fx);
-}
-
-PaletteSpec ResolveThemeParams(const PaletteSpec& raw) {
-  if (raw.theme_id <= 0 || raw.theme_id == kCustomThemeId) return raw;
-  PaletteSpec p = raw;
-  p.hue_deg = 0;
-  p.sat_pct = 100;
-  p.bri_pct = 100;
-  p.tint_pct = 0;
-  switch (raw.theme_id) {
-    case 1:  // Dark Alucard (obsidian black cloak, crisp silver & crimson accent)
-      p.sat_pct = 45; p.bri_pct = 62; p.tint_rgb[0] = 0.25f; p.tint_rgb[1] = 0.14f; p.tint_rgb[2] = 0.28f; p.tint_pct = 42;
-      break;
-    case 2:  // SotN Richter (royal cobalt blue coat & bright highlights)
-      p.hue_deg = 15; p.sat_pct = 135; p.bri_pct = 108; p.tint_rgb[0] = 0.12f; p.tint_rgb[1] = 0.36f; p.tint_rgb[2] = 0.96f; p.tint_pct = 48;
-      break;
-    case 3:  // Classic Simon (warm NES bronze leather & crimson accents)
-      p.hue_deg = -20; p.sat_pct = 130; p.bri_pct = 100; p.tint_rgb[0] = 0.85f; p.tint_rgb[1] = 0.42f; p.tint_rgb[2] = 0.16f; p.tint_pct = 48;
-      break;
-    case 4:  // Crimson Soma (deep blood-red coat)
-      p.sat_pct = 145; p.bri_pct = 92; p.tint_rgb[0] = 0.92f; p.tint_rgb[1] = 0.14f; p.tint_rgb[2] = 0.18f; p.tint_pct = 55;
-      break;
-    case 5:  // Midnight Charlotte (deep royal indigo & violet)
-      p.hue_deg = -45; p.sat_pct = 125; p.bri_pct = 86; p.tint_rgb[0] = 0.36f; p.tint_rgb[1] = 0.18f; p.tint_rgb[2] = 0.86f; p.tint_pct = 52;
-      break;
-    case 6:  // Gilded Shanoa (jet charcoal & antique gold)
-      p.sat_pct = 115; p.bri_pct = 104; p.tint_rgb[0] = 0.94f; p.tint_rgb[1] = 0.72f; p.tint_rgb[2] = 0.20f; p.tint_pct = 46;
-      break;
-    case 7:  // Frost Yoko (glacial ice cyan & silver)
-      p.sat_pct = 110; p.bri_pct = 112; p.tint_rgb[0] = 0.35f; p.tint_rgb[1] = 0.82f; p.tint_rgb[2] = 1.00f; p.tint_pct = 54;
-      break;
-    case 8:  // Shadow Julius (smoky dark slate & crimson)
-      p.sat_pct = 55; p.bri_pct = 72; p.tint_rgb[0] = 0.48f; p.tint_rgb[1] = 0.18f; p.tint_rgb[2] = 0.22f; p.tint_pct = 44;
-      break;
-    case 9:  // Emerald Maria (rich forest emerald & gold)
-      p.sat_pct = 135; p.bri_pct = 98; p.tint_rgb[0] = 0.14f; p.tint_rgb[1] = 0.78f; p.tint_rgb[2] = 0.36f; p.tint_pct = 54;
-      break;
-    case 10: // Neon Cyber (electric magenta/cyan pop)
-      p.hue_deg = 125; p.sat_pct = 175; p.bri_pct = 112; p.tint_rgb[0] = 0.25f; p.tint_rgb[1] = 0.92f; p.tint_rgb[2] = 0.98f; p.tint_pct = 38;
-      break;
-    case 11: // Golden Holy (radiant ivory & holy gold)
-      p.sat_pct = 95; p.bri_pct = 122; p.tint_rgb[0] = 1.00f; p.tint_rgb[1] = 0.88f; p.tint_rgb[2] = 0.46f; p.tint_pct = 50;
-      break;
-    default:
-      break;
-  }
-  return p;
-}
-
-bool LooksLikeSkin5Bit(uint8_t in_r, uint8_t in_g, uint8_t in_b) {
-  float h = 0.0f, s = 0.0f, v = 0.0f;
-  RgbToHsv(in_r / 31.0f, in_g / 31.0f, in_b / 31.0f, &h, &s, &v);
-  return h >= 8.0f && h <= 42.0f && s >= 0.16f && s <= 0.62f && v >= 0.40f;
-}
-
-void TransformPaletteColor5Bit(uint8_t in_r, uint8_t in_g, uint8_t in_b, const PaletteSpec& raw,
-                               uint8_t* out_r, uint8_t* out_g, uint8_t* out_b) {
-  if (raw.theme_id == 0) {
-    *out_r = in_r; *out_g = in_g; *out_b = in_b;
-    return;
-  }
-  // Keep transparent / deep black sprite outlines crisp!
-  if (in_r <= 2 && in_g <= 2 && in_b <= 2) {
-    *out_r = in_r; *out_g = in_g; *out_b = in_b;
-    return;
-  }
-
-  float r = std::clamp(in_r / 31.0f, 0.0f, 1.0f);
-  float g = std::clamp(in_g / 31.0f, 0.0f, 1.0f);
-  float b = std::clamp(in_b / 31.0f, 0.0f, 1.0f);
-
-  float h = 0.0f, s = 0.0f, v = 0.0f;
-  RgbToHsv(r, g, b, &h, &s, &v);
-
-  // Preserve warm natural skin tones when enabled (warm orange/peach hue 8..42, medium sat, bright)
-  if (raw.preserve_skin && LooksLikeSkin5Bit(in_r, in_g, in_b)) {
-    *out_r = in_r; *out_g = in_g; *out_b = in_b;
-    return;
-  }
-
-  const PaletteSpec p = ResolveThemeParams(raw);
-  h += static_cast<float>(p.hue_deg);
-  s = std::clamp(s * (static_cast<float>(p.sat_pct) / 100.0f), 0.0f, 1.0f);
-  v = std::clamp(v * (static_cast<float>(p.bri_pct) / 100.0f), 0.0f, 1.0f);
-  HsvToRgb(h, s, v, &r, &g, &b);
-
-  if (p.tint_pct > 0) {
-    const float t = std::clamp(static_cast<float>(p.tint_pct) / 100.0f, 0.0f, 1.0f);
-    // Luminance-preserving color blend so shading depth stays crisp!
-    const float lum = std::clamp(0.299f * r + 0.587f * g + 0.114f * b, 0.08f, 1.0f);
-    const float tr = std::clamp(p.tint_rgb[0] * (0.35f + 0.85f * lum), 0.0f, 1.0f);
-    const float tg = std::clamp(p.tint_rgb[1] * (0.35f + 0.85f * lum), 0.0f, 1.0f);
-    const float tb = std::clamp(p.tint_rgb[2] * (0.35f + 0.85f * lum), 0.0f, 1.0f);
-    r = r * (1.0f - t) + tr * t;
-    g = g * (1.0f - t) + tg * t;
-    b = b * (1.0f - t) + tb * t;
-  }
-
-  *out_r = To5Bit(r);
-  *out_g = To5Bit(g);
-  *out_b = To5Bit(b);
-}
-
-// One palette entry: a locked entry keeps the original, a picked entry is exactly the picked
-// color, everything else goes through the theme / sliders.
-void TransformPaletteEntry(int entry, uint8_t in_r, uint8_t in_g, uint8_t in_b,
-                           const PaletteSpec& spec, uint8_t* out_r, uint8_t* out_g,
-                           uint8_t* out_b) {
-  if (spec.theme_id != 0 && entry >= 1 && entry < 16) {
-    if ((spec.lock_mask >> entry) & 1u) {
-      *out_r = in_r; *out_g = in_g; *out_b = in_b;
-      return;
-    }
-    if ((spec.override_mask >> entry) & 1u) {
-      *out_r = std::min<uint8_t>(spec.override_rgb[entry][0], 31);
-      *out_g = std::min<uint8_t>(spec.override_rgb[entry][1], 31);
-      *out_b = std::min<uint8_t>(spec.override_rgb[entry][2], 31);
-      return;
-    }
-  }
-  TransformPaletteColor5Bit(in_r, in_g, in_b, spec, out_r, out_g, out_b);
-}
-
-// .COL entries are stored B,G,R,A (5-bit channels), checked against the outfit colors the game
-// shows (Soma Color 5 is red: bytes 12,15,31). Everything in this file works in R,G,B, so convert
-// when palettes come in from a file and when they go back into the game's buffer.
-void SwapColRedBlue(uint8_t* entries, size_t count) {
-  for (size_t i = 0; i < count; ++i) std::swap(entries[i * 4 + 0], entries[i * 4 + 2]);
-}
-
-void TransformPaletteSlot64(const uint8_t* src64, uint8_t* dst64, const PaletteSpec& spec) {
-  // Entry 0 is transparent/key color in Konami .COL files; transform entries 1..15!
-  std::memcpy(dst64, src64, 4);
-  for (int i = 1; i < 16; ++i) {
-    uint8_t rr = 0, gg = 0, bb = 0;
-    TransformPaletteEntry(i, src64[i * 4 + 0], src64[i * 4 + 1], src64[i * 4 + 2], spec,
-                          &rr, &gg, &bb);
-    dst64[i * 4 + 0] = rr;
-    dst64[i * 4 + 1] = gg;
-    dst64[i * 4 + 2] = bb;
-    dst64[i * 4 + 3] = src64[i * 4 + 3];
-  }
-}
-
 bool EqualsNoCase(std::string_view a, std::string_view b) {
   if (a.size() != b.size()) return false;
   for (size_t i = 0; i < a.size(); ++i) {
@@ -1856,49 +1465,116 @@ void LoadSavedPalettesLocked(ExtrasState& s) {
   }
 }
 
+// The plain settings of mod_extras.toml, in the order they are written. A new setting is one row here.
+// A key never changes once released; its default is the field's or the module's own (a missing key is
+// left alone). The wishlist, the Boss Rush bests and the palettes are written and read by hand below.
+struct Setting {
+  enum Kind { kBool, kInt, kVoice };
+  const char* key;
+  Kind kind;
+  int64_t (*get)(const ExtrasState&);
+  void (*set)(ExtrasState&, int64_t);  // clamps like the reader always did
+};
+constexpr Setting kSettings[] = {
+    {"loot_feed_enabled", Setting::kBool, [](const ExtrasState& s) -> int64_t { return s.loot_feed_enabled; },
+     [](ExtrasState& s, int64_t v) { s.loot_feed_enabled = v != 0; }},
+    {"loot_feed_min_rarity", Setting::kInt, [](const ExtrasState& s) -> int64_t { return s.loot_feed_min_rarity; },
+     [](ExtrasState& s, int64_t v) { s.loot_feed_min_rarity = static_cast<int>(std::clamp<int64_t>(v, 1, 6)); }},
+    {"loot_feed_broadcast", Setting::kBool, [](const ExtrasState& s) -> int64_t { return s.loot_feed_broadcast; },
+     [](ExtrasState& s, int64_t v) { s.loot_feed_broadcast = v != 0; }},
+    {"loot_lobby_panel", Setting::kBool, [](const ExtrasState& s) -> int64_t { return s.loot_lobby_panel; },
+     [](ExtrasState& s, int64_t v) { s.loot_lobby_panel = v != 0; }},
+    {"shop_sell_panel", Setting::kBool, [](const ExtrasState& s) -> int64_t { return s.shop_panel; },
+     [](ExtrasState& s, int64_t v) { s.shop_panel = v != 0; }},
+    {"sell_keep", Setting::kInt, [](const ExtrasState& s) -> int64_t { return s.sell_keep; },
+     [](ExtrasState& s, int64_t v) { s.sell_keep = static_cast<int>(std::clamp<int64_t>(v, kSellKeepMin, 9)); }},
+    {"rush_timer_hud", Setting::kBool, [](const ExtrasState& s) -> int64_t { return s.rush_timer_hud; },
+     [](ExtrasState& s, int64_t v) { s.rush_timer_hud = v != 0; }},
+    {"skeleton_revive_hud", Setting::kBool, [](const ExtrasState& s) -> int64_t { return s.skeleton_revive_hud; },
+     [](ExtrasState& s, int64_t v) { s.skeleton_revive_hud = v != 0; }},
+    {"palettes_sync_enabled", Setting::kBool, [](const ExtrasState& s) -> int64_t { return s.palettes_sync_enabled; },
+     [](ExtrasState& s, int64_t v) { s.palettes_sync_enabled = v != 0; }},
+    {"rush_auto_warp", Setting::kBool, [](const ExtrasState& s) -> int64_t { return s.rush.auto_warp; },
+     [](ExtrasState& s, int64_t v) { s.rush.auto_warp = v != 0; }},
+    {"rush_auto_advance", Setting::kBool, [](const ExtrasState& s) -> int64_t { return s.rush.auto_advance; },
+     [](ExtrasState& s, int64_t v) { s.rush.auto_advance = v != 0; }},
+    {"rush_skip_lobby", Setting::kBool, [](const ExtrasState& s) -> int64_t { return s.rush.skip_lobby; },
+     [](ExtrasState& s, int64_t v) { s.rush.skip_lobby = v != 0; }},
+    {"boss_hp_bar", Setting::kBool, [](const ExtrasState& s) -> int64_t { return harmony::boss_hud::Enabled(); },
+     [](ExtrasState& s, int64_t v) { harmony::boss_hud::SetEnabled(v != 0); }},
+    {"boss_hp_numbers", Setting::kBool, [](const ExtrasState& s) -> int64_t { return harmony::boss_hud::ShowNumbers(); },
+     [](ExtrasState& s, int64_t v) { harmony::boss_hud::SetShowNumbers(v != 0); }},
+    {"mvp_card", Setting::kBool, [](const ExtrasState& s) -> int64_t { return harmony::damage_meter::CardEnabled(); },
+     [](ExtrasState& s, int64_t v) { harmony::damage_meter::SetCardEnabled(v != 0); }},
+    {"damage_share", Setting::kBool, [](const ExtrasState& s) -> int64_t { return harmony::damage_meter::ShareEnabled(); },
+     [](ExtrasState& s, int64_t v) { harmony::damage_meter::SetShareEnabled(v != 0); }},
+    {"map_pings", Setting::kBool, [](const ExtrasState& s) -> int64_t { return harmony::map_ping::Enabled(); },
+     [](ExtrasState& s, int64_t v) { harmony::map_ping::SetEnabled(v != 0); }},
+    {"teammate_arrows", Setting::kBool, [](const ExtrasState& s) -> int64_t { return harmony::teammates::Enabled(); },
+     [](ExtrasState& s, int64_t v) { harmony::teammates::SetEnabled(v != 0); }},
+    {"voice_language", Setting::kVoice, [](const ExtrasState&) -> int64_t { return static_cast<int64_t>(harmony::voice_language::Choice()); },
+     [](ExtrasState&, int64_t v) { harmony::voice_language::SetChoice(static_cast<harmony::voice_language::Voice>(v)); }},
+    {"map_ping_pad", Setting::kBool, [](const ExtrasState& s) -> int64_t { return harmony::map_ping::PadCombo(); },
+     [](ExtrasState& s, int64_t v) { harmony::map_ping::SetPadCombo(v != 0); }},
+    {"rush_warp_into_arena", Setting::kBool, [](const ExtrasState& s) -> int64_t { return s.rush.warp_into_arena; },
+     [](ExtrasState& s, int64_t v) { s.rush.warp_into_arena = v != 0; }},
+    {"rush_endless", Setting::kBool, [](const ExtrasState& s) -> int64_t { return s.rush.endless; },
+     [](ExtrasState& s, int64_t v) { s.rush.endless = v != 0; }},
+    {"rush_tier_mode", Setting::kInt, [](const ExtrasState& s) -> int64_t { return std::clamp(s.rush.tier_pick, 0, 3); },
+     [](ExtrasState& s, int64_t v) { s.rush.tier_pick = static_cast<int>(std::clamp<int64_t>(v, 0, 3)); }},
+    {"endless_card", Setting::kBool, [](const ExtrasState& s) -> int64_t { return harmony::endless::CardEnabled(); },
+     [](ExtrasState& s, int64_t v) { harmony::endless::SetCardEnabled(v != 0); }},
+    {"level_up_popup", Setting::kBool, [](const ExtrasState& s) -> int64_t { return harmony::level_up::Enabled(); },
+     [](ExtrasState& s, int64_t v) { harmony::level_up::SetEnabled(v != 0); }},
+    {"level_up_sound", Setting::kBool, [](const ExtrasState& s) -> int64_t { return harmony::level_up::SoundEnabled(); },
+     [](ExtrasState& s, int64_t v) { harmony::level_up::SetSoundEnabled(v != 0); }},
+    {"level_up_what", Setting::kBool, [](const ExtrasState& s) -> int64_t { return harmony::level_up::WhatEnabled(); },
+     [](ExtrasState& s, int64_t v) { harmony::level_up::SetWhatEnabled(v != 0); }},
+    {"achievement_popup", Setting::kBool, [](const ExtrasState& s) -> int64_t { return harmony::achievements::PopupEnabled(); },
+     [](ExtrasState& s, int64_t v) { harmony::achievements::SetPopupEnabled(v != 0); }},
+    {"achievement_sound", Setting::kBool, [](const ExtrasState& s) -> int64_t { return harmony::achievements::SoundEnabled(); },
+     [](ExtrasState& s, int64_t v) { harmony::achievements::SetSoundEnabled(v != 0); }},
+    {"six_star_chime", Setting::kBool, [](const ExtrasState& s) -> int64_t { return harmony::card_sound::SixStarEnabled(); },
+     [](ExtrasState& s, int64_t v) { harmony::card_sound::SetSixStarEnabled(v != 0); }},
+    {"sorin_crush_effect", Setting::kInt, [](const ExtrasState& s) -> int64_t { return harmony::sorin_crush::ScreenEffect(); },
+     [](ExtrasState& s, int64_t v) { harmony::sorin_crush::SetScreenEffect(static_cast<int>(std::clamp<int64_t>(v, 0, 2))); }},
+    {"level_up_volume", Setting::kInt, [](const ExtrasState& s) -> int64_t { return harmony::level_up::SoundVolume(); },
+     [](ExtrasState& s, int64_t v) { harmony::level_up::SetSoundVolume(static_cast<int>(v)); }},
+    {"wishlist_online", Setting::kBool, [](const ExtrasState& s) -> int64_t { return s.wishlist_online; },
+     [](ExtrasState& s, int64_t v) { s.wishlist_online = v != 0; }},
+    {"wishlist_locked_tiers", Setting::kBool, [](const ExtrasState& s) -> int64_t { return s.wishlist_locked_tiers; },
+     [](ExtrasState& s, int64_t v) { s.wishlist_locked_tiers = v != 0; }},
+};
+
+// voice_language is saved as a word.
+const char* VoiceWord(harmony::voice_language::Voice v) {
+  return v == harmony::voice_language::Voice::kGame       ? "game"
+         : v == harmony::voice_language::Voice::kJapanese ? "japanese"
+                                                          : "english";
+}
+harmony::voice_language::Voice VoiceFromWord(const std::string& w) {
+  return w == "japanese"  ? harmony::voice_language::Voice::kJapanese
+         : w == "english" ? harmony::voice_language::Voice::kEnglish
+                          : harmony::voice_language::Voice::kGame;
+}
+
 void SaveExtrasConfigLocked(const ExtrasState& s) {
   if (s.extras_toml_path.empty()) return;
   std::ostringstream out;
 
   out << "# Castlevania: Harmony of Despair - Expansion Extras Settings\n";
-  out << "loot_feed_enabled = " << (s.loot_feed_enabled ? "true" : "false") << "\n";
-  out << "loot_feed_min_rarity = " << s.loot_feed_min_rarity << "\n";
-  out << "loot_feed_broadcast = " << (s.loot_feed_broadcast ? "true" : "false") << "\n";
-  out << "loot_lobby_panel = " << (s.loot_lobby_panel ? "true" : "false") << "\n";
-  out << "shop_sell_panel = " << (s.shop_panel ? "true" : "false") << "\n";
-  out << "sell_keep = " << s.sell_keep << "\n";
-  out << "rush_timer_hud = " << (s.rush_timer_hud ? "true" : "false") << "\n";
-  out << "skeleton_revive_hud = " << (s.skeleton_revive_hud ? "true" : "false") << "\n";
-  out << "palettes_sync_enabled = " << (s.palettes_sync_enabled ? "true" : "false") << "\n";
-  out << "rush_auto_warp = " << (s.rush.auto_warp ? "true" : "false") << "\n";
-  out << "rush_auto_advance = " << (s.rush.auto_advance ? "true" : "false") << "\n";
-  out << "rush_skip_lobby = " << (s.rush.skip_lobby ? "true" : "false") << "\n";
-  out << "boss_hp_bar = " << (harmony::boss_hud::Enabled() ? "true" : "false") << "\n";
-  out << "boss_hp_numbers = " << (harmony::boss_hud::ShowNumbers() ? "true" : "false") << "\n";
-  out << "mvp_card = " << (harmony::damage_meter::CardEnabled() ? "true" : "false") << "\n";
-  out << "damage_share = " << (harmony::damage_meter::ShareEnabled() ? "true" : "false") << "\n";
-  out << "map_pings = " << (harmony::map_ping::Enabled() ? "true" : "false") << "\n";
-  out << "teammate_arrows = " << (harmony::teammates::Enabled() ? "true" : "false") << "\n";
-  {
-    const auto voice = harmony::voice_language::Choice();
-    out << "voice_language = \"" << (voice == harmony::voice_language::Voice::kGame ? "game"
-                                      : voice == harmony::voice_language::Voice::kJapanese ? "japanese" : "english") << "\"\n";
+  for (const Setting& set : kSettings) {
+    const int64_t v = set.get(s);
+    out << set.key << " = ";
+    if (set.kind == Setting::kBool) {
+      out << (v != 0 ? "true" : "false");
+    } else if (set.kind == Setting::kVoice) {
+      out << "\"" << VoiceWord(static_cast<harmony::voice_language::Voice>(v)) << "\"";
+    } else {
+      out << v;
+    }
+    out << "\n";
   }
-  out << "map_ping_pad = " << (harmony::map_ping::PadCombo() ? "true" : "false") << "\n";
-  out << "rush_warp_into_arena = " << (s.rush.warp_into_arena ? "true" : "false") << "\n";
-  out << "rush_endless = " << (s.rush.endless ? "true" : "false") << "\n";
-  out << "rush_tier_mode = " << std::clamp(s.rush.tier_pick, 0, 3) << "\n";
-  out << "endless_card = " << (harmony::endless::CardEnabled() ? "true" : "false") << "\n";
-  out << "level_up_popup = " << (harmony::level_up::Enabled() ? "true" : "false") << "\n";
-  out << "level_up_sound = " << (harmony::level_up::SoundEnabled() ? "true" : "false") << "\n";
-  out << "level_up_what = " << (harmony::level_up::WhatEnabled() ? "true" : "false") << "\n";
-  out << "achievement_popup = " << (harmony::achievements::PopupEnabled() ? "true" : "false") << "\n";
-  out << "achievement_sound = " << (harmony::achievements::SoundEnabled() ? "true" : "false") << "\n";
-  out << "six_star_chime = " << (harmony::card_sound::SixStarEnabled() ? "true" : "false") << "\n";
-  out << "sorin_crush_effect = " << harmony::sorin_crush::ScreenEffect() << "\n";
-  out << "level_up_volume = " << harmony::level_up::SoundVolume() << "\n";
-  out << "wishlist_online = " << (s.wishlist_online ? "true" : "false") << "\n";
-  out << "wishlist_locked_tiers = " << (s.wishlist_locked_tiers ? "true" : "false") << "\n";
   // [item type, id] pairs (catalog numbering), so the list survives item id table changes.
   out << "wishlist = [";
   {
@@ -1939,55 +1615,21 @@ void LoadExtrasConfigLocked(ExtrasState& s) {
     std::ifstream in(s.extras_toml_path, std::ios::binary);
     if (!in) return;
     auto tbl = toml::parse(in, PathToUtf8Safe(s.extras_toml_path));
-    if (auto v = tbl["loot_feed_enabled"].value<bool>()) s.loot_feed_enabled = *v;
-    if (auto v = tbl["boss_hp_bar"].value<bool>()) harmony::boss_hud::SetEnabled(*v);
-    if (auto v = tbl["boss_hp_numbers"].value<bool>()) harmony::boss_hud::SetShowNumbers(*v);
-    if (auto v = tbl["mvp_card"].value<bool>()) harmony::damage_meter::SetCardEnabled(*v);
-    if (auto v = tbl["damage_share"].value<bool>()) harmony::damage_meter::SetShareEnabled(*v);
-    if (auto v = tbl["map_pings"].value<bool>()) harmony::map_ping::SetEnabled(*v);
-    if (auto v = tbl["map_ping_pad"].value<bool>()) harmony::map_ping::SetPadCombo(*v);
-    if (auto v = tbl["voice_language"].value<std::string>()) {
-      harmony::voice_language::SetChoice(*v == "japanese"  ? harmony::voice_language::Voice::kJapanese
-                                         : *v == "english" ? harmony::voice_language::Voice::kEnglish
-                                                           : harmony::voice_language::Voice::kGame);
+    for (const Setting& set : kSettings) {
+      if (set.kind == Setting::kBool) {
+        if (auto v = tbl[set.key].value<bool>()) set.set(s, *v ? 1 : 0);
+      } else if (set.kind == Setting::kVoice) {
+        if (auto v = tbl[set.key].value<std::string>()) set.set(s, static_cast<int64_t>(VoiceFromWord(*v)));
+      } else if (auto v = tbl[set.key].value<int64_t>()) {
+        set.set(s, *v);
+      }
     }
-    if (auto v = tbl["teammate_arrows"].value<bool>()) harmony::teammates::SetEnabled(*v);
-    if (auto v = tbl["level_up_popup"].value<bool>()) harmony::level_up::SetEnabled(*v);
-    if (auto v = tbl["level_up_sound"].value<bool>()) harmony::level_up::SetSoundEnabled(*v);
-    if (auto v = tbl["level_up_what"].value<bool>()) harmony::level_up::SetWhatEnabled(*v);
-    if (auto v = tbl["achievement_popup"].value<bool>()) harmony::achievements::SetPopupEnabled(*v);
-    if (auto v = tbl["achievement_sound"].value<bool>()) harmony::achievements::SetSoundEnabled(*v);
-    if (auto v = tbl["six_star_chime"].value<bool>()) harmony::card_sound::SetSixStarEnabled(*v);
-    if (auto v = tbl["sorin_crush_effect"].value<int64_t>()) harmony::sorin_crush::SetScreenEffect(static_cast<int>(std::clamp<int64_t>(*v, 0, 2)));
-    if (auto v = tbl["level_up_volume"].value<int64_t>()) harmony::level_up::SetSoundVolume(static_cast<int>(*v));
-    if (auto v = tbl["loot_feed_min_rarity"].value<int64_t>()) {
-      s.loot_feed_min_rarity = static_cast<int>(std::clamp<int64_t>(*v, 1, 6));
-    }
-    if (auto v = tbl["loot_feed_broadcast"].value<bool>()) s.loot_feed_broadcast = *v;
-    if (auto v = tbl["loot_lobby_panel"].value<bool>()) s.loot_lobby_panel = *v;
-    if (auto v = tbl["shop_sell_panel"].value<bool>()) s.shop_panel = *v;
-    if (auto v = tbl["sell_keep"].value<int64_t>()) {
-      s.sell_keep = static_cast<int>(std::clamp<int64_t>(*v, kSellKeepMin, 9));
-    }
-    if (auto v = tbl["rush_timer_hud"].value<bool>()) s.rush_timer_hud = *v;
-    if (auto v = tbl["skeleton_revive_hud"].value<bool>()) s.skeleton_revive_hud = *v;
-    if (auto v = tbl["palettes_sync_enabled"].value<bool>()) s.palettes_sync_enabled = *v;
-    if (auto v = tbl["rush_auto_warp"].value<bool>()) s.rush.auto_warp = *v;
-    if (auto v = tbl["rush_auto_advance"].value<bool>()) s.rush.auto_advance = *v;
-    if (auto v = tbl["rush_skip_lobby"].value<bool>()) s.rush.skip_lobby = *v;
-    if (auto v = tbl["rush_warp_into_arena"].value<bool>()) s.rush.warp_into_arena = *v;
-    if (auto v = tbl["rush_endless"].value<bool>()) s.rush.endless = *v;
-    if (auto v = tbl["rush_tier_mode"].value<int64_t>()) {
-      s.rush.tier_pick = static_cast<int>(std::clamp<int64_t>(*v, 0, 3));
-    } else if (s.rush.endless) {
+    if (!tbl["rush_tier_mode"].value<int64_t>() && s.rush.endless) {
       // Saved before the pick was kept: an Endless player had every run start on Normal (v3.1.0),
       // so their first run after the update still does instead of the Hard+ default.
       s.rush.tier_pick = 0;
     }
     s.rush.tier_mode = s.rush.tier_pick;
-    if (auto v = tbl["endless_card"].value<bool>()) harmony::endless::SetCardEnabled(*v);
-    if (auto v = tbl["wishlist_online"].value<bool>()) s.wishlist_online = *v;
-    if (auto v = tbl["wishlist_locked_tiers"].value<bool>()) s.wishlist_locked_tiers = *v;
     if (auto* wl = tbl["wishlist"].as_array()) {
       s.wishlist.clear();
       for (const auto& node : *wl) {
@@ -2496,8 +2138,23 @@ class ExtrasHudDialog final : public rex::ui::ImGuiDialog {
  protected:
   void OnDraw(ImGuiIO& io) override {
     const auto now = Clock::now();
+    HudSnapshot snap = TakeSnapshot(now);
+    DrawLootFeed(io, snap, now);
+    DrawLobbyLoot(io, snap);
+    DrawSellPanel(io, snap);
+    DrawSkeletonRevive(io, snap);
+    DrawRushTimer(snap, now);
+    DrawModuleOverlays(io);
+  }
 
-    // Snapshot state cleanly under lock
+ private:
+  static constexpr ImGuiWindowFlags kHudFlags =
+      ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_AlwaysAutoResize |
+      ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoFocusOnAppearing |
+      ImGuiWindowFlags_NoNav | ImGuiWindowFlags_NoInputs;
+
+  // What the HUD shows this frame, copied under the lock.
+  struct HudSnapshot {
     std::vector<LootToast> toasts;
     std::string feed_player;
     bool show_lobby_loot = false;
@@ -2516,60 +2173,63 @@ class ExtrasHudDialog final : public rex::ui::ImGuiDialog {
     int shop_keep = kSellKeepMin;
     std::string shop_status;
     std::vector<std::string> shop_names;
+  };
+
+  static HudSnapshot TakeSnapshot(Clock::time_point now) {
+    HudSnapshot snap;
     {
       std::lock_guard lock(E().mutex);
-      show_shop = E().shop_panel && SellMenuOpenLocked();
-      if (show_shop) {
-        shop_plan = E().sell_plan;
-        shop_plan_valid = E().sell_plan_valid;
-        shop_capped = E().sell_plan_capped;
+      snap.show_shop = E().shop_panel && SellMenuOpenLocked();
+      if (snap.show_shop) {
+        snap.shop_plan = E().sell_plan;
+        snap.shop_plan_valid = E().sell_plan_valid;
+        snap.shop_capped = E().sell_plan_capped;
         if (E().sell_armed && now - E().sell_armed_at > std::chrono::seconds(5)) E().sell_armed = false;
-        shop_armed = E().sell_armed;
-        shop_keep = E().sell_keep;
-        if (now - E().sell_status_at < std::chrono::seconds(6)) shop_status = E().sell_status;
-        for (size_t i = 0; i < shop_plan.size() && i < 8; ++i) {
-          shop_names.push_back(LookupItemNameByGidLocked(E(), shop_plan[i].gid));
+        snap.shop_armed = E().sell_armed;
+        snap.shop_keep = E().sell_keep;
+        if (now - E().sell_status_at < std::chrono::seconds(6)) snap.shop_status = E().sell_status;
+        for (size_t i = 0; i < snap.shop_plan.size() && i < 8; ++i) {
+          snap.shop_names.push_back(LookupItemNameByGidLocked(E(), snap.shop_plan[i].gid));
         }
       }
-      // Prune expired loot toasts (> 8.5s)
+      // Prune expired loot snap.toasts (> 8.5s)
       while (!E().loot_toasts.empty() &&
              std::chrono::duration<double>(now - E().loot_toasts.front().created).count() > 8.5) {
         E().loot_toasts.pop_front();
       }
-      feed_player = E().loot_feed_player;
+      snap.feed_player = E().loot_feed_player;
       if (E().loot_feed_enabled) {
         for (const auto& t : E().loot_toasts) {
-          if (feed_player.empty() || t.player == feed_player) toasts.push_back(t);
+          if (snap.feed_player.empty() || t.player == snap.feed_player) snap.toasts.push_back(t);
         }
-        if (toasts.size() > 8) toasts.erase(toasts.begin(), toasts.end() - 8);
+        if (snap.toasts.size() > 8) snap.toasts.erase(snap.toasts.begin(), snap.toasts.end() - 8);
       }
-      show_lobby_loot = E().loot_lobby_panel && !E().loot_history.empty() &&
+      snap.show_lobby_loot = E().loot_lobby_panel && !E().loot_history.empty() &&
                         harmony::stage_flow::IsInLobby();
-      if (show_lobby_loot) {
+      if (snap.show_lobby_loot) {
         const int min_r = E().loot_feed_min_rarity;
         for (auto it = E().loot_history.rbegin(); it != E().loot_history.rend(); ++it) {
-          if (!feed_player.empty() && it->player != feed_player) continue;
-          ++lobby_total;
+          if (!snap.feed_player.empty() && it->player != snap.feed_player) continue;
+          ++snap.lobby_total;
           if (it->rarity < min_r) continue;
-          if (lobby_rows.size() < 14) lobby_rows.push_back(*it);
+          if (snap.lobby_rows.size() < 14) snap.lobby_rows.push_back(*it);
         }
-        lobby_min_rarity = min_r;
+        snap.lobby_min_rarity = min_r;
       }
-      in_skl = E().in_skeleton;
-      skl_kills = E().skeleton_kills;
-      skl_sec = E().skeleton_elapsed_sec;
-      rush_snap = E().rush;
-      show_rush_timer = E().rush_timer_hud;
-      show_skl_revive = E().skeleton_revive_hud;
+      snap.in_skl = E().in_skeleton;
+      snap.skl_kills = E().skeleton_kills;
+      snap.skl_sec = E().skeleton_elapsed_sec;
+      snap.rush_snap = E().rush;
+      snap.show_rush_timer = E().rush_timer_hud;
+      snap.show_skl_revive = E().skeleton_revive_hud;
     }
+    return snap;
+  }
 
-    constexpr ImGuiWindowFlags kHudFlags =
-        ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_AlwaysAutoResize |
-        ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoFocusOnAppearing |
-        ImGuiWindowFlags_NoNav | ImGuiWindowFlags_NoInputs;
-
+  // The loot feed (top right).
+  void DrawLootFeed(ImGuiIO& io, const HudSnapshot& snap, Clock::time_point now) {
     // 1. Live Co-op Loot Feed HUD (top-right, below Tier Badge)
-    if (!toasts.empty()) {
+    if (!snap.toasts.empty()) {
       ImGui::SetNextWindowBgAlpha(0.76f);
       ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 5.0f);
       ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(10.0f, 7.0f));
@@ -2578,9 +2238,9 @@ class ExtrasHudDialog final : public rex::ui::ImGuiDialog {
         ImGui::TextColored(ImVec4(0.98f, 0.85f, 0.35f, 1.0f), "LOOT FEED");
         ImGui::SameLine(0.0f, 8.0f);
         ImGui::TextColored(ImVec4(0.75f, 0.75f, 0.78f, 1.0f), "%s  [F1]",
-                           feed_player.empty() ? "All players" : feed_player.c_str());
+                           snap.feed_player.empty() ? "All players" : snap.feed_player.c_str());
         ImGui::Separator();
-        for (const auto& t : toasts) {
+        for (const auto& t : snap.toasts) {
           const double age = std::chrono::duration<double>(now - t.created).count();
           const float alpha = (age > 6.5) ? static_cast<float>(std::clamp((8.5 - age) / 2.0, 0.0, 1.0)) : 1.0f;
           ImVec4 col = RarityColor(t.rarity);
@@ -2611,9 +2271,12 @@ class ExtrasHudDialog final : public rex::ui::ImGuiDialog {
       ImGui::End();
       ImGui::PopStyleVar(2);
     }
+  }
 
+  // The Party Loot panel in the lobby.
+  void DrawLobbyLoot(ImGuiIO& io, const HudSnapshot& snap) {
     // 1b. Party Loot panel in the lobby (what everyone pulled this session)
-    if (show_lobby_loot) {
+    if (snap.show_lobby_loot) {
       ImGui::SetNextWindowBgAlpha(0.80f);
       ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 5.0f);
       ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(10.0f, 7.0f));
@@ -2622,17 +2285,17 @@ class ExtrasHudDialog final : public rex::ui::ImGuiDialog {
         ImGui::TextColored(ImVec4(0.98f, 0.85f, 0.35f, 1.0f), "PARTY LOOT");
         ImGui::SameLine(0.0f, 8.0f);
         ImGui::TextColored(ImVec4(0.75f, 0.75f, 0.78f, 1.0f), "%s  [F1 switch]",
-                           feed_player.empty() ? "All players" : feed_player.c_str());
+                           snap.feed_player.empty() ? "All players" : snap.feed_player.c_str());
         ImGui::TextColored(ImVec4(0.6f, 0.6f, 0.65f, 1.0f), "%d pulls this session, showing %d*+",
-                           lobby_total, lobby_min_rarity);
+                           snap.lobby_total, snap.lobby_min_rarity);
         ImGui::Separator();
-        if (lobby_rows.empty()) {
+        if (snap.lobby_rows.empty()) {
           ImGui::TextColored(ImVec4(0.6f, 0.6f, 0.65f, 1.0f), "Nothing at this rarity yet.");
         }
-        for (const auto& e : lobby_rows) {
+        for (const auto& e : snap.lobby_rows) {
           const ImVec4 col = RarityColor(e.rarity);
           ImGui::TextColored(ImVec4(0.6f, 0.6f, 0.65f, 1.0f), "%s", e.clock.c_str());
-          if (feed_player.empty()) {
+          if (snap.feed_player.empty()) {
             ImGui::SameLine(0.0f, 6.0f);
             ImGui::TextColored(e.is_remote ? ImVec4(0.60f, 0.88f, 1.0f, 1.0f)
                                            : ImVec4(0.65f, 0.96f, 0.65f, 1.0f),
@@ -2654,12 +2317,15 @@ class ExtrasHudDialog final : public rex::ui::ImGuiDialog {
       ImGui::End();
       ImGui::PopStyleVar(2);
     }
+  }
 
+  // Sell Extras on the Make preparations screens.
+  void DrawSellPanel(ImGuiIO& io, const HudSnapshot& snap) {
     // 1c. Sell Extras panel on the Make preparations screens (Single Player prep, co-op lobby; left side)
-    if (show_shop) {
+    if (snap.show_shop) {
       uint64_t total_gold = 0;
       int total_items = 0;
-      for (const auto& l : shop_plan) {
+      for (const auto& l : snap.shop_plan) {
         total_gold += static_cast<uint64_t>(l.unit_gold) * static_cast<uint64_t>(l.sell);
         total_items += l.sell;
       }
@@ -2671,52 +2337,55 @@ class ExtrasHudDialog final : public rex::ui::ImGuiDialog {
                                     ImVec2(0.0f, 0.0f), kHudFlags)) {
         ImGui::TextColored(ImVec4(0.98f, 0.85f, 0.35f, 1.0f), "SELL EXTRAS");
         ImGui::SameLine(0.0f, 8.0f);
-        ImGui::TextColored(ImVec4(0.75f, 0.75f, 0.78f, 1.0f), "keeps %d of each + equipped", shop_keep);
+        ImGui::TextColored(ImVec4(0.75f, 0.75f, 0.78f, 1.0f), "keeps %d of each + equipped", snap.shop_keep);
         ImGui::TextColored(ImVec4(0.6f, 0.6f, 0.65f, 1.0f),
                            "Weapons and armor only. Never consumables, magic,\nsubweapons or martial arts.");
         ImGui::Separator();
-        if (!shop_plan_valid) {
+        if (!snap.shop_plan_valid) {
           ImGui::TextColored(ImVec4(0.6f, 0.6f, 0.65f, 1.0f), "Reading inventory...");
         } else if (total_items == 0) {
           ImGui::TextColored(ImVec4(0.6f, 0.6f, 0.65f, 1.0f),
-                             shop_capped ? "Gold is at the cap: nothing to sell."
+                             snap.shop_capped ? "Gold is at the cap: nothing to sell."
                                          : "Nothing to sell.");
         } else {
-          for (size_t i = 0; i < shop_names.size(); ++i) {
-            const auto& l = shop_plan[i];
-            ImGui::Text("%s", shop_names[i].c_str());
+          for (size_t i = 0; i < snap.shop_names.size(); ++i) {
+            const auto& l = snap.shop_plan[i];
+            ImGui::Text("%s", snap.shop_names[i].c_str());
             ImGui::SameLine(0.0f, 6.0f);
             ImGui::TextColored(ImVec4(0.75f, 0.75f, 0.78f, 1.0f), "x%d  %llu G", l.sell,
                                static_cast<unsigned long long>(l.unit_gold) * l.sell);
           }
-          if (shop_plan.size() > shop_names.size()) {
+          if (snap.shop_plan.size() > snap.shop_names.size()) {
             ImGui::TextColored(ImVec4(0.6f, 0.6f, 0.65f, 1.0f), "...and %zu more",
-                               shop_plan.size() - shop_names.size());
+                               snap.shop_plan.size() - snap.shop_names.size());
           }
           ImGui::Separator();
           ImGui::TextColored(ImVec4(0.55f, 0.95f, 0.65f, 1.0f), "%d item(s) for %llu G", total_items,
                              static_cast<unsigned long long>(total_gold));
-          if (shop_capped) {
+          if (snap.shop_capped) {
             ImGui::TextColored(ImVec4(1.0f, 0.78f, 0.35f, 1.0f), "Stops at the 99,999,999 G cap.");
           }
-          if (shop_armed) {
+          if (snap.shop_armed) {
             ImGui::TextColored(ImVec4(1.0f, 0.55f, 0.45f, 1.0f), "Press %s again to sell", key.c_str());
           } else {
             ImGui::TextColored(ImVec4(0.98f, 0.85f, 0.35f, 1.0f), "Press %s to sell", key.c_str());
           }
         }
-        if (!shop_status.empty()) {
+        if (!snap.shop_status.empty()) {
           ImGui::Separator();
-          ImGui::TextColored(ImVec4(0.55f, 0.95f, 0.65f, 1.0f), "%s", shop_status.c_str());
+          ImGui::TextColored(ImVec4(0.55f, 0.95f, 0.65f, 1.0f), "%s", snap.shop_status.c_str());
         }
       }
       ImGui::End();
       ImGui::PopStyleVar(2);
     }
+  }
 
+  // Self-revive progress while the local player is a skeleton.
+  void DrawSkeletonRevive(ImGuiIO& io, const HudSnapshot& snap) {
     // 2. Skeleton Self-Revive Progress HUD (bottom-center while local player is a Skeleton)
     const int skl_mode = harmony::mod_tiers::EffectiveSkeletonReviveMode();
-    if (show_skl_revive && in_skl && skl_mode > 0 && harmony::stage_flow::IsInStage()) {
+    if (snap.show_skl_revive && snap.in_skl && skl_mode > 0 && harmony::stage_flow::IsInStage()) {
       const int target_kills = harmony::mod_tiers::EffectiveSkeletonReviveKills();
       const int target_secs = harmony::mod_tiers::EffectiveSkeletonReviveSeconds();
       // Above the boss HP bar when it is showing.
@@ -2732,18 +2401,18 @@ class ExtrasHudDialog final : public rex::ui::ImGuiDialog {
         float frac = 0.0f;
         char status[128] = {};
         if (skl_mode == 1) {
-          frac = std::clamp(static_cast<float>(skl_kills) / std::max(1, target_kills), 0.0f, 1.0f);
-          std::snprintf(status, sizeof(status), "Kill Enemies: %d / %d", skl_kills, target_kills);
+          frac = std::clamp(static_cast<float>(snap.skl_kills) / std::max(1, target_kills), 0.0f, 1.0f);
+          std::snprintf(status, sizeof(status), "Kill Enemies: %d / %d", snap.skl_kills, target_kills);
         } else if (skl_mode == 2) {
-          frac = std::clamp(skl_sec / std::max(1, target_secs), 0.0f, 1.0f);
-          const int left = std::max(0, target_secs - static_cast<int>(skl_sec));
+          frac = std::clamp(snap.skl_sec / std::max(1, target_secs), 0.0f, 1.0f);
+          const int left = std::max(0, target_secs - static_cast<int>(snap.skl_sec));
           std::snprintf(status, sizeof(status), "Auto-Revive in %ds", left);
         } else {
-          const float fk = static_cast<float>(skl_kills) / std::max(1, target_kills);
-          const float ft = skl_sec / std::max(1, target_secs);
+          const float fk = static_cast<float>(snap.skl_kills) / std::max(1, target_kills);
+          const float ft = snap.skl_sec / std::max(1, target_secs);
           frac = std::clamp(std::max(fk, ft), 0.0f, 1.0f);
-          const int left = std::max(0, target_secs - static_cast<int>(skl_sec));
-          std::snprintf(status, sizeof(status), "Kills: %d/%d  OR  Timer: %ds", skl_kills,
+          const int left = std::max(0, target_secs - static_cast<int>(snap.skl_sec));
+          std::snprintf(status, sizeof(status), "Kills: %d/%d  OR  Timer: %ds", snap.skl_kills,
                         target_kills, left);
         }
         ImGui::PushStyleColor(ImGuiCol_PlotHistogram, ImVec4(0.95f, 0.55f, 0.20f, 1.0f));
@@ -2755,64 +2424,70 @@ class ExtrasHudDialog final : public rex::ui::ImGuiDialog {
       ImGui::PopStyleVar(3);
       ImGui::PopStyleColor();
     }
+  }
 
+  // The Boss Rush / Endless timer (top left).
+  void DrawRushTimer(const HudSnapshot& snap, Clock::time_point now) {
     // 3. 11-Boss Rush Gauntlet Timer HUD (top-left, below FPS counter)
-    const bool endless_over_hidden = rush_snap.endless && rush_snap.finished && !rush_snap.active &&
-                                     now - rush_snap.endless_over_at >= kEndlessOverHudTime;
-    if (show_rush_timer && (rush_snap.active || rush_snap.finished) && !endless_over_hidden) {
-      uint32_t total_ms = rush_snap.frozen_total_ms;
-      uint32_t split_ms = rush_snap.frozen_split_ms;
-      if (rush_snap.active && !rush_snap.finished && !rush_snap.is_remote_mirror) {
-        total_ms = MsSince(rush_snap.run_start, now);
-        split_ms = MsSince(rush_snap.split_start, now);
+    const bool endless_over_hidden = snap.rush_snap.endless && snap.rush_snap.finished && !snap.rush_snap.active &&
+                                     now - snap.rush_snap.endless_over_at >= kEndlessOverHudTime;
+    if (snap.show_rush_timer && (snap.rush_snap.active || snap.rush_snap.finished) && !endless_over_hidden) {
+      uint32_t total_ms = snap.rush_snap.frozen_total_ms;
+      uint32_t split_ms = snap.rush_snap.frozen_split_ms;
+      if (snap.rush_snap.active && !snap.rush_snap.finished && !snap.rush_snap.is_remote_mirror) {
+        total_ms = MsSince(snap.rush_snap.run_start, now);
+        split_ms = MsSince(snap.rush_snap.split_start, now);
       }
       ImGui::SetNextWindowBgAlpha(0.80f);
       ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 6.0f);
       ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(10.0f, 8.0f));
       ImGui::PushStyleColor(
           ImGuiCol_Border,
-          rush_snap.finished ? ImVec4(0.35f, 0.95f, 0.45f, 0.90f)
+          snap.rush_snap.finished ? ImVec4(0.35f, 0.95f, 0.45f, 0.90f)
                              : ImVec4(0.95f, 0.78f, 0.28f, 0.85f));
       ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 1.5f);
       if (harmony::ui_layout::Begin("##hrmod_boss_rush",
                                     ImVec2(10.0f, 78.0f), ImVec2(0.0f, 0.0f), kHudFlags)) {
-        const int total_bosses = std::max(1, rush_snap.end_ch - rush_snap.start_ch + 1);
-        const int cur_idx = std::clamp(rush_snap.current_ch - rush_snap.start_ch + 1, 1, total_bosses);
-        if (rush_snap.endless) {
-          const int wave = std::max(1, rush_snap.wave);
-          if (rush_snap.finished) {
+        const int total_bosses = std::max(1, snap.rush_snap.end_ch - snap.rush_snap.start_ch + 1);
+        const int cur_idx = std::clamp(snap.rush_snap.current_ch - snap.rush_snap.start_ch + 1, 1, total_bosses);
+        if (snap.rush_snap.endless) {
+          const int wave = std::max(1, snap.rush_snap.wave);
+          if (snap.rush_snap.finished) {
             ImGui::TextColored(ImVec4(0.85f, 0.55f, 1.0f, 1.0f), "ENDLESS OVER: WAVE %d  [from %s]", wave,
-                               kTierModeNames[std::clamp(rush_snap.endless_start_tier, 0, 3)]);
+                               kTierModeNames[std::clamp(snap.rush_snap.endless_start_tier, 0, 3)]);
           } else {
             ImGui::TextColored(ImVec4(0.85f, 0.55f, 1.0f, 1.0f), "ENDLESS WAVE %d  (loop %d)  [%s]", wave,
-                               harmony::endless::core::LoopOf(wave, rush_snap.start_ch, rush_snap.end_ch),
-                               kTierModeNames[std::clamp(rush_snap.tier_mode, 0, 3)]);
-            ImGui::Text("%s", kChapterNames[std::clamp(rush_snap.current_ch, 1, 11)]);
+                               harmony::endless::core::LoopOf(wave, snap.rush_snap.start_ch, snap.rush_snap.end_ch),
+                               kTierModeNames[std::clamp(snap.rush_snap.tier_mode, 0, 3)]);
+            ImGui::Text("%s", kChapterNames[std::clamp(snap.rush_snap.current_ch, 1, 11)]);
           }
-          ImGui::TextDisabled("Loot: %s%s", kTierModeNames[std::clamp(rush_snap.tier_mode, 0, 3)],
-                              rush_snap.tier_mode >= 3 ? " (max)" : "");
-          const int start_tier = std::clamp(rush_snap.endless_start_tier, 0, 3);
+          ImGui::TextDisabled("Loot: %s%s", kTierModeNames[std::clamp(snap.rush_snap.tier_mode, 0, 3)],
+                              snap.rush_snap.tier_mode >= 3 ? " (max)" : "");
+          const int start_tier = std::clamp(snap.rush_snap.endless_start_tier, 0, 3);
           ImGui::TextDisabled("Enemies over %s: HP x%.2f  damage x%.2f  speed x%.2f   Best: %d",
                               kTierModeNames[start_tier], harmony::endless::core::HpMult(wave),
                               harmony::endless::core::AtkMult(wave), harmony::endless::core::SpeedMult(wave),
-                              rush_snap.endless_best[start_tier]);
-        } else if (rush_snap.finished) {
+                              snap.rush_snap.endless_best[start_tier]);
+        } else if (snap.rush_snap.finished) {
           ImGui::TextColored(ImVec4(0.45f, 1.0f, 0.55f, 1.0f), "BOSS RUSH COMPLETE! (%s)",
-                             kTierModeNames[std::clamp(rush_snap.tier_mode, 0, 3)]);
+                             kTierModeNames[std::clamp(snap.rush_snap.tier_mode, 0, 3)]);
         } else {
           ImGui::TextColored(ImVec4(1.0f, 0.85f, 0.35f, 1.0f), "BOSS RUSH %d/%d  [%s]", cur_idx,
-                             total_bosses, kTierModeNames[std::clamp(rush_snap.tier_mode, 0, 3)]);
-          ImGui::Text("%s", kChapterNames[std::clamp(rush_snap.current_ch, 1, 11)]);
+                             total_bosses, kTierModeNames[std::clamp(snap.rush_snap.tier_mode, 0, 3)]);
+          ImGui::Text("%s", kChapterNames[std::clamp(snap.rush_snap.current_ch, 1, 11)]);
         }
         ImGui::Separator();
         ImGui::Text("Total: %s   Split: %s   Deaths: %d", FormatTimerMs(total_ms).c_str(),
-                    FormatTimerMs(split_ms).c_str(), rush_snap.deaths);
+                    FormatTimerMs(split_ms).c_str(), snap.rush_snap.deaths);
       }
       ImGui::End();
       ImGui::PopStyleVar(3);
       ImGui::PopStyleColor();
     }
+  }
 
+  // The other modules' overlays, in their drawing order.
+  void DrawModuleOverlays(ImGuiIO& io) {
     // Boss HP bar (bottom centre, local only) and the MVP card after a boss goes down.
     harmony::boss_hud::Draw(io);
     harmony::damage_meter::Draw(io);
@@ -3501,49 +3176,12 @@ void OnLocalItemObtained(uint32_t global_item_id, uint32_t /*count*/, bool is_ab
 
 // ---- #9 Skeleton Self-Revive & #13 Boss Warp (game thread per-frame) -----------
 
-void OnLocalPlayerTick(PPCContext& ctx, uint8_t* base, uint32_t game_player, uint32_t player_dll,
-                       float dt) {
-  auto* mem = REX_KERNEL_MEMORY();
-  if (!mem || !game_player || !player_dll) return;
-  if (!std::isfinite(dt) || dt < 0.0f || dt > 0.5f) dt = 1.0f / 60.0f;
-  harmony::damage_meter::SetLocalPlayer(game_player);
-  harmony::damage_meter::Tick();
-  if (auto* gp_pos = mem->TranslateVirtual<const uint8_t*>(game_player + 2260u)) {
-    harmony::boss_hud::OnLocalPlayerPos(LoadGuestFloat(gp_pos + 0u), LoadGuestFloat(gp_pos + 4u));
-  }
-  if (harmony::testbot::Active()) {
-    g_test_local_player.store(game_player, std::memory_order_relaxed);
-    if (auto* gp_pos = mem->TranslateVirtual<const uint8_t*>(game_player + 2260u)) {
-      g_test_pos_x.store(LoadGuestFloat(gp_pos + 0u), std::memory_order_relaxed);
-      g_test_pos_y.store(LoadGuestFloat(gp_pos + 4u), std::memory_order_relaxed);
-      harmony::balance_probe::OnPlayerStep(ctx, base, game_player, LoadGuestFloat(gp_pos + 0u),
-                                           LoadGuestFloat(gp_pos + 4u), dt);
-      g_test_pos_at.store(std::chrono::duration_cast<std::chrono::milliseconds>(
-                              Clock::now().time_since_epoch()).count(),
-                          std::memory_order_relaxed);
-    }
-  }
+namespace {
 
-  // 1. Detect Skeleton state cleanly via OPD pointer comparison (opd_cur == opd_skl).
-  const auto* opd_cur_p = mem->TranslateVirtual<const uint8_t*>(game_player + 44u);
-  const auto* opd_skl_p = mem->TranslateVirtual<const uint8_t*>(game_player + 52u);
-  const uint32_t opd_cur = opd_cur_p ? rex::memory::load_and_swap<uint32_t>(opd_cur_p) : 0u;
-  const uint32_t opd_skl = opd_skl_p ? rex::memory::load_and_swap<uint32_t>(opd_skl_p) : 0u;
-  const bool in_skl = (opd_cur != 0u && opd_skl != 0u && opd_cur == opd_skl);
-  harmony::cards::OnLocalPlayerTick(ctx, base, game_player, dt, in_skl);
-  harmony::card_aura::OnLocalPlayerTick(game_player);
-  if (auto* gp_pos = mem->TranslateVirtual<const uint8_t*>(game_player + 2260u)) {
-    harmony::map_ping::SetLocalState(LoadGuestFloat(gp_pos + 0u), LoadGuestFloat(gp_pos + 4u), in_skl);
-    harmony::teammates::SetLocalState(LoadGuestFloat(gp_pos + 0u), LoadGuestFloat(gp_pos + 4u), in_skl);
-  }
-
-  // 2. Skeleton Self-Revive state machine & Boss Rush death counter
-  const int skl_mode = harmony::mod_tiers::EffectiveSkeletonReviveMode();
-  const int target_kills = harmony::mod_tiers::EffectiveSkeletonReviveKills();
-  const int target_secs = harmony::mod_tiers::EffectiveSkeletonReviveSeconds();
-
+// What one step of the local player decided under the lock; the steps after the lock carry it out.
+struct LocalTickPlan {
   bool trigger_revive = false;
-  uint8_t revive_reason = 0;
+  uint8_t revive_reason = 0;  // 1 kills, 2 seconds, 3 the boss is down
   uint8_t revive_val = 0;
   bool do_warp = false;
   bool bcast_auto_warp = false;
@@ -3553,176 +3191,207 @@ void OnLocalPlayerTick(PPCContext& ctx, uint8_t* base, uint32_t game_player, uin
   bool lever_followup = false;
   bool lever_followup_alt = false;
   bool lever_followup_bcast = false;
-  // Keep the Ch2 lever lookup registered so its state is known before anyone warps.
-  const int lever_state = (harmony::stage_flow::IsInStage() &&
-                           harmony::stage_flow::CurrentStageChapter() == 2)
-                              ? Ch2LeverState()
-                              : -1;
   float warp_x = 0.0f;
   float warp_y = 0.0f;
   std::string warp_lbl;
   bool warp_settle = true;
   bool check_warp = false;
   int check_tries = 0;
-  {
-    std::lock_guard lock(E().mutex);
-    const auto now = Clock::now();
-    if (in_skl && !E().was_skeleton_prev) {
-      // Just died -> entered Skeleton form
-      E().skeleton_kills = 0;
-      E().skeleton_elapsed_sec = 0.0f;
-      if (E().rush.active && !E().rush.finished && !E().rush.is_remote_mirror) {
-        E().rush.deaths++;
-      }
-    } else if (!in_skl && E().was_skeleton_prev) {
-      E().skeleton_kills = 0;
-      E().skeleton_elapsed_sec = 0.0f;
-    }
-    E().was_skeleton_prev = in_skl;
-    E().in_skeleton = in_skl;
+};
 
-    if (in_skl && skl_mode > 0) {
-      E().skeleton_elapsed_sec += dt;
-      const double since_rev =
-          std::chrono::duration<double>(now - E().last_revive_trigger).count();
-      if (since_rev >= 3.0) {
-        if ((skl_mode == 1 || skl_mode == 3) && E().skeleton_kills >= target_kills) {
-          trigger_revive = true;
-          revive_reason = 1;
-          revive_val = static_cast<uint8_t>(std::clamp(E().skeleton_kills, 1, 255));
-          E().last_revive_trigger = now;
-        } else if ((skl_mode == 2 || skl_mode == 3) &&
-                   E().skeleton_elapsed_sec >= static_cast<float>(target_secs)) {
-          trigger_revive = true;
-          revive_reason = 2;
-          revive_val = static_cast<uint8_t>(std::clamp(target_secs, 1, 255));
-          E().last_revive_trigger = now;
-        }
-      }
+// The skeleton revive rules, read from mod_tiers before our lock is taken.
+struct SkeletonRules {
+  int mode = 0;
+  int kills = 0;
+  int secs = 0;
+};
+
+// The local player's position (+2260), or false.
+bool ReadLocalPos(uint32_t game_player, float* x, float* y) {
+  auto* mem = REX_KERNEL_MEMORY();
+  const auto* gp_pos = mem ? mem->TranslateVirtual<const uint8_t*>(game_player + 2260u) : nullptr;
+  if (!gp_pos) return false;
+  *x = LoadGuestFloat(gp_pos + 0u);
+  *y = LoadGuestFloat(gp_pos + 4u);
+  return true;
+}
+
+// Skeleton form: count the Boss Rush death, run the self-revive timer and kill count, and revive
+// a skeleton once the boss is down.
+void TrackSkeletonLocked(LocalTickPlan& plan, bool in_skl, float dt, const SkeletonRules& rules,
+                         Clock::time_point now) {
+  const int skl_mode = rules.mode, target_kills = rules.kills, target_secs = rules.secs;
+  if (in_skl && !E().was_skeleton_prev) {
+    // Just died -> entered Skeleton form
+    E().skeleton_kills = 0;
+    E().skeleton_elapsed_sec = 0.0f;
+    if (E().rush.active && !E().rush.finished && !E().rush.is_remote_mirror) {
+      E().rush.deaths++;
     }
-    // The boss went down: a dead (skeleton) player comes back so they get the boss chest too.
-    // A player still in the death animation turns skeleton a few seconds later, so the signal
-    // stays up for 15 s.
-    if (E().boss_down_at != Clock::time_point{}) {
-      const bool fresh = now - E().boss_down_at < std::chrono::seconds(15);
-      if (!fresh) {
-        E().boss_down_at = {};
-      } else if (in_skl && !trigger_revive &&
-                 now - E().last_revive_trigger >= std::chrono::milliseconds(500)) {
-        trigger_revive = true;
-        revive_reason = 3;
-        revive_val = 0;
+  } else if (!in_skl && E().was_skeleton_prev) {
+    E().skeleton_kills = 0;
+    E().skeleton_elapsed_sec = 0.0f;
+  }
+  E().was_skeleton_prev = in_skl;
+  E().in_skeleton = in_skl;
+
+  if (in_skl && skl_mode > 0) {
+    E().skeleton_elapsed_sec += dt;
+    const double since_rev =
+        std::chrono::duration<double>(now - E().last_revive_trigger).count();
+    if (since_rev >= 3.0) {
+      if ((skl_mode == 1 || skl_mode == 3) && E().skeleton_kills >= target_kills) {
+        plan.trigger_revive = true;
+        plan.revive_reason = 1;
+        plan.revive_val = static_cast<uint8_t>(std::clamp(E().skeleton_kills, 1, 255));
         E().last_revive_trigger = now;
-        E().boss_down_at = {};
+      } else if ((skl_mode == 2 || skl_mode == 3) &&
+                 E().skeleton_elapsed_sec >= static_cast<float>(target_secs)) {
+        plan.trigger_revive = true;
+        plan.revive_reason = 2;
+        plan.revive_val = static_cast<uint8_t>(std::clamp(target_secs, 1, 255));
+        E().last_revive_trigger = now;
       }
-    }
-
-    // 4. Boss Rush automatic warp check (waits 1.5s after entering gameplay so boss spawns)
-    if (E().rush.active && !E().rush.finished && !E().rush.is_remote_mirror &&
-        E().rush.pending_auto_warp && now >= E().rush.auto_warp_at &&
-        harmony::stage_flow::IsInStage()) {
-      E().rush.pending_auto_warp = false;
-      const int ch = harmony::stage_flow::CurrentStageChapter();
-      if (ch >= 1 && ch <= 11) {
-        const bool alt = !E().rush.warp_into_arena && !E().rush.endless;
-        const auto& tgt = kBossWarps[ch];
-        if (ch == 2 && lever_state == 0) {
-          // Door lever first (pulled below, outside the lock); the warp follows.
-          E().lever_watch = true;
-          E().lever_watch_alt = alt;
-          E().lever_watch_bcast = true;
-          E().lever_pulled_at = {};
-          E().lever_watch_started = now;
-          lever_pull_now = true;
-        } else {
-        E().pending_warp = true;
-        E().pending_warp_x = alt ? tgt.alt_x : tgt.x;
-        E().pending_warp_y = alt ? tgt.alt_y : tgt.y;
-        E().pending_warp_label = tgt.boss_name;
-        if (harmony::netplay::online::Connected() && harmony::netplay::sessions::IsHosting()) {
-          bcast_auto_warp = true;
-          bcast_auto_warp_ch = ch;
-        }
-        }
-      }
-    }
-
-    if (E().lever_watch) {
-      if (!harmony::stage_flow::IsInStage() || harmony::stage_flow::CurrentStageChapter() != 2) {
-        E().lever_watch = false;
-      } else if (lever_state != 1 && now - E().lever_watch_started >= std::chrono::seconds(5)) {
-        // The pull didn't take: send the party to the lever instead.
-        E().lever_watch = false;
-        E().pending_warp = true;
-        E().pending_warp_x = kCh2LeverStandX;
-        E().pending_warp_y = kCh2LeverStandY;
-        E().pending_warp_label = "the Puppet Master lever";
-        lever_fallback = true;
-      } else if (lever_state == 1) {
-        if (E().lever_pulled_at == Clock::time_point{}) {
-          E().lever_pulled_at = now;  // give the door a moment to open
-        } else if (now - E().lever_pulled_at >= std::chrono::milliseconds(1200)) {
-          E().lever_watch = false;
-          lever_followup = true;
-          lever_followup_alt = E().lever_watch_alt;
-          lever_followup_bcast = E().lever_watch_bcast;
-        }
-      }
-    }
-
-    if (E().pending_warp) {
-      harmony::achievements::OnBossWarp();
-      E().pending_warp = false;
-      do_warp = true;
-      warp_x = E().pending_warp_x;
-      warp_y = E().pending_warp_y;
-      warp_lbl = E().pending_warp_label;
-      warp_settle = E().pending_warp_settle;
-      E().pending_warp_settle = true;
-      if (!E().pending_warp_is_retry) E().warp_check_tries = 0;
-      E().pending_warp_is_retry = false;
-      E().warp_check_pending = true;
-      E().warp_check_at = now + std::chrono::milliseconds(700);
-      E().warp_check_x = warp_x;
-      E().warp_check_y = warp_y;
-      E().warp_check_label = warp_lbl;
-    } else if (E().warp_check_pending && now >= E().warp_check_at) {
-      E().warp_check_pending = false;
-      check_warp = true;
-      warp_x = E().warp_check_x;
-      warp_y = E().warp_check_y;
-      warp_lbl = E().warp_check_label;
-      check_tries = E().warp_check_tries;
     }
   }
+  // The boss went down: a dead (skeleton) player comes back so they get the boss chest too.
+  // A player still in the death animation turns skeleton a few seconds later, so the signal
+  // stays up for 15 s.
+  if (E().boss_down_at != Clock::time_point{}) {
+    const bool fresh = now - E().boss_down_at < std::chrono::seconds(15);
+    if (!fresh) {
+      E().boss_down_at = {};
+    } else if (in_skl && !plan.trigger_revive &&
+               now - E().last_revive_trigger >= std::chrono::milliseconds(500)) {
+      plan.trigger_revive = true;
+      plan.revive_reason = 3;
+      plan.revive_val = 0;
+      E().last_revive_trigger = now;
+      E().boss_down_at = {};
+    }
+  }
+}
 
-  if (lever_pull_now) {
+// Boss Rush: warp to the boss once the stage has run 1.5 s (Ch 2: pull the door lever first).
+void PlanAutoWarpLocked(LocalTickPlan& plan, int lever_state, Clock::time_point now) {
+  // 4. Boss Rush automatic warp check (waits 1.5s after entering gameplay so boss spawns)
+  if (E().rush.active && !E().rush.finished && !E().rush.is_remote_mirror &&
+      E().rush.pending_auto_warp && now >= E().rush.auto_warp_at &&
+      harmony::stage_flow::IsInStage()) {
+    E().rush.pending_auto_warp = false;
+    const int ch = harmony::stage_flow::CurrentStageChapter();
+    if (ch >= 1 && ch <= 11) {
+      const bool alt = !E().rush.warp_into_arena && !E().rush.endless;
+      const auto& tgt = kBossWarps[ch];
+      if (ch == 2 && lever_state == 0) {
+        // Door lever first (pulled below, outside the lock); the warp follows.
+        E().lever_watch = true;
+        E().lever_watch_alt = alt;
+        E().lever_watch_bcast = true;
+        E().lever_pulled_at = {};
+        E().lever_watch_started = now;
+        plan.lever_pull_now = true;
+      } else {
+      E().pending_warp = true;
+      E().pending_warp_x = alt ? tgt.alt_x : tgt.x;
+      E().pending_warp_y = alt ? tgt.alt_y : tgt.y;
+      E().pending_warp_label = tgt.boss_name;
+      if (harmony::netplay::online::Connected() && harmony::netplay::sessions::IsHosting()) {
+        plan.bcast_auto_warp = true;
+        plan.bcast_auto_warp_ch = ch;
+      }
+      }
+    }
+  }
+}
+
+// Ch 2: after the lever was pulled, wait for the door; if the pull didn't take, send the party to it.
+void WatchCh2LeverLocked(LocalTickPlan& plan, int lever_state, Clock::time_point now) {
+  if (E().lever_watch) {
+    if (!harmony::stage_flow::IsInStage() || harmony::stage_flow::CurrentStageChapter() != 2) {
+      E().lever_watch = false;
+    } else if (lever_state != 1 && now - E().lever_watch_started >= std::chrono::seconds(5)) {
+      // The pull didn't take: send the party to the lever instead.
+      E().lever_watch = false;
+      E().pending_warp = true;
+      E().pending_warp_x = kCh2LeverStandX;
+      E().pending_warp_y = kCh2LeverStandY;
+      E().pending_warp_label = "the Puppet Master lever";
+      plan.lever_fallback = true;
+    } else if (lever_state == 1) {
+      if (E().lever_pulled_at == Clock::time_point{}) {
+        E().lever_pulled_at = now;  // give the door a moment to open
+      } else if (now - E().lever_pulled_at >= std::chrono::milliseconds(1200)) {
+        E().lever_watch = false;
+        plan.lever_followup = true;
+        plan.lever_followup_alt = E().lever_watch_alt;
+        plan.lever_followup_bcast = E().lever_watch_bcast;
+      }
+    }
+  }
+}
+
+// A warp asked for (F3, Boss Rush, a retry) is taken here; 700 ms later it is checked.
+void TakePendingWarpLocked(LocalTickPlan& plan, Clock::time_point now) {
+  if (E().pending_warp) {
+    harmony::achievements::OnBossWarp();
+    E().pending_warp = false;
+    plan.do_warp = true;
+    plan.warp_x = E().pending_warp_x;
+    plan.warp_y = E().pending_warp_y;
+    plan.warp_lbl = E().pending_warp_label;
+    plan.warp_settle = E().pending_warp_settle;
+    E().pending_warp_settle = true;
+    if (!E().pending_warp_is_retry) E().warp_check_tries = 0;
+    E().pending_warp_is_retry = false;
+    E().warp_check_pending = true;
+    E().warp_check_at = now + std::chrono::milliseconds(700);
+    E().warp_check_x = plan.warp_x;
+    E().warp_check_y = plan.warp_y;
+    E().warp_check_label = plan.warp_lbl;
+  } else if (E().warp_check_pending && now >= E().warp_check_at) {
+    E().warp_check_pending = false;
+    plan.check_warp = true;
+    plan.warp_x = E().warp_check_x;
+    plan.warp_y = E().warp_check_y;
+    plan.warp_lbl = E().warp_check_label;
+    plan.check_tries = E().warp_check_tries;
+  }
+}
+
+void RunLeverSteps(const LocalTickPlan& plan) {
+  if (plan.lever_pull_now) {
     Ch2LeverPull();
     harmony::notice::Post("Opening Puppet Master's door...", 2.5);
   }
-  if (lever_fallback) {
+  if (plan.lever_fallback) {
     harmony::notice::Post("Pull the lever (RT) to open Puppet Master's door.", 6.0);
   }
-  if (lever_followup) {
-    TriggerBossWarpInternal(2, lever_followup_alt, lever_followup_bcast);
+  if (plan.lever_followup) {
+    TriggerBossWarpInternal(2, plan.lever_followup_alt, plan.lever_followup_bcast);
   }
+}
 
-  if (bcast_auto_warp && bcast_auto_warp_ch >= 1 && bcast_auto_warp_ch <= 11) {
-    BossWarpPacket pkt{};
-    {
-      std::lock_guard lock(E().mutex);
-      E().warp_seq_id++;
-      pkt.seq_id = E().warp_seq_id;
-    }
-    Stamp(pkt, kPktBossWarp);
-    pkt.chapter = static_cast<uint8_t>(bcast_auto_warp_ch);
-    pkt.x = warp_x;
-    pkt.y = warp_y;
-    const std::string tag = harmony::netplay::Gamertag();
-    CopyName(pkt.host_name, tag);
-    BroadcastNetBytes(&pkt, sizeof(pkt));
+// The host's Boss Rush warp goes to the party too.
+void BroadcastAutoWarp(const LocalTickPlan& plan) {
+  if (!(plan.bcast_auto_warp && plan.bcast_auto_warp_ch >= 1 && plan.bcast_auto_warp_ch <= 11)) return;
+  BossWarpPacket pkt{};
+  {
+    std::lock_guard lock(E().mutex);
+    E().warp_seq_id++;
+    pkt.seq_id = E().warp_seq_id;
   }
+  Stamp(pkt, kPktBossWarp);
+  pkt.chapter = static_cast<uint8_t>(plan.bcast_auto_warp_ch);
+  pkt.x = plan.warp_x;
+  pkt.y = plan.warp_y;
+  const std::string tag = harmony::netplay::Gamertag();
+  CopyName(pkt.host_name, tag);
+  BroadcastNetBytes(&pkt, sizeof(pkt));
+}
 
+// Test bed: an HP change or a status the test driver asked for, through the game's own calls.
+void ApplyTestHitAndStatus(PPCContext& ctx, uint8_t* base, uint32_t game_player) {
   float hp_delta = 0.0f;
   int status = -1;
   float status_secs = 0.0f;
@@ -3752,70 +3421,75 @@ void OnLocalPlayerTick(PPCContext& ctx, uint8_t* base, uint32_t game_player, uin
     ctx = saved_ctx;
     REXLOG_INFO("[extras] Test: status {} for {:.1f}", status, status_secs);
   }
+}
 
-  // Execute Native Skeleton Self-Revive cleanly on game thread!
-  if (trigger_revive) {
-    const PPCContext saved_ctx = ctx;
-    // Step 1: Restore human OPD, base stats, equipment, clear skeleton flag (sub_8244ECE0(gp, 0))
-    ctx.r3.u64 = game_player;
-    ctx.r4.u64 = 0u;
-    __imp__sub_8244ECE0(ctx, base);
-    // Step 2: Native revive effect & clear dead state (sub_8244E608(gp))
-    ctx.r3.u64 = game_player;
-    __imp__sub_8244E608(ctx, base);
-    // Step 3: Restore full HP (sub_8244E268(gp, +9999.0))
-    ctx.r3.u64 = game_player;
-    ctx.f1.f64 = 9999.0;
-    __imp__sub_8244E268(ctx, base);
-    ctx = saved_ctx;
+// Skeleton self-revive, on the game thread: back to human, full HP, and the party is told.
+void SelfRevive(PPCContext& ctx, uint8_t* base, uint32_t game_player, uint8_t revive_reason, uint8_t revive_val) {
+  auto* mem = REX_KERNEL_MEMORY();
+  const PPCContext saved_ctx = ctx;
+  // Step 1: Restore human OPD, base stats, equipment, clear skeleton flag (sub_8244ECE0(gp, 0))
+  ctx.r3.u64 = game_player;
+  ctx.r4.u64 = 0u;
+  __imp__sub_8244ECE0(ctx, base);
+  // Step 2: Native revive effect & clear dead state (sub_8244E608(gp))
+  ctx.r3.u64 = game_player;
+  __imp__sub_8244E608(ctx, base);
+  // Step 3: Restore full HP (sub_8244E268(gp, +9999.0))
+  ctx.r3.u64 = game_player;
+  ctx.f1.f64 = 9999.0;
+  __imp__sub_8244E268(ctx, base);
+  ctx = saved_ctx;
 
-    // Trigger native Water-of-Life revive sync packet fields on game_player so peers see us human!
-    if (auto* pid_p = mem->TranslateVirtual<const uint8_t*>(game_player + 4u)) {
-      const uint32_t pid = rex::memory::load_and_swap<uint32_t>(pid_p);
-      if (auto* p2728 = mem->TranslateVirtual<uint8_t*>(game_player + 2728u)) {
-        rex::memory::store_and_swap<uint32_t>(p2728, 4u);
-      }
-      if (auto* p2736 = mem->TranslateVirtual<uint8_t*>(game_player + 2736u)) {
-        rex::memory::store_and_swap<uint32_t>(p2736, 0u);
-      }
-      if (auto* p2740 = mem->TranslateVirtual<uint8_t*>(game_player + 2740u)) {
-        rex::memory::store_and_swap<uint32_t>(p2740, 2343u);  // Water of Life global ID
-      }
-      if (auto* p2744 = mem->TranslateVirtual<uint8_t*>(game_player + 2744u)) {
-        rex::memory::store_and_swap<uint32_t>(p2744, pid);
-      }
+  // Trigger native Water-of-Life revive sync packet fields on game_player so peers see us human!
+  if (auto* pid_p = mem->TranslateVirtual<const uint8_t*>(game_player + 4u)) {
+    const uint32_t pid = rex::memory::load_and_swap<uint32_t>(pid_p);
+    if (auto* p2728 = mem->TranslateVirtual<uint8_t*>(game_player + 2728u)) {
+      rex::memory::store_and_swap<uint32_t>(p2728, 4u);
     }
-
-    {
-      std::lock_guard lock(E().mutex);
-      E().in_skeleton = false;
-      E().was_skeleton_prev = false;
-      E().skeleton_kills = 0;
-      E().skeleton_elapsed_sec = 0.0f;
+    if (auto* p2736 = mem->TranslateVirtual<uint8_t*>(game_player + 2736u)) {
+      rex::memory::store_and_swap<uint32_t>(p2736, 0u);
     }
-
-    const std::string why =
-        (revive_reason == 3) ? std::string(" (the boss is down)")
-        : (revive_reason == 1)
-            ? (" (" + std::to_string(revive_val) + " Skeleton kills!)")
-            : (" (" + std::to_string(revive_val) + "s Auto-Revive!)");
-    harmony::notice::Post(revive_reason == 3 ? std::string("Boss down - you were revived!")
-                                             : "Skeleton Curse Broken - Self-Revived!" + why,
-                          4.5);
-    REXLOG_INFO("[extras] Local player self-revived from Skeleton{}", why);
-
-    // Notify co-op party over sideband channel
-    if (harmony::netplay::online::Connected()) {
-      SkeletonReviveToastPacket pkt{};
-      Stamp(pkt, kPktSkeletonReviveToast);
-      pkt.reason = revive_reason;
-      pkt.value = revive_val;
-      const std::string tag = harmony::netplay::Gamertag();
-      CopyName(pkt.player_name, tag);
-      BroadcastNetBytes(&pkt, sizeof(pkt));
+    if (auto* p2740 = mem->TranslateVirtual<uint8_t*>(game_player + 2740u)) {
+      rex::memory::store_and_swap<uint32_t>(p2740, 2343u);  // Water of Life global ID
+    }
+    if (auto* p2744 = mem->TranslateVirtual<uint8_t*>(game_player + 2744u)) {
+      rex::memory::store_and_swap<uint32_t>(p2744, pid);
     }
   }
 
+  {
+    std::lock_guard lock(E().mutex);
+    E().in_skeleton = false;
+    E().was_skeleton_prev = false;
+    E().skeleton_kills = 0;
+    E().skeleton_elapsed_sec = 0.0f;
+  }
+
+  const std::string why =
+      (revive_reason == 3) ? std::string(" (the boss is down)")
+      : (revive_reason == 1)
+          ? (" (" + std::to_string(revive_val) + " Skeleton kills!)")
+          : (" (" + std::to_string(revive_val) + "s Auto-Revive!)");
+  harmony::notice::Post(revive_reason == 3 ? std::string("Boss down - you were revived!")
+                                           : "Skeleton Curse Broken - Self-Revived!" + why,
+                        4.5);
+  REXLOG_INFO("[extras] Local player self-revived from Skeleton{}", why);
+
+  // Notify co-op party over sideband channel
+  if (harmony::netplay::online::Connected()) {
+    SkeletonReviveToastPacket pkt{};
+    Stamp(pkt, kPktSkeletonReviveToast);
+    pkt.reason = revive_reason;
+    pkt.value = revive_val;
+    const std::string tag = harmony::netplay::Gamertag();
+    CopyName(pkt.player_name, tag);
+    BroadcastNetBytes(&pkt, sizeof(pkt));
+  }
+}
+
+// The warp itself, the settle that lifts a character out of the floor, and the check 700 ms later.
+void RunWarpSteps(const LocalTickPlan& plan, uint32_t game_player, uint32_t player_dll) {
+  auto* mem = REX_KERNEL_MEMORY();
   uint32_t phys_obj = 0;
   if (auto* phys_ptr_p = mem->TranslateVirtual<const uint8_t*>(player_dll + 88u)) {
     phys_obj = rex::memory::load_and_swap<uint32_t>(phys_ptr_p);
@@ -3836,20 +3510,20 @@ void OnLocalPlayerTick(PPCContext& ctx, uint8_t* base, uint32_t game_player, uin
   };
 
   // Execute Boss Practice Warp cleanly on game thread!
-  if (do_warp) {
-    place_player(warp_x, warp_y);
+  if (plan.do_warp) {
+    place_player(plan.warp_x, plan.warp_y);
     {
       std::lock_guard lock(E().mutex);
-      E().settle_active = warp_settle && phys_obj != 0;
-      E().settle_x = warp_x;
-      E().settle_y = warp_y;
+      E().settle_active = plan.warp_settle && phys_obj != 0;
+      E().settle_x = plan.warp_x;
+      E().settle_y = plan.warp_y;
       E().settle_lift = 0.0f;
       E().settle_quiet_frames = 0;
       E().settle_frames = 0;
-      E().settle_label = warp_lbl;
+      E().settle_label = plan.warp_lbl;
     }
-    REXLOG_INFO("[extras] Warped player to {} ({:.0f}, {:.0f})", warp_lbl, warp_x, warp_y);
-    harmony::notice::Post("Warped to " + warp_lbl + "!", 3.0);
+    REXLOG_INFO("[extras] Warped player to {} ({:.0f}, {:.0f})", plan.warp_lbl, plan.warp_x, plan.warp_y);
+    harmony::notice::Post("Warped to " + plan.warp_lbl + "!", 3.0);
   } else if (phys_obj) {
     // Settle (see settle_active): a sideways shove right after the warp means the character's
     // feet are inside the floor; put them back a little higher until the spot is clear.
@@ -3896,7 +3570,7 @@ void OnLocalPlayerTick(PPCContext& ctx, uint8_t* base, uint32_t game_player, uin
     }
   }
 
-  if (check_warp) {
+  if (plan.check_warp) {
     float now_x = 0.0f, now_y = 0.0f;
     bool have_pos = false;
     if (phys_obj) {
@@ -3909,25 +3583,88 @@ void OnLocalPlayerTick(PPCContext& ctx, uint8_t* base, uint32_t game_player, uin
       }
     }
     if (have_pos) {
-      const float dx = now_x - warp_x;
-      const float dy = now_y - warp_y;
+      const float dx = now_x - plan.warp_x;
+      const float dy = now_y - plan.warp_y;
       // Falling a little onto the floor is fine; being somewhere else is not.
       const bool off_target = std::fabs(dx) > 96.0f || dy < -96.0f || dy > 320.0f;
       REXLOG_INFO("[extras] Warp check {}: player at ({:.0f}, {:.0f}), target ({:.0f}, {:.0f}){}",
-                  warp_lbl, now_x, now_y, warp_x, warp_y,
-                  off_target ? (check_tries < 2 ? " - moved away, warping again" : " - moved away, giving up")
+                  plan.warp_lbl, now_x, now_y, plan.warp_x, plan.warp_y,
+                  off_target ? (plan.check_tries < 2 ? " - moved away, warping again" : " - moved away, giving up")
                              : " - OK");
-      if (off_target && check_tries < 2) {
+      if (off_target && plan.check_tries < 2) {
         std::lock_guard lock(E().mutex);
-        E().warp_check_tries = check_tries + 1;
+        E().warp_check_tries = plan.check_tries + 1;
         E().pending_warp = true;
         E().pending_warp_is_retry = true;
-        E().pending_warp_x = warp_x;
-        E().pending_warp_y = warp_y;
-        E().pending_warp_label = warp_lbl;
+        E().pending_warp_x = plan.warp_x;
+        E().pending_warp_y = plan.warp_y;
+        E().pending_warp_label = plan.warp_lbl;
       }
     }
   }
+}
+
+}  // namespace
+
+void OnLocalPlayerTick(PPCContext& ctx, uint8_t* base, uint32_t game_player, uint32_t player_dll,
+                       float dt) {
+  auto* mem = REX_KERNEL_MEMORY();
+  if (!mem || !game_player || !player_dll) return;
+  if (!std::isfinite(dt) || dt < 0.0f || dt > 0.5f) dt = 1.0f / 60.0f;
+  harmony::damage_meter::SetLocalPlayer(game_player);
+  harmony::damage_meter::Tick();
+  float pos_x = 0.0f, pos_y = 0.0f;
+  if (ReadLocalPos(game_player, &pos_x, &pos_y)) harmony::boss_hud::OnLocalPlayerPos(pos_x, pos_y);
+  if (harmony::testbot::Active()) {
+    g_test_local_player.store(game_player, std::memory_order_relaxed);
+    if (ReadLocalPos(game_player, &pos_x, &pos_y)) {
+      g_test_pos_x.store(pos_x, std::memory_order_relaxed);
+      g_test_pos_y.store(pos_y, std::memory_order_relaxed);
+      harmony::balance_probe::OnPlayerStep(ctx, base, game_player, pos_x, pos_y, dt);
+      g_test_pos_at.store(std::chrono::duration_cast<std::chrono::milliseconds>(
+                              Clock::now().time_since_epoch()).count(),
+                          std::memory_order_relaxed);
+    }
+  }
+
+  // 1. Detect Skeleton state cleanly via OPD pointer comparison (opd_cur == opd_skl).
+  const auto* opd_cur_p = mem->TranslateVirtual<const uint8_t*>(game_player + 44u);
+  const auto* opd_skl_p = mem->TranslateVirtual<const uint8_t*>(game_player + 52u);
+  const uint32_t opd_cur = opd_cur_p ? rex::memory::load_and_swap<uint32_t>(opd_cur_p) : 0u;
+  const uint32_t opd_skl = opd_skl_p ? rex::memory::load_and_swap<uint32_t>(opd_skl_p) : 0u;
+  const bool in_skl = (opd_cur != 0u && opd_skl != 0u && opd_cur == opd_skl);
+  harmony::cards::OnLocalPlayerTick(ctx, base, game_player, dt, in_skl);
+  harmony::card_aura::OnLocalPlayerTick(game_player);
+  if (ReadLocalPos(game_player, &pos_x, &pos_y)) {  // read again: the card step above may have moved things
+    harmony::map_ping::SetLocalState(pos_x, pos_y, in_skl);
+    harmony::teammates::SetLocalState(pos_x, pos_y, in_skl);
+  }
+
+  // 2. Skeleton Self-Revive state machine & Boss Rush death counter
+  SkeletonRules rules;
+  rules.mode = harmony::mod_tiers::EffectiveSkeletonReviveMode();
+  rules.kills = harmony::mod_tiers::EffectiveSkeletonReviveKills();
+  rules.secs = harmony::mod_tiers::EffectiveSkeletonReviveSeconds();
+
+  LocalTickPlan plan;
+  // Keep the Ch2 lever lookup registered so its state is known before anyone warps.
+  const int lever_state = (harmony::stage_flow::IsInStage() &&
+                           harmony::stage_flow::CurrentStageChapter() == 2)
+                              ? Ch2LeverState()
+                              : -1;
+  {
+    std::lock_guard lock(E().mutex);
+    const auto now = Clock::now();
+    TrackSkeletonLocked(plan, in_skl, dt, rules, now);
+    PlanAutoWarpLocked(plan, lever_state, now);
+    WatchCh2LeverLocked(plan, lever_state, now);
+    TakePendingWarpLocked(plan, now);
+  }
+  RunLeverSteps(plan);
+  BroadcastAutoWarp(plan);
+  ApplyTestHitAndStatus(ctx, base, game_player);
+  if (plan.trigger_revive) SelfRevive(ctx, base, game_player, plan.revive_reason, plan.revive_val);
+  RunWarpSteps(plan, game_player, player_dll);
 }
 
 // ---- Sell Extras (game thread only: calls guest functions) ----------------------
