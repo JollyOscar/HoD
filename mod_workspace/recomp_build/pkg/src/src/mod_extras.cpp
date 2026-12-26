@@ -999,6 +999,36 @@ ExtrasState& E() {
   return s;
 }
 
+// Milliseconds from t to now, as the rush timers keep them.
+uint32_t MsSince(Clock::time_point t, Clock::time_point now) {
+  return static_cast<uint32_t>(std::chrono::duration_cast<std::chrono::milliseconds>(now - t).count());
+}
+
+// The personal best on a tier for a route: Ch 1..11, 1..6 or 7..11; nullptr for any other route.
+template <typename Rush>  // BossRushState or const BossRushState
+auto* PbFor(Rush& r, int start_ch, int end_ch, int tier) {
+  tier = std::clamp(tier, 0, 3);
+  decltype(&r.pb_full_ms[0]) pb = nullptr;
+  if (start_ch == 1 && end_ch == 11) pb = &r.pb_full_ms[tier];
+  if (start_ch == 1 && end_ch == 6) pb = &r.pb_base_ms[tier];
+  if (start_ch == 7 && end_ch == 11) pb = &r.pb_dlc_ms[tier];
+  return pb;
+}
+
+// The scoreboard summary of our own Endless run as it stands (total_ms = the frozen total).
+harmony::endless::RunSummary MakeRunSummary(const BossRushState& r, const std::string& reason) {
+  harmony::endless::RunSummary sum;
+  sum.wave = std::max(1, r.wave);
+  sum.waves_cleared = sum.wave - 1;
+  sum.loop = harmony::endless::core::LoopOf(sum.wave, r.start_ch, r.end_ch);
+  sum.tier_mode = std::clamp(r.tier_mode, 0, 3);
+  sum.start_tier = std::clamp(r.endless_start_tier, 0, 3);
+  sum.total_ms = r.frozen_total_ms;
+  sum.last_chapter = r.current_ch;
+  sum.reason = reason;
+  return sum;
+}
+
 void RecordLootLocked(ExtrasState& s, const std::string& player, const std::string& item_name,
                       int rarity, int new_count, int chapter, bool is_absorb, bool is_remote,
                       bool special);
@@ -2108,10 +2138,8 @@ void BroadcastBossRushStateLocked(const ExtrasState& s) {
   pkt.endless_start_tier = static_cast<uint8_t>(std::clamp(s.rush.endless_start_tier, 0, 3));
   const auto now = Clock::now();
   if (s.rush.active && !s.rush.finished) {
-    pkt.total_elapsed_ms = static_cast<uint32_t>(
-        std::chrono::duration_cast<std::chrono::milliseconds>(now - s.rush.run_start).count());
-    pkt.split_elapsed_ms = static_cast<uint32_t>(
-        std::chrono::duration_cast<std::chrono::milliseconds>(now - s.rush.split_start).count());
+    pkt.total_elapsed_ms = MsSince(s.rush.run_start, now);
+    pkt.split_elapsed_ms = MsSince(s.rush.split_start, now);
   } else {
     pkt.total_elapsed_ms = s.rush.frozen_total_ms;
     pkt.split_elapsed_ms = s.rush.frozen_split_ms;
@@ -2721,12 +2749,8 @@ class ExtrasHudDialog final : public rex::ui::ImGuiDialog {
       uint32_t total_ms = rush_snap.frozen_total_ms;
       uint32_t split_ms = rush_snap.frozen_split_ms;
       if (rush_snap.active && !rush_snap.finished && !rush_snap.is_remote_mirror) {
-        total_ms = static_cast<uint32_t>(
-            std::chrono::duration_cast<std::chrono::milliseconds>(now - rush_snap.run_start)
-                .count());
-        split_ms = static_cast<uint32_t>(
-            std::chrono::duration_cast<std::chrono::milliseconds>(now - rush_snap.split_start)
-                .count());
+        total_ms = MsSince(rush_snap.run_start, now);
+        split_ms = MsSince(rush_snap.split_start, now);
       }
       ImGui::SetNextWindowBgAlpha(0.80f);
       ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 6.0f);
@@ -2895,23 +2919,13 @@ std::string EndEndlessRunLocked(ExtrasState& e, const std::string& reason) {
   auto& r = e.rush;
   if (!r.endless || !r.active || r.is_remote_mirror) return {};
   const auto now = Clock::now();
-  r.frozen_total_ms = static_cast<uint32_t>(
-      std::chrono::duration_cast<std::chrono::milliseconds>(now - r.run_start).count());
-  r.frozen_split_ms = static_cast<uint32_t>(
-      std::chrono::duration_cast<std::chrono::milliseconds>(now - r.split_start).count());
+  r.frozen_total_ms = MsSince(r.run_start, now);
+  r.frozen_split_ms = MsSince(r.split_start, now);
   r.active = false;
   r.finished = true;
   r.pending_auto_warp = false;
   r.pending_auto_advance = false;
-  harmony::endless::RunSummary sum;
-  sum.wave = std::max(1, r.wave);
-  sum.waves_cleared = sum.wave - 1;
-  sum.loop = harmony::endless::core::LoopOf(sum.wave, r.start_ch, r.end_ch);
-  sum.tier_mode = std::clamp(r.tier_mode, 0, 3);
-  sum.start_tier = std::clamp(r.endless_start_tier, 0, 3);
-  sum.total_ms = r.frozen_total_ms;
-  sum.last_chapter = r.current_ch;
-  sum.reason = reason;
+  harmony::endless::RunSummary sum = MakeRunSummary(r, reason);
   // The Difficulty pick and the Expansion tier go back to what they were before the run (the loot
   // steps don't stick): a run started from Hard ends on Hard, a Legend player stays on Legend.
   r.tier_mode = sum.start_tier;
@@ -4362,16 +4376,7 @@ void OnMainLoopTick(PPCContext& ctx, uint8_t* base) {
       auto& r = E().rush;
       if (r.active) REXLOG_INFO("[extras] Left the host's {} run", r.endless ? "Endless" : "Boss Rush");
       if (r.active && r.endless) {
-        harmony::endless::RunSummary sum;
-        sum.wave = std::max(1, r.wave);
-        sum.waves_cleared = sum.wave - 1;
-        sum.loop = harmony::endless::core::LoopOf(sum.wave, r.start_ch, r.end_ch);
-        sum.tier_mode = std::clamp(r.tier_mode, 0, 3);
-        sum.start_tier = std::clamp(r.endless_start_tier, 0, 3);
-        sum.total_ms = r.frozen_total_ms;
-        sum.last_chapter = r.current_ch;
-        sum.reason = "you left the host's room";
-        harmony::endless::OnRunEnded(sum);
+        harmony::endless::OnRunEnded(MakeRunSummary(r, "you left the host's room"));
       }
       r.is_remote_mirror = r.active = r.finished = r.endless = false;
       r.wave = 0;
@@ -4554,9 +4559,7 @@ void OnStageLifecycleEvent(int event_type, int chapter, bool /*is_hard*/, int en
       // Boss cleared!
       if (E().rush.active && !E().rush.finished && !E().rush.is_remote_mirror &&
           chapter >= 1 && chapter <= 11) {
-        const uint32_t split_ms = static_cast<uint32_t>(
-            std::chrono::duration_cast<std::chrono::milliseconds>(now - E().rush.split_start)
-                .count());
+        const uint32_t split_ms = MsSince(E().rush.split_start, now);
         E().rush.splits_ms[chapter - 1] = split_ms;
         if (E().rush.endless) {
           // Endless: the route loops and the next boss is a wave stronger.
@@ -4582,32 +4585,18 @@ void OnStageLifecycleEvent(int event_type, int chapter, bool /*is_hard*/, int en
                       chapter, split_ms, E().rush.wave, E().rush.current_ch);
           BroadcastBossRushStateLocked(E());
         } else if (chapter >= E().rush.end_ch) {
-          const uint32_t total_ms = static_cast<uint32_t>(
-              std::chrono::duration_cast<std::chrono::milliseconds>(now - E().rush.run_start)
-                  .count());
+          const uint32_t total_ms = MsSince(E().rush.run_start, now);
           E().rush.finished = true;
           E().rush.active = false;
           E().rush.ended_at = now;
           E().rush.frozen_total_ms = total_ms;
           E().rush.frozen_split_ms = split_ms;
           // Record Personal Best!
-          const int tm = std::clamp(E().rush.tier_mode, 0, 3);
           bool is_pb = false;
-          if (E().rush.start_ch == 1 && E().rush.end_ch == 11) {
-            if (E().rush.pb_full_ms[tm] == 0 || total_ms < E().rush.pb_full_ms[tm]) {
-              E().rush.pb_full_ms[tm] = total_ms;
-              is_pb = true;
-            }
-          } else if (E().rush.start_ch == 1 && E().rush.end_ch == 6) {
-            if (E().rush.pb_base_ms[tm] == 0 || total_ms < E().rush.pb_base_ms[tm]) {
-              E().rush.pb_base_ms[tm] = total_ms;
-              is_pb = true;
-            }
-          } else if (E().rush.start_ch == 7 && E().rush.end_ch == 11) {
-            if (E().rush.pb_dlc_ms[tm] == 0 || total_ms < E().rush.pb_dlc_ms[tm]) {
-              E().rush.pb_dlc_ms[tm] = total_ms;
-              is_pb = true;
-            }
+          if (uint32_t* pb = PbFor(E().rush, E().rush.start_ch, E().rush.end_ch, E().rush.tier_mode);
+              pb && (*pb == 0 || total_ms < *pb)) {
+            *pb = total_ms;
+            is_pb = true;
           }
           if (is_pb) SaveExtrasConfigLocked(E());
           toast = "BOSS RUSH COMPLETE! Total: " + FormatTimerMs(total_ms) +
@@ -6501,9 +6490,7 @@ void BossRushTab::Draw() {
         const uint32_t tot =
             r.is_remote_mirror
                 ? r.frozen_total_ms
-                : static_cast<uint32_t>(
-                      std::chrono::duration_cast<std::chrono::milliseconds>(now - r.run_start)
-                          .count());
+                : MsSince(r.run_start, now);
         ImGui::TextColored(ImVec4(1.0f, 0.84f, 0.32f, 1.0f),
                            "GAUNTLET ACTIVE: Ch. %d -> Ch. %d (%s) | Current: %s", r.start_ch,
                            r.end_ch, kTierModeNames[std::clamp(r.tier_mode, 0, 3)],
@@ -6524,21 +6511,14 @@ void BossRushTab::Draw() {
             stop_rush = true;
           }
           ImGui::SameLine();
-          if (ImGui::Button("Skip / Force Next Boss")) {
-            if (r.endless) {
-              // Skipping doesn't count as a wave: same strength, next chapter of the loop.
-              r.current_ch = harmony::endless::core::NextChapter(r.current_ch, r.start_ch, r.end_ch);
-              start_ch_req = r.current_ch;
-              start_hard_req = (r.tier_mode > 0);
-              start_tier_mode = r.tier_mode;
-              start_rush = true;
-            } else if (r.current_ch < r.end_ch) {
-              r.current_ch++;
-              start_ch_req = r.current_ch;
-              start_hard_req = (r.tier_mode > 0);
-              start_tier_mode = r.tier_mode;
-              start_rush = true;
-            }
+          if (ImGui::Button("Skip / Force Next Boss") && (r.endless || r.current_ch < r.end_ch)) {
+            // Endless: skipping doesn't count as a wave: same strength, next chapter of the loop.
+            r.current_ch = r.endless ? harmony::endless::core::NextChapter(r.current_ch, r.start_ch, r.end_ch)
+                                     : r.current_ch + 1;
+            start_ch_req = r.current_ch;
+            start_hard_req = (r.tier_mode > 0);
+            start_tier_mode = r.tier_mode;
+            start_rush = true;
           }
         }
       } else {
@@ -7015,9 +6995,7 @@ RushBest BestRun(int start_ch, int end_ch, int tier) {
   const auto& r = E().rush;
   RushBest best;
   best.endless_bosses = r.endless_best[tier];
-  if (start_ch == 1 && end_ch == 11) best.boss_rush_ms = r.pb_full_ms[tier];
-  if (start_ch == 1 && end_ch == 6) best.boss_rush_ms = r.pb_base_ms[tier];
-  if (start_ch == 7 && end_ch == 11) best.boss_rush_ms = r.pb_dlc_ms[tier];
+  if (const uint32_t* pb = PbFor(r, start_ch, end_ch, tier)) best.boss_rush_ms = *pb;
   return best;
 }
 
