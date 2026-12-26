@@ -179,7 +179,7 @@ class HarmonyrecompApp : public rex::ReXApp {
     harmony::rando::LogStatus();
     // Other players must run the same game + expansion mod version; DLC differences
     // are only pointed out (see netplay/lobby.cpp).
-    harmony::netplay::SetBuildInfo(title_update_ ? "2.04-ExMod3.2.13" : "1.04-ExMod3.2.13",
+    harmony::netplay::SetBuildInfo(title_update_ ? "2.04-ExMod3.2.14" : "1.04-ExMod3.2.14",
                                    harmony::BuiltDlcPackages());
     harmony::netplay::Startup();
     harmony::jukebox::StartNetSync();
