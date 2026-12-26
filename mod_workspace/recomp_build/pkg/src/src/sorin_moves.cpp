@@ -436,6 +436,10 @@ bool StepPose(uint32_t player, uint32_t dll, float dt) {
     slot->cut_in = (p->id == 117 || p->id == 134) && swings && slot->swing_age <= kTune.dash_time + dt;
   }
   slot->cut_in |= starts;
+  if (p->id == rise::kAnim && StanceOf(game_anim) == Stance::kAir) {  // he leaves the ground in it: the landing ends it, and a second jump
+    slot->from = Stance::kAir;
+    if (p->t >= rise::kEndTick && (game_anim == 10 || game_anim == 38 || game_anim == 74 || game_anim == 75)) p->Stop();
+  }
   // The game's kicks hit with their own animation. A friend's draw may arrive while he still dives here.
   const bool kicks = (state == kStateDive && (old_state != state || IsLocal(player))) ||
                      (state == kStateSlide && old_state != state && p->id != 116);

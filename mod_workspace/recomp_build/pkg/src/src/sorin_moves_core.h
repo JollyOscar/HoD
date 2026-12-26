@@ -639,7 +639,7 @@ inline constexpr Anim kAnims[] = {
     {131, 24, true, 0},      {132, 40, false, 0},     {133, 34, false, 0, 16}, {134, 31, false, 0, 15},
     {124, 182, true, 0},     {kDiveBounce, 33, false, 0},
     {kPerfectAir, 13, false, 0, 8}, {kPerfectCrouch, 14, false, 0, 8},
-    {139, 28, false, 0, 25},  // the rising cut (sorin_rise_core.h)
+    {139, 66, false, 0, 19},  // the rising cut (sorin_rise_core.h): the turn on the way down ends with the landing
 };
 // What he is doing, from the game's own animation (it runs on underneath his poses): the ground flag
 // and the logical animation lag behind while a swing or a jump is on.

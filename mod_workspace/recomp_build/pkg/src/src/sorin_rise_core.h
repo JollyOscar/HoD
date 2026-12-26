@@ -1,4 +1,5 @@
-// Sorin's rising cut (Up + B on the ground): from a low draw he leaps with an upward cut. Rules and numbers only,
+// Sorin's rising cut (Up + B on the ground): sword held low, he leaps and swings it up like an uppercut, and
+// spins once around on the way down. Rules and numbers only,
 // no engine: offline test tools/tests/sorin_rise_core_test.cpp. Moving him and hitting: sorin_moves.cpp (StartRise /
 // StepRise). Drawing: sorin_rise_fx.h. Pictures and damage boxes: animation 139, tools/sorin_art/takes.json.
 //
@@ -43,10 +44,14 @@ inline constexpr float HeightAt(float t) {
 }
 inline constexpr float kTop = HeightAt(1.0f) + kTune.blade;  // the highest point of the slash
 
+// How high the point of his sword is over his feet in each tick of the animation (its pictures: takes.json).
+inline constexpr float kTip[kEndTick + 1] = {0, 0, 0, 0, 3, 8, 16, 26, 47, 50, 53, 57, 60, 65, 68, 72, 76, 82, 82, 82};
+
 // How much of the slash is there yet (0..1 from the ground up): it ends at the point of his sword.
 inline constexpr float DrawnTo(float t) {
-  const float out = std::clamp((t - (kLaunchTick - 1) * kTick) / (3.0f * kTick), 0.0f, 1.0f);
-  return std::clamp((HeightAt(t) + kTune.blade * out) / kTop, 0.0f, 1.0f);
+  const float at = std::clamp(t / kTick, 0.0f, static_cast<float>(kEndTick));
+  const int i = std::min(static_cast<int>(at), kEndTick - 1);
+  return std::clamp((HeightAt(t) + kTip[i] + (kTip[i + 1] - kTip[i]) * (at - static_cast<float>(i))) / kTop, 0.0f, 1.0f);
 }
 
 struct Rise {
