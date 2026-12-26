@@ -2529,8 +2529,23 @@ class ExtrasHudDialog final : public rex::ui::ImGuiDialog {
  protected:
   void OnDraw(ImGuiIO& io) override {
     const auto now = Clock::now();
+    HudSnapshot snap = TakeSnapshot(now);
+    DrawLootFeed(io, snap, now);
+    DrawLobbyLoot(io, snap);
+    DrawSellPanel(io, snap);
+    DrawSkeletonRevive(io, snap);
+    DrawRushTimer(snap, now);
+    DrawModuleOverlays(io);
+  }
 
-    // Snapshot state cleanly under lock
+ private:
+  static constexpr ImGuiWindowFlags kHudFlags =
+      ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_AlwaysAutoResize |
+      ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoFocusOnAppearing |
+      ImGuiWindowFlags_NoNav | ImGuiWindowFlags_NoInputs;
+
+  // What the HUD shows this frame, copied under the lock.
+  struct HudSnapshot {
     std::vector<LootToast> toasts;
     std::string feed_player;
     bool show_lobby_loot = false;
@@ -2549,60 +2564,63 @@ class ExtrasHudDialog final : public rex::ui::ImGuiDialog {
     int shop_keep = kSellKeepMin;
     std::string shop_status;
     std::vector<std::string> shop_names;
+  };
+
+  static HudSnapshot TakeSnapshot(Clock::time_point now) {
+    HudSnapshot snap;
     {
       std::lock_guard lock(E().mutex);
-      show_shop = E().shop_panel && SellMenuOpenLocked();
-      if (show_shop) {
-        shop_plan = E().sell_plan;
-        shop_plan_valid = E().sell_plan_valid;
-        shop_capped = E().sell_plan_capped;
+      snap.show_shop = E().shop_panel && SellMenuOpenLocked();
+      if (snap.show_shop) {
+        snap.shop_plan = E().sell_plan;
+        snap.shop_plan_valid = E().sell_plan_valid;
+        snap.shop_capped = E().sell_plan_capped;
         if (E().sell_armed && now - E().sell_armed_at > std::chrono::seconds(5)) E().sell_armed = false;
-        shop_armed = E().sell_armed;
-        shop_keep = E().sell_keep;
-        if (now - E().sell_status_at < std::chrono::seconds(6)) shop_status = E().sell_status;
-        for (size_t i = 0; i < shop_plan.size() && i < 8; ++i) {
-          shop_names.push_back(LookupItemNameByGidLocked(E(), shop_plan[i].gid));
+        snap.shop_armed = E().sell_armed;
+        snap.shop_keep = E().sell_keep;
+        if (now - E().sell_status_at < std::chrono::seconds(6)) snap.shop_status = E().sell_status;
+        for (size_t i = 0; i < snap.shop_plan.size() && i < 8; ++i) {
+          snap.shop_names.push_back(LookupItemNameByGidLocked(E(), snap.shop_plan[i].gid));
         }
       }
-      // Prune expired loot toasts (> 8.5s)
+      // Prune expired loot snap.toasts (> 8.5s)
       while (!E().loot_toasts.empty() &&
              std::chrono::duration<double>(now - E().loot_toasts.front().created).count() > 8.5) {
         E().loot_toasts.pop_front();
       }
-      feed_player = E().loot_feed_player;
+      snap.feed_player = E().loot_feed_player;
       if (E().loot_feed_enabled) {
         for (const auto& t : E().loot_toasts) {
-          if (feed_player.empty() || t.player == feed_player) toasts.push_back(t);
+          if (snap.feed_player.empty() || t.player == snap.feed_player) snap.toasts.push_back(t);
         }
-        if (toasts.size() > 8) toasts.erase(toasts.begin(), toasts.end() - 8);
+        if (snap.toasts.size() > 8) snap.toasts.erase(snap.toasts.begin(), snap.toasts.end() - 8);
       }
-      show_lobby_loot = E().loot_lobby_panel && !E().loot_history.empty() &&
+      snap.show_lobby_loot = E().loot_lobby_panel && !E().loot_history.empty() &&
                         harmony::stage_flow::IsInLobby();
-      if (show_lobby_loot) {
+      if (snap.show_lobby_loot) {
         const int min_r = E().loot_feed_min_rarity;
         for (auto it = E().loot_history.rbegin(); it != E().loot_history.rend(); ++it) {
-          if (!feed_player.empty() && it->player != feed_player) continue;
-          ++lobby_total;
+          if (!snap.feed_player.empty() && it->player != snap.feed_player) continue;
+          ++snap.lobby_total;
           if (it->rarity < min_r) continue;
-          if (lobby_rows.size() < 14) lobby_rows.push_back(*it);
+          if (snap.lobby_rows.size() < 14) snap.lobby_rows.push_back(*it);
         }
-        lobby_min_rarity = min_r;
+        snap.lobby_min_rarity = min_r;
       }
-      in_skl = E().in_skeleton;
-      skl_kills = E().skeleton_kills;
-      skl_sec = E().skeleton_elapsed_sec;
-      rush_snap = E().rush;
-      show_rush_timer = E().rush_timer_hud;
-      show_skl_revive = E().skeleton_revive_hud;
+      snap.in_skl = E().in_skeleton;
+      snap.skl_kills = E().skeleton_kills;
+      snap.skl_sec = E().skeleton_elapsed_sec;
+      snap.rush_snap = E().rush;
+      snap.show_rush_timer = E().rush_timer_hud;
+      snap.show_skl_revive = E().skeleton_revive_hud;
     }
+    return snap;
+  }
 
-    constexpr ImGuiWindowFlags kHudFlags =
-        ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_AlwaysAutoResize |
-        ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoFocusOnAppearing |
-        ImGuiWindowFlags_NoNav | ImGuiWindowFlags_NoInputs;
-
+  // The loot feed (top right).
+  void DrawLootFeed(ImGuiIO& io, const HudSnapshot& snap, Clock::time_point now) {
     // 1. Live Co-op Loot Feed HUD (top-right, below Tier Badge)
-    if (!toasts.empty()) {
+    if (!snap.toasts.empty()) {
       ImGui::SetNextWindowBgAlpha(0.76f);
       ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 5.0f);
       ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(10.0f, 7.0f));
@@ -2611,9 +2629,9 @@ class ExtrasHudDialog final : public rex::ui::ImGuiDialog {
         ImGui::TextColored(ImVec4(0.98f, 0.85f, 0.35f, 1.0f), "LOOT FEED");
         ImGui::SameLine(0.0f, 8.0f);
         ImGui::TextColored(ImVec4(0.75f, 0.75f, 0.78f, 1.0f), "%s  [F1]",
-                           feed_player.empty() ? "All players" : feed_player.c_str());
+                           snap.feed_player.empty() ? "All players" : snap.feed_player.c_str());
         ImGui::Separator();
-        for (const auto& t : toasts) {
+        for (const auto& t : snap.toasts) {
           const double age = std::chrono::duration<double>(now - t.created).count();
           const float alpha = (age > 6.5) ? static_cast<float>(std::clamp((8.5 - age) / 2.0, 0.0, 1.0)) : 1.0f;
           ImVec4 col = RarityColor(t.rarity);
@@ -2644,9 +2662,12 @@ class ExtrasHudDialog final : public rex::ui::ImGuiDialog {
       ImGui::End();
       ImGui::PopStyleVar(2);
     }
+  }
 
+  // The Party Loot panel in the lobby.
+  void DrawLobbyLoot(ImGuiIO& io, const HudSnapshot& snap) {
     // 1b. Party Loot panel in the lobby (what everyone pulled this session)
-    if (show_lobby_loot) {
+    if (snap.show_lobby_loot) {
       ImGui::SetNextWindowBgAlpha(0.80f);
       ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 5.0f);
       ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(10.0f, 7.0f));
@@ -2655,17 +2676,17 @@ class ExtrasHudDialog final : public rex::ui::ImGuiDialog {
         ImGui::TextColored(ImVec4(0.98f, 0.85f, 0.35f, 1.0f), "PARTY LOOT");
         ImGui::SameLine(0.0f, 8.0f);
         ImGui::TextColored(ImVec4(0.75f, 0.75f, 0.78f, 1.0f), "%s  [F1 switch]",
-                           feed_player.empty() ? "All players" : feed_player.c_str());
+                           snap.feed_player.empty() ? "All players" : snap.feed_player.c_str());
         ImGui::TextColored(ImVec4(0.6f, 0.6f, 0.65f, 1.0f), "%d pulls this session, showing %d*+",
-                           lobby_total, lobby_min_rarity);
+                           snap.lobby_total, snap.lobby_min_rarity);
         ImGui::Separator();
-        if (lobby_rows.empty()) {
+        if (snap.lobby_rows.empty()) {
           ImGui::TextColored(ImVec4(0.6f, 0.6f, 0.65f, 1.0f), "Nothing at this rarity yet.");
         }
-        for (const auto& e : lobby_rows) {
+        for (const auto& e : snap.lobby_rows) {
           const ImVec4 col = RarityColor(e.rarity);
           ImGui::TextColored(ImVec4(0.6f, 0.6f, 0.65f, 1.0f), "%s", e.clock.c_str());
-          if (feed_player.empty()) {
+          if (snap.feed_player.empty()) {
             ImGui::SameLine(0.0f, 6.0f);
             ImGui::TextColored(e.is_remote ? ImVec4(0.60f, 0.88f, 1.0f, 1.0f)
                                            : ImVec4(0.65f, 0.96f, 0.65f, 1.0f),
@@ -2687,12 +2708,15 @@ class ExtrasHudDialog final : public rex::ui::ImGuiDialog {
       ImGui::End();
       ImGui::PopStyleVar(2);
     }
+  }
 
+  // Sell Extras on the Make preparations screens.
+  void DrawSellPanel(ImGuiIO& io, const HudSnapshot& snap) {
     // 1c. Sell Extras panel on the Make preparations screens (Single Player prep, co-op lobby; left side)
-    if (show_shop) {
+    if (snap.show_shop) {
       uint64_t total_gold = 0;
       int total_items = 0;
-      for (const auto& l : shop_plan) {
+      for (const auto& l : snap.shop_plan) {
         total_gold += static_cast<uint64_t>(l.unit_gold) * static_cast<uint64_t>(l.sell);
         total_items += l.sell;
       }
@@ -2704,52 +2728,55 @@ class ExtrasHudDialog final : public rex::ui::ImGuiDialog {
                                     ImVec2(0.0f, 0.0f), kHudFlags)) {
         ImGui::TextColored(ImVec4(0.98f, 0.85f, 0.35f, 1.0f), "SELL EXTRAS");
         ImGui::SameLine(0.0f, 8.0f);
-        ImGui::TextColored(ImVec4(0.75f, 0.75f, 0.78f, 1.0f), "keeps %d of each + equipped", shop_keep);
+        ImGui::TextColored(ImVec4(0.75f, 0.75f, 0.78f, 1.0f), "keeps %d of each + equipped", snap.shop_keep);
         ImGui::TextColored(ImVec4(0.6f, 0.6f, 0.65f, 1.0f),
                            "Weapons and armor only. Never consumables, magic,\nsubweapons or martial arts.");
         ImGui::Separator();
-        if (!shop_plan_valid) {
+        if (!snap.shop_plan_valid) {
           ImGui::TextColored(ImVec4(0.6f, 0.6f, 0.65f, 1.0f), "Reading inventory...");
         } else if (total_items == 0) {
           ImGui::TextColored(ImVec4(0.6f, 0.6f, 0.65f, 1.0f),
-                             shop_capped ? "Gold is at the cap: nothing to sell."
+                             snap.shop_capped ? "Gold is at the cap: nothing to sell."
                                          : "Nothing to sell.");
         } else {
-          for (size_t i = 0; i < shop_names.size(); ++i) {
-            const auto& l = shop_plan[i];
-            ImGui::Text("%s", shop_names[i].c_str());
+          for (size_t i = 0; i < snap.shop_names.size(); ++i) {
+            const auto& l = snap.shop_plan[i];
+            ImGui::Text("%s", snap.shop_names[i].c_str());
             ImGui::SameLine(0.0f, 6.0f);
             ImGui::TextColored(ImVec4(0.75f, 0.75f, 0.78f, 1.0f), "x%d  %llu G", l.sell,
                                static_cast<unsigned long long>(l.unit_gold) * l.sell);
           }
-          if (shop_plan.size() > shop_names.size()) {
+          if (snap.shop_plan.size() > snap.shop_names.size()) {
             ImGui::TextColored(ImVec4(0.6f, 0.6f, 0.65f, 1.0f), "...and %zu more",
-                               shop_plan.size() - shop_names.size());
+                               snap.shop_plan.size() - snap.shop_names.size());
           }
           ImGui::Separator();
           ImGui::TextColored(ImVec4(0.55f, 0.95f, 0.65f, 1.0f), "%d item(s) for %llu G", total_items,
                              static_cast<unsigned long long>(total_gold));
-          if (shop_capped) {
+          if (snap.shop_capped) {
             ImGui::TextColored(ImVec4(1.0f, 0.78f, 0.35f, 1.0f), "Stops at the 99,999,999 G cap.");
           }
-          if (shop_armed) {
+          if (snap.shop_armed) {
             ImGui::TextColored(ImVec4(1.0f, 0.55f, 0.45f, 1.0f), "Press %s again to sell", key.c_str());
           } else {
             ImGui::TextColored(ImVec4(0.98f, 0.85f, 0.35f, 1.0f), "Press %s to sell", key.c_str());
           }
         }
-        if (!shop_status.empty()) {
+        if (!snap.shop_status.empty()) {
           ImGui::Separator();
-          ImGui::TextColored(ImVec4(0.55f, 0.95f, 0.65f, 1.0f), "%s", shop_status.c_str());
+          ImGui::TextColored(ImVec4(0.55f, 0.95f, 0.65f, 1.0f), "%s", snap.shop_status.c_str());
         }
       }
       ImGui::End();
       ImGui::PopStyleVar(2);
     }
+  }
 
+  // Self-revive progress while the local player is a skeleton.
+  void DrawSkeletonRevive(ImGuiIO& io, const HudSnapshot& snap) {
     // 2. Skeleton Self-Revive Progress HUD (bottom-center while local player is a Skeleton)
     const int skl_mode = harmony::mod_tiers::EffectiveSkeletonReviveMode();
-    if (show_skl_revive && in_skl && skl_mode > 0 && harmony::stage_flow::IsInStage()) {
+    if (snap.show_skl_revive && snap.in_skl && skl_mode > 0 && harmony::stage_flow::IsInStage()) {
       const int target_kills = harmony::mod_tiers::EffectiveSkeletonReviveKills();
       const int target_secs = harmony::mod_tiers::EffectiveSkeletonReviveSeconds();
       // Above the boss HP bar when it is showing.
@@ -2765,18 +2792,18 @@ class ExtrasHudDialog final : public rex::ui::ImGuiDialog {
         float frac = 0.0f;
         char status[128] = {};
         if (skl_mode == 1) {
-          frac = std::clamp(static_cast<float>(skl_kills) / std::max(1, target_kills), 0.0f, 1.0f);
-          std::snprintf(status, sizeof(status), "Kill Enemies: %d / %d", skl_kills, target_kills);
+          frac = std::clamp(static_cast<float>(snap.skl_kills) / std::max(1, target_kills), 0.0f, 1.0f);
+          std::snprintf(status, sizeof(status), "Kill Enemies: %d / %d", snap.skl_kills, target_kills);
         } else if (skl_mode == 2) {
-          frac = std::clamp(skl_sec / std::max(1, target_secs), 0.0f, 1.0f);
-          const int left = std::max(0, target_secs - static_cast<int>(skl_sec));
+          frac = std::clamp(snap.skl_sec / std::max(1, target_secs), 0.0f, 1.0f);
+          const int left = std::max(0, target_secs - static_cast<int>(snap.skl_sec));
           std::snprintf(status, sizeof(status), "Auto-Revive in %ds", left);
         } else {
-          const float fk = static_cast<float>(skl_kills) / std::max(1, target_kills);
-          const float ft = skl_sec / std::max(1, target_secs);
+          const float fk = static_cast<float>(snap.skl_kills) / std::max(1, target_kills);
+          const float ft = snap.skl_sec / std::max(1, target_secs);
           frac = std::clamp(std::max(fk, ft), 0.0f, 1.0f);
-          const int left = std::max(0, target_secs - static_cast<int>(skl_sec));
-          std::snprintf(status, sizeof(status), "Kills: %d/%d  OR  Timer: %ds", skl_kills,
+          const int left = std::max(0, target_secs - static_cast<int>(snap.skl_sec));
+          std::snprintf(status, sizeof(status), "Kills: %d/%d  OR  Timer: %ds", snap.skl_kills,
                         target_kills, left);
         }
         ImGui::PushStyleColor(ImGuiCol_PlotHistogram, ImVec4(0.95f, 0.55f, 0.20f, 1.0f));
@@ -2788,64 +2815,70 @@ class ExtrasHudDialog final : public rex::ui::ImGuiDialog {
       ImGui::PopStyleVar(3);
       ImGui::PopStyleColor();
     }
+  }
 
+  // The Boss Rush / Endless timer (top left).
+  void DrawRushTimer(const HudSnapshot& snap, Clock::time_point now) {
     // 3. 11-Boss Rush Gauntlet Timer HUD (top-left, below FPS counter)
-    const bool endless_over_hidden = rush_snap.endless && rush_snap.finished && !rush_snap.active &&
-                                     now - rush_snap.endless_over_at >= kEndlessOverHudTime;
-    if (show_rush_timer && (rush_snap.active || rush_snap.finished) && !endless_over_hidden) {
-      uint32_t total_ms = rush_snap.frozen_total_ms;
-      uint32_t split_ms = rush_snap.frozen_split_ms;
-      if (rush_snap.active && !rush_snap.finished && !rush_snap.is_remote_mirror) {
-        total_ms = MsSince(rush_snap.run_start, now);
-        split_ms = MsSince(rush_snap.split_start, now);
+    const bool endless_over_hidden = snap.rush_snap.endless && snap.rush_snap.finished && !snap.rush_snap.active &&
+                                     now - snap.rush_snap.endless_over_at >= kEndlessOverHudTime;
+    if (snap.show_rush_timer && (snap.rush_snap.active || snap.rush_snap.finished) && !endless_over_hidden) {
+      uint32_t total_ms = snap.rush_snap.frozen_total_ms;
+      uint32_t split_ms = snap.rush_snap.frozen_split_ms;
+      if (snap.rush_snap.active && !snap.rush_snap.finished && !snap.rush_snap.is_remote_mirror) {
+        total_ms = MsSince(snap.rush_snap.run_start, now);
+        split_ms = MsSince(snap.rush_snap.split_start, now);
       }
       ImGui::SetNextWindowBgAlpha(0.80f);
       ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 6.0f);
       ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(10.0f, 8.0f));
       ImGui::PushStyleColor(
           ImGuiCol_Border,
-          rush_snap.finished ? ImVec4(0.35f, 0.95f, 0.45f, 0.90f)
+          snap.rush_snap.finished ? ImVec4(0.35f, 0.95f, 0.45f, 0.90f)
                              : ImVec4(0.95f, 0.78f, 0.28f, 0.85f));
       ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 1.5f);
       if (harmony::ui_layout::Begin("##hrmod_boss_rush",
                                     ImVec2(10.0f, 78.0f), ImVec2(0.0f, 0.0f), kHudFlags)) {
-        const int total_bosses = std::max(1, rush_snap.end_ch - rush_snap.start_ch + 1);
-        const int cur_idx = std::clamp(rush_snap.current_ch - rush_snap.start_ch + 1, 1, total_bosses);
-        if (rush_snap.endless) {
-          const int wave = std::max(1, rush_snap.wave);
-          if (rush_snap.finished) {
+        const int total_bosses = std::max(1, snap.rush_snap.end_ch - snap.rush_snap.start_ch + 1);
+        const int cur_idx = std::clamp(snap.rush_snap.current_ch - snap.rush_snap.start_ch + 1, 1, total_bosses);
+        if (snap.rush_snap.endless) {
+          const int wave = std::max(1, snap.rush_snap.wave);
+          if (snap.rush_snap.finished) {
             ImGui::TextColored(ImVec4(0.85f, 0.55f, 1.0f, 1.0f), "ENDLESS OVER: WAVE %d  [from %s]", wave,
-                               kTierModeNames[std::clamp(rush_snap.endless_start_tier, 0, 3)]);
+                               kTierModeNames[std::clamp(snap.rush_snap.endless_start_tier, 0, 3)]);
           } else {
             ImGui::TextColored(ImVec4(0.85f, 0.55f, 1.0f, 1.0f), "ENDLESS WAVE %d  (loop %d)  [%s]", wave,
-                               harmony::endless::core::LoopOf(wave, rush_snap.start_ch, rush_snap.end_ch),
-                               kTierModeNames[std::clamp(rush_snap.tier_mode, 0, 3)]);
-            ImGui::Text("%s", kChapterNames[std::clamp(rush_snap.current_ch, 1, 11)]);
+                               harmony::endless::core::LoopOf(wave, snap.rush_snap.start_ch, snap.rush_snap.end_ch),
+                               kTierModeNames[std::clamp(snap.rush_snap.tier_mode, 0, 3)]);
+            ImGui::Text("%s", kChapterNames[std::clamp(snap.rush_snap.current_ch, 1, 11)]);
           }
-          ImGui::TextDisabled("Loot: %s%s", kTierModeNames[std::clamp(rush_snap.tier_mode, 0, 3)],
-                              rush_snap.tier_mode >= 3 ? " (max)" : "");
-          const int start_tier = std::clamp(rush_snap.endless_start_tier, 0, 3);
+          ImGui::TextDisabled("Loot: %s%s", kTierModeNames[std::clamp(snap.rush_snap.tier_mode, 0, 3)],
+                              snap.rush_snap.tier_mode >= 3 ? " (max)" : "");
+          const int start_tier = std::clamp(snap.rush_snap.endless_start_tier, 0, 3);
           ImGui::TextDisabled("Enemies over %s: HP x%.2f  damage x%.2f  speed x%.2f   Best: %d",
                               kTierModeNames[start_tier], harmony::endless::core::HpMult(wave),
                               harmony::endless::core::AtkMult(wave), harmony::endless::core::SpeedMult(wave),
-                              rush_snap.endless_best[start_tier]);
-        } else if (rush_snap.finished) {
+                              snap.rush_snap.endless_best[start_tier]);
+        } else if (snap.rush_snap.finished) {
           ImGui::TextColored(ImVec4(0.45f, 1.0f, 0.55f, 1.0f), "BOSS RUSH COMPLETE! (%s)",
-                             kTierModeNames[std::clamp(rush_snap.tier_mode, 0, 3)]);
+                             kTierModeNames[std::clamp(snap.rush_snap.tier_mode, 0, 3)]);
         } else {
           ImGui::TextColored(ImVec4(1.0f, 0.85f, 0.35f, 1.0f), "BOSS RUSH %d/%d  [%s]", cur_idx,
-                             total_bosses, kTierModeNames[std::clamp(rush_snap.tier_mode, 0, 3)]);
-          ImGui::Text("%s", kChapterNames[std::clamp(rush_snap.current_ch, 1, 11)]);
+                             total_bosses, kTierModeNames[std::clamp(snap.rush_snap.tier_mode, 0, 3)]);
+          ImGui::Text("%s", kChapterNames[std::clamp(snap.rush_snap.current_ch, 1, 11)]);
         }
         ImGui::Separator();
         ImGui::Text("Total: %s   Split: %s   Deaths: %d", FormatTimerMs(total_ms).c_str(),
-                    FormatTimerMs(split_ms).c_str(), rush_snap.deaths);
+                    FormatTimerMs(split_ms).c_str(), snap.rush_snap.deaths);
       }
       ImGui::End();
       ImGui::PopStyleVar(3);
       ImGui::PopStyleColor();
     }
+  }
 
+  // The other modules' overlays, in their drawing order.
+  void DrawModuleOverlays(ImGuiIO& io) {
     // Boss HP bar (bottom centre, local only) and the MVP card after a boss goes down.
     harmony::boss_hud::Draw(io);
     harmony::damage_meter::Draw(io);
