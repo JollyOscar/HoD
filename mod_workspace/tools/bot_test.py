@@ -4216,7 +4216,7 @@ SWING_LOW = [{"do": "hold", "button": "Down"}, {"do": "wait", "ms": 400}, {"do":
              {"do": "wait", "ms": 900}, {"do": "release", "button": "Down"}]
 SORIN_MOVES = [
     ("tap", -70, [{"do": "press", "button": "X", "ms": 200}], None, None),
-    ("early", -50, [{"do": "hold", "button": "X"}, {"do": "sorin", "charge": 0.2}, {"do": "release", "button": "X"}], None, None),
+    ("early", -70, [{"do": "hold", "button": "X"}, {"do": "sorin", "charge": 0.2}, {"do": "release", "button": "X"}], None, None),
     ("perfect", -110, [{"do": "hold", "button": "X"}, {"do": "sorin", "charge": 0.56}, {"do": "release", "button": "X"}], "perfect", 1),
     ("late", -80, [{"do": "hold", "button": "X"}, {"do": "sorin", "charge": 1.0}, {"do": "release", "button": "X"}], "draws", 0),
     ("chain", -80, [{"do": "hold", "button": "X"}, {"do": "sorin", "charge": 0.8}, {"do": "release", "button": "X"},

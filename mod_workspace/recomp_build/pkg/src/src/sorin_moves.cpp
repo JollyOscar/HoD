@@ -1412,6 +1412,7 @@ void AfterPlayerStep(PPCContext& ctx, uint8_t* base, uint32_t player, uint32_t d
       const float width = big ? kTune.far_big_width : kTune.far_width, lead = big ? 0.0f : L.far_lead;
       float tx = cx + dir * kTune.far_default, ty = cy;
       const bool aimed = FindTarget(cx, cy, dir, false, &tx, &ty);
+      if ((tx - cx) * dir < kTune.far_open) tx = cx + dir * kTune.far_open;
       if (harmony::testbot::Active()) {
         REXLOG_INFO("[test] sorin far target {} at ({:.0f}, {:.0f}) from ({:.0f}, {:.0f}) dir {}", aimed, tx, ty,
                     cx, cy, dir);

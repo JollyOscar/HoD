@@ -164,7 +164,8 @@ int main() {
   CHECK(TargetScore(100, 0, 1) < TargetScore(200, 0, 1));
   CHECK(TargetScore(NAN, 0, 1) < 0);
   CHECK(TargetScore(5, 0, 1) >= 0 && TargetScore(5, 0, 1) < TargetScore(100, 0, 1));  // right in front of him
-  CHECK(TargetScore(-20, 0, 1) >= 0 && TargetScore(-60, 0, 1) < 0);
+  CHECK(TargetScore(-80, 0, 1) >= 0 && TargetScore(-100, 0, 1) < 0);  // he stands in a big one
+  CHECK(TargetScore(200, 0, 1) < TargetScore(-20, 0, 1));             // whoever is ahead comes first
   CHECK(TargetScore(700, 0, 1) < 0 && TargetScore(700, 0, 1, true) >= 0 && TargetScore(5, 0, 1, true) < 0);  // the blades fly on
 
   const Rect l = AheadRect(500, 100, -1, 170, 90), r = AheadRect(500, 100, 1, 170, 90);

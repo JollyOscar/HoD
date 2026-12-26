@@ -38,7 +38,8 @@ struct Tuning {
   float far_mp = 10.5f;
   float far_power = 1.0f;
   float far_range = 260.0f;     // furthest target
-  float far_near = -30.0f;      // nearest: the middle of a big enemy he stands in may already be behind him
+  float far_near = -90.0f;      // nearest: the middle of a big enemy he stands in may already be behind him
+  float far_open = 20.0f;       // but the cut never opens closer than this ahead of him
   float far_rise = 150.0f;      // furthest target above / below
   float far_default = 170.0f;   // no target: opens this far ahead
   float aim_rise = 24.0f;       // an enemy stands on its position: aim at its middle
@@ -620,7 +621,7 @@ inline float TargetScore(float dx, float dy, int dir, bool blades = false) {
   const float ahead = dx * static_cast<float>(dir);
   const float near = blades ? kTune.blade_near : kTune.far_near, range = blades ? kTune.blade_range : kTune.far_range;
   if (ahead < near || ahead > range || std::fabs(dy) > (blades ? kTune.blade_rise : kTune.far_rise)) return -1.0f;
-  return std::fabs(ahead) + std::fabs(dy) * 1.5f;
+  return (ahead < 0.0f ? range - ahead : ahead) + std::fabs(dy) * 1.5f;  // whoever is ahead of him comes first
 }
 
 inline void BladePos(float cx, float cy, float age, int i, float* x, float* y) {
