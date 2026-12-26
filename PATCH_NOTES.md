@@ -1,11 +1,17 @@
 # Patch Notes: Castlevania HoD Expansion Mod
 
-Latest: **v3.2.12**. Newest release first. Every note is the text published with that release on GitHub.
+Latest: **v3.2.13**. Newest release first. Every note is the text published with that release on GitHub.
 
 **Updating:** open `launch_modded.bat` as usual; it updates before the game starts. Everyone in a co-op room needs
 the same version: different versions can't join each other.
 
 New install: download [HoD_ModPack.zip](https://github.com/JollyOscar/HoD/releases/latest/download/HoD_ModPack.zip), extract it and run `install_mod.bat`.
+
+## v3.2.13 (2026-12-26)
+
+- **Fix:** The aura of a teammate who is off your screen no longer floats in the middle of the screen, with nobody in it.
+
+Sync hash `082115DAB5D4` · [Release page](https://github.com/JollyOscar/HoD/releases/tag/v3.2.13)
 
 ## v3.2.12 (2026-12-26)
 
