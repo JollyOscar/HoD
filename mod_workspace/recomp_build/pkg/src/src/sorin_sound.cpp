@@ -40,7 +40,7 @@ constexpr float kFriendAura = 0.6f;
 constexpr uint32_t kClubKey = 1u;     // one loop for all taunting Sorins
 constexpr int kPerfectLines[] = {5, 1, 5, 3};  // short grunts, mostly the low one
 constexpr auto kCrushNames = std::chrono::milliseconds(1500);  // the name comes as the crush begins
-constexpr float kHmphDelay = 0.62f;  // after the burst (he throws his arms out at 0.28 s), which would cover it
+constexpr float kHmphDelay = 0.28f;  // on the burst, as he throws his arms out; sorin_awaken.wav makes room for it
 
 // The players seen in the last moments. The game steps its players on several threads: g_mutex guards
 // them and whose music plays; every function below the namespace takes it.

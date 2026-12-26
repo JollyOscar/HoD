@@ -280,6 +280,9 @@ def awaken(m, up=0):  # everything is drawn in, breaks out, and catches fire
     for pan in (-0.7, 0.7):
         m.add(m.paint(1.9, lambda tt, f: flame(tt, f) * min(tt / 0.15, 1) * np.exp(-tt / 1.1)), 1.0, BURST + 0.05, pan)
     m.mix = soft(m.mix / 1.6, 1.2)
+    # room for his hmph, which lands on the impact (kHmphDelay in sorin_sound.cpp): the hit, then a dip, then the fire
+    t = np.arange(len(m.mix)) / SR - BURST
+    m.mix *= np.interp(t, [0.0, 0.03, 0.06, 0.27, 0.45], [1.0, 1.0, 0.22, 0.22, 1.0])[:, None]
 
 
 def flame(t, f):

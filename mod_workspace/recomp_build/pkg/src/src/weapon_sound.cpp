@@ -108,7 +108,7 @@ constexpr Entry kFiles[] = {
     {kSorinFar, "sorin_far.wav", 1.0f, Kind::kTouch},
     {kSorinBlades, "sorin_blades.wav", 0.8f, Kind::kTouch},
     {kSorinShot, "sorin_shot.wav", 0.7f, Kind::kTouch},
-    {kSorinAwaken, "sorin_awaken.wav", 1.7f, Kind::kTouch},
+    {kSorinAwaken, "sorin_awaken.wav", 1.3f, Kind::kTouch},
     {kSorinAwakenEnd, "sorin_awaken_end.wav", 0.9f, Kind::kTouch},
     {kSorinSigh, "sorin_sigh.wav", 0.5f, Kind::kTouch},
     {kSorinAura, "sorin_aura_loop.wav", 0.42f, Kind::kLoop},
@@ -119,7 +119,7 @@ constexpr auto kEntries = [] {
   std::array<Entry, kEntryCount> all{};
   for (size_t i = 0; i < kFileCount; ++i) all[i] = kFiles[i];
   for (int i = 0; i < harmony::sorin::kVoiceLines; ++i) {
-    const float loud = i == harmony::sorin::kLineAwaken ? 4.2f : harmony::sorin::ToneOf(i) != harmony::sorin::Tone::kCalm ? 1.5f : harmony::sorin::IsAttackLine(i) ? 0.75f : 0.95f;
+    const float loud = i == harmony::sorin::kLineAwaken ? 3.8f : harmony::sorin::ToneOf(i) != harmony::sorin::Tone::kCalm ? 1.5f : harmony::sorin::IsAttackLine(i) ? 0.75f : 0.95f;
     all[kFileCount + static_cast<size_t>(i)] = {kSorinVoice + static_cast<uint32_t>(i), nullptr, loud, Kind::kVoice, i};
   }
   return all;
