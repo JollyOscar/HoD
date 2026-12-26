@@ -26,6 +26,7 @@
 #include <rex/memory/utils.h>
 #include <rex/system/kernel_state.h>
 
+#include "achievements.h"
 #include "mod_extras.h"
 #include "netplay/online.h"
 #include "netplay/sessions.h"
@@ -195,6 +196,14 @@ struct Local {
     std::vector<Rect> boxes;  // of this frame
   } cut;
   std::unordered_map<uint32_t, float> sparked;  // enemy -> seconds until it may spark again
+  // For his achievements (achievements_core.h, SorinStage)
+  std::vector<Rect> perfect;  // boxes of this frame that belong to a perfect draw, any of its three cuts
+  bool landed = true;         // the last perfect draw has gone into an enemy (counted once a draw)
+  struct HitMark {
+    Clock::time_point at{};
+    bool perfect = false;
+  };
+  std::unordered_map<uint32_t, HitMark> last_hit;  // enemy -> his last hit on it
 };
 Local L;
 
@@ -718,6 +727,7 @@ void WatchSwing(uint32_t player, int dir, const Weapon& weapon) {
     f.other = player != L.player;
     harmony::sorin_sound::Slash(player, weapon.id, static_cast<uint32_t>(weapon.sword), f.x0, f.y0);
     AddFx(f, &Shared::n_swings);
+    if (player == L.player && IsLocal(player)) harmony::achievements::OnSorinSwing();
   }
   p->swinging = on;
 }
@@ -1089,6 +1099,8 @@ void AfterPlayerStep(PPCContext& ctx, uint8_t* base, uint32_t player, uint32_t d
       L.turn_sheathe = !L.turn_sheathe;
     }
     Count(perfect ? &Shared::n_perfect : &Shared::n_draw);
+    harmony::achievements::OnSorinDraw(perfect);
+    if (perfect) L.landed = false;
   }
 
   // Y: distant cut, Up + Y: blades
@@ -1294,6 +1306,7 @@ void AfterHitboxes(PPCContext& ctx, uint8_t* base, uint32_t player) {
   if (!player || player != L.player) return;
   L.live.clear();
   L.cut.boxes.clear();
+  L.perfect.clear();
   if (!IsSorin(player) || !IsLocal(player)) return;
   if (harmony::testbot::Active()) TraceBody(player);
   if (L.hits.empty() && !L.blades) {
@@ -1307,6 +1320,7 @@ void AfterHitboxes(PPCContext& ctx, uint8_t* base, uint32_t player) {
     AddBox(ctx, base, player, h, box, w.flags);
     L.live.push_back({box, h.strong});
     if (h.cut) {
+      L.perfect.push_back(box);
       // The end of one cut may share a frame with the start of the next: only ever go on to a newer one.
       const uint32_t on = (h.attack_id - L.cut.attack_id) & 0xFFFu;  // NewAttackId() wraps
       if ((on > 0u && on < 0x800u) || !L.cut.cut) L.cut = {h.attack_id, h.cut};
@@ -1383,6 +1397,20 @@ void OnLocalHit(uint32_t enemy, float damage) {
   }
   const float ex = F32(enemy + kEnemyPosOff), ey = F32(enemy + kEnemyPosOff + 4u);
   if (!std::isfinite(ex) || !std::isfinite(ey)) return;
+  // His achievements: was this a cut of a perfect draw (the same nearness as the cut sound below)?
+  const bool on_perfect = std::any_of(L.perfect.begin(), L.perfect.end(), [&](const Rect& b) {
+    return std::hypot(ex - std::clamp(ex, b.x0, b.x1), ey - std::clamp(ey, b.y0, b.y1)) < 150.0f;
+  });
+  const auto now = Clock::now();
+  if (L.last_hit.size() > 256) {
+    std::erase_if(L.last_hit, [&](const auto& kv) { return now - kv.second.at > std::chrono::seconds(10); });
+  }
+  L.last_hit[enemy] = {now, on_perfect};
+  if (on_perfect) harmony::achievements::OnSorinPerfectHit(enemy);
+  if (on_perfect && !L.landed) {
+    L.landed = true;
+    harmony::achievements::OnSorinPerfectLanded();
+  }
   // One sound for each cut of a perfect draw, however many enemies it goes through.
   int cut = 0;
   for (const Rect& b : L.cut.boxes) {
@@ -1409,6 +1437,12 @@ void OnLocalHit(uint32_t enemy, float damage) {
   f.sword = L.sword;
   AddFx(f, &Shared::n_sparks);
   Send(Fx::kHit, x, y, f.x1, static_cast<float>(cut), L.dir);  // y1: a friend hears the cut too
+}
+
+LastHit LastLocalHitOn(uint32_t enemy) {
+  const auto it = L.last_hit.find(enemy);
+  if (!g_local_sorin.load(std::memory_order_relaxed) || it == L.last_hit.end()) return {};
+  return {std::chrono::duration<float>(Clock::now() - it->second.at).count(), it->second.perfect};
 }
 
 uint32_t PoseAnim(uint32_t player, uint32_t anim) {
@@ -1457,6 +1491,7 @@ void AfterTakeDamage(uint32_t player, double damage, float hp_before, float hp_a
   L.since_hit = 0.0f;
   L.draw.Cancel();
   L.focus.OnHurt();
+  harmony::achievements::OnSorinHurt();
 }
 
 // The palette row he is drawn with (player +88, 0..7 = his outfit): rows 16..23 of c_sorin.col are

@@ -125,6 +125,7 @@ struct RushBest {
 RushBest BestRun(int start_ch, int end_ch, int tier);
 harmony::achievements::Rush RushNow();  // the run this player is in, their own or the host's
 std::vector<uint32_t> PlusItems();      // global ids of every +1 and +2 weapon and armour
+bool HasSorin();                        // this install has Sorin (the game's roster lists character 12)
 // The game is loading `first_ch` on `tier`, as the player picked in its menus: a run begins with it.
 void BeginRushFromMenu(bool endless, int first_ch, int start_ch, int end_ch, int tier);
 

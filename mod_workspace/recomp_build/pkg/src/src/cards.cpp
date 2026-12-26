@@ -734,6 +734,7 @@ REX_HOOK_RAW(sub_82247990) {
   cards::OnKill(ctx, base, enemy, id);
   const cards::Card* card = cards::Find(id);
   if (card && card->kind == cards::Kind::kBoss && cards::AmongSkeletons()) harmony::achievements::OnBossDownAmongSkeletons();
+  if (card && card->kind == cards::Kind::kBoss) harmony::achievements::OnBossDown(enemy);  // Sorin's One Draw
 }
 
 REX_HOOK_RAW(sub_82285218) {

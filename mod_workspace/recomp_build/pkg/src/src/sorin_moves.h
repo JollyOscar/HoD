@@ -58,6 +58,12 @@ void OnEnemyUpdate(uint32_t obj);
 
 // The local player's attack landed on this enemy (damage_meter's hit handlers): sparks.
 void OnLocalHit(uint32_t enemy, float damage);
+// The local Sorin's last hit on this enemy (achievements: One Draw). ago < 0 = he hasn't hit it in this stage.
+struct LastHit {
+  float ago = -1.0f;     // seconds
+  bool perfect = false;  // a cut of a perfect draw
+};
+LastHit LastLocalHitOn(uint32_t enemy);
 
 void OnNetPacket(uint32_t from_vip, const uint8_t* data, size_t len);
 void Draw(ImGuiIO& io);

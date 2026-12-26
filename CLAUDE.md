@@ -159,8 +159,11 @@ PowerShell session. First full build (extract, codegen, compile; 10-30 min, ~10 
   left out of what belongs behind the character. Every client draws everyone's from extras type 13 (display only); "Show teammates' auras" is
   local. A new aura = a drawing function in `art`, an `Id` and a line in `kLooks`. The F6 preview uses the same code on the standing sprite.
   Offline test `tools/tests/card_aura_core_test.cpp`; bot action `aura`.
-- `achievements.{h,cpp}` + `achievements_core.h` — 37 achievements, 550 points: the game's 12 (caught in `sub_82227480`, where the game unlocks them; its names, texts and
-  pictures `x_rslt01..12.png` are read from the player's own files, `png_core.h`) and 25 of the mod's (list, rules, aura pairs: `kInfos`). Local only, not host-synced, nothing goes to Xbox
+- `achievements.{h,cpp}` + `achievements_core.h` — 40 achievements, 595 points: the game's 12 (caught in `sub_82227480`, where the game unlocks them; its names, texts and
+  pictures `x_rslt01..12.png` are read from the player's own files, `png_core.h`) and 28 of the mod's (list, rules, aura pairs: `kInfos`). The last three are Sorin's
+  (`IsSorins`, rules in `SorinStage`; listed only where the roster has him, `extras::HasSorin`): One Draw (his last hit on a boss, a perfect-draw cut, at most 2 s before
+  the kill count hook in `cards.cpp` sees it die, `sorin_moves::LastLocalHitOn`), Unbroken (5 landed perfect draws in a row; a plain draw or a hit that hurts starts over),
+  Nothing to Discuss (Hard+ / Legend clear as Sorin, no normal swing (`WatchSwing`), at least one perfect draw landed). Their numbers are proposals for Dennis. Local only, not host-synced, nothing goes to Xbox
   Live. Kept in `user_data/mod_achievements.toml` with a small record of cleared chapters, because the older files also count God Mode; old progress is counted once, on the first start.
   Boned differs from the Xbox rule: the whole rest of the party (2+ players) must be skeletons. Every aura has one achievement that unlocks it (`UnlocksAura`); all 92 cards still unlock all.
   Never call another module while holding its lock. Offline test `tools/tests/achievements_core_test.cpp`; bot scenarios `achievements` (menu pages), `achievements_coop`.

@@ -7020,6 +7020,8 @@ harmony::achievements::Rush RushNow() {
   return {r.active && !r.finished, r.endless, r.start_ch, r.end_ch, r.wave};
 }
 
+bool HasSorin() { return ListedCharCount() == kCharCount; }
+
 std::vector<uint32_t> PlusItems() {
   std::vector<uint32_t> out;
   std::lock_guard lock(E().mutex);
