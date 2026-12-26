@@ -195,7 +195,7 @@ PowerShell session. First full build (extract, codegen, compile; 10-30 min, ~10 
   game's own sound is muted by the SDK's `--audio_mute`. A new sound engine must start with `test_audio::InitEngine`. Offline test `tools/tests/test_audio_test.cpp`.
 - `sorin_moves.{h,cpp}` + `sorin_moves_core.h` — Sorin's skills (ID 12, inert for everyone else): hold X + release = quickdraw (release at the
   glint = perfect, +1 focus), Y distant cut (held 0.8 s = the big one, `FarCharge`; a tap leaves on release), side+B (or B in the air) dash cut, Up+Y orbiting blades (again = fire), B alone awakened form (5 focus, drains MP;
-  B twice ends it, `END_FORM` in the bot scripts; `SkillPress` tells the kinds of B apart and gives a late direction 0.10 s; Up+B is free for the rising cut). All numbers are in `kTune`; per-sword traits in `sorin_gear_core.h`. Only the local Sorin adds hitboxes (`sub_823C4C40`, right after
+  B twice ends it, `END_FORM` in the bot scripts; `SkillPress` tells the kinds of B apart and gives a late direction 0.10 s; Up+B on the ground = rising cut, `sorin_rise_core.h`). All numbers are in `kTune`; per-sword traits in `sorin_gear_core.h`. Only the local Sorin adds hitboxes (`sub_823C4C40`, right after
   `sub_8244A450`); friends get effects and poses on the extras sideband (type 11). The dash uses the engine's pending displacement (player
   +2520) clipped by its wall probes `sub_82456280` / `sub_82456668`; writing the physics x is undone every step. His own animations are 104-137 (perfect draw: 109 standing, 136 air, 137 crouching; boxes and ticks of 136 / 137 are those of the normal 112 / 114). Each cut of the perfect draw has its own sound, played when it hits (`CutSound`, `sorin_cut_hit1..3.wav`; echoes that miss: `sorin_cut_miss.wav`); friends hear it through the hit packet's y1 and `Fx::kMiss`.
   `sorin_moves_fx.h` draws every effect (colours per sword: `kLooks`). Its slashes are pictures (`sorin_fx_art.h`: PixelLab art in `tools/sorin_art/fx`,
@@ -239,6 +239,11 @@ PowerShell session. First full build (extract, codegen, compile; 10-30 min, ~10 
   hit sound (`SE_HIT_...`, a slap) is left out of its hits (`HitSoundIsOurs`). The little air in the ultimate's sound is the game's own
   blade swings, mixed in at startup from the player's sound banks (`sorin_ultimate_sound_core.h`, offline test `tools/tests/sorin_ultimate_sound_core_test.cpp`): never commit them.
   Offline test `tools/tests/sorin_ultimate_core_test.cpp`; bot scenario `sorin_ultimate` (2 bots).
+- `sorin_rise_core.h` + `sorin_rise_fx.h` (engine side in `sorin_moves.cpp`: `StartRise` / `StepRise`) — his rising cut, Up + B on the ground. From a low draw he leaves the ground by the game's
+  own jump (state 11) and only its speed is held while he cuts (3 cuts, ticks 4-19 of animation 139, boxes from `takes.json`), so from the top he can do all he can in a jump. No damage taken for
+  `safe` s (`OnTakeDamage`), the pause of a hit holds cut and flight together. Numbers in `kTune` are proposals for Dennis (7 MP and 1.35x like the dash cut). Effect `Fx::kRise` (picture `fx/rise.png`
+  in `sorin_fx.bin`, display only). It levels as skill 45 (`sorin_skills::kRising`, Up + B row). Offline test `tools/tests/sorin_rise_core_test.cpp`; bot rounds: `sorin_moves` (rise), `sorin_ultimate` (up),
+  `sorin_skills`, `sorin_body` (tour).
 - `sorin_crush.{h,cpp}` + `sorin_crush_core.h` — Sorin's dual crush with any partner: 3 s like most of the game's (`sub_8244FD40`), sixteen cuts with screen shake (camera hook `sub_82598150`), then every player's screen breaks like glass. The game gives every pair with a
   character above 9 its Aura Blast (crush id 8, object vtable 0x821EDF60); that object, its id and the 60 MP stay, its shockwaves become seventeen hit boxes, one per cut and the big one at the break (540 power in all,
   Sorin counts with STR if that beats his INT). The game's own picture (`Presenter::CaptureGuestOutput`) stands still and breaks for the whole room;

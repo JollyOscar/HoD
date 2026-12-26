@@ -4232,6 +4232,7 @@ SORIN_MOVES = [
     ("far", -110, [{"do": "press", "button": "Y", "ms": 200}], "far", 2),
     ("far_big", -110, [{"do": "hold", "button": "Y"}, {"do": "sorin", "charge": 0.9}, {"do": "release", "button": "Y"}], "big", 2),
     ("dash", -110, [{"do": "press", "button": "Right+B", "ms": 200}], "dash", 3),
+    ("rise", -20, [{"do": "press", "button": "Up+B", "ms": 200}], "rises", 12),  # its reach is short: inside the boss
     ("blades", -80, [{"do": "press", "button": "Up+Y", "ms": 200}, {"do": "wait", "ms": 5200}], "blades", 4),
     ("awaken", -110, [{"do": "sorin", "focus": 5}, {"do": "wait", "ms": 100},
                       {"do": "press", "button": "B", "ms": 200}, {"do": "wait", "ms": 600}], "awakened", 5),
@@ -4539,7 +4540,7 @@ def sorin_ultimate_check(logs: dict[str, str], args: argparse.Namespace) -> list
 
     want("dash", "a direction + B is the dash cut", dash=1, awakened=0, awake=0)
     want("late", "so is a direction 0.05 s after B", dash=1, awakened=0, awake=0)
-    want("up", "Up + B does nothing", dash=0, awakened=0, awake=0)
+    want("up", "Up + B is the rising cut, not the dash cut or the form", rises=1, dash=0, awakened=0, awake=0)
     want("air", "B in the air is the dash cut", dash=1, awakened=0, awake=0)
     want("bright_dash", "awakened with five bright diamonds, a direction + B is still the dash cut", dash=1, ults=0, awake=1)
     want("awaken", "all five diamonds awaken him", awakened=1, awake=1, pips=0, bright=0)
@@ -4816,7 +4817,7 @@ def sorin_moves_check(logs: dict[str, str], args: argparse.Namespace) -> list[tu
 SORIN_BODY = re.compile(r"\[test\] sorin (?:body pose (\d+) game (\d+) box (-?\d+) (-?\d+) (-?\d+) (-?\d+)|stance (\w+))")
 SORIN_ANIM = re.compile(r"\[test\] sorin anim slot (-?\d+) (\d+) played (\d+) of (\d+) ticks, (\d+) of (\d+) steps, then (\d+)")
 # His one-shot animations that a tour through every move must play to the end (anything may cut into the others).
-SORIN_WHOLE = (107, 108, 109, 110, 112, 114, 117, 118, 119, 120, 121, 123, 130, 132, 133, 134, 136, 137)
+SORIN_WHOLE = (107, 108, 109, 110, 112, 114, 117, 118, 119, 120, 121, 123, 130, 132, 133, 134, 136, 137, 139)
 
 
 def sorin_tour() -> list[tuple[str, list[dict]]]:
@@ -4851,6 +4852,7 @@ def sorin_tour() -> list[tuple[str, list[dict]]]:
                               {"do": "sorin", "charge": 0.56}, {"do": "release", "button": "X"}, {"do": "wait", "ms": 200},
                               {"do": "release", "button": "A"}, {"do": "wait", "ms": 1800}]) * 2),
             ("far", tap("Y") * 2), ("far_big", [{"do": "hold", "button": "Y"}, {"do": "sorin", "charge": 0.9}, {"do": "release", "button": "Y"}, {"do": "wait", "ms": 1800}]), ("dash", tap("Right+B") + tap("Right+B")),
+            ("rise", tap("Up+B", 2200)),
             ("blades", tap("Up+Y") + tap("Up+Y")),
             ("awake", [{"do": "sorin", "focus": 5}, {"do": "wait", "ms": 200}] + tap("B", 2500) + hold(0.48, 2500) +
              [{"do": "stick", "x": 0, "y": 1}, {"do": "wait", "ms": 2500}, {"do": "stick", "x": 0, "y": 0}, {"do": "wait", "ms": 1500}] +
@@ -5980,6 +5982,8 @@ SORIN_SKILLS = [("Dash Cut", [{"do": "press", "button": "Right+B", "ms": 200}]),
                 ("Distant Cut", [{"do": "warp_enemy", "dx": -200, "dy": -20, **CH1_ROOM}, {"do": "wait", "ms": 300},  # not nearer than far_near
                                  {"do": "press", "button": "Y", "ms": 80}, {"do": "wait", "ms": 1500}, {"do": "press", "button": "Y", "ms": 1500}]),  # quick, then charged
                 ("Orbiting Blades", [{"do": "press", "button": "RB", "ms": 200}]),
+                ("Rising Cut", [{"do": "warp_enemy", "dx": -20, "dy": -20, **CH1_ROOM}, {"do": "wait", "ms": 300},  # it reaches only 48 px ahead
+                                {"do": "press", "button": "Up+B", "ms": 200}]),
                 ("Counter Draw", [{"do": "god", "on": False}] + [{"do": "enemy_hold", "on": False}, {"do": "hold", "button": "Down"}, {"do": "wait", "ms": 400, "game": True},
                                   {"do": "press", "button": "B", "ms": 100, "gap_ms": 100, "game": True},
                                   {"do": "warp_enemy", "dx": -20, "dy": -8, **CH1_ROOM}, {"do": "wait", "ms": 1000, "game": True},

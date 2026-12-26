@@ -13,7 +13,7 @@ from PIL import Image
 
 HERE = Path(__file__).resolve().parent
 OUT = HERE.parent / "mod_assets" / "sorin_fx.bin"
-PIECES = ["line", "rift", "burst", "wave", "wave_small", "crescent", "dash", "hit", "parry", "counter"]
+PIECES = ["line", "rift", "burst", "wave", "wave_small", "crescent", "dash", "hit", "parry", "counter", "rise"]
 MIRRORED = {"line", "rift", "burst"}  # the same on both sides of their middle
 PALETTE = np.array([(10, 2, 8), (90, 8, 24), (170, 14, 44), (238, 52, 74), (255, 206, 206), (255, 255, 255)])
 
