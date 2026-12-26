@@ -1120,7 +1120,7 @@ void AfterPlayerStep(PPCContext& ctx, uint8_t* base, uint32_t player, uint32_t d
   const bool in_stage = harmony::stage_flow::IsInStage();
   g_local_sorin.store(in_stage, std::memory_order_relaxed);
   if (!std::isfinite(dt) || dt <= 0.0f || dt > 0.25f) return;
-  if (const int f = g_test_focus.exchange(-1); f >= 0) L.focus.pips = std::min(f, kTune.focus_max);
+  if (const int f = g_test_focus.exchange(-1); f >= 0 && !L.focus.awake) L.focus.pips = std::min(f, kTune.focus_max);
   if (const int b = g_test_bright.exchange(-1); b >= 0 && L.focus.awake) L.focus.bright = std::min(b, kTune.focus_max);
 
   const uint32_t opd = U32(player + kOpdOff);

@@ -4445,7 +4445,8 @@ def sorin_counter_check(logs: dict[str, str], args: argparse.Namespace) -> list[
 
 
 ULT_EFFECT = 11  # Fx::kUltimate in sorin_moves_fx.h
-ULT_ROUNDS = ("awaken", "tap", "earn", "ult", "after", "again", "leave")
+ULT_ROUNDS = ("awaken", "tap", "earn", "ult", "after", "again", "leave", "safe")
+ULT_SAFE = 6  # ultimates beside the boss while he is free to attack
 
 
 def sorin_ultimate_steps(i: int, role: str, args: argparse.Namespace) -> list[dict]:
@@ -4469,20 +4470,22 @@ def sorin_ultimate_steps(i: int, role: str, args: argparse.Namespace) -> list[di
         perfect = [{"do": "hold", "button": "X"}, {"do": "sorin", "charge": round(0.48 * slow, 3)},
                    {"do": "release", "button": "X"}, game(1500)]
         awaken = [{"do": "mana_full"}, {"do": "sorin", "focus": 5}, game(100), up_b, game(900)]
+        ult = [{"do": "mana_full"}, {"do": "sorin", "bright": 5}, game(100), up_b, game(100), {"do": "god", "on": False}, game(200),
+               {"do": "press", "button": "A", "ms": 80, "game": True},  # nothing he presses breaks it off
+               {"do": "press", "button": "X", "ms": 80, "game": True},
+               game(1100), {"do": "god", "on": True}, game(1200)]
         rounds = {
             "awaken": (-110, awaken),
             "tap": (-110, [up_b, game(900)]),
             "earn": (-110, perfect),
-            "ult": (-20, awaken + [{"do": "mana_full"}, {"do": "sorin", "bright": 5}, {"do": "god", "on": False}, game(100), up_b,
-                          {"do": "enemy_hold", "on": False}, game(300),  # let the boss hit him in it
-                          {"do": "press", "button": "A", "ms": 80, "game": True},
-                          {"do": "press", "button": "X", "ms": 80, "game": True},
-                          game(1700), {"do": "god", "on": True}, game(600)]),
+            "ult": (-20, awaken + ult),
             "after": (-110, [up_b, game(900)]),  # no diamonds left: nothing happens
             "again": (-110, awaken),
             "leave": (-110, [up_b, up_b, game(700)]),
+            # God Mode is off only during each ultimate, so a hit there is either turned away or shows as damage taken
+            "safe": (-20, [{"do": "enemy_hold", "on": False}] + ([{"do": "boss_hp_set", "frac": 1.0}] + awaken + ult) * ULT_SAFE),
         }
-        steps += [{"do": "sorin", "label": "on", "boxes": bool(args.sorin_boxes)},
+        steps += [{"do": "god"}, {"do": "sorin", "label": "on", "boxes": bool(args.sorin_boxes)},
                   {"do": "warp_boss", "chapter": 1}, {"do": "wait", "ms": 5000},
                   {"do": "fight_boss", "timeout_ms": 60000}, {"do": "wait", "ms": 1500}]
         for label in ULT_ROUNDS:
@@ -4528,15 +4531,19 @@ def sorin_ultimate_check(logs: dict[str, str], args: argparse.Namespace) -> list
     atk = re.search(r"sorin ultimate starts at .* atk ([\d.]+)", text)
     out.append((dealt[1] == 7 and dealt[0] > 0, f"{host}: ult: {dealt[0]} damage in {dealt[1]} of 7 hits, "
                                                 f"ATK {atk.group(1) if atk else '?'}"))
-    out.append((count("ult", "iframes") > 0, f"{host}: ult: hits on him turned away: {count('ult', 'iframes')}"))
-    out.append((text.count("sorin ultimate over") == 1 and "sorin ultimate broken off" not in text,
+    lost = re.findall(r"party=\[[^\]]*?\*[^\]]*?taken=(\d+)", text)
+    turned = sum(map(int, re.findall(r"\] sorin [^\n]*? iframes (\d+)", text.split("sorin pre_safe", 1)[-1])))
+    out.append((turned > 0 and bool(lost) and int(lost[-1]) == 0,
+                f"{host}: safe: hits on him turned away: {turned}, HP lost: {lost[-1] if lost else '?'}"))
+    out.append((text.count("sorin ultimate over") == 1 + ULT_SAFE and "sorin ultimate broken off" not in text,
                 f"{host}: ult: ran to its end"))
     out.append(("sorin ultimate sound: his own" in text, f"{host}: ult: its own sound"))
-    quiet = text.count("sorin ultimate keeps SE_HIT_")
+    first = text.split("sorin post_ult", 1)[0]
+    quiet = first.count("sorin ultimate keeps SE_HIT_SLASH")
     out.append((quiet == 7, f"{host}: ult: the game's hit sound is left out of its 7 hits ({quiet})"))
     for name, other in logs.items():
         if name != host:
-            out.append((other.count(f"[test] sorin effect {ULT_EFFECT} received") == 1, f"{name}: saw the ultimate once"))
+            out.append((other.count(f"[test] sorin effect {ULT_EFFECT} received") == 1 + ULT_SAFE, f"{name}: saw every ultimate"))
     return out
 
 
@@ -6891,7 +6898,7 @@ SCENARIOS = {
                           "the Ch1 boss (7 hits, unhurt, God Mode off), and leaves a second form with Up + B twice; the "
                           "guest sees it",
         2, sorin_ultimate_steps, sorin_ultimate_check,
-        mod_settings={"god_mode": True, "selected_tier": 0, "free_play_unlock_all": True}),
+        mod_settings={"god_mode": False, "selected_tier": 0, "free_play_unlock_all": True}),
     "sorin_dive": Scenario(
         "sorin_dive", "the host's Sorin dive kicks the Ch1 boss: plain, while sheathing, letting go of a draw in the "
                       "kick, with a dash before or in it; checks bounces, that no pose hides the kick and what the guest sees",
