@@ -4473,7 +4473,7 @@ def sorin_ultimate_steps(i: int, role: str, args: argparse.Namespace) -> list[di
         ult = [{"do": "mana_full"}, {"do": "sorin", "bright": 5}, game(100), up_b, game(100), {"do": "god", "on": False}, game(200),
                {"do": "press", "button": "A", "ms": 80, "game": True},  # nothing he presses breaks it off
                {"do": "press", "button": "X", "ms": 80, "game": True},
-               game(1100), {"do": "god", "on": True}, game(1200)]
+               game(900), {"do": "god", "on": True}, game(1400)]
         rounds = {
             "awaken": (-110, awaken),
             "tap": (-110, [up_b, game(900)]),
