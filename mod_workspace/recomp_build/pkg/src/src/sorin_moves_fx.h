@@ -9,6 +9,7 @@
 #include <cmath>
 #include <cstdint>
 #include <cstdlib>
+#include <span>
 #include <utility>
 
 #include <imgui.h>
@@ -171,7 +172,7 @@ inline constexpr float kFxTail = 0.30f;  // sparks and light that stay after the
 
 inline float FxLife(const FxItem& f) {
   switch (f.kind) {
-    case Fx::kFar: return kTune.far_delay + LastBeat(kFarBeats) + kBeatActive + kFxTail;
+    case Fx::kFar: return kTune.far_delay + (IsBigFar(f.x1 - f.x0) ? LastBeat(kFarBigBeats) : LastBeat(kFarBeats)) + kBeatActive + kFxTail;
     case Fx::kDash: return kTune.dash_delay + LastBeat(kDashBeats) + kBeatActive + kFxTail;
     case Fx::kPerfect: return LastBeat(kPerfectBeats) + kBeatActive + kFxTail;
     case Fx::kShot: return f.delay + kTune.blade_shot_time;
@@ -331,7 +332,10 @@ inline void DrawPerfect(ImDrawList* dl, const View& v, const FxItem& f, const Sw
 
 inline void DrawFar(ImDrawList* dl, const View& v, const FxItem& f, const SwordLook& l) {
   const float k = v.Scale(), cx = (f.x0 + f.x1) * 0.5f;
-  const float hw = (f.x1 - f.x0) * 0.5f, hh = kTune.far_height * 0.5f;
+  const bool big = IsBigFar(f.x1 - f.x0);
+  const float hw = (f.x1 - f.x0) * 0.5f, hh = (big ? kTune.far_big_height : kTune.far_height) * 0.5f;
+  const std::span<const Beat> beats = big ? std::span<const Beat>(kFarBigBeats) : std::span<const Beat>(kFarBeats);
+  const int heavy = static_cast<int>(beats.size()) - 1;
   const ImVec2 c(v.X(cx), v.Y(f.y0));
   if (f.age < kTune.far_delay) {  // where the cut will open: a closing ring and gathering light
     const float g = f.age / kTune.far_delay, r = hw * (1.0f - 0.7f * g) * k;
@@ -345,20 +349,21 @@ inline void DrawFar(ImDrawList* dl, const View& v, const FxItem& f, const SwordL
   }
   const float on = f.age - kTune.far_delay;
   // From edge to edge of the box: one cut per light hit, then a cross of three on the heavy one.
-  constexpr float kEnds[][3] = {{-1.0f, -0.75f, 0}, {1.0f, -0.8f, 1}, {-1.0f, 0.05f, 2},
-                                {-1.0f, -0.95f, 3}, {-1.0f, 0.95f, 3}, {0.0f, -1.0f, 3}};
-  for (const auto& e : kEnds) {
-    const int beat = static_cast<int>(e[2]);
-    const float t = (on - kFarBeats[beat].at) / (kBeatActive + 0.09f);
+  constexpr float kLight[][2] = {{-1.0f, -0.75f}, {1.0f, -0.8f}, {-1.0f, 0.05f}, {0.55f, -1.0f}, {-0.6f, -1.0f}, {1.0f, -0.3f}};
+  constexpr float kHeavy[][2] = {{-1.0f, -0.95f}, {-1.0f, 0.95f}, {0.0f, -1.0f}};
+  for (int i = 0; i < heavy + 3; ++i) {
+    const int beat = std::min(i, heavy);
+    const float* e = i < heavy ? kLight[i] : kHeavy[i - heavy];
+    const float t = (on - beats[static_cast<size_t>(beat)].at) / (kBeatActive + 0.09f);
     if (t < 0.0f || t > 1.0f) continue;
     const float a = 1.0f - t * t, grow = std::min(1.0f, 0.4f + t * 5.0f);
     const float ex = e[0] * hw * k, ey = e[1] * hh * k;
     const ImVec2 from(c.x + ex, c.y + ey), to(from.x - 2 * ex * grow, from.y - 2 * ey * grow);
-    Cut(dl, from, to, 3 * k, (beat == 3 ? 12.0f : 7.0f) * k * a, l, a);
+    Cut(dl, from, to, 3 * k, (beat == heavy ? (big ? 16.0f : 12.0f) : 7.0f) * k * a, l, a);
   }
-  const float last = on - LastBeat(kFarBeats);
-  for (int i = 0; i < 3; ++i) Burst(dl, v, cx, f.y0, l, f.seed + 900u * static_cast<uint32_t>(i), 7, on - kFarBeats[i].at, 0.0f, 6.28f, 300.0f);
-  Burst(dl, v, cx, f.y0, l, f.seed + 4000u, 26, last, 0.0f, 6.28f, 460.0f);
+  const float last = on - beats.back().at;
+  for (int i = 0; i < heavy; ++i) Burst(dl, v, cx, f.y0, l, f.seed + 900u * static_cast<uint32_t>(i), big ? 5 : 7, on - beats[static_cast<size_t>(i)].at, 0.0f, 6.28f, 300.0f);
+  Burst(dl, v, cx, f.y0, l, f.seed + 9000u, big ? 36 : 26, last, 0.0f, 6.28f, 460.0f);
   if (last < 0.0f) return;
   const float rt = std::clamp(last / 0.2f, 0.0f, 1.0f);
   dl->AddEllipse(c, ImVec2((0.4f + 0.6f * rt) * hw * k, (0.4f + 0.6f * rt) * hh * k), Col(l.mid, 0.6f * (1 - rt)), 0.0f,
