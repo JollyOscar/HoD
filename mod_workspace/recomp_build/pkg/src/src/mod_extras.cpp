@@ -3534,49 +3534,12 @@ void OnLocalItemObtained(uint32_t global_item_id, uint32_t /*count*/, bool is_ab
 
 // ---- #9 Skeleton Self-Revive & #13 Boss Warp (game thread per-frame) -----------
 
-void OnLocalPlayerTick(PPCContext& ctx, uint8_t* base, uint32_t game_player, uint32_t player_dll,
-                       float dt) {
-  auto* mem = REX_KERNEL_MEMORY();
-  if (!mem || !game_player || !player_dll) return;
-  if (!std::isfinite(dt) || dt < 0.0f || dt > 0.5f) dt = 1.0f / 60.0f;
-  harmony::damage_meter::SetLocalPlayer(game_player);
-  harmony::damage_meter::Tick();
-  if (auto* gp_pos = mem->TranslateVirtual<const uint8_t*>(game_player + 2260u)) {
-    harmony::boss_hud::OnLocalPlayerPos(LoadGuestFloat(gp_pos + 0u), LoadGuestFloat(gp_pos + 4u));
-  }
-  if (harmony::testbot::Active()) {
-    g_test_local_player.store(game_player, std::memory_order_relaxed);
-    if (auto* gp_pos = mem->TranslateVirtual<const uint8_t*>(game_player + 2260u)) {
-      g_test_pos_x.store(LoadGuestFloat(gp_pos + 0u), std::memory_order_relaxed);
-      g_test_pos_y.store(LoadGuestFloat(gp_pos + 4u), std::memory_order_relaxed);
-      harmony::balance_probe::OnPlayerStep(ctx, base, game_player, LoadGuestFloat(gp_pos + 0u),
-                                           LoadGuestFloat(gp_pos + 4u), dt);
-      g_test_pos_at.store(std::chrono::duration_cast<std::chrono::milliseconds>(
-                              Clock::now().time_since_epoch()).count(),
-                          std::memory_order_relaxed);
-    }
-  }
+namespace {
 
-  // 1. Detect Skeleton state cleanly via OPD pointer comparison (opd_cur == opd_skl).
-  const auto* opd_cur_p = mem->TranslateVirtual<const uint8_t*>(game_player + 44u);
-  const auto* opd_skl_p = mem->TranslateVirtual<const uint8_t*>(game_player + 52u);
-  const uint32_t opd_cur = opd_cur_p ? rex::memory::load_and_swap<uint32_t>(opd_cur_p) : 0u;
-  const uint32_t opd_skl = opd_skl_p ? rex::memory::load_and_swap<uint32_t>(opd_skl_p) : 0u;
-  const bool in_skl = (opd_cur != 0u && opd_skl != 0u && opd_cur == opd_skl);
-  harmony::cards::OnLocalPlayerTick(ctx, base, game_player, dt, in_skl);
-  harmony::card_aura::OnLocalPlayerTick(game_player);
-  if (auto* gp_pos = mem->TranslateVirtual<const uint8_t*>(game_player + 2260u)) {
-    harmony::map_ping::SetLocalState(LoadGuestFloat(gp_pos + 0u), LoadGuestFloat(gp_pos + 4u), in_skl);
-    harmony::teammates::SetLocalState(LoadGuestFloat(gp_pos + 0u), LoadGuestFloat(gp_pos + 4u), in_skl);
-  }
-
-  // 2. Skeleton Self-Revive state machine & Boss Rush death counter
-  const int skl_mode = harmony::mod_tiers::EffectiveSkeletonReviveMode();
-  const int target_kills = harmony::mod_tiers::EffectiveSkeletonReviveKills();
-  const int target_secs = harmony::mod_tiers::EffectiveSkeletonReviveSeconds();
-
+// What one step of the local player decided under the lock; the steps after the lock carry it out.
+struct LocalTickPlan {
   bool trigger_revive = false;
-  uint8_t revive_reason = 0;
+  uint8_t revive_reason = 0;  // 1 kills, 2 seconds, 3 the boss is down
   uint8_t revive_val = 0;
   bool do_warp = false;
   bool bcast_auto_warp = false;
@@ -3586,176 +3549,208 @@ void OnLocalPlayerTick(PPCContext& ctx, uint8_t* base, uint32_t game_player, uin
   bool lever_followup = false;
   bool lever_followup_alt = false;
   bool lever_followup_bcast = false;
-  // Keep the Ch2 lever lookup registered so its state is known before anyone warps.
-  const int lever_state = (harmony::stage_flow::IsInStage() &&
-                           harmony::stage_flow::CurrentStageChapter() == 2)
-                              ? Ch2LeverState()
-                              : -1;
   float warp_x = 0.0f;
   float warp_y = 0.0f;
   std::string warp_lbl;
   bool warp_settle = true;
   bool check_warp = false;
   int check_tries = 0;
-  {
-    std::lock_guard lock(E().mutex);
-    const auto now = Clock::now();
-    if (in_skl && !E().was_skeleton_prev) {
-      // Just died -> entered Skeleton form
-      E().skeleton_kills = 0;
-      E().skeleton_elapsed_sec = 0.0f;
-      if (E().rush.active && !E().rush.finished && !E().rush.is_remote_mirror) {
-        E().rush.deaths++;
-      }
-    } else if (!in_skl && E().was_skeleton_prev) {
-      E().skeleton_kills = 0;
-      E().skeleton_elapsed_sec = 0.0f;
-    }
-    E().was_skeleton_prev = in_skl;
-    E().in_skeleton = in_skl;
+};
 
-    if (in_skl && skl_mode > 0) {
-      E().skeleton_elapsed_sec += dt;
-      const double since_rev =
-          std::chrono::duration<double>(now - E().last_revive_trigger).count();
-      if (since_rev >= 3.0) {
-        if ((skl_mode == 1 || skl_mode == 3) && E().skeleton_kills >= target_kills) {
-          trigger_revive = true;
-          revive_reason = 1;
-          revive_val = static_cast<uint8_t>(std::clamp(E().skeleton_kills, 1, 255));
-          E().last_revive_trigger = now;
-        } else if ((skl_mode == 2 || skl_mode == 3) &&
-                   E().skeleton_elapsed_sec >= static_cast<float>(target_secs)) {
-          trigger_revive = true;
-          revive_reason = 2;
-          revive_val = static_cast<uint8_t>(std::clamp(target_secs, 1, 255));
-          E().last_revive_trigger = now;
-        }
-      }
+// The skeleton revive rules, read from mod_tiers before our lock is taken.
+struct SkeletonRules {
+  int mode = 0;
+  int kills = 0;
+  int secs = 0;
+};
+
+// The local player's position (+2260), or false.
+bool ReadLocalPos(uint32_t game_player, float* x, float* y) {
+  auto* mem = REX_KERNEL_MEMORY();
+  const auto* gp_pos = mem ? mem->TranslateVirtual<const uint8_t*>(game_player + 2260u) : nullptr;
+  if (!gp_pos) return false;
+  *x = LoadGuestFloat(gp_pos + 0u);
+  *y = LoadGuestFloat(gp_pos + 4u);
+  return true;
+}
+
+// Skeleton form: count the Boss Rush death, run the self-revive timer and kill count, and revive
+// a skeleton once the boss is down.
+void TrackSkeletonLocked(LocalTickPlan& plan, bool in_skl, float dt, const SkeletonRules& rules,
+                         Clock::time_point now) {
+  const int skl_mode = rules.mode, target_kills = rules.kills, target_secs = rules.secs;
+  if (in_skl && !E().was_skeleton_prev) {
+    // Just died -> entered Skeleton form
+    E().skeleton_kills = 0;
+    E().skeleton_elapsed_sec = 0.0f;
+    if (E().rush.active && !E().rush.finished && !E().rush.is_remote_mirror) {
+      E().rush.deaths++;
     }
-    // The boss went down: a dead (skeleton) player comes back so they get the boss chest too.
-    // A player still in the death animation turns skeleton a few seconds later, so the signal
-    // stays up for 15 s.
-    if (E().boss_down_at != Clock::time_point{}) {
-      const bool fresh = now - E().boss_down_at < std::chrono::seconds(15);
-      if (!fresh) {
-        E().boss_down_at = {};
-      } else if (in_skl && !trigger_revive &&
-                 now - E().last_revive_trigger >= std::chrono::milliseconds(500)) {
-        trigger_revive = true;
-        revive_reason = 3;
-        revive_val = 0;
+  } else if (!in_skl && E().was_skeleton_prev) {
+    E().skeleton_kills = 0;
+    E().skeleton_elapsed_sec = 0.0f;
+  }
+  E().was_skeleton_prev = in_skl;
+  E().in_skeleton = in_skl;
+
+  if (in_skl && skl_mode > 0) {
+    E().skeleton_elapsed_sec += dt;
+    const double since_rev =
+        std::chrono::duration<double>(now - E().last_revive_trigger).count();
+    if (since_rev >= 3.0) {
+      if ((skl_mode == 1 || skl_mode == 3) && E().skeleton_kills >= target_kills) {
+        plan.trigger_revive = true;
+        plan.revive_reason = 1;
+        plan.revive_val = static_cast<uint8_t>(std::clamp(E().skeleton_kills, 1, 255));
         E().last_revive_trigger = now;
-        E().boss_down_at = {};
+      } else if ((skl_mode == 2 || skl_mode == 3) &&
+                 E().skeleton_elapsed_sec >= static_cast<float>(target_secs)) {
+        plan.trigger_revive = true;
+        plan.revive_reason = 2;
+        plan.revive_val = static_cast<uint8_t>(std::clamp(target_secs, 1, 255));
+        E().last_revive_trigger = now;
       }
     }
-
-    // 4. Boss Rush automatic warp check (waits 1.5s after entering gameplay so boss spawns)
-    if (E().rush.active && !E().rush.finished && !E().rush.is_remote_mirror &&
-        E().rush.pending_auto_warp && now >= E().rush.auto_warp_at &&
-        harmony::stage_flow::IsInStage()) {
-      E().rush.pending_auto_warp = false;
-      const int ch = harmony::stage_flow::CurrentStageChapter();
-      if (ch >= 1 && ch <= 11) {
-        const bool alt = !E().rush.warp_into_arena && !E().rush.endless;
-        const auto& tgt = kBossWarps[ch];
-        if (ch == 2 && lever_state == 0) {
-          // Door lever first (pulled below, outside the lock); the warp follows.
-          E().lever_watch = true;
-          E().lever_watch_alt = alt;
-          E().lever_watch_bcast = true;
-          E().lever_pulled_at = {};
-          E().lever_watch_started = now;
-          lever_pull_now = true;
-        } else {
-        E().pending_warp = true;
-        E().pending_warp_x = alt ? tgt.alt_x : tgt.x;
-        E().pending_warp_y = alt ? tgt.alt_y : tgt.y;
-        E().pending_warp_label = tgt.boss_name;
-        if (harmony::netplay::online::Connected() && harmony::netplay::sessions::IsHosting()) {
-          bcast_auto_warp = true;
-          bcast_auto_warp_ch = ch;
-        }
-        }
-      }
-    }
-
-    if (E().lever_watch) {
-      if (!harmony::stage_flow::IsInStage() || harmony::stage_flow::CurrentStageChapter() != 2) {
-        E().lever_watch = false;
-      } else if (lever_state != 1 && now - E().lever_watch_started >= std::chrono::seconds(5)) {
-        // The pull didn't take: send the party to the lever instead.
-        E().lever_watch = false;
-        E().pending_warp = true;
-        E().pending_warp_x = kCh2LeverStandX;
-        E().pending_warp_y = kCh2LeverStandY;
-        E().pending_warp_label = "the Puppet Master lever";
-        lever_fallback = true;
-      } else if (lever_state == 1) {
-        if (E().lever_pulled_at == Clock::time_point{}) {
-          E().lever_pulled_at = now;  // give the door a moment to open
-        } else if (now - E().lever_pulled_at >= std::chrono::milliseconds(1200)) {
-          E().lever_watch = false;
-          lever_followup = true;
-          lever_followup_alt = E().lever_watch_alt;
-          lever_followup_bcast = E().lever_watch_bcast;
-        }
-      }
-    }
-
-    if (E().pending_warp) {
-      harmony::achievements::OnBossWarp();
-      E().pending_warp = false;
-      do_warp = true;
-      warp_x = E().pending_warp_x;
-      warp_y = E().pending_warp_y;
-      warp_lbl = E().pending_warp_label;
-      warp_settle = E().pending_warp_settle;
-      E().pending_warp_settle = true;
-      if (!E().pending_warp_is_retry) E().warp_check_tries = 0;
-      E().pending_warp_is_retry = false;
-      E().warp_check_pending = true;
-      E().warp_check_at = now + std::chrono::milliseconds(700);
-      E().warp_check_x = warp_x;
-      E().warp_check_y = warp_y;
-      E().warp_check_label = warp_lbl;
-    } else if (E().warp_check_pending && now >= E().warp_check_at) {
-      E().warp_check_pending = false;
-      check_warp = true;
-      warp_x = E().warp_check_x;
-      warp_y = E().warp_check_y;
-      warp_lbl = E().warp_check_label;
-      check_tries = E().warp_check_tries;
+  }
+  // The boss went down: a dead (skeleton) player comes back so they get the boss chest too.
+  // A player still in the death animation turns skeleton a few seconds later, so the signal
+  // stays up for 15 s.
+  if (E().boss_down_at != Clock::time_point{}) {
+    const bool fresh = now - E().boss_down_at < std::chrono::seconds(15);
+    if (!fresh) {
+      E().boss_down_at = {};
+    } else if (in_skl && !plan.trigger_revive &&
+               now - E().last_revive_trigger >= std::chrono::milliseconds(500)) {
+      plan.trigger_revive = true;
+      plan.revive_reason = 3;
+      plan.revive_val = 0;
+      E().last_revive_trigger = now;
+      E().boss_down_at = {};
     }
   }
 
-  if (lever_pull_now) {
+}
+
+// Boss Rush: warp to the boss once the stage has run 1.5 s (Ch 2: pull the door lever first).
+void PlanAutoWarpLocked(LocalTickPlan& plan, int lever_state, Clock::time_point now) {
+  // 4. Boss Rush automatic warp check (waits 1.5s after entering gameplay so boss spawns)
+  if (E().rush.active && !E().rush.finished && !E().rush.is_remote_mirror &&
+      E().rush.pending_auto_warp && now >= E().rush.auto_warp_at &&
+      harmony::stage_flow::IsInStage()) {
+    E().rush.pending_auto_warp = false;
+    const int ch = harmony::stage_flow::CurrentStageChapter();
+    if (ch >= 1 && ch <= 11) {
+      const bool alt = !E().rush.warp_into_arena && !E().rush.endless;
+      const auto& tgt = kBossWarps[ch];
+      if (ch == 2 && lever_state == 0) {
+        // Door lever first (pulled below, outside the lock); the warp follows.
+        E().lever_watch = true;
+        E().lever_watch_alt = alt;
+        E().lever_watch_bcast = true;
+        E().lever_pulled_at = {};
+        E().lever_watch_started = now;
+        plan.lever_pull_now = true;
+      } else {
+      E().pending_warp = true;
+      E().pending_warp_x = alt ? tgt.alt_x : tgt.x;
+      E().pending_warp_y = alt ? tgt.alt_y : tgt.y;
+      E().pending_warp_label = tgt.boss_name;
+      if (harmony::netplay::online::Connected() && harmony::netplay::sessions::IsHosting()) {
+        plan.bcast_auto_warp = true;
+        plan.bcast_auto_warp_ch = ch;
+      }
+      }
+    }
+  }
+}
+
+// Ch 2: after the lever was pulled, wait for the door; if the pull didn't take, send the party to it.
+void WatchCh2LeverLocked(LocalTickPlan& plan, int lever_state, Clock::time_point now) {
+  if (E().lever_watch) {
+    if (!harmony::stage_flow::IsInStage() || harmony::stage_flow::CurrentStageChapter() != 2) {
+      E().lever_watch = false;
+    } else if (lever_state != 1 && now - E().lever_watch_started >= std::chrono::seconds(5)) {
+      // The pull didn't take: send the party to the lever instead.
+      E().lever_watch = false;
+      E().pending_warp = true;
+      E().pending_warp_x = kCh2LeverStandX;
+      E().pending_warp_y = kCh2LeverStandY;
+      E().pending_warp_label = "the Puppet Master lever";
+      plan.lever_fallback = true;
+    } else if (lever_state == 1) {
+      if (E().lever_pulled_at == Clock::time_point{}) {
+        E().lever_pulled_at = now;  // give the door a moment to open
+      } else if (now - E().lever_pulled_at >= std::chrono::milliseconds(1200)) {
+        E().lever_watch = false;
+        plan.lever_followup = true;
+        plan.lever_followup_alt = E().lever_watch_alt;
+        plan.lever_followup_bcast = E().lever_watch_bcast;
+      }
+    }
+  }
+}
+
+// A warp asked for (F3, Boss Rush, a retry) is taken here; 700 ms later it is checked.
+void TakePendingWarpLocked(LocalTickPlan& plan, Clock::time_point now) {
+  if (E().pending_warp) {
+    harmony::achievements::OnBossWarp();
+    E().pending_warp = false;
+    plan.do_warp = true;
+    plan.warp_x = E().pending_warp_x;
+    plan.warp_y = E().pending_warp_y;
+    plan.warp_lbl = E().pending_warp_label;
+    plan.warp_settle = E().pending_warp_settle;
+    E().pending_warp_settle = true;
+    if (!E().pending_warp_is_retry) E().warp_check_tries = 0;
+    E().pending_warp_is_retry = false;
+    E().warp_check_pending = true;
+    E().warp_check_at = now + std::chrono::milliseconds(700);
+    E().warp_check_x = plan.warp_x;
+    E().warp_check_y = plan.warp_y;
+    E().warp_check_label = plan.warp_lbl;
+  } else if (E().warp_check_pending && now >= E().warp_check_at) {
+    E().warp_check_pending = false;
+    plan.check_warp = true;
+    plan.warp_x = E().warp_check_x;
+    plan.warp_y = E().warp_check_y;
+    plan.warp_lbl = E().warp_check_label;
+    plan.check_tries = E().warp_check_tries;
+  }
+}
+
+void RunLeverSteps(const LocalTickPlan& plan) {
+  if (plan.lever_pull_now) {
     Ch2LeverPull();
     harmony::notice::Post("Opening Puppet Master's door...", 2.5);
   }
-  if (lever_fallback) {
+  if (plan.lever_fallback) {
     harmony::notice::Post("Pull the lever (RT) to open Puppet Master's door.", 6.0);
   }
-  if (lever_followup) {
-    TriggerBossWarpInternal(2, lever_followup_alt, lever_followup_bcast);
+  if (plan.lever_followup) {
+    TriggerBossWarpInternal(2, plan.lever_followup_alt, plan.lever_followup_bcast);
   }
+}
 
-  if (bcast_auto_warp && bcast_auto_warp_ch >= 1 && bcast_auto_warp_ch <= 11) {
-    BossWarpPacket pkt{};
-    {
-      std::lock_guard lock(E().mutex);
-      E().warp_seq_id++;
-      pkt.seq_id = E().warp_seq_id;
-    }
-    Stamp(pkt, kPktBossWarp);
-    pkt.chapter = static_cast<uint8_t>(bcast_auto_warp_ch);
-    pkt.x = warp_x;
-    pkt.y = warp_y;
-    const std::string tag = harmony::netplay::Gamertag();
-    CopyName(pkt.host_name, tag);
-    BroadcastNetBytes(&pkt, sizeof(pkt));
+// The host's Boss Rush warp goes to the party too.
+void BroadcastAutoWarp(const LocalTickPlan& plan) {
+  if (!(plan.bcast_auto_warp && plan.bcast_auto_warp_ch >= 1 && plan.bcast_auto_warp_ch <= 11)) return;
+  BossWarpPacket pkt{};
+  {
+    std::lock_guard lock(E().mutex);
+    E().warp_seq_id++;
+    pkt.seq_id = E().warp_seq_id;
   }
+  Stamp(pkt, kPktBossWarp);
+  pkt.chapter = static_cast<uint8_t>(plan.bcast_auto_warp_ch);
+  pkt.x = plan.warp_x;
+  pkt.y = plan.warp_y;
+  const std::string tag = harmony::netplay::Gamertag();
+  CopyName(pkt.host_name, tag);
+  BroadcastNetBytes(&pkt, sizeof(pkt));
+}
 
+// Test bed: an HP change or a status the test driver asked for, through the game's own calls.
+void ApplyTestHitAndStatus(PPCContext& ctx, uint8_t* base, uint32_t game_player) {
   float hp_delta = 0.0f;
   int status = -1;
   float status_secs = 0.0f;
@@ -3785,70 +3780,75 @@ void OnLocalPlayerTick(PPCContext& ctx, uint8_t* base, uint32_t game_player, uin
     ctx = saved_ctx;
     REXLOG_INFO("[extras] Test: status {} for {:.1f}", status, status_secs);
   }
+}
 
-  // Execute Native Skeleton Self-Revive cleanly on game thread!
-  if (trigger_revive) {
-    const PPCContext saved_ctx = ctx;
-    // Step 1: Restore human OPD, base stats, equipment, clear skeleton flag (sub_8244ECE0(gp, 0))
-    ctx.r3.u64 = game_player;
-    ctx.r4.u64 = 0u;
-    __imp__sub_8244ECE0(ctx, base);
-    // Step 2: Native revive effect & clear dead state (sub_8244E608(gp))
-    ctx.r3.u64 = game_player;
-    __imp__sub_8244E608(ctx, base);
-    // Step 3: Restore full HP (sub_8244E268(gp, +9999.0))
-    ctx.r3.u64 = game_player;
-    ctx.f1.f64 = 9999.0;
-    __imp__sub_8244E268(ctx, base);
-    ctx = saved_ctx;
+// Skeleton self-revive, on the game thread: back to human, full HP, and the party is told.
+void SelfRevive(PPCContext& ctx, uint8_t* base, uint32_t game_player, uint8_t revive_reason, uint8_t revive_val) {
+  auto* mem = REX_KERNEL_MEMORY();
+  const PPCContext saved_ctx = ctx;
+  // Step 1: Restore human OPD, base stats, equipment, clear skeleton flag (sub_8244ECE0(gp, 0))
+  ctx.r3.u64 = game_player;
+  ctx.r4.u64 = 0u;
+  __imp__sub_8244ECE0(ctx, base);
+  // Step 2: Native revive effect & clear dead state (sub_8244E608(gp))
+  ctx.r3.u64 = game_player;
+  __imp__sub_8244E608(ctx, base);
+  // Step 3: Restore full HP (sub_8244E268(gp, +9999.0))
+  ctx.r3.u64 = game_player;
+  ctx.f1.f64 = 9999.0;
+  __imp__sub_8244E268(ctx, base);
+  ctx = saved_ctx;
 
-    // Trigger native Water-of-Life revive sync packet fields on game_player so peers see us human!
-    if (auto* pid_p = mem->TranslateVirtual<const uint8_t*>(game_player + 4u)) {
-      const uint32_t pid = rex::memory::load_and_swap<uint32_t>(pid_p);
-      if (auto* p2728 = mem->TranslateVirtual<uint8_t*>(game_player + 2728u)) {
-        rex::memory::store_and_swap<uint32_t>(p2728, 4u);
-      }
-      if (auto* p2736 = mem->TranslateVirtual<uint8_t*>(game_player + 2736u)) {
-        rex::memory::store_and_swap<uint32_t>(p2736, 0u);
-      }
-      if (auto* p2740 = mem->TranslateVirtual<uint8_t*>(game_player + 2740u)) {
-        rex::memory::store_and_swap<uint32_t>(p2740, 2343u);  // Water of Life global ID
-      }
-      if (auto* p2744 = mem->TranslateVirtual<uint8_t*>(game_player + 2744u)) {
-        rex::memory::store_and_swap<uint32_t>(p2744, pid);
-      }
+  // Trigger native Water-of-Life revive sync packet fields on game_player so peers see us human!
+  if (auto* pid_p = mem->TranslateVirtual<const uint8_t*>(game_player + 4u)) {
+    const uint32_t pid = rex::memory::load_and_swap<uint32_t>(pid_p);
+    if (auto* p2728 = mem->TranslateVirtual<uint8_t*>(game_player + 2728u)) {
+      rex::memory::store_and_swap<uint32_t>(p2728, 4u);
     }
-
-    {
-      std::lock_guard lock(E().mutex);
-      E().in_skeleton = false;
-      E().was_skeleton_prev = false;
-      E().skeleton_kills = 0;
-      E().skeleton_elapsed_sec = 0.0f;
+    if (auto* p2736 = mem->TranslateVirtual<uint8_t*>(game_player + 2736u)) {
+      rex::memory::store_and_swap<uint32_t>(p2736, 0u);
     }
-
-    const std::string why =
-        (revive_reason == 3) ? std::string(" (the boss is down)")
-        : (revive_reason == 1)
-            ? (" (" + std::to_string(revive_val) + " Skeleton kills!)")
-            : (" (" + std::to_string(revive_val) + "s Auto-Revive!)");
-    harmony::notice::Post(revive_reason == 3 ? std::string("Boss down - you were revived!")
-                                             : "Skeleton Curse Broken - Self-Revived!" + why,
-                          4.5);
-    REXLOG_INFO("[extras] Local player self-revived from Skeleton{}", why);
-
-    // Notify co-op party over sideband channel
-    if (harmony::netplay::online::Connected()) {
-      SkeletonReviveToastPacket pkt{};
-      Stamp(pkt, kPktSkeletonReviveToast);
-      pkt.reason = revive_reason;
-      pkt.value = revive_val;
-      const std::string tag = harmony::netplay::Gamertag();
-      CopyName(pkt.player_name, tag);
-      BroadcastNetBytes(&pkt, sizeof(pkt));
+    if (auto* p2740 = mem->TranslateVirtual<uint8_t*>(game_player + 2740u)) {
+      rex::memory::store_and_swap<uint32_t>(p2740, 2343u);  // Water of Life global ID
+    }
+    if (auto* p2744 = mem->TranslateVirtual<uint8_t*>(game_player + 2744u)) {
+      rex::memory::store_and_swap<uint32_t>(p2744, pid);
     }
   }
 
+  {
+    std::lock_guard lock(E().mutex);
+    E().in_skeleton = false;
+    E().was_skeleton_prev = false;
+    E().skeleton_kills = 0;
+    E().skeleton_elapsed_sec = 0.0f;
+  }
+
+  const std::string why =
+      (revive_reason == 3) ? std::string(" (the boss is down)")
+      : (revive_reason == 1)
+          ? (" (" + std::to_string(revive_val) + " Skeleton kills!)")
+          : (" (" + std::to_string(revive_val) + "s Auto-Revive!)");
+  harmony::notice::Post(revive_reason == 3 ? std::string("Boss down - you were revived!")
+                                           : "Skeleton Curse Broken - Self-Revived!" + why,
+                        4.5);
+  REXLOG_INFO("[extras] Local player self-revived from Skeleton{}", why);
+
+  // Notify co-op party over sideband channel
+  if (harmony::netplay::online::Connected()) {
+    SkeletonReviveToastPacket pkt{};
+    Stamp(pkt, kPktSkeletonReviveToast);
+    pkt.reason = revive_reason;
+    pkt.value = revive_val;
+    const std::string tag = harmony::netplay::Gamertag();
+    CopyName(pkt.player_name, tag);
+    BroadcastNetBytes(&pkt, sizeof(pkt));
+  }
+}
+
+// The warp itself, the settle that lifts a character out of the floor, and the check 700 ms later.
+void RunWarpSteps(const LocalTickPlan& plan, uint32_t game_player, uint32_t player_dll) {
+  auto* mem = REX_KERNEL_MEMORY();
   uint32_t phys_obj = 0;
   if (auto* phys_ptr_p = mem->TranslateVirtual<const uint8_t*>(player_dll + 88u)) {
     phys_obj = rex::memory::load_and_swap<uint32_t>(phys_ptr_p);
@@ -3869,20 +3869,20 @@ void OnLocalPlayerTick(PPCContext& ctx, uint8_t* base, uint32_t game_player, uin
   };
 
   // Execute Boss Practice Warp cleanly on game thread!
-  if (do_warp) {
-    place_player(warp_x, warp_y);
+  if (plan.do_warp) {
+    place_player(plan.warp_x, plan.warp_y);
     {
       std::lock_guard lock(E().mutex);
-      E().settle_active = warp_settle && phys_obj != 0;
-      E().settle_x = warp_x;
-      E().settle_y = warp_y;
+      E().settle_active = plan.warp_settle && phys_obj != 0;
+      E().settle_x = plan.warp_x;
+      E().settle_y = plan.warp_y;
       E().settle_lift = 0.0f;
       E().settle_quiet_frames = 0;
       E().settle_frames = 0;
-      E().settle_label = warp_lbl;
+      E().settle_label = plan.warp_lbl;
     }
-    REXLOG_INFO("[extras] Warped player to {} ({:.0f}, {:.0f})", warp_lbl, warp_x, warp_y);
-    harmony::notice::Post("Warped to " + warp_lbl + "!", 3.0);
+    REXLOG_INFO("[extras] Warped player to {} ({:.0f}, {:.0f})", plan.warp_lbl, plan.warp_x, plan.warp_y);
+    harmony::notice::Post("Warped to " + plan.warp_lbl + "!", 3.0);
   } else if (phys_obj) {
     // Settle (see settle_active): a sideways shove right after the warp means the character's
     // feet are inside the floor; put them back a little higher until the spot is clear.
@@ -3929,7 +3929,7 @@ void OnLocalPlayerTick(PPCContext& ctx, uint8_t* base, uint32_t game_player, uin
     }
   }
 
-  if (check_warp) {
+  if (plan.check_warp) {
     float now_x = 0.0f, now_y = 0.0f;
     bool have_pos = false;
     if (phys_obj) {
@@ -3942,25 +3942,88 @@ void OnLocalPlayerTick(PPCContext& ctx, uint8_t* base, uint32_t game_player, uin
       }
     }
     if (have_pos) {
-      const float dx = now_x - warp_x;
-      const float dy = now_y - warp_y;
+      const float dx = now_x - plan.warp_x;
+      const float dy = now_y - plan.warp_y;
       // Falling a little onto the floor is fine; being somewhere else is not.
       const bool off_target = std::fabs(dx) > 96.0f || dy < -96.0f || dy > 320.0f;
       REXLOG_INFO("[extras] Warp check {}: player at ({:.0f}, {:.0f}), target ({:.0f}, {:.0f}){}",
-                  warp_lbl, now_x, now_y, warp_x, warp_y,
-                  off_target ? (check_tries < 2 ? " - moved away, warping again" : " - moved away, giving up")
+                  plan.warp_lbl, now_x, now_y, plan.warp_x, plan.warp_y,
+                  off_target ? (plan.check_tries < 2 ? " - moved away, warping again" : " - moved away, giving up")
                              : " - OK");
-      if (off_target && check_tries < 2) {
+      if (off_target && plan.check_tries < 2) {
         std::lock_guard lock(E().mutex);
-        E().warp_check_tries = check_tries + 1;
+        E().warp_check_tries = plan.check_tries + 1;
         E().pending_warp = true;
         E().pending_warp_is_retry = true;
-        E().pending_warp_x = warp_x;
-        E().pending_warp_y = warp_y;
-        E().pending_warp_label = warp_lbl;
+        E().pending_warp_x = plan.warp_x;
+        E().pending_warp_y = plan.warp_y;
+        E().pending_warp_label = plan.warp_lbl;
       }
     }
   }
+}
+
+}  // namespace
+
+void OnLocalPlayerTick(PPCContext& ctx, uint8_t* base, uint32_t game_player, uint32_t player_dll,
+                       float dt) {
+  auto* mem = REX_KERNEL_MEMORY();
+  if (!mem || !game_player || !player_dll) return;
+  if (!std::isfinite(dt) || dt < 0.0f || dt > 0.5f) dt = 1.0f / 60.0f;
+  harmony::damage_meter::SetLocalPlayer(game_player);
+  harmony::damage_meter::Tick();
+  float pos_x = 0.0f, pos_y = 0.0f;
+  if (ReadLocalPos(game_player, &pos_x, &pos_y)) harmony::boss_hud::OnLocalPlayerPos(pos_x, pos_y);
+  if (harmony::testbot::Active()) {
+    g_test_local_player.store(game_player, std::memory_order_relaxed);
+    if (ReadLocalPos(game_player, &pos_x, &pos_y)) {
+      g_test_pos_x.store(pos_x, std::memory_order_relaxed);
+      g_test_pos_y.store(pos_y, std::memory_order_relaxed);
+      harmony::balance_probe::OnPlayerStep(ctx, base, game_player, pos_x, pos_y, dt);
+      g_test_pos_at.store(std::chrono::duration_cast<std::chrono::milliseconds>(
+                              Clock::now().time_since_epoch()).count(),
+                          std::memory_order_relaxed);
+    }
+  }
+
+  // 1. Detect Skeleton state cleanly via OPD pointer comparison (opd_cur == opd_skl).
+  const auto* opd_cur_p = mem->TranslateVirtual<const uint8_t*>(game_player + 44u);
+  const auto* opd_skl_p = mem->TranslateVirtual<const uint8_t*>(game_player + 52u);
+  const uint32_t opd_cur = opd_cur_p ? rex::memory::load_and_swap<uint32_t>(opd_cur_p) : 0u;
+  const uint32_t opd_skl = opd_skl_p ? rex::memory::load_and_swap<uint32_t>(opd_skl_p) : 0u;
+  const bool in_skl = (opd_cur != 0u && opd_skl != 0u && opd_cur == opd_skl);
+  harmony::cards::OnLocalPlayerTick(ctx, base, game_player, dt, in_skl);
+  harmony::card_aura::OnLocalPlayerTick(game_player);
+  if (ReadLocalPos(game_player, &pos_x, &pos_y)) {  // read again: the card step above may have moved things
+    harmony::map_ping::SetLocalState(pos_x, pos_y, in_skl);
+    harmony::teammates::SetLocalState(pos_x, pos_y, in_skl);
+  }
+
+  // 2. Skeleton Self-Revive state machine & Boss Rush death counter
+  SkeletonRules rules;
+  rules.mode = harmony::mod_tiers::EffectiveSkeletonReviveMode();
+  rules.kills = harmony::mod_tiers::EffectiveSkeletonReviveKills();
+  rules.secs = harmony::mod_tiers::EffectiveSkeletonReviveSeconds();
+
+  LocalTickPlan plan;
+  // Keep the Ch2 lever lookup registered so its state is known before anyone warps.
+  const int lever_state = (harmony::stage_flow::IsInStage() &&
+                           harmony::stage_flow::CurrentStageChapter() == 2)
+                              ? Ch2LeverState()
+                              : -1;
+  {
+    std::lock_guard lock(E().mutex);
+    const auto now = Clock::now();
+    TrackSkeletonLocked(plan, in_skl, dt, rules, now);
+    PlanAutoWarpLocked(plan, lever_state, now);
+    WatchCh2LeverLocked(plan, lever_state, now);
+    TakePendingWarpLocked(plan, now);
+  }
+  RunLeverSteps(plan);
+  BroadcastAutoWarp(plan);
+  ApplyTestHitAndStatus(ctx, base, game_player);
+  if (plan.trigger_revive) SelfRevive(ctx, base, game_player, plan.revive_reason, plan.revive_val);
+  RunWarpSteps(plan, game_player, player_dll);
 }
 
 // ---- Sell Extras (game thread only: calls guest functions) ----------------------
