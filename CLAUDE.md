@@ -324,6 +324,12 @@ PowerShell session. First full build (extract, codegen, compile; 10-30 min, ~10 
   `ui_layout::Begin(id, default_pos, pivot, flags)` instead of SetNextWindowPos + Begin (ids listed in `kOverlays`); drag to
   move, wheel to resize, placeholders for overlays not on screen, Lock in saves `user_data/mod_ui_layout.toml`. Local only.
   Every overlay is kept fully on screen (`ui_layout_core.h` ClampAxis, from its last drawn size; offline test `tools/tests/ui_layout_core_test.cpp`).
+- `osk.{h,cpp}` + `osk_core.h` — controller on-screen keyboard for every Dear ImGui text box (F6 boxes, the SDK's XamShowKeyboardUI name box). While a box is
+  edited, the invisible `OnScreenKeyboardDialog` (created right after `GameDialogNavDialog`, before any window with a box) owns every gamepad key (`SetKeyOwner`,
+  LockUntilRelease, claimed each frame), so Dear ImGui's A (confirm) and B (revert) never reach the box; it reads the raw key state, draws on the foreground list and types
+  with `io.AddInputCharacter` / Backspace / arrows / Enter; B = `ClearActiveID` a frame later (keeps the text). Dear ImGui starts editing a box from the pad with Y, not A.
+  Toggle `onscreen_keyboard` (F6 > Controls > Controller), local only. Offline test `tools/tests/osk_core_test.cpp`; against the SDK's real Dear ImGui:
+  `tools/imgui_checks/run_osk_harness.py` (needs the SDK clone). No bot can test it (bots drive the game's XInput, not the SDK's UI pad): a look with a real pad.
 - `skin_fx.h` — palette skins (F6 > Color Palettes > Skins dropdown, presets in `mod_extras.cpp` `kSkinPresets`): exact 15-colour palettes that sync like
   any palette; a skin can also retouch a character's sprite sheets (`.CSR`: 560-byte header + 128x128 4bpp) as the game reads them
   (`OnPlayerCsrRead`, from the user's own files, nothing shipped), for every client whose party has that skin. Python reference/preview:

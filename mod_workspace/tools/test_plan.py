@@ -104,6 +104,8 @@ RULES = [
          look="the changed panel (`bot_test.py menu --keep-open`, one screenshot)"),
     Rule("widescreen.h", look="one overlay that uses it, at 16:9 and at the aspect ratio it is for (docs/research/widescreen.md)"),
     Rule("game_dialog_nav.*", look="Exit Game box with keyboard and pad"),
+    Rule("osk.cpp osk.h", look="type a name with a real pad in F6 > Online (one screenshot with the keyboard up)",
+         note="python mod_workspace/tools/imgui_checks/run_osk_harness.py first (seconds, no game)"),
     Rule("safe_file.h test_audio.h sorin_text.h *_core.h", note="its offline test is the whole check"),
     Rule("testbot.* balance_probe.* test_audio.cpp", note="test driver only: rerun the one scenario that uses what changed"),
     Rule("update_check.* crash_log.* main.cpp harmonyrecomp_app.h controller_remap.* saves.* dlc.*",
