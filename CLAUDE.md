@@ -212,8 +212,8 @@ PowerShell session. First full build (extract, codegen, compile; 10-30 min, ~10 
   Dive kick: Soma's own (state 22, enter `sub_830ADF90` / update `sub_830AE1A8` in his module: 450 px/s down, up to 260 sideways, bounces at 300; sprite
   animations 40 straight, 39 diagonal, 11 bounce), so input, damage and co-op are the game's. A pose of his hides the game's attack boxes, so no pose may
   show in state 22, nor the sheathe pose in state 10 (slide); a draw or dash started in a slide does, and `Under` then lets the slide or swing go on where it was, so it can't hit twice. A hit plays his own back flip (135) over the bounce, unless he is sheathing (the glint must stay readable); his own PC decides it and tells the others (`Fx::kFlip`). His touch is `DiveDraw`: a bounce with a draw ready opens the perfect window again; a draw let go in the kick waits for its end.
-  Attack pressed while he runs is hidden from the game (`RunHold`), so its swing does not stop him; a tap swings on release. With a second entry in the game's
-  list of recent inputs (player +2420) it is not hidden: motions like quarter circle + X need it. Bot scenario `sorin_charge` (1 bot).
+  Attack pressed with the stick to a side is hidden from the game (`RunHold`), so its swing does not stop him; a tap swings on release. A swing begun standing is broken off when he
+  holds on and pushes the stick. A press that completes a motion is never hidden: `MotionWith` asks the game's own comparison (method +1068). His only motion is quarter circle + X. Bot scenario `sorin_charge` (1 bot).
   Hits: the TakeDamage hook (`sub_8244BF10`, mod_tiers) reads his HP around the game's own call; only a hit that took HP stops the draw and
   costs a pip (`AfterTakeDamage`, `HitLanded`): the game turns some hits away inside that call. A hurt state stops the draw only within
   `kHurtAfterHit` of such a hit. Every stopped draw logs `[sorin] draw stopped: <why>`.

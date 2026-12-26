@@ -65,6 +65,7 @@ Script steps (TOML [[step]] tables, `do = "<action>"`), see src/testbot.cpp:
   rush_stop | rush_state [label]               host: F6 Stop / End Endless Run; log Boss Rush + Endless state
   palette_scan [char=1]                        dev: log where guest memory holds that character's palettes
   kill_boss                                    force this client's boss chest out of idle
+  abort                                        end the game with abort(), like the SDK on a lost graphics device (crash file check)
   warp_boss_chest [dx dy state timeout_ms]     warp to the boss chest once it settled (state>=5)
   hp delta [until=dead tries=10] | tier n | return_lobby | restart_stage | follow path
   open_boss_chest [dx tries=6]                 warp onto the settled boss chest + RT, retried until results
@@ -4757,8 +4758,17 @@ def sorin_charge_steps(i: int, role: str, args: argparse.Namespace) -> list[dict
     steps += run + look("pre_run_draw") + [{"do": "hold", "button": "X"}, {"do": "sorin", "charge": 0.7}] + look("held_run_draw") + \
         [{"do": "release", "button": "X"}, {"do": "wait", "ms": 200}] + stop + look("post_run_draw") + back
     steps += run + look("pre_run_tap") + [{"do": "press", "button": "X", "ms": 80}, {"do": "wait", "ms": 700}] + look("post_run_tap") + stop + back
-    steps += run + look("pre_motion") + stick(0, -1, 70) + stick(1, -1, 70) + stick(1, 0, 50) + \
+    steps += run + look("pre_motion") + stick(0, -1, 70) + stick(1, -1, 70) + stick(1, 0, 90) + \
         [{"do": "press", "button": "X", "ms": 80}, {"do": "wait", "ms": 900}] + stop + look("post_motion")
+    # The ways a charge used to stop him.
+    steps += back + stop
+    hold = lambda label, before, after: before + [{"do": "hold", "button": "X"}] + after + look("pre_" + label) + \
+        [{"do": "sorin", "charge": 0.7}] + look("held_" + label) + [{"do": "release", "button": "X"}, {"do": "wait", "ms": 200}] + \
+        stop + look("post_" + label)
+    steps += hold("stand", [], [{"do": "wait", "ms": 70}] + stick(1, 0, 180))
+    steps += hold("turn", stick(1, 0, 500) + stick(-1, 0, 50), [])
+    steps += hold("landing", stick(1, 0, 300) + [{"do": "press", "button": "A", "ms": 60}, {"do": "wait", "ms": 900}], []) + back + stop
+    steps += look("pre_stand_tap") + probe("stand_tap", [{"do": "press", "button": "X", "ms": 80}]) + look("post_stand_tap")
     steps += [{"do": "press", "button": "Y", "ms": 80}, {"do": "wait", "ms": 1500}] + draw + look("pre_perfect") + \
         [{"do": "release", "button": "X"}, {"do": "wait", "ms": 250}] + look("post_perfect")
     return steps + [{"do": "wait", "ms": 800}, {"do": "state"}]
@@ -4778,6 +4788,12 @@ def sorin_charge_check(logs: dict[str, str], args: argparse.Namespace) -> list[t
     part = text[text.find("sorin pre_motion:"):text.find("sorin post_motion:")]
     pressed = re.findall(r"sorin attack pressed: (.*)", part)
     out.append(("state 37 " in part, f"{name}: quarter circle + attack out of a run gives the Yamato's special ({pressed})"))
+    for label, what in (("stand", "from standing"), ("turn", "in a turn"), ("landing", "after a landing")):
+        moved = abs(at("held_" + label) - at("pre_" + label))
+        out.append((moved >= 30 and num("post_" + label, "draws") + num("post_" + label, "perfect") == 1,
+                    f"{name}: attack held {what}: {moved:.0f} units while he charges, then the draw"))
+    out.append(("sorin swing cut" in text, f"{name}: held on and pushed the stick, he breaks off the swing he began standing"))
+    out.append((num("post_stand_tap", "swings") == 1, f"{name}: a tap while standing swings {num('post_stand_tap', 'swings'):.0f} time(s)"))
     gain = num("post_perfect", "mp") - num("pre_perfect", "mp")
     out.append((num("post_perfect", "perfect") == 1 and 7 <= gain <= 10,
                 f"{name}: a perfect draw gives back {gain:.0f} MP (8 with the Yamato, and what comes back by itself)"))

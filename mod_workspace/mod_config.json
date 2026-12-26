@@ -6,6 +6,8 @@
     "CHANGE (v3.2.15): Sorin's slashes, skills and fire are a little quieter, and other players hear him by distance: normal near them, silent about three screens away. His dual crush is still heard by everyone.",
     "CHANGE (v3.2.15): Sorin awakens with a powerful \"hmph\" instead of a roar, without the crackle, and he has a long, dramatic death cry.",
     "FIX (v3.2.15): In a dual crush with Sorin nobody shouts \"Aura Blast\" anymore, which is another attack. The partner gives a battle cry, and Sorin shouts on the last cut before the glass breaks.",
+    "FIX (v3.2.15): Sorin no longer stops when you start a charge. Hold X while you walk, turn or land and he keeps going. Press X standing still and then push the stick, and he breaks off the swing and walks on while he charges. Quarter circle + X works as before.",
+    "NEW (v3.2.15): When the game closes itself because the graphics card stopped responding, it now leaves a crash file in game/logs. Before, it closed without one. Send that file and the newest .log next to it when you report a crash.",
     "FIX (v3.2.14): Above 60 FPS, Ectoplasm's charge and the ice shards of Frozen Shade are no longer faster than at 60. At 144 FPS they were more than twice as fast.",
     "NEW (v3.2.14): Boss Rush and Endless can go straight from a boss's Results screen into the next stage, without the lobby in between. Turn it on in F6 > Boss Rush: \"Skip the lobby between bosses\" (off by default). In co-op the host's setting counts for everyone. Leave it off if you want to change gear or characters between bosses.",
     "FIX (v3.2.14): Boss Rush: Chapter 3 now starts the whole party on the hammer instead of behind Menace. The Endless and F3 boss warps use the same spot.",
