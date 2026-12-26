@@ -74,10 +74,17 @@ float F32(uint32_t a) {
 }
 bool Ok(uint32_t p) { return p >= 0x10000u && p < 0xF0000000u; }
 
-constexpr uint32_t kOpd = 44u, kSkeletonOpd = 52u, kPlayerCharacter = 2328u, kPlayerIsLocal = 2352u, kPlayerControl = 2380u;
+constexpr uint32_t kOpdLayer = 120u, kOpd = 44u, kSkeletonOpd = 52u, kPlayerCharacter = 2328u, kPlayerIsLocal = 2352u, kPlayerControl = 2380u;
 constexpr uint32_t kPlayerListPtr = 0x8291D968u, kObjectsPtr = 0x8291D9F0u;
 constexpr uint32_t kCameraPtr = 0x8291D9B8u, kViewW = 0x8291CFB8u, kViewH = 0x8291CFACu;
 constexpr uint32_t kSlots = 6;
+
+// Layers 7 to 10 are drawn at a place on the screen instead of in the stage (sub_823D69E0). A player who is off the
+// screen is drawn there: the small picture in the game's pointer to them.
+bool InStage(uint32_t opd) {
+  const uint32_t layer = U32(opd + kOpdLayer);
+  return layer < 7u || layer > 10u;
+}
 
 // How far a character's feet are below the point their pictures hang on. Most stand right on it.
 int FeetBelow(uint32_t character) {
@@ -741,7 +748,7 @@ REX_HOOK_RAW(sub_824699B8) {
 
 REX_HOOK_RAW(sub_823D2648) {
   using namespace harmony::card_aura;
-  if (t_player && (t_held || ctx.r3.u32 == t_player_opd) && t_sprites.size() < 8) {
+  if (t_player && (t_held || ctx.r3.u32 == t_player_opd) && InStage(ctx.r3.u32) && t_sprites.size() < 8) {
     t_sprites.push_back({ctx.r3.u32, ctx.r4.u32 & 0xFFFFu, ctx.r5.s32, ctx.r6.s32, ctx.r7.u32 & 3u, t_held});
   }
   __imp__sub_823D2648(ctx, base);
