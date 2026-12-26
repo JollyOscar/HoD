@@ -17,4 +17,7 @@ void AfterAttackStart(size_t n, uint32_t state);
 // Is the object with this handle a player who plays Sorin? (sorin_gear.cpp)
 bool IsSorinHandle(PPCContext& ctx, uint8_t* base, uint32_t handle);
 
+// Once a frame: takes a sword out of his Y hand in the save (EmptyYHand in sorin_gear_core.h; sorin_gear.cpp).
+void OnMainLoopTick(uint8_t* base);
+
 }  // namespace harmony::sorin_slot

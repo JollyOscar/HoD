@@ -271,6 +271,7 @@ PowerShell session. First full build (extract, codegen, compile; 10-30 min, ~10 
   game's only character-mask check) and the per-sword quickdraw traits. His swords (weapons 165..194; the +1 / +2 of the five legendary blades reuse their pictures), armour (guards 282..292),
   name/bio, stats and drops are in `patchers/sorin_gear.py`, on with `mod_config.json` → `sorin.enabled` (`HOD_SORIN=0` or `1` overrides it for a
   test build of both `build_mod.py` and `verify_mod.py`). Offline test `tools/tests/sorin_gear_core_test.cpp`.
+  His Y hand (slot 1) is off in the equipment menu; `EmptyYHand` takes a sword out of it in the save and in saved loadouts (it would still add its stats).
   Ids 190..194 are his blunt (strike) weapons, look 15. He can hold the Yamato (240, look 16, its own picture for him `p_wpc1`, graphic byte 0xC1).
   He can also hold the one-handed swords, katanas and maces of Soma and Alucard (`kBorrowedSwords` / `BORROWED_SWORDS`, checked against the tables
   by `verify_mod`): in his hands the class reads as katana (`sub_8246C3E8`) and the record in memory gets one of his own sword pictures

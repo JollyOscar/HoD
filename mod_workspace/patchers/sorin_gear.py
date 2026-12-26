@@ -450,7 +450,8 @@ def patch_character_record(rec: bytes) -> bytes:
     out[34:39] = bytes(STATS[k] for k in ("str", "int", "con", "mnd", "lck"))
     # +40: which of the 15 gear slots the equipment menu lets the cursor stop on. Slot 13 (Soma's ability soul) is
     # drawn for Soma alone, so on his page it was an empty row. Slot 1 (the Y hand) does nothing for him: Y is his
-    # distant cut (sorin_moves.cpp hides the button from the game), so a sword put there never swings.
+    # distant cut (sorin_moves.cpp hides the button from the game), so a sword put there never swings;
+    # the exe takes one out that is still there (EmptyYHand in sorin_gear_core.h).
     slots = struct.unpack_from(">H", out, 40)[0]
     struct.pack_into(">H", out, 40, slots & ~(1 << SOMA_ONLY_SLOT | 1 << Y_HAND_SLOT))
     struct.pack_into(">15I", out, 44, *STARTING_GIDS)
