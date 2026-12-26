@@ -11,7 +11,9 @@
 #include <cstring>
 #include <iterator>
 #include <mutex>
+#include <string>
 #include <string_view>
+#include <utility>
 
 #include <rex/hook.h>
 #include <rex/logging.h>
@@ -37,7 +39,8 @@ constexpr float kFriendClub = 0.5f;   // a friend's music is quieter than one's 
 constexpr float kFriendAura = 0.6f;
 constexpr uint32_t kClubKey = 1u;     // one loop for all taunting Sorins
 constexpr int kPerfectLines[] = {5, 1, 5, 3};  // short grunts, mostly the low one
-constexpr float kShoutDelay = 0.26f;  // he throws his arms out 17 ticks into the awakening
+constexpr auto kCrushNames = std::chrono::milliseconds(1500);  // the name comes as the crush begins
+constexpr float kHmphDelay = 0.28f;  // on the burst, as he throws his arms out; sorin_awaken.wav makes room for it
 
 // The players seen in the last moments. The game steps its players on several threads: g_mutex guards
 // them and whose music plays; every function below the namespace takes it.
@@ -48,6 +51,7 @@ struct Who {
   int slot = -1;
   float x = 0, y = 0;
   Clock::time_point at{};
+  Clock::time_point crush_at{};  // began a dual crush with a Sorin in it
   // of a Sorin
   Lasting last;
   bool lasting_known = false;
@@ -110,11 +114,22 @@ bool TakeCue(std::string_view name) {
     REXLOG_INFO("[test] soma cue {}: speaker slot {}, sorin {}", name, w ? w->slot : -9, w && w->sorin);
   }
   if (!w || !w->sorin) return false;
-  const int line = harmony::sorin::ClipFor(cue.line);
+  const bool crush = cue.line.starts_with("WAZA") && Clock::now() - w->crush_at < kCrushNames;
+  const int line = crush ? harmony::sorin::kLineCrushStart : harmony::sorin::ClipFor(cue.line);
   if (!ws::Ready(ws::kSorinVoice + static_cast<uint32_t>(line < 0 ? harmony::sorin::kLineDeath : line))) return false;
-  if (line < 0 || (harmony::sorin::IsAttackLine(line) && !w->attack.Speak())) return true;
+  if (line < 0 || (harmony::sorin::IsAttackLine(line) && !w->attack.Speak() && !crush)) return true;
   Say(*w, line);
   return true;
+}
+
+// The cue to play in place of this one, empty = this one.
+std::string CrushCue(std::string_view name) {
+  harmony::sorin::CrushCry cry = harmony::sorin::CrushCryFor(name);
+  if (cry.name.empty()) return {};
+  std::lock_guard lock(g_mutex);
+  const Who* w = Speaker(cry.slot);
+  if (!w || Clock::now() - w->crush_at >= kCrushNames) return {};
+  return std::move(cry.name);
 }
 
 }  // namespace
@@ -130,6 +145,7 @@ void OnPlayer(uint32_t player, bool sorin, bool local, int slot, float x, float 
   w.y = y;
   w.at = Clock::now();
   if (dt > 0.0f && dt < 0.25f) w.attack.Step(dt);
+  if (local) ws::Listener(player, x, y);
 }
 
 void OnLasting(uint32_t player, bool local, const Lasting& now, float x, float y, float dt) {
@@ -183,8 +199,21 @@ void Perfect(uint32_t player) {
 bool Awaken(uint32_t player, float x, float y) {
   if (!Play(ws::kSorinAwaken, player, x, y)) return false;
   std::lock_guard lock(g_mutex);
-  if (Who* w = Find(player)) Say(*w, harmony::sorin::kLineShout, 1.0f, kShoutDelay);
+  if (Who* w = Find(player)) Say(*w, harmony::sorin::kLineAwaken, 1.0f, kHmphDelay);
   return true;
+}
+
+void OnCrush(uint32_t player, uint32_t partner) {
+  std::lock_guard lock(g_mutex);
+  for (const uint32_t p : {player, partner}) {
+    if (Who* w = Find(p)) w->crush_at = Clock::now();
+  }
+}
+
+void CrushShout(uint32_t player) {
+  std::lock_guard lock(g_mutex);
+  Who* w = Find(player);
+  if (w && w->sorin && ws::Ready(ws::kSorinVoice + harmony::sorin::kLineCrush)) Say(*w, harmony::sorin::kLineCrush);
 }
 
 }  // namespace harmony::sorin_sound
@@ -197,6 +226,21 @@ REX_HOOK_RAW(sub_82591818) {
     if (p[0] == 'V' && p[1] == 'X' && harmony::sorin_sound::TakeCue({p, strnlen(p, 64)})) {
       ctx.r3.s64 = -1;
       return;
+    }
+    if (p[0] == 'V' && p[1] == 'X') {
+      const std::string cry = harmony::sorin_sound::CrushCue({p, strnlen(p, 64)});
+      if (!cry.empty() && cry.size() < 0x40) {
+        // On the game's stack, above the area the callee may write its arguments to.
+        const uint32_t sp = ctx.r1.u32, name = sp - 0xC0u + 0x80u;
+        std::memcpy(mem->TranslateVirtual<char*>(name), cry.c_str(), cry.size() + 1);
+        if (harmony::testbot::Active()) REXLOG_INFO("[test] crush name {} -> {}", std::string_view(p, strnlen(p, 64)), cry);
+        ctx.r1.u64 = sp - 0xC0u;
+        rex::memory::store_and_swap<uint32_t>(mem->TranslateVirtual<uint8_t*>(ctx.r1.u32), sp);
+        ctx.r3.u64 = name;
+        __imp__sub_82591818(ctx, base);
+        ctx.r1.u64 = sp;
+        return;
+      }
     }
     if (harmony::testbot::Active() && std::strncmp(p, "BGM", 3) != 0) {
       REXLOG_INFO("[test] game sound {}", std::string_view(p, strnlen(p, 64)));

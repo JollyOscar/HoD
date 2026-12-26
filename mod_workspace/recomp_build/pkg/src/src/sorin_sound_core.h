@@ -1,6 +1,7 @@
-// Which touch each sword adds to Sorin's slashes. No game code (offline test: tools/tests/sorin_voice_core_test.cpp).
+// Which touch each sword adds to Sorin's slashes, and how far a teammate's Sorin is heard. No game code (offline test: tools/tests/sorin_voice_core_test.cpp).
 #pragma once
 
+#include <algorithm>
 #include <cstdint>
 
 #include "sorin_gear_core.h"
@@ -18,6 +19,15 @@ inline constexpr uint32_t SlashOf(uint32_t weapon_id, uint32_t look) {
     return weapon_id == 193u ? 27u : weapon_id == 194u ? 28u : 26u;
   }
   return look == kIronLook ? 26u : look == kYamatoLook ? 29u : look < kIronLook ? look : 0u;
+}
+
+// How loud a teammate's Sorin is, by the distance between the two players (world units). The game's own curve for its
+// second closest camera: full for about a screen, silent from three. The game measures from the camera with a curve
+// per zoom, and with the map zoomed out everything is loud everywhere, so this limits it.
+inline float FriendDecibel(float distance) {
+  if (!(distance > 360.0f)) return 0.0f;
+  if (distance < 650.0f) return -6.0f * (distance - 360.0f) / 290.0f;
+  return std::max(-96.0f, -6.0f - 90.0f * (distance - 650.0f) / 950.0f);
 }
 
 }  // namespace harmony::sorin

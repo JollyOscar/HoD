@@ -2671,7 +2671,7 @@ def sorin_crush_steps(i: int, role: str, args: argparse.Namespace) -> list[dict]
     ch, tier = args.chapter, CRUSH_TIER[args.difficulty]
     steps = into_room(role, args.bots or 2)
     pick = args.sorin == "all" or (role == "host" and args.sorin == "host")
-    steps[len(BOOT):len(BOOT)] = [{"do": "roster", "select": 12 if pick else 2}, {"do": "wait", "ms": 1500}]
+    steps[len(BOOT):len(BOOT)] = [{"do": "roster", "select": 12 if pick else args.partner}, {"do": "wait", "ms": 1500}]
     if role == "host":
         if tier >= 1:
             steps += [{"do": "tier", "tier": tier - 1}, {"do": "wait", "ms": 4000}]
@@ -2765,6 +2765,13 @@ def sorin_crush_check(logs: dict[str, str], args: argparse.Namespace) -> list[tu
         else:
             out.append((all(b[5] == "false" for b in began), f"{name}: only watches"))
         out.append((any(e[3] == "still" for e in ends), f"{name}: the game's own picture broke"))
+        # Nobody shouts the name of the crush Sorin's is built on; he shouts at the last cut.
+        names = re.findall(r"\[test\] game sound (VXJ?_[A-Z]{3}\d?_WAZA\d+)", text)
+        cries = re.findall(r"\[test\] crush name (\S+ -> \S+)", text)
+        if args.sorin == "host":
+            out.append((not names and len(cries) == len(began), f"{name}: the partner cries instead of naming a crush {cries} {names}"))
+        shouts = len(re.findall(r"\[test\] sorin voice CRUSH for", text))
+        out.append((shouts == len(ends) * (2 if args.sorin == "all" else 1), f"{name}: Sorin's shout heard {shouts} times"))
         for m in re.findall(r"\[test\] sorin crush breaks: .*", text):
             out.append(("enemies x0.02 shield on" in m, f"{name}: {m[7:]}"))
         for m in re.findall(r"\[test\] boss_bar.*", text):
@@ -5036,7 +5043,10 @@ def sorin_awake_steps(i: int, role: str, args: argparse.Namespace) -> list[dict]
               {"do": "wait", "ms": 4000}] + step("again")
     if role == "host":
         steps += [{"do": "wait", "ms": 2000}, {"do": "launch", "chapter": 1, "hard": False}]
-    steps += [{"do": "wait_for", "state": "chapter", "n": 1, "timeout_ms": 360000}] + in_stage + step("die")
+    steps += [{"do": "wait_for", "state": "chapter", "n": 1, "timeout_ms": 360000}] + in_stage
+    if role != "host":  # far away, where the host's sounds must not be heard
+        steps += [{"do": "warp_boss", "chapter": 1, "outside_door": True}, {"do": "wait", "ms": 1500}]
+    steps += step("die")
     if role == "host":
         steps += awaken + [{"do": "hp", "delta": -9999, "until": "dead"}, {"do": "wait", "ms": 3000},
                            {"do": "sorin", "label": "dead"}]
@@ -5098,6 +5108,14 @@ def sorin_awake_check(logs: dict[str, str], args: argparse.Namespace) -> list[tu
             on = re.search(rf"\[test\] sorin anim slot {s} 121 .*?, then 122", text)
             off = re.search(rf"\[test\] sorin anim slot {s} 122 .*?, then (?!122)", text[on.end():]) if on else None
             out.append((bool(on and off), f"{name}: the {who} burns while awakened and stops afterwards"))
+    for name, text in logs.items():
+        who = "him" if name == host else "a friend"
+        out.append((len(re.findall(rf"\[test\] sorin voice HMPH for {who}", text)) >= 3, f"{name}: the host's hmph is asked for"))
+        out.append((f"[test] sorin voice OUT1 for {who}" in text, f"{name}: the host's death cry is asked for"))
+    heard = [(float(a), float(b)) for a, b in re.findall(r"\[test\] sorin of a friend, sound \S+: (\d+) away, (-?[\d.]+) dB", logs[guest])]
+    near, far = [b for a, b in heard if a < 300], [b for a, b in heard if a > 1600]
+    out.append((bool(near) and min(near) > -13, f"{guest}: hears the host next to it ({near[:3]} dB)"))
+    out.append((bool(far) and max(far) <= -96, f"{guest}: does not hear the host far away ({far[:3]} dB)"))
     dead = re.search(r"\[test\] sorin dead: .*?awake (\d)", logs[host])
     out.append((bool(dead) and dead.group(1) == "0", f"{host}: dying ended the awakened form"))
     return out
@@ -7789,6 +7807,7 @@ def build_parser() -> argparse.ArgumentParser:
                        help="sorin_moves: outline his live damage boxes on screen")
         p.add_argument("--sorin", choices=("host", "all", "none"), default="host",
                        help="sorin: who picks character 12 (none: whatever the save holds)")
+        p.add_argument("--partner", type=int, default=2, help="sorin_crush: who does it with Sorin (6 = Shanoa; default 2, Alucard)")
         p.add_argument("--keep-save", action="store_true",
                        help="bots keep the profile and save of their last run instead of a fresh sandbox copy")
         p.add_argument("--pal-slot", type=int, choices=range(-1, 8), default=-1,
