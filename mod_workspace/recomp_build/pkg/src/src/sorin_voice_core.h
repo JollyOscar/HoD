@@ -29,7 +29,7 @@ struct VoiceTune {
 inline constexpr VoiceTune TuneOf(Tone tone) {
   switch (tone) {
     case Tone::kDeath: return {1.5f, 0.10f, 0.10f, 0.0f, 2.8f, 2.5f, 0.5f};
-    case Tone::kHmph: return {4.0f, 0.05f, 0.0f, 1.1f, 0.6f, 1.5f, 0.12f, 1.0f};
+    case Tone::kHmph: return {4.0f, 0.02f, 0.0f, 3.2f, 0.6f, 1.5f, 0.12f, 1.0f};
     case Tone::kShout: return {0.5f, 0.05f, 0.0f, 2.2f, 0.95f};
     default: return {0.5f, 0.12f, 0.12f, 0.0f, 4.0f};
   }
@@ -207,8 +207,8 @@ inline std::vector<float> MakeVoice(const std::vector<float>& in, uint32_t in_ra
     peak = std::max(peak, std::fabs(x[i]));
   }
   if (tune.nose > 0) {
-    // Lips closed: little is left above 1.5 kHz. Then the air comes out through the nose.
-    auto lips = detail::Biquad::Make(1500, kVoiceRate, false);
+    // Lips closed: little is left above 2 kHz. Then the air comes out through the nose.
+    auto lips = detail::Biquad::Make(2000, kVoiceRate, false);
     auto puff_low = detail::Biquad::Make(600, kVoiceRate, true), puff_high = detail::Biquad::Make(2600, kVoiceRate, false);
     const size_t voiced = x.size(), from = voiced * 6 / 10;
     x.resize(voiced + static_cast<size_t>(0.12 * kVoiceRate), 0.0f);

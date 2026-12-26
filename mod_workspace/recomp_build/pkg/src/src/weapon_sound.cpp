@@ -106,7 +106,7 @@ constexpr Entry kFiles[] = {
     {kSorinFar, "sorin_far.wav", 1.0f, Kind::kTouch},
     {kSorinBlades, "sorin_blades.wav", 0.8f, Kind::kTouch},
     {kSorinShot, "sorin_shot.wav", 0.7f, Kind::kTouch},
-    {kSorinAwaken, "sorin_awaken.wav", 2.4f, Kind::kTouch},
+    {kSorinAwaken, "sorin_awaken.wav", 1.7f, Kind::kTouch},
     {kSorinAwakenEnd, "sorin_awaken_end.wav", 0.9f, Kind::kTouch},
     {kSorinSigh, "sorin_sigh.wav", 0.5f, Kind::kTouch},
     {kSorinAura, "sorin_aura_loop.wav", 0.42f, Kind::kLoop},
@@ -117,7 +117,7 @@ constexpr auto kEntries = [] {
   std::array<Entry, kEntryCount> all{};
   for (size_t i = 0; i < kFileCount; ++i) all[i] = kFiles[i];
   for (int i = 0; i < harmony::sorin::kVoiceLines; ++i) {
-    const float loud = harmony::sorin::ToneOf(i) != harmony::sorin::Tone::kCalm ? 1.5f : harmony::sorin::IsAttackLine(i) ? 0.75f : 0.95f;
+    const float loud = i == harmony::sorin::kLineAwaken ? 4.2f : harmony::sorin::ToneOf(i) != harmony::sorin::Tone::kCalm ? 1.5f : harmony::sorin::IsAttackLine(i) ? 0.75f : 0.95f;
     all[kFileCount + static_cast<size_t>(i)] = {kSorinVoice + static_cast<uint32_t>(i), nullptr, loud, Kind::kVoice, i};
   }
   return all;
@@ -131,6 +131,7 @@ constexpr float kSwordRms = 0.114f;
 // output as the RMS of 0.6 s, full sound effect volume, nearest distance. Clips are brought to it.
 constexpr float kTargetRms = 0.092f;
 constexpr float kMaxPeak = 0.7f;           // room for the game's own sounds next to it
+constexpr float kHmphPeak = 0.95f;         // Sorin's hmph has to be heard over his awakening
 constexpr float kSilence = 0.01f;          // -40 dB: what is quieter at the start is skipped
 
 constexpr uint32_t kSfxCategory = 5u;           // sub_8259A0D0: the options menu's SFX volume
@@ -257,7 +258,8 @@ bool Load(ma_engine* engine, const Entry& entry, std::vector<float> samples, Cli
     peak = std::max({peak, std::abs(pcm[2 * i]), std::abs(pcm[2 * i + 1])});
   }
   const float rms = static_cast<float>(std::sqrt(loudest / (2.0 * static_cast<double>(window))));
-  clip->gain = std::min(entry.loud * (brief ? kSwordRms : kTargetRms) / rms, kMaxPeak / peak);
+  const bool hmph = entry.kind == Kind::kVoice && entry.line == harmony::sorin::kLineAwaken;
+  clip->gain = std::min(entry.loud * (brief ? kSwordRms : kTargetRms) / rms, (hmph ? kHmphPeak : kMaxPeak) / peak);
   constexpr ma_uint32 kFlags = MA_SOUND_FLAG_NO_SPATIALIZATION | MA_SOUND_FLAG_NO_PITCH;
   for (; clip->voices < kVoices; ++clip->voices) {
     ma_audio_buffer_ref& source = clip->source[clip->voices];

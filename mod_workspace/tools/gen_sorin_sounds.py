@@ -262,7 +262,6 @@ def awaken(m, up=0):  # everything is drawn in, breaks out, and catches fire
     tone = sum(np.sign(np.sin(2 * np.pi * np.cumsum(f0 * 2 ** (2.6 * u ** 1.6)) / SR)) for f0 in (62, 62.9, 93.4))
     m.add(lowpass(tone, 2600) / 3 * u ** 1.7, 0.5)
     m.add(m.whoosh(BURST, 260, 5200, 0.8, 0.97, 2.2), 0.9)
-    m.add(m.crackle(BURST, 34, 1500, 8000, 0.006, 0.5), 0.45)
     # the burst: a drop into the lowest octave under a wall of air
     long = int(1.5 * SR)
     t = np.arange(long) / SR
@@ -276,13 +275,11 @@ def awaken(m, up=0):  # everything is drawn in, breaks out, and catches fire
         high = np.exp(-tt / 0.16) * np.exp(-0.5 * (np.log2(np.maximum(f, 20) / 2200) / 1.3) ** 2)
         return low + 0.9 * high
     for pan in (-0.8, 0.8):
-        m.add(soft(m.paint(1.6, blast), 2.6), 0.95, BURST, pan)
+        m.add(soft(m.paint(1.6, blast), 1.4), 0.95, BURST, pan)
     # and the flame it leaves behind, handing over to the aura loop
     for pan in (-0.7, 0.7):
         m.add(m.paint(1.9, lambda tt, f: flame(tt, f) * min(tt / 0.15, 1) * np.exp(-tt / 1.1)), 1.0, BURST + 0.05, pan)
-    m.add(m.crackle(1.5, 90, 900, 9000, 0.010, 1.7), 0.75, BURST, 0.4)
-    m.add(m.crackle(1.5, 90, 700, 7000, 0.013, 1.7), 0.75, BURST + 0.02, -0.4)
-    m.mix = soft(m.mix / 1.6, 1.8)
+    m.mix = soft(m.mix / 1.6, 1.2)
 
 
 def flame(t, f):
@@ -295,7 +292,6 @@ def flame(t, f):
 def awaken_end(m, up=0):  # the fire is blown out
     m.add(m.whoosh(0.7, 1700, 160, 0.8, 0.12, 1.2), 0.9)
     m.add(m.thump(0.4, 110, 46, 0.12), 0.5)
-    m.add(m.crackle(0.5, 22, 900, 5000, 0.009, 1.6), 0.35, 0.05)
 
 
 def seamless(m, x, seconds):
@@ -313,7 +309,6 @@ AURA = 4.0
 def aura(m, up=0):  # loop: the fire around him while he is awakened
     for pan in (-0.8, 0.8):
         m.add(seamless(m, m.paint(AURA + 0.5, flame), AURA), 0.8, 0, pan)
-        m.add(m.crackle(AURA - 0.06, 60, 900, 8000, 0.010, 1.0), 0.5, 0, pan)
     t = np.arange(int(AURA * SR)) / SR
     m.add(np.sin(2 * np.pi * 52 * t) * (0.7 + 0.3 * np.sin(2 * np.pi * 1.5 * t)), 0.22)
 
