@@ -18,6 +18,7 @@
 #include "sorin_counter_core.h"
 #include "sorin_gear_core.h"
 #include "sorin_moves_core.h"
+#include "sorin_rise_core.h"
 #include "sorin_skills_core.h"
 #include "sorin_ultimate_core.h"
 
@@ -99,6 +100,13 @@ inline std::vector<Move> Moves(bool counter = true) {
                " cuts run along the whole path, worth " + Times(t.dash_power) +
                " his attack between them. In the air B alone does it too. Keep X held through it and he starts sheathing as it ends.",
                sorin_skills::kDash});
+  const auto& r = harmony::sorin::rise::kTune;
+  m.push_back({"Up + B", "Rising cut", Num(r.mp) + " MP",
+               "On the ground. He leaps up with an upward slash: " + std::to_string(std::size(harmony::sorin::rise::kCuts)) +
+               " cuts worth " + Times(r.power) + " his attack if all of them land. It reaches only " + Px(r.front) +
+               " ahead, but " + Px(harmony::sorin::rise::kTop) + " up. Nothing can hurt him for the first " + Secs(r.safe) +
+               ". From the top he can go on with anything he can do in a jump.",
+               sorin_skills::kRising});
   if (counter) {
     const auto& c = harmony::sorin::counter::kTune;
     m.push_back({"Down + B", "Counter draw", c.stance_mp > 0.0f ? Num(c.stance_mp) + " MP" : "",

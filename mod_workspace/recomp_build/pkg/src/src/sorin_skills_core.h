@@ -55,8 +55,7 @@ constexpr Skill SkillOfGid(uint32_t gid) { return gid < kCategoryGid ? kNone : S
 // The game's skill slots: 8 = B, 9 = Up + B, 10 = Forward + B, 11 = Down + B, 12 = RB.
 constexpr uint32_t kFirstSlot = 8, kSlots = 5;
 // The distant cut has no row there: it is on Y, and the page has no Y row for him. F6 > Sorin's Moves shows its level.
-// Up + B stays blank until the rising cut is in the game: then kRising goes there.
-constexpr Skill kSlotSkill[kSlots] = {kAwaken, kNone, kDash, kCounter, kBlades};
+constexpr Skill kSlotSkill[kSlots] = {kAwaken, kRising, kDash, kCounter, kBlades};
 // counter: the counter draw is on (sorin_counter::On); without it Down + B is the dash cut.
 constexpr Skill SkillInSlot(uint32_t slot, bool counter) {
   if (slot < kFirstSlot || slot >= kFirstSlot + kSlots) return kNone;
@@ -80,7 +79,7 @@ inline constexpr Info kInfo[kSkills] = {
     {"Distant Cut", "Opens on an enemy across the room.\nPress Y to use it."},
     {"Orbiting Blades", "Four blades circle him. Use it\nagain to fire them. Also Up + Y."},
     {"Counter Draw", "Crouch: a hit taken in the stance\nis answered by a perfect draw."},
-    {"Rising Cut", "Cuts upward and leaps with it.\nReaches enemies above him."},
+    {"Rising Cut", "Leaps up with an upward cut.\nHits close by and above him."},
 };
 
 // Text ids: package << 26 | category << 16 | index. No text file has package 40, so the game finds nothing there

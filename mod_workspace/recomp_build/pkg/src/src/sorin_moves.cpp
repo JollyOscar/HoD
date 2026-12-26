@@ -40,6 +40,7 @@
 #include "sorin_moves_core.h"
 #include "sorin_moves_fx.h"
 #include "sorin_skills.h"
+#include "sorin_rise_fx.h"
 #include "sorin_ultimate_fx.h"
 #include "stage_flow.h"
 #include "testbot.h"
@@ -122,6 +123,7 @@ enum class HitShape : uint8_t { kBox, kSprite, kWave };
 struct Hit {
   HitShape shape = HitShape::kBox;
   int anim = 0, tick = -1;                 // kSprite: animation, last tick already used
+  int until = 10000;                       // kSprite: the tick at which this cut is over
   float x = 0, y = 0, reach = 0, age = 0;  // kWave
   int dir = 1;
   bool strong = false;
@@ -184,6 +186,7 @@ struct Local {
   float swing_length = 0;
   Focus focus;
   harmony::sorin::counter::Counter counter;  // Down + B (sorin_counter.h)
+  rise::Rise rise;            // Up + B (sorin_rise_core.h)
   ultimate::Ultimate ult;     // B alone with five bright diamonds (sorin_ultimate_core.h)
   ultimate::DoubleTap leave;  // B alone twice ends the awakened form
   bool hit_pending = false;  // TakeDamage asked about a hit: AfterTakeDamage says whether it took HP
@@ -292,7 +295,7 @@ struct Shared {
   Clock::time_point at{};
   // test counters
   int n_draw = 0, n_perfect = 0, n_far = 0, n_dash = 0, n_blades = 0, n_shots = 0, n_awake = 0, n_big = 0,
-      n_boxes = 0, n_iframes = 0, n_sparks = 0, n_swings = 0, n_ults = 0;
+      n_boxes = 0, n_iframes = 0, n_sparks = 0, n_swings = 0, n_ults = 0, n_rises = 0;
   float dash_moved = 0, atk = 0, mp = 0, held = 0;
 };
 Shared& S() {
@@ -437,6 +440,10 @@ bool StepPose(uint32_t player, uint32_t dll, float dt) {
     slot->cut_in = (p->id == 117 || p->id == 134) && swings && slot->swing_age <= kTune.dash_time + dt;
   }
   slot->cut_in |= starts;
+  if (p->id == rise::kAnim && StanceOf(game_anim) == Stance::kAir) {  // he leaves the ground in it: the landing ends it, and a second jump
+    slot->from = Stance::kAir;
+    if (p->t >= rise::kEndTick && (game_anim == 10 || game_anim == 38 || game_anim == 74 || game_anim == 75)) p->Stop();
+  }
   // The game's kicks hit with their own animation. A friend's draw may arrive while he still dives here.
   const bool kicks = (state == kStateDive && (old_state != state || IsLocal(player))) ||
                      (state == kStateSlide && old_state != state && p->id != 116);
@@ -448,7 +455,9 @@ bool StepPose(uint32_t player, uint32_t dll, float dt) {
     const Stance body = StanceOf(game_anim);
     if ((p->id == 110 || p->id == 132) && body != Stance::kStand) p->Stop();  // he moves on before the sheathe is over
     const Pose was = *p;
-    p->Step(dt, state == kStateIdle || body == Stance::kStand, ForSteps(player, p->id, [](int, int, uint32_t) {}));
+    // The rising cut waits with him in the pause of a hit: cut and flight stay together.
+    const float step = p->id == rise::kAnim && U32(player + kFrozenOff) != 0u ? 0.0f : dt;
+    p->Step(step, state == kStateIdle || body == Stance::kStand, ForSteps(player, p->id, [](int, int, uint32_t) {}));
     const auto begins = [&](int anim, float tick) {  // the guard clicks 20 ticks into the sound
       return p->id == anim && p->t >= tick && (was.id != anim || was.t < tick);
     };
@@ -526,6 +535,7 @@ uint32_t FxSound(Fx kind) {
     case Fx::kShot: return kSeThrow;
     case Fx::kAwaken: return kSeAwaken;
     case Fx::kUltimate: return kSeHeavy;
+    case Fx::kRise: return kSeSwing;
     default: return 0;
   }
 }
@@ -537,6 +547,7 @@ void PlayMove(PPCContext& ctx, uint8_t* base, Fx kind, uint32_t player, float x,
   switch (kind) {
     case Fx::kFar: own = harmony::sorin_sound::Play(ws::kSorinFar, player, x, y); break;
     case Fx::kDash: own = harmony::sorin_sound::Play(ws::kSorinDash, player, x, y); break;
+    case Fx::kRise: harmony::sorin_sound::Play(ws::kSorinDash, player, x, y); break;  // the leap, over the swing
     case Fx::kShot: own = harmony::sorin_sound::Play(ws::kSorinShot, player, x, y, delay); break;
     case Fx::kAwaken: own = harmony::sorin_sound::Awaken(player, x, y); break;
     case Fx::kUltimate:
@@ -677,7 +688,7 @@ void Show(PPCContext& ctx, uint8_t* base, Fx kind, float x0, float y0, float x1,
   }
   if (kind == Fx::kPerfect) PlayPerfect(ctx, base, L.player, x0, y0);
   PlayMove(ctx, base, kind, L.player, (x0 + x1) * 0.5f, (y0 + y1) * 0.5f, kTune.blade_shot_gap * static_cast<float>(blade));
-  if (kind == Fx::kDraw) harmony::sorin_sound::Slash(L.player, L.weapon, static_cast<uint32_t>(L.sword), x0, y0);
+  if (kind == Fx::kDraw || kind == Fx::kRise) harmony::sorin_sound::Slash(L.player, L.weapon, static_cast<uint32_t>(L.sword), x0, y0);
   FxItem f{kind, x0, y0, x1, y1, dir};
   f.pose = pose;
   f.sword = L.sword;
@@ -873,7 +884,7 @@ void PlayRemoteSounds(PPCContext& ctx, uint8_t* base) {
     }
     if (f.kind == Fx::kPerfect) PlayPerfect(ctx, base, who ? who : 1u, f.x0, f.y0);
     PlayMove(ctx, base, f.kind, who ? who : 1u, (f.x0 + f.x1) * 0.5f, (f.y0 + f.y1) * 0.5f, f.delay);
-    if (f.kind == Fx::kDraw && who) {
+    if ((f.kind == Fx::kDraw || f.kind == Fx::kRise) && who) {
       harmony::sorin_sound::Slash(who, ReadWeapon(ctx, base, who).id, static_cast<uint32_t>(f.sword), f.x0, f.y0);
     }
   }
@@ -1075,6 +1086,55 @@ static void TraceDive(uint8_t* base, uint32_t player, uint32_t dll, float dt) {
   }
 }
 
+static void StartRise(PPCContext& ctx, uint8_t* base, const Weapon& w, int dir) {
+  L.draw.Cancel();
+  L.far.Cancel();
+  L.rise.Start(dir);
+  for (const rise::Cut& c : rise::kCuts) {
+    Hit h;
+    h.shape = HitShape::kSprite;
+    h.anim = rise::kAnim;
+    h.tick = c.from - 1;
+    h.until = c.to;
+    h.left = 2.0f;  // the animation ends it
+    h.dir = dir;
+    h.strong = c.share >= kStrongShare;
+    h.skill = sorin_skills::kRising;
+    h.damage = SkillDamage(h.skill, w.atk, rise::kTune.power * c.share, {});
+    h.attack_id = NewAttackId();
+    L.hits.push_back(h);
+  }
+  Show(ctx, base, Fx::kRise, L.x, L.y, L.x, L.y, dir, rise::kAnim);
+  Count(&Shared::n_rises);
+  if (harmony::testbot::Active()) REXLOG_INFO("[test] sorin rise starts at ({:.0f}, {:.0f}), atk {:.1f}", L.x, L.y, w.atk);
+}
+
+// One step of it: he stands, leaves the ground by the game's own jump, and flies at the cut's speed until it is over.
+static void StepRise(uint32_t player, uint32_t dll, bool still, bool broken, float dt) {
+  using Do = rise::Rise::Do;
+  const bool was = L.rise.on;
+  const float from = L.rise.t;
+  const Do now = L.rise.Step(dt, still, broken);
+  if (was && broken) {
+    std::erase_if(L.hits, [](const Hit& h) { return h.shape == HitShape::kSprite && h.anim == rise::kAnim; });
+    if (harmony::testbot::Active()) REXLOG_INFO("[test] sorin rise broken off at {:.2f} s", from);
+  }
+  if (L.rise.wait > 0.0f && harmony::testbot::Active()) {  // the leap, and the fall after it
+    REXLOG_INFO("[test] sorin rise {:.3f} s step {} state {} feet {:.1f} still {}", rise::kTune.cooldown - L.rise.wait, static_cast<int>(now),
+                U32(dll + kStateOff), F32(player + kFeetOff + 4u), still);
+  }
+  const uint32_t phys = U32(dll + kPhysicsOff);
+  if (now == Do::kNothing || !Ok(phys)) return;
+  PutF32(phys + kPhysVx, 0.0f);
+  PutU32(dll + kFacingLeftOff, L.rise.dir < 0 ? 1u : 0u);  // the slash is on this side
+  if (now == Do::kLaunch) {
+    PutU32(dll + kNextStateOff, kStateJump);
+    PutU32(dll + kNextPoseOff, 0u);
+  } else if (now == Do::kFly || now == Do::kLetGo) {
+    PutF32(phys + kPhysVy, now == Do::kFly ? -rise::kTune.speed : -rise::kTune.carry);
+  }
+}
+
 static void StartUltimate(PPCContext& ctx, uint8_t* base, uint32_t player, const Weapon& w, int dir) {
   L.focus.bright = std::max(L.focus.bright - ultimate::kTune.cost, 0);
   L.draw.Cancel();
@@ -1202,7 +1262,8 @@ void AfterPlayerStep(PPCContext& ctx, uint8_t* base, uint32_t player, uint32_t d
   const bool scripted = U8(player + kScriptedOff) != 0u;
   const bool hit_stop = U32(player + kFrozenOff) != 0u;  // the pause when a swing lands
   const bool dives = state == kStateDive || U32(dll + kNextStateOff) == kStateDive;  // the game allows no attack in it
-  const bool can_act = !hurt && !scripted && !dives && L.dash_left <= 0.0f && !L.ult.on;
+  StepRise(player, dll, hit_stop, hurt || scripted || dives, dt);
+  const bool can_act = !hurt && !scripted && !dives && L.dash_left <= 0.0f && !L.ult.on && !L.rise.on;
   L.since_hit = std::min(L.since_hit + dt, 99.0f);
   // A flinch that took no HP (a hit the game turned away) leaves the draw charging; a real hit has
   // already stopped it in AfterTakeDamage.
@@ -1402,8 +1463,8 @@ void AfterPlayerStep(PPCContext& ctx, uint8_t* base, uint32_t player, uint32_t d
       // Down and B together: he crouches a few frames after Down, so the press waits for that (kTune.input_buffer)
       // instead of becoming something else.
     } else if (what == What::kWait) {
-    } else if (what == What::kUp) {
-      L.skill.Use();  // free: the rising cut comes here
+    } else if (what == What::kUp && grounded) {
+      if (state != kStateSlide && L.rise.Ready() && L.skill.Use() && spend(rise::kTune.mp)) StartRise(ctx, base, w, dir);
     } else if (what == What::kPlain && grounded && !crouching) {
       const bool twice = L.skill.twice;
       L.skill.Use();
@@ -1614,8 +1675,10 @@ void AfterHitboxes(PPCContext& ctx, uint8_t* base, uint32_t player) {
       }
       const int now = static_cast<int>(p->t);
       sprite.clear();
-      SpriteBoxes(player, h.anim, h.tick, now, L.dir, &sprite);
+      if (now <= h.tick) continue;  // not its turn yet, or he waits in the pause of a hit
+      SpriteBoxes(player, h.anim, h.tick, std::min(now, h.until - 1), L.dir, &sprite);
       h.tick = now;
+      if (now >= h.until) h.left = 0.0f;
       for (const Rect& r : sprite) add(h, r);
     } else if (h.shape == HitShape::kWave) {
       const float prev = h.age;
@@ -1751,7 +1814,7 @@ bool OnTakeDamage(uint32_t player, double damage) {
     Count(&Shared::n_iframes);
     return true;
   }
-  if (L.ult.on) {
+  if (L.ult.on || L.rise.Safe()) {
     Count(&Shared::n_iframes);
     return true;
   }
@@ -1899,7 +1962,12 @@ void Draw(ImGuiIO& io) {
   ImDrawList* dl = ImGui::GetBackgroundDrawList();  // under the F6 menu and the mod's own overlays
   for (const auto& f : s.fx) {
     if (f.kind == Fx::kUltimate) DrawUltimate(dl, v, f);
-    else DrawFx(dl, v, f);
+    else if (f.kind == Fx::kRise) {  // drawn by its own file
+      const Fade fade(f.other);
+      DrawRise(dl, v, f, LookOf(f.sword));
+    } else {
+      DrawFx(dl, v, f);
+    }
   }
   if (g_test_boxes.load(std::memory_order_relaxed)) {
     const Rect& b = s.body;  // where he can be hit
@@ -2003,15 +2071,15 @@ std::string DescribeForTest() {
   char b[512];
   std::snprintf(b, sizeof(b),
                 "draws %d perfect %d far %d big %d dash %d moved %.0f blades %d shots %d awakened %d "
-                "boxes %d iframes %d sparks %d swings %d sword %d pips %d bright %d ults %d awake %d enemies %zu atk %.1f mp %.0f cam (%.0f, %.0f) "
+                "boxes %d iframes %d sparks %d swings %d sword %d pips %d bright %d ults %d rises %d awake %d enemies %zu atk %.1f mp %.0f cam (%.0f, %.0f) "
                 "zoom %.3f view %.0fx%.0f player (%.0f, %.0f) screen (%.2f, %.2f)",
                 s.n_draw, s.n_perfect, s.n_far, s.n_big, s.n_dash, s.dash_moved, s.n_blades, s.n_shots,
-                s.n_awake, s.n_boxes, s.n_iframes, s.n_sparks, s.n_swings, s.sword, s.pips, s.bright, s.n_ults, s.awake ? 1 : 0, s.enemies.size(), s.atk, s.mp,
+                s.n_awake, s.n_boxes, s.n_iframes, s.n_sparks, s.n_swings, s.sword, s.pips, s.bright, s.n_ults, s.n_rises, s.awake ? 1 : 0, s.enemies.size(), s.atk, s.mp,
                 s.view.cam_x, s.view.cam_y, s.view.zoom, s.view.view_w, s.view.view_h, s.cx, s.cy,
                 (s.cx - s.view.cam_x) * s.view.zoom / std::max(s.view.view_w, 1.0f),
                 (s.cy - s.view.cam_y) * s.view.zoom / std::max(s.view.view_h, 1.0f));
   s.n_draw = s.n_perfect = s.n_far = s.n_big = s.n_dash = s.n_blades = s.n_shots = s.n_awake = 0;
-  s.n_boxes = s.n_iframes = s.n_sparks = s.n_swings = s.n_ults = 0;
+  s.n_boxes = s.n_iframes = s.n_sparks = s.n_swings = s.n_ults = s.n_rises = 0;
   return b;
 }
 
