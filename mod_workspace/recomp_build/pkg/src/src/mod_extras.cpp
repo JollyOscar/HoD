@@ -1856,49 +1856,116 @@ void LoadSavedPalettesLocked(ExtrasState& s) {
   }
 }
 
+// The plain settings of mod_extras.toml, in the order they are written. A new setting is one row here.
+// A key never changes once released; its default is the field's or the module's own (a missing key is
+// left alone). The wishlist, the Boss Rush bests and the palettes are written and read by hand below.
+struct Setting {
+  enum Kind { kBool, kInt, kVoice };
+  const char* key;
+  Kind kind;
+  int64_t (*get)(const ExtrasState&);
+  void (*set)(ExtrasState&, int64_t);  // clamps like the reader always did
+};
+constexpr Setting kSettings[] = {
+    {"loot_feed_enabled", Setting::kBool, [](const ExtrasState& s) -> int64_t { return s.loot_feed_enabled; },
+     [](ExtrasState& s, int64_t v) { s.loot_feed_enabled = v != 0; }},
+    {"loot_feed_min_rarity", Setting::kInt, [](const ExtrasState& s) -> int64_t { return s.loot_feed_min_rarity; },
+     [](ExtrasState& s, int64_t v) { s.loot_feed_min_rarity = static_cast<int>(std::clamp<int64_t>(v, 1, 6)); }},
+    {"loot_feed_broadcast", Setting::kBool, [](const ExtrasState& s) -> int64_t { return s.loot_feed_broadcast; },
+     [](ExtrasState& s, int64_t v) { s.loot_feed_broadcast = v != 0; }},
+    {"loot_lobby_panel", Setting::kBool, [](const ExtrasState& s) -> int64_t { return s.loot_lobby_panel; },
+     [](ExtrasState& s, int64_t v) { s.loot_lobby_panel = v != 0; }},
+    {"shop_sell_panel", Setting::kBool, [](const ExtrasState& s) -> int64_t { return s.shop_panel; },
+     [](ExtrasState& s, int64_t v) { s.shop_panel = v != 0; }},
+    {"sell_keep", Setting::kInt, [](const ExtrasState& s) -> int64_t { return s.sell_keep; },
+     [](ExtrasState& s, int64_t v) { s.sell_keep = static_cast<int>(std::clamp<int64_t>(v, kSellKeepMin, 9)); }},
+    {"rush_timer_hud", Setting::kBool, [](const ExtrasState& s) -> int64_t { return s.rush_timer_hud; },
+     [](ExtrasState& s, int64_t v) { s.rush_timer_hud = v != 0; }},
+    {"skeleton_revive_hud", Setting::kBool, [](const ExtrasState& s) -> int64_t { return s.skeleton_revive_hud; },
+     [](ExtrasState& s, int64_t v) { s.skeleton_revive_hud = v != 0; }},
+    {"palettes_sync_enabled", Setting::kBool, [](const ExtrasState& s) -> int64_t { return s.palettes_sync_enabled; },
+     [](ExtrasState& s, int64_t v) { s.palettes_sync_enabled = v != 0; }},
+    {"rush_auto_warp", Setting::kBool, [](const ExtrasState& s) -> int64_t { return s.rush.auto_warp; },
+     [](ExtrasState& s, int64_t v) { s.rush.auto_warp = v != 0; }},
+    {"rush_auto_advance", Setting::kBool, [](const ExtrasState& s) -> int64_t { return s.rush.auto_advance; },
+     [](ExtrasState& s, int64_t v) { s.rush.auto_advance = v != 0; }},
+    {"rush_skip_lobby", Setting::kBool, [](const ExtrasState& s) -> int64_t { return s.rush.skip_lobby; },
+     [](ExtrasState& s, int64_t v) { s.rush.skip_lobby = v != 0; }},
+    {"boss_hp_bar", Setting::kBool, [](const ExtrasState& s) -> int64_t { return harmony::boss_hud::Enabled(); },
+     [](ExtrasState& s, int64_t v) { harmony::boss_hud::SetEnabled(v != 0); }},
+    {"boss_hp_numbers", Setting::kBool, [](const ExtrasState& s) -> int64_t { return harmony::boss_hud::ShowNumbers(); },
+     [](ExtrasState& s, int64_t v) { harmony::boss_hud::SetShowNumbers(v != 0); }},
+    {"mvp_card", Setting::kBool, [](const ExtrasState& s) -> int64_t { return harmony::damage_meter::CardEnabled(); },
+     [](ExtrasState& s, int64_t v) { harmony::damage_meter::SetCardEnabled(v != 0); }},
+    {"damage_share", Setting::kBool, [](const ExtrasState& s) -> int64_t { return harmony::damage_meter::ShareEnabled(); },
+     [](ExtrasState& s, int64_t v) { harmony::damage_meter::SetShareEnabled(v != 0); }},
+    {"map_pings", Setting::kBool, [](const ExtrasState& s) -> int64_t { return harmony::map_ping::Enabled(); },
+     [](ExtrasState& s, int64_t v) { harmony::map_ping::SetEnabled(v != 0); }},
+    {"teammate_arrows", Setting::kBool, [](const ExtrasState& s) -> int64_t { return harmony::teammates::Enabled(); },
+     [](ExtrasState& s, int64_t v) { harmony::teammates::SetEnabled(v != 0); }},
+    {"voice_language", Setting::kVoice, [](const ExtrasState&) -> int64_t { return static_cast<int64_t>(harmony::voice_language::Choice()); },
+     [](ExtrasState&, int64_t v) { harmony::voice_language::SetChoice(static_cast<harmony::voice_language::Voice>(v)); }},
+    {"map_ping_pad", Setting::kBool, [](const ExtrasState& s) -> int64_t { return harmony::map_ping::PadCombo(); },
+     [](ExtrasState& s, int64_t v) { harmony::map_ping::SetPadCombo(v != 0); }},
+    {"rush_warp_into_arena", Setting::kBool, [](const ExtrasState& s) -> int64_t { return s.rush.warp_into_arena; },
+     [](ExtrasState& s, int64_t v) { s.rush.warp_into_arena = v != 0; }},
+    {"rush_endless", Setting::kBool, [](const ExtrasState& s) -> int64_t { return s.rush.endless; },
+     [](ExtrasState& s, int64_t v) { s.rush.endless = v != 0; }},
+    {"rush_tier_mode", Setting::kInt, [](const ExtrasState& s) -> int64_t { return std::clamp(s.rush.tier_pick, 0, 3); },
+     [](ExtrasState& s, int64_t v) { s.rush.tier_pick = static_cast<int>(std::clamp<int64_t>(v, 0, 3)); }},
+    {"endless_card", Setting::kBool, [](const ExtrasState& s) -> int64_t { return harmony::endless::CardEnabled(); },
+     [](ExtrasState& s, int64_t v) { harmony::endless::SetCardEnabled(v != 0); }},
+    {"level_up_popup", Setting::kBool, [](const ExtrasState& s) -> int64_t { return harmony::level_up::Enabled(); },
+     [](ExtrasState& s, int64_t v) { harmony::level_up::SetEnabled(v != 0); }},
+    {"level_up_sound", Setting::kBool, [](const ExtrasState& s) -> int64_t { return harmony::level_up::SoundEnabled(); },
+     [](ExtrasState& s, int64_t v) { harmony::level_up::SetSoundEnabled(v != 0); }},
+    {"level_up_what", Setting::kBool, [](const ExtrasState& s) -> int64_t { return harmony::level_up::WhatEnabled(); },
+     [](ExtrasState& s, int64_t v) { harmony::level_up::SetWhatEnabled(v != 0); }},
+    {"achievement_popup", Setting::kBool, [](const ExtrasState& s) -> int64_t { return harmony::achievements::PopupEnabled(); },
+     [](ExtrasState& s, int64_t v) { harmony::achievements::SetPopupEnabled(v != 0); }},
+    {"achievement_sound", Setting::kBool, [](const ExtrasState& s) -> int64_t { return harmony::achievements::SoundEnabled(); },
+     [](ExtrasState& s, int64_t v) { harmony::achievements::SetSoundEnabled(v != 0); }},
+    {"six_star_chime", Setting::kBool, [](const ExtrasState& s) -> int64_t { return harmony::card_sound::SixStarEnabled(); },
+     [](ExtrasState& s, int64_t v) { harmony::card_sound::SetSixStarEnabled(v != 0); }},
+    {"sorin_crush_effect", Setting::kInt, [](const ExtrasState& s) -> int64_t { return harmony::sorin_crush::ScreenEffect(); },
+     [](ExtrasState& s, int64_t v) { harmony::sorin_crush::SetScreenEffect(static_cast<int>(std::clamp<int64_t>(v, 0, 2))); }},
+    {"level_up_volume", Setting::kInt, [](const ExtrasState& s) -> int64_t { return harmony::level_up::SoundVolume(); },
+     [](ExtrasState& s, int64_t v) { harmony::level_up::SetSoundVolume(static_cast<int>(v)); }},
+    {"wishlist_online", Setting::kBool, [](const ExtrasState& s) -> int64_t { return s.wishlist_online; },
+     [](ExtrasState& s, int64_t v) { s.wishlist_online = v != 0; }},
+    {"wishlist_locked_tiers", Setting::kBool, [](const ExtrasState& s) -> int64_t { return s.wishlist_locked_tiers; },
+     [](ExtrasState& s, int64_t v) { s.wishlist_locked_tiers = v != 0; }},
+};
+
+// voice_language is saved as a word.
+const char* VoiceWord(harmony::voice_language::Voice v) {
+  return v == harmony::voice_language::Voice::kGame       ? "game"
+         : v == harmony::voice_language::Voice::kJapanese ? "japanese"
+                                                          : "english";
+}
+harmony::voice_language::Voice VoiceFromWord(const std::string& w) {
+  return w == "japanese"  ? harmony::voice_language::Voice::kJapanese
+         : w == "english" ? harmony::voice_language::Voice::kEnglish
+                          : harmony::voice_language::Voice::kGame;
+}
+
 void SaveExtrasConfigLocked(const ExtrasState& s) {
   if (s.extras_toml_path.empty()) return;
   std::ostringstream out;
 
   out << "# Castlevania: Harmony of Despair - Expansion Extras Settings\n";
-  out << "loot_feed_enabled = " << (s.loot_feed_enabled ? "true" : "false") << "\n";
-  out << "loot_feed_min_rarity = " << s.loot_feed_min_rarity << "\n";
-  out << "loot_feed_broadcast = " << (s.loot_feed_broadcast ? "true" : "false") << "\n";
-  out << "loot_lobby_panel = " << (s.loot_lobby_panel ? "true" : "false") << "\n";
-  out << "shop_sell_panel = " << (s.shop_panel ? "true" : "false") << "\n";
-  out << "sell_keep = " << s.sell_keep << "\n";
-  out << "rush_timer_hud = " << (s.rush_timer_hud ? "true" : "false") << "\n";
-  out << "skeleton_revive_hud = " << (s.skeleton_revive_hud ? "true" : "false") << "\n";
-  out << "palettes_sync_enabled = " << (s.palettes_sync_enabled ? "true" : "false") << "\n";
-  out << "rush_auto_warp = " << (s.rush.auto_warp ? "true" : "false") << "\n";
-  out << "rush_auto_advance = " << (s.rush.auto_advance ? "true" : "false") << "\n";
-  out << "rush_skip_lobby = " << (s.rush.skip_lobby ? "true" : "false") << "\n";
-  out << "boss_hp_bar = " << (harmony::boss_hud::Enabled() ? "true" : "false") << "\n";
-  out << "boss_hp_numbers = " << (harmony::boss_hud::ShowNumbers() ? "true" : "false") << "\n";
-  out << "mvp_card = " << (harmony::damage_meter::CardEnabled() ? "true" : "false") << "\n";
-  out << "damage_share = " << (harmony::damage_meter::ShareEnabled() ? "true" : "false") << "\n";
-  out << "map_pings = " << (harmony::map_ping::Enabled() ? "true" : "false") << "\n";
-  out << "teammate_arrows = " << (harmony::teammates::Enabled() ? "true" : "false") << "\n";
-  {
-    const auto voice = harmony::voice_language::Choice();
-    out << "voice_language = \"" << (voice == harmony::voice_language::Voice::kGame ? "game"
-                                      : voice == harmony::voice_language::Voice::kJapanese ? "japanese" : "english") << "\"\n";
+  for (const Setting& set : kSettings) {
+    const int64_t v = set.get(s);
+    out << set.key << " = ";
+    if (set.kind == Setting::kBool) {
+      out << (v != 0 ? "true" : "false");
+    } else if (set.kind == Setting::kVoice) {
+      out << "\"" << VoiceWord(static_cast<harmony::voice_language::Voice>(v)) << "\"";
+    } else {
+      out << v;
+    }
+    out << "\n";
   }
-  out << "map_ping_pad = " << (harmony::map_ping::PadCombo() ? "true" : "false") << "\n";
-  out << "rush_warp_into_arena = " << (s.rush.warp_into_arena ? "true" : "false") << "\n";
-  out << "rush_endless = " << (s.rush.endless ? "true" : "false") << "\n";
-  out << "rush_tier_mode = " << std::clamp(s.rush.tier_pick, 0, 3) << "\n";
-  out << "endless_card = " << (harmony::endless::CardEnabled() ? "true" : "false") << "\n";
-  out << "level_up_popup = " << (harmony::level_up::Enabled() ? "true" : "false") << "\n";
-  out << "level_up_sound = " << (harmony::level_up::SoundEnabled() ? "true" : "false") << "\n";
-  out << "level_up_what = " << (harmony::level_up::WhatEnabled() ? "true" : "false") << "\n";
-  out << "achievement_popup = " << (harmony::achievements::PopupEnabled() ? "true" : "false") << "\n";
-  out << "achievement_sound = " << (harmony::achievements::SoundEnabled() ? "true" : "false") << "\n";
-  out << "six_star_chime = " << (harmony::card_sound::SixStarEnabled() ? "true" : "false") << "\n";
-  out << "sorin_crush_effect = " << harmony::sorin_crush::ScreenEffect() << "\n";
-  out << "level_up_volume = " << harmony::level_up::SoundVolume() << "\n";
-  out << "wishlist_online = " << (s.wishlist_online ? "true" : "false") << "\n";
-  out << "wishlist_locked_tiers = " << (s.wishlist_locked_tiers ? "true" : "false") << "\n";
   // [item type, id] pairs (catalog numbering), so the list survives item id table changes.
   out << "wishlist = [";
   {
@@ -1939,55 +2006,21 @@ void LoadExtrasConfigLocked(ExtrasState& s) {
     std::ifstream in(s.extras_toml_path, std::ios::binary);
     if (!in) return;
     auto tbl = toml::parse(in, PathToUtf8Safe(s.extras_toml_path));
-    if (auto v = tbl["loot_feed_enabled"].value<bool>()) s.loot_feed_enabled = *v;
-    if (auto v = tbl["boss_hp_bar"].value<bool>()) harmony::boss_hud::SetEnabled(*v);
-    if (auto v = tbl["boss_hp_numbers"].value<bool>()) harmony::boss_hud::SetShowNumbers(*v);
-    if (auto v = tbl["mvp_card"].value<bool>()) harmony::damage_meter::SetCardEnabled(*v);
-    if (auto v = tbl["damage_share"].value<bool>()) harmony::damage_meter::SetShareEnabled(*v);
-    if (auto v = tbl["map_pings"].value<bool>()) harmony::map_ping::SetEnabled(*v);
-    if (auto v = tbl["map_ping_pad"].value<bool>()) harmony::map_ping::SetPadCombo(*v);
-    if (auto v = tbl["voice_language"].value<std::string>()) {
-      harmony::voice_language::SetChoice(*v == "japanese"  ? harmony::voice_language::Voice::kJapanese
-                                         : *v == "english" ? harmony::voice_language::Voice::kEnglish
-                                                           : harmony::voice_language::Voice::kGame);
+    for (const Setting& set : kSettings) {
+      if (set.kind == Setting::kBool) {
+        if (auto v = tbl[set.key].value<bool>()) set.set(s, *v ? 1 : 0);
+      } else if (set.kind == Setting::kVoice) {
+        if (auto v = tbl[set.key].value<std::string>()) set.set(s, static_cast<int64_t>(VoiceFromWord(*v)));
+      } else if (auto v = tbl[set.key].value<int64_t>()) {
+        set.set(s, *v);
+      }
     }
-    if (auto v = tbl["teammate_arrows"].value<bool>()) harmony::teammates::SetEnabled(*v);
-    if (auto v = tbl["level_up_popup"].value<bool>()) harmony::level_up::SetEnabled(*v);
-    if (auto v = tbl["level_up_sound"].value<bool>()) harmony::level_up::SetSoundEnabled(*v);
-    if (auto v = tbl["level_up_what"].value<bool>()) harmony::level_up::SetWhatEnabled(*v);
-    if (auto v = tbl["achievement_popup"].value<bool>()) harmony::achievements::SetPopupEnabled(*v);
-    if (auto v = tbl["achievement_sound"].value<bool>()) harmony::achievements::SetSoundEnabled(*v);
-    if (auto v = tbl["six_star_chime"].value<bool>()) harmony::card_sound::SetSixStarEnabled(*v);
-    if (auto v = tbl["sorin_crush_effect"].value<int64_t>()) harmony::sorin_crush::SetScreenEffect(static_cast<int>(std::clamp<int64_t>(*v, 0, 2)));
-    if (auto v = tbl["level_up_volume"].value<int64_t>()) harmony::level_up::SetSoundVolume(static_cast<int>(*v));
-    if (auto v = tbl["loot_feed_min_rarity"].value<int64_t>()) {
-      s.loot_feed_min_rarity = static_cast<int>(std::clamp<int64_t>(*v, 1, 6));
-    }
-    if (auto v = tbl["loot_feed_broadcast"].value<bool>()) s.loot_feed_broadcast = *v;
-    if (auto v = tbl["loot_lobby_panel"].value<bool>()) s.loot_lobby_panel = *v;
-    if (auto v = tbl["shop_sell_panel"].value<bool>()) s.shop_panel = *v;
-    if (auto v = tbl["sell_keep"].value<int64_t>()) {
-      s.sell_keep = static_cast<int>(std::clamp<int64_t>(*v, kSellKeepMin, 9));
-    }
-    if (auto v = tbl["rush_timer_hud"].value<bool>()) s.rush_timer_hud = *v;
-    if (auto v = tbl["skeleton_revive_hud"].value<bool>()) s.skeleton_revive_hud = *v;
-    if (auto v = tbl["palettes_sync_enabled"].value<bool>()) s.palettes_sync_enabled = *v;
-    if (auto v = tbl["rush_auto_warp"].value<bool>()) s.rush.auto_warp = *v;
-    if (auto v = tbl["rush_auto_advance"].value<bool>()) s.rush.auto_advance = *v;
-    if (auto v = tbl["rush_skip_lobby"].value<bool>()) s.rush.skip_lobby = *v;
-    if (auto v = tbl["rush_warp_into_arena"].value<bool>()) s.rush.warp_into_arena = *v;
-    if (auto v = tbl["rush_endless"].value<bool>()) s.rush.endless = *v;
-    if (auto v = tbl["rush_tier_mode"].value<int64_t>()) {
-      s.rush.tier_pick = static_cast<int>(std::clamp<int64_t>(*v, 0, 3));
-    } else if (s.rush.endless) {
+    if (!tbl["rush_tier_mode"].value<int64_t>() && s.rush.endless) {
       // Saved before the pick was kept: an Endless player had every run start on Normal (v3.1.0),
       // so their first run after the update still does instead of the Hard+ default.
       s.rush.tier_pick = 0;
     }
     s.rush.tier_mode = s.rush.tier_pick;
-    if (auto v = tbl["endless_card"].value<bool>()) harmony::endless::SetCardEnabled(*v);
-    if (auto v = tbl["wishlist_online"].value<bool>()) s.wishlist_online = *v;
-    if (auto v = tbl["wishlist_locked_tiers"].value<bool>()) s.wishlist_locked_tiers = *v;
     if (auto* wl = tbl["wishlist"].as_array()) {
       s.wishlist.clear();
       for (const auto& node : *wl) {
