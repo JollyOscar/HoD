@@ -224,7 +224,7 @@ PowerShell session. First full build (extract, codegen, compile; 10-30 min, ~10 
   `enabled = false` makes it his dash cut again. Offline test `tools/tests/sorin_counter_core_test.cpp`; bot scenario `sorin_counter` (`--counter off`).
 - `sorin_ultimate_core.h` + `sorin_ultimate_fx.h` (engine side in `sorin_moves.cpp`: `StartUltimate` / `StepUltimate`) — his ultimate, Final Draw. Awakened, perfect draws fill `Focus::bright`
   instead of the pips; five of them and Up+B on the ground = 14 cuts, a silence, then all lines open (7 hits, 2 s, `kBeats`), and the form ends at the burst. During it he can't be hurt, his MP
-  drain rests and the game reads an empty pad (the scripted-input byte, player +2364, set only around `sub_824495E8`). Display packet `Fx::kUltimate` (host-synced: no); a friend's is drawn with every second line,
+  drain rests and the game reads an empty pad (the scripted-input byte, player +2364, set only around `sub_824495E8`). Display packet `Fx::kUltimate` (host-synced: no); a friend's is drawn with about half the lines,
   weaker, without the dimming, flash and shake. No art of its own: animations 131, 109, 107, 108, 130, 132. Sounds `tools/gen_sorin_ultimate.py` (times copied from the core header).
   Offline test `tools/tests/sorin_ultimate_core_test.cpp`; bot scenario `sorin_ultimate` (2 bots).
 - `sorin_crush.{h,cpp}` + `sorin_crush_core.h` — Sorin's dual crush with any partner: 3 s like most of the game's (`sub_8244FD40`), sixteen cuts with screen shake (camera hook `sub_82598150`), then every player's screen breaks like glass. The game gives every pair with a

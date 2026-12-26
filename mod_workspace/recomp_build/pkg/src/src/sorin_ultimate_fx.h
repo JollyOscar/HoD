@@ -55,8 +55,8 @@ inline void DrawUltimate(ImDrawList* dl, const View& v, const FxItem& f) {
   }
 
   // The cuts. Each one flashes from edge to edge and leaves a thin line hanging in the air.
-  const int every = f.other ? 2 : 1;
-  for (int i = 0; i < kCutCount; i += every) {
+  for (int i = 0; i < kCutCount; ++i) {
+    if (f.other && i % 4 >= 2) continue;  // a friend's: about half of them, still leaning both ways
     const float since = age - kCuts[i];
     if (since < 0.0f) break;
     const Line c = CutLine(i, f.seed, f.x0, f.y0);

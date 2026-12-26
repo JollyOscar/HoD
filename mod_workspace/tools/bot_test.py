@@ -4465,7 +4465,8 @@ def sorin_ultimate_steps(i: int, role: str, args: argparse.Namespace) -> list[di
             "awaken": (-110, awaken),
             "tap": (-110, [up_b, game(900)]),
             "earn": (-110, perfect),
-            "ult": (-20, [{"do": "sorin", "bright": 5}, {"do": "god", "on": False}, game(100), up_b, game(300),
+            "ult": (-20, [{"do": "mana_full"}, {"do": "sorin", "bright": 5}, {"do": "god", "on": False}, game(100), up_b,
+                          {"do": "enemy_hold", "on": False}, game(300),  # let the boss hit him in it
                           {"do": "press", "button": "A", "ms": 80, "game": True},
                           {"do": "press", "button": "X", "ms": 80, "game": True},
                           game(1700), {"do": "god", "on": True}, game(600)]),
