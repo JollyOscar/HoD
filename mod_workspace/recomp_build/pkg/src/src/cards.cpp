@@ -578,6 +578,8 @@ bool OwnsAll() { return OwnedCount() == static_cast<int>(std::size(kCards)); }
 
 int LuckBonusNow() { return g_luck.load(std::memory_order_relaxed); }
 
+namespace {
+
 // Every character's update adds (base +44, gear +56 and, in some states, +68) x dt to the MP (+8) of its
 // stats object. All three are raised for this one step and put back, so nothing else sees them.
 RegenBoost BeginRegen(uint32_t player_dll) {
@@ -605,6 +607,8 @@ void EndRegen(const RegenBoost& b) {
     }
   }
 }
+
+}  // namespace
 
 void OnLocalPlayerTick(PPCContext& ctx, uint8_t* base, uint32_t game_player, float dt, bool skeleton) {
   ShowTeamPickups(ctx, base);
@@ -757,7 +761,7 @@ REX_HOOK_RAW(sub_823C9448) {
 // Green cards: the local player's own MP regen.
 REX_HOOK_RAW(sub_82447D40) {
   const uint32_t player = ctx.r3.u32;
-  const bool own = cards::U32(player + 2352u) == 1u;
+  const bool own = cards::U32(player + cards::kPlayerIsLocal) == 1u;
   const auto boost = cards::BeginRegen(own ? cards::U32(player + cards::kPlayerDll) : 0u);
   __imp__sub_82447D40(ctx, base);
   cards::EndRegen(boost);

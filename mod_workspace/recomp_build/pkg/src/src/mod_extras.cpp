@@ -1,4 +1,4 @@
-// harmonyrecomp - Expansion v3.0.0 Extras
+// harmonyrecomp - Expansion Extras (v3 and later)
 //
 // Subsystems implemented here:
 //   #1  In-Game Drop Table Viewer + Live Co-op Loot Feed (P2P port 47662)
@@ -2979,9 +2979,6 @@ bool LaunchBossRush(int start_ch, bool is_hard, int tier_mode) {
   return false;
 }
 
-// After an Endless launch: a tier the host hasn't unlocked falls back to the highest unlocked one
-// (mod_tiers), so the run's start tier and loot tier follow what applied, and the loot steps stop
-// at the highest unlocked tier. Called outside our lock (mod_tiers takes its own lock).
 // Before an Endless launch sets the Expansion tier: remember the one the host/solo player had, once
 // per run (a Skip mid-run launches again and must not overwrite it). Outside our lock.
 void RememberPreRunTier() {
@@ -2992,6 +2989,9 @@ void RememberPreRunTier() {
   r.pre_run_hard_tier = std::clamp(tier, 0, 2);
 }
 
+// After an Endless launch: a tier the host hasn't unlocked falls back to the highest unlocked one
+// (mod_tiers), so the run's start tier and loot tier follow what applied, and the loot steps stop
+// at the highest unlocked tier. Called outside our lock (mod_tiers takes its own lock).
 void SyncEndlessStartTier(int requested_tier) {
   using harmony::mod_tiers::HardTier;
   const int cap = harmony::mod_tiers::IsTierSelectable(HardTier::kLegend)     ? 3
@@ -3003,8 +3003,7 @@ void SyncEndlessStartTier(int requested_tier) {
   if (!r.endless || !r.active || r.is_remote_mirror || r.wave > 1) return;
   r.endless_tier_cap = std::max(cap, applied);
   if (requested_tier <= 0 || applied == requested_tier) return;
-  r.endless_start_tier = applied;
-  r.endless_tier_cap = std::max(cap, applied);
+  r.endless_start_tier = applied;  // the cap was set above
   r.tier_mode = applied;
   BroadcastBossRushStateLocked(E());
 }
@@ -5349,17 +5348,7 @@ void DrawDropTablesLocked() {
       }
 
       ImGui::TableNextColumn();
-      if (d.item_type == 1) {
-        ImGui::TextDisabled("Gold");
-      } else if (owned < 0) {
-        ImGui::TextDisabled("--");
-      } else if (owned >= full) {
-        ImGui::TextColored(ImVec4(0.38f, 0.96f, 0.48f, 1.0f), "%d/%d MAX", full, full);
-      } else if (owned > 0) {
-        ImGui::TextColored(ImVec4(0.95f, 0.90f, 0.60f, 1.0f), "%d/%d", owned, full);
-      } else {
-        ImGui::TextDisabled("0/%d", full);
-      }
+      OwnedCell(d.item_type, d.item_id, owned);
       ImGui::TableNextColumn();
       if (WishCell(E(), d.item_type, d.item_id, shown)) wish_dirty = true;
       ++shown;
