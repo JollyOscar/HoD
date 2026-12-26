@@ -386,6 +386,9 @@ Every session, both sides. Think first, test once, stop.
    `python mod_workspace/tools/ci_offline.py` locally) and puts the test plan on the run's summary page. A new
    `tools/tests/*test*.py` or `*test*.cpp` is picked up by its name; one that needs game files goes in `ci_offline.py`'s
    `NEEDS_GAME_FILES` (compiled, not run). Green CI proves the offline part only: bots, builds and play stay on the PC.
+   Without the build zip (a cloud session): `python mod_workspace/tools/cloud_typecheck.py [file.cpp ...]` type-checks every C++ file
+   against the pinned SDK with build.py's SDK patches (clang -fsyntax-only, a stand-in for the generated header). It catches wrong
+   names, types and calls before the PC build; it links nothing and can't see a wrong function address.
 2. **Collect first.** Finish every change of the round, build once, then test all of them on that build. Never test a build you are about to change.
 3. **Share the run.** Solo scenarios at the same time in rooms of their own; scenarios with compatible settings in one session:
    `bot_test.py run party_scale,mvp_card,stage_flow` (boots, opens the room and passes the menus once).
