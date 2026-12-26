@@ -3628,7 +3628,6 @@ void TrackSkeletonLocked(LocalTickPlan& plan, bool in_skl, float dt, const Skele
       E().boss_down_at = {};
     }
   }
-
 }
 
 // Boss Rush: warp to the boss once the stage has run 1.5 s (Ch 2: pull the door lever first).
