@@ -2,7 +2,7 @@
 
 **This is a draft, not a release.** Everything below is in `main` and has its line in the `changelog` of `mod_config.json`
 (the in-game F9 notes). `PATCH_NOTES.md` is written from published releases by `tools/gen_patch_notes.py`.
-v3.2.14 is the live release; this lists what `main` has on top of it (#173, #174 to #181, #189, #191, and Dennis's clean-up rounds #182, #184 and #185, which change nothing in play but the two small fixes at the end of Fixes).
+v3.2.14 is the live release; this lists what `main` has on top of it (#173, #174 to #181, #189, #191, #192, and Dennis's clean-up rounds #182, #184 and #185, which change nothing in play but the two small fixes at the end of Fixes).
 
 ## New
 
@@ -17,7 +17,8 @@ v3.2.14 is the live release; this lists what `main` has on top of it (#173, #174
 - Sorin's buttons: B with no direction, on the ground, starts the awakened form (was Up + B), and in it the ultimate. Press B twice quickly to leave the form early. The dash cut needs left or right + B on the ground; in the air B alone still does it. Down + B is still the counter. Up + B is the new rising cut.
 - Sorin's awakened form costs all five diamonds instead of three and makes him 20% stronger instead of 5%. It uses 6 MP a second instead of 9, and perfect draws give half their usual MP back in it (before: none).
 - Sorin's skills cost less MP: distant cut 10.5 (was 14), dash cut 7 (was 10), orbiting blades 16 (was 22).
-- Sorin's attack effects are redrawn. The perfect draw tears a ragged rift open, the distant cut is one big stroke, the dash is a single cut instead of three claw marks, and the counter has its own effect. The colours still follow his sword.
+- Sorin's attack effects are redrawn. The perfect draw tears a ragged rift open, the distant cut is one big stroke, the dash is a single cut instead of three claw marks, and the counter is two big slashes with a move of its own instead of a perfect draw. The colours still follow his sword.
+- Sorin reaches less far, closer to the other characters: quickdraw 110 px (was 170), perfect draw and counter 145 (was 230), dash cut 190 (was 289), distant cut on enemies up to 260 away (was 760). Damage, MP and timing are the same. The distant cut can now also hit an enemy right in front of him (#192).
 - Sorin is as tall as the rest of the cast, with shorter legs, a leaner stance, a smaller run and a shorter sheath. His attacks reach as far as before.
 - Sorin's voice is a little higher (still lower than Soma's). He awakens with a powerful "hmph" instead of a roar, and he has a long death cry.
 - Sorin's slashes, skills and fire are a little quieter, and other players hear him by distance: normal near them, silent about three screens away. His dual crush is still heard by everyone.
