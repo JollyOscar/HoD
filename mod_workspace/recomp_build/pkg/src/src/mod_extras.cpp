@@ -227,8 +227,8 @@ constexpr BossWarpTarget kBossWarps[12] = {
     {"Unknown", 0.0f, 0.0f, 0.0f, 0.0f, ""},
     {"Gergoth", 3064.0f, 176.0f, 3048.0f, 176.0f, "Left entrance of Gergoth's tower"},
     {"Puppet Master", 2488.0f, 1184.0f, 2600.0f, 1152.0f, "Right side of the Puppet Master arena"},
-    // The bone blocks right of Menace only break when Menace walks through them: land on its side.
-    {"Menace", 2600.0f, 1968.0f, 3304.0f, 1952.0f, "Menace's side of the bone blocks"},
+    // On the hammer (stage object at 1856, 416). bot_test.py's RUSH_SPOTS holds the same spot.
+    {"Menace", 1848.0f, 400.0f, 3304.0f, 1952.0f, "On the hammer"},
     // Brauner's studio is entered through a painting: one spot, far side from Brauner.
     {"Brauner", 3224.0f, 608.0f, 3224.0f, 608.0f, "Left side of Brauner's studio"},
     {"Death", 1912.0f, 608.0f, 1800.0f, 608.0f, "Left entrance of Death's chamber"},

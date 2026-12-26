@@ -1927,12 +1927,16 @@ def boss_rush_check(logs: dict[str, str], args: argparse.Namespace) -> list[tupl
     return results
 
 
+# Arena spots picked by hand, kept apart from kBossWarps so that the check fails when the table is wrong.
+RUSH_SPOTS = {3: (1848, 400)}  # Ch3: on the hammer
+
+
 def rush_landing_result(name: str, seg: str, chapter: int) -> tuple[bool, str]:
     """Where the run's own warp put this bot (host or guest: guests take the host's spot): the
     warp's target must be the chapter's arena spot in kBossWarps (the scenario turns
     rush_warp_into_arena on), and the bot must stand there 4 s later, by warp_spots' rule:
     within 24 px of its x, on a floor at or below its y."""
-    want = boss_warp_table()[chapter][0]
+    want = RUSH_SPOTS.get(chapter) or boss_warp_table()[chapter][0]
     checks = WARP_CHECK.findall(seg)
     pos = SETTLED_POS.findall(seg)
     if not checks or not pos:
@@ -1941,7 +1945,7 @@ def rush_landing_result(name: str, seg: str, chapter: int) -> tuple[bool, str]:
     label, _, _, tx, ty, _ = checks[-1]
     tx, ty = int(tx), int(ty)
     if (tx, ty) != want:
-        return (False, f"{name}: Ch{chapter} ({label}): warped to ({tx},{ty}), but the table's arena spot is {want}")
+        return (False, f"{name}: Ch{chapter} ({label}): warped to ({tx},{ty}), but the arena spot is {want}")
     px, py = (int(v) for v in pos[-1])
     ok = settled_on_spot(px, py, tx, ty)
     return (ok, f"{name}: Ch{chapter} ({label}): landed at ({px},{py}), arena spot ({tx},{ty}), "
