@@ -125,7 +125,7 @@ constexpr uint32_t kSaveManagerResultOff = 4028;
 constexpr uint32_t kSaveManagerIsHardOff = 4036;
 constexpr uint32_t kSaveManagerBufferOff = 4120;
 
-constexpr const char* kCurrentModVersion = "3.2.13";
+constexpr const char* kCurrentModVersion = "3.2.14";
 // Bumped when stat-changing defaults change; older settings files get them reset once on load.
 constexpr int kStatDefaultsRev = 1;
 
