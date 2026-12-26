@@ -5010,8 +5010,9 @@ def sorin_charge_steps(i: int, role: str, args: argparse.Namespace) -> list[dict
         [{"do": "release", "button": "X"}, {"do": "wait", "ms": 250}] + look("post_perfect")
     # Behind an open grimoire his buttons are the book's: back (B) and Y do nothing. The two B at the end close it again.
     steps += [{"do": "wait", "ms": 800}] + look("pre_book") + [{"do": "open_book"}, {"do": "wait", "ms": 1500}]
-    for button in ("A", "Y", "RB", "Right+B", "B"):
-        steps += [{"do": "press", "button": button, "ms": 80}, {"do": "wait", "ms": 1200}]
+    # X opens the saved loadouts there and the first B closes them; it is held long enough for a draw.
+    for button, ms in (("X", 900), ("B", 80), ("A", 80), ("Y", 80), ("RB", 80), ("Right+B", 80), ("B", 80)):
+        steps += [{"do": "press", "button": button, "ms": ms}, {"do": "wait", "ms": 1200}]
     steps += look("post_book") + [{"do": "press", "button": "Right+B", "ms": 80}, {"do": "wait", "ms": 1500}] + look("post_book_dash") + back
     # Y held while he runs (its hits on the boss: sorin_moves)
     steps += [{"do": "wait", "ms": 800}] + back + run + look("pre_run_far") + [{"do": "hold", "button": "Y"}, {"do": "sorin", "charge": 0.9}] + \
@@ -5042,8 +5043,9 @@ def sorin_charge_check(logs: dict[str, str], args: argparse.Namespace) -> list[t
     gain = num("post_perfect", "mp") - num("pre_perfect", "mp")
     out.append((num("post_perfect", "perfect") == 1 and 7 <= gain <= 10,
                 f"{name}: a perfect draw gives back {gain:.0f} MP (8 with the Yamato, and what comes back by itself)"))
-    out.append((num("post_book", "dash") == 0 and num("post_book", r"\bfar") == 0 and num("post_book", "blades") == 0 and num("post_book_dash", "dash") == 1,
-                f"{name}: B, Y and RB in a grimoire set off none of his skills; the book closed, B is his dash cut again"))
+    out.append((num("post_book", "dash") == 0 and num("post_book", r"\bfar") == 0 and num("post_book", "blades") == 0 and num("post_book", "draws") == 0 and num("post_book", "perfect") == 0 and
+                num("post_book_dash", "dash") == 1,
+                f"{name}: X, B, Y and RB in a grimoire set off none of his skills; the book closed, B is his dash cut again"))
     paid = num("pre_tap_y", "mp") - num("post_tap_y", "mp")
     out.append((num("post_tap_y", r"\bfar") == 1 and 9 <= paid <= 11, f"{name}: a tap on Y costs {paid:.0f} MP (10.5)"))
     moved = at("held_run_far") - at("pre_run_far")
