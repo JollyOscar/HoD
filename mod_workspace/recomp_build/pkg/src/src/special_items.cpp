@@ -31,6 +31,7 @@
 
 #include "dead_loot.h"
 #include "mod_extras.h"
+#include "sorin_skills_core.h"
 
 extern "C" REX_FUNC(__imp__sub_823C8D50);
 extern "C" REX_FUNC(__imp__sub_823DC188);
@@ -200,6 +201,10 @@ void Name(const std::string& name, const ImVec4& colour, bool special) {
 REX_HOOK_RAW(sub_823C8D50) {
   harmony::dead_loot::OnPastDeadCheck();
   const uint32_t gid = ctx.r3.u32;
+  if (const auto skill = harmony::sorin_skills::SkillOfGid(gid); skill != harmony::sorin_skills::kNone) {
+    ctx.r3.u64 = harmony::sorin_skills::TextId(skill, true);
+    return;
+  }
   __imp__sub_823C8D50(ctx, base);
   const uint32_t text_id = ctx.r3.u32;
   if (gid == 0u || text_id == kNoText) return;
