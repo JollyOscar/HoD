@@ -380,26 +380,44 @@ struct DrawCharge {
   }
 };
 
-// Attack pressed while he runs: the game's swing would stop him, so it does not see the button and he runs on
-// while he charges. Let go before a draw is ready, it was a tap after all: then the swing comes.
-// `inputs` = entries in the game's list of recent inputs, which it compares with motions like quarter circle +
-// attack and empties after half a second without a new one. A plain run is one entry; with more, a motion may be
-// under way, so the game gets the button.
+// Attack with the stick held to a side: the game's swing would stop him, so it does not see the button and he
+// walks on while he charges. Let go before a draw is ready, it was a tap after all: then the swing comes.
+// `motion` = with this press the game's own list of recent inputs is one of its motions (quarter circle +
+// attack): the game gets the button.
+// Pressed standing still, the swing comes at once as ever. If he then holds on and pushes the stick, Cuts() ends
+// that swing. Nothing is won by it: once it may have hit,
+// he can't begin another before it would have been over.
 struct RunHold {
-  bool on = false;
+  static constexpr float kCutAfter = 0.10f;    // attack held this long is no tap
+  static constexpr float kStrikes = 0.06f;     // the first box of a swing comes at 0.065 s: from then on letting go gives no second one
+  bool on = false, tap = false, swing = false;
+  float age = 0, rest = 0;
   // True = he swings now. `charging`, `ready`: his draw.
-  bool Step(bool pressed, bool held, bool runs, int inputs, bool charging, bool ready) {
-    if (pressed && runs && inputs <= 1) {
-      on = true;
-      return false;
+  bool Step(bool pressed, bool held, bool walks, bool motion, bool charging, bool ready, float dt) {
+    rest = std::max(0.0f, rest - dt);
+    age = pressed ? 0.0f : age + dt;
+    if (pressed) {
+      on = (walks || rest > 0.0f) && !motion;
+      tap = true;
+      swing = false;
     }
-    if (pressed) on = false;
-    if (!on || held) return false;
-    on = false;
-    return charging && !ready;
+    if (on && !held) {
+      on = false;
+      swing = tap && charging && !ready;
+    }
+    if (!swing || rest > 0.0f) return false;
+    swing = false;
+    return true;
+  }
+  // Does he break off the swing he stands in? `swing_age` of `length` seconds.
+  bool Cuts(bool held, bool pushes, float swing_age, float length) {
+    if (on || !held || !pushes || age < kCutAfter) return false;
+    on = true;
+    tap = swing_age < kStrikes;
+    rest = tap ? 0.0f : std::max(0.0f, length - swing_age);
+    return true;
   }
 };
-inline constexpr bool IsRun(int game_anim) { return (game_anim >= 1 && game_anim <= 3) || game_anim == 98; }
 
 // The dive kick (hold Down + jump after a double jump) is the game's own, with one touch of his: when it
 // bounces off an enemy with a draw ready, the blade glints again, so letting go on the hit is a perfect

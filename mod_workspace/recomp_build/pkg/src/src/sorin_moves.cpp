@@ -64,11 +64,11 @@ constexpr uint32_t kHandleOff = 4u, kOpdOff = 44u, kSkeletonOpdOff = 52u, kFeetO
                    kCentreOff = 2284u, kActiveOff = 2321u, kIdOff = 2328u, kDllOff = 2340u,
                    kLocalOff = 2352u, kPadOff = 2356u, kScriptedOff = 2364u, kLoadoutOff = 2504u,
                    kFrozenOff = 2932u, kPosOff = 2260u, kShoveOff = 2520u,
-                   kInputCountOff = 2420u,  // entries in the list of recent inputs (sub_82449A40)
+                   kInputListOff = 2416u, kInputCountOff = 2420u,  // recent inputs (sub_82449A40)
                    kRowOff = 88u;
 // Character object
-constexpr uint32_t kPhysicsOff = 88u, kGroundOff = 556u, kStateOff = 572u, kNextStateOff = 580u, kFacingLeftOff = 592u;
-constexpr uint32_t kStateIdle = 1u, kStateSlide = 10u, kStateJump = 11u, kStateDive = 22u;  // the last = dive kick
+constexpr uint32_t kPhysicsOff = 88u, kGroundOff = 556u, kStateOff = 572u, kNextStateOff = 580u, kNextPoseOff = 588u, kFacingLeftOff = 592u;
+constexpr uint32_t kStateIdle = 1u, kStateSwing = 23u, kStateSlide = 10u, kStateJump = 11u, kStateDive = 22u;  // the last = dive kick
 constexpr uint32_t kAnimOff = 56u, kAnimStartedOff = 113u;  // player: logical animation, 0 = restart it
 constexpr uint32_t kLogicalCrouch = 21u;
 // Sprite animation object (OPD): file data, ticks and seconds into the animation
@@ -76,7 +76,7 @@ constexpr uint32_t kOpdData = 12u, kOpdTicks = 20u, kOpdSeconds = 104u, kOpdData
                    kOpdFrameCount = 56u, kOpdFrames = 68u, kOpdBoxes = 72u, kOpdAnims = 80u, kOpdSteps = 84u;
 constexpr uint32_t kSwingFirst = 62u, kSwingLast = 64u;  // sprite animations of his normal swings
 constexpr uint32_t kPhysX = 328u, kPhysVx = 336u, kPhysVy = 340u;
-constexpr uint32_t kGetMpSlot = 664u;
+constexpr uint32_t kGetMpSlot = 664u, kFindMotionSlot = 1068u;
 constexpr uint32_t kHurtFirst = 26u, kHurtLast = 31u;
 // Enemy object
 constexpr uint32_t kEnemyPosOff = 88u, kEnemyHpOff = 152u;
@@ -94,7 +94,9 @@ constexpr uint32_t kRemapOff = 4120u;
 constexpr uint32_t kPhysical[9] = {13, 14, 15, 16, 7, 8, 9, 10, 6};
 constexpr uint32_t kActAttack = 0u, kActSub = 1u, kActRb = 2u, kActSkill = 3u;
 constexpr uint32_t kDefaultAttack = 15u, kDefaultSub = 16u, kDefaultRb = 8u, kDefaultSkill = 14u;
-constexpr uint32_t kDpadUp = 1u, kDpadDown = 2u;
+constexpr uint32_t kDpadUp = 1u, kDpadDown = 2u, kDpadLeft = 3u, kDpadRight = 4u;
+// Bits of the game's list of recent inputs
+constexpr uint32_t kInLeft = 1u, kInRight = 2u, kInUp = 4u, kInDown = 8u, kInAttack = 0x20u;
 
 // The game's own sound effects
 enum Se : uint32_t {
@@ -168,7 +170,9 @@ struct Local {
   DiveDraw dive;
   Pressed sub, skill;  // Y and B, remembered for a moment
   RunHold run_hold;
-  bool runs = false;  // the game shows him running
+  bool walks = false;       // on the ground and free to walk
+  float swing_age = -1.0f;  // seconds into the standing swing he is in, below 0 = none
+  float swing_length = 0;
   Focus focus;
   harmony::sorin::counter::Counter counter;  // Down + B (sorin_counter.h)
   bool hit_pending = false;  // TakeDamage asked about a hit: AfterTakeDamage says whether it took HP
@@ -291,6 +295,7 @@ std::atomic<int> g_test_look{-1};  // test bed: the colours of this sword, whate
 std::atomic<bool> g_local_sorin{false};
 std::atomic<uint32_t> g_seq{0}, g_fx_seed{0};
 uint32_t g_scratch = 0;  // guest memory for the hit shape
+uint32_t g_inputs = 0;   // the same for MotionWith()
 
 struct InputRead {
   uint32_t attack = kDefaultAttack, sub = kDefaultSub, rb = kDefaultRb, skill = kDefaultSkill;
@@ -872,6 +877,73 @@ static void Shove(PPCContext& ctx, uint8_t* base, uint32_t player, float dx) {
   PutF32(player + kShoveOff, F32(player + kShoveOff) + (x - from));
 }
 
+// The directions held, as the game puts them into its list of recent inputs (sub_824495E8): the pad's cross, else the stick.
+uint32_t Directions(PPCContext& ctx, uint8_t* base, uint32_t pad) {
+  uint32_t dirs = 0;
+  Guest(ctx, [&] {
+    const auto held = [&](uint32_t button, uint32_t bit) {
+      ctx.r3.u64 = button;
+      ctx.r4.u64 = pad;
+      __imp__sub_824451B0(ctx, base);
+      if ((ctx.r3.u32 & 0xFFu) != 0u) dirs |= bit;
+    };
+    held(kDpadLeft, kInLeft);
+    held(kDpadRight, kInRight);
+    held(kDpadUp, kInUp);
+    held(kDpadDown, kInDown);
+    if (dirs) return;
+    ctx.r3.u64 = 0u;
+    ctx.r4.u64 = pad;
+    sub_82445318(ctx, base);
+    const double x = ctx.f1.f64;
+    ctx.r3.u64 = 0u;
+    ctx.r4.u64 = pad;
+    sub_82445380(ctx, base);
+    const double y = ctx.f1.f64;
+    dirs |= x < -0.5 ? kInLeft : x > 0.5 ? kInRight : 0u;
+    dirs |= y > 0.5 ? kInUp : y < -0.5 ? kInDown : 0u;
+  });
+  return dirs;
+}
+
+// Would the game find one of the character's motions if `now` were the next entry of its list of recent inputs?
+// Asks the game's own comparison, which changes nothing.
+bool MotionWith(PPCContext& ctx, uint8_t* base, uint32_t player, uint32_t now) {
+  constexpr uint32_t kMost = 24u;  // the game keeps 20
+  if (!g_inputs) g_inputs = REX_KERNEL_MEMORY()->SystemHeapAlloc((kMost + 2u) * 4u);
+  const uint32_t dll = U32(player + kDllOff), list = U32(player + kInputListOff);
+  const uint32_t vt = Ok(dll) ? U32(dll) : 0u, fn = Ok(vt) ? U32(vt + kFindMotionSlot) : 0u;
+  if (!g_inputs || !Ok(fn) || !Ok(list)) return false;
+  uint32_t n = 0;
+  for (uint32_t node = U32(list); Ok(node) && node != list && n < kMost; node = U32(node)) PutU32(g_inputs + 4u * n++, U32(node + 8u));
+  PutU32(g_inputs + 4u * n++, now);
+  int found = -1;
+  Guest(ctx, [&] {
+    ctx.r3.u64 = dll;
+    ctx.r4.u64 = g_inputs;
+    ctx.r5.u64 = n;
+    ctx.r6.u64 = g_inputs + (kMost + 1u) * 4u;
+    REX_CALL_INDIRECT_FUNC(fn);
+    found = ctx.r3.s32;
+  });
+  return found >= 0;
+}
+
+// Test bed only: the motions his character module knows, newest input first (sub_830A66F8 compares them).
+static void TraceMotions(uint32_t dll) {
+  static uint32_t seen = 0;
+  if (!harmony::testbot::Active() || seen == dll) return;
+  const uint32_t motions = U32(dll + 332u), skills = U32(dll + 348u), n = std::min(U32(dll + 340u), 64u);
+  if (!Ok(motions) || !n) return;
+  seen = dll;
+  for (uint32_t i = 0; i < n; ++i) {
+    std::string keys;
+    uint32_t at = U32(motions + i * 4u);
+    for (int k = 0; Ok(at) && k < 12 && U32(at); ++k, at += 4u) keys += fmt::format(" {:#x}", U32(at));
+    REXLOG_INFO("[test] sorin motion {} kind {} skill {}:{}", i, U32(dll + 344u), Ok(skills) ? U32(skills + i * 4u) : 0u, keys);
+  }
+}
+
 // Test bed only: what the engine does with him while he charges or dashes.
 static void TraceStep(uint32_t player, uint32_t dll, float dt, uint32_t state, bool hit_stop, bool scripted) {
   if (!harmony::testbot::Active()) return;
@@ -1043,8 +1115,13 @@ void AfterPlayerStep(PPCContext& ctx, uint8_t* base, uint32_t player, uint32_t d
   if (L.counter.Step(dt) == harmony::sorin::counter::Event::kWhiff && harmony::testbot::Active()) {
     REXLOG_INFO("[test] sorin counter whiff");
   }
-  L.runs = grounded && can_act && IsRun(game_anim);
+  L.walks = grounded && !crouching && can_act && !IsSwing(game_anim) && state != kStateSlide;
+  L.swing_age = grounded && !crouching && can_act && state == kStateSwing && IsSwing(game_anim) && shown ? shown->swing_age : -1.0f;
+  if (L.swing_age >= 0.0f && HasOwnAnims(player)) {
+    L.swing_length = static_cast<float>(ForSteps(player, game_anim, [](int, int, uint32_t) {})) / 60.0f;
+  }
   TraceStep(player, dll, dt, state, hit_stop, scripted);
+  TraceMotions(dll);
   L.far_wait = std::max(0.0f, L.far_wait - dt);
   L.dash_wait = std::max(0.0f, L.dash_wait - dt);
   L.focus.Step(dt);
@@ -1852,11 +1929,22 @@ REX_HOOK_RAW(sub_824495E8) {
       __imp__sub_824451B0(ctx, base);
       held = (ctx.r3.u32 & 0xFFu) != 0u;
     });
-    const int inputs = static_cast<int>(U32(player + kInputCountOff));
-    if (L.run_hold.Step(pressed, held, L.runs, inputs, L.draw.charging, L.draw.ready)) L.swing_frames = 1;
+    const uint32_t dirs = Directions(ctx, base, pad);
+    const bool pushes = (dirs & (kInLeft | kInRight)) != 0u && !(dirs & kInDown);
+    const float dt = std::isfinite(ctx.f1.f64) ? std::clamp(static_cast<float>(ctx.f1.f64), 0.0f, 0.25f) : 0.0f;
+    const bool motion = pressed && MotionWith(ctx, base, player, dirs | kInAttack);
+    if (L.run_hold.Step(pressed, held, L.walks && pushes, motion, L.draw.charging, L.draw.ready, dt)) L.swing_frames = 1;
+    const uint32_t dll = U32(player + kDllOff);
+    if (L.swing_age >= 0.0f && Ok(dll) && U32(dll + kStateOff) == kStateSwing && U32(dll + kNextStateOff) == 0u &&
+        L.run_hold.Cuts(held, pushes, L.swing_age, L.swing_length)) {
+      PutU32(dll + kNextStateOff, kStateIdle);
+      PutU32(dll + kNextPoseOff, 0u);
+      if (harmony::testbot::Active()) REXLOG_INFO("[test] sorin swing cut at {:.2f} of {:.2f} s", L.swing_age, L.swing_length);
+    }
     read.hide_attack = L.run_hold.on;
     if (pressed && harmony::testbot::Active()) {
-      REXLOG_INFO("[test] sorin attack pressed: runs {} inputs {} hidden {}", L.runs, inputs, read.hide_attack);
+      REXLOG_INFO("[test] sorin attack pressed: walks {} dirs {} inputs {} motion {} hidden {} state {}", L.walks, dirs,
+                  U32(player + kInputCountOff), motion, read.hide_attack, Ok(dll) ? U32(dll + kStateOff) : 0u);
     }
   }
   read.swing = L.player == player && L.swing_frames > 0;
