@@ -36,6 +36,7 @@
 #include <rex/ui/presenter.h>
 
 #include "sorin_crush_core.h"
+#include "sorin_moves.h"
 #include "sorin_sound.h"
 #include "stage_flow.h"
 #include "testbot.h"
@@ -702,6 +703,7 @@ REX_HOOK_RAW(sub_82598150) {
   const uint32_t at = ctx.r3.u32;
   sc::core::P s;
   if (sc::Shielded()) s = sc::CameraShake();
+  else harmony::sorin_moves::UltimateShake(&s.x, &s.y);
   if (s.x == 0.0f && s.y == 0.0f) {
     __imp__sub_82598150(ctx, base);
     return;

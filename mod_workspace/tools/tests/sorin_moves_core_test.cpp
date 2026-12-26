@@ -122,14 +122,21 @@ int main() {
   CHECK(f.pips == kTune.focus_max);
   f.OnHurt();
   CHECK(f.pips == kTune.focus_max - 1);
-  CHECK(f.Awaken() && f.awake && f.pips == kTune.focus_max - 1 - kTune.focus_awaken);
+  CHECK(!f.Awaken());  // it costs all five
+  f.OnPerfect();
+  CHECK(f.Awaken() && f.awake && f.pips == kTune.focus_max - kTune.focus_awaken && f.bright == 0);
   CHECK(!f.Awaken());
   const int left = f.pips;
-  f.OnPerfect();
-  CHECK(f.pips == left);  // no refill while awakened
-  CHECK(f.PerfectPower() > 1.0f && Focus{}.PerfectPower() == 1.0f);
-  f.awake = false;
+  f.OnHurt();
+  CHECK(f.bright == 0 && f.pips == left);
+  for (int i = 0; i < 9; ++i) f.OnPerfect();
+  CHECK(f.pips == left && f.bright == kTune.focus_max);  // awakened, the bright ones fill instead
+  f.OnHurt();
+  CHECK(f.bright == kTune.focus_max - 1 && f.pips == left);
+  f.End();
+  CHECK(!f.awake && f.bright == 0);
   f.pips = 1;
+  CHECK(f.PerfectPower() > 1.0f && Focus{}.PerfectPower() == 1.0f);
   f.Step(kTune.focus_hold + 0.1f);
   CHECK(f.pips == 0);
   f.Step(100.0f);
@@ -388,6 +395,56 @@ int main() {
     p.Press(false);
     for (int i = 0; i < 10; ++i) p.Step(1 / 60.0f);
     CHECK(!p.Waits() && !p.up);
+  }
+
+  // B: what a press becomes.
+  {
+    using What = SkillPress::What;
+    const float t = 1 / 60.0f;
+    const auto wait = [&](SkillPress& p, int steps, bool up = false, bool side = false) {
+      for (int i = 0; i < steps; ++i) p.Step(t), p.See(up, side);
+    };
+    SkillPress p;
+    p.Press(false, true, false);
+    CHECK(p.Which() == What::kDash);  // with a side: at once
+    p.Press(true, true, false);
+    CHECK(p.Which() == What::kDash);  // a side counts more than Up
+    p.Press(true, false, false);
+    CHECK(p.Which() == What::kUp);
+    p.Use();
+    p.Press(false, false, true);
+    CHECK(p.Which() == What::kDash);  // in the air
+    p.Use();
+    p.Press(false, false, false);
+    CHECK(p.Which() == What::kWait);  // alone: waits for the stick
+    wait(p, 5);
+    CHECK(p.Which() == What::kWait);
+    wait(p, 1);
+    CHECK(p.Waits() && p.Which() == What::kPlain);
+    p.Use();
+    p.Press(false, false, false);
+    wait(p, 4);
+    wait(p, 1, false, true);  // the side comes late
+    CHECK(p.Which() == What::kDash);
+    wait(p, 1);  // and is let go again
+    CHECK(p.Which() == What::kDash);
+    p.Use();
+    p.Press(false, false, false);
+    wait(p, 2, true);
+    CHECK(p.Which() == What::kUp);
+    p.Use();
+    p.Press(false, false, false);
+    wait(p, 3);
+    CHECK(!p.twice);
+    p.Press(false, false, false);  // a very fast second press
+    CHECK(p.twice && p.Which() == What::kPlain);
+    p.Use();
+    p.Press(false, false, false);
+    CHECK(!p.twice);
+    p.Use();
+    p.Press(false, false, false);  // 30 FPS
+    for (int i = 0; i < 4 && p.Which() == What::kWait; ++i) p.Step(1 / 30.0f);
+    CHECK(p.Waits() && p.Which() == What::kPlain);
   }
 
   // Awakened aura: burns up, trails when he runs, swings past him when he stops, then settles.
