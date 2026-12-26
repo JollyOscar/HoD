@@ -1,11 +1,12 @@
 {
   "mod_name": "Castlevania: Harmony of Despair - Custom Expansion Mod",
-  "mod_version": "3.2.11",
+  "mod_version": "3.2.12",
   "changelog": [
     "NEW (v3.2.12): Blue enemy cards now give rewards by how many you own, for all your characters, and every step stays active: 10 = +10 max HP, 20 = +25% skill experience, 30 = 25% better chance for souls, spells and glyphs from regular enemies, 40 = 10% less damage from regular enemies, 50 = +15 max HP, 60 = +10% damage to regular enemies, all 73 = +5% damage to all enemies, bosses too. Cards you already own count. The Monster Compendium shows your count and the next step.",
     "NEW (v3.2.12): The voice language you pick stays. Hold RT while you confirm your character to change it (English or Japanese), or use F6 > HUD > Voice language. Before, it went back after every stage.",
     "NEW (v3.2.12): Online, everyone is heard in the voice language they picked, also when two of you play the same character in different languages.",
     "NEW (v3.2.12): Load your saved loadouts at a grimoire in the middle of a stage: press X on its first page, pick one and press A. Loadouts are saved in F6 > Character, as before.",
+    "NEW (v3.2.12): Sorin's Moves, a page in F6 > Character (only where Sorin is installed): every input with its cost and effect, his focus rules, and what each sword changes about his draw.",
     "FIX (v3.2.12): Sorin: the color palette previews (F6 > Character > Color Palettes, Customization in the main menu, and the aura preview) show his body instead of only a white sword slash.",
     "FIX (v3.2.11): The rings on the ground of six auras (Clockwork, Sun halo, Soul wisps, Blood moon, Lost skulls and Storm cloud) go behind your character's legs instead of across them.",
     "FIX (v3.2.11): Sorin: the red slashes that Muramasa, Muramasa +1 and other swords of that kind throw no longer cover him and his own sword when he attacks. They still hit as before. Everyone else still sees theirs.",
