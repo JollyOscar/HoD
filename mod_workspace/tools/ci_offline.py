@@ -26,27 +26,41 @@ NEEDS_GAME_FILES = {
 }
 
 
+TIMEOUT_S = 300  # per test; a hung test fails instead of stalling the whole run
+
+
 def tail(res: subprocess.CompletedProcess) -> str:
     return ((res.stdout or "") + (res.stderr or ""))[-3000:]
+
+
+def run(cmd: list[str]) -> subprocess.CompletedProcess:
+    """Runs one test from the repo root; a test that hangs past TIMEOUT_S counts as a failure."""
+    try:
+        return subprocess.run(cmd, capture_output=True, text=True, cwd=REPO, timeout=TIMEOUT_S)
+    except subprocess.TimeoutExpired as e:
+        out = e.stdout.decode(errors="replace") if isinstance(e.stdout, bytes) else (e.stdout or "")
+        return subprocess.CompletedProcess(cmd, 1, out, f"timed out after {TIMEOUT_S} s")
 
 
 def main() -> int:
     failed: list[str] = []
 
-    tracked = subprocess.run(["git", "-C", str(REPO), "ls-files", "*.py"], capture_output=True, text=True, check=True)
+    tracked = subprocess.run(["git", "-C", str(REPO), "ls-files", "-z", "*.py"],
+                             capture_output=True, text=True, check=True).stdout.split("\0")
+    tracked = [rel for rel in tracked if rel]
     bad = []
-    for rel in tracked.stdout.split():
+    for rel in tracked:
         try:
             compile((REPO / rel).read_bytes(), rel, "exec")
         except (SyntaxError, ValueError) as e:
             bad.append(f"{rel}: {e}")
-    print(f"{'FAIL' if bad else 'PASS'}  {len(tracked.stdout.split())} Python files compile")
+    print(f"{'FAIL' if bad else 'PASS'}  {len(tracked)} Python files compile")
     for line in bad:
         print(f"      {line}")
     failed += bad
 
     for test in sorted(TESTS.glob("*test*.py")):
-        res = subprocess.run([sys.executable, str(test)], capture_output=True, text=True, cwd=REPO)
+        res = run([sys.executable, str(test)])
         print(f"{'PASS' if res.returncode == 0 else 'FAIL'}  {test.name}")
         if res.returncode:
             failed.append(test.name)
@@ -67,7 +81,7 @@ def main() -> int:
             if test.name in NEEDS_GAME_FILES:
                 print(f"PASS  {test.name} (compiles; not run: {NEEDS_GAME_FILES[test.name]})")
                 continue
-            res = subprocess.run([str(exe)], capture_output=True, text=True, cwd=REPO, timeout=300)
+            res = run([str(exe)])
             print(f"{'PASS' if res.returncode == 0 else 'FAIL'}  {test.name}")
             if res.returncode:
                 failed.append(test.name)
