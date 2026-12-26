@@ -5,6 +5,10 @@
 // the exception, the faulting module + offset, a stack trace (module +
 // offset per frame, resolved later against harmonyrecomp.map) and the guest
 // registers if the faulting thread was running recompiled code.
+//
+// abort() needs its own way in: it ends the process without an exception any
+// handler in the process gets to see. The SDK calls it for every fatal error,
+// such as "Graphics device lost" after a GPU hang.
 
 #include "crash_log.h"
 
@@ -19,6 +23,7 @@
 #include <windows.h>
 
 #include <atomic>
+#include <csignal>
 #include <cstdio>
 #include <ctime>
 #include <string>
@@ -57,7 +62,7 @@ bool IsFatal(DWORD code) {
     case EXCEPTION_STACK_OVERFLOW:
     case EXCEPTION_IN_PAGE_ERROR:
     case EXCEPTION_ARRAY_BOUNDS_EXCEEDED:
-    case 0xC0000409:  // STATUS_STACK_BUFFER_OVERRUN (also abort()/__fastfail)
+    case 0xC0000409:  // STATUS_STACK_BUFFER_OVERRUN (abort() never gets here: AbortHandler)
     case 0xC0000374:  // heap corruption
       return true;
     default:
@@ -65,7 +70,8 @@ bool IsFatal(DWORD code) {
   }
 }
 
-void WriteReport(EXCEPTION_POINTERS* info) {
+// `what`: a line to put first, for a report that isn't about an exception.
+void WriteReport(EXCEPTION_POINTERS* info, const char* what = nullptr) {
   // A few reports at most: an access violation that some code handles itself
   // could come first; the real crash is then in a later file.
   const int index = ++g_reports;
@@ -83,6 +89,7 @@ void WriteReport(EXCEPTION_POINTERS* info) {
   CONTEXT ctx = *info->ContextRecord;
   char where[MAX_PATH + 32];
   Describe(reinterpret_cast<DWORD64>(rec->ExceptionAddress), where, sizeof(where));
+  if (what) std::fprintf(f, "%s\n", what);
   std::fprintf(f, "exception 0x%08lX at %s (thread %lu)\n", rec->ExceptionCode, where,
                GetCurrentThreadId());
   if (rec->ExceptionCode == EXCEPTION_ACCESS_VIOLATION && rec->NumberParameters >= 2) {
@@ -133,6 +140,32 @@ LONG WINAPI UnhandledFilter(EXCEPTION_POINTERS* info) {
   return EXCEPTION_CONTINUE_SEARCH;
 }
 
+// How long an abort() waits before the process ends. After a GPU hang two
+// threads notice the lost device at once: the UI thread aborts while the GPU
+// thread is still writing the reason (HRESULT, page fault) to the game's log.
+constexpr DWORD kAbortGraceMs = 1500;
+
+void AbortHandler(int) {
+  std::signal(SIGABRT, AbortHandler);  // the C runtime reset it before this call
+  static std::atomic<DWORD> aborting{0};
+  const DWORD me = GetCurrentThreadId();
+  DWORD first = 0;
+  if (!aborting.compare_exchange_strong(first, me)) {
+    // Another thread aborts too: let the first one finish its report and end
+    // the process. The same thread again (abort inside this handler) goes on.
+    if (first != me) Sleep(2 * kAbortGraceMs);
+    return;
+  }
+  CONTEXT ctx{};
+  RtlCaptureContext(&ctx);
+  EXCEPTION_RECORD rec{};
+  rec.ExceptionCode = 0xC0000409;  // what abort() ends the process with
+  rec.ExceptionAddress = reinterpret_cast<void*>(ctx.Rip);
+  EXCEPTION_POINTERS info{&rec, &ctx};
+  WriteReport(&info, "abort(): the game or its runtime stopped itself (see the end of the game's log)");
+  Sleep(kAbortGraceMs);
+}
+
 }  // namespace
 
 void InstallCrashLog() {
@@ -142,6 +175,7 @@ void InstallCrashLog() {
   CreateDirectoryW(g_dir, nullptr);
   SetUnhandledExceptionFilter(UnhandledFilter);
   AddVectoredExceptionHandler(0, VectoredHandler);
+  std::signal(SIGABRT, AbortHandler);
 }
 
 }  // namespace harmony

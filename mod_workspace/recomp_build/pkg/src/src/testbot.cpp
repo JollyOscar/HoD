@@ -954,6 +954,10 @@ bool RunStep(size_t index, const Step& step) {
     harmony::mod_tiers::SetInfiniteMana(false);
     return ok;
   }
+  if (act == "abort") {  // what the SDK does on a fatal error such as a lost graphics device: checks logs/crash_*.txt
+    TEST_LOG("abort");
+    std::abort();
+  }
   if (act == "god") {
     harmony::mod_tiers::TestGodMode(Arg<bool>(a, "on", true));
     TEST_LOG("god {}", Arg<bool>(a, "on", true));
