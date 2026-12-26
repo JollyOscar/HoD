@@ -57,6 +57,7 @@ Script steps (TOML [[step]] tables, `do = "<action>"`), see src/testbot.cpp:
      states: main_menu menu_row (n = chapter under the hand on chapter select, 31 Boss Rush, 32 Endless)
              lobby host_lobby guest_lobby solo_prep in_stage results online hosting
              peers (n = reachable peers) chapter (n = chapter) player (local player position known)
+             book (a grimoire's first page) mod_page (one of the mod's own pages)
   sync name [bots timeout_ms]                  file barrier shared by all bots
   warp x y [label] | warp_boss [chapter outside_door] | expect_pos x y [tolerance]
   launch chapter [hard]                        host: start a chapter from the lobby (stage_flow)
@@ -81,6 +82,8 @@ Script steps (TOML [[step]] tables, `do = "<action>"`), see src/testbot.cpp:
   pity_set dry                                 pity protection: set this character's dry streak
   achievements [unlock] [popup] [label]        unlock = hand out one by its key (see achievements_core.h), popup = the sample pop-up; logs what this
                                                bot has and what is counted for it
+  blue_cards n [show]                          card rewards as if n blue cards were owned (-1 = the real number); show = the
+                                               message for that step
   menu_page [tab] [close] [label]              the mod's pages over the main menu: tab 0 Auras, 1 Color Palettes; logs open or closed
   aura [id] [colour] [rainbow] [show_team] [label]  wear a card aura (id 0 = none) as if every card were owned; logs what is drawn
   teammates [label]                            log the teammate locator view (pos, dist, down, arrow)
@@ -89,6 +92,12 @@ Script steps (TOML [[step]] tables, `do = "<action>"`), see src/testbot.cpp:
   wish type id [on=true]                       tick/untick a wishlist item (saves mod_extras.toml)
   dump_enemies [label name len follow]         log enemy objects as hex (RE probe)
   enemy_clock [op=start|stop label]            measure the dt the update loop gives enemies vs everything else
+  fps rate [settle_ms=1500]                    frame rate limit at once, as F6 > Graphics (0 = unlocked)
+  fps_probe [op=start|stop label seconds name bytes enemy_bytes wait=true]  log which object fields step per
+                                               frame (src/fps_probe.h; tools/fps_probe.py reads it); motion=true: also
+                                               every object's place per frame, fps_motion_<label>.csv in the game folder,
+                                               with extra words watch / watch_shot ("62372,128"); hurt_ms=N: the enemy
+                                               reacts to a hit every N ms; fields=false: only that
   sorin [act_as focus boxes label]              Sorin's moves: give them to this bot, set focus, log counters
   probe op=start|stop [label peers]            balance harness: record every attack the player makes (peers=true: the
                                                others' attacks as this machine plays them), then log it
@@ -99,6 +108,9 @@ Script steps (TOML [[step]] tables, `do = "<action>"`), see src/testbot.cpp:
   clear_chapter chapter [hard]                bot's own save, in memory: chapter beaten (6 = the shop's second stock)
   set_char char | set_equip char slot gid      bot's own save, in memory: character for the next stage / one gear slot
   equip_now slot gid [ms=700]                  in a stage: change one slot at once, like the book menu (gid 0 = empty)
+  open_book                                    in a stage: the grimoire's menu, wherever the player is
+  pick_loadout [n]                             in the list opened with X at a grimoire: row n (from 0)
+  gear_now [label]                             in a stage: log the 15 items every player has on, as this bot sees them
   mana_full                                    in a stage: MP back to full
   god [on=true]                                nothing hurts this bot's own player (on top of the room's God Mode)
   status id [secs=3]                           in a stage: give it a status effect (2 = stone)
@@ -1884,14 +1896,142 @@ def boss_rush_steps(i: int, role: str, args: argparse.Namespace) -> list[dict]:
         steps += [{"do": "wait", "ms": 2000},
                   {"do": "boss_rush", "start": args.rush_chapter, "end": args.rush_chapter,
                    "tier": args.rush_tier}]
+    # The run's own warp goes 1.5 s after the player appears (Ch2: the door lever first, ~2 s more);
+    # every bot logs where it stands 4 s after that, like warp_spots.
     steps += [{"do": "wait_for", "state": "chapter", "n": args.rush_chapter, "timeout_ms": 180000},
-              {"do": "wait", "ms": 6000},
+              {"do": "wait_for", "state": "player", "timeout_ms": 60000},
+              {"do": "wait", "ms": 8500 if args.rush_chapter == 2 else 5500},
               {"do": "state"},
               {"do": "sync", "name": "end", "timeout_ms": 60000}]
     return steps
 
 
 STAGE_LINE = re.compile(r"\[stage_flow\] Stage started: Chapter (\d+) on (Normal|Hard) \((solo|co-op)\)")
+
+
+# The item each bot's boss chest gives in rush_skip: another one per bot, so a mix-up shows.
+SKIP_LOOT = (746, 739, 704)
+
+
+def rush_skip_steps(i: int, role: str, args: argparse.Namespace) -> list[dict]:
+    """Boss Rush Ch1 -> Ch2 with "skip the lobby" on (--bots 1: solo, from the preparation screen). The party clears
+    Ch1's boss and opens its chest; auto-advance must take every bot from Results into Ch2 (lobby_skip_core.h).
+    Each bot's boss chest gives it an item of its own, counted again in the next stage. --skip-endless: Endless on
+    Ch1 from wave 8 instead, so the skip crosses the first loot step (wave 9: the next tier up)."""
+    solo = args.bots == 1
+    endless = args.skip_endless
+    gid = SKIP_LOOT[i % len(SKIP_LOOT)]
+    if solo:
+        steps = BOOT + [{"do": "press_until", "button": "A", "state": "solo_prep", "every_ms": 2500, "timeout_ms": 60000},
+                        {"do": "wait", "ms": 2500}]
+    else:
+        steps = into_room(role, args.bots)
+    if role == "host":
+        steps += [{"do": "wait", "ms": 2000},
+                  {"do": "boss_rush", "start": 1, "end": 1, "tier": args.endless_tier, "endless": True, "wave": 8}
+                  if endless else {"do": "boss_rush", "start": 1, "end": 2, "tier": args.rush_tier}]
+    dx = -10 if role == "host" else 10
+    steps += [{"do": "wait_for", "state": "chapter", "n": 1, "timeout_ms": 180000},
+              {"do": "wait_for", "state": "player", "timeout_ms": 120000},
+              {"do": "wait", "ms": 4000},
+              {"do": "sync", "name": "kill", "timeout_ms": 120000},
+              {"do": "owned", "gid": gid},
+              {"do": "chest_gives", "gid": gid},
+              {"do": "kill_boss"},
+              {"do": "warp_boss_chest", "dx": dx, "dy": -24},
+              {"do": "sync", "name": "chest"},
+              {"do": "open_boss_chest", "dx": dx, "tries": 6},
+              {"do": "wait_for", "state": "results", "timeout_ms": 60000},
+              {"do": "mark", "name": "results"},
+              {"do": "wait_for", "state": "in_stage", "not": True, "timeout_ms": 60000},
+              {"do": "wait_for", "state": "in_stage", "timeout_ms": 180000},
+              {"do": "wait_for", "state": "player", "timeout_ms": 120000},
+              {"do": "mark", "name": "next_stage"},
+              {"do": "wait", "ms": 1000},
+              {"do": "dump_enemies", "len": 256, "label": "next_stage"},
+              {"do": "wait", "ms": 3000},
+              {"do": "owned", "gid": gid},
+              {"do": "rush_state", "label": "next"},
+              {"do": "state"},
+              {"do": "sync", "name": "end", "timeout_ms": 60000}]
+    return steps
+
+
+SKIP_LINE = re.compile(r"\[test\] lobby skip: (solo|host|guest) (fallback|gave up|skipped to chapter (\d+))")
+OWNED_LINE = re.compile(r"\[test\] owned gid (\d+): (-?\d+)")
+SEED_LINE = re.compile(r"\[test\] stage start: chapter (\d+) hard (\d) seed ([0-9A-F]{8})")
+ENEMY_DUMP = re.compile(r"\[test\] enemy dump \d+ obj=\S+ vt=\S+ name=(\S+)")
+PREP_LINE = re.compile(r"\[test\] prep screen (12|13|40) entered")
+
+
+def rush_skip_check(logs: dict[str, str], args: argparse.Namespace) -> list[tuple[bool, str]]:
+    """Every bot reaches Ch2 on the run's difficulty. A role in --want-skip (solo, host, guest) must have skipped:
+    a "skipped to chapter 2" line and no preparation screen after the Ch1 clear. Any other role may skip or fall back
+    to the lobby, and the report says which. The boss chest's item is still owned in the next stage, and in co-op
+    both stages started on one seed for everybody, with the same enemies in the next one."""
+    results = []
+    want_ch = 1 if args.skip_endless else 2
+    want_hard = min(3, args.endless_tier + 1) > 0 if args.skip_endless else args.rush_tier > 0
+    want_skip = {w.strip() for w in (args.want_skip or "").split(",") if w.strip()}
+    roles = {"solo"} if args.bots == 1 else {"host", "guest"}
+    if want_skip - roles:
+        # A typo or a role no bot plays here (host with --bots 1) would otherwise pass unchecked.
+        results.append((False, f"--want-skip {sorted(want_skip - roles)}: no bot plays that role here "
+                               f"(roles: {', '.join(sorted(roles))})"))
+    seen = {}
+    seeds, enemies = {}, {}
+    for k, (name, text) in enumerate(logs.items()):
+        role = "solo" if args.bots == 1 else "host" if k == 0 else "guest"
+        got = [int(m.group(2)) for m in OWNED_LINE.finditer(text)]
+        adds = [m for m in ITEM_ADD.finditer(text) if int(m.group(1)) == SKIP_LOOT[k % len(SKIP_LOOT)]]
+        last = int(adds[-1].group(4)) if adds else None
+        ok = len(got) == 2 and last is not None and got[1] == last > got[0]
+        results.append((ok, f"{name}: boss chest item owned {got[0] if got else '?'} before, {last} after the chest, "
+                            f"{got[1] if len(got) > 1 else '?'} in the next stage"))
+        if args.skip_endless:
+            m = next((m for m in RUSH_STATE.finditer(text) if m.group(1) == "next"), None)
+            tier = min(3, args.endless_tier + 1)
+            ok = bool(m) and m.group(5) == "true" and int(m.group(6)) == 9 and int(m.group(7)) == tier
+            results.append((ok, f"{name}: Endless wave {m.group(6) if m else '?'}, loot tier {m.group(7) if m else '?'}; "
+                                f"want wave 9, tier {tier}"))
+        seeds[name] = [m.groups() for m in SEED_LINE.finditer(text)]
+        enemies[name] = sorted(ENEMY_DUMP.findall(text))
+        cleared = text.find("[stage_flow] Stage ended: boss clear")
+        after = text[cleared:] if cleared >= 0 else ""
+        results.append((cleared >= 0, f"{name}: Ch1 boss clear {'logged' if cleared >= 0 else 'missing'}"))
+        stages = [m for m in STAGE_LINE.finditer(after)]
+        if not stages:
+            results.append((False, f"{name}: no stage started after the Ch1 clear"))
+            continue
+        ch, diff, mode = stages[0].groups()
+        seen[name] = (int(ch), diff)
+        ok = int(ch) == want_ch and (diff == "Hard") == want_hard and mode == ("solo" if args.bots == 1 else "co-op")
+        results.append((ok, f"{name}: next stage Chapter {ch} on {diff} ({mode}); want Chapter {want_ch} on "
+                            f"{'Hard' if want_hard else 'Normal'}"))
+        between = after[:stages[0].start()]
+        skip = [m.group(2) for m in SKIP_LINE.finditer(between) if m.group(1) == role]
+        preps = PREP_LINE.findall(between)
+        how = (skip[-1] if skip else "no lobby skip line") + (f", prep screen {'/'.join(preps)} shown" if preps else
+                                                              ", no prep screen")
+        if args.skip_lost_acks:
+            ok = not any(s.startswith("skipped") for s in skip) and bool(preps) and (role != "host" or "gave up" in skip)
+            results.append((ok, f"{name} ({role}): {how}; want no skip and the lobby shown"))
+        elif role in want_skip:
+            ok = bool(skip) and skip[-1] == f"skipped to chapter {want_ch}" and not preps
+            results.append((ok, f"{name} ({role}): {how}; want skipped to chapter {want_ch} with no prep screen"))
+        else:
+            results.append((True, f"{name} ({role}): {how}"))
+        results.append(("Boss Rush mismatch" not in text, f"{name}: no 'Boss Rush mismatch' warning"))
+    if len(set(seen.values())) > 1:
+        results.append((False, f"bots loaded different stages: {seen}"))
+    if args.bots > 1:
+        first = next(iter(seeds.values()))
+        ok = len(first) == 2 and first[0][2] != first[1][2] and all(s == first for s in seeds.values())
+        results.append((ok, f"stage starts (chapter, hard, seed) {seeds}; want two, the same on every bot"))
+        one = next(iter(enemies.values()))
+        results.append((bool(one) and all(e == one for e in enemies.values()),
+                        f"enemies in the next stage: {({n: len(e) for n, e in enemies.items()})}; want the same list on every bot"))
+    return results
 
 
 def boss_rush_check(logs: dict[str, str], args: argparse.Namespace) -> list[tuple[bool, str]]:
@@ -1910,9 +2050,37 @@ def boss_rush_check(logs: dict[str, str], args: argparse.Namespace) -> list[tupl
                             f"{args.rush_chapter} on {'Hard' if want_hard else 'Normal'} (co-op)"))
         mismatch = "Boss Rush mismatch" in text
         results.append((not mismatch, f"{name}: {'a' if mismatch else 'no'} 'Boss Rush mismatch' warning"))
+        if int(ch) == args.rush_chapter:
+            last_start = [m.start() for m in STAGE_LINE.finditer(text)][-1]
+            results.append(rush_landing_result(name, text[last_start:], args.rush_chapter))
     if len(set(seen.values())) > 1:
         results.append((False, f"bots loaded different stages: {seen}"))
     return results
+
+
+# Arena spots picked by hand, kept apart from kBossWarps so that the check fails when the table is wrong.
+RUSH_SPOTS = {3: (1848, 400)}  # Ch3: on the hammer
+
+
+def rush_landing_result(name: str, seg: str, chapter: int) -> tuple[bool, str]:
+    """Where the run's own warp put this bot (host or guest: guests take the host's spot): the
+    warp's target must be the chapter's arena spot in kBossWarps (the scenario turns
+    rush_warp_into_arena on), and the bot must stand there 4 s later, by warp_spots' rule:
+    within 24 px of its x, on a floor at or below its y."""
+    want = RUSH_SPOTS.get(chapter) or boss_warp_table()[chapter][0]
+    checks = WARP_CHECK.findall(seg)
+    pos = SETTLED_POS.findall(seg)
+    if not checks or not pos:
+        return (False, f"{name}: Ch{chapter}: no Boss Rush warp ({len(checks)} warp checks, "
+                       f"{'a' if pos else 'no'} settled position)")
+    label, _, _, tx, ty, _ = checks[-1]
+    tx, ty = int(tx), int(ty)
+    if (tx, ty) != want:
+        return (False, f"{name}: Ch{chapter} ({label}): warped to ({tx},{ty}), but the arena spot is {want}")
+    px, py = (int(v) for v in pos[-1])
+    ok = settled_on_spot(px, py, tx, ty)
+    return (ok, f"{name}: Ch{chapter} ({label}): landed at ({px},{py}), arena spot ({tx},{ty}), "
+                f"dx {px - tx:+d} dy {py - ty:+d}")
 
 
 def endless_steps(i: int, role: str, args: argparse.Namespace) -> list[dict]:
@@ -2692,6 +2860,12 @@ WARP_CHECK = re.compile(r"\[extras\] Warp check (.+?): player at \((-?\d+), (-?\
 SETTLED_POS = re.compile(r"\[test\] state: .* pos=\((-?\d+),(-?\d+)\)")
 
 
+def settled_on_spot(px: int, py: int, tx: int, ty: int) -> bool:
+    """A warp to (tx, ty) settled at (px, py): within 24 px of its x (not shoved sideways by the game)
+    and on a floor at or below its y (not floating, not fallen far)."""
+    return abs(px - tx) <= 24 and ty - 8 <= py <= ty + 160
+
+
 def warp_spots_check(logs: dict[str, str], args: argparse.Namespace) -> list[tuple[bool, str]]:
     """Each warp must settle within 24 px of the spot's x (not shoved sideways by the game) and on
     a floor at or below the spot's y (not floating, not fallen far)."""
@@ -2724,7 +2898,7 @@ def warp_spots_check(logs: dict[str, str], args: argparse.Namespace) -> list[tup
                     continue
                 px, py = (int(v) for v in pos[-1])
                 tries = len([c for c in checks if c[0] == label])
-                ok = abs(px - tx) <= 24 and ty - 8 <= py <= ty + 160
+                ok = settled_on_spot(px, py, tx, ty)
                 results.append((ok, f"{name}: Ch{ch} {side} ({label}): settled at ({px},{py}), spot ({tx},{ty}), "
                                     f"dx {px - tx:+d} dy {py - ty:+d}, {tries} warp check(s)"
                                     f"{'' if tries == 1 else ' (re-warped)'}"))
@@ -3393,7 +3567,8 @@ def aura_cast(args: argparse.Namespace) -> list[int]:
 
 def aura_steps(i: int, role: str, args: argparse.Namespace) -> list[dict]:
     """Ch1 Normal, side by side. The host wears all 24 auras one after the other, the guest a green Frost. Then the host
-    hides teammates' auras, jumps, walks and attacks in its own, wears a rainbow, takes it off, and dies in one (Skeleton)."""
+    hides teammates' auras, jumps, walks and attacks in its own, wears a rainbow, takes it off, and dies in one (Skeleton).
+    Before that the guest goes far away, where the game's pointer shows a small picture of it, and comes back."""
     if args.aura_cast:
         return aura_cast_steps(i, args)
     steps = into_room(role, args.bots)
@@ -3411,6 +3586,13 @@ def aura_steps(i: int, role: str, args: argparse.Namespace) -> list[dict]:
                   {"do": "wait", "ms": 1500}, {"do": "aura", "label": "sees_host"},
                   {"do": "sync", "name": "off", "timeout_ms": 60000},
                   {"do": "wait", "ms": 1500}, {"do": "aura", "label": "host_off"},
+                  {"do": "sync", "name": "again", "timeout_ms": 60000},
+                  {"do": "warp", "x": AURA_AWAY[0], "y": AURA_AWAY[1], "label": "away"}, {"do": "wait", "ms": 2500},
+                  {"do": "expect_pos", "x": AURA_AWAY[0], "y": AURA_AWAY[1], "tolerance": 64},
+                  {"do": "sync", "name": "away", "timeout_ms": 60000}, {"do": "wait", "ms": 1500},
+                  {"do": "aura", "label": "away"}, {"do": "sync", "name": "seen_away", "timeout_ms": 60000},
+                  {"do": "warp", "x": AURA_LEDGE[0] + 40, "y": AURA_LEDGE[1], "label": "back"}, {"do": "wait", "ms": 2500},
+                  {"do": "sync", "name": "back", "timeout_ms": 60000},
                   {"do": "sync", "name": "dead", "timeout_ms": 60000},
                   {"do": "aura", "label": "host_dead"}]
         return steps + [{"do": "sync", "name": "end", "timeout_ms": 60000}]
@@ -3425,14 +3607,23 @@ def aura_steps(i: int, role: str, args: argparse.Namespace) -> list[dict]:
               {"do": "aura", "id": 1, "rainbow": True, "label": "rainbow"}, {"do": "wait", "ms": 2500},
               {"do": "aura", "id": 0, "label": "none"},
               {"do": "sync", "name": "off", "timeout_ms": 60000}, {"do": "wait", "ms": 3000},
-              {"do": "aura", "id": 5, "label": "again"}, {"do": "wait", "ms": 1000},
-              {"do": "hp", "delta": -9999}, {"do": "wait", "ms": 5000},
+              {"do": "aura", "id": 5, "label": "again"}, {"do": "sync", "name": "again", "timeout_ms": 60000},
+              {"do": "sync", "name": "away", "timeout_ms": 60000},
+              {"do": "warp", "x": AURA_LEDGE[0], "y": AURA_LEDGE[1], "label": "ledge"}, {"do": "wait", "ms": 2500},
+              {"do": "expect_pos", "x": AURA_LEDGE[0], "y": AURA_LEDGE[1], "tolerance": 64},
+              {"do": "aura", "label": "mate_away"}, {"do": "sync", "name": "seen_away", "timeout_ms": 60000},
+              {"do": "sync", "name": "back", "timeout_ms": 60000}, {"do": "wait", "ms": 1000},
+              {"do": "aura", "label": "mate_back"}, {"do": "wait", "ms": 1000},
+              {"do": "hp", "delta": -9999, "until": "dead"}, {"do": "wait", "ms": 5000},
               {"do": "aura", "label": "dead"},
               {"do": "sync", "name": "dead", "timeout_ms": 60000},
               {"do": "sync", "name": "end", "timeout_ms": 60000}]
     return steps
 
 
+# Ch1 Normal: a ledge in the middle, where the camera is far enough in that a wrongly placed aura would be in the picture,
+# and the far right end of the stage.
+AURA_LEDGE, AURA_AWAY = (1600, 968), (3950, 2120)
 AURA_LOG = re.compile(r"\[test\] aura (\w+): (.*)")
 AURA_RX = re.compile(r"place (\d+)( own)? aura (\d+) strips (\d+) at \((-?\d+), (-?\d+)\)")
 
@@ -3476,8 +3667,68 @@ def aura_check(logs: dict[str, str], args: argparse.Namespace) -> list[tuple[boo
     return out + [want(host, "alone", 32, None), want(host, "jump", 32, None), want(host, "attack", 32, None),
                   want(host, "rainbow", 1, 17),
                   want(host, "none", None, 17), want(host, "again", 5, 17), want(host, "dead", None, 17),
+                  want(host, "mate_away", 5, None), want(host, "mate_back", 5, 17), want(guest, "away", 17, None),
                   want(guest, "sees_host", 17, AURA_IDS[-1]), want(guest, "host_off", 17, None),
                   want(guest, "host_dead", 17, None)]
+
+
+VOICE_CUE = re.compile(r"\[test\] voice cue (VXJ?)_([A-Z]{3})(\d)_\w+ -> played")
+
+
+def voice_language_steps(i: int, role: str, args: argparse.Namespace) -> list[dict]:
+    """The host picks Japanese on character select (RT + A), the guest stays on English. Two stages in a row, the
+    first one cleared, with nothing touched in between, then the guest changes to Japanese in the stage. The host's A
+    presses pick Jonathan, where the cursor starts; the guest plays him too, so both languages of one character are
+    needed at once. `--cast 3,1` = the guest is someone else."""
+    cast = [int(c) for c in args.cast.split(",")] if "," in args.cast else [3, 3]
+    steps = into_room(role, args.bots)
+    steps.insert(len(BOOT), {"do": "set_char", "char": cast[i % len(cast)]})
+    if role == "host":
+        steps += [{"do": "press", "button": "A", "gap_ms": 1500},        # Preparations
+                  {"do": "press", "button": "A", "gap_ms": 3500},        # Change Characters
+                  {"do": "press", "button": "A", "gap_ms": 1500},        # the character -> its colour
+                  {"do": "hold", "button": "RT"}, {"do": "wait", "ms": 400},
+                  {"do": "press", "button": "A", "gap_ms": 400}, {"do": "release", "button": "RT"},
+                  {"do": "wait", "ms": 3000}, {"do": "press", "button": "B", "gap_ms": 1500}]  # out of Preparations
+
+    def attacks(label: str) -> list[dict]:
+        return [{"do": "sync", "name": label, "timeout_ms": 120000}, {"do": "log", "text": f"voices {label}"},
+                {"do": "press", "button": "X", "count": 20, "gap_ms": 600}, {"do": "wait", "ms": 1500},
+                {"do": "sync", "name": f"{label}_done", "timeout_ms": 120000}, {"do": "log", "text": "voices off"}]
+
+    def stage(label: str) -> list[dict]:
+        go = [{"do": "sync", "name": f"go_{label}", "timeout_ms": 120000}]
+        if role == "host":
+            go += [{"do": "launch", "chapter": 1, "hard": False}]
+        return go + [{"do": "wait_for", "state": "in_stage", "timeout_ms": 180000},
+                     {"do": "wait_for", "state": "player", "timeout_ms": 60000}, {"do": "wait", "ms": 5000},
+                     *attacks(label)]
+
+    dx = -10 if role == "host" else 10
+    steps += [*stage("first"),
+              {"do": "kill_boss"}, {"do": "warp_boss_chest", "dx": dx, "dy": -24}, {"do": "sync", "name": "chest"},
+              {"do": "open_boss_chest", "dx": dx, "tries": 6},
+              {"do": "wait_for", "state": "results", "timeout_ms": 60000}, {"do": "wait", "ms": 3000},
+              {"do": "press_until", "button": "A", "state": "lobby", "every_ms": 2500, "timeout_ms": 120000},
+              {"do": "wait", "ms": 5000}, *stage("second")]
+    if role != "host":
+        steps += [{"do": "voice", "choice": 1}]
+    return steps + [{"do": "wait", "ms": 6000}, *attacks("changed"), {"do": "sync", "name": "end", "timeout_ms": 60000}]
+
+
+def voice_language_check(logs: dict[str, str], args: argparse.Namespace) -> list[tuple[bool, str]]:
+    host = next(iter(logs.values()))
+    out = [("Voice language on character select: Japanese (changed)" in host, "host: RT + A on character select picks Japanese")]
+    for name, text in logs.items():
+        out.append(("[stage_flow] Stage ended: boss clear" in text, f"{name}: the first stage was cleared"))
+        for label, want in (("first", {"1": {"VXJ"}, "2": {"VX"}}), ("second", {"1": {"VXJ"}, "2": {"VX"}}),
+                            ("changed", {"1": {"VXJ"}, "2": {"VXJ"}})):
+            part = text.partition(f"voices {label}")[2].partition("voices off")[0]
+            got: dict[str, set[str]] = {}
+            for lang, _, place in VOICE_CUE.findall(part):
+                got.setdefault(place, set()).add(lang)
+            out.append((got == want, f"{name}: {label}: languages heard by player {got}; want {want}"))
+    return out
 
 
 LAST_CARD = 46  # Gergoth's, the boss of Ch1
@@ -4096,6 +4347,91 @@ STATS_MOVES = [  # what the host's Sorin does alone, and how far from the boss
     ("draw", -90, [{"do": "hold", "button": "X"}, {"do": "wait", "ms": 3500}, {"do": "release", "button": "X"}]),
     ("dive", -150, JUMPS + KICK),
 ]
+
+
+# ---- Counter draw (src/sorin_counter.h) -------------------------------------------------------------
+
+COUNTER_TOML = {"on": "enabled = true\ntest_window = 5.0\n", "off": "enabled = false\n"}  # the bot's own user_data/mod_sorin_counter.toml
+COUNTER_COUNTS = re.compile(r"\[test\] sorin (\w+): draws (\d+) perfect (\d+) far (\d+) dash (\d+)")
+COUNTER_ROUNDS = ("catch", "whiff", "stand")
+
+
+def sorin_counter_prepare(bot: Bot, args: argparse.Namespace) -> None:
+    """Leaves the counter on (stance stretched to 5 s so the bot can walk into a hit) or off, in the bot's own copy only."""
+    path = must_be_bot_path(bot.user_data) / "mod_sorin_counter.toml"
+    path.write_text(COUNTER_TOML[args.counter], encoding="utf-8")
+
+
+def sorin_counter_steps(i: int, role: str, args: argparse.Namespace) -> list[dict]:
+    """Sorin alone at the Ch1 boss, God Mode off. catch: crouch + B away from the boss, then warp into its touch
+    (caught, answered by a perfect draw). whiff: crouch + B and wait the stance out. stand: B standing (still the
+    dash cut). With --counter off, crouch + B is the dash cut and nothing is caught."""
+    steps = list(BOOT) + [{"do": "roster", "select": 12}, {"do": "wait", "ms": 1500},
+                          {"do": "press_until", "button": "A", "state": "solo_prep", "every_ms": 2500, "timeout_ms": 60000},
+                          {"do": "wait", "ms": 2500}, {"do": "launch", "chapter": 1, "hard": False},
+                          {"do": "wait_for", "state": "chapter", "n": 1, "timeout_ms": 120000},
+                          {"do": "wait_for", "state": "player", "timeout_ms": 60000}, {"do": "wait", "ms": 5000},
+                          {"do": "track_enemy", "name": BOSS_CODE[1]},
+                          {"do": "sorin", "label": "on"},
+                          {"do": "warp_boss", "chapter": 1}, {"do": "wait", "ms": 5000}]
+    # Waits in game time: the game runs several times slower than the clock while track_enemy is on, and a B before he
+    # has landed and crouched is his dash cut.
+    game = lambda ms: {"do": "wait", "ms": ms, "game": True}
+    crouch_b = [{"do": "hold", "button": "Down"}, game(400), {"do": "press", "button": "B", "ms": 100, "gap_ms": 100, "game": True}]
+    rounds = {
+        "catch": crouch_b + [{"do": "warp_enemy", "dx": -20, "dy": -8, **CH1_ROOM}, game(1000),
+                             {"do": "release", "button": "Down"}],
+        # the boss held still: an attack of its own would be caught, and this round wants nothing caught
+        "whiff": [{"do": "enemy_hold"}] + crouch_b + [game(5500), {"do": "release", "button": "Down"}],
+        "stand": [{"do": "enemy_hold"}, {"do": "press", "button": "B", "ms": 100, "game": True}, game(800)],
+    }
+    for label in COUNTER_ROUNDS:
+        steps += [{"do": "boss_hp_set", "frac": 1.0}, {"do": "mana_full"},
+                  {"do": "warp_enemy", "dx": -170, "dy": -20, **CH1_ROOM}, game(900),
+                  {"do": "sorin", "label": "pre_" + label}, {"do": "meter", "label": "pre_" + label}]
+        steps += rounds[label]
+        steps += [{"do": "wait", "ms": 1200}, {"do": "meter", "label": "post_" + label},
+                  {"do": "sorin", "label": "post_" + label}, {"do": "enemy_hold", "on": False},
+                  game(1500)]  # the whiff wait runs out
+    return steps + [{"do": "state"}]
+
+
+def sorin_counter_check(logs: dict[str, str], args: argparse.Namespace) -> list[tuple[bool, str]]:
+    """on: one stance per crouch + B, the hit caught and answered by one perfect draw that hits the boss, the empty
+    stance ends in one whiff, B standing is still the dash cut. off: crouch + B dashes and no counter line shows."""
+    out = []
+    bot, text = next(iter(logs.items()))
+    out.append(("selected character 12 " in text, f"{bot}: plays Sorin"))
+    parts = {lab: text.split(f"sorin pre_{lab}:", 1)[1].split(f"sorin post_{lab}:", 1)[0]
+             for lab in COUNTER_ROUNDS if f"sorin pre_{lab}:" in text and f"sorin post_{lab}:" in text}
+    out.append((len(parts) == len(COUNTER_ROUNDS), f"{bot}: every round ran ({sorted(parts)})"))
+    counts = {m.group(1): tuple(int(g) for g in m.groups()[1:]) for m in COUNTER_COUNTS.finditer(text)}
+    meters = {}
+    for label, row in SORIN_METER.findall(text):
+        own = [m for m in METER_ROW.finditer(row) if m.group(2)]
+        if own:
+            meters[label] = int(own[0].group(4))
+    dealt = {lab: meters.get("post_" + lab, 0) - meters.get("pre_" + lab, 0) for lab in COUNTER_ROUNDS}
+    if args.counter == "off":
+        # The game reads the file before this log opens; the dash on crouch + B below shows that it was read.
+        out.append(("[test] sorin counter" not in text, f"{bot}: switched off, no counter lines"))
+        out.append((counts.get("post_catch", (0, 0, 0, 0))[3] >= 1, f"{bot}: crouch + B is the dash cut ({counts.get('post_catch')})"))
+        return out
+    out.append(("[test] sorin counter stance 5.00 s" in text, f"{bot}: on, and the file's 5 s stance was read"))
+    catch, whiff, stand = (parts.get(lab, "") for lab in COUNTER_ROUNDS)
+    out.append((catch.count("sorin counter stance") == 1, f"{bot}: catch: one stance"))
+    out.append(("sorin counter caught" in catch, f"{bot}: catch: the boss's touch was caught"))
+    out.append((catch.count("sorin counter strike") == 1, f"{bot}: catch: answered once"))
+    c = counts.get("post_catch", (0, 0, 0, 0))
+    out.append((c[1] == 1 and c[3] == 0, f"{bot}: catch: one perfect draw, no dash (draws, perfect, far, dash = {c})"))
+    out.append((dealt["catch"] > 0, f"{bot}: catch: the answer hit the boss ({dealt['catch']} damage)"))
+    out.append((whiff.count("sorin counter stance") == 1 and whiff.count("sorin counter whiff") == 1
+                and "sorin counter caught" not in whiff, f"{bot}: whiff: one stance, one whiff, nothing caught"))
+    w = counts.get("post_whiff", (0, 0, 0, 0))
+    out.append((w[1] == 0 and w[3] == 0, f"{bot}: whiff: no draw, no dash ({w})"))
+    s = counts.get("post_stand", (0, 0, 0, 0))
+    out.append((s[3] == 1 and "sorin counter" not in stand, f"{bot}: stand: B standing is still the dash cut ({s})"))
+    return out
 
 
 STATS_CRUSHES = [(f"crush_{who}{k}", who) for who in ("guest", "host") for k in range(3)]
@@ -4898,13 +5234,18 @@ def sorin_check(logs: dict[str, str], args: argparse.Namespace) -> list[tuple[bo
 SORIN_CHESTS = (("brown", 0), ("brown", 1), ("purple", 0), ("purple", 1))
 
 
+Y_HAND_SWORD = 51 + 6  # one that Alucard and Sorin can both hold
+
+
 def sorin_gear_steps(i: int, role: str, args: argparse.Namespace) -> list[dict]:
     """The host plays Sorin, the guest Alucard; both open the same Ch1 chests."""
     hard, tier = DIFFICULTY[args.difficulty]
     steps = into_room(role, args.bots or 2)
     at = len(BOOT)
     steps[at:at] = [{"do": "roster", "select": 12 if role == "host" else 2},
-                    {"do": "wait", "ms": 1500}]
+                    {"do": "wait", "ms": 1500},
+                    *({"do": "set_equip", "char": c, "slot": 1, "gid": Y_HAND_SWORD} for c in (2, 12)), {"do": "wait", "ms": 1500},
+                    *({"do": "equipped", "char": c, "slot": 1} for c in (2, 12)), {"do": "owned", "gid": Y_HAND_SWORD}]
     if role == "host":
         if tier:
             steps += [{"do": "tier", "tier": tier}, {"do": "wait", "ms": 4000}]
@@ -4952,6 +5293,10 @@ def sorin_gear_check(logs: dict[str, str], args: argparse.Namespace) -> list[tup
     for n, (bot, text) in enumerate(logs.items()):
         cid = 12 if n == 0 else 2
         out.append((f"selected character {cid} " in text, f"{bot}: plays character {cid}"))
+        hands = {int(c): int(g) for c, g in re.findall(r"equipped char (\d+) slot 1: (\d+)", text)}
+        owned = int((re.search(rf"owned gid {Y_HAND_SWORD}: (\d+)", text) or [0, "0"])[1])
+        out.append((hands == {2: Y_HAND_SWORD, 12: 0} and owned >= 1,
+                    f"{bot}: a sword in the Y hand (character: item) {hands}, owned {owned}; want it off Sorin only, still owned"))
         rolls = roll_entries_after_presses(text)
         checked = 0
         for k, chest in enumerate(chests):
@@ -5726,6 +6071,100 @@ def fly_xp_check(logs: dict[str, str], args: argparse.Namespace) -> list[tuple[b
     return out
 
 
+PILLAR, PILLAR_ID, GERGOTH_ID = "honeb", 27, 46  # Bone Pillar: stands still, spits fireballs, has a soul and a spell
+
+
+def card_rewards_steps(i: int, role: str, args: argparse.Namespace) -> list[dict]:
+    """Richter: max HP, damage dealt and taken, subweapon experience, the message. Soma: souls. Charlotte: the Bone Pillar's
+    spell. Shanoa: glyphs of Aliorumnas."""
+    def enter(cid: int, chapter: int) -> list[dict]:
+        return [{"do": "set_char", "char": cid}, {"do": "mark", "name": f"rewards {cid}"},
+                {"do": "press_until", "button": "A", "state": "solo_prep", "every_ms": 2500, "timeout_ms": 60000},
+                {"do": "wait", "ms": 2500}, {"do": "launch", "chapter": chapter, "hard": False},
+                {"do": "wait_for", "state": "chapter", "n": chapter, "timeout_ms": 120000},
+                {"do": "wait_for", "state": "player", "timeout_ms": 60000}, {"do": "god", "on": True}, {"do": "wait", "ms": 5000}]
+
+    def leave() -> list[dict]:
+        return [{"do": "return_lobby"}, {"do": "wait_for", "state": "solo_prep", "timeout_ms": 90000}, {"do": "wait", "ms": 2500},
+                {"do": "press_until", "button": "B", "state": "main_menu", "every_ms": 2500, "timeout_ms": 60000}, {"do": "wait", "ms": 1500}]
+
+    def beside(enemy: str, dx: int = -60) -> list[dict]:
+        # Tracked anew every time: the place of one that died stays in the tracker. A Bone Pillar's fireballs pass over
+        # the head of someone further away, who stands lower.
+        return [{"do": "track_enemy", "name": enemy}, {"do": "warp_enemy", "dx": dx, "dy": -20, "face": True}]
+
+    def hit(enemy: str, times: int) -> list[dict]:
+        return [*beside(enemy), {"do": "press", "button": "X", "ms": 80, "gap_ms": 900}] * times
+
+    cast, steps = parse_chapters(args.cast, 12), list(BOOT)
+    if 5 in cast:
+        steps += [{"do": "set_mastery", "char": 5, "category": 5, "first": LEVEL_SHOT, "level": 1},
+                  {"do": "set_equip", "char": 5, "slot": 8, "gid": 1551 + LEVEL_SHOT}] + enter(5, 1)
+        for n in (0, 10, 50, 0, 73, 0):
+            steps += [{"do": "blue_cards", "n": n}, {"do": "wait", "ms": 700}]
+        steps += [{"do": "god", "on": False}]
+        for n in (0, 40):  # its fireballs, while there are pillars left
+            steps += [{"do": "blue_cards", "n": n}, {"do": "hp", "delta": 9999}]
+            steps += [*beside(PILLAR), {"do": "wait", "ms": 7000}] * 6
+        steps += [{"do": "god", "on": True}]
+        for n, tries in ((0, 2), (60, 2), (73, 6)):  # he may miss the low ones that are left at the end
+            steps += [{"do": "blue_cards", "n": n}] + hit(PILLAR, tries)
+        steps += [{"do": "god", "on": True}, {"do": "blue_cards", "n": 73, "show": True}, {"do": "wait", "ms": 7000},
+                  {"do": "track_enemy", "name": BOSS_CODE[1]}, {"do": "warp_boss", "chapter": 1}, {"do": "wait", "ms": 4000}]
+        steps += (skill_to_boss() + [{"do": "press", "button": "B", "ms": 100, "gap_ms": 2400}]) * 4 + hit(BOSS_CODE[1], 2)
+        steps += [{"do": "god", "on": False}, {"do": "hp", "delta": 9999}, {"do": "warp_enemy", "dx": 0, "dy": 0}, {"do": "wait", "ms": 5000}]
+        steps += leave()
+    if 1 in cast:
+        steps += enter(1, 1) + [{"do": "blue_cards", "n": 30}, *hit(PILLAR, 6)] + leave()
+    if 7 in cast:
+        steps += enter(7, 1) + [{"do": "blue_cards", "n": 30}]
+        for dx in (-60, 60) * 2:  # RB holds her book up in front of her; a fireball every five to ten seconds
+            steps += [*beside(PILLAR, dx), {"do": "press", "button": "RB", "ms": 3500, "gap_ms": 200, "count": 4}]
+        steps += leave()
+    if 6 in cast:
+        steps += enter(6, 2) + [{"do": "blue_cards", "n": 30}]
+        for _ in range(3):  # Up draws in the glyph an Aliorumnas shows while she casts, every ten seconds or so
+            steps += [{"do": "track_enemy", "name": "maze"}, {"do": "warp_enemy", "dx": -40, "dy": 0, "face": True},
+                      {"do": "press", "button": "Up", "ms": 20000, "gap_ms": 200}]
+        steps += leave()
+    return steps + [{"do": "blue_cards", "n": -1}, {"do": "state"}]
+
+
+def card_rewards_check(logs: dict[str, str], args: argparse.Namespace) -> list[tuple[bool, str]]:
+    text, cast, out = "\n".join(logs.values()), parse_chapters(args.cast, 12), []
+    hits = [(kind, int(blue), int(enemy), float(a), float(b)) for kind, blue, enemy, a, b in
+            re.findall(r"\[test\] reward (dealt|taken) blue=(-?\d+) enemy=(\d+) ([\d.]+) -> ([\d.]+)", text)]
+
+    def mult(kind: str, blue: int, enemy: int, want: float, what: str) -> None:
+        got = [(a, b) for k, n, e, a, b in hits if (k, n, e) == (kind, blue, enemy) and a > 0]
+        out.append((bool(got) and all(abs(b - a * want) < 0.02 for a, b in got), f"{what}, {blue} cards: {got[:3]} ({len(got)} hits), want x{want}"))
+    if 5 in cast:
+        hp = [(int(n), int(v)) for n, v in re.findall(r"\[test\] reward hp blue=(-?\d+) max=(\d+)", text)]
+        bare = next((v for n, v in hp if n == 0), 0)
+        for n, more in ((10, 10), (50, 25), (73, 25)):
+            got = {v for m, v in hp if m == n}
+            out.append((bare > 0 and got == {bare + more}, f"max HP with {n} cards: {sorted(got)}, want {bare} + {more}"))
+        for n, want in ((0, 1.0), (60, 1.1), (73, 1.15)):
+            mult("dealt", n, PILLAR_ID, want, "damage to a Bone Pillar")
+        mult("dealt", 73, GERGOTH_ID, 1.05, "damage to Gergoth")
+        for n, want in ((0, 1.0), (40, 0.9)):
+            mult("taken", n, PILLAR_ID, want, "damage from a Bone Pillar")
+        mult("taken", 73, GERGOTH_ID, 1.0, "damage from Gergoth")
+        xp = [(int(t), int(e)) for t, e in re.findall(r"\[test\] reward xp kind=\d+ id=\d+ times=(\d+) extra=(\d+)", text)]
+        times, extra = sum(t for t, _ in xp), sum(e for _, e in xp)
+        out.append((times >= 4 and extra == times // 4, f"subweapon experience: {times} hits, {extra} extra"))
+    if 1 in cast:
+        souls = [(int(a), int(b)) for a, b in re.findall(rf"\[test\] reward soul enemy={PILLAR_ID} rate=\d+ chance=(\d+) -> (\d+)", text)]
+        out.append((bool(souls) and all(abs(b - 1.25 * a) <= 1.5 for a, b in souls), f"soul chance per thousand: {souls[:4]}"))
+    if 7 in cast:
+        spells = re.findall(r"\[test\] reward absorb cat=8 percent=(\d+) chance=(\d+) -> (\d+)", text)
+        out.append((bool(spells) and all(p == "25" and int(b) == int(a) * 125 // 100 for p, a, b in spells), f"spell chance per ten thousand: {spells[:4]}"))
+    if 6 in cast:
+        glyphs = re.findall(r"\[test\] reward absorb cat=9 percent=(\d+) chance=(\d+) -> (\d+)", text)
+        out.append((bool(glyphs) and all(p == "25" and int(b) == int(a) * 125 // 100 for p, a, b in glyphs), f"glyph chance per ten thousand: {glyphs[:4]}"))
+    return out
+
+
 def custom_gear_runs(args: argparse.Namespace) -> list[tuple[int, int]]:
     """[(character id, weapon id)], each base weapon right before its custom one. --weapons picks custom ids."""
     weapons, _, recs, _ = custom_gear_tables()
@@ -5922,6 +6361,109 @@ def custom_gear_coop_check(logs: dict[str, str], args: argparse.Namespace) -> li
     return results
 
 
+# Soma's gear when the stage starts, then his saved loadouts (slot -> item id): one with a ring in the other slot, one with a two-handed
+# weapon and more HP, and one whose weapon he may not own.
+BOOK_WORN = {0: 51 + 90, 1: 51 + 90, 3: 551 + 135, 6: 551 + 276, 8: 1651}
+BOOK_LOADOUTS = {"One-handed": {0: 51 + 17, 2: 551 + 35, 3: 551 + 135, 7: 551 + 276, 9: 1652},
+                 "Two-handed": {0: 51 + 90, 1: 51 + 90, 3: 551 + 305, 6: 551 + 276},
+                 "Rare sword": {0: 51 + 160, 2: 551 + 35, 3: 551 + 305, 6: 551 + 276}}
+BOOK_RARE = 51 + 160
+
+
+def book_slots(gear: dict[int, int]) -> list[int]:
+    return [gear.get(slot, 0) for slot in range(15)]
+
+
+def book_loadouts_prepare(bot: Bot, args: argparse.Namespace) -> None:
+    """The saved loadouts, only in the bots' own copies."""
+    text = "".join(f'[[preset]]\nchar_id = 1\nname = "{name}"\nslots = {book_slots(gear)}\nslot14_qty = 0\n\n'
+                   for name, gear in BOOK_LOADOUTS.items())
+    (must_be_bot_path(bot.user_data) / "mod_loadouts.toml").write_text(text, encoding="utf-8")
+
+
+def book_loadouts_steps(i: int, role: str, args: argparse.Namespace) -> list[dict]:
+    """The host opens the grimoire's menu and puts on each saved loadout from the list; the guest logs what its own game knows of it once the
+    book is closed, which is when the game tells friends (sub_8245F528). --bots 1 plays it in Single Player and first looks at the same page
+    on the preparations screen, where X must do nothing."""
+    own = {(slot, gid) for gear in BOOK_LOADOUTS.values() for slot, gid in gear.items() if gid != BOOK_RARE}
+    gear = [{"do": "set_char", "char": 1}, *({"do": "set_equip", "char": 1, "slot": s, "gid": g} for s, g in sorted(own)),
+            *({"do": "set_equip", "char": 1, "slot": s, "gid": g} for s, g in enumerate(book_slots(BOOK_WORN))),
+            {"do": "owned", "gid": BOOK_RARE}]
+    if args.bots == 1:
+        steps = BOOT + gear + [{"do": "press_until", "button": "A", "state": "solo_prep", "every_ms": 2500, "timeout_ms": 60000},
+                               {"do": "wait", "ms": 2500},
+                               {"do": "press", "button": "Down", "count": 2, "gap_ms": 500}, {"do": "press", "button": "A", "gap_ms": 3000},
+                               {"do": "menu_page", "label": "lobby_front"}, {"do": "wait", "ms": 2500},
+                               {"do": "press", "button": "X", "gap_ms": 1500}, {"do": "menu_page", "label": "lobby_x"},
+                               {"do": "press", "button": "B", "gap_ms": 3000},
+                               {"do": "wait_for", "state": "solo_prep", "timeout_ms": 10000}]
+    else:
+        steps = into_room(role, args.bots)
+        steps[len(BOOT):len(BOOT)] = gear
+    if role == "host":
+        steps += [{"do": "launch", "chapter": 1, "hard": False}]
+    steps += [{"do": "wait_for", "state": "chapter", "n": 1, "timeout_ms": 180000},
+              {"do": "wait_for", "state": "player", "timeout_ms": 60000}, {"do": "wait", "ms": 5000}]
+    both = [{"do": "sync", "name": "book_start", "timeout_ms": 120000}, {"do": "gear_now", "label": "start"}]
+    steps += both + ([{"do": "open_book"}, {"do": "wait_for", "state": "book", "timeout_ms": 10000}, {"do": "wait", "ms": 4000},
+                      {"do": "press", "button": "X", "gap_ms": 500}, {"do": "wait_for", "state": "mod_page", "timeout_ms": 5000},
+                      {"do": "wait", "ms": 4000}, {"do": "menu_page", "close": True, "label": "closed"}] if role == "host" else [])
+    for n, name in enumerate(BOOK_LOADOUTS):
+        if role == "host":
+            if n == 1:
+                steps += [{"do": "hp", "delta": -60}, {"do": "wait", "ms": 1000}]
+            if n > 0:
+                steps += [{"do": "open_book"}, {"do": "wait_for", "state": "book", "timeout_ms": 10000}, {"do": "wait", "ms": 2500}]
+            steps += [{"do": "press", "button": "X", "gap_ms": 500}, {"do": "wait_for", "state": "mod_page", "timeout_ms": 5000},
+                      {"do": "wait", "ms": 1500}, {"do": "pick_loadout", "n": n},
+                      {"do": "wait_for", "state": "mod_page", "not": True, "timeout_ms": 5000}, {"do": "wait", "ms": 2500},
+                      *({"do": "equipped", "char": 1, "slot": s} for s in range(15)),
+                      {"do": "press", "button": "B", "gap_ms": 2500}, {"do": "wait_for", "state": "book", "not": True, "timeout_ms": 10000},
+                      {"do": "wait", "ms": 2500}]
+        steps += [{"do": "sync", "name": f"book{n}", "timeout_ms": 120000}, {"do": "wait", "ms": 1000},
+                  {"do": "gear_now", "label": name.replace(" ", "_")},
+                  {"do": "sync", "name": f"book{n}_logged", "timeout_ms": 120000}]
+    if role == "host":
+        steps += [{"do": "press", "button": "X", "gap_ms": 1200, "count": 2}, {"do": "menu_page", "label": "after_book"}]
+    return steps + [{"do": "state"}, {"do": "sync", "name": "book_end", "timeout_ms": 120000}]
+
+
+def book_loadouts_check(logs: dict[str, str], args: argparse.Namespace) -> list[tuple[bool, str]]:
+    out = []
+    host = logs["bot1"]
+    owned = int((re.search(rf"owned gid {BOOK_RARE}: (\d+)", host) or [0, "0"])[1])
+    want = {name: book_slots(gear) for name, gear in BOOK_LOADOUTS.items()}
+    if not owned:  # he keeps the two-handed weapon he wears
+        want["Rare sword"][:2] = want["Two-handed"][:2]
+    else:  # two-handed, saved here with one hand only: the game fills both
+        want["Rare sword"][1] = BOOK_RARE
+    gears = {(bot, label.replace("_", " "), who): [int(g) for g in items.split(",")] for bot, text in logs.items()
+             for label, who, items in re.findall(r"\[gear-now\] (\S+) player=\d (own|seen) gear=(\S+)", text)}
+    out.append((gears.get(("bot1", "start", "own")) == book_slots(BOOK_WORN), f"start: {gears.get(('bot1', 'start', 'own'))}"))
+    parts = re.split(r"\[loadouts\] '", host)[1:]
+    out.append((len(parts) == len(want), f"{len(parts)} loadouts put on; want {len(want)}"))
+    for (name, items), part in zip(want.items(), parts):
+        got = gears.get(("bot1", name, "own"))
+        # An empty hand reads as bare hands
+        same = got is not None and [0 if g == 172 else g for g in got] == items
+        out.append((same, f"{name}: wears {got}; want {items}"))
+        saved = [int(g) for g in re.findall(r"equipped char 1 slot \d+: (\d+)", part)][:15]
+        out.append((saved == got, f"{name}: the save holds the same: {saved}"))
+        m = re.match(rf"{name}' put on at a grimoire: \d+ slots changed, (\d+) missing, (\d+) refused", part)
+        out.append((bool(m) and int(m[1]) == (name == "Rare sword" and not owned) and m[2] == "0", f"{name}: {part.splitlines()[0]}"))
+        if args.bots > 1:
+            seen = gears.get(("bot2", name, "seen"))
+            out.append((seen is not None and seen == got, f"{name}: the friend's game knows it once the book is closed: {seen}"))
+    pages = dict(re.findall(r"\[test\] menu_page (\S+): (\w+)", host))
+    out.append((pages.get("after_book") == "closed", f"X in the stage without a book opens nothing: {pages.get('after_book')}"))
+    if args.bots == 1:
+        out.append((pages.get("lobby_x") == "closed", f"X on the same page before the stage opens nothing: {pages.get('lobby_x')}"))
+    bars = [tuple(map(int, m)) for m in re.findall(r"\[loadouts\] HP (\d+)/(\d+) -> (\d+)/(\d+)", host)]
+    out.append((len(bars) == len(want) and all(now == (top if hp >= full else min(hp, top)) for hp, full, now, top in bars)
+                and any(hp < full for hp, full, _, _ in bars) and len({b[3] for b in bars}) > 1, f"HP before -> after: {bars}"))
+    return out
+
+
 # item category -> first global item id
 SKILL_GID = {5: 1551, 6: 1651, 7: 1851, 8: 1861, 9: 2061, 10: 2161, 11: 2211}
 def skill_to_boss() -> list[dict]:
@@ -6109,6 +6651,77 @@ def skill_levels_coop_check(logs: dict[str, str], args: argparse.Namespace) -> l
     return out
 
 
+# ---- fps_probe: game logic that counts frames instead of time (tools/fps_probe.py) ----------------
+
+def fps_rates(args: argparse.Namespace) -> list[int]:
+    return [int(r) for r in str(args.fps_rates).split(",") if r.strip()]
+
+
+def fps_spot(args: argparse.Namespace) -> tuple[int, int] | None:
+    """Where the bot warps first: --fps-at, else the enemy's first placement in --chapter's stage file
+    (None without one: the bot then only looks for it from where it stands)."""
+    if args.fps_at:
+        x, y = (int(v) for v in args.fps_at.split(","))
+        return x, y
+    import stage_map
+    st = stage_map.CHAPTER_STAGE[args.chapter]
+    path = stage_map.find_file(str(SANDBOX / "game"), str(SANDBOX / "user_data"),
+                               f"stage00_{st}_set{'_hard' if args.hard else ''}.dat")
+    spots = [(x, y) for n, x, y in (stage_map.read_set(path)[0] if path else []) if n == args.fps_enemy]
+    return spots[0] if spots else None
+
+
+def fps_probe_steps(i: int, role: str, args: argparse.Namespace) -> list[dict]:
+    """1 solo bot next to one enemy (--fps-enemy, a codename) in --chapter: probes it and its shots at each
+    rate of --fps-rates, frame rate changed in the same stage."""
+    spot = fps_spot(args)
+    steps = list(BOOT) + [
+        {"do": "press_until", "button": "A", "state": "solo_prep", "every_ms": 2500, "timeout_ms": 60000},
+        {"do": "wait", "ms": 2500}, {"do": "launch", "chapter": args.chapter, "hard": args.hard},
+        {"do": "wait_for", "state": "chapter", "n": args.chapter, "timeout_ms": 120000},
+        {"do": "wait_for", "state": "player", "timeout_ms": 60000}, {"do": "wait", "ms": 4000},
+        {"do": "god"}, {"do": "track_enemy", "name": args.fps_enemy}]
+    if spot is None:
+        steps.append({"do": "log", "text": f"fps_probe: no {args.fps_enemy} placed in Ch{args.chapter} "
+                                           f"(tools/fps_probe.py where {args.fps_enemy}, then --chapter or --fps-at)"})
+    for rate in fps_rates(args):
+        steps += [{"do": "fps", "rate": rate}]
+        if spot:
+            steps += [{"do": "warp", "x": spot[0], "y": spot[1] - 16, "label": "fps_spot"}, {"do": "wait", "ms": 1500}]
+        steps += [{"do": "warp_enemy", "dx": -args.fps_dx, "dy": -16, "face": True}, {"do": "wait", "ms": 1000},
+                  {"do": "fps_probe", "label": f"r{rate}", "seconds": args.fps_seconds, "name": args.fps_enemy,
+                   "motion": args.fps_motion, "hurt_ms": args.fps_hurt_ms}]
+    return steps + [{"do": "fps", "rate": 60}, {"do": "state"}]
+
+
+def fps_probe_check(logs: dict[str, str], args: argparse.Namespace) -> list[tuple[bool, str]]:
+    import io
+    import fps_probe
+    text = "\n".join(logs.values())
+    probes, out = fps_probe.parse(text), []
+    for rate in fps_rates(args):
+        p = probes.get(f"r{rate}")
+        seen = p.fps if p else 0.0
+        out.append((p is not None and abs(seen - rate) <= 0.15 * rate,
+                    f"probe at {rate} FPS: {'ran at %.0f FPS' % seen if p else 'missing'}"))
+        named = [k for k in (p.classes.values() if p else []) if k.name == args.fps_enemy]
+        out.append((bool(named), f"{args.fps_enemy} updated during the {rate} FPS probe: {len(named)} class(es)"))
+    if "warp_enemy: tracked enemy not seen" in text or "fps_probe: no " in text:
+        out.append((False, f"{args.fps_enemy} never came into view: try --fps-at near it (tools/fps_probe.py where)"))
+    buf = io.StringIO()
+    rows = fps_probe.report(text, out=buf)
+    print(buf.getvalue())
+    mine = {int(v, 16) for v in args.fps_classes.split(",") if v.strip()}
+    watched = [r for r in rows if r.verdict == "FRAMES" and (r.klass.name == args.fps_enemy or r.klass.vt in mine)]
+    if args.fps_clean:
+        out.append((not watched, f"{args.fps_enemy} and its shots count no frames: "
+                                 f"{[fps_probe.fmt_row(r) for r in watched] or 'none left'}"))
+    else:
+        out.append((True, f"frame-counting fields of {args.fps_enemy}{' and ' + args.fps_classes if mine else ''}: "
+                          f"{len(watched)} (the list above; --fps-clean makes them a failure)"))
+    return out
+
+
 SCENARIOS = {
     "sorin_moves": Scenario(
         "sorin_moves", "the host plays Sorin and uses each of his skills on the Ch1 boss (--sorin none: "
@@ -6134,6 +6747,13 @@ SCENARIOS = {
         "sorin_dive_legend", "three rounds of Sorin's dive kicks and slide on the Ch1 Legend boss, with every collider in the log",
         2, sorin_dive_legend_steps, sorin_dive_legend_check, timeout_s=2400,
         mod_settings={"god_mode": False, "infinite_mana": False, "selected_tier": 0, "free_play_unlock_all": True}),
+    "sorin_counter": Scenario(
+        "sorin_counter", "1 solo Sorin, counter draw (user_data/mod_sorin_counter.toml): crouch + B catches the Ch1 "
+                         "boss's touch and answers with a perfect draw, an empty stance whiffs, B standing still dashes; "
+                         "--counter off: crouch + B is the dash cut",
+        1, sorin_counter_steps, sorin_counter_check,
+        mod_settings={"infinite_mana": True, "god_mode": False, "selected_tier": 0, "free_play_unlock_all": True},
+        prepare=sorin_counter_prepare),
     "sorin_dive": Scenario(
         "sorin_dive", "the host's Sorin dive kicks the Ch1 boss: plain, while sheathing, letting go of a draw in the "
                       "kick, with a dash before or in it; checks bounces, that no pose hides the kick and what the guest sees",
@@ -6203,15 +6823,30 @@ SCENARIOS = {
                           "extra skills raise the weapon's maximum attack, and each one that does damage gains XP on the Ch1 boss",
         1, mastery_growth_steps, mastery_growth_check, timeout_s=2700,
         mod_settings={"god_mode": True, "infinite_mana": True, "selected_tier": 0, "free_play_unlock_all": True}),
+    "book_loadouts": Scenario(
+        "book_loadouts", "Ch1, 2 bots (or --bots 1 in Single Player): the host puts on three saved loadouts with X at a grimoire; gear, save, HP "
+                         "and what the friend's game knows of it",
+        2, book_loadouts_steps, book_loadouts_check, timeout_s=900, prepare=book_loadouts_prepare,
+        mod_settings={"god_mode": False, "selected_tier": 0, "free_play_unlock_all": True}),
     "miser_ring": Scenario(
         "miser_ring", "1 solo bot: attack from gold with the Miser Ring (up to 10 million) and the +1 (up to 20 million), "
                       "in the stat totals and in real swings",
         1, miser_ring_steps, miser_ring_check, timeout_s=900,
         mod_settings={"god_mode": True, "infinite_mana": True, "selected_tier": 0, "free_play_unlock_all": True}),
+    "fps_probe": Scenario(
+        "fps_probe", "1 solo bot next to one enemy (--fps-enemy codename, --chapter): which fields of it and of every "
+                     "other object step per frame instead of per second, at 60 and 144 FPS (tools/fps_probe.py)",
+        1, fps_probe_steps, fps_probe_check, timeout_s=900,
+        mod_settings={"god_mode": True, "selected_tier": 0, "free_play_unlock_all": True}),
     "fly_xp": Scenario(
         "fly_xp", "1 solo bot (Richter, Shanoa, Yoko, Maria) casts into Beelzebub's flies: experience once per cast",
         1, fly_xp_steps, fly_xp_check, timeout_s=1500,
         mod_settings={"god_mode": True, "infinite_mana": True, "selected_tier": 0, "free_play_unlock_all": True}),
+    "card_rewards": Scenario(
+        "card_rewards", "1 solo bot: what the blue cards give, on a Bone Pillar and Gergoth: max HP, damage dealt and taken, skill "
+                        "experience (Richter), souls (Soma), spells (Charlotte), glyphs (Shanoa); --cast 5 = only Richter's part",
+        1, card_rewards_steps, card_rewards_check, timeout_s=1500,
+        mod_settings={"god_mode": False, "infinite_mana": True, "selected_tier": 0, "free_play_unlock_all": True}),
     "custom_gear": Scenario(
         "custom_gear", "1 solo bot: the game's own stat totals for every custom +1/+2 item, then every custom weapon "
                        "against the vanilla weapon it is made from: same hitboxes, more damage, real boss hits "
@@ -6371,10 +7006,11 @@ SCENARIOS = {
         extras_settings={"boss_hp_bar": True, "mvp_card": True, "damage_share": True}),
     "boss_rush": Scenario(
         "boss_rush", "host starts Boss Rush (Hard by default) from the lobby; checks the guest "
-                     "loads the same chapter and difficulty",
+                     "loads the same chapter and difficulty, and that every bot lands on the "
+                     "chapter's arena spot (--rush-chapter 3: the hammer)",
         2, boss_rush_steps, boss_rush_check,
         mod_settings={"god_mode": True, "selected_tier": 0, "free_play_unlock_all": True},
-        extras_settings={"rush_auto_warp": True, "rush_auto_advance": False}),
+        extras_settings={"rush_auto_warp": True, "rush_auto_advance": False, "rush_warp_into_arena": True}),
     "endless_over": Scenario(
         "endless_over", "End of an Endless run in co-op (Legend, Ch1): the ENDLESS OVER HUD hides after 10 s on "
                         "every bot, the scoreboard card closes after 10 s, the host's Difficulty stays on its Legend "
@@ -6382,6 +7018,12 @@ SCENARIOS = {
         2, endless_over_steps, endless_over_check, timeout_s=1800,
         mod_settings={"god_mode": True, "selected_tier": 0, "free_play_unlock_all": True},
         extras_settings={"endless_card": True, "rush_auto_warp": False, "rush_auto_advance": False}),
+    "rush_skip": Scenario(
+        "rush_skip", "Boss Rush Ch1 -> Ch2 with \"skip the lobby\" on: after the Ch1 clear every bot goes from Results into "
+                     "Ch2 (--want-skip solo|host|guest: roles that must skip the lobby; --bots 1 = solo)",
+        2, rush_skip_steps, rush_skip_check, timeout_s=1800,
+        mod_settings={"god_mode": True, "boss_chest_sync_mode": 1, "selected_tier": 0, "free_play_unlock_all": True},
+        extras_settings={"rush_auto_warp": True, "rush_auto_advance": True, "rush_skip_lobby": True}),
     "endless_leave": Scenario(
         "endless_leave", "a guest leaves the team during the host's Endless run (wave 8) and starts Ch1 alone; "
                          "checks the run ended for it and its enemies have normal HP",
@@ -6418,6 +7060,12 @@ SCENARIOS = {
         2, palette_sync_steps, palette_sync_check,
         mod_settings={"god_mode": True, "selected_tier": 0, "free_play_unlock_all": True},
         extras_settings={"palettes_sync_enabled": True}, palettes=palette_tables),
+    "voice_language": Scenario(
+        "voice_language", "the host picks Japanese voices on character select, the guest keeps English: every bot hears "
+                          "each player in their own language, in two stages in a row, and a change in the stage",
+        2, voice_language_steps, voice_language_check,
+        mod_settings={"god_mode": True, "selected_tier": 0, "free_play_unlock_all": True},
+        extras_settings={"voice_language": "game"}),
     "pity_ping": Scenario(
         "pity_ping", "v3.1: 2 bots in Ch1 Hard (use --chapter 7 --hard for pity) ping each other (checks every bot shows both pings), "
                      "then open the boss chest with their pity streak at cap - 1 (Strong); checks the "
@@ -6895,6 +7543,7 @@ def run_admitted(args: argparse.Namespace, scens: list[Scenario], n: int, exe: P
                 "HRMOD_TEST_BOTS": str(n),
                 "HRMOD_TEST_SYNC_DIR": str(sync_dir),
                 "HRMOD_TEST_FORCE_RELAY": "1" if args.delay_ms > 0 else "0",
+                "HRMOD_TEST_DROP_SKIP_ACKS": "1" if getattr(args, "skip_lost_acks", False) else "0",
                 "HRMOD_TEST_AUDIO": args.sound,
                 "HRMOD_TEST_AUDIO_DIR": str(b.dir / "sound"),
             })
@@ -7118,6 +7767,8 @@ def build_parser() -> argparse.ArgumentParser:
         p.add_argument("--sorin-outfit", type=int, default=0, help="sorin_moves: his outfit colour, 0..7")
         p.add_argument("--sorin-custom", action="store_true",
                        help="sorin_awake: the host wears its own colours, the guest the next outfit")
+        p.add_argument("--counter", choices=("on", "off"), default="on",
+                       help="sorin_counter: the counter draw on or switched off (mod_sorin_counter.toml)")
         p.add_argument("--sorin-boxes", action="store_true",
                        help="sorin_moves: outline his live damage boxes on screen")
         p.add_argument("--sorin", choices=("host", "all", "none"), default="host",
@@ -7153,6 +7804,13 @@ def build_parser() -> argparse.ArgumentParser:
         p.add_argument("--chest-dy", type=int, default=0,
                        help="endless: warp this many px off the boss chest's resting y (0 = on the ground "
                             "where it landed; -24 left the Normal run's bots hovering over it, 2026-12-20)")
+        p.add_argument("--want-skip", default="",
+                       help="rush_skip: comma list of roles (solo, host, guest) that must skip the lobby")
+        p.add_argument("--skip-lost-acks", action="store_true",
+                       help="rush_skip: the host never hears its guests' \"Results saved\", so everyone must give up the "
+                            "skip and still get to the next stage through the lobby")
+        p.add_argument("--skip-endless", action="store_true",
+                       help="rush_skip: Endless on Ch1 from wave 8 (loot tier step in the skip) instead of Boss Rush Ch1 -> Ch2")
         p.add_argument("--menu-mode", choices=tuple(MENU_ROW), default="boss_rush",
                        help="menu_modes_coop: the row the host picks")
         p.add_argument("--endless-tier", type=int, choices=(0, 1, 2, 3), default=0,
@@ -7171,6 +7829,19 @@ def build_parser() -> argparse.ArgumentParser:
                        help="boss_chest: guest's RT press after the host's, ms")
         p.add_argument("--aura-cast", default="", metavar="IDS",
                        help='aura: these characters wear a few auras instead, one bot each, e.g. "12,2,7" (set --bots to match), in --chapter')
+        p.add_argument("--fps-enemy", default="oferia", help="fps_probe: enemy codename (oferia = Frozen Shade)")
+        p.add_argument("--fps-rates", default="60,144", help="fps_probe: frame rate limits to probe at, lowest first")
+        p.add_argument("--fps-at", default="", metavar="X,Y", help="fps_probe: warp here first (default: its first placement)")
+        p.add_argument("--fps-dx", type=int, default=96, help="fps_probe: stand this far left of the enemy")
+        p.add_argument("--fps-seconds", type=float, default=8.0, help="fps_probe: length of each probe")
+        p.add_argument("--fps-classes", default="", metavar="VTS",
+                       help="fps_probe: classes (vtables, e.g. 0x821E1234) of the enemy's shots to watch too")
+        p.add_argument("--fps-motion", action="store_true",
+                       help="fps_probe: also write every object's place per frame (tools/fps_probe.py motion)")
+        p.add_argument("--fps-hurt-ms", type=int, default=0,
+                       help="fps_probe: the enemy reacts to a hit every so many ms (0 = never; Ectoplasm charges after one)")
+        p.add_argument("--fps-clean", action="store_true",
+                       help="fps_probe: fail if the enemy or --fps-classes still count frames (after the fix)")
         p.add_argument("--cast", default="1-11", help="balance, mastery_growth, fly_xp: character ids, e.g. 1-11 or 4,12")
         p.add_argument("--skills", default="", help="skill_levels: only these skill ids, e.g. 3,16")
         p.add_argument("--weapons", default="",

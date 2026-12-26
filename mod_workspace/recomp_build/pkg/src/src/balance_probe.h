@@ -37,6 +37,10 @@ bool TestGearStats(int char_id, int slot, uint32_t gid);
 // In a stage, on the game thread: the local player changes one slot the way the game's own book menu does
 // (gid 0 = take it off), so one stage can go through many weapons, armour sets and skills. Logs "[equip-now]".
 bool TestEquipNow(int slot, uint32_t gid);
+// In a stage, on the game thread: opens the grimoire's menu the way the book does once it is open, wherever the player is.
+void TestOpenBook();
+// Logs "[gear-now] <label> player=N ..." = the 15 items every player in the stage has on, as this machine knows them.
+void TestGearNow(const std::string& label);
 // While on, logs ten times a second where the player is and every collider that is not a player's: the enemies'
 // bodies and attacks. Fights against any character are then worked out from it offline (balance_lab.py).
 void TestArena(bool on);

@@ -25,7 +25,9 @@
 #include <rex/logging.h>
 #include <rex/memory/utils.h>
 #include <rex/system/kernel_state.h>
+#include <toml++/toml.hpp>
 
+#include "achievements.h"
 #include "mod_extras.h"
 #include "netplay/online.h"
 #include "netplay/sessions.h"
@@ -34,12 +36,14 @@
 #include "sorin_gear_core.h"
 #define SORIN_HAS_GEAR 1
 #endif
+#include "sorin_counter.h"
 #include "sorin_moves_core.h"
 #include "sorin_moves_fx.h"
 #include "stage_flow.h"
 #include "testbot.h"
 #include "sorin_sound.h"
 #include "weapon_sound.h"
+#include "widescreen.h"
 
 extern "C" REX_FUNC(__imp__sub_82449C30);  // UpdateSprite(player)
 extern "C" REX_FUNC(__imp__sub_824495E8);  // ReadPlayerInput(player, dt)
@@ -89,7 +93,7 @@ constexpr uint32_t kRemapOff = 4120u;
 constexpr uint32_t kPhysical[9] = {13, 14, 15, 16, 7, 8, 9, 10, 6};
 constexpr uint32_t kActAttack = 0u, kActSub = 1u, kActSkill = 3u;
 constexpr uint32_t kDefaultAttack = 15u, kDefaultSub = 16u, kDefaultSkill = 14u;
-constexpr uint32_t kDpadUp = 1u;
+constexpr uint32_t kDpadUp = 1u, kDpadDown = 2u;
 
 // The game's own sound effects
 enum Se : uint32_t {
@@ -164,9 +168,12 @@ struct Local {
   RunHold run_hold;
   bool runs = false;  // the game shows him running
   Focus focus;
+  harmony::sorin::counter::Counter counter;  // Down + B (sorin_counter.h)
+  bool hit_pending = false;  // TakeDamage asked about a hit: AfterTakeDamage says whether it took HP
+  float since_hit = 99.0f;   // seconds since a hit that took HP
   std::vector<Hit> hits;
   bool attack_pressed = false, attack_held = false, sub_pressed = false, skill_pressed = false;
-  bool up = false;
+  bool up = false, down = false;
   int chain = 0;  // which cut of the combination comes next
   float chain_left = 0;
   bool turn_far = false, turn_dash = false, turn_sheathe = false;  // alternate poses
@@ -192,6 +199,14 @@ struct Local {
     std::vector<Rect> boxes;  // of this frame
   } cut;
   std::unordered_map<uint32_t, float> sparked;  // enemy -> seconds until it may spark again
+  // For his achievements (achievements_core.h, SorinStage)
+  std::vector<Rect> perfect;  // boxes of this frame that belong to a perfect draw, any of its three cuts
+  bool landed = true;         // the last perfect draw has gone into an enemy (counted once a draw)
+  struct HitMark {
+    Clock::time_point at{};
+    bool perfect = false;
+  };
+  std::unordered_map<uint32_t, HitMark> last_hit;  // enemy -> his last hit on it
 };
 Local L;
 
@@ -272,7 +287,7 @@ uint32_t g_scratch = 0;  // guest memory for the hit shape
 struct InputRead {
   uint32_t attack = kDefaultAttack, sub = kDefaultSub, skill = kDefaultSkill;
   bool attack_pressed = false, attack_held = false, sub_pressed = false, skill_pressed = false;
-  bool up = false, swing = false, hide_attack = false;
+  bool up = false, down = false, swing = false, hide_attack = false;
 };
 thread_local InputRead* t_read = nullptr;
 
@@ -715,6 +730,7 @@ void WatchSwing(uint32_t player, int dir, const Weapon& weapon) {
     f.other = player != L.player;
     harmony::sorin_sound::Slash(player, weapon.id, static_cast<uint32_t>(weapon.sword), f.x0, f.y0);
     AddFx(f, &Shared::n_swings);
+    if (player == L.player && IsLocal(player)) harmony::achievements::OnSorinSwing();
   }
   p->swinging = on;
 }
@@ -1001,9 +1017,17 @@ void AfterPlayerStep(PPCContext& ctx, uint8_t* base, uint32_t player, uint32_t d
   const bool hit_stop = U32(player + kFrozenOff) != 0u;  // the pause when a swing lands
   const bool dives = state == kStateDive || U32(dll + kNextStateOff) == kStateDive;  // the game allows no attack in it
   const bool can_act = !hurt && !scripted && !dives && L.dash_left <= 0.0f;
-  if (hurt || scripted) {
+  L.since_hit = std::min(L.since_hit + dt, 99.0f);
+  // A flinch that took no HP (a hit the game turned away) leaves the draw charging; a real hit has
+  // already stopped it in AfterTakeDamage.
+  if (HurtStopsDraw(hurt, L.since_hit) || scripted) {
+    if (L.draw.charging) REXLOG_INFO("[sorin] draw stopped: {}", scripted ? "scripted (dual crush or a cutscene)" : "hurt");
     L.draw.Cancel();
-    L.dive = {};
+  }
+  if (hurt || scripted) L.dive = {};
+  if (L.counter.Guarding() && (!crouching || !can_act)) L.counter.Cancel();  // left the stance: as if it caught nothing
+  if (L.counter.Step(dt) == harmony::sorin::counter::Event::kWhiff && harmony::testbot::Active()) {
+    REXLOG_INFO("[test] sorin counter whiff");
   }
   L.runs = grounded && can_act && IsRun(game_anim);
   TraceStep(player, dll, dt, state, hit_stop, scripted);
@@ -1029,10 +1053,17 @@ void AfterPlayerStep(PPCContext& ctx, uint8_t* base, uint32_t player, uint32_t d
 
   // Quickdraw
   const bool sheathes = L.attack_pressed || (L.attack_held && !L.draw.charging);  // still held after a dash or a hit
-  const DrawResult d = L.dive.Step(
+  DrawResult d = L.dive.Step(
       dives, state == kStateJump,
       L.draw.Step(sheathes && (can_act || (dives && !hurt && !scripted)), L.attack_held, dt, w.traits, L.focus.awake),
       L.draw, w.traits, L.focus.awake, dt);
+  // Counter draw test: a hit caught in the stance is answered now by a perfect draw that costs nothing.
+  const bool countered = L.counter.TakeStrike();
+  if (countered) {
+    L.draw.Cancel();
+    d = DrawResult::kPerfect;
+    if (harmony::testbot::Active()) REXLOG_INFO("[test] sorin counter strike crouching {} can_act {}", crouching, can_act);
+  }
   if (d == DrawResult::kReady) {
     if (!harmony::sorin_sound::Play(harmony::weapon_sound::kSorinReady, player, cx, cy)) PlayAt(ctx, base, kSeReady, cx, cy);
     if (grounded && !crouching && rests) PlayPose(player, 106);  // the hilt flashes
@@ -1056,7 +1087,8 @@ void AfterPlayerStep(PPCContext& ctx, uint8_t* base, uint32_t player, uint32_t d
     }
     h.strong = perfect;
     h.cut = perfect ? 1 : 0;
-    const float perfect_power = kTune.draw_perfect_power * L.focus.PerfectPower();
+    const float perfect_power =
+        kTune.draw_perfect_power * L.focus.PerfectPower() * (countered ? harmony::sorin::counter::kTune.power : 1.0f);
     h.damage = MoveDamage(w.atk, perfect ? perfect_power * kPerfectBeats[0].share : kTune.draw_power,
                           w.traits, L.focus);
     h.attack_id = NewAttackId();
@@ -1073,8 +1105,10 @@ void AfterPlayerStep(PPCContext& ctx, uint8_t* base, uint32_t player, uint32_t d
       e.box = EchoRect(cx, h.y, dir, reach);
       e.cut = 1;  // AddBeats counts on from the draw itself
       AddBeats(e, 0.0f, w.atk, perfect_power, w.traits, std::span(kPerfectBeats).subspan(1));
-      L.focus.OnPerfect();
-      if (w.traits.perfect_mp > 0.0f && !L.focus.awake) AddMp(ctx, base, player, w.traits.perfect_mp);
+      if (!countered || harmony::sorin::counter::kTune.focus) L.focus.OnPerfect();
+      if (w.traits.perfect_mp > 0.0f && !L.focus.awake && (!countered || harmony::sorin::counter::kTune.mp_back)) {
+        AddMp(ctx, base, player, w.traits.perfect_mp);
+      }
     }
     Show(ctx, base, perfect ? Fx::kPerfect : Fx::kDraw, cx, cy, cx + dir * reach, cy, dir, anim);
     if (anim == kPerfectStand && HasOwnAnims(player)) {  // every second perfect draw ends in a spinning sheathe
@@ -1082,6 +1116,8 @@ void AfterPlayerStep(PPCContext& ctx, uint8_t* base, uint32_t player, uint32_t d
       L.turn_sheathe = !L.turn_sheathe;
     }
     Count(perfect ? &Shared::n_perfect : &Shared::n_draw);
+    harmony::achievements::OnSorinDraw(perfect);
+    if (perfect) L.landed = false;
   }
 
   // Y: distant cut, Up + Y: blades
@@ -1136,6 +1172,20 @@ void AfterPlayerStep(PPCContext& ctx, uint8_t* base, uint32_t player, uint32_t d
       } else {
         PlayAt(ctx, base, kSeNo, cx, cy);
       }
+    } else if (harmony::sorin_counter::On() && crouching) {  // Down + B
+      L.skill.Use();
+      const float mp = harmony::sorin::counter::kTune.stance_mp;
+      if (L.counter.Ready() && (mp <= 0.0f || spend(mp))) {
+        L.counter.Start(harmony::sorin_counter::Window());
+        L.draw.Cancel();
+        if (!harmony::sorin_sound::Play(harmony::weapon_sound::kSorinReady, player, cx, cy)) PlayAt(ctx, base, kSeReady, cx, cy);
+        if (harmony::testbot::Active()) REXLOG_INFO("[test] sorin counter stance {:.2f} s", L.counter.guard);
+      } else if (!L.counter.Ready()) {
+        PlayAt(ctx, base, kSeNo, cx, cy);
+      }
+    } else if (harmony::sorin_counter::On() && L.down && grounded) {
+      // Down and B together: he crouches a few frames after Down, so the press waits for that (kTune.input_buffer)
+      // instead of becoming the dash cut.
     } else if (L.dash_wait <= 0.0f && L.skill.Use() && spend(kTune.dash_mp)) {
       L.draw.Cancel();
       L.dash_left = kTune.dash_time;
@@ -1184,7 +1234,8 @@ void AfterPlayerStep(PPCContext& ctx, uint8_t* base, uint32_t player, uint32_t d
     Pose* pose = PoseOf(player, true);
     const bool stance = L.draw.charging && L.draw.held > 0.2f && !IsSwing(game_anim) && !dives && state != kStateSlide;
     int want = 0;
-    if (stance && crouching) want = 113;
+    if (L.counter.Guarding() && crouching) want = 113;  // the counter's stance: his crouched sheathe stands in
+    else if (stance && crouching) want = 113;
     else if (stance && !grounded) want = 111;
     else if (stance && rests) want = L.draw.ready ? 131 : 105;
     else if (L.up_time >= kTauntWait) want = kTauntAnim;
@@ -1287,6 +1338,7 @@ void AfterHitboxes(PPCContext& ctx, uint8_t* base, uint32_t player) {
   if (!player || player != L.player) return;
   L.live.clear();
   L.cut.boxes.clear();
+  L.perfect.clear();
   if (!IsSorin(player) || !IsLocal(player)) return;
   if (harmony::testbot::Active()) TraceBody(player);
   if (L.hits.empty() && !L.blades) {
@@ -1300,6 +1352,7 @@ void AfterHitboxes(PPCContext& ctx, uint8_t* base, uint32_t player) {
     AddBox(ctx, base, player, h, box, w.flags);
     L.live.push_back({box, h.strong});
     if (h.cut) {
+      L.perfect.push_back(box);
       // The end of one cut may share a frame with the start of the next: only ever go on to a newer one.
       const uint32_t on = (h.attack_id - L.cut.attack_id) & 0xFFFu;  // NewAttackId() wraps
       if ((on > 0u && on < 0x800u) || !L.cut.cut) L.cut = {h.attack_id, h.cut};
@@ -1376,6 +1429,20 @@ void OnLocalHit(uint32_t enemy, float damage) {
   }
   const float ex = F32(enemy + kEnemyPosOff), ey = F32(enemy + kEnemyPosOff + 4u);
   if (!std::isfinite(ex) || !std::isfinite(ey)) return;
+  // His achievements: was this a cut of a perfect draw (the same nearness as the cut sound below)?
+  const bool on_perfect = std::any_of(L.perfect.begin(), L.perfect.end(), [&](const Rect& b) {
+    return std::hypot(ex - std::clamp(ex, b.x0, b.x1), ey - std::clamp(ey, b.y0, b.y1)) < 150.0f;
+  });
+  const auto now = Clock::now();
+  if (L.last_hit.size() > 256) {
+    std::erase_if(L.last_hit, [&](const auto& kv) { return now - kv.second.at > std::chrono::seconds(10); });
+  }
+  L.last_hit[enemy] = {now, on_perfect};
+  if (on_perfect) harmony::achievements::OnSorinPerfectHit(enemy);
+  if (on_perfect && !L.landed) {
+    L.landed = true;
+    harmony::achievements::OnSorinPerfectLanded();
+  }
   // One sound for each cut of a perfect draw, however many enemies it goes through.
   int cut = 0;
   for (const Rect& b : L.cut.boxes) {
@@ -1404,6 +1471,12 @@ void OnLocalHit(uint32_t enemy, float damage) {
   Send(Fx::kHit, x, y, f.x1, static_cast<float>(cut), L.dir);  // y1: a friend hears the cut too
 }
 
+LastHit LastLocalHitOn(uint32_t enemy) {
+  const auto it = L.last_hit.find(enemy);
+  if (!g_local_sorin.load(std::memory_order_relaxed) || it == L.last_hit.end()) return {};
+  return {std::chrono::duration<float>(Clock::now() - it->second.at).count(), it->second.perfect};
+}
+
 uint32_t PoseAnim(uint32_t player, uint32_t anim) {
   if (!player || !REX_KERNEL_MEMORY()) return anim;
   PoseSlot* slot = SlotOf(player);
@@ -1423,6 +1496,8 @@ uint32_t PoseAnim(uint32_t player, uint32_t anim) {
 
 bool OnlyBodyBox(uint32_t player) { return PoseAnim(player, 0xFFFFFFFFu) != 0xFFFFFFFFu; }
 
+bool IsLocalSorin(uint32_t player) { return player && player == L.player && IsSorin(player) && IsLocal(player); }
+
 bool OnTakeDamage(uint32_t player, double damage) {
   if (damage < 0.0 || !player || player != L.player) return false;
   if (!IsSorin(player) || !IsLocal(player)) return false;
@@ -1430,11 +1505,31 @@ bool OnTakeDamage(uint32_t player, double damage) {
     Count(&Shared::n_iframes);
     return true;
   }
-  if (damage > 0.0) {
-    L.draw.Cancel();
-    L.focus.OnHurt();
+  if (harmony::sorin_counter::On() && L.counter.OnHit()) {  // caught from the sheath
+    if (harmony::testbot::Active()) {
+      REXLOG_INFO("[test] sorin counter caught damage {:.0f} n {} answer {}", damage, L.counter.caught, L.counter.strike);
+    }
+    return true;
   }
+  L.hit_pending = damage > 0.0;  // the game may still turn it away: AfterTakeDamage decides
   return false;
+}
+
+void AfterTakeDamage(uint32_t player, double damage, float hp_before, float hp_after) {
+  if (!player || player != L.player || !std::exchange(L.hit_pending, false)) return;
+  if (!HitLanded(damage, hp_before, hp_after)) {
+    static int told = 0;  // a few lines, to see what turns hits away
+    if (told < 20) {
+      ++told;
+      REXLOG_INFO("[sorin] hit of {:.0f} took no HP ({:.0f}): draw and focus kept", damage, hp_after);
+    }
+    return;
+  }
+  if (L.draw.charging) REXLOG_INFO("[sorin] draw stopped: hit, HP {:.0f} -> {:.0f}", hp_before, hp_after);
+  L.since_hit = 0.0f;
+  L.draw.Cancel();
+  L.focus.OnHurt();
+  harmony::achievements::OnSorinHurt();
 }
 
 // The palette row he is drawn with (player +88, 0..7 = his outfit): rows 16..23 of c_sorin.col are
@@ -1448,6 +1543,7 @@ uint32_t AwakenedRow(uint8_t* base, uint32_t player) {
 }
 
 void Init(const std::filesystem::path& user_data_root, const std::filesystem::path& game_data_root) {
+  harmony::sorin_counter::Init(user_data_root);  // a mod_sorin_counter.toml can switch the counter off
   const auto dir = !game_data_root.empty() ? game_data_root : user_data_root.parent_path() / "game" / "assets";
   std::ifstream in(dir / "data" / "hrmod" / "sorin_ghost.bin", std::ios::binary);
   const std::vector<char> b((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
@@ -1528,8 +1624,12 @@ void Draw(ImGuiIO& io) {
   std::lock_guard lock(s.mutex);
   std::erase_if(s.fx, [&](const FxItem& f) { return f.age > FxLife(f) || age(f.at) > 4.0f; });
   View v = s.view;
-  v.win_w = io.DisplaySize.x;
-  v.win_h = io.DisplaySize.y;
+  // The game's picture in the window (the whole window at 16:9).
+  const harmony::widescreen::core::Rect pic = harmony::widescreen::FrameFor(io.DisplaySize.x, io.DisplaySize.y).picture;
+  v.win_x = pic.x;
+  v.win_y = pic.y;
+  v.win_w = pic.w;
+  v.win_h = pic.h;
   if (harmony::testbot::Active()) {
     static Clock::time_point last{};
     if (now - last > std::chrono::seconds(2)) {
@@ -1697,10 +1797,15 @@ REX_HOOK_RAW(sub_824495E8) {
     ctx.r4.u64 = pad;
     sub_82445380(ctx, base);
     read.up = ctx.f1.f64 > 0.5;
+    read.down = ctx.f1.f64 < -0.5;
     ctx.r3.u64 = kDpadUp;
     ctx.r4.u64 = pad;
     __imp__sub_824451B0(ctx, base);
     read.up |= (ctx.r3.u32 & 0xFFu) != 0u;
+    ctx.r3.u64 = kDpadDown;
+    ctx.r4.u64 = pad;
+    __imp__sub_824451B0(ctx, base);
+    read.down |= (ctx.r3.u32 & 0xFFu) != 0u;
   });
   if (Ok(save)) {
     const auto physical = [&](uint32_t action, uint32_t fallback) {
@@ -1741,6 +1846,7 @@ REX_HOOK_RAW(sub_824495E8) {
   L.skill_pressed |= read.skill_pressed;
   L.attack_held = read.attack_held;
   L.up = read.up;
+  L.down = read.down;
 }
 
 // sub_824451B0(button, pad) -> is it held
@@ -1758,3 +1864,30 @@ REX_HOOK_RAW(sub_824451B0) {
     ctx.r3.u64 = 0u;
   }
 }
+
+// ---- Counter draw (sorin_counter.h) ------------------------------------------------------
+
+namespace {
+std::atomic<bool> g_counter_on{true};
+std::atomic<float> g_counter_window{harmony::sorin::counter::kTune.window};
+}  // namespace
+
+void harmony::sorin_counter::Init(const std::filesystem::path& user_data_root) {
+  std::ifstream in(user_data_root / "mod_sorin_counter.toml", std::ios::binary);
+  if (!in) return;  // no file: on, as shipped
+  try {
+    const auto tbl = toml::parse(in, std::string_view("mod_sorin_counter.toml"));
+    g_counter_on = tbl["enabled"].value_or(true);
+    const double proposal = harmony::sorin::counter::kTune.window;
+    const double w = tbl["test_window"].value_or(proposal);
+    g_counter_window = static_cast<float>(std::clamp(std::isfinite(w) ? w : proposal, 0.05, 5.0));
+  } catch (const toml::parse_error& err) {
+    REXLOG_WARN("[sorin] mod_sorin_counter.toml can't be read, the counter draw stays as it is: {}", err.what());
+    return;
+  }
+  REXLOG_INFO("[sorin] counter draw {}: stance {:.2f} s", g_counter_on ? "on" : "off", g_counter_window.load());
+}
+
+bool harmony::sorin_counter::On() { return g_counter_on.load(std::memory_order_relaxed); }
+
+float harmony::sorin_counter::Window() { return g_counter_window.load(std::memory_order_relaxed); }

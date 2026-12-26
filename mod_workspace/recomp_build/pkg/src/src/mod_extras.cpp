@@ -75,10 +75,15 @@
 #include "map_ping.h"
 #include "menu_modes.h"
 #include "teammates.h"
+#include "voice_language.h"
 #include "sorin_crush.h"
+#include "sorin_gear_core.h"
 #include "sorin_moves.h"
+#include "sorin_slot.h"
 #include "card_aura.h"
+#include "sorin_movelist.h"
 #include "card_icons.h"
+#include "card_rewards.h"
 #include "cards.h"
 #include "party_scale.h"
 #include "run_stats.h"
@@ -92,6 +97,7 @@
 #include "skill_levels_core.h"
 #include "skin_fx.h"
 #include "special_items.h"
+#include "sprite_preview_core.h"
 #include "card_sound.h"
 #include "yamato_id.h"
 #include "wishlist_core.h"
@@ -221,8 +227,8 @@ constexpr BossWarpTarget kBossWarps[12] = {
     {"Unknown", 0.0f, 0.0f, 0.0f, 0.0f, ""},
     {"Gergoth", 3064.0f, 176.0f, 3048.0f, 176.0f, "Left entrance of Gergoth's tower"},
     {"Puppet Master", 2488.0f, 1184.0f, 2600.0f, 1152.0f, "Right side of the Puppet Master arena"},
-    // The bone blocks right of Menace only break when Menace walks through them: land on its side.
-    {"Menace", 2600.0f, 1968.0f, 3304.0f, 1952.0f, "Menace's side of the bone blocks"},
+    // On the hammer (stage object at 1856, 416). bot_test.py's RUSH_SPOTS holds the same spot.
+    {"Menace", 1848.0f, 400.0f, 3304.0f, 1952.0f, "On the hammer"},
     // Brauner's studio is entered through a painting: one spot, far side from Brauner.
     {"Brauner", 3224.0f, 608.0f, 3224.0f, 608.0f, "Left side of Brauner's studio"},
     {"Death", 1912.0f, 608.0f, 1800.0f, 608.0f, "Left entrance of Death's chamber"},
@@ -789,6 +795,9 @@ struct BossRushState {
   int tier_mode = 2;  // 0=Normal, 1=Hard, 2=Hard+, 3=Legend
   bool auto_warp = true;
   bool auto_advance = true;
+  // Auto-advance goes from Results straight to the next stage, the party too (stage_flow lobby skip). Saved; read
+  // only by the host / solo player. Off by default while the skip is new.
+  bool skip_lobby = false;
   bool warp_into_arena = true;  // false = stop outside the boss door
   int deaths = 0;
   Clock::time_point run_start{};
@@ -1475,7 +1484,54 @@ bool EqualsNoCase(std::string_view a, std::string_view b) {
   return true;
 }
 
-void LoadSpritePreview(SpritePreview& sp, const std::filesystem::path& dir, const char* sheet_name) {
+// Characters whose first sheet doesn't show them standing, or not centred on their feet: their animation file
+// and the animation in it. Sorin's standing picture has the sheath on one side, so centred by its box he
+// stood off the middle of the aura preview; his file is made by tools/build_sorin_art.py (anim 0 = idle).
+struct StandingSource {
+  int char_id;
+  const char* opd;
+  int anim;
+};
+constexpr StandingSource kStandingSources[] = {
+    {2, "P_ARU_00.OPD", 0}, {6, "p_rplay.opd", 0}, {9, "P_2P_0.OPD", 0}, {10, "p_simon.opd", 0}, {11, "p_fuma.opd", 1},
+    {12, "p_sorin.opd", 0}};
+
+// False when a file is missing or not what it should be: then the first sheet is searched, as for the others.
+bool LoadStandingPreview(SpritePreview& sp, const std::filesystem::path& dir, const StandingSource& source) {
+  std::error_code ec;
+  const auto read = [&](std::string_view name) {
+    std::vector<uint8_t> data;
+    try {
+      for (const auto& entry : std::filesystem::directory_iterator(dir, ec)) {
+        if (!EqualsNoCase(entry.path().filename().string(), name)) continue;
+        std::ifstream in(entry.path(), std::ios::binary);
+        data.assign(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
+        break;
+      }
+    } catch (const std::exception&) {
+    }
+    return data;
+  };
+  const std::vector<uint8_t> opd = read(source.opd);
+  const sprite_preview::Standing standing = sprite_preview::ReadStanding(opd.data(), opd.size(), source.anim);
+  std::map<int, std::vector<uint8_t>> sheets;
+  const auto sheet = [&](int i) -> const uint8_t* {
+    if (i < 0 || i >= static_cast<int>(standing.sheets.size())) return nullptr;
+    const auto [it, first] = sheets.try_emplace(i);
+    if (first) it->second = sprite_preview::SheetPixels(read(standing.sheets[static_cast<size_t>(i)]));
+    return it->second.empty() ? nullptr : it->second.data();
+  };
+  sprite_preview::Figures figs = sprite_preview::BuildStanding(standing, sheet, &sp.idx);
+  sp.frames = std::move(figs.frames);
+  sp.frame_w = figs.frame_w;
+  sp.frame_h = figs.frame_h;
+  sp.ok = !sp.frames.empty();
+  if (!sp.ok) REXLOG_WARN("[extras] no standing picture in {}: the preview takes a figure from the first sheet", source.opd);
+  return sp.ok;
+}
+
+void LoadSpritePreview(SpritePreview& sp, const std::filesystem::path& dir, const char* sheet_name,
+                       bool corner_figure) {
   sp = SpritePreview{};
   std::error_code ec;
   std::filesystem::path sheet;
@@ -1504,54 +1560,13 @@ void LoadSpritePreview(SpritePreview& sp, const std::filesystem::path& dir, cons
     const uint8_t b = raw[kCsrHeader + i / 2];
     sp.idx[i] = (i & 1) ? static_cast<uint8_t>(b & 15u) : static_cast<uint8_t>(b >> 4);
   }
-  // Connected sprite blobs (8-neighbour); keep standing-figure sized ones
-  std::vector<uint8_t> seen(kDim * kDim, 0);
-  std::vector<int> stack;
-  std::vector<std::array<int, 4>> figs;
-  for (int y = 0; y < kDim; ++y) {
-    for (int x = 0; x < kDim; ++x) {
-      if (!sp.idx[y * kDim + x] || seen[y * kDim + x]) continue;
-      int x0 = x, x1 = x, y0 = y, y1 = y, n = 0;
-      stack.assign(1, y * kDim + x);
-      seen[y * kDim + x] = 1;
-      while (!stack.empty()) {
-        const int c = stack.back();
-        stack.pop_back();
-        ++n;
-        const int cx = c % kDim, cy = c / kDim;
-        x0 = std::min(x0, cx); x1 = std::max(x1, cx);
-        y0 = std::min(y0, cy); y1 = std::max(y1, cy);
-        for (int dy = -1; dy <= 1; ++dy) {
-          for (int dx = -1; dx <= 1; ++dx) {
-            const int nx = cx + dx, ny = cy + dy;
-            if (nx < 0 || ny < 0 || nx >= kDim || ny >= kDim) continue;
-            const int ni = ny * kDim + nx;
-            if (sp.idx[ni] && !seen[ni]) {
-              seen[ni] = 1;
-              stack.push_back(ni);
-            }
-          }
-        }
-      }
-      const int w = x1 + 1 - x0, h = y1 + 1 - y0;
-      if (h >= 36 && h <= 72 && w >= 10 && w <= 40 && n >= 150) {
-        figs.push_back({x0, y0, x1 + 1, y1 + 1});
-      }
-    }
-  }
-  if (figs.empty()) return;
-  std::stable_sort(figs.begin(), figs.end(), [](const auto& a, const auto& b) {
-    return (a[1] / 16 != b[1] / 16) ? (a[1] / 16 < b[1] / 16) : (a[0] < b[0]);
-  });
-  const int w0 = figs[0][2] - figs[0][0], h0 = figs[0][3] - figs[0][1];
-  for (const auto& f : figs) {
-    const int w = f[2] - f[0], h = f[3] - f[1];
-    if (std::abs(h - h0) <= 6 && std::abs(w - w0) <= 10 && sp.frames.size() < 8) {
-      sp.frames.push_back(f);
-      sp.frame_w = std::max(sp.frame_w, w);
-      sp.frame_h = std::max(sp.frame_h, h);
-    }
-  }
+  // Sorin's sheets are packed by tools/build_sorin_art.py: his standing picture is the figure at the
+  // top left. Everyone else's: the standing-sized figures (sprite_preview_core.h).
+  sprite_preview::Figures figs = corner_figure ? sprite_preview::FindCornerFigure(sp.idx.data())
+                                               : sprite_preview::FindFigures(sp.idx.data());
+  sp.frames = std::move(figs.frames);
+  sp.frame_w = figs.frame_w;
+  sp.frame_h = figs.frame_h;
   sp.ok = !sp.frames.empty();
 }
 
@@ -1629,7 +1644,11 @@ void EnsureOrigColLoadedLocked(ExtrasState& s, int char_id) {
       "", "f_soma00.csr", "T_ARU_02.CSR", "f_tpm00.csr", "f_juli00.csr", "s0_ri_00.csr",
       "f_rplay00.csr", "f_tpf00.csr", "f_yoko00.csr", "F_2P_1.CSR", "f_simon00.csr", "f_fuma00.csr",
       "f_sorin00.csr"};
-  LoadSpritePreview(s.sprites[char_id], p.parent_path(), kPreviewSheets[char_id]);
+  for (const StandingSource& source : kStandingSources) {
+    if (source.char_id == char_id && LoadStandingPreview(s.sprites[char_id], p.parent_path(), source)) return;
+  }
+  LoadSpritePreview(s.sprites[char_id], p.parent_path(), kPreviewSheets[char_id],
+                    char_id == kCharCount);  // the last one is Sorin
 }
 
 // The character's standing sprite as a palette shows it: a skin or hair split also retouches the sheet.
@@ -1815,12 +1834,18 @@ void SaveExtrasConfigLocked(const ExtrasState& s) {
   out << "palettes_sync_enabled = " << (s.palettes_sync_enabled ? "true" : "false") << "\n";
   out << "rush_auto_warp = " << (s.rush.auto_warp ? "true" : "false") << "\n";
   out << "rush_auto_advance = " << (s.rush.auto_advance ? "true" : "false") << "\n";
+  out << "rush_skip_lobby = " << (s.rush.skip_lobby ? "true" : "false") << "\n";
   out << "boss_hp_bar = " << (harmony::boss_hud::Enabled() ? "true" : "false") << "\n";
   out << "boss_hp_numbers = " << (harmony::boss_hud::ShowNumbers() ? "true" : "false") << "\n";
   out << "mvp_card = " << (harmony::damage_meter::CardEnabled() ? "true" : "false") << "\n";
   out << "damage_share = " << (harmony::damage_meter::ShareEnabled() ? "true" : "false") << "\n";
   out << "map_pings = " << (harmony::map_ping::Enabled() ? "true" : "false") << "\n";
   out << "teammate_arrows = " << (harmony::teammates::Enabled() ? "true" : "false") << "\n";
+  {
+    const auto voice = harmony::voice_language::Choice();
+    out << "voice_language = \"" << (voice == harmony::voice_language::Voice::kGame ? "game"
+                                      : voice == harmony::voice_language::Voice::kJapanese ? "japanese" : "english") << "\"\n";
+  }
   out << "map_ping_pad = " << (harmony::map_ping::PadCombo() ? "true" : "false") << "\n";
   out << "rush_warp_into_arena = " << (s.rush.warp_into_arena ? "true" : "false") << "\n";
   out << "rush_endless = " << (s.rush.endless ? "true" : "false") << "\n";
@@ -1883,6 +1908,11 @@ void LoadExtrasConfigLocked(ExtrasState& s) {
     if (auto v = tbl["damage_share"].value<bool>()) harmony::damage_meter::SetShareEnabled(*v);
     if (auto v = tbl["map_pings"].value<bool>()) harmony::map_ping::SetEnabled(*v);
     if (auto v = tbl["map_ping_pad"].value<bool>()) harmony::map_ping::SetPadCombo(*v);
+    if (auto v = tbl["voice_language"].value<std::string>()) {
+      harmony::voice_language::SetChoice(*v == "japanese"  ? harmony::voice_language::Voice::kJapanese
+                                         : *v == "english" ? harmony::voice_language::Voice::kEnglish
+                                                           : harmony::voice_language::Voice::kGame);
+    }
     if (auto v = tbl["teammate_arrows"].value<bool>()) harmony::teammates::SetEnabled(*v);
     if (auto v = tbl["level_up_popup"].value<bool>()) harmony::level_up::SetEnabled(*v);
     if (auto v = tbl["level_up_sound"].value<bool>()) harmony::level_up::SetSoundEnabled(*v);
@@ -1906,6 +1936,7 @@ void LoadExtrasConfigLocked(ExtrasState& s) {
     if (auto v = tbl["palettes_sync_enabled"].value<bool>()) s.palettes_sync_enabled = *v;
     if (auto v = tbl["rush_auto_warp"].value<bool>()) s.rush.auto_warp = *v;
     if (auto v = tbl["rush_auto_advance"].value<bool>()) s.rush.auto_advance = *v;
+    if (auto v = tbl["rush_skip_lobby"].value<bool>()) s.rush.skip_lobby = *v;
     if (auto v = tbl["rush_warp_into_arena"].value<bool>()) s.rush.warp_into_arena = *v;
     if (auto v = tbl["rush_endless"].value<bool>()) s.rush.endless = *v;
     if (auto v = tbl["rush_tier_mode"].value<int64_t>()) {
@@ -2019,6 +2050,10 @@ void LoadLoadoutsLocked(ExtrasState& s) {
         // Presets of v3.2.6 to v3.2.8 may hold skills that are gone.
         harmony::retired_skills::ReplaceWorn([&](uint32_t slot) { return lp.slots[slot]; },
                                              [&](uint32_t slot, uint32_t gid) { lp.slots[slot] = gid; });
+        if (cid == static_cast<int>(harmony::sorin::kCharId)) {
+          harmony::sorin::EmptyYHand([&](uint32_t slot) { return lp.slots[slot]; },
+                                     [&](uint32_t slot, uint32_t gid) { lp.slots[slot] = gid; });
+        }
         s.loadouts[cid].push_back(std::move(lp));
       }
     }
@@ -2233,6 +2268,10 @@ void OnNetPacket(uint32_t from_vip, uint16_t /*from_port*/, const uint8_t* data,
   }
   if (type == harmony::card_aura::kPktAura) {
     harmony::card_aura::OnNetPacket(from_vip, data, len);
+    return;
+  }
+  if (type == harmony::voice_language::kPktVoice) {
+    harmony::voice_language::OnNetPacket(from_vip, data, len);
     return;
   }
   if (type == kPktRunStats) {
@@ -2754,12 +2793,13 @@ class ExtrasHudDialog final : public rex::ui::ImGuiDialog {
     harmony::damage_meter::Draw(io);
     harmony::endless::Draw(io);
     harmony::sorin_moves::Draw(io);
+    harmony::card_aura::Draw(io);  // before the crush: its darkness and its glass lie over the auras
     harmony::sorin_crush::Draw(io);
     harmony::teammates::Draw(io);
     harmony::map_ping::Draw(io);
     harmony::level_up::Draw(io);
     harmony::achievements::Draw();
-    harmony::card_aura::Draw(io);
+    harmony::card_rewards::Draw();
     harmony::card_icons::Draw(io);
     harmony::cards::Draw(io);
     harmony::jukebox::DrawMiniPlayer(io);
@@ -4276,6 +4316,7 @@ void OnMainLoopTick(PPCContext& ctx, uint8_t* base) {
   int advance_ch = 0;
   bool advance_hard = false;
   int advance_tier = -1;  // Endless: the tier (loot) the next wave launches on
+  bool advance_skip_lobby = false;
   int restore_tier = -1;  // an Endless run just ended here: Expansion tier back to its pre-run value
   // The loaded stage, for Endless scaling (read outside our lock: mod_tiers/stage_flow locks).
   const bool stage_loaded = harmony::stage_flow::IsInStage();
@@ -4389,6 +4430,7 @@ void OnMainLoopTick(PPCContext& ctx, uint8_t* base) {
       E().rush.pending_auto_advance = false;
       advance_ch = E().rush.current_ch;
       advance_hard = (E().rush.tier_mode > 0);
+      advance_skip_lobby = E().rush.skip_lobby;
       if (E().rush.endless) advance_tier = E().rush.tier_mode;
     }
   }
@@ -4430,12 +4472,14 @@ void OnMainLoopTick(PPCContext& ctx, uint8_t* base) {
         BroadcastBossRushStateLocked(E());
       }
     }
-    harmony::stage_flow::RequestAdvanceToChapter(advance_ch, advance_hard);
+    harmony::stage_flow::RequestAdvanceToChapter(advance_ch, advance_hard, advance_skip_lobby);
   }
   harmony::endless::Tick();
   harmony::cards::OnMainLoopTick();
   harmony::menu_modes::OnMainLoopTick();
+  harmony::voice_language::OnMainLoopTick(base);
   harmony::skill_levels::OnMainLoopTick(base);
+  harmony::sorin_slot::OnMainLoopTick(base);
   harmony::achievements::OnMainLoopTick(ctx, base);
 }
 
@@ -6024,7 +6068,7 @@ void BuildsTab::Draw() {
 
     if (!safe_to_apply) {
       ImGui::TextColored(ImVec4(1.0f, 0.78f, 0.35f, 1.0f),
-                         "Note: You can save presets anytime, but Equip only runs in Lobby / Menus.");
+                         "Equip here only works in the lobby and menus. In a stage, press X at a grimoire.");
     }
     if (!E().loadout_status.empty()) {
       ImGui::TextColored(ImVec4(0.55f, 0.95f, 0.65f, 1.0f), "%s", E().loadout_status.c_str());
@@ -6148,10 +6192,14 @@ void BuildsTab::Draw() {
           ImGui::SameLine(0.0f, 0.0f);
           harmony::special_items::Name(w0, dim, harmony::special_items::IsSpecialGid(preset.slots[0]));
           ImGui::SameLine(0.0f, 0.0f);
-          ImGui::TextDisabled(" / ");
-          ImGui::SameLine(0.0f, 0.0f);
-          harmony::special_items::Name(w1, dim, harmony::special_items::IsSpecialGid(preset.slots[1]));
-          ImGui::SameLine(0.0f, 0.0f);
+          // Sorin (kCharCount, the last one) has no Y hand: Y is his distant cut and the row is off in his record
+          // (patchers/sorin_gear.py), so no "/ (Empty)" for him. LoadLoadoutsLocked empties it in older loadouts.
+          if (cid != kCharCount) {
+            ImGui::TextDisabled(" / ");
+            ImGui::SameLine(0.0f, 0.0f);
+            harmony::special_items::Name(w1, dim, harmony::special_items::IsSpecialGid(preset.slots[1]));
+            ImGui::SameLine(0.0f, 0.0f);
+          }
           ImGui::TextDisabled(" | Body: %s", body.c_str());
           ImGui::TextDisabled("  Acc: %s, %s", a1.c_str(), a2.c_str());
           if (ImGui::TreeNode("All 15 Slots")) {
@@ -6187,6 +6235,11 @@ void BuildsTab::Draw() {
     harmony::card_aura::DrawPanel();
     ImGui::EndTabItem();
   }
+  // Sorin's move list: only where this install has him.
+  if (ListedCharCount() == kCharCount && ImGui::BeginTabItem("Sorin's Moves")) {
+    harmony::sorin_movelist::DrawPanel(ReadActiveCharId() == kCharCount);
+    ImGui::EndTabItem();
+  }
 
   ImGui::EndTabBar();
 }
@@ -6194,6 +6247,11 @@ void BuildsTab::Draw() {
 // ================================================================================
 // F6 > HUD tab: on/off for every extras overlay (all local, saved in mod_extras.toml)
 // ================================================================================
+
+void SaveSettings() {
+  std::lock_guard lock(E().mutex);
+  SaveExtrasConfigLocked(E());
+}
 
 void DrawHudToggles() {
   std::unique_lock lock(E().mutex);
@@ -6259,6 +6317,18 @@ void DrawHudToggles() {
     dirty = true;
   }
   tip("Copies of each item Sell Extras always keeps (at least 2).");
+
+  ImGui::Spacing();
+  ImGui::TextDisabled("Voices");
+  int voice = static_cast<int>(harmony::voice_language::Choice()) + 1;
+  ImGui::SetNextItemWidth(160.0f);
+  if (ImGui::Combo("Voice language##hud", &voice, "The game's language\0English\0Japanese\0")) {
+    harmony::voice_language::SetChoice(static_cast<harmony::voice_language::Voice>(voice - 1));
+    dirty = true;
+  }
+  tip("The language your character speaks. It stays until you change it, here or on character select\n"
+      "(hold RT while you confirm your character: the other language).\n"
+      "Teammates hear you in it, and you hear each of them in theirs.");
 
   ImGui::Spacing();
   ImGui::TextDisabled("Other");
@@ -6522,6 +6592,16 @@ void BossRushTab::Draw() {
         if (ImGui::Checkbox("Auto-Warp to the Boss on Stage Start", &r.auto_warp)) dirty = true;
         ImGui::SameLine();
         if (ImGui::Checkbox("Auto-Advance on Boss Clear", &r.auto_advance)) dirty = true;
+        if (harmony::stage_flow::LobbySkipBuilt()) {
+          // Shown once the start step exists for at least one kind of player (stage_flow.cpp, kStartStepBuilt).
+          if (ImGui::Checkbox("Skip the lobby between bosses", &r.skip_lobby)) dirty = true;
+          if (ImGui::IsItemHovered()) {
+            ImGui::SetTooltip(
+                "After a boss clear the Results screen still saves your loot, then everyone goes straight\n"
+                "into the next stage instead of through the lobby. Guests follow the host. If the skip\n"
+                "can't happen, the party goes through the lobby as before.");
+          }
+        }
         if (ImGui::Checkbox("Endless mode: random bosses, each one stronger, from the Difficulty above to Legend",
                             &r.endless)) {
           dirty = true;
@@ -6968,6 +7048,8 @@ harmony::achievements::Rush RushNow() {
   return {r.active && !r.finished, r.endless, r.start_ch, r.end_ch, r.wave};
 }
 
+bool HasSorin() { return ListedCharCount() == kCharCount; }
+
 std::vector<uint32_t> PlusItems() {
   std::vector<uint32_t> out;
   std::lock_guard lock(E().mutex);
@@ -7116,6 +7198,22 @@ bool GetStandingPicture(double seconds, StandingPicture* out) {
 }
 
 int ActiveCharId() { return ReadActiveCharId(); }
+
+std::vector<SavedLoadout> SavedLoadouts(int char_id) {
+  std::vector<SavedLoadout> out;
+  if (char_id < 1 || char_id > kCharCount) return out;
+  std::lock_guard lock(E().mutex);
+  for (const auto& preset : E().loadouts[char_id]) {
+    auto& loadout = out.emplace_back();
+    loadout.name = preset.name;
+    loadout.slots = preset.slots;
+    loadout.slot14_qty = preset.slot14_qty;
+    for (size_t s = 0; s < loadout.items.size(); ++s) loadout.items[s] = LookupItemNameByGidLocked(E(), preset.slots[s]);
+  }
+  return out;
+}
+
+const char* CharacterName(int char_id) { return kCharNames[char_id >= 1 && char_id <= kCharCount ? char_id : 0]; }
 
 std::string ItemName(uint32_t global_item_id) {
   std::lock_guard lock(E().mutex);

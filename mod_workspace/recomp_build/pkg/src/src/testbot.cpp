@@ -12,12 +12,14 @@
 #include <fstream>
 #include <mutex>
 #include <optional>
+#include <sstream>
 #include <string>
 #include <thread>
 #include <vector>
 
 #include <toml++/toml.hpp>
 
+#include <rex/cvar.h>
 #include <rex/hook.h>
 #include <rex/logging.h>
 #include <rex/memory/utils.h>
@@ -25,18 +27,22 @@
 
 #include "mod_extras.h"
 #include "achievements.h"
+#include "book_loadouts.h"
 #include "menu_modes.h"
 #include "menu_pages.h"
 #include "mod_tiers.h"
 #include "enemy_speed.h"
+#include "fps_probe.h"
 #include "boss_hud.h"
 #include "card_aura.h"
+#include "card_rewards.h"
 #include "party_scale.h"
 #include "damage_meter.h"
 #include "balance_probe.h"
 #include "run_stats.h"
 #include "map_ping.h"
 #include "teammates.h"
+#include "voice_language.h"
 #include "sorin_crush.h"
 #include "sorin_moves.h"
 #include "jukebox.h"
@@ -216,6 +222,8 @@ std::optional<bool> StateReached(const std::string& state, int64_t n) {
   if (state == "in_stage") return sf::IsInStage();
   if (state == "sell_menu") return harmony::extras::TestSellMenuOpen();
   if (state == "results") return sf::IsOnResultsScreen();
+  if (state == "book") return harmony::book_loadouts::BookOpen();
+  if (state == "mod_page") return harmony::menu_pages::IsOpen();
   if (state == "online") return harmony::netplay::online::Connected();
   if (state == "hosting") return harmony::netplay::sessions::IsHosting();
   if (state == "peers") return ReachablePeers() >= static_cast<size_t>(std::max<int64_t>(n, 1));
@@ -642,6 +650,43 @@ bool RunStep(size_t index, const Step& step) {
     }
     return true;
   }
+  if (act == "fps") {
+    // Frame rate limit, as F6 > Graphics sets it (applies at once): rate = 30/60/90/120/144/..., 0 = unlocked.
+    const int rate = static_cast<int>(ArgNum(a, "rate", 60));
+    rex::cvar::SetFlagByName("vsync", rate > 0 ? "true" : "false");
+    if (rate > 0) rex::cvar::SetFlagByName("vsync_rate", std::to_string(rate));
+    TEST_LOG("fps limit {}", rate > 0 ? std::to_string(rate) : std::string("unlocked"));
+    return SleepMs(static_cast<int64_t>(ArgNum(a, "settle_ms", 1500)));
+  }
+  if (act == "fps_probe") {
+    // op = start: compares every object before and after its update for `seconds` (fps_probe.h), name = the
+    // enemy codename that gets enemy_bytes; waits until it ends unless wait = false. op = stop ends it early.
+    const std::string label = Arg<std::string>(a, "label", "probe");
+    if (Arg<std::string>(a, "op", "start") == "stop") {
+      TEST_LOG("fps_probe stop: {}", harmony::fps_probe::Stop());
+      return true;
+    }
+    const double seconds = ArgNum(a, "seconds", 8.0);
+    harmony::fps_probe::Options opt;
+    opt.name = Arg<std::string>(a, "name", "");
+    opt.bytes = static_cast<uint32_t>(ArgNum(a, "bytes", opt.bytes));
+    opt.enemy_bytes = static_cast<uint32_t>(ArgNum(a, "enemy_bytes", opt.enemy_bytes));
+    opt.fields = Arg<bool>(a, "fields", true);
+    opt.motion = Arg<bool>(a, "motion", false);
+    opt.hurt_ms = static_cast<uint32_t>(ArgNum(a, "hurt_ms", 0));
+    for (auto [key, out] : {std::pair{"watch", &opt.watch}, std::pair{"watch_shot", &opt.watch_shot}}) {
+      std::stringstream list(Arg<std::string>(a, key, ""));
+      for (std::string off; std::getline(list, off, ',');) out->push_back(static_cast<uint32_t>(std::stoul(off, nullptr, 0)));
+    }
+    harmony::fps_probe::Start(label, seconds, opt);
+    if (!Arg<bool>(a, "wait", true)) return true;
+    const int64_t start = WallMs();
+    while (harmony::fps_probe::Running() && WallMs() - start < static_cast<int64_t>(seconds * 1000.0) + 5000) {
+      if (!SleepMs(100)) return false;
+    }
+    if (harmony::fps_probe::Running()) TEST_LOG("fps_probe stop: {}", harmony::fps_probe::Stop());  // the loop never ran
+    return true;
+  }
   if (act == "dump_enemies") {
     harmony::world::DebugDumpEnemies(Arg<std::string>(a, "name", ""),
                                       static_cast<uint32_t>(ArgNum(a, "len", 0x800)),
@@ -688,12 +733,26 @@ bool RunStep(size_t index, const Step& step) {
     TEST_LOG("aura {}: {}", Arg<std::string>(a, "label", ""), harmony::card_aura::DescribeForTest());
     return true;
   }
+  if (act == "voice") {
+    // choice = -1 the game's language, 0 English, 1 Japanese: as F6 > HUD does it.
+    harmony::voice_language::SetChoice(static_cast<harmony::voice_language::Voice>(ArgNum(a, "choice", -1)));
+    TEST_LOG("voice choice {}", static_cast<int>(harmony::voice_language::Choice()));
+    return true;
+  }
   if (act == "achievements") {
     // unlock = the key of one to hand out (its pop-up shows), popup = the sample pop-up. Logs what this bot has.
     if (const std::string key = Arg<std::string>(a, "unlock", ""); !key.empty()) harmony::achievements::TestUnlock(key);
     if (Arg<bool>(a, "popup", false)) harmony::achievements::ShowTestPopup();
     TEST_LOG("achievements {}: {}", Arg<std::string>(a, "label", ""), harmony::achievements::TestDescribe());
     return true;
+  }
+  if (act == "blue_cards") {
+    // Blue card rewards as if n of them were owned (-1 = the real number); show = the message for that step.
+    const int n = static_cast<int>(ArgNum(a, "n", -1));
+    harmony::card_rewards::TestSetBlue(n);
+    if (Arg<bool>(a, "show", false)) harmony::card_rewards::TestShow(n);
+    TEST_LOG("blue_cards {}", n);
+    return SleepMs(300);
   }
   if (act == "menu_page") {
     // The mod's pages over the main menu: tab = 0 Auras, 1 Color Palettes; close = true. The bot's pad doesn't reach them.
@@ -875,6 +934,19 @@ bool RunStep(size_t index, const Step& step) {
     const int slot = static_cast<int>(ArgNum(a, "slot", 0));
     const bool ok = harmony::balance_probe::TestEquipNow(slot, static_cast<uint32_t>(ArgNum(a, "gid", 0)));
     return SleepMs(static_cast<int>(ArgNum(a, "ms", 700))) && ok;
+  }
+  if (act == "open_book") {
+    harmony::balance_probe::TestOpenBook();
+    return true;
+  }
+  if (act == "pick_loadout") {
+    // The open list at a grimoire: the row n (from 0), as if A was pressed on it. The bot's pad doesn't reach the mod's pages.
+    harmony::book_loadouts::TestPick(static_cast<int>(ArgNum(a, "n", 0)));
+    return true;
+  }
+  if (act == "gear_now") {
+    harmony::balance_probe::TestGearNow(Arg<std::string>(a, "label", ""));
+    return SleepMs(500);
   }
   if (act == "mana_full") {
     harmony::mod_tiers::SetInfiniteMana(true);  // this bot's own settings, for a moment
@@ -1134,6 +1206,11 @@ bool Active() {
 
 bool ForceRelay() {
   static const bool on = Active() && Env("HRMOD_TEST_FORCE_RELAY") == "1";
+  return on;
+}
+
+bool DropSkipAcks() {
+  static const bool on = Active() && Env("HRMOD_TEST_DROP_SKIP_ACKS") == "1";
   return on;
 }
 

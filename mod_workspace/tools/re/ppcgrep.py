@@ -8,7 +8,6 @@ Usage:
 import argparse
 import bisect
 import re
-import sys
 from pathlib import Path
 
 GEN = Path(__file__).resolve().parents[2] / "recomp_build" / "pkg" / "src" / "generated"

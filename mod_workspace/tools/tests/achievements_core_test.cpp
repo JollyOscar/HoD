@@ -37,7 +37,8 @@ int main() {
     CHECK(keys.insert(info.key).second);
     if (info.aura) CHECK(auras.insert(info.aura).second && harmony::card_aura::FindLook(info.aura));
   }
-  CHECK(kCount == 37 && games == 200 && ours == 350);
+  CHECK(kCount == 40 && games == 200 && ours == 395);
+  for (size_t i = 0; i < kCount; ++i) CHECK(IsSorins(kInfos[i].id) == (i >= 37));
   CHECK(auras.size() == static_cast<size_t>(harmony::card_aura::kLookCount));
   for (const auto& look : harmony::card_aura::kLooks) CHECK(ForAura(static_cast<int>(look.id)));
   CHECK(!ForAura(0) && !ForAura(3) && Of(Id::kJudgment).aura == 0);
@@ -125,6 +126,59 @@ int main() {
   c.god = false;
   c.chapter = 0;  // Survival
   CHECK(OnClear(c, &r).none() && r == before);
+
+  // ---- Sorin's own
+  CHECK(FinishedByPerfectDraw(0.0f, true) && FinishedByPerfectDraw(kOneDrawSeconds, true));
+  CHECK(!FinishedByPerfectDraw(kOneDrawSeconds + 0.01f, true) && !FinishedByPerfectDraw(0.1f, false));
+  CHECK(!FinishedByPerfectDraw(-1.0f, true));  // he never hit it
+  // The hit that kills is told just after the death was counted.
+  CHECK(WasKillingHit(7u, 0.0f, 7u) && WasKillingHit(7u, kKillingHitSeconds, 7u));
+  CHECK(!WasKillingHit(7u, 0.5f, 7u) && !WasKillingHit(8u, 0.0f, 7u) && !WasKillingHit(0u, 0.0f, 0u));
+  {
+    SorinStage st;
+    for (int i = 1; i < kUnbrokenDraws; ++i) {
+      st.OnDraw(true);
+      CHECK(!Has(st.OnPerfectLanded(), Id::kUnbroken));
+    }
+    st.OnHurt();  // one short, then hit: start over
+    CHECK(st.Streak() == 0 && st.Best() == kUnbrokenDraws - 1);
+    for (int i = 1; i < kUnbrokenDraws; ++i) st.OnPerfectLanded();
+    st.OnDraw(false);  // a draw that isn't perfect breaks it too
+    CHECK(st.Streak() == 0);
+    for (int i = 1; i < kUnbrokenDraws; ++i) st.OnPerfectLanded();
+    st.OnDraw(true);  // a perfect draw into nothing neither counts nor breaks it
+    CHECK(st.Streak() == kUnbrokenDraws - 1);
+    const Set won = st.OnPerfectLanded();
+    CHECK(Has(won, Id::kUnbroken) && won.count() == 1);
+    st.OnStageStarted();
+    CHECK(st.Streak() == 0 && st.Best() == 0 && !st.Swung());
+  }
+  {
+    const Clear hard_plus{.chapter = 4, .tier = 2, .character = kSorinCharacter, .ms = 600000};
+    SorinStage st;
+    CHECK(!Has(st.OnClear(hard_plus), Id::kNothingToDiscuss));  // no perfect draw landed: the party won it
+    st.OnPerfectLanded();
+    CHECK(Has(st.OnClear(hard_plus), Id::kNothingToDiscuss) && st.OnClear(hard_plus).count() == 1);
+    Clear c = hard_plus;
+    c.tier = 3;
+    CHECK(Has(st.OnClear(c), Id::kNothingToDiscuss));
+    c.tier = 1;  // Hard
+    CHECK(st.OnClear(c).none());
+    c = hard_plus;
+    c.character = 1;
+    CHECK(st.OnClear(c).none());
+    c = hard_plus;
+    c.god = true;
+    CHECK(st.OnClear(c).none());
+    c = hard_plus;
+    c.chapter = 0;  // Survival
+    CHECK(st.OnClear(c).none());
+    st.OnSwing();
+    CHECK(st.OnClear(hard_plus).none());
+    Record rec;
+    CHECK(!Has(OnClear(hard_plus, &rec), Id::kNothingToDiscuss));  // only SorinStage gives it
+  }
+  CHECK(After(f).none());  // nothing in the save earns one of his
 
   // ---- Runs
   {
