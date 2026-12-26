@@ -47,7 +47,7 @@ int main(int argc, char** argv) {
   CHECK(harmony::skill_levels::GidOf({kCategory, IdOf(kDash)}) == GidOf(kDash) && harmony::skill_levels::CategoryOfKind(kXpKind) == kCategory);
 
   // Buttons: 8 B, 9 Up + B, 10 Forward + B, 11 Down + B, 12 RB
-  CHECK(SkillInSlot(8, true) == kDash && SkillInSlot(9, true) == kAwaken && SkillInSlot(10, true) == kDash);
+  CHECK(SkillInSlot(8, true) == kAwaken && GidOf(SkillInSlot(9, true)) == 0u && SkillInSlot(10, true) == kDash);
   int skill_rows = 0;
   for (uint32_t row = 0; row < 8; ++row) skill_rows += IsSkillSlot(SlotOfRow(row));
   CHECK(skill_rows == 5 && !IsSkillSlot(SlotOfRow(0)) && !IsSkillSlot(SlotOfRow(3)) && SlotOfRow(2) == 12 && !IsSkillSlot(SlotOfRow(99)));

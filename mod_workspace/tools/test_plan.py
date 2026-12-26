@@ -85,6 +85,7 @@ RULES = [
          note="sorin_dive instead if only the dive kick changed; sorin_stats if damage counting did"),
     Rule("sorin_skills.cpp sorin_skills.h", ("sorin_skills",),
          look="Sorin's skill page (Preparations > equipment): five names, icons, MP, level bars, description"),
+    Rule("sorin_ultimate_core.h sorin_ultimate_fx.h sorin_ultimate_sound_core.h", ("sorin_ultimate",), look="the clip of it, one sword is enough"),
     Rule("sorin_counter.h", ("sorin_counter", "sorin_counter --counter off"),
          note="the counter draw; its rules alone: sorin_counter_core_test"),
     Rule("sorin_moves_fx.h", look="the changed effect (sorin_colours takes the pictures; solo clip is enough)"),

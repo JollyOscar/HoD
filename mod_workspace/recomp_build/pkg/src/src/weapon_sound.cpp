@@ -3,6 +3,7 @@
 #include "weapon_sound.h"
 #include "game_voice.h"
 #include "sorin_sound_core.h"
+#include "sorin_ultimate_sound_core.h"
 #include "sorin_voice_core.h"
 #include "testbot.h"
 #include "yamato_id.h"
@@ -111,6 +112,8 @@ constexpr Entry kFiles[] = {
     {kSorinAwaken, "sorin_awaken.wav", 1.3f, Kind::kTouch},
     {kSorinAwakenEnd, "sorin_awaken_end.wav", 0.9f, Kind::kTouch},
     {kSorinSigh, "sorin_sigh.wav", 0.5f, Kind::kTouch},
+    {kSorinUltimate, "sorin_ultimate.wav", 1.0f},
+    {kSorinUltReady, "sorin_ult_ready.wav", 0.6f, Kind::kTouch},
     {kSorinAura, "sorin_aura_loop.wav", 0.42f, Kind::kLoop},
     {kSorinClub, "sorin_club_loop.wav", 0.5f, Kind::kLoop},
 };
@@ -257,7 +260,7 @@ bool Load(ma_engine* engine, const Entry& entry, std::vector<float> samples, Cli
   size_t start = 0;
   while (start < count && std::max(std::abs(pcm[2 * start]), std::abs(pcm[2 * start + 1])) < kSilence) ++start;
   if (start == count) return false;
-  if (entry.kind != Kind::kClip) start = 0;  // ours: their start is timed
+  if (entry.kind != Kind::kClip || entry.weapon == kSorinUltimate) start = 0;  // ours: their start is timed
   // Its loudest part decides the level.
   const bool brief = entry.kind != Kind::kClip;
   const size_t window = std::min<size_t>(count - start, brief ? kRate / 10u : kRate * 6u / 10u);
@@ -289,6 +292,22 @@ bool Load(ma_engine* engine, const Entry& entry, std::vector<float> samples, Cli
                 static_cast<float>(count - start) / kRate, static_cast<float>(start) / kRate, rms, clip->gain);
   }
   return clip->voices > 0;
+}
+
+// The air in the ultimate's sound, from the game's own blade swings (sorin_ultimate_sound_core.h). Memory only.
+void AddAir(std::vector<float>& steel) {
+  namespace ult = harmony::sorin::ultimate;
+  ult::Mono clips[ult::kAirs];
+  int read = 0;
+  for (int i = 0; i < ult::kAirs; ++i) {
+    harmony::game_voice::Bank bank;
+    harmony::game_voice::Wave wave;
+    if (!bank.Open(g_sounds / ult::kAirClips[i].bank) || !bank.Decode(static_cast<size_t>(ult::kAirClips[i].index), &wave)) continue;
+    clips[i] = {std::move(wave.pcm), static_cast<float>(wave.rate)};
+    ++read;
+  }
+  ult::MixUltimate(steel, static_cast<float>(kRate), clips);
+  REXLOG_INFO("[mod] Sorin's ultimate: {} of {} of the game's blade swings mixed in", read, static_cast<int>(ult::kAirs));
 }
 
 // Sorin's voice, from the wave bank of the game's own Alucard: Japanese, else English. Memory only.
@@ -410,7 +429,9 @@ void Worker() {
   size_t loaded = 0;
   for (size_t i = 0; i < kFileCount; ++i) {
     std::vector<float> pcm;
-    const bool ok = Decode(kEntries[i], &pcm) && Load(&engine, kEntries[i], std::move(pcm), &clips[i]);
+    bool ok = Decode(kEntries[i], &pcm);
+    if (ok && kEntries[i].weapon == kSorinUltimate) AddAir(pcm);
+    ok = ok && Load(&engine, kEntries[i], std::move(pcm), &clips[i]);
     g_ready[i].store(ok);
     loaded += ok;
   }

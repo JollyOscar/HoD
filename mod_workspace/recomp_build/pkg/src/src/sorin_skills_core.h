@@ -45,7 +45,7 @@ constexpr int LevelOf(uint32_t xp, const uint32_t (&thresholds)[8]) {
 
 // ---- Ids ----
 constexpr uint32_t IdOf(Skill s) { return kFirstId + static_cast<uint32_t>(s); }
-constexpr uint32_t GidOf(Skill s) { return kCategoryGid + IdOf(s); }
+constexpr uint32_t GidOf(Skill s) { return s == kNone ? 0u : kCategoryGid + IdOf(s); }  // 0 = an empty slot
 constexpr Skill SkillOfId(uint32_t category, uint32_t id) {
   return category == kCategory && id >= kFirstId && id < kFirstId + kSkills ? static_cast<Skill>(id - kFirstId) : kNone;
 }
@@ -55,7 +55,8 @@ constexpr Skill SkillOfGid(uint32_t gid) { return gid < kCategoryGid ? kNone : S
 // The game's skill slots: 8 = B, 9 = Up + B, 10 = Forward + B, 11 = Down + B, 12 = RB.
 constexpr uint32_t kFirstSlot = 8, kSlots = 5;
 // The distant cut has no row there: it is on Y, and the page has no Y row for him. F6 > Sorin's Moves shows its level.
-constexpr Skill kSlotSkill[kSlots] = {kDash, kAwaken, kDash, kCounter, kBlades};
+// Up + B stays blank until the rising cut is in the game: then kRising goes there.
+constexpr Skill kSlotSkill[kSlots] = {kAwaken, kNone, kDash, kCounter, kBlades};
 // counter: the counter draw is on (sorin_counter::On); without it Down + B is the dash cut.
 constexpr Skill SkillInSlot(uint32_t slot, bool counter) {
   if (slot < kFirstSlot || slot >= kFirstSlot + kSlots) return kNone;

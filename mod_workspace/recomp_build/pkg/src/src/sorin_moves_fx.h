@@ -17,10 +17,11 @@
 #include "sorin_fx_art.h"
 #include "sorin_ghost_core.h"
 #include "sorin_moves_core.h"
+#include "sorin_ultimate_core.h"
 
 namespace harmony::sorin {
 
-enum class Fx : uint8_t { kDraw, kPerfect, kFar, kDash, kShot, kAwaken, kState, kHit, kSwing, kFlip, kMiss, kCount };  // kFlip: only his picture; kMiss: only a sound
+enum class Fx : uint8_t { kDraw, kPerfect, kFar, kDash, kShot, kAwaken, kState, kHit, kSwing, kFlip, kMiss, kUltimate, kCount };  // kFlip: only his picture; kMiss: only a sound
 
 struct FxItem {
   Fx kind = Fx::kDraw;
@@ -250,6 +251,7 @@ inline float FxLife(const FxItem& f) {
     case Fx::kAwaken: return 0.8f;
     case Fx::kHit: return 0.6f;
     case Fx::kSwing: return 0.55f;
+    case Fx::kUltimate: return ultimate::kTune.burst + 0.85f;
     default: return kTune.wave_delay + kTune.wave_time + kFxTail;
   }
 }
