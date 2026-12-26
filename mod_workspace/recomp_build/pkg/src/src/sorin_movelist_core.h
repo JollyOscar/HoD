@@ -80,7 +80,7 @@ inline std::vector<Move> Moves(bool counter = true) {
                std::to_string(Cuts(kPerfectBeats)) + " cuts, about " + Px(t.draw_perfect_reach) +
                " long, and +1 focus. Let go later and it is a normal draw. His whole strength rests on this one."});
   m.push_back({"Y", "Distant cut", Num(t.far_mp) + " MP",
-               "A slash opens on the nearest enemy ahead, " + Px(t.far_near) + " to " + Px(t.far_range) +
+               "A slash opens on the nearest enemy ahead, up to " + Px(t.far_range) +
                " away and up to " + Px(t.far_rise) + " above or below him. With no enemy there it opens " +
                Px(t.far_default) + " ahead. " + std::to_string(Cuts(kFarBeats)) + " cuts worth " +
                Times(t.far_power) + " his attack between them, the last one hardest. It leaves when you let go."});
@@ -98,7 +98,7 @@ inline std::vector<Move> Moves(bool counter = true) {
     const auto& c = harmony::sorin::counter::kTune;
     m.push_back({"Down + B", "Counter draw", c.stance_mp > 0.0f ? Num(c.stance_mp) + " MP" : "",
                  "Crouching, he holds the hilt for " + Secs(c.window) + ". A hit in that moment does him no harm and is "
-                 "answered at once by a perfect draw. If nothing hits him, he has to wait " + Secs(c.whiff_wait) +
+                 "answered at once by two slashes, together worth a perfect draw. If nothing hits him, he has to wait " + Secs(c.whiff_wait) +
                  " before the next one."});
   }
   m.push_back({"Up + Y", "Orbiting blades", Num(t.blade_mp) + " MP",

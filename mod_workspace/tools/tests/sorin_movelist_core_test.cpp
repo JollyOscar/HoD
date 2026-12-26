@@ -79,7 +79,7 @@ int main() {
   CHECK(perfect->cost == "gives 6-10 MP back" && PerfectMpLow() == 6 && PerfectMpHigh() == 10);
 
   CHECK(far->input == "Y" && far->cost == "10.5 MP");
-  CHECK(Has(far->what, Px(t.far_near)) && Has(far->what, Px(t.far_range)) && Has(far->what, Px(t.far_rise)) &&
+  CHECK(Has(far->what, Px(t.far_range)) && Has(far->what, Px(t.far_rise)) &&
         Has(far->what, Px(t.far_default)) && Has(far->what, "4 cuts") && Has(far->what, Times(t.far_power)));
   const Move* great = Find(moves, "Great distant cut");
   CHECK(great && great->input == "Hold Y, let go" && great->cost == "18 MP" && Has(great->what, Secs(t.far_charge)) &&

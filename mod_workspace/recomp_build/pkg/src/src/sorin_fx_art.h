@@ -16,7 +16,7 @@
 namespace harmony::sorin {
 
 // The order of the file.
-enum class Piece : uint8_t { kLine, kRift, kBurst, kWave, kWaveSmall, kCrescent, kDash, kHit, kParry, kCounter, kCount };
+enum class Piece : uint8_t { kLine, kRift, kBurst, kWave, kWaveSmall, kCrescent, kDash, kHit, kParry, kCounter, kCut, kCount };
 
 struct FxRun {
   uint16_t x = 0;

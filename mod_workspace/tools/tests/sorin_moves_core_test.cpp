@@ -93,7 +93,16 @@ int main() {
     b[5 + 6 + 3] = 30;
     b.pop_back();
     CHECK(!art.Load(b));
-    CHECK(BodyOf(kCounterCut) == kPerfectCrouch && BodyOf(kPerfectAir) == kPerfectAir);
+    float perfect = 0.0f, counter = 0.0f;  // his counter's two slashes are worth a perfect draw, in the same box
+    for (const Beat& b : kPerfectBeats) perfect += b.share;
+    for (const Beat& b : kCounterBeats) counter += b.share;
+    CHECK(std::fabs(perfect - counter) < 1e-4f);
+    CHECK(std::fabs(std::end(kCounterBeats)[-1].at - std::end(kPerfectBeats)[-1].at) < 1e-4f);
+    for (const int dir : {1, -1}) {
+      const Rect a = EchoRect(100.0f, 50.0f, dir, 230.0f), c = CounterRect(100.0f, 50.0f, dir, 230.0f);
+      CHECK(c.y0 == a.y0 && c.y1 == a.y1 && (dir > 0 ? c.x1 == a.x1 && c.x0 == 102.0f : c.x0 == a.x0 && c.x1 == 98.0f));
+    }
+    CHECK(FindAnim(kCounterCut) && FindAnim(kCounterCut)->free > 60.0f * kCounterBeats[1].at && !IsDraw(kCounterCut));
   }
   {  // the taunt's ghost: file format and dance
     const uint8_t file[] = {'S', 'G', 'H', '1', 2, 4, 1, 0, 0xFE, 0xC0, 3, 200, 6, 0, 0};
@@ -152,8 +161,11 @@ int main() {
 
   CHECK(TargetScore(100, 0, 1) >= 0 && TargetScore(100, 0, -1) < 0);
   CHECK(TargetScore(kTune.far_range + 1, 0, 1) < 0 && TargetScore(50, kTune.far_rise + 1, 1) < 0);
-  CHECK(TargetScore(100, 0, 1) < TargetScore(300, 0, 1));
+  CHECK(TargetScore(100, 0, 1) < TargetScore(200, 0, 1));
   CHECK(TargetScore(NAN, 0, 1) < 0);
+  CHECK(TargetScore(5, 0, 1) >= 0 && TargetScore(5, 0, 1) < TargetScore(100, 0, 1));  // right in front of him
+  CHECK(TargetScore(-20, 0, 1) >= 0 && TargetScore(-60, 0, 1) < 0);
+  CHECK(TargetScore(700, 0, 1) < 0 && TargetScore(700, 0, 1, true) >= 0 && TargetScore(5, 0, 1, true) < 0);  // the blades fly on
 
   const Rect l = AheadRect(500, 100, -1, 170, 90), r = AheadRect(500, 100, 1, 170, 90);
   CHECK(l.x0 == 330 && l.x1 == 500 && r.x0 == 500 && r.x1 == 670 && l.y0 == 55 && l.y1 == 145);
@@ -161,7 +173,7 @@ int main() {
   // The flying edge covers every point from the sprite's slash to the full reach, at any frame rate.
   for (const float dt : {1 / 240.0f, 1 / 60.0f, 1 / 30.0f, 0.12f}) {
     for (const bool perfect : {false, true}) {
-      const float reach = perfect ? 230.0f : 170.0f;
+      const float reach = perfect ? kTune.draw_perfect_reach : kTune.draw_reach;
       float upto = (perfect ? kTune.wave_perfect_from : kTune.wave_from) - kTune.wave_width;
       int frames = 0;
       for (float age = dt; age < 1.0f; age += dt) {

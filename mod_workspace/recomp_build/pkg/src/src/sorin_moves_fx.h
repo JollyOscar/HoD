@@ -302,7 +302,7 @@ inline void DrawEdge(ImDrawList* dl, const View& v, const FxItem& f, const Sword
 inline void DrawDraw(ImDrawList* dl, const View& v, const FxItem& f, const SwordLook& l) {
   const float d = static_cast<float>(f.dir), ahead = f.dir > 0 ? 0.0f : 3.1415927f, mid = WaveMid(f.y0, false);
   DrawEdge(dl, v, f, l, false);
-  Burst(dl, v, f.x0 + d * kTune.wave_from, mid, l, f.seed, 9, f.age - kTune.wave_delay, ahead, 1.6f, 380.0f);
+  Burst(dl, v, f.x0 + d * kTune.wave_from, mid, l, f.seed, 9, f.age - kTune.wave_delay, ahead, 1.6f, 250.0f);
   Burst(dl, v, f.x1 - d * 8, mid, l, f.seed + 5000u, 8, f.age - kTune.wave_delay - kTune.wave_time, ahead, 2.6f, 260.0f);
 }
 
@@ -341,24 +341,24 @@ inline void DrawRift(ImDrawList* dl, const View& v, const FxItem& f, const Sword
   }
   if (age < 0.12f) {  // the line that opens it
     Placed r = p;
-    r.sx = 2.0f * e.hw / len(Piece::kLine);
+    r.sx = 2.0f * e.hw / len(Piece::kCut);
     r.sy = 0.75f * (1.0f - open);
     r.to = std::clamp(age / 0.035f, 0.0f, 1.0f);
     r.flash = age < 0.05f;
-    DrawPiece(dl, v, Piece::kLine, r, l);
+    DrawPiece(dl, v, Piece::kCut, r, l);
   }
   const float turn = std::atan2(e.hh * 0.9f, e.hw), full = 2.0f * std::hypot(e.hh * 0.9f, e.hw);
   const auto diagonal = [&](float t, float side, float thick) {  // t = seconds since its beat
     if (t < 0.0f || t > kBeatActive + 0.13f) return;
     Placed r = p;
     r.turn = side * turn;
-    r.sx = full / len(Piece::kLine);
+    r.sx = full / len(Piece::kCut);
     r.sy = thick;
     r.to = std::clamp((t + 0.017f) / 0.034f, 0.0f, 1.0f);
     r.flash = t < 0.034f;
     r.gone = std::clamp((t - 0.045f) / (kBeatActive + 0.08f), 0.0f, 1.0f);
     r.spread = 10.0f;
-    DrawPiece(dl, v, Piece::kLine, r, l);
+    DrawPiece(dl, v, Piece::kCut, r, l);
   };
   if (age >= beat1 && age < beat2) {
     Thread(dl, ImVec2(v.X(e.cx - d * e.hw), v.Y(e.cy - 0.9f * e.hh)), ImVec2(v.X(e.cx + d * e.hw), v.Y(e.cy + 0.9f * e.hh)), 1.1f * k, l, 0.9f);
@@ -377,11 +377,13 @@ inline void DrawRift(ImDrawList* dl, const View& v, const FxItem& f, const Sword
   diagonal(age - beat2, -1.0f, 0.8f);
 }
 
-// The answer of his counter (Down + B): the blow breaks on his blade, then two great crescents turn over in the box
-// of the echoes, one up, one down. No rift. Same beats and boxes as a perfect draw.
-inline void DrawAnswer(ImDrawList* dl, const View& v, const FxItem& f, const SwordLook& l, const Echoes& e) {
+// The answer of his counter (Down + B): the blow breaks on his blade, then two great crescents, one up, one down, each
+// with one slash of his body (animation 138). They fill the box they hit in. No flying edge and no rift.
+inline void DrawAnswer(ImDrawList* dl, const View& v, const FxItem& f, const SwordLook& l) {
+  const Rect box = CounterRect(f.x0, WaveMid(f.y0, true), f.dir, std::fabs(f.x1 - f.x0));
+  const Echoes e{(box.x0 + box.x1) * 0.5f, (box.y0 + box.y1) * 0.5f, (box.x1 - box.x0) * 0.5f, (box.y1 - box.y0) * 0.5f};
   const float age = f.age, d = static_cast<float>(f.dir);
-  if (age < 0.24f) {  // where he caught it: just in front of him
+  if (age < 0.13f) {  // where he caught it, just in front of him; gone before his first slash is out
     Placed r;
     r.x = f.x0 + d * 15.0f;
     r.y = f.y0 + 1.0f;
@@ -389,7 +391,7 @@ inline void DrawAnswer(ImDrawList* dl, const View& v, const FxItem& f, const Swo
     r.sx = r.sy = std::min(1.0f, 0.55f + 9.0f * age);
     r.turn = 0.8f * age;
     r.flash = age < 0.034f;
-    r.gone = std::clamp((age - 0.07f) / 0.17f, 0.0f, 1.0f);
+    r.gone = std::clamp((age - 0.05f) / 0.08f, 0.0f, 1.0f);
     r.spread = 14.0f;
     DrawPiece(dl, v, Piece::kParry, r, l);
   }
@@ -409,8 +411,8 @@ inline void DrawAnswer(ImDrawList* dl, const View& v, const FxItem& f, const Swo
     r.spread = 6.0f;
     DrawPiece(dl, v, Piece::kCounter, r, l);
   };
-  crescent(age - kPerfectBeats[1].at, 1.0f, 0.05f);
-  crescent(age - kPerfectBeats[2].at, -1.0f, 0.07f);
+  crescent(age - kCounterBeats[0].at, 1.0f, 0.06f);
+  crescent(age - kCounterBeats[1].at, -1.0f, 0.07f);
 }
 
 inline void DrawPerfect(ImDrawList* dl, const View& v, const FxItem& f, const SwordLook& l) {
@@ -418,12 +420,12 @@ inline void DrawPerfect(ImDrawList* dl, const View& v, const FxItem& f, const Sw
   const Echoes e = EchoesOf(f);
   const float mid = e.cy, cx = e.cx, gone = age - kPerfectBeats[2].at;
   if (f.pose == kCounterCut) {
-    DrawAnswer(dl, v, f, l, e);
+    DrawAnswer(dl, v, f, l);
   } else {
     DrawRift(dl, v, f, l, e);
+    DrawEdge(dl, v, f, l, true);
+    Burst(dl, v, f.x0 + d * kTune.wave_perfect_from, mid, l, f.seed, 12, age - kTune.wave_delay, ahead, 1.2f, 340.0f);
   }
-  DrawEdge(dl, v, f, l, true);
-  Burst(dl, v, f.x0 + d * kTune.wave_perfect_from, mid, l, f.seed, 12, age - kTune.wave_delay, ahead, 1.2f, 520.0f);
   Burst(dl, v, cx, mid, l, f.seed + 5000u, 10, gone, 0.0f, 6.28f, 420.0f);
 
   // The flash at the mouth of the sheath, and the wind of it along the ground.
@@ -433,7 +435,7 @@ inline void DrawPerfect(ImDrawList* dl, const View& v, const FxItem& f, const Sw
     Shine(dl, p, std::min(1.0f, 0.5f + 6.0f * s) * (1.0f - 0.5f * s), 1.25f * k, 0.12f * d + 0.5f * s, l, 1.0f - s * s);
   }
   if (const float t = age / 0.24f; t < 1.0f && f.pose != kPerfectAir) {
-    const float a = 1.0f - t, y = v.Y(f.y0 + (f.pose == kPerfectCrouch || f.pose == kCounterCut ? 10.5f : 20.5f)), go = 1.0f - a * a;
+    const float a = 1.0f - t, y = v.Y(f.y0 + (f.pose == kPerfectCrouch ? 10.5f : 20.5f)), go = 1.0f - a * a;
     for (const float s : {-1.0f, 1.0f}) {
       const float near = v.X(f.x0 + s * (6.0f + 26.0f * go)), far = v.X(f.x0 + s * (18.0f + 52.0f * go));
       Crescent(dl, ImVec2(near, y), ImVec2(far, y), -s * 2.0f * k, -s * 7.0f * k * a, Col(l.mid, 0.6f * a));
