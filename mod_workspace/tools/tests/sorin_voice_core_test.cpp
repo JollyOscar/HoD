@@ -42,6 +42,9 @@ int main() {
   Check(all && SlashOf(165, 0) == 0 && SlashOf(189, 14) == 24 && SlashOf(190, 0) == 25 && SlashOf(192, 15) == 26 &&
             SlashOf(194, 15) == 28 && SlashOf(harmony::kYamatoWeaponId, 16) == 29 && SlashOf(6, 4) == 4 && SlashOf(60, 15) == 26,
         "every sword has a slash");
+  bool falls = FriendDecibel(0) == 0 && FriendDecibel(360) == 0 && FriendDecibel(1600) == -96 && FriendDecibel(9000) == -96;
+  for (float d = 0; d < 2000; d += 10) falls &= FriendDecibel(d + 10) <= FriendDecibel(d) && FriendDecibel(d) - FriendDecibel(d + 10) < 1.0f;
+  Check(falls && std::fabs(FriendDecibel(650) + 6) < 0.01f, "a teammate's Sorin fades with the distance");
   AttackVoice v;
   int said = 0;
   for (int i = 0; i < 20; ++i) said += v.Speak(), v.Step(0.5f);

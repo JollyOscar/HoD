@@ -145,6 +145,7 @@ void OnPlayer(uint32_t player, bool sorin, bool local, int slot, float x, float 
   w.y = y;
   w.at = Clock::now();
   if (dt > 0.0f && dt < 0.25f) w.attack.Step(dt);
+  if (local) ws::Listener(player, x, y);
 }
 
 void OnLasting(uint32_t player, bool local, const Lasting& now, float x, float y, float dt) {

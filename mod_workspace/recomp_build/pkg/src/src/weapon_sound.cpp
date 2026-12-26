@@ -2,7 +2,9 @@
 
 #include "weapon_sound.h"
 #include "game_voice.h"
+#include "sorin_sound_core.h"
 #include "sorin_voice_core.h"
+#include "testbot.h"
 #include "yamato_id.h"
 
 #include <algorithm>
@@ -132,6 +134,7 @@ constexpr float kSwordRms = 0.114f;
 constexpr float kTargetRms = 0.092f;
 constexpr float kMaxPeak = 0.7f;           // room for the game's own sounds next to it
 constexpr float kHmphPeak = 0.95f;         // Sorin's hmph has to be heard over his awakening
+constexpr float kSofter = 0.7f;            // Sorin's slashes, skills and fire: -3 dB
 constexpr float kSilence = 0.01f;          // -40 dB: what is quieter at the start is skipped
 
 constexpr uint32_t kSfxCategory = 5u;           // sub_8259A0D0: the options menu's SFX volume
@@ -237,6 +240,16 @@ bool Decode(const Entry& entry, std::vector<float>* pcm) {
   return !pcm->empty();
 }
 
+// The effects of his sword and skills. His awakening has its own level, the taunt and the dual crush keep theirs.
+bool Effect(const Entry& entry) {
+  if (entry.weapon == kSorinAwaken || entry.weapon == kSorinSigh || entry.weapon == kSorinClub) return false;
+  return entry.kind == Kind::kTouch || entry.kind == Kind::kLoop || entry.weapon == kSorinPerfect;
+}
+// His dual crush breaks everybody's screen, so everybody hears it, wherever they are.
+bool Everywhere(uint32_t weapon) {
+  return weapon == kSorinShatter || weapon == kSorinCuts || weapon == kSorinVoice + harmony::sorin::kLineCrush;
+}
+
 bool Load(ma_engine* engine, const Entry& entry, std::vector<float> samples, Clip* clip) {
   clip->pcm = std::move(samples);
   const float* pcm = clip->pcm.data();
@@ -260,6 +273,7 @@ bool Load(ma_engine* engine, const Entry& entry, std::vector<float> samples, Cli
   const float rms = static_cast<float>(std::sqrt(loudest / (2.0 * static_cast<double>(window))));
   const bool hmph = entry.kind == Kind::kVoice && entry.line == harmony::sorin::kLineAwaken;
   clip->gain = std::min(entry.loud * (brief ? kSwordRms : kTargetRms) / rms, (hmph ? kHmphPeak : kMaxPeak) / peak);
+  if (Effect(entry)) clip->gain *= kSofter;
   constexpr ma_uint32 kFlags = MA_SOUND_FLAG_NO_SPATIALIZATION | MA_SOUND_FLAG_NO_PITCH;
   for (; clip->voices < kVoices; ++clip->voices) {
     ma_audio_buffer_ref& source = clip->source[clip->voices];
@@ -480,15 +494,40 @@ bool Ready(uint32_t weapon) {
   return i < kEntryCount && g_ready[i].load(std::memory_order_relaxed);
 }
 
-// Volume and side of a sound at (x, y), as the game would set them.
-static void Place(rex::memory::Memory* mem, Kind kind, float x, float y, float* gain, float* pan) {
+static std::mutex g_ear_mutex;
+static struct Ear {
+  uint32_t player = 0;
+  float x = 0, y = 0;
+  std::chrono::steady_clock::time_point at{};
+} g_ear;
+
+void Listener(uint32_t player, float x, float y) {
+  std::lock_guard lock(g_ear_mutex);
+  g_ear = {player, x, y, std::chrono::steady_clock::now()};
+}
+
+// Volume and side of a sound at (x, y), as the game would set them; less for a Sorin far from this PC's player.
+// While our own player is down (no steps), only the game's rule is left.
+static void Place(rex::memory::Memory* mem, const Entry& entry, uint32_t player, float x, float y, float* gain, float* pan) {
   const uint32_t mode_index =
       rex::memory::load_and_swap<uint32_t>(mem->TranslateVirtual<const uint8_t*>(kCameraMode)) - 7u;
   const Mode& mode = kModes[std::min<uint32_t>(mode_index, 4u)];
   const float dx = x - LoadF(mem, kCameraPos), dy = y - LoadF(mem, kCameraPos + 4u);
   const float distance = std::sqrt(dx * dx + dy * dy + mode.height * mode.height);
-  const float decibel = CurveDecibel(mode, distance);
-  *gain = (kind == Kind::kVoice ? g_voice : g_sfx).load(std::memory_order_relaxed) * std::pow(10.0f, decibel / 20.0f);
+  float decibel = CurveDecibel(mode, distance);
+  if (Everywhere(entry.weapon)) {
+    decibel = 0.0f;
+  } else if (entry.weapon >= kSorinPerfect) {
+    std::lock_guard lock(g_ear_mutex);
+    if (g_ear.player && g_ear.player != player && std::chrono::steady_clock::now() - g_ear.at < std::chrono::milliseconds(500)) {
+      const float away = std::hypot(x - g_ear.x, y - g_ear.y);
+      decibel = std::min(decibel, harmony::sorin::FriendDecibel(away));
+      if (harmony::testbot::Active() && entry.kind != Kind::kLoop) {
+        REXLOG_INFO("[test] sorin of a friend, sound {:#x}: {:.0f} away, {:.1f} dB", entry.weapon, away, decibel);
+      }
+    }
+  }
+  *gain = (entry.kind == Kind::kVoice ? g_voice : g_sfx).load(std::memory_order_relaxed) * std::pow(10.0f, decibel / 20.0f);
   *pan = std::clamp(dx / distance, -1.0f, 1.0f);
   if (distance < mode.full_pan) *pan *= distance / mode.full_pan;
 }
@@ -500,7 +539,7 @@ void PlayAt(uint32_t weapon, uint32_t player, float x, float y, float volume, fl
   Request request;
   request.entry = entry;
   request.player = player;
-  Place(mem, kEntries[entry].kind, x, y, &request.gain, &request.pan);
+  Place(mem, kEntries[entry], player, x, y, &request.gain, &request.pan);
   request.gain *= volume;
   request.delay = delay;
   {
@@ -516,7 +555,7 @@ void KeepLoop(uint32_t weapon, uint32_t player, float x, float y, float volume, 
   const size_t entry = IndexOf(weapon);
   if (!mem || entry == kEntryCount || kEntries[entry].kind != Kind::kLoop || !g_ready[entry].load()) return;
   float gain = 0.0f, pan = 0.0f;
-  Place(mem, Kind::kLoop, x, y, &gain, &pan);
+  Place(mem, kEntries[entry], player, x, y, &gain, &pan);
   bool wake = false;
   {
     std::lock_guard lock(g_mutex);

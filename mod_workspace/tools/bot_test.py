@@ -5027,7 +5027,10 @@ def sorin_awake_steps(i: int, role: str, args: argparse.Namespace) -> list[dict]
               {"do": "wait", "ms": 4000}] + step("again")
     if role == "host":
         steps += [{"do": "wait", "ms": 2000}, {"do": "launch", "chapter": 1, "hard": False}]
-    steps += [{"do": "wait_for", "state": "chapter", "n": 1, "timeout_ms": 360000}] + in_stage + step("die")
+    steps += [{"do": "wait_for", "state": "chapter", "n": 1, "timeout_ms": 360000}] + in_stage
+    if role != "host":  # far away, where the host's sounds must not be heard
+        steps += [{"do": "warp_boss", "chapter": 1, "outside_door": True}, {"do": "wait", "ms": 1500}]
+    steps += step("die")
     if role == "host":
         steps += awaken + [{"do": "hp", "delta": -9999, "until": "dead"}, {"do": "wait", "ms": 3000},
                            {"do": "sorin", "label": "dead"}]
@@ -5089,6 +5092,14 @@ def sorin_awake_check(logs: dict[str, str], args: argparse.Namespace) -> list[tu
             on = re.search(rf"\[test\] sorin anim slot {s} 121 .*?, then 122", text)
             off = re.search(rf"\[test\] sorin anim slot {s} 122 .*?, then (?!122)", text[on.end():]) if on else None
             out.append((bool(on and off), f"{name}: the {who} burns while awakened and stops afterwards"))
+    for name, text in logs.items():
+        who = "him" if name == host else "a friend"
+        out.append((len(re.findall(rf"\[test\] sorin voice HMPH for {who}", text)) >= 3, f"{name}: the host's hmph is asked for"))
+        out.append((f"[test] sorin voice OUT1 for {who}" in text, f"{name}: the host's death cry is asked for"))
+    heard = [(float(a), float(b)) for a, b in re.findall(r"\[test\] sorin of a friend, sound \S+: (\d+) away, (-?[\d.]+) dB", logs[guest])]
+    near, far = [b for a, b in heard if a < 300], [b for a, b in heard if a > 1600]
+    out.append((bool(near) and min(near) > -13, f"{guest}: hears the host next to it ({near[:3]} dB)"))
+    out.append((bool(far) and max(far) <= -96, f"{guest}: does not hear the host far away ({far[:3]} dB)"))
     dead = re.search(r"\[test\] sorin dead: .*?awake (\d)", logs[host])
     out.append((bool(dead) and dead.group(1) == "0", f"{host}: dying ended the awakened form"))
     return out
