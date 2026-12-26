@@ -36,6 +36,32 @@ constexpr Rgb Unpack(uint32_t c) {
   return {static_cast<double>((c >> 16) & 0xFF), static_cast<double>((c >> 8) & 0xFF), static_cast<double>(c & 0xFF)};
 }
 
+// ---- Which picture is on the screen ----------------------------------------------
+
+// The game works ahead of the screen: while picture n is shown it already draws n + 1. The last few pictures are
+// kept, and the aura is drawn for the one on the screen, else it would run ahead of a moving player.
+constexpr uint32_t kHistory = 8;
+
+// The one that belongs to picture `shown`: the newest that is not newer. Null when there is none.
+template <typename T>
+const T* AtSwap(const std::array<T, kHistory>& all, uint32_t shown) {
+  const T* best = nullptr;
+  for (const T& e : all) {
+    if (e.swap == 0u || static_cast<int32_t>(e.swap - shown) > 0) continue;
+    if (!best || static_cast<int32_t>(e.swap - best->swap) > 0) best = &e;
+  }
+  return best;
+}
+
+// Whether a player last drawn in picture `drawn` is still in the one on the screen. Counted in pictures, not in time:
+// a hitch leaves an old picture on the screen with the player in it. Every picture normally has the player, a few
+// may be missed.
+constexpr uint32_t kMissedPictures = 3;
+constexpr bool StillThere(uint32_t drawn, uint32_t shown) { return shown - drawn <= kMissedPictures; }
+
+// How solid the game draws a body: the last byte of the colour it draws it in. It fades out on death.
+constexpr float Solidity(uint32_t colour) { return static_cast<float>(colour & 0xFFu) / 255.0f; }
+
 // ---- The auras and their colours -------------------------------------------------
 
 // How the shades follow from a picked colour. The default colour always uses the shades of the approved picture.

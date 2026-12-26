@@ -45,7 +45,7 @@ from patchers.characters import (
     YOKO_SPIRIT_TUNING,
 )
 from patchers.charlotte import BOOK_OF_BINDING_ID, BOOK_OF_BINDING_PATCH, CHARLOTTE_SPELL_TUNING
-from patchers.drops import STAGE_CHAPTER, classify_chest
+from patchers.drops import STAGE_CHAPTER
 from patchers.gear import (
     ALL_GUARDS,
     ALL_WEAPONS,

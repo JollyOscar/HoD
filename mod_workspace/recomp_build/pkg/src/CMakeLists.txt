@@ -35,6 +35,7 @@ set(HARMONYRECOMP_SOURCES
     src/boss_hud.cpp
     src/level_up.cpp
     src/game_dialog_nav.cpp
+    src/osk.cpp
     src/damage_meter.cpp
     src/balance_probe.cpp
     src/endless.cpp
@@ -42,12 +43,15 @@ set(HARMONYRECOMP_SOURCES
     src/crush_scale.cpp
     src/map_ping.cpp
     src/teammates.cpp
+    src/voice_language.cpp
     src/asset_patch.cpp
     src/card_icons.cpp
     src/cards.cpp
+    src/card_rewards.cpp
     src/achievements.cpp
     src/card_aura.cpp
     src/menu_pages.cpp
+    src/book_loadouts.cpp
     src/card_sound.cpp
     src/pity.cpp
     src/enemy_speed.cpp
@@ -75,6 +79,7 @@ set(HARMONYRECOMP_SOURCES
     src/test_audio.cpp
     src/sorin_moves.cpp
     src/sorin_crush.cpp
+    src/sorin_movelist.cpp
     third_party/stb_vorbis.c
     src/netplay/gamesock.cpp
     src/netplay/hooks.cpp

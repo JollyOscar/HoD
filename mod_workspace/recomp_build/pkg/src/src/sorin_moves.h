@@ -46,6 +46,11 @@ uint32_t PoseAnim(uint32_t player, uint32_t anim);
 bool OnlyBodyBox(uint32_t player);
 // A hit on a player (sub_8244BF10). True = ignore it (he is dashing).
 bool OnTakeDamage(uint32_t player, double damage);
+// Right after the game's own TakeDamage ran: only a hit that took HP stops his draw and costs a
+// focus pip (the game turns some away inside the call). hp < 0 = not read.
+void AfterTakeDamage(uint32_t player, double damage, float hp_before, float hp_after);
+// Is this the local Sorin (his HP is worth reading around a hit)?
+bool IsLocalSorin(uint32_t player);
 
 // Enemy positions for aiming, from the enemy update loop.
 bool WantsEnemies();
@@ -53,6 +58,12 @@ void OnEnemyUpdate(uint32_t obj);
 
 // The local player's attack landed on this enemy (damage_meter's hit handlers): sparks.
 void OnLocalHit(uint32_t enemy, float damage);
+// The local Sorin's last hit on this enemy (achievements: One Draw). ago < 0 = he hasn't hit it in this stage.
+struct LastHit {
+  float ago = -1.0f;     // seconds
+  bool perfect = false;  // a cut of a perfect draw
+};
+LastHit LastLocalHitOn(uint32_t enemy);
 
 void OnNetPacket(uint32_t from_vip, const uint8_t* data, size_t len);
 void Draw(ImGuiIO& io);

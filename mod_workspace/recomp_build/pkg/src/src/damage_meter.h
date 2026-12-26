@@ -60,6 +60,9 @@ uint32_t FightMs();
 // The boss went down this stage (the MVP card was shown, or would have been with the card on).
 bool BossDownSeen();
 
+// The player behind an attack (their shot's owner, the one who started a dual crush), or 0.
+uint32_t AttackOwner(uint8_t* base, uint32_t attack_handle);
+
 // Test bed.
 std::string DescribeForTest();
 bool TestIsLocalAttack(uint8_t* base, uint32_t attack_handle);  // the local player, or a shot of theirs

@@ -140,6 +140,22 @@ int main() {
     }
   }
 
+  // The picture on the screen: the newest one not ahead of it, also when the count starts again from 0
+  struct Seen {
+    uint32_t swap = 0;
+  };
+  std::array<Seen, kHistory> seen{};
+  CHECK(AtSwap(seen, 5) == nullptr);
+  for (uint32_t swap = 1; swap <= 12; ++swap) seen[swap % kHistory].swap = swap;
+  CHECK(AtSwap(seen, 12)->swap == 12 && AtSwap(seen, 11)->swap == 11 && AtSwap(seen, 40)->swap == 12);
+  CHECK(AtSwap(seen, 4) == nullptr);
+  seen[0].swap = 0xFFFFFFFFu;
+  CHECK(AtSwap(seen, 0)->swap == 0xFFFFFFFFu);
+  // An aura goes with the picture its player is in, however long that one stays, and ends soon after the player's last
+  CHECK(StillThere(100, 100) && StillThere(100, 101) && StillThere(100, 103) && !StillThere(100, 104) && !StillThere(100, 5000));
+  CHECK(StillThere(0xFFFFFFFFu, 1) && !StillThere(101, 100));
+  CHECK(Solidity(0xFFFFFFFFu) == 1.0f && Solidity(0xFF000000u) == 0.0f && Solidity(0xFF808080u) > 0.5f && Solidity(0xFF808080u) < 0.51f);
+
   // An empty shape (nothing read) must not crash
   auto none = std::make_unique<Shape>();
   auto work = std::make_unique<art::Work>();
