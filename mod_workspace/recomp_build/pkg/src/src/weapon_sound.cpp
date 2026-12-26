@@ -109,6 +109,8 @@ constexpr Entry kFiles[] = {
     {kSorinAwaken, "sorin_awaken.wav", 2.4f, Kind::kTouch},
     {kSorinAwakenEnd, "sorin_awaken_end.wav", 0.9f, Kind::kTouch},
     {kSorinSigh, "sorin_sigh.wav", 0.5f, Kind::kTouch},
+    {kSorinUltimate, "sorin_ultimate.wav", 1.4f},
+    {kSorinUltReady, "sorin_ult_ready.wav", 0.6f, Kind::kTouch},
     {kSorinAura, "sorin_aura_loop.wav", 0.42f, Kind::kLoop},
     {kSorinClub, "sorin_club_loop.wav", 0.5f, Kind::kLoop},
 };

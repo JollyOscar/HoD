@@ -2,6 +2,9 @@
   "mod_name": "Castlevania: Harmony of Despair - Custom Expansion Mod",
   "mod_version": "3.2.14",
   "changelog": [
+    "NEW (v3.2.15): Sorin has an ultimate, Final Draw. In his awakened form, perfect draws earn bright diamonds. With five of them, press Up + B on the ground: he draws again and again, everything goes quiet, and all the cuts open at once. Nothing can hurt him while it lasts, and it ends the awakened form.",
+    "CHANGE (v3.2.15): Sorin: the awakened form costs all five diamonds instead of three and makes him 20% stronger instead of 5%. It uses 6 MP a second instead of 9, and perfect draws give half their usual MP back in it (before: none). Press Up + B twice quickly to leave it early.",
+    "CHANGE (v3.2.15): Sorin's skills cost less MP: distant cut 10.5 (was 14), dash cut 7 (was 10), orbiting blades 16 (was 22).",
     "FIX (v3.2.14): Above 60 FPS, Ectoplasm's charge and the ice shards of Frozen Shade are no longer faster than at 60. At 144 FPS they were more than twice as fast.",
     "NEW (v3.2.14): Boss Rush and Endless can go straight from a boss's Results screen into the next stage, without the lobby in between. Turn it on in F6 > Boss Rush: \"Skip the lobby between bosses\" (off by default). In co-op the host's setting counts for everyone. Leave it off if you want to change gear or characters between bosses.",
     "FIX (v3.2.14): Boss Rush: Chapter 3 now starts the whole party on the hammer instead of behind Menace. The Endless and F3 boss warps use the same spot.",

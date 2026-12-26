@@ -31,6 +31,8 @@ inline constexpr uint32_t kSorinAwakenEnd = 0x10017u;
 inline constexpr uint32_t kSorinSigh = 0x10018u;
 inline constexpr uint32_t kSorinAura = 0x10019u;     // loop: the fire while he is awakened
 inline constexpr uint32_t kSorinClub = 0x1001Au;     // loop: what his ghost dances to
+inline constexpr uint32_t kSorinUltimate = 0x1001Bu;  // tools/gen_sorin_ultimate.py
+inline constexpr uint32_t kSorinUltReady = 0x1001Cu;  // the fifth bright diamond
 inline constexpr uint32_t kSorinSlash = 0x10100u;    // + SlashOf (sorin_sound_core.h): the touch of each sword
 // + a line of sorin_voice_core.h: his voice, made at startup from the player's own game files (Alucard's
 // wave bank). Never written to disk. Not Ready() without that bank: then the game's voice stays.

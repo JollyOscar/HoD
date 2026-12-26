@@ -94,14 +94,21 @@ int main() {
   CHECK(f.pips == kTune.focus_max);
   f.OnHurt();
   CHECK(f.pips == kTune.focus_max - 1);
-  CHECK(f.Awaken() && f.awake && f.pips == kTune.focus_max - 1 - kTune.focus_awaken);
+  CHECK(!f.Awaken());  // it costs all five
+  f.OnPerfect();
+  CHECK(f.Awaken() && f.awake && f.pips == kTune.focus_max - kTune.focus_awaken && f.bright == 0);
   CHECK(!f.Awaken());
   const int left = f.pips;
-  f.OnPerfect();
-  CHECK(f.pips == left);  // no refill while awakened
-  CHECK(f.PerfectPower() > 1.0f && Focus{}.PerfectPower() == 1.0f);
-  f.awake = false;
+  f.OnHurt();
+  CHECK(f.bright == 0 && f.pips == left);
+  for (int i = 0; i < 9; ++i) f.OnPerfect();
+  CHECK(f.pips == left && f.bright == kTune.focus_max);  // awakened, the bright ones fill instead
+  f.OnHurt();
+  CHECK(f.bright == kTune.focus_max - 1 && f.pips == left);
+  f.End();
+  CHECK(!f.awake && f.bright == 0);
   f.pips = 1;
+  CHECK(f.PerfectPower() > 1.0f && Focus{}.PerfectPower() == 1.0f);
   f.Step(kTune.focus_hold + 0.1f);
   CHECK(f.pips == 0);
   f.Step(100.0f);

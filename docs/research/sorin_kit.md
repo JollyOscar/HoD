@@ -44,10 +44,11 @@ idea, a swordsman built around one well-timed draw.
 | --- | --- | --- |
 | Basic attack | the game's own katana swing (Soma's module), any of his swords | `sorin_slot.cpp`, `sorin_gear.cpp` |
 | Quickdraw | hold X, let go; on the glint = perfect draw (2.2x, three cuts, +1 focus, MP back) | `sorin_moves_core.h` `kTune`, `kPerfectBeats` |
-| Distant cut | Y, 14 MP: a slash opens on the nearest enemy ahead, up to 760 px | `kTune.far_*`, `kFarBeats` |
-| Dash cut | B, 10 MP: slide through enemies, no damage taken while dashing, the cut lands after | `kTune.dash_*`, `kDashBeats` |
-| Orbiting blades | Up+Y, 22 MP: four blades circle 4 s, press again to fire them | `kTune.blade_*` |
-| Awakened form | Up+B with 3 focus: 1.05x damage, 0.85x charge time, 9 MP/s, own colours and aura | `kTune.awake_*`, `Aura` |
+| Distant cut | Y, 10.5 MP: a slash opens on the nearest enemy ahead, up to 760 px | `kTune.far_*`, `kFarBeats` |
+| Dash cut | B, 7 MP: slide through enemies, no damage taken while dashing, the cut lands after | `kTune.dash_*`, `kDashBeats` |
+| Orbiting blades | Up+Y, 16 MP: four blades circle 4 s, press again to fire them | `kTune.blade_*` |
+| Awakened form | Up+B with 5 focus: 1.20x damage, 0.85x charge time, 6 MP/s, half the MP back per perfect draw, own colours and aura; Up+B twice ends it | `kTune.awake_*`, `Aura` |
+| Ultimate, Final Draw | awakened, 5 bright diamonds from perfect draws, then Up+B: 7.5x ATK in 7 hits over 2 s, unhurt, ends the form | `sorin_ultimate_core.h` |
 | Focus meter | 5 pips from perfect draws, lose one when hit or after 12 s idle | `Focus` |
 | Dual crush | with any partner: sixteen cuts, the screen shatters | `sorin_crush*.{h,cpp}` (#89, #90) |
 | Movement | the game's own: double jump, slide, backdash, dive kick, plus a draw off the dive kick's bounce | #94 |
@@ -168,7 +169,7 @@ One of them could unlock a new aura (a drawing function in `card_aura`'s `art`, 
 draw at no MP. Uses the dash's "ignore this hit" path (`OnTakeDamage`). Risks: co-op (enemy hits are decided on whose PC?), and Dennis may find
 a parry too strong. Art: a stance and a counter pose, one sound.
 
-**Awakened finisher (medium).** Up+B while awakened, today "end it", becomes *Final Draw*: one big cut, power growing with the time left,
+**Awakened finisher (built, see Final Draw above).** Up+B while awakened, today "end it", becomes *Final Draw*: one big cut, power growing with the time left,
 then the form ends. Effects can reuse the perfect draw's rift drawn bigger (`sorin_moves_fx.h`). One new sound.
 
 **Second use for focus (small to medium).** Spend one pip, by holding Y a moment, for a distant cut that lands two slashes; or let focus

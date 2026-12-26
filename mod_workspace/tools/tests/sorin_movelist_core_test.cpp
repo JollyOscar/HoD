@@ -49,7 +49,7 @@ int main() {
 
   const auto moves = Moves();
   CHECK(Moves(false).size() == moves.size() - 1u);  // the counter's row only while it is on
-  CHECK(moves.size() == 11u);
+  CHECK(moves.size() == 12u);
   for (const Move& m : moves) {
     CHECK(!m.input.empty() && !m.name.empty() && !m.what.empty());
     for (const std::string* s : {&m.input, &m.name, &m.cost, &m.what}) {
@@ -78,31 +78,34 @@ int main() {
         Has(perfect->what, "+1 focus"));
   CHECK(perfect->cost == "gives 6-10 MP back" && PerfectMpLow() == 6 && PerfectMpHigh() == 10);
 
-  CHECK(far->input == "Y" && far->cost == "14 MP");
+  CHECK(far->input == "Y" && far->cost == "10.5 MP");
   CHECK(Has(far->what, Px(t.far_near)) && Has(far->what, Px(t.far_range)) && Has(far->what, Px(t.far_rise)) &&
         Has(far->what, Px(t.far_default)) && Has(far->what, "4 cuts") && Has(far->what, Times(t.far_power)));
   float hardest = 0;
   for (const Beat& b : kFarBeats) hardest = std::max(hardest, b.share);
   CHECK(kFarBeats[std::size(kFarBeats) - 1].share == hardest);  // "the last one hardest"
 
-  CHECK(dash->input == "B" && dash->cost == "10 MP");
+  CHECK(dash->input == "B" && dash->cost == "7 MP");
   CHECK(Has(dash->what, Px(t.dash_speed * t.dash_time)) && Has(dash->what, Secs(t.dash_delay)) &&
         Has(dash->what, "3 cuts") && Has(dash->what, Times(t.dash_power)) && Has(dash->what, "can't be hurt"));
 
-  CHECK(blades->input == "Up + Y" && blades->cost == "22 MP");
+  CHECK(blades->input == "Up + Y" && blades->cost == "16 MP");
   CHECK(Has(blades->what, "4 blades") && Has(blades->what, Secs(t.blade_time)) && Has(blades->what, Times(t.blade_power)) &&
         Has(blades->what, Secs(t.blade_rehit)) && Has(blades->what, Times(t.blade_shot_power)));
 
-  CHECK(awake->input == "Up + B" && awake->cost == "3 focus, then 9 MP a second");
-  CHECK(Has(awake->what, Times(t.awake_power)) && Has(awake->what, Pct(t.awake_charge)));
+  CHECK(awake->input == "Up + B" && awake->cost == "5 focus, then 6 MP a second");
+  CHECK(Has(awake->what, Times(t.awake_power)) && Has(awake->what, Pct(t.awake_charge)) && Has(awake->what, "50% of their MP"));
+  const Move* ult = Find(moves, "Final Draw");
+  CHECK(ult && ult->input == "Up + B, awakened" && ult->cost == "5 bright diamonds");
+  CHECK(ult && Has(ult->what, "14 cuts") && Has(ult->what, "7.5x his attack") && Has(ult->what, "230 px") && Has(ult->what, "2 s"));
 
   CHECK(Has(dive->what, Secs(t.dive_early)) && Has(taunt->what, Secs(kTauntWait)));
 
   const auto input = InputNotes();
   CHECK(input.size() == 3u && Has(input[0], Secs(t.input_buffer)));
   const auto focus = FocusNotes();
-  CHECK(focus.size() == 4u && Has(focus[0], "Up to 5 pips") && Has(focus[1], Secs(t.focus_hold)) &&
-        Has(focus[2], Pct(t.focus_power)) && Has(focus[2], Pct(t.focus_perfect)) && Has(focus[3], "3 pips"));
+  CHECK(focus.size() == 5u && Has(focus[0], "Up to 5 pips") && Has(focus[1], Secs(t.focus_hold)) &&
+        Has(focus[2], Pct(t.focus_power)) && Has(focus[2], Pct(t.focus_perfect)) && Has(focus[3], "5 pips") && Has(focus[4], "5 pay for his ultimate"));
 
   // Swords: one row per look plus the borrowed ones, with the traits the draw uses.
   const auto swords = Swords();

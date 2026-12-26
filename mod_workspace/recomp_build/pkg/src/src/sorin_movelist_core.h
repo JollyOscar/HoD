@@ -18,6 +18,7 @@
 #include "sorin_counter_core.h"
 #include "sorin_gear_core.h"
 #include "sorin_moves_core.h"
+#include "sorin_ultimate_core.h"
 
 namespace harmony::sorin::movelist {
 
@@ -104,8 +105,17 @@ inline std::vector<Move> Moves(bool counter = true) {
   m.push_back({"Up + B", "Awakened form",
                std::to_string(t.focus_awaken) + " focus, then " + Num(t.awake_mp_per_s) + " MP a second",
                "He takes on his awakened colours and a pale blue flame, his damage is " + Times(t.awake_power) +
-               " and a draw is ready in " + Pct(t.awake_charge) + " of the time. Up + B again ends it, and so "
-               "does running out of MP. While it burns, focus stays as it is and perfect draws give no MP back."});
+               " and a draw is ready in " + Pct(t.awake_charge) + " of the time. Perfect draws give " +
+               Pct(t.awake_perfect_mp) + " of their MP back and earn bright diamonds. Up + B twice quickly ends it, and so "
+               "does running out of MP."});
+  const auto& u = harmony::sorin::ultimate::kTune;
+  m.push_back({"Up + B, awakened", "Final Draw",
+               std::to_string(u.cost) + " bright diamonds",
+               "His ultimate, on the ground. " + std::to_string(harmony::sorin::ultimate::kCutCount) +
+               " cuts hang in the air around him, then all open at once: " + Times(u.power) +
+               " his attack between them (the awakened form counts on top), on everything up to " + Px(u.half_w) +
+               " to both sides and " + Px(u.up) + " above him. Nothing can hurt him for the " + Secs(u.time) +
+               " it takes. It ends the awakened form."});
   m.push_back({"Dive kick, X held", "Draw off a dive kick", "",
                "Keep X held through the game's dive kick (Down + jump after a double jump). When it bounces off "
                "an enemy with a draw ready, the glint comes again: let go right then for a perfect draw (up to " +
@@ -140,6 +150,9 @@ inline std::vector<std::string> FocusNotes() {
       "Each pip adds " + Pct(t.focus_power) + " to the damage of his draws and skills, and another " +
           Pct(t.focus_perfect) + " to perfect draws.",
       std::to_string(t.focus_awaken) + " pips pay for the awakened form (Up + B).",
+      "Awakened, the diamonds under him are the bright ones: each perfect draw adds one, each hit he takes removes "
+      "one, and all are gone when the form ends. " + std::to_string(harmony::sorin::ultimate::kTune.cost) +
+          " pay for his ultimate.",
   };
 }
 

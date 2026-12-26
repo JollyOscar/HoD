@@ -34,7 +34,7 @@ struct Tuning {
   float wave_half = 32.0f, wave_perfect_half = 44.0f;  // half its height
 
   // Distant cut: a slash that opens on an enemy across the room.
-  float far_mp = 14.0f;
+  float far_mp = 10.5f;
   float far_power = 1.0f;
   float far_range = 760.0f;     // furthest target
   float far_near = 60.0f;       // closer than this it is no distant cut: aim past it
@@ -46,7 +46,7 @@ struct Tuning {
   float far_cooldown = 0.55f;
 
   // Dash cut: slide through enemies; the cut lands after he stops.
-  float dash_mp = 10.0f;
+  float dash_mp = 7.0f;
   float dash_power = 1.35f;
   float dash_speed = 1700.0f;
   float dash_time = 0.17f;      // no damage taken while dashing
@@ -56,7 +56,7 @@ struct Tuning {
   float dash_cooldown = 0.65f;
 
   // Orbiting blades: four blades circle him, then fly at a target.
-  float blade_mp = 22.0f;
+  float blade_mp = 16.0f;
   float blade_power = 0.15f;       // per touch while circling
   float blade_shot_power = 0.30f;  // per blade fired
   float blade_time = 4.0f;
@@ -73,14 +73,15 @@ struct Tuning {
 
   // Focus: perfect draws fill it, hits taken empty one pip; it powers the awakened form.
   int focus_max = 5;
-  int focus_awaken = 3;
+  int focus_awaken = 5;     // all of them
   float focus_power = 0.02f;       // skill power per pip
   float focus_perfect = 0.02f;     // on top of that, perfect draws only: the reward for keeping the meter full
   float focus_hold = 12.0f;        // a pip fades after this long without a perfect draw
 
   // Awakened form.
-  float awake_mp_per_s = 9.0f;
-  float awake_power = 1.05f;
+  float awake_mp_per_s = 6.0f;
+  float awake_power = 1.20f;       // about what the five pips it costs gave a perfect draw (1.10 x 1.10)
+  float awake_perfect_mp = 0.5f;   // a perfect draw gives this much of the sword's MP back while awakened
   float awake_charge = 0.85f;      // draw charge time multiplier
 };
 inline constexpr Tuning kTune{};
@@ -462,23 +463,33 @@ inline bool HurtStopsDraw(bool hurt, float since_hit) { return hurt && since_hit
 
 struct Focus {
   int pips = 0;
+  int bright = 0;  // the diamonds of the awakened form: they pay for his ultimate (sorin_ultimate_core.h)
   float idle = 0.0f;
   bool awake = false;
 
   void OnPerfect() {
-    if (awake) return;  // the awakened form burns on what is left; the meter fills again afterwards
+    if (awake) {
+      bright = std::min(bright + 1, kTune.focus_max);
+      return;
+    }
     pips = std::min(pips + 1, kTune.focus_max);
     idle = 0.0f;
   }
   void OnHurt() {
-    if (!awake) pips = std::max(pips - 1, 0);
+    int& meter = awake ? bright : pips;
+    meter = std::max(meter - 1, 0);
   }
   bool CanAwaken() const { return !awake && pips >= kTune.focus_awaken; }
   bool Awaken() {
     if (!CanAwaken()) return false;
     pips -= kTune.focus_awaken;
+    bright = 0;
     awake = true;
     return true;
+  }
+  void End() {  // the form is over, however it ended
+    awake = false;
+    bright = 0;
   }
   void Step(float dt) {
     if (pips == 0 || awake) {
