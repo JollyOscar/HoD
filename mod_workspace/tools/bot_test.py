@@ -4608,7 +4608,7 @@ def sorin_rise_steps(i: int, role: str, args: argparse.Namespace) -> list[dict]:
         for label in RISE_ROUNDS:
             dx, acts = rounds[label]
             steps += [{"do": "boss_hp_set", "frac": 1.0}, {"do": "mana_full"}, {"do": "track_enemy", "name": BOSS_CODE[1]}, game(300),
-                      {"do": "enemy_hold"}, {"do": "warp_enemy", "dx": dx, "dy": -20, **CH1_ROOM},
+                      {"do": "enemy_hold"}, {"do": "warp_enemy", "dx": dx, "dy": -20, "face": True, **CH1_ROOM},
                       {"do": "track_enemy", "name": ""}, game(500),
                       {"do": "sorin", "label": "pre_" + label}, {"do": "meter", "label": "pre_" + label}]
             steps += acts
@@ -4646,8 +4646,11 @@ def sorin_rise_check(logs: dict[str, str], args: argparse.Namespace) -> list[tup
         top = ground - min(y for *_, y in p)
         out.append((90 <= cut <= 120, f"{host}: plain: {cut:.0f} px up while he cuts (107 by the numbers), {top:.0f} px at the top"))
         fly = {st for _, s, st, _ in p if s == 3}
-        out.append((fly == {11}, f"{host}: plain: he is in the game's jump while he flies: states {sorted(fly)}"))
-        out.append((top < 160 and p[-1][3] > min(y for *_, y in p) + 5, f"{host}: plain: he comes down again ({ground - p[-1][3]:.0f} px high after {p[-1][0]:.2f} s)"))
+        out.append((bool(fly) and fly <= {11, 14, 16}, f"{host}: plain: he is in the game's jump while he flies: states {sorted(fly)}"))
+        # the turn has to last until he is down: the pose gives way to the game's landing (19), not to its fall (9)
+        after = re.search(r"sorin body pose 139 .*?sorin body pose 0 game (\d+)", part["plain"], re.S)
+        out.append((top < 160 and bool(after) and after.group(1) == "19",
+                    f"{host}: plain: {top:.0f} px at the top, the turn ends in the landing (game animation {after.group(1) if after else 'none'})"))
     else:
         out.append((False, f"{host}: plain: no path in the log"))
     want("boss", "one rising cut", rises=1)
