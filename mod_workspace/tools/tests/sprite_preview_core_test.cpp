@@ -195,6 +195,34 @@ int main(int argc, char** argv) {
     CHECK(FindCornerFigure(s.data()).frames.empty());
     CHECK(FindFigures(Empty().data()).frames.empty());
   }
+  // 4b. Sorin's frame origin from his .opd: the aura preview stands him on it, not on his box's middle
+  //     (the sheath made his body sit off the aura).
+  {
+    std::vector<uint8_t> b(0x50 + 16 + 2 * 45 + 8 + 3 * 22, 0);
+    const auto put16 = [&](size_t o, int v) { b[o] = static_cast<uint8_t>((v >> 8) & 0xFF); b[o + 1] = static_cast<uint8_t>(v & 0xFF); };
+    const auto put32 = [&](size_t o, uint32_t v) { put16(o, static_cast<int>(v >> 16)); put16(o + 2, static_cast<int>(v & 0xFFFF)); };
+    put32(0x20, static_cast<uint32_t>(b.size()));
+    put32(0x20 + 7 * 4, 0x50);       // frame section
+    put16(0x50, 2);                  // two frames
+    size_t p = 0x50 + 16;
+    b[p + 42] = 1;                   // frame 0: one part
+    p += 45;
+    put16(p + 4, 0); put16(p + 6, 70); put16(p + 8, 70);
+    p += 22;
+    const size_t h1 = p;
+    put16(h1 + 33, 3);               // frame 1: header offset 3, one hit box, two parts
+    b[h1 + 40] = 1;
+    b[h1 + 42] = 2;
+    p += 45 + 8;
+    put16(p, static_cast<uint16_t>(-30)); put16(p + 4, 1); put16(p + 6, 0); put16(p + 8, 0);  // on sheet 1
+    p += 22;
+    put16(p, static_cast<uint16_t>(-20)); put16(p + 4, 0); put16(p + 6, 1); put16(p + 8, 1);  // sheet 0, top left
+    CHECK(OpdFrameOriginColumn(b.data(), b.size(), 1) == 1 + 20 + 3);
+    CHECK(OpdFrameOriginColumn(b.data(), b.size(), 0) == 70);
+    CHECK(OpdFrameOriginColumn(b.data(), b.size(), 2) == -1);                 // no such frame
+    CHECK(OpdFrameOriginColumn(b.data(), b.size() - 1, 1) == -1);             // size field wrong: not an opd
+    CHECK(OpdFrameOriginColumn(b.data(), 0x40, 1) == -1);
+  }
   // 5. Optional: your own sheet.
   if (argc >= 2) {
     Sheet s;

@@ -130,4 +130,43 @@ inline Figures FindCornerFigure(const uint8_t* idx) {
   return r;
 }
 
+// Where a frame's origin (the point the game stands the character on) lies on sheet 0, as a column,
+// read from the character's .opd file (layout: tools/opd_tool.py). -1 = not found. Used for Sorin,
+// whose standing picture has the sheath on one side: centred by its box, his body sat off the middle of
+// the aura preview. The frame's piece on sheet 0 nearest the top left is taken (his standing picture is
+// one piece there); its column u shows the pixel at x = part.x - origin_x (frame header bytes 33..34).
+inline int OpdFrameOriginColumn(const uint8_t* b, size_t n, int frame) {
+  const auto u16 = [&](size_t o) -> int { return o + 2 <= n ? (b[o] << 8) | b[o + 1] : -1; };
+  const auto s16 = [&](size_t o) -> int { const int v = u16(o); return v >= 0x8000 ? v - 0x10000 : v; };
+  const auto u32 = [&](size_t o) -> uint64_t {
+    return o + 4 <= n ? (uint64_t{b[o]} << 24) | (b[o + 1] << 16) | (b[o + 2] << 8) | b[o + 3] : 0;
+  };
+  constexpr size_t kFrameHdr = 45, kHit = 8, kPart = 22;
+  if (n < 0x50 || u32(0x20) != n || frame < 0) return -1;
+  const size_t fo = static_cast<size_t>(u32(0x20 + 7 * 4));
+  const int count = u16(fo);
+  if (count <= frame) return -1;
+  size_t p = fo + 16;
+  for (int f = 0; f <= frame; ++f) {
+    if (p + kFrameHdr > n) return -1;
+    const size_t hdr = p;
+    const int hits = b[hdr + 40], parts = b[hdr + 42];
+    p += kFrameHdr + kHit * static_cast<size_t>(hits);
+    if (p + kPart * static_cast<size_t>(parts) > n) return -1;
+    if (f == frame) {
+      int best = -1, best_uv = 1 << 30;
+      for (int k = 0; k < parts; ++k) {
+        const size_t q = p + kPart * static_cast<size_t>(k);
+        const int x = s16(q), sheet = u16(q + 4), u = u16(q + 6), v = u16(q + 8);
+        if (sheet != 0 || u + v >= best_uv) continue;
+        best_uv = u + v;
+        best = u - x + s16(hdr + 33);
+      }
+      return best >= 0 && best < kDim ? best : -1;
+    }
+    p += kPart * static_cast<size_t>(parts);
+  }
+  return -1;
+}
+
 }  // namespace harmony::sprite_preview

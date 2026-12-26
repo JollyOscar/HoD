@@ -158,6 +158,7 @@ PowerShell session. First full build (extract, codegen, compile; 10-30 min, ~10 
   hold; the sprites it hands to `sub_823D2648` give the exact picture and place of that frame, and their pixels (read from the loaded sheets) are
   left out of what belongs behind the character. Every client draws everyone's from extras type 13 (display only); "Show teammates' auras" is
   local. A new aura = a drawing function in `art`, an `Id` and a line in `kLooks`. The F6 preview uses the same code on the standing sprite.
+  Sorin's preview picture is stood on frame 1's origin from `p_sorin.opd` (`OpdFrameOriginColumn`, `SpritePreview::origin_x`), not on its box's middle: the sheath is on one side.
   Offline test `tools/tests/card_aura_core_test.cpp`; bot action `aura`.
 - `achievements.{h,cpp}` + `achievements_core.h` — 37 achievements, 550 points: the game's 12 (caught in `sub_82227480`, where the game unlocks them; its names, texts and
   pictures `x_rslt01..12.png` are read from the player's own files, `png_core.h`) and 25 of the mod's (list, rules, aura pairs: `kInfos`). Local only, not host-synced, nothing goes to Xbox

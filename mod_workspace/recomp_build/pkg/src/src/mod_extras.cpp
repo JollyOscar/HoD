@@ -24,6 +24,7 @@
 #include <deque>
 #include <filesystem>
 #include <fstream>
+#include <iterator>
 #include <map>
 #include <mutex>
 #include <optional>
@@ -718,6 +719,7 @@ struct SpritePreview {
   std::vector<std::array<int, 4>> frames;  // x0, y0, x1, y1 (exclusive) of similar standing poses
   int frame_w = 0;
   int frame_h = 0;
+  int origin_x = -1;  // sheet column the game stands the figure on (Sorin, from his .opd), -1 = box middle
 };
 
 // A palette the player saved under a name (F6 > Color Palettes > Skins), per character.
@@ -1517,6 +1519,23 @@ void LoadSpritePreview(SpritePreview& sp, const std::filesystem::path& dir, cons
   sp.frame_w = figs.frame_w;
   sp.frame_h = figs.frame_h;
   sp.ok = !sp.frames.empty();
+  // Sorin: his standing picture has the sheath on one side, so the middle of its box is not where he
+  // stands. His .opd says where frame 1 (that picture) has its origin.
+  if (corner_figure && sp.ok) {
+    try {
+      for (const auto& entry : std::filesystem::directory_iterator(dir, ec)) {
+        if (!EqualsNoCase(entry.path().filename().string(), "p_sorin.opd")) continue;
+        std::ifstream in(entry.path(), std::ios::binary);
+        const std::vector<uint8_t> opd((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+        const int x = sprite_preview::OpdFrameOriginColumn(opd.data(), opd.size(), 1);
+        const auto& f = sp.frames[0];
+        if (x > f[0] && x < f[2]) sp.origin_x = x;  // only a point inside his picture
+        REXLOG_INFO("[extras] Sorin preview origin: column {} (picture {}..{})", x, f[0], f[2]);
+        break;
+      }
+    } catch (const std::exception&) {
+    }
+  }
 }
 
 // Draws one sprite frame with a 5-bit palette, bottom-centred in a frame_w x frame_h box.
@@ -7105,8 +7124,15 @@ bool GetStandingPicture(double seconds, StandingPicture* out) {
   const auto& f = sp.frames[static_cast<size_t>(seconds * 4.0) % sp.frames.size()];
   out->w = sp.frame_w;
   out->h = f[3] - f[1];
+  int left = (out->w - (f[2] - f[0])) / 2;
+  if (sp.origin_x > f[0] && sp.origin_x < f[2]) {
+    // Where he stands goes in the middle (the aura is drawn round the middle), so the picture is made
+    // as wide as its wider side needs.
+    const int half = std::max(sp.origin_x - f[0], f[2] - sp.origin_x);
+    out->w = 2 * half;
+    left = half - (sp.origin_x - f[0]);
+  }
   out->rgb.assign(static_cast<size_t>(out->w * out->h), 0u);
-  const int left = (out->w - (f[2] - f[0])) / 2;
   for (int y = 0; y < out->h; ++y) {
     for (int x = f[0]; x < f[2]; ++x) {
       const uint8_t v = sp.idx[static_cast<size_t>((f[1] + y) * 128 + x)];
