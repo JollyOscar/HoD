@@ -7,6 +7,8 @@
 
 #include "card_icon_art.h"
 #include "icon_sheet_core.h"
+#include "sorin_sword_icons.h"
+#include "yamato_look_core.h"
 
 #include <cstdio>
 #include <fstream>
@@ -91,6 +93,23 @@ int main(int argc, char** argv) {
   Bytes other(icon_sheet::kFileSize, 0);
   Read(p, other, other.size());
   CHECK(!p.Drawn(253) && other == Bytes(icon_sheet::kFileSize, 0));
+
+  // Sorin's swords: one icon each, in cells nobody else uses, all of them drawn
+  {
+    std::vector<icon_sheet::Icon> icons;
+    std::set<uint32_t> cells{253, 254, 255, yamato_look::kIconCell};
+    std::set<icon_sheet::Art> art;
+    for (uint32_t n = 0; n < sorin_icons::kCount; ++n) {
+      icons.push_back(sorin_icons::SheetIcon(n));
+      CHECK(icons.back().cell >= 140 && cells.insert(icons.back().cell).second);
+      CHECK(art.insert(icons.back().art).second);
+    }
+    CHECK(sorin_icons::kCount == 30);
+    icon_sheet::Patcher swords(icons);
+    Bytes drawn = sheet;
+    Read(swords, drawn, 4096);
+    for (const auto& icon : icons) CHECK(swords.Drawn(icon.cell));
+  }
 
   if (argc == 3) {
     std::ifstream in(argv[1], std::ios::binary);

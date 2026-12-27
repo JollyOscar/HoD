@@ -18,6 +18,8 @@
 #include <imgui_internal.h>
 
 #include "database_view.h"
+#include "sorin_sword_icons.h"
+#include "yamato_look_core.h"
 
 namespace fs = std::filesystem;
 namespace db = harmony::database;
@@ -150,7 +152,14 @@ int main(int argc, char** argv) {
   art.read = [&](const std::string& path) {
     for (const char* below : {"", "opd"}) {  // the game's own enemy pictures lie in opd, a DLC's don't
       for (const auto& r : roots) {
-        if (fs::exists(r / below / path)) return ReadFile(r / below / path);
+        if (!fs::exists(r / below / path)) continue;
+        db::Bytes bytes = ReadFile(r / below / path);
+        if (path.ends_with("icon00_weapon.dds")) {  // the mod's own icons, as asset_patch.cpp draws them
+          std::vector<harmony::icon_sheet::Icon> icons{harmony::yamato_look::SheetIcon()};
+          for (uint32_t n = 0; n < harmony::sorin_icons::kCount; ++n) icons.push_back(harmony::sorin_icons::SheetIcon(n));
+          harmony::icon_sheet::Patcher(std::move(icons)).OnRead(0, bytes.data(), static_cast<uint32_t>(bytes.size()));
+        }
+        return bytes;
       }
     }
     return db::Bytes{};
