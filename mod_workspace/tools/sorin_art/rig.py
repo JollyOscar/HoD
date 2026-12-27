@@ -205,7 +205,7 @@ _SHEET = np.asarray(Image.open(Path(__file__).with_name("look.png")))
 # finished pictures (body, sword and slash in one), made with takes_build: they replace a set of the same name
 TAKES = json.loads((Path(__file__).with_name("takes.json")).read_text(encoding="utf-8"))
 _TAKES = np.asarray(Image.open(Path(__file__).with_name("takes.png")))
-# the walk on the party cards (animation 144) in files of its own
+# the walk on the lobby cards (animation 144) and the small bust beside a teammate's HP bar (frame 424) in files of their own
 _CARD = json.loads((Path(__file__).with_name("card.json")).read_text(encoding="utf-8"))
 _CARD_SHEET = np.asarray(Image.open(Path(__file__).with_name("card.png")))
 TAKES["pictures"].update(_CARD["pictures"])

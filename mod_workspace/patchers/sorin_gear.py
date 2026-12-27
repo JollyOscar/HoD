@@ -459,7 +459,7 @@ def patch_character_record(rec: bytes) -> bytes:
     out = bytearray(rec)
     assert struct.unpack_from(">I", out, 0)[0] == SORIN_ID
     struct.pack_into(">3I", out, 4, *TEXT_IDS)
-    # +26: the animation on the party cards, in the lobby and on the teammates' cards in a chapter. Everybody else has
+    # +26: the animation on the party cards in the lobby (+24: the still picture beside a teammate's HP bar). Everybody else has
     # 1, the run, but he runs bent low, which looks like a crouch there
     struct.pack_into(">H", out, 26, CARD_ANIM)
     struct.pack_into(">HH", out, 28, BASE_HP, BASE_MP)
