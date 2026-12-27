@@ -21,6 +21,7 @@ void Shutdown();
 void Open(Page page);  // any thread; nothing if one is open
 void Close();
 bool IsOpen();
+void OnStageLoading();  // game thread: a stage begins, so no page stays over it, wherever it was opened
 
 // Game thread, each step of the main menu. True = a page has the player's attention, so the menu must not take this step.
 bool OnMainMenu(PPCContext& ctx, uint8_t* base);

@@ -3868,16 +3868,20 @@ def database_menu_steps(i: int, role: str, args: argparse.Namespace) -> list[dic
                    {"do": "press", "button": "Up", "count": 5, "gap_ms": 700}, *move("Up", True), {"do": "wait", "ms": 5000}, *book("lobby"),
                    *move("Down", False), *move("Up", True), *move("Up", False), {"do": "wait", "ms": 4000}, *move("Down", True),
                    {"do": "press", "button": "B", "gap_ms": 3000}, {"do": "wait_for", "state": "solo_prep", "timeout_ms": 10000},
-                   {"do": "press", "button": "A", "gap_ms": 3000}, {"do": "wait_for", "state": "database_row", "not": True, "timeout_ms": 5000}]
+                   {"do": "press", "button": "A", "gap_ms": 3000}, {"do": "wait_for", "state": "database_row", "not": True, "timeout_ms": 5000},
+                   # Opened another way than the row (as from F6), it closes too when a stage starts
+                   {"do": "press", "button": "B", "gap_ms": 3000}, {"do": "wait_for", "state": "solo_prep", "timeout_ms": 10000},
+                   {"do": "menu_page", "database": "section:1", "label": "f6"}, {"do": "launch", "chapter": 1, "hard": False},
+                   {"do": "wait_for", "state": "in_stage", "timeout_ms": 120000}, {"do": "menu_page", "label": "stage"}]
 
 
 def database_menu_check(logs: dict[str, str], args: argparse.Namespace) -> list[tuple[bool, str]]:
     out = []
     for name, text in logs.items():
         seen = dict(MENU_PAGE.findall(text))
-        out.append((seen == {"main": "open", "main_closed": "closed", "lobby": "open", "lobby_closed": "closed"}, f"{name}: books {seen}"))
+        out.append((seen == {"main": "open", "main_closed": "closed", "lobby": "open", "lobby_closed": "closed", "f6": "open", "stage": "closed"}, f"{name}: books {seen}"))
         opened = re.findall(r"\[mod\] page opened: (\w+)", text)
-        out.append((opened == ["Database", "Database"], f"{name}: opened {opened}"))
+        out.append((opened == ["Database"] * 3, f"{name}: opened {opened}"))
         out.append(("no Database row" not in text, f"{name}: the row is in the menu with the compendiums"))
     return out
 
@@ -8232,7 +8236,7 @@ SCENARIOS = {
         "(stops at each for a screenshot)",
         1, achievements_steps, achievements_check, prepare=achievements_prepare, mod_settings={"god_mode": False}),
     "database_menu": Scenario(
-        "database_menu", "Main menu and the menu with the compendiums, 1 bot: their Database rows open the book, and the menus work on after it "
+        "database_menu", "Main menu and the menu with the compendiums, 1 bot: their Database rows open the book, the menus work on after it, and a stage that starts closes it "
         "(stops at each for a screenshot)",
         1, database_menu_steps, database_menu_check),
     "achievements_coop": Scenario(

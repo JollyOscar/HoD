@@ -192,7 +192,7 @@ void Pages() {
   View view;
   const Page sword = book.Make("item:3:0", view);
   CHECK(Shows(sword, "Soma, Alucard") && Shows(sword, "Curse") && Shows(sword, "once you have beaten Chapter 6, 900 gold"));
-  CHECK(Shows(sword, "1% - 2.5%") && Shows(sword, "Test Bat") && Shows(sword, "2%"));
+  CHECK(Shows(sword, "1-2.5%") && Shows(sword, "Test Bat") && Shows(sword, "2%"));
   CHECK(Shows(book.Make("item:3:1", view), "3 to 60") && Shows(book.Make("item:3:1", view), "Jonathan starts with it"));
   CHECK(Shows(book.Make("item:4:0", view), "50% faster") && Shows(book.Make("item:4:0", view), "Poison 100%") && Shows(book.Make("item:4:0", view), "Slash 5%"));
   CHECK(Shows(book.Make("item:13:0", view), "this hurts you") && Shows(book.Make("item:13:0", view), "Poison"));

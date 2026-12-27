@@ -289,7 +289,7 @@ def _stone(img, P, wf, wb):
 
 put((377, 378, 423), P("m30", 1, fx=[_stone]))
 BASE[401] = P("jump", 1)
-BASE[424] = CROUCH
+BASE[424] = P("bust", 0)                         # no animation: head and shoulders beside a teammate's HP bar in a chapter (+24 of the character record)
 
 # team attack: hand on the hilt, then the sword raised to the sky
 put(range(402, 409), STANCE)
@@ -562,6 +562,8 @@ MORE.append(("rising_cut", False, []))
 # 140..143: his counter's stance, the sheathed sword held upright before him (on the ground, in the air), and how he lowers it again
 # when nothing came. The game code shows the stance exactly as long as it catches a hit. No boxes: it cuts nothing
 MORE += [("counter_stand", True, []), ("counter_air", True, []), ("counter_stand_end", False, []), ("counter_air_end", False, [])]
+# 144: an upright walk, only shown on the party cards in the lobby; CARD_ANIM in patchers/sorin_gear.py
+MORE.append(("card_walk", True, []))
 
 # awakened: a pale rim around his body, part of what friends see (the flame behind him is drawn by the game code)
 RIM = {121: lambda t: [aura(t * 0.8, min(1.4, (t - 4) * 0.12))] if t >= 6 else [],

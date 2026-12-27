@@ -195,7 +195,7 @@ void OnGone(PPCContext& ctx, uint8_t* base, uint32_t screen) {
     Call(ctx, base, sub_82370798, g_row.black);
     Call(ctx, base, sub_82370798, g_row.red);
   }
-  // The stage starts, or the player died at the grimoire: the book doesn't stay over the game.
+  // The player died at the grimoire, or the room is gone: the book doesn't stay over the game.
   if (g_row.opened && menu_pages::IsOpen()) menu_pages::Close();
   g_row = {};
 }

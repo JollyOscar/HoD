@@ -1611,6 +1611,7 @@ REX_HOOK_RAW(sub_82479998) {
       }
     }
 
+    if (st < 11 || lifecycle_ev == 1) harmony::menu_pages::OnStageLoading();
     if (should_clear_chests) {
       harmony::mod_tiers::ClearTransientChestState();
     }

@@ -527,7 +527,10 @@ class Book {
 
   // ---- Where to get it
   static std::string Chance(int low, int high) {
-    return low == high ? Percent(high / 100.0) : Percent(low / 100.0) + " - " + Percent(high / 100.0);
+    if (low == high) return Percent(high / 100.0);
+    std::string from = Percent(low / 100.0);
+    from.pop_back();  // short, for the narrow columns: 1-2.5%
+    return from + "-" + Percent(high / 100.0);
   }
 
   void Sources(const Item& x, const View& view, Page& p) const {
@@ -594,11 +597,14 @@ class Book {
       std::vector<Cell> row = {boss ? Cell{boss->name + " (" + chapter + ")", Known(KeyOf(*boss)), 0}
                                     : Cell{chapter + " " + kChestKinds[static_cast<size_t>(where.second)], ChapterKey(where.first), 0}};
       for (const Odds& o : odds) {
-        row.push_back({o.chests == 0 ? "-" : Chance(o.low, o.high) + (o.chests > 1 ? " (" + std::to_string(o.chests) + " chests)" : ""), "", 0});
+        row.push_back({o.chests == 0 ? "-" : Chance(o.low, o.high) + (o.chests > 1 ? " x" + std::to_string(o.chests) : ""), "", 0});
       }
       t.rows.push_back(std::move(row));
     }
     p.push_back(std::move(t));
+    if (std::any_of(lines.begin(), lines.end(), [](const auto& l) { return std::any_of(l.second.begin(), l.second.end(), [](const Odds& o) { return o.chests > 1; }); })) {
+      Bullet(p, "x3: the chapter has three such chests, each with this chance.");
+    }
     if (std::any_of(lines.begin(), lines.end(), [](const auto& l) { return l.first.second == 3; })) {
       Bullet(p, "Blue chests have this only when you play alone. With others they hold Water of Life.");
     }

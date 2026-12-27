@@ -242,6 +242,10 @@ void Close() {
 
 bool IsOpen() { return g_open.load(std::memory_order_relaxed); }
 
+void OnStageLoading() {
+  if (IsOpen()) Close();
+}
+
 bool OnMainMenu(PPCContext& ctx, uint8_t* base) {
   if (IsOpen()) return true;
   const uint32_t menu = ctx.r3.u32;

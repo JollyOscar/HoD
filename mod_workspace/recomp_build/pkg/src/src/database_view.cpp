@@ -42,6 +42,7 @@ std::string Two(int n) {
   return b;
 }
 std::string EnemyPicture(int id) {
+  if (id == 53 || id == 54) return {};  // Dracula's second and third form: the game has no picture of them
   // Fuma's chapter has its pictures under numbers of their own.
   char b[48];
   std::snprintf(b, sizeof(b), "enemy/dictionary/enemy_%03d.dds", id >= 109 ? id + 7 : id);
@@ -175,6 +176,7 @@ void Viewer::Prompt(Canvas& c, float& x, float y, char button, const char* text)
 bool Viewer::Portrait(const Book& book, const Entry& e, Canvas& c, float left, float top, float size) {
   const Enemy* enemy = e.key.rfind("enemy:", 0) == 0 ? book.data().FindEnemy(e.key.substr(6)) : nullptr;
   if (!enemy && e.key.rfind("char:", 0) != 0) return false;
+  if (enemy && EnemyPicture(enemy->id).empty()) return false;
   const book::Texture* soon = enemy ? c.art().Soon(EnemyPicture(enemy->id), true) : c.art().Soon("menu/g_face" + Two(std::atoi(e.key.c_str() + 5) - 1) + ".dds");
   if (!soon) return true;  // comes in a moment: its place stays free
   const book::Texture& t = *soon;
@@ -542,7 +544,7 @@ void Viewer::Header(const Book& book, const Entry& entry, Canvas& c) {
   Add(50.0f, [name](Canvas& k, float left, float y, bool) { k.Fitted(Face::kTitle, 40.0f, left, y, kColumn, name); }, {}, true);
   if (enemy) {
     const std::string path = EnemyPicture(enemy->id);
-    if (!c.art().Get(path, true)) return;
+    if (path.empty() || !c.art().Get(path, true)) return;
     Add(214.0f, [path](Canvas& k, float left, float y, bool) {
       const book::Texture& t = k.art().Get(path, true);
       constexpr float kW = 400.0f, kH = 200.0f;

@@ -205,6 +205,11 @@ _SHEET = np.asarray(Image.open(Path(__file__).with_name("look.png")))
 # finished pictures (body, sword and slash in one), made with takes_build: they replace a set of the same name
 TAKES = json.loads((Path(__file__).with_name("takes.json")).read_text(encoding="utf-8"))
 _TAKES = np.asarray(Image.open(Path(__file__).with_name("takes.png")))
+# the walk on the lobby cards (animation 144) and the small bust beside a teammate's HP bar (frame 424) in files of their own
+_CARD = json.loads((Path(__file__).with_name("card.json")).read_text(encoding="utf-8"))
+_CARD_SHEET = np.asarray(Image.open(Path(__file__).with_name("card.png")))
+TAKES["pictures"].update(_CARD["pictures"])
+TAKES["moves"].update(_CARD["moves"])
 
 
 def take(P: Pose) -> dict | None:
@@ -236,7 +241,7 @@ def draw(P: Pose, outline: bool = True) -> np.ndarray:
     if e:
         x, y, w, h = e["box"]
         img = np.zeros((H, W), np.uint8)
-        img[OY + e["at"][1]:OY + e["at"][1] + h, OX + e["at"][0]:OX + e["at"][0] + w] = _TAKES[y:y + h, x:x + w]
+        img[OY + e["at"][1]:OY + e["at"][1] + h, OX + e["at"][0]:OX + e["at"][0] + w] = (_CARD_SHEET if P.pic[0] in _CARD["pictures"] else _TAKES)[y:y + h, x:x + w]
         for f in P.fx:
             img = f(img, P, np.zeros(2), np.zeros(2))
         return img
