@@ -4859,6 +4859,8 @@ def sorin_rise_check(logs: dict[str, str], args: argparse.Namespace) -> list[tup
         who = list(logs)[1 if k == "guest" else 0]
         a, b = meters.get("pre_" + k), meters.get("post_" + k)
         hits = b[1] - a[1] if a and b else -1
+        if k == "pause":  # the damage meter starts over after such a stall
+            hits = rows[who].count("sorin landed")
         c = [x for x in caught.findall(rows[who]) if x[0] == enemy and x[2] == "here"]
         if k == "stays":
             out.append((not c and hits > 0, f"{who}: {k}: the {enemy} is hit {hits} times and stays where it is"))
