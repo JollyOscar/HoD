@@ -31,6 +31,7 @@
 #include "menu_modes.h"
 #include "menu_pages.h"
 #include "database.h"
+#include "database_row.h"
 #include "mod_tiers.h"
 #include "enemy_speed.h"
 #include "fps_probe.h"
@@ -219,6 +220,7 @@ std::optional<bool> StateReached(const std::string& state, int64_t n) {
   if (state == "host_lobby") return sf::LobbyKind() == 1;
   if (state == "guest_lobby") return sf::LobbyKind() == 2;
   if (state == "solo_prep") return sf::LobbyKind() == 3;
+  if (state == "database_row") return harmony::database_row::HandOnRow();
   if (state == "menu_row") return harmony::menu_modes::TestRow() == n;
   if (state == "in_stage") return sf::IsInStage();
   if (state == "sell_menu") return harmony::extras::TestSellMenuOpen();

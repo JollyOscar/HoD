@@ -11,6 +11,7 @@
 #include <algorithm>
 #include <atomic>
 #include <cmath>
+#include <iterator>
 
 #include <imgui.h>
 
@@ -37,12 +38,11 @@ namespace {
 
 constexpr uint32_t kSave = 0x82933588u, kSavePad = 4u;
 constexpr uint32_t kRow = 96u, kState = 100u, kLeaving = 106u;
-constexpr uint32_t kStorageRow = 6u, kButtonA = 13u, kConfirmSound = 4u;
+constexpr uint32_t kStorageRow = 6u, kDownloadsRow = 7u, kButtonA = 13u, kConfirmSound = 4u;
 constexpr uint32_t kRowTexts[] = {0x821CA7CCu, 0x821CA844u};  // per row, which of the texts are its name: it has two, plain and red
 
 std::atomic<bool> g_open{false};
 std::atomic<int> g_tab{-1};  // to switch to
-std::atomic<bool> g_database{false};  // to be opened over the page that is open
 bool g_over_main_menu = false;  // UI thread, as everything below
 rex::ui::ImGuiDrawer* g_drawer = nullptr;
 rex::ui::WindowedAppContext* g_app = nullptr;
@@ -54,9 +54,23 @@ const char* NameOf(Page page) {
   return page == Page::kAchievements ? "Achievements" : page == Page::kLoadouts ? "Loadouts" : page == Page::kDatabase ? "Database" : "Customization";
 }
 
+// The game's rows that do nothing useful on PC, and what they are now
+struct RowOfOurs {
+  uint32_t row;
+  Page page;
+  const char* line;  // explains it
+};
+constexpr RowOfOurs kOurs[] = {{kStorageRow, Page::kCustomization, "Your aura and your colors."},
+                               {kDownloadsRow, Page::kDatabase, "Look up every character, item, skill, enemy and chapter."}};
+
+const RowOfOurs* OursAt(uint32_t row) {
+  const auto* found = std::find_if(std::begin(kOurs), std::end(kOurs), [row](const RowOfOurs& r) { return r.row == row; });
+  return found == std::end(kOurs) ? nullptr : found;
+}
+
 class PageDialog final : public rex::ui::ImGuiDialog {
  public:
-  PageDialog(rex::ui::ImGuiDrawer* drawer, Page page) : ImGuiDialog(drawer), page_(page), under_(page) {}
+  PageDialog(rex::ui::ImGuiDrawer* drawer, Page page) : ImGuiDialog(drawer), page_(page) {}
 
  protected:
   void OnDraw(ImGuiIO& io) override {
@@ -66,7 +80,6 @@ class PageDialog final : public rex::ui::ImGuiDialog {
       menu_pages::Close();
       return;
     }
-    if (g_database.exchange(false, std::memory_order_relaxed)) page_ = Page::kDatabase;
     if (page_ == Page::kDatabase) return DrawDatabase(io.DisplaySize);
     const ImVec2 screen = io.DisplaySize;
     const float scale = TextScale(screen.y);
@@ -125,12 +138,11 @@ class PageDialog final : public rex::ui::ImGuiDialog {
     ImGui::EndChild();
   }
 
-  // A window of its own, so that the page under it keeps its tab and place.
   void DrawDatabase(ImVec2 screen) {
     ImGui::SetNextWindowPos({0.0f, 0.0f});
     ImGui::SetNextWindowSize(screen);
-    if (!shown_book_) ImGui::SetNextWindowFocus();
-    shown_book_ = true;
+    if (!shown_) ImGui::SetNextWindowFocus();
+    shown_ = true;
     // It moves its own pen: Dear ImGui's highlight stays out of it.
     constexpr ImGuiWindowFlags kFlags = ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoSavedSettings |
                                         ImGuiWindowFlags_NoBackground | ImGuiWindowFlags_NoNav;
@@ -140,15 +152,11 @@ class PageDialog final : public rex::ui::ImGuiDialog {
       leave = database::DrawBook();
     }
     ImGui::End();
-    if (!leave) return;
-    if (under_ == Page::kDatabase) return menu_pages::Close();
-    page_ = under_;
-    shown_ = shown_book_ = false;
-    was_busy_ = true;  // the button that closed the book doesn't close the page too
+    if (leave) menu_pages::Close();
   }
 
   void DrawCustomization(bool busy) {
-    constexpr int kTabs = 3;
+    constexpr int kTabs = 2;
     int go = g_tab.exchange(-1, std::memory_order_relaxed);
     if (!busy && ImGui::IsKeyPressed(ImGuiKey_GamepadL1, false)) go = (tab_ + kTabs - 1) % kTabs;
     if (!busy && ImGui::IsKeyPressed(ImGuiKey_GamepadR1, false)) go = (tab_ + 1) % kTabs;
@@ -161,13 +169,12 @@ class PageDialog final : public rex::ui::ImGuiDialog {
     };
     tab(0, "Auras", card_aura::DrawPanel);
     tab(1, "Color Palettes", extras::DrawPaletteEditor);
-    tab(2, "Database", database::DrawPanel);
     ImGui::EndTabBar();
   }
 
-  Page page_, under_;  // under_ = where leaving the database goes
+  Page page_;
   int tab_ = 0;
-  bool was_busy_ = false, shown_ = false, shown_book_ = false;
+  bool was_busy_ = false, shown_ = false;
 };
 
 PageDialog* g_page = nullptr;
@@ -210,11 +217,7 @@ void Shutdown() {
 
 void Open(Page page) {
   if (!g_app) return;
-  if (g_open.exchange(true)) {
-    if (page == Page::kDatabase) g_database.store(true, std::memory_order_relaxed);
-    return;
-  }
-  g_database.store(false, std::memory_order_relaxed);
+  if (g_open.exchange(true)) return;
   REXLOG_INFO("[mod] page opened: {}", NameOf(page));
   g_app->CallInUIThreadDeferred([page] {
     if (!g_drawer) {
@@ -242,10 +245,11 @@ bool IsOpen() { return g_open.load(std::memory_order_relaxed); }
 bool OnMainMenu(PPCContext& ctx, uint8_t* base) {
   if (IsOpen()) return true;
   const uint32_t menu = ctx.r3.u32;
-  if (REX_LOAD_U32(menu + kRow) != kStorageRow || REX_LOAD_U32(menu + kState) != 0u || REX_LOAD_U8(menu + kLeaving) != 0u) return false;
+  const RowOfOurs* row = OursAt(REX_LOAD_U32(menu + kRow));
+  if (!row || REX_LOAD_U32(menu + kState) != 0u || REX_LOAD_U8(menu + kLeaving) != 0u) return false;
   if (!PressedA(ctx, base)) return false;
   ConfirmSound(ctx, base);
-  Open(Page::kCustomization);
+  Open(row->page);
   return true;
 }
 
@@ -258,18 +262,21 @@ namespace pages = harmony::menu_pages;
 REX_HOOK_RAW(sub_8243EAD0) {
   const uint32_t menu = ctx.r3.u32;
   __imp__sub_8243EAD0(ctx, base);
-  for (const uint32_t table : pages::kRowTexts) {
-    const uint32_t which = REX_LOAD_U32(table + 4u * pages::kStorageRow);
-    harmony::menu_modes::SetText(ctx, base, REX_LOAD_U32(menu + 4u * which), "Customization");
+  for (const auto& row : pages::kOurs) {
+    for (const uint32_t table : pages::kRowTexts) {
+      const uint32_t which = REX_LOAD_U32(table + 4u * row.row);
+      harmony::menu_modes::SetText(ctx, base, REX_LOAD_U32(menu + 4u * which), pages::NameOf(row.page));
+    }
   }
 }
 
 REX_HOOK_RAW(sub_8243EE30) {
-  const uint32_t menu = ctx.r3.u32, row = ctx.r4.u32;
+  const uint32_t menu = ctx.r3.u32;
+  const auto* row = pages::OursAt(ctx.r4.u32);
   __imp__sub_8243EE30(ctx, base);
-  if (row != pages::kStorageRow) return;
+  if (!row) return;
   const uint32_t line = REX_LOAD_U32(menu);
-  harmony::menu_modes::SetText(ctx, base, line, "Your aura, your colors, and the database.");
+  harmony::menu_modes::SetText(ctx, base, line, row->line);
   const PPCContext saved = ctx;
   ctx.r3.u64 = line;
   sub_823DC8B8(ctx, base);  // puts it in the middle, by its number of lines

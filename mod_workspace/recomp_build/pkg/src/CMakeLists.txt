@@ -52,6 +52,7 @@ set(HARMONYRECOMP_SOURCES
     src/book_canvas.cpp
     src/database.cpp
     src/database_view.cpp
+    src/database_row.cpp
     src/card_aura.cpp
     src/menu_pages.cpp
     src/book_loadouts.cpp

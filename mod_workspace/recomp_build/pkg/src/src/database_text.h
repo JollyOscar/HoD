@@ -381,7 +381,7 @@ inline constexpr Topic kTopics[] = {
      "Auras and colors are under Customization in the main menu.\n"
      "> topic:cards"},
     {"keys", Section::kModes, "The mod's keys", "keyboard shortcut hotkey f1 f2 f3 f5 f6 f7 f8 f9 f10 f11 f12",
-     "- F6: the mod's menu, with this database.\n"
+     "- F6: the mod's menu, with this database. It is also in the main menu, and in the menu with the compendiums (lobby and grimoires).\n"
      "- F1: loot feed, switch player. F2: FPS counter. F3: warp to the boss (host or alone).\n"
      "- F5: start the chapter again, or go back to the lobby.\n"
      "- F7: 30 / 60 frames per second. F8: difficulty display. F9: patch notes.\n"
