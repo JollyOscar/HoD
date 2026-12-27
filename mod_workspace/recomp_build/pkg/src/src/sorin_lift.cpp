@@ -118,13 +118,15 @@ float Before(uint32_t enemy, const std::string* codename, float dt) {
       if (same && CanGo(enemy, *codename)) Begin(enemy, it->t, it->cap, false, *codename);
       it = same || now - it->at > std::chrono::milliseconds(500) ? g_remote.erase(it) : it + 1;
     }
-    std::erase_if(g_up, [&](const auto& kv) { return now - kv.second.at > std::chrono::seconds(2); });
+    std::erase_if(g_up, [&](const auto& kv) { return now - kv.second.at > std::chrono::seconds(30); });
     Refresh();
   }
   const auto it = g_up.find(enemy);
   if (it == g_up.end()) return 1.0f;
   Entry& e = it->second;
-  if (e.handle != U32(enemy + kHandle) || now - e.at > std::chrono::seconds(2)) {  // left over from an earlier enemy
+  // Left over from an earlier enemy. After a long gap (the pause menu) it only goes on if it still hangs where it was put.
+  const bool hangs = F32(enemy + kX) == e.x && F32(enemy + kY) == e.y - e.lift.h;
+  if (e.handle != U32(enemy + kHandle) || (now - e.at > std::chrono::seconds(2) && !hangs)) {
     g_up.erase(it);
     Refresh();
     return 1.0f;
