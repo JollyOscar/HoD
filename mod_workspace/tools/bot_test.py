@@ -4388,8 +4388,7 @@ def sorin_counter_steps(i: int, role: str, args: argparse.Namespace) -> list[dic
                           {"do": "wait_for", "state": "chapter", "n": 1, "timeout_ms": 120000},
                           {"do": "wait_for", "state": "player", "timeout_ms": 60000}, {"do": "wait", "ms": 5000},
                           {"do": "track_enemy", "name": BOSS_CODE[1]},
-                          {"do": "sorin", "label": "on"},
-                          {"do": "warp_boss", "chapter": 1}, {"do": "wait", "ms": 5000}]
+                          {"do": "sorin", "label": "on"}]
     # Waits in game time: the game runs several times slower than the clock while track_enemy is on, and a B before he
     # has landed and crouched is his dash cut.
     game = lambda ms: {"do": "wait", "ms": ms, "game": True}
@@ -4397,12 +4396,12 @@ def sorin_counter_steps(i: int, role: str, args: argparse.Namespace) -> list[dic
     rounds = {
         "catch": crouch_b + [{"do": "warp_enemy", "dx": -20, "dy": -8, **CH1_ROOM}, game(1000),
                              {"do": "release", "button": "Down"}],
-        # the boss held still: an attack of its own would be caught, and this round wants nothing caught
-        # and far from it, because its body still moves in its pose and touched him after 4 of the 5 s
-        "whiff": [{"do": "enemy_hold"}, {"do": "warp_enemy", "dx": -300, "dy": -20, **CH1_ROOM}, game(900)] + crouch_b + [game(5500), {"do": "release", "button": "Down"}],
         "stand": [{"do": "enemy_hold"}, {"do": "press", "button": "Right+B", "ms": 100, "game": True}, game(800)],
     }
-    for label in COUNTER_ROUNDS:
+    # The empty stance at the start of the stage: in the boss room even the held boss reaches him within the 5 s.
+    steps += [{"do": "sorin", "label": "pre_whiff"}] + crouch_b + [game(5500), {"do": "release", "button": "Down"}, {"do": "wait", "ms": 1200},
+              {"do": "sorin", "label": "post_whiff"}, {"do": "warp_boss", "chapter": 1}, {"do": "wait", "ms": 5000}]
+    for label in rounds:
         steps += [{"do": "boss_hp_set", "frac": 1.0}, {"do": "mana_full"},
                   {"do": "warp_enemy", "dx": -170, "dy": -20, **CH1_ROOM}, game(900),
                   {"do": "sorin", "label": "pre_" + label}, {"do": "meter", "label": "pre_" + label}]
@@ -4615,7 +4614,7 @@ def sorin_rise_steps(i: int, role: str, args: argparse.Namespace) -> list[dict]:
             dx, acts = rounds[label]
             steps += [{"do": "boss_hp_set", "frac": 1.0}, {"do": "mana_full"}, {"do": "track_enemy", "name": BOSS_CODE[1]}, game(300),
                       {"do": "enemy_hold"}, {"do": "warp_enemy", "dx": dx, "dy": -20, "face": True, **CH1_ROOM},
-                      {"do": "track_enemy", "name": ""}, game(500),
+                      NOT_TURNING, {"do": "track_enemy", "name": ""}, game(500),
                       {"do": "sorin", "label": "pre_" + label}, {"do": "meter", "label": "pre_" + label}]
             steps += acts
             steps += [{"do": "meter", "label": "post_" + label}, {"do": "sorin", "label": "post_" + label},
@@ -5011,9 +5010,11 @@ def sorin_charge_steps(i: int, role: str, args: argparse.Namespace) -> list[dict
         [{"do": "release", "button": "X"}, {"do": "wait", "ms": 250}] + look("post_perfect")
     # Behind an open grimoire his buttons are the book's: back (B) and Y do nothing. The two B at the end close it again.
     steps += [{"do": "wait", "ms": 800}] + look("pre_book") + [{"do": "open_book"}, {"do": "wait", "ms": 1500}]
-    # X opens the saved loadouts there and the first B closes them; it is held long enough for a draw.
+    # X opens the saved loadouts there; it is held long enough for a draw.
     for button, ms in (("X", 900), ("B", 80), ("A", 80), ("Y", 80), ("RB", 80), ("Right+B", 80), ("B", 80)):
         steps += [{"do": "press", "button": button, "ms": ms}, {"do": "wait", "ms": 1200}]
+        if button == "X":  # the bot's pad doesn't reach the mod's own page
+            steps += [{"do": "menu_page", "close": True, "label": "loadouts"}, {"do": "wait", "ms": 500}]
     steps += look("post_book") + [{"do": "press", "button": "Right+B", "ms": 80}, {"do": "wait", "ms": 1500}] + look("post_book_dash") + back
     # Y held while he runs (its hits on the boss: sorin_moves)
     steps += [{"do": "wait", "ms": 800}] + back + run + look("pre_run_far") + [{"do": "hold", "button": "Y"}, {"do": "sorin", "charge": 0.9}] + \
@@ -6094,7 +6095,7 @@ def mastery_growth_steps(i: int, role: str, args: argparse.Namespace) -> list[di
 
 # Sorin's leveling skills: name in the log and what uses it (the counter: crouch + B, then into the boss's touch).
 SORIN_SKILLS = [("Dash Cut", [{"do": "press", "button": "Right+B", "ms": 200}]),
-                ("Rising Cut", [{"do": "warp_enemy", "dx": -40, "dy": -20, **CH1_ROOM}, {"do": "wait", "ms": 800},
+                ("Rising Cut", [{"do": "warp_enemy", "dx": -40, "dy": -20, **CH1_ROOM}, {"do": "wait", "ms": 800}, NOT_TURNING,
                                 {"do": "press", "button": "Up+B", "ms": 200}]),
                 ("Distant Cut", [{"do": "warp_enemy", "dx": -200, "dy": -20, **CH1_ROOM}, {"do": "wait", "ms": 300},  # not nearer than far_near
                                  {"do": "press", "button": "Y", "ms": 80}, {"do": "wait", "ms": 1500}, {"do": "press", "button": "Y", "ms": 1500}]),  # quick, then charged
@@ -6123,7 +6124,7 @@ def sorin_skills_steps(i: int, role: str, args: argparse.Namespace) -> list[dict
               {"do": "track_enemy", "name": BOSS_CODE[1]}, {"do": "warp_boss", "chapter": 1}, {"do": "wait", "ms": 5000},
               {"do": "fight_boss", "timeout_ms": 60000}, {"do": "wait", "ms": 1500}]
     ready = [{"do": "god"}, {"do": "boss_hp_set", "frac": 1.0}, {"do": "hp", "delta": 999}, {"do": "sorin", "focus": 0}, {"do": "enemy_hold"},
-             {"do": "warp_enemy", "dx": -110, "dy": -20, **CH1_ROOM}, {"do": "wait", "ms": 300}]
+             {"do": "warp_enemy", "dx": -110, "dy": -20, **CH1_ROOM}, {"do": "wait", "ms": 300}, NOT_TURNING]
     # In two runs this boss broke the floor during the level 15 blades (setting its HP back didn't stop that) and both fell. So the counter,
     # which needs the boss beside him, comes first at level 15 and the blades last, with the awakened form before all of them.
     def rounds(n: int, names: list[str]) -> list[dict]:
@@ -6159,8 +6160,11 @@ def sorin_skills_check(logs: dict[str, str], args: argparse.Namespace) -> list[t
         # compared, and only the same kind of hit: a touch of a circling blade is not a fired one.
         asked = [[(float(a), float(p), int(l)) for a, p, l in
                   re.findall(rf"sorin skill {name} asks \d+: attack ([\d.]+) power ([\d.]+) level (\d+)", seen.get((name, n), ""))] for n in (1, 15)]
-        atk, top, level = max(asked[1], key=lambda v: v[1], default=(0.0, 0.0, 0))
         low, high = SORIN_SKILL_POWER
+        # The counter's second round has one diamond more, which adds 2%: only a hit that both levels have counts.
+        at_low = [p / (low + (high - low) * (l - 1) / 14) for _, p, l in asked[0]]
+        both = [v for v in asked[1] if any(abs(v[1] / high - p) < 0.001 for p in at_low)]
+        atk, top, level = max(both or asked[1], key=lambda v: v[1], default=(0.0, 0.0, 0))
         same = [(a, p, l) for a, p, l in asked[0] if abs(p / (low + (high - low) * (l - 1) / 14) - top / high) < 0.001]  # he may level up on the way
         out.append((level == 15 and any(a == atk and l < 9 for a, _, l in same),
                     f"{name}: its hardest hit asks for {top} x attack {atk} at level {level}, the same hit before (attack, power, level): {same[:2]}, want x{high / low:.2f} from level 1"))
