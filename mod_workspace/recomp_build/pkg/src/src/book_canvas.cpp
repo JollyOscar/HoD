@@ -202,7 +202,7 @@ void Canvas::Image(const Texture& t, Box at, Box from, ImU32 colour) {
 void Canvas::Icon(const std::string& sheet, int cell, float x, float y, float size) {
   constexpr int kCell = 16;
   const Texture& t = art_.Get("gimmick/icon/" + sheet + ".dds", true);
-  if (!t || cell < 0) return;
+  if (!t || t.w < kCell || cell < 0) return;
   const int across = static_cast<int>(t.w) / kCell;
   const Box from{static_cast<float>(cell % across * kCell), static_cast<float>(cell / across * kCell), kCell, kCell};
   if (from.y + kCell <= t.h) Image(t, {x, y, size, size}, from);

@@ -216,7 +216,7 @@ void Viewer::List(const Book& book, const Live& live, Canvas& c, const Input& in
     if (ImGui::IsItemDeactivated()) typing_ = false;
     ImGui::PopFont();
     ImGui::PopStyleColor(4);
-    c.Finish();
+    c.Skip();
   }
 
   // For whom.
@@ -340,10 +340,6 @@ void Viewer::Entry_(const Book& book, const Live& live, Canvas& c, const Input& 
   const Box kPrev{book::kRightText.x + 230.0f, kEdgeY, 60.0f, 26.0f}, kNext{book::kRightText.x + 410.0f, kEdgeY, 60.0f, 26.0f};
   if (in.right || in.page_down || in.wheel < 0 || Clicked(c, kNext, in)) flip(1, false);
   if (in.left || in.page_up || in.wheel > 0 || Clicked(c, kPrev, in)) flip(-1, false);
-  if ((in.l || in.r) && !found_.empty() && back_.empty()) {
-    Step(in.r ? 1 : -1);
-    return;
-  }
 
   const size_t left = static_cast<size_t>(spread_) * 2u;
   // Behind the text, as on the game's equipment pages.
@@ -372,7 +368,9 @@ void Viewer::Entry_(const Book& book, const Live& live, Canvas& c, const Input& 
     if (spread_ > 0) c.Text(Face::kTitle, 26.0f, kPrev.x + 20.0f, kEdgeY - 3.0f, "<");
     if (spread_ + 1 < spreads) c.Text(Face::kTitle, 26.0f, kNext.x + 24.0f, kEdgeY - 3.0f, ">");
   }
-  if (back) {
+  if ((in.l || in.r) && back_.empty()) {
+    Step(in.r ? 1 : -1);
+  } else if (back) {
     if (back_.empty()) {
       open_ = false;
       changed_ = true;

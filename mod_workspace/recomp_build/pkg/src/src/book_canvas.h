@@ -65,6 +65,7 @@ class Canvas {
  public:
   Canvas(Art& art, ImDrawList* draw, ImVec2 screen);
   void Finish();
+  void Skip() { first_ = draw_->VtxBuffer.Size; }  // what was drawn since by others is in place already
   void Book();  // the table and the two empty pages
 
   float Width(Face face, float size, std::string_view text) const;
