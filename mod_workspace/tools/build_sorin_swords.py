@@ -1,9 +1,10 @@
 """Draw Sorin's swords: the overlay the game puts over his swing (blade, slash and attack boxes).
 
   python mod_workspace/tools/build_sorin_swords.py --weapons <game/assets/data/opd/weapon/wp> --out <folder>
-writes p_wpb0..bf.opd, c_wpb0..bf.col and f_wpb0..bf*.csr, one set per sword (weapon ids 165..179 in order, then the blunt iron ones), and
-wpc1 for the Yamato. A
-weapon record picks its file with the graphic byte (0xb0 + n) in the character's slot. Step times and attack
+writes p_wp??.opd, c_wp??.col and f_wp??*.csr, one set per sword: b0..be = weapon ids 165..179, bf = the maces he borrows,
+c1 = the Yamato, c2..d0 = ids 180..194. A weapon record picks its file with the graphic byte in the character's slot
+(graphic_byte in patchers/sorin_gear.py). The blade in his hand is drawn in sorin_art/sword_art.py, one for each of his own swords;
+the slash has the colours and size of the sword's look, one of the 17 below. Step times and attack
 boxes come from the katana each record is copied from, so damage and reach stay as they were; the slash is
 drawn out to that box, one picture per tick, in step with his arm (poses.SWING). The output holds the local game's numbers and headers: never commit it.
 """
@@ -23,11 +24,11 @@ import opd_tool as opd  # noqa: E402
 import motion  # noqa: E402
 import poses  # noqa: E402
 import rig  # noqa: E402
+import sword_art  # noqa: E402
 from build_sorin_art import Packer, tiles  # noqa: E402
 
-FIRST, LATE = 0xB0, 0xC1                  # 16 files, then the ones of weapons outside his id range
 # (katana file the record is copied from, edge glow, middle, core, guard, blade back, blade length, slash size)
-SWORDS = [
+LOOKS = [
     ("10", (92, 84, 78), (150, 140, 128), (214, 206, 192), (120, 92, 64), (84, 76, 72), 25.0, 0.90),      # Threadbare Edge
     ("56", (96, 104, 112), (168, 178, 184), (228, 236, 238), (132, 128, 120), (92, 98, 106), 27.0, 0.94), # Ashen Reed
     ("57", (98, 58, 140), (172, 118, 214), (240, 222, 255), (130, 100, 150), (78, 58, 104), 27.0, 0.97),  # Widow's Hour
@@ -48,12 +49,30 @@ SWORDS = [
 ]
 
 
+FREE = [i for i in range(2, 16) if i not in (rig.D2, rig.C4, rig.WHT)]       # palette entries the slash doesn't use
+
+
+def entries_of(sw: sword_art.Sword) -> dict[str, int]:
+    used = sorted({c for ln in (24, 34) for c in sw.held(ln).values()} - {"k"})
+    assert len(used) <= len(FREE), f"{sw.name}: {len(used)} colours in the blade"
+    return {"k": rig.OUT} | dict(zip(used, FREE))
+
+
+def draw_held(img: np.ndarray, sw: sword_art.Sword, hand, length: float, right: float) -> np.ndarray:
+    """The blade from the front of his fist on, so that his fingers stay visible."""
+    img, key = img.copy(), entries_of(sw)
+    x0, y0 = int(rig.OX + hand[0]) + 2, int(rig.OY + hand[1])
+    for (x, y), c in sw.held(int(min(length, right - (x0 - rig.OX) - 1))).items():
+        img[y0 + y, x0 + x] = key[c]
+    return img
+
+
 def fitted(sl: motion.Slash, right: float, k: float) -> motion.Slash:
     """The swing's slash opened to the right edge of this katana's attack box."""
     return motion.Slash(sl.c, right - sl.c[0], sl.squash, sl.thick * k, sl.a0, sl.a1, sl.start, sl.ticks, sl.tip)
 
 
-def picture(t: int, combo: bool, length: float, k: float, right: float) -> tuple[np.ndarray, np.ndarray]:
+def picture(t: int, combo: bool, length: float, k: float, right: float, sw: sword_art.Sword | None = None) -> tuple[np.ndarray, np.ndarray]:
     """What the sword shows at a tick of the swing: (whole picture, slash alone)."""
     img, fx = np.zeros((rig.H, rig.W), np.uint8), []
     slash = np.zeros_like(img)
@@ -71,7 +90,10 @@ def picture(t: int, combo: bool, length: float, k: float, right: float) -> tuple
             slash = f(slash, None, None, None)
             fx.append(f)
         if t < poses.SHEATHED:                           # in line with the arm for the whole cut
-            blade(hand, 91.0, min(length, right - hand[0] - 2.0))
+            if sw:
+                fx.append(lambda im, P, a, b: draw_held(im, sw, hand, length, right))
+            else:
+                blade(hand, 91.0, min(length, right - hand[0] - 2.0))
     for f in fx:
         img = f(img, None, None, None)
     return img, slash
@@ -85,8 +107,9 @@ def ticks_of(a: opd.Anim, frames) -> list:
 def build(weapons: Path, out: Path) -> list[str]:
     out.mkdir(parents=True, exist_ok=True)
     done = []
-    for n, (src, edge, mid, core, guard, back, length, k) in enumerate(SWORDS):
-        tag = f"wp{FIRST + n if n < 16 else LATE + n - 16:02x}"
+    for byte, look, sw in sword_art.files():
+        src, edge, mid, core, guard, back, length, k = LOOKS[look]
+        tag = f"wp{byte:02x}"
         path = opd.find_ci(weapons, f"p_wp{src}.opd")
         base = opd.Opd.parse(path.read_bytes())
         pk, frames, anims, cache = Packer(), [], [], {}
@@ -98,7 +121,7 @@ def build(weapons: Path, out: Path) -> list[str]:
                 # one picture per tick while the sword moves; the last, long step of the double cut is empty
                 for ticks in ([1] * s.time if t < 19 and s.time < 20 else [s.time]):
                     right = max((x + w for f in base.frames for x, _, w, _ in f.hits), default=54)
-                    img, slash = picture(t, combo, length, k, right)
+                    img, slash = picture(t, combo, length, k, right, sw)
                     key = (img.tobytes(), tuple(b.hits))
                     if key not in cache:
                         parts = []
@@ -123,6 +146,9 @@ def build(weapons: Path, out: Path) -> list[str]:
         (out / f"p_{tag}.opd").write_bytes(raw)
         pal = list(rig.PALETTE)
         pal[rig.D2], pal[rig.C4], pal[rig.WHT], pal[rig.G2], pal[rig.G1] = edge, mid, core, guard, back
+        if sw:
+            for c, i in entries_of(sw).items():
+                pal[i] = sw.pal[c]
         data = bytearray(opd.find_ci(weapons, base.prefix[0x11A:0x11A + old].decode()).read_bytes())
         row = b"".join(bytes((b >> 3, g >> 3, r >> 3, 0)) for r, g, b in pal)
         for i in [*range(8), *range(240, 248)]:

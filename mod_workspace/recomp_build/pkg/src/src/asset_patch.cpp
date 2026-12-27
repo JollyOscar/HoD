@@ -7,6 +7,7 @@
 #include <cctype>
 #include <mutex>
 #include <string_view>
+#include <vector>
 
 #include <rex/logging.h>
 
@@ -14,6 +15,7 @@
 #include "dlc.h"
 #include "icon_sheet_core.h"
 #include "sorin_skills_core.h"
+#include "sorin_sword_icons.h"
 #include "sorin_text.h"
 #include "yamato_look_core.h"
 
@@ -24,12 +26,16 @@ std::mutex g_mutex;
 std::atomic<bool> g_yamato_rows{false};
 
 icon_sheet::Patcher& Icons() {  // every icon of the mod on that sheet
-  static icon_sheet::Patcher patcher({
-      card_icons::SheetIcon(cards::Kind::kRegular),
-      card_icons::SheetIcon(cards::Kind::kMiniBoss),
-      card_icons::SheetIcon(cards::Kind::kBoss),
-      yamato_look::SheetIcon(),
-  });
+  static icon_sheet::Patcher patcher([] {
+    std::vector<icon_sheet::Icon> icons{
+        card_icons::SheetIcon(cards::Kind::kRegular),
+        card_icons::SheetIcon(cards::Kind::kMiniBoss),
+        card_icons::SheetIcon(cards::Kind::kBoss),
+        yamato_look::SheetIcon(),
+    };
+    for (uint32_t n = 0; n < sorin_icons::kCount; ++n) icons.push_back(sorin_icons::SheetIcon(n));
+    return icons;
+  }());
   return patcher;
 }
 
