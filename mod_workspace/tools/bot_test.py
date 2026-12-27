@@ -4698,13 +4698,19 @@ def sorin_ult_crush_steps(i: int, role: str, args: argparse.Namespace) -> list[d
                   {"do": "warp_enemy", "dx": -60, "dy": -8, **CH1_ROOM}, game(400),
                   {"do": "sorin", "focus": 5}, game(100), plain_b, game(900),  # awakened
                   {"do": "sorin", "label": "pre_crush"}, {"do": "sync", "name": "ult", "timeout_ms": 120000},
-                  {"do": "mana_full"}, {"do": "sorin", "bright": 5}, game(100), plain_b,
+                  {"do": "mana_full"}, {"do": "sorin", "bright": 5}, game(100), plain_b, game(150),
+                  # a crush needs both players: he answers the guest's call from inside his ultimate
+                  {"do": "press", "button": "RT", "ms": 100, "gap_ms": 200, "count": 4, "game": True},
                   {"do": "wait", "ms": 17000},  # the crush is over, also in slow copies
                   {"do": "sorin", "label": "after_crush"}, {"do": "mana_full"}, game(300), plain_b, game(2600),
                   {"do": "sorin", "label": "again"}]
     else:
         steps += [{"do": "sync", "name": "ult", "timeout_ms": 120000}, game(500),  # he is in the flurry by now
                   {"do": "press", "button": "RT", "ms": 150, "gap_ms": 100}, {"do": "wait", "ms": 20000}]
+    # Control: the same call and answer outside the ultimate must start a crush here.
+    steps += [{"do": "wait", "ms": 4000}, {"do": "sync", "name": "control", "timeout_ms": 120000}, {"do": "mana_full"},
+              {"do": "log", "text": "crush control"}, {"do": "wait", "ms": 1500 if role == "host" else 600},
+              {"do": "press", "button": "RT", "ms": 150, "gap_ms": 100}, {"do": "wait", "ms": 9000}]
     return steps + [{"do": "sync", "name": "end", "timeout_ms": 300000}, {"do": "state"}]
 
 
@@ -4715,6 +4721,9 @@ def sorin_ult_crush_check(logs: dict[str, str], args: argparse.Namespace) -> lis
     broken = re.search(r"sorin ultimate broken off at ([\d.]+) s back (\d)", part)
     after, again = lines.get("after_crush", ""), lines.get("again", "")
     out = [("sorin ultimate starts" in part, f"{host}: the ultimate started before the crush")]
+    crush = r"sorin crush \S+: characters"
+    out.append((bool(re.search(crush, text.split("crush control", 1)[-1])), f"{host}: control: outside the ultimate the same presses start a crush"))
+    out.append((True, f"{host}: for reading: crushes started in the ultimate part: {len(re.findall(crush, part))}"))
     if not broken:
         # the game may not pull a player in his ultimate into a crush: then it simply runs to its end
         out.append(("sorin ultimate over" in part, f"{host}: the crush did not take him out of it, and it ran to its end"))
