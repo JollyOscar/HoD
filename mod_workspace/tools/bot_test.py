@@ -6874,6 +6874,38 @@ def fly_xp_check(logs: dict[str, str], args: argparse.Namespace) -> list[tuple[b
     return out
 
 
+SKULL_CLASS = "0x821ed4d8"  # method table of the skull the Yorick ("succ") kicks: a shot that can be destroyed
+
+
+def yorick_skull_steps(i: int, role: str, args: argparse.Namespace) -> list[dict]:
+    """Soma's sword, then Sorin's rising cut, into the skulls the Yoricks of chapter 2 kick."""
+    steps = list(BOOT)
+    for cid, button in ((1, "X"), (12, "Up+B")):
+        steps += [{"do": "set_char", "char": cid}, {"do": "mark", "name": f"skull {cid}"},
+                  {"do": "press_until", "button": "A", "state": "solo_prep", "every_ms": 2500, "timeout_ms": 60000},
+                  {"do": "wait", "ms": 2500}, {"do": "launch", "chapter": 2, "hard": False},
+                  {"do": "wait_for", "state": "chapter", "n": 2, "timeout_ms": 120000},
+                  {"do": "wait_for", "state": "player", "timeout_ms": 60000}, {"do": "wait", "ms": 4000},
+                  {"do": "track_enemy", "name": "succ", "hp": 5000}, {"do": "wait", "ms": 500}]
+        for n in range(14):
+            steps += [{"do": "warp_enemy", "dx": -45 if n % 2 else 45, "dy": -8, "face": True},
+                      {"do": "press", "button": button, "ms": 80, "gap_ms": 420, "count": 6}]
+        steps += [{"do": "return_lobby"}, {"do": "wait_for", "state": "solo_prep", "timeout_ms": 90000}, {"do": "wait", "ms": 2500},
+                  {"do": "press_until", "button": "B", "state": "main_menu", "every_ms": 2500, "timeout_ms": 60000}, {"do": "wait", "ms": 1500}]
+    return steps + [{"do": "mark", "name": "skull end"}, {"do": "state"}]
+
+
+def yorick_skull_check(logs: dict[str, str], args: argparse.Namespace) -> list[tuple[bool, str]]:
+    text, seen, words = "\n".join(logs.values()), 0, []  # the skulls fly where they like: either character's hit will do
+    for cid, who in ((1, "Soma"), (12, "Sorin")):
+        m = re.search(rf"\[test\] mark skull {cid}\b(.*?)(?=\[test\] mark skull |\Z)", text, re.S)
+        hits = re.findall(r"hit on no enemy 0x[0-9a-f]+: class (0x[0-9a-f]+) flags (0x[0-9a-f]+) \+192 (0x[0-9a-f]+)", m.group(1) if m else "")
+        skull = [h for h in hits if h[0] == SKULL_CLASS]
+        seen += len(skull)
+        words.append(f"{who} {len(skull)}, at +192 (no enemy record) {sorted({h[2] for h in skull})[:8]}")
+    return [(seen > 0, f"hits on a skull: {'; '.join(words)}"), ("mark skull end" in text, "the game ran to the end")]
+
+
 PILLAR, PILLAR_ID, GERGOTH_ID = "honeb", 27, 46  # Bone Pillar: stands still, spits fireballs, has a soul and a spell
 
 
@@ -7759,6 +7791,10 @@ SCENARIOS = {
         "fly_xp", "1 solo bot (Richter, Shanoa, Yoko, Maria) casts into Beelzebub's flies: experience once per cast",
         1, fly_xp_steps, fly_xp_check, timeout_s=1500,
         mod_settings={"god_mode": True, "infinite_mana": True, "selected_tier": 0, "free_play_unlock_all": True}),
+    "yorick_skull": Scenario(
+        "yorick_skull", "1 solo bot (Soma, then Sorin) hits the skulls the Yoricks kick: a shot with HP, no enemy, must not be read as one",
+        1, yorick_skull_steps, yorick_skull_check, timeout_s=600,
+        mod_settings={"god_mode": True, "infinite_mana": True, "selected_tier": 2, "free_play_unlock_all": True}),
     "card_rewards": Scenario(
         "card_rewards", "1 solo bot: what the blue cards give, on a Bone Pillar and Gergoth: max HP, damage dealt and taken, skill "
                         "experience (Richter), souls (Soma), spells (Charlotte), glyphs (Shanoa); --cast 5 = only Richter's part",

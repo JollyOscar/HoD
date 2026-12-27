@@ -12,6 +12,7 @@
 #include <rex/memory/utils.h>
 #include <rex/system/kernel_state.h>
 
+#include "guest_mem.h"
 #include "sorin_lift_core.h"
 #include "sorin_moves.h"
 #include "testbot.h"
@@ -87,6 +88,7 @@ void Begin(uint32_t enemy, float t, float cap, bool own, std::string_view name) 
 }  // namespace
 
 bool Catch(uint32_t enemy, float t, float cap, Caught* out) {
+  if (!harmony::guest::IsEnemy(enemy)) return false;  // a shot that can be destroyed: no record, no name
   const uint32_t rec = U32(enemy + kRecord);
   if (rec < 0x10000u || rec >= 0xF0000000u) return false;
   const char* p = reinterpret_cast<const char*>(At(rec + kRecordName));

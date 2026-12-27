@@ -124,7 +124,7 @@ PowerShell session. First full build (extract, codegen, compile; 10-30 min, ~10 
   local only, list in `mod_extras.toml` as `[type, id]` pairs; wished drops always toast in the loot feed (`[test] wishlist drop` in test builds).
   Its packet types and header are in `extras_packet.h` (one list for every module; never reuse a number). The palette data (themes, `PaletteSpec`, skins, hair splits)
   and the color math are in `extras_palette.{h,cpp}`; the editor, the .COL patcher and co-op sync stay in `mod_extras.cpp`.
-- `guest_mem.h` — the shared guest memory reads (`At`/`U32`/`F32`, unchecked `raw::`), `IsGuestPtr`, the player list (`PlayerInSlot`, `LooksLikeSkeleton`).
+- `guest_mem.h` — the shared guest memory reads (`At`/`U32`/`F32`, unchecked `raw::`), `IsGuestPtr`, the player list (`PlayerInSlot`, `LooksLikeSkeleton`), `IsEnemy` (ask it before reading a hit thing's enemy record: the Yorick's skull has HP too, bot scenario `yorick_skull`).
   `balance_probe.cpp` keeps its own `IsGuestPtr` limit (0xA0000000); `sorin_moves.cpp` and `mod_tiers.cpp` still have their own copies.
 - `teammates.{h,cpp}` + `teammate_core.h` — teammate locator arrows: each client sends its own position 4x/s in a stage (extras type 10),
   far teammates in the same chapter get an edge arrow (placement = `map_ping_core.h`), red DOWN when a skeleton. Display only,

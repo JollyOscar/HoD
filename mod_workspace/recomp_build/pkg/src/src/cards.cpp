@@ -41,6 +41,7 @@
 #include "notice.h"
 #include "sorin_skills_core.h"
 #include "stage_flow.h"
+#include "testbot.h"
 #include "yamato_look_core.h"
 
 // Enemy death: item and soul roll, then the compendium's kill count (once per enemy, see the hook)
@@ -690,6 +691,12 @@ void Draw(ImGuiIO& io) {
 namespace cards = harmony::cards;
 
 bool cards::IsBoss(uint32_t enemy) {
+  if (!harmony::guest::IsEnemy(enemy)) {
+    if (harmony::testbot::Active()) {
+      REXLOG_INFO("[test] hit on no enemy {:#x}: class {:#x} flags {:#x} +192 {:#x}", enemy, U32(enemy), U32(enemy + 8u), U32(enemy + kEnemyRecord));
+    }
+    return false;
+  }
   const uint32_t record = U32(enemy + kEnemyRecord);
   if (!IsGuestPtr(record)) return false;
   const uint32_t id = harmony::guest::U16(record + 2u);
