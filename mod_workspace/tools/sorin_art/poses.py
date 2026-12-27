@@ -562,6 +562,8 @@ MORE.append(("rising_cut", False, []))
 # 140..143: his counter's stance, the sheathed sword held upright before him (on the ground, in the air), and how he lowers it again
 # when nothing came. The game code shows the stance exactly as long as it catches a hit. No boxes: it cuts nothing
 MORE += [("counter_stand", True, []), ("counter_air", True, []), ("counter_stand_end", False, []), ("counter_air_end", False, [])]
+# 144: an upright walk, only shown on the party cards (lobby and in a chapter); CARD_ANIM in patchers/sorin_gear.py
+MORE.append(("card_walk", True, []))
 
 # awakened: a pale rim around his body, part of what friends see (the flame behind him is drawn by the game code)
 RIM = {121: lambda t: [aura(t * 0.8, min(1.4, (t - 4) * 0.12))] if t >= 6 else [],

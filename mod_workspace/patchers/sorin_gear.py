@@ -451,11 +451,17 @@ def wire_drops(ssd: SsdFile, stage_stem: str, cfg: dict, tier_level: int) -> int
     return len(adds)
 
 
+CARD_ANIM = 144      # card_walk in tools/sorin_art/poses.py
+
+
 def patch_character_record(rec: bytes) -> bytes:
     """Fill name / bio, stats and starting equipment of his player_default.def record."""
     out = bytearray(rec)
     assert struct.unpack_from(">I", out, 0)[0] == SORIN_ID
     struct.pack_into(">3I", out, 4, *TEXT_IDS)
+    # +26: the animation on the party cards, in the lobby and on the teammates' cards in a chapter. Everybody else has
+    # 1, the run, but he runs bent low, which looks like a crouch there
+    struct.pack_into(">H", out, 26, CARD_ANIM)
     struct.pack_into(">HH", out, 28, BASE_HP, BASE_MP)
     out[34:39] = bytes(STATS[k] for k in ("str", "int", "con", "mnd", "lck"))
     # +40: which of the 15 gear slots the equipment menu lets the cursor stop on. Slot 13 (Soma's ability soul) is
