@@ -114,6 +114,21 @@ struct Ultimate {
   }
 };
 
+// Something took him out of it (a partner started a dual crush with him, a cutscene began, a hit he could not stop).
+// Before the lines open nothing of the burst was dealt, so the bright diamonds come back and the awakened form goes
+// on; he can start it again once he is free. The light hits of the flurry that already landed stay landed. From the
+// burst on the form is over anyway. Returns whether the diamonds came back.
+inline bool BreakOff(Ultimate& u, Focus& f) {
+  const bool back = u.on && u.t < kTune.burst && f.awake;
+  u.Stop();
+  if (back) {
+    f.bright = std::min(f.bright + kTune.cost, harmony::sorin::kTune.focus_max);
+  } else {
+    f.End();
+  }
+  return back;
+}
+
 // How far his own screen shakes, in heights of the view: a tick for each cut, still in the silence, a jolt as the
 // lines open. Teammates' screens stay still.
 struct Kick {
