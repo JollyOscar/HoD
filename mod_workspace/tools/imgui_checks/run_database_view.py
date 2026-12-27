@@ -6,6 +6,7 @@ pictures of the pages asked for. Seconds, no game.
   python mod_workspace/tools/imgui_checks/run_database_view.py --install <folder with game/ and user_data/> --out <folder> topic:start item:3:0
   ... --high 1080 list:item:3:0 chapter:1@2   # next to the list; two pages further on
   ... --imgui <sdk>/thirdparty/imgui
+  ... --audit   # every page without a picture, full numbers, an explanation or a source
 
 The pictures show the game's own tables: never commit them.
 """
@@ -27,6 +28,7 @@ def main() -> int:
     ap.add_argument("--out", type=Path, required=True)
     ap.add_argument("--imgui", type=Path)
     ap.add_argument("--high", type=int, default=720, help="height of the pictures (1080: as on a big screen)")
+    ap.add_argument("--audit", action="store_true", help="only list what pages lack (its output names the game's items: never commit it)")
     ap.add_argument("pages", nargs="*")
     args = ap.parse_args()
     imgui = args.imgui or find_imgui()
@@ -47,7 +49,7 @@ def main() -> int:
             print((build.stdout + build.stderr)[-4000:])
             return 1
         env = dict(os.environ, DB_VIEW_HIGH=str(args.high))
-        return subprocess.run([str(exe), str(args.install), str(args.out), *args.pages], env=env).returncode
+        return subprocess.run([str(exe), str(args.install), str(args.out), *(["--audit"] if args.audit else args.pages)], env=env).returncode
 
 
 if __name__ == "__main__":

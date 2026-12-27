@@ -7,6 +7,7 @@
 //   .kbf        font: line height, then the grid of its picture (cell width at byte 13, row height at 15), number of letters
 //               at 20, letters from 32: {u32 code, u16 0, u8 w, u8 h, s8 x, s8 y, u8 step, ..}, 16 bytes each, in the
 //               order of the cells. A letter lies in the upper left corner of its cell.
+//   .opd        how pictures are put together from sheets: tables at 0x34 (sheets) and 0x3C (pictures), see ReadFigure.
 //   .csr/.col   a sheet of 128x128 pixels with 16 colours (last 8 KB) and its rows of colours (after 32 bytes: B G R -, 0..63).
 #pragma once
 
@@ -229,6 +230,45 @@ inline Picture ReadSprite(const Bytes& csr, const Bytes& col, int row, int x, in
     }
   }
   return p;
+}
+
+// One picture of an .opd, put together from its sheets. `sheet(name)` reads one of them. Empty when something is missing.
+template <typename SheetFn>
+Picture ReadFigure(const Bytes& opd, int picture, const Bytes& col, SheetFn&& sheet) {
+  using detail::Be32;
+  constexpr size_t kTable = 16, kSheet = 38, kPicture = 45, kHit = 8, kPart = 22;
+  const auto u8 = [&](size_t at) -> int { return at < opd.size() ? opd[at] : 0; };
+  const auto u16 = [&](size_t at) -> int { return u8(at) << 8 | u8(at + 1); };
+  const size_t sheets = Be32(opd, 0x34), pictures = Be32(opd, 0x3C);
+  if (sheets == 0 || pictures == 0 || pictures >= opd.size() || picture < 0 || picture >= u16(pictures)) return {};
+  size_t parts = 0, count = 0;
+  for (size_t p = pictures + kTable, i = 0; i <= static_cast<size_t>(picture); ++i, p = parts + kPart * count) {
+    parts = p + kPicture + kHit * static_cast<size_t>(u8(p + 40));
+    count = static_cast<size_t>(u8(p + 42));
+    if (parts + kPart * count > opd.size()) return {};
+  }
+  int x0 = 32767, y0 = 32767, x1 = -32768, y1 = -32768;
+  const auto part = [&](size_t i, int field) { return static_cast<int>(static_cast<int16_t>(u16(parts + kPart * i + 2u * static_cast<size_t>(field)))); };
+  for (size_t i = 0; i < count; ++i) {
+    x0 = std::min(x0, part(i, 0)), y0 = std::min(y0, part(i, 1));
+    x1 = std::max(x1, part(i, 0) + part(i, 5)), y1 = std::max(y1, part(i, 1) + part(i, 6));
+  }
+  if (count == 0 || x1 - x0 < 1 || y1 - y0 < 1 || x1 - x0 > 1024 || y1 - y0 > 1024) return {};
+  Picture out{x1 - x0, y1 - y0, std::vector<uint8_t>(static_cast<size_t>((x1 - x0) * (y1 - y0)) * 4u)};
+  for (size_t i = count; i-- > 0;) {  // the first part lies on top
+    const size_t name = sheets + kTable + kSheet * static_cast<size_t>(part(i, 2)), length = static_cast<size_t>(u8(name));
+    if (part(i, 2) < 0 || part(i, 2) >= u16(sheets) || length >= kSheet || name + 1 + length > opd.size()) return {};
+    const int w = part(i, 5), h = part(i, 6), row = u8(parts + kPart * i + 14), flips = u8(parts + kPart * i + 15);
+    const Picture from = ReadSprite(sheet(std::string(reinterpret_cast<const char*>(&opd[name + 1]), length)), col, row, part(i, 3), part(i, 4), w, h);
+    if (from.w == 0) return {};
+    for (int y = 0; y < h; ++y) {
+      for (int x = 0; x < w; ++x) {
+        const uint8_t* px = &from.rgba[static_cast<size_t>((flips & 1 ? h - 1 - y : y) * w + (flips & 2 ? w - 1 - x : x)) * 4u];
+        if (px[3] != 0) std::copy_n(px, 4, &out.rgba[static_cast<size_t>((part(i, 1) - y0 + y) * out.w + part(i, 0) - x0 + x) * 4u]);
+      }
+    }
+  }
+  return out;
 }
 
 }  // namespace harmony::game_art

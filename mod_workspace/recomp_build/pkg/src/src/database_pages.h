@@ -229,6 +229,36 @@ class Book {
     return data_.Find(std::atoi(std::string(key.substr(5, colon - 5)).c_str()), std::atoi(std::string(key.substr(colon + 1)).c_str()));
   }
 
+  // The page whose picture stands for a page: an "item:", "enemy:" or "char:" key, or "button:" and its letter. Never empty.
+  // Many entries have no picture of their own in the game, so they get a fitting one.
+  std::string PictureOf(std::string_view key) const {
+    const std::string k(key), rest = k.substr(std::min(k.find(':') + 1, k.size()));
+    const auto or_button = [&](std::string other) { return other.rfind("button:", 0) == 0 || Find(other) ? other : std::string("button:A"); };
+    if (const Item* x = ItemOf(key)) {
+      // The game has one icon for all souls.
+      const Enemy* from = x->type == kSoul ? SoulOf(*x) : nullptr;
+      return from ? KeyOf(*from) : k;
+    }
+    if (k.rfind("enemy:", 0) == 0 || k.rfind("char:", 0) == 0) return k;
+    if (k.rfind("chapter:", 0) == 0) {
+      const size_t ch = static_cast<size_t>(std::atoi(rest.c_str()));
+      return or_button(std::string("enemy:") + (ch <= kChapters ? kChapterInfo[ch].boss : ""));
+    }
+    if (k.rfind("crush:", 0) == 0) {
+      const size_t i = static_cast<size_t>(std::atoi(rest.c_str()));
+      const uint32_t who = i >= data_.crushes.size() ? 0u : data_.crushes[i].first != 0u ? data_.crushes[i].first : data_.crushes[i].second;
+      for (int c = 1; c <= kCharacters; ++c) {
+        if ((who & Bit(c)) != 0u) return or_button("char:" + std::to_string(c));
+      }
+    }
+    if (k == "moves:sorin") return or_button("char:12");
+    if (k.rfind("section:", 0) == 0) return or_button(kSectionPictures[std::min(static_cast<size_t>(std::atoi(rest.c_str())), kSectionPictures.size() - 1)]);
+    for (const Topic& t : kTopics) {
+      if (k.rfind("topic:", 0) == 0 && rest == t.key) return or_button(t.picture);
+    }
+    return "button:A";
+  }
+
   // Chests or enemies give it, so the farm planner knows it.
   bool Drops(const Item& x) const { return chests_of_.count(x.gid()) != 0u || dropped_by_.count(x.gid()) != 0u; }
 
@@ -339,6 +369,20 @@ class Book {
     return {x->name, Known(KeyOf(*x)), x->rarity};
   }
 
+  // Whose soul it is: the enemy that drops it, else the one with its name, else the boss whose chest has it.
+  const Enemy* SoulOf(const Item& x) const {
+    if (const auto it = dropped_by_.find(x.gid()); it != dropped_by_.end() && Find(KeyOf(*it->second[0].enemy))) return it->second[0].enemy;
+    for (const Enemy& e : data_.enemies) {
+      if (e.name == x.name && Find(KeyOf(e))) return &e;
+    }
+    if (const auto it = chests_of_.find(x.gid()); it != chests_of_.end()) {
+      for (const ChestDrop* c : it->second) {
+        if (c->kind == 0) return data_.FindEnemy(kChapterInfo[static_cast<size_t>(c->chapter)].boss);
+      }
+    }
+    return nullptr;
+  }
+
   static int BossChapter(const Enemy& e) {
     if (e.boss_of != 0) return e.boss_of;
     return e.code == "x1dr01" || e.code == "DRA3" ? 6 : 0;  // Dracula's other forms
@@ -352,6 +396,7 @@ class Book {
     Fact(p, "Kind", KindOf(x));
     if (x.rarity > 0) Fact(p, "Rarity", std::to_string(x.rarity) + (x.rarity == 1 ? " star" : " stars"));
     Fact(p, "Who can use it", Who(x.mask, has_sorin_));
+    if (x.type == kWeapon || x.type == kArmour || x.type == kConsumable) Fact(p, "Price", x.price > 0 ? std::to_string(x.price) + " gold" : "None: it can't be sold");
     if (x.type == kWeapon) Weapon(x, p);
     else if (x.type == kArmour) Armour(x, p);
     else if (x.type == kConsumable) Food(x, p);
@@ -369,11 +414,34 @@ class Book {
     Fact(p, "Bonuses", Stats(x.stats, x.hp, x.mp), "topic:stats");
     if (const GroupText* g = WeaponGroup(x.group)) Bullet(p, g->how);
     if (grows) Bullet(p, "The first number is without skills, the second with all skills that count at level 9.");
-    if (x.special) Bullet(p, "Has a special attack: roll down, down-forward, forward, then attack.");
     Bullets(p, kSpecialWeapons, BaseOf(x));
     if ((x.mask & Bit(kSorin)) != 0u && (x.mask & (Bit(1) | Bit(2))) != 0u && x.group != 0) {
-      Bullet(p, "Sorin holds it like his own swords: its attack counts, its look and special don't.");
+      Bullet(p, "Sorin holds it like his own swords: its attack counts, its look doesn't.");
     }
+    CommandSpecial(x, p);
+  }
+
+  void CommandSpecial(const Item& x, Page& p) const {
+    if (x.special < 0) return;
+    const uint32_t who = SpecialUsers(x.special) & x.mask;
+    if (who == 0u) return;
+    Head(p, "Special attack");
+    Fact(p, "How to do it", "Roll down, down-forward, forward, then attack", "topic:controls");
+    Fact(p, "Who can do it", Who(who, has_sorin_));
+    if (static_cast<size_t>(x.special) >= data_.specials.size()) {
+      Unsure(p, "The game's table of specials has no numbers for this one, so its power, MP and hits are unknown.");
+      return;
+    }
+    const Special& s = data_.specials[static_cast<size_t>(x.special)];
+    // The mod's own number of hits (weapon_special.cpp).
+    const bool yamato = x.id == static_cast<int>(kYamatoWeaponId);
+    const int hits = yamato ? 6 : s.hits, ticks = yamato ? 6 : s.ticks;
+    Fact(p, "Power", std::to_string(s.power) + "% of the weapon's attack" + (hits > 1 ? ", each hit" : ""), "topic:damage");
+    Fact(p, "Hits", hits > 1 ? "Up to " + std::to_string(hits) + (ticks > 1 ? ", " + Num(ticks / 60.0, 2) + " seconds apart" : ", at once") : "1");
+    Fact(p, "MP", std::to_string(s.cost), "topic:mp");
+    Fact(p, "Damage kind", Kinds(s.elements), "topic:elements");
+    Fact(p, "Can cause", Kinds(s.elements, kElements, kResists), "topic:status");
+    if (x.special == kTwinSpecial) Bullet(p, "Only with the same weapon in both hands.");
   }
 
   void Armour(const Item& x, Page& p) const {
@@ -428,9 +496,7 @@ class Book {
       if (x.id >= 0 && static_cast<size_t>(x.id) < kMartialInputs.size()) Fact(p, "How to do it", kMartialInputs[static_cast<size_t>(x.id)], "topic:martial");
       if (x.power > 0) Fact(p, "Power", std::to_string(x.power) + "% of your weapon's attack", "topic:damage");
     } else if (passive) {
-      if (x.copies > 1 && x.power_top > 0) {
-        Fact(p, "Strength", std::to_string(x.power) + " with one copy, " + std::to_string(x.power_top) + " with " + std::to_string(x.copies));
-      }
+      PassiveSoul(x, p);
     } else if (x.power > 0) {
       Block t = Table({"Level", "1", "5", "9"});
       std::vector<Cell> row = {{"Power", "", 0}};
@@ -463,6 +529,11 @@ class Book {
     } else {
       Bullet(p, "Has no attack, so it does not level up by use.");
     }
+    for (const LevelStep& s : kLevelSteps) {
+      if (s.type != x.type || s.id != x.id) continue;
+      if (s.text[0] == '?') Unsure(p, s.text + 2);
+      else Bullet(p, s.text);
+    }
     if (x.power > 0 && !passive && x.type != kMartialArt) Bullet(p, "Power is the base; your INT raises it.");
     std::string growers;
     for (int c = 1; c <= kCharacters; ++c) {
@@ -473,6 +544,32 @@ class Book {
     }
     Fact(p, "Also raises weapon attack of", growers, "topic:growth");
     Link(p, x.type == kMartialArt ? "topic:martial" : "topic:skill_levels");
+  }
+
+  // What the number of a soul without an attack means; which stat or status it is, only its text says.
+  static void PassiveSoul(const Item& x, Page& p) {
+    if (x.power_top <= 0) return;
+    const std::string low = Low(x.desc);
+    const auto range = [&](const char* before, const std::string& after) {
+      const auto at = [&](int v) { return before + std::to_string(v) + after; };
+      return x.copies > 1 && x.power_top != x.power ? at(x.power) + " with one copy, " + at(x.power_top) + " with " + std::to_string(x.copies) : at(x.power);
+    };
+    std::string what;
+    if (x.soul_kind == 3) {
+      for (const char* stat : kStatNames) {
+        if (low.find(Low(stat)) != std::string::npos) what = std::string(" ") + stat;
+      }
+      Fact(p, "Gives", range("+", what), "topic:stats");
+    } else if (x.soul_kind == 6) {
+      for (size_t i = kElements; i < kResists; ++i) {
+        if (low.find(Low(kResistNames[i])) != std::string::npos) what = std::string(" resistance to ") + Low(kResistNames[i]);
+      }
+      Fact(p, "Gives", range("", "%" + what), "topic:status");
+    } else {
+      const char* label = x.soul_kind == 7 ? "HP for each hit" : x.soul_kind == 8 ? "Gold for a hit you take" : low.find("mp") != std::string::npos ? "MP recovery" : "HP recovery";
+      Fact(p, label, "Step " + range("", ""));
+      Unsure(p, "The game's files only have this step. How much one step is worth has not been measured.");
+    }
   }
 
   // The item without its " +1" / " +2".
@@ -542,8 +639,21 @@ class Book {
       const auto& start = data_.characters[static_cast<size_t>(c)].starts;
       if (std::find(start.begin(), start.end(), x.gid()) != start.end()) Bullet(p, std::string(kCharacterNames[static_cast<size_t>(c)]) + " starts with it.");
     }
-    if (x.type == kSpell) Bullet(p, "Charlotte: catch the magic of an enemy with her book (RB).");
-    if (x.type == kGlyph) Bullet(p, "Shanoa: hold up near the sign an enemy makes as it casts.");
+    const bool first = std::any_of(std::begin(kFirstSkills), std::end(kFirstSkills), [&](const FirstSkill& s) { return s.type == x.type && s.id == x.id; });
+    if (first) Bullet(p, Who(x.mask, has_sorin_) + " has it from the start.");
+    for (const Teacher& t : kTeachers) {
+      if (t.type != x.type || t.id != x.id) continue;
+      Block learn = Table({"Learn it from", "Where"});
+      for (const char* code : t.enemies) {
+        const Enemy* e = code ? data_.FindEnemy(code) : nullptr;
+        const Entry* page = e ? Find(KeyOf(*e)) : nullptr;
+        if (page) learn.rows.push_back({{page->name, page->key, 0}, {Places(*e), "", 0}});
+      }
+      if (learn.rows.empty()) continue;
+      p.push_back(std::move(learn));
+      Bullet(p, x.type == kSpell ? "Charlotte: hold her book (RB) into the magic it casts." : "Shanoa: hold up near the sign it makes as it casts.");
+      Text(p, "Who teaches what is from players' guides; the game's files don't say it.");
+    }
     if (x.type == kConsumable && x.id == 22) Bullet(p, "Every blue chest when you play with others.");
     for (const auto& r : rush_loot::kExclusives) {
       if (r.item_type == x.type && r.item_id == x.id) {
@@ -563,7 +673,7 @@ class Book {
     ChestTable(x, view, p);
     if (p.size() == before) {
       if (x.type >= kSubweapon && x.type <= kMartialArt && !data_.chests.empty()) {
-        Unsure(p, "No chest, shop or enemy has it, so it should be there from the start.");
+        Bullet(p, Who(x.mask, has_sorin_) + (x.mask & (x.mask - 1) ? " have" : " has") + " it from the start. No chest, shop or enemy gives it.");
       } else {
         Text(p, data_.chests.empty() ? "The list of chest drops could not be read, so this page can't say which chests have it."
                                      : "No chest, shop or enemy in the game's files gives this.");
@@ -614,11 +724,17 @@ class Book {
   }
 
   // ---- Enemies
+  static bool IsCalled(const Enemy& e, size_t chapter) {
+    for (const Called& c : kCalled) {
+      if (e.code == c.enemy) return std::find(c.chapters.begin(), c.chapters.end(), static_cast<int>(chapter)) != c.chapters.end();
+    }
+    return false;
+  }
   std::string Places(const Enemy& e) const {
     std::string s;
     for (size_t ch = 1; ch <= kChapters; ++ch) {
       const auto& n = e.placed[ch];
-      if (std::any_of(n.begin(), n.end(), [](int v) { return v > 0; })) s += (s.empty() ? "Ch. " : ", ") + std::to_string(ch);
+      if (IsCalled(e, ch) || std::any_of(n.begin(), n.end(), [](int v) { return v > 0; })) s += (s.empty() ? "Ch. " : ", ") + std::to_string(ch);
     }
     if (s.empty() && BossChapter(e) != 0) s = "Ch. " + std::to_string(BossChapter(e));
     return s.empty() ? "Called by others" : s;
@@ -628,6 +744,7 @@ class Book {
     if (!e) return;
     const int boss = BossChapter(*e);
     if (!e->desc.empty()) Text(p, e->desc);
+    Fact(p, "Points", std::to_string(e->score) + " for beating it");
     if (boss != 0) Fact(p, "Boss of", "Chapter " + std::to_string(boss), ChapterKey(boss));
     std::string weak, strong, never;
     for (size_t i = 0; i < kElements; ++i) {
@@ -647,6 +764,12 @@ class Book {
     Fact(p, "Can suffer", status.empty() ? "No status effect" : status, "topic:status");
     if (!status.empty()) Unsure(p, "Which of curse, poison and petrify is which: we took their order from the armor table and have not tested it.");
 
+    for (const Teacher& t : kTeachers) {
+      if (std::none_of(t.enemies.begin(), t.enemies.end(), [&](const char* code) { return code && e->code == code; })) continue;
+      const Item* x = data_.Find(t.type, t.id);
+      if (x) Fact(p, t.type == kSpell ? "Charlotte learns" : "Shanoa learns", x->name, Known(KeyOf(*x)));
+    }
+
     Head(p, "Strength");
     Block t = TierTable("Chapter");
     const auto line = [&](size_t ch) {
@@ -657,15 +780,17 @@ class Book {
         rows[r].push_back({(r == 0 ? "Ch. " + std::to_string(ch) + " " : std::string("   ")) + names[r], r == 0 ? ChapterKey(static_cast<int>(ch)) : "", 0});
         for (size_t tier = 0; tier < kTiers; ++tier) {
           const Stage& s = data_.stages[ch][tier];
-          const bool here = s.known && (boss != 0 || e->placed[ch][tier] > 0);
+          const bool here = s.known && (boss != 0 || e->placed[ch][tier] > 0 || IsCalled(*e, ch));
           rows[r].push_back({here ? Num(std::floor(base[r] * s.mult[r + (boss != 0 ? 3 : 0)])) : "-", "", 0});
         }
         t.rows.push_back(std::move(rows[r]));
       }
     };
+    bool called = false;
     for (size_t ch = 1; ch <= kChapters; ++ch) {
       const auto& n = e->placed[ch];
-      if (static_cast<int>(ch) == boss || std::any_of(n.begin(), n.end(), [](int v) { return v > 0; })) line(ch);
+      called = called || IsCalled(*e, ch);
+      if (static_cast<int>(ch) == boss || IsCalled(*e, ch) || std::any_of(n.begin(), n.end(), [](int v) { return v > 0; })) line(ch);
     }
     if (t.rows.empty()) {
       Text(p, "Has no fixed place in the chapters: other enemies, bosses or chests bring it in. Before the chapter's difficulty: HP " + std::to_string(e->hp) + ", attack " +
@@ -673,8 +798,11 @@ class Book {
     } else {
       p.push_back(std::move(t));
       if (boss != 0) Text(p, "These are for playing alone. Every extra player adds 40% HP.");
+      if (called) Text(p, "Other enemies, chests or the castle itself bring it in. The chapters are from players' guides; their own lists don't have it.");
       if (e->def >= 250) Bullet(p, "Its body lets almost nothing through. Hit the weak spots: they have values of their own.");
     }
+    if (e->mnd > 0) Bullet(p, "MND " + std::to_string(e->mnd) + ": fire, ice, lightning, holy and dark hits do " + Percent(std::min(e->mnd, 256) / 2.56) + " less.");
+    else Bullet(p, "MND 0: nothing extra against fire, ice, lightning, holy and dark hits.");
 
     // A boss drops what the chest gives that appears when it is beaten.
     Head(p, boss != 0 ? "Drops" : "What it drops");
@@ -833,8 +961,8 @@ class Book {
       Link(p, "topic:growth");
     }
     Head(p, "Dual crushes");
-    for (size_t i = 0; i < data_.crushes.size(); ++i) {
-      if (((data_.crushes[i].first | data_.crushes[i].second) & Bit(id)) != 0u) Link(p, "crush:" + std::to_string(i));
+    for (size_t i = 0; i < data_.crushes.size() && id != kSorin; ++i) {
+      if (data_.crushes[i].first == 0u || ((data_.crushes[i].first | data_.crushes[i].second) & Bit(id)) != 0u) Link(p, "crush:" + std::to_string(i));
     }
     if (id == kSorin) Text(p, "Sorin has one of his own with every partner.");
     Link(p, "topic:dual_crush");
@@ -853,13 +981,16 @@ class Book {
     if (i >= data_.crushes.size()) return;
     const Crush& c = data_.crushes[i];
     Text(p, c.desc);
-    if (c.first != 0u && c.second != 0u) {
+    if (c.first != 0u) {
       Fact(p, "One of these", Who(c.first, false));
       Fact(p, "with one of these", Who(c.second, false));
+    } else {
+      Fact(p, "Who can do it", "Every pair that has no attack of its own in this list");
+      Text(p, "Pairs with Simon or Fuma do this one, too. Every pair with Sorin does his own attack instead.");
     }
     Fact(p, "MP", std::to_string(c.cost) + " from each of you", "topic:mp");
     Fact(p, "Power of each hit", std::to_string(c.power));
-    Fact(p, "Damage kind", Kinds(c.elements), "topic:elements");
+    Fact(p, "Damage kind", c.elements != 0u ? Kinds(c.elements) : "None: no weakness or resistance counts", "topic:elements");
     Link(p, "topic:dual_crush");
   }
 

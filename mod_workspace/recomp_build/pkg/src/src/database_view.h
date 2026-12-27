@@ -25,6 +25,9 @@ struct Live {
   std::function<void()> typing;  // called while the search box is written in
 };
 
+// The game's picture file for an "enemy:" or "char:" page; empty for others.
+std::string PictureFile(const Book& book, const std::string& key);
+
 class Viewer {
  public:
   // Fills the window it is called in, which has to cover the screen. True: the player wants to leave.
@@ -63,7 +66,6 @@ class Viewer {
   void Prompt(book::Canvas& c, float& x, float y, char button, const char* text);
   bool Clicked(const book::Canvas& c, const book::Box& at, const Input& in) const;
   void Step(int by);
-  bool Portrait(const Book& book, const Entry& entry, book::Canvas& c, float left, float top, float size);
   void Go(const std::string& key);
 
   int section_ = 0;     // 0 = the contents, -1 = all

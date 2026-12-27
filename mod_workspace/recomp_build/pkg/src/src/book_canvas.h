@@ -32,6 +32,7 @@ class Art {
   std::function<game_art::Bytes(const std::string& path)> read;  // "menu/book00.dds": below the game's or a DLC's data folder
   std::function<ImTextureID(const game_art::Picture&, bool sharp)> make;
 
+  // Or one picture of an animation file: "boss/X/P_X.OPD#5|boss/X/C_X.COL" (its sheets lie beside it).
   const Texture& Get(const std::string& path, bool sharp = false);
   // For lists: null while the picture has to wait for one of the next frames, so that many new ones at once don't hold up the game.
   const Texture* Soon(const std::string& path, bool sharp = false);

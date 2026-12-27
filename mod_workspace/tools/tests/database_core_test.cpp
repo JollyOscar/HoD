@@ -95,10 +95,14 @@ Data Sample() {
   Bytes w = MakeTable("WEPN", 2, 0, 150);
   size_t r = 20;
   P16(w, r + 6, 4), P16(w, r + 10, 0x201), P16(w, r + 14, 3), P16(w, r + 28, 40), P16(w, r + 30, 40), P32(w, r + 48, 900);
-  P32(w, r + 52, 3), P32(w, r + 56, 0), P32(w, r + 60, 0), P16(w, r + 144, 5), P16(w, r + 146, 2);
+  P16(w, r + 42, 2), P32(w, r + 52, 3), P32(w, r + 56, 0), P32(w, r + 60, 0), P16(w, r + 144, 5), P16(w, r + 146, 2);
   r += 150;
   P16(w, r + 6, 17), P16(w, r + 28, 3), P16(w, r + 30, 60), P32(w, r + 52, 0x1C), P32(w, r + 56, 1), P32(w, r + 60, 1), P16(w, r + 144, 1);
   game.files.emplace_back("weaponset.dat", w);
+
+  Bytes k = MakeTable("WSKL", 2, 0, 54);
+  P16(k, 20 + 54 + 12, 8), P16(k, 20 + 54 + 28, 70), P16(k, 20 + 54 + 34, 12), P16(k, 20 + 54 + 36, 4), P16(k, 20 + 54 + 38, 30);
+  game.files.emplace_back("weaponskillset.dat", k);
 
   Bytes g = MakeTable("GURD", 2, 0, 78);
   r = 20;
@@ -117,7 +121,7 @@ Data Sample() {
   Bytes e(12 + 96);
   PText(e, 0, "ENEM");
   r = 12;
-  P16(e, r + 6, 10), P16(e, r + 14, 6), P16(e, r + 28, 3), P16(e, r + 30, 0), P16(e, r + 70, 20), P16(e, r + 48, -50), P16(e, r + 54, 100);
+  P16(e, r + 6, 10), P16(e, r + 14, 6), P16(e, r + 28, 3), P16(e, r + 30, 0), P16(e, r + 70, 20), P16(e, r + 22, 64), P16(e, r + 26, 700), P16(e, r + 48, -50), P16(e, r + 54, 100);
   PText(e, r + 80, "tbat");
   game.files.emplace_back("EnemyParam.dat", e);
 
@@ -220,6 +224,37 @@ void Pages() {
   }
 }
 
+// Every page has a picture that exists, and weapons say what their command special does.
+void Whole() {
+  Data d = Sample();
+  Item soul;
+  soul.type = kSoul, soul.id = 10, soul.name = "Test Bat", soul.desc = "Increase MND.", soul.mask = Bit(1), soul.soul_kind = 3;
+  soul.power = 1, soul.power_top = 9, soul.copies = 9;
+  Item spell;
+  spell.type = kSpell, spell.id = 8, spell.name = "Test Fire", spell.mask = Bit(7), spell.power = 3, spell.power_top = 9;
+  for (const Item& x : {soul, spell}) d.item_at[{x.type, x.id}] = d.items.size(), d.items.push_back(x);
+  Enemy teacher;
+  teacher.code = "honeb", teacher.name = "Test Pillar", teacher.score = 1;
+  d.enemies.push_back(teacher);
+  Crush pair{"Test Crush", "Boom.", 1u, 50, 60, Bit(3), Bit(5)}, rest{"Test Blast", "Boom.", 0u, 50, 60, 0u, 0x1FFu};
+  d.crushes = {pair, rest};
+  const Book book(std::move(d));
+  for (const Entry& e : book.entries()) {
+    const std::string key = book.PictureOf(e.key);
+    CHECK(key.rfind("button:", 0) == 0 ? key.size() == 8u : book.Find(key) != nullptr);
+  }
+  CHECK(book.PictureOf("item:6:10") == "enemy:tbat" && book.PictureOf("item:3:0") == "item:3:0" && book.PictureOf("crush:0") == "char:3");
+  CHECK(book.PictureOf("nonsense") == "button:A");
+  const Page sword = book.Make("item:3:0", {});
+  CHECK(Shows(sword, "Special attack") && Shows(sword, "70% of the weapon's attack") && Shows(sword, "Up to 4, 0.5 seconds apart") && Shows(sword, "12"));
+  CHECK(!Shows(book.Make("item:3:1", {}), "Special attack"));
+  CHECK(SpecialUsers(-1) == 0u && SpecialUsers(18) == (Bit(1) | Bit(2) | Bit(kSorin)) && SpecialUsers(3) == (Bit(1) | Bit(kSorin)) && SpecialUsers(25) == Bit(10));
+  CHECK(Shows(book.Make("item:6:10", {}), "+1 MND with one copy, +9 MND with 9"));
+  CHECK(Shows(book.Make("item:8:8", {}), "Test Pillar") && Shows(book.Make("item:8:8", {}), "Charlotte has it from the start"));
+  CHECK(Shows(book.Make("enemy:honeb", {}), "Test Fire") && Shows(book.Make("enemy:tbat", {}), "700") && Shows(book.Make("enemy:tbat", {}), "MND 64") && Shows(book.Make("enemy:tbat", {}), "25% less"));
+  CHECK(Shows(book.Make("crush:0", {}), "Richter") && Shows(book.Make("crush:1", {}), "Every pair that has no attack"));
+}
+
 void Searching() {
   const Book book(Sample());
   CHECK(!book.Search("test sword", -1, "", 0).empty() && book.Search("TEST SWORD", -1, "", 0)[0]->key == "item:3:0");
@@ -273,6 +308,7 @@ int main() {
   Reading();
   Rules();
   Pages();
+  Whole();
   Searching();
   Holes();
   Words();

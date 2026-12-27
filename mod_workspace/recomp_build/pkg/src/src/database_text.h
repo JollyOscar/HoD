@@ -28,6 +28,9 @@ constexpr std::array<const char*, static_cast<size_t>(Section::kCount)> kSection
     "Every castle: its boss, its enemies, its chests and what is in them.",
     "The four difficulties, Boss Rush, Endless, the host's options and everything else that this mod adds."};
 
+constexpr std::array<const char*, static_cast<size_t>(Section::kCount)> kSectionPictures = {
+    "button:A", "item:4:108", "char:1", "item:3:6", "item:8:8", "item:13:23", "enemy:dula00", "enemy:x1dr00", "item:3:240"};
+
 // How each martial art is done, by its id: the game's own motion lists, and what its code asks for where it has none.
 constexpr std::array<const char*, 11> kMartialInputs = {
     "Down, up, then attack",                                // Uppercut
@@ -45,6 +48,7 @@ constexpr std::array<const char*, 11> kMartialInputs = {
 
 struct Topic {
   const char* key;
+  const char* picture;  // the page whose picture stands for it, or a button
   Section section;
   const char* title;
   const char* keywords;  // more words the search finds it by
@@ -53,7 +57,7 @@ struct Topic {
 
 inline constexpr Topic kTopics[] = {
     // ---- How it works
-    {"controls", Section::kRules, "Buttons and moves", "controls keyboard keys gamepad how to jump open chest camera zoom map",
+    {"controls", "button:A", Section::kRules, "Buttons and moves", "controls keyboard keys gamepad how to jump open chest camera zoom map",
      "These are the game's standard buttons. You can change them under Help & Options > Button Config.\n"
      "- A: jump, and again in the air for a double jump. X: attack with your first hand. Y: attack with your second hand.\n"
      "- B: use a skill. There are four places for one: B alone, up + B, forward + B and down + B (the game calls these Hunter Skills).\n"
@@ -69,12 +73,12 @@ inline constexpr Topic kTopics[] = {
      "# Changing gear during a chapter\n"
      "You can only do that at the open books in the castle. With the mod, X at a book opens your saved loadouts.\n"
      "> topic:martial\n> topic:tech\n> topic:keys"},
-    {"martial", Section::kRules, "Martial arts: how to do them", "input command combo stick direction quarter circle scroll jonathan julius richter maria",
+    {"martial", "item:12:0", Section::kRules, "Martial arts: how to do them", "input command combo stick direction quarter circle scroll jonathan julius richter maria",
      "Jonathan, Julius, Richter and Maria learn extra moves from scrolls.\n"
      "- Press the directions quickly one after the other, then attack (X).\n"
      "- Forward is the way you look, back the other way. So turned to the left, forward is left.\n"
      "- Diagonals count: \"down, down-forward, forward\" is one roll of the stick."},
-    {"words", Section::kRules, "Words and short forms", "glossary meaning str int con mnd lck hp mp atk def",
+    {"words", "char:7", Section::kRules, "Words and short forms", "glossary meaning str int con mnd lck hp mp atk def",
      "- HP: your health. At 0 you die.\n"
      "- MP: what skills cost. It comes back by itself.\n"
      "- ATK, DEF: attack and defense.\n"
@@ -88,7 +92,7 @@ inline constexpr Topic kTopics[] = {
      "- Host: the player who opened the room. Their mod options count for everybody in it.\n"
      "> topic:stats\n> topic:growth"},
 
-    {"damage", Section::kRules, "How damage is worked out", "formula attack defense hit calculate",
+    {"damage", "item:3:6", Section::kRules, "How damage is worked out", "formula attack defense hit calculate",
      "Your weapon's attack grows with STR, a skill's power with INT. The enemy's DEF lowers it, and then its weaknesses change the rest.\n"
      "# Exactly\n"
      "- Weapon: ATK = weapon + STR x (weapon / 64 + 0.25). The stronger the weapon, the more a point of STR is worth.\n"
@@ -102,7 +106,7 @@ inline constexpr Topic kTopics[] = {
      "- On Hard+ and Legend enemies have more DEF, so weak fast weapons fall behind.\n"
      "- Hitting a weakness is worth more than a few points of STR.\n"
      "> topic:elements\n> topic:defense\n> topic:growth"},
-    {"defense", Section::kRules, "How to take less damage", "def con mnd armor defense survive resist",
+    {"defense", "item:4:167", Section::kRules, "How to take less damage", "def con mnd armor defense survive resist",
      "The same rule works for you: your DEF is all your gear's DEF plus half your CON.\n"
      "- DEF helps against everything.\n"
      "- MND only helps against fire, ice, lightning, holy and dark hits, on top of DEF.\n"
@@ -110,7 +114,7 @@ inline constexpr Topic kTopics[] = {
      "- A few pieces do more than their numbers say, for example the Fury Plate and the Impervious pieces.\n"
      "- Blue enemy cards lower damage from regular enemies by 10% once you own 40.\n"
      "> topic:elements\n> topic:passives\n> topic:cards"},
-    {"stats", Section::kRules, "What each stat does", "str int con mnd lck strength intelligence constitution mind luck",
+    {"stats", "item:4:108", Section::kRules, "What each stat does", "str int con mnd lck strength intelligence constitution mind luck",
      "- STR raises weapon damage. Each point adds 0.25 plus 1/64 of the weapon's attack.\n"
      "- INT raises skill damage in the same way: subweapons, souls, spells, glyphs and so on.\n"
      "- CON adds half a point of DEF.\n"
@@ -119,13 +123,13 @@ inline constexpr Topic kTopics[] = {
      "- HP and MP: everybody starts with 300 HP and 100 MP. Only gear and enemy cards change that.\n"
      "? Whether LCK also changes critical hits. The mod's own menu says so, but we have not found it in the game's code.\n"
      "> topic:damage\n> topic:luck"},
-    {"elements", Section::kRules, "Weaknesses and resistances", "element slash strike pierce fire ice lightning holy dark weak",
+    {"elements", "item:4:85", Section::kRules, "Weaknesses and resistances", "element slash strike pierce fire ice lightning holy dark weak",
      "Every attack has one or more kinds: slash, strike, pierce, fire, ice, lightning, holy or dark. Each enemy takes more or less from each.\n"
      "- An enemy's page here shows what it is weak to and what it resists.\n"
      "- If an attack has two kinds, the average of both counts.\n"
      "- That is why it pays to own weapons of different kinds, and not only the one with the highest number.\n"
      "> topic:damage\n> topic:status"},
-    {"status", Section::kRules, "Poison, curse and stone", "ailment status effect petrify cure remedy",
+    {"status", "item:13:5", Section::kRules, "Poison, curse and stone", "ailment status effect petrify cure remedy",
      "- Poison: 3 HP per second for 30 seconds. Cure: Anti-Venom or Remedy.\n"
      "- Curse: your MP drains to 0 for 10 seconds, so no skills. Cure: Uncurse Potion or Remedy.\n"
      "- Stone: you can't move. Press buttons and shake the stick to break free sooner.\n"
@@ -133,7 +137,7 @@ inline constexpr Topic kTopics[] = {
      "to enemies: their pages show how likely it is.\n"
      "The Fool's Tablet and the Skull Ring keep you poisoned or cursed as long as you wear them.\n"
      "> topic:elements\n> topic:passives"},
-    {"mp", Section::kRules, "MP and how it comes back", "mana magic regeneration recover mp",
+    {"mp", "item:13:37", Section::kRules, "MP and how it comes back", "mana magic regeneration recover mp",
      "Skills cost MP. It comes back by itself, faster with some gear.\n"
      "- \"MP recovery +N\" on an item adds N / 5 MP per second. Several items add up.\n"
      "- Astral Ring: skills cost HP instead of MP.\n"
@@ -143,7 +147,7 @@ inline constexpr Topic kTopics[] = {
      "- Green enemy cards raise recovery by 1.25% each.\n"
      "- The host can switch on Bonus MP Recovery or Infinite Mana.\n"
      "> topic:passives\n> topic:options"},
-    {"growth", Section::kRules, "Why your weapon gets stronger", "mastery weapon attack growth subweapon whip book",
+    {"growth", "char:4", Section::kRules, "Why your weapon gets stronger", "mastery weapon attack growth subweapon whip book",
      "There is no experience level in this game: gear and skills make you stronger, and for most characters the skills count most. A weapon's page shows two numbers, for example ATK 3 to 60. The first is with no skills, the "
      "second when all skills that count for your character are at level 9. Every skill level moves you a small step from the first to the second.\n"
      "- Whip users (Jonathan, Julius, Richter, Simon): use every subweapon, not only your favourite.\n"
@@ -153,7 +157,7 @@ inline constexpr Topic kTopics[] = {
      "- Weapons with one number, such as most swords, don't grow. They are strong from the start.\n"
      "The mod also counts a few skills the original game forgot, so some weapons go past their old maximum.\n"
      "> topic:skill_levels"},
-    {"skill_levels", Section::kRules, "How skills level up", "mastery level 9 15 copies experience use skill xp",
+    {"skill_levels", "item:4:102", Section::kRules, "How skills level up", "mastery level 9 15 copies experience use skill xp",
      "Two systems, depending on the kind of skill:\n"
      "- By use: subweapons, glyphs, Yoko's spells, Maria's beasts and Sorin's moves. Hitting enemies with the skill gives it experience.\n"
      "- By copies: souls, dark magic and Charlotte's spells. Every copy you own is one level.\n"
@@ -166,7 +170,7 @@ inline constexpr Topic kTopics[] = {
      "- A Master Ring adds the normal amount once more. Two of them: three times.\n"
      "- 20 blue enemy cards: +25%.\n"
      "> topic:growth\n> topic:options"},
-    {"enemy_drops", Section::kRules, "How enemy drops work", "drop chance rate soul item monster percent",
+    {"enemy_drops", "enemy:ya_skl", Section::kRules, "How enemy drops work", "drop chance rate soul item monster percent",
      "Each enemy has up to three things to give: a normal item, a rare item and a soul (souls only for Soma).\n"
      "- The game checks the rare item first, then the normal one. You get at most one of the two, and the soul is rolled apart.\n"
      "- Items your character can't use never drop for you. So an enemy that seems to give nothing may give something to somebody else.\n"
@@ -179,7 +183,7 @@ inline constexpr Topic kTopics[] = {
      "Because of how the game rolls its dice, a listed 1% is really about 1.8%, 2% about 2.7% and 5% about 5.7%. We worked this out from the "
      "game's code; nobody has counted thousands of kills. Pages here show the listed chance.\n"
      "> topic:luck\n> topic:pity"},
-    {"chests", Section::kRules, "Treasure chests by color", "chest purple green blue brown red gold boss loot mimic",
+    {"chests", "enemy:mimi00", Section::kRules, "Treasure chests by color", "chest purple green blue brown red gold boss loot mimic",
      "- Boss chest: appears when the boss dies. The best list of the chapter.\n"
      "- Purple: rare gear.\n"
      "- Green: gear.\n"
@@ -197,7 +201,7 @@ inline constexpr Topic kTopics[] = {
      "# With friends\n"
      "If several of you press open at nearly the same moment, the mod gives everybody one item per player who made it. The window is a host option.\n"
      "> topic:pity\n> topic:coop\n> topic:options"},
-    {"luck", Section::kRules, "Is luck worth it?", "lck thief ring ebisu soul eater drop rate farming",
+    {"luck", "item:4:98", Section::kRules, "Is luck worth it?", "lck thief ring ebisu soul eater drop rate farming",
      "For enemy drops and souls: yes. Many of them are 2% to 5%, and 20 LCK adds 2%. For chests: hardly.\n"
      "- Thief Ring, Ebisu Raiment: better item drops from enemies. They work together, also two of the same.\n"
      "- Soul Eater: the same for souls.\n"
@@ -205,7 +209,7 @@ inline constexpr Topic kTopics[] = {
      "- Gold enemy cards give +1 LCK each, for good.\n"
      "Example: a 2% drop with 20 LCK is 4%. With one Thief Ring it is (4 + 0.5) x 1.5 = 6.75%. With two it is (6.75 + 0.5) x 1.5 = 10.9%.\n"
      "> topic:enemy_drops\n> topic:chests\n> topic:cards"},
-    {"food", Section::kRules, "How food and buffs work", "buff eat potion meal duration stack timer",
+    {"food", "item:13:23", Section::kRules, "How food and buffs work", "buff eat potion meal duration stack timer",
      "Food heals at once, and many meals also raise your stats for a few minutes.\n"
      "- Only one buff at a time. Eating something else with a buff replaces the old one, even if the old one was better.\n"
      "- Food without a buff, such as a Potion, leaves your buff alone.\n"
@@ -215,7 +219,7 @@ inline constexpr Topic kTopics[] = {
      "- A Blessed Ankh makes healing items heal 30% more. It does not change the buff.\n"
      "Food that lies in the castle is eaten the moment you touch it.\n"
      "> topic:shop\n> topic:passives"},
-    {"death", Section::kRules, "Dying, skeletons and coming back", "die revive water of life skeleton game over",
+    {"death", "item:13:22", Section::kRules, "Dying, skeletons and coming back", "die revive water of life skeleton game over",
      "Alone, dying ends the chapter. With other players you become a skeleton. You keep everything you found, also when you lose.\n"
      "- A chapter lasts 30 minutes at most.\n"
      "- A skeleton can walk, jump and throw bones, but has no gear effects, skills or items.\n"
@@ -225,7 +229,7 @@ inline constexpr Topic kTopics[] = {
      "- With the mod you still get your share of chests while dead.\n"
      "? Each death takes time off the clock, often said to be 3 minutes. Players report it; we have not checked it.\n"
      "> topic:coop\n> topic:options"},
-    {"coop", Section::kRules, "Playing with friends", "online coop multiplayer party host players",
+    {"coop", "char:3", Section::kRules, "Playing with friends", "online coop multiplayer party host players",
      "- Up to 6 players, all in the same castle at the same time.\n"
      "- Everybody gets their own loot from every chest. Nobody can take something from you.\n"
      "- Every extra player gives the boss 40% more HP. So two players still win faster than one.\n"
@@ -234,14 +238,14 @@ inline constexpr Topic kTopics[] = {
      "- The host's difficulty and mod options count for all.\n"
      "- G marks a spot on everybody's map, and arrows show where friends are.\n"
      "> topic:dual_crush\n> topic:death\n> topic:options"},
-    {"dual_crush", Section::kRules, "Dual Crush: the team attack", "team special unity skill crush partner",
+    {"dual_crush", "char:5", Section::kRules, "Dual Crush: the team attack", "team special unity skill crush partner",
      "Two players who stand close together can join for one big attack. It costs both of them 60 MP.\n"
      "- One holds up on the D-pad and presses RT. The other then presses RT as well.\n"
      "- Which attack it is depends on the two characters. The Skills section lists them all.\n"
      "- On Hard+, Legend and in Endless the mod makes it stronger, so that it keeps up with the enemies' HP.\n"
      "- Every pair with Sorin does his own: sixteen cuts, then the screen breaks like glass. Nobody can be hurt meanwhile.\n"
      "> topic:coop\n> topic:mp"},
-    {"passives", Section::kRules, "Hidden effects of gear, all of them", "hidden passive effect ring cloak accessory unlisted secret",
+    {"passives", "item:4:105", Section::kRules, "Hidden effects of gear, all of them", "hidden passive effect ring cloak accessory unlisted secret",
      "Many armor pieces and accessories do something that the game only hints at. We read these in the game's code. Each item's page tells you "
      "the effect with its number; this page tells you how they combine.\n"
      "# Only the best one counts\n"
@@ -258,7 +262,7 @@ inline constexpr Topic kTopics[] = {
      "? How much more gold the Gold Ring gives and how many more hearts the Heart Brooch gives. We found the effects, not the exact size.\n"
      "? Whether enemies see you worse in the Cape of Invisibility. We only found that it hides your picture.\n"
      "> topic:stack\n> topic:stats"},
-    {"stack", Section::kRules, "Does it stack?", "stack two rings same effect combine double",
+    {"stack", "item:4:103", Section::kRules, "Does it stack?", "stack two rings same effect combine double",
      "Short answers:\n"
      "- STR, INT, CON, MND, LCK, HP, MP, DEF and resistances: yes, everything you wear is added.\n"
      "- Two of the same ring: yes, if you own two and its effect adds up.\n"
@@ -267,7 +271,7 @@ inline constexpr Topic kTopics[] = {
      "- Food and gear: yes.\n"
      "- Enemy cards: yes, on top of everything.\n"
      "> topic:passives\n> topic:food\n> topic:cards"},
-    {"shop", Section::kRules, "The shop and gold", "buy sell money gold hunters emporium price",
+    {"shop", "item:4:101", Section::kRules, "The shop and gold", "buy sell money gold hunters emporium price",
      "- The shop's basic goods are there from the start. More arrive once you have beaten Chapter 6.\n"
      "- An item's page here shows its price and when the shop has it. Most good gear is never sold.\n"
      "- Items with a price of 0 can't be sold.\n"
@@ -275,7 +279,7 @@ inline constexpr Topic kTopics[] = {
      "- With a Miser Ring your gold makes you stronger: +1 attack per million you own, up to +10. The +1 ring goes up to +20.\n"
      "- The host's Gold option multiplies gold. The mod's standard is 2x.\n"
      "> topic:chests\n> topic:options"},
-    {"tech", Section::kRules, "Movement tricks", "speedrun glitch corner boost triangle jump backdash cancel fps",
+    {"tech", "item:4:1", Section::kRules, "Movement tricks", "speedrun glitch corner boost triangle jump backdash cancel fps",
      "None of this is needed to win. Players found these; most are easier at 60 frames per second (F7 or F6 > Graphics).\n"
      "- Triangle jump: dive kick off walls as fast as you can. The quickest normal way to move for most characters.\n"
      "- Kick bounce: dive kick from enemy to enemy, or off a friend, to stay in the air.\n"
@@ -286,7 +290,7 @@ inline constexpr Topic kTopics[] = {
      "> topic:controls\n> topic:passives"},
 
     // ---- Modes & options
-    {"tiers", Section::kModes, "The four difficulties", "normal hard hard+ legend difficulty tier unlock multiplier",
+    {"tiers", "enemy:x1dr00", Section::kModes, "The four difficulties", "normal hard hard+ legend difficulty tier unlock multiplier",
      "- Normal and Hard are the original game, unchanged.\n"
      "- Hard+ is new: twice the HP of Hard, 1.5x its attack, 1.2x its DEF, and enemies move 15% faster.\n"
      "- Legend is new: four times the HP of Hard, 2.25x its attack, 1.44x its DEF, and 30% faster. Extra enemies in places.\n"
@@ -300,24 +304,24 @@ inline constexpr Topic kTopics[] = {
      "- Hard+: beat Chapter 6 on Hard. Legend: beat Chapter 6 or 11 on Hard+. Or switch on Free Play in F6 > Expansion.\n"
      "- Change the difficulty with LB and RB on chapter select.\n"
      "> topic:options\n> topic:cards\n> topic:chests"},
-    {"rush", Section::kModes, "Boss Rush", "boss rush yamato route exclusive",
+    {"rush", "item:3:240", Section::kModes, "Boss Rush", "boss rush yamato route exclusive",
      "One boss after the other, without the way there. You pick the first and last chapter and the difficulty in F6 > Boss Rush, or choose it "
      "under the last chapter on chapter select.\n"
      "- Every boss still leaves its chest.\n"
      "- One weapon only comes from here: the Yamato, from Ryukotsuki's chest on Legend, 0.5% per run, for Soma, Alucard and Sorin. Luck does not "
      "change that chance.\n"
      "> item:3:240\n> topic:endless\n> chapter:11"},
-    {"endless", Section::kModes, "Endless", "endless wave survive score",
+    {"endless", "enemy:death", Section::kModes, "Endless", "endless wave survive score",
      "Random bosses, each a wave, until you lose.\n"
      "- Each wave gives enemies 10% more HP and 5% more damage than the one before, and makes them 2% faster (up to 30%).\n"
      "- Chests get better as well: one difficulty higher at waves 9, 16 and 23, up to Legend.\n"
      "- Boss Rush's special weapon is not in Endless.\n"
      "> topic:rush\n> topic:tiers"},
-    {"survival", Section::kModes, "Survival", "versus pvp fight players",
+    {"survival", "char:2", Section::kModes, "Survival", "versus pvp fight players",
      "The original game's fight of players against each other: the last one standing wins. A match lasts 3 minutes. The mod's difficulties don't "
      "apply here.\n"
      "> topic:coop"},
-    {"options", Section::kModes, "Options that change the numbers", "f6 host settings mastery xp gold luck infinite mana god mode slider",
+    {"options", "item:4:129", Section::kModes, "Options that change the numbers", "f6 host settings mastery xp gold luck infinite mana god mode slider",
      "These are in F6 > Expansion. In a room the host's choice counts for everybody. What is set right now is listed at the end of this page.\n"
      "- Mastery XP: how fast skills that level by use grow. Gold: how much you find.\n"
      "- Bonus Luck: extra LCK for everybody, for enemies and chests.\n"
@@ -330,31 +334,31 @@ inline constexpr Topic kTopics[] = {
      "The chances in this database are without extra luck. The randomizer changes where things are, so while it is on, the places listed here "
      "are not right.\n"
      "> topic:pity\n> topic:randomizer\n> topic:luck"},
-    {"randomizer", Section::kModes, "Loot Randomizer", "random seed shuffle loot",
+    {"randomizer", "item:4:132", Section::kModes, "Loot Randomizer", "random seed shuffle loot",
      "Shuffles which item is found where. Everybody in the room has the same shuffle, made from a number called the seed. The same seed always "
      "gives the same shuffle.\n"
      "While it is on, the drop places in this database show the normal game, not the shuffled one.\n"
      "> topic:options\n> topic:chests"},
-    {"pity", Section::kModes, "Pity: protection from bad luck", "pity rare drop guaranteed dry streak 5 star",
+    {"pity", "item:4:120", Section::kModes, "Pity: protection from bad luck", "pity rare drop guaranteed dry streak 5 star",
      "Counts chests that could have given you a 5-star item but didn't. After enough of them the chance rises, up to a sure one.\n"
      "- Gentle (the mod's standard): starts after 25 such chests, sure at 50.\n"
      "- Strong: starts after 12, sure at 25.\n"
      "- Only items that chest really has can come, and first those you don't own yet.\n"
      "- Chests without a 5-star item for you don't count.\n"
      "> topic:chests\n> topic:options"},
-    {"cards", Section::kModes, "Enemy cards", "card compendium blue green gold collect bonus",
+    {"cards", "enemy:medusa", Section::kModes, "Enemy cards", "card compendium blue green gold collect bonus",
      "Every enemy has one card. It drops only on Hard+ (1% per kill) and Legend (3%). One copy each; you keep it for good, for all characters.\n"
      "- Gold (bosses): +1 LCK each.\n"
      "- Green (the small bosses of Chapters 10 and 11): MP comes back 1.25% faster each.\n"
      "- Blue (everybody else) count together:"},
-    {"extras", Section::kModes, "Achievements, auras and colors", "achievement aura palette color color customization",
+    {"extras", "item:4:116", Section::kModes, "Achievements, auras and colors", "achievement aura palette color color customization",
      "Only for looks and pride: none of it changes the game's numbers.\n"
      "- Achievements: main menu > Achievements, or F6 > Achievements.\n"
      "- Auras: a glow round your character. Each is unlocked by one achievement, or all of them by collecting every enemy card.\n"
      "- Color palettes: recolor your character. Friends see it too.\n"
      "Auras and colors are under Customization in the main menu.\n"
      "> topic:cards"},
-    {"keys", Section::kModes, "The mod's keys", "keyboard shortcut hotkey f1 f2 f3 f5 f6 f7 f8 f9 f10 f11 f12",
+    {"keys", "button:X", Section::kModes, "The mod's keys", "keyboard shortcut hotkey f1 f2 f3 f5 f6 f7 f8 f9 f10 f11 f12",
      "- F6: the mod's menu, with this database. It is also in the main menu, and in the menu with the compendiums (lobby and grimoires).\n"
      "- F1: loot feed, switch player. F2: FPS counter. F3: warp to the boss (host or alone).\n"
      "- F5: start the chapter again, or go back to the lobby.\n"
@@ -364,6 +368,78 @@ inline constexpr Topic kTopics[] = {
      "- Number pad: music.\n"
      "In F6 a controller works too: LB and RB change tabs, A picks, B goes back.\n"
      "> topic:controls\n> topic:options"},
+};
+
+// Which enemies teach Charlotte a spell (type 8) or show Shanoa a glyph (type 9). The game's tables don't say it. From players' guides
+// (Castlevania Wiki, CheatCodes, GameFAQs) as collected in hod-vanilla-data-reference/skill_locations.md.
+struct Teacher {
+  int type, id;
+  std::array<const char*, 4> enemies;
+};
+inline constexpr Teacher kTeachers[] = {
+    {8, 0, {"evil"}},                                      // Nightmare
+    {8, 1, {"fu_sg"}},                                     // Summon Gunman
+    {8, 2, {"majo"}},                                      // Heal
+    {8, 3, {"ya_skl"}},                                    // Summon Skeleton
+    {8, 4, {"minoHD", "boosk", "wdrag"}},                  // Raging Fire
+    {8, 5, {"grasha"}},                                    // Acidic Bubbles
+    {8, 6, {"YA_SK7"}},                                    // Piercing Beam
+    {8, 7, {"oferia"}},                                    // Ice Needle
+    {8, 8, {"honeb"}},                                     // Fireball
+    {8, 9, {"fm68"}},                                      // Splash Needle
+    {8, 10, {"syoku"}},                                    // Demonseed
+    {8, 11, {"frdm"}},                                     // Flame Shot
+    {8, 12, {"sedm"}},                                     // Ice Fang
+    {8, 13, {"thdm"}},                                     // Thunderbolt
+    {8, 14, {"harpy"}},                                    // Featherblades
+    {8, 15, {"matan0"}},                                   // Poison Spores
+    {8, 16, {"death"}},                                    // Deathscythe
+    {8, 17, {"asyu"}},                                     // Delta Spark
+    {8, 18, {"x1dr00"}},                                   // Hellfire
+    {8, 19, {"x1dr00"}},                                   // Dark Inferno
+    {8, 20, {"majo"}},                                     // Energy Flow
+    {8, 21, {"dula00", "x1dr01"}},                         // Ghost Chaser
+    {8, 22, {"imp"}},                                      // Sickle Moon
+    {8, 23, {"DLL_FCbonep", "DLL_FCwhitedra", "DLL_FCbigbat", "DLL_FCfishman"}},  // R. Fireball
+    {8, 24, {"DLL_FCskl"}},                                // R. Summon Skeleton
+    {8, 25, {"DLL_FCdeath"}},                              // R. Deathscythe
+    {9, 0, {"maze"}},                                      // Ignis
+    {9, 1, {"maze"}},                                      // Grando
+    {9, 2, {"maze"}},                                      // Fulgur
+    {9, 3, {"YA_SK7"}},                                    // Nitesco
+};
+
+// Enemies that no chapter's own list has, because something else there calls them: the chapters players' guides name (same source).
+struct Called {
+  const char* enemy;
+  std::array<int, 6> chapters;
+};
+inline constexpr Called kCalled[] = {{"zombi", {1, 9}}, {"sf_bor", {1, 2, 4}}, {"medusa", {5, 6}}, {"mimi00", {1, 2, 3, 4, 5, 6}},
+                                     {"DLL_FCzombi", {10}}, {"DLL_FCghost", {10}}, {"DLL_FCmeduhead", {10}}, {"DLL_FCfishman", {10}}};
+
+// Skills a new character has although enemies or chests give them too (same source).
+struct FirstSkill {
+  int type, id;
+};
+inline constexpr FirstSkill kFirstSkills[] = {{6, 23}, {7, 1}, {8, 8}, {9, 0}, {9, 4}};
+
+// What a skill gains at level 5 and 9 besides power (docs/research/skill_levels_5_and_9.md).
+struct LevelStep {
+  int type, id;
+  const char* text;
+};
+inline constexpr LevelStep kLevelSteps[] = {
+    {5, 0, "Throws 1 knife, 2 from level 5 and 3 from level 9."},
+    {5, 1, "Its effect changes at level 5 and again at level 9."},
+    {5, 7, "? Players report 4 of them from level 5 and 5 from level 9."},
+    {5, 8, "Throws 3 kunai, 4 from level 5 and 5 from level 9."},
+    {5, 12, "It changes at level 9."},
+    {5, 15, "Throws 1 axe, 2 from level 5 and 3 from level 9."},
+    {5, 16, "Throws 1 dagger, 2 from level 5 and 3 from level 9."},
+    {6, 62, "Sends out 1, 2 from level 5 and 3 from level 9."},
+    {6, 64, "Sends out 1, 2 from level 5 and 3 from level 9."},
+    {6, 66, "Sends out 1, 2 from level 5 and 3 from level 9."},
+    {6, 75, "Sends out 1, 2 from level 5 and 3 from level 9."},
 };
 
 struct Guide {

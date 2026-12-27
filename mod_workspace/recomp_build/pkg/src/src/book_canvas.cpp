@@ -49,7 +49,15 @@ Texture Art::Make(const game_art::Picture& p, bool sharp) {
 const Texture& Art::Get(const std::string& path, bool sharp) {
   const auto it = textures_.find(path);
   if (it != textures_.end()) return it->second;
-  game_art::Picture picture = read ? game_art::ReadDds(read(path)) : game_art::Picture{};
+  game_art::Picture picture;
+  const size_t number = path.find('#'), colours = path.find('|');
+  if (read && number != std::string::npos && colours != std::string::npos) {
+    const std::string opd = path.substr(0, number), folder = opd.substr(0, opd.rfind('/') + 1);
+    picture = game_art::ReadFigure(read(opd), std::atoi(path.c_str() + number + 1), read(path.substr(colours + 1)),
+                                   [&](const std::string& name) { return read(folder + name); });
+  } else if (read) {
+    picture = game_art::ReadDds(read(path));
+  }
   if (path.find("enemy/dictionary/") != std::string::npos) game_art::MendCuts(picture);
   return textures_[path] = Make(picture, sharp);
 }

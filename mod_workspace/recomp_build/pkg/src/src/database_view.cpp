@@ -42,7 +42,9 @@ std::string Two(int n) {
   return b;
 }
 std::string EnemyPicture(int id) {
-  if (id == 53 || id == 54) return {};  // Dracula's second and third form: the game has no picture of them
+  // Dracula's second and third form are not in the game's compendium: how they stand in the fight.
+  if (id == 53) return "boss/X1DR01/P_X1DR01.OPD#5|boss/X1DR01/C_X1DRA.COL";
+  if (id == 54) return "boss/DRA3/P_DRA3.OPD#0|boss/DRA3/C_DRA3.COL";
   // Fuma's chapter has its pictures under numbers of their own.
   char b[48];
   std::snprintf(b, sizeof(b), "enemy/dictionary/enemy_%03d.dds", id >= 109 ? id + 7 : id);
@@ -58,7 +60,33 @@ void Plate(Canvas& c, const Item& x, float left, float top, float size) {
   c.Line(left, top, left, top + size, 1.4f, kGilt), c.Line(left + size, top, left + size, top + size, 1.4f, kGilt);
 }
 
+// The picture that stands for a page, small. Its place is a little wider than high.
+void Small(const Book& book, const std::string& page, Canvas& c, float left, float top, float size) {
+  const std::string key = book.PictureOf(page);
+  if (const Item* item = book.ItemOf(key)) {
+    Plate(c, *item, left, top, size);
+    return;
+  }
+  if (key.rfind("button:", 0) == 0) {
+    c.Button(key.back(), left + size * 0.05f, top + size * 0.05f, size * 0.9f);
+    return;
+  }
+  const std::string path = PictureFile(book, key);
+  if (path.empty()) return;
+  const book::Texture* soon = c.art().Soon(path, key[0] == 'e');
+  if (!soon || !*soon) return;  // comes in a moment: its place stays free
+  const book::Texture& t = *soon;
+  const float w = t.x1 - t.x0, h = t.y1 - t.y0, zoom = std::min((size + 4.0f) / w, size / h);
+  c.Image(t, {left + (size - w * zoom) * 0.5f, top + (size - h * zoom) * 0.5f, w * zoom, h * zoom}, {t.x0, t.y0, w, h});
+}
+
 }  // namespace
+
+std::string PictureFile(const Book& book, const std::string& key) {
+  if (key.rfind("char:", 0) == 0) return "menu/g_face" + Two(std::atoi(key.c_str() + 5) - 1) + ".dds";
+  const Enemy* enemy = key.rfind("enemy:", 0) == 0 ? book.data().FindEnemy(key.substr(6)) : nullptr;
+  return enemy ? EnemyPicture(enemy->id) : std::string();
+}
 
 struct Viewer::Input {
   bool up = false, down = false, left = false, right = false, a = false, b = false, x = false, y = false, l = false, r = false;
@@ -172,20 +200,6 @@ void Viewer::Prompt(Canvas& c, float& x, float y, char button, const char* text)
   x += c.Text(Face::kText, 23.0f, x, y - 1.0f, text) + 20.0f;
 }
 
-// A character's face or an enemy, small, in front of the name.
-bool Viewer::Portrait(const Book& book, const Entry& e, Canvas& c, float left, float top, float size) {
-  const Enemy* enemy = e.key.rfind("enemy:", 0) == 0 ? book.data().FindEnemy(e.key.substr(6)) : nullptr;
-  if (!enemy && e.key.rfind("char:", 0) != 0) return false;
-  if (enemy && EnemyPicture(enemy->id).empty()) return false;
-  const book::Texture* soon = enemy ? c.art().Soon(EnemyPicture(enemy->id), true) : c.art().Soon("menu/g_face" + Two(std::atoi(e.key.c_str() + 5) - 1) + ".dds");
-  if (!soon) return true;  // comes in a moment: its place stays free
-  const book::Texture& t = *soon;
-  if (!t) return false;
-  const float w = t.x1 - t.x0, h = t.y1 - t.y0, zoom = std::min((size + 4.0f) / w, size / h);
-  c.Image(t, {left + (size + 4.0f - w * zoom) * 0.5f, top + (size - h * zoom) * 0.5f, w * zoom, h * zoom}, {t.x0, t.y0, w, h});
-  return true;
-}
-
 void Viewer::List(const Book& book, const Live& live, Canvas& c, const Input& in) {
   constexpr Box kPage = book::kLeftText;
   constexpr float kRow = 25.0f, kListTop = 156.0f;
@@ -279,14 +293,8 @@ void Viewer::List(const Book& book, const Live& live, Canvas& c, const Input& in
         Step(i - row_);
       }
       const bool picked = i == row_;
-      const Item* item = book.ItemOf(e.key);
-      float left = kPage.x + 44.0f;
-      if (item) {
-        Plate(c, *item, left, y + 1.5f, 22.0f);
-        left += 30.0f;
-      } else if (Portrait(book, e, c, left, y, kRow - 1.0f)) {
-        left += 34.0f;
-      }
+      Small(book, e.key, c, kPage.x + 45.0f, y + 1.0f, 23.0f);
+      const float left = kPage.x + 76.0f;
       const float right = kPage.x + kPage.w - 40.0f;
       // The first row of a kind says which.
       const bool first_of_kind = !e.group.empty() && (i == first_ || found_[static_cast<size_t>(i - 1)]->group != e.group);
@@ -533,15 +541,52 @@ void Viewer::Header(const Book& book, const Entry& entry, Canvas& c) {
   const int stars = entry.stars;
   if (item) {
     const Item x = *item;
-    Add(96.0f, [x, name, kind, stars](Canvas& k, float left, float y, bool) {
-      Plate(k, x, left + 2.0f, y + 2.0f, 80.0f);
+    const std::string own = book.PictureOf(entry.key), other = own != entry.key ? own : std::string();
+    Add(96.0f, [&book, x, name, kind, stars, other](Canvas& k, float left, float y, bool) {
+      if (other.empty()) {
+        Plate(k, x, left + 2.0f, y + 2.0f, 80.0f);
+      } else {  // a soul: whose it is, and the game's icon of all souls in the corner
+        k.Fill({left + 2.0f, y + 2.0f, 80.0f, 80.0f}, IM_COL32(60, 30, 12, 34));
+        Small(book, other, k, left + 6.0f, y + 6.0f, 72.0f);
+        k.Frame({left + 2.0f, y + 2.0f, 80.0f, 80.0f});
+        Plate(k, x, left + 60.0f, y + 60.0f, 24.0f);
+      }
       k.Fitted(Face::kTitle, 38.0f, left + 98.0f, y - 2.0f, kColumn - 100.0f, name);
       for (int i = 0; i < stars; ++i) k.Star(left + 107.0f + static_cast<float>(i) * 21.0f, y + 51.0f, 9.5f, StarInk(stars, kPale));
       k.Text(Face::kText, 21.0f, left + 98.0f, y + 62.0f, kind, kPale);
     }, {}, true);
     return;
   }
-  Add(50.0f, [name](Canvas& k, float left, float y, bool) { k.Fitted(Face::kTitle, 40.0f, left, y, kColumn, name); }, {}, true);
+  const std::string key = entry.key;
+  const bool large = enemy || character != 0 || key.rfind("crush:", 0) == 0;  // its pictures come below
+  Add(50.0f, [&book, name, key, large](Canvas& k, float left, float y, bool) {
+    if (!large) Small(book, key, k, left + 2.0f, y, 40.0f);
+    const float in = large ? 0.0f : 54.0f;
+    k.Fitted(Face::kTitle, 40.0f, left + in, y, kColumn - in, name);
+  }, {}, true);
+  if (key.rfind("crush:", 0) == 0) {
+    // Who does it with whom.
+    const Crush crush = book.data().crushes[static_cast<size_t>(std::atoi(key.c_str() + 6))];
+    const uint32_t shown = crush.first != 0u ? crush.first : kEveryone;
+    const float high = crush.first != 0u ? 62.0f : 124.0f;
+    Add(high + 8.0f, [&book, crush, shown](Canvas& k, float left, float y, bool) {
+      float x = left + 4.0f, down = y;
+      const auto faces = [&](uint32_t who) {
+        for (int c = 1; c <= kCharacters; ++c) {
+          if ((who & Bit(c)) == 0u) continue;
+          if (x + 56.0f > left + kColumn) x = left + 4.0f, down += 62.0f;
+          Small(book, "char:" + std::to_string(c), k, x, down, 52.0f);
+          x += 60.0f;
+        }
+      };
+      faces(shown);
+      if (crush.first == 0u) return;
+      k.Text(Face::kTitle, 40.0f, x + 2.0f, down + 6.0f, "+", kPale);
+      x += 30.0f;
+      faces(crush.second);
+    }, {}, true);
+    return;
+  }
   if (enemy) {
     const std::string path = EnemyPicture(enemy->id);
     if (path.empty() || !c.art().Get(path, true)) return;
@@ -552,7 +597,7 @@ void Viewer::Header(const Book& book, const Entry& entry, Canvas& c) {
       const float zoom = std::min({1.25f, (kW - 24.0f) / w, (kH - 20.0f) / h});
       k.Fill({x, y, kW, kH}, IM_COL32(60, 30, 12, 34));
       // One that the edge of the game's picture cuts off goes on behind the frame.
-      const float side = t.x1 >= t.w - 8.0f ? kW - w * zoom - 3.0f : (kW - w * zoom) * 0.5f;
+      const float side = path.find('#') == std::string::npos && t.x1 >= t.w - 8.0f ? kW - w * zoom - 3.0f : (kW - w * zoom) * 0.5f;
       k.Image(t, {x + side, y + (kH - h * zoom) * 0.5f, w * zoom, h * zoom}, {t.x0, t.y0, w, h});
       k.Frame({x, y, kW, kH});
     }, {}, true);
@@ -613,13 +658,11 @@ void Viewer::BlockRows(const Book& book, const Block& b, Canvas& c) {
       break;
     case Block::Kind::kLink: {
       const std::string text = b.text;
-      const Item* found = book.ItemOf(b.link);
-      const Item item = found ? *found : Item{};
+      const std::string key = b.link;
       const int stars = b.stars;
-      Add(26.0f, [text, item, stars](Canvas& k, float x, float y, bool picked) {
-        if (item.type != 0) Plate(k, item, x + 4.0f, y + 1.0f, 22.0f);
-        const float left = x + (item.type != 0 ? 34.0f : 10.0f);
-        k.Fitted(Face::kText, kBody, left, y + 1.0f, kColumn - 40.0f, text, picked ? kRed : StarInk(stars, kLinkInk));
+      Add(26.0f, [&book, text, key, stars](Canvas& k, float x, float y, bool picked) {
+        Small(book, key, k, x + 6.0f, y + 1.0f, 22.0f);
+        k.Fitted(Face::kText, kBody, x + 36.0f, y + 1.0f, kColumn - 40.0f, text, picked ? kRed : StarInk(stars, kLinkInk));
       }, b.link);
       break;
     }
@@ -695,12 +738,9 @@ void Viewer::TableRows(const Book& book, const Block& b, Canvas& c) {
     }
     const bool leads = !link.empty(), last = r + 1 == b.rows.size();
     const Entry* shown = picture > 0.0f ? book.Find(b.rows[r][0].link) : nullptr;
-    const Item* found = shown ? book.ItemOf(shown->key) : nullptr;
-    const Item item = found ? *found : Item{};
     const float high = kSmallLine * static_cast<float>(lines) + 3.0f;
-    Add(high + (last ? 7.0f : 0.0f), [this, &book, shown, item, picture, cells, stars, left, leads, high](Canvas& k, float x, float y, bool picked) {
-      if (item.type != 0) Plate(k, item, x + 5.0f, y + 1.5f, 19.0f);
-      else if (shown) Portrait(book, *shown, k, x + 3.0f, y + 1.0f, 20.0f);
+    Add(high + (last ? 7.0f : 0.0f), [&book, shown, picture, cells, stars, left, leads, high](Canvas& k, float x, float y, bool picked) {
+      if (shown) Small(book, shown->key, k, x + 5.0f, y + 1.0f, 20.0f);
       for (size_t i = 0; i < cells.size(); ++i) {
         const ImU32 ink = i != 0 ? kInk : picked ? kRed : StarInk(stars[i], leads ? kLinkInk : kInk);
         const float in = i == 0 ? picture : 0.0f;

@@ -149,6 +149,34 @@ static void TestSprite() {
   CHECK(ReadSprite(csr, col, 0, 124, 0, 8, 8).w == 0);  // over the edge
 }
 
+static void TestFigure() {
+  // One sheet; picture 0 has one part, picture 1 two: the first on top, the second turned round and in other colours.
+  Bytes csr(560 + 8192), col(32 + 2 * 64);
+  csr[560] = 0x21;  // the first two pixels: colours 1, 2
+  col[32 + 4 + 2] = 63, col[32 + 8 + 1] = 63, col[32 + 64 + 4] = 63;  // row 0: red, green; row 1: blue, black
+  constexpr size_t kSheets = 80, kPictures = kSheets + 16 + 38;
+  Bytes opd(kPictures + 16 + 2 * 45 + 8 + 3 * 22);
+  const auto p16 = [&](size_t at, int v) { opd[at] = static_cast<uint8_t>(v >> 8), opd[at + 1] = static_cast<uint8_t>(v); };
+  p16(0x36, kSheets), p16(0x3E, kPictures), p16(kSheets, 1), p16(kPictures, 2);
+  opd[kSheets + 16] = 5, std::memcpy(&opd[kSheets + 17], "A.CSR", 5);
+  const auto part = [&](size_t at, int x, int row, int flips) {
+    p16(at, x), p16(at + 2, -1), p16(at + 10, 2), p16(at + 12, 1), opd[at + 14] = static_cast<uint8_t>(row), opd[at + 15] = static_cast<uint8_t>(flips);
+  };
+  const size_t first = kPictures + 16, second = first + 45 + 8 + 22;
+  opd[first + 40] = 1, opd[first + 42] = 1, opd[second + 42] = 2;
+  part(first + 45 + 8, 0, 0, 0), part(second + 45, -1, 0, 0), part(second + 45 + 22, 0, 1, 2);
+  const auto sheet = [&](const std::string& name) { return name == "A.CSR" ? csr : Bytes{}; };
+  const Picture p = ReadFigure(opd, 1, col, sheet);
+  CHECK(p.w == 3 && p.h == 1);
+  CHECK(Is(p, 0, 0, {255, 0, 0, 255}) && Is(p, 1, 0, {0, 255, 0, 255}) && Is(p, 2, 0, {0, 0, 255, 255}));
+  CHECK(ReadFigure(opd, 0, col, sheet).w == 2 && ReadFigure(opd, 2, col, sheet).w == 0 && ReadFigure(opd, -1, col, sheet).w == 0);
+  CHECK(ReadFigure(opd, 1, col, [](const std::string&) { return Bytes{}; }).w == 0);
+  for (size_t n = opd.size(); n-- > 0;) {  // cut short: nothing, never a crash
+    opd.resize(n);
+    CHECK(ReadFigure(opd, 1, col, sheet).w == 0);
+  }
+}
+
 static void TestCuts() {
   Picture p{100, 80, std::vector<uint8_t>(100 * 80 * 4)};
   const auto set = [&](int x, int y, uint8_t r, uint8_t a) { p.rgba[static_cast<size_t>(y * 100 + x) * 4] = r, p.rgba[static_cast<size_t>(y * 100 + x) * 4 + 3] = a; };
@@ -173,6 +201,7 @@ int main() {
   TestArc();
   TestFont();
   TestSprite();
+  TestFigure();
   std::printf(g_fail == 0 ? "game_art_core_test: all checks passed\n" : "game_art_core_test: %d checks failed\n", g_fail);
   return g_fail == 0 ? 0 : 1;
 }

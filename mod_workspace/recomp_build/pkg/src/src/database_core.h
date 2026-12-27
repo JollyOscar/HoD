@@ -70,7 +70,7 @@ struct Item {
   // weapons
   int group = 0;  // which way it swings
   int attack = 0, attack_top = 0;
-  bool special = false;
+  int special = -1;  // its command special: a number of Data::specials, -1 = none
   // armour
   int slot = 0, effect = 0, value = 0;
   // skills
@@ -122,6 +122,23 @@ struct Crush {
   uint32_t first = 0, second = 0;  // who can start it, and with whom
 };
 
+// A weapon's command special (weaponskillset.dat).
+struct Special {
+  uint32_t elements = 0;
+  int power = 0, cost = 0;  // % of the weapon's attack; MP
+  int hits = 0, ticks = 0;  // and 1/60 s between two of them
+};
+// Which of them a character can do (each player module's own list, method +380). Sorin runs on Soma's module.
+constexpr uint32_t SpecialUsers(int special) {
+  if (special < 0) return 0u;
+  uint32_t who = 0;
+  if (special < 6 || special == 18) who |= Bit(1) | Bit(kSorin);
+  if (special >= 6 && special <= 24) who |= Bit(2);
+  if (special == 25) who |= Bit(10);
+  return who;
+}
+constexpr int kTwinSpecial = 19;  // asks for the same weapon in both hands
+
 struct Data {
   std::vector<Item> items;
   std::vector<Enemy> enemies;
@@ -129,6 +146,7 @@ struct Data {
   std::vector<ChestDrop> chests;
   std::array<Character, kCharacters + 1> characters{};
   std::vector<Crush> crushes;
+  std::vector<Special> specials;
   std::map<std::pair<int, int>, size_t> item_at;
 
   const Item* Find(int type, int id) const {
@@ -266,7 +284,7 @@ inline Item ReadItem(const Layout& l, const Bytes& b, size_t at, int id, const T
     x.attack_top = S16(b, at + 30);
     x.def = S16(b, at + 32);
     x.price = static_cast<int>(U32(b, at + 48));
-    x.special = U16(b, at + 66) != 0u;
+    x.special = S16(b, at + 42) - 1;  // sub_82451CB0
     x.stock = S16(b, at + 146);
   } else if (l.type == kArmour) {
     x.slot = S16(b, at + 12);
@@ -315,6 +333,13 @@ inline void ReadItems(const Bytes& b, const Texts& text, Data& out) {
       Crush c{OneLine(text.Get(13, U32(b, at))), OneLine(text.Get(14, U32(b, at + 4))), U16(b, at + 12) & 0xFFu, S16(b, at + 14),
               S16(b, at + 20), U32(b, at + 28), U32(b, at + 32)};
       if (!c.name.empty()) out.crushes.push_back(std::move(c));
+    }
+    return;
+  }
+  if (magic == "WSKL") {
+    for (uint32_t i = 0; i < count; ++i) {
+      const size_t at = 20u + i * size;
+      out.specials.push_back({U16(b, at + 12) & 0xFFFu, S16(b, at + 28), S16(b, at + 34), S16(b, at + 36), S16(b, at + 38)});
     }
     return;
   }
