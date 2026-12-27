@@ -21,8 +21,8 @@ def main() -> None:
     assert [s.name for s in swords] == [w["name"] for w in specs]
     assert sword_art.HEADER.read_text(encoding="utf-8") == sword_art.header(), "run tools/sorin_art/sword_art.py: the exe's icons are out of date"
     assert len({tuple(sword_art.rgba(s)) for s in swords}) == len(swords), "two swords share an icon"
-    blades = {repr(sorted((p, s.pal[c]) for p, c in s.held(26).items())) for s in swords}
-    assert len(blades) == len(swords), "two swords share a blade"
+    blades = {repr(sorted((p, s.pal[c]) for p, c in s.held(26).items())) for s in (*swords, sword_art.STEEL, sword_art.MACE)}
+    assert len(blades) == len(swords) + 2, "two swords share a blade"
 
     # the record names the picture file and the icon drawn for that sword
     files = {byte: (look, art) for byte, look, art in sword_art.files()}

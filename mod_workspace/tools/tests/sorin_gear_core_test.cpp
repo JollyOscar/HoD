@@ -31,6 +31,8 @@ int main() {
   CHECK(!Can(51 + 66, 0x001));    // Silver Gun
   CHECK(BorrowedLook(61, 0x2) == kIronLook);
   CHECK(BorrowedLook(63, 0x42) == 11u);  // holy shows first
+  CHECK(BorrowedPicture(BorrowedLook(18, 0x1)) == 0xD1u);  // Short Sword: clean steel, not his chipped blade
+  CHECK(BorrowedPicture(4) == 0xB4u && BorrowedPicture(kIronLook) == 0xBFu);
   CHECK(!Can(51 + 0, 0x001));
   for (uint32_t id = 0; id < 500; ++id) {
     CHECK(!(IsBorrowedSword(id) && IsOwnSword(id)));
