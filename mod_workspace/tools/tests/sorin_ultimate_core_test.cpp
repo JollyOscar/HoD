@@ -63,6 +63,35 @@ int main() {
   for (const u::Step& s : u::kPoses) CHECK(FindAnim(s.anim));
   CHECK(std::fabs(u::kPoses[std::size(u::kPoses) - 1].at + u::kSheatheClick / 60.0f - u::kTune.burst) < 0.001f);
 
+  // Taken out of it (a partner's dual crush, a cutscene): before the burst the diamonds come back and the form goes
+  // on; from the burst on the form is over.
+  for (const float t : {0.0f, 0.5f, u::kTune.burst - 0.1f, u::kTune.burst + 0.1f}) {
+    Focus f;
+    f.pips = kTune.focus_awaken;
+    CHECK(f.Awaken());
+    f.bright = u::kTune.cost;
+    u::Ultimate m;
+    f.bright -= u::kTune.cost;  // as StartUltimate pays
+    m.Start(5, 6);
+    bool burst = false;
+    while (m.on && m.t + 1.0f / 60 <= t) burst |= m.Advance(1.0f / 60).burst;
+    if (burst) f.End();  // as StepUltimate does at the burst
+    const bool before = t < u::kTune.burst;
+    CHECK(u::BreakOff(m, f) == before && !m.on);
+    CHECK(before ? (f.awake && f.bright == u::kTune.cost) : (!f.awake && f.bright == 0));
+  }
+  {  // never more diamonds than the meter holds, and nothing comes back when it was not running
+    Focus f;
+    f.awake = true;
+    f.bright = kTune.focus_max;
+    u::Ultimate m;
+    CHECK(!u::BreakOff(m, f) && !f.awake);
+    f.awake = true;
+    f.bright = 3;
+    m.Start(0, 0);
+    CHECK(u::BreakOff(m, f) && f.bright == kTune.focus_max);
+  }
+
   // B twice in time ends the form; two slow ones don't, and the pair is used up.
   u::DoubleTap tap;
   CHECK(!tap.Press());

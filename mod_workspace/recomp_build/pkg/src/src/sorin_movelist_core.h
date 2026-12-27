@@ -18,6 +18,8 @@
 #include "sorin_counter_core.h"
 #include "sorin_gear_core.h"
 #include "sorin_moves_core.h"
+#include "sorin_rise_core.h"
+#include "sorin_skills_core.h"
 #include "sorin_ultimate_core.h"
 
 namespace harmony::sorin::movelist {
@@ -56,6 +58,7 @@ inline constexpr float kHeight = 50.0f;  // he stands about this tall (sorin_mov
 
 struct Move {
   std::string input, name, cost, what;
+  sorin_skills::Skill skill = sorin_skills::kNone;  // levels up with use
 };
 
 // counter: his counter draw is on (sorin_counter::On).
@@ -80,39 +83,52 @@ inline std::vector<Move> Moves(bool counter = true) {
                std::to_string(Cuts(kPerfectBeats)) + " cuts, about " + Px(t.draw_perfect_reach) +
                " long, and +1 focus. Let go later and it is a normal draw. His whole strength rests on this one."});
   m.push_back({"Y", "Distant cut", Num(t.far_mp) + " MP",
-               "A slash opens on the nearest enemy ahead, " + Px(t.far_near) + " to " + Px(t.far_range) +
+               "A slash opens on the nearest enemy ahead, up to " + Px(t.far_range) +
                " away and up to " + Px(t.far_rise) + " above or below him. With no enemy there it opens " +
                Px(t.far_default) + " ahead. " + std::to_string(Cuts(kFarBeats)) + " cuts worth " +
-               Times(t.far_power) + " his attack between them, the last one hardest. It leaves when you let go."});
+               Times(t.far_power) + " his attack between them, the last one hardest. It leaves when you let go.",
+               sorin_skills::kDistant});
   m.push_back({"Hold Y, let go", "Great distant cut", Num(t.far_big_mp) + " MP",
                "Hold for " + Secs(t.far_charge) + " until the glint, then let go: a bigger one, " + Px(t.far_big_width) +
                " wide and " + Px(t.far_big_height) + " high, with " + std::to_string(Cuts(kFarBigBeats)) + " cuts worth " +
                Times(t.far_big_power) + " his attack between them. He can walk and jump while he charges; getting hit "
-               "drops it. Without the MP for it, the normal one comes."});
+               "drops it. Without the MP for it, the normal one comes.",
+               sorin_skills::kDistant});
   m.push_back({"Left / right + B", "Dash cut", Num(t.dash_mp) + " MP",
                "He slides about " + Px(t.dash_speed * t.dash_time) + " forward and can't be hurt while he slides. " +
                Secs(t.dash_delay) + " after he stops, " + std::to_string(Cuts(kDashBeats)) +
                " cuts run along the whole path, worth " + Times(t.dash_power) +
-               " his attack between them. In the air B alone does it too. Keep X held through it and he starts sheathing as it ends."});
+               " his attack between them. In the air B alone does it too. Keep X held through it and he starts sheathing as it ends.",
+               sorin_skills::kDash});
+  const auto& r = harmony::sorin::rise::kTune;
+  m.push_back({"Up + B", "Rising cut", Num(r.mp) + " MP",
+               "On the ground. He leaps up with an upward slash: " + std::to_string(std::size(harmony::sorin::rise::kCuts)) +
+               " cuts worth " + Times(r.power) + " his attack if all of them land. It reaches only " + Px(r.front) +
+               " ahead, but " + Px(harmony::sorin::rise::kTop) + " up. Nothing can hurt him for the first " + Secs(r.safe) +
+               ". From the top he can go on with anything he can do in a jump.",
+               sorin_skills::kRising});
   if (counter) {
     const auto& c = harmony::sorin::counter::kTune;
     m.push_back({"Down + B", "Counter draw", c.stance_mp > 0.0f ? Num(c.stance_mp) + " MP" : "",
                  "Crouching, he holds the hilt for " + Secs(c.window) + ". A hit in that moment does him no harm and is "
-                 "answered at once by a perfect draw. If nothing hits him, he has to wait " + Secs(c.whiff_wait) +
-                 " before the next one."});
+                 "answered at once by two slashes, together worth a perfect draw. If nothing hits him, he has to wait " + Secs(c.whiff_wait) +
+                 " before the next one.",
+                 sorin_skills::kCounter});
   }
-  m.push_back({"Up + Y", "Orbiting blades", Num(t.blade_mp) + " MP",
+  m.push_back({"Up + Y or RB", "Orbiting blades", Num(t.blade_mp) + " MP",
                std::to_string(kBlades) + " blades circle him for " + Secs(t.blade_time) + "; each touch is " +
                Times(t.blade_power) + " his attack, again every " + Secs(t.blade_rehit) +
-               ". Up + Y again fires them early at the nearest enemy ahead, at no cost; after " +
+               ". The same button again fires them early at the nearest enemy ahead, at no cost; after " +
                Secs(t.blade_time) + " they fly by themselves. Each blade fired hits for " +
-               Times(t.blade_shot_power) + "."});
+               Times(t.blade_shot_power) + ".",
+               sorin_skills::kBlades});
   m.push_back({"B, no direction", "Awakened form",
                std::to_string(t.focus_awaken) + " focus, then " + Num(t.awake_mp_per_s) + " MP a second",
                "On the ground. He takes on his awakened colours and a pale blue flame, his damage is " + Times(t.awake_power) +
                " and a draw is ready in " + Pct(t.awake_charge) + " of the time. Perfect draws give " +
                Pct(t.awake_perfect_mp) + " of their MP back and earn bright diamonds. B twice quickly ends it, and so "
-               "does running out of MP."});
+               "does running out of MP.",
+               sorin_skills::kAwaken});
   const auto& u = harmony::sorin::ultimate::kTune;
   m.push_back({"B, awakened", "Final Draw",
                std::to_string(u.cost) + " bright diamonds",
@@ -138,6 +154,11 @@ inline std::vector<Move> Moves(bool counter = true) {
 // Under the table.
 inline std::vector<std::string> InputNotes() {
   return {
+      "The moves with a level get better the more they hit, up to level " + std::to_string(sorin_skills::kMaxLevel) +
+          " (past 9 with Hard+ unlocked, past 12 with Legend). Level 1 deals " + Pct(sorin_skills::kPowerFirst) +
+          " of the damage in the table, level " + std::to_string(sorin_skills::kMaxLevel) + " " + Pct(sorin_skills::kPowerTop) +
+          ". The awakened form levels with every hit he lands in it and drains " +
+          Pct(sorin_skills::kDrainPerLevel) + " less MP a level.",
       "Y and B pressed up to " + Secs(kTune.input_buffer) + " too early still count. A direction may come up to " + Secs(kPlainWait) + " after B.",
       "These are the game's default buttons. If you changed them in the game's own button settings, his moves "
       "follow the new ones.",

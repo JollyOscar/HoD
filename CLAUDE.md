@@ -197,12 +197,13 @@ PowerShell session. First full build (extract, codegen, compile; 10-30 min, ~10 
   game's own sound is muted by the SDK's `--audio_mute`. A new sound engine must start with `test_audio::InitEngine`. Offline test `tools/tests/test_audio_test.cpp`.
 - `sorin_moves.{h,cpp}` + `sorin_moves_core.h` — Sorin's skills (ID 12, inert for everyone else): hold X + release = quickdraw (release at the
   glint = perfect, +1 focus), Y distant cut (held 0.8 s = the big one, `FarCharge`; a tap leaves on release), side+B (or B in the air) dash cut, Up+Y orbiting blades (again = fire), B alone awakened form (5 focus, drains MP;
-  B twice ends it, `END_FORM` in the bot scripts; `SkillPress` tells the kinds of B apart and gives a late direction 0.10 s; Up+B is free for the rising cut). All numbers are in `kTune`; per-sword traits in `sorin_gear_core.h`. Only the local Sorin adds hitboxes (`sub_823C4C40`, right after
+  B twice ends it, `END_FORM` in the bot scripts; `SkillPress` tells the kinds of B apart and gives a late direction 0.10 s; Up+B is the rising cut). All numbers are in `kTune`; per-sword traits in `sorin_gear_core.h`. Only the local Sorin adds hitboxes (`sub_823C4C40`, right after
   `sub_8244A450`); friends get effects and poses on the extras sideband (type 11). The dash uses the engine's pending displacement (player
-  +2520) clipped by its wall probes `sub_82456280` / `sub_82456668`; writing the physics x is undone every step. His own animations are 104-137 (perfect draw: 109 standing, 136 air, 137 crouching; boxes and ticks of 136 / 137 are those of the normal 112 / 114). Each cut of the perfect draw has its own sound, played when it hits (`CutSound`, `sorin_cut_hit1..3.wav`; echoes that miss: `sorin_cut_miss.wav`); friends hear it through the hit packet's y1 and `Fx::kMiss`.
+  +2520) clipped by its wall probes `sub_82456280` / `sub_82456668`; writing the physics x is undone every step. His own animations are 104-138 (perfect draw: 109 standing, 136 air, 137 crouching; boxes and ticks of 136 / 137 are those of the normal 112 / 114). Each cut of the perfect draw has its own sound, played when it hits (`CutSound`, `sorin_cut_hit1..3.wav`; echoes that miss: `sorin_cut_miss.wav`); friends hear it through the hit packet's y1 and `Fx::kMiss`.
   `sorin_moves_fx.h` draws every effect (colours per sword: `kLooks`). Its slashes are pictures (`sorin_fx_art.h`: PixelLab art in `tools/sorin_art/fx`,
   packed by `tools/build_sorin_fx.py` into `mod_assets/sorin_fx.bin`): a pixel keeps only its shade and gets the sword's colours; each is placed on, and scaled to, its damage box.
-  The counter's answer is effect pose 138 (`kCounterCut`): two crescents instead of the perfect draw's rift. Damage follows the picture: a draw hits with the attack boxes of the
+  The counter's answer is animation 138 (`kCounterCut`): two slashes (`kCounterBeats`, worth a perfect draw together) instead of
+  the flying edge and the rift. Damage follows the picture: a draw hits with the attack boxes of the
   sprite frame on screen (read live from the loaded `.opd`), then with the flying edge (`WaveRect`, shared by drawing and damage).
   Offline test `tools/tests/sorin_moves_core_test.cpp`; bot scenario `sorin_moves` (needs a `HOD_SORIN=1` sandbox, else `--sorin none`)
   `--sorin-boxes` outlines the live damage boxes, `--sorin-sword 165..194` or 240, `--sorin-outfit 0..7`).
@@ -229,13 +230,22 @@ PowerShell session. First full build (extract, codegen, compile; 10-30 min, ~10 
   Counter draw (#146 idea 5; `sorin_counter.h` + `sorin_counter_core.h`, code in `sorin_moves.cpp`): crouch + B holds the hilt for `window` s: a hit in it
   goes through the dash's "ignore this hit" path (`OnTakeDamage`) and is answered by a free perfect draw. `user_data/mod_sorin_counter.toml` with
   `enabled = false` makes it his dash cut again. Offline test `tools/tests/sorin_counter_core_test.cpp`; bot scenario `sorin_counter` (`--counter off`).
+- `sorin_skills.{h,cpp}` + `sorin_skills_core.h` — six of his skills level up with use (dash cut, awakened form, distant cut, blades, counter, rising cut). They are no items: ids 40..45 of the
+  spirit category exist only as entries of his row of the save's experience (save data: only append, never renumber) and on the menu pages. While one of the game's page functions runs for him
+  (`ShownSlots`), his empty skill slots hold those ids; they are put back before it returns, because the game takes an item it doesn't know out of a slot. Name, text, icon, MP and level are
+  answered by hooks. A hit counts for the skill whose box it landed in (`Hit::skill`), through the game's own `sub_8245D008`; past 9 `skill_levels` takes over. What a level gives = `kPowerFirst` .. `kPowerTop` /
+  `kDrainPerLevel`. A new skill: `Skill`, `kInfo`, `kArt`, `MpOf`, `kSlotSkill`, `skill_levels::Has`. Offline test `tools/tests/sorin_skills_core_test.cpp`; bot scenario `sorin_skills`.
 - `sorin_ultimate_core.h` + `sorin_ultimate_fx.h` (engine side in `sorin_moves.cpp`: `StartUltimate` / `StepUltimate`) — his ultimate, Final Draw. Awakened, perfect draws fill `Focus::bright`
   instead of the pips; five of them and B alone on the ground = 14 cuts, a silence, then all lines open (7 hits, 2 s, `kBeats`), and the form ends at the burst. During it he can't be hurt, his MP
   drain rests and the game reads an empty pad (the scripted-input byte, player +2364, set only around `sub_824495E8`). Display packet `Fx::kUltimate` (host-synced: no); a friend's is drawn with about half the lines,
-  weaker, without the dimming, flash and shake. No art of its own: animations 131, 109, 107, 108, 130, 132. Sounds `tools/gen_sorin_ultimate.py` (times copied from the core header); the game's own
+  weaker, without the dimming, flash and shake. A partner's dual crush doesn't interrupt it: both run to their end (bot scenario `sorin_ult_crush`, one timing). Should something else take him out before the burst (a cutscene: `scripted`), `BreakOff` gives the diamonds back and keeps the form. No art of its own: animations 131, 109, 107, 108, 130, 132. Sounds `tools/gen_sorin_ultimate.py` (times copied from the core header); the game's own
   hit sound (`SE_HIT_...`, a slap) is left out of its hits (`HitSoundIsOurs`). The little air in the ultimate's sound is the game's own
   blade swings, mixed in at startup from the player's sound banks (`sorin_ultimate_sound_core.h`, offline test `tools/tests/sorin_ultimate_sound_core_test.cpp`): never commit them.
   Offline test `tools/tests/sorin_ultimate_core_test.cpp`; bot scenario `sorin_ultimate` (2 bots).
+- `sorin_rise_core.h` + `sorin_rise_fx.h` (engine side in `sorin_moves.cpp`: `StartRise` / `StepRise`) — his rising cut, Up + B on the ground (in the air Up + B is the dash cut). The leap is the game's own jump
+  (next state 11), only its speed is held while he cuts, so swing, draw, second jump and dive kick follow from it. Three hits, each with its own ticks of animation 139 and that frame's attack box; pose and flight
+  both wait in the pause of a hit. After the cut the pose is one full turn, as long as the fall to flat ground; landing, a swing or a second jump ends it (`StepPose`). `kTip` = the point of the sword per tick, where the slash ends. The drawn slash (`fx/rise.png`) is as wide and high as the boxes: change `front` / `blade` and `takes.json` together. Display packet `Fx::kRise`; host-synced: no.
+  Offline test `tools/tests/sorin_rise_core_test.cpp`; bot scenario `sorin_rise` (2 bots).
 - `sorin_crush.{h,cpp}` + `sorin_crush_core.h` — Sorin's dual crush with any partner: 3 s like most of the game's (`sub_8244FD40`), sixteen cuts with screen shake (camera hook `sub_82598150`), then every player's screen breaks like glass. The game gives every pair with a
   character above 9 its Aura Blast (crush id 8, object vtable 0x821EDF60); that object, its id and the 60 MP stay, its shockwaves become seventeen hit boxes, one per cut and the big one at the break (540 power in all,
   Sorin counts with STR if that beats his INT). The game's own picture (`Presenter::CaptureGuestOutput`) stands still and breaks for the whole room;
@@ -254,13 +264,13 @@ PowerShell session. First full build (extract, codegen, compile; 10-30 min, ~10 
   the hook loads Soma's module for him and gives his object a private method table (ID 12, own sprite path via a host function thunk).
   Bot scenario `sorin` (`--sorin host|all|none`, `--keep-save`; `HOD_BOT_WINDOW=1600x900` for bigger windows).
   His art is in `tools/sorin_art/`: `look.png` + `look.json` (every body picture; swap art here), `poses.py` (which picture each frame shows),
-  `takes.png` + `takes.json` (finished pictures with sword and slash: his own moves 104-124 and 130-137 and the base animations listed in `poses.KATANA` with their ticks and hit boxes, and the sets idle, ready, run, jump, crouch, hurt, which replace the same sets of `look.png`), `rig.py` (sheath and blade on top), `motion.py` (timing, slash shapes), `portrait.png` (made by `cut_portrait.py <painting>`). 1 sprite pixel = 1 world unit. Every box after box 0 of a frame in `p_sorin.opd` is a real attack box: after
+  `takes.png` + `takes.json` (finished pictures with sword and slash: his own moves 104-124 and 130-138 and the base animations listed in `poses.KATANA` with their ticks and hit boxes, and the sets idle, ready, run, jump, crouch, hurt, which replace the same sets of `look.png`), `rig.py` (sheath and blade on top), `motion.py` (timing, slash shapes), `portrait.png` (made by `cut_portrait.py <painting>`). 1 sprite pixel = 1 world unit. Every box after box 0 of a frame in `p_sorin.opd` is a real attack box: after
   changing a cut run `tools/check_sorin_boxes.py --opd <built sorin folder> --weapons <built wp folder>` (drawn slash vs hitbox, per tick).
 - `custom_gear_gfx.cpp` — custom +1/+2 weapons (145+) load base-game weapon sprites/hitboxes. The game builds a held weapon's
   `.opd` path in `sub_8246CA28` from the record's graphic bytes (+80, 16 per-character slots x 4 bytes) and, for ids >142 in a DLC
   table, prefixes that DLC package's root (only Simon/Fuma ship sprites there). The hook on `sub_8246D800` reports the base table for
   ids >=145. Without it most custom weapons had no sprite or hitbox. Display only.
-- `skill_levels.{h,cpp}` + `skill_levels_core.h` — levels 10..15 for the skills of everybody but Sorin (`Has`): 10..12 need Hard+ unlocked, 13..15 Legend (this player's own
+- `skill_levels.{h,cpp}` + `skill_levels_core.h` — levels 10..15 for everybody's skills (`Has`; Sorin's: `sorin_skills`): 10..12 need Hard+ unlocked, 13..15 Legend (this player's own
   unlocks, Free Play doesn't count). They replaced the +1 / +2 subweapons and spells. Without them: skills that don't hit (18 passive souls, Magnes, Xuan Wu, Dark Metamorphosis), Heal and Soul Steal.
   The game's level lookup `sub_823CA6D8` still says 9 at most and its other counts stop at nine copies, so weapon growth and the collection share of souls / dark magic / spells don't change. By use (subweapons, glyphs, spirits, beasts):
   experience past 99,999 (where level 9 begins) is added by the mod into the save's own count (`sub_8245D008` hook in mod_tiers). By copies (souls, dark magic, spells): `sub_823C9800` allows 12 / 15 of them; the save has four bits, so never more than 15.

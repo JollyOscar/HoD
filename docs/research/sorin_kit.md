@@ -44,7 +44,7 @@ idea, a swordsman built around one well-timed draw.
 | --- | --- | --- |
 | Basic attack | the game's own katana swing (Soma's module), any of his swords | `sorin_slot.cpp`, `sorin_gear.cpp` |
 | Quickdraw | hold X, let go; on the glint = perfect draw (2.2x, three cuts, +1 focus, MP back) | `sorin_moves_core.h` `kTune`, `kPerfectBeats` |
-| Distant cut | Y, 10.5 MP: a slash opens on the nearest enemy ahead, up to 760 px | `kTune.far_*`, `kFarBeats` |
+| Distant cut | Y, 10.5 MP: a slash opens on the nearest enemy ahead, up to 260 px | `kTune.far_*`, `kFarBeats` |
 | Dash cut | B, 7 MP: slide through enemies, no damage taken while dashing, the cut lands after | `kTune.dash_*`, `kDashBeats` |
 | Orbiting blades | Up+Y, 16 MP: four blades circle 4 s, press again to fire them | `kTune.blade_*` |
 | Awakened form | B without a direction with 5 focus: 1.20x damage, 0.85x charge time, 6 MP/s, half the MP back per perfect draw, own colours and aura; B twice ends it | `kTune.awake_*`, `Aura` |

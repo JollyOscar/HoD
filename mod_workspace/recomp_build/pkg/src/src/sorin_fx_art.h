@@ -16,7 +16,7 @@
 namespace harmony::sorin {
 
 // The order of the file.
-enum class Piece : uint8_t { kLine, kRift, kBurst, kWave, kWaveSmall, kCrescent, kDash, kHit, kParry, kCounter, kCount };
+enum class Piece : uint8_t { kLine, kRift, kBurst, kWave, kWaveSmall, kCrescent, kDash, kHit, kParry, kCounter, kCut, kRise, kCount };
 
 struct FxRun {
   uint16_t x = 0;
@@ -81,14 +81,14 @@ inline float AlongCrescent(float u, float v) {
 
 // How a picture breaks up. `gone` 0 = whole, 1 = nothing left; returns how much of this run is still there.
 // Its brush streaks go out one after the other: a line loses its ink first and its bright core last, a wave its torn
-// back before its front edge, a crescent runs out from its tail to its head.
-enum class Break : uint8_t { kCore, kFront, kCurve };
+// back before its front edge, a crescent runs out from its tail to its head, a rising cut from the ground up.
+enum class Break : uint8_t { kCore, kFront, kCurve, kRise };
 inline float RunLeft(const FxPicture& p, const FxRun& r, Break how, float gone) {
   if (gone <= 0.0f) return 1.0f;
   const float rnd = Rand01(static_cast<uint32_t>(r.y / 3u) * 389u + static_cast<uint32_t>((r.x + 5u * r.y) / 26u) * 7919u);
   const float u = (static_cast<float>(r.x) + 0.5f * static_cast<float>(r.len)) / static_cast<float>(p.w);
   const float v = (static_cast<float>(r.y) + 0.5f) / static_cast<float>(p.h);
-  const float order = how == Break::kCore ? static_cast<float>(r.shade) / (FxArt::kShades - 1) : how == Break::kFront ? u : AlongCrescent(u, v);
+  const float order = how == Break::kCore ? static_cast<float>(r.shade) / (FxArt::kShades - 1) : how == Break::kFront ? u : how == Break::kRise ? 1.0f - v : AlongCrescent(u, v);
   const float left = std::clamp((0.6f * order + 0.4f * rnd + 0.25f - gone * 1.25f) / 0.25f, 0.0f, 1.0f);
   return left * static_cast<float>(r.len) < 0.5f ? 0.0f : left;
 }
