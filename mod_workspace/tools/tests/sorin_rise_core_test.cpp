@@ -19,7 +19,11 @@ int main() {
   CHECK(sum >= 1.0f && sum < 1.1f);
   // Modest: narrower than it is high, and he is out of the safe time before the cut is over.
   CHECK(kTune.front - kTune.back < 0.5f * kTop && kTune.safe < kEndTick * kTick);
-  CHECK(HeightAt(0) == 0 && std::abs(HeightAt(1.0f) - 107.5f) < 0.1f);
+  CHECK(HeightAt(0) == 0 && std::abs(HeightAt(1.0f) - 90.0f) < 0.2f);
+  CHECK(SlideTo(200.0f) == kTune.slide && SlideTo(30.0f) == 30.0f - kStopBefore && SlideTo(5.0f) == 0.0f && SlideTo(-5.0f) == 0.0f);
+  // The slide in is over as he leaves the ground, and never goes back.
+  CHECK(SlideAt(0) == 0.0f && SlideAt(kLaunchTick * kTick) == kTune.slide && SlideAt(1.0f) == kTune.slide);
+  for (int i = 1; i <= kLaunchTick; ++i) CHECK(SlideAt(i * kTick) > SlideAt((i - 1) * kTick));
   float last = 0;
   for (int i = 0; i <= 30; ++i) {
     const float d = DrawnTo(i * kTick);
@@ -54,24 +58,6 @@ int main() {
     for (int i = 0; i < 20; ++i) CHECK(r.Step(dt, true, false) == Do::kNothing);
     CHECK(r.t == at && r.on);
     CHECK(r.Step(dt, false, true) == Do::kNothing && !r.on && !r.Safe());
-  }
-  // The way down: faster than the game's own fall, never past the limit, held by the pause of a hit, over with the spin.
-  {
-    Rise r;
-    r.Start(1);
-    while (r.on) r.Step(kTick, false, false);
-    CHECK(r.falling);
-    float h = HeightAt(1.0f), vy = -kTune.carry;
-    int down = 0;
-    for (; h > 0.0f && down < 200; ++down) {
-      vy = r.Fall(vy + 630.0f * kTick, kTick, false, true);
-      CHECK(vy <= kTune.fastest);
-      h -= vy * kTick;
-    }
-    CHECK(down >= 35 && down <= 41);  // ticks from the last cut to the ground
-    CHECK(r.Fall(100.0f, kTick, true, true) == 100.0f && r.falling);
-    CHECK(r.Fall(600.0f, kTick, false, true) == 600.0f);
-    CHECK(r.Fall(100.0f, kTick, false, false) == 100.0f && !r.falling && r.Fall(100.0f, kTick, false, true) == 100.0f);
   }
   std::printf(failures ? "%d failed\n" : "ok\n", failures);
   return failures != 0;

@@ -103,6 +103,8 @@ std::atomic<bool> g_boxes{false};
 std::mutex g_boxes_mutex;
 float g_boxes_x = 0.0f, g_boxes_y = 0.0f;
 std::unordered_map<uint32_t, int> g_boxes_step;  // this step's body boxes near that spot, by owner
+std::atomic<int> g_body_lines{0};  // body boxes still to be written to the log, near this spot
+float g_log_x = 0.0f, g_log_y = 0.0f;
 int g_boxes_last = -1;                           // most boxes of one owner in the last whole step, -1 = none yet
 
 State& S() {
@@ -165,6 +167,11 @@ void OnBodyBox(PPCContext& ctx, uint8_t* base) {
   const float x = (LoadF32(base, shape + 8u) + LoadF32(base, shape + 16u)) * 0.5f;
   const float y = (LoadF32(base, shape + 12u) + LoadF32(base, shape + 20u)) * 0.5f;
   std::lock_guard lock(g_boxes_mutex);
+  if (g_body_lines.load() > 0 && std::fabs(x - g_log_x) < 140.0f && std::fabs(y - g_log_y) < 140.0f) {
+    --g_body_lines;
+    REXLOG_INFO("[test] body box of {:#x}: {:.0f} {:.0f} {:.0f} {:.0f}", ctx.r6.u32, LoadF32(base, shape + 8u), LoadF32(base, shape + 12u),
+                LoadF32(base, shape + 16u), LoadF32(base, shape + 20u));
+  }
   if (std::fabs(x - g_boxes_x) < kBodyNear && std::fabs(y - g_boxes_y) < kBodyNear) ++g_boxes_step[ctx.r6.u32];
 }
 
@@ -484,6 +491,13 @@ int TestBodyBoxes(float x, float y) {
   return g_boxes_last;
 }
 
+void TestLogBodies(float x, float y, int lines) {
+  if (!harmony::testbot::Active()) return;
+  std::lock_guard lock(g_boxes_mutex);
+  g_log_x = x, g_log_y = y;
+  g_body_lines = lines;
+}
+
 void TestBodyBoxesOff() { g_boxes = false; }
 
 bool TestClearChapter(int chapter, bool hard) {
@@ -540,6 +554,6 @@ REX_HOOK_RAW(sub_823C4C40) {
   if (harmony::balance_probe::g_arena.load(std::memory_order_relaxed)) {
     harmony::balance_probe::OnArenaCollider(ctx, base);
   }
-  if (harmony::balance_probe::g_boxes.load(std::memory_order_relaxed)) harmony::balance_probe::OnBodyBox(ctx, base);
+  if (harmony::balance_probe::g_boxes.load(std::memory_order_relaxed) || harmony::balance_probe::g_body_lines.load(std::memory_order_relaxed) > 0) harmony::balance_probe::OnBodyBox(ctx, base);
   __imp__sub_823C4C40(ctx, base);
 }

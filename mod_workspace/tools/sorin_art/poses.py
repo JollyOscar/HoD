@@ -556,7 +556,7 @@ MORE.append(("dive_bounce", False, []))
 MORE += [("iai_perfect_air", False, []), ("iai_perfect_crouch", False, [])]
 # his counter: parry, one slash up, one down, made of pictures of 118 and 133. No boxes: the game code places the hits
 MORE.append(("counter_cut", False, []))
-# 139: the rising cut (Up + B): the sword swings up from below, then half a turn and back on the way down (sorin_rise_fx.h draws
+# 139: the rising cut (Up + B): a low slide in, then the sword swings up from below; over with the last hit (sorin_rise_fx.h draws
 # the slash, over the boxes given here; kTip in sorin_rise_core.h = the point of the sword in each picture)
 MORE.append(("rising_cut", False, []))
 

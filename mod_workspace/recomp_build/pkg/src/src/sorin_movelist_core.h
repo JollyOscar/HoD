@@ -102,10 +102,10 @@ inline std::vector<Move> Moves(bool counter = true) {
                sorin_skills::kDash});
   const auto& r = harmony::sorin::rise::kTune;
   m.push_back({"Up + B", "Rising cut", Num(r.mp) + " MP",
-               "On the ground. He leaps up with an upward slash: " + std::to_string(std::size(harmony::sorin::rise::kCuts)) +
+               "On the ground. He slides in and cuts straight up: " + std::to_string(std::size(harmony::sorin::rise::kCuts)) +
                " cuts worth " + Times(r.power) + " his attack if all of them land. It reaches only " + Px(r.front) +
                " ahead, but " + Px(harmony::sorin::rise::kTop) + " up. Nothing can hurt him for the first " + Secs(r.safe) +
-               ". From the top he can go on with anything he can do in a jump.",
+               ". Enemies that are not bosses, huge or fixed to their place go up with him. After the last hit he can do anything he can do in a jump.",
                sorin_skills::kRising});
   if (counter) {
     const auto& c = harmony::sorin::counter::kTune;

@@ -57,6 +57,8 @@ bool IsLocalSorin(uint32_t player);
 
 // Enemy positions for aiming, from the enemy update loop.
 bool WantsEnemies();
+// Game thread: how long this PC's Sorin has been in his rising cut, false = he is in none (sorin_lift.cpp).
+bool RiseTime(float* t);
 void OnEnemyUpdate(uint32_t obj);
 
 // The local player's attack landed on this enemy (damage_meter's hit handlers): sparks.

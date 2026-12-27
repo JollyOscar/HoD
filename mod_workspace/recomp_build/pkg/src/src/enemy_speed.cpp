@@ -35,6 +35,7 @@
 #include "endless.h"
 #include "party_scale.h"
 #include "sorin_crush.h"
+#include "sorin_lift.h"
 #include "sorin_moves.h"
 #include "mod_tiers.h"
 
@@ -173,6 +174,9 @@ std::string g_track_name;
 std::atomic<bool> g_tracking{false};
 float g_track_x = 0.0f, g_track_y = 0.0f;
 bool g_track_valid = false;
+float g_track_hp = 0.0f;  // test bed: enemies of that name are kept at this HP, and the first one seen stays where it is
+uint32_t g_track_obj = 0;
+float g_track_pin = 0.0f;
 
 constexpr uint32_t kEnemyPosOff = 88u;  // x, y floats (bot probe 2026-12-19)
 
@@ -248,9 +252,27 @@ void TrackEnemy(uint8_t* base, uint32_t obj) {
   if (!EnemyName(base, obj, &name)) return;
   std::lock_guard lock(g_dump_mutex);
   if (name != g_track_name) return;
-  g_track_x = LoadF32(base, obj + kEnemyPosOff);
-  g_track_y = LoadF32(base, obj + kEnemyPosOff + 4u);
-  g_track_valid = true;
+  if (g_track_hp > 0.0f) {
+    if (!g_track_obj && LoadF32(base, obj + 152u) > 0.0f) g_track_obj = obj, g_track_pin = LoadF32(base, obj + kEnemyPosOff);
+    if (obj == g_track_obj) {
+      uint32_t bits;
+      std::memcpy(&bits, &g_track_pin, sizeof(bits));
+      bits = __builtin_bswap32(bits);
+      std::memcpy(base + obj + kEnemyPosOff, &bits, sizeof(bits));
+    }
+  }
+  if (!g_track_obj || obj == g_track_obj) {
+    g_track_x = LoadF32(base, obj + kEnemyPosOff);
+    g_track_y = LoadF32(base, obj + kEnemyPosOff + 4u);
+    g_track_valid = true;
+  }
+  if (g_track_hp > 0.0f) {
+    uint32_t bits;
+    std::memcpy(&bits, &g_track_hp, sizeof(bits));
+    bits = __builtin_bswap32(bits);
+    std::memcpy(base + obj + 152u, &bits, sizeof(bits));
+    std::memcpy(base + obj + 156u, &bits, sizeof(bits));
+  }
 }
 
 // Test bed: enemy clock (see EnemyClockStart). Off unless the test driver arms it.
@@ -325,7 +347,13 @@ void DebugTrackEnemy(const std::string& name) {
   std::lock_guard lock(g_dump_mutex);
   g_track_name = name;
   g_track_valid = false;
+  g_track_obj = 0;
   g_tracking.store(!name.empty());
+}
+
+void DebugTrackedEnemyHp(float hp) {
+  std::lock_guard lock(g_dump_mutex);
+  g_track_hp = hp;
 }
 
 bool DebugTrackedEnemyPos(float* x, float* y) {
@@ -482,6 +510,15 @@ loc_825BF008:
     }
     if (clock) RecordClock(base, ctx.r3.u32, enemy, ctx.f31.f64, ctx.f1.f64);
   }
+  uint32_t lifted;  // up in the air with Sorin's rising cut
+  lifted = 0u;
+  if (harmony::sorin_lift::Wanted() && IsEnemy(base, ctx.r3.u32, ctx.r11.u32)) {
+    const float share = harmony::sorin_lift::Before(ctx.r3.u32, CachedEnemyName(base, ctx.r3.u32), static_cast<float>(ctx.f31.f64));
+    if (share != 1.0f) {
+      ctx.f1.f64 = static_cast<double>(static_cast<float>(ctx.f31.f64) * share);
+      lifted = ctx.r3.u32;
+    }
+  }
   {  // own scope, as above
     if (harmony::fps_probe::HurtNow(base, ctx.r3.u32, ctx.r11.u32)) {  // test bed, off unless asked for
       const PPCContext saved = ctx;
@@ -495,6 +532,7 @@ loc_825BF008:
     ctx.lr = 0x825BF040;
     REX_CALL_INDIRECT_FUNC(ctx.ctr.u32);
     harmony::fps_probe::After(base);
+    if (lifted) harmony::sorin_lift::After(lifted);
   }
   ctx.r31.u64 = REX_LOAD_U32(ctx.r29.u32 + -9784);
 loc_825BF044:
