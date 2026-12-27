@@ -223,6 +223,8 @@ PowerShell session. First full build (extract, codegen, compile; 10-30 min, ~10 
   Dive kick: Soma's own (state 22, enter `sub_830ADF90` / update `sub_830AE1A8` in his module: 450 px/s down, up to 260 sideways, bounces at 300; sprite
   animations 40 straight, 39 diagonal, 11 bounce), so input, damage and co-op are the game's. A pose of his hides the game's attack boxes, so no pose may
   show in state 22, nor the sheathe pose in state 10 (slide); a draw or dash started in a slide does, and `Under` then lets the slide or swing go on where it was, so it can't hit twice. A hit plays his own back flip (135) over the bounce, unless he is sheathing (the glint must stay readable); his own PC decides it and tells the others (`Fx::kFlip`). His touch is `DiveDraw`: a bounce with a draw ready opens the perfect window again; a draw let go in the kick waits for its end.
+  Taunt (Up held 0.35 s, drawing only, silent but for the ghost's music): animation 145 = the hand goes to his face, he sighs into it (you see it, there is no sound), 124 = he stays like that (one picture), 146 = the hand comes down
+  (`LowerHand`: from where it was if he lets go early). Friends' games play the same from his state packet (`PoseFriend`). Bot scenario `sorin_taunt` (2 bots).
   Attack pressed with the stick to a side is hidden from the game (`RunHold`), so its swing does not stop him; a tap swings on release. A swing begun standing is broken off when he
   holds on and pushes the stick. A press that completes a motion is never hidden: `MotionWith` asks the game's own comparison (method +1068). His only motion is quarter circle + X. Bot scenario `sorin_charge` (1 bot).
   X and Y charge in the middle of every move of his: X pressed in one is hidden from the game too (`KeepsMove`), and what is let go while the move doesn't allow it waits
@@ -352,7 +354,7 @@ PowerShell session. First full build (extract, codegen, compile; 10-30 min, ~10 
 - `weapon_special.cpp` — the Yamato's command special (table `kSpecials`): 6 hits 0.10 s apart instead of 3, light and dark blue blades, up to 4 in a row with the
   full motion each time, also in the air (the player hangs there while it is out). Other weapons keep the game's special.
 - `sorin_sound.{h,cpp}` + `sorin_sound_core.h`, `sorin_voice_core.h` — everything Sorin is heard with, on every PC and for every Sorin, nothing sent for it: a touch per sword
-  over the game's slash (`SlashOf`; files `mod_assets/sorin_*.wav`, made by `tools/gen_sorin_sounds.py`), skills, sheathing, the awakened form with its fire loop, the taunt's sigh and
+  over the game's slash (`SlashOf`; files `mod_assets/sorin_*.wav`, made by `tools/gen_sorin_sounds.py`), skills, sheathing, the awakened form with its fire loop, the taunt's
   club loop (one bar = one dance of the ghost, 129 ticks; one loop however many Sorins taunt), and his voice. The voice: he runs on Soma's module, so the game asks for Soma's lines
   (`VX_SOM2_ATK1`); the hook on `sub_82591818` (every cue of the game starts there) plays the same line of the game's Alucard instead, lowered and calmed by `MakeVoice`.
   In a dual crush with him the game has both shout the name of the crush his is built on (`WAZA10`, Aura Blast): the partner's cue becomes their battle cry `ATK4` (`CrushCryFor`), he shouts at the last cut (`CrushShout`).

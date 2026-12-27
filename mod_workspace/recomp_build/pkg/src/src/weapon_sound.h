@@ -28,7 +28,6 @@ inline constexpr uint32_t kSorinBlades = 0x10014u;
 inline constexpr uint32_t kSorinShot = 0x10015u;
 inline constexpr uint32_t kSorinAwaken = 0x10016u;
 inline constexpr uint32_t kSorinAwakenEnd = 0x10017u;
-inline constexpr uint32_t kSorinSigh = 0x10018u;
 inline constexpr uint32_t kSorinAura = 0x10019u;     // loop: the fire while he is awakened
 inline constexpr uint32_t kSorinClub = 0x1001Au;     // loop: what his ghost dances to
 inline constexpr uint32_t kSorinUltimate = 0x1001Bu;  // tools/gen_sorin_ultimate.py

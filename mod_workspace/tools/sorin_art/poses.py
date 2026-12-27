@@ -564,6 +564,8 @@ MORE.append(("rising_cut", False, []))
 MORE += [("counter_stand", True, []), ("counter_air", True, []), ("counter_stand_end", False, []), ("counter_air_end", False, [])]
 # 144: an upright walk, only shown on the party cards in the lobby; CARD_ANIM in patchers/sorin_gear.py
 MORE.append(("card_walk", True, []))
+# 145, 146: his taunt: the hand goes to his face and he sighs into it (124 then holds the last picture), and the hand comes down
+MORE += [("taunt_up", False, []), ("taunt_down", False, [])]
 
 # awakened: a pale rim around his body, part of what friends see (the flame behind him is drawn by the game code)
 RIM = {121: lambda t: [aura(t * 0.8, min(1.4, (t - 4) * 0.12))] if t >= 6 else [],

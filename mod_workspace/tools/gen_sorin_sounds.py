@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Synthesize Sorin's sounds: the touch each of his swords adds to a slash (sorin_slash_<name>.wav), his
-skills, the awakened form, and the taunt's sigh and club loop (sorin_<name>.wav).
+skills, the awakened form, and the taunt's club loop (sorin_<name>.wav).
 
 Under a slash the game's own sword sound (SE_PL_ATK_SWORD) keeps playing and is the base; the layers start
 with it and are quieter. Original sounds made from sine waves and noise; no game audio is used.
@@ -317,32 +317,6 @@ def aura(m, up=0):  # loop: the fire around him while he is awakened
 
 
 # ---- the taunt --------------------------------------------------------------------------------
-def sigh(m, up=0):  # a light sigh: breath through an open mouth that closes, hardly any voice
-    seconds = 1.0
-    track = lambda t, a, b: a + (b - a) * min(t / 0.8, 1.0)
-
-    def mask(t, f):
-        u = t / seconds
-        env = min(u / 0.13, 1.0) ** 1.4 * max(1 - u, 0) ** 1.5
-        out = np.zeros(len(f))
-        for (a, b), width, g in (((680, 430), 130, 1.0), ((1230, 1010), 170, 0.62), ((2550, 2380), 260, 0.34), ((3500, 3300), 420, 0.16)):
-            out += g / (1 + ((f - track(t, a, b)) / width) ** 2)
-        return env * (out + 0.05) * (f / (f + 180)) / (1 + (f / 5200) ** 4)
-    breath = m.paint(seconds, mask)
-    n = int(seconds * SR)
-    t = np.arange(n) / SR
-    drift = np.interp(np.arange(n), np.arange(n // 900 + 2) * 900, m.rng.standard_normal(n // 900 + 2) * 0.012)
-    phase = np.cumsum((112 - 30 * t) * (1 + drift)) / SR % 1.0
-    glottis = np.where(phase < 0.6, np.sin(np.pi * phase / 0.6) ** 2, 0.0) - 0.3
-    voiced = np.zeros(n)
-    for f, bw, g in ((560, 90, 1.0), (1120, 120, 0.4), (2450, 200, 0.12)):
-        k = np.arange(int(0.03 * SR)) / SR
-        voiced += np.convolve(glottis, np.sin(2 * np.pi * f * k) * np.exp(-np.pi * bw * k), "full")[:n] * g
-    voiced *= np.minimum(t / 0.16, 1) ** 2 * np.exp(-(t / 0.34) ** 2)
-    m.add(breath, 0.8)
-    m.add(voiced / np.abs(voiced).max(), 0.2)
-
-
 # The ghost's dance (sorin_ghost.bin) is 129 ticks long: one bar of four beats, 111.6 BPM. His arms sway on
 # beats 1 and 2, he spins into beat 3, points up on it (tick 64), and shuffles from beat 4 (tick 94) on.
 DANCE = 129 / 60
@@ -408,7 +382,7 @@ def club(m, up=0):  # loop: original deep house, four bars = four dances
 SOUNDS = {
     "ready": (ready, 0, 0.42), "sheathe": (sheathe, 0, 0.5), "dash": (dash, 0, 0.6), "far": (far, 0, 0.65),
     "blades": (blades, 0, 0.85), "shot": (shot, 0, 0.28), "awaken": (awaken, 0, 2.3), "awaken_end": (awaken_end, 0, 0.75),
-    "aura_loop": (aura, 0, AURA), "sigh": (sigh, 0, 1.0), "club_loop": (club, 0, DANCE * BARS),
+    "aura_loop": (aura, 0, AURA), "club_loop": (club, 0, DANCE * BARS),
 }
 SWORDS = {
     "threadbare": (threadbare, 0, 0.25), "ashen": (ashen, 0, 0.36), "widow": (widow, 0, 0.8),
