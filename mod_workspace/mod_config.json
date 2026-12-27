@@ -2,6 +2,10 @@
   "mod_name": "Castlevania: Harmony of Despair - Custom Expansion Mod",
   "mod_version": "3.3.0",
   "changelog": [
+<<<<<<< HEAD
+=======
+    "FIX (v3.3.0): Sorin's Final Draw: when a partner starts a dual crush with him before its lines open, he gets his five bright diamonds back and stays in his awakened form, so he can use it again after the crush. Before, the diamonds and the form were lost.",
+>>>>>>> origin/main
     "NEW (v3.3.0): Sorin has an ultimate, Final Draw. In his awakened form, perfect draws earn bright diamonds. With five of them, press B without a direction on the ground: he draws again and again, everything goes quiet, and all the cuts open at once. Nothing can hurt him while it lasts, and it ends the awakened form.",
     "NEW (v3.3.0): Sorin's skills level up with use, like the other hunters' subweapons: Awakened Form (B), Rising Cut (Up + B), Dash Cut (left or right + B), Counter Draw (Down + B), Distant Cut (Y, held or not) and Orbiting Blades (Up + Y, and now RB too). They have names, icons and level bars on his Offensive Gear page, and F6 > Character > Sorin's Moves shows every level. A skill starts at 80% of its damage, passes 100% at level 7 and reaches 128% at level 15. The Awakened Form drains 2% less MP a level. Levels 10 to 12 need Hard+ unlocked, 13 to 15 Legend.",
     "CHANGE (v3.3.0): Sorin: the awakened form costs all five diamonds instead of three and makes him 20% stronger instead of 5%. It uses 6 MP a second instead of 9, and perfect draws give half their usual MP back in it (before: none). You now start it with B alone on the ground instead of Up + B. Press B twice quickly to leave it early.",
