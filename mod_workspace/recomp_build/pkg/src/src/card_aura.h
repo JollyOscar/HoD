@@ -23,6 +23,19 @@ void OnLocalPlayerTick(uint32_t game_player);  // game thread, every frame of th
 void OnNetPacket(uint32_t from_vip, const uint8_t* data, size_t len);
 
 void Draw(ImGuiIO& io);
+
+// Where the picture that is on the screen now has the players. The game is up to a few pictures ahead of it, so anything
+// drawn at a player's newest place, or with the newest camera, slides against the picture when the camera moves.
+struct Shown {
+  uint32_t swap = 0;  // which picture, 0 = not known
+  float cam_x = 0, cam_y = 0, zoom = 1, view_w = 0, view_h = 0;  // its camera: the corner in the stage
+  int own = -1;       // the local player's slot
+  struct Place {
+    bool ok = false;
+    float x = 0, feet = 0;  // in the stage
+  } at[6];
+};
+Shown OnScreen();
 void DrawPanel();  // choice, preview, colours and how to get them: F6 > Character > Aura and the main menu's Customization
 
 // Test driver only: picks an aura (0 = keep) and colours, as if every card were owned; nothing is saved.

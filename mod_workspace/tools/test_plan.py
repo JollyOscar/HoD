@@ -92,7 +92,7 @@ RULES = [
     Rule("sorin_level9_core.h", ("sorin_level9",), look="the dash cut, counter and five blades at level 9, one clip"),
     Rule("sorin_skills.cpp sorin_skills.h", ("sorin_skills",),
          look="Sorin's skill page (Preparations > equipment): five names, icons, MP, level bars, description"),
-    Rule("sorin_counter.h", ("sorin_counter", "sorin_counter --counter off", "sorin_air"),
+    Rule("sorin_counter.h", ("sorin_counter", "sorin_counter --counter off", "sorin_air", "sorin_stance"),
          note="the counter draw; its rules alone: sorin_counter_core_test"),
     Rule("sorin_moves_fx.h", look="the changed effect (sorin_colours takes the pictures; solo clip is enough)"),
     Rule("sorin_fx_art.h", look="the changed effect (sorin_colours takes the pictures; solo clip is enough)"),

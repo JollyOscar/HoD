@@ -1,7 +1,7 @@
 // Sorin's counter draw (#146 idea 5, "a parry from the sheath"): pure rules, no engine, so
 // tools/tests/sorin_counter_core_test.cpp can check them offline. Engine side: sorin_moves.cpp; switch: sorin_counter.h.
 //
-// Down + B, on the ground or in the air: he holds the hilt for `window` seconds. A hit in that moment
+// Down + B, on the ground or in the air: he holds the sheathed sword upright before him for `window` seconds, on screen exactly that long. A hit in that moment
 // does him no harm and is answered at once by two slashes that count as a perfect draw and cost no MP
 // (kCounterBeats: the power and reach of one let go on the glint, times `power`). A stance that catches nothing leaves him open for `whiff_wait`.
 // From the catch until his answer is over, and a moment longer (`after`), nothing hurts him.
@@ -16,7 +16,7 @@
 namespace harmony::sorin::counter {
 
 struct Tuning {
-  float window = 0.30f;      // the stance catches hits this long (design doc: about 0.3 s; a perfect draw's is 0.193 s)
+  float window = 0.50f;      // the stance catches hits this long (Alex, 2026-12-27; it was 0.30 s; a perfect draw's is 0.193 s)
   float after = 0.60f;       // after a catch nothing hurts him for this long: his answer (animation 138, 0.45 s) and 0.15 s more
   float power = 1.0f;        // the answer = a perfect draw times this (1 = exactly a perfect draw)
   float stance_mp = 0.0f;    // MP to take the stance (design doc: none)
