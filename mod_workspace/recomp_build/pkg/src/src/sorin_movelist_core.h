@@ -111,7 +111,7 @@ inline std::vector<Move> Moves(bool counter = true) {
   if (counter) {
     const auto& c = harmony::sorin::counter::kTune;
     m.push_back({"Down + B", "Counter draw", c.stance_mp > 0.0f ? Num(c.stance_mp) + " MP" : "",
-                 "On the ground or in the air, he holds the hilt for " + Secs(c.window) + ". A hit in that moment does him no harm and is "
+                 "On the ground or in the air, he holds the sheathed sword upright before him for " + Secs(c.window) + ". A hit while he does so does him no harm and is "
                  "answered at once by two slashes to the side it came from, together worth a perfect draw. Nothing hurts him for " + Secs(c.after) + " from then on, until he is done. If nothing hits him, he has to wait " + Secs(c.whiff_wait) +
                  " before the next one. From level " + std::to_string(level9::kLevel) + " on there is a light third slash between the two.",
                  sorin_skills::kCounter});

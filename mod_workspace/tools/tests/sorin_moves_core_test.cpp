@@ -251,7 +251,14 @@ int main() {
     CHECK(r.Step(false, false, false, false, false, false, dt, false));
     CHECK(!r.Step(false, false, false, false, false, false, dt, false));
     for (int pose : {116, 117, 118, 119, 120, 133, 134, 135, 138, 139}) CHECK(KeepsMove(pose));
-    for (int pose : {0, 105, 106, 107, 108, 109, 110, 111, 112, 113, 114, 122, 124, 130, 131, 132, 136, 137}) CHECK(!KeepsMove(pose));
+    for (int pose : {0, 105, 106, 107, 108, 109, 110, 111, 112, 113, 114, 122, 124, 130, 131, 132, 136, 137, 140, 141, 142, 143}) CHECK(!KeepsMove(pose));
+    // The counter's stance loops until the game code ends it; its ending gives way to running and jumping, not to letting go of Down.
+    for (int a : {kCounterStand, kCounterAir}) CHECK(IsCounterStance(a) && FindAnim(a)->loop && !IsCounterEnd(a));
+    for (int a : {kCounterStandEnd, kCounterAirEnd}) CHECK(IsCounterEnd(a) && !FindAnim(a)->loop && FindAnim(a)->free == 0);
+    Pose low;
+    low.Play(kCounterStandEnd);
+    CHECK(!GivesWay(low, Stance::kCrouch, 0, false) && !GivesWay(low, Stance::kStand, 5, false));
+    CHECK(GivesWay(low, Stance::kCrouch, 1, false) && GivesWay(low, Stance::kCrouch, 11, false) && GivesWay(low, Stance::kCrouch, 62, true));
   }
   // A draw let go in a move comes out right after it, as good as it was; then the usual pause before the next charge.
   for (const bool late : {false, true}) {
@@ -525,6 +532,7 @@ int main() {
   for (int i = 0; i < 60; ++i) au.Step(px += 3.0f, 200, true, 1 / 60.0f);
   const float feet_lag = px - au.j[0].x, tip_lag = px - au.j[Aura::kJoints - 1].x;
   CHECK(tip_lag > 8.0f && tip_lag > 2.0f * feet_lag && tip_lag <= Aura::kMaxLag);
+  CHECK(px - au.j[4].x < 10.0f);  // round his head it stays on him
   float past = 0;
   for (int i = 0; i < 180; ++i) {
     au.Step(px, 200, true, 1 / 60.0f);

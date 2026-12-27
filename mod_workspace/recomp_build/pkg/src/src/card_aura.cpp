@@ -450,6 +450,28 @@ void OnNetPacket(uint32_t from_vip, const uint8_t* data, size_t len) {
   g_mates[pkt.slot] = {worn, from_vip, Clock::now()};
 }
 
+Shown OnScreen() {
+  static_assert(std::size(Shown{}.at) == kSlots);
+  Shown out;
+  std::lock_guard lock(g_mutex);
+  const uint32_t shown = SwapsShown();
+  const View* v = AtSwap(g_views, shown);
+  if (!v || !StillThere(v->swap, shown) || !(v->zoom > 0.01f)) return out;
+  out.swap = shown;
+  out.zoom = v->zoom;
+  out.cam_x = -v->off_x / v->zoom;
+  out.cam_y = -v->off_y / v->zoom;
+  out.view_w = v->w;
+  out.view_h = v->h;
+  for (uint32_t slot = 0; slot < kSlots; ++slot) {
+    const Body* b = AtSwap(g_players[slot].bodies, shown);
+    if (!b || !b->visible || !StillThere(b->swap, shown)) continue;
+    out.at[slot] = {true, static_cast<float>(b->x), static_cast<float>(b->y)};
+    if (b->local) out.own = static_cast<int>(slot);
+  }
+  return out;
+}
+
 void Draw(ImGuiIO& io) {
   if (!harmony::stage_flow::IsInStage() || io.DisplaySize.x <= 0.0f) return;
   std::lock_guard lock(g_mutex);
