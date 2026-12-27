@@ -1,6 +1,6 @@
 {
   "mod_name": "Castlevania: Harmony of Despair - Custom Expansion Mod",
-  "mod_version": "3.3.0",
+  "mod_version": "3.3.1",
   "changelog": [
     "FIX (v3.3.1): Sorin can use every skill in the air now: Rising Cut (Up + B, once per jump), Counter Draw (Down + B), the awakened form and Final Draw (B alone with the diamonds for it), Orbiting Blades and Distant Cut. With no diamonds to spend, B alone in the air is still the dash cut.",
     "FIX (v3.3.1): Sorin's B moves no longer get lost or come out as a dash when you press them in another move, just before landing or in the instant a hit lands on him. The game remembers the press and the direction you held for about a third of a second and uses it at the first moment it can.",
