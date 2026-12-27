@@ -43,7 +43,6 @@ constexpr uint32_t kWeaponTablePtr = 0x8291D970u;  // -> +4 record data, +12 tab
 constexpr uint32_t kWeaponRecordSize = 150u;
 constexpr uint32_t kRecordElements = 8u;
 constexpr uint32_t kRecordGraphics = 80u + 4u * (kCharId - 1u);
-constexpr uint32_t kOwnPictures = 0xFFFFFFB0u;  // p_wpb0..bf.opd
 constexpr uint32_t kPlayerDllOff = 2340u;
 constexpr uint32_t kGetCharIdSlot = 576u;
 
@@ -110,8 +109,9 @@ REX_HOOK_RAW(sub_8246E108) {
       ctx = saved;
       const uint32_t look = Ok(rec) ? BorrowedLook(id, U32(rec + kRecordElements)) : 0u;
       // vanilla records hold 0 here (= the plain sword wp00, four times), not "none"
-      if (Ok(rec) && U32(rec + kRecordGraphics) != kOwnPictures + look) {
-        rex::memory::store_and_swap<uint32_t>(At(rec + kRecordGraphics), kOwnPictures + look);
+      const uint32_t picture = 0xFFFFFF00u | BorrowedPicture(look);  // four pictures of one byte each, FF = none
+      if (Ok(rec) && U32(rec + kRecordGraphics) != picture) {
+        rex::memory::store_and_swap<uint32_t>(At(rec + kRecordGraphics), picture);
         REXLOG_INFO("[mod] Sorin holds weapon {}: drawn as his sword {}", id, look);
       }
     }

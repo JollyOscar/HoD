@@ -2,7 +2,7 @@
 
 **This is a draft, not a release.** Everything below has its line in the `changelog` of `mod_config.json` (the in-game F9 notes).
 `PATCH_NOTES.md` is written from published releases by `tools/gen_patch_notes.py`.
-v3.3.2 is the live release; this lists what comes on top of it: #206, #208, #209 and #211 are in `main`; the database (#205), Sorin's new slide and dive kick, and his new taunt still have to be merged and added here.
+v3.3.2 is the live release; this lists what comes on top of it: #206, #208, #209, #211 and #212 are in `main`; the database (#205), Sorin's new slide and dive kick, and his new taunt still have to be merged and added here.
 
 ## New
 
@@ -18,6 +18,7 @@ v3.3.2 is the live release; this lists what comes on top of it: #206, #208, #209
 
 ## Fixes
 
+- Plain swords and maces that Sorin borrows have a clean steel blade or a plain iron one in his hand, not the look of his own swords.
 - Sorin's draws in the air cut across and down. Only the Rising Cut swings upwards.
 - The flame of Sorin's awakened form, his orbiting blades and his other effects stay on him when the camera moves.
 
@@ -32,8 +33,8 @@ v3.3.2 is the live release; this lists what comes on top of it: #206, #208, #209
 
 Check on the release build before publishing:
 
-- 2-player co-op: a teammate's Sorin with the new hair, normal and awakened, in two outfits, with his taunt and its ghost; a teammate's blade for swords 177 and 184.
+- Done on the PC check of #205 with `main` b2e4427: a teammate's Sorin with the new hair in two outfits, awakened, with the taunt's ghost; a teammate's blades 177 and 184; a borrowed Muramasa.
 - `bot_test.py run sorin_counter` once.
-- A look at the counter stance, rising cut, ultimate, dive kick, death and the crouching swing; a few of the 23 new blades nobody has seen in the game; a borrowed sword.
-- The picture beside a teammate Sorin's HP bar and his walk on the lobby card, in one of the outfits nobody has seen in the game.
+- A look at the counter stance, rising cut, ultimate, dive kick, death and the crouching swing; a few of the 23 new blades nobody has seen in the game.
+- 2-player co-op: a teammate's Sorin with a borrowed plain sword; the picture beside his HP bar and his walk on the lobby card, in one of the outfits nobody has seen in the game.
 - Sorin's figure in Color Palettes and in the database.
