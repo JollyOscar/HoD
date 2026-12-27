@@ -57,6 +57,24 @@ std::string Num(double v) {
 }
 std::string Pct(double fraction) { return Num(fraction * 100.0) + "%"; }
 
+// Looser, for sentences that are still being reworded: every number that the pattern's group 1 catches in the topic is
+// this one, and there is at least one.
+void SaysNumber(std::string_view key, const char* pattern, double expected, const char* source) {
+  const std::string body = Body(key);
+  if (body.empty()) return;
+  const std::regex re(pattern);
+  int seen = 0;
+  for (auto it = std::sregex_iterator(body.begin(), body.end(), re); it != std::sregex_iterator(); ++it, ++seen) {
+    if (std::stod((*it)[1].str()) == expected) continue;
+    std::printf("FAIL: topic '%.*s' says \"%s\", the code says %s (from %s)\n", static_cast<int>(key.size()), key.data(), it->str().c_str(),
+                Num(expected).c_str(), source);
+    ++failures;
+  }
+  if (seen) return;
+  std::printf("FAIL: topic '%.*s' no longer matches %s (from %s); update this test\n", static_cast<int>(key.size()), key.data(), pattern, source);
+  ++failures;
+}
+
 std::string ReadText(const char* path) {
   std::ifstream in(path);
   if (!in) {
@@ -149,8 +167,10 @@ int main() {
       const std::string luck = R"(int TierLuckBonus\(\) \{[^}]*?case 1: return (\d+);)";
       const std::string luck2 = R"(int TierLuckBonus\(\) \{[^}]*?case 2: return (\d+);)";
       const double plus = Find(cpp, luck.c_str(), "TierLuckBonus Hard+"), legend = Find(cpp, luck2.c_str(), "TierLuckBonus Legend");
-      Says("tiers", "+" + Num(plus) + " luck for enemy drops on Hard+, +" + Num(legend) + " on Legend", "mod_tiers.cpp TierLuckBonus");
-      Says("enemy_drops", "+" + Num(plus) + " LCK for enemy drops on Hard+ and +" + Num(legend) + " on Legend", "mod_tiers.cpp TierLuckBonus");
+      for (const char* key : {"tiers", "enemy_drops"}) {
+        SaysNumber(key, R"(\+(\d+) (?:LCK|luck)[^.\n]*? on Hard\+)", plus, "mod_tiers.cpp TierLuckBonus");
+        SaysNumber(key, R"(Hard\+,? (?:and )?\+(\d+) on Legend)", legend, "mod_tiers.cpp TierLuckBonus");
+      }
       const std::string speed = R"(float TierEnemySpeed\(\) \{[^}]*?case 1: return ([\d.]+)f;)";
       const std::string speed2 = R"(float TierEnemySpeed\(\) \{[^}]*?case 2: return ([\d.]+)f;)";
       Says("tiers", "enemies move " + Pct(Find(cpp, speed.c_str(), "TierEnemySpeed Hard+") - 1.0) + " faster", "mod_tiers.cpp TierEnemySpeed");
