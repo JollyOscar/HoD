@@ -1,11 +1,17 @@
 # Patch Notes: Castlevania HoD Expansion Mod
 
-Latest: **v3.3.1**. Newest release first. Every note is the text published with that release on GitHub.
+Latest: **v3.3.2**. Newest release first. Every note is the text published with that release on GitHub.
 
 **Updating:** open `launch_modded.bat` as usual; it updates before the game starts. Everyone in a co-op room needs
 the same version: different versions can't join each other.
 
 New install: download [HoD_ModPack.zip](https://github.com/JollyOscar/HoD/releases/latest/download/HoD_ModPack.zip), extract it and run `install_mod.bat`.
+
+## v3.3.2 (2026-12-27)
+
+- **Fix:** The game no longer crashes when somebody hits the skull a Yorick kicks (Chapter 2 and everywhere else he appears). This crash came with v3.3.0.
+
+Sync hash `C5C6C785E154` · [Release page](https://github.com/JollyOscar/HoD/releases/tag/v3.3.2)
 
 ## v3.3.1 (2026-12-27)
 
