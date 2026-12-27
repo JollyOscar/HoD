@@ -17,6 +17,21 @@ enum class Section { kStart, kRules, kCharacters, kGear, kSkills, kFood, kEnemie
 constexpr std::array<const char*, static_cast<size_t>(Section::kCount)> kSectionNames = {
     "Start here", "How it works", "Characters", "Gear", "Skills", "Food & items", "Enemies", "Chapters", "Modes & options"};
 
+// How each martial art is done, by its id: the game's own motion lists, and what its code asks for where it has none.
+constexpr std::array<const char*, 11> kMartialInputs = {
+    "Down, up, then attack",                                // Uppercut
+    "Up, back, down, forward, then attack",                 // Tackle
+    "RB, on the ground or once in each jump",               // Spin Kick
+    "Up, back, down, forward, then attack",                 // Guardian Knuckle
+    "Back, down, forward, then attack",                     // Danger Knee
+    "Up, back, down, forward, then attack",                 // Sonic Strike
+    "LB in the air, once in each jump",                     // Somersault
+    "Forward, back, down, forward, then attack",            // Omnia Vanitas
+    "Forward, down, back, forward, then attack",            // Forward Roll
+    "Slide (crouch and jump), then jump during the slide",  // Sliding Kick
+    "RB",                                                   // Guard
+};
+
 struct Topic {
   const char* key;
   Section section;
@@ -81,7 +96,12 @@ inline constexpr Topic kTopics[] = {
      "? LT uses the item you carry. We have not checked that one; Button Config shows it.\n"
      "# Changing gear during a chapter\n"
      "You can only do that at the open books in the castle. With the mod, X at a book opens your saved loadouts.\n"
-     "> topic:tech\n> topic:keys"},
+     "> topic:martial\n> topic:tech\n> topic:keys"},
+    {"martial", Section::kStart, "Martial arts: how to do them", "input command combo stick direction quarter circle scroll jonathan julius richter maria",
+     "Jonathan, Julius, Richter and Maria learn extra moves from scrolls.\n"
+     "- Press the directions quickly one after the other, then attack (X).\n"
+     "- Forward is the way you look, back the other way. So turned to the left, forward is left.\n"
+     "- Diagonals count: \"down, down-forward, forward\" is one roll of the stick."},
     {"words", Section::kStart, "Words and short forms", "glossary meaning str int con mnd lck hp mp atk def",
      "- HP: your health. At 0 you die.\n"
      "- MP: what skills cost. It comes back by itself.\n"

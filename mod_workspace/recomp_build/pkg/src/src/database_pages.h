@@ -421,6 +421,7 @@ class Book {
     const bool by_copies = skill_levels::ByCopies(category);
     const bool passive = x.type == kSoul && !skill_levels::AttackSoul(id);
     if (x.type == kMartialArt) {
+      if (x.id >= 0 && static_cast<size_t>(x.id) < kMartialInputs.size()) Fact(p, "How to do it", kMartialInputs[static_cast<size_t>(x.id)], "topic:martial");
       if (x.power > 0) Fact(p, "Power", std::to_string(x.power) + "% of your weapon's attack", "topic:damage");
     } else if (passive) {
       if (x.copies > 1 && x.power_top > 0) {
@@ -448,7 +449,7 @@ class Book {
                                    ? "Guardian soul: RB" : "B, up + B, forward + B or down + B");
     }
     if (x.type == kMartialArt) {
-      Bullet(p, "Learned once from a scroll. It does not level up. The game's own How to Play > Martial Arts shows the input.");
+      Bullet(p, "Learned once from a scroll. It does not level up.");
     } else if (by_copies) {
       if (past_nine) Bullet(p, "Every copy you own is one level. 9 in the original game, 12 with Hard+ unlocked, 15 with Legend.");
       else if (x.type == kSoul && x.copies <= 1) Bullet(p, "One copy is enough.");
@@ -467,7 +468,7 @@ class Book {
       }
     }
     Fact(p, "Also raises weapon attack of", growers, "topic:growth");
-    Link(p, x.type == kMartialArt ? "topic:controls" : "topic:skill_levels");
+    Link(p, x.type == kMartialArt ? "topic:martial" : "topic:skill_levels");
   }
 
   // The item without its " +1" / " +2".
@@ -587,7 +588,7 @@ class Book {
       const std::string chapter = "Ch. " + std::to_string(where.first);
       const Enemy* boss = where.second == 0 ? data_.FindEnemy(kChapterInfo[static_cast<size_t>(where.first)].boss) : nullptr;
       std::vector<Cell> row = {boss ? Cell{boss->name + " (" + chapter + ")", Known(KeyOf(*boss)), 0}
-                                    : Cell{chapter + " " + kChestKinds[static_cast<size_t>(where.second)] + (where.second == 0 ? "" : " chest"), ChapterKey(where.first), 0}};
+                                    : Cell{chapter + " " + kChestKinds[static_cast<size_t>(where.second)], ChapterKey(where.first), 0}};
       for (const Odds& o : odds) {
         row.push_back({o.chests == 0 ? "-" : Chance(o.low, o.high) + (o.chests > 1 ? " (" + std::to_string(o.chests) + " chests)" : ""), "", 0});
       }
@@ -876,6 +877,18 @@ class Book {
     for (const Topic& t : kTopics) {
       if (key != t.key) continue;
       Body(p, t.body);
+      if (key == "martial") {
+        for (const int who : {3, 5, 4, 9}) {
+          Block moves = Table({"Move", "How to do it"});
+          for (size_t i = 0; i < kMartialInputs.size(); ++i) {
+            const Item* x = data_.Find(kMartialArt, static_cast<int>(i));
+            if (x && (x->mask & Bit(who)) != 0u) moves.rows.push_back({ItemCell(x->type, x->id), {kMartialInputs[i], "", 0}});
+          }
+          if (moves.rows.empty()) continue;
+          Head(p, kCharacterNames[static_cast<size_t>(who)]);
+          p.push_back(std::move(moves));
+        }
+      }
       if (key == "cards") {
         for (const card_rewards::Step& s : card_rewards::kSteps) Bullet(p, std::to_string(s.cards) + " blue cards: " + s.text);
         Link(p, "topic:tiers");
