@@ -28,6 +28,7 @@
 #include <toml++/toml.hpp>
 
 #include "achievements.h"
+#include "balance_probe.h"
 #include "mod_extras.h"
 #include "netplay/online.h"
 #include "netplay/sessions.h"
@@ -41,6 +42,8 @@
 #include "sorin_moves_fx.h"
 #include "sorin_skills.h"
 #include "sorin_rise_fx.h"
+#include "sorin_lift.h"
+#include "sorin_lift_core.h"
 #include "sorin_ultimate_fx.h"
 #include "stage_flow.h"
 #include "testbot.h"
@@ -189,6 +192,8 @@ struct Local {
   Focus focus;
   harmony::sorin::counter::Counter counter;  // Down + B (sorin_counter.h)
   rise::Rise rise;            // Up + B (sorin_rise_core.h)
+  float rise_feet = 0;        // his feet when he left the ground
+  float rise_x = 0, rise_slide = 0;  // where he began, how far he slides in
   ultimate::Ultimate ult;     // B alone with five bright diamonds (sorin_ultimate_core.h)
   ultimate::DoubleTap leave;  // B alone twice ends the awakened form
   bool hit_pending = false;  // TakeDamage asked about a hit: AfterTakeDamage says whether it took HP
@@ -442,10 +447,6 @@ bool StepPose(uint32_t player, uint32_t dll, float dt) {
     slot->cut_in = (p->id == 117 || p->id == 134) && swings && slot->swing_age <= kTune.dash_time + dt;
   }
   slot->cut_in |= starts;
-  if (p->id == rise::kAnim && StanceOf(game_anim) == Stance::kAir) {  // he leaves the ground in it: the landing ends it, and a second jump
-    slot->from = Stance::kAir;
-    if (p->t >= rise::kEndTick && (game_anim == 10 || game_anim == 38 || game_anim == 74 || game_anim == 75)) p->Stop();
-  }
   // The game's kicks hit with their own animation. A friend's draw may arrive while he still dives here.
   const bool kicks = (state == kStateDive && (old_state != state || IsLocal(player))) ||
                      (state == kStateSlide && old_state != state && p->id != 116);
@@ -1105,13 +1106,27 @@ static void StartRise(PPCContext& ctx, uint8_t* base, const Weapon& w, int dir) 
     h.attack_id = NewAttackId();
     L.hits.push_back(h);
   }
-  Show(ctx, base, Fx::kRise, L.x, L.y, L.x, L.y, dir, rise::kAnim);
+  L.rise_x = L.x;
+  L.rise_slide = rise::kTune.slide;
+  {
+    std::lock_guard lock(S().mutex);
+    const auto now = Clock::now();
+    for (const auto& [obj, e] : S().enemies) {
+      const float ahead = (e.x - L.x) * static_cast<float>(dir);
+      if (ahead > -rise::kReachBack && std::fabs(e.y - L.y) < 60.0f && e.hp > 0.0f && now - e.at < std::chrono::milliseconds(200)) {
+        L.rise_slide = std::min(L.rise_slide, rise::SlideTo(ahead));
+      }
+    }
+  }
+  const float x = L.x + L.rise_slide * static_cast<float>(dir);  // where he leaves the ground
+  Show(ctx, base, Fx::kRise, x, L.y, x, L.y, dir, rise::kAnim);
   Count(&Shared::n_rises);
-  if (harmony::testbot::Active()) REXLOG_INFO("[test] sorin rise starts at ({:.0f}, {:.0f}), atk {:.1f}", L.x, L.y, w.atk);
+  if (harmony::testbot::Active()) REXLOG_INFO("[test] sorin rise starts at ({:.0f}, {:.0f}), slides {:.0f}, atk {:.1f}", L.x, L.y, L.rise_slide, w.atk);
+  harmony::balance_probe::TestLogBodies(L.x, L.y, 400);
 }
 
 // One step of it: he stands, leaves the ground by the game's own jump, and flies at the cut's speed until it is over.
-static void StepRise(uint32_t player, uint32_t dll, bool still, bool broken, float dt) {
+static void StepRise(PPCContext& ctx, uint8_t* base, uint32_t player, uint32_t dll, bool still, bool broken, float dt) {
   using Do = rise::Rise::Do;
   const bool was = L.rise.on;
   const float from = L.rise.t;
@@ -1128,7 +1143,11 @@ static void StepRise(uint32_t player, uint32_t dll, bool still, bool broken, flo
   if (now == Do::kNothing || !Ok(phys)) return;
   PutF32(phys + kPhysVx, 0.0f);
   PutU32(dll + kFacingLeftOff, L.rise.dir < 0 ? 1u : 0u);  // the slash is on this side
+  if ((now == Do::kStand || now == Do::kLaunch) && !still) {
+    if (const float go = rise::SlideAt(L.rise.t) - rise::SlideAt(from); go > 0.0f) Shove(ctx, base, player, go * L.rise_slide / rise::kTune.slide * static_cast<float>(L.rise.dir));
+  }
   if (now == Do::kLaunch) {
+    L.rise_feet = F32(player + kFeetOff + 4u);
     PutU32(dll + kNextStateOff, kStateJump);
     PutU32(dll + kNextPoseOff, 0u);
   } else if (now == Do::kFly || now == Do::kLetGo) {
@@ -1264,7 +1283,7 @@ void AfterPlayerStep(PPCContext& ctx, uint8_t* base, uint32_t player, uint32_t d
   const bool scripted = U8(player + kScriptedOff) != 0u;
   const bool hit_stop = U32(player + kFrozenOff) != 0u;  // the pause when a swing lands
   const bool dives = state == kStateDive || U32(dll + kNextStateOff) == kStateDive;  // the game allows no attack in it
-  StepRise(player, dll, hit_stop, hurt || scripted || dives, dt);
+  StepRise(ctx, base, player, dll, hit_stop, hurt || scripted || dives, dt);
   const bool can_act = !hurt && !scripted && !dives && L.dash_left <= 0.0f && !L.ult.on && !L.rise.on;
   const bool may_charge = !hurt && !scripted && !L.ult.on;  // in every move of his
   L.since_hit = std::min(L.since_hit + dt, 99.0f);
@@ -1694,6 +1713,7 @@ void AfterHitboxes(PPCContext& ctx, uint8_t* base, uint32_t player) {
     if (h.shape == HitShape::kSprite) {
       const Pose* p = PoseOf(player, false);
       if (!p || p->id != h.anim || !HasOwnAnims(player)) {  // the cut was broken off or is over
+        if (harmony::testbot::Active() && h.anim == rise::kAnim) REXLOG_INFO("[test] sorin rise cut from {} dropped at {}, pose {}", h.tick, p ? p->t : -1.0f, p ? p->id : -1);
         h.left = 0.0f;
         continue;
       }
@@ -1703,7 +1723,12 @@ void AfterHitboxes(PPCContext& ctx, uint8_t* base, uint32_t player) {
       SpriteBoxes(player, h.anim, h.tick, std::min(now, h.until - 1), L.dir, &sprite);
       h.tick = now;
       if (now >= h.until) h.left = 0.0f;
-      for (const Rect& r : sprite) add(h, r);
+      for (Rect r : sprite) {
+        // The boxes reach back over the way he slid in, but only a little behind the place he began at.
+        if (h.anim == rise::kAnim) (h.dir > 0 ? r.x0 : r.x1) = h.dir > 0 ? std::max(r.x0, L.rise_x - rise::kReachBack) : std::min(r.x1, L.rise_x + rise::kReachBack);
+        if (harmony::testbot::Active() && h.anim == rise::kAnim) REXLOG_INFO("[test] sorin rise box tick {}: {:.0f} {:.0f} {:.0f} {:.0f}", now, r.x0, r.y0, r.x1, r.y1);
+        add(h, r);
+      }
     } else if (h.shape == HitShape::kWave) {
       const float prev = h.age;
       h.age += dt;
@@ -1758,6 +1783,13 @@ void OnLocalHit(uint32_t enemy, float damage) {
   }
   const float ex = F32(enemy + kEnemyPosOff), ey = F32(enemy + kEnemyPosOff + 4u);
   if (!std::isfinite(ex) || !std::isfinite(ey)) return;
+  if (L.rise.on && L.rise.launched && damage > 0.0f &&
+      std::any_of(L.live.begin(), L.live.end(), [](const auto& b) { return b.skill == sorin_skills::kRising; })) {
+    const float cap = lift::CapAt(L.rise.t, L.rise_feet - F32(L.player + kFeetOff + 4u));
+    if (harmony::sorin_lift::Caught c; harmony::sorin_lift::Catch(enemy, L.rise.t, cap, &c)) {
+      Send(Fx::kLift, L.rise.t, cap, c.x, c.y, L.dir, 0, c.number);
+    }
+  }
   // His achievements: was this a cut of a perfect draw (the same nearness as the cut sound below)?
   const bool on_perfect = std::any_of(L.perfect.begin(), L.perfect.end(), [&](const Rect& b) {
     return std::hypot(ex - std::clamp(ex, b.x0, b.x1), ey - std::clamp(ey, b.y0, b.y1)) < 150.0f;
@@ -1896,6 +1928,11 @@ void Init(const std::filesystem::path& user_data_root, const std::filesystem::pa
   REXLOG_INFO("[mod] Sorin's taunt ghost: {}", ok ? "loaded" : "sorin_ghost.bin not found, he taunts without it");
 }
 
+bool RiseTime(float* t) {
+  *t = L.rise.t;
+  return L.rise.on;
+}
+
 bool WantsEnemies() { return g_local_sorin.load(std::memory_order_relaxed); }
 
 void OnEnemyUpdate(uint32_t obj) {
@@ -1924,6 +1961,10 @@ void OnNetPacket(uint32_t from_vip, const uint8_t* data, size_t len) {
   if (!std::isfinite(p.ox) || !std::isfinite(p.oy)) return;
   for (float v : coords) {
     if (!std::isfinite(v) || std::fabs(v) > 1e6f) return;
+  }
+  if (p.kind == static_cast<uint8_t>(Fx::kLift)) {
+    harmony::sorin_lift::OnRemote({p.pose, p.x1, p.y1}, p.x0, p.y0);
+    return;
   }
   const auto now = Clock::now();
   auto& s = S();
