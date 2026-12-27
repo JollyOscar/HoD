@@ -22,6 +22,7 @@
 #include "achievements.h"
 #include "book_loadouts.h"
 #include "card_aura.h"
+#include "database.h"
 #include "game_dialog_nav.h"
 #include "menu_modes.h"
 #include "mod_extras.h"
@@ -122,7 +123,7 @@ class PageDialog final : public rex::ui::ImGuiDialog {
   }
 
   void DrawCustomization(bool busy) {
-    constexpr int kTabs = 2;
+    constexpr int kTabs = 3;
     int go = g_tab.exchange(-1, std::memory_order_relaxed);
     if (!busy && ImGui::IsKeyPressed(ImGuiKey_GamepadL1, false)) go = (tab_ + kTabs - 1) % kTabs;
     if (!busy && ImGui::IsKeyPressed(ImGuiKey_GamepadR1, false)) go = (tab_ + 1) % kTabs;
@@ -135,6 +136,7 @@ class PageDialog final : public rex::ui::ImGuiDialog {
     };
     tab(0, "Auras", card_aura::DrawPanel);
     tab(1, "Color Palettes", extras::DrawPaletteEditor);
+    tab(2, "Database", database::DrawPanel);
     ImGui::EndTabBar();
   }
 
@@ -237,7 +239,7 @@ REX_HOOK_RAW(sub_8243EE30) {
   __imp__sub_8243EE30(ctx, base);
   if (row != pages::kStorageRow) return;
   const uint32_t line = REX_LOAD_U32(menu);
-  harmony::menu_modes::SetText(ctx, base, line, "Choose your aura and colors.");
+  harmony::menu_modes::SetText(ctx, base, line, "Your aura, your colors, and the database.");
   const PPCContext saved = ctx;
   ctx.r3.u64 = line;
   sub_823DC8B8(ctx, base);  // puts it in the middle, by its number of lines

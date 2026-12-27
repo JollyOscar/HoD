@@ -2,6 +2,7 @@
 
 #include "graphics_menu.h"
 #include "achievements.h"
+#include "database.h"
 
 #include "ui_layout.h"
 #include "netplay/online.h"
@@ -213,10 +214,10 @@ void FpsCounterDialog::OnDraw(ImGuiIO& io) {
 //=============================================================================
 
 namespace {
-constexpr int kModuleCount = 11;
+constexpr int kModuleCount = 12;
 constexpr const char* kModuleNames[kModuleCount] = {
     "Graphics", "Controls", "Online", "Saves", "Expansion", "Loot", "Character", "Boss Rush",
-    "Jukebox", "HUD", "Achievements",
+    "Jukebox", "HUD", "Achievements", "Database",
 };
 // Remember which modular panels are popped out across F6 opens in this session.
 bool g_module_popped[kModuleCount] = {};
@@ -274,6 +275,9 @@ void GraphicsMenuDialog::DrawTabContent(int tab_index) {
       break;
     case 10:
       achievements::DrawPanel();
+      break;
+    case 11:
+      database::DrawPanel();
       break;
     default:
       break;

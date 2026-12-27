@@ -40,6 +40,7 @@
 
 
 #include "controller_remap.h"
+#include "database.h"
 #include "crash_log.h"
 #include "dlc.h"
 #include "game_fixes.h"
@@ -121,6 +122,7 @@ class HarmonyrecompApp : public rex::ReXApp {
     harmony::ui_layout::Init(paths.user_data_root);
     harmony::level_up::Init(paths.user_data_root, paths.game_data_root);
     harmony::achievements::Init(paths.user_data_root, paths.game_data_root);
+    harmony::database::Init(paths.user_data_root, paths.game_data_root);
     harmony::card_sound::Init(paths.user_data_root, paths.game_data_root);
     harmony::weapon_sound::Init(paths.user_data_root, paths.game_data_root);
     harmony::sorin_moves::Init(paths.user_data_root, paths.game_data_root);

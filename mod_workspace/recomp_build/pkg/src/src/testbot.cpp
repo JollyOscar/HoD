@@ -801,7 +801,7 @@ bool RunStep(size_t index, const Step& step) {
     const int type = static_cast<int>(ArgNum(a, "type", 0));
     const int id = static_cast<int>(ArgNum(a, "id", 0));
     const bool on = Arg<bool>(a, "on", true);
-    const size_t n = harmony::extras::TestSetWish(type, id, on);
+    const size_t n = harmony::extras::SetWished(type, id, on);
     TEST_LOG("wish {}:{} on={} list={}", type, id, on, n);
     return true;
   }

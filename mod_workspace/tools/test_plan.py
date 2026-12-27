@@ -53,6 +53,8 @@ RULES = [
     Rule("book_loadouts.cpp book_loadouts.h", ("book_loadouts",), look="the grimoire's first page and the list (one screenshot each)"),
     Rule("menu_pages.*", ("achievements",), look="both pages (scenario achievements stops at each)"),
     Rule("card_aura.*", ("aura",)),
+    Rule("database*.*", look="F6 > Database and Customization > Database: one item, one enemy, a search (one screenshot each)",
+         note="python mod_workspace/tools/imgui_checks/run_database_view.py first (seconds, no game: draws every page)"),
     Rule("card_rewards.*", ("card_rewards --cast 1,5,6,7",), look="the message and the Monster Compendium (one screenshot each)",
          note="5 = HP, damage, experience; 1 souls, 7 spells, 6 glyphs: only the ones that changed"),
     Rule("cards.*", ("aura_unlock", "yorick_skull"), note="needs a HRMOD_TEST_CARD_RATE=1 test build for the card win"),

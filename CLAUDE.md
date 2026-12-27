@@ -175,7 +175,12 @@ PowerShell session. First full build (extract, codegen, compile; 10-30 min, ~10 
   Boned differs from the Xbox rule: the whole rest of the party (2+ players) must be skeletons. Every aura has one achievement that unlocks it (`UnlocksAura`); all 92 cards still unlock all.
   Never call another module while holding its lock. Offline test `tools/tests/achievements_core_test.cpp`; bot scenarios `achievements` (menu pages), `achievements_coop`.
 - `menu_pages.{h,cpp}` — the mod's pages over the main menu: the Achievements row opens the list (hook on `sub_826564E8`, the Xbox call that shows nothing here), and the Storage Device
-  row (6) is "Customization": auras and color palettes, the same panels as in F6 (`card_aura::DrawPanel`, `extras::DrawPaletteEditor`). The game stands still under an open page.
+  row (6) is "Customization": auras, color palettes and the database, the same panels as in F6 (`card_aura::DrawPanel`, `extras::DrawPaletteEditor`). The game stands still under an open page.
+- `database.{h,cpp}` + `database_core.h`, `database_text.h`, `database_pages.h`, `database_view.{h,cpp}` — the in-game database (F6 > Database; main menu > Customization > Database), for players who are new:
+  every character, item, skill, enemy, chapter, plus how the game works. All numbers and names are read on the player's PC from their own files (tables, DLC, stage files, `loot_catalog.tsv`), so new gear, drops and
+  tier changes show up by themselves; never put a table's numbers in the repo. By hand, in `database_text.h`: topics, character guides, what each armor effect does (`Effect`). **A change to a rule, option, move or mode
+  needs its lines there**; what was neither read in the code nor measured starts with "? " (shown as "Not confirmed"). Chances are without LCK, pity and the randomizer. Display only, not host-synced.
+  Offline test `tools/tests/database_core_test.cpp` (made-up tables); pictures of every page from an install without the game: `tools/imgui_checks/run_database_view.py`. How the hidden effects were found: `docs/research/hidden_passives.md`.
 - `book_loadouts.{h,cpp}` + `book_loadouts_core.h` — saved loadouts at the grimoires in a stage: X on the book's first page (menu page 17, made by `sub_823ED5A8`, step `sub_823EDAA8`) opens the list as a page of
   `menu_pages`, A puts one on through the game's own equip calls (`sub_8245A400` / `sub_8245A7D0`), so nothing new is sent (host-synced: no). The lobby uses the same page 17 and stays as it is:
   only a book in a stage has a player handle in its session. Items the player no longer has keep what is worn. Offline test `tools/tests/book_loadouts_core_test.cpp`; bot scenario `book_loadouts`.
