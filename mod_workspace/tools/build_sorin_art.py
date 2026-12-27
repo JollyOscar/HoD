@@ -31,7 +31,8 @@ SHEET = "f_sorin%02x.csr"
 COL = "c_sorin.col"
 BODY = (-4, -40, 8, 39)           # hurt box of his own moves: the one the game uses while he stands or falls
 BODY_LOW = (-4, -16, 8, 15)       # and while he crouches
-LOW_MOVES = (113, 114, 137, 138)  # charge and draws crouching, and the counter, which starts there
+LOW_MOVES = (113, 114, 137, 138, 140, 142)  # charge and draws crouching, and the counter, which starts there (the game code makes him
+# as high as he stands while it catches: StandsToCounter)
 AWAKE_ROW = 16                    # palette rows 16..23 = awakened look of outfits 0..7
 
 # outfits: coat ramp (3, dark to light), sheath, trim pair; hair, steel and leather stay the same in all of them
