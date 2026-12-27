@@ -188,7 +188,7 @@ def build(base_path: Path, out: Path) -> dict:
                     todo.append((p, base.frames[box].hits))
                 f = seen_pose[key]
             st.append(opd.Step(f, t, a.steps[0].tail))
-        assert sum(s.time for s in st) == sum(t for _, t in old), n
+        assert sum(s.time for s in st) == max(sum(t for _, t in old), sum(t for _, t, _ in poses.KATANA.get(n, []))), n
         anims.append(opd.Anim(st, a.header))
     listing = []
     for name, loop, steps in poses.MOVES + poses.EFFECTS + poses.MORE:

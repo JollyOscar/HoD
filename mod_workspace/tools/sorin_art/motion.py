@@ -63,10 +63,14 @@ def lay_over(steps: list[tuple[int, int]], film, hits, poses: dict[int, Pose]):
     """His own pictures over a base animation: every tick keeps the boxes the base has there.
 
     A film may be shorter than the animation; the rest then plays as the base has it (mostly the idle stance).
+    It may be longer only where the base holds the same boxes from start to end (the dive kick ahead).
     """
     boxes = [f for f, n in steps for _ in range(n)]
-    if sum(n for _, n, _ in film) > len(boxes):
-        raise ValueError(f"film lasts {sum(n for _, n, _ in film)} ticks, the base animation {len(boxes)}")
+    more = sum(n for _, n, _ in film) - len(boxes)
+    if more > 0:
+        if any(hits(f) != hits(boxes[0]) for f in boxes):
+            raise ValueError(f"film lasts {len(boxes) + more} ticks, the base animation {len(boxes)}")
+        boxes += boxes[-1:] * more
     out, t = [], 0
     for p, n, _ in film:
         while n:
