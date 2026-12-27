@@ -5255,8 +5255,59 @@ def sorin_colours_check(logs: dict[str, str], args: argparse.Namespace) -> list[
         who = "a friend" if n else "him"
         times = text.count(f"sorin ghost dances for {who}")
         out.append((times >= 1, f"{name}: the taunt's ghost dances for {who} ({times} time(s))"))
-        bored = [int(m.group(7)) for m in SORIN_ANIM.finditer(text) if m.group(2) == "124" and int(m.group(3)) >= 60]
-        out.append((bool(bored), f"{name}: he looks bored while he taunts (then animation {bored})"))
+        palm = [int(m.group(7)) for m in SORIN_ANIM.finditer(text) if m.group(2) == "145" and int(m.group(3)) >= 60]
+        out.append((124 in palm, f"{name}: his hand goes to his face when he taunts (then animation {palm})"))
+    return out
+
+
+TAUNT_ROUNDS = {  # what the host does; Up is held first
+    "long": [{"do": "wait", "ms": 5000}, {"do": "stick", "x": 0, "y": 0}],
+    "early": [{"do": "wait", "ms": 520}, {"do": "stick", "x": 0, "y": 0}],
+    "run": [{"do": "wait", "ms": 2500}, {"do": "stick", "x": 1, "y": 0, "ms": 500}, {"do": "stick", "x": 0, "y": 0}],
+    "draw": [{"do": "wait", "ms": 2500}, {"do": "stick", "x": 0, "y": 0}, {"do": "hold", "button": "X"}, {"do": "wait", "ms": 900},
+             {"do": "release", "button": "X"}],
+    "awake": [{"do": "wait", "ms": 2500}, {"do": "stick", "x": 0, "y": 0}],
+}
+
+
+def sorin_taunt_steps(i: int, role: str, args: argparse.Namespace) -> list[dict]:
+    """The host's Sorin taunts: held, let go on the way up, run out of, a charge out of it, awakened."""
+    steps = into_room(role, args.bots)
+    at = len(BOOT)
+    if role == "host":
+        steps[at:at] = [{"do": "roster", "select": 12}, {"do": "wait", "ms": 1500}, {"do": "roster"}]
+        steps += [{"do": "wait", "ms": 2000}, {"do": "launch", "chapter": 1, "hard": False}]
+    steps += [{"do": "wait_for", "state": "in_stage", "timeout_ms": 180000}, {"do": "wait_for", "state": "player", "timeout_ms": 60000},
+              {"do": "wait", "ms": 4000}, {"do": "press", "button": "RS", "gap_ms": 1500}]  # camera zoom, for screenshots
+    for label, acts in TAUNT_ROUNDS.items():
+        steps += [{"do": "sync", "name": label, "timeout_ms": 120000}, {"do": "log", "text": f"round {label} on"}]
+        if role == "host":
+            if label == "awake":
+                steps += [{"do": "sorin", "focus": 5, "label": "awake"}, {"do": "press", "button": "B", "ms": 200, "gap_ms": 2600}]
+            steps += [{"do": "stick", "x": 0, "y": 1}, *acts, {"do": "wait", "ms": 2000}]
+        steps += [{"do": "sync", "name": label + "_done", "timeout_ms": 120000}, {"do": "wait", "ms": 500},
+                  {"do": "log", "text": f"round {label} off"}]
+    return steps + [{"do": "sync", "name": "end", "timeout_ms": 240000}, {"do": "state"}]
+
+
+def sorin_taunt_check(logs: dict[str, str], args: argparse.Namespace) -> list[tuple[bool, str]]:
+    out = []
+    for n, (name, text) in enumerate(logs.items()):
+        for label in TAUNT_ROUNDS:
+            part = text.partition(f"round {label} on")[2].partition(f"round {label} off")[0]
+            seen = [(int(m.group(2)), int(m.group(3)), int(m.group(7))) for m in SORIN_ANIM.finditer(part)]
+            up = [(t, then) for a, t, then in seen if a == 145]
+            down = [(t, then) for a, t, then in seen if a == 146]
+            if label == "early":
+                good = len(up) == 1 and up[0][0] < 25 and up[0][1] == 146 and len(down) == 1
+            else:
+                good = len(up) == 1 and up[0][0] >= 62 and up[0][1] == 124
+                if label in ("long", "awake"):  # nothing else ends it: the hand comes all the way down
+                    good = good and len(down) == 1 and down[0][0] >= 14
+            out.append((good, f"{name}, {label}: hand up (ticks, then) {up}, hand down {down}"))
+        who = "a friend" if n else "him"
+        out.append((f"sorin ghost dances for {who}" in text, f"{name}: the ghost dances for {who}"))
+        out.append((f"sorin club music for {who}" in text, f"{name}: its music plays for {who}"))
     return out
 
 
@@ -7804,6 +7855,11 @@ SCENARIOS = {
         "sorin_colours", "the host's Sorin draws in the colours of every sword (screenshots), and the guest "
                          "receives the right colours",
         2, sorin_colours_steps, sorin_colours_check,
+        mod_settings={"god_mode": True, "selected_tier": 0, "free_play_unlock_all": True}),
+    "sorin_taunt": Scenario(
+        "sorin_taunt", "the host's Sorin taunts (facepalm and sigh): held, let go at once, run out of, a charge out of it, awakened; "
+                       "both players see the hand go up and come down, and the ghost",
+        2, sorin_taunt_steps, sorin_taunt_check,
         mod_settings={"god_mode": True, "selected_tier": 0, "free_play_unlock_all": True}),
     "sorin_charge": Scenario(
         "sorin_charge", "1 solo Sorin charges a draw while running (he must run on), taps attack while running, does quarter "

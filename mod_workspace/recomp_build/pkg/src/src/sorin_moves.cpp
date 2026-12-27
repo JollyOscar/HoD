@@ -478,7 +478,8 @@ bool StepPose(uint32_t player, uint32_t dll, float dt) {
     const Pose was = *p;
     // The rising cut waits with him in the pause of a hit: cut and flight stay together.
     const float step = p->id == rise::kAnim && U32(player + kFrozenOff) != 0u ? 0.0f : dt;
-    p->Step(step, state == kStateIdle || body == Stance::kStand, ForSteps(player, p->id, [](int, int, uint32_t) {}));
+    // The game's own taunt is no standing animation to it, and his goes on to its held picture.
+    p->Step(step, state == kStateIdle || body == Stance::kStand || p->id == kTauntUp, ForSteps(player, p->id, [](int, int, uint32_t) {}));
     const auto begins = [&](int anim, float tick) {  // the guard clicks 20 ticks into the sound
       return p->id == anim && p->t >= tick && (was.id != anim || was.t < tick);
     };
@@ -899,15 +900,21 @@ bool FriendState(uint8_t* base, uint32_t player, bool RemoteState::*what) {
 
 bool FriendAwake(uint8_t* base, uint32_t player) { return FriendState(base, player, &RemoteState::awake); }
 
-// A friend's Sorin burns while he stands awakened and looks bored while he taunts, as on his own PC.
+// A friend's Sorin burns while he stands awakened and hides his face while he taunts, as on his own PC.
 void PoseFriend(uint8_t* base, uint32_t player, uint32_t dll) {
   PoseSlot* slot = SlotOf(player);
   Pose* pose = slot ? &slot->pose : nullptr;
-  if (!pose || !HasOwnAnims(player) || (pose->id != 0 && pose->id != 122 && pose->id != kTauntAnim)) return;
+  if (!pose || !HasOwnAnims(player) || (pose->id != 0 && pose->id != 122 && !IsTaunt(pose->id) && pose->id != kTauntDown)) return;
   const bool idle = (U32(dll + kStateOff) == kStateIdle || slot->game_anim == kGameTaunt) &&
                     harmony::stage_flow::IsInStage();
-  const int want = !idle ? 0 : FriendState(base, player, &RemoteState::taunt) ? kTauntAnim : FriendAwake(base, player) ? 122 : 0;
-  if (want) {
+  const bool taunt = idle && FriendState(base, player, &RemoteState::taunt);
+  const int want = !idle ? 0 : taunt ? kTauntUp : FriendAwake(base, player) ? 122 : 0;
+  if (taunt && IsTaunt(pose->id)) return;
+  if (idle && !taunt && IsTaunt(pose->id)) {
+    LowerHand(pose);
+  } else if (idle && pose->id == kTauntDown && !taunt) {
+    return;  // it ends by itself
+  } else if (want) {
     pose->Play(want);
   } else if (pose->id) {
     pose->Stop();
@@ -1741,7 +1748,7 @@ void AfterPlayerStep(PPCContext& ctx, uint8_t* base, uint32_t player, uint32_t d
     }
   }
 
-  // Standing poses: sheathed while charging, bored while he taunts, burning while awakened.
+  // Standing poses: sheathed while charging, face in his palm while he taunts, burning while awakened.
   bool taunt = false;
   if (HasOwnAnims(player)) {
     Pose* pose = PoseOf(player, true);
@@ -1752,19 +1759,22 @@ void AfterPlayerStep(PPCContext& ctx, uint8_t* base, uint32_t player, uint32_t d
     else if (stance && crouching) want = 113;
     else if (stance && !grounded) want = 111;
     else if (stance && rests) want = L.draw.ready || L.far.ready ? 131 : 105;
-    else if (L.up_time >= kTauntWait) want = kTauntAnim;
+    else if (L.up_time >= kTauntWait) want = pose->id == kTauntAnim ? kTauntAnim : kTauntUp;
     else if (L.focus.awake && rests) want = 122;
     const Anim* now_playing = FindAnim(pose->id);
-    const bool standing_pose = now_playing && now_playing->loop && pose->id != 116;
+    const bool standing_pose = now_playing && ((now_playing->loop && pose->id != 116) || pose->id == kTauntUp);
+    const bool lowers = pose->id == kTauntDown && want != 122;  // a charge or another taunt doesn't wait for his hand
     if (IsCounterStance(pose->id) && !L.counter.Guarding() && can_act) {  // nothing came
       EndCounterStance(pose, "him");
-    } else if (want && (pose->id == 0 || standing_pose || pose->id == kDiveBounce) && pose->id != want) {
+    } else if (IsTaunt(pose->id) && rests && grounded && !crouching && (!want || want == 122)) {
+      LowerHand(pose);
+    } else if (want && (pose->id == 0 || standing_pose || lowers || pose->id == kDiveBounce) && pose->id != want) {
       pose->Play(want);
     } else if (!want && standing_pose) {
       pose->Stop();
       BackToGame(player);
     }
-    taunt = pose->id == kTauntAnim;
+    taunt = IsTaunt(pose->id);
   }
 
   if (L.blades) {

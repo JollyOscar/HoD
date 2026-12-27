@@ -96,7 +96,7 @@ inline bool ParseSomaCue(std::string_view name, Cue* out) {
 // The clip for a line, kSilent = he keeps quiet.
 inline int ClipFor(std::string_view line) {
   if (line.starts_with("OUT")) return kLineDeath;
-  if (line == "PROVOC") return kSilent;  // his taunt has its own sigh
+  if (line == "PROVOC") return kSilent;  // his taunt is silent, only his ghost has music
   if (line == "TEMP_01" || line == "TEMP_02") return kSilent;
   if (line.starts_with("WAZA")) line = "START_WAZA";  // no names of attacks
   if (line == "ALCD") line = "ANSWER_WAZA";           // Alucard's clips never call Alucard
