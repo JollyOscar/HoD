@@ -1,5 +1,5 @@
-// What Sorin's skills gain at level 9, as the game's own skills do (the knife throws a third one, the shuriken a fifth). More cuts
-// in the same place, never more reach. Numbers only, no engine: offline test tools/tests/sorin_level9_core_test.cpp.
+// What Sorin's skills gain at level 9, as the game's own skills do (the knife throws a third one, the kunai a fifth: docs/research/
+// skill_levels_5_and_9.md). More cuts in the same place, never more reach. Numbers only, no engine: offline test tools/tests/sorin_level9_core_test.cpp.
 //
 // BALANCE: a skill may gain no more than kMostGain of its power here; its levels raise the damage anyway (sorin_skills_core.h).
 #pragma once
@@ -10,7 +10,7 @@
 namespace harmony::sorin::level9 {
 
 inline constexpr int kLevel = 9;
-inline constexpr float kMostGain = 0.25f;  // one blade more on four, as the fifth shuriken
+inline constexpr float kMostGain = 0.25f;  // one blade more on four, as the fifth kunai: the smallest such step the game has
 constexpr bool Has(int level) { return level >= kLevel; }
 
 // The usual beats, then one more, fainter cut in the same box.
