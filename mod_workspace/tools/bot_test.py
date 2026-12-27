@@ -4370,7 +4370,7 @@ STATS_MOVES = [  # what the host's Sorin does alone, and how far from the boss
 
 COUNTER_TOML = {"on": "enabled = true\ntest_window = 5.0\n", "off": "enabled = false\n"}  # the bot's own user_data/mod_sorin_counter.toml
 COUNTER_COUNTS = re.compile(r"\[test\] sorin (\w+): draws (\d+) perfect (\d+) far (\d+)(?: big \d+)? dash (\d+)")
-COUNTER_ROUNDS = ("catch", "whiff", "stand")
+COUNTER_ROUNDS = ("catch", "whiff", "stand", "hold")
 
 
 def sorin_counter_prepare(bot: Bot, args: argparse.Namespace) -> None:
@@ -4398,6 +4398,12 @@ def sorin_counter_steps(i: int, role: str, args: argparse.Namespace) -> list[dic
         "catch": crouch_b + [{"do": "warp_enemy", "dx": -20, "dy": -8, **CH1_ROOM}, game(1000),
                              {"do": "release", "button": "Down"}],
         "stand": [{"do": "enemy_hold"}, {"do": "press", "button": "Right+B", "ms": 100, "game": True}, game(800)],
+        # attack held in the stance: the charge goes on through the answer, and the draw follows it
+        "hold": crouch_b + [{"do": "hold", "button": "X"}, {"do": "warp_enemy", "dx": -20, "dy": -8, **CH1_ROOM, "face": False},
+                            {"do": "god"},  # from now on: the boss still touches him, and a hit would drop the charge
+                            {"do": "warp_enemy", "dx": -170, "dy": -8, **CH1_ROOM},
+                            {"do": "sorin", "charge": 0.56}, {"do": "release", "button": "X"}, game(700),
+                            {"do": "release", "button": "Down"}],
     }
     # The empty stance at the start of the stage: in the boss room even the held boss reaches him within the 5 s.
     steps += [{"do": "sorin", "label": "pre_whiff"}] + crouch_b + [game(5500), {"do": "release", "button": "Down"}, {"do": "wait", "ms": 1200},
@@ -4435,7 +4441,10 @@ def sorin_counter_check(logs: dict[str, str], args: argparse.Namespace) -> list[
         out.append((counts.get("post_catch", (0, 0, 0, 0))[3] >= 1, f"{bot}: crouch + B is the dash cut ({counts.get('post_catch')})"))
         return out
     out.append(("[test] sorin counter stance 5.00 s" in text, f"{bot}: on, and the file's 5 s stance was read"))
-    catch, whiff, stand = (parts.get(lab, "") for lab in COUNTER_ROUNDS)
+    catch, whiff, stand, hold = (parts.get(lab, "") for lab in COUNTER_ROUNDS)
+    h = counts.get("post_hold", (0, 0, 0, 0))
+    out.append((hold.count("sorin counter strike") == 1 and hold.count("sorin charge starts") == 1 and h[0] + h[1] == 2,
+                f"{bot}: hold: attack held in the stance, the answer and then the draw, one charge (draws, perfect, far, dash = {h})"))
     out.append((catch.count("sorin counter stance") == 1, f"{bot}: catch: one stance"))
     out.append(("sorin counter caught" in catch, f"{bot}: catch: the boss's touch was caught"))
     out.append((catch.count("sorin counter strike") == 1, f"{bot}: catch: answered once"))
@@ -5114,6 +5123,83 @@ def sorin_charge_check(logs: dict[str, str], args: argparse.Namespace) -> list[t
     out.append((moved >= 75 * 0.9 and num("post_run_far", "big") == 1 and 15 <= paid <= 18,
                 f"{name}: ran on {moved:.0f} units in 0.9 s of charging Y, then the big distant cut for {paid:.0f} MP "
                 f"(18, and some comes back by itself)"))
+    return out
+
+
+# Charging in the middle of his moves: (buttons, what the counters must say then, what the log must show).
+FOLLOW_ROUNDS = {
+    "dash_x": ({"dash": 1, "perfect": 1, "draws": 0, "swings": 0}, r"charge starts: X dash 0\.[01]*[1-9]"),
+    "dash_late": ({"dash": 1, "perfect": 1, "draws": 0}, r"draw 3 waits: dash 0\.[01]*[1-9].*?draw 3 comes out"),
+    "dash_y": ({"dash": 1, "big": 1, "far": 0}, r"charge starts: Y dash 0\.[01]*[1-9]"),
+    "dash_motion": ({"dash": 1}, r"state 37 "),
+    "rise_x": ({"rises": 1, "perfect": 1, "draws": 0, "swings": 0}, r"charge starts: X dash \S+ rise true"),
+    "rise_late": ({"rises": 1, "perfect": 1, "draws": 0}, r"draw 3 waits: dash \S+ rise true.*?draw 3 comes out"),
+    "rise_y": ({"rises": 1, "big": 1, "far": 0}, r"charge starts: Y dash \S+ rise true"),
+    "rise_y_late": ({"rises": 1, "big": 1, "far": 0}, r"sorin rise starts"),
+    "rise_tap": ({"rises": 1, "swings": 1, "perfect": 0, "draws": 0}, r"hidden true"),
+    "blades_x": ({"blades": 1, "perfect": 1, "swings": 0}, r"charge starts: X .* pose 119"),
+    "fall_x": ({"perfect": 1, "draws": 0}, r"charge starts: X"),
+}
+
+
+def sorin_follow_steps(i: int, role: str, args: argparse.Namespace) -> list[dict]:
+    """The host's Sorin holds X or Y in the middle of his other moves and lets go in them or after them."""
+    steps = into_room(role, args.bots)
+    if role == "host":
+        at = len(BOOT)
+        steps[at:at] = [{"do": "roster", "select": 12}, {"do": "wait", "ms": 1500}, {"do": "roster"},
+                        {"do": "set_equip", "char": 12, "slot": 0, "gid": 291}]
+        steps += [{"do": "wait", "ms": 2000}, {"do": "launch", "chapter": 1, "hard": False}]
+    steps += [{"do": "wait_for", "state": "in_stage", "timeout_ms": 180000},
+              {"do": "wait_for", "state": "player", "timeout_ms": 60000}]
+    steps += [{"do": "wait", "ms": 4000}, {"do": "sync", "name": "start", "timeout_ms": 120000}]
+    if role == "host":
+        game = lambda ms: {"do": "wait", "ms": ms, "game": True}
+        tap = lambda b, ms=60: {"do": "press", "button": b, "ms": ms, "gap_ms": 20, "game": True}
+        hold, let = (lambda b: {"do": "hold", "button": b}), (lambda b: {"do": "release", "button": b})
+        charge = lambda s: {"do": "sorin", "charge": s}
+        stick = lambda x, y, ms: [{"do": "stick", "x": x, "y": y}, game(ms)]
+        dash, up = tap("Right+B"), tap("Up+B")
+        rounds = {
+            "dash_x": [dash, hold("X"), charge(0.56), let("X")],
+            "dash_late": [hold("X"), charge(0.47), dash, charge(0.56), let("X")],
+            "dash_y": [dash, hold("Y"), charge(0.81), let("Y")],
+            "dash_motion": [dash, game(140), *stick(0, -1, 60), *stick(1, -1, 60), *stick(1, 0, 60), tap("X"), *stick(0, 0, 900)],
+            "rise_x": [up, hold("X"), charge(0.56), let("X")],
+            "rise_late": [hold("X"), charge(0.42), up, charge(0.56), let("X")],
+            "rise_y": [up, hold("Y"), charge(0.81), let("Y")],
+            "rise_y_late": [hold("Y"), charge(0.72), up, charge(0.81), let("Y")],
+            "rise_tap": [up, tap("X")],
+            "blades_x": [tap("RB"), hold("X"), charge(0.56), let("X")],
+            "fall_x": [{"do": "press", "button": "A", "ms": 250, "game": True}, game(150), hold("X"), charge(0.56), let("X")],
+        }
+        steps += [{"do": "sorin", "label": "on", "boxes": bool(args.sorin_boxes)}]
+        for n, label in enumerate(FOLLOW_ROUNDS):
+            steps += [{"do": "mana_full"}, *stick(-1 if n % 2 else 1, 0, 60), *stick(0, 0, 400), {"do": "sorin", "label": "pre_" + label}]
+            steps += rounds[label] + [game(1700), {"do": "sorin", "label": "post_" + label}, *stick(-1, 0, 900), *stick(0, 0, 500)]
+    return steps + [{"do": "sync", "name": "end", "timeout_ms": 300000}, {"do": "state"}]
+
+
+def sorin_follow_check(logs: dict[str, str], args: argparse.Namespace) -> list[tuple[bool, str]]:
+    out = []
+    host, text = next(iter(logs.items()))
+    lines = dict(SORIN_LINE.findall(text))
+    for label, (values, shows) in FOLLOW_ROUNDS.items():
+        got = {}
+        for k in values:
+            m = re.search(rf"\b{k} (-?\d+)", lines.get("post_" + label, ""))
+            got[k] = int(m.group(1)) if m else -1
+        part = text.split(f"sorin pre_{label}:", 1)[-1].split(f"sorin post_{label}:", 1)[0]
+        out.append((got == values and bool(re.search(shows, part, re.S)), f"{host}: {label}: {got}, wanted {values} and /{shows}/ in the log"))
+    # the rising cut's picture stays on until its end, or until the draw comes out
+    part = text.split("sorin pre_rise_x:", 1)[-1].split("sorin post_rise_x:", 1)[0]
+    after = re.search(r"sorin anim slot \d 139 played (\d+) of \d+ ticks.*?then (\d+)", part)
+    out.append((bool(after) and after.group(2) == "136", f"{host}: rise_x: the rising cut plays on until the draw ({after.group(0) if after else 'none'})"))
+    draws = sum(v.get("perfect", 0) for v, _ in FOLLOW_ROUNDS.values())
+    for name, other in logs.items():
+        if name != host:
+            glints, seen = len(re.findall(r"sorin glint \d+ received", other)), other.count("[test] sorin effect 1 received")
+            out.append((glints >= draws and seen == draws, f"{name}: saw the glint ({glints} packets) and {seen} of {draws} perfect draws"))
     return out
 
 
@@ -7216,6 +7302,11 @@ SCENARIOS = {
                         "circle + attack out of a run, gets MP for a perfect draw, and charges Y while running",
         1, sorin_charge_steps, sorin_charge_check,
         mod_settings={"infinite_mana": False, "god_mode": True, "selected_tier": 0, "free_play_unlock_all": True}),
+    "sorin_follow": Scenario(
+        "sorin_follow", "the host's Sorin holds X or Y in the middle of a dash cut, a rising cut, the blades and a jump and lets go "
+                        "in them or after them: the charge counts from the press, the move plays on, the guest sees glint and draw",
+        2, sorin_follow_steps, sorin_follow_check,
+        mod_settings={"god_mode": True, "infinite_mana": True, "selected_tier": 0, "free_play_unlock_all": True}),
     "sorin_body": Scenario(
         "sorin_body", "1 solo Sorin goes through every stance and move once: the box he can be hit in, and "
                       "whether each of his animations plays to its end (--sorin-boxes draws the boxes)",

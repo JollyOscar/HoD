@@ -221,6 +221,8 @@ PowerShell session. First full build (extract, codegen, compile; 10-30 min, ~10 
   show in state 22, nor the sheathe pose in state 10 (slide); a draw or dash started in a slide does, and `Under` then lets the slide or swing go on where it was, so it can't hit twice. A hit plays his own back flip (135) over the bounce, unless he is sheathing (the glint must stay readable); his own PC decides it and tells the others (`Fx::kFlip`). His touch is `DiveDraw`: a bounce with a draw ready opens the perfect window again; a draw let go in the kick waits for its end.
   Attack pressed with the stick to a side is hidden from the game (`RunHold`), so its swing does not stop him; a tap swings on release. A swing begun standing is broken off when he
   holds on and pushes the stick. A press that completes a motion is never hidden: `MotionWith` asks the game's own comparison (method +1068). His only motion is quarter circle + X. Bot scenario `sorin_charge` (1 bot).
+  X and Y charge in the middle of every move of his: X pressed in one is hidden from the game too (`KeepsMove`), and what is let go while the move doesn't allow it waits
+  for its end (`KeptDraw`, `Pressed::keeps`). Friends get the glint of a full charge in his state packet. Bot scenario `sorin_follow` (2 bots); through a counter: `sorin_counter`.
   Y works on release: a tap = the distant cut, held for `far_charge` = the big one (`FarCharge`, `kFarBigBeats`); friends tell them apart by the width in the packet (`IsBigFar`).
   Hits: the TakeDamage hook (`sub_8244BF10`, mod_tiers) reads his HP around the game's own call; only a hit that took HP stops the draw and
   costs a pip (`AfterTakeDamage`, `HitLanded`): the game turns some hits away inside that call. A hurt state stops the draw only within
