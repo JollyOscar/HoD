@@ -16,20 +16,20 @@ namespace harmony::sorin::rise {
 struct Tuning {
   float mp = 7.0f;            // as the dash cut
   float power = 1.35f;        // as the dash cut, if all three cuts land; an enemy on the ground takes the first two
-  float speed = 537.5f;       // units per second upwards while he cuts
+  float speed = 386.0f;       // units per second upwards while he cuts
   float carry = 150.0f;       // what is left of it when the cut is over
   float pull = 370.0f;        // added to the game's own fall (about 630 a second per second) while he turns
   float fastest = 500.0f;     // but not past this speed
   float safe = 0.17f;         // no damage taken this long from the button on, as in the dash
   float cooldown = 0.65f;     // from the button on; he has to land first anyway
   float back = -10.0f, front = 48.0f;  // the drawn slash from his middle, ahead = +; the boxes end at `front`
-  float blade = 65.0f;        // how far over his feet the point of his sword is
+  float blade = 99.0f;        // how far over his feet the point of his sword is
 };
 inline constexpr Tuning kTune{};
 
 inline constexpr int kAnim = 139;
 inline constexpr float kTick = 1.0f / 60.0f;
-inline constexpr int kLaunchTick = 3, kEndTick = 15;  // he leaves the ground, the cut is over
+inline constexpr int kLaunchTick = 6, kEndTick = 20;  // he leaves the ground, the cut is over
 
 // The three cuts: ticks of the animation in which each one can hit, and its share of the power. Low in front of him,
 // beside him on the way up, at the height of his head.
@@ -37,7 +37,7 @@ struct Cut {
   int from = 0, to = 0;  // first tick, one past the last
   float share = 1;
 };
-inline constexpr Cut kCuts[] = {{3, 6, 0.40f}, {6, 11, 0.25f}, {11, 15, 0.40f}};
+inline constexpr Cut kCuts[] = {{6, 11, 0.40f}, {11, 16, 0.25f}, {16, 20, 0.40f}};
 static_assert(kCuts[0].from == kLaunchTick && kCuts[std::size(kCuts) - 1].to == kEndTick);
 
 // How high his feet are above the ground he left, `t` seconds after the button, while he cuts.
@@ -47,7 +47,7 @@ inline constexpr float HeightAt(float t) {
 inline constexpr float kTop = HeightAt(1.0f) + kTune.blade;  // the highest point of the slash
 
 // How high the point of his sword is over his feet in each tick of the animation (its pictures: takes.json).
-inline constexpr float kTip[kEndTick + 1] = {0, 0, 0, 3, 9, 22, 47, 50, 56, 62, 65, 65, 65, 65, 65, 65};
+inline constexpr float kTip[kEndTick + 1] = {0, 0, 0, 0, 0, 0, 0, 4, 21, 47, 52, 65, 68, 75, 78, 89, 92, 96, 97, 99, 99};
 
 // How much of the slash is there yet (0..1 from the ground up): it ends at the point of his sword.
 inline constexpr float DrawnTo(float t) {
