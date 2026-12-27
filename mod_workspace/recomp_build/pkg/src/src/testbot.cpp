@@ -597,7 +597,8 @@ bool RunStep(size_t index, const Step& step) {
     const int64_t start = WallMs();
     int64_t since = start;
     float lx = 0, ly = 0;
-    while (WallMs() - start < 6000 && WallMs() - since < 400) {
+    const bool now = Arg<bool>(a, "now", false);  // walkers never stand still
+    while (!now && WallMs() - start < 6000 && WallMs() - since < 400) {
       float x = 0, y = 0;
       if (harmony::world::DebugTrackedEnemyPos(&x, &y) && (std::fabs(x - lx) > 1.0f || std::fabs(y - ly) > 1.0f)) {
         lx = x, ly = y, since = WallMs();
@@ -1042,6 +1043,8 @@ bool RunStep(size_t index, const Step& step) {
     return ok;
   }
   if (act == "track_enemy") {
+    // hp: every enemy of that name is kept at this HP while it is tracked
+    harmony::world::DebugTrackedEnemyHp(static_cast<float>(ArgNum(a, "hp", 0.0)));
     harmony::world::DebugTrackEnemy(Arg<std::string>(a, "name", ""));
     TEST_LOG("track_enemy {}", Arg<std::string>(a, "name", ""));
     return true;

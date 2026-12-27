@@ -19,7 +19,11 @@ int main() {
   CHECK(sum >= 1.0f && sum < 1.1f);
   // Modest: narrower than it is high, and he is out of the safe time before the cut is over.
   CHECK(kTune.front - kTune.back < 0.5f * kTop && kTune.safe < kEndTick * kTick);
-  CHECK(HeightAt(0) == 0 && std::abs(HeightAt(1.0f) - 107.5f) < 0.1f);
+  CHECK(HeightAt(0) == 0 && std::abs(HeightAt(1.0f) - 90.0f) < 0.2f);
+  CHECK(SlideTo(200.0f) == kTune.slide && SlideTo(30.0f) == 30.0f - kStopBefore && SlideTo(5.0f) == 0.0f && SlideTo(-5.0f) == 0.0f);
+  // The slide in is over as he leaves the ground, and never goes back.
+  CHECK(SlideAt(0) == 0.0f && SlideAt(kLaunchTick * kTick) == kTune.slide && SlideAt(1.0f) == kTune.slide);
+  for (int i = 1; i <= kLaunchTick; ++i) CHECK(SlideAt(i * kTick) > SlideAt((i - 1) * kTick));
   float last = 0;
   for (int i = 0; i <= 30; ++i) {
     const float d = DrawnTo(i * kTick);

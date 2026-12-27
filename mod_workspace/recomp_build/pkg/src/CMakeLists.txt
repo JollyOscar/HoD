@@ -81,6 +81,7 @@ set(HARMONYRECOMP_SOURCES
     src/sorin_moves.cpp
     src/sorin_skills.cpp
     src/sorin_crush.cpp
+    src/sorin_lift.cpp
     src/sorin_movelist.cpp
     third_party/stb_vorbis.c
     src/netplay/gamesock.cpp

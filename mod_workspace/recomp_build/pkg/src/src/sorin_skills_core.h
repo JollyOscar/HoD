@@ -79,7 +79,7 @@ inline constexpr Info kInfo[kSkills] = {
     {"Distant Cut", "Opens on the nearest enemy ahead.\nPress Y to use it."},
     {"Orbiting Blades", "Four blades circle him. Use it\nagain to fire them. Also Up + Y."},
     {"Counter Draw", "Crouch: a hit taken in the stance\nis answered by two big slashes."},
-    {"Rising Cut", "Leaps up with an upward cut.\nHits close by and above him."},
+    {"Rising Cut", "Slides in and cuts upwards.\nCarries smaller enemies up."},
 };
 
 // Text ids: package << 26 | category << 16 | index. No text file has package 40, so the game finds nothing there

@@ -240,6 +240,36 @@ int main() {
     r.Step(true, true, true, false, false, false, dt);
     CHECK(!r.Step(false, false, false, false, false, false, dt));         // a hit broke it off
   }
+  // In the middle of a move: hidden, and a tap swings after it.
+  {
+    constexpr float dt = 1.0f / 60.0f;
+    RunHold r;
+    r.Step(true, true, true, false, false, false, dt, true);
+    CHECK(!r.Step(false, false, true, false, true, false, dt, true) && !r.on);
+    for (int i = 0; i < 10; ++i) CHECK(!r.Step(false, false, true, false, true, false, dt, true));
+    CHECK(r.Step(false, false, false, false, false, false, dt, false));
+    CHECK(!r.Step(false, false, false, false, false, false, dt, false));
+    for (int pose : {116, 117, 118, 119, 120, 133, 134, 135, 138, 139}) CHECK(KeepsMove(pose));
+    for (int pose : {0, 105, 106, 107, 108, 109, 110, 111, 112, 113, 114, 122, 124, 130, 131, 132, 136, 137}) CHECK(!KeepsMove(pose));
+  }
+  // A draw let go in a move comes out right after it, as good as it was; then the usual pause before the next charge.
+  for (const bool late : {false, true}) {
+    constexpr float dt = 1.0f / 60.0f;
+    const SwordTraits t;
+    DrawCharge c;
+    KeptDraw k;
+    CHECK(k.Step(c.Step(true, true, dt, t, false), false, c) == DrawResult::kNone);
+    int glints = 0;
+    const float hold = kTune.draw_charge + (late ? kTune.draw_window + 0.1f : 0.05f);
+    for (float s = 0; s < hold; s += dt) glints += k.Step(c.Step(false, true, dt, t, false), false, c) == DrawResult::kReady;
+    CHECK(glints == 1);
+    CHECK(k.Step(c.Step(false, false, dt, t, false), false, c) == DrawResult::kNone);
+    CHECK(k.Step(c.Step(true, true, dt, t, false), false, c) == DrawResult::kNone);  // held again while it waits
+    for (int i = 0; i < 20; ++i) CHECK(k.Step(c.Step(false, true, dt, t, false), false, c) == DrawResult::kNone);
+    CHECK(k.Step(c.Step(false, true, dt, t, false), true, c) == (late ? DrawResult::kNormal : DrawResult::kPerfect));
+    CHECK(std::fabs(c.held + kTune.draw_recover) < 1e-4f && !c.ready && c.charging);
+    CHECK(k.Step(c.Step(false, true, dt, t, false), true, c) == DrawResult::kNone);  // once
+  }
   // Attack pressed standing still, then the stick: a held button breaks off the swing, a tap does not.
   for (int late = 0; late < 30; ++late) {
     constexpr float dt = 1.0f / 60.0f, length = 0.4f;

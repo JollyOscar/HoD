@@ -23,7 +23,7 @@
 
 namespace harmony::sorin {
 
-enum class Fx : uint8_t { kDraw, kPerfect, kFar, kDash, kShot, kAwaken, kState, kHit, kSwing, kFlip, kMiss, kUltimate, kRise, kCount };  // kFlip: only his picture; kMiss: only a sound
+enum class Fx : uint8_t { kDraw, kPerfect, kFar, kDash, kShot, kAwaken, kState, kHit, kSwing, kFlip, kMiss, kUltimate, kRise, kLift, kCount };  // kFlip: only his picture; kMiss: only a sound; kLift: an enemy goes up with him
 
 struct FxItem {
   Fx kind = Fx::kDraw;
