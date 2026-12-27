@@ -1,12 +1,24 @@
-# Draft release notes: v3.3.2
+# Draft release notes: v3.3.3
 
-**This is a draft, not a release.** Everything below is in `main` and has its line in the `changelog` of `mod_config.json`
-(the in-game F9 notes). `PATCH_NOTES.md` is written from published releases by `tools/gen_patch_notes.py`.
-v3.3.1 is the live release; this lists what `main` has on top of it (#203 is a test tool only).
+**This is a draft, not a release.** Everything below has its line in the `changelog` of `mod_config.json` (the in-game F9 notes).
+`PATCH_NOTES.md` is written from published releases by `tools/gen_patch_notes.py`.
+v3.3.2 is the live release; this lists what comes on top of it: #206, #208 and #209 are in `main`, the database (#205) has to be merged first.
+
+## New
+
+- The game has its own database, an open book in the game's own look: Database in the main menu, under the compendiums in the lobby's menu and at the grimoires, or F6 > Database. Look up every character, weapon, armor, skill, food, enemy and chapter: what it does, who can use it, hidden effects, and where it drops with the chance on every difficulty. All numbers come from the player's own game files.
+- Every one of Sorin's 30 swords has its own icon in the menus and its own blade and guard in his hand.
+- Sorin's Counter Draw has a stance of its own, for exactly as long as a hit sets off the counter. That moment is longer: 0.5 seconds instead of 0.3.
+
+## Changes
+
+- Sorin has new hair in every move, in his taunt and on its ghost.
+- Fewer of Sorin's swords have 5 stars: six keep them, 14 have 4 now, three have 3 instead of 4. Stats and drop places are the same. Rare drop protection only counts 5-star items, so it no longer covers those 14.
 
 ## Fixes
 
-- The game no longer crashes when somebody hits the skull a Yorick kicks (Chapter 2 and everywhere else he appears). This crash came with v3.3.0.
+- Sorin's draws in the air cut across and down. Only the Rising Cut swings upwards.
+- The flame of Sorin's awakened form, his orbiting blades and his other effects stay on him when the camera moves.
 
 ## Known issues
 
@@ -14,5 +26,12 @@ v3.3.1 is the live release; this lists what `main` has on top of it (#203 is a t
 
 ## At the release
 
-- The netplay build tag is `2.04-ExMod3.3.2`: friends on an older version can't join.
-- Damage, MP costs, cooldowns and drops are the same as in v3.3.1.
+- The netplay build tag is `2.04-ExMod3.3.3`: friends on an older version can't join.
+- Damage, MP costs, reach and drop places are the same as in v3.3.2. The longer counter and the star ratings are not.
+
+Check on the release build before publishing:
+
+- 2-player co-op: a teammate's Sorin with the new hair, normal and awakened, in two outfits, with his taunt and its ghost; a teammate's blade for swords 177 and 184.
+- `bot_test.py run sorin_counter` once.
+- A look at the counter stance, rising cut, ultimate, dive kick, death and the crouching swing; a few of the 23 new blades nobody has seen in the game; a borrowed sword.
+- Sorin's figure in Color Palettes and in the database.
