@@ -1168,12 +1168,14 @@ static void StartUltimate(PPCContext& ctx, uint8_t* base, uint32_t player, const
   if (harmony::testbot::Active()) REXLOG_INFO("[test] sorin ultimate starts at ({:.0f}, {:.0f}), atk {:.1f}", L.x, L.y, w.atk);
 }
 
-// One step of it. `broken`: a cutscene or a hit he could not stop took over, so nothing more of it happens.
+// One step of it. `broken`: a partner's dual crush, a cutscene or a hit he could not stop took over, so nothing more
+// of it happens. Before the burst its diamonds come back and the form goes on (ultimate::BreakOff).
 static void StepUltimate(PPCContext& ctx, uint8_t* base, uint32_t player, uint32_t dll, int dir, bool broken, float dt) {
   if (broken) {
-    if (harmony::testbot::Active()) REXLOG_INFO("[test] sorin ultimate broken off at {:.2f} s", L.ult.t);
-    L.ult.Stop();
-    L.focus.End();
+    const float at = L.ult.t;
+    const bool back = ultimate::BreakOff(L.ult, L.focus);
+    REXLOG_INFO("[sorin] ultimate broken off at {:.2f} s ({})", at, back ? "diamonds given back, still awakened" : "form over");
+    if (harmony::testbot::Active()) REXLOG_INFO("[test] sorin ultimate broken off at {:.2f} s back {}", at, back ? 1 : 0);
     L.hits.clear();
     g_ult_age.store(-1.0f, std::memory_order_relaxed);
     if (Pose* p = PoseOf(player, false)) p->Stop();
