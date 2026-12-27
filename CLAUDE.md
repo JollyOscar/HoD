@@ -202,7 +202,7 @@ PowerShell session. First full build (extract, codegen, compile; 10-30 min, ~10 
   glint = perfect, +1 focus), Y distant cut (held 0.8 s = the big one, `FarCharge`; a tap leaves on release), side+B (or B alone in the air without the pips for the form) dash cut, Up+Y orbiting blades (again = fire), B alone awakened form (5 focus, drains MP;
   B twice ends it, `END_FORM` in the bot scripts; `SkillPress` tells the kinds of B apart and gives a late direction 0.10 s; Up+B is the rising cut). All numbers are in `kTune`; per-sword traits in `sorin_gear_core.h`. Only the local Sorin adds hitboxes (`sub_823C4C40`, right after
   `sub_8244A450`); friends get effects and poses on the extras sideband (type 11). The dash uses the engine's pending displacement (player
-  +2520) clipped by its wall probes `sub_82456280` / `sub_82456668`; writing the physics x is undone every step. His own animations are 104-138 (perfect draw: 109 standing, 136 air, 137 crouching; boxes and ticks of 136 / 137 are those of the normal 112 / 114). Each cut of the perfect draw has its own sound, played when it hits (`CutSound`, `sorin_cut_hit1..3.wav`; echoes that miss: `sorin_cut_miss.wav`); friends hear it through the hit packet's y1 and `Fx::kMiss`.
+  +2520) clipped by its wall probes `sub_82456280` / `sub_82456668`; writing the physics x is undone every step. His own animations are 104-143 (perfect draw: 109 standing, 136 air, 137 crouching; boxes and ticks of 136 / 137 are those of the normal 112 / 114). Each cut of the perfect draw has its own sound, played when it hits (`CutSound`, `sorin_cut_hit1..3.wav`; echoes that miss: `sorin_cut_miss.wav`); friends hear it through the hit packet's y1 and `Fx::kMiss`.
   `sorin_moves_fx.h` draws every effect (colours per sword: `kLooks`). Its slashes are pictures (`sorin_fx_art.h`: PixelLab art in `tools/sorin_art/fx`,
   packed by `tools/build_sorin_fx.py` into `mod_assets/sorin_fx.bin`): a pixel keeps only its shade and gets the sword's colours; each is placed on, and scaled to, its damage box.
   The counter's answer is animation 138 (`kCounterCut`): two slashes (`kCounterBeats`, worth a perfect draw together) instead of
@@ -218,7 +218,8 @@ PowerShell session. First full build (extract, codegen, compile; 10-30 min, ~10 
   Bot scenarios `sorin_awake` (2 bots: who changes colour, leaving a stage and dying awakened; `--sorin-custom`) and `sorin_body`
   (1 bot: every stance and move, animations play to their end, hurt box per stance, effects on screen).
   Awakened aura: a pale blue flame on a column of springs (`Aura` in the core header, `DrawAura` in `sorin_moves_fx.h`), drawing only,
-  run by each client from where it sees him.
+  run by each client from where it sees him. Everything the overlay draws on or round him uses `card_aura::OnScreen()`: camera and place of the
+  picture that is on the screen. The game is up to a few pictures ahead of it, so its newest camera or position makes effects slide when the view scrolls.
   Dive kick: Soma's own (state 22, enter `sub_830ADF90` / update `sub_830AE1A8` in his module: 450 px/s down, up to 260 sideways, bounces at 300; sprite
   animations 40 straight, 39 diagonal, 11 bounce), so input, damage and co-op are the game's. A pose of his hides the game's attack boxes, so no pose may
   show in state 22, nor the sheathe pose in state 10 (slide); a draw or dash started in a slide does, and `Under` then lets the slide or swing go on where it was, so it can't hit twice. A hit plays his own back flip (135) over the bounce, unless he is sheathing (the glint must stay readable); his own PC decides it and tells the others (`Fx::kFlip`). His touch is `DiveDraw`: a bounce with a draw ready opens the perfect window again; a draw let go in the kick waits for its end.
@@ -235,7 +236,10 @@ PowerShell session. First full build (extract, codegen, compile; 10-30 min, ~10 
   the game doesn't read the pad, so the mod reads the buttons itself then (no bot run has shown that pause yet). Bot scenario `sorin_dive` (2 bots); every skill in the air, late presses and the counter against several enemies: `sorin_air` (2 bots).
   Counter draw (#146 idea 5; `sorin_counter.h` + `sorin_counter_core.h`, code in `sorin_moves.cpp`): Down + B (also in the air) holds the hilt for `window` s, with a hurt box as high as he stands: a hit in it
   goes through the dash's "ignore this hit" path (`OnTakeDamage`) and is answered by a free perfect draw. `user_data/mod_sorin_counter.toml` with
-  `enabled = false` makes it his dash cut again. Offline test `tools/tests/sorin_counter_core_test.cpp`; bot scenario `sorin_counter` (`--counter off`).
+  `enabled = false` makes it his dash cut again. The stance has pictures of its own (140 ground, 141 air),
+  on screen exactly as long as it catches; 142 / 143 = he lowers the sword when nothing came. Friends get its length once (`Fx::kGuard`) and end it themselves.
+  Only the rising cut swings upwards: his draws in the air (112, 136) go across or down.
+  Offline test `tools/tests/sorin_counter_core_test.cpp`; bot scenarios `sorin_counter` (`--counter off`), `sorin_stance` (2 bots: stance, air draws, awakened flame while scrolling).
 - `sorin_skills.{h,cpp}` + `sorin_skills_core.h` — six of his skills level up with use (dash cut, awakened form, distant cut, blades, counter, rising cut). They are no items: ids 40..45 of the
   spirit category exist only as entries of his row of the save's experience (save data: only append, never renumber) and on the menu pages. While one of the game's page functions runs for him
   (`ShownSlots`), his empty skill slots hold those ids; they are put back before it returns, because the game takes an item it doesn't know out of a slot. Name, text, icon, MP and level are
@@ -274,7 +278,7 @@ PowerShell session. First full build (extract, codegen, compile; 10-30 min, ~10 
   the hook loads Soma's module for him and gives his object a private method table (ID 12, own sprite path via a host function thunk).
   Bot scenario `sorin` (`--sorin host|all|none`, `--keep-save`; `HOD_BOT_WINDOW=1600x900` for bigger windows).
   His art is in `tools/sorin_art/`: `look.png` + `look.json` (every body picture; swap art here), `poses.py` (which picture each frame shows),
-  `takes.png` + `takes.json` (finished pictures with sword and slash: his own moves 104-124 and 130-138 and the base animations listed in `poses.KATANA` with their ticks and hit boxes, and the sets idle, ready, run, jump, crouch, hurt, which replace the same sets of `look.png`), `rig.py` (sheath and blade on top), `motion.py` (timing, slash shapes), `portrait.png` (made by `cut_portrait.py <painting>`). 1 sprite pixel = 1 world unit. Every box after box 0 of a frame in `p_sorin.opd` is a real attack box: after
+  `takes.png` + `takes.json` (finished pictures with sword and slash: his own moves 104-124 and 130-143 and the base animations listed in `poses.KATANA` with their ticks and hit boxes, and the sets idle, ready, run, jump, crouch, hurt, which replace the same sets of `look.png`), `rig.py` (sheath and blade on top), `motion.py` (timing, slash shapes), `portrait.png` (made by `cut_portrait.py <painting>`). 1 sprite pixel = 1 world unit. Every box after box 0 of a frame in `p_sorin.opd` is a real attack box: after
   changing a cut run `tools/check_sorin_boxes.py --opd <built sorin folder> --weapons <built wp folder>` (drawn slash vs hitbox, per tick).
 - `custom_gear_gfx.cpp` — custom +1/+2 weapons (145+) load base-game weapon sprites/hitboxes. The game builds a held weapon's
   `.opd` path in `sub_8246CA28` from the record's graphic bytes (+80, 16 per-character slots x 4 bytes) and, for ids >142 in a DLC

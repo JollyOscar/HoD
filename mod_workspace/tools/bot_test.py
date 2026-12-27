@@ -4606,6 +4606,102 @@ def sorin_air_check(logs: dict[str, str], args: argparse.Namespace) -> list[tupl
     return out
 
 
+# ---- The counter's stance, the draws in the air and the aura on the screen ---------------------------
+
+STANCE_ROUNDS = ("ground", "air", "catch", "catch_air", "draw", "perfect")
+
+
+def sorin_stance_prepare(bot: Bot, args: argparse.Namespace) -> None:
+    """The real length of the stance: sorin_counter leaves a longer one in a room it used."""
+    (must_be_bot_path(bot.user_data) / "mod_sorin_counter.toml").unlink(missing_ok=True)
+
+
+def sorin_stance_steps(i: int, role: str, args: argparse.Namespace) -> list[dict]:
+    """Two Sorins at the start of Ch1. The host runs, jumps and dashes awakened (the camera scrolls), then stands while the guest
+    runs. At the held boss the host takes the counter's stance at its real length and lets it run out, on the ground and in the
+    air, is hit in a longer one, and draws in the air, normal and perfect. The guest watches."""
+    steps = into_room(role, args.bots)
+    at = len(BOOT)
+    steps[at:at] = [{"do": "roster", "select": 12}, {"do": "wait", "ms": 1500}, {"do": "roster"}]
+    if role == "host":
+        steps += [{"do": "wait", "ms": 2000}, {"do": "launch", "chapter": 1, "hard": False}]
+    steps += [{"do": "wait_for", "state": "in_stage", "timeout_ms": 180000}, {"do": "wait_for", "state": "player", "timeout_ms": 60000},
+              {"do": "wait", "ms": 4000}, {"do": "sync", "name": "start", "timeout_ms": 120000}, {"do": "god"}, {"do": "sorin", "label": "on"}]
+    game = lambda ms: {"do": "wait", "ms": ms, "game": True}
+    tap = lambda b, ms=80: {"do": "press", "button": b, "ms": ms, "gap_ms": 20, "game": True}
+    run = [{"do": "stick", "x": 1, "y": 0, "ms": 1800}, game(500), {"do": "stick", "x": -1, "y": 0, "ms": 1200}, game(300),
+           tap("A", 300), game(700), tap("Right+B"), game(900)]
+    if role == "host":
+        steps += [{"do": "mana_full"}, {"do": "sorin", "focus": 5}, game(100), tap("B"), game(1200), {"do": "sorin", "label": "pre_run"}, *run,
+                  {"do": "press", "button": "RS", "gap_ms": 1500}, *run, {"do": "sorin", "label": "post_run"}]  # RS: near, where the view scrolls
+    steps += [{"do": "sync", "name": "host_ran", "timeout_ms": 240000}, {"do": "mana_full"}]
+    if role != "host":
+        steps += [{"do": "press", "button": "RS", "gap_ms": 1500}, {"do": "sorin", "label": "pre_run"}, *run, {"do": "sorin", "label": "post_run"}]
+    steps += [{"do": "sync", "name": "guest_ran", "timeout_ms": 240000}, {"do": "warp_boss", "chapter": 1}, {"do": "wait", "ms": 5000},
+              {"do": "fight_boss", "timeout_ms": 60000}, {"do": "sync", "name": "boss", "timeout_ms": 120000}]
+    if role == "host":
+        steps += [END_FORM, game(1500)]
+        far = [{"do": "boss_hp_set", "frac": 1.0}, {"do": "mana_full"}, {"do": "track_enemy", "name": BOSS_CODE[1]}, game(200), {"do": "enemy_hold"}]
+        near = [{"do": "warp_enemy", "dx": -20, "dy": -8, "min_x": 3110, "face": False}]
+        jump = [{"do": "hold", "button": "A"}, game(200)]
+        draw = lambda c: [{"do": "hold", "button": "X"}, {"do": "sorin", "charge": c - 0.2}, *jump, {"do": "sorin", "charge": c},
+                          {"do": "release", "button": "X"}, {"do": "release", "button": "A"}, game(1300)]
+        away = lambda dx: [{"do": "warp_enemy", "dx": dx, "dy": -20, **CH1_ROOM}, {"do": "track_enemy", "name": ""}, game(600)]
+        acts = {
+            "ground": away(-190) + [tap("Down+B"), game(1500)],
+            "air": away(-190) + jump + [tap("Down+B"), {"do": "release", "button": "A"}, game(1500)],
+            "catch": [{"do": "sorin", "counter_window": 3.0}, {"do": "warp_enemy", "dx": -190, "dy": -20, **CH1_ROOM}, game(500),
+                      {"do": "god", "on": False}, tap("Down+B"), game(500), *near, game(1800), {"do": "god"}],
+            "catch_air": [{"do": "warp_enemy", "dx": -190, "dy": -20, **CH1_ROOM}, game(500), {"do": "god", "on": False}, *jump, tap("Down+B"),
+                          {"do": "release", "button": "A"}, *near, game(1800), {"do": "god"}],
+            "draw": [{"do": "sorin", "counter_window": 0}] + away(-80) + draw(0.85),
+            "perfect": away(-80) + [{"do": "hold", "button": "A"}, game(80), {"do": "hold", "button": "X"}, {"do": "sorin", "charge": 0.56},
+                                    {"do": "release", "button": "X"}, {"do": "release", "button": "A"}, game(1300)],
+        }
+        for label in STANCE_ROUNDS:
+            steps += far + [{"do": "sorin", "label": "pre_" + label}, {"do": "meter", "label": "pre_" + label}, *acts[label],
+                            {"do": "meter", "label": "post_" + label}, {"do": "sorin", "label": "post_" + label}, {"do": "enemy_hold", "on": False}, game(500)]
+    return steps + [{"do": "sync", "name": "end", "timeout_ms": 900000}, {"do": "wait", "ms": 1000}, {"do": "state"}]
+
+
+def sorin_stance_check(logs: dict[str, str], args: argparse.Namespace) -> list[tuple[bool, str]]:
+    out = []
+    (host, text), (guest, seen) = list(logs.items())[:2]
+
+    def part(t: str, label: str) -> str:
+        return t.split(f"sorin pre_{label}:", 1)[1].split(f"sorin post_{label}:", 1)[0] if f"sorin pre_{label}:" in t else ""
+
+    meters = {}
+    for label, row in SORIN_METER.findall(text):
+        own = [m for m in METER_ROW.finditer(row) if m.group(2)]
+        if own:
+            meters[label] = int(own[0].group(4))
+    dealt = lambda label: meters.get("post_" + label, 0) - meters.get("pre_" + label, 0)
+    held = r"sorin stance pose (\d+) shown ([\d.]+) s"
+    for label, first, last in (("ground", 140, 142), ("air", 141, 143)):
+        p = part(text, label)
+        shown = re.findall(held, p)
+        time = sum(float(s) for _, s in shown)
+        out.append((bool(shown) and int(shown[0][0]) == first and abs(time - 0.30) < 0.04 and "sorin counter whiff" in p,
+                    f"{host}: {label}: the stance shows as long as it catches, 0.30 s ({shown})"))
+        out.append((f"stance of him lowered, pose {last}" in p, f"{host}: {label}: lowered at the end (143 landed = 142)")
+                   if last == 142 else ("stance of him lowered" in p, f"{host}: {label}: lowered at the end"))
+    for label in ("catch", "catch_air"):
+        p = part(text, label)
+        out.append((p.count("sorin counter strike") == 1 and "lowered" not in p and dealt(label) > 0, f"{host}: {label}: hit in the stance, answered, {dealt(label)} damage"))
+    for label, pose in (("draw", 112), ("perfect", 136)):
+        out.append((f"sorin body pose {pose} " in part(text, label) and dealt(label) > 0, f"{host}: {label} in the air: pose {pose}, {dealt(label)} damage"))
+    got = [float(x) for x in re.findall(r"sorin stance of a friend ([\d.]+) s, pose 14[01]", seen)]
+    lowered = seen.count("stance of a friend lowered")
+    out.append((len(got) == 4 and lowered == 2, f"{guest}: sees all four stances {got} and two of them lowered ({lowered})"))
+    off = re.compile(r"the old way was off by ([\d.]+) px, flame at his head ([\d.]+) units")
+    for name, t in logs.items():
+        v = [(float(a), float(b)) for a, b in off.findall(part(t, "run"))]
+        out.append((bool(v) and max(b for _, b in v) <= 14.0, f"{name}: while running: old placement off by up to {max((a for a, _ in v), default=-1):.0f} px, "
+                                                             f"flame at his head at most {max((b for _, b in v), default=-1):.1f} units off him"))
+    return out
+
+
 ULT_EFFECT = 11  # Fx::kUltimate in sorin_moves_fx.h
 ULT_ROUNDS = ("dash", "late", "up", "air", "awaken", "tap", "earn", "bright_dash", "ult", "after", "held_y", "again", "leave", "safe")
 ULT_SAFE = 6  # ultimates beside the boss while he is free to attack
@@ -7669,6 +7765,12 @@ SCENARIOS = {
                      "against several enemies and the Ch1 boss (front, behind, in the air, free), as host and as guest",
         2, sorin_air_steps, sorin_air_check, timeout_s=3600,
         mod_settings={"god_mode": False, "infinite_mana": True, "selected_tier": 0, "free_play_unlock_all": True}),
+    "sorin_stance": Scenario(
+        "sorin_stance", "two Sorins: the counter's stance shows as long as it catches (ground, air, caught, run out, on the friend's "
+                        "screen), the draws in the air hit, and the awakened flame stays on him while the camera scrolls",
+        2, sorin_stance_steps, sorin_stance_check,
+        mod_settings={"god_mode": False, "infinite_mana": True, "selected_tier": 0, "free_play_unlock_all": True},
+        prepare=sorin_stance_prepare),
     "sorin_ultimate": Scenario(
         "sorin_ultimate", "the host's Sorin awakens for five diamonds, earns a bright one, spends five on his ultimate inside "
                           "the Ch1 boss (7 hits, unhurt, God Mode off), and leaves a second form with B twice; the "

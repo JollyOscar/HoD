@@ -1,7 +1,7 @@
 // Sorin's counter draw (#146 idea 5, "a parry from the sheath"): pure rules, no engine, so
 // tools/tests/sorin_counter_core_test.cpp can check them offline. Engine side: sorin_moves.cpp; switch: sorin_counter.h.
 //
-// Down + B, on the ground or in the air: he holds the hilt for `window` seconds. A hit in that moment
+// Down + B, on the ground or in the air: he holds the sheathed sword upright before him for `window` seconds, on screen exactly that long. A hit in that moment
 // does him no harm and is answered at once by two slashes that count as a perfect draw and cost no MP
 // (kCounterBeats: the power and reach of one let go on the glint, times `power`). A stance that catches nothing leaves him open for `whiff_wait`.
 // From the catch until his answer is over, and a moment longer (`after`), nothing hurts him.

@@ -2,6 +2,9 @@
   "mod_name": "Castlevania: Harmony of Despair - Custom Expansion Mod",
   "mod_version": "3.3.2",
   "changelog": [
+    "NEW (v3.3.3): Sorin's Counter Draw has a stance of its own: he holds the sheathed sword upright in front of him for exactly as long as a hit sets off the counter, on the ground and in the air, and lowers it when the moment is over. Your friends see it too.",
+    "FIX (v3.3.3): Sorin's draws in the air cut across and down now. Only the Rising Cut swings upwards. Damage and reach are the same.",
+    "FIX (v3.3.3): The flame of Sorin's awakened form, his orbiting blades and his other effects stay on him when the camera moves, on your screen and on your friends'.",
     "FIX (v3.3.2): The game no longer crashes when somebody hits the skull a Yorick kicks (Chapter 2 and everywhere else he appears). This crash came with v3.3.0.",
     "FIX (v3.3.1): Sorin can use every skill in the air now: Rising Cut (Up + B, once per jump), Counter Draw (Down + B), the awakened form and Final Draw (B alone with the diamonds for it), Orbiting Blades and Distant Cut. With no diamonds to spend, B alone in the air is still the dash cut.",
     "FIX (v3.3.1): Sorin's B moves no longer get lost or come out as a dash when you press them in another move, just before landing or in the instant a hit lands on him. The game remembers the press and the direction you held for about a third of a second and uses it at the first moment it can.",

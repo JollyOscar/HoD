@@ -295,12 +295,12 @@ inline Mote MoteAt(Spark kind, uint32_t seed, float age, float aim, float spread
 }
 
 // The awakened aura: a flame that hangs on a column of springs from his feet to above his head.
-// The feet follow him at once; the higher a joint, the softer its spring, so the flame leans back
-// when he runs, stretches behind a dash and swings past him when he stops. Drawing only.
+// The feet follow him at once; the higher a joint, the softer its spring, so the tip leans back when he runs and swings
+// past him when he stops. It never leaves his body: up to his head no joint is more than about 12 px behind. Drawing only.
 struct Aura {
   static constexpr int kJoints = 7;
   static constexpr float kFeet = 27.0f, kTop = -52.0f;  // from his middle (y down)
-  static constexpr float kMaxLag = 58.0f;
+  static constexpr float kFeetLag = 3.0f, kMaxLag = 26.0f;
   struct Joint {
     float x = 0, y = 0, vx = 0, vy = 0;
   };
@@ -323,19 +323,19 @@ struct Aura {
     level = std::clamp(level + (on ? dt / 0.35f : -dt / 0.45f), 0.0f, 1.0f);
     const int n = std::max(1, static_cast<int>(std::ceil(dt * 240.0f)));
     const float h = dt / static_cast<float>(n), x0 = body_x, y0 = body_y;
-    const float wind_x = 0.12f * (x - x0) / dt, wind_y = 0.05f * (y - y0) / dt;  // leans back the faster he goes
+    const float wind_x = 0.04f * (x - x0) / dt, wind_y = 0.03f * (y - y0) / dt;  // leans back the faster he goes
     for (int s = 1; s <= n; ++s) {
       const float k = static_cast<float>(s) / static_cast<float>(n);
       const float bx = x0 + (x - x0) * k, by = y0 + (y - y0) * k;
       for (int i = 0; i < kJoints; ++i) {
         const float up = static_cast<float>(i) / (kJoints - 1);
-        const float w = 80.0f - 71.0f * std::sqrt(up), damp = 2.0f * (0.75f - 0.45f * up) * w;  // rad/s, springier on top
+        const float w = 80.0f - 64.0f * std::sqrt(up), damp = 2.0f * (0.75f - 0.45f * up) * w;  // rad/s, springier on top
         const float tx = bx, ty = by + RestY(i), bend = up * std::sqrt(up);
         j[i].vx += ((tx - wind_x * bend - j[i].x) * w * w - j[i].vx * damp) * h;
         j[i].vy += ((ty - wind_y * bend - j[i].y) * w * w - j[i].vy * damp) * h;
         j[i].x += j[i].vx * h;
         j[i].y += j[i].vy * h;
-        const float lag = 6.0f + (kMaxLag - 6.0f) * up;
+        const float lag = kFeetLag + (kMaxLag - kFeetLag) * up * up;
         j[i].x = std::clamp(j[i].x, tx - lag, tx + lag);
         j[i].y = std::clamp(j[i].y, ty - lag * 0.5f, ty + lag * 0.5f);
       }
@@ -683,11 +683,15 @@ struct Anim {
   int next = 0;       // plays after it while he stands still (0 = none)
   int free = 0;       // from this tick on, walking off, jumping, crouching or landing ends it
 };
-inline constexpr int kAnimCount = 140;
+inline constexpr int kAnimCount = 144;
 inline constexpr int kDiveBounce = 135;  // a back flip off what his dive kick hit
 inline constexpr int kPerfectStand = 109, kPerfectAir = 136, kPerfectCrouch = 137;  // boxes and ticks of 109 / 112 / 114
 // The answer of his counter: parry, a slash up, a slash down, on the beats of kCounterBeats.
 inline constexpr int kCounterCut = 138;
+// The counter's stance, on screen exactly as long as it catches a hit, and how he lowers the sword when nothing came.
+inline constexpr int kCounterStand = 140, kCounterAir = 141, kCounterStandEnd = 142, kCounterAirEnd = 143;
+inline constexpr bool IsCounterStance(int anim) { return anim == kCounterStand || anim == kCounterAir; }
+inline constexpr bool IsCounterEnd(int anim) { return anim == kCounterStandEnd || anim == kCounterAirEnd; }
 inline constexpr int kTauntAnim = 124;       // he looks bored while his ghost dances
 inline constexpr int kGameTaunt = 25;        // the game's own taunt: it plays this while Up is held
 inline constexpr float kTauntWait = 0.35f;  // seconds of holding Up; Up + Y is quicker
@@ -702,6 +706,7 @@ inline constexpr Anim kAnims[] = {
     {kPerfectAir, 13, false, 0, 8}, {kPerfectCrouch, 14, false, 0, 8},
     {kCounterCut, 27, false, 0, 21},  // free once the second slash is out; it hits by itself, not with his frames
     {139, 20, false, 0, 19},  // the rising cut (sorin_rise_core.h): over with the last hit, then the game's own jump
+    {kCounterStand, 18, true, 0}, {kCounterAir, 18, true, 0}, {kCounterStandEnd, 12, false, 0}, {kCounterAirEnd, 12, false, 0},
 };
 // What he is doing, from the game's own animation (it runs on underneath his poses): the ground flag
 // and the logical animation lag behind while a swing or a jump is on.
@@ -739,7 +744,7 @@ inline constexpr const Anim* FindAnim(int id) {
 // draws and the sheathing after them: a swing out of those is part of his combinations.
 inline bool KeepsMove(int pose) {
   const Anim* a = FindAnim(pose);
-  return pose == 116 || (a && !a->loop && !IsDraw(pose) && pose != 104 && pose != 106 && pose != 110 && pose != 132);
+  return pose == 116 || (a && !a->loop && !IsDraw(pose) && pose != 104 && pose != 106 && pose != 110 && pose != 132 && !IsCounterEnd(pose));
 }
 
 // Normal draws on the ground follow each other as one combination.
@@ -811,7 +816,8 @@ inline bool GivesWay(const Pose& p, Stance from, int game_anim, bool swing) {
   if (!a || a->loop) return false;
   if (swing && !IsDraw(p.id)) return true;
   if (p.t < static_cast<float>(a->free)) return false;
-  const auto level = [](Stance s) { return s == Stance::kMove ? Stance::kStand : s; };
+  // Letting go of Down doesn't hide that his counter is over.
+  const auto level = [&](Stance s) { return s == Stance::kMove || (p.id == kCounterStandEnd && s == Stance::kCrouch) ? Stance::kStand : s; };
   const Stance now = StanceOf(game_anim);
   return swing || level(now) != level(from) || (now == Stance::kMove && game_anim != kRunStop && game_anim != kGameTaunt);
 }

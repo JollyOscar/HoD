@@ -30,6 +30,7 @@
 
 #include "achievements.h"
 #include "balance_probe.h"
+#include "card_aura.h"
 #include "mod_extras.h"
 #include "netplay/online.h"
 #include "netplay/sessions.h"
@@ -267,6 +268,7 @@ struct PoseSlot {
   float swing_age = -1;        // seconds since the game began its swing, below 0 = none
   bool cut_in = false;         // it began one since the pose is on
   Under under;                 // the game's animation underneath the pose
+  float guard = 0;             // a friend's: what is left of his counter's stance
 };
 PoseSlot g_poses[6];
 
@@ -299,6 +301,7 @@ struct Shared {
   std::unordered_map<uint32_t, RemoteState> remotes;
   std::unordered_map<uint32_t, std::pair<ImVec2, Clock::time_point>> remote_bodies;
   std::unordered_map<int, std::pair<ImVec2, Clock::time_point>> slot_bodies;  // the same by player slot
+  std::unordered_map<int, float> slot_drop;  // from his feet up to his middle (below 0), by player slot
   std::unordered_map<uint32_t, Aura> auras;  // 0 = you, else the friend's address (drawing thread)
   std::unordered_map<uint32_t, GhostDance> ghosts;  // the same keys
   GhostArt ghost_art;
@@ -912,6 +915,25 @@ void PoseFriend(uint8_t* base, uint32_t player, uint32_t dll) {
   }
 }
 
+// His counter's stance ends in a movement of its own, so that both players see when it stops catching.
+void EndCounterStance(Pose* pose, const char* whose) {
+  pose->Play(pose->id == kCounterAir ? kCounterAirEnd : kCounterStandEnd);
+  if (harmony::testbot::Active()) REXLOG_INFO("[test] sorin stance of {} lowered, pose {}", whose, pose->id);
+}
+
+// A friend's stance: his PC tells its length once, at the start. The answer or a hurt state takes its place by itself.
+void GuardFriend(uint32_t player, float dt) {
+  PoseSlot* slot = SlotOf(player);
+  if (!slot || slot->guard <= 0.0f) return;
+  if (!IsCounterStance(slot->pose.id)) {
+    slot->guard = 0.0f;
+    return;
+  }
+  slot->guard -= dt;
+  if (slot->guard <= 0.0f) EndCounterStance(&slot->pose, "a friend");
+  else slot->pose.Play(StanceOf(static_cast<int>(slot->game_anim)) == Stance::kAir ? kCounterAir : kCounterStand);
+}
+
 void PlayRemoteSounds(PPCContext& ctx, uint8_t* base) {
   std::vector<FxItem> list;
   {
@@ -934,7 +956,12 @@ void PlayRemoteSounds(PPCContext& ctx, uint8_t* base) {
       }
       if (who) PlayPose(who, f.pose);
     }
-    if (f.kind == Fx::kFlip) continue;
+    if (f.kind == Fx::kGuard) {
+      PoseSlot* slot = who ? SlotOf(who) : nullptr;
+      if (slot && IsCounterStance(slot->pose.id)) slot->guard = std::clamp(f.y1, 0.0f, 5.0f);
+      if (harmony::testbot::Active()) REXLOG_INFO("[test] sorin stance of a friend {:.2f} s, pose {}", f.y1, slot ? slot->pose.id : 0);
+    }
+    if (f.kind == Fx::kFlip || f.kind == Fx::kGuard) continue;
     if (f.kind == Fx::kHit || f.kind == Fx::kMiss) {
       CutSound(1u, f.x0, f.y0, static_cast<int>(f.y1), f.kind == Fx::kHit);
       continue;
@@ -1095,15 +1122,19 @@ bool OnButtonPressed(PPCContext& ctx, uint8_t* base) {
 }
 
 // Test bed only: how far each of his own animations was played, on every PC.
-static void TracePose(uint8_t* base, uint32_t player) {
+static void TracePose(uint8_t* base, uint32_t player, float dt) {
   if (!harmony::testbot::Active() || !HasOwnAnims(player)) return;
   struct Seen {
     int id = 0, steps = 0, last = -1;
-    float t = 0;
+    float t = 0, shown = 0;  // shown: seconds of the counter's stance
   };
   static std::unordered_map<uint32_t, Seen> all;
   const Pose* p = PoseOf(player, true);
   Seen& s = all[player];
+  if (IsCounterStance(s.id) && p->id != s.id) {
+    REXLOG_INFO("[test] sorin stance pose {} shown {:.2f} s, then {}", s.id, s.shown, p->id);
+    s.shown = 0.0f;
+  }
   if (p->id != s.id || p->t < s.t) {
     if (const Anim* a = FindAnim(s.id); a && (!a->loop || s.id == 122 || s.id == kTauntAnim)) {
       int steps = 0;
@@ -1111,8 +1142,9 @@ static void TracePose(uint8_t* base, uint32_t player) {
       REXLOG_INFO("[test] sorin anim slot {} {} played {:.0f} of {} ticks, {} of {} steps, then {}",
                   harmony::party_scale::SlotOf(base, player), s.id, s.t, ticks, s.steps, steps, p->id);
     }
-    s = {p->id, 0, -1, 0};
+    s = {p->id, 0, -1, 0, s.shown};
   }
+  if (IsCounterStance(s.id)) s.shown += dt;
   s.t = p->t;
   int step = 0, i = 0;
   if (p->id) ForSteps(player, p->id, [&](int first, int, uint32_t) { if (static_cast<float>(first) <= p->t) step = i; ++i; });
@@ -1293,10 +1325,13 @@ void AfterPlayerStep(PPCContext& ctx, uint8_t* base, uint32_t player, uint32_t d
   }
   const int dir = U32(dll + kFacingLeftOff) == 1u ? -1 : 1;
   if (HasOwnAnims(player)) PoseOf(player, true);
-  TracePose(base, player);
+  TracePose(base, player, dt);
   const float cx = F32(player + kCentreOff), cy = F32(player + kCentreOff + 4u);
   if (!is_local) {
-    if (std::isfinite(dt) && dt > 0.0f && dt < 0.25f) StepPose(player, dll, dt);
+    if (std::isfinite(dt) && dt > 0.0f && dt < 0.25f) {
+      StepPose(player, dll, dt);
+      GuardFriend(player, dt);
+    }
     PoseFriend(base, player, dll);
     TraceDive(base, player, dll, dt);
     harmony::sorin_sound::OnLasting(player, false,
@@ -1307,6 +1342,7 @@ void AfterPlayerStep(PPCContext& ctx, uint8_t* base, uint32_t player, uint32_t d
     if (S().remote_bodies.size() > 16) S().remote_bodies.clear();
     S().remote_bodies[player] = {ImVec2(cx, cy), Clock::now()};
     S().slot_bodies[harmony::party_scale::SlotOf(base, player)] = {ImVec2(cx, cy), Clock::now()};
+    S().slot_drop[harmony::party_scale::SlotOf(base, player)] = cy - F32(player + kFeetOff + 4u);
     return;
   }
   SnapshotView();
@@ -1607,7 +1643,8 @@ void AfterPlayerStep(PPCContext& ctx, uint8_t* base, uint32_t player, uint32_t d
         } else if (used("counter") && (mp <= 0.0f || spend(mp))) {
           const float test = g_test_window.load(std::memory_order_relaxed);
           L.counter.Start(test > 0.0f ? test : harmony::sorin_counter::Window());
-          PlayPose(player, grounded ? 113 : 111);
+          PlayPose(player, grounded ? kCounterStand : kCounterAir);
+          Send(Fx::kGuard, cx, cy, cx, L.counter.guard, dir, 0, grounded ? kCounterStand : kCounterAir);
           if (!harmony::sorin_sound::Play(harmony::weapon_sound::kSorinReady, player, cx, cy)) PlayAt(ctx, base, kSeReady, cx, cy);
           if (harmony::testbot::Active()) REXLOG_INFO("[test] sorin counter stance {:.2f} s", L.counter.guard);
         }
@@ -1698,7 +1735,7 @@ void AfterPlayerStep(PPCContext& ctx, uint8_t* base, uint32_t player, uint32_t d
     const bool stance = ((L.draw.charging && L.draw.held > 0.2f) || (L.far.charging && L.far.held > 0.2f)) && !IsSwing(game_anim) && !dives && state != kStateSlide;
     int want = 0;
     if (L.ult.on) want = L.ult.t < ultimate::kTune.burst ? ultimate::kWait : 0;
-    else if (L.counter.Guarding()) want = grounded ? 113 : 111;  // the counter's stance: his crouched sheathe stands in
+    else if (L.counter.Guarding()) want = grounded ? kCounterStand : kCounterAir;  // as long as it catches
     else if (stance && crouching) want = 113;
     else if (stance && !grounded) want = 111;
     else if (stance && rests) want = L.draw.ready || L.far.ready ? 131 : 105;
@@ -1706,7 +1743,9 @@ void AfterPlayerStep(PPCContext& ctx, uint8_t* base, uint32_t player, uint32_t d
     else if (L.focus.awake && rests) want = 122;
     const Anim* now_playing = FindAnim(pose->id);
     const bool standing_pose = now_playing && now_playing->loop && pose->id != 116;
-    if (want && (pose->id == 0 || standing_pose || pose->id == kDiveBounce) && pose->id != want) {
+    if (IsCounterStance(pose->id) && !L.counter.Guarding() && can_act) {  // nothing came
+      EndCounterStance(pose, "him");
+    } else if (want && (pose->id == 0 || standing_pose || pose->id == kDiveBounce) && pose->id != want) {
       pose->Play(want);
     } else if (!want && standing_pose) {
       pose->Stop();
@@ -1977,7 +2016,10 @@ uint32_t PoseAnim(uint32_t player, uint32_t anim) {
   }
   if (p->id == 0 || !HasOwnAnims(player)) return anim;
   const uint32_t opd = U32(player + kOpdOff);
-  const uint32_t ticks = static_cast<uint32_t>(std::max(p->t, 0.0f));
+  uint32_t ticks = static_cast<uint32_t>(std::max(p->t, 0.0f));
+  // The game goes on by one tick before it draws. Past the last one that would be the first picture again, for one frame
+  // at the end of a move. Not the rising cut: its last tick still hits.
+  if (const Anim* a = FindAnim(p->id); a && !a->loop && p->id != rise::kAnim) ticks = std::min(ticks, static_cast<uint32_t>(std::max(a->ticks - 2, 0)));
   PutU32(opd + kOpdTicks, ticks);
   PutF32(opd + kOpdSeconds, static_cast<float>(ticks) / 59.94f);
   return static_cast<uint32_t>(p->id);
@@ -2125,7 +2167,7 @@ void OnNetPacket(uint32_t from_vip, const uint8_t* data, size_t len) {
   if (f.kind == Fx::kShot) f.delay = kTune.blade_shot_gap * static_cast<float>(std::min<int>(p.number, level9::kBlades - 1));
   else f.nine = p.number != 0;
   f.seed = p.seq * 977u;
-  if (f.kind != Fx::kFlip && f.kind != Fx::kMiss) s.fx.push_back(f);
+  if (f.kind != Fx::kFlip && f.kind != Fx::kMiss && f.kind != Fx::kGuard) s.fx.push_back(f);
   if (f.kind != Fx::kHit || p.y1 > 0.5f) s.remote_sounds.push_back(f);  // the game plays its own hit sound
   if (harmony::testbot::Active()) REXLOG_INFO("[test] sorin effect {} received, look {} number {}", p.kind, f.sword, p.number);
 }
@@ -2146,19 +2188,52 @@ void Draw(ImGuiIO& io) {
   const float now_s = static_cast<float>(
       std::fmod(std::chrono::duration<double>(now.time_since_epoch()).count(), 1000.0));
   const auto age = [&](Clock::time_point at) { return std::chrono::duration<float>(now - at).count(); };
+  // Camera and bodies of the picture on the screen, not of the game's newest step.
+  const harmony::card_aura::Shown pic = harmony::card_aura::OnScreen();
+  static uint32_t stepped = 0;
+  static float waited = 0.0f;
+  waited += io.DeltaTime;
+  const bool step = pic.swap == 0u || pic.swap != stepped || waited > 0.1f;  // the flame moves with him: once per picture
+  const float flame_dt = step ? std::exchange(waited, 0.0f) : 0.0f;
+  stepped = pic.swap;
   auto& s = S();
   std::lock_guard lock(s.mutex);
   std::erase_if(s.fx, [&](const FxItem& f) { return f.age > FxLife(f) || age(f.at) > 8.0f; });
   View v = s.view;
+  if (pic.swap != 0u) {
+    v.cam_x = pic.cam_x;
+    v.cam_y = pic.cam_y;
+    v.zoom = pic.zoom;
+    v.view_w = pic.view_w;
+    v.view_h = pic.view_h;
+  }
+  const auto place = [&](int slot) { return slot >= 0 && slot < static_cast<int>(std::size(pic.at)) && pic.at[slot].ok ? &pic.at[slot] : nullptr; };
+  float own_x = s.cx, own_feet = s.feet;
+  if (const auto* at = place(pic.own)) {
+    own_x = at->x;
+    own_feet = at->feet;
+  }
+  const float own_y = own_feet + (s.cy - s.feet);
   // The game's picture in the window (the whole window at 16:9).
-  const harmony::widescreen::core::Rect pic = harmony::widescreen::FrameFor(io.DisplaySize.x, io.DisplaySize.y).picture;
-  v.win_x = pic.x;
-  v.win_y = pic.y;
-  v.win_w = pic.w;
-  v.win_h = pic.h;
+  const harmony::widescreen::core::Rect frame = harmony::widescreen::FrameFor(io.DisplaySize.x, io.DisplaySize.y).picture;
+  v.win_x = frame.x;
+  v.win_y = frame.y;
+  v.win_w = frame.w;
+  v.win_h = frame.h;
   if (harmony::testbot::Active()) {
     static Clock::time_point last{};
+    static float slid = 0.0f, lean = 0.0f;  // how far the newest place and camera are off the picture, and the flame at his head off him
+    if (s.show && pic.swap != 0u) {
+      View old = v;
+      old.cam_x = s.view.cam_x;
+      old.cam_y = s.view.cam_y;
+      old.zoom = s.view.zoom;
+      slid = std::max(slid, std::hypot(old.X(s.cx) - v.X(own_x), old.Y(s.cy) - v.Y(own_y)));
+      if (const auto it = s.auras.find(0u); it != s.auras.end() && it->second.level > 0.0f) lean = std::max(lean, std::fabs(it->second.j[4].x - it->second.body_x));
+    }
     if (now - last > std::chrono::seconds(2)) {
+      REXLOG_INFO("[test] sorin on screen: picture {} own slot {}, the old way was off by {:.1f} px, flame at his head {:.1f} units off him", pic.swap, pic.own, slid, lean);
+      slid = lean = 0.0f;
       last = now;
       REXLOG_INFO("[test] sorin view cam ({:.1f}, {:.1f}) zoom {:.3f} view {:.0f}x{:.0f} window {:.0f}x{:.0f} he ({:.1f}, {:.1f}) "
                   "on screen ({:.0f}, {:.0f}) show {} fx {}", v.cam_x, v.cam_y, v.zoom, v.view_w, v.view_h, v.win_w, v.win_h, s.cx,
@@ -2187,7 +2262,7 @@ void Draw(ImGuiIO& io) {
   const auto aura = [&](uint32_t who, float x, float y, bool on, int sword) {
     if (!on && !s.auras.contains(who)) return;
     Aura& a = s.auras[who];
-    a.Step(x, y, on, io.DeltaTime);
+    a.Step(x, y, on, flame_dt);
     DrawAura(dl, v, a, LookOf(sword));
     if (!on && a.level <= 0.0f) s.auras.erase(who);
   };
@@ -2219,6 +2294,11 @@ void Draw(ImGuiIO& io) {
         y = b.first.y;
       }
     }
+    if (const auto* at = place(r.slot)) {
+      const auto drop = s.slot_drop.find(r.slot);
+      x = at->x;
+      y = at->feet + (drop != s.slot_drop.end() ? drop->second : -kFeetBelow);
+    }
     const Fade fade(true);
     aura(vip, x, y, fresh && r.awake, r.sword);
     ghost(vip, x, y + kFeetBelow, fresh && r.taunt, r.dir);
@@ -2235,13 +2315,13 @@ void Draw(ImGuiIO& io) {
     s.ghosts.erase(0u);
     return;
   }
-  aura(0u, s.cx, s.cy, s.awake, s.sword);
-  ghost(0u, s.cx, s.feet, s.taunt, s.dir);
-  DrawLasting(dl, v, s.cx, s.cy, s.blades ? s.blade_count : 0, s.blade_age, s.awake, now_s, s.sword);
+  aura(0u, own_x, own_y, s.awake, s.sword);
+  ghost(0u, own_x, own_feet, s.taunt, s.dir);
+  DrawLasting(dl, v, own_x, own_y, s.blades ? s.blade_count : 0, s.blade_age, s.awake, now_s, s.sword);
   const float k = v.Scale();
   // Focus pips under his feet, the charge as a line that fills above them.
   if (s.pips > 0 || s.charge > 0.15f || s.awake) {
-    const float y = v.Y(s.feet) + 10 * k, x = v.X(s.cx), r = 4.5f * k;
+    const float y = v.Y(own_feet) + 10 * k, x = v.X(own_x), r = 4.5f * k;
     for (int i = 0; i < kTune.focus_max && s.awake; ++i) {  // awakened: the bright ones
       DrawBright(dl, ImVec2(x + (static_cast<float>(i) - (kTune.focus_max - 1) * 0.5f) * 13 * k, y + 8 * k), k, i < s.bright,
                  s.bright >= ultimate::kTune.cost, now_s - 0.09f * static_cast<float>(i), LookOf(s.sword));
@@ -2262,7 +2342,7 @@ void Draw(ImGuiIO& io) {
   }
   if (s.ready) {  // the glint: release now
     const Spot at = SheathOf(s.stance);
-    const ImVec2 c(v.X(s.cx + static_cast<float>(s.dir) * at.x), v.Y(s.cy + at.y));
+    const ImVec2 c(v.X(own_x + static_cast<float>(s.dir) * at.x), v.Y(own_y + at.y));
     Shine(dl, c, 0.6f + 0.08f * std::sin(now_s * 40.0f), k, 0.12f * static_cast<float>(s.dir), LookOf(s.sword), 0.95f);
   }
 }

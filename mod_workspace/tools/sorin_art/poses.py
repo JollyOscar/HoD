@@ -559,6 +559,9 @@ MORE.append(("counter_cut", False, []))
 # 139: the rising cut (Up + B): a low slide in, then the sword swings up from below; over with the last hit (sorin_rise_fx.h draws
 # the slash, over the boxes given here; kTip in sorin_rise_core.h = the point of the sword in each picture)
 MORE.append(("rising_cut", False, []))
+# 140..143: his counter's stance, the sheathed sword held upright before him (on the ground, in the air), and how he lowers it again
+# when nothing came. The game code shows the stance exactly as long as it catches a hit. No boxes: it cuts nothing
+MORE += [("counter_stand", True, []), ("counter_air", True, []), ("counter_stand_end", False, []), ("counter_air_end", False, [])]
 
 # awakened: a pale rim around his body, part of what friends see (the flame behind him is drawn by the game code)
 RIM = {121: lambda t: [aura(t * 0.8, min(1.4, (t - 4) * 0.12))] if t >= 6 else [],
