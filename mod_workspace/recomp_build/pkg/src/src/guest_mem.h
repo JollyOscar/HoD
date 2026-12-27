@@ -51,6 +51,12 @@ inline void PutU32(uint32_t a, uint32_t v) { rex::memory::store_and_swap<uint32_
 inline void PutF32(uint32_t a, float v) { rex::memory::store_and_swap<float>(At(a), v); }
 }  // namespace raw
 
+// Whether a world object is an enemy or a boss: its flags at +8 say so. Its record is at +192 then. Not everything the
+// enemy hit handlers are called for is one: sub_824F97A8 belongs to shots that can be destroyed (the Yorick's skull),
+// and their +192 holds something else, which can look like an address.
+inline constexpr uint32_t kEnemyOrBossFlags = 0x44u;
+inline bool IsEnemy(uint32_t object) { return (U32(object + 8u) & kEnemyOrBossFlags) != 0u; }
+
 // The game's player manager (sub_8245CD58): +4 / +8 its roster records, +20 the 6 player handles.
 inline constexpr uint32_t kPlayerListPtr = 0x8291D968u;
 // The object manager: +172 its handle table.
