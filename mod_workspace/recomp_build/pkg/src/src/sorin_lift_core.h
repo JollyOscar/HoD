@@ -5,6 +5,7 @@
 #pragma once
 
 #include <algorithm>
+#include <cmath>
 #include <string_view>
 
 #include "sorin_rise_core.h"
@@ -17,6 +18,7 @@ struct Tuning {
   float fastest = 420.0f;
   float clock = 0.02f;     // how much of its own time a caught enemy gets
   float ceiling = 20.0f;   // he is this much lower than the cut should have him: something is over them
+  float drift = 40.0f;     // the game moves an enemy a little between two steps: this near still counts as its place
 };
 inline constexpr Tuning kTune{};
 
@@ -58,6 +60,15 @@ struct Lift {
     base = h;
     cap = ceiling;
     vy = 0.0f;
+  }
+  // The game stood still for long (the pause menu): is this still the enemy it left hanging, now `aside` of its place and `up`
+  // over it? Then it comes down from there. Never an exact comparison: the game has moved it since.
+  bool Resume(float aside, float up) {
+    if (!(std::abs(aside) < kTune.drift && up > -kTune.drift && up < h + kTune.drift)) return false;
+    h = std::clamp(up, 0.0f, h);
+    rising = false;
+    vy = 0.0f;
+    return true;
   }
   // One step of real time. `his` = the time of his cut on the PC that plays him (it waits in the pause of a hit), below 0 = not
   // known here; `over` = his cut was broken off. False = it stands where it was again.
