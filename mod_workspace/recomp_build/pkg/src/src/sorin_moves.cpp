@@ -478,7 +478,8 @@ bool StepPose(uint32_t player, uint32_t dll, float dt) {
     const Pose was = *p;
     // The rising cut waits with him in the pause of a hit: cut and flight stay together.
     const float step = p->id == rise::kAnim && U32(player + kFrozenOff) != 0u ? 0.0f : dt;
-    p->Step(step, state == kStateIdle || body == Stance::kStand, ForSteps(player, p->id, [](int, int, uint32_t) {}));
+    // The game's own taunt is no standing animation to it, and his goes on to its held picture.
+    p->Step(step, state == kStateIdle || body == Stance::kStand || p->id == kTauntUp, ForSteps(player, p->id, [](int, int, uint32_t) {}));
     const auto begins = [&](int anim, float tick) {  // the guard clicks 20 ticks into the sound
       return p->id == anim && p->t >= tick && (was.id != anim || was.t < tick);
     };
