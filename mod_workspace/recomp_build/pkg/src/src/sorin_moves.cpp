@@ -1125,6 +1125,10 @@ static void StepRise(uint32_t player, uint32_t dll, bool still, bool broken, flo
                 U32(dll + kStateOff), F32(player + kFeetOff + 4u), still);
   }
   const uint32_t phys = U32(dll + kPhysicsOff);
+  if (now == Do::kNothing && L.rise.falling && Ok(phys)) {  // he comes down faster than from a jump
+    const Pose* p = PoseOf(player, false);
+    PutF32(phys + kPhysVy, L.rise.Fall(F32(phys + kPhysVy), dt, still, !broken && p && p->id == rise::kAnim));
+  }
   if (now == Do::kNothing || !Ok(phys)) return;
   PutF32(phys + kPhysVx, 0.0f);
   PutU32(dll + kFacingLeftOff, L.rise.dir < 0 ? 1u : 0u);  // the slash is on this side

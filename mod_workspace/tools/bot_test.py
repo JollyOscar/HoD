@@ -4575,7 +4575,8 @@ def sorin_ultimate_check(logs: dict[str, str], args: argparse.Namespace) -> list
     return out
 
 
-RISE_ROUNDS = ("plain", "boss", "swing", "jump", "air", "crouch", "awake")
+RISE_BOSS = ("boss", "boss_b", "boss_c", "awake")  # all three cuts have to land
+RISE_ROUNDS = ("plain", *RISE_BOSS[:3], "swing", "jump", "air", "crouch", "awake")
 
 
 def sorin_rise_steps(i: int, role: str, args: argparse.Namespace) -> list[dict]:
@@ -4597,7 +4598,7 @@ def sorin_rise_steps(i: int, role: str, args: argparse.Namespace) -> list[dict]:
         up = tap("Up+B")
         rounds = {
             "plain": (-190, [up, game(1500)]),
-            "boss": (-35, [up, game(1500)]),
+            **{k: (-35, [up, game(1500)]) for k in RISE_BOSS[:3]},
             "swing": (-190, [up, game(300), tap("X"), game(1200)]),
             "jump": (-190, [up, game(350), tap("A"), game(1500)]),
             "air": (-190, [{"do": "hold", "button": "A"}, game(200), up, {"do": "release", "button": "A"}, game(1200)]),
@@ -4610,7 +4611,7 @@ def sorin_rise_steps(i: int, role: str, args: argparse.Namespace) -> list[dict]:
         for label in RISE_ROUNDS:
             dx, acts = rounds[label]
             steps += [{"do": "boss_hp_set", "frac": 1.0}, {"do": "mana_full"}, {"do": "track_enemy", "name": BOSS_CODE[1]}, game(300),
-                      {"do": "enemy_hold"}, {"do": "warp_enemy", "dx": dx, "dy": -20, "face": True, **CH1_ROOM},
+                      {"do": "enemy_hold"}, {"do": "warp_enemy", "dx": dx, "dy": -20, "face": True, **CH1_ROOM}, NOT_TURNING,
                       {"do": "track_enemy", "name": ""}, game(500),
                       {"do": "sorin", "label": "pre_" + label}, {"do": "meter", "label": "pre_" + label}]
             steps += acts
@@ -4655,10 +4656,15 @@ def sorin_rise_check(logs: dict[str, str], args: argparse.Namespace) -> list[tup
                     f"{host}: plain: {top:.0f} px at the top, the turn ends in the landing (game animation {after.group(1) if after else 'none'})"))
     else:
         out.append((False, f"{host}: plain: no path in the log"))
-    want("boss", "one rising cut", rises=1)
-    a, b = meters.get("pre_boss"), meters.get("post_boss")
-    dealt = (b[0] - a[0], b[1] - a[1]) if a and b else (0, 0)
-    out.append((dealt[1] in (2, 3) and dealt[0] > 0, f"{host}: boss: {dealt[0]} damage in {dealt[1]} of 3 hits"))
+    m = re.search(r"sorin anim slot \d 139 played (\d+) of", part["plain"])
+    ticks = int(m.group(1)) if m else -1
+    out.append((49 <= ticks <= 58, f"{host}: plain: down again after {ticks} ticks (53 by the numbers)"))
+    for k in RISE_BOSS:
+        a, b = meters.get("pre_" + k), meters.get("post_" + k)
+        dealt = (b[0] - a[0], b[1] - a[1]) if a and b else (0, 0)
+        out.append((dealt[1] == 3 and dealt[0] > 0, f"{host}: {k}: {dealt[0]} damage in {dealt[1]} of 3 hits"))
+    for k in RISE_BOSS[:3]:
+        want(k, "one rising cut", rises=1)
     want("swing", "a swing out of it", rises=1, swings=1)
     want("jump", "one rising cut", rises=1)
     q = path("jump")
@@ -4670,7 +4676,9 @@ def sorin_rise_check(logs: dict[str, str], args: argparse.Namespace) -> list[tup
     for name, other in logs.items():
         if name != host:
             seen = other.count(f"[test] sorin effect {ULT_EFFECT + 1} received")
-            out.append((seen == 6, f"{name}: saw all six rising cuts ({seen})"))
+            out.append((seen == 8, f"{name}: saw all eight rising cuts ({seen})"))
+            ends = [int(x) for x in re.findall(r"sorin anim slot \d 139 played (\d+) of", other)]
+            out.append((sum(49 <= x <= 61 for x in ends) >= 6, f"{name}: the spin lasts until he is down there too, but for the swing and the second jump: {ends} ticks"))
     return out
 
 

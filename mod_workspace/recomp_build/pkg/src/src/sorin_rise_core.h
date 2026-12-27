@@ -1,5 +1,5 @@
 // Sorin's rising cut (Up + B on the ground): sword held low, he leaps and swings it up like an uppercut, and
-// spins once around on the way down. Rules and numbers only,
+// makes half a turn and back on the way down. Rules and numbers only,
 // no engine: offline test tools/tests/sorin_rise_core_test.cpp. Moving him and hitting: sorin_moves.cpp (StartRise /
 // StepRise). Drawing: sorin_rise_fx.h. Pictures and damage boxes: animation 139, tools/sorin_art/takes.json.
 //
@@ -16,26 +16,28 @@ namespace harmony::sorin::rise {
 struct Tuning {
   float mp = 7.0f;            // as the dash cut
   float power = 1.35f;        // as the dash cut, if all three cuts land; an enemy on the ground takes the first two
-  float speed = 430.0f;       // units per second upwards while he cuts
-  float carry = 190.0f;       // what is left of it when the cut is over
+  float speed = 537.5f;       // units per second upwards while he cuts
+  float carry = 150.0f;       // what is left of it when the cut is over
+  float pull = 370.0f;        // added to the game's own fall (about 630 a second per second) while he turns
+  float fastest = 500.0f;     // but not past this speed
   float safe = 0.17f;         // no damage taken this long from the button on, as in the dash
   float cooldown = 0.65f;     // from the button on; he has to land first anyway
   float back = -10.0f, front = 48.0f;  // the drawn slash from his middle, ahead = +; the boxes end at `front`
-  float blade = 82.0f;        // how far over his feet the point of his sword is
+  float blade = 65.0f;        // how far over his feet the point of his sword is
 };
 inline constexpr Tuning kTune{};
 
 inline constexpr int kAnim = 139;
 inline constexpr float kTick = 1.0f / 60.0f;
-inline constexpr int kLaunchTick = 4, kEndTick = 19;  // he leaves the ground, the cut is over
+inline constexpr int kLaunchTick = 3, kEndTick = 15;  // he leaves the ground, the cut is over
 
 // The three cuts: ticks of the animation in which each one can hit, and its share of the power. Low in front of him,
-// beside him on the way up, over his head.
+// beside him on the way up, at the height of his head.
 struct Cut {
   int from = 0, to = 0;  // first tick, one past the last
   float share = 1;
 };
-inline constexpr Cut kCuts[] = {{4, 8, 0.40f}, {8, 14, 0.25f}, {14, 19, 0.40f}};
+inline constexpr Cut kCuts[] = {{3, 6, 0.40f}, {6, 11, 0.25f}, {11, 15, 0.40f}};
 static_assert(kCuts[0].from == kLaunchTick && kCuts[std::size(kCuts) - 1].to == kEndTick);
 
 // How high his feet are above the ground he left, `t` seconds after the button, while he cuts.
@@ -45,7 +47,7 @@ inline constexpr float HeightAt(float t) {
 inline constexpr float kTop = HeightAt(1.0f) + kTune.blade;  // the highest point of the slash
 
 // How high the point of his sword is over his feet in each tick of the animation (its pictures: takes.json).
-inline constexpr float kTip[kEndTick + 1] = {0, 0, 0, 0, 3, 8, 16, 26, 47, 50, 53, 57, 60, 65, 68, 72, 76, 82, 82, 82};
+inline constexpr float kTip[kEndTick + 1] = {0, 0, 0, 3, 9, 22, 47, 50, 56, 62, 65, 65, 65, 65, 65, 65};
 
 // How much of the slash is there yet (0..1 from the ground up): it ends at the point of his sword.
 inline constexpr float DrawnTo(float t) {
@@ -56,13 +58,14 @@ inline constexpr float DrawnTo(float t) {
 
 struct Rise {
   bool on = false, launched = false;
+  bool falling = false;  // the cut is over and he turns on his way down
   float t = 0, wait = 0;
   int dir = 1;
 
   bool Ready() const { return !on && wait <= 0.0f; }
   void Start(int facing) {
     on = true;
-    launched = false;
+    launched = falling = false;
     t = 0.0f;
     wait = kTune.cooldown;
     dir = facing;
@@ -87,7 +90,16 @@ struct Rise {
     }
     if (t < kEndTick * kTick) return Do::kFly;
     on = false;
+    falling = true;
     return Do::kLetGo;
+  }
+
+  // His speed downwards after one step of the spin. `spins` = its animation still shows (a swing, a dash, a second
+  // jump or the landing ends that), and with it the stronger pull is over.
+  float Fall(float vy, float dt, bool still, bool spins) {
+    falling = falling && spins;
+    if (!falling || still || vy >= kTune.fastest) return vy;
+    return std::min(vy + kTune.pull * dt, kTune.fastest);
   }
 };
 

@@ -55,6 +55,24 @@ int main() {
     CHECK(r.t == at && r.on);
     CHECK(r.Step(dt, false, true) == Do::kNothing && !r.on && !r.Safe());
   }
+  // The way down: faster than the game's own fall, never past the limit, held by the pause of a hit, over with the spin.
+  {
+    Rise r;
+    r.Start(1);
+    while (r.on) r.Step(kTick, false, false);
+    CHECK(r.falling);
+    float h = HeightAt(1.0f), vy = -kTune.carry;
+    int down = 0;
+    for (; h > 0.0f && down < 200; ++down) {
+      vy = r.Fall(vy + 630.0f * kTick, kTick, false, true);
+      CHECK(vy <= kTune.fastest);
+      h -= vy * kTick;
+    }
+    CHECK(down >= 35 && down <= 41);  // ticks from the last cut to the ground
+    CHECK(r.Fall(100.0f, kTick, true, true) == 100.0f && r.falling);
+    CHECK(r.Fall(600.0f, kTick, false, true) == 600.0f);
+    CHECK(r.Fall(100.0f, kTick, false, false) == 100.0f && !r.falling && r.Fall(100.0f, kTick, false, true) == 100.0f);
+  }
   std::printf(failures ? "%d failed\n" : "ok\n", failures);
   return failures != 0;
 }
