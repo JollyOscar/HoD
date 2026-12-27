@@ -83,7 +83,7 @@ RULES = [
     Rule("randomizer.cpp randomizer.h", ("rando",)),
     Rule("rush_loot_core.h", note="its offline test rolls the table"),
     Rule("sorin_moves.cpp sorin_moves.h", ("sorin_charge", "sorin_follow", "sorin_body", "sorin_moves"),
-         note="sorin_dive instead if only the dive kick changed; sorin_stats if damage counting did"),
+         note="sorin_dive instead if only the dive kick changed; sorin_stats if damage counting did, sorin_taunt if only the taunt did"),
     Rule("sorin_ultimate_core.h sorin_ultimate_fx.h sorin_ultimate_sound_core.h", ("sorin_ultimate", "sorin_ult_crush"), look="the clip of it, one sword is enough"),
     Rule("sorin_rise_core.h sorin_rise_fx.h sorin_lift*", ("sorin_rise", "sorin_air", "yorick_skull"), look="a clip of it, one sword is enough"),
     Rule("sorin_level9_core.h", ("sorin_level9",), look="the dash cut, counter and five blades at level 9, one clip"),
