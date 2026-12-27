@@ -163,9 +163,12 @@ PowerShell session. First full build (extract, codegen, compile; 10-30 min, ~10 
   left out of what belongs behind the character. Every client draws everyone's from extras type 13 (display only); "Show teammates' auras" is
   local. A new aura = a drawing function in `art`, an `Id` and a line in `kLooks`. The F6 preview uses the same code on the standing sprite.
   Offline test `tools/tests/card_aura_core_test.cpp`; bot action `aura`.
-- `achievements.{h,cpp}` + `achievements_core.h` — 40 achievements, 595 points: the game's 12 (caught in `sub_82227480`, where the game unlocks them; its names, texts and
-  pictures `x_rslt01..12.png` are read from the player's own files, `png_core.h`) and 28 of the mod's (list, rules, aura pairs: `kInfos`). The last three are Sorin's
-  (`IsSorins`, rules in `SorinStage`; listed only where the roster has him, `extras::HasSorin`): One Draw (his last hit on a boss, a perfect-draw cut, at most 2 s before
+- `achievements.{h,cpp}` + `achievements_core.h` — 72 achievements, 1,075 points: the game's 12 (caught in `sub_82227480`, where the game unlocks them; its names, texts and
+  pictures `x_rslt01..12.png` are read from the player's own files, `png_core.h`) and 60 of the mod's (list, texts, aura pairs: `kInfos`). Every character has three of their own, 45 points together
+  (`Info::hero` = the heading in the list; saved by key, so never change a key). `hero_achievements_core.h` holds what must happen in a stage (`rules::kAll`: skills used or not used, last hit on a boss,
+  kills with one cast, a boss without losing HP), fed by the cast request `sub_8244CA98`, the experience of a hit `sub_8245D008` (none for souls, dark magic and spells) and the hit handlers; "has cleared
+  chapter N as X" is in the record (`cleared_by`, filled once from the stage log). Offline test `tools/tests/hero_achievements_core_test.cpp`; bot scenario `hero_achievements` (`--cast`).
+  Sorin's three have rules of their own (`SorinStage`; listed only where the roster has him, `extras::HasSorin`): One Draw (his last hit on a boss, a perfect-draw cut, at most 2 s before
   the kill count hook in `cards.cpp` sees it die, `sorin_moves::LastLocalHitOn`), Unbroken (5 landed perfect draws in a row; a plain draw or a hit that hurts starts over),
   Nothing to Discuss (Hard+ / Legend clear as Sorin, no normal swing (`WatchSwing`), at least one perfect draw landed). Their numbers are proposals for Dennis. Local only, not host-synced, nothing goes to Xbox
   Live. Kept in `user_data/mod_achievements.toml` with a small record of cleared chapters, because the older files also count God Mode; old progress is counted once, on the first start.

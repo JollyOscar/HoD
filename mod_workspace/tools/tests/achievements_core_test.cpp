@@ -6,6 +6,7 @@
 #include "png_core.h"
 
 #include <cstdio>
+#include <initializer_list>
 #include <set>
 
 using namespace harmony::achievements;
@@ -37,8 +38,14 @@ int main() {
     CHECK(keys.insert(info.key).second);
     if (info.aura) CHECK(auras.insert(info.aura).second && harmony::card_aura::FindLook(info.aura));
   }
-  CHECK(kCount == 40 && games == 200 && ours == 395);
-  for (size_t i = 0; i < kCount; ++i) CHECK(IsSorins(kInfos[i].id) == (i >= 37));
+  CHECK(kCount == 72 && games == 200 && ours == 875);
+  for (int hero = 1; hero <= kHeroes; ++hero) {  // three for each character, 45 points together
+    int n = 0, points = 0;
+    for (const Info& info : kInfos) {
+      if (info.hero == hero) ++n, points += info.points;
+    }
+    CHECK(n == 3 && points == 45);
+  }
   CHECK(auras.size() == static_cast<size_t>(harmony::card_aura::kLookCount));
   for (const auto& look : harmony::card_aura::kLooks) CHECK(ForAura(static_cast<int>(look.id)));
   CHECK(!ForAura(0) && !ForAura(3) && Of(Id::kJudgment).aura == 0);
@@ -80,6 +87,8 @@ int main() {
   edge(Id::kBossRusher, [](Facts& x, bool v) { x.record.boss_rush = v; }, false, true);
   edge(Id::kPlusOne, [](Facts& x, bool v) { x.plus_item = v; }, false, true);
   edge(Id::kJudgment, [](Facts& x, bool v) { x.yamato = v; }, false, true);
+  edge(Id::kBookworm, [](Facts& x, int v) { x.spells = v; }, 19, 20);
+  edge(Id::kHighPriestess, [](Facts& x, int v) { x.spirits = v; }, 2, 3);
   edge(Id::kLordOfTheCastle, [](Facts& x, uint32_t v) { x.record.cleared[3] = v; }, kAllChapters & ~Bit(4), kAllChapters);
 
   // ---- Chapters and difficulties
@@ -100,6 +109,21 @@ int main() {
     CHECK(Has(clear(11, tier), Id::kCherryBlossomRoad));
     CHECK(clear(7, tier).none());
   }
+
+  // ---- Chapters one character has cleared
+  const auto by = [&](int hero, std::initializer_list<std::pair<int, int>> clears) {
+    Facts x = f;
+    for (const auto& [chapter, tier] : clears) {
+      OnClear({.chapter = chapter, .tier = tier, .character = hero, .ms = 600000}, &x.record);
+    }
+    return After(x);
+  };
+  CHECK(Has(by(2, {{6, 0}}), Id::kGoodbyeFather) && !Has(by(1, {{6, 0}}), Id::kGoodbyeFather));
+  CHECK(!Has(by(2, {{6, 3}, {10, 1}}), Id::kTwiceBuried) && Has(by(2, {{6, 3}, {10, 2}}), Id::kTwiceBuried));
+  CHECK(!Has(by(4, {{6, 0}}), Id::k1999) && Has(by(4, {{6, 1}}), Id::k1999) && Has(by(4, {{6, 3}}), Id::k1999));
+  CHECK(Has(by(5, {{6, 2}}), Id::kDieMonster) && !Has(by(4, {{6, 2}}), Id::kDieMonster));
+  CHECK(Has(by(10, {{10, 0}}), Id::kBackTo1986) && !Has(by(10, {{11, 0}}), Id::kBackTo1986));
+  CHECK(Has(by(11, {{11, 0}}), Id::kFamilyBusiness) && !Has(by(10, {{11, 0}}), Id::kFamilyBusiness));
 
   // ---- What only the clear itself can earn
   Record r;
@@ -250,6 +274,15 @@ int main() {
       "x\t3\n"
       "x\t3\tclear\tme\tJonathan Morris\t";
   CHECK(CastFromLog(log, names, 4) == 0b110u);
+  {
+    const std::string tiers =
+        "date\tchapter\ttier\tresult\tp1_character\n"
+        "x\t6\tHard+\tclear\tAlucard\nx\t10\tLegend\tclear\tAlucard\nx\t11\tNormal\tfail\tAlucard\n"
+        "x\t1\tHard\tclear\tSoma Cruz\nx\t99\tHard\tclear\tSoma Cruz\nx\t?\tHard\tclear\tSoma Cruz\n";
+    const auto heroes = HeroesFromLog(tiers, names, 4);
+    CHECK(heroes[1][2] == Bit(6) && heroes[1][3] == Bit(10) && heroes[1][0] == 0u && heroes[0][1] == Bit(1) && heroes[2][1] == 0u);
+    CHECK(HeroesFromLog(log, names, 4) == decltype(Record::heroes){});  // no difficulty in it
+  }
   CHECK(CastFromLog("", names, 4) == 0u && CastFromLog("nonsense\nx\ty", names, 4) == 0u);
 
   // ---- File and words
@@ -257,7 +290,10 @@ int main() {
   s.counted = true;
   s.record.cleared = {1, 2, 3, 2047};
   s.dates[Index(Id::kBoned)] = "2026-12-25";
+  s.record.heroes[11] = {1, 0, 0, 64};
   const std::string text = FileText(s);
+  CHECK(text.find("cleared_by = [[0, 0, 0, 0], ") != std::string::npos && text.find(", [1, 0, 0, 64]]\n") != std::string::npos);
+  CHECK(text.find("counted_characters = false\n") != std::string::npos);
   CHECK(text.find("cleared = [1, 2, 3, 2047]\n") != std::string::npos && text.find("counted_old_progress = true") != std::string::npos);
   CHECK(text.find("[unlocked]\ngame_8 = \"2026-12-25\"\n") != std::string::npos && text.find("first_card") == std::string::npos);
   CHECK(ProgressText(Of(Id::kDeepPockets), {1234567, 1000000}) == "1,000,000 of 1,000,000 gold");

@@ -25,7 +25,12 @@ enum class Id : uint8_t {
   kFirstCard, kPlusOne, kBeyondHard, kBossRusher, kEndlessNight, kClippedWings, kColdSnap, kWeedKiller, kStaringContest,
   kStormTheCastle, kDeathsDoor, kCherryBlossomRoad, kGoldCollector, kPastTheLimit, kUntouchableLegend, kHalfADeck, kSoulKeeper,
   kToughBlood, kFullCast, kFullPower, kLivingLegend, kSleepless, kJudgment, kFullDeck, kLordOfTheCastle,
-  kOneDraw, kUnbroken, kNothingToDiscuss,  // Sorin's own: listed only where the install has him
+  kOneDraw, kUnbroken, kNothingToDiscuss,  // Sorin's
+  // Each character's own, in the order of the character ids (rules: hero_achievements_core.h)
+  kPowerOfDominance, kMyOwnMan, kGoodbyeFather, kDarkRepertoire, kTwiceBuried, kFullToolbox, kPaperCut, kOutOfTheFrame,
+  k1999, kUntouchedByTime, kGrandCross, kDieMonster, kHolyDownpour, kAllegro, kGlyphScholar, kLightsOut, kDominus,
+  kShowOff, kBookworm, kNoTimeToHeal, kBelnadesMagic, kChainLightning, kHighPriestess, kFourFriends, kHereKitty, kChildsPlay,
+  kBackTo1986, kNothingButTheWhip, kNintendoHard, kFamilyBusiness, kStarShower, kTheLastBrother,
   kCount
 };
 constexpr size_t kCount = static_cast<size_t>(Id::kCount), kGameCount = 12;
@@ -34,7 +39,6 @@ using Set = std::bitset<kCount>;
 constexpr size_t Index(Id id) { return static_cast<size_t>(id); }
 constexpr bool IsGames(Id id) { return Index(id) < kGameCount; }
 constexpr int GameId(Id id) { return static_cast<int>(id) + 1; }  // as sub_82227480 and the picture files count
-constexpr bool IsSorins(Id id) { return Index(id) >= Index(Id::kOneDraw); }  // earned only while playing Sorin
 
 // The little picture of one of the mod's own.
 enum class Symbol : uint8_t { kCard, kPlus, kTower, kSkull, kMoon, kWing, kClock, kSoul, kHeart, kPeople, kSword, kCrown };
@@ -48,6 +52,7 @@ struct Info {
   int aura;          // card_aura::Id it unlocks, 0 = none
   const char* unit;  // of the progress, null = done or not
   Symbol symbol = Symbol::kSword;
+  int hero = 0;      // the character it belongs to: it has a heading of its own in the list. 0 = everybody's
 };
 
 using Aura = card_aura::Id;
@@ -93,7 +98,7 @@ constexpr Info kInfos[] = {
      A(Aura::kSparks), nullptr, Symbol::kHeart},
     {Id::kHalfADeck, "half_a_deck", "Half a Deck", "Get 46 of the 92 enemy cards", 15, A(Aura::kCards), "cards", Symbol::kCard},
     {Id::kSoulKeeper, "soul_keeper", "Soul Keeper", "Collect 25 different souls with Soma", 15, A(Aura::kWisps), "souls",
-     Symbol::kSoul},
+     Symbol::kSoul, 1},
     {Id::kToughBlood, "tough_blood", "Tough Blood", "Clear a chapter on Hard or higher without healing items", 15,
      A(Aura::kRibbon), nullptr, Symbol::kHeart},
     {Id::kFullCast, "full_cast", "Full Cast", "Clear chapters with 6 different characters", 15, A(Aura::kMusic), "characters",
@@ -110,11 +115,68 @@ constexpr Info kInfos[] = {
      "chapters", Symbol::kCrown},
 
     // Sorin's own. Every count, time and point here is a proposal for Dennis (his balance, issue #141).
-    {Id::kOneDraw, "one_draw", "One Draw", "As Sorin, finish a boss with a perfect draw", 10, 0, nullptr, Symbol::kSword},
+    {Id::kOneDraw, "one_draw", "One Draw", "As Sorin, finish a boss with a perfect draw", 10, 0, nullptr, Symbol::kSword, 12},
     {Id::kUnbroken, "unbroken", "Unbroken", "As Sorin, land 5 perfect draws in a row without being hit", 15, 0, nullptr,
-     Symbol::kHeart},
+     Symbol::kHeart, 12},
     {Id::kNothingToDiscuss, "nothing_to_discuss", "Nothing to Discuss",
-     "As Sorin, clear a chapter on Hard+ or Legend without a single normal sword swing", 20, 0, nullptr, Symbol::kSword},
+     "As Sorin, clear a chapter on Hard+ or Legend without a single normal sword swing", 20, 0, nullptr, Symbol::kSword, 12},
+
+    // Everybody else's own: 45 points for each character, like Sorin's (Soul Keeper is Soma's third).
+    {Id::kPowerOfDominance, "power_of_dominance", "Power of Dominance",
+     "As Soma, attack with 4 different souls in one chapter and clear it", 10, 0, nullptr, Symbol::kSoul, 1},
+    {Id::kMyOwnMan, "my_own_man", "My Own Man", "As Soma, beat Dracula on Hard+ or Legend without attacking with a soul", 20, 0,
+     nullptr, Symbol::kSword, 1},
+    {Id::kGoodbyeFather, "goodbye_father", "Goodbye, Father", "As Alucard, beat Dracula", 10, 0, nullptr, Symbol::kMoon, 2},
+    {Id::kDarkRepertoire, "dark_repertoire", "Dark Repertoire",
+     "As Alucard, use Summon Spirit, Hellfire and Tetra Spirit in one chapter and clear it", 15, 0, nullptr, Symbol::kSoul, 2},
+    {Id::kTwiceBuried, "twice_buried", "Twice Buried", "As Alucard, beat both Dracula and The Count on Hard+ or Legend", 20, 0,
+     "beaten", Symbol::kSkull, 2},
+    {Id::kFullToolbox, "full_toolbox", "Full Toolbox",
+     "As Jonathan, use 4 different subweapons in one chapter and clear it", 10, 0, nullptr, Symbol::kPlus, 3},
+    {Id::kPaperCut, "paper_cut", "Paper Cut", "As Jonathan, finish a boss with the Paper Airplane", 15, 0, nullptr, Symbol::kWing, 3},
+    {Id::kOutOfTheFrame, "out_of_the_frame", "Out of the Frame", "As Jonathan, beat Brauner on Hard+ or Legend without dying", 20, 0,
+     nullptr, Symbol::kHeart, 3},
+    {Id::k1999, "1999", "1999", "As Julius, beat Dracula on Hard or higher", 10, 0, nullptr, Symbol::kMoon, 4},
+    {Id::kUntouchedByTime, "untouched_by_time", "Untouched by Time",
+     "As Julius, beat a boss on Hard or higher without losing HP in the fight", 15, 0, nullptr, Symbol::kHeart, 4},
+    {Id::kGrandCross, "grand_cross", "Grand Cross", "As Julius, finish a boss on Hard+ or Legend with the Cross", 20, 0, nullptr,
+     Symbol::kPlus, 4},
+    {Id::kDieMonster, "die_monster", "Die, Monster", "As Richter, beat Dracula", 10, 0, nullptr, Symbol::kMoon, 5},
+    {Id::kHolyDownpour, "holy_downpour", "Holy Downpour", "As Richter, kill 4 enemies with one Holy Water", 15, 0, nullptr,
+     Symbol::kSkull, 5},
+    {Id::kAllegro, "allegro", "Allegro",
+     "As Richter, clear a chapter on Hard+ or Legend in under 5 minutes, without a boss warp", 20, 0, nullptr, Symbol::kClock, 5},
+    {Id::kGlyphScholar, "glyph_scholar", "Glyph Scholar", "As Shanoa, attack with 4 different glyphs in one chapter and clear it", 10,
+     0, nullptr, Symbol::kPlus, 6},
+    {Id::kLightsOut, "lights_out", "Lights Out", "As Shanoa, finish a boss with Nitesco or Luminatio", 15, 0, nullptr, Symbol::kSkull,
+     6},
+    {Id::kDominus, "dominus", "Dominus", "As Shanoa, beat Dracula on Hard+ or Legend without dying", 20, 0, nullptr, Symbol::kMoon, 6},
+    {Id::kShowOff, "show_off", "Show-Off", "As Charlotte, attack with 5 different spells in one chapter and clear it", 10, 0, nullptr,
+     Symbol::kPlus, 7},
+    {Id::kBookworm, "bookworm", "Bookworm", "Learn 20 different spells with Charlotte", 15, 0, "spells", Symbol::kCard, 7},
+    {Id::kNoTimeToHeal, "no_time_to_heal", "No Time to Heal",
+     "As Charlotte, clear a chapter on Hard+ or Legend without healing items or the Heal spell", 20, 0, nullptr, Symbol::kHeart, 7},
+    {Id::kBelnadesMagic, "belnades_magic", "Belnades Magic", "As Yoko, use all three spirits in one chapter and clear it", 10, 0,
+     nullptr, Symbol::kSoul, 8},
+    {Id::kChainLightning, "chain_lightning", "Chain Lightning", "As Yoko, kill 4 enemies with one Holy Lightning", 15, 0, nullptr,
+     Symbol::kSkull, 8},
+    {Id::kHighPriestess, "high_priestess", "High Priestess", "Get all three of Yoko's spirits to level 9", 20, 0, "spirits",
+     Symbol::kCrown, 8},
+    {Id::kFourFriends, "four_friends", "Four Friends", "As Maria, call all four beasts in one chapter and clear it", 10, 0, nullptr,
+     Symbol::kPeople, 9},
+    {Id::kHereKitty, "here_kitty", "Here, Kitty", "As Maria, finish a boss with Bai Hu", 15, 0, nullptr, Symbol::kSkull, 9},
+    {Id::kChildsPlay, "childs_play", "Child's Play", "As Maria, beat Dracula on Hard+ or Legend without dying", 20, 0, nullptr,
+     Symbol::kMoon, 9},
+    {Id::kBackTo1986, "back_to_1986", "Back to 1986", "As Simon, clear Chapter 10", 10, 0, nullptr, Symbol::kTower, 10},
+    {Id::kNothingButTheWhip, "nothing_but_the_whip", "Nothing but the Whip",
+     "As Simon, clear a chapter on Hard or higher without using a subweapon", 15, 0, nullptr, Symbol::kSword, 10},
+    {Id::kNintendoHard, "nintendo_hard", "Nintendo Hard",
+     "As Simon, clear Chapter 10 on Hard+ or Legend without dying or healing items", 20, 0, nullptr, Symbol::kHeart, 10},
+    {Id::kFamilyBusiness, "family_business", "Family Business", "As Getsu Fuma, clear Chapter 11", 10, 0, nullptr, Symbol::kTower, 11},
+    {Id::kStarShower, "star_shower", "Star Shower", "As Getsu Fuma, finish a boss with the Throwing Star", 15, 0, nullptr,
+     Symbol::kSkull, 11},
+    {Id::kTheLastBrother, "the_last_brother", "The Last Brother",
+     "As Getsu Fuma, beat Ryukotsuki on Hard+ or Legend without healing items", 20, 0, nullptr, Symbol::kSword, 11},
 };
 static_assert(std::size(kInfos) == kCount);
 
@@ -132,15 +194,23 @@ constexpr const Info* ForAura(int aura) {
 
 constexpr int kChapters = 11;
 constexpr uint32_t kAllChapters = (1u << kChapters) - 1u;
+constexpr int kHeroes = 12;  // character ids 1..12
 constexpr uint32_t Bit(int chapter) { return 1u << (chapter - 1); }
 
 // The mod's own record. Kept apart from its older files because those also count what was done in God Mode.
 struct Record {
   std::array<uint32_t, 4> cleared{};  // Normal, Hard, Hard+, Legend: a bit per chapter
   uint32_t cast = 0;                  // bit id - 1 of every character that cleared a chapter
+  std::array<std::array<uint32_t, 4>, kHeroes> heroes{};  // the same as `cleared` for each character, id - 1
   int endless_bosses = 0;             // most in one run
   bool boss_rush = false;             // a run through all chapters
   bool operator==(const Record&) const = default;
+  // Chapters this character has cleared on `tier` or higher.
+  constexpr uint32_t ClearedBy(int hero, int tier) const {
+    uint32_t out = 0;
+    for (size_t t = static_cast<size_t>(tier); t < 4; ++t) out |= heroes[static_cast<size_t>(hero - 1)][t];
+    return out;
+  }
 };
 
 struct Facts {
@@ -148,7 +218,8 @@ struct Facts {
   // From the game's save
   uint32_t kills = 0, gold = 0, item_types = 0;
   uint32_t harpies = 0, frozen_shades = 0, plants = 0, eyes = 0;
-  int souls = 0;
+  int souls = 0, spells = 0;           // different ones collected
+  int spirits = 0;                     // Yoko's at level 9
   int top_skill = 0;                   // highest level of a skill that can go past 9
   int skills_done = 0, skills_all = 0; // of the character with the largest part of their skills at level 9 ..
   uint32_t skills_of = 0;              // .. and who that is
@@ -197,6 +268,14 @@ inline Progress ProgressOf(Id id, const Facts& f) {
     case Id::kJudgment: return done(f.yamato);
     case Id::kFullDeck: return {n(f.cards), n(f.all_cards)};
     case Id::kLordOfTheCastle: return {n(CountBits(r.cleared[3] & kAllChapters)), kChapters};
+    case Id::kGoodbyeFather: return done(r.ClearedBy(2, 0) & Bit(6));
+    case Id::kTwiceBuried: return {n(CountBits(r.ClearedBy(2, 2) & (Bit(6) | Bit(10)))), 2};
+    case Id::k1999: return done(r.ClearedBy(4, 1) & Bit(6));
+    case Id::kDieMonster: return done(r.ClearedBy(5, 0) & Bit(6));
+    case Id::kBookworm: return {n(f.spells), 20};
+    case Id::kHighPriestess: return {n(f.spirits), 3};
+    case Id::kBackTo1986: return done(r.ClearedBy(10, 0) & Bit(10));
+    case Id::kFamilyBusiness: return done(r.ClearedBy(11, 0) & Bit(11));
     default: return {0, 0};
   }
 }
@@ -225,6 +304,9 @@ inline Set OnClear(const Clear& c, Record* record) {
   if (c.god || c.chapter < 1 || c.chapter > kChapters || c.tier < 0 || c.tier > 3) return out;
   record->cleared[static_cast<size_t>(c.tier)] |= Bit(c.chapter);
   if (c.character >= 1 && c.character <= 31) record->cast |= 1u << (c.character - 1);
+  if (c.character >= 1 && c.character <= kHeroes) {
+    record->heroes[static_cast<size_t>(c.character - 1)][static_cast<size_t>(c.tier)] |= Bit(c.chapter);
+  }
   out[Index(Id::kStormTheCastle)] = c.ms > 0 && c.ms < kStormMs && !c.warped;
   out[Index(Id::kUntouchableLegend)] = c.tier == 3 && c.deaths == 0;
   out[Index(Id::kToughBlood)] = c.tier >= 1 && c.heals == 0;
@@ -364,11 +446,11 @@ inline std::vector<std::string_view> Columns(std::string_view line) {
   }
 }
 
-// Every character that cleared a chapter, from the mod's stage log (run_stats.tsv; the local player is its first
-// player). `names[i]` = character i.
-inline uint32_t CastFromLog(std::string_view log, const char* const* names, int count) {
-  uint32_t cast = 0;
-  size_t chapter = SIZE_MAX, result = SIZE_MAX, who = SIZE_MAX;
+// Every chapter cleared in the mod's stage log (run_stats.tsv; the local player is its first player), as
+// use(chapter, difficulty, character). `names[i]` = character i. A log without difficulties gives an empty one.
+template <typename Use>
+void ForEachClear(std::string_view log, const char* const* names, int count, Use use) {
+  size_t chapter = SIZE_MAX, result = SIZE_MAX, who = SIZE_MAX, tier = SIZE_MAX;
   while (!log.empty()) {
     const size_t end = log.find('\n');
     const auto cells = Columns(log.substr(0, end));
@@ -381,21 +463,44 @@ inline uint32_t CastFromLog(std::string_view log, const char* const* names, int 
       chapter = find("chapter");
       result = find("result");
       who = find("p1_character");
+      tier = find("tier");
       continue;
     }
     if (std::max({chapter, result, who}) >= cells.size()) continue;
     if (cells[result] != "clear" || cells[chapter] == "0" || cells[chapter].empty()) continue;
     for (int i = 1; i < count; ++i) {
-      if (cells[who] == names[i]) cast |= 1u << (i - 1);
+      if (cells[who] == names[i]) use(cells[chapter], tier < cells.size() ? cells[tier] : std::string_view(), i);
     }
   }
+}
+
+// Every character that cleared a chapter.
+inline uint32_t CastFromLog(std::string_view log, const char* const* names, int count) {
+  uint32_t cast = 0;
+  ForEachClear(log, names, count, [&](std::string_view, std::string_view, int who) { cast |= 1u << (who - 1); });
   return cast;
+}
+
+// Which chapters each of them cleared, and on which difficulty.
+inline decltype(Record::heroes) HeroesFromLog(std::string_view log, const char* const* names, int count) {
+  constexpr std::string_view kTiers[] = {"Normal", "Hard", "Hard+", "Legend"};
+  decltype(Record::heroes) out{};
+  ForEachClear(log, names, std::min(count, kHeroes + 1), [&](std::string_view chapter, std::string_view tier, int who) {
+    int number = 0;
+    for (const char c : chapter) number = c >= '0' && c <= '9' && number < 100 ? number * 10 + (c - '0') : 1000;
+    if (number < 1 || number > kChapters) return;
+    for (size_t t = 0; t < std::size(kTiers); ++t) {
+      if (tier == kTiers[t]) out[static_cast<size_t>(who - 1)][t] |= Bit(number);
+    }
+  });
+  return out;
 }
 
 // ---- The saved file -----------------------------------------------------------------------------
 
 struct Saved {
   bool counted = false;  // the progress from before this version has been looked up
+  bool heroes_counted = false;  // the same for who cleared what, which came later
   Record record;
   std::array<std::string, kCount> dates{};  // "2026-12-24", empty = locked
   bool Has(Id id) const { return !dates[Index(id)].empty(); }
@@ -403,10 +508,18 @@ struct Saved {
 
 inline std::string FileText(const Saved& s) {
   std::string out = "# Achievements (display only, nothing goes to Xbox Live)\n";
-  out += std::string("counted_old_progress = ") + (s.counted ? "true" : "false") + "\n\n[progress]\ncleared = [";
+  out += std::string("counted_old_progress = ") + (s.counted ? "true" : "false") + "\ncounted_characters = " +
+         (s.heroes_counted ? "true" : "false") + "\n\n[progress]\ncleared = [";
   for (size_t i = 0; i < s.record.cleared.size(); ++i) out += (i ? ", " : "") + std::to_string(s.record.cleared[i]);
   out += "]\ncast = " + std::to_string(s.record.cast) + "\nendless_bosses = " + std::to_string(s.record.endless_bosses) +
-         "\nboss_rush = " + (s.record.boss_rush ? "true" : "false") + "\n\n[unlocked]\n";
+         "\nboss_rush = " + (s.record.boss_rush ? "true" : "false") +
+         "\ncleared_by = [";  // per character, in the order of their ids: Normal, Hard, Hard+, Legend
+  for (size_t i = 0; i < s.record.heroes.size(); ++i) {
+    out += i ? ", [" : "[";
+    for (size_t t = 0; t < 4; ++t) out += (t ? ", " : "") + std::to_string(s.record.heroes[i][t]);
+    out += "]";
+  }
+  out += "]\n\n[unlocked]\n";
   for (const Info& info : kInfos) {
     if (s.Has(info.id)) out += std::string(info.key) + " = \"" + s.dates[Index(info.id)] + "\"\n";
   }
