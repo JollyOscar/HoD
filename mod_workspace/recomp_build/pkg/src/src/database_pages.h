@@ -123,6 +123,9 @@ inline std::string Kinds(uint32_t bits, size_t from = 0, size_t to = kElements) 
   }
   return s;
 }
+// The tables are worked out without LCK, and the mod's own extra LCK (mod_tiers' TierLuckBonus) counts for chests too:
+// a point is 0.01% for each piece of gear in a chest's own list.
+constexpr const char* kTierLuckNote = "The mod's extra LCK on Hard+ (15) and Legend (30) adds up to 0.15% and 0.3% for gear.";
 constexpr std::array<const char*, 5> kStatNames = {"STR", "INT", "CON", "MND", "LCK"};
 inline std::string Stats(const std::array<int, 5>& stats, int hp = 0, int mp = 0) {
   std::string s;
@@ -193,6 +196,21 @@ class Book {
   }
 
   const Data& data() const { return data_; }
+  // What could not be read, in words for the player; empty when everything is there. Without it a missing file would
+  // look like "nothing drops this".
+  std::string Missing() const {
+    std::string s;
+    const auto add = [&](bool gone, const char* what) {
+      if (gone) s += (s.empty() ? "" : ", ") + std::string(what);
+    };
+    add(std::all_of(data_.items.begin(), data_.items.end(), [](const Item& i) { return i.type == static_cast<int>(kMoney); }), "items and their names");
+    add(data_.enemies.empty(), "enemies");
+    add(std::none_of(data_.stages.begin(), data_.stages.end(), [](const auto& tiers) {
+          return std::any_of(tiers.begin(), tiers.end(), [](const Stage& t) { return t.known; });
+        }), "chapters");
+    add(data_.chests.empty(), "chest drops");
+    return s;
+  }
   const std::vector<Entry>& entries() const { return entries_; }
   bool has_sorin() const { return has_sorin_; }
   const Entry* Find(std::string_view key) const {
@@ -536,10 +554,11 @@ class Book {
     }
     ChestTable(x, view, p);
     if (p.size() == before) {
-      if (x.type >= kSubweapon && x.type <= kMartialArt) {
+      if (x.type >= kSubweapon && x.type <= kMartialArt && !data_.chests.empty()) {
         Unsure(p, "No chest, shop or enemy has it, so it should be there from the start.");
       } else {
-        Text(p, "No chest, shop or enemy in the game's files gives this.");
+        Text(p, data_.chests.empty() ? "The list of chest drops could not be read, so this page can't say which chests have it."
+                                     : "No chest, shop or enemy in the game's files gives this.");
         if (x.type == kConsumable) Unsure(p, "Food can also lie around in the castle, for example behind walls you can break. Those places are not in this database.");
       }
     }
@@ -577,6 +596,7 @@ class Book {
     }
     Text(p, one ? std::string("Chance per chest for ") + kCharacterNames[static_cast<size_t>(view.character)] + ", without LCK."
                 : "Chance per chest, without LCK. It differs by character: pick yours at the top for the exact number.");
+    if (x.type == kWeapon || x.type == kArmour) Text(p, kTierLuckNote);
   }
 
   // ---- Enemies
@@ -690,6 +710,7 @@ class Book {
     p.push_back(std::move(t));
     Text(p, view.character > 0 ? std::string("Chance per chest for ") + kCharacterNames[static_cast<size_t>(view.character)] + ", without LCK."
                                : "The best chance any character has. Pick yours at the top for the exact number.");
+    Text(p, kTierLuckNote);
   }
 
   void ChapterPage(int ch, const View& view, Page& p) const {

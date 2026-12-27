@@ -62,6 +62,11 @@ void Viewer::Draw(const Book& book, const Live& live) {
     next_.clear();
   }
   const bool wide = ImGui::GetContentRegionAvail().x > Em() * 62.0f;
+  if (const std::string gone = book.Missing(); !gone.empty()) {
+    ImGui::PushStyleColor(ImGuiCol_Text, kUnsureColour);
+    ImGui::TextWrapped("Could not be read from your game's files: %s. Pages that need them are missing or incomplete. The log has the folders.", gone.c_str());
+    ImGui::PopStyleColor();
+  }
   Filters(book, live, wide);
   if (changed_) {
     found_ = book.Search(search_, section_, group_, character_);

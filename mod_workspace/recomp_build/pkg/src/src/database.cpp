@@ -73,6 +73,9 @@ std::unique_ptr<Book> ReadBook(const std::filesystem::path& game, const std::fil
     REXLOG_INFO("[mod] database: {} pages, {} items, {} enemies, {} chest chances from {} packages in {} ms", book->entries().size(), d.items.size(),
                 d.enemies.size(), d.chests.size(), packages.size(),
                 std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - start).count());
+    if (const std::string gone = book->Missing(); !gone.empty()) {
+      REXLOG_ERROR("[mod] database: could not read {} (game files {}, DLC {})", gone, game.string(), dlc.string());
+    }
     return book;
   } catch (const std::exception& e) {
     REXLOG_ERROR("[mod] database: could not read the game's files: {}", e.what());
