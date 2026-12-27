@@ -689,6 +689,14 @@ void Draw(ImGuiIO& io) {
 
 namespace cards = harmony::cards;
 
+bool cards::IsBoss(uint32_t enemy) {
+  const uint32_t record = U32(enemy + kEnemyRecord);
+  if (!IsGuestPtr(record)) return false;
+  const uint32_t id = harmony::guest::U16(record + 2u);
+  const Card* card = Find(id);
+  return (card && card->kind == Kind::kBoss) || (id >= kDraculaId && id <= kDraculaId + 2u);
+}
+
 // The game counts a kill for the compendium once per enemy (byte +62369); that is the roll.
 REX_HOOK_RAW(sub_82247990) {
   const uint32_t enemy = ctx.r3.u32;
@@ -706,6 +714,7 @@ REX_HOOK_RAW(sub_82247990) {
   const cards::Card* card = cards::Find(id);
   if (card && card->kind == cards::Kind::kBoss && cards::AmongSkeletons()) harmony::achievements::OnBossDownAmongSkeletons();
   if (card && card->kind == cards::Kind::kBoss) harmony::achievements::OnBossDown(enemy);  // Sorin's One Draw
+  harmony::achievements::OnKill(enemy, card && card->kind == cards::Kind::kBoss);
 }
 
 REX_HOOK_RAW(sub_82285218) {

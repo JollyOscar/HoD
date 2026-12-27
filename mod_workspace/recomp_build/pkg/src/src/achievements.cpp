@@ -7,6 +7,7 @@
 #include <algorithm>
 #include <array>
 #include <atomic>
+#include <cctype>
 #include <chrono>
 #include <cmath>
 #include <ctime>
@@ -18,6 +19,7 @@
 #include <mutex>
 #include <sstream>
 #include <system_error>
+#include <utility>
 #include <vector>
 
 #include <toml++/toml.hpp>
@@ -33,11 +35,14 @@
 #include "card_sound.h"
 #include "cards.h"
 #include "cards_core.h"
+#include "guest_mem.h"
+#include "hero_achievements_core.h"
 #include "mod_extras.h"
 #include "mod_tiers.h"
 #include "png_core.h"
 #include "run_stats.h"
 #include "safe_file.h"
+#include "skill_levels.h"
 #include "sorin_moves.h"
 #include "stage_flow.h"
 #include "testbot.h"
@@ -88,6 +93,7 @@ bool g_words_read = false;
 std::deque<Popup> g_popups;
 Run g_run;
 SorinStage g_sorin;  // the local Sorin in this stage
+HeroStage g_hero;    // the local player, whoever it is
 uint32_t g_boss_down = 0;  // the last boss counted as beaten without One Draw: his killing hit is told right after
 Clock::time_point g_boss_down_at{};
 Rush g_stage_rush;  // the run the stage belongs to
@@ -103,6 +109,10 @@ std::atomic<bool> g_popup_on{true}, g_sound_on{true};
 rex::ui::ImmediateDrawer* g_drawer = nullptr;
 std::array<std::unique_ptr<rex::ui::ImmediateTexture>, kGameCount> g_pictures;
 bool g_pictures_read = false;
+
+constexpr uint32_t kPlayerIsLocal = 2352u;  // of a player object
+
+double Seconds() { return std::chrono::duration<double>(Clock::now().time_since_epoch()).count(); }
 
 std::string Today() {
   const std::time_t now = std::time(nullptr);
@@ -135,6 +145,15 @@ void LoadLocked() {
     r.cast = static_cast<uint32_t>(file["progress"]["cast"].value_or(int64_t{0}));
     r.endless_bosses = static_cast<int>(file["progress"]["endless_bosses"].value_or(int64_t{0}));
     r.boss_rush = file["progress"]["boss_rush"].value_or(false);
+    g_saved.heroes_counted = file["counted_characters"].value_or(false);
+    if (const auto* heroes = file["progress"]["cleared_by"].as_array()) {
+      for (size_t i = 0; i < heroes->size() && i < r.heroes.size(); ++i) {
+        const auto* tiers = (*heroes)[i].as_array();
+        for (size_t t = 0; tiers && t < tiers->size() && t < 4; ++t) {
+          r.heroes[i][t] = static_cast<uint32_t>((*tiers)[t].value_or(int64_t{0})) & kAllChapters;
+        }
+      }
+    }
     for (const Info& info : kInfos) g_saved.dates[Index(info.id)] = file["unlocked"][info.key].value_or(std::string());
   } catch (const toml::parse_error& err) {
     REXLOG_WARN("[achievements] mod_achievements.toml can't be read, starting again: {}", err.what());
@@ -211,6 +230,8 @@ Facts ReadFacts(PPCContext& ctx, uint8_t* base) {
   for (uint32_t gid = 1; gid < kItemCount; ++gid) f.item_types += (item(gid) & 2u) ? 1u : 0u;
   for (size_t i = 0; i < std::size(kEnemyNames); ++i) f.*kEnemyNames[i].kills = EnemyKills(ctx, base, i);
   for (uint32_t id = 0; id < kSoulCount; ++id) f.souls += had(sl::GidOf({sl::kSoul, id})) ? 1 : 0;
+  for (uint32_t id = 0; id < 26; ++id) f.spells += had(sl::GidOf({sl::kSpell, id})) ? 1 : 0;
+  for (uint32_t id = 0; id < 3; ++id) f.spirits += level(8, sl::kSpirit, id) >= sl::kGameMax ? 1 : 0;
   for (uint32_t character = 1; character <= 11; ++character) {
     for (uint32_t category = sl::kSubweapon; category <= sl::kBeast; ++category) {
       for (uint32_t id = 0; id < (sl::ByCopies(category) ? kSoulCount : kXpPerCharacter); ++id) {
@@ -265,6 +286,7 @@ Record OldRecord(uint8_t* base, const std::filesystem::path& log_path) {
   std::ostringstream text;
   if (in) text << in.rdbuf();
   r.cast = CastFromLog(text.str(), names.data(), static_cast<int>(names.size()));
+  r.heroes = HeroesFromLog(text.str(), names.data(), static_cast<int>(names.size()));
   return r;
 }
 
@@ -273,13 +295,21 @@ void Refresh(PPCContext& ctx, uint8_t* base) {
   std::filesystem::path log_path;
   {
     std::lock_guard lock(g_mutex);
-    if (!g_saved.counted) log_path = g_log_path;
+    if (!g_saved.counted || !g_saved.heroes_counted) log_path = g_log_path;
   }
   // A save without anything in it is a new one, or hasn't been read yet: look again.
   const bool count = !log_path.empty() && (facts.kills > 0u || facts.gold > 0u || facts.item_types > 0u);
   const Record old = count ? OldRecord(base, log_path) : Record{};
   std::lock_guard lock(g_mutex);
   if (count) {
+    Record& r = g_saved.record;
+    for (size_t i = 0; i < r.heroes.size(); ++i) {
+      for (size_t t = 0; t < 4; ++t) r.heroes[i][t] |= old.heroes[i][t];
+    }
+    g_saved.heroes_counted = true;
+    REXLOG_INFO("[achievements] chapters each character has cleared before: read from the stage log");
+  }
+  if (count && !g_saved.counted) {
     Record& r = g_saved.record;
     for (size_t i = 0; i < r.cleared.size(); ++i) r.cleared[i] |= old.cleared[i];
     r.cast |= old.cast;
@@ -288,8 +318,8 @@ void Refresh(PPCContext& ctx, uint8_t* base) {
     g_saved.counted = true;
     REXLOG_INFO("[achievements] old progress: cleared {:#x} {:#x} {:#x} {:#x}, characters {:#x}, Endless {}, Boss Rush {}",
                 r.cleared[0], r.cleared[1], r.cleared[2], r.cleared[3], r.cast, r.endless_bosses, r.boss_rush);
-    SaveLocked();
   }
+  if (count) SaveLocked();
   facts.record = g_saved.record;
   g_facts = facts;
   UnlockLocked(Reached(facts), count);
@@ -506,11 +536,12 @@ void OnMainLoopTick(PPCContext& ctx, uint8_t* base) {
   Refresh(ctx, base);
 }
 
-void OnStageStarted() {
+void OnStageStarted(int tier) {
   std::lock_guard lock(g_mutex);
   g_stage_god = g_stage_warped = false;
   g_stage_rush = {};
   g_sorin.OnStageStarted();
+  g_hero.OnStageStarted(tier);
   g_boss_down = 0;
 }
 
@@ -525,7 +556,7 @@ void OnStageEnded(const StageEnd& end) {
   Set earned;
   if (end.cleared) {
     const Clear clear{end.chapter, end.tier, end.character, end.deaths, end.heals, end.ms, g_stage_warped, g_stage_god};
-    earned = OnClear(clear, &g_saved.record) | g_sorin.OnClear(clear);
+    earned = OnClear(clear, &g_saved.record) | g_sorin.OnClear(clear) | g_hero.OnClear(clear);
   }
   REXLOG_INFO("[achievements] stage over: chapter {} tier {} character {} cleared {} deaths {} heals {} {} ms{}{}{}", end.chapter,
               end.tier, end.character, end.cleared, end.deaths, end.heals, end.ms, g_stage_warped ? ", warped" : "",
@@ -567,6 +598,48 @@ void OnBossDown(uint32_t enemy) {
   UnlockLocked(earned, false);
 }
 
+void OnCast(uint32_t request_kind, uint32_t id) {
+  const skill_levels::Item skill{skill_levels::CategoryOfRequest(request_kind), id};
+  if (skill.category == 0u) return;
+  if (testbot::Active()) REXLOG_INFO("[test] hero cast category={} id={}", skill.category, skill.id);
+  std::lock_guard lock(g_mutex);
+  g_hero.OnCast(skill);
+}
+
+void OnSkillHit(uint32_t attacker, uint32_t kind, uint32_t id) {
+  const uint32_t player = guest::PlayerOfHandle(attacker);
+  if (player == 0u || guest::U32(player + kPlayerIsLocal) != 1u) return;
+  const int hero = extras::ActiveCharId();
+  // Skills that level by copies are left out: their shots can carry another skill's name.
+  if (skill_levels::CategoryOfHit(static_cast<uint32_t>(hero), kind, id) == 0u) return;
+  const auto skill = skill_levels::SkillOf(static_cast<uint32_t>(hero), kind, id);
+  const bool god = mod_tiers::GodModeSetting();
+  std::lock_guard lock(g_mutex);
+  const Set earned = g_hero.OnSkillHit(hero, skill, Seconds());
+  if (testbot::Active()) REXLOG_INFO("[test] hero skill hit category={} id={} earned={}", skill.category, skill.id, earned.count());
+  if (!god) UnlockLocked(earned, false);
+}
+
+void OnAttack(uint32_t enemy, bool mine) {
+  const bool boss = cards::IsBoss(enemy);
+  std::lock_guard lock(g_mutex);
+  g_hero.OnAttack(enemy, mine, boss, Seconds());
+}
+
+void OnHurt() {
+  std::lock_guard lock(g_mutex);
+  g_hero.OnHurt(Seconds());
+}
+
+void OnKill(uint32_t enemy, bool boss) {
+  const int hero = extras::ActiveCharId();
+  const bool god = mod_tiers::GodModeSetting();
+  std::lock_guard lock(g_mutex);
+  const Set earned = g_hero.OnKill(hero, enemy, boss, Seconds());
+  if (testbot::Active()) REXLOG_INFO("[test] hero kill {:#x} boss={} earned={}", enemy, boss, earned.count());
+  if (!god) UnlockLocked(earned, false);
+}
+
 void OnSorinPerfectHit(uint32_t enemy) {
   if (mod_tiers::GodModeSetting()) return;
   std::lock_guard lock(g_mutex);
@@ -602,7 +675,7 @@ void OnSorinSwing() {
   g_sorin.OnSwing();
 }
 
-bool Listed(Id id) { return !IsSorins(id) || g_has_sorin.load(std::memory_order_relaxed) || Has(id); }
+bool Listed(Id id) { return Of(id).hero != kSorinCharacter || g_has_sorin.load(std::memory_order_relaxed) || Has(id); }
 
 Row RowOf(Id id) {
   std::lock_guard lock(g_mutex);
@@ -643,14 +716,20 @@ void DrawPanel() {
   if (ImGui::BeginChild("##achievement_list", ImVec2(0.0f, 0.0f), ImGuiChildFlags_NavFlattened)) {
     ImGui::SetWindowFontScale(scale);
     const float width = ImGui::GetContentRegionAvail().x;
-    ImGui::TextDisabled("THE GAME'S OWN");
-    for (const Info& info : kInfos) {
-      if (!Listed(info.id)) continue;
-      if (info.id == Id::kFirstCard || info.id == Id::kOneDraw) {
-        ImGui::Spacing();
-        ImGui::TextDisabled(info.id == Id::kFirstCard ? "EXPANSION MOD" : "SORIN VALCREST");
+    const auto section = [&](std::string title, const auto& belongs) {
+      std::transform(title.begin(), title.end(), title.begin(), [](unsigned char c) { return static_cast<char>(std::toupper(c)); });
+      bool any = false;
+      for (const Info& info : kInfos) {
+        if (!belongs(info) || !Listed(info.id)) continue;
+        if (!std::exchange(any, true)) ImGui::TextDisabled("%s", title.c_str());
+        DrawRow(info.id, width);
       }
-      DrawRow(info.id, width);
+      if (any) ImGui::Spacing();
+    };
+    section("The game's own", [](const Info& i) { return IsGames(i.id); });
+    section("Expansion Mod", [](const Info& i) { return !IsGames(i.id) && i.hero == 0; });
+    for (int hero = 1; hero <= kHeroes; ++hero) {
+      section(run_stats::CharacterName(hero), [hero](const Info& i) { return i.hero == hero; });
     }
   }
   ImGui::EndChild();
@@ -735,6 +814,8 @@ void TestUnlock(const std::string& key) {
 std::string TestDescribe() {
   std::lock_guard lock(g_mutex);
   std::string have;
+  std::string used;
+  for (const auto& [category, id] : g_hero.UsedSkills()) used += (used.empty() ? "" : ",") + std::to_string(category) + ":" + std::to_string(id);
   for (const Info& info : kInfos) {
     if (g_saved.Has(info.id)) have += std::string(have.empty() ? "" : ",") + info.key;
   }
@@ -745,6 +826,7 @@ std::string TestDescribe() {
          " souls=" + std::to_string(f.souls) + " top=" + std::to_string(f.top_skill) + " power=" + std::to_string(f.skills_done) + "/" +
          std::to_string(f.skills_all) + " cards=" + std::to_string(f.cards) + " endless=" + std::to_string(f.record.endless_bosses) +
          " sorin_streak=" + std::to_string(g_sorin.Streak()) + " sorin_swung=" + (g_sorin.Swung() ? "1" : "0") +
+         " spells=" + std::to_string(f.spells) + " spirits=" + std::to_string(f.spirits) + " used=" + (used.empty() ? "-" : used) +
          " has_sorin=" + (g_has_sorin.load(std::memory_order_relaxed) ? "1" : "0");
 }
 

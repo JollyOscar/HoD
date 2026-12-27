@@ -3,7 +3,7 @@
 //
 // The game's own are caught where it unlocks them (sub_82227480). Its names, texts and pictures are read from the
 // player's own game files while it runs. The mod's are worked out once a second from the save, the cards and a small
-// record of cleared chapters. Runs with God Mode on don't add to that record.
+// record of cleared chapters, per character too. Runs with God Mode on don't add to that record.
 #pragma once
 
 #include <cstdint>
@@ -31,7 +31,7 @@ bool UnlocksAura(int aura);
 
 // ---- Game thread
 void OnMainLoopTick(PPCContext& ctx, uint8_t* base);
-void OnStageStarted();
+void OnStageStarted(int tier);  // 0 Normal .. 3 Legend
 struct StageEnd {
   int chapter = 0;  // 0 = Survival
   int tier = 0, character = 0, deaths = 0, heals = 0;
@@ -42,6 +42,12 @@ void OnStageEnded(const StageEnd& end);
 void OnBossWarp();                   // the mod moves the player to a boss
 void OnBossDownAmongSkeletons();     // a boss has died while the rest of the party were skeletons
 void OnBossDown(uint32_t enemy);     // the game has counted a boss as beaten (cards.cpp's kill count hook)
+// Each character's own (hero_achievements_core.h). All but OnAttack tell of the local player only, or sort that out.
+void OnCast(uint32_t request_kind, uint32_t id);                  // the local player asked for a skill (sub_8244CA98)
+void OnSkillHit(uint32_t attacker, uint32_t kind, uint32_t id);   // a hit gives a skill experience (sub_8245D008)
+void OnAttack(uint32_t enemy, bool mine);                         // an enemy is being hit by a player
+void OnHurt();                                                    // the local player lost HP
+void OnKill(uint32_t enemy, bool boss);                           // the game has counted an enemy as beaten
 // Sorin's own (sorin_moves.cpp, only for the local Sorin and his own moves)
 void OnSorinDraw(bool perfect);      // a quickdraw was let go
 void OnSorinPerfectHit(uint32_t enemy);  // every cut of a perfect draw that lands, also the one that kills a boss
