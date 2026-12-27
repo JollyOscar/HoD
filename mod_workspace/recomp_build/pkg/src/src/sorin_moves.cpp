@@ -38,6 +38,7 @@
 #define SORIN_HAS_GEAR 1
 #endif
 #include "sorin_counter.h"
+#include "sorin_level9_core.h"
 #include "sorin_moves_core.h"
 #include "sorin_moves_fx.h"
 #include "sorin_skills.h"
@@ -153,6 +154,7 @@ struct RemoteState {
   Clock::time_point at{};
   int slot = -1;  // which of the game's player slots he is, the same on every PC
   int glint = 0;  // a full charge glints at his sheath (SheathOf), 0 = none
+  int blade_count = kBlades;
 };
 
 #pragma pack(push, 1)
@@ -165,10 +167,11 @@ struct SorinPacket {
   uint64_t session_id;
   uint32_t seq;
   int8_t dir;
-  uint8_t flags;  // PackLook: his sword and, for kState, 1 = blades, 2 = awake; for kShot the blade number
+  uint8_t flags;  // PackLook: his sword and, for kState, 1 = blades, 2 = awake
   uint16_t pose;  // his sprite animation for this move, 0 = none; kState: kTauntAnim while he taunts, 112 / 114 / 131 = a full charge glints
   float x0, y0, x1, y1;  // kState: x0, y0 = where he is, x1 = blade age, y1 = his player slot
   float ox, oy;          // where he stands
+  uint8_t number;        // kShot: which blade; kState: how many circle him; other skills: 1 = with the hit of level 9
 };
 #pragma pack(pop)
 
@@ -210,6 +213,7 @@ struct Local {
   float dash_left = 0, dash_from = 0;
   int dash_dir = 1;
   bool blades = false;
+  int blade_count = kBlades;
   float blade_age = 0;
   uint32_t blade_id = 0;
   uint32_t next_id = 0;
@@ -295,6 +299,7 @@ struct Shared {
   std::vector<Rect> boxes;  // live damage boxes (test overlay)
   Rect body;  // test bed: where he can be hit
   // what the local overlay shows
+  int blade_count = kBlades;
   bool show = false, blades = false, awake = false, ready = false, taunt = false;
   float cx = 0, cy = 0, feet = 0, charge = 0, blade_age = 0;
   int stance = 0, dir = 1;  // for the glint at his sheath
@@ -647,7 +652,7 @@ void AddBox(PPCContext& ctx, uint8_t* base, uint32_t player, const Hit& h, const
 
 uint32_t NewAttackId() { return 0x6000u + (L.next_id++ & 0xFFFu); }
 
-void Send(Fx kind, float x0, float y0, float x1, float y1, int dir, uint8_t flags = 0, int pose = 0) {
+void Send(Fx kind, float x0, float y0, float x1, float y1, int dir, uint8_t flags = 0, int pose = 0, int number = 0) {
   if (!harmony::netplay::online::Connected()) return;
   const uint64_t session = harmony::netplay::sessions::CurrentSessionId();
   if (session == 0u) return;
@@ -668,6 +673,7 @@ void Send(Fx kind, float x0, float y0, float x1, float y1, int dir, uint8_t flag
   p.ox = L.x;
   p.oy = L.y;
   p.pose = static_cast<uint16_t>(pose);
+  p.number = static_cast<uint8_t>(number);
   harmony::extras::BroadcastExtrasPacket(&p, sizeof(p));
 }
 
@@ -681,7 +687,7 @@ void AddFx(FxItem f, int Shared::*counter = nullptr) {
 
 // `pose` = his sprite animation for the move; without his sprites the game's own swing stands in.
 void Show(PPCContext& ctx, uint8_t* base, Fx kind, float x0, float y0, float x1, float y1, int dir,
-          int pose, int blade = 0, float age = 0.0f) {
+          int pose, int blade = 0, float age = 0.0f, bool nine = false) {
   if (pose) {
     if (HasOwnAnims(L.player)) {
       PlayPose(L.player, pose);
@@ -697,8 +703,9 @@ void Show(PPCContext& ctx, uint8_t* base, Fx kind, float x0, float y0, float x1,
   f.sword = L.sword;
   f.delay = kTune.blade_shot_gap * static_cast<float>(blade);
   f.age = age;
+  f.nine = nine;
   AddFx(f);
-  Send(kind, x0, y0, x1, y1, dir, static_cast<uint8_t>(blade), pose);
+  Send(kind, x0, y0, x1, y1, dir, 0, pose, kind == Fx::kShot ? blade : nine ? 1 : 0);
 }
 
 // Nearest living enemy ahead (or on either side), or false.
@@ -721,6 +728,13 @@ bool FindTarget(float cx, float cy, int dir, bool blades, float* tx, float* ty) 
 
 // The level of a skill makes its hits stronger.
 float SkillPower(sorin_skills::Skill s) { return s == sorin_skills::kNone ? 1.0f : sorin_skills::Power(sorin_skills::Level(s)); }
+
+// Whether a skill used now has what level 9 gives it (sorin_level9_core.h).
+bool Nine(sorin_skills::Skill s) {
+  const int level = sorin_skills::Level(s);
+  if (harmony::testbot::Active()) REXLOG_INFO("[test] sorin uses {} at level {}", sorin_skills::kInfo[s].name, level);
+  return level9::Has(level);
+}
 
 // What a hit of a skill asks for, with its level in it: all of his hits with a skill go through here.
 int SkillDamage(sorin_skills::Skill s, float atk, float power, const SwordTraits& traits) {
@@ -761,9 +775,9 @@ void ResetLocal(uint32_t player) {
 void FireBlades(PPCContext& ctx, uint8_t* base, float cx, float cy, int dir, float atk, bool send_pose) {
   float tx = cx + dir * kTune.blade_default, ty = cy;
   FindTarget(cx, cy, dir, true, &tx, &ty);
-  for (int i = 0; i < kBlades; ++i) {
+  for (int i = 0; i < L.blade_count; ++i) {
     float bx, by;
-    BladePos(cx, cy, L.blade_age, i, &bx, &by);
+    BladePos(cx, cy, L.blade_age, i, &bx, &by, L.blade_count);
     const float d = std::max(std::hypot(tx - bx, ty - by), 1.0f);
     Hit h;
     h.skill = sorin_skills::kBlades;
@@ -781,7 +795,7 @@ void FireBlades(PPCContext& ctx, uint8_t* base, float cx, float cy, int dir, flo
   }
   L.blades = false;
   std::lock_guard lock(S().mutex);
-  S().n_shots += kBlades;
+  S().n_shots += L.blade_count;
 }
 
 // His normal swings throw off the sword's sparks too; every client sees them from the animation.
@@ -1092,7 +1106,8 @@ static void TraceDive(uint8_t* base, uint32_t player, uint32_t dll, float dt) {
 
 static void StartRise(PPCContext& ctx, uint8_t* base, const Weapon& w, int dir) {
   L.rise.Start(dir);
-  for (const rise::Cut& c : rise::kCuts) {
+  const bool nine = Nine(sorin_skills::kRising);
+  for (const rise::Cut& c : level9::Rise(nine)) {
     Hit h;
     h.shape = HitShape::kSprite;
     h.anim = rise::kAnim;
@@ -1119,7 +1134,7 @@ static void StartRise(PPCContext& ctx, uint8_t* base, const Weapon& w, int dir) 
     }
   }
   const float x = L.x + L.rise_slide * static_cast<float>(dir);  // where he leaves the ground
-  Show(ctx, base, Fx::kRise, x, L.y, x, L.y, dir, rise::kAnim);
+  Show(ctx, base, Fx::kRise, x, L.y, x, L.y, dir, rise::kAnim, 0, 0.0f, nine);
   Count(&Shared::n_rises);
   if (harmony::testbot::Active()) REXLOG_INFO("[test] sorin rise starts at ({:.0f}, {:.0f}), slides {:.0f}, atk {:.1f}", L.x, L.y, L.rise_slide, w.atk);
   harmony::balance_probe::TestLogBodies(L.x, L.y, 400);
@@ -1372,6 +1387,7 @@ void AfterPlayerStep(PPCContext& ctx, uint8_t* base, uint32_t player, uint32_t d
       L.chain_left = kChainTime;
     }
     const bool two = countered && grounded;  // his counter: two slashes, no flying edge
+    const bool nine = two && Nine(sorin_skills::kCounter);
     if (two) anim = kCounterCut;
     Hit h;  // the slash his sprite draws, then its edge flying on; one attack, so one hit per enemy
     if (HasOwnAnims(player)) {
@@ -1403,7 +1419,7 @@ void AfterPlayerStep(PPCContext& ctx, uint8_t* base, uint32_t player, uint32_t d
       e.cut = 1;  // AddBeats counts on from the draw itself
       e.skill = h.skill;
       AddBeats(e, 0.0f, w.atk, perfect_power, w.traits,
-               two ? std::span<const Beat>(harmony::sorin::kCounterBeats) : std::span<const Beat>(kPerfectBeats).subspan(1));
+               two ? level9::Counter(nine) : std::span<const Beat>(kPerfectBeats).subspan(1));
       if (!countered || harmony::sorin::counter::kTune.focus) {
         const bool was_full = L.focus.bright >= ultimate::kTune.cost;
         L.focus.OnPerfect();
@@ -1416,7 +1432,7 @@ void AfterPlayerStep(PPCContext& ctx, uint8_t* base, uint32_t player, uint32_t d
         AddMp(ctx, base, player, back);
       }
     }
-    Show(ctx, base, perfect ? Fx::kPerfect : Fx::kDraw, cx, cy, cx + dir * reach, cy, dir, anim);
+    Show(ctx, base, perfect ? Fx::kPerfect : Fx::kDraw, cx, cy, cx + dir * reach, cy, dir, anim, 0, 0.0f, nine);
     if (anim == kPerfectStand && HasOwnAnims(player)) {  // every second perfect draw ends in a spinning sheathe
       if (L.turn_sheathe) PoseOf(player, true)->follow = 132;
       L.turn_sheathe = !L.turn_sheathe;
@@ -1454,14 +1470,15 @@ void AfterPlayerStep(PPCContext& ctx, uint8_t* base, uint32_t player, uint32_t d
         L.blades = true;
         L.blade_age = 0.0f;
         L.blade_id = NewAttackId();
-        L.next_id += kBlades;
+        L.blade_count = level9::Blades(Nine(sorin_skills::kBlades));
+        L.next_id += static_cast<uint32_t>(L.blade_count);
         if (!harmony::sorin_sound::Play(harmony::weapon_sound::kSorinBlades, player, cx, cy)) PlayAt(ctx, base, kSeBlades, cx, cy);
         PlayPose(player, 119);
         Count(&Shared::n_blades);
       }
     } else if (L.far_big &= PlayerMp(ctx, base, dll) >= kTune.far_big_mp;  // too little MP left: the quick one
                L.far_wait <= 0.0f && L.sub.Use() && spend(L.far_big ? kTune.far_big_mp : kTune.far_mp)) {
-      const bool big = L.far_big;
+      const bool big = L.far_big, nine = Nine(sorin_skills::kDistant);
       const float width = big ? kTune.far_big_width : kTune.far_width, lead = big ? 0.0f : L.far_lead;
       float tx = cx + dir * kTune.far_default, ty = cy;
       const bool aimed = FindTarget(cx, cy, dir, false, &tx, &ty);
@@ -1478,11 +1495,11 @@ void AfterPlayerStep(PPCContext& ctx, uint8_t* base, uint32_t player, uint32_t d
       Hit h;
       h.skill = sorin_skills::kDistant;
       h.box = CentredRect(tx, ty, width, big ? kTune.far_big_height : kTune.far_height);
-      if (big) AddBeats(h, kTune.far_delay, w.atk, kTune.far_big_power, {}, kFarBigBeats);
-      else AddBeats(h, kTune.far_delay - lead, w.atk, kTune.far_power, {}, kFarBeats);
+      if (big) AddBeats(h, kTune.far_delay, w.atk, kTune.far_big_power, {}, level9::Far(nine, true));
+      else AddBeats(h, kTune.far_delay - lead, w.atk, kTune.far_power, {}, level9::Far(nine, false));
       L.far_wait = big ? kTune.far_big_cooldown : kTune.far_cooldown;
       Show(ctx, base, Fx::kFar, tx - width * 0.5f, ty, tx + width * 0.5f, ty, dir, (L.turn_far = !L.turn_far) ? 118 : 133, 0,
-           lead);
+           lead, nine);
       Count(big ? &Shared::n_big : &Shared::n_far);
     }
   }
@@ -1521,6 +1538,7 @@ void AfterPlayerStep(PPCContext& ctx, uint8_t* base, uint32_t player, uint32_t d
           PlayAt(ctx, base, kSeNo, cx, cy);  // not enough bright diamonds yet
         }
       } else if (L.focus.Awaken()) {
+        if (Nine(sorin_skills::kAwaken)) L.focus.bright = level9::kAwakenBright;
         Show(ctx, base, Fx::kAwaken, cx, cy, cx, cy, dir, 121);
         Count(&Shared::n_awake);
       } else {
@@ -1555,13 +1573,14 @@ void AfterPlayerStep(PPCContext& ctx, uint8_t* base, uint32_t player, uint32_t d
     }
     if (L.dash_left <= 0.0f) {
       const float to = cx + L.dash_dir * kTune.dash_speed * step;
+      const bool nine = Nine(sorin_skills::kDash);
       Hit h;
       h.skill = sorin_skills::kDash;
       h.box = {std::min(L.dash_from, to) - kTune.dash_past, cy - kTune.dash_height * 0.5f,
                std::max(L.dash_from, to) + kTune.dash_past, cy + kTune.dash_height * 0.5f};
-      AddBeats(h, kTune.dash_delay, w.atk, kTune.dash_power, {}, kDashBeats);
+      AddBeats(h, kTune.dash_delay, w.atk, kTune.dash_power, {}, level9::Dash(nine));
       Show(ctx, base, Fx::kDash, L.dash_from, cy, to, cy, L.dash_dir,
-           dives ? 0 : (L.turn_dash = !L.turn_dash) ? 117 : 134);
+           dives ? 0 : (L.turn_dash = !L.turn_dash) ? 117 : 134, 0, 0.0f, nine);
       Count(&Shared::n_dash);
       std::lock_guard lock(S().mutex);
       S().dash_moved = std::fabs(cx - L.dash_from);
@@ -1620,7 +1639,7 @@ void AfterPlayerStep(PPCContext& ctx, uint8_t* base, uint32_t player, uint32_t d
     L.state_was_live = live;
     Send(Fx::kState, cx, cy, L.blade_age, static_cast<float>(harmony::party_scale::SlotOf(base, player)), dir,
          static_cast<uint8_t>((L.blades ? 1 : 0) | (L.focus.awake ? 2 : 0)),
-         taunt ? kTauntAnim : !glints ? 0 : !grounded ? 112 : crouching ? 114 : 131);
+         taunt ? kTauntAnim : !glints ? 0 : !grounded ? 112 : crouching ? 114 : 131, L.blade_count);
   }
 
   const float mp = harmony::testbot::Active() ? PlayerMp(ctx, base, dll) : 0.0f;
@@ -1634,6 +1653,7 @@ void AfterPlayerStep(PPCContext& ctx, uint8_t* base, uint32_t player, uint32_t d
   s.cy = cy;
   s.feet = F32(player + kFeetOff + 4u);
   s.blades = L.blades;
+  s.blade_count = L.blade_count;
   s.blade_age = L.blade_age;
   s.awake = L.focus.awake;
   s.taunt = taunt;
@@ -1755,9 +1775,9 @@ void AfterHitboxes(PPCContext& ctx, uint8_t* base, uint32_t player) {
   std::erase_if(L.hits, [](const Hit& h) { return h.left <= 0.0f; });
   if (L.blades) {
     const float cx = F32(player + kCentreOff), cy = F32(player + kCentreOff + 4u);
-    for (int i = 0; i < kBlades; ++i) {
+    for (int i = 0; i < L.blade_count; ++i) {
       float bx, by;
-      BladePos(cx, cy, L.blade_age, i, &bx, &by);
+      BladePos(cx, cy, L.blade_age, i, &bx, &by, L.blade_count);
       Hit h;
       h.skill = sorin_skills::kBlades;
       h.rehit = kTune.blade_rehit;
@@ -1975,6 +1995,7 @@ void OnNetPacket(uint32_t from_vip, const uint8_t* data, size_t len) {
     r = {p.x0, p.y0, (PackedExtra(p.flags) & 1) != 0, (PackedExtra(p.flags) & 2) != 0, p.pose == kTauntAnim,
          PackedLook(p.flags), p.dir < 0 ? -1 : 1, p.seq, p.x1, now,
          static_cast<int>(std::clamp(p.y1, -1.0f, 7.0f))};
+    r.blade_count = std::clamp<int>(p.number, kBlades, level9::kBlades);
     r.glint = p.pose == 112 || p.pose == 114 || p.pose == 131 ? p.pose : 0;
     if (harmony::testbot::Active() && r.glint) REXLOG_INFO("[test] sorin glint {} received", r.glint);
     return;
@@ -1984,11 +2005,12 @@ void OnNetPacket(uint32_t from_vip, const uint8_t* data, size_t len) {
            p.ox, p.oy, FindAnim(p.pose) ? p.pose : 0};
   f.sword = PackedLook(p.flags);
   f.other = true;
-  if (f.kind == Fx::kShot) f.delay = kTune.blade_shot_gap * static_cast<float>(PackedExtra(p.flags));
+  if (f.kind == Fx::kShot) f.delay = kTune.blade_shot_gap * static_cast<float>(std::min<int>(p.number, level9::kBlades - 1));
+  else f.nine = p.number != 0;
   f.seed = p.seq * 977u;
   if (f.kind != Fx::kFlip && f.kind != Fx::kMiss) s.fx.push_back(f);
   if (f.kind != Fx::kHit || p.y1 > 0.5f) s.remote_sounds.push_back(f);  // the game plays its own hit sound
-  if (harmony::testbot::Active()) REXLOG_INFO("[test] sorin effect {} received, look {}", p.kind, f.sword);
+  if (harmony::testbot::Active()) REXLOG_INFO("[test] sorin effect {} received, look {} number {}", p.kind, f.sword, p.number);
 }
 
 // ---- Drawing (ImGui thread): pale gold steel over deep green ----------------------------------
@@ -2083,7 +2105,7 @@ void Draw(ImGuiIO& io) {
     const Fade fade(true);
     aura(vip, x, y, fresh && r.awake, r.sword);
     ghost(vip, x, y + kFeetBelow, fresh && r.taunt, r.dir);
-    if (fresh) DrawLasting(dl, v, x, y, r.blades, r.blade_age + age(r.at), r.awake, now_s, r.sword);
+    if (fresh) DrawLasting(dl, v, x, y, r.blades ? r.blade_count : 0, r.blade_age + age(r.at), r.awake, now_s, r.sword);
     if (fresh && r.glint) {
       const Spot at = SheathOf(r.glint);
       Shine(dl, ImVec2(v.X(x + static_cast<float>(r.dir) * at.x), v.Y(y + at.y)), 0.6f + 0.08f * std::sin(now_s * 40.0f), v.Scale(),
@@ -2098,7 +2120,7 @@ void Draw(ImGuiIO& io) {
   }
   aura(0u, s.cx, s.cy, s.awake, s.sword);
   ghost(0u, s.cx, s.feet, s.taunt, s.dir);
-  DrawLasting(dl, v, s.cx, s.cy, s.blades, s.blade_age, s.awake, now_s, s.sword);
+  DrawLasting(dl, v, s.cx, s.cy, s.blades ? s.blade_count : 0, s.blade_age, s.awake, now_s, s.sword);
   const float k = v.Scale();
   // Focus pips under his feet, the charge as a line that fills above them.
   if (s.pips > 0 || s.charge > 0.15f || s.awake) {

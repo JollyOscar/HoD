@@ -6389,6 +6389,70 @@ def sorin_skills_check(logs: dict[str, str], args: argparse.Namespace) -> list[t
     return out
 
 
+NINE_ROUNDS = {  # label: skill, buttons, hits below level 9 (the blades: how many fly; the awakened form: bright diamonds), Fx number in sorin_moves_fx.h
+    "counter": ("Counter Draw", SORIN_SKILLS[-1][1], 2, 1),
+    "dash": ("Dash Cut", SORIN_SKILLS[0][1], 3, 3),
+    "rise": ("Rising Cut", SORIN_SKILLS[1][1], 3, 12),
+    "far": ("Distant Cut", [{"do": "press", "button": "Y", "ms": 80}], 4, 2),
+    "far_big": ("Distant Cut", [{"do": "hold", "button": "Y"}, {"do": "sorin", "charge": 0.9}, {"do": "release", "button": "Y"}], 7, 2),
+    "blades": ("Orbiting Blades", [{"do": "press", "button": "RB", "ms": 200}, {"do": "wait", "ms": 1500}, {"do": "press", "button": "RB", "ms": 200}], 4, 4),
+    "awaken": ("Awakened Form", [{"do": "sorin", "focus": 5}, {"do": "wait", "ms": 200}, {"do": "press", "button": "B", "ms": 200}], 0, None),
+}
+
+
+def sorin_level9_steps(i: int, role: str, args: argparse.Namespace) -> list[dict]:
+    """The host's Sorin uses each skill once (the counter twice, one may catch nothing) on the held Ch1 boss at level 8, then at level 9; the guest only watches."""
+    steps = into_room(role, args.bots)
+    if role == "host":
+        at = len(BOOT)
+        steps[at:at] = [{"do": "roster", "select": 12}, {"do": "wait", "ms": 1500}, {"do": "roster"}]
+        steps += [{"do": "wait", "ms": 2000}, {"do": "launch", "chapter": 1, "hard": False}]
+    steps += [{"do": "wait_for", "state": "in_stage", "timeout_ms": 180000}, {"do": "wait_for", "state": "player", "timeout_ms": 60000},
+              {"do": "god"}, {"do": "track_enemy", "name": BOSS_CODE[1]}, {"do": "wait", "ms": 4000}, {"do": "sync", "name": "start", "timeout_ms": 120000}]
+    if role == "host":
+        steps += [{"do": "sorin", "label": "on", "boxes": bool(args.sorin_boxes)}, {"do": "warp_boss", "chapter": 1}, {"do": "wait", "ms": 5000},
+                  {"do": "fight_boss", "timeout_ms": 60000}, {"do": "wait", "ms": 1500}]
+        for label, (skill, acts, *_) in NINE_ROUNDS.items():
+            for n in (8, 9):
+                steps += [{"do": "skill_level", "char": 12, "category": 10, "id": SORIN_SKILL_ID + k, "level": n, "less": 0} for k in range(6)]
+                steps += [{"do": "god"}, {"do": "boss_hp_set", "frac": 1.0}, {"do": "sorin", "focus": 0}, {"do": "mana_full"}, {"do": "enemy_hold"},
+                          {"do": "warp_enemy", "dx": -110, "dy": -20, **CH1_ROOM}, {"do": "wait", "ms": 300}, NOT_TURNING,
+                          {"do": "sorin", "label": f"pre_{label}{n}"}] + acts
+                steps += [{"do": "wait", "ms": 3000}, {"do": "sorin", "label": f"post_{label}{n}"}]
+                if label == "awaken":
+                    steps += [END_FORM, {"do": "wait", "ms": 1500}]
+                steps += [{"do": "enemy_hold", "on": False}, {"do": "wait", "ms": 700}]
+    return steps + [{"do": "sync", "name": "end", "timeout_ms": 400000}, {"do": "state"}]
+
+
+def sorin_level9_check(logs: dict[str, str], args: argparse.Namespace) -> list[tuple[bool, str]]:
+    """Exactly one hit (blade, diamond) more at level 9 than at level 8, and the friend's game is told about it."""
+    host, text = next(iter(logs.items()))
+    out = []
+    for label, (skill, _, below, _) in NINE_ROUNDS.items():
+        for n in (8, 9):
+            part = text.split(f"sorin pre_{label}{n}:", 1)[-1].split(f"sorin post_{label}{n}:", 1)
+            before, after = part[0].split("\n", 1)[0], (part[1:] or [""])[0].split("\n", 1)[0]
+            used = re.findall(rf"sorin uses {skill} at level (\d+)", part[0])
+            count = lambda key, line: int((re.findall(rf"\b{key} (\d+)", line) or ["-1"])[0])
+            if label == "blades":
+                got = count("shots", after)  # the counters start over with every line
+            elif label == "awaken":
+                got = count("bright", after)
+            else:
+                got = sum(int(x) for x in re.findall(rf"sorin skill {skill} hits (\d+)", part[0]))
+            want = (below + (n == 9)) * max(1, len(used))
+            out.append((set(used) == {str(n)} and got == want, f"{host}: {label} at level {n}: {got}, want {want} (used at level {used}; before: {before[:60]})"))
+    for name, log in list(logs.items())[1:]:
+        for kind in sorted({r[3] for r in NINE_ROUNDS.values() if r[3]}):
+            got = [int(x) for x in re.findall(rf"sorin effect {kind} received, look \d+ number (\d+)", log)]
+            want = [*range(4), *range(5)] if kind == 4 else [0, 1] * (2 if kind == 2 else 1)
+            if kind == 1:  # the counter: once or twice at each level
+                got = sorted(set(got)) if got == sorted(got) else got
+            out.append((got == want, f"{name}: effect {kind} arrives with {got}, want {want}"))
+    return out
+
+
 LEVEL_SHOT = 13  # R. Boomerang
 # (label, unlocked tier, level, experience short of it, level its shots should have)
 LEVEL_CASTS = [("9", 2, 9, 0, 9), ("12", 2, 12, 0, 12), ("15", 2, 15, 0, 15), ("15 locked", 1, 15, 0, 12), ("12 locked", 0, 12, 0, 9)]
@@ -7485,6 +7549,10 @@ SCENARIOS = {
     "sorin_skills": Scenario(
         "sorin_skills", "1 solo bot: Sorin's leveling skills gain experience from their own hits and hit harder at level 15",
         1, sorin_skills_steps, sorin_skills_check, prepare=sorin_counter_prepare,
+        mod_settings={"god_mode": False, "infinite_mana": True, "selected_tier": 0, "free_play_unlock_all": True}),
+    "sorin_level9": Scenario(
+        "sorin_level9", "the host's Sorin uses each skill on the Ch1 boss at level 8 and 9: one hit, blade or bright diamond more at 9, and the guest is told",
+        2, sorin_level9_steps, sorin_level9_check, prepare=sorin_counter_prepare,
         mod_settings={"god_mode": False, "infinite_mana": True, "selected_tier": 0, "free_play_unlock_all": True}),
     "skill_levels": Scenario(
         "skill_levels", "1 solo bot: every skill of everybody but Sorin and the whip users (a few of Soma's souls) at level 9 and 15 deals what equal steps "

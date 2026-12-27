@@ -20,6 +20,7 @@ something again, and add your own when you finish it.** Every report is a snapsh
 | Sorin's kit: what he has, what is missing, ideas to finish it | [sorin_kit.md](sorin_kit.md) | 2026-12-25 | Gaps against the cast, ideas with effort and risk, an order to build them. Numbers are proposals for Dennis |
 | Sorin's attack effects: what anime and pixel sword effects have in common, how his are drawn | [sorin_attack_effects.md](sorin_attack_effects.md) | 2026-12-26 | Style rules with links, the picture pack, how to make another effect |
 | Skill levels, equipment and skill pages, item caps, soul odds, dual crush selection | [engine_notes.md](engine_notes.md) | 2026-12-20 to 12-26 | Function addresses and formulas read from the recompiled code |
+| What the game's skills gain at level 5 and 9 (more knives, more kunai) | [skill_levels_5_and_9.md](skill_levels_5_and_9.md) | 2026-12-27 | Which skills change and where, how a shot knows its level |
 | Enemies and shots that run faster above 60 FPS | [fps_enemy_logic.md](fps_enemy_logic.md) | 2026-12-26 | What was wrong with Ectoplasm and Frozen Shade, numbers before and after, how the game keeps time, how to find the next ones, which hook fits which code |
 
 Older references: [../HOD_MECHANICS_AND_TECH.md](../HOD_MECHANICS_AND_TECH.md) (mechanics, movement tech, luck) and [../../MODDING_CONTEXT.md](../../MODDING_CONTEXT.md) (file formats).
