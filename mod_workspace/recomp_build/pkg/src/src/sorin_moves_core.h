@@ -434,6 +434,8 @@ struct FarCharge {
 
 // Attack with the stick held to a side: the game's swing would stop him, so it does not see the button and he
 // walks on while he charges. Let go before a draw is ready, it was a tap after all: then the swing comes.
+// The same in the middle of one of his moves (KeepsMove): the game's swing would break it off. A tap then swings when
+// the button is let go, at the earliest when he can act again (`waits`).
 // `motion` = with this press the game's own list of recent inputs is one of its motions (quarter circle +
 // attack): the game gets the button.
 // Pressed standing still, the swing comes at once as ever. If he then holds on and pushes the stick, Cuts() ends
@@ -445,7 +447,7 @@ struct RunHold {
   bool on = false, tap = false, swing = false;
   float age = 0, rest = 0;
   // True = he swings now. `charging`, `ready`: his draw.
-  bool Step(bool pressed, bool held, bool walks, bool motion, bool charging, bool ready, float dt) {
+  bool Step(bool pressed, bool held, bool walks, bool motion, bool charging, bool ready, float dt, bool waits = false) {
     rest = std::max(0.0f, rest - dt);
     age = pressed ? 0.0f : age + dt;
     if (pressed) {
@@ -457,7 +459,7 @@ struct RunHold {
       on = false;
       swing = tap && charging && !ready;
     }
-    if (!swing || rest > 0.0f) return false;
+    if (!swing || rest > 0.0f || waits) return false;
     swing = false;
     return true;
   }
@@ -501,13 +503,38 @@ struct DiveDraw {
   }
 };
 
+// A draw let go in the middle of a move (dash cut, rising cut, counter) comes out as soon as the move lets it, as
+// good as it was when the button was let go. The next charge then starts as late as after any other draw.
+struct KeptDraw {
+  DrawResult kept = DrawResult::kNone;
+  DrawResult Step(DrawResult d, bool lets, DrawCharge& draw) {
+    const bool out = d == DrawResult::kNormal || d == DrawResult::kPerfect;
+    if (!lets) {
+      if (!out) return d;
+      kept = d;
+      return DrawResult::kNone;
+    }
+    const DrawResult k = kept;
+    kept = DrawResult::kNone;
+    if (k == DrawResult::kNone || out) return d;
+    draw.wait = kTune.draw_recover;
+    if (draw.charging) {
+      draw.held = -draw.wait;
+      draw.ready = false;
+    }
+    return k;
+  }
+};
+
 // A skill button pressed while he can't act yet: it counts as soon as he can, for a moment.
 struct Pressed {
   float left = 0;
   bool up = false;  // Up was held with it
+  bool keeps = false;  // a charge let go, not a tap: it waits until the move he is in lets it out
   void Press(bool with_up) {
     left = kTune.input_buffer;
     up = with_up;
+    keeps = false;
   }
   bool Waits() const { return left > 0.0f; }
   bool Use() {
@@ -683,15 +710,23 @@ inline constexpr bool IsDraw(int anim) {
   return anim == 107 || anim == 108 || anim == 109 || anim == 112 || anim == 114 || anim == 130 || anim == 136 || anim == 137;
 }
 
-// Normal draws on the ground follow each other as one combination.
-inline constexpr int kCutChain[] = {107, 108, 130};
-inline constexpr float kChainTime = 1.6f;  // a longer pause starts it over
 inline constexpr const Anim* FindAnim(int id) {
   for (const Anim& a : kAnims) {
     if (a.id == id) return &a;
   }
   return nullptr;
 }
+
+// Attack pressed while this pose is on charges without the game's swing, which would break the pose off. Not his
+// draws and the sheathing after them: a swing out of those is part of his combinations.
+inline bool KeepsMove(int pose) {
+  const Anim* a = FindAnim(pose);
+  return pose == 116 || (a && !a->loop && !IsDraw(pose) && pose != 104 && pose != 106 && pose != 110 && pose != 132);
+}
+
+// Normal draws on the ground follow each other as one combination.
+inline constexpr int kCutChain[] = {107, 108, 130};
+inline constexpr float kChainTime = 1.6f;  // a longer pause starts it over
 
 // The pose being shown instead of the game's animation; 0 = the game's own.
 struct Pose {
