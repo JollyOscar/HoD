@@ -30,6 +30,8 @@
 #include "book_loadouts.h"
 #include "menu_modes.h"
 #include "menu_pages.h"
+#include "database.h"
+#include "database_row.h"
 #include "mod_tiers.h"
 #include "enemy_speed.h"
 #include "fps_probe.h"
@@ -218,6 +220,7 @@ std::optional<bool> StateReached(const std::string& state, int64_t n) {
   if (state == "host_lobby") return sf::LobbyKind() == 1;
   if (state == "guest_lobby") return sf::LobbyKind() == 2;
   if (state == "solo_prep") return sf::LobbyKind() == 3;
+  if (state == "database_row") return harmony::database_row::HandOnRow();
   if (state == "menu_row") return harmony::menu_modes::TestRow() == n;
   if (state == "in_stage") return sf::IsInStage();
   if (state == "sell_menu") return harmony::extras::TestSellMenuOpen();
@@ -759,9 +762,10 @@ bool RunStep(size_t index, const Step& step) {
     return SleepMs(300);
   }
   if (act == "menu_page") {
-    // The mod's pages over the main menu: tab = 0 Auras, 1 Color Palettes; close = true. The bot's pad doesn't reach them.
+    // The mod's pages over the main menu: tab = 0 Auras, 1 Color Palettes; close = true; database = the page of the book to open. The bot's pad doesn't reach them.
     if (a.contains("tab")) harmony::menu_pages::TestTab(static_cast<int>(ArgNum(a, "tab", 0)));
     if (Arg<bool>(a, "close", false)) harmony::menu_pages::Close();
+    if (a.contains("database")) harmony::database::TestOpen(Arg<std::string>(a, "database", ""));
     if (!SleepMs(500)) return false;
     TEST_LOG("menu_page {}: {}", Arg<std::string>(a, "label", ""), harmony::menu_pages::IsOpen() ? "open" : "closed");
     return true;
@@ -801,7 +805,7 @@ bool RunStep(size_t index, const Step& step) {
     const int type = static_cast<int>(ArgNum(a, "type", 0));
     const int id = static_cast<int>(ArgNum(a, "id", 0));
     const bool on = Arg<bool>(a, "on", true);
-    const size_t n = harmony::extras::TestSetWish(type, id, on);
+    const size_t n = harmony::extras::SetWished(type, id, on);
     TEST_LOG("wish {}:{} on={} list={}", type, id, on, n);
     return true;
   }

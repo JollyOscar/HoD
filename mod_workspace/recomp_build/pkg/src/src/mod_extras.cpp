@@ -6747,7 +6747,12 @@ void TestSetStatus(int id, float secs) {
   E().test_status_secs = secs;
 }
 
-size_t TestSetWish(int item_type, int item_id, bool on) {
+bool IsWished(int item_type, int item_id) {
+  std::lock_guard lock(E().mutex);
+  return E().wishlist.count(ItemKey(item_type, item_id)) != 0;
+}
+
+size_t SetWished(int item_type, int item_id, bool on) {
   std::lock_guard lock(E().mutex);
   const uint64_t key = ItemKey(item_type, item_id);
   if (on) {

@@ -186,6 +186,8 @@ void DrawKeyboard(ImGuiIO& io, const core::Keyboard& kb, const ImGuiInputTextSta
               IM_COL32(190, 190, 200, 255), hints);
 }
 
+int g_hint_hidden = -2;  // the last frame somebody hid it
+
 void DrawHint(ImGuiIO& io) {
   ImDrawList* dl = ImGui::GetForegroundDrawList();
   ImFont* font = ImGui::GetFont();
@@ -256,6 +258,8 @@ const osk::core::Keyboard& OskKeyboardForTest() { return g_session.keyboard(); }
 bool OnScreenKeyboardEnabled() { return REXCVAR_GET(onscreen_keyboard); }
 void SetOnScreenKeyboardEnabled(bool on) { rex::cvar::SetFlagByName("onscreen_keyboard", on ? "true" : "false"); }
 
+void HideOnScreenKeyboardHint() { g_hint_hidden = ImGui::GetFrameCount(); }
+
 void OnScreenKeyboardDialog::OnDraw(ImGuiIO& io) {
   ImGuiContext* ctx = ImGui::GetCurrentContext();
   if (!ctx) return;
@@ -286,7 +290,7 @@ void OnScreenKeyboardDialog::OnDraw(ImGuiIO& io) {
   }
   if (r.keyboard) {
     DrawKeyboard(io, g_session.keyboard(), state);
-  } else if (r.hint) {
+  } else if (r.hint && ImGui::GetFrameCount() - g_hint_hidden > 1) {
     DrawHint(io);
   }
 }

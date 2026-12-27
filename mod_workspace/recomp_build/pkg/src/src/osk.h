@@ -27,5 +27,7 @@ class OnScreenKeyboardDialog final : public rex::ui::ImGuiDialog {
 // F6 > Controls > Controller, "On-screen keyboard" (cvar onscreen_keyboard, default on).
 bool OnScreenKeyboardEnabled();
 void SetOnScreenKeyboardEnabled(bool on);
+// UI thread, each frame: the page with the text box says itself how to open the keyboard.
+void HideOnScreenKeyboardHint();
 
 }  // namespace harmony

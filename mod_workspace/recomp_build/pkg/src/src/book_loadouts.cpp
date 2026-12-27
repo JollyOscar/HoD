@@ -25,6 +25,7 @@
 #include <rex/system/kernel_state.h>
 
 #include "book_loadouts_core.h"
+#include "database_row.h"
 #include "menu_modes.h"
 #include "menu_pages.h"
 #include "mod_extras.h"
@@ -267,10 +268,16 @@ void TestPick(int row) {
 }  // namespace harmony::book_loadouts
 
 REX_HOOK_RAW(sub_823ED5A8) {
+  harmony::database_row::BeforePage(base);
   __imp__sub_823ED5A8(ctx, base);
-  harmony::book_loadouts::ShowButton(ctx, base, REX_LOAD_U32(ctx.r3.u32 + harmony::book_loadouts::kPageScreen));
+  const uint32_t screen = REX_LOAD_U32(ctx.r3.u32 + harmony::book_loadouts::kPageScreen);
+  harmony::book_loadouts::ShowButton(ctx, base, screen);
+  harmony::database_row::OnPage(ctx, base, screen);
 }
 
 REX_HOOK_RAW(sub_823EDAA8) {
-  if (!harmony::book_loadouts::OnStep(ctx, base)) __imp__sub_823EDAA8(ctx, base);
+  const uint32_t screen = ctx.r3.u32;
+  if (harmony::book_loadouts::OnStep(ctx, base) || harmony::database_row::BeforeStep(ctx, base, screen)) return;
+  __imp__sub_823EDAA8(ctx, base);
+  harmony::database_row::AfterStep(ctx, base, screen);
 }
