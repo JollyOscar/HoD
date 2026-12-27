@@ -64,7 +64,7 @@ def add_sorin(data: bytes, sprite: bytes | None = None) -> bytes:
 
 def pack_files() -> List[str]:
     """Glob patterns (below data/) of the files that exist only because of him."""
-    return ["player_dll/" + MODULE_FILE, "opd/player/sorin/*", "opd/weapon/wp/?_wpb[0-9a-f]*", "opd/weapon/wp/?_wpc[1-9a-f]*", "opd/weapon/wp/?_wpd0*"] + ["menu/" + n for n in MENU_FILES]
+    return ["player_dll/" + MODULE_FILE, "opd/player/sorin/*", "opd/weapon/wp/?_wpb[0-9a-f]*", "opd/weapon/wp/?_wpc[1-9a-f]*", "opd/weapon/wp/?_wpd[01]*"] + ["menu/" + n for n in MENU_FILES]
 
 
 def is_own_file(rel: str) -> bool:
@@ -95,6 +95,7 @@ def apply(vanilla_data: Path, target_data: Path, cfg: dict) -> dict:
     weapons = target_data / "opd" / "weapon" / "wp"
     swords = build_sorin_swords.build(weapons, weapons)
     wanted = {sorin_gear.graphic_byte(w["id"]) for w in sorin_gear.SORIN_WEAPONS} | {w["sorin_gfx"] for w in LATE_WEAPONS if "sorin_gfx" in w}
+    wanted |= {0xBF, 0xD1}  # maces and plain swords he borrows (BorrowedPicture in src/sorin_gear_core.h)
     missing = {f"wp{b:02x}" for b in wanted} - set(swords)
     if missing:
         raise ValueError(f"no sword picture for {sorted(missing)}")
