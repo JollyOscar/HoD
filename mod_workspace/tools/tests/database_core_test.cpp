@@ -231,6 +231,18 @@ void Searching() {
   CHECK(book.Groups(static_cast<int>(Section::kGear)).size() == 3u);
 }
 
+// A file that could not be read is said, instead of "nothing drops this".
+void Holes() {
+  CHECK(Book(Read(std::vector<Package>{}, "")).Missing() == "items and their names, enemies, chapters, chest drops");
+  Data d = Sample();
+  d.chests.clear();
+  const Book book(std::move(d));
+  CHECK(book.Missing() == "chest drops");
+  for (const auto& e : book.entries()) {
+    for (const Block& b : book.Make(e.key, {})) CHECK(b.text.find("No chest, shop or enemy") == std::string::npos);
+  }
+}
+
 // The hand-written pages: a link that names nothing would just be missing on the page.
 void Words() {
   std::set<std::string> keys;
@@ -262,6 +274,7 @@ int main() {
   Rules();
   Pages();
   Searching();
+  Holes();
   Words();
   if (failures == 0) std::printf("database_core_test: all passed\n");
   return failures == 0 ? 0 : 1;
