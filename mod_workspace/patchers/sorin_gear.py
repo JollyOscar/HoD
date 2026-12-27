@@ -64,7 +64,10 @@ WEAPON_GID = 51   # global item id = base + id
 GUARD_GID = 551
 
 GFX_OFF = 80            # weapon record: 16 per-character graphic slots x 4 bytes
-GFX_FIRST = 0xB0         # his swords' own picture files p_wpb0..bf.opd (tools/build_sorin_swords.py)
+GFX_FIRST = 0xB0         # his swords' own picture files p_wpb0..be.opd, ids 165..179 (tools/build_sorin_swords.py); bf = maces he borrows
+GFX_UPGRADES = 0xC2      # and ids 180..194: c2..d0
+FIRST_ICON = 141         # his swords' menu icons: cells 141..170 of the icon sheet, drawn by the exe (src/sorin_sword_icons.h)
+ICON_OFF = 44            # u16 in the weapon record
 GFX_LATE = 0xC1         # and those of weapons outside his id range (the Yamato; 0xC0 is Soma's and Alucard's)
 GFX_SOURCE_SLOT = 0     # Soma's slot: the base records are katanas he can hold
 
@@ -123,12 +126,13 @@ SORIN_WEAPONS: List[dict] = [
      "stats": {"str": 2, "lck": 2},
      "desc": "The heirloom the fire left alone.\nIt knew who was coming back.",
      "pool": 0},
-    # Hard+ / Legend. Stars: a +1 is one star above the item it comes from (a 3-star base gives 4), a +2 is 5.
+    # Hard+ / Legend. Stars: 5 is for his heirloom (Valcrest Unbowed) and his signature sword (Starless Meridian),
+    # his strongest two families; every other sword has at most 4. An upgrade never has fewer stars than its base.
     {"id": 171, "base_id": 8, "name": "Cold Courtesy +1", "rarity": 4, "atk": 48,
      "stats": {"str": 3, "lck": 3},
      "desc": "Reforged. The courtesy is colder,\nthe apology still absent.",
      "min_tier": 1, "drops": [("stage00_01_set_hard", 36), ("stage00_03_set_hard", 34)]},
-    {"id": 172, "base_id": 7, "name": "Last Argument +1", "rarity": 5, "atk": 64,
+    {"id": 172, "base_id": 7, "name": "Last Argument +1", "rarity": 4, "atk": 64,
      "stats": {"str": 5},
      "desc": "Rehoned for louder opponents.\nIt still gets the final word.",
      "min_tier": 1, "drops": [("stage00_07_set_hard", 34), ("stage00_09_set_hard", 34)]},
@@ -141,18 +145,18 @@ SORIN_WEAPONS: List[dict] = [
      "desc": "Nobody is left to impress.\nIt is perfect anyway.",
      "min_tier": 2, "drops": [("stage00_11_set_hard", 32)]},
     # Legendary blades (public legend and folklore) and his signature katana. element: see ELEMENTS.
-    {"id": 175, "base_id": 8, "name": "Murasame", "rarity": 4, "atk": 32, "element": "ice",
+    {"id": 175, "base_id": 8, "name": "Murasame", "rarity": 3, "atk": 32, "element": "ice",
      "stats": {"mnd": 2, "lck": 1},
      "desc": "The blade weeps cold dew as it\ncuts. Sorin does not join in.",
      "pool": 5},
-    {"id": 176, "base_id": 8, "name": "Onimaru", "rarity": 4, "atk": 49, "element": "holy",
+    {"id": 176, "base_id": 8, "name": "Onimaru", "rarity": 3, "atk": 49, "element": "holy",
      "stats": {"con": 2},
      "desc": "It once fell on a demon by itself.\nSorin respects the initiative.",
      "pool": 3},
-    {"id": 177, "base_id": 7, "name": "Dojigiri", "rarity": 5, "atk": 62, "stats": {"str": 4},
+    {"id": 177, "base_id": 7, "name": "Dojigiri", "rarity": 4, "atk": 62, "stats": {"str": 4},
      "desc": "Took the head of an ogre king.\nIt is not here to negotiate.",
      "pool": 1},
-    {"id": 178, "base_id": 7, "name": "Kusanagi", "rarity": 5, "atk": 60, "element": "lightning",
+    {"id": 178, "base_id": 7, "name": "Kusanagi", "rarity": 4, "atk": 60, "element": "lightning",
      "stats": {"str": 1, "lck": 3},
      "desc": "The storm serpent carried it.\nThe grass still bows to it.",
      "pool": 1},
@@ -160,66 +164,66 @@ SORIN_WEAPONS: List[dict] = [
      "stats": {"str": 3, "mnd": 3},
      "desc": "Long, slim, and black as midnight.\nThe air parts, then the enemy.",
      "pool": 0},
-    # +1 / +2 of the legendary blades: same picture and traits (look), Hard+ / Legend boss chests.
-    {"id": 180, "base_id": 8, "look": 10, "name": "Murasame +1", "rarity": 5, "atk": 48, "element": "ice",
+    # +1 / +2 of the legendary blades: same slash colours and draw traits as the blade (OwnLook in src/sorin_gear_core.h), Hard+ / Legend boss chests.
+    {"id": 180, "base_id": 8, "name": "Murasame +1", "rarity": 4, "atk": 48, "element": "ice",
      "stats": {"str": 2, "mnd": 4, "lck": 3},
      "desc": "Folded again under cold water.\nThe dew now falls as frost.",
      "min_tier": 1, "drops": [("stage00_00_set_hard", 36), ("stage00_04_set_hard", 34)]},
-    {"id": 181, "base_id": 8, "look": 11, "name": "Onimaru +1", "rarity": 5, "atk": 58, "element": "holy",
+    {"id": 181, "base_id": 8, "name": "Onimaru +1", "rarity": 4, "atk": 58, "element": "holy",
      "stats": {"str": 2, "con": 5},
      "desc": "Rededicated after a long sleep.\nDemons have asked it to go back.",
      "min_tier": 1, "drops": [("stage00_02_set_hard", 34), ("stage00_10_set_hard", 32)]},
-    {"id": 182, "base_id": 7, "look": 12, "name": "Dojigiri +1", "rarity": 5, "atk": 68,
+    {"id": 182, "base_id": 7, "name": "Dojigiri +1", "rarity": 4, "atk": 68,
      "stats": {"str": 8},
      "desc": "Six bodies in one cut, on record.\nSorin has asked for a recount.",
      "min_tier": 1, "drops": [("stage00_05_set_hard", 34), ("stage00_07_set_hard", 34)]},
-    {"id": 183, "base_id": 7, "look": 13, "name": "Kusanagi +1", "rarity": 5, "atk": 67, "element": "lightning",
+    {"id": 183, "base_id": 7, "name": "Kusanagi +1", "rarity": 4, "atk": 67, "element": "lightning",
      "stats": {"str": 3, "lck": 7},
      "desc": "The storm remembers its owner.\nIt has been told he moved.",
      "min_tier": 1, "drops": [("stage00_03_set_hard", 34), ("stage00_09_set_hard", 34)]},
-    {"id": 184, "base_id": 7, "look": 14, "name": "Starless Meridian +1", "rarity": 5, "atk": 74, "element": "dark",
+    {"id": 184, "base_id": 7, "name": "Starless Meridian +1", "rarity": 5, "atk": 74, "element": "dark",
      "stats": {"str": 6, "mnd": 6},
      "desc": "The line it draws stays drawn.\nThings on either side drift apart.",
      "min_tier": 1, "drops": [("stage00_08_set_hard", 32), ("stage00_11_set_hard", 32)]},
-    {"id": 185, "base_id": 8, "look": 10, "name": "Murasame +2", "rarity": 5, "atk": 59, "element": "ice",
+    {"id": 185, "base_id": 8, "name": "Murasame +2", "rarity": 4, "atk": 59, "element": "ice",
      "stats": {"str": 4, "mnd": 7, "lck": 5},
      "desc": "Winter, with a handle.\nSorin finds the weather pleasant.",
      "min_tier": 2, "drops": [("stage00_01_set_hard", 32), ("stage00_04_set_hard", 32)]},
-    {"id": 186, "base_id": 8, "look": 11, "name": "Onimaru +2", "rarity": 5, "atk": 65, "element": "holy",
+    {"id": 186, "base_id": 8, "name": "Onimaru +2", "rarity": 4, "atk": 65, "element": "holy",
      "stats": {"str": 4, "con": 8, "mnd": 3},
      "desc": "It no longer waits to be drawn.\nThey argue about who is in charge.",
      "min_tier": 2, "drops": [("stage00_00_set_hard", 32), ("stage00_02_set_hard", 32)]},
-    {"id": 187, "base_id": 7, "look": 12, "name": "Dojigiri +2", "rarity": 5, "atk": 67,
+    {"id": 187, "base_id": 7, "name": "Dojigiri +2", "rarity": 4, "atk": 67,
      "stats": {"str": 12},
      "desc": "The ogre king had brothers.\nHad.",
      "min_tier": 2, "drops": [("stage00_07_set_hard", 32), ("stage00_10_set_hard", 32)]},
-    {"id": 188, "base_id": 7, "look": 13, "name": "Kusanagi +2", "rarity": 5, "atk": 70, "element": "lightning",
+    {"id": 188, "base_id": 7, "name": "Kusanagi +2", "rarity": 4, "atk": 70, "element": "lightning",
      "stats": {"str": 5, "lck": 10},
      "desc": "One cut and the field lies flat.\nSo does whoever stood in it.",
      "min_tier": 2, "drops": [("stage00_05_set_hard", 32), ("stage00_09_set_hard", 32)]},
-    {"id": 189, "base_id": 7, "look": 14, "name": "Starless Meridian +2", "rarity": 5, "atk": 77, "element": "dark",
+    {"id": 189, "base_id": 7, "name": "Starless Meridian +2", "rarity": 5, "atk": 77, "element": "dark",
      "stats": {"str": 9, "mnd": 9},
      "desc": "Where it passes, distance gives up.\nSorin was never far away anyway.",
      "min_tier": 2, "drops": [("stage00_08_set_hard", 30), ("stage00_11_set_hard", 30)]},
     # Blunt: strike damage instead of slash, for what shrugs off a blade (Ashtarte takes 25% of a slash
-    # and 150% of a strike; most skeletons take 150%). look 15 = unsharpened iron, slow and heavy.
-    {"id": 190, "base_id": 12, "look": 0, "name": "Ironwood Bokken", "rarity": 2, "atk": 17, "blunt": True,
+    # and 150% of a strike; most skeletons take 150%). Unsharpened iron, slow and heavy.
+    {"id": 190, "base_id": 12, "name": "Ironwood Bokken", "rarity": 2, "atk": 17, "blunt": True,
      "stats": {"con": 1},
      "desc": "A practice sword, for practice.\nBones take it personally.",
      "pool": 8},
-    {"id": 191, "base_id": 7, "look": 15, "name": "Ironbound Sheath", "rarity": 4, "atk": 43, "blunt": True,
+    {"id": 191, "base_id": 7, "name": "Ironbound Sheath", "rarity": 3, "atk": 43, "blunt": True,
      "stats": {"str": 1, "con": 2},
      "desc": "Some guests are not worth the draw.\nSorin leaves the sword inside.",
      "pool": 4},
-    {"id": 192, "base_id": 7, "look": 15, "name": "Kabutowari", "rarity": 5, "atk": 59, "blunt": True,
+    {"id": 192, "base_id": 7, "name": "Kabutowari", "rarity": 4, "atk": 59, "blunt": True,
      "stats": {"str": 2, "con": 2},
      "desc": "The helmet-splitter. No edge at all.\nIt has never once been missed.",
      "pool": 1},
-    {"id": 193, "base_id": 7, "look": 15, "name": "Kabutowari +1", "rarity": 5, "atk": 65, "blunt": True,
+    {"id": 193, "base_id": 7, "name": "Kabutowari +1", "rarity": 4, "atk": 65, "blunt": True,
      "stats": {"str": 5, "con": 4},
      "desc": "Heavier iron, same manners.\nHelmets are now a courtesy.",
      "min_tier": 1, "drops": [("stage00_04_set_hard", 34), ("stage00_07_set_hard", 34)]},
-    {"id": 194, "base_id": 7, "look": 15, "name": "Kabutowari +2", "rarity": 5, "atk": 66, "blunt": True,
+    {"id": 194, "base_id": 7, "name": "Kabutowari +2", "rarity": 4, "atk": 66, "blunt": True,
      "stats": {"str": 8, "con": 7},
      "desc": "It opens armor, walls and idols.\nSorin calls that a conversation.",
      "min_tier": 2, "drops": [("stage00_05_set_hard", 32), ("stage00_10_set_hard", 32)]},
@@ -324,7 +328,12 @@ def _pool_fields(spec: dict) -> Tuple[int, int]:
     return (99, 0) if pool is None else (pool, 1)
 
 
-def build_weapon(base_rec: bytes, spec: dict, tx_idx: int, gfx: int) -> bytes:
+def graphic_byte(weapon_id: int) -> int:
+    n = weapon_id - FIRST_WEAPON
+    return GFX_FIRST + n if n < 15 else GFX_UPGRADES + n - 15
+
+
+def build_weapon(base_rec: bytes, spec: dict, tx_idx: int) -> bytes:
     rec = bytearray(base_rec)
     assert len(rec) == 150
     struct.pack_into(">hH", rec, 0, *_pool_fields(spec))
@@ -345,7 +354,8 @@ def build_weapon(base_rec: bytes, spec: dict, tx_idx: int, gfx: int) -> bytes:
     struct.pack_into(">II", rec, 56, tx_idx, tx_idx)
     struct.pack_into(">3H", rec, 66, 0, 0, 0)   # no command special: his skills are the mod's own
     src = GFX_OFF + 4 * GFX_SOURCE_SLOT
-    rec[GFX_OFF + 4 * (SORIN_ID - 1): GFX_OFF + 4 * SORIN_ID] = rec[src: src + 3] + bytes([gfx])
+    rec[GFX_OFF + 4 * (SORIN_ID - 1): GFX_OFF + 4 * SORIN_ID] = rec[src: src + 3] + bytes([graphic_byte(spec["id"])])
+    struct.pack_into(">H", rec, ICON_OFF, FIRST_ICON + spec["id"] - FIRST_WEAPON)
     struct.pack_into(">H", rec, 144, spec["rarity"])
     struct.pack_into(">H", rec, 148, 0)
     return bytes(rec)
@@ -412,7 +422,7 @@ def apply_tables(vb_root: Path, user_dlc: Path, cfg: dict) -> dict:
     p16, p07 = user_dlc / DLC16_HASH, user_dlc / DLC07_HASH
     w0 = _append_text(p16, "16", (0, 1), SORIN_WEAPONS, (FULL_NAME, BIO, SHORT_NAME))
     _append(p16 / "data" / "item" / "weaponset_dlc16.dat", b"WEPN", 150, FIRST_WEAPON,
-            (build_weapon(weps[s["base_id"]], s, w0 + n, GFX_FIRST + s.get("look", n)) for n, s in enumerate(SORIN_WEAPONS)))
+            (build_weapon(weps[s["base_id"]], s, w0 + n) for n, s in enumerate(SORIN_WEAPONS)))
     g0 = _append_text(p07, "07", (2, 3), SORIN_GUARDS)
     _append(p07 / "data" / "item" / "guardset_dlc07.dat", b"GURD", 78, FIRST_GUARD,
             (build_guard(grds[s["base_id"]], s, g0 + n) for n, s in enumerate(SORIN_GUARDS)))

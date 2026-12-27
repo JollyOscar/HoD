@@ -313,6 +313,11 @@ PowerShell session. First full build (extract, codegen, compile; 10-30 min, ~10 
   name/bio, stats and drops are in `patchers/sorin_gear.py`, on with `mod_config.json` → `sorin.enabled` (`HOD_SORIN=0` or `1` overrides it for a
   test build of both `build_mod.py` and `verify_mod.py`). Offline test `tools/tests/sorin_gear_core_test.cpp`.
   His Y hand (slot 1) is off in the equipment menu; `EmptyYHand` takes a sword out of it in the save and in saved loadouts (it would still add its stats).
+  Each of his 30 swords has its own icon and its own blade in his hand, all our own drawings in `tools/sorin_art/sword_art.py`: icons are cells 141..170 of the
+  icon sheet, drawn by the exe (`src/sorin_sword_icons.h`, made by that script: run it after a change), blades are the files `wpb0..be` (ids 165..179) and `wpc2..d0`
+  (180..194; `graphic_byte`), made by `tools/build_sorin_swords.py`. A look (`OwnLook`, 0..16) is only the slash size and colours, the draw traits and the sounds, and
+  +1 / +2 swords share it. `wpbf` stays for the maces he borrows. Offline test `tools/tests/sorin_sword_art_test.py`.
+  Stars: 5 only for Valcrest Unbowed and Starless Meridian (and their +1 / +2); an upgrade never has fewer than its base.
   Ids 190..194 are his blunt (strike) weapons, look 15. He can hold the Yamato (240, look 16, its own picture for him `p_wpc1`, graphic byte 0xC1).
   He can also hold the one-handed swords, katanas and maces of Soma and Alucard (`kBorrowedSwords` / `BORROWED_SWORDS`, checked against the tables
   by `verify_mod`): in his hands the class reads as katana (`sub_8246C3E8`) and the record in memory gets one of his own sword pictures
