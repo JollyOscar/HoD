@@ -683,7 +683,7 @@ struct Anim {
   int next = 0;       // plays after it while he stands still (0 = none)
   int free = 0;       // from this tick on, walking off, jumping, crouching or landing ends it
 };
-inline constexpr int kAnimCount = 144;
+inline constexpr int kAnimCount = 147;
 inline constexpr int kDiveBounce = 135;  // a back flip off what his dive kick hit
 inline constexpr int kPerfectStand = 109, kPerfectAir = 136, kPerfectCrouch = 137;  // boxes and ticks of 109 / 112 / 114
 // The answer of his counter: parry, a slash up, a slash down, on the beats of kCounterBeats.
@@ -692,7 +692,9 @@ inline constexpr int kCounterCut = 138;
 inline constexpr int kCounterStand = 140, kCounterAir = 141, kCounterStandEnd = 142, kCounterAirEnd = 143;
 inline constexpr bool IsCounterStance(int anim) { return anim == kCounterStand || anim == kCounterAir; }
 inline constexpr bool IsCounterEnd(int anim) { return anim == kCounterStandEnd || anim == kCounterAirEnd; }
-inline constexpr int kTauntAnim = 124;       // he looks bored while his ghost dances
+// His taunt while his ghost dances: the hand goes to his face and he sighs into it, he stays like that, and lowers it again.
+inline constexpr int kTauntAnim = 124, kTauntUp = 145, kTauntDown = 146;
+inline constexpr bool IsTaunt(int anim) { return anim == kTauntAnim || anim == kTauntUp; }
 inline constexpr int kGameTaunt = 25;        // the game's own taunt: it plays this while Up is held
 inline constexpr float kTauntWait = 0.35f;  // seconds of holding Up; Up + Y is quicker
 inline constexpr Anim kAnims[] = {
@@ -702,7 +704,8 @@ inline constexpr Anim kAnims[] = {
     {119, 23, false, 0, 12}, {120, 18, false, 0, 10}, {121, 34, false, 0, 20}, {122, 36, true, 0},
     {123, 19, false, 0, 10}, {106, 7, false, 131},    {108, 16, false, 0, 8},  {130, 18, false, 0, 9},
     {131, 24, true, 0},      {132, 40, false, 0},     {133, 34, false, 0, 16}, {134, 31, false, 0, 15},
-    {124, 182, true, 0},     {kDiveBounce, 33, false, 0},
+    {kTauntAnim, 30, true, 0}, {kTauntUp, 65, false, kTauntAnim}, {kTauntDown, 17, false, 0},
+    {kDiveBounce, 33, false, 0},
     {kPerfectAir, 13, false, 0, 8}, {kPerfectCrouch, 14, false, 0, 8},
     {kCounterCut, 27, false, 0, 21},  // free once the second slash is out; it hits by itself, not with his frames
     {139, 20, false, 0, 19},  // the rising cut (sorin_rise_core.h): over with the last hit, then the game's own jump
@@ -744,7 +747,7 @@ inline constexpr const Anim* FindAnim(int id) {
 // draws and the sheathing after them: a swing out of those is part of his combinations.
 inline bool KeepsMove(int pose) {
   const Anim* a = FindAnim(pose);
-  return pose == 116 || (a && !a->loop && !IsDraw(pose) && pose != 104 && pose != 106 && pose != 110 && pose != 132 && !IsCounterEnd(pose));
+  return pose == 116 || (a && !a->loop && !IsDraw(pose) && pose != 104 && pose != 106 && pose != 110 && pose != 132 && !IsCounterEnd(pose) && !IsTaunt(pose) && pose != kTauntDown);
 }
 
 // Normal draws on the ground follow each other as one combination.
@@ -784,6 +787,13 @@ struct Pose {
     }
   }
 };
+
+// The taunt is over: his hand comes down, from where it was if it had not reached his face yet.
+inline void LowerHand(Pose* p) {
+  const float raised = p->id == kTauntUp ? p->t : 99.0f;
+  p->Play(kTauntDown);
+  p->t = std::max(0.0f, static_cast<float>(FindAnim(kTauntDown)->ticks) - 1.0f - raised);
+}
 
 // Where the game's own animation is while a pose covers it.
 struct Under {

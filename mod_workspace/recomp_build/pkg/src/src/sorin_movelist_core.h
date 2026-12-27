@@ -144,7 +144,7 @@ inline std::vector<Move> Moves(bool counter = true) {
                Secs(t.dive_early) + " early still counts). Let go during the kick and the draw comes at the "
                "bounce or the landing."});
   m.push_back({"Hold Up", "Taunt", "",
-               "Standing still, after " + Secs(kTauntWait) + ": his ghost dances while he looks bored. "
+               "Standing still, after " + Secs(kTauntWait) + ": he sighs into his palm while his ghost dances. "
                "Looks only."});
   m.push_back({"Dual crush", "Dual crush", "",
                "With any partner, the same way as everyone's: sixteen cuts, then every player's screen breaks "
