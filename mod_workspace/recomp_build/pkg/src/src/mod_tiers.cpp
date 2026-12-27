@@ -45,6 +45,7 @@
 
 #include "ui_layout.h"
 #include "mod_extras.h"
+#include "achievements.h"
 #include "asset_patch.h"
 #include "stage_flow.h"
 #include "skill_levels.h"
@@ -2960,6 +2961,7 @@ REX_HOOK_RAW(sub_8245D008) {
   const int char_id = harmony::extras::ActiveCharId();
   const uint32_t category = harmony::skill_levels::CategoryOfHit(static_cast<uint32_t>(char_id), ctx.r4.u32, ctx.r5.u32);
   const uint32_t sub_id = ctx.r5.u32;
+  harmony::achievements::OnSkillHit(ctx.r3.u32, ctx.r4.u32, sub_id);
   const int before = category != 0u ? ReadUseMasteryLevel(category, sub_id, char_id) : -1;
   int mult = harmony::mod_tiers::EffectiveMasteryExpMultiplier();
   const int32_t skill_type = ctx.r4.s32;

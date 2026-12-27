@@ -6919,6 +6919,79 @@ def skill_levels_check(logs: dict[str, str], args: argparse.Namespace) -> list[t
     return out
 
 
+# Each character's own achievements (src/hero_achievements_core.h): id -> (item category, skills used in the chapter, the one that must
+# hit the boss or None, what clearing Ch1 on Hard with them earns). Charlotte also casts Heal (2).
+HERO_CAST = {1: (6, (0, 6, 39, 44), None, {"power_of_dominance"}), 2: (7, (1, 2, 3), None, {"dark_repertoire"}),
+             3: (5, (0, 1, 2, 9), 9, {"full_toolbox", "paper_cut"}), 4: (5, (3,), 3, set()), 5: (5, (2,), 2, set()),
+             6: (9, (0, 1, 2, 3), 3, {"glyph_scholar", "lights_out"}), 7: (8, (2, 4, 7, 8, 12, 13), None, {"show_off"}),
+             8: (10, (0, 1, 2), 2, {"belnades_magic"}), 9: (11, (0, 1, 2, 3), 2, {"four_friends", "here_kitty"}),
+             10: (5, (), None, {"nothing_but_the_whip"}), 11: (5, (17, 18, 19), 19, {"star_shower"})}
+HERO_FINISH = 3  # Jonathan really kills the boss with it (the Paper Airplane); for the others a hit on the boss is enough
+
+
+def hero_achievements_cast(args: argparse.Namespace) -> list[int]:
+    return [c for c in sorted(parse_chapters(args.cast, 11)) if c in HERO_CAST]
+
+
+def hero_achievements_steps(i: int, role: str, args: argparse.Namespace) -> list[dict]:
+    """Per character, Ch1 on Hard: every skill of the list once, the finishing one at the boss, then the boss's chest."""
+    steps = list(BOOT)
+    for cid in hero_achievements_cast(args):
+        cat, ids, finish, _ = HERO_CAST[cid]
+        first = SKILL_GID[cat]
+        press = {"do": "press", "button": "B", "ms": 100, "gap_ms": 2500}
+        steps += [{"do": "set_char", "char": cid}]
+        if ids:
+            steps += [{"do": "set_mastery", "char": cid, "category": cat, "first": 0, "count": max(ids) + 1, "level": 8},
+                      {"do": "set_equip", "char": cid, "slot": 8, "gid": first + ids[0]}]
+        steps += [{"do": "press_until", "button": "A", "state": "solo_prep", "every_ms": 2500, "timeout_ms": 60000}, {"do": "wait", "ms": 2500},
+                  {"do": "launch", "chapter": 1, "hard": True}, {"do": "wait_for", "state": "chapter", "n": 1, "timeout_ms": 120000},
+                  {"do": "wait_for", "state": "player", "timeout_ms": 60000}, {"do": "wait", "ms": 5000}, {"do": "god"},
+                  {"do": "mark", "name": f"hero {cid}"}]
+        for iid in ids:
+            steps += [{"do": "equip_now", "slot": 8, "gid": first + iid}, {"do": "wait", "ms": 1000}, {"do": "mana_full"}, press]
+        steps += [{"do": "achievements", "label": f"used{cid}"}, {"do": "track_enemy", "name": BOSS_CODE[1]}]
+        if finish is not None:
+            steps += [{"do": "equip_now", "slot": 8, "gid": first + finish}]
+        if cid == HERO_FINISH:
+            steps += beat_gergoth()[:-5]  # up to the lock's end, without the finish
+            steps += [{"do": "wait", "ms": 5000}, {"do": "enemy_hold"}]
+            for _ in range(6):  # the plane turns away: a few throws
+                steps += [{"do": "boss_hp_set", "hp": 1}, {"do": "warp_enemy", "dx": -60, "dy": -20, "min_x": 3110, "face": True},
+                          {"do": "mana_full"}, press]
+            steps += [{"do": "enemy_hold", "on": False}, {"do": "wait", "ms": 3000}]
+        else:
+            steps += [{"do": "warp_boss", "chapter": 1}, {"do": "wait", "ms": 4000}]
+            if finish is not None:
+                steps += (skill_to_boss() + [{"do": "mana_full"}, press]) * 2
+            steps += [{"do": "enemy_hold", "on": False}, {"do": "kill_boss"}, {"do": "wait", "ms": 3000}]
+        steps += [{"do": "warp_boss_chest", "dy": -24}, {"do": "open_boss_chest", "tries": 6},
+                  {"do": "wait_for", "state": "results", "timeout_ms": 60000}, {"do": "wait", "ms": 2000},
+                  {"do": "mark", "name": "hero end"},
+                  {"do": "press_until", "button": "A", "state": "solo_prep", "every_ms": 2500, "timeout_ms": 120000}, {"do": "wait", "ms": 3000},
+                  {"do": "press_until", "button": "B", "state": "main_menu", "every_ms": 2500, "timeout_ms": 60000}, {"do": "wait", "ms": 1500}]
+    return steps + [{"do": "state"}]
+
+
+def hero_achievements_check(logs: dict[str, str], args: argparse.Namespace) -> list[tuple[bool, str]]:
+    text = "\n".join(logs.values())
+    parts = {int(c): part for c, part in re.findall(r"\[test\] mark hero (\d+)[^\n]*\n(.*?)(?=\[test\] mark hero |\Z)", text, re.S)}
+    out = []
+    for cid in hero_achievements_cast(args):
+        cat, ids, finish, want = HERO_CAST[cid]
+        part = parts.get(cid, "")
+        cast = {int(n) for n in re.findall(rf"\[test\] hero cast category={cat} id=(\d+)", part)}
+        out.append((cast == set(ids), f"char {cid}: casts seen {sorted(cast)}; want {sorted(ids)}"))
+        if finish is not None:
+            hits = {int(n) for n in re.findall(rf"\[test\] hero skill hit category={cat} id=(\d+)", part)}
+            out.append((finish in hits, f"char {cid}: skill hits seen {sorted(hits)}; want {finish} among them"))
+        won = set(re.findall(r"\[achievements\] unlocked (\w+):", part))
+        # Finishing the boss is only played by one; the others' boss is beaten by the test driver.
+        need = {k for k in want if cid == HERO_FINISH or k not in ("lights_out", "here_kitty", "star_shower")}
+        out.append((need <= won, f"char {cid}: won {sorted(won)}; want {sorted(need)}"))
+    return out
+
+
 # The +1 / +2 skills of v3.2.6 to v3.2.8 (src/retired_skills_core.h): (character, category, first id, the normal skills' ids).
 OLD_SKILLS = ((11, 5, 20, (17, 18, 19)), (7, 8, 26, (11, 12, 13, 20, 19, 22)), (8, 10, 3, (0, 1, 2)))
 OLD_WORN = ((11, 20, 17), (7, 32, 11), (8, 5, 2))  # (character, retired id worn, what is worn afterwards)
@@ -7173,6 +7246,11 @@ SCENARIOS = {
                         "give, one per character goes on to level 10 by use, copies stop at 9 / 12 / 15 (--cast, --skills = ids)",
         1, skill_levels_steps, skill_levels_check, timeout_s=2400,
         mod_settings={"god_mode": True, "infinite_mana": False, "selected_tier": 0, "free_play_unlock_all": True}),
+    "hero_achievements": Scenario(
+        "hero_achievements", "1 solo bot, Ch1 on Hard with each character: their skills are seen when cast and when they hit, a clear earns their own "
+                             "achievement, and Jonathan finishes the boss with the Paper Airplane (--cast)",
+        1, hero_achievements_steps, hero_achievements_check, timeout_s=2700, prepare=achievements_prepare,
+        mod_settings={"god_mode": False, "infinite_mana": True, "selected_tier": 0, "free_play_unlock_all": True}),
     "skill_level_steps": Scenario(
         "skill_level_steps", "1 solo bot (Richter): R. Boomerang at levels 9 to 15: equal damage steps, locked levels, experience and level ups, whip attack unchanged",
         1, skill_level_steps_steps, skill_level_steps_check,

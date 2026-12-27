@@ -565,7 +565,7 @@ void Shutdown() {
 void OnStageStarted(int chapter, bool is_hard, bool is_solo, bool is_survival) {
   const int hard_level = harmony::mod_tiers::ActiveHardTierLevel();  // 0 Hard, 1 Hard+, 2 Legend
   const int cid = ReadLocalCharId();
-  harmony::achievements::OnStageStarted();
+  harmony::achievements::OnStageStarted(is_hard ? 1 + std::clamp(hard_level, 0, 2) : 0);
   std::lock_guard lock(S().mutex);
   auto& s = S();
   FinalizeLocked(s);  // the previous stage's line, if its teammates never answered
@@ -774,6 +774,7 @@ void OnHpChanged(float before, float after) {
     REXLOG_INFO("[test] run_stats hp {:.0f} -> {:.0f}", before, after);
   }
   if (after >= before) return;
+  harmony::achievements::OnHurt();
   std::lock_guard lock(S().mutex);
   if (S().active) S().damage += static_cast<double>(before - after);
 }

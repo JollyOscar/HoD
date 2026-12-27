@@ -67,6 +67,15 @@ inline uint32_t PlayerInSlot(uint32_t slot) {
   return U32(entry) == handle ? U32(entry + 4u) : 0u;
 }
 
+// The player object behind a handle, or 0 when it isn't a player's.
+inline uint32_t PlayerOfHandle(uint32_t handle) {
+  const uint32_t list = U32(kPlayerListPtr), handles = list ? U32(list + 20u) : 0u;
+  for (uint32_t slot = 0; handle && handles && slot < kPlayerSlots; ++slot) {
+    if (U32(handles + 4u * slot) == handle) return PlayerInSlot(slot);
+  }
+  return 0;
+}
+
 // A player in skeleton form: its current OPD (+44) is its skeleton OPD (+52).
 inline bool LooksLikeSkeleton(uint32_t player) {
   const uint32_t opd = U32(player + 44u);

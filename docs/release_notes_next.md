@@ -10,6 +10,7 @@ v3.2.14 is the live release; this lists what `main` has on top of it (#173 to #1
 - Sorin: Y can be charged. Hold it until his sheath glints, then let go: a bigger distant cut with seven hits instead of four, for 18 MP. A quick press is the same cut as before and now leaves when you let go of Y. Without the MP for the big one, the normal one comes.
 - Sorin's skills level up with use, like the other hunters' subweapons: Awakened Form, Dash Cut, Rising Cut, Counter Draw, Distant Cut and Orbiting Blades. A skill starts at 80% of its damage, passes 100% at level 7 and reaches 128% at level 15. Levels 10 to 12 need Hard+ unlocked, 13 to 15 Legend.
 - Sorin has a rising cut: press Up + B on the ground and he leaps up swinging his sword from below like an uppercut, hits up to three times and spins once around on the way down. 7 MP.
+- Every character has three achievements of their own now, 45 points each, under their name in the Achievements list. 32 are new, and Soul Keeper moved to Soma. Chapters you cleared before count where the stage log has them.
 - When the game closes itself because the graphics card stopped responding, it now leaves a crash file in `game/logs`. Send that file and the newest `.log` next to it when you report a crash.
 
 ## Changes

@@ -21,6 +21,7 @@ void Init(const std::filesystem::path& user_data_root);
 bool Owns(uint32_t enemy_id);  // any thread
 int OwnedCount();              // cards owned of all there are, any thread
 bool OwnsAll();
+bool IsBoss(uint32_t enemy);   // game thread: this enemy object has a gold card, or is another form of Dracula
 int LuckBonusNow();            // gold cards: for the local player's own character only
 
 // Game thread, every frame of the local player in a stage (stands still while the game is paused).

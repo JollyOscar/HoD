@@ -3,6 +3,7 @@
 #include "generated/default/harmonyrecomp_init.h"
 
 #include "damage_meter.h"
+#include "achievements.h"
 #include "balance_probe.h"
 #include "card_rewards.h"
 #include "crush_scale.h"
@@ -47,6 +48,7 @@ using Clock = std::chrono::steady_clock;
 
 constexpr uint32_t kWorldPtrAddr = 0x8291D9F0u;  // *(this): world; world+172 = handle table
 constexpr uint32_t kPlayerListPtrAddr = 0x8291D968u;  // *(this)+20: the 6 player handles (sub_8245CD58)
+constexpr uint32_t kPlayerIsLocal = 2352u;              // player: 1 = this machine's own
 
 #pragma pack(push, 1)
 struct DamageStatsPacket {
@@ -813,8 +815,12 @@ HRMOD_ENEMY_HIT_HOOK(sub_824F97A8, false)
 REX_HOOK_RAW(sub_8245F3C8) {
   const uint32_t enemy = dm::t_hit_enemy;
   harmony::crush_scale::OnAttack(base, enemy, ctx.r4.u32);
+  const dm::Attackers a = enemy != 0 ? dm::ResolveAttack(base, ctx.r4.u32) : dm::Attackers{};
+  if (a.p0 != 0) {
+    const auto local = [&](uint32_t p) { return p != 0 && dm::LoadU32(base, p + dm::kPlayerIsLocal) == 1u; };
+    harmony::achievements::OnAttack(enemy, local(a.p0) || local(a.p1));
+  }
   if (enemy != 0 && dm::Wanted()) {
-    const dm::Attackers a = dm::ResolveAttack(base, ctx.r4.u32);
     const uint32_t me = dm::S().local_player.load(std::memory_order_relaxed);
     if (me && (a.p0 == me || a.p1 == me)) dm::t_local_attack = (a.p0 && a.p1) ? 2 : 1;
     if (harmony::testbot::Active()) {
