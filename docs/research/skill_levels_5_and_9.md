@@ -29,4 +29,4 @@ in a byte: +158 in the base game's shots, +516 in the shots of the DLC modules. 
 
 ## Used for
 
-Sorin's level 9 changes (`sorin_level9_core.h`): one more hit per skill, at most +25% power, never more reach.
+Sorin's level 9 changes (`sorin_level9_core.h`): one more hit per skill in the same time, at most +25% power, never more reach.

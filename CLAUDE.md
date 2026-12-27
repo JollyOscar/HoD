@@ -239,7 +239,8 @@ PowerShell session. First full build (extract, codegen, compile; 10-30 min, ~10 
   spirit category exist only as entries of his row of the save's experience (save data: only append, never renumber) and on the menu pages. While one of the game's page functions runs for him
   (`ShownSlots`), his empty skill slots hold those ids; they are put back before it returns, because the game takes an item it doesn't know out of a slot. Name, text, icon, MP and level are
   answered by hooks. A hit counts for the skill whose box it landed in (`Hit::skill`), through the game's own `sub_8245D008`; past 9 `skill_levels` takes over. What a level gives = `kPowerFirst` .. `kPowerTop` /
-  `kDrainPerLevel`. A new skill: `Skill`, `kInfo`, `kArt`, `MpOf`, `kSlotSkill`, `skill_levels::Has`. Offline test `tools/tests/sorin_skills_core_test.cpp`; bot scenario `sorin_skills`.
+  `kDrainPerLevel`, and from level 9 on one more hit, blade or bright diamond (`sorin_level9_core.h`; asked once per use, `Nine` in `sorin_moves.cpp`; friends get it in the packet's `number`; bot scenario
+  `sorin_level9`, 2 bots). A new skill: `Skill`, `kInfo`, `kArt`, `MpOf`, `kSlotSkill`, `skill_levels::Has`. Offline test `tools/tests/sorin_skills_core_test.cpp`; bot scenario `sorin_skills`.
 - `sorin_ultimate_core.h` + `sorin_ultimate_fx.h` (engine side in `sorin_moves.cpp`: `StartUltimate` / `StepUltimate`) — his ultimate, Final Draw. Awakened, perfect draws fill `Focus::bright`
   instead of the pips; five of them and B alone on the ground = 14 cuts, a silence, then all lines open (7 hits, 2 s, `kBeats`), and the form ends at the burst. During it he can't be hurt, his MP
   drain rests and the game reads an empty pad (the scripted-input byte, player +2364, set only around `sub_824495E8`). Display packet `Fx::kUltimate` (host-synced: no); a friend's is drawn with about half the lines,
