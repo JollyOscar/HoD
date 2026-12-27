@@ -3520,7 +3520,8 @@ def teammates_steps(i: int, role: str, args: argparse.Namespace) -> list[dict]:
               {"do": "state"},
               {"do": "sync", "name": "die"}]
     if role != "host":
-        steps += [{"do": "hp", "delta": -9999}]
+        # until="dead": a hit just before leaves i-frames and a single -9999 is ignored.
+        steps += [{"do": "hp", "delta": -9999, "until": "dead"}]
     else:
         steps += [{"do": "wish", "type": WISH_ITEM[0], "id": WISH_ITEM[1], "on": True}]
     steps += [{"do": "wait", "ms": 5000},
