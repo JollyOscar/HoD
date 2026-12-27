@@ -5,8 +5,9 @@
 //           (released right on the glint = perfect draw: stronger, longer, +1 focus)
 //           Pressed while he runs, he runs on; a tap then swings as the button is let go.
 //   Y: distant cut, held until it is ready = a bigger one      Up + Y or RB: orbiting blades (again = fire them early)
-//   B + side, or in the air: dash cut   B alone: awakened form (costs 5 focus, drains MP; twice quickly = end it)
-//   Up + B on the ground: rising cut (sorin_rise_core.h)
+//   B + side: dash cut   B alone: awakened form (costs 5 focus, drains MP; twice quickly = end it)
+//   Up + B: rising cut (sorin_rise_core.h), once before he lands again   Down + B: counter (sorin_counter_core.h)
+//   All of it also in the air. B alone there is the dash cut while neither the form nor the ultimate is ready.
 //   Awakened, perfect draws earn bright diamonds; with 5 of them B alone is his ultimate (sorin_ultimate_core.h)
 //   Dash cut, rising cut, awakened form, distant cut, blades and counter level up with use: sorin_skills.h
 //   hold Up while standing: taunt, his ghost dances around him (drawing only)
@@ -47,8 +48,12 @@ void AfterHitboxes(PPCContext& ctx, uint8_t* base, uint32_t player);
 // or `anim`. OnlyBodyBox: his poses never add the game's own weapon box (sub_8225B9F0).
 uint32_t PoseAnim(uint32_t player, uint32_t anim);
 bool OnlyBodyBox(uint32_t player);
-// A hit on a player (sub_8244BF10). True = ignore it (he is dashing).
-bool OnTakeDamage(uint32_t player, double damage);
+// While he waits for a hit in his counter's stance he can be hit where he would stand, not only crouched (sub_823D34E0).
+bool StandsToCounter(uint32_t player);
+inline constexpr int kStandingBody = 39;  // how high that box is
+// A hit on a player (sub_8244BF10). True = ignore it (he is dashing, or his counter takes it). `flags`: the kind of attack,
+// 0 = poison at work; `owner`: handle of who did it.
+bool OnTakeDamage(uint32_t player, double damage, uint32_t flags, uint32_t owner);
 // Right after the game's own TakeDamage ran: only a hit that took HP stops his draw and costs a
 // focus pip (the game turns some away inside the call). hp < 0 = not read.
 void AfterTakeDamage(uint32_t player, double damage, float hp_before, float hp_after);
@@ -84,6 +89,8 @@ void TestActAs(bool on);
 void TestShowBoxes(bool on);  // outline his live damage boxes
 void TestSetFocus(int pips);
 void TestSetBright(int n);  // diamonds of the awakened form
+void TestCounterWindow(float seconds);  // how long the counter's stance lasts from now on, 0 = as shipped
+void TestFreeze(float seconds);         // the game stands still that long, once (as in the pause menu)
 void TestSetLook(int look);  // the colours of sword look N, -1 = what he holds
 float TestCharge();  // seconds of game time the current quickdraw was held
 std::string DescribeForTest();

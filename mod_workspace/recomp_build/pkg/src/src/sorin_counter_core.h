@@ -1,9 +1,10 @@
 // Sorin's counter draw (#146 idea 5, "a parry from the sheath"): pure rules, no engine, so
 // tools/tests/sorin_counter_core_test.cpp can check them offline. Engine side: sorin_moves.cpp; switch: sorin_counter.h.
 //
-// Crouch and press B (Down + B): he holds the hilt for `window` seconds. A hit in that moment
+// Down + B, on the ground or in the air: he holds the hilt for `window` seconds. A hit in that moment
 // does him no harm and is answered at once by two slashes that count as a perfect draw and cost no MP
 // (kCounterBeats: the power and reach of one let go on the glint, times `power`). A stance that catches nothing leaves him open for `whiff_wait`.
+// From the catch until his answer is over, and a moment longer (`after`), nothing hurts him.
 //
 // Every number here is a proposal for Dennis (Sorin's balance is his, #141).
 
@@ -16,7 +17,7 @@ namespace harmony::sorin::counter {
 
 struct Tuning {
   float window = 0.30f;      // the stance catches hits this long (design doc: about 0.3 s; a perfect draw's is 0.193 s)
-  float after = 0.25f;       // after a catch, further hits this soon are caught too (attacks that hit several times)
+  float after = 0.60f;       // after a catch nothing hurts him for this long: his answer (animation 138, 0.45 s) and 0.15 s more
   float power = 1.0f;        // the answer = a perfect draw times this (1 = exactly a perfect draw)
   float stance_mp = 0.0f;    // MP to take the stance (design doc: none)
   float wait = 0.60f;        // after a counter, this long before the next stance
@@ -39,7 +40,7 @@ struct Counter {
   bool Guarding() const { return guard > 0.0f; }
   bool Ready() const { return guard <= 0.0f && shield <= 0.0f && wait <= 0.0f && !strike; }
 
-  // B while crouching. False = not yet (the caller plays the "no" sound).
+  // Down + B. False = not yet (the caller plays the "no" sound).
   bool Start(float window) {
     if (!Ready() || !(window > 0.0f)) return false;
     guard = std::min(window, 5.0f);
@@ -69,7 +70,7 @@ struct Counter {
     return s;
   }
 
-  // He stood up, jumped, was thrown or a scene began: the stance ends as if it caught nothing.
+  // Another move, a hurt state or a scene took over: the stance ends as if it caught nothing.
   void Cancel() {
     if (guard <= 0.0f) return;
     guard = 0.0f;

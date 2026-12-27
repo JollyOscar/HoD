@@ -99,11 +99,11 @@ inline std::vector<Move> Moves(bool counter = true) {
                "He slides about " + Px(t.dash_speed * t.dash_time) + " forward and can't be hurt while he slides. " +
                Secs(t.dash_delay) + " after he stops, " + std::to_string(Cuts(kDashBeats)) +
                " cuts run along the whole path, worth " + Times(t.dash_power) +
-               " his attack between them. In the air B alone does it too. Keep X held through it and he starts sheathing as it ends. From level " + std::to_string(level9::kLevel) + " on there is one light cut more.",
+               " his attack between them. In the air B alone does it too, unless the awakened form or Final Draw is ready. Keep X held through it and he starts sheathing as it ends. From level " + std::to_string(level9::kLevel) + " on there is one light cut more.",
                sorin_skills::kDash});
   const auto& r = harmony::sorin::rise::kTune;
   m.push_back({"Up + B", "Rising cut", Num(r.mp) + " MP",
-               "On the ground. He slides in and cuts straight up: " + std::to_string(std::size(harmony::sorin::rise::kCuts)) +
+               "He slides in and cuts straight up, also in the air, but only once before he lands again: " + std::to_string(std::size(harmony::sorin::rise::kCuts)) +
                " cuts worth " + Times(r.power) + " his attack if all of them land. It reaches only " + Px(r.front) +
                " ahead, but " + Px(harmony::sorin::rise::kTop) + " up. Nothing can hurt him for the first " + Secs(r.safe) +
                ". Enemies that are not bosses, huge or fixed to their place go up with him. After the last hit he can do anything he can do in a jump. From level " + std::to_string(level9::kLevel) + " on the middle cut hits twice.",
@@ -111,8 +111,8 @@ inline std::vector<Move> Moves(bool counter = true) {
   if (counter) {
     const auto& c = harmony::sorin::counter::kTune;
     m.push_back({"Down + B", "Counter draw", c.stance_mp > 0.0f ? Num(c.stance_mp) + " MP" : "",
-                 "Crouching, he holds the hilt for " + Secs(c.window) + ". A hit in that moment does him no harm and is "
-                 "answered at once by two slashes, together worth a perfect draw. If nothing hits him, he has to wait " + Secs(c.whiff_wait) +
+                 "On the ground or in the air, he holds the hilt for " + Secs(c.window) + ". A hit in that moment does him no harm and is "
+                 "answered at once by two slashes to the side it came from, together worth a perfect draw. Nothing hurts him for " + Secs(c.after) + " from then on, until he is done. If nothing hits him, he has to wait " + Secs(c.whiff_wait) +
                  " before the next one. From level " + std::to_string(level9::kLevel) + " on there is a light third slash between the two.",
                  sorin_skills::kCounter});
   }
@@ -125,7 +125,7 @@ inline std::vector<Move> Moves(bool counter = true) {
                sorin_skills::kBlades});
   m.push_back({"B, no direction", "Awakened form",
                std::to_string(t.focus_awaken) + " focus, then " + Num(t.awake_mp_per_s) + " MP a second",
-               "On the ground. He takes on his awakened colours and a pale blue flame, his damage is " + Times(t.awake_power) +
+               "He takes on his awakened colours and a pale blue flame, his damage is " + Times(t.awake_power) +
                " and a draw is ready in " + Pct(t.awake_charge) + " of the time. Perfect draws give " +
                Pct(t.awake_perfect_mp) + " of their MP back and earn bright diamonds. B twice quickly ends it, and so "
                "does running out of MP. From level " + std::to_string(level9::kLevel) + " on he starts it with one bright diamond.",
@@ -133,7 +133,7 @@ inline std::vector<Move> Moves(bool counter = true) {
   const auto& u = harmony::sorin::ultimate::kTune;
   m.push_back({"B, awakened", "Final Draw",
                std::to_string(u.cost) + " bright diamonds",
-               "His ultimate, on the ground. " + std::to_string(harmony::sorin::ultimate::kCutCount) +
+               "His ultimate, on the ground or in the air. " + std::to_string(harmony::sorin::ultimate::kCutCount) +
                " cuts hang in the air around him, then all open at once: " + Times(u.power) +
                " his attack between them (the awakened form counts on top), on everything up to " + Px(u.half_w) +
                " to both sides and " + Px(u.up) + " above him. Nothing can hurt him for the " + Secs(u.time) +
@@ -160,7 +160,7 @@ inline std::vector<std::string> InputNotes() {
           " of the damage in the table, level " + std::to_string(sorin_skills::kMaxLevel) + " " + Pct(sorin_skills::kPowerTop) +
           ". The awakened form levels with every hit he lands in it and drains " +
           Pct(sorin_skills::kDrainPerLevel) + " less MP a level.",
-      "Y and B pressed up to " + Secs(kTune.input_buffer) + " too early still count. A direction may come up to " + Secs(kPlainWait) + " after B.",
+      "B pressed up to " + Secs(kTune.skill_buffer) + " too early still counts, with the direction held then; Y up to " + Secs(kTune.input_buffer) + ". A direction may come up to " + Secs(kPlainWait) + " after B (" + Secs(kAirWait) + " in the air).",
       "These are the game's default buttons. If you changed them in the game's own button settings, his moves "
       "follow the new ones.",
       "He is about " + Px(kHeight) + " tall, for the lengths above. Damage is his attack with the sword in "

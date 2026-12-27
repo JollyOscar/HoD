@@ -3578,6 +3578,7 @@ void SyncYokoDiveKickVtable(rex::memory::Memory* mem, uint32_t player_dll) {
 // Dive Kick hurtbox + attack hitbox geometry (p_tpf.opd has 0 boxes on anim 29/30).
 thread_local uint32_t g_cha_dive_hitbox_anim = 0u;
 thread_local bool g_sorin_body_box_only = false;  // Sorin shows one of his own poses
+thread_local bool g_sorin_stands = false;  // and waits for a hit in his counter's stance
 
 void SyncCharlotteDiveKickVtable(rex::memory::Memory* mem, uint32_t game_player,
                                  uint32_t player_dll) {
@@ -4186,8 +4187,10 @@ REX_HOOK_RAW(sub_8244A450) {
   g_cha_dive_hitbox_anim = dive_anim;
   const bool prev_pose = g_sorin_body_box_only;
   g_sorin_body_box_only = harmony::sorin_moves::OnlyBodyBox(game_player);
+  g_sorin_stands = harmony::sorin_moves::StandsToCounter(game_player);
   __imp__sub_8244A450(ctx, base);
   g_sorin_body_box_only = prev_pose;
+  g_sorin_stands = false;
   g_cha_dive_hitbox_anim = prev_dive;
   harmony::sorin_moves::AfterHitboxes(ctx, base, game_player);
 }
@@ -4212,7 +4215,15 @@ REX_HOOK_RAW(sub_8225B9F0) {
 REX_HOOK_RAW(sub_823D34E0) {
   const uint32_t dive_anim = g_cha_dive_hitbox_anim;
   if (dive_anim == 0u) {
+    const uint32_t rect = ctx.r3.u32;
+    const bool body = g_sorin_stands && ctx.r6.u32 == 0u;
     __imp__sub_823D34E0(ctx, base);
+    if (body && rect) {  // left, top, right, bottom
+      auto* r = REX_KERNEL_MEMORY()->TranslateVirtual<uint8_t*>(rect);
+      const auto top = static_cast<int32_t>(rex::memory::load_and_swap<uint32_t>(r + 4u));
+      const auto bottom = static_cast<int32_t>(rex::memory::load_and_swap<uint32_t>(r + 12u));
+      rex::memory::store_and_swap<uint32_t>(r + 4u, static_cast<uint32_t>(std::min(top, bottom - harmony::sorin_moves::kStandingBody)));
+    }
     return;
   }
 
@@ -4280,7 +4291,7 @@ REX_HOOK_RAW(sub_8244BF10) {
     ctx.r3.u64 = 0u;
     return;
   }
-  if (harmony::sorin_moves::OnTakeDamage(ctx.r3.u32, ctx.f1.f64)) {  // his dash passes through
+  if (harmony::sorin_moves::OnTakeDamage(ctx.r3.u32, ctx.f1.f64, ctx.r7.u32, ctx.r9.u32)) {  // dash, counter
     ctx.r3.u64 = 0u;
     return;
   }

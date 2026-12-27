@@ -21,7 +21,9 @@ static int Run(Counter& c, float seconds, float dt) {
 int main() {
   // The proposals stay sane whatever Dennis picks.
   CHECK(kTune.window > 0.0f && kTune.window <= 1.0f);
-  CHECK(kTune.after >= 0.0f && kTune.after < kTune.wait);  // the shield ends before the next stance may start
+  CHECK(kTune.after <= kTune.wait);  // the shield ends before the next stance may start
+  // It covers his whole answer and a moment more.
+  CHECK(kTune.after >= harmony::sorin::FindAnim(harmony::sorin::kCounterCut)->ticks / 60.0f + 0.1f && kTune.after < 0.7f);
   CHECK(kTune.power > 0.0f && std::isfinite(kTune.power));
   CHECK(kTune.stance_mp >= 0.0f);
   CHECK(kTune.whiff_wait >= kTune.wait);  // guessing costs more than catching
@@ -51,8 +53,7 @@ int main() {
     // After the shield: hits land again.
     Run(c, kTune.after, dt);
     CHECK(!c.OnHit());
-    // Ready again only after `wait`.
-    CHECK(!c.Ready());
+    // Ready again after `wait`.
     Run(c, kTune.wait, dt);
     CHECK(c.Ready());
 
@@ -70,7 +71,7 @@ int main() {
     Run(w, 0.2f, dt);
     CHECK(w.Ready());
 
-    // Leaving the crouch ends the stance like a whiff (no catch, no answer, the long wait).
+    // Another move ends the stance like a whiff (no catch, no answer, the long wait).
     Counter l;
     CHECK(l.Start(kTune.window));
     Run(l, dt, dt);

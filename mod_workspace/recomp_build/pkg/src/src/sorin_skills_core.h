@@ -78,7 +78,7 @@ inline constexpr Info kInfo[kSkills] = {
     {"Awakened Form", "Spends focus, then drains MP.\nA higher level drains less."},
     {"Distant Cut", "Opens on the nearest enemy ahead.\nPress Y to use it."},
     {"Orbiting Blades", "Four blades circle him. Use it\nagain to fire them. Also Up + Y."},
-    {"Counter Draw", "Crouch: a hit taken in the stance\nis answered by two big slashes."},
+    {"Counter Draw", "Down + B: a hit in the stance\nis answered by two big slashes."},
     {"Rising Cut", "Slides in and cuts upwards.\nCarries smaller enemies up."},
 };
 

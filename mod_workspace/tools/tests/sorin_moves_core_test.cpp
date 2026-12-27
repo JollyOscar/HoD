@@ -6,6 +6,7 @@
 #include "sorin_fx_art.h"
 #include "sorin_ghost_core.h"
 #include "sorin_moves_core.h"
+#include "sorin_rise_core.h"
 
 using namespace harmony::sorin;
 static int fails = 0;
@@ -440,52 +441,78 @@ int main() {
     CHECK(!p.Waits() && !p.up);
   }
 
+  // His counter turns to what hit him, not for the middle of something big he stands in.
+  CHECK(CounterSide(50, 1) == 1 && CounterSide(-50, 1) == -1 && CounterSide(-20, 1) == 1 && CounterSide(50, -1) == 1 && CounterSide(0, -1) == -1);
+
   // B: what a press becomes.
   {
     using What = SkillPress::What;
     const float t = 1 / 60.0f;
     const auto wait = [&](SkillPress& p, int steps, bool up = false, bool side = false) {
-      for (int i = 0; i < steps; ++i) p.Step(t), p.See(up, side);
+      for (int i = 0; i < steps; ++i) p.Step(t), p.See(up, side, false);
     };
     SkillPress p;
-    p.Press(false, true, false);
+    p.Press(false, 1, false, false);
     CHECK(p.Which() == What::kDash);  // with a side: at once
-    p.Press(true, true, false);
+    p.Press(true, -1, false, false);
     CHECK(p.Which() == What::kDash);  // a side counts more than Up
-    p.Press(true, false, false);
+    p.Press(true, 0, false, false);
     CHECK(p.Which() == What::kUp);
     p.Use();
-    p.Press(false, false, true);
-    CHECK(p.Which() == What::kDash);  // in the air
+    p.Press(false, 0, false, true);  // in the air the stick has less time
+    CHECK(p.Which() == What::kWait);
+    wait(p, 3);
+    CHECK(p.Which() == What::kPlain);
     p.Use();
-    p.Press(false, false, false);
+    p.Press(true, 0, false, true);
+    CHECK(p.Which() == What::kUp);
+    p.Use();
+    p.Press(false, 0, true, true);
+    CHECK(p.Which() == What::kDown);
+    p.Press(false, 1, true, true);
+    CHECK(p.Which() == What::kDash);  // down and to a side: in the air the side
+    p.Press(false, 1, true, false);
+    CHECK(p.Which() == What::kDown);  // on the ground he crouches
+    p.Use();
+    p.Press(false, 0, false, false);
+    p.Step(t), p.See(false, 0, true);  // Down a moment after B
+    CHECK(p.Which() == What::kDown);
+    p.Use();
+    p.Press(false, -1, false, false);  // pressed in a move that lasts: still there after it, with the side held then
+    for (int i = 0; i < 20; ++i) p.Step(t), p.See(true, 1, true);
+    CHECK(rise::kEndTick <= 20 && p.Waits() && p.Which() == What::kDash && p.side == -1);
+    CHECK(kTune.dash_time < kTune.skill_buffer);
+    for (int i = 0; i < 3; ++i) p.Step(t);
+    CHECK(!p.Waits());  // but not for ever
+    p.Use();
+    p.Press(false, 0, false, false);
     CHECK(p.Which() == What::kWait);  // alone: waits for the stick
     wait(p, 5);
     CHECK(p.Which() == What::kWait);
     wait(p, 1);
     CHECK(p.Waits() && p.Which() == What::kPlain);
     p.Use();
-    p.Press(false, false, false);
+    p.Press(false, 0, false, false);
     wait(p, 4);
     wait(p, 1, false, true);  // the side comes late
     CHECK(p.Which() == What::kDash);
     wait(p, 1);  // and is let go again
     CHECK(p.Which() == What::kDash);
     p.Use();
-    p.Press(false, false, false);
+    p.Press(false, 0, false, false);
     wait(p, 2, true);
     CHECK(p.Which() == What::kUp);
     p.Use();
-    p.Press(false, false, false);
+    p.Press(false, 0, false, false);
     wait(p, 3);
     CHECK(!p.twice);
-    p.Press(false, false, false);  // a very fast second press
+    p.Press(false, 0, false, false);  // a very fast second press
     CHECK(p.twice && p.Which() == What::kPlain);
     p.Use();
-    p.Press(false, false, false);
+    p.Press(false, 0, false, false);
     CHECK(!p.twice);
     p.Use();
-    p.Press(false, false, false);  // 30 FPS
+    p.Press(false, 0, false, false);  // 30 FPS
     for (int i = 0; i < 4 && p.Which() == What::kWait; ++i) p.Step(1 / 30.0f);
     CHECK(p.Waits() && p.Which() == What::kPlain);
   }
