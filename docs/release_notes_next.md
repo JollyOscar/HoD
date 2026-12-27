@@ -2,7 +2,7 @@
 
 **This is a draft, not a release.** Everything below has its line in the `changelog` of `mod_config.json` (the in-game F9 notes).
 `PATCH_NOTES.md` is written from published releases by `tools/gen_patch_notes.py`.
-v3.3.2 is the live release; this lists what comes on top of it: #206, #208 and #209 are in `main`, the database (#205) has to be merged first.
+v3.3.2 is the live release; this lists what comes on top of it: #206, #208, #209 and #211 are in `main`; the database (#205), Sorin's new slide and dive kick, and his new taunt still have to be merged and added here.
 
 ## New
 
@@ -13,6 +13,7 @@ v3.3.2 is the live release; this lists what comes on top of it: #206, #208 and #
 ## Changes
 
 - Sorin has new hair in every move, in his taunt and on its ghost.
+- Sorin stands upright in the small picture beside his HP bar on a teammate's screen, and walks upright on the party cards in the lobby.
 - Fewer of Sorin's swords have 5 stars: six keep them, 14 have 4 now, three have 3 instead of 4. Stats and drop places are the same. Rare drop protection only counts 5-star items, so it no longer covers those 14.
 
 ## Fixes
@@ -34,4 +35,5 @@ Check on the release build before publishing:
 - 2-player co-op: a teammate's Sorin with the new hair, normal and awakened, in two outfits, with his taunt and its ghost; a teammate's blade for swords 177 and 184.
 - `bot_test.py run sorin_counter` once.
 - A look at the counter stance, rising cut, ultimate, dive kick, death and the crouching swing; a few of the 23 new blades nobody has seen in the game; a borrowed sword.
+- The picture beside a teammate Sorin's HP bar and his walk on the lobby card, in one of the outfits nobody has seen in the game.
 - Sorin's figure in Color Palettes and in the database.
