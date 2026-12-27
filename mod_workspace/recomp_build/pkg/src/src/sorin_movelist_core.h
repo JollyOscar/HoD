@@ -74,7 +74,7 @@ inline std::vector<Move> Moves(bool counter = true) {
                "Let go for one cut of " + Times(t.draw_power) + " his attack, about " + Px(t.draw_reach) +
                " long. Works standing, crouching and in the air. On the ground, " +
                std::to_string(std::size(kCutChain)) + " draws in a row are one combination; a pause of " +
-               Secs(kChainTime) + " starts it over. Getting hit drops the charge."});
+               Secs(kChainTime) + " starts it over. You can start to charge in the middle of any move, and the draw follows it. Getting hit drops the charge."});
   m.push_back({"Let go on the glint", "Perfect draw",
                "gives " + std::to_string(PerfectMpLow()) + "-" + std::to_string(PerfectMpHigh()) + " MP back",
                "Let go within about " + std::to_string(Frames(t.draw_window)) + " frames (" + Secs(t.draw_window) +
@@ -91,8 +91,8 @@ inline std::vector<Move> Moves(bool counter = true) {
   m.push_back({"Hold Y, let go", "Great distant cut", Num(t.far_big_mp) + " MP",
                "Hold for " + Secs(t.far_charge) + " until the glint, then let go: a bigger one, " + Px(t.far_big_width) +
                " wide and " + Px(t.far_big_height) + " high, with " + std::to_string(Cuts(kFarBigBeats)) + " cuts worth " +
-               Times(t.far_big_power) + " his attack between them. He can walk and jump while he charges; getting hit "
-               "drops it. Without the MP for it, the normal one comes.",
+               Times(t.far_big_power) + " his attack between them. He can walk, jump and use his other moves while he charges; "
+               "getting hit drops it. Without the MP for it, the normal one comes.",
                sorin_skills::kDistant});
   m.push_back({"Left / right + B", "Dash cut", Num(t.dash_mp) + " MP",
                "He slides about " + Px(t.dash_speed * t.dash_time) + " forward and can't be hurt while he slides. " +
