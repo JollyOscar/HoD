@@ -1,11 +1,20 @@
 # Patch Notes: Castlevania HoD Expansion Mod
 
-Latest: **v3.3.0**. Newest release first. Every note is the text published with that release on GitHub.
+Latest: **v3.3.1**. Newest release first. Every note is the text published with that release on GitHub.
 
 **Updating:** open `launch_modded.bat` as usual; it updates before the game starts. Everyone in a co-op room needs
 the same version: different versions can't join each other.
 
 New install: download [HoD_ModPack.zip](https://github.com/JollyOscar/HoD/releases/latest/download/HoD_ModPack.zip), extract it and run `install_mod.bat`.
+
+## v3.3.1 (2026-12-27)
+
+- **Fix:** Sorin can use every skill in the air now: Rising Cut (Up + B, once per jump), Counter Draw (Down + B), the awakened form and Final Draw (B alone with the diamonds for it), Orbiting Blades and Distant Cut. With no diamonds to spend, B alone in the air is still the dash cut.
+- **Fix:** Sorin's B moves no longer get lost or come out as a dash when you press them in another move, just before landing or in the instant a hit lands on him. The game remembers the press and the direction you held for about a third of a second and uses it at the first moment it can.
+- **Fix:** Sorin's Counter Draw is more reliable: he catches attacks as high as he stands, you can let go of Down, and he turns to an attacker behind him. Once it catches a hit, nothing can hurt him until the answer is over and a moment longer.
+- **Fix:** Sorin's rising cut: an enemy that is in the air when the game stands still for a few seconds comes down to its place again.
+
+Sync hash `222F3390C58F` · [Release page](https://github.com/JollyOscar/HoD/releases/tag/v3.3.1)
 
 ## v3.3.0 (2026-12-27)
 
