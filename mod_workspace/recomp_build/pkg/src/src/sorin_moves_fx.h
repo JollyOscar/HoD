@@ -17,6 +17,7 @@
 
 #include "sorin_fx_art.h"
 #include "sorin_ghost_core.h"
+#include "sorin_level9_core.h"
 #include "sorin_moves_core.h"
 #include "sorin_rise_core.h"
 #include "sorin_ultimate_core.h"
@@ -36,6 +37,7 @@ struct FxItem {
   float delay = 0;
   uint32_t seed = 0;
   bool other = false;  // a teammate's: drawn fainter
+  bool nine = false;   // the skill has its extra hit (sorin_level9_core.h)
   float age = 0;  // game time, so effects stay with their boxes when the game slows down or pauses
 };
 
@@ -428,8 +430,10 @@ inline void DrawAnswer(ImDrawList* dl, const View& v, const FxItem& f, const Swo
     r.spread = 6.0f;
     DrawPiece(dl, v, Piece::kCounter, r, l);
   };
-  crescent(age - kCounterBeats[0].at, 1.0f, 0.06f);
-  crescent(age - kCounterBeats[1].at, -1.0f, 0.07f);
+  const std::span<const Beat> beats = level9::Counter(f.nine);
+  crescent(age - beats.front().at, 1.0f, 0.06f);
+  if (f.nine) crescent(age - beats[1].at, 0.3f, 0.02f);  // a light one, flat, between them
+  crescent(age - beats.back().at, -1.0f, 0.07f);
 }
 
 inline void DrawPerfect(ImDrawList* dl, const View& v, const FxItem& f, const SwordLook& l) {
@@ -465,7 +469,7 @@ inline void DrawFar(ImDrawList* dl, const View& v, const FxItem& f, const SwordL
   const float k = v.Scale(), cx = (f.x0 + f.x1) * 0.5f, d = static_cast<float>(f.dir);
   const bool big = IsBigFar(f.x1 - f.x0);
   const float hw = (f.x1 - f.x0) * 0.5f, hh = (big ? kTune.far_big_height : kTune.far_height) * 0.5f;
-  const std::span<const Beat> beats = big ? std::span<const Beat>(kFarBigBeats) : std::span<const Beat>(kFarBeats);
+  const std::span<const Beat> beats = level9::Far(f.nine, big);
   const int heavy = static_cast<int>(beats.size()) - 1;
   const ImVec2 c(v.X(cx), v.Y(f.y0));
   if (f.age < kTune.far_delay) {  // where the cut will open: the air is drawn together into one bright seam
@@ -483,8 +487,8 @@ inline void DrawFar(ImDrawList* dl, const View& v, const FxItem& f, const SwordL
   }
   const float on = f.age - kTune.far_delay, last = on - beats.back().at;
   // One cut per light hit, from edge to edge of the box. Each stays as a thread of light until the heavy hit.
-  constexpr float kEnds[][2] = {{-1.0f, -0.78f}, {-1.0f, 0.8f}, {-1.0f, -0.12f}, {-0.7f, -1.0f}, {-0.6f, 1.0f}, {-1.0f, 0.36f}};
-  for (int i = 0; i < std::min(heavy, 6); ++i) {
+  constexpr float kEnds[][2] = {{-1.0f, -0.78f}, {-1.0f, 0.8f}, {-1.0f, -0.12f}, {-0.7f, -1.0f}, {-0.6f, 1.0f}, {-1.0f, 0.36f}, {-0.3f, -1.0f}};
+  for (int i = 0; i < std::min(heavy, static_cast<int>(std::size(kEnds))); ++i) {
     const float t = on - beats[static_cast<size_t>(i)].at, ex = kEnds[i][0] * hw * d, ey = kEnds[i][1] * hh;
     if (t < 0.0f || last > 0.05f) continue;
     Thread(dl, ImVec2(v.X(cx + ex), v.Y(f.y0 + ey)), ImVec2(v.X(cx - ex), v.Y(f.y0 - ey)), (last < 0.0f ? 1.0f : 1.8f) * k, l, 1.0f);
@@ -535,7 +539,8 @@ inline void DrawDash(ImDrawList* dl, const View& v, const FxItem& f, const Sword
     Burst(dl, v, f.x0, f.y0 + 20, l, f.seed, 6, f.age, f.dir > 0 ? 3.5f : -0.4f, 1.0f, 200.0f);
     return;
   }
-  const float on = f.age - kTune.dash_delay, second = on - kDashBeats[1].at, last = on - LastBeat(kDashBeats);
+  const std::span<const Beat> beats = level9::Dash(f.nine);
+  const float on = f.age - kTune.dash_delay, second = on - beats[1].at, last = on - beats.back().at;
   const float tip = start + (stop - start) * std::clamp((on + 0.017f) / 0.05f, 0.0f, 1.0f);
   if (last < 0.0f) {
     const float hot = second >= 0.0f ? std::max(0.0f, 1.0f - second / 0.09f) : std::max(0.0f, 1.0f - on / 0.07f);
@@ -543,6 +548,10 @@ inline void DrawDash(ImDrawList* dl, const View& v, const FxItem& f, const Sword
     if (second >= 0.0f) {  // a glint runs along it
       const float g = std::min(1.0f, second / 0.09f);
       Shine(dl, ImVec2(v.X(start + (stop - start) * g), v.Y(f.y0)), 0.8f * (1.0f - 0.5f * g), k, 0.0f, l, 1.0f - 0.4f * g);
+    }
+    if (const float third = on - beats[2].at; f.nine && third >= 0.0f) {  // level 9: a second, thinner thread across it
+      const float to = start + (stop - start) * std::clamp((third + 0.017f) / 0.034f, 0.0f, 1.0f), slope = 0.45f * hh / (stop - start);
+      Thread(dl, ImVec2(v.X(start), v.Y(f.y0 - 0.22f * hh)), ImVec2(v.X(to), v.Y(f.y0 - 0.22f * hh + slope * (to - start))), 0.9f * k, l, 1.0f);
     }
     return;
   }
@@ -734,7 +743,7 @@ inline void DrawGhost(ImDrawList* dl, const View& v, const GhostArt& art, const 
   dl->Flags = flags;
 }
 
-inline void DrawLasting(ImDrawList* dl, const View& v, float x, float y, bool blades, float blade_age, bool awake,
+inline void DrawLasting(ImDrawList* dl, const View& v, float x, float y, int blades, float blade_age, bool awake,
                         float now_s, int sword) {
   const float k = v.Scale();
   const SwordLook& l = LookOf(sword);
@@ -742,14 +751,13 @@ inline void DrawLasting(ImDrawList* dl, const View& v, float x, float y, bool bl
     dl->AddEllipse(ImVec2(v.X(x), v.Y(y + 26)), ImVec2((26 + 2 * std::sin(now_s * 5)) * k, 5 * k), Col(l.mid, 0.45f), 0.0f,
                    32, 1.5f * k);
   }
-  if (!blades) return;
-  for (int i = 0; i < kBlades; ++i) {
+  for (int i = 0; i < blades; ++i) {
     float bx, by;
-    BladePos(x, y, blade_age, i, &bx, &by);
+    BladePos(x, y, blade_age, i, &bx, &by, blades);
     float ox = bx, oy = by;
     for (int j = 1; j <= 8; ++j) {  // the ribbon each blade leaves on its circle
       float tx, ty;
-      BladePos(x, y, std::max(0.0f, blade_age - 0.022f * static_cast<float>(j)), i, &tx, &ty);
+      BladePos(x, y, std::max(0.0f, blade_age - 0.022f * static_cast<float>(j)), i, &tx, &ty, blades);
       const float a = 1.0f - static_cast<float>(j) / 9.0f;
       dl->AddLine(ImVec2(v.X(ox), v.Y(oy)), ImVec2(v.X(tx), v.Y(ty)), Col(l.edge, 0.5f * a), 6 * k * a);
       dl->AddLine(ImVec2(v.X(ox), v.Y(oy)), ImVec2(v.X(tx), v.Y(ty)), Col(l.mid, 0.6f * a), 2 * k * a);

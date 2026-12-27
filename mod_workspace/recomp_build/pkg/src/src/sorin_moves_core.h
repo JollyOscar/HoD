@@ -651,8 +651,8 @@ inline float TargetScore(float dx, float dy, int dir, bool blades = false) {
   return (ahead < 0.0f ? range - ahead : ahead) + std::fabs(dy) * 1.5f;  // whoever is ahead of him comes first
 }
 
-inline void BladePos(float cx, float cy, float age, int i, float* x, float* y) {
-  const float a = age * kTune.blade_spin + 6.2831853f * static_cast<float>(i) / kBlades;
+inline void BladePos(float cx, float cy, float age, int i, float* x, float* y, int count = kBlades) {
+  const float a = age * kTune.blade_spin + 6.2831853f * static_cast<float>(i) / static_cast<float>(count);
   *x = cx + std::cos(a) * kTune.blade_radius;
   *y = cy + std::sin(a) * kTune.blade_radius * 0.6f;
 }

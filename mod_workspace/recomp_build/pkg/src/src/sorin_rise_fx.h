@@ -3,6 +3,7 @@
 #pragma once
 
 #include "sorin_moves_fx.h"
+#include "sorin_level9_core.h"
 #include "sorin_rise_core.h"
 
 namespace harmony::sorin {
@@ -49,10 +50,11 @@ inline void DrawRise(ImDrawList* dl, const View& v, const FxItem& f, const Sword
     DrawPiece(dl, v, Piece::kRise, p, l);
   }
   const float ahead = f.dir > 0 ? -1.1f : -2.04f;
-  for (size_t i = 0; i < std::size(rise::kCuts); ++i) {
-    const float at = static_cast<float>(rise::kCuts[i].from + 1) * rise::kTick;
+  const std::span<const rise::Cut> cuts = level9::Rise(f.nine);
+  for (size_t i = 0; i < cuts.size(); ++i) {
+    const float at = static_cast<float>(cuts[i].from + 1) * rise::kTick;
     const float y = feet - rise::kTop * std::min(0.92f, rise::DrawnTo(at));
-    Burst(dl, v, f.x0 + d * 0.75f * t.front, y, l, f.seed + 1700u * static_cast<uint32_t>(i), i == 1 ? 4 : 9, age - at, ahead, 1.5f, 380.0f);
+    Burst(dl, v, f.x0 + d * 0.75f * t.front, y, l, f.seed + 1700u * static_cast<uint32_t>(i), i > 0 && i + 1 < cuts.size() ? 4 : 9, age - at, ahead, 1.5f, 380.0f);
   }
 }
 
