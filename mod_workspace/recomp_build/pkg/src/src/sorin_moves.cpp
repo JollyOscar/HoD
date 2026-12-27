@@ -15,6 +15,7 @@
 #include <mutex>
 #include <span>
 #include <string>
+#include <thread>
 #include <unordered_map>
 #include <utility>
 #include <vector>
@@ -64,12 +65,14 @@ using namespace harmony::sorin;
 using Clock = std::chrono::steady_clock;
 
 constexpr uint32_t kSorinId = 12u;
+// Nothing hurts him from the catch to the end of his answer, and a little longer.
+static_assert(counter::kTune.after >= static_cast<float>(FindAnim(kCounterCut)->ticks) / 60.0f + 0.1f);
 
 // Player object
 constexpr uint32_t kHandleOff = 4u, kOpdOff = 44u, kSkeletonOpdOff = 52u, kFeetOff = 2260u,
                    kCentreOff = 2284u, kActiveOff = 2321u, kIdOff = 2328u, kDllOff = 2340u,
                    kLocalOff = 2352u, kPadOff = 2356u, kScriptedOff = 2364u, kScriptedHeldOff = 2368u, kScriptedPressedOff = 2372u, kLoadoutOff = 2504u,
-                   kFrozenOff = 2932u, kPosOff = 2260u, kShoveOff = 2520u,
+                   kFrozenOff = 2932u, kReadsPadOff = 2380u, kPosOff = 2260u, kShoveOff = 2520u,
                    kInputListOff = 2416u, kInputCountOff = 2420u,  // recent inputs (sub_82449A40)
                    kRowOff = 88u;
 // Character object
@@ -88,6 +91,7 @@ constexpr uint32_t kHurtFirst = 26u, kHurtLast = 31u;
 constexpr uint32_t kEnemyPosOff = 88u, kEnemyHpOff = 152u;
 
 // Engine globals
+constexpr uint32_t kObjectsPtr = 0x8291D9F0u, kObjectTable = 172u;  // handle -> object: 16 bytes each, by its low half
 constexpr uint32_t kMapPtr = 0x8291D918u, kCameraPtr = 0x8291D9B8u;
 constexpr uint32_t kViewHeight = 0x8291CFACu, kViewWidth = 0x8291CFB8u;
 constexpr uint32_t kCamZoom = 664u, kCamX = 736u, kCamY = 740u;
@@ -194,6 +198,9 @@ struct Local {
   float swing_length = 0;
   Focus focus;
   harmony::sorin::counter::Counter counter;  // Down + B (sorin_counter.h)
+  float since_catch = 99.0f;  // seconds since it caught one (test log)
+  uint32_t attacker = 0;      // handle of who hit him in the stance
+  bool rose = false;          // he did his rising cut since he last stood: the next one after he has landed
   rise::Rise rise;            // Up + B (sorin_rise_core.h)
   float rise_feet = 0;        // his feet when he left the ground
   float rise_x = 0, rise_slide = 0;  // where he began, how far he slides in
@@ -204,7 +211,8 @@ struct Local {
   std::vector<Hit> hits;
   bool attack_pressed = false, attack_held = false, sub_pressed = false, sub_held = false, skill_pressed = false;
   bool rb_pressed = false;
-  bool up = false, down = false, side = false;
+  bool up = false, down = false;
+  int side = 0;   // -1 left, 1 right
   int chain = 0;  // which cut of the combination comes next
   float chain_left = 0;
   bool turn_far = false, turn_dash = false, turn_sheathe = false;  // alternate poses
@@ -320,6 +328,7 @@ std::atomic<int> g_test_focus{-1}, g_test_bright{-1};
 int64_t SteadyMs() { return std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now().time_since_epoch()).count(); }
 std::atomic<int64_t> g_ult_hit_ms{0};  // when a hit of his ultimate was last put into the game
 std::atomic<float> g_ult_age{-1.0f};  // his own ultimate, for the camera; below 0 = none
+std::atomic<float> g_test_window{0.0f}, g_test_freeze{0.0f};
 std::atomic<int> g_test_look{-1};  // test bed: the colours of this sword, whatever he holds
 std::atomic<bool> g_local_sorin{false};
 std::atomic<uint32_t> g_seq{0}, g_fx_seed{0};
@@ -329,7 +338,8 @@ uint32_t g_inputs = 0;   // the same for MotionWith()
 struct InputRead {
   uint32_t attack = kDefaultAttack, sub = kDefaultSub, rb = kDefaultRb, skill = kDefaultSkill;
   bool attack_pressed = false, attack_held = false, sub_pressed = false, sub_held = false, skill_pressed = false, rb_pressed = false;
-  bool up = false, down = false, side = false, swing = false, hide_attack = false;
+  bool up = false, down = false, swing = false, hide_attack = false;
+  int side = 0;
 };
 thread_local InputRead* t_read = nullptr;
 
@@ -726,6 +736,35 @@ bool FindTarget(float cx, float cy, int dir, bool blades, float* tx, float* ty) 
   return best >= 0.0f;
 }
 
+// Which way he answers a hit he caught: to the enemy it came from; if that was a shot, to the nearest enemy in reach.
+int CounterAim(float cx, float cy, int dir) {
+  uint32_t obj = 0;
+  if (const uint32_t all = U32(kObjectsPtr), table = Ok(all) ? U32(all + kObjectTable) : 0u; Ok(table)) {
+    const uint32_t at = table + (L.attacker & 0xFFFFu) * 16u;
+    if (L.attacker && U32(at) == L.attacker) obj = U32(at + 4u);
+  }
+  const auto now = Clock::now();
+  float dx = 0.0f, best = 220.0f;
+  bool direct = false;
+  {
+    std::lock_guard lock(S().mutex);
+    for (const auto& [o, e] : S().enemies) {
+      if (e.hp <= 0.0f || now - e.at > std::chrono::milliseconds(150)) continue;
+      const float d = std::hypot(e.x - cx, e.y - cy);
+      if (o != obj && d >= best) continue;
+      best = d;
+      dx = e.x - cx;
+      if (o == obj) {
+        direct = true;
+        break;
+      }
+    }
+  }
+  const int aim = CounterSide(dx, dir);
+  if (harmony::testbot::Active()) REXLOG_INFO("[test] sorin counter aims {} from {}, attacker {} at {:.0f}", aim, dir, direct ? "known" : "nearest", dx);
+  return aim;
+}
+
 // The level of a skill makes its hits stronger.
 float SkillPower(sorin_skills::Skill s) { return s == sorin_skills::kNone ? 1.0f : sorin_skills::Power(sorin_skills::Level(s)); }
 
@@ -1010,6 +1049,8 @@ static void TraceMotions(uint32_t dll) {
   }
 }
 
+constexpr float kStaggerComes = 0.04f;  // seconds after a hit in which his state may not show it yet
+
 // Test bed only: what the engine does with him while he charges or dashes.
 static void TraceStep(uint32_t player, uint32_t dll, float dt, uint32_t state, bool hit_stop, bool scripted) {
   if (!harmony::testbot::Active()) return;
@@ -1106,6 +1147,7 @@ static void TraceDive(uint8_t* base, uint32_t player, uint32_t dll, float dt) {
 
 static void StartRise(PPCContext& ctx, uint8_t* base, const Weapon& w, int dir) {
   L.rise.Start(dir);
+  L.rose = true;
   const bool nine = Nine(sorin_skills::kRising);
   for (const rise::Cut& c : level9::Rise(nine)) {
     Hit h;
@@ -1141,7 +1183,9 @@ static void StartRise(PPCContext& ctx, uint8_t* base, const Weapon& w, int dir) 
 }
 
 // One step of it: he stands, leaves the ground by the game's own jump, and flies at the cut's speed until it is over.
-static void StepRise(PPCContext& ctx, uint8_t* base, uint32_t player, uint32_t dll, bool still, bool broken, float dt) {
+// Begun in the air he hangs there while he slides in, and then flies in the air state he is in: a jump of the game's would
+// give him his double jump back.
+static void StepRise(PPCContext& ctx, uint8_t* base, uint32_t player, uint32_t dll, bool grounded, bool still, bool broken, float dt) {
   using Do = rise::Rise::Do;
   const bool was = L.rise.on;
   const float from = L.rise.t;
@@ -1161,10 +1205,15 @@ static void StepRise(PPCContext& ctx, uint8_t* base, uint32_t player, uint32_t d
   if ((now == Do::kStand || now == Do::kLaunch) && !still) {
     if (const float go = rise::SlideAt(L.rise.t) - rise::SlideAt(from); go > 0.0f) Shove(ctx, base, player, go * L.rise_slide / rise::kTune.slide * static_cast<float>(L.rise.dir));
   }
+  if (now == Do::kStand && !grounded) PutF32(phys + kPhysVy, 0.0f);
   if (now == Do::kLaunch) {
     L.rise_feet = F32(player + kFeetOff + 4u);
-    PutU32(dll + kNextStateOff, kStateJump);
-    PutU32(dll + kNextPoseOff, 0u);
+    if (grounded) {
+      PutU32(dll + kNextStateOff, kStateJump);
+      PutU32(dll + kNextPoseOff, 0u);
+    } else {
+      PutF32(phys + kPhysVy, -rise::kTune.speed);
+    }
   } else if (now == Do::kFly || now == Do::kLetGo) {
     PutF32(phys + kPhysVy, now == Do::kFly ? -rise::kTune.speed : -rise::kTune.carry);
   }
@@ -1186,7 +1235,7 @@ static void StartUltimate(PPCContext& ctx, uint8_t* base, uint32_t player, const
 
 // One step of it. `broken`: a partner's dual crush, a cutscene or a hit he could not stop took over, so nothing more
 // of it happens. Before the burst its diamonds come back and the form goes on (ultimate::BreakOff).
-static void StepUltimate(PPCContext& ctx, uint8_t* base, uint32_t player, uint32_t dll, int dir, bool broken, float dt) {
+static void StepUltimate(PPCContext& ctx, uint8_t* base, uint32_t player, uint32_t dll, int dir, bool grounded, bool broken, float dt) {
   if (broken) {
     const float at = L.ult.t;
     const bool back = ultimate::BreakOff(L.ult, L.focus);
@@ -1200,7 +1249,11 @@ static void StepUltimate(PPCContext& ctx, uint8_t* base, uint32_t player, uint32
     std::erase_if(S().fx, [](const FxItem& f) { return f.kind == Fx::kUltimate && !f.other; });
     return;
   }
-  if (const uint32_t phys = U32(dll + kPhysicsOff); Ok(phys)) PutF32(phys + kPhysVx, 0.0f);  // he stops where he is
+  if (const uint32_t phys = U32(dll + kPhysicsOff); Ok(phys)) {  // he stops where he is, in the air too
+    PutF32(phys + kPhysVx, 0.0f);
+    if (!grounded) PutF32(phys + kPhysVy, 0.0f);
+  }
+  if (harmony::testbot::Active()) REXLOG_INFO("[test] sorin ultimate at {:.2f} s feet {:.1f} {}", L.ult.t, F32(player + kFeetOff + 4u), grounded ? "ground" : "air");
   const auto now = L.ult.Advance(dt);
   if (now.pose && now.pose != ultimate::kWait) {
     PlayPose(player, now.pose);
@@ -1262,6 +1315,10 @@ void AfterPlayerStep(PPCContext& ctx, uint8_t* base, uint32_t player, uint32_t d
   if (L.player != player) ResetLocal(player);
   const bool in_stage = harmony::stage_flow::IsInStage();
   g_local_sorin.store(in_stage, std::memory_order_relaxed);
+  if (const float still = g_test_freeze.exchange(0.0f); still > 0.0f) {
+    REXLOG_INFO("[test] the game stands still for {:.1f} s", still);
+    std::this_thread::sleep_for(std::chrono::duration<float>(std::min(still, 10.0f)));
+  }
   if (!std::isfinite(dt) || dt <= 0.0f || dt > 0.25f) return;
   if (const int f = g_test_focus.exchange(-1); f >= 0 && !L.focus.awake) L.focus.pips = std::min(f, kTune.focus_max);
   if (const int b = g_test_bright.exchange(-1); b >= 0 && L.focus.awake) L.focus.bright = std::min(b, kTune.focus_max);
@@ -1298,10 +1355,14 @@ void AfterPlayerStep(PPCContext& ctx, uint8_t* base, uint32_t player, uint32_t d
   const bool scripted = U8(player + kScriptedOff) != 0u;
   const bool hit_stop = U32(player + kFrozenOff) != 0u;  // the pause when a swing lands
   const bool dives = state == kStateDive || U32(dll + kNextStateOff) == kStateDive;  // the game allows no attack in it
-  StepRise(ctx, base, player, dll, hit_stop, hurt || scripted || dives, dt);
+  if (grounded && !L.rise.on) L.rose = false;
+  StepRise(ctx, base, player, dll, grounded, hit_stop, hurt || scripted || dives, dt);
   const bool can_act = !hurt && !scripted && !dives && L.dash_left <= 0.0f && !L.ult.on && !L.rise.on;
   const bool may_charge = !hurt && !scripted && !L.ult.on;  // in every move of his
   L.since_hit = std::min(L.since_hit + dt, 99.0f);
+  L.since_catch = std::min(L.since_catch + dt, 99.0f);
+  // The stagger of a hit shows one step after it: a skill started in between would be thrown away, so it waits.
+  const bool may_start = can_act && L.since_hit > kStaggerComes;
   // A flinch that took no HP (a hit the game turned away) leaves the draw charging; a real hit has
   // already stopped it in AfterTakeDamage.
   if (HurtStopsDraw(hurt, L.since_hit) || scripted) {
@@ -1313,11 +1374,12 @@ void AfterPlayerStep(PPCContext& ctx, uint8_t* base, uint32_t player, uint32_t d
     L.dive = {};
     L.kept = {};
   }
-  if (L.counter.Guarding() && (!crouching || !can_act)) L.counter.Cancel();  // left the stance: as if it caught nothing
+  // Another move or a hurt state ends the stance, as if it caught nothing. Letting go of Down, landing or falling does not.
+  if (L.counter.Guarding() && !can_act) L.counter.Cancel();
   if (L.counter.Step(dt) == harmony::sorin::counter::Event::kWhiff && harmony::testbot::Active()) {
     REXLOG_INFO("[test] sorin counter whiff");
   }
-  if (L.ult.on) StepUltimate(ctx, base, player, dll, dir, hurt || scripted, dt);
+  if (L.ult.on) StepUltimate(ctx, base, player, dll, dir, grounded, hurt || scripted, dt);
   L.leave.Step(dt);
   L.walks = grounded && !crouching && can_act && !IsSwing(game_anim) && state != kStateSlide;
   L.swing_age = grounded && !crouching && can_act && state == kStateSwing && IsSwing(game_anim) && shown ? shown->swing_age : -1.0f;
@@ -1379,6 +1441,12 @@ void AfterPlayerStep(PPCContext& ctx, uint8_t* base, uint32_t player, uint32_t d
     if (grounded && !crouching && rests && !(shown && KeepsMove(shown->pose.id))) PlayPose(player, 106);  // the hilt flashes
   } else if (d != DrawResult::kNone && can_act) {
     const bool perfect = d == DrawResult::kPerfect;
+    int aim = dir;  // his answer goes to what hit him, also behind him
+    if (countered) {
+      aim = CounterAim(cx, cy, dir);
+      if (aim != dir) PutU32(dll + kFacingLeftOff, aim < 0 ? 1u : 0u);
+      L.dir = aim;
+    }
     const float reach = (perfect ? kTune.draw_perfect_reach : kTune.draw_reach) * w.traits.reach;
     int anim = !grounded ? (perfect ? kPerfectAir : 112) : crouching ? (perfect ? kPerfectCrouch : 114) : kPerfectStand;
     if (anim == kPerfectStand && !perfect) {
@@ -1386,7 +1454,7 @@ void AfterPlayerStep(PPCContext& ctx, uint8_t* base, uint32_t player, uint32_t d
       L.chain = (L.chain + 1) % static_cast<int>(std::size(kCutChain));
       L.chain_left = kChainTime;
     }
-    const bool two = countered && grounded;  // his counter: two slashes, no flying edge
+    const bool two = countered;  // his counter: two slashes, no flying edge
     const bool nine = two && Nine(sorin_skills::kCounter);
     if (two) anim = kCounterCut;
     Hit h;  // the slash his sprite draws, then its edge flying on; one attack, so one hit per enemy
@@ -1395,7 +1463,7 @@ void AfterPlayerStep(PPCContext& ctx, uint8_t* base, uint32_t player, uint32_t d
       h.anim = anim;
       h.left = 1.0f;
     } else {
-      h.box = AheadRect(cx, cy, dir, 74.0f, 44.0f);
+      h.box = AheadRect(cx, cy, aim, 74.0f, 44.0f);
       h.left = 0.10f;
     }
     h.strong = perfect;
@@ -1409,13 +1477,13 @@ void AfterPlayerStep(PPCContext& ctx, uint8_t* base, uint32_t player, uint32_t d
     h.shape = HitShape::kWave;
     h.x = cx;
     h.y = WaveMid(cy, perfect);
-    h.dir = dir;
+    h.dir = aim;
     h.reach = reach;
     h.left = kTune.wave_delay + kTune.wave_time;
     if (!two) L.hits.push_back(h);
     if (perfect) {
       Hit e;
-      e.box = two ? harmony::sorin::CounterRect(cx, h.y, dir, reach) : EchoRect(cx, h.y, dir, reach);
+      e.box = two ? harmony::sorin::CounterRect(cx, h.y, aim, reach) : EchoRect(cx, h.y, aim, reach);
       e.cut = 1;  // AddBeats counts on from the draw itself
       e.skill = h.skill;
       AddBeats(e, 0.0f, w.atk, perfect_power, w.traits,
@@ -1432,7 +1500,7 @@ void AfterPlayerStep(PPCContext& ctx, uint8_t* base, uint32_t player, uint32_t d
         AddMp(ctx, base, player, back);
       }
     }
-    Show(ctx, base, perfect ? Fx::kPerfect : Fx::kDraw, cx, cy, cx + dir * reach, cy, dir, anim, 0, 0.0f, nine);
+    Show(ctx, base, perfect ? Fx::kPerfect : Fx::kDraw, cx, cy, cx + aim * reach, cy, aim, anim, 0, 0.0f, nine);
     if (anim == kPerfectStand && HasOwnAnims(player)) {  // every second perfect draw ends in a spinning sheathe
       if (L.turn_sheathe) PoseOf(player, true)->follow = 132;
       L.turn_sheathe = !L.turn_sheathe;
@@ -1459,9 +1527,13 @@ void AfterPlayerStep(PPCContext& ctx, uint8_t* base, uint32_t player, uint32_t d
       default: break;
     }
   }
-  if (L.skill_pressed) L.skill.Press(L.up, L.side, !grounded);
-  L.skill.See(L.up, L.side);
-  if (L.sub.Waits() && (L.sub.keeps ? lets : can_act)) {
+  if (L.skill_pressed && harmony::testbot::Active()) {
+    REXLOG_INFO("[test] sorin B pressed: up {} side {} down {} {} pause {} state {} anim {} can_act {} age {:.2f}", L.up, L.side, L.down,
+                grounded ? "ground" : "air", hit_stop, state, game_anim, can_act, L.skill.Waits() ? L.skill.age : -1.0f);
+  }
+  if (L.skill_pressed) L.skill.Press(L.up, L.side, L.down, !grounded);
+  L.skill.See(L.up, L.side, L.down);
+  if (L.sub.Waits() && (L.sub.keeps ? lets && may_start : may_start)) {
     if (L.sub.up) {
       L.sub.Use();
       if (L.blades) {
@@ -1505,52 +1577,84 @@ void AfterPlayerStep(PPCContext& ctx, uint8_t* base, uint32_t player, uint32_t d
   }
 
   // B: dash cut, awakened form, ultimate or counter (SkillPress)
-  if (L.skill.Waits() && can_act) {
+  if (L.skill.Waits() && may_start) {
     using What = SkillPress::What;
-    const What what = L.skill.Which();
-    if (harmony::sorin_counter::On() && crouching && what != What::kUp) {  // Down + B
-      L.skill.Use();
-      const float mp = harmony::sorin::counter::kTune.stance_mp;
-      if (L.counter.Ready() && (mp <= 0.0f || spend(mp))) {
-        L.counter.Start(harmony::sorin_counter::Window());
-        if (!harmony::sorin_sound::Play(harmony::weapon_sound::kSorinReady, player, cx, cy)) PlayAt(ctx, base, kSeReady, cx, cy);
-        if (harmony::testbot::Active()) REXLOG_INFO("[test] sorin counter stance {:.2f} s", L.counter.guard);
-      } else if (!L.counter.Ready()) {
-        PlayAt(ctx, base, kSeNo, cx, cy);
-      }
-    } else if (harmony::sorin_counter::On() && L.down && grounded) {
-      // Down and B together: he crouches a few frames after Down, so the press waits for that (kTune.input_buffer)
-      // instead of becoming something else.
-    } else if (what == What::kWait) {
-    } else if (what == What::kUp && grounded) {
-      if (state != kStateSlide && L.rise.Ready() && L.skill.Use() && spend(rise::kTune.mp)) StartRise(ctx, base, w, dir);
-    } else if (what == What::kPlain && grounded && !crouching) {
-      const bool twice = L.skill.twice;
-      L.skill.Use();
-      if (L.focus.awake && L.focus.bright >= ultimate::kTune.cost) {
-        StartUltimate(ctx, base, player, w, dir);
-      } else if (L.focus.awake) {
-        if (L.leave.Press() || twice) {
-          L.leave = {};
-          L.focus.End();
-          PlayPose(player, 123);
-        } else {
-          PlayAt(ctx, base, kSeNo, cx, cy);  // not enough bright diamonds yet
-        }
-      } else if (L.focus.Awaken()) {
-        if (Nine(sorin_skills::kAwaken)) L.focus.bright = level9::kAwakenBright;
-        Show(ctx, base, Fx::kAwaken, cx, cy, cx, cy, dir, 121);
-        Count(&Shared::n_awake);
-      } else {
-        PlayAt(ctx, base, kSeNo, cx, cy);
-      }
-    } else if (L.dash_wait <= 0.0f && L.skill.Use() && spend(kTune.dash_mp)) {
-      L.dash_left = kTune.dash_time;
-      L.dash_dir = dir;
-      L.dash_from = cx;
-      L.dash_wait = kTune.dash_cooldown;
-      PlayPose(player, 116);
+    What what = L.skill.Which();
+    const bool form = L.focus.CanAwaken() || (L.focus.awake && L.focus.bright >= ultimate::kTune.cost);
+    if (harmony::sorin_counter::On()) {
+      if (crouching && (what == What::kWait || what == What::kPlain)) what = What::kDown;
+    } else if (what == What::kDown) {
+      what = What::kDash;
     }
+    if (L.skill.air && what == What::kPlain && !form) what = What::kDash;
+    const auto refuse = [&] {
+      L.skill.Use();
+      PlayAt(ctx, base, kSeNo, cx, cy);
+    };
+    const auto used = [&](const char* name) {
+      if (harmony::testbot::Active()) {
+        REXLOG_INFO("[test] sorin B is {} after {:.3f} s, pressed {} now {} state {} anim {}", name, L.skill.age, L.skill.air ? "air" : "ground",
+                    grounded ? "ground" : "air", state, game_anim);
+      }
+      return L.skill.Use();
+    };
+    switch (what) {
+      case What::kWait: break;
+      case What::kDown: {
+        const float mp = harmony::sorin::counter::kTune.stance_mp;
+        if (!L.counter.Ready()) {
+          if (L.skill.left <= dt) refuse();
+        } else if (used("counter") && (mp <= 0.0f || spend(mp))) {
+          const float test = g_test_window.load(std::memory_order_relaxed);
+          L.counter.Start(test > 0.0f ? test : harmony::sorin_counter::Window());
+          PlayPose(player, grounded ? 113 : 111);
+          if (!harmony::sorin_sound::Play(harmony::weapon_sound::kSorinReady, player, cx, cy)) PlayAt(ctx, base, kSeReady, cx, cy);
+          if (harmony::testbot::Active()) REXLOG_INFO("[test] sorin counter stance {:.2f} s", L.counter.guard);
+        }
+        break;
+      }
+      case What::kUp:
+        if (L.rose && !grounded) refuse();  // one each time he leaves the ground, so he can't climb with it
+        else if (state != kStateSlide && L.rise.Ready() && used("rise") && spend(rise::kTune.mp)) StartRise(ctx, base, w, dir);
+        break;
+      case What::kPlain: {
+        const bool twice = L.skill.twice;
+        used("plain");
+        if (L.focus.awake && L.focus.bright >= ultimate::kTune.cost) {
+          StartUltimate(ctx, base, player, w, dir);
+        } else if (L.focus.awake) {
+          if (L.leave.Press() || twice) {
+            L.leave = {};
+            L.focus.End();
+            PlayPose(player, 123);
+          } else {
+            PlayAt(ctx, base, kSeNo, cx, cy);  // not enough bright diamonds yet
+          }
+        } else if (L.focus.Awaken()) {
+          if (Nine(sorin_skills::kAwaken)) L.focus.bright = level9::kAwakenBright;
+          Show(ctx, base, Fx::kAwaken, cx, cy, cx, cy, dir, 121);
+          Count(&Shared::n_awake);
+        } else {
+          PlayAt(ctx, base, kSeNo, cx, cy);
+        }
+        break;
+      }
+      case What::kDash:
+        if (L.dash_wait <= 0.0f && used("dash") && spend(kTune.dash_mp)) {
+          L.dash_left = kTune.dash_time;
+          L.dash_dir = L.skill.side ? L.skill.side : dir;  // to the side held with the button, even if he has not turned yet
+          PutU32(dll + kFacingLeftOff, L.dash_dir < 0 ? 1u : 0u);
+          L.dash_from = cx;
+          L.dash_wait = kTune.dash_cooldown;
+          PlayPose(player, 116);
+        }
+        break;
+    }
+  }
+  if (const uint32_t phys = U32(dll + kPhysicsOff); Ok(phys) && can_act) {
+    // He stands still in the stance; answering in the air he falls slowly, so the slashes stay with him.
+    if (L.counter.Guarding() && grounded && state != kStateSlide) PutF32(phys + kPhysVx, 0.0f);
+    if (counters && !L.counter.Guarding() && !grounded) PutF32(phys + kPhysVy, std::min(F32(phys + kPhysVy), kCounterFall));
   }
   if (!L.sub.keeps || lets || !may_charge) L.sub.Step(dt);
   L.skill.Step(dt);
@@ -1594,7 +1698,7 @@ void AfterPlayerStep(PPCContext& ctx, uint8_t* base, uint32_t player, uint32_t d
     const bool stance = ((L.draw.charging && L.draw.held > 0.2f) || (L.far.charging && L.far.held > 0.2f)) && !IsSwing(game_anim) && !dives && state != kStateSlide;
     int want = 0;
     if (L.ult.on) want = L.ult.t < ultimate::kTune.burst ? ultimate::kWait : 0;
-    else if (L.counter.Guarding() && crouching) want = 113;  // the counter's stance: his crouched sheathe stands in
+    else if (L.counter.Guarding()) want = grounded ? 113 : 111;  // the counter's stance: his crouched sheathe stands in
     else if (stance && crouching) want = 113;
     else if (stance && !grounded) want = 111;
     else if (stance && rests) want = L.draw.ready || L.far.ready ? 131 : 105;
@@ -1883,7 +1987,11 @@ bool OnlyBodyBox(uint32_t player) { return PoseAnim(player, 0xFFFFFFFFu) != 0xFF
 
 bool IsLocalSorin(uint32_t player) { return player && player == L.player && IsSorin(player) && IsLocal(player); }
 
-bool OnTakeDamage(uint32_t player, double damage) {
+bool StandsToCounter(uint32_t player) {  // not in its last steps: the game looks for hits after the stance has run out
+  return player && player == L.player && L.counter.guard > 2.0f * L.dt && IsSorin(player) && IsLocal(player);
+}
+
+bool OnTakeDamage(uint32_t player, double damage, uint32_t flags, uint32_t owner) {
   if (damage < 0.0 || !player || player != L.player) return false;
   if (!IsSorin(player) || !IsLocal(player)) return false;
   if (L.dash_left > 0.0f) {
@@ -1894,9 +2002,15 @@ bool OnTakeDamage(uint32_t player, double damage) {
     Count(&Shared::n_iframes);
     return true;
   }
-  if (harmony::sorin_counter::On() && L.counter.OnHit()) {  // caught from the sheath
+  // Caught from the sheath. Poison at work is no attack to answer, but it can't hurt him during the answer either.
+  if (harmony::sorin_counter::On() && (flags != 0u || L.counter.shield > 0.0f) && L.counter.OnHit()) {
+    if (L.counter.caught == 1) {
+      L.attacker = owner;
+      L.since_catch = 0.0f;
+    }
     if (harmony::testbot::Active()) {
-      REXLOG_INFO("[test] sorin counter caught damage {:.0f} n {} answer {}", damage, L.counter.caught, L.counter.strike);
+      REXLOG_INFO("[test] sorin counter caught damage {:.0f} n {} answer {} flags {:#x} shield {:.2f}", damage, L.counter.caught, L.counter.strike,
+                  flags, L.counter.shield);
     }
     return true;
   }
@@ -1913,6 +2027,9 @@ void AfterTakeDamage(uint32_t player, double damage, float hp_before, float hp_a
       REXLOG_INFO("[sorin] hit of {:.0f} took no HP ({:.0f}): draw and focus kept", damage, hp_after);
     }
     return;
+  }
+  if (harmony::testbot::Active()) {
+    REXLOG_INFO("[test] sorin hurt, HP {:.0f} -> {:.0f}, {:.2f} s after a catch, guard {:.2f}", hp_before, hp_after, L.since_catch, L.counter.guard);
   }
   if (L.draw.charging) REXLOG_INFO("[sorin] draw stopped: hit, HP {:.0f} -> {:.0f}", hp_before, hp_after);
   L.since_hit = 0.0f;
@@ -2154,6 +2271,8 @@ void TestActAs(bool on) { g_test_act_as.store(on && harmony::testbot::Active());
 void TestShowBoxes(bool on) { g_test_boxes.store(on && harmony::testbot::Active()); }
 void TestSetFocus(int pips) { g_test_focus.store(pips); }
 void TestSetBright(int n) { g_test_bright.store(n); }
+void TestCounterWindow(float seconds) { g_test_window.store(harmony::testbot::Active() ? seconds : 0.0f); }
+void TestFreeze(float seconds) { g_test_freeze.store(harmony::testbot::Active() ? seconds : 0.0f); }
 void TestSetLook(int look) { g_test_look.store(harmony::testbot::Active() ? look : -1); }
 float TestCharge() {
   std::lock_guard lock(S().mutex);
@@ -2224,14 +2343,16 @@ REX_HOOK_RAW(sub_824495E8) {
     *At(player + kScriptedOff) = 0u;
     PutU32(player + kScriptedHeldOff, held);
     PutU32(player + kScriptedPressedOff, pressed);
-    L.attack_pressed = L.sub_pressed = L.skill_pressed = L.rb_pressed = L.attack_held = L.sub_held = L.up = L.down = L.side = false;
+    L.attack_pressed = L.sub_pressed = L.skill_pressed = L.rb_pressed = L.attack_held = L.sub_held = L.up = L.down = false;
+    L.side = 0;
     L.run_hold = {};
     return;
   }
   if (BookOpen()) {  // the buttons are the book's: B there is "back", not his dash cut
     __imp__sub_824495E8(ctx, base);
     if (L.player == player) {
-      L.attack_pressed = L.sub_pressed = L.skill_pressed = L.attack_held = L.sub_held = L.up = L.down = L.side = false;
+      L.attack_pressed = L.sub_pressed = L.skill_pressed = L.attack_held = L.sub_held = L.up = L.down = false;
+      L.side = 0;
       L.draw.Cancel();
       L.far.Cancel();
       L.kept = {};
@@ -2269,20 +2390,34 @@ REX_HOOK_RAW(sub_824495E8) {
     read.rb = physical(kActRb, kDefaultRb);
     read.skill = physical(kActSkill, kDefaultSkill);
   }
+  // The game does not look at the pad in the pause of a hit (+2932): his buttons are read here all the same, so nothing
+  // pressed in it is lost and a charge goes on.
+  const bool frozen = U32(player + kFrozenOff) != 0u;
+  const bool reads = U8(player + kScriptedOff) == 0u && static_cast<int32_t>(U32(player + kReadsPadOff)) < 1;
   if (L.player == player) {
     bool pressed = false, held = false;
-    Guest(ctx, [&] {
-      ctx.r3.u64 = read.attack;
-      ctx.r4.u64 = pad;
-      __imp__sub_82445228(ctx, base);
-      pressed = (ctx.r3.u32 & 0xFFu) != 0u;
-      ctx.r3.u64 = read.attack;
-      ctx.r4.u64 = pad;
-      __imp__sub_824451B0(ctx, base);
-      held = (ctx.r3.u32 & 0xFFu) != 0u;
-    });
+    const auto button = [&](uint32_t which, bool* down, bool* on) {
+      Guest(ctx, [&] {
+        ctx.r3.u64 = which;
+        ctx.r4.u64 = pad;
+        __imp__sub_82445228(ctx, base);
+        *down = (ctx.r3.u32 & 0xFFu) != 0u;
+        ctx.r3.u64 = which;
+        ctx.r4.u64 = pad;
+        __imp__sub_824451B0(ctx, base);
+        *on = (ctx.r3.u32 & 0xFFu) != 0u;
+      });
+    };
+    button(read.attack, &pressed, &held);
+    if (reads && frozen) {
+      bool on = false;
+      read.attack_pressed = pressed, read.attack_held = held;
+      button(read.sub, &read.sub_pressed, &read.sub_held);
+      button(read.skill, &read.skill_pressed, &on);
+      button(read.rb, &read.rb_pressed, &on);
+    }
     const uint32_t dirs = Directions(ctx, base, pad);
-    read.side = (dirs & (kInLeft | kInRight)) != 0u;
+    read.side = (dirs & kInLeft) ? -1 : (dirs & kInRight) ? 1 : 0;
     const bool pushes = (dirs & (kInLeft | kInRight)) != 0u && !(dirs & kInDown);
     const float dt = std::isfinite(ctx.f1.f64) ? std::clamp(static_cast<float>(ctx.f1.f64), 0.0f, 0.25f) : 0.0f;
     const bool motion = pressed && MotionWith(ctx, base, player, dirs | kInAttack);
@@ -2303,7 +2438,7 @@ REX_HOOK_RAW(sub_824495E8) {
                   U32(player + kInputCountOff), motion, read.hide_attack, Ok(dll) ? U32(dll + kStateOff) : 0u);
     }
   }
-  read.swing = L.player == player && L.swing_frames > 0;
+  read.swing = L.player == player && L.swing_frames > 0 && !frozen;  // the game has to see it
   if (read.swing) --L.swing_frames;
   t_read = &read;
   __imp__sub_824495E8(ctx, base);

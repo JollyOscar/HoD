@@ -703,6 +703,8 @@ bool RunStep(size_t index, const Step& step) {
     if (a.contains("look")) harmony::sorin_moves::TestSetLook(static_cast<int>(ArgNum(a, "look", -1)));
     if (a.contains("focus")) harmony::sorin_moves::TestSetFocus(static_cast<int>(ArgNum(a, "focus", 0)));
     if (a.contains("bright")) harmony::sorin_moves::TestSetBright(static_cast<int>(ArgNum(a, "bright", 0)));
+    if (a.contains("counter_window")) harmony::sorin_moves::TestCounterWindow(static_cast<float>(ArgNum(a, "counter_window", 0)));
+    if (a.contains("freeze")) harmony::sorin_moves::TestFreeze(static_cast<float>(ArgNum(a, "freeze", 0)));
     if (a.contains("charge")) {  // wait until the held quickdraw reaches N seconds of game time
       const float want = static_cast<float>(ArgNum(a, "charge", 0.5));
       for (int i = 0; i < 1000 && harmony::sorin_moves::TestCharge() < want; ++i) {

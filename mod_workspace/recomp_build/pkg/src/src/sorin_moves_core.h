@@ -81,6 +81,7 @@ struct Tuning {
   float blade_default = 380.0f;    // no target: where they cross
 
   float input_buffer = 0.15f;   // a skill button pressed this much too early still counts
+  float skill_buffer = 0.35f;   // the same for B and the blades: longer than any of his moves he can't act in, so none is lost
   float dive_early = 0.08f;     // letting go this soon before a dive kick lands is as good as on the hit
 
   // Focus: perfect draws fill it, hits taken empty one pip; it powers the awakened form.
@@ -180,6 +181,11 @@ inline Rect CounterRect(float x, float mid, int dir, float reach) {
   (dir > 0 ? r.x0 : r.x1) = x + static_cast<float>(dir) * 2.0f;
   return r;
 }
+
+// Which way he answers: to what hit him (`dx` from him), so he turns if that is behind him. A big enemy he stands in has its
+// middle anywhere, so a little behind does not count.
+inline int CounterSide(float dx, int dir) { return dx * static_cast<float>(dir) < -30.0f ? -dir : dir; }
+inline constexpr float kCounterFall = 60.0f;  // he falls no faster than this while he answers in the air
 
 // A box of a sprite frame (pixels from his feet, x forward) in the room.
 inline Rect SpriteRect(float feet_x, float feet_y, int dir, int x, int y, int w, int h) {
@@ -532,7 +538,7 @@ struct Pressed {
   bool up = false;  // Up was held with it
   bool keeps = false;  // a charge let go, not a tap: it waits until the move he is in lets it out
   void Press(bool with_up) {
-    left = kTune.input_buffer;
+    left = with_up ? kTune.skill_buffer : kTune.input_buffer;
     up = with_up;
     keeps = false;
   }
@@ -544,34 +550,46 @@ struct Pressed {
   void Step(float dt) { left = std::max(0.0f, left - dt); }
 };
 
-// B: with a side direction, or pressed in the air, the dash cut; alone on the ground the awakened form, and in it
-// his ultimate or the way out. The two are told apart by the stick, which can come a moment after the button, so
-// B alone waits kPlainWait for it. Up + B is the rising cut (sorin_rise_core.h), in the air the dash cut like any B there.
-inline constexpr float kPlainWait = 0.10f;
+// B: with a side direction the dash cut, with Up the rising cut (sorin_rise_core.h), with Down the counter
+// (sorin_counter_core.h), alone the awakened form, and in it his ultimate or the way out. The same on the ground and in the
+// air; B alone in the air is the dash cut while neither the form nor the ultimate is ready (sorin_moves.cpp).
+// The direction held with the button counts, however long the press has to wait. The stick can also come a moment after the
+// button, so B alone waits kPlainWait for it, in the air only kAirWait.
+inline constexpr float kPlainWait = 0.10f, kAirWait = 0.05f;
 struct SkillPress : Pressed {
-  enum class What { kWait, kDash, kUp, kPlain };
-  bool side = false, air = false;
+  enum class What { kWait, kDash, kUp, kDown, kPlain };
+  int side = 0;  // -1 left, 1 right
+  bool down = false, air = false;
   bool twice = false;  // pressed again before the first press was over: a very fast double press
-  void Press(bool with_up, bool with_side, bool in_air) {
-    twice = Waits() && Alone() && !with_up && !with_side && !in_air;
+  float age = 0;
+  void Press(bool with_up, int with_side, bool with_down, bool in_air) {
+    twice = Waits() && Alone() && !with_up && !with_side && !with_down && !in_air;
     Pressed::Press(with_up);
+    left = kTune.skill_buffer;
+    age = 0;
     side = with_side;
+    down = with_down;
     air = in_air;
   }
-  void See(bool up_now, bool side_now) {  // each step: a direction that comes late still counts
+  void See(bool up_now, int side_now, bool down_now) {  // each step: a direction that comes late still counts
     if (!Waits() || !Alone()) return;
     side = side_now;
+    down = down_now;
     up = up_now && !side_now;
   }
-  bool Alone() const { return !up && !side && !air; }
+  void Step(float dt) {
+    Pressed::Step(dt);
+    age += dt;
+  }
+  bool Alone() const { return !up && !side && !down; }
   What Which() const {
+    if (down && !(air && side)) return What::kDown;  // down and to a side: he crouches; in the air the side counts
     if (side) return What::kDash;
     if (up) return What::kUp;
-    if (air) return What::kDash;
-    return twice || kTune.input_buffer - left >= kPlainWait - 0.0005f ? What::kPlain : What::kWait;
+    return twice || age >= (air ? kAirWait : kPlainWait) - 0.0005f ? What::kPlain : What::kWait;
   }
 };
-static_assert(kPlainWait + 0.034f < kTune.input_buffer);  // the wait must end while the press still counts, at 30 FPS too
+static_assert(kPlainWait + 0.034f < kTune.skill_buffer);  // the wait must end while the press still counts, at 30 FPS too
 
 // A hit on him (TakeDamage). The game can still turn it away inside that call: while he blinks after a
 // hit, or for a teammate's swing, which hurts nobody. Only a hit that took HP stops his draw and costs a

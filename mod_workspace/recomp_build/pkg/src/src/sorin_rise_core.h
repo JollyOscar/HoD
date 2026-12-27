@@ -1,10 +1,11 @@
-// Sorin's rising cut (Up + B on the ground): a short slide in, low, the sword trailing behind him, then one long cut upwards
+// Sorin's rising cut (Up + B): a short slide in, low, the sword trailing behind him, then one long cut upwards
 // that takes him off the ground, and with him the enemies it hits (sorin_lift_core.h). Rules and numbers only,
 // no engine: offline test tools/tests/sorin_rise_core_test.cpp. Moving him and hitting: sorin_moves.cpp (StartRise /
 // StepRise). Drawing: sorin_rise_fx.h. Pictures and damage boxes: animation 139, tools/sorin_art/takes.json.
 //
 // The leap is the game's own jump (its state 11), only its speed is held while he cuts. With the last hit the move is over:
-// the game's own picture and fall, and all he can do in a jump.
+// the game's own picture and fall, and all he can do in a jump. Begun in the air he hangs for the slide and keeps the air
+// state he is in. One each time he leaves the ground (Local::rose).
 #pragma once
 
 #include <algorithm>
@@ -20,7 +21,7 @@ struct Tuning {
   float carry = 60.0f;        // what is left of it when the cut is over
   float slide = 24.0f;        // how far he slides in before he leaves the ground
   float safe = 0.17f;         // no damage taken this long from the button on, as in the dash
-  float cooldown = 0.65f;     // from the button on; he has to land first anyway
+  float cooldown = 0.65f;     // from the button on; after one he has to land before the next anyway
   float back = -10.0f, front = 48.0f;  // the drawn slash from his middle, ahead = +; the boxes end at `front`
   float blade = 99.0f;        // how far over his feet the point of his sword is
 };

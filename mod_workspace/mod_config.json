@@ -2,6 +2,9 @@
   "mod_name": "Castlevania: Harmony of Despair - Custom Expansion Mod",
   "mod_version": "3.3.0",
   "changelog": [
+    "FIX (v3.3.1): Sorin can use every skill in the air now: Rising Cut (Up + B, once per jump), Counter Draw (Down + B), the awakened form and Final Draw (B alone with the diamonds for it), Orbiting Blades and Distant Cut. With no diamonds to spend, B alone in the air is still the dash cut.",
+    "FIX (v3.3.1): Sorin's B moves no longer get lost or come out as a dash when you press them in another move, just before landing or in the instant a hit lands on him. The game remembers the press and the direction you held for about a third of a second and uses it at the first moment it can.",
+    "FIX (v3.3.1): Sorin's Counter Draw is more reliable: he catches attacks as high as he stands, you can let go of Down, and he turns to an attacker behind him. Once it catches a hit, nothing can hurt him until the answer is over and a moment longer.",
     "FIX (v3.3.1): Sorin's rising cut: an enemy that is in the air when the game stands still for a few seconds comes down to its place again.",
     "NEW (v3.3.0): Sorin has an ultimate, Final Draw. In his awakened form, perfect draws earn bright diamonds. With five of them, press B without a direction on the ground: he draws again and again, everything goes quiet, and all the cuts open at once. Nothing can hurt him while it lasts, and it ends the awakened form. If something else, like a cutscene, cuts it off before the cuts open, he keeps his diamonds and the form.",
     "NEW (v3.3.0): Every character has three achievements of their own now, 45 points each, under their name in the Achievements list. Sorin was the only one before. 32 are new, and Soul Keeper moved to Soma. Chapters you cleared before count where the stage log has them.",
