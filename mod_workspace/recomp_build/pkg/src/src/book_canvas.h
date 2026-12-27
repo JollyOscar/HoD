@@ -33,6 +33,10 @@ class Art {
   std::function<ImTextureID(const game_art::Picture&, bool sharp)> make;
 
   const Texture& Get(const std::string& path, bool sharp = false);
+  // For lists: null while the picture has to wait for one of the next frames, so that many new ones at once don't hold up the game.
+  const Texture* Soon(const std::string& path, bool sharp = false);
+  double ms_per_frame = 0.0;  // how long Soon may read in one frame; 0 = no limit
+  void NextFrame() { spent_ms_ = 0.0; }
   const Texture& Sprite(const std::string& csr, const std::string& col, int row, int x, int y, int w, int h);
   struct Letters {
     game_art::Font font;
@@ -47,6 +51,7 @@ class Art {
   std::map<Face, Letters> fonts_;
   game_art::Bytes arc_;
   bool arc_read_ = false;
+  double spent_ms_ = 0.0;
 };
 
 struct Box {

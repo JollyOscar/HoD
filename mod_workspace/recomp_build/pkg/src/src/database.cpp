@@ -18,16 +18,19 @@
 #include <imgui.h>
 
 #include <rex/logging.h>
-#include <rex/ui/immediate_drawer.h>
 
 #include "asset_patch.h"
 #include "database_view.h"
 #include "menu_pages.h"
 #include "mod_extras.h"
 #include "mod_tiers.h"
+#include "osk.h"
 #include "party_scale_core.h"
 #include "pity_core.h"
 #include "sorin_counter.h"
+
+// After the mod's headers: it brings in windows.h, whose macros (near, far) break names in them.
+#include <rex/ui/immediate_drawer.h>
 
 namespace harmony::database {
 namespace {
@@ -159,6 +162,7 @@ void InitUi(rex::ui::ImmediateDrawer* drawer) {
   g_drawer = drawer;
   g_art.read = ReadPicture;
   g_art.make = MakeTexture;
+  g_art.ms_per_frame = 4.0;
 }
 
 void Shutdown() {
@@ -213,6 +217,7 @@ bool DrawBook() {
   live.set_wished = [](int type, int id, bool on) { extras::SetWished(type, id, on); };
   live.options = Options();
   live.counter = sorin_counter::On();
+  live.typing = HideOnScreenKeyboardHint;
   return g_viewer.Draw(*g_book, live, g_art);
 }
 

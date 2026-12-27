@@ -149,8 +149,27 @@ static void TestSprite() {
   CHECK(ReadSprite(csr, col, 0, 124, 0, 8, 8).w == 0);  // over the edge
 }
 
+static void TestCuts() {
+  Picture p{100, 80, std::vector<uint8_t>(100 * 80 * 4)};
+  const auto set = [&](int x, int y, uint8_t r, uint8_t a) { p.rgba[static_cast<size_t>(y * 100 + x) * 4] = r, p.rgba[static_cast<size_t>(y * 100 + x) * 4 + 3] = a; };
+  for (int y = 0; y < 80; ++y) {
+    for (int x = 20; x < 80; ++x) set(x, y, y < 74 ? 10 : 20, 255);
+  }
+  for (int x = 20; x < 80; ++x) {
+    for (const int y : {40, 41, 72, 73, 74, 75}) set(x, y, 0, 0);
+  }
+  MendCuts(p);
+  CHECK(Is(p, 50, 40, {0, 0, 0, 0}));     // a gap in the middle belongs to the picture
+  CHECK(Is(p, 50, 72, {10, 0, 0, 255}));  // a cut near the edge gets the colour on its nearer side
+  CHECK(Is(p, 50, 75, {20, 0, 0, 255}));
+  CHECK(Is(p, 10, 75, {0, 0, 0, 0}));  // nothing beside it: stays empty
+  Picture none;
+  MendCuts(none);
+}
+
 int main() {
   TestDds();
+  TestCuts();
   TestArc();
   TestFont();
   TestSprite();

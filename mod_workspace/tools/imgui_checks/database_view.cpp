@@ -142,7 +142,7 @@ int main(int argc, char** argv) {
   io.ConfigFlags |= ImGuiConfigFlags_NavEnableGamepad | ImGuiConfigFlags_NavEnableKeyboard;
   io.BackendFlags |= ImGuiBackendFlags_HasGamepad | ImGuiBackendFlags_RendererHasTextures | ImGuiBackendFlags_RendererHasVtxOffset;
   const float high = std::getenv("DB_VIEW_HIGH") ? static_cast<float>(std::atoi(std::getenv("DB_VIEW_HIGH"))) : 720.0f;
-  const ImVec2 size(std::floor(high * 16.0f / 9.0f), high);
+  const ImVec2 size(std::floor(high * (std::getenv("DB_VIEW_43") ? 4.0f / 3.0f : 16.0f / 9.0f)), high);
   io.DisplaySize = size;
   harmony::book::Art art;
   std::vector<fs::path> roots = {game};
@@ -204,7 +204,7 @@ int main(int argc, char** argv) {
   for (int i = 3; i < argc; ++i) {
     std::string key = argv[i];
     const std::string search = key.rfind("search:", 0) == 0 ? key.substr(7) : "";
-    if (!search.empty()) key = "topic:start";
+    if (!search.empty()) key = "topic:damage";
     const bool list = key.rfind("list:", 0) == 0;  // the closed entry, next to the list
     int turns = 0;
     if (const size_t at = key.find('@'); at != std::string::npos) turns = std::atoi(key.c_str() + at + 1), key.erase(at);

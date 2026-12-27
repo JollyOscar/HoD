@@ -22,6 +22,7 @@ struct Live {
   std::function<void(int type, int id, bool on)> set_wished;
   std::vector<std::pair<std::string, std::string>> options;
   bool counter = true;
+  std::function<void()> typing;  // called while the search box is written in
 };
 
 class Viewer {
@@ -41,6 +42,7 @@ class Viewer {
     std::string link;   // where it leads, if anywhere
     bool keep = false;  // stays with the next one
     int head = -1;      // in a table: the row with its headings
+    bool part = false;  // a part of the page begins here
     std::function<void(book::Canvas&, float x, float y, bool picked)> draw;
   };
   struct Input;
@@ -53,6 +55,7 @@ class Viewer {
   void BlockRows(const Book& book, const Block& b, book::Canvas& c);
   void TableRows(const Book& book, const Block& b, book::Canvas& c);
   void Flow();
+  float High(size_t from, size_t to, int head) const;
 
   void List(const Book& book, const Live& live, book::Canvas& c, const Input& in);
   void Column(book::Canvas& c, size_t column, const book::Box& at, const Input& in);
@@ -63,7 +66,7 @@ class Viewer {
   bool Portrait(const Book& book, const Entry& entry, book::Canvas& c, float left, float top, float size);
   void Go(const std::string& key);
 
-  int section_ = 0;     // -1 = all
+  int section_ = 0;     // 0 = the contents, -1 = all
   int character_ = 0;   // 0 = everybody
   char search_[64] = {};
   bool typing_ = false, type_now_ = false, was_busy_ = false;
@@ -71,7 +74,7 @@ class Viewer {
   std::vector<const Entry*> found_;
   int row_ = 0, first_ = 0;  // in the list
   bool open_ = false;        // the entry fills the book
-  std::string key_ = "topic:start", next_;
+  std::string key_ = "section:1", next_;
   struct Place {
     std::string key;
     int spread, picked;

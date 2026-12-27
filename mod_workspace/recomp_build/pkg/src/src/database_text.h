@@ -13,9 +13,20 @@
 
 namespace harmony::database {
 
-enum class Section { kStart, kRules, kCharacters, kGear, kSkills, kFood, kEnemies, kChapters, kModes, kCount };
+enum class Section { kContents, kRules, kCharacters, kGear, kSkills, kFood, kEnemies, kChapters, kModes, kCount };
 constexpr std::array<const char*, static_cast<size_t>(Section::kCount)> kSectionNames = {
-    "Start here", "How it works", "Characters", "Gear", "Skills", "Food & items", "Enemies", "Chapters", "Modes & options"};
+    "Contents", "How it works", "Characters", "Gear", "Skills", "Food & items", "Enemies", "Chapters", "Modes & options"};
+// What the contents say about each.
+constexpr std::array<const char*, static_cast<size_t>(Section::kCount)> kSectionTexts = {
+    "",
+    "Buttons and moves, and the rules behind the numbers: damage, defense, luck, drops, chests, food, skill levels, death, playing with friends.",
+    "Everybody you can play: what they start with, what they can use, what makes them stronger and how to play them.",
+    "Every weapon, piece of armor and accessory: its numbers, who can use it, its hidden effect, and where it drops on every difficulty.",
+    "Every subweapon, soul, spell, glyph, beast and martial art, and the dual crushes: what they do, what they cost and where they come from.",
+    "Everything you can eat or use, and what else you can carry: what it does and where to find it.",
+    "Every enemy and boss: how strong it is in each chapter, what it is weak to, and what it drops.",
+    "Every castle: its boss, its enemies, its chests and what is in them.",
+    "The four difficulties, Boss Rush, Endless, the host's options and everything else that this mod adds."};
 
 // How each martial art is done, by its id: the game's own motion lists, and what its code asks for where it has none.
 constexpr std::array<const char*, 11> kMartialInputs = {
@@ -41,47 +52,8 @@ struct Topic {
 };
 
 inline constexpr Topic kTopics[] = {
-    // ---- Start here
-    {"start", Section::kStart, "New here? Read this first", "beginner tutorial goal what is this game first",
-     "You are a vampire hunter inside one big castle map. Each chapter is one castle with one boss. Find the way to the boss, beat it, and open "
-     "the chest it leaves behind. That is a clear, and it opens the next chapter.\n"
-     "- You have 30 minutes per chapter.\n"
-     "- There are no character levels. You get stronger through better gear and through your skills.\n"
-     "- You keep everything you find, even when you lose.\n"
-     "- You are meant to play chapters many times. Chests and enemies give something different each time.\n"
-     "# The first hour\n"
-     "- Pick one character and stay with them for a while: skills grow for the character that uses them.\n"
-     "- Play Chapter 1 on Normal and open every chest you pass.\n"
-     "- Between chapters, open your equipment and put on whatever has the higher number.\n"
-     "- Buy a few Potions in the shop and equip one kind as your item.\n"
-     "- Use your skills all the time. For most characters this is what makes the weapon stronger too.\n"
-     "# Where to look next\n"
-     "> topic:who\n> topic:stronger\n> topic:gear\n> topic:controls\n> topic:words"},
-    {"who", Section::kStart, "Which character should I pick?", "best easiest character choose beginner",
-     "Everybody can finish every chapter. They differ in how they get stronger.\n"
-     "- You like swords and collecting: Soma or Alucard. They use the most weapons in the game.\n"
-     "- You want one weapon that grows with you: Jonathan, Julius, Richter or Simon. Their whip gets stronger as their subweapons do.\n"
-     "- You like magic: Charlotte, Shanoa or Yoko.\n"
-     "- You like something unusual: Maria (animals and doves), Fuma (a retro sword fighter) or Sorin (a quickdraw swordsman made for this mod).\n"
-     "Soma is a friendly first choice: he wears almost anything he finds, and nearly every enemy can give him a new ability.\n"
-     "> char:1\n> char:2\n> char:3\n> char:4\n> char:5\n> char:6\n> char:7\n> char:8\n> char:9\n> char:10\n> char:11\n> char:12"},
-    {"stronger", Section::kStart, "How do I get stronger?", "level up experience xp grow power weak",
-     "There is no experience level. Four things make you stronger, in this order:\n"
-     "- Skills. Using them (or collecting copies, for souls, dark magic and spells) raises their level. For almost everybody that also raises "
-     "the attack of the weapon in hand, often by more than a better weapon would.\n"
-     "- Gear. Armor lowers damage, weapons raise it, and many pieces have a hidden extra. This database lists them all.\n"
-     "- Food. One buff at a time, for 5 to 30 minutes.\n"
-     "- The mod's enemy cards: small bonuses that stay for good.\n"
-     "> topic:growth\n> topic:skill_levels\n> topic:passives\n> topic:food\n> topic:cards"},
-    {"gear", Section::kStart, "How do I get better gear?", "farm loot items where to find drop",
-     "- Boss chests are the best source. Beat the boss, open the chest, repeat.\n"
-     "- Purple chests come next. Learn where they are on the way to the boss.\n"
-     "- Higher difficulties have better lists. The strongest gear only appears from Hard up, and the +1 and +2 gear on Hard+ and Legend.\n"
-     "- Some gear only drops from one enemy. Open the item's page here: it lists every source and its chance.\n"
-     "- The shop sells the basics and gets more once you have beaten Chapter 6.\n"
-     "To hunt one item: open its page, press Add to wishlist, and use the farm planner in F6 > Loot. It ranks where to get it fastest.\n"
-     "> topic:chests\n> topic:enemy_drops\n> topic:luck\n> topic:shop\n> topic:tiers"},
-    {"controls", Section::kStart, "Buttons and moves", "controls keyboard keys gamepad how to jump open chest camera zoom map",
+    // ---- How it works
+    {"controls", Section::kRules, "Buttons and moves", "controls keyboard keys gamepad how to jump open chest camera zoom map",
      "These are the game's standard buttons. You can change them under Help & Options > Button Config.\n"
      "- A: jump, and again in the air for a double jump. X: attack with your first hand. Y: attack with your second hand.\n"
      "- B: use a skill. There are four places for one: B alone, up + B, forward + B and down + B (the game calls these Hunter Skills).\n"
@@ -97,12 +69,12 @@ inline constexpr Topic kTopics[] = {
      "# Changing gear during a chapter\n"
      "You can only do that at the open books in the castle. With the mod, X at a book opens your saved loadouts.\n"
      "> topic:martial\n> topic:tech\n> topic:keys"},
-    {"martial", Section::kStart, "Martial arts: how to do them", "input command combo stick direction quarter circle scroll jonathan julius richter maria",
+    {"martial", Section::kRules, "Martial arts: how to do them", "input command combo stick direction quarter circle scroll jonathan julius richter maria",
      "Jonathan, Julius, Richter and Maria learn extra moves from scrolls.\n"
      "- Press the directions quickly one after the other, then attack (X).\n"
      "- Forward is the way you look, back the other way. So turned to the left, forward is left.\n"
      "- Diagonals count: \"down, down-forward, forward\" is one roll of the stick."},
-    {"words", Section::kStart, "Words and short forms", "glossary meaning str int con mnd lck hp mp atk def",
+    {"words", Section::kRules, "Words and short forms", "glossary meaning str int con mnd lck hp mp atk def",
      "- HP: your health. At 0 you die.\n"
      "- MP: what skills cost. It comes back by itself.\n"
      "- ATK, DEF: attack and defense.\n"
@@ -116,7 +88,6 @@ inline constexpr Topic kTopics[] = {
      "- Host: the player who opened the room. Their mod options count for everybody in it.\n"
      "> topic:stats\n> topic:growth"},
 
-    // ---- How it works
     {"damage", Section::kRules, "How damage is worked out", "formula attack defense hit calculate",
      "Your weapon's attack grows with STR, a skill's power with INT. The enemy's DEF lowers it, and then its weaknesses change the rest.\n"
      "# Exactly\n"
@@ -173,7 +144,7 @@ inline constexpr Topic kTopics[] = {
      "- The host can switch on Bonus MP Recovery or Infinite Mana.\n"
      "> topic:passives\n> topic:options"},
     {"growth", Section::kRules, "Why your weapon gets stronger", "mastery weapon attack growth subweapon whip book",
-     "This is the most important hidden rule. A weapon's page shows two numbers, for example ATK 3 to 60. The first is with no skills, the "
+     "There is no experience level in this game: gear and skills make you stronger, and for most characters the skills count most. A weapon's page shows two numbers, for example ATK 3 to 60. The first is with no skills, the "
      "second when all skills that count for your character are at level 9. Every skill level moves you a small step from the first to the second.\n"
      "- Whip users (Jonathan, Julius, Richter, Simon): use every subweapon, not only your favourite.\n"
      "- Soma: his souls count, and a copy of a soul is a level.\n"
@@ -181,7 +152,7 @@ inline constexpr Topic kTopics[] = {
      "- Your character's page here lists exactly which skills count.\n"
      "- Weapons with one number, such as most swords, don't grow. They are strong from the start.\n"
      "The mod also counts a few skills the original game forgot, so some weapons go past their old maximum.\n"
-     "> topic:skill_levels\n> topic:stronger"},
+     "> topic:skill_levels"},
     {"skill_levels", Section::kRules, "How skills level up", "mastery level 9 15 copies experience use skill xp",
      "Two systems, depending on the kind of skill:\n"
      "- By use: subweapons, glyphs, Yoko's spells, Maria's beasts and Sorin's moves. Hitting enemies with the skill gives it experience.\n"
@@ -221,6 +192,8 @@ inline constexpr Topic kTopics[] = {
      "- Items you can't use leave the list, and their share goes to the pool. So the same chest is worth different things to different characters.\n"
      "- LCK adds about 0.01% per point to each listed piece of gear. That is little: luck matters more for enemies.\n"
      "- Each item's page here lists the chests that have it, with the chance for your character on each difficulty.\n"
+     "# Hunting one item\n"
+     "Press Add to wishlist on its page, then use the farm planner in F6 > Loot. It ranks where to get it fastest.\n"
      "# With friends\n"
      "If several of you press open at nearly the same moment, the mod gives everybody one item per player who made it. The window is a host option.\n"
      "> topic:pity\n> topic:coop\n> topic:options"},
@@ -243,7 +216,8 @@ inline constexpr Topic kTopics[] = {
      "Food that lies in the castle is eaten the moment you touch it.\n"
      "> topic:shop\n> topic:passives"},
     {"death", Section::kRules, "Dying, skeletons and coming back", "die revive water of life skeleton game over",
-     "Alone, dying ends the chapter. With other players you become a skeleton.\n"
+     "Alone, dying ends the chapter. With other players you become a skeleton. You keep everything you found, also when you lose.\n"
+     "- A chapter lasts 30 minutes at most.\n"
      "- A skeleton can walk, jump and throw bones, but has no gear effects, skills or items.\n"
      "- A friend with a Water of Life can revive you. Those come from blue chests; only the player who opens the chest gets it.\n"
      "- If everybody is a skeleton, the chapter is lost.\n"
@@ -300,7 +274,7 @@ inline constexpr Topic kTopics[] = {
      "- F12 in the sell menu (press twice) sells your extra copies at once.\n"
      "- With a Miser Ring your gold makes you stronger: +1 attack per million you own, up to +10. The +1 ring goes up to +20.\n"
      "- The host's Gold option multiplies gold. The mod's standard is 2x.\n"
-     "> topic:gear\n> topic:options"},
+     "> topic:chests\n> topic:options"},
     {"tech", Section::kRules, "Movement tricks", "speedrun glitch corner boost triangle jump backdash cancel fps",
      "None of this is needed to win. Players found these; most are easier at 60 frames per second (F7 or F6 > Graphics).\n"
      "- Triangle jump: dive kick off walls as fast as you can. The quickest normal way to move for most characters.\n"
@@ -325,7 +299,7 @@ inline constexpr Topic kTopics[] = {
      "# Unlocking\n"
      "- Hard+: beat Chapter 6 on Hard. Legend: beat Chapter 6 or 11 on Hard+. Or switch on Free Play in F6 > Expansion.\n"
      "- Change the difficulty with LB and RB on chapter select.\n"
-     "> topic:options\n> topic:cards\n> topic:gear"},
+     "> topic:options\n> topic:cards\n> topic:chests"},
     {"rush", Section::kModes, "Boss Rush", "boss rush yamato route exclusive",
      "One boss after the other, without the way there. You pick the first and last chapter and the difficulty in F6 > Boss Rush, or choose it "
      "under the last chapter on chapter select.\n"

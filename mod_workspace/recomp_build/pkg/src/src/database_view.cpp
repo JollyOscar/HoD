@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <cstdlib>
 
 #include <imgui.h>
 
@@ -83,6 +84,7 @@ bool Viewer::Clicked(const Canvas&, const Box& at, const Input& in) const { retu
 bool Viewer::Draw(const Book& book, const Live& live, book::Art& art) {
   Input in;
   const bool busy = ImGui::IsAnyItemActive() || ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopup);
+  art.NextFrame();
   Canvas c(art, ImGui::GetWindowDrawList(), ImGui::GetIO().DisplaySize);
   if (!busy && !was_busy_) {
     const auto key = [](std::initializer_list<ImGuiKey> keys, bool repeat) {
@@ -134,7 +136,17 @@ bool Viewer::Draw(const Book& book, const Live& live, book::Art& art) {
   if (open_) {
     Entry_(book, live, c, in);
   } else {
-    if (in.b) leave = true;
+    if (in.b && (section_ != 0 || search_[0] != 0)) {  // back to the contents
+      key_ = "section:" + std::to_string(std::max(section_, 1));
+      section_ = 0;
+      search_[0] = 0;
+      typing_ = false;
+      changed_ = true;
+      first_ = 0;
+      in.b = false;
+    } else if (in.b) {
+      leave = true;
+    }
     List(book, live, c, in);
   }
   if (const std::string gone = book.Missing(); !gone.empty()) {
@@ -163,7 +175,9 @@ void Viewer::Prompt(Canvas& c, float& x, float y, char button, const char* text)
 bool Viewer::Portrait(const Book& book, const Entry& e, Canvas& c, float left, float top, float size) {
   const Enemy* enemy = e.key.rfind("enemy:", 0) == 0 ? book.data().FindEnemy(e.key.substr(6)) : nullptr;
   if (!enemy && e.key.rfind("char:", 0) != 0) return false;
-  const book::Texture& t = enemy ? c.art().Get(EnemyPicture(enemy->id), true) : c.art().Get("menu/g_face" + Two(std::atoi(e.key.c_str() + 5) - 1) + ".dds");
+  const book::Texture* soon = enemy ? c.art().Soon(EnemyPicture(enemy->id), true) : c.art().Soon("menu/g_face" + Two(std::atoi(e.key.c_str() + 5) - 1) + ".dds");
+  if (!soon) return true;  // comes in a moment: its place stays free
+  const book::Texture& t = *soon;
   if (!t) return false;
   const float w = t.x1 - t.x0, h = t.y1 - t.y0, zoom = std::min((size + 4.0f) / w, size / h);
   c.Image(t, {left + (size + 4.0f - w * zoom) * 0.5f, top + (size - h * zoom) * 0.5f, w * zoom, h * zoom}, {t.x0, t.y0, w, h});
@@ -229,8 +243,9 @@ void Viewer::List(const Book& book, const Live& live, Canvas& c, const Input& in
   x += c.Button('Y', x, kWho.y, 21.0f) + 6.0f;
   const std::string who = character_ == 0 ? "For everybody" : std::string("For ") + kCharacterNames[static_cast<size_t>(character_)] + (character_ == live.playing ? " (you)" : "");
   c.Text(Face::kText, 21.0f, x, kWho.y, who);
-  c.Text(Face::kSmall, kSmall, kWho.x + kWho.w, kWho.y + 2.0f, std::to_string(found_.size()) + " pages", kPale, 1.0f);
+  c.Text(Face::kSmall, kSmall, kWho.x + kWho.w, kWho.y + 2.0f, std::to_string(found_.size()) + (section_ == 0 && !searching ? " sections" : " pages"), kPale, 1.0f);
 
+  bool enter = false;
   const Box kFrame{kPage.x - 4.0f, kListTop - 6.0f, kPage.w + 6.0f, kRow * kShown + 13.0f};
   c.Frame(kFrame);
   const int count = static_cast<int>(found_.size());
@@ -258,7 +273,7 @@ void Viewer::List(const Book& book, const Live& live, Canvas& c, const Input& in
       const float y = kListTop + static_cast<float>(i - first_) * kRow;
       const Box at{kPage.x + 6.0f, y, kPage.w - 40.0f, kRow};
       if (Clicked(c, at, in)) {
-        if (i == row_) open_ = true;
+        if (i == row_) enter = true;
         Step(i - row_);
       }
       const bool picked = i == row_;
@@ -285,12 +300,27 @@ void Viewer::List(const Book& book, const Live& live, Canvas& c, const Input& in
   }
   float px = kPage.x + 4.0f;
   constexpr float kPromptY = 632.0f;
-  if (Clicked(c, {px, kPromptY, 90.0f, 26.0f}, in) || in.a) open_ = !found_.empty();
-  Prompt(c, px, kPromptY, 'A', "Open");
-  if (Clicked(c, {px, kPromptY, 95.0f, 26.0f}, in)) typing_ = type_now_ = true;
-  Prompt(c, px, kPromptY, 'X', "Search");
-  Prompt(c, px, kPromptY, '+', "Kind");
-  Prompt(c, px, kPromptY, 'B', "Close");
+  if (typing_) {
+    c.Fitted(Face::kText, 21.0f, px, kPromptY, kPage.w - 8.0f, "Type, then Enter. Controller: press any button for a keyboard.", kPale);
+    if (live.typing) live.typing();
+  } else {
+    if (Clicked(c, {px, kPromptY, 90.0f, 26.0f}, in) || in.a) enter = true;
+    Prompt(c, px, kPromptY, 'A', "Open");
+    if (Clicked(c, {px, kPromptY, 95.0f, 26.0f}, in)) typing_ = type_now_ = true;
+    Prompt(c, px, kPromptY, 'X', "Search");
+    if (section_ != 0) Prompt(c, px, kPromptY, '+', "Kind");
+    Prompt(c, px, kPromptY, 'B', section_ != 0 || search_[0] != 0 ? "Contents" : "Close");
+  }
+  if (enter && !found_.empty()) {
+    if (const Entry& e = *found_[static_cast<size_t>(row_)]; e.section == Section::kContents) {
+      section_ = std::atoi(e.key.c_str() + e.key.find(':') + 1);
+      changed_ = true;
+      row_ = first_ = 0;
+      key_.clear();
+    } else {
+      open_ = true;
+    }
+  }
   if (open_) {
     back_.clear();
     spread_ = 0;
@@ -412,7 +442,7 @@ void Viewer::Column(Canvas& c, size_t column, const Box& at, const Input& in) {
 // ---- What is on the pages
 
 void Viewer::Add(float h, std::function<void(Canvas&, float, float, bool)> draw, std::string link, bool keep) {
-  rows_.push_back({h, std::move(link), keep, -1, std::move(draw)});
+  rows_.push_back({h, std::move(link), keep, -1, false, std::move(draw)});
 }
 
 void Viewer::Make(const Book& book, const Live& live, Canvas& c) {
@@ -452,6 +482,12 @@ bool Viewer::Shown(const Entry& entry, const Block& b) {
   return true;
 }
 
+float Viewer::High(size_t from, size_t to, int head) const {
+  float h = head >= 0 ? rows_[static_cast<size_t>(head)].h : 0.0f;
+  for (size_t i = from; i < to; ++i) h += rows_[i].h;
+  return h;
+}
+
 // Fills one page after the other.
 void Viewer::Flow() {
   columns_.clear();
@@ -471,6 +507,18 @@ void Viewer::Flow() {
     columns_.push_back({from, to, head});
     from = to;
   }
+  // Two last pages side by side, the right one nearly empty: let a whole part begin there instead.
+  if (columns_.empty() || columns_.size() % 2u != 0u) return;
+  Leaf &l = columns_[columns_.size() - 2u], &r = columns_.back();
+  float best = High(r.from, r.to, r.head);
+  if (best > kHigh * 0.45f) return;
+  size_t cut = 0;
+  for (size_t i = l.from + 1u; i < l.to; ++i) {
+    if (!rows_[i].part) continue;
+    const float right = High(i, r.to, -1), lower = std::min(High(l.from, i, l.head), right);
+    if (right <= kHigh && lower > best) best = lower, cut = i;
+  }
+  if (cut != 0u) l.to = r.from = cut, r.head = -1;
 }
 
 void Viewer::Header(const Book& book, const Entry& entry, Canvas& c) {
@@ -501,7 +549,9 @@ void Viewer::Header(const Book& book, const Entry& entry, Canvas& c) {
       const float x = left + (kColumn - kW) * 0.5f, w = t.x1 - t.x0, h = t.y1 - t.y0;
       const float zoom = std::min({1.25f, (kW - 24.0f) / w, (kH - 20.0f) / h});
       k.Fill({x, y, kW, kH}, IM_COL32(60, 30, 12, 34));
-      k.Image(t, {x + (kW - w * zoom) * 0.5f, y + (kH - h * zoom) * 0.5f, w * zoom, h * zoom}, {t.x0, t.y0, w, h});
+      // One that the edge of the game's picture cuts off goes on behind the frame.
+      const float side = t.x1 >= t.w - 8.0f ? kW - w * zoom - 3.0f : (kW - w * zoom) * 0.5f;
+      k.Image(t, {x + side, y + (kH - h * zoom) * 0.5f, w * zoom, h * zoom}, {t.x0, t.y0, w, h});
       k.Frame({x, y, kW, kH});
     }, {}, true);
   } else if (character != 0) {
@@ -547,6 +597,7 @@ void Viewer::BlockRows(const Book& book, const Block& b, Canvas& c) {
         k.Fitted(Face::kTitle, 28.0f, x, y - 1.0f, kColumn, text);
         k.Line(x, y + 29.0f, x + kColumn, y + 29.0f, 1.0f, kFaint);
       }, {}, true);
+      rows_.back().part = true;
       break;
     }
     case Block::Kind::kText:

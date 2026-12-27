@@ -39,7 +39,7 @@ using Page = std::vector<Block>;
 
 struct Entry {
   std::string key, name, group;
-  Section section = Section::kStart;
+  Section section = Section::kRules;
   int stars = 0;
   uint32_t mask = ~0u;  // for whom it is
   std::string words;    // everything the search looks at, small letters
@@ -152,6 +152,9 @@ class Book {
         if (d.type > 0 && d.type < kTypes && d.rate > 0) dropped_by_[Gid(d.type, d.id)].push_back({&e, i});
       }
     }
+    for (int i = 1; i < static_cast<int>(Section::kCount); ++i) {
+      Add("section:" + std::to_string(i), kSectionNames[static_cast<size_t>(i)], "", Section::kContents, 0, ~0u, "");
+    }
     for (const Topic& t : kTopics) Add(std::string("topic:") + t.key, t.title, "", t.section, 0, ~0u, std::string(t.keywords) + " " + t.body);
     for (int c = 1; c <= kCharacters; ++c) {
       if (data_.characters[static_cast<size_t>(c)].id == 0) continue;
@@ -241,7 +244,7 @@ class Book {
     }
     std::vector<std::pair<int, const Entry*>> found;
     for (const Entry& e : entries_) {
-      if (section >= 0 && static_cast<int>(e.section) != section) continue;
+      if (section >= 0 ? static_cast<int>(e.section) != section : e.section == Section::kContents) continue;
       if (!group.empty() && e.group != group) continue;
       if (character > 0 && (e.mask & Bit(character)) == 0u) continue;
       int rank = 0;
@@ -281,6 +284,7 @@ class Book {
     else if (k.rfind("chapter:", 0) == 0) ChapterPage(std::atoi(rest.c_str()), view, p);
     else if (k.rfind("crush:", 0) == 0) CrushPage(static_cast<size_t>(std::atoi(rest.c_str())), p);
     else if (k == "moves:sorin") SorinPage(view, p);
+    else if (k.rfind("section:", 0) == 0) SectionPage(static_cast<size_t>(std::atoi(rest.c_str())), p);
     return p;
   }
 
@@ -872,6 +876,19 @@ class Book {
     Link(p, "char:12");
   }
 
+  // ---- What a section holds
+  void SectionPage(size_t section, Page& p) const {
+    if (section >= kSectionNames.size()) return;
+    Text(p, kSectionTexts[section]);
+    const auto in = [&](const Entry& e) { return static_cast<size_t>(e.section) == section; };
+    Fact(p, "Pages", std::to_string(std::count_if(entries_.begin(), entries_.end(), in)));
+    const std::vector<std::string> groups = Groups(static_cast<int>(section));
+    if (!groups.empty()) Head(p, "In here");
+    for (const std::string& g : groups) {
+      Bullet(p, g + ": " + std::to_string(std::count_if(entries_.begin(), entries_.end(), [&](const Entry& e) { return in(e) && e.group == g; })));
+    }
+  }
+
   // ---- Topics
   void TopicPage(const std::string& key, const View& view, Page& p) const {
     for (const Topic& t : kTopics) {
@@ -892,7 +909,6 @@ class Book {
       if (key == "cards") {
         for (const card_rewards::Step& s : card_rewards::kSteps) Bullet(p, std::to_string(s.cards) + " blue cards: " + s.text);
         Link(p, "topic:tiers");
-        Link(p, "topic:stronger");
       }
       if (key == "options" && !view.options.empty()) {
         Head(p, "Set right now");

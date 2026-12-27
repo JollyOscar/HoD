@@ -141,7 +141,7 @@ inline Bytes FromArc(const Bytes& b, std::string_view name) {
 }
 
 struct Letter {
-  int w = 0, h = 0, x = 0, y = 0, step = 0;  // step = how far to the next letter
+  int w = 0, h = 0, x = 0, y = 0, step = 0;  // step = how gap to the next letter
   int u = 0, v = 0;                         // in the font's picture
   bool known = false;
 };
@@ -174,6 +174,39 @@ inline Font ReadFont(const Bytes& kbf, const Bytes& dds) {
   f.line = kbf[12];
   f.picture = std::move(p);
   return f;
+}
+
+// The game's pictures of its enemies are cut out where the drawn parchment lies on them in the Monster Compendium: thin gaps near the edges.
+// Closes them with the colours beside them. Only near the edges, so gaps that belong to the picture stay.
+inline void MendCuts(Picture& p) {
+  constexpr int kWidest = 9;
+  const auto see = [&](const std::vector<uint8_t>& px, int x, int y) { return px[static_cast<size_t>(y * p.w + x) * 4u + 3u] >= 128u; };
+  for (int pass = 0; pass < 2; ++pass) {  // the second closes what lay between two cuts
+    const std::vector<uint8_t> from = p.rgba;
+    for (int y = 0; y < p.h; ++y) {
+      const bool edge = y < p.h / 8 || y >= p.h - p.h / 8 + 2;
+      for (int x = 0; x < p.w; ++x) {
+        if ((!edge && x >= p.w / 13 && x < p.w - p.w / 6) || see(from, x, y)) continue;
+        int near_by = kWidest + 1;
+        size_t take = 0;
+        for (const auto& [dx, dy] : {std::pair{1, 0}, std::pair{0, 1}, std::pair{1, 1}, std::pair{1, -1}}) {
+          int gap[2] = {};
+          for (int side = 0; side < 2; ++side) {
+            const int s = side == 0 ? 1 : -1;
+            for (int k = 1; k <= kWidest && gap[side] == 0; ++k) {
+              const int to_x = x + s * k * dx, to_y = y + s * k * dy;
+              if (to_x < 0 || to_x >= p.w || to_y < 0 || to_y >= p.h) break;
+              if (see(from, to_x, to_y)) gap[side] = k;
+            }
+          }
+          if (gap[0] == 0 || gap[1] == 0 || gap[0] + gap[1] > kWidest + 1) continue;
+          const int k = std::min(gap[0], gap[1]), s = gap[0] <= gap[1] ? 1 : -1;
+          if (k < near_by) near_by = k, take = static_cast<size_t>((y + s * k * dy) * p.w + x + s * k * dx) * 4u;
+        }
+        if (near_by <= kWidest) std::copy_n(from.begin() + static_cast<std::ptrdiff_t>(take), 4, p.rgba.begin() + static_cast<std::ptrdiff_t>(y * p.w + x) * 4);
+      }
+    }
+  }
 }
 
 // A part of a sprite sheet in one row of its colours. Colour 0 is see-through.

@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <cfloat>
+#include <chrono>
 #include <cmath>
 #include <cstdint>
 
@@ -48,7 +49,18 @@ Texture Art::Make(const game_art::Picture& p, bool sharp) {
 const Texture& Art::Get(const std::string& path, bool sharp) {
   const auto it = textures_.find(path);
   if (it != textures_.end()) return it->second;
-  return textures_[path] = read ? Make(game_art::ReadDds(read(path)), sharp) : Texture{};
+  game_art::Picture picture = read ? game_art::ReadDds(read(path)) : game_art::Picture{};
+  if (path.find("enemy/dictionary/") != std::string::npos) game_art::MendCuts(picture);
+  return textures_[path] = Make(picture, sharp);
+}
+
+const Texture* Art::Soon(const std::string& path, bool sharp) {
+  if (const auto it = textures_.find(path); it != textures_.end()) return &it->second;
+  if (ms_per_frame > 0.0 && spent_ms_ >= ms_per_frame) return nullptr;
+  const auto start = std::chrono::steady_clock::now();
+  const Texture& t = Get(path, sharp);
+  spent_ms_ += std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
+  return &t;
 }
 
 const Texture& Art::Sprite(const std::string& csr, const std::string& col, int row, int x, int y, int w, int h) {
@@ -108,8 +120,15 @@ void Canvas::Book() {
   // The cover: the game's own background, its red part under the pages.
   if (const Texture& cover = art_.Get("menu/wallTest2.dds")) {
     constexpr float kW = 1530.0f, kH = 850.0f;
-    Image(cover, {kSpine - kW * 0.612f, kHigh * 0.5f - kH * 0.545f, kW, kH});
-    Image(cover, {kRightPage.x + kPageW + 14.0f, kHigh * 0.5f - kH * 0.545f, kW * 0.22f, kH}, {cover.w * 0.22f, 0.0f, -cover.w * 0.22f, cover.h});
+    constexpr float kTop = kHigh * 0.5f - kH * 0.545f, kStrip = 0.1f;
+    const auto across = [&](float y, float high, float from, float part) {  // the picture, and its left edge again on the right
+      Image(cover, {kSpine - kW * 0.612f, y, kW, high}, {0.0f, from * cover.h, cover.w, part * cover.h});
+      Image(cover, {kRightPage.x + kPageW + 14.0f, y, kW * 0.22f, high}, {cover.w * 0.22f, from * cover.h, -cover.w * 0.22f, part * cover.h});
+    };
+    // On screens less wide than 16:9 there is more table to see: its upper edge again, upside down.
+    across(kTop + kH - 6.0f, kH * kStrip * 1.3f, kStrip, -kStrip);
+    across(kTop - kH * kStrip + 6.0f, kH * kStrip, kStrip, -kStrip);
+    across(kTop, kH, 0.0f, 1.0f);
   }
   const Texture& l = art_.Get("menu/left_page00.dds");
   const Texture& r = art_.Get("menu/right_page00.dds");
