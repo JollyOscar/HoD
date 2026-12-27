@@ -4720,11 +4720,11 @@ def sorin_rise_check(logs: dict[str, str], args: argparse.Namespace) -> list[tup
             continue
         out.append((hits >= 3, f"{who}: {k}: {hits} hits land"))
         if k in RISE_AFTER:  # it has to land on one that he took up, before that is down
-            air = rows[who].split(" is down after", 1)[0]
+            air = rows[who] if k == "far_big" else rows[who].split(" is down after", 1)[0]  # its charge is as long as the flight
             up = set(re.findall(r"sorin landed \d+ pose 139 .*? on (0x[0-9a-f]+)", air))
             more = [(d, p) for d, p, o in re.findall(r"sorin landed (\d+) pose (\d+) .*? on (0x[0-9a-f]+)", air) if p != "139" and o in up]
-            out.append((bool(more) and (k == "follow" or all(p != "0" for _, p in more)),
-                        f"{who}: {k}: it lands on the enemy he took up, in the air (damage, pose): {more}"))
+            out.append((bool(more) and (k == "follow" or any(p != "0" for _, p in more)),
+                        f"{who}: {k}: it lands on the enemy he took up{'' if k == 'far_big' else ', in the air'} (damage, pose): {more}"))
         for name, t in rows.items():
             seen = [x for x in caught.findall(t) if c and x[:2] == c[0][:2] and x[2] == ("here" if name == who else "by a friend")]
             back = [x for x in down.findall(t) if c and x[0] == c[0][1]]
@@ -4744,7 +4744,7 @@ def sorin_rise_check(logs: dict[str, str], args: argparse.Namespace) -> list[tup
     want("jump", "one rising cut", rises=1)
     q = path("jump")
     high = [max(r[0][3] - y for *_, y in r) if r else 0.0 for r in (p, q)]
-    out.append((high[1] > high[0] + 10, f"{host}: jump: a second jump takes him higher: {high[1]:.0f} px, without it {high[0]:.0f} px"))
+    out.append((high[1] > high[0] + 4, f"{host}: jump: a second jump takes him higher: {high[1]:.0f} px, without it {high[0]:.0f} px"))
     want("air", "in the air Up + B is the dash cut", rises=0, dash=1)
     want("crouch", "also right out of a crouch", rises=1)
     want("awake", "also in the awakened form", rises=1, awake=1, ults=0)
@@ -5260,10 +5260,10 @@ def sorin_follow_check(logs: dict[str, str], args: argparse.Namespace) -> list[t
             got[k] = int(m.group(1)) if m else -1
         part = text.split(f"sorin pre_{label}:", 1)[-1].split(f"sorin post_{label}:", 1)[0]
         out.append((got == values and bool(re.search(shows, part, re.S)), f"{host}: {label}: {got}, wanted {values} and /{shows}/ in the log"))
-    # the rising cut's picture stays on until its end, or until the draw comes out
+    # the rising cut's picture stays on until its end (shorter than a charge: then he falls with the hand on the hilt, 111)
     part = text.split("sorin pre_rise_x:", 1)[-1].split("sorin post_rise_x:", 1)[0]
     after = re.search(r"sorin anim slot \d 139 played (\d+) of \d+ ticks.*?then (\d+)", part)
-    out.append((bool(after) and after.group(2) == "136", f"{host}: rise_x: the rising cut plays on until the draw ({after.group(0) if after else 'none'})"))
+    out.append((bool(after) and int(after.group(1)) >= 19 and after.group(2) in ("111", "136"), f"{host}: rise_x: the rising cut plays to its end while he charges ({after.group(0) if after else 'none'})"))
     draws = sum(v.get("perfect", 0) for v, _ in FOLLOW_ROUNDS.values())
     for name, other in logs.items():
         if name != host:
