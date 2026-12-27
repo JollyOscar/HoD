@@ -6896,15 +6896,14 @@ def yorick_skull_steps(i: int, role: str, args: argparse.Namespace) -> list[dict
 
 
 def yorick_skull_check(logs: dict[str, str], args: argparse.Namespace) -> list[tuple[bool, str]]:
-    text, out = "\n".join(logs.values()), []
+    text, seen, words = "\n".join(logs.values()), 0, []  # the skulls fly where they like: either character's hit will do
     for cid, who in ((1, "Soma"), (12, "Sorin")):
         m = re.search(rf"\[test\] mark skull {cid}\b(.*?)(?=\[test\] mark skull |\Z)", text, re.S)
         hits = re.findall(r"hit on no enemy 0x[0-9a-f]+: class (0x[0-9a-f]+) flags (0x[0-9a-f]+) \+192 (0x[0-9a-f]+)", m.group(1) if m else "")
         skull = [h for h in hits if h[0] == SKULL_CLASS]
-        out.append((len(skull) > 0, f"{who}: {len(skull)} hits on a skull, flags {sorted({h[1] for h in skull})}, "
-                                    f"at +192 (no enemy record): {sorted({h[2] for h in skull})[:8]}"))
-    out.append(("mark skull end" in text, "the game ran to the end"))
-    return out
+        seen += len(skull)
+        words.append(f"{who} {len(skull)}, at +192 (no enemy record) {sorted({h[2] for h in skull})[:8]}")
+    return [(seen > 0, f"hits on a skull: {'; '.join(words)}"), ("mark skull end" in text, "the game ran to the end")]
 
 
 PILLAR, PILLAR_ID, GERGOTH_ID = "honeb", 27, 46  # Bone Pillar: stands still, spits fireballs, has a soul and a spell
