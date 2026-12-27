@@ -2,7 +2,7 @@
 
 **This is a draft, not a release.** Everything below has its line in the `changelog` of `mod_config.json` (the in-game F9 notes).
 `PATCH_NOTES.md` is written from published releases by `tools/gen_patch_notes.py`.
-v3.3.2 is the live release; this lists what comes on top of it: #206, #208, #209, #211, #212 and #214 are in `main`; the database (#205), Sorin's new taunt and his new menu portrait (#213) still have to be merged and added here.
+v3.3.2 is the live release; this lists what comes on top of it: #206, #208, #209, #211, #212, #214 and #215 are in `main`; the database (#205) and Sorin's new menu portrait (#213) still have to be merged and added here.
 
 ## New
 
@@ -15,6 +15,7 @@ v3.3.2 is the live release; this lists what comes on top of it: #206, #208, #209
 - Sorin has new hair in every move, in his taunt and on its ghost.
 - Sorin stands upright in the small picture beside his HP bar on a teammate's screen, and walks upright on the party cards in the lobby.
 - Sorin's slide and dive kick are redrawn. Damage, reach and hit boxes are the same.
+- Sorin's taunt is a facepalm with a long, silent sigh. His ghost and its music are the same.
 - Fewer of Sorin's swords have 5 stars: six keep them, 14 have 4 now, three have 3 instead of 4. Stats and drop places are the same. Rare drop protection only counts 5-star items, so it no longer covers those 14.
 
 ## Fixes
@@ -39,4 +40,5 @@ Check on the release build before publishing:
 - A look at the counter stance, rising cut, ultimate, dive kick, death and the crouching swing; a few of the 23 new blades nobody has seen in the game.
 - 2-player co-op: a teammate's Sorin with a borrowed plain sword; the picture beside his HP bar and his walk on the lobby card, in one of the outfits nobody has seen in the game.
 - Sorin's new slide and dive kick: the slide down a slope, another outfit, the awakened colours, and what a teammate sees.
+- Sorin's taunt: get hit in the middle of it, once with the hand going up and once while he stays slumped.
 - Sorin's figure in Color Palettes and in the database.

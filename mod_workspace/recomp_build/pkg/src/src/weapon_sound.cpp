@@ -111,7 +111,6 @@ constexpr Entry kFiles[] = {
     {kSorinShot, "sorin_shot.wav", 0.7f, Kind::kTouch},
     {kSorinAwaken, "sorin_awaken.wav", 1.3f, Kind::kTouch},
     {kSorinAwakenEnd, "sorin_awaken_end.wav", 0.9f, Kind::kTouch},
-    {kSorinSigh, "sorin_sigh.wav", 0.5f, Kind::kTouch},
     {kSorinUltimate, "sorin_ultimate.wav", 1.0f},
     {kSorinUltReady, "sorin_ult_ready.wav", 0.6f, Kind::kTouch},
     {kSorinAura, "sorin_aura_loop.wav", 0.42f, Kind::kLoop},
@@ -245,7 +244,7 @@ bool Decode(const Entry& entry, std::vector<float>* pcm) {
 
 // The effects of his sword and skills. His awakening has its own level, the taunt and the dual crush keep theirs.
 bool Effect(const Entry& entry) {
-  if (entry.weapon == kSorinAwaken || entry.weapon == kSorinSigh || entry.weapon == kSorinClub) return false;
+  if (entry.weapon == kSorinAwaken || entry.weapon == kSorinClub) return false;
   return entry.kind == Kind::kTouch || entry.kind == Kind::kLoop || entry.weapon == kSorinPerfect;
 }
 // His dual crush breaks everybody's screen, so everybody hears it, wherever they are.

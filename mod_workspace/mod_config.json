@@ -2,6 +2,7 @@
   "mod_name": "Castlevania: Harmony of Despair - Custom Expansion Mod",
   "mod_version": "3.3.3",
   "changelog": [
+    "CHANGE (v3.3.3): Sorin's taunt is a facepalm now: his hand goes to his face, his shoulders rise and sink in a long sigh, and he stays like that until you let go of Up. The sigh makes no sound any more; his ghost and its music are the same.",
     "FIX (v3.3.3): Plain swords and maces that Sorin borrows from Soma and Alucard have a clean steel blade or a plain iron one in his hand, not the chipped blade of his Threadbare Edge or the hook of his Kabutowari.",
     "CHANGE (v3.3.3): The small picture of Sorin beside his HP bar, which his teammates see in a chapter, shows him upright from the waist up, like everybody else's. It used to be a crouch. On the party cards in the lobby he walks upright instead of running bent low. His moves in the stages are the same.",
     "CHANGE (v3.3.3): Sorin's slide and dive kick are redrawn. He slides low and leaning back with a hand on his sheath, also down slopes, and dives in one straight line with his coat trailing behind him. Damage, reach and hit boxes are the same.",

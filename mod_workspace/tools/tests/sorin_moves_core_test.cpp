@@ -360,6 +360,27 @@ int main() {
   CHECK(pose.id == 0);
   for (const Anim& a : kAnims) CHECK(a.id >= 104 && a.id < kAnimCount && a.ticks > 0);
 
+  // The taunt: the hand goes up, he stays with his face in it, and it comes down from where it is.
+  {
+    Pose p;
+    p.Play(kTauntUp);
+    for (int i = 0; i < 64; ++i) p.Step(1 / 60.0f, true);
+    CHECK(p.id == kTauntUp && IsTaunt(p.id));
+    for (int i = 0; i < 300; ++i) p.Step(1 / 60.0f, true);
+    CHECK(p.id == kTauntAnim && IsTaunt(p.id));
+    LowerHand(&p);
+    CHECK(p.id == kTauntDown && p.t == 0.0f && !IsTaunt(p.id));
+    for (int i = 0; i < 20; ++i) p.Step(1 / 60.0f, true);
+    CHECK(p.id == 0);
+    p.Play(kTauntUp);
+    p.t = 5;
+    LowerHand(&p);  // let go on the way up: only the last ticks of the way down
+    CHECK(p.id == kTauntDown && p.t == 11.0f);
+    p.Play(kTauntUp);
+    CHECK(!GivesWay(p, Stance::kMove, kGameTaunt, false) && GivesWay(p, Stance::kMove, 1, false));
+    CHECK(!KeepsMove(kTauntUp) && !KeepsMove(kTauntDown));
+  }
+
   // The end of a move gives way to what he does next.
   {
     const auto at = [](int id, float ticks) { Pose p; p.Play(id); p.t = ticks; return p; };

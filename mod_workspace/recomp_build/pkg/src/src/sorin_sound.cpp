@@ -164,7 +164,6 @@ void OnLasting(uint32_t player, bool local, const Lasting& now, float x, float y
     w->taunting = 0.0f;
     return;
   }
-  if (w->taunting <= 0.0f) Play(ws::kSorinSigh, player, x, y);
   w->taunting += std::max(dt, 0.0001f);
   // One Sorin leads the music: the one who has it, unless this PC's own player wants it.
   const auto t = Clock::now();
