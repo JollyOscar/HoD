@@ -6414,7 +6414,10 @@ def sorin_level9_steps(i: int, role: str, args: argparse.Namespace) -> list[dict
                   {"do": "fight_boss", "timeout_ms": 60000}, {"do": "wait", "ms": 1500}]
         for label, (skill, acts, *_) in NINE_ROUNDS.items():
             for n in (8, 9):
-                steps += [{"do": "skill_level", "char": 12, "category": 10, "id": SORIN_SKILL_ID + k, "level": n, "less": 0} for k in range(6)]
+                if n < 9:  # skill_level only takes 9 to 15
+                    steps += [{"do": "set_mastery", "char": 12, "category": 10, "first": SORIN_SKILL_ID, "count": 6, "level": n}]
+                else:
+                    steps += [{"do": "skill_level", "char": 12, "category": 10, "id": SORIN_SKILL_ID + k, "level": n, "less": 0} for k in range(6)]
                 steps += [{"do": "god"}, {"do": "boss_hp_set", "frac": 1.0}, {"do": "sorin", "focus": 0}, {"do": "mana_full"}, {"do": "enemy_hold"},
                           {"do": "warp_enemy", "dx": -110, "dy": -20, **CH1_ROOM}, {"do": "wait", "ms": 300}, NOT_TURNING,
                           {"do": "sorin", "label": f"pre_{label}{n}"}] + acts
@@ -6440,7 +6443,7 @@ def sorin_level9_check(logs: dict[str, str], args: argparse.Namespace) -> list[t
             elif label == "awaken":
                 got = count("bright", after)
             else:
-                got = sum(int(x) for x in re.findall(rf"sorin skill {skill} hits (\d+)", part[0]))
+                got = part[0].count("] sorin landed ")  # not the experience: two hits within 0.045 s give it once
             want = (below + (n == 9)) * max(1, len(used))
             out.append((set(used) == {str(n)} and got == want, f"{host}: {label} at level {n}: {got}, want {want} (used at level {used}; before: {before[:60]})"))
     for name, log in list(logs.items())[1:]:
@@ -7263,6 +7266,8 @@ def hero_achievements_steps(i: int, role: str, args: argparse.Namespace) -> list
             steps += [{"do": "warp_boss", "chapter": 1}, {"do": "wait", "ms": 4000}]
             if finish is not None:
                 steps += (skill_to_boss() + [{"do": "mana_full"}, press]) * 2
+                # Once the fight is on, his chest lies below the floor he breaks: fall with him, or it can't be reached.
+                steps += [{"do": "enemy_hold", "on": False}, *beat_gergoth()[2:6]]
             steps += [{"do": "enemy_hold", "on": False}, {"do": "kill_boss"}, {"do": "wait", "ms": 3000}]
         steps += [{"do": "warp_boss_chest", "dy": -24}, {"do": "open_boss_chest", "tries": 6},
                   {"do": "wait_for", "state": "results", "timeout_ms": 60000}, {"do": "wait", "ms": 2000},
