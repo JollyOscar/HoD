@@ -42,6 +42,7 @@ constexpr uint32_t kRowTexts[] = {0x821CA7CCu, 0x821CA844u};  // per row, which 
 
 std::atomic<bool> g_open{false};
 std::atomic<int> g_tab{-1};  // to switch to
+std::atomic<bool> g_database{false};  // to be opened over the page that is open
 bool g_over_main_menu = false;  // UI thread, as everything below
 rex::ui::ImGuiDrawer* g_drawer = nullptr;
 rex::ui::WindowedAppContext* g_app = nullptr;
@@ -50,12 +51,12 @@ rex::ui::WindowedAppContext* g_app = nullptr;
 float TextScale(float height) { return std::clamp(std::round(height / 540.0f), 1.0f, 4.0f); }
 
 const char* NameOf(Page page) {
-  return page == Page::kAchievements ? "Achievements" : page == Page::kLoadouts ? "Loadouts" : "Customization";
+  return page == Page::kAchievements ? "Achievements" : page == Page::kLoadouts ? "Loadouts" : page == Page::kDatabase ? "Database" : "Customization";
 }
 
 class PageDialog final : public rex::ui::ImGuiDialog {
  public:
-  PageDialog(rex::ui::ImGuiDrawer* drawer, Page page) : ImGuiDialog(drawer), page_(page) {}
+  PageDialog(rex::ui::ImGuiDrawer* drawer, Page page) : ImGuiDialog(drawer), page_(page), under_(page) {}
 
  protected:
   void OnDraw(ImGuiIO& io) override {
@@ -65,6 +66,8 @@ class PageDialog final : public rex::ui::ImGuiDialog {
       menu_pages::Close();
       return;
     }
+    if (g_database.exchange(false, std::memory_order_relaxed)) page_ = Page::kDatabase;
+    if (page_ == Page::kDatabase) return DrawDatabase(io.DisplaySize);
     const ImVec2 screen = io.DisplaySize;
     const float scale = TextScale(screen.y);
     const ImVec2 size(std::min(screen.x * 0.94f, screen.y * 1.35f), screen.y * 0.86f);
@@ -122,6 +125,28 @@ class PageDialog final : public rex::ui::ImGuiDialog {
     ImGui::EndChild();
   }
 
+  // A window of its own, so that the page under it keeps its tab and place.
+  void DrawDatabase(ImVec2 screen) {
+    ImGui::SetNextWindowPos({0.0f, 0.0f});
+    ImGui::SetNextWindowSize(screen);
+    if (!shown_book_) ImGui::SetNextWindowFocus();
+    shown_book_ = true;
+    // It moves its own pen: Dear ImGui's highlight stays out of it.
+    constexpr ImGuiWindowFlags kFlags = ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoSavedSettings |
+                                        ImGuiWindowFlags_NoBackground | ImGuiWindowFlags_NoNav;
+    bool leave = false;
+    if (ImGui::Begin("##hrmod_book", nullptr, kFlags)) {
+      ImGui::GetWindowDrawList()->AddRectFilled({0.0f, 0.0f}, screen, IM_COL32(0, 0, 0, 255));
+      leave = database::DrawBook();
+    }
+    ImGui::End();
+    if (!leave) return;
+    if (under_ == Page::kDatabase) return menu_pages::Close();
+    page_ = under_;
+    shown_ = shown_book_ = false;
+    was_busy_ = true;  // the button that closed the book doesn't close the page too
+  }
+
   void DrawCustomization(bool busy) {
     constexpr int kTabs = 3;
     int go = g_tab.exchange(-1, std::memory_order_relaxed);
@@ -140,9 +165,9 @@ class PageDialog final : public rex::ui::ImGuiDialog {
     ImGui::EndTabBar();
   }
 
-  Page page_;
+  Page page_, under_;  // under_ = where leaving the database goes
   int tab_ = 0;
-  bool was_busy_ = false, shown_ = false;
+  bool was_busy_ = false, shown_ = false, shown_book_ = false;
 };
 
 PageDialog* g_page = nullptr;
@@ -184,7 +209,12 @@ void Shutdown() {
 }
 
 void Open(Page page) {
-  if (!g_app || g_open.exchange(true)) return;
+  if (!g_app) return;
+  if (g_open.exchange(true)) {
+    if (page == Page::kDatabase) g_database.store(true, std::memory_order_relaxed);
+    return;
+  }
+  g_database.store(false, std::memory_order_relaxed);
   REXLOG_INFO("[mod] page opened: {}", NameOf(page));
   g_app->CallInUIThreadDeferred([page] {
     if (!g_drawer) {

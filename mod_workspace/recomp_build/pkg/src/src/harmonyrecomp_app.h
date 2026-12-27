@@ -174,6 +174,7 @@ class HarmonyrecompApp : public rex::ReXApp {
       harmony::sorin_crush::InitUi(immediate_drawer(), gpu->presenter());
     }
     harmony::achievements::InitUi(immediate_drawer());
+    harmony::database::InitUi(immediate_drawer());
     harmony::InstallGameFixes(runtime());
     harmony::InstallControllerRemap(runtime());
     harmony::mod_tiers::LogStatus();
@@ -344,6 +345,7 @@ class HarmonyrecompApp : public rex::ReXApp {
     onscreen_keyboard_.reset();
     harmony::menu_pages::Shutdown();
     harmony::achievements::Shutdown();
+    harmony::database::Shutdown();
     harmony::sorin_crush::Shutdown();
     harmony::run_stats::Shutdown();
     harmony::level_up::Shutdown();

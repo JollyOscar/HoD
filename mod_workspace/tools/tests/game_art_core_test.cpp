@@ -1,0 +1,159 @@
+// Offline unit test for reading the game's pictures and fonts (src/game_art_core.h). No game files: everything is made up here.
+//   g++ -std=c++20 -O2 -I mod_workspace/recomp_build/pkg/src/src
+//       mod_workspace/tools/tests/game_art_core_test.cpp -o game_art_core_test   (one line)
+// Exit code 0 = every check passed.
+
+#include "game_art_core.h"
+
+#include <cstdio>
+#include <string>
+
+using namespace harmony::game_art;
+
+static int g_fail = 0;
+#define CHECK(cond)                                                 \
+  do {                                                              \
+    if (!(cond)) {                                                  \
+      ++g_fail;                                                     \
+      std::printf("FAIL %s:%d: %s\n", __FILE__, __LINE__, #cond);   \
+    }                                                               \
+  } while (0)
+
+static void PutBe(Bytes& b, size_t at, uint32_t v) {
+  for (size_t i = 0; i < 4; ++i) b[at + i] = static_cast<uint8_t>(v >> (24 - 8 * i));
+}
+
+static Bytes Dds(int w, int h, const char* kind, int bits, const Bytes& pixels) {
+  Bytes b(128);
+  std::memcpy(b.data(), "DDS ", 4);
+  b[12] = static_cast<uint8_t>(h), b[16] = static_cast<uint8_t>(w);
+  std::memcpy(&b[84], kind, 4);
+  b[88] = static_cast<uint8_t>(bits);
+  b.insert(b.end(), pixels.begin(), pixels.end());
+  return b;
+}
+
+static bool Is(const Picture& p, int x, int y, std::array<int, 4> want) {
+  const uint8_t* at = &p.rgba[static_cast<size_t>(y * p.w + x) * 4u];
+  for (size_t i = 0; i < 4; ++i) {
+    if (at[i] != want[i]) return false;
+  }
+  return true;
+}
+
+static void TestDds() {
+  // Red, green, a third and two thirds between them, in the first row; the rest red. Halfwords swapped, as in the game's files.
+  const Bytes colour = {0xF8, 0x00, 0x07, 0xE0, 0x00, 0xB4, 0x00, 0x00};
+  Picture p = ReadDds(Dds(4, 4, "DXT1", 0, colour));
+  CHECK(p.w == 4 && p.h == 4);
+  CHECK(Is(p, 0, 0, {255, 0, 0, 255}));
+  CHECK(Is(p, 1, 0, {0, 255, 0, 255}));
+  CHECK(Is(p, 2, 0, {85, 170, 0, 255}));
+  CHECK(Is(p, 3, 0, {170, 85, 0, 255}));
+  CHECK(Is(p, 0, 3, {255, 0, 0, 255}));
+  // The first colour not above the second: the fourth is see-through.
+  p = ReadDds(Dds(4, 4, "DXT1", 0, {0x07, 0xE0, 0xF8, 0x00, 0x00, 0x03, 0x00, 0x00}));
+  CHECK(Is(p, 0, 0, {0, 0, 0, 0}));
+  CHECK(Is(p, 1, 0, {0, 255, 0, 255}));
+
+  Bytes block(8, 0);  // DXT3: 4 bits each; the first pixel full, the second half
+  block[1] = 0x8F;    // byte 0 after the swap
+  block.insert(block.end(), colour.begin(), colour.end());
+  p = ReadDds(Dds(4, 4, "DXT3", 0, block));
+  CHECK(Is(p, 0, 0, {255, 0, 0, 255}));
+  CHECK(Is(p, 1, 0, {0, 255, 0, 136}));
+  CHECK(p.rgba[2 * 4 + 3] == 0);
+
+  block.assign(8, 0);  // DXT5: from 200 to 100
+  block[1] = 200, block[0] = 100;
+  block[3] = 0b00010001;  // pixels: 1, 2, 0 ..
+  block.insert(block.end(), colour.begin(), colour.end());
+  p = ReadDds(Dds(4, 4, "DXT5", 0, block));
+  CHECK(p.rgba[3] == 100);
+  CHECK(p.rgba[7] == (6 * 200 + 100) / 7);
+  CHECK(p.rgba[11] == 200);
+
+  p = ReadDds(Dds(2, 1, "\0\0\0", 32, {128, 1, 2, 3, 255, 4, 5, 6}));  // A R G B
+  CHECK(Is(p, 0, 0, {1, 2, 3, 128}));
+  CHECK(Is(p, 1, 0, {4, 5, 6, 255}));
+  p = ReadDds(Dds(2, 1, "\0\0\0", 16, {0xFC, 0x00, 0x00, 0x1F}));  // A1R5G5B5
+  CHECK(Is(p, 0, 0, {255, 0, 0, 255}));
+  CHECK(Is(p, 1, 0, {0, 0, 255, 0}));
+
+  // Not a picture, or cut short.
+  CHECK(ReadDds({}).w == 0);
+  CHECK(ReadDds(Bytes(200, 1)).w == 0);
+  CHECK(ReadDds(Dds(8, 4, "DXT1", 0, colour)).w == 0);
+  CHECK(ReadDds(Dds(2, 2, "\0\0\0", 32, {1, 2, 3, 4})).w == 0);
+}
+
+static Bytes Arc() {
+  const std::string name = "font/test.kbf", text = "hello";
+  // zlib with one stored block
+  Bytes packed = {0x78, 0x01, 0x01, 5, 0, 0xFA, 0xFF};
+  packed.insert(packed.end(), text.begin(), text.end());
+  packed.insert(packed.end(), 4, 0);  // the check sum, not looked at
+  Bytes b(32);
+  PutBe(b, 0, 0x19751120u), PutBe(b, 8, 1);
+  PutBe(b, 16, 32), PutBe(b, 20, static_cast<uint32_t>(32 + name.size() + 1));
+  PutBe(b, 24, 5), PutBe(b, 28, static_cast<uint32_t>(packed.size()));
+  b.insert(b.end(), name.begin(), name.end());
+  b.push_back(0);
+  b.insert(b.end(), packed.begin(), packed.end());
+  return b;
+}
+
+static void TestArc() {
+  Bytes b = Arc();
+  const Bytes got = FromArc(b, "test.kbf");
+  CHECK(std::string(got.begin(), got.end()) == "hello");
+  CHECK(FromArc(b, "other.kbf").empty());
+  b.resize(b.size() - 8);
+  CHECK(FromArc(b, "test.kbf").empty());
+  CHECK(FromArc({}, "test.kbf").empty());
+}
+
+static void TestFont() {
+  Bytes kbf(32 + 2 * 16);
+  std::memcpy(kbf.data(), "kbf", 3);
+  kbf[12] = 20, kbf[13] = 2, kbf[15] = 1;
+  PutBe(kbf, 20, 2);
+  PutBe(kbf, 32, 'A'), PutBe(kbf, 48, 'g');
+  const uint8_t g[] = {2, 1, 0xFF, 3, 5};
+  std::memcpy(&kbf[54], g, 5);
+  const Bytes dds = Dds(2, 2, "\0\0\0", 32, {255, 10, 10, 10, 255, 20, 20, 20, 255, 30, 30, 30, 255, 40, 40, 40});
+  Font f = ReadFont(kbf, dds);
+  CHECK(f.line == 20);
+  CHECK(f.letters['A'].known && f.letters['g'].known && !f.letters['b'].known);
+  const Letter& l = f.letters['g'];
+  CHECK(l.w == 2 && l.h == 1 && l.x == -1 && l.y == 3 && l.step == 5);
+  CHECK(l.u == 0 && l.v == 1);  // one cell per row, so the second letter is below the first
+  CHECK(Is(f.picture, 1, 1, {255, 255, 255, 40}));
+  kbf[13] = 3;  // a cell wider than the picture
+  CHECK(ReadFont(kbf, dds).picture.w == 0);
+  CHECK(ReadFont({}, dds).picture.w == 0);
+}
+
+static void TestSprite() {
+  Bytes csr(560 + 8192), col(32 + 2 * 64);
+  csr[560 + 64 * 5 + 1] = 0x21;  // y 5: x 2 = colour 1, x 3 = colour 2
+  const uint8_t red[] = {0, 0, 63}, over[] = {255, 63, 0};  // B G R
+  std::memcpy(&col[32 + 64 + 4], red, 3);
+  std::memcpy(&col[32 + 64 + 8], over, 3);
+  const Picture p = ReadSprite(csr, col, 1, 2, 5, 3, 1);
+  CHECK(p.w == 3 && p.h == 1);
+  CHECK(Is(p, 0, 0, {255, 0, 0, 255}));
+  CHECK(Is(p, 1, 0, {0, 255, 255, 255}));
+  CHECK(Is(p, 2, 0, {0, 0, 0, 0}));
+  CHECK(ReadSprite(csr, col, 2, 0, 0, 8, 8).w == 0);    // no such row of colours
+  CHECK(ReadSprite(csr, col, 0, 124, 0, 8, 8).w == 0);  // over the edge
+}
+
+int main() {
+  TestDds();
+  TestArc();
+  TestFont();
+  TestSprite();
+  std::printf(g_fail == 0 ? "game_art_core_test: all checks passed\n" : "game_art_core_test: %d checks failed\n", g_fail);
+  return g_fail == 0 ? 0 : 1;
+}

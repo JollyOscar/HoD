@@ -53,7 +53,7 @@ RULES = [
     Rule("book_loadouts.cpp book_loadouts.h", ("book_loadouts",), look="the grimoire's first page and the list (one screenshot each)"),
     Rule("menu_pages.*", ("achievements",), look="both pages (scenario achievements stops at each)"),
     Rule("card_aura.*", ("aura",)),
-    Rule("database*.*", look="F6 > Database and Customization > Database: one item, one enemy, a search (one screenshot each)",
+    Rule("database*.* book_canvas.* game_art_core.h", look="Customization > Database: the list, one item, one enemy, one character (bot action menu_page database=..., one screenshot each)",
          note="python mod_workspace/tools/imgui_checks/run_database_view.py first (seconds, no game: draws every page)"),
     Rule("card_rewards.*", ("card_rewards --cast 1,5,6,7",), look="the message and the Monster Compendium (one screenshot each)",
          note="5 = HP, damage, experience; 1 souls, 7 spells, 6 glyphs: only the ones that changed"),

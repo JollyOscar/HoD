@@ -277,7 +277,7 @@ class Book {
     if (const Item* x = ItemOf(key)) ItemPage(*x, view, p);
     else if (k.rfind("topic:", 0) == 0) TopicPage(rest, view, p);
     else if (k.rfind("char:", 0) == 0) CharacterPage(std::atoi(rest.c_str()), p);
-    else if (k.rfind("enemy:", 0) == 0) EnemyPage(data_.FindEnemy(rest), p);
+    else if (k.rfind("enemy:", 0) == 0) EnemyPage(data_.FindEnemy(rest), view, p);
     else if (k.rfind("chapter:", 0) == 0) ChapterPage(std::atoi(rest.c_str()), view, p);
     else if (k.rfind("crush:", 0) == 0) CrushPage(static_cast<size_t>(std::atoi(rest.c_str())), p);
     else if (k == "moves:sorin") SorinPage(view, p);
@@ -582,9 +582,12 @@ class Book {
       o.chests = std::max(o.chests, c->with_item);
     }
     if (lines.empty()) return;
-    Block t = TierTable("Chest");
+    Block t = TierTable("From");
     for (const auto& [where, odds] : lines) {
-      std::vector<Cell> row = {{"Ch. " + std::to_string(where.first) + " " + kChestKinds[static_cast<size_t>(where.second)], ChapterKey(where.first), 0}};
+      const std::string chapter = "Ch. " + std::to_string(where.first);
+      const Enemy* boss = where.second == 0 ? data_.FindEnemy(kChapterInfo[static_cast<size_t>(where.first)].boss) : nullptr;
+      std::vector<Cell> row = {boss ? Cell{boss->name + " (" + chapter + ")", Known(KeyOf(*boss)), 0}
+                                    : Cell{chapter + " " + kChestKinds[static_cast<size_t>(where.second)] + (where.second == 0 ? "" : " chest"), ChapterKey(where.first), 0}};
       for (const Odds& o : odds) {
         row.push_back({o.chests == 0 ? "-" : Chance(o.low, o.high) + (o.chests > 1 ? " (" + std::to_string(o.chests) + " chests)" : ""), "", 0});
       }
@@ -595,7 +598,7 @@ class Book {
       Bullet(p, "Blue chests have this only when you play alone. With others they hold Water of Life.");
     }
     Text(p, one ? std::string("Chance per chest for ") + kCharacterNames[static_cast<size_t>(view.character)] + ", without LCK."
-                : "Chance per chest, without LCK. It differs by character: pick yours at the top for the exact number.");
+                : "Chance per chest, without LCK. It differs by character: press Y next to the list to pick yours for the exact number.");
     if (x.type == kWeapon || x.type == kArmour) Text(p, kTierLuckNote);
   }
 
@@ -610,7 +613,7 @@ class Book {
     return s.empty() ? "Called by others" : s;
   }
 
-  void EnemyPage(const Enemy* e, Page& p) const {
+  void EnemyPage(const Enemy* e, const View& view, Page& p) const {
     if (!e) return;
     const int boss = BossChapter(*e);
     if (!e->desc.empty()) Text(p, e->desc);
@@ -662,7 +665,8 @@ class Book {
       if (e->def >= 250) Bullet(p, "Its body lets almost nothing through. Hit the weak spots: they have values of their own.");
     }
 
-    Head(p, "What it drops");
+    // A boss drops what the chest gives that appears when it is beaten.
+    Head(p, boss != 0 ? "Drops" : "What it drops");
     Block d = Table({"Item", "Chance", "For"});
     constexpr std::array<const char*, 3> kWhich = {"", " (rare)", " (soul)"};
     for (size_t i = 0; i < e->drops.size(); ++i) {
@@ -673,9 +677,26 @@ class Book {
       c.text += kWhich[i];
       d.rows.push_back({std::move(c), {Percent(x.rate / 10.0), "", 0}, {Who(item->mask, has_sorin_), "", 0}});
     }
-    if (d.rows.empty()) Text(p, boss != 0 ? "Nothing by itself: its loot is in the boss chest." : "Nothing.");
-    else p.push_back(std::move(d));
-    Link(p, boss != 0 ? "chapter:" + std::to_string(boss) : "topic:enemy_drops");
+    if (!d.rows.empty()) p.push_back(std::move(d));
+    else if (boss == 0) Text(p, "Nothing.");
+    if (boss == 0) {
+      Link(p, "topic:enemy_drops");
+      return;
+    }
+    ChestList(boss, 0, view, p);
+    Block rush = TierTable("Item");
+    for (const auto& r : rush_loot::kExclusives) {
+      if (r.chapter != boss || (view.character > 0 && !rush_loot::CanUse(r, view.character)) || !data_.Find(r.item_type, r.item_id)) continue;
+      std::vector<Cell> row = {ItemCell(r.item_type, r.item_id)};
+      for (int tier = 0; tier < static_cast<int>(kTiers); ++tier) row.push_back({tier < r.min_tier ? "-" : Percent(r.per_10000 / 100.0), "", 0});
+      rush.rows.push_back(std::move(row));
+    }
+    if (!rush.rows.empty()) {
+      Head(p, "Also drops in Boss Rush");
+      p.push_back(std::move(rush));
+      Link(p, "topic:rush");
+    }
+    Link(p, "topic:chests");
   }
 
   // ---- Chapters
@@ -709,7 +730,7 @@ class Book {
     }
     p.push_back(std::move(t));
     Text(p, view.character > 0 ? std::string("Chance per chest for ") + kCharacterNames[static_cast<size_t>(view.character)] + ", without LCK."
-                               : "The best chance any character has. Pick yours at the top for the exact number.");
+                               : "The best chance any character has. Press Y next to the list to pick yours for the exact number.");
     Text(p, kTierLuckNote);
   }
 

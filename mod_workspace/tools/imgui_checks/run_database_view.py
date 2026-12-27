@@ -4,7 +4,7 @@ headless, from the game files of an install. Draws every page once, walks down a
 pictures of the pages asked for. Seconds, no game.
 
   python mod_workspace/tools/imgui_checks/run_database_view.py --install <folder with game/ and user_data/> --out <folder> topic:start item:3:0
-  ... --small           # the size of the F6 window instead of the main menu's page
+  ... --high 1080 list:item:3:0 chapter:1@2   # next to the list; two pages further on
   ... --imgui <sdk>/thirdparty/imgui
 
 The pictures show the game's own tables: never commit them.
@@ -26,7 +26,7 @@ def main() -> int:
     ap.add_argument("--install", type=Path, required=True)
     ap.add_argument("--out", type=Path, required=True)
     ap.add_argument("--imgui", type=Path)
-    ap.add_argument("--small", action="store_true")
+    ap.add_argument("--high", type=int, default=720, help="height of the pictures (1080: as on a big screen)")
     ap.add_argument("pages", nargs="*")
     args = ap.parse_args()
     imgui = args.imgui or find_imgui()
@@ -40,13 +40,13 @@ def main() -> int:
     cxx = os.environ.get("CXX", "clang++" if os.name == "nt" else "g++")
     with tempfile.TemporaryDirectory() as tmp:
         exe = Path(tmp) / ("database_view" + (".exe" if os.name == "nt" else ""))
-        build = subprocess.run([cxx, "-std=c++20", "-O1", f"-I{imgui}", f"-I{SRC}", str(HERE / "database_view.cpp"), str(SRC / "database_view.cpp"),
+        build = subprocess.run([cxx, "-std=c++20", "-O1", f"-I{imgui}", f"-I{SRC}", str(HERE / "database_view.cpp"), str(SRC / "database_view.cpp"), str(SRC / "book_canvas.cpp"),
                                 *(str(imgui / n) for n in ("imgui.cpp", "imgui_widgets.cpp", "imgui_draw.cpp", "imgui_tables.cpp")), "-o", str(exe)],
                                capture_output=True, text=True)
         if build.returncode:
             print((build.stdout + build.stderr)[-4000:])
             return 1
-        env = dict(os.environ, **({"DB_VIEW_SMALL": "1"} if args.small else {}))
+        env = dict(os.environ, DB_VIEW_HIGH=str(args.high))
         return subprocess.run([str(exe), str(args.install), str(args.out), *args.pages], env=env).returncode
 
 

@@ -1,14 +1,16 @@
-// See database.h. The files are read once, in the background, when the database is first opened.
+// See database.h. The tables are read once, in the background, when the database is first opened; a picture when it is first shown.
 
 #include "database.h"
 
 #include <algorithm>
+#include <array>
 #include <chrono>
 #include <exception>
 #include <fstream>
 #include <future>
 #include <iterator>
 #include <memory>
+#include <mutex>
 #include <string>
 #include <utility>
 #include <vector>
@@ -16,8 +18,11 @@
 #include <imgui.h>
 
 #include <rex/logging.h>
+#include <rex/ui/immediate_drawer.h>
 
+#include "asset_patch.h"
 #include "database_view.h"
+#include "menu_pages.h"
 #include "mod_extras.h"
 #include "mod_tiers.h"
 #include "party_scale_core.h"
@@ -33,6 +38,12 @@ std::future<std::unique_ptr<Book>> g_reading;
 std::unique_ptr<Book> g_book;
 bool g_asked = false;
 Viewer g_viewer;
+rex::ui::ImmediateDrawer* g_drawer = nullptr;
+std::vector<std::unique_ptr<rex::ui::ImmediateTexture>> g_textures;
+std::vector<std::filesystem::path> g_roots;  // where pictures are looked for
+book::Art g_art;
+std::mutex g_test_mutex;
+std::string g_test_page;
 
 Bytes ReadFile(const std::filesystem::path& path) {
   std::ifstream in(path, std::ios::binary);
@@ -56,17 +67,45 @@ Package ReadPackage(const std::filesystem::path& data) {
   return p;
 }
 
+std::vector<std::filesystem::path> DlcFolders(const std::filesystem::path& dlc) {
+  std::vector<std::filesystem::path> folders;
+  std::error_code ec;
+  for (std::filesystem::directory_iterator it(dlc, ec), end; !ec && it != end; it.increment(ec)) {
+    if (it->is_directory(ec)) folders.push_back(it->path() / "data");
+  }
+  std::sort(folders.begin(), folders.end());
+  return folders;
+}
+
+// A picture as the game sees it: with the icons the mod draws into the game's sheets as they are read.
+Bytes ReadPicture(const std::string& path) {
+  for (const auto& root : g_roots) {
+    std::error_code ec;
+    if (!std::filesystem::is_regular_file(root / path, ec)) continue;
+    Bytes bytes = ReadFile(root / path);
+    const asset_patch::File file = asset_patch::Identify("/" + path);
+    if (file == asset_patch::File::kIconSheet || file == asset_patch::File::kSubIconSheet) {
+      asset_patch::OnRead(file, 0, bytes.data(), static_cast<uint32_t>(bytes.size()));
+    }
+    return bytes;
+  }
+  REXLOG_WARN("[mod] database: no picture {}", path);
+  return {};
+}
+
+ImTextureID MakeTexture(const game_art::Picture& p, bool sharp) {
+  auto texture = g_drawer->CreateTexture(static_cast<uint32_t>(p.w), static_cast<uint32_t>(p.h),
+                                         sharp ? rex::ui::ImmediateTextureFilter::kNearest : rex::ui::ImmediateTextureFilter::kLinear, false, p.rgba.data());
+  if (!texture) return ImTextureID{};
+  g_textures.push_back(std::move(texture));
+  return reinterpret_cast<ImTextureID>(g_textures.back().get());
+}
+
 std::unique_ptr<Book> ReadBook(const std::filesystem::path& game, const std::filesystem::path& dlc) {
   try {
     const auto start = std::chrono::steady_clock::now();
     std::vector<Package> packages = {ReadPackage(game)};
-    std::vector<std::filesystem::path> folders;
-    std::error_code ec;
-    for (std::filesystem::directory_iterator it(dlc, ec), end; !ec && it != end; it.increment(ec)) {
-      if (it->is_directory(ec)) folders.push_back(it->path());
-    }
-    std::sort(folders.begin(), folders.end());
-    for (const auto& f : folders) packages.push_back(ReadPackage(f / "data"));
+    for (const auto& f : DlcFolders(dlc)) packages.push_back(ReadPackage(f));
     const Bytes loot = ReadFile(game / "hrmod" / "loot_catalog.tsv");
     auto book = std::make_unique<Book>(Read(packages, std::string_view(reinterpret_cast<const char*>(loot.data()), loot.size())));
     const Data& d = book->data();
@@ -116,15 +155,56 @@ void Init(const std::filesystem::path& user_data_root, const std::filesystem::pa
   g_dlc = user_data_root / "0000000000000000" / "58410A7A" / "00000002";
 }
 
+void InitUi(rex::ui::ImmediateDrawer* drawer) {
+  g_drawer = drawer;
+  g_art.read = ReadPicture;
+  g_art.make = MakeTexture;
+}
+
+void Shutdown() {
+  g_art.Clear();
+  g_textures.clear();
+  g_drawer = nullptr;
+}
+
+void TestOpen(const std::string& key) {
+  {
+    std::lock_guard lock(g_test_mutex);
+    g_test_page = key;
+  }
+  menu_pages::Open(menu_pages::Page::kDatabase);
+}
+
 void DrawPanel() {
+  ImGui::PushTextWrapPos(0.0f);
+  ImGui::TextUnformatted("Every character, item, skill, enemy and chapter, and how the game works.");
+  ImGui::Spacing();
+  if (ImGui::Button("Open the book")) menu_pages::Open(menu_pages::Page::kDatabase);
+  ImGui::PopTextWrapPos();
+}
+
+bool DrawBook() {
+  if (!g_drawer) return true;
   if (!g_asked) {
     g_asked = true;
+    const std::vector<std::filesystem::path> dlc = DlcFolders(g_dlc);
+    g_roots = {g_game, g_game / "opd"};  // the game's own enemy pictures lie in opd, a DLC's don't
+    g_roots.insert(g_roots.end(), dlc.begin(), dlc.end());
     g_reading = std::async(std::launch::async, ReadBook, g_game, g_dlc);
   }
   if (g_reading.valid() && g_reading.wait_for(std::chrono::seconds(0)) == std::future_status::ready) g_book = g_reading.get();
   if (!g_book) {
-    ImGui::TextDisabled("%s", g_reading.valid() ? "Reading the game's files..." : "The game's files could not be read. See the newest file in the logs folder.");
-    return;
+    book::Canvas c(g_art, ImGui::GetWindowDrawList(), ImGui::GetIO().DisplaySize);
+    c.Book();
+    const bool reading = g_reading.valid();
+    c.Text(book::Face::kText, 24.0f, book::kLeftText.x, 300.0f, reading ? "Reading the game's files..." : "The game's files could not be read.");
+    if (!reading) c.Text(book::Face::kText, 24.0f, book::kLeftText.x, 330.0f, "See the newest file in the logs folder.");
+    c.Finish();
+    return ImGui::IsKeyPressed(ImGuiKey_GamepadFaceRight, false) || ImGui::IsKeyPressed(ImGuiKey_Escape, false);
+  }
+  {
+    std::lock_guard lock(g_test_mutex);
+    if (!g_test_page.empty()) g_viewer.Open(std::exchange(g_test_page, {}));
   }
   Live live;
   live.playing = extras::ActiveCharId();
@@ -133,7 +213,7 @@ void DrawPanel() {
   live.set_wished = [](int type, int id, bool on) { extras::SetWished(type, id, on); };
   live.options = Options();
   live.counter = sorin_counter::On();
-  g_viewer.Draw(*g_book, live);
+  return g_viewer.Draw(*g_book, live, g_art);
 }
 
 }  // namespace harmony::database

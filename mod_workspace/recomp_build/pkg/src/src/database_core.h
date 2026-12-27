@@ -61,6 +61,7 @@ struct Item {
   std::string name, desc;
   uint32_t mask = 0;  // who can use it, Bit(character)
   int rarity = 0, price = 0;
+  int icon = -1;      // cell of its icon sheet
   int stock = 0;      // 1 = always in the shop, 2 = once Chapter 6 is beaten
   std::array<int, 5> stats{};  // STR INT CON MND LCK
   int hp = 0, mp = 0, def = 0;
@@ -86,6 +87,7 @@ struct Drop {
 };
 struct Enemy {
   std::string code, name, desc;
+  int id = 0;
   int hp = 0, attack = 0, def = 0, mnd = 0, score = 0;
   std::array<int, kResists> resists{};
   std::array<Drop, 3> drops{};  // the usual one, the rare one, the soul
@@ -228,19 +230,20 @@ struct Layout {
   size_t name, desc, mask;                  // offsets in a record; mask 0 = none
   size_t name_kind;                         // category of the text file
   size_t elements, power, cost, rarity;     // skills
+  size_t icon;
 };
 constexpr Layout kLayouts[] = {
-    {"WEPN", kWeapon, 56, 60, 54, 0, 0, 0, 0, 144},
-    {"GURD", kArmour, 0, 4, 18, 2, 0, 0, 0, 72},
-    {"USEI", kConsumable, 0, 4, 0, 4, 0, 0, 0, 52},
-    {"SWPN", kSubweapon, 34, 38, 32, 13, 6, 10, 16, 64},
-    {"SOUL", kSoul, 0, 4, 0, 13, 18, 34, 42, 58},
-    {"DKMG", kDarkMagic, 0, 4, 44, 13, 12, 28, 36, 56},
-    {"LERN", kSpell, 0, 4, 44, 13, 12, 28, 36, 56},
-    {"GLYP", kGlyph, 0, 4, 44, 13, 12, 28, 36, 56},
-    {"SPRT", kSpirit, 0, 4, 44, 13, 12, 28, 36, 56},
-    {"BST4", kBeast, 0, 4, 44, 13, 12, 28, 36, 56},
-    {"MART", kMartialArt, 0, 4, 42, 13, 12, 28, 34, 54},
+    {"WEPN", kWeapon, 56, 60, 54, 0, 0, 0, 0, 144, 44},
+    {"GURD", kArmour, 0, 4, 18, 2, 0, 0, 0, 72, 64},
+    {"USEI", kConsumable, 0, 4, 0, 4, 0, 0, 0, 52, 48},
+    {"SWPN", kSubweapon, 34, 38, 32, 13, 6, 10, 16, 64, 22},
+    {"SOUL", kSoul, 0, 4, 0, 13, 18, 34, 42, 58, 48},
+    {"DKMG", kDarkMagic, 0, 4, 44, 13, 12, 28, 36, 56, 46},
+    {"LERN", kSpell, 0, 4, 44, 13, 12, 28, 36, 56, 46},
+    {"GLYP", kGlyph, 0, 4, 44, 13, 12, 28, 36, 56, 46},
+    {"SPRT", kSpirit, 0, 4, 44, 13, 12, 28, 36, 56, 46},
+    {"BST4", kBeast, 0, 4, 44, 13, 12, 28, 36, 56, 46},
+    {"MART", kMartialArt, 0, 4, 42, 13, 12, 28, 34, 54, 44},
 };
 constexpr uint32_t kEveryone = 0x7FFu;  // the game's eleven
 
@@ -252,6 +255,7 @@ inline Item ReadItem(const Layout& l, const Bytes& b, size_t at, int id, const T
   x.desc = OneLine(text.Get(l.name_kind + 1, U32(b, at + l.desc)));
   x.mask = l.mask ? U16(b, at + l.mask) : l.type == kSoul ? Bit(1) : kEveryone;
   x.rarity = S16(b, at + l.rarity);
+  x.icon = U16(b, at + l.icon);
   if (l.type == kWeapon) {
     x.group = S16(b, at + 6);
     x.elements = U16(b, at + 10) & 0xFFFu;
@@ -334,6 +338,7 @@ inline void ReadEnemies(const Bytes& b, const Texts& own, const Texts& base, Dat
   for (size_t at = 12; at + kSize <= b.size(); at += kSize) {
     Enemy e;
     e.code = Name(b, at + 80, 16);
+    e.id = U16(b, at + 2);
     const uint32_t line = U16(b, at + 42);
     const auto text = [&](size_t kind) {
       std::string s = own.Get(kind, line);

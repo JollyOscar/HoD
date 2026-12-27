@@ -4,11 +4,13 @@
 //   database_view <install folder> <output folder> [<page key> ...]
 // Writes one picture (.ppm) per key; without an install folder that has game files there is nothing to see.
 #include <algorithm>
+#include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
 #include <iterator>
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -32,12 +34,36 @@ db::Package ReadPackage(const fs::path& data) {
   for (const char* folder : {"text", "item", "player", "enemy", "stage"}) {
     if (!fs::is_directory(data / folder)) continue;
     std::vector<fs::path> files;
-    for (const auto& f : fs::directory_iterator(data / folder)) files.push_back(f.path());
+    for (const auto& f : fs::directory_iterator(data / folder)) {
+      if (f.is_regular_file()) files.push_back(f.path());
+    }
     std::sort(files.begin(), files.end());
     for (const auto& f : files) p.files.emplace_back(f.filename().string(), ReadFile(f));
   }
   return p;
 }
+
+// A picture of the game's; its address is what Dear ImGui knows it by.
+struct Sheet {
+  harmony::game_art::Picture picture;
+  bool sharp;
+  void At(float u, float v, float out[4]) const {
+    const auto texel = [&](int x, int y, int k) {
+      x = std::clamp(x, 0, picture.w - 1), y = std::clamp(y, 0, picture.h - 1);
+      return static_cast<float>(picture.rgba[static_cast<size_t>(y * picture.w + x) * 4u + static_cast<size_t>(k)]) / 255.0f;
+    };
+    const float x = u * static_cast<float>(picture.w), y = v * static_cast<float>(picture.h);
+    if (sharp) {
+      for (int k = 0; k < 4; ++k) out[k] = texel(static_cast<int>(x), static_cast<int>(y), k);
+      return;
+    }
+    const float fx = std::floor(x - 0.5f), fy = std::floor(y - 0.5f), dx = x - 0.5f - fx, dy = y - 0.5f - fy;
+    const int ix = static_cast<int>(fx), iy = static_cast<int>(fy);
+    for (int k = 0; k < 4; ++k) {
+      out[k] = (texel(ix, iy, k) * (1 - dx) + texel(ix + 1, iy, k) * dx) * (1 - dy) + (texel(ix, iy + 1, k) * (1 - dx) + texel(ix + 1, iy + 1, k) * dx) * dy;
+    }
+  }
+};
 
 struct Picture {
   int w, h;
@@ -49,12 +75,12 @@ struct Picture {
         for (unsigned i = 0; i < cmd.ElemCount; i += 3) {
           const ImDrawVert* v[3];
           for (int k = 0; k < 3; ++k) v[k] = &list->VtxBuffer[static_cast<int>(cmd.VtxOffset + list->IdxBuffer[static_cast<int>(cmd.IdxOffset + i) + k])];
-          Triangle(v, cmd.ClipRect, tex);
+          Triangle(v, cmd.ClipRect, tex, cmd.TexRef._TexData ? nullptr : reinterpret_cast<const Sheet*>(cmd.TexRef._TexID));
         }
       }
     }
   }
-  void Triangle(const ImDrawVert* const v[3], const ImVec4& clip, ImTextureData* tex) {
+  void Triangle(const ImDrawVert* const v[3], const ImVec4& clip, ImTextureData* tex, const Sheet* sheet) {
     const auto side = [](const ImVec2& a, const ImVec2& b, float x, float y) { return (b.x - a.x) * (y - a.y) - (b.y - a.y) * (x - a.x); };
     const float area = side(v[0]->pos, v[1]->pos, v[2]->pos.x, v[2]->pos.y);
     if (area == 0.0f) return;
@@ -64,7 +90,7 @@ struct Picture {
     const int y0 = std::max(0, static_cast<int>(low(&ImVec2::y, clip.y))), y1 = std::min(h - 1, static_cast<int>(high(&ImVec2::y, clip.w)));
     for (int y = y0; y <= y1; ++y) {
       for (int x = x0; x <= x1; ++x) {
-        const float px = static_cast<float>(x) + 0.5f, py = static_cast<float>(y) + 0.5f;
+        const float px = static_cast<float>(x) + 0.5007f, py = static_cast<float>(y) + 0.5003f;  // never on an edge two triangles share
         if (px < clip.x || px >= clip.z || py < clip.y || py >= clip.w) continue;
         const float k[3] = {side(v[1]->pos, v[2]->pos, px, py) / area, side(v[2]->pos, v[0]->pos, px, py) / area, side(v[0]->pos, v[1]->pos, px, py) / area};
         if (k[0] < 0.0f || k[1] < 0.0f || k[2] < 0.0f) continue;
@@ -74,12 +100,17 @@ struct Picture {
           uv[0] += k[i] * v[i]->uv.x;
           uv[1] += k[i] * v[i]->uv.y;
         }
-        const int tx = std::clamp(static_cast<int>(uv[0] * static_cast<float>(tex->Width)), 0, tex->Width - 1);
-        const int ty = std::clamp(static_cast<int>(uv[1] * static_cast<float>(tex->Height)), 0, tex->Height - 1);
-        const auto* texel = static_cast<const unsigned char*>(tex->GetPixelsAt(tx, ty));
-        const float a = c[3] * static_cast<float>(texel[tex->BytesPerPixel - 1]) / 255.0f;
+        float t[4] = {1.0f, 1.0f, 1.0f, 1.0f};
+        if (sheet) {
+          sheet->At(uv[0], uv[1], t);
+        } else {
+          const int tx = std::clamp(static_cast<int>(uv[0] * static_cast<float>(tex->Width)), 0, tex->Width - 1);
+          const int ty = std::clamp(static_cast<int>(uv[1] * static_cast<float>(tex->Height)), 0, tex->Height - 1);
+          t[3] = static_cast<float>(static_cast<const unsigned char*>(tex->GetPixelsAt(tx, ty))[tex->BytesPerPixel - 1]) / 255.0f;
+        }
+        const float a = c[3] * t[3];
         float* out = &rgb[static_cast<size_t>((y * w + x) * 3)];
-        for (int j = 0; j < 3; ++j) out[j] = out[j] * (1.0f - a) + c[j] * a;
+        for (int j = 0; j < 3; ++j) out[j] = out[j] * (1.0f - a) + c[j] * t[j] * a;
       }
     }
   }
@@ -110,10 +141,25 @@ int main(int argc, char** argv) {
   io.IniFilename = nullptr;
   io.ConfigFlags |= ImGuiConfigFlags_NavEnableGamepad | ImGuiConfigFlags_NavEnableKeyboard;
   io.BackendFlags |= ImGuiBackendFlags_HasGamepad | ImGuiBackendFlags_RendererHasTextures | ImGuiBackendFlags_RendererHasVtxOffset;
-  const bool small = std::getenv("DB_VIEW_SMALL") != nullptr;
-  const float scale = small ? 1.0f : 2.0f;
-  const ImVec2 size = small ? ImVec2(695.0f, 625.0f) : ImVec2(1800.0f, 930.0f);
+  const float high = std::getenv("DB_VIEW_HIGH") ? static_cast<float>(std::atoi(std::getenv("DB_VIEW_HIGH"))) : 720.0f;
+  const ImVec2 size(std::floor(high * 16.0f / 9.0f), high);
   io.DisplaySize = size;
+  harmony::book::Art art;
+  std::vector<fs::path> roots = {game};
+  for (const auto& f : folders) roots.push_back(f / "data");
+  art.read = [&](const std::string& path) {
+    for (const char* below : {"", "opd"}) {  // the game's own enemy pictures lie in opd, a DLC's don't
+      for (const auto& r : roots) {
+        if (fs::exists(r / below / path)) return ReadFile(r / below / path);
+      }
+    }
+    return db::Bytes{};
+  };
+  std::vector<std::unique_ptr<Sheet>> sheets;
+  art.make = [&](const harmony::game_art::Picture& p, bool sharp) {
+    sheets.push_back(std::make_unique<Sheet>(Sheet{p, sharp}));
+    return reinterpret_cast<ImTextureID>(sheets.back().get());
+  };
   db::Viewer viewer;
   db::Live live;
   live.playing = 1;
@@ -126,9 +172,8 @@ int main(int argc, char** argv) {
     ImGui::NewFrame();
     ImGui::SetNextWindowPos({0.0f, 0.0f});
     ImGui::SetNextWindowSize(size);
-    ImGui::Begin("Database", nullptr, small ? ImGuiWindowFlags_None : ImGuiWindowFlags_NoDecoration);
-    ImGui::SetWindowFontScale(scale);
-    viewer.Draw(book, live);
+    ImGui::Begin("Database", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoNav | ImGuiWindowFlags_NoBackground);
+    viewer.Draw(book, live, art);
     ImGui::End();
     ImGui::Render();
     for (ImTextureData* t : ImGui::GetPlatformIO().Textures) {
@@ -142,25 +187,42 @@ int main(int argc, char** argv) {
     frame(nullptr);
     frame(nullptr);
   }
-  // The controller: down through the page, and on past its first screen.
+  // The controller: down through the links of a page, and on to its next pages.
+  const auto press = [&](ImGuiKey key) {
+    io.AddKeyEvent(key, true);
+    frame(nullptr);
+    io.AddKeyEvent(key, false);
+    frame(nullptr);
+  };
   viewer.Open("chapter:1");
   frame(nullptr);
   frame(nullptr);
-  for (int i = 0; i < 600; ++i) {
-    io.AddKeyEvent(ImGuiKey_GamepadDpadDown, i % 2 == 0);
-    if (i == 60) io.AddKeyEvent(ImGuiKey_GamepadDpadRight, true);
-    if (i == 61) io.AddKeyEvent(ImGuiKey_GamepadDpadRight, false);
-    frame(nullptr);
-  }
-  io.AddKeyEvent(ImGuiKey_GamepadDpadDown, false);
-  float scrolled = 0.0f;
-  for (const ImGuiWindow* w : ImGui::GetCurrentContext()->Windows) {
-    if (std::string(w->Name).find("##page") != std::string::npos) scrolled = w->Scroll.y;
-  }
-  std::printf("%zu pages drawn; the controller scrolled a page by %.0f pixels\n", book.entries().size(), static_cast<double>(scrolled));
+  const int pages = viewer.pages();
+  for (int i = 0; i < 400; ++i) press(ImGuiKey_GamepadDpadDown);
+  const int turned = viewer.turned();
+  std::printf("%zu pages drawn; the controller went %d times to the next pages (%d in all)\n", book.entries().size(), turned, pages);
   for (int i = 3; i < argc; ++i) {
-    viewer.Open(argv[i]);
+    std::string key = argv[i];
+    const std::string search = key.rfind("search:", 0) == 0 ? key.substr(7) : "";
+    if (!search.empty()) key = "topic:start";
+    const bool list = key.rfind("list:", 0) == 0;  // the closed entry, next to the list
+    int turns = 0;
+    if (const size_t at = key.find('@'); at != std::string::npos) turns = std::atoi(key.c_str() + at + 1), key.erase(at);
+    viewer.Open(list ? key.substr(5) : key);
     for (int f = 0; f < 3; ++f) frame(nullptr);
+    if (list || !search.empty()) press(ImGuiKey_GamepadFaceRight);
+    if (!search.empty()) {
+      press(ImGuiKey_GamepadFaceLeft);
+      for (int f = 0; f < 3; ++f) frame(nullptr);
+      io.AddInputCharactersUTF8(search.c_str());
+      for (int f = 0; f < 3; ++f) frame(nullptr);
+      if (std::string(viewer.search()) != search) {
+        std::printf("FAIL the search box took \"%s\"\n", viewer.search());
+        return 1;
+      }
+      press(ImGuiKey_Enter);
+    }
+    for (int t = 0; t < turns; ++t) press(ImGuiKey_GamepadDpadRight);
     Picture p{static_cast<int>(size.x), static_cast<int>(size.y), {}};
     p.rgb.assign(static_cast<size_t>(p.w * p.h * 3), 0.05f);
     frame(&p);
@@ -169,5 +231,5 @@ int main(int argc, char** argv) {
     p.Save(out / (name + ".ppm"));
   }
   ImGui::DestroyContext();
-  return scrolled > 0.0f ? 0 : 1;
+  return turned > 0 ? 0 : 1;
 }

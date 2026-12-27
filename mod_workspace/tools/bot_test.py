@@ -85,7 +85,8 @@ Script steps (TOML [[step]] tables, `do = "<action>"`), see src/testbot.cpp:
                                                bot has and what is counted for it
   blue_cards n [show]                          card rewards as if n blue cards were owned (-1 = the real number); show = the
                                                message for that step
-  menu_page [tab] [close] [label]              the mod's pages over the main menu: tab 0 Auras, 1 Color Palettes; logs open or closed
+  menu_page [tab] [close] [database] [label]   the mod's pages over the main menu: tab 0 Auras, 1 Color Palettes; logs open or closed;
+                                               database = a page of the database book to open ("item:3:6", "char:1", "enemy:x1dr00")
   aura [id] [colour] [rainbow] [show_team] [label]  wear a card aura (id 0 = none) as if every card were owned; logs what is drawn
   teammates [label]                            log the teammate locator view (pos, dist, down, arrow)
   jukebox [op arg label]                       jukebox/mini player: op play N|play_pause|next|prev|seek S|

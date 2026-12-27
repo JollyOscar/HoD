@@ -1,6 +1,6 @@
 // Two pages of the mod's own over the game's main menu. Its Achievements row (which does nothing on PC) opens the list of
 // achievements, and its Storage Device row (a PC has one place for the save) is now called Customization: auras and
-// colour palettes. While a page is open the game gets no input. Display and local settings only.
+// colour palettes, and the database, which is a book over the whole screen. While a page is open the game gets no input. Display and local settings only.
 #pragma once
 
 #include <cstdint>
@@ -13,12 +13,12 @@ class WindowedAppContext;
 
 namespace harmony::menu_pages {
 
-enum class Page : uint8_t { kAchievements, kCustomization, kLoadouts };  // kLoadouts: at a grimoire in a stage (book_loadouts.h)
+enum class Page : uint8_t { kAchievements, kCustomization, kDatabase, kLoadouts };  // kLoadouts: at a grimoire in a stage (book_loadouts.h)
 
 void InitUi(rex::ui::ImGuiDrawer* drawer, rex::ui::WindowedAppContext* app_context);
 void Shutdown();
 
-void Open(Page page);  // any thread
+void Open(Page page);  // any thread. The database also opens over another page, and leaving it goes back there
 void Close();
 bool IsOpen();
 
