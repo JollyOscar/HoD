@@ -4608,7 +4608,7 @@ def sorin_air_check(logs: dict[str, str], args: argparse.Namespace) -> list[tupl
 
 # ---- The counter's stance, the draws in the air and the aura on the screen ---------------------------
 
-STANCE_ROUNDS = ("ground", "air", "catch", "catch_air", "draw", "perfect")
+STANCE_ROUNDS = ("ground", "air", "catch", "catch_air", "skills", "draw", "perfect")
 
 
 def sorin_stance_prepare(bot: Bot, args: argparse.Namespace) -> None:
@@ -4654,6 +4654,9 @@ def sorin_stance_steps(i: int, role: str, args: argparse.Namespace) -> list[dict
                       {"do": "god", "on": False}, tap("Down+B"), game(500), *near, game(1800), {"do": "god"}],
             "catch_air": [{"do": "warp_enemy", "dx": -190, "dy": -20, **CH1_ROOM}, game(500), {"do": "god", "on": False}, *jump, tap("Down+B"),
                           {"do": "release", "button": "A"}, *near, game(1800), {"do": "god"}],
+            # Y, the blades and the awakened form take the stance's place: it must stop catching at once
+            "skills": away(-190) + [{"do": "sorin", "focus": 5}] + [s for b in ("Y", "Up+Y", "B") for s in (tap("Down+B"), game(500), tap(b), game(1900))] +
+                      [END_FORM, game(1200)],
             "draw": [{"do": "sorin", "counter_window": 0}] + away(-80) + draw(0.85),
             "perfect": away(-80) + [{"do": "hold", "button": "A"}, game(80), {"do": "hold", "button": "X"}, {"do": "sorin", "charge": 0.56},
                                     {"do": "release", "button": "X"}, {"do": "release", "button": "A"}, game(1300)],
@@ -4682,18 +4685,23 @@ def sorin_stance_check(logs: dict[str, str], args: argparse.Namespace) -> list[t
         p = part(text, label)
         shown = re.findall(held, p)
         time = sum(float(s) for _, s in shown)
-        out.append((bool(shown) and int(shown[0][0]) == first and abs(time - 0.30) < 0.04 and "sorin counter whiff" in p,
-                    f"{host}: {label}: the stance shows as long as it catches, 0.30 s ({shown})"))
+        out.append((bool(shown) and int(shown[0][0]) == first and abs(time - 0.50) < 0.04 and "sorin counter whiff" in p,
+                    f"{host}: {label}: the stance shows as long as it catches, 0.50 s ({shown})"))
         out.append((f"stance of him lowered, pose {last}" in p, f"{host}: {label}: lowered at the end (143 landed = 142)")
                    if last == 142 else ("stance of him lowered" in p, f"{host}: {label}: lowered at the end"))
     for label in ("catch", "catch_air"):
         p = part(text, label)
         out.append((p.count("sorin counter strike") == 1 and "lowered" not in p and dealt(label) > 0, f"{host}: {label}: hit in the stance, answered, {dealt(label)} damage"))
+    p = part(text, "skills")
+    left = p.count("counter stance left for a skill")
+    out.append((left == 3 and "sorin counter whiff" not in p, f"{host}: skills: Y, blades and the awakened form end the stance ({left} of 3)"))
     for label, pose in (("draw", 112), ("perfect", 136)):
         out.append((f"sorin body pose {pose} " in part(text, label) and dealt(label) > 0, f"{host}: {label} in the air: pose {pose}, {dealt(label)} damage"))
     got = [float(x) for x in re.findall(r"sorin stance of a friend ([\d.]+) s, pose 14[01]", seen)]
-    lowered = seen.count("stance of a friend lowered")
-    out.append((len(got) == 4 and lowered == 2, f"{guest}: sees all four stances {got} and two of them lowered ({lowered})"))
+    ended = got.count(0.0)  # told that a skill took its place
+    out.append((len(got) - ended == 7 and ended == 3, f"{guest}: sees all seven stances {got} and is told of the three that ended early"))
+    p = re.split(r"sorin stance of a friend 0\.00 s", seen)[0]
+    out.append((p.count("stance of a friend lowered") == 2, f"{guest}: sees the two that ran out lowered ({p.count('stance of a friend lowered')})"))
     off = re.compile(r"the old way was off by ([\d.]+) px, flame at his head ([\d.]+) units")
     for name, t in logs.items():
         v = [(float(a), float(b)) for a, b in off.findall(part(t, "run"))]

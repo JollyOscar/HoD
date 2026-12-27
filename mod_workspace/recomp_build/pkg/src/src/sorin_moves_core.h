@@ -706,7 +706,7 @@ inline constexpr Anim kAnims[] = {
     {kPerfectAir, 13, false, 0, 8}, {kPerfectCrouch, 14, false, 0, 8},
     {kCounterCut, 27, false, 0, 21},  // free once the second slash is out; it hits by itself, not with his frames
     {139, 20, false, 0, 19},  // the rising cut (sorin_rise_core.h): over with the last hit, then the game's own jump
-    {kCounterStand, 18, true, 0}, {kCounterAir, 18, true, 0}, {kCounterStandEnd, 12, false, 0}, {kCounterAirEnd, 12, false, 0},
+    {kCounterStand, 30, true, 0}, {kCounterAir, 30, true, 0}, {kCounterStandEnd, 12, false, 0}, {kCounterAirEnd, 12, false, 0},
 };
 // What he is doing, from the game's own animation (it runs on underneath his poses): the ground flag
 // and the logical animation lag behind while a swing or a jump is on.

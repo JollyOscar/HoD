@@ -16,7 +16,7 @@
 namespace harmony::sorin::counter {
 
 struct Tuning {
-  float window = 0.30f;      // the stance catches hits this long (design doc: about 0.3 s; a perfect draw's is 0.193 s)
+  float window = 0.50f;      // the stance catches hits this long (Alex, 2026-12-27; it was 0.30 s; a perfect draw's is 0.193 s)
   float after = 0.60f;       // after a catch nothing hurts him for this long: his answer (animation 138, 0.45 s) and 0.15 s more
   float power = 1.0f;        // the answer = a perfect draw times this (1 = exactly a perfect draw)
   float stance_mp = 0.0f;    // MP to take the stance (design doc: none)

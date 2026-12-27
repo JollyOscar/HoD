@@ -234,7 +234,7 @@ PowerShell session. First full build (extract, codegen, compile; 10-30 min, ~10 
   Flow: `GivesWay` ends a pose from its `free` tick (`kAnims`) when he runs, jumps, crouches, lands or swings; keep `free` past the last attack box of a draw.
   `Pressed` = 0.15 s input buffer for Y; B and the blades wait 0.35 s (`skill_buffer`) with the direction held at the press (`SkillPress`). In the pause of a hit (player +2932)
   the game doesn't read the pad, so the mod reads the buttons itself then (no bot run has shown that pause yet). Bot scenario `sorin_dive` (2 bots); every skill in the air, late presses and the counter against several enemies: `sorin_air` (2 bots).
-  Counter draw (#146 idea 5; `sorin_counter.h` + `sorin_counter_core.h`, code in `sorin_moves.cpp`): Down + B (also in the air) holds the hilt for `window` s, with a hurt box as high as he stands: a hit in it
+  Counter draw (#146 idea 5; `sorin_counter.h` + `sorin_counter_core.h`, code in `sorin_moves.cpp`): Down + B (also in the air) holds the sheathed sword up for `window` s (0.5; animation 140 / 141 is as long), with a hurt box as high as he stands: a hit in it
   goes through the dash's "ignore this hit" path (`OnTakeDamage`) and is answered by a free perfect draw. `user_data/mod_sorin_counter.toml` with
   `enabled = false` makes it his dash cut again. The stance has pictures of its own (140 ground, 141 air),
   on screen exactly as long as it catches; 142 / 143 = he lowers the sword when nothing came. Friends get its length once (`Fx::kGuard`) and end it themselves.

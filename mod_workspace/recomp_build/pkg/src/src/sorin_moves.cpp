@@ -1444,6 +1444,14 @@ void AfterPlayerStep(PPCContext& ctx, uint8_t* base, uint32_t player, uint32_t d
     return true;
   };
 
+  // The stance is on screen exactly as long as it catches: a skill that takes its place ends it, on his friends' screens too.
+  const auto leave_stance = [&] {
+    if (!L.counter.Guarding()) return;
+    L.counter.Cancel();
+    Send(Fx::kGuard, cx, cy, cx, 0.001f, dir, 0, grounded ? kCounterStand : kCounterAir);
+    if (harmony::testbot::Active()) REXLOG_INFO("[test] sorin counter stance left for a skill");
+  };
+
   // Charging goes on in every move; what is let go comes out when the move allows it. His counter has to be over too:
   // the stance would guard the draw, and the draw would cover its two slashes.
   const bool counters = L.counter.Guarding() || L.counter.strike ||
@@ -1573,8 +1581,10 @@ void AfterPlayerStep(PPCContext& ctx, uint8_t* base, uint32_t player, uint32_t d
     if (L.sub.up) {
       L.sub.Use();
       if (L.blades) {
+        leave_stance();
         FireBlades(ctx, base, cx, cy, dir, w.atk, true);
       } else if (spend(kTune.blade_mp)) {
+        leave_stance();
         L.blades = true;
         L.blade_age = 0.0f;
         L.blade_id = NewAttackId();
@@ -1586,6 +1596,7 @@ void AfterPlayerStep(PPCContext& ctx, uint8_t* base, uint32_t player, uint32_t d
       }
     } else if (L.far_big &= PlayerMp(ctx, base, dll) >= kTune.far_big_mp;  // too little MP left: the quick one
                L.far_wait <= 0.0f && L.sub.Use() && spend(L.far_big ? kTune.far_big_mp : kTune.far_mp)) {
+      leave_stance();
       const bool big = L.far_big, nine = Nine(sorin_skills::kDistant);
       const float width = big ? kTune.far_big_width : kTune.far_width, lead = big ? 0.0f : L.far_lead;
       float tx = cx + dir * kTune.far_default, ty = cy;
@@ -1662,12 +1673,14 @@ void AfterPlayerStep(PPCContext& ctx, uint8_t* base, uint32_t player, uint32_t d
         } else if (L.focus.awake) {
           if (L.leave.Press() || twice) {
             L.leave = {};
+            leave_stance();
             L.focus.End();
             PlayPose(player, 123);
           } else {
             PlayAt(ctx, base, kSeNo, cx, cy);  // not enough bright diamonds yet
           }
         } else if (L.focus.Awaken()) {
+          leave_stance();
           if (Nine(sorin_skills::kAwaken)) L.focus.bright = level9::kAwakenBright;
           Show(ctx, base, Fx::kAwaken, cx, cy, cx, cy, dir, 121);
           Count(&Shared::n_awake);
