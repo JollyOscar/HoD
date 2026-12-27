@@ -61,6 +61,24 @@ int main() {
     for (int i = 0; i < 400 && l.Step(rise::kTick, -1.0f, false); ++i) top = std::max(top, l.h);
     CHECK(top >= h + way && l.h == 0.0f);
   }
+  {  // The game stood still while it was up, and moved it a little: down from there to its place. Somewhere else = another enemy.
+    Lift l;
+    l.Catch(caught, lift::kNoCap);
+    while (l.rising) l.Step(rise::kTick, -1.0f, false);
+    const float h = l.h;
+    CHECK(!l.Resume(200.0f, h) && !l.Resume(0.0f, h + 100.0f) && !l.Resume(0.0f, -100.0f) && !l.Resume(NAN, h) && l.h == h);
+    CHECK(l.Resume(3.0f, h - 5.0f) && l.h == h - 5.0f && !l.rising);
+    float last = l.h;
+    int n = 0;
+    for (; n < 300 && l.Step(rise::kTick, -1.0f, false); ++n) {
+      CHECK(l.h <= last);
+      last = l.h;
+    }
+    CHECK(n > 10 && n < 60 && l.h == 0.0f);
+    l.Catch(caught, lift::kNoCap);  // it has fallen all the way by itself: it just stands there
+    l.Step(rise::kTick, -1.0f, false);
+    CHECK(l.Resume(0.0f, -2.0f) && l.h == 0.0f && !l.Step(rise::kTick, -1.0f, false));
+  }
   std::printf(failures ? "%d failed\n" : "ok\n", failures);
   return failures != 0;
 }

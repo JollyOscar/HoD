@@ -124,9 +124,9 @@ float Before(uint32_t enemy, const std::string* codename, float dt) {
   const auto it = g_up.find(enemy);
   if (it == g_up.end()) return 1.0f;
   Entry& e = it->second;
-  // Left over from an earlier enemy. After a long gap (the pause menu) it only goes on if it still hangs where it was put.
-  const bool hangs = F32(enemy + kX) == e.x && F32(enemy + kY) == e.y - e.lift.h;
-  if (e.handle != U32(enemy + kHandle) || (now - e.at > std::chrono::seconds(2) && !hangs)) {
+  // Left over from an earlier enemy, or the game stood still for long: then it comes down from where it is now.
+  const bool late = now - e.at > std::chrono::seconds(2);
+  if (e.handle != U32(enemy + kHandle) || (late && !e.lift.Resume(F32(enemy + kX) - e.x, e.y - F32(enemy + kY)))) {
     g_up.erase(it);
     Refresh();
     return 1.0f;
