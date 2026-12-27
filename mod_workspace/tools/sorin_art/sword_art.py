@@ -309,15 +309,20 @@ SWORDS = [  # weapon ids 165..194
 ]
 
 
+# For the swords and maces of Soma and Alucard in his hands (they keep the game's own icons): clean steel, plain iron
+STEEL = Sword("plain steel", "k 14181e g 8a6a3c y d8b468 w f4f8fc s b4c0cc b 6c7884", ["." * 16] * 16, ["", ".g", "gg", "gy", "gg", ".g", ""], "s", "w", "w")
+MACE = Sword("plain iron", "k 101218 g 5c6068 y a8aeb8 w ccd2da s 868c98 b 484c56", ["." * 16] * 16, ["", "", "gg", "gy", "gg", "", ""], "w", "b", "ss")
+
 IRON, YAMATO = 15, 16
 LOOK = [*range(15), *([10, 11, 12, 13, 14] * 2), 0, IRON, IRON, IRON, IRON]  # weapon ids 165..194: OwnLook in src/sorin_gear_core.h
 
 
 def files() -> list[tuple[int, int, Sword | None]]:
     """(graphic byte, look, drawing of the blade; None = the plain one) of every sprite file: b0..be = ids 165..179,
-    bf = the maces he borrows, c1 = the Yamato in his hands, c2..d0 = ids 180..194."""
+    bf = the maces he borrows, c1 = the Yamato in his hands, c2..d0 = ids 180..194,
+    d1 = the plain swords he borrows (BorrowedPicture in src/sorin_gear_core.h)."""
     assert len(SWORDS) == len(LOOK)
-    return ([(0xB0 + n, LOOK[n], SWORDS[n]) for n in range(15)] + [(0xBF, IRON, SWORDS[27]), (0xC1, YAMATO, None)]
+    return ([(0xB0 + n, LOOK[n], SWORDS[n]) for n in range(15)] + [(0xBF, IRON, MACE), (0xC1, YAMATO, None), (0xD1, 0, STEEL)]
             + [(0xC2 + n - 15, LOOK[n], SWORDS[n]) for n in range(15, 30)])
 
 

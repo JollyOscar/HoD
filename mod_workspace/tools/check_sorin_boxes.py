@@ -39,8 +39,8 @@ def extent(m):
 
 
 def swords(folder: Path) -> list[Path]:
-    """His sword files: wpb0..bf, wpc1 (the Yamato), wpc2..d0. wpc0 is the Yamato in other hands."""
-    return sorted(p for p in folder.glob("p_wp??.opd") if 0xB0 <= int(p.stem[4:], 16) <= 0xD0 and p.stem[4:] != "c0")
+    """His sword files: wpb0..bf, wpc1 (the Yamato), wpc2..d1. wpc0 is the Yamato in other hands."""
+    return sorted(p for p in folder.glob("p_wp??.opd") if 0xB0 <= int(p.stem[4:], 16) <= 0xD1 and p.stem[4:] != "c0")
 
 
 def main() -> int:

@@ -79,6 +79,9 @@ inline constexpr uint32_t BorrowedLook(uint32_t weapon_id, uint32_t elements) {
   return (weapon_id >= 6u && weapon_id <= 14u) || weapon_id == 141u || weapon_id == 161u ? 1u : 0u;  // plain steel: katana, sword
 }
 
+// The picture file (graphic byte) for that look. Plain steel has a clean blade of its own: his Threadbare Edge is chipped.
+inline constexpr uint32_t BorrowedPicture(uint32_t look) { return look == 0u ? 0xD1u : 0xB0u + look; }
+
 // Can Sorin use this item? game_check(char_id) is the game's own mask test for the item.
 //  * weapons: his own (the Yamato has his bit too), the existing swords above, and Bare Knuckles for an empty hand;
 //  * armour and accessories: his own, plus what both Alucard (2) and Jonathan (3) can wear;
