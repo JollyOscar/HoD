@@ -11,7 +11,8 @@ or any PC without the build zip. Minutes, no game files.
 What it proves: every name, type and call in the mod's own code fits the SDK and the other mod files.
 What it does not: the game-generated header (generated/default/harmonyrecomp_init.h) is replaced by a stand-in
 that declares every sub_XXXXXXXX the mod names, so a wrong function address or a hook the codegen doesn't make
-still only shows in the real build; nothing is linked; a file that needs <windows.h> is listed as not checked. The real
+still only shows in the real build; nothing is linked. Off Windows, <windows.h> is a stand-in too (WINDOWS_H below):
+a file that calls a Win32 function it lacks fails with an undeclared name, so add that one there. The real
 build (build_exe.ps1) stays the check before any release.
 Needs clang++ (or --cxx) and git; the first run clones the SDK and six of its submodules (fmt, spdlog, imgui,
 tomlplusplus, simde, xxHash).
@@ -42,6 +43,7 @@ STAND_IN = """// Stand-in for generated/default/harmonyrecomp_init.h (made by to
 #include <rex/image_info.h>
 #include <rex/ppc.h>
 #define REX_CALL_INDIRECT_FUNC(target) ((void)(target))
+#define REX_FUNC_PROLOGUE() ((void)0)
 #define REX_LOAD_U8(x) (*(volatile uint8_t*)(base + (x)))
 #define REX_LOAD_U16(x) __builtin_bswap16(*(volatile uint16_t*)(base + (x)))
 #define REX_LOAD_U32(x) __builtin_bswap32(*(volatile uint32_t*)(base + (x)))
@@ -58,6 +60,22 @@ SHIM = """#pragma once
 #include <ctime>
 inline int localtime_s(std::tm* out, const std::time_t* t) { return localtime_r(t, out) ? 0 : 1; }
 #endif
+"""
+# Off Windows: the few Win32 names the mod calls, so the files that include <windows.h> are checked too. On Windows
+# the real header is used and this one is not written.
+WINDOWS_H = """// Stand-in for <windows.h> (made by tools/cloud_typecheck.py): only the names the mod uses, for a type check only.
+#pragma once
+#include <cstddef>
+#include <cstdint>
+typedef int BOOL;
+typedef unsigned long DWORD;
+typedef std::size_t SIZE_T;
+typedef void* HANDLE;
+typedef const void* LPCVOID;
+typedef void* LPVOID;
+#define WINAPI
+extern "C" HANDLE WINAPI GetCurrentProcess();
+extern "C" BOOL WINAPI ReadProcessMemory(HANDLE process, LPCVOID address, LPVOID buffer, SIZE_T size, SIZE_T* read);
 """
 
 
@@ -91,14 +109,21 @@ def prepare_sdk(sdk: Path) -> None:
 
 
 def stand_in(folder: Path) -> Path:
-    """generated/default/harmonyrecomp_init.h declaring every sub_XXXXXXXX (and its __imp__) the mod names."""
+    """generated/default/harmonyrecomp_init.h declaring every sub_XXXXXXXX (and its __imp__) and every register
+    save/restore helper (__savegprlr_N and the like) the mod names."""
     names: set[str] = set()
+    helpers: set[str] = set()
     for f in [*SRC.rglob("*.cpp"), *SRC.rglob("*.h"), *(PKG / "src").glob("*.toml")]:
-        names |= set(re.findall(r"sub_[0-9A-F]{8}\b", f.read_text(encoding="utf-8", errors="ignore")))
+        text = f.read_text(encoding="utf-8", errors="ignore")
+        names |= set(re.findall(r"sub_[0-9A-F]{8}\b", text))
+        helpers |= set(re.findall(r"\b__(?:save|rest)[a-z]+_\d+\b", text))  # register save/restore helpers
     header = folder / "generated/default/harmonyrecomp_init.h"
     header.parent.mkdir(parents=True, exist_ok=True)
-    header.write_text(STAND_IN + "".join(f"REX_EXTERN({n});\nREX_EXTERN(__imp__{n});\n" for n in sorted(names)))
+    header.write_text(STAND_IN + "".join(f"REX_EXTERN({n});\nREX_EXTERN(__imp__{n});\n" for n in sorted(names))
+                      + "".join(f"REX_EXTERN({h});\n" for h in sorted(helpers)))
     (folder / "typecheck_shim.h").write_text(SHIM)
+    if sys.platform != "win32":
+        (folder / "windows.h").write_text(WINDOWS_H)
     return folder
 
 
@@ -125,22 +150,17 @@ def main() -> int:
                        else Path(tempfile.gettempdir()) / "hod_typecheck_sdk")
     prepare_sdk(sdk)
     files = [SRC / f for f in args.files] if args.files else sorted([*SRC.glob("*.cpp"), *SRC.glob("netplay/*.cpp")])
-    failed, windows = 0, []
+    failed = 0
     with tempfile.TemporaryDirectory() as tmp, concurrent.futures.ThreadPoolExecutor(args.jobs) as pool:
         stub = stand_in(Path(tmp))
         for path, errors in pool.map(lambda f: check(args.cxx, sdk, stub, f), files):
             rel = path.relative_to(SRC).as_posix()
-            if "'windows.h' file not found" in errors:
-                windows.append(rel)  # only builds on Windows: the real build checks it
-            elif errors:
+            if errors:
                 failed += 1
                 print(f"FAIL  {rel}\n" + "\n".join("      " + e.replace(str(SRC) + os.sep, "") for e in errors.splitlines()))
             else:
                 print(f"ok    {rel}")
-    if windows:
-        print(f"\nnot checked (need <windows.h>): {', '.join(windows)}")
-    checked = len(files) - len(windows)
-    print(f"\n{failed} of {checked} failed" if failed else f"\nall {checked} checked files type-check")
+    print(f"\n{failed} of {len(files)} failed" if failed else f"\nall {len(files)} files type-check")
     return 1 if failed else 0
 
 
