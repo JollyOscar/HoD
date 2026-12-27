@@ -4301,8 +4301,9 @@ def sorin_moves_steps(i: int, role: str, args: argparse.Namespace) -> list[dict]
 # Dive kicks (hold Down + jump, once the double jump is used), each from above the Ch1 boss, who stands still.
 # The game wants the double jump used up first: jump, jump, then Down + jump with a direction. He starts beside
 # the boss, whose touch would knock him out of it.
-# Two game copies on one PC run at about a third of real time, so he holds jump long to get his full height.
-JUMPS = [{"do": "press", "button": "A", "ms": 900}, {"do": "press", "button": "Toward+A", "ms": 900}]
+# Each jump is up for about a second of game time at full speed: held longer than this he has landed before the next
+# press, and the double jump and the kick become plain jumps (2026-12-26). Two copies can also run at a third of that.
+JUMPS = [{"do": "press", "button": "A", "ms": 400}, {"do": "press", "button": "Toward+A", "ms": 400}]
 KICK = [{"do": "press", "button": "Down+Toward+A", "ms": 250}]
 NOT_TURNING = {"do": "wait_pose"}  # while this boss turns around, a kick or slide can pass under him
 SORIN_DIVES = [  # label, what he holds before he is in the air, what he does there
