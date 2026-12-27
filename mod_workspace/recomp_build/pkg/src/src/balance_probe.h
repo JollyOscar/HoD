@@ -46,6 +46,7 @@ void TestGearNow(const std::string& label);
 void TestArena(bool on);
 // How many body boxes the enemy at that place has right now (-1 = not counted yet). Counting goes on until Off.
 int TestBodyBoxes(float x, float y);
+void TestLogBodies(float x, float y, int lines);  // the next so many body boxes near that spot go to the log
 void TestBodyBoxesOff();
 // Seconds of game time the local player has lived through: a busy PC runs the game slower than the clock on the wall.
 double TestGameTime();

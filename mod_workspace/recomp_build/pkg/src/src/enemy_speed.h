@@ -25,6 +25,7 @@ void DebugDumpEnemies(const std::string& filter, uint32_t len, bool follow);
 
 // Test bed: keeps the live position (+88/+92) of the enemy with this codename ("" stops).
 void DebugTrackEnemy(const std::string& name);
+void DebugTrackedEnemyHp(float hp);  // every enemy of that name keeps this HP, 0 = as the game has it
 bool DebugTrackedEnemyPos(float* x, float* y);
 
 // Test bed: enemies run at `mult` x their normal speed (1 = off), to try moves on a boss that stays put.
