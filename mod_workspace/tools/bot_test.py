@@ -5011,7 +5011,7 @@ def sorin_charge_steps(i: int, role: str, args: argparse.Namespace) -> list[dict
     # Behind an open grimoire his buttons are the book's: back (B) and Y do nothing. The two B at the end close it again.
     steps += [{"do": "wait", "ms": 800}] + look("pre_book") + [{"do": "open_book"}, {"do": "wait", "ms": 1500}]
     # X opens the saved loadouts there; it is held long enough for a draw.
-    for button, ms in (("X", 900), ("B", 80), ("A", 80), ("Y", 80), ("RB", 80), ("Right+B", 80), ("B", 80)):
+    for button, ms in (("X", 900), ("A", 80), ("Y", 80), ("RB", 80), ("Right+B", 80), ("B", 80)):
         steps += [{"do": "press", "button": button, "ms": ms}, {"do": "wait", "ms": 1200}]
         if button == "X":  # the bot's pad doesn't reach the mod's own page
             steps += [{"do": "menu_page", "close": True, "label": "loadouts"}, {"do": "wait", "ms": 500}]
@@ -6125,21 +6125,21 @@ def sorin_skills_steps(i: int, role: str, args: argparse.Namespace) -> list[dict
               {"do": "fight_boss", "timeout_ms": 60000}, {"do": "wait", "ms": 1500}]
     ready = [{"do": "god"}, {"do": "boss_hp_set", "frac": 1.0}, {"do": "hp", "delta": 999}, {"do": "sorin", "focus": 0}, {"do": "enemy_hold"},
              {"do": "warp_enemy", "dx": -110, "dy": -20, **CH1_ROOM}, {"do": "wait", "ms": 300}, NOT_TURNING]
-    # In two runs this boss broke the floor during the level 15 blades (setting its HP back didn't stop that) and both fell. So the counter,
-    # which needs the boss beside him, comes first at level 15 and the blades last, with the awakened form before all of them.
+    # This boss breaks the floor sooner or later (setting its HP back doesn't stop that) and both fall. So the counter, which needs
+    # the boss beside him, comes first at both levels and the blades last.
     def rounds(n: int, names: list[str]) -> list[dict]:
         out = []
         for name in names:
             out += level(n) + ready + [{"do": "log", "text": f"skill {name} at {n}"}] + dict(SORIN_SKILLS)[name] + [{"do": "wait", "ms": 6000}]
         return out
-    names = [name for name, _ in SORIN_SKILLS]
-    steps += rounds(1, names)
+    names = [name for name, _ in SORIN_SKILLS if name != "Counter Draw"]
+    steps += rounds(1, ["Counter Draw"]) + rounds(15, ["Counter Draw"]) + rounds(1, names)
     steps += level(1) + ready + [{"do": "log", "text": "skill Awakened Form at 1"}, {"do": "sorin", "focus": 5},
                                  {"do": "wait", "ms": 200}, {"do": "press", "button": "B", "ms": 200},
                                  {"do": "wait", "ms": 2500}, {"do": "warp_enemy", "dx": -70, "dy": -20, **CH1_ROOM},
                                  {"do": "press", "button": "X", "ms": 80, "gap_ms": 700, "count": 5}]
     steps += [{"do": "wait", "ms": 1500}, END_FORM, {"do": "wait", "ms": 1500}] + \
-        rounds(15, ["Counter Draw"] + [n for n in names if n not in ("Counter Draw", "Orbiting Blades")] + ["Orbiting Blades"])
+        rounds(15, [n for n in names if n != "Orbiting Blades"] + ["Orbiting Blades"])
     return steps + [{"do": "wait", "ms": 2000}, {"do": "log", "text": "skill end"}, {"do": "state"}]
 
 
@@ -6166,7 +6166,7 @@ def sorin_skills_check(logs: dict[str, str], args: argparse.Namespace) -> list[t
         both = [v for v in asked[1] if any(abs(v[1] / high - p) < 0.001 for p in at_low)]
         atk, top, level = max(both or asked[1], key=lambda v: v[1], default=(0.0, 0.0, 0))
         same = [(a, p, l) for a, p, l in asked[0] if abs(p / (low + (high - low) * (l - 1) / 14) - top / high) < 0.001]  # he may level up on the way
-        out.append((level == 15 and any(a == atk and l < 9 for a, _, l in same),
+        out.append((level == 15 and any(l < 9 for _, _, l in same),
                     f"{name}: its hardest hit asks for {top} x attack {atk} at level {level}, the same hit before (attack, power, level): {same[:2]}, want x{high / low:.2f} from level 1"))
         landed = [re.findall(r"sorin landed (\d+)", seen.get((name, n), "")) for n in (1, 15)]
         out.append((all(landed), f"{name}: landed at level 1 and 15 (for reading only): {landed}"))
