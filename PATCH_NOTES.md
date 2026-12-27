@@ -1,11 +1,37 @@
 # Patch Notes: Castlevania HoD Expansion Mod
 
-Latest: **v3.2.14**. Newest release first. Every note is the text published with that release on GitHub.
+Latest: **v3.3.0**. Newest release first. Every note is the text published with that release on GitHub.
 
 **Updating:** open `launch_modded.bat` as usual; it updates before the game starts. Everyone in a co-op room needs
 the same version: different versions can't join each other.
 
 New install: download [HoD_ModPack.zip](https://github.com/JollyOscar/HoD/releases/latest/download/HoD_ModPack.zip), extract it and run `install_mod.bat`.
+
+## v3.3.0 (2026-12-27)
+
+- **New:** Sorin has an ultimate, Final Draw. In his awakened form, perfect draws earn bright diamonds. With five of them, press B without a direction on the ground: he draws again and again, everything goes quiet, and all the cuts open at once. Nothing can hurt him while it lasts, and it ends the awakened form. If something else, like a cutscene, cuts it off before the cuts open, he keeps his diamonds and the form.
+- **New:** Every character has three achievements of their own now, 45 points each, under their name in the Achievements list. Sorin was the only one before. 32 are new, and Soul Keeper moved to Soma. Chapters you cleared before count where the stage log has them.
+- **New:** Sorin's skills level up with use, like the other hunters' subweapons: Awakened Form (B), Rising Cut (Up + B), Dash Cut (left or right + B), Counter Draw (Down + B), Distant Cut (Y, held or not) and Orbiting Blades (Up + Y, and now RB too). They have names, icons and level bars on his Offensive Gear page, and F6 > Character > Sorin's Moves shows every level. A skill starts at 80% of its damage, passes 100% at level 7 and reaches 128% at level 15. The Awakened Form drains 2% less MP a level. Levels 10 to 12 need Hard+ unlocked, 13 to 15 Legend. At level 9 each one gains something, like the other hunters' subweapons do: one more light hit for Dash Cut, Rising Cut, Counter Draw and both Distant Cuts, a fifth orbiting blade, and one bright diamond at the start of the Awakened Form. The reach stays the same.
+- **Change:** Sorin: the awakened form costs all five diamonds instead of three and makes him 20% stronger instead of 5%. It uses 6 MP a second instead of 9, and perfect draws give half their usual MP back in it (before: none). You now start it with B alone on the ground instead of Up + B. Press B twice quickly to leave it early.
+- **Change:** Sorin's dash cut needs a direction on the ground: hold left or right and press B. In the air B alone still does it.
+- **New:** Sorin has a new move, the rising cut: Up + B on the ground. He slides in low and swings his sword straight up like an uppercut, up to three hits. Enemies that are not bosses, huge or fixed to their place go up with him and come down beside him, and he is free to act right after the last hit: follow up with a swing, a quickdraw, a distant cut or a dash. It reaches only right in front of him, but high. Nothing can hurt him as he starts. It costs 7 MP and levels up with use.
+- **New:** Sorin can charge in the middle of any of his moves. Hold X or Y during a dash cut, rising cut, counter, jump or fall: the move plays on while he charges, and the draw or distant cut follows as soon as you let go and the move allows it. A charge you already hold also survives these moves now. A tap on X in the dash or rising cut swings right after it. Friends see the glint of his full charge.
+- **Change:** Sorin's skills cost less MP: distant cut 10.5 (was 14), dash cut 7 (was 10), orbiting blades 16 (was 22).
+- **Change:** Sorin reaches less far, closer to the other characters: quickdraw 110 px (was 170), perfect draw and counter 145 (was 230), dash cut 190 (was 289), distant cut on enemies up to 260 away (was 760). Damage, MP and timing are the same. The distant cut can now also hit an enemy right in front of him.
+- **Change:** Sorin's attack effects are redrawn. The perfect draw tears a ragged rift open, the distant cut is one big stroke, the dash is a single cut instead of three claw marks, and the counter is two big slashes with a move of its own instead of a perfect draw. The colours still follow his sword.
+- **Change:** Sorin is as tall as the rest of the cast now, with shorter legs, a leaner stance, a smaller run and a shorter sheath.
+- **Change:** Sorin's voice is a little higher. It is still lower than Soma's.
+- **Change:** Sorin's slashes, skills and fire are a little quieter, and other players hear him by distance: normal near them, silent about three screens away. His dual crush is still heard by everyone.
+- **Change:** Sorin awakens with a powerful "hmph" instead of a roar, without the crackle, and he has a long, dramatic death cry.
+- **Fix:** In a dual crush with Sorin nobody shouts "Aura Blast" anymore, which is another attack. The partner gives a battle cry, and Sorin shouts on the last cut before the glass breaks.
+- **Fix:** Sorin no longer stops when you start a charge. Hold X while you walk, turn or land and he keeps going. Press X standing still and then push the stick, and he breaks off the swing and walks on while he charges. Quarter circle + X works as before.
+- **Fix:** Sorin no longer dashes, slashes or spends MP behind the pages when you press his buttons in a grimoire during a stage.
+- **New:** Sorin: Y can be charged. Hold it until his sheath glints, then let go: a bigger distant cut with seven hits instead of four, for 18 MP. A normal one costs 10.5 MP now (was 14). A quick press is the same cut as before and now leaves when you let go of Y.
+- **New:** When the game closes itself because the graphics card stopped responding, it now leaves a crash file in game/logs. Before, it closed without one. Send that file and the newest .log next to it when you report a crash.
+- **Fix:** Achievements and Customization in the main menu can be opened again if they once failed to open.
+- **Fix:** Loot viewer: the "Missing (<9)" filter is now "Missing (not full)", and counts skills that level by copies up to 15.
+
+Sync hash `CB65C73A89A0` · [Release page](https://github.com/JollyOscar/HoD/releases/tag/v3.3.0)
 
 ## v3.2.14 (2026-12-26)
 
