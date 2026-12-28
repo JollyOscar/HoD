@@ -61,6 +61,7 @@
 #include "card_rewards_core.h"
 #include "cards.h"
 #include "pity.h"
+#include "curses.h"
 #include "party_scale.h"
 #include "party_scale_core.h"
 #include "pity_core.h"
@@ -205,6 +206,7 @@ struct State {
   int tech_fps_mode = 1;                 // 0=Off, 1=Classic 60 FPS Feel, 2=30 FPS Glitch Feel
   int pity_mode = harmony::pity::kDefaultMode;  // 0=Off, 1=Gentle, 2=Strong
   int party_boss_scaling = harmony::party_scale::kDefaultMode;  // 0=Off, 1=Light, 2=Standard
+  harmony::curses::Set curses = 0;  // of the coming stage; not in the file
 
   // Loot Randomizer (Host-synced): 0=Off, 1=Balanced, 2=Chaos
   int rando_mode = 0;
@@ -1151,6 +1153,7 @@ ModSettings LocalSettingsLocked(const State& s) {
   out.rando_seed = s.rando_seed;
   out.pity_mode = s.pity_mode;
   out.party_boss_scaling = s.party_boss_scaling;
+  out.curses = s.curses;
   return out;
 }
 
@@ -1174,7 +1177,7 @@ bool SettingsEqual(const ModSettings& a, const ModSettings& b) {
          a.boss_chest_sync_mode == b.boss_chest_sync_mode && a.tech_fps_mode == b.tech_fps_mode &&
          a.free_play == b.free_play && a.pity_mode == b.pity_mode &&
          a.rando_mode == b.rando_mode && a.rando_seed == b.rando_seed &&
-         a.party_boss_scaling == b.party_boss_scaling;
+         a.party_boss_scaling == b.party_boss_scaling && a.curses == b.curses;
 }
 
 const char* ChestDupeLabel(int mode) {
@@ -1269,6 +1272,7 @@ std::string FormatQolSummary(const ModSettings& ms) {
     out += " | BossHP +" + std::to_string(harmony::party_scale::PercentPerPlayer(ms.party_boss_scaling)) +
            "%/player";
   }
+  if (ms.curses != 0) out += " | Curses: " + harmony::curses::Names(ms.curses);
   if (ms.pity_mode == 1) {
     out += " | Pity";
   } else if (ms.pity_mode == 2) {
@@ -1300,7 +1304,7 @@ std::vector<uint8_t> EncodeLocalModSettings() {
   // 0x40 / 0x80 (Shanoa Glyph Fluidity, Jonathan mastery boost) were removed in v3.2.2: always 0.
   return {
       static_cast<uint8_t>(ms.tier),
-      12u,  // wire version 12: v11 ([27] chest dupe window / 10 ms) + [28] party boss scaling
+      13u,  // wire version 13: v12 ([28] party boss scaling) + [29] curses
       static_cast<uint8_t>(std::clamp(ms.mastery_exp_mult, 1, 10)),
       static_cast<uint8_t>(std::clamp(ms.charlotte_absorb_mult, 1, 10)),
       static_cast<uint8_t>(std::clamp(ms.charlotte_absorb_copies, 1, 9)),
@@ -1328,6 +1332,7 @@ std::vector<uint8_t> EncodeLocalModSettings() {
       static_cast<uint8_t>(ms.rando_seed),
       static_cast<uint8_t>(ClampDupeWindowMs(ms.chest_dupe_window_ms) / 10),
       static_cast<uint8_t>(harmony::party_scale::ClampMode(ms.party_boss_scaling)),
+      harmony::curses::Known(ms.curses),
   };
 }
 
@@ -1401,6 +1406,8 @@ bool DecodeModSettings(const std::vector<uint8_t>& payload, ModSettings* out) {
   if (payload.size() >= 29 && payload[1] >= 12u) {
     ms.party_boss_scaling = harmony::party_scale::ClampMode(payload[28]);
   }
+  // v13: a host without curses has none.
+  ms.curses = payload.size() >= 30 && payload[1] >= 13u ? harmony::curses::Known(payload[29]) : harmony::curses::Set{0};
   *out = ms;
   return true;
 }
@@ -2030,6 +2037,23 @@ int EffectivePityMode() {
 int EffectivePartyBossScaling() {
   std::lock_guard lock(S().mutex);
   return S().host_override.has_value() ? S().host_override->party_boss_scaling : S().party_boss_scaling;
+}
+
+bool SetCurses(uint8_t set) {
+  if (harmony::stage_flow::IsInStage()) return false;
+  const auto known = harmony::curses::Known(set);
+  {
+    std::lock_guard lock(S().mutex);
+    if (S().curses == known) return true;
+    S().curses = known;
+  }
+  REXLOG_INFO("[mod] Curses: {}", known ? harmony::curses::Names(known) : std::string("none"));
+  return true;
+}
+
+uint8_t EffectiveCurses() {
+  std::lock_guard lock(S().mutex);
+  return S().host_override.has_value() ? S().host_override->curses : S().curses;
 }
 
 bool ShowTierHud() {
@@ -3169,7 +3193,8 @@ REX_HOOK_RAW(sub_822300F0) {
   const bool own = local_p && rex::memory::load_and_swap<uint32_t>(local_p) == 1u;
   __imp__sub_822300F0(ctx, base);
   const int bonus = harmony::mod_tiers::EffectiveBonusLuck() + harmony::mod_tiers::TierLuckBonus() +
-                    (own ? harmony::cards::LuckBonusNow() : 0);
+                    (own ? harmony::cards::LuckBonusNow() : 0) +
+                    harmony::curses::LuckBonus(harmony::curses::Active(base), harmony::mod_tiers::EffectiveGodMode());
   if (bonus > 0) {
     ctx.f1.f64 = static_cast<double>(
         static_cast<float>(ctx.f1.f64 + static_cast<double>(bonus)));
@@ -4299,6 +4324,7 @@ REX_HOOK_RAW(sub_8244BF10) {
   if (ctx.f1.f64 > 0.0) {
     const float m = harmony::endless::EnemyAtkMult();
     if (m != 1.0f) ctx.f1.f64 *= static_cast<double>(m);
+    ctx.f1.f64 = harmony::curses::OnDamage(base, ctx.f1.f64);
   }
   // Sorin: the game can turn the hit away inside this call (blinking after a hit, a teammate's swing).
   // Only HP really lost stops his draw and costs a focus pip.
@@ -4325,6 +4351,7 @@ REX_HOOK_RAW(sub_8244E268) {
     return;
   }
   const uint32_t game_player = ctx.r3.u32;
+  if (harmony::curses::Refuses(ctx, base, game_player, ctx.f1.f64)) return;
   if (ctx.f1.f64 >= 0.0 || !harmony::run_stats::WantsHpChange(game_player)) {
     __imp__sub_8244E268(ctx, base);
     return;

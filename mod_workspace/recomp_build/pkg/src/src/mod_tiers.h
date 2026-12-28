@@ -81,6 +81,8 @@ struct ModSettings {
   int pity_mode = 1;
   // Party-size boss scaling (v12, Host-synced): 0=Off, 1=Light, 2=Standard (party_scale_core.h).
   int party_boss_scaling = 0;
+  // Curses of the coming stage (v13, Host-synced): a set of curses_core.h bits. Never saved.
+  uint8_t curses = 0;
 };
 
 // Initialize persistence from <user_data_root>/mod_progress.toml and scan
@@ -218,6 +220,9 @@ int EffectiveBossChestSyncMode();
 int EffectiveTechFpsMode();
 int EffectivePityMode();
 int EffectivePartyBossScaling();
+// Curses (curses_core.h): the host's in co-op. Setting them is refused in a stage, so a stage keeps the set it began with.
+bool SetCurses(uint8_t set);
+uint8_t EffectiveCurses();
 
 // HUD Tier Badge visibility preference (persisted in mod_progress.toml).
 bool ShowTierHud();

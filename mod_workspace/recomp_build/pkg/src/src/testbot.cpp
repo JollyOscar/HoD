@@ -38,6 +38,7 @@
 #include "boss_hud.h"
 #include "card_aura.h"
 #include "card_rewards.h"
+#include "curses.h"
 #include "party_scale.h"
 #include "damage_meter.h"
 #include "balance_probe.h"
@@ -769,6 +770,21 @@ bool RunStep(size_t index, const Step& step) {
     if (!SleepMs(500)) return false;
     TEST_LOG("menu_page {}: {}", Arg<std::string>(a, "label", ""), harmony::menu_pages::IsOpen() ? "open" : "closed");
     return true;
+  }
+  if (act == "curses") {
+    // set = the curses of the coming stage (bits of curses_core.h), refused in a stage. Then logs what counts now.
+    const std::string label = Arg<std::string>(a, "label", "");
+    if (a.contains("set")) {
+      const bool ok = harmony::mod_tiers::SetCurses(static_cast<uint8_t>(ArgNum(a, "set", 0)));
+      TEST_LOG("curses set {}: {}", label, ok ? "ok" : "refused");
+    }
+    TEST_LOG("curses {}: {}", label, harmony::curses::DescribeForTest(REX_KERNEL_MEMORY()->virtual_membase()));
+    return true;
+  }
+  if (act == "eat") {
+    // gid = global item id of a consumable; its effect is applied and HP before and after are logged.
+    harmony::extras::TestEat(static_cast<uint32_t>(ArgNum(a, "gid", 2322)));
+    return SleepMs(1500);
   }
   if (act == "party_scale") {
     TEST_LOG("party_scale {}: {}", Arg<std::string>(a, "label", ""), harmony::party_scale::DescribeForTest());

@@ -2599,6 +2599,75 @@ def party_scale_check(logs: dict[str, str], args: argparse.Namespace) -> list[tu
     return results
 
 
+POTION_GID = 2322
+CURSES_ALL = 7  # curses_core.h: Swift Foes 1, Cruel Foes 2, No Healing 4
+
+
+def curses_steps(i: int, role: str, args: argparse.Namespace) -> list[dict]:
+    """Ch1 twice. First with every curse, set by the host only; then the host has none while the guests set all of
+    theirs. Each time: what counts on this bot, enemy speed, a potion after losing 60 HP, and 15 s next to the boss."""
+    steps = into_room(role, args.bots)
+    for label, host_set, guest_set in (("on", CURSES_ALL, 0), ("off", 0, CURSES_ALL)):
+        steps += [{"do": "curses", "label": f"lobby_{label}", "set": host_set if role == "host" else guest_set},
+                  {"do": "wait", "ms": 4000},
+                  {"do": "sync", "name": f"set_{label}", "timeout_ms": 120000}]
+        if role == "host":
+            steps.append({"do": "launch", "chapter": 1, "hard": False})
+        steps += [{"do": "wait_for", "state": "chapter", "n": 1, "timeout_ms": 360000},
+                  {"do": "wait_for", "state": "player", "timeout_ms": 120000},
+                  {"do": "wait", "ms": 2000},
+                  {"do": "curses", "label": label},
+                  {"do": "enemy_clock", "op": "start", "label": label},
+                  {"do": "hp", "delta": -60},
+                  {"do": "wait", "ms": 1500},
+                  {"do": "eat", "gid": POTION_GID},
+                  {"do": "wait", "ms": 5000},
+                  {"do": "enemy_clock", "op": "stop", "label": label},
+                  {"do": "curses", "label": f"instage_{label}", "set": 1},
+                  {"do": "sync", "name": f"boss_{label}", "timeout_ms": 120000},
+                  {"do": "warp_boss", "chapter": 1},
+                  {"do": "wait", "ms": 15000},
+                  {"do": "sync", "name": f"done_{label}", "timeout_ms": 120000}]
+        if role == "host":
+            steps.append({"do": "return_lobby"})
+        steps += [{"do": "wait_for", "state": "host_lobby" if role == "host" else "guest_lobby", "timeout_ms": 120000},
+                  {"do": "wait", "ms": 4000},
+                  {"do": "sync", "name": f"lobby_{label}", "timeout_ms": 120000}]
+    return steps
+
+
+CURSE_STATE = re.compile(r"\[test\] curses (on|off): set=(\d+) active=(\d+) speed=([\d.]+) damage=([\d.]+) luck=(\d+)")
+CURSE_CLOCK = re.compile(r"\[test\] enemy_clock (on|off): enemies (\d+) ratio ([\d.]+) others (\d+) ratio ([\d.]+)")
+CURSE_HIT = re.compile(r"\[test\] curse: hit ([\d.]+) -> ([\d.]+)")
+ATE = re.compile(r"\[test\] ate item \d+: hp (-?\d+) -> (-?\d+)")
+
+
+def curses_check(logs: dict[str, str], args: argparse.Namespace) -> list[tuple[bool, str]]:
+    results = []
+    want = {"on": (CURSES_ALL, 1.2, 1.5, 15), "off": (0, 1.0, 1.0, 0)}
+    for name, text in logs.items():
+        states = {m.group(1): (int(m.group(3)), float(m.group(4)), float(m.group(5)), int(m.group(6))) for m in CURSE_STATE.finditer(text)}
+        clocks = {m.group(1): m for m in CURSE_CLOCK.finditer(text)}
+        for label in ("on", "off"):
+            results.append((states.get(label) == want[label],
+                            f"{name}: {label}: (curses, speed, damage, luck) {states.get(label)}; want {want[label]}, the host's"))
+            m = clocks.get(label)
+            ok = bool(m) and int(m.group(2)) > 0 and abs(float(m.group(3)) - want[label][1]) < 0.005 and abs(float(m.group(5)) - 1.0) < 0.001
+            results.append((ok, f"{name}: {label}: enemies x{m.group(3) if m else '?'}, the rest x{m.group(5) if m else '?'}; "
+                                f"want x{want[label][1]:.2f} and x1.00"))
+            results.append((f"curses set instage_{label}: refused" in text, f"{name}: {label}: curses can't be changed in the stage"))
+        ate = [(int(m.group(1)), int(m.group(2))) for m in ATE.finditer(text)]
+        results.append((len(ate) == 2 and ate[0][1] <= ate[0][0], f"{name}: potion with No Healing {ate[:1]}; want no gain"))
+        results.append((len(ate) == 2 and ate[1][1] > ate[1][0], f"{name}: potion without curses {ate[1:]}; want a gain"))
+        on, _, off = text.partition("[test] curses set lobby_off")
+        hits = [(float(m.group(1)), float(m.group(2))) for m in CURSE_HIT.finditer(on)]
+        results.append((all(abs(b - 1.5 * a) < 0.2 for a, b in hits), f"{name}: Cruel Foes: every one of {len(hits)} hit(s) x1.5"))
+        results.append(("[test] curse:" not in off, f"{name}: nothing of a curse in the second stage"))
+    struck = sum(len(CURSE_HIT.findall(t)) for t in logs.values())
+    results.append((struck > 0, f"{struck} real hit(s) taken with Cruel Foes in the party; want at least 1"))
+    return results
+
+
 CRUSH_TIER = {"normal": 0, "hard": 1, "hardplus": 2, "legend": 3}
 
 
@@ -8246,6 +8315,11 @@ SCENARIOS = {
                       "party_boss_scaling": 0},
         host_mod_settings={"party_boss_scaling": 2},
         extras_settings={"boss_hp_bar": True}),
+    "curses": Scenario(
+        "curses", "2 bots, Ch1 Normal twice: first the host alone sets Swift Foes, Cruel Foes and No Healing, then none while the guest "
+                  "sets all; checks both bots play by the host's: enemy speed, damage of real hits, a potion, LCK, and no change in the stage",
+        2, curses_steps, curses_check,
+        mod_settings={"god_mode": False, "selected_tier": 0, "free_play_unlock_all": True, "party_boss_scaling": 0}),
     "dual_crush": Scenario(
         "dual_crush", "both bots trigger dual crushes on --chapter's boss on --difficulty hardplus|legend (or in an "
                       "Endless run at --crush-wave N): every crush hit is x2 / x4 / the wave curve, against the DEF "

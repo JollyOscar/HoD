@@ -148,6 +148,9 @@ PowerShell session. First full build (extract, codegen, compile; 10-30 min, ~10 
   player: Ch1 Gergoth 1200 -> 1680 with 2 players, 2160 with 3). Players = filled slots of the game's 6-slot player list (same on every client); bosses = boss_hud's form list.
   Rides the Endless HP tracking (`endless::OnEnemyUpdate(..., extra)`). Offline test `tools/tests/party_scale_core_test.cpp`; bot
   scenario `party_scale` (`--bots 3` also logs the game's own 3-player scaling).
+- `curses.{h,cpp}` + `curses_core.h` — curses (in work, no menu yet): handicaps the host sets before a stage, each adds LCK. Host-synced
+  (`ModSettings::curses`, TIER wire v13 byte [29], never saved, can't change in a stage). Swift Foes: the `sub_825BEF78` loop; Cruel Foes: TakeDamage `sub_8244BF10`; No Healing:
+  ModifyHP `sub_8244E268`, own player only, a revive still works. Numbers are proposals for Dennis. Offline test `tools/tests/curses_core_test.cpp`; bot scenario `curses`.
 - `cards.{h,cpp}` + `cards_core.h` — enemy cards: Hard+ and Legend (`ActiveHardTierLevel() >= 1`, so Endless follows its loot tier), 1% per kill on Hard+ and 3% on Legend (`DropRate`),
   one per compendium enemy, rolled by each client for itself in the kill count hook `sub_82247990`; collection in `user_data/mod_cards.toml`
   (local). Gold (boss) = +1 Luck, green (Ch10/11 mini boss) = +1.25% MP regen, both only for the player's own character. Pickup uses the game's

@@ -132,6 +132,7 @@ void BeginRushFromMenu(bool endless, int first_ch, int start_ch, int end_ch, int
 // Dev test driver (testbot.cpp, only while HRMOD_TEST_SCRIPT is set). Same code paths as the
 // F6 buttons: a local warp to (x, y), the party boss warp, and the Boss Rush start button.
 void TestAdjustHp(float delta);
+void TestEat(uint32_t gid);  // the effect of a consumable (global item id) on the local player, through the game's own call
 void TestSetStatus(int id, float secs);  // the game's own status effect (poison, curse, stone, ...) on the local player
 // The wishlist of F6 > Loot (catalog type, id). Setting saves mod_extras.toml and returns how many are on the list.
 size_t SetWished(int item_type, int item_id, bool on);

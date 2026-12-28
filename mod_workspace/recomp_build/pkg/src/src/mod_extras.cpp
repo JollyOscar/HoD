@@ -118,6 +118,7 @@ extern "C" REX_FUNC(__imp__sub_8244E268);  // ModifyHP(game_player, f1=delta_hp)
 extern "C" REX_FUNC(__imp__sub_82224B48);  // SaveAddItemCount(save_buf, gid, delta) (clamps 0..max)
 extern "C" REX_FUNC(__imp__sub_823C9C98);  // GetItemPrice(gid): buy price, gold bag value for gold
 REX_EXTERN(sub_82227480);  // UnlockAward(id): the shop calls it with 10 at >= 1,000,000 G
+extern "C" REX_FUNC(sub_8245B100);  // (slots, global item id, from slot): a consumable's effect
 extern "C" REX_FUNC(sub_8244E268);  // ModifyHP through the mod's hook (God Mode, run stats)
 extern "C" REX_FUNC(sub_8244DCA0);  // SetStatus(game_player, r4=id, r5=on, f1=duration)
 extern "C" REX_FUNC(__imp__sub_825FC4B0);  // Alloc(allocator, size, align)
@@ -827,6 +828,7 @@ struct ExtrasState {
   float skeleton_elapsed_sec = 0.0f;
   Clock::time_point last_revive_trigger{};
   Clock::time_point boss_down_at{};
+  uint32_t test_eat = 0;  // test bed only: consumable to use on the game thread
   float test_hp_delta = 0.0f;  // test bed only: HP change to apply on the game thread  // boss went down: revive a skeleton local player
   int test_status = -1;        // test bed only: status effect to give, and for how long
   float test_status_secs = 0.0f;
@@ -3476,6 +3478,7 @@ void BroadcastAutoWarp(const LocalTickPlan& plan) {
 // Test bed: an HP change or a status the test driver asked for, through the game's own calls.
 void ApplyTestHitAndStatus(PPCContext& ctx, uint8_t* base, uint32_t game_player) {
   float hp_delta = 0.0f;
+  uint32_t eat = 0;
   int status = -1;
   float status_secs = 0.0f;
   {
@@ -3484,6 +3487,7 @@ void ApplyTestHitAndStatus(PPCContext& ctx, uint8_t* base, uint32_t game_player)
     status_secs = E().test_status_secs;
     hp_delta = E().test_hp_delta;
     E().test_hp_delta = 0.0f;
+    eat = std::exchange(E().test_eat, 0u);
   }
   if (hp_delta != 0.0f) {
     // Test bed: through the hook, like a real hit (God Mode blocks it; run stats measures it).
@@ -3493,6 +3497,16 @@ void ApplyTestHitAndStatus(PPCContext& ctx, uint8_t* base, uint32_t game_player)
     sub_8244E268(ctx, base);
     ctx = saved_ctx;
     REXLOG_INFO("[extras] Test: HP changed by {:.0f}", hp_delta);
+  }
+  if (eat != 0u) {
+    const float before = harmony::run_stats::ReadPlayerHp(ctx, base, game_player);
+    const PPCContext saved_ctx = ctx;
+    ctx.r3.u64 = harmony::guest::U32(game_player + 2504u);  // the player's slots
+    ctx.r4.u64 = eat;
+    ctx.r5.u64 = 0u;  // not out of a slot: nothing is used up
+    sub_8245B100(ctx, base);
+    ctx = saved_ctx;
+    REXLOG_INFO("[test] ate item {}: hp {:.0f} -> {:.0f}", eat, before, harmony::run_stats::ReadPlayerHp(ctx, base, game_player));
   }
   if (status >= 0) {
     const PPCContext saved_ctx = ctx;
@@ -6798,6 +6812,11 @@ void TestPaletteScan(int char_id) {
 void TestAdjustHp(float delta) {
   std::lock_guard lock(E().mutex);
   E().test_hp_delta += delta;
+}
+
+void TestEat(uint32_t gid) {
+  std::lock_guard lock(E().mutex);
+  E().test_eat = gid;
 }
 
 void TestSetStatus(int id, float secs) {
