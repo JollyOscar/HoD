@@ -24,6 +24,7 @@ something again, and add your own when you finish it.** Every report is a snapsh
 | Hidden effects of armor and accessories, damage and defense, status effects, how enemy drops are rolled | [hidden_passives.md](hidden_passives.md) | 2026-12-27 | What every effect number does, what stacks, formulas, what is still unknown. The in-game database is built on it |
 | Command specials of weapons: which weapon has which, who can do it, where the numbers are | [weapon_specials.md](weapon_specials.md) | 2026-12-27 | Record layout of `weaponskillset.dat`, the field in the weapon table, each character's list |
 | Enemies and shots that run faster above 60 FPS | [fps_enemy_logic.md](fps_enemy_logic.md) | 2026-12-26 | What was wrong with Ectoplasm and Frozen Shade, numbers before and after, how the game keeps time, how to find the next ones, which hook fits which code |
+| Nathan Graves from Circle of the Moon: whip, movement, the two-card system, what players liked and disliked | [nathan_graves.md](nathan_graves.md) | 2026-12-28 | Lessons for a new whip character. Web sources only, mostly fan guides |
 
 Older references: [../HOD_MECHANICS_AND_TECH.md](../HOD_MECHANICS_AND_TECH.md) (mechanics, movement tech, luck) and [../../MODDING_CONTEXT.md](../../MODDING_CONTEXT.md) (file formats).
 
