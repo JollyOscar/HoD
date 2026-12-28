@@ -36,8 +36,8 @@ class HitScope {
 // The player behind an attack, also through the shots of its shots; 0 = none.
 uint32_t Attacker(uint8_t* base, uint32_t attack_handle);
 
-// The group a hit box goes into (r4 of sub_823C4C40): the rival's body attacks count as an enemy's.
-uint32_t BoxGroup(uint32_t owner_handle, uint32_t group, uint32_t return_address);
+// The group a hit box goes into (r4 of sub_823C4C40, `shape` its r3): the rival's body attacks count as an enemy's.
+uint32_t BoxGroup(uint32_t owner_handle, uint32_t shape, uint32_t group, uint32_t return_address);
 
 // The finished damage of a hit, after DEF (sub_8245F478): what the game is to take off for it.
 double DamageOnRival(PPCContext& ctx, uint8_t* base, double damage);

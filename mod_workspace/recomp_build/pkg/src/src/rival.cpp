@@ -16,7 +16,8 @@
 //                 mode (sub_8244BF10, sub_8244B018), and its weapon hits like an enemy's (sub_8246C408: attack group 0x40000000),
 //                 so it hurts the player and no enemy. Always so for the rival.
 //   sub_8244A450  adds the boxes of a character's own picture. Its attack box (kicks, a staff that is part of the picture) always goes in
-//                 as a player's (0x80000000), scripted or not: BoxGroup puts the rival's among the enemies'.
+//                 as a player's (0x80000000), scripted or not: BoxGroup puts the rival's among the enemies'. The low bits stay:
+//                 sub_823C4EC8 lets two boxes meet only when one is an attack (1 swing, 2 shot, 4 kick) and the other a body (8, 0x10).
 //   sub_8244B258  a player is hit by a box. The box keeps the handle of its attack (+16) and of that attack's owner (+20).
 //   sub_824470B8  the second half of a player's step. Only here a press of the attack button starts the weapon, only for a control of 1,
 //                 and the first half has cleared the scripted masks by then. sub_82448A58 is called right before that part and
@@ -460,10 +461,24 @@ uint32_t Attacker(uint8_t* base, uint32_t attack_handle) {
   return 0u;
 }
 
-uint32_t BoxGroup(uint32_t owner_handle, uint32_t group, uint32_t return_address) {
-  constexpr uint32_t kPlayers = 0x80000000u, kEnemies = 0x40000000u, kGroups = 0xC0000000u, kPlain = 0x1u;
-  if (return_address != kBodyAttackBox || !owner_handle || owner_handle != g_handle.load() || (group & kGroups) != kPlayers) return group;
-  return (group & ~(kGroups | kPlain)) | kEnemies;
+uint32_t BoxGroup(uint32_t owner_handle, uint32_t shape, uint32_t group, uint32_t return_address) {
+  constexpr uint32_t kPlayers = 0x80000000u, kEnemies = 0x40000000u, kGroups = 0xC0000000u, kKinds = 0x1Fu, kBody = 0x8u;
+  if (!owner_handle || (group & kGroups) != kPlayers || !Wanted()) return group;
+  const bool attack = return_address == kBodyAttackBox && owner_handle == g_handle.load();
+  if (testbot::Active()) {
+    const std::array<float, 4> box{F32(shape + 8u), F32(shape + 12u), F32(shape + 16u), F32(shape + 20u)};
+    static std::mutex mutex;
+    static std::array<float, 4> body{};  // of this PC's player
+    static Clock::time_point said{};
+    std::lock_guard lock(mutex);
+    if ((group & kKinds) == kBody && U32(ObjectOf(owner_handle) + kControl) == kOwn) body = box;
+    if (attack && Clock::now() - said > std::chrono::milliseconds(400)) {
+      said = Clock::now();
+      REXLOG_INFO("[test] rival box: {:#x} at {:.0f} {:.0f} {:.0f} {:.0f}, the player's body {:.0f} {:.0f} {:.0f} {:.0f}", group, box[0], box[1], box[2],
+                  box[3], body[0], body[1], body[2], body[3]);
+    }
+  }
+  return attack ? (group & ~kGroups) | kEnemies : group;
 }
 
 HitScope::HitScope(PPCContext& ctx, uint8_t* base, uint32_t victim, uint32_t attack_handle) : ctx_(ctx), base_(base), victim_(victim) {
