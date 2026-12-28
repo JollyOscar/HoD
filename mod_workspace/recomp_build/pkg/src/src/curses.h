@@ -1,5 +1,5 @@
 // Curses in a running stage (rules and numbers: curses_core.h). Host-synced: the set travels with the host's other rules
-// (ModSettings::curses, mod_tiers). It is chosen before a stage and never saved; there is no menu for it yet.
+// (ModSettings::curses, mod_tiers). It is chosen before a stage (curses_page.h) and never saved.
 #pragma once
 
 #include <cstdint>

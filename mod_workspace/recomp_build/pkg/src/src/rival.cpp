@@ -48,6 +48,7 @@ constexpr uint32_t kSetUpMethod = 24u, kSinceStart = 0x82931880u, kSecondsStart 
 constexpr uint32_t kOwn = 1u, kRemote = 2u;
 constexpr uint32_t kSave = 0x82933588u, kSaveIsSolo = 4038u, kSaveUnhurt = 19404u;  // bytes; the second = nothing has hurt the player yet
 constexpr uint32_t kStagePtr = 0x8291D9C8u, kStageDeaths = 84u;
+constexpr uint32_t kRosterPtr = 0x8291D968u;  // the list of characters and players
 
 std::atomic<int> g_character{0};
 std::atomic<int> g_way{0};
@@ -81,15 +82,33 @@ void SetHittable(uint32_t player, bool on) {
   SetByte(player + kScriptedOff, 0u);
 }
 
+// Game calls that may load a module have to run on the thread's own registers, never on a copy: the SDK runs a module's start code
+// just below that context's stack pointer (GuestToHostFunction), so with a copy it writes over the stack of the call it interrupts.
+// This puts the registers back afterwards.
+class KeepRegisters {
+ public:
+  explicit KeepRegisters(PPCContext& ctx) : ctx_(ctx), saved_(ctx) {}
+  ~KeepRegisters() {
+    saved_.fpscr = ctx_.fpscr;  // goes with the CPU's own rounding state
+    ctx_ = saved_;
+  }
+  KeepRegisters(const KeepRegisters&) = delete;
+  KeepRegisters& operator=(const KeepRegisters&) = delete;
+
+ private:
+  PPCContext& ctx_;
+  PPCContext saved_;
+};
+
 // What the scene does with the solo player it has just made.
-void SetUp(PPCContext call, uint8_t* base, uint32_t player, uint32_t control) {
+void SetUp(PPCContext& ctx, uint8_t* base, uint32_t player, uint32_t control) {
   const uint32_t module = U32(player + kModule);
   SetU32(player + kControl, control);
   REXLOG_INFO("[test] rival: setting up {:#x}, module {:#x}, control {}", player, module, control);
   if (module) {
-    call.r3.u64 = module;
-    call.r4.u64 = control;
-    PPCContext& ctx = call;
+    const KeepRegisters keep(ctx);
+    ctx.r3.u64 = module;
+    ctx.r4.u64 = control;
     REX_CALL_INDIRECT_FUNC(U32(U32(module) + kSetUpMethod));
   }
   SetU32(player + kNetId, 1u);
@@ -102,8 +121,8 @@ void SetUp(PPCContext call, uint8_t* base, uint32_t player, uint32_t control) {
   SetByte(player + kOutfit + 1u, 0u);
 }
 
-// `from` = the registers at a place where the scene itself makes players; `scene` = the scene.
-void Make(const PPCContext& from, uint8_t* base, uint32_t scene) {
+// `ctx` = the registers at a place where the scene itself makes players (kept); `scene` = the scene.
+void Make(PPCContext& ctx, uint8_t* base, uint32_t scene) {
   constexpr uint32_t kSlot = 1u;
   const int character = g_character.load();
   const auto way = static_cast<Way>(g_way.load());
@@ -111,37 +130,38 @@ void Make(const PPCContext& from, uint8_t* base, uint32_t scene) {
     REXLOG_INFO("[test] rival: slot {} is taken", kSlot);
     return;
   }
-  PPCContext call = from;
-  call.r3.u64 = static_cast<uint32_t>(character);
-  sub_8245C6E8(call, base);  // character -> place in the roster
-  const uint32_t place = call.r3.u32;
+  const KeepRegisters keep(ctx);
+  ctx.r3.u64 = static_cast<uint32_t>(character);
+  sub_8245C6E8(ctx, base);  // character -> place in the roster
+  const uint32_t place = ctx.r3.u32;
   REXLOG_INFO("[test] rival: way {}, character {} (roster {}), slot {}, scene {:#x}", static_cast<int>(way), character,
               static_cast<int32_t>(place), kSlot, scene);
   if (place == 0xFFFFFFFFu) return;
-  call = from;
+  const uint32_t roster = U32(kRosterPtr), r28 = ctx.r28.u32;
   if (way == Way::kLobbyCall) {
-    call.r3.u64 = scene;
-    call.r4.u64 = 1u;  // network id
-    call.r5.u64 = kRemote;
-    call.r6.u64 = place;
-    call.r7.u64 = kSlot;
-    call.r8.u64 = 0u;
-    call.r9.u64 = 0u;
-    call.r10.u64 = static_cast<uint32_t>(character);
-    sub_8247B9D0(call, base);
+    ctx.r3.u64 = scene;
+    ctx.r4.u64 = 1u;  // network id
+    ctx.r5.u64 = kRemote;
+    ctx.r6.u64 = place;
+    ctx.r7.u64 = kSlot;
+    ctx.r8.u64 = 0u;
+    ctx.r9.u64 = 0u;
+    ctx.r10.u64 = static_cast<uint32_t>(character);
+    sub_8247B9D0(ctx, base);
     REXLOG_INFO("[test] rival: the party's call came back");
   } else {
-    call.r3.u64 = place;
-    call.r4.u64 = kSlot;
-    __imp__sub_8245C990(call, base);
-    REXLOG_INFO("[test] rival: the game made handle {:#x}", call.r3.u32);
+    ctx.r3.u64 = place;
+    ctx.r4.u64 = kSlot;
+    __imp__sub_8245C990(ctx, base);
+    REXLOG_INFO("[test] rival: the game made handle {:#x}", ctx.r3.u32);
   }
+  REXLOG_INFO("[test] rival: roster {:#x} -> {:#x}, r28 {:#x} -> {:#x} (both must be unchanged)", roster, U32(kRosterPtr), r28, ctx.r28.u32);
   const uint32_t player = PlayerInSlot(kSlot);
   if (!player) {
     REXLOG_INFO("[test] rival: nobody in slot {}", kSlot);
     return;
   }
-  if (way != Way::kLobbyCall) SetUp(from, base, player, way == Way::kInsideRemote ? kRemote : kOwn);
+  if (way != Way::kLobbyCall) SetUp(ctx, base, player, way == Way::kInsideRemote ? kRemote : kOwn);
   SetU32(player + kControl, kRemote);
   SetHittable(player, true);
   g_slot.store(kSlot);
@@ -294,7 +314,7 @@ REX_HOOK_RAW(sub_8245C990) {
   }
   const auto way = static_cast<Way>(g_way.load());
   if (way == Way::kInside || way == Way::kInsideRemote) {
-    Make(ctx, base, scene);  // on a copy of the registers
+    Make(ctx, base, scene);
   } else {
     g_waiting.store(true);
   }

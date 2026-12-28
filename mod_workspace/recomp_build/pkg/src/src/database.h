@@ -14,6 +14,10 @@ namespace rex::ui {
 class ImmediateDrawer;
 }
 
+namespace harmony::book {
+class Art;
+}
+
 namespace harmony::database {
 
 void Init(const std::filesystem::path& user_data_root, const std::filesystem::path& game_data_root);
@@ -21,6 +25,7 @@ void Init(const std::filesystem::path& user_data_root, const std::filesystem::pa
 void InitUi(rex::ui::ImmediateDrawer* drawer);
 void Shutdown();
 void DrawPanel();  // the tab: what it is, and the button that opens the book
+book::Art* GameArt();  // the game's pictures and letters, for other pages in its look (curses_page.cpp); null while there is no screen
 bool DrawBook();   // over the whole screen, inside a window of menu_pages. True: the player wants to leave
 void TestOpen(const std::string& key);  // test driver, any thread: that page ("item:3:6"), and the book if it is closed
 

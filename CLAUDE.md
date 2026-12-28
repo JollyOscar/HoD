@@ -148,9 +148,12 @@ PowerShell session. First full build (extract, codegen, compile; 10-30 min, ~10 
   player: Ch1 Gergoth 1200 -> 1680 with 2 players, 2160 with 3). Players = filled slots of the game's 6-slot player list (same on every client); bosses = boss_hud's form list.
   Rides the Endless HP tracking (`endless::OnEnemyUpdate(..., extra)`). Offline test `tools/tests/party_scale_core_test.cpp`; bot
   scenario `party_scale` (`--bots 3` also logs the game's own 3-player scaling).
-- `curses.{h,cpp}` + `curses_core.h` — curses (in work, no menu yet): handicaps the host sets before a stage, each adds LCK. Host-synced
+- `curses.{h,cpp}` + `curses_core.h` — curses (in work): handicaps the host sets before a stage, each adds LCK. Host-synced
   (`ModSettings::curses`, TIER wire v13 byte [29], never saved, can't change in a stage). Swift Foes: the `sub_825BEF78` loop; Cruel Foes: the finished damage (after DEF) in damage_meter's `sub_8245F478` hook; No Healing:
   ModifyHP `sub_8244E268`, own player only, a revive still works. Numbers are proposals for Dennis. Offline test `tools/tests/curses_core_test.cpp`; bot scenario `curses`.
+- `curses_page.{h,cpp}` + `curses_page_core.h`, `curses_page_view.{h,cpp}` — their page: X on chapter select (solo or host, not Survival), a copy of the game's Shop page drawn over the book (Alex: new pages are 1:1 copies of
+  the game's, only the content is new). Read on the game thread with the game's own button calls, so keyboard, pad and bots all work; while it is open the step of chapter select is left out. `book_canvas`'s `Place` puts the
+  book where the game's menus have it. Text places and sizes are the Shop page's own (tables in the .cpp). Look without the game: `run_database_view.py ... curses:5:0`. Offline test `tools/tests/curses_page_core_test.cpp`; bot scenario `curses_page`.
 - `rival.{h,cpp}` + `rival_core.h` — probe for rival characters: a second player object in a solo stage that fights the player. Only the test driver arms it (action `rival`).
   Made by a second call of `sub_8245C990` (character's place in the roster, slot) while the stage loads: in solo the scene `sub_82479998` calls it itself, `sub_8247B9D0` is for co-op only. It is another PC's player (+2352 = 2) and this PC's only inside the calls that need it; scripted input (+2364) makes it
   hittable, and does the same for the player during the rival's hits. Offline test `tools/tests/rival_core_test.cpp`; bot scenario `rival`.

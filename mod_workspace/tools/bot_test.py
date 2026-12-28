@@ -2684,6 +2684,39 @@ def curses_check(logs: dict[str, str], args: argparse.Namespace) -> list[tuple[b
     return results
 
 
+def curses_page_steps(i: int, role: str, args: argparse.Namespace) -> list[dict]:
+    """Solo, with the buttons only: X on chapter select opens the curses page, the first and third curse are put on, B closes it,
+    and the chapter under the hand (which must not have moved) is played with them."""
+    return BOOT + [
+        {"do": "press", "button": "A", "gap_ms": 3500},  # Single Player
+        {"do": "wait_for", "state": "solo_prep", "timeout_ms": 20000},
+        *OPEN_CHAPTERS, to_row(1), {"do": "log", "text": "page_button"}, {"do": "wait", "ms": 3000},
+        {"do": "press", "button": "X", "gap_ms": 1500},
+        {"do": "press", "button": "A", "gap_ms": 800},
+        {"do": "press", "button": "Down", "count": 2, "gap_ms": 800},
+        {"do": "press", "button": "A", "gap_ms": 800}, {"do": "log", "text": "page_filled"}, {"do": "wait", "ms": 4000},
+        {"do": "press", "button": "B", "gap_ms": 1500}, {"do": "log", "text": "page_closed"}, {"do": "wait", "ms": 3000},
+        {"do": "wait_for", "state": "menu_row", "n": 1, "timeout_ms": 3000},
+        {"do": "press", "button": "A", "gap_ms": 3500},
+        *START_FROM_CHAPTERS, {"do": "curses", "label": "played"}, {"do": "state"}]
+
+
+CURSES_PAGE = re.compile(r"\[test\] curses page: open=(\w+) row=(\d+) set=(\d+)")
+
+
+def curses_page_check(logs: dict[str, str], args: argparse.Namespace) -> list[tuple[bool, str]]:
+    results = []
+    want = [("true", "0", "0"), ("true", "0", "1"), ("true", "1", "1"), ("true", "2", "1"), ("true", "2", "5"), ("false", "2", "5")]
+    for name, text in logs.items():
+        seen = CURSES_PAGE.findall(text)
+        results.append((seen == want, f"{name}: (open, row, curses) after each button {seen}; want {want}"))
+        played = re.search(r"\[test\] curses played: set=(\d+) active=(\d+)", text)
+        results.append((bool(played) and played.groups() == ("5", "5"), f"{name}: curses in the stage {played.groups() if played else None}; want 5"))
+        stages = [s[0] for s in STAGE_LINE.findall(text)]
+        results.append((stages == ["1"], f"{name}: chapters played {stages}; want 1, the page's buttons don't reach the game"))
+    return results
+
+
 def rival_steps(i: int, role: str, args: argparse.Namespace) -> list[dict]:
     """Solo Ch1 with a second character beside the player, a stage for each way of making it (--rival-ways) until one works.
     The player hits it, it hits the player (first with only its pad read as this PC's, then with its whole step), the
@@ -8415,6 +8448,10 @@ SCENARIOS = {
                   "sets all; checks both bots play by the host's: enemy speed, damage of real hits, a potion, LCK, and no change in the stage",
         2, curses_steps, curses_check,
         mod_settings={"god_mode": False, "selected_tier": 0, "free_play_unlock_all": True, "party_boss_scaling": 0}),
+    "curses_page": Scenario(
+        "curses_page", "1 bot, solo: X on chapter select opens the curses page; its buttons put curses on, stay hidden from the game, and the stage has them",
+        1, curses_page_steps, curses_page_check,
+        mod_settings={"god_mode": False, "selected_tier": 0, "free_play_unlock_all": True}),
     "rival": Scenario(
         "rival", "probe, solo Ch1: a second character (--rival ID, --rival-ways 1-4: how it is made) stands in the stage, can be hit, walks up, "
                  "hits back and can be beaten without ending the stage",

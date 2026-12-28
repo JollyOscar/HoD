@@ -27,6 +27,7 @@
 #include <rex/memory/utils.h>
 #include <rex/system/kernel_state.h>
 
+#include "curses_page.h"
 #include "menu_modes.h"
 #include "menu_tiers_core.h"
 #include "mod_tiers.h"
@@ -183,6 +184,7 @@ REX_HOOK_RAW(sub_82414380) {
   }
   if (!page || Survival(base) || !Decides(base)) return;
   g_select.page = page;
+  harmony::curses_page::OnSelectOpened();
   g_select.tier = g_select.saved = harmony::mod_tiers::LocalTier();
   if (const int step = SelectStep(base); step >= kHardPlus) {
     ShowStep(ctx, base, U32(base, page + kPageWord), step, "chapter select");
@@ -199,6 +201,7 @@ REX_HOOK_RAW(sub_82414908) {
     }
     return;
   }
+  if (U8(base, page + kPageLeaving) == 0 && harmony::curses_page::OnSelectStep(ctx, base, page)) return;
   const int before = SelectStep(base);
   const bool was_leaving = U8(base, page + kPageLeaving) != 0;
   if (const HardTier now = harmony::mod_tiers::LocalTier(); now != g_select.saved) {

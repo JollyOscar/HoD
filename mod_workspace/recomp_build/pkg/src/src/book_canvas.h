@@ -67,14 +67,24 @@ constexpr Box kLeftText{124.0f, 46.0f, 474.0f, 606.0f}, kRightText{686.0f, 46.0f
 
 constexpr ImU32 kInk = IM_COL32(26, 16, 10, 255), kPale = IM_COL32(84, 54, 34, 255), kRed = IM_COL32(214, 16, 16, 255), kFaint = IM_COL32(60, 38, 24, 120);
 
+// Where the open book lies. The database fills the screen with it; the game's own menus have it smaller, right of the players' cards.
+struct Place {
+  float spine = kSpine, width = kPageW, top = kPageTop, high = kPageH;  // width = of one page
+  float bend = 0.03f;  // how much taller its middle is
+  float (*shift)(float x) = nullptr;  // how far what is printed on it lies from where a flat page has it
+};
+
 class Canvas {
  public:
-  Canvas(Art& art, ImDrawList* draw, ImVec2 screen);
+  Canvas(Art& art, ImDrawList* draw, ImVec2 screen, const Place& place = {});
   void Finish();
   void Skip() { first_ = draw_->VtxBuffer.Size; }  // what was drawn since by others is in place already
-  void Book();  // the table and the two empty pages
+  void Book();   // the table and the two empty pages
+  void Pages();  // the pages alone
 
   float Width(Face face, float size, std::string_view text) const;
+  // As the game's smaller book has them: closer together (pixels of the font), and without the light edge.
+  void Tight(float closer) { closer_ = closer, edge_ = false; }
   // size = height of a line. Returns the width.
   float Text(Face face, float size, float x, float y, std::string_view text, ImU32 colour = kInk, float align = 0.0f);
   // Narrower letters if it doesn't fit, never cut off.
@@ -101,6 +111,9 @@ class Canvas {
   float Bend(float x) const;
   Art& art_;
   ImDrawList* draw_;
+  Place place_;
+  float closer_ = 0.0f;
+  bool edge_ = true;
   float scale_, left_, top_;
   int first_;
 };

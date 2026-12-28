@@ -1,0 +1,17 @@
+// The curses page: X on chapter select opens it, for whoever decides (solo or host), not in Survival. It looks like a page of
+// the game's own (curses_page_view.h) and is played with the game's own buttons. The curses themselves: curses.h.
+#pragma once
+
+#include <cstdint>
+
+struct ImGuiIO;
+struct PPCContext;
+
+namespace harmony::curses_page {
+
+void OnSelectOpened();  // game thread: chapter select was opened anew
+// Game thread, before each step of chapter select. True = the page has the player's attention, so the game must not take this step.
+bool OnSelectStep(PPCContext& ctx, uint8_t* base, uint32_t page);
+void Draw(ImGuiIO& io);  // UI thread
+
+}  // namespace harmony::curses_page

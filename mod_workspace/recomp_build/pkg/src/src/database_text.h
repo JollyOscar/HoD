@@ -317,6 +317,14 @@ inline constexpr Topic kTopics[] = {
      "- Chests get better as well: one difficulty higher at waves 9, 16 and 23, up to Legend.\n"
      "- Boss Rush's special weapon is not in Endless.\n"
      "> topic:rush\n> topic:tiers"},
+    {"curses", "enemy:medusa", Section::kModes, "Curses", "curse handicap harder better loot luck swift cruel healing",
+     "Press X where you select the chapter to make the stage harder in exchange for better loot. In a room the host chooses, for everybody.\n"
+     "- Swift Foes: enemies and bosses move and attack 20% faster.\n"
+     "- Cruel Foes: a hit that lands takes 50% more HP.\n"
+     "- No Healing: nothing restores HP. A dead player can still be brought back.\n"
+     "- Each one gives everybody 5 LCK, up to 20. With God Mode on they give nothing.\n"
+     "- They stay on until you take them off or close the game. Survival has none.\n"
+     "> topic:luck\n> topic:tiers"},
     {"survival", "char:2", Section::kModes, "Survival", "versus pvp fight players",
      "The original game's fight of players against each other: the last one standing wins. A match lasts 3 minutes. The mod's difficulties don't "
      "apply here.\n"

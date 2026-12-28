@@ -2,6 +2,7 @@
 // and walks through every page like a player with a controller. See run_database_view.py.
 //
 //   database_view <install folder> <output folder> [<page key> ...]
+//   database_view <install folder> <output folder> curses:<set>:<row> [...]   (the curses page of chapter select; "curses" alone: its button)
 //   database_view <install folder> <output folder> --audit
 // lists every page that lacks a picture, a number the game's files have, an explanation or a source, and what can't be filled.
 // Writes one picture (.ppm) per key; without an install folder that has game files there is nothing to see.
@@ -21,6 +22,7 @@
 #include <imgui.h>
 #include <imgui_internal.h>
 
+#include "curses_page_view.h"
 #include "database_view.h"
 #include "sorin_sword_icons.h"
 #include "yamato_look_core.h"
@@ -308,6 +310,25 @@ int main(int argc, char** argv) {
   };
   if (argc > 3 && std::string(argv[3]) == "--audit") {
     Audit(book, art, packages).Run();
+    return 0;
+  }
+  if (argc > 3 && std::string(argv[3]).rfind("curses", 0) == 0) {  // the curses page, which needs no tables
+    for (int i = 3; i < argc; ++i) {
+      harmony::curses_page::View view;
+      const bool page = std::sscanf(argv[i], "curses:%hhu:%d", &view.set, &view.row) == 2;
+      Picture p{static_cast<int>(size.x), static_cast<int>(size.y), {}};
+      p.rgb.assign(static_cast<size_t>(p.w * p.h * 3), 0.05f);
+      io.DeltaTime = 1.0f / 60.0f;
+      ImGui::NewFrame();
+      if (page) harmony::curses_page::DrawPage(art, ImGui::GetBackgroundDrawList(), size, view);
+      else harmony::curses_page::DrawButton(art, ImGui::GetBackgroundDrawList(), size, 3);
+      ImGui::Render();
+      for (ImTextureData* t : ImGui::GetPlatformIO().Textures) t->SetStatus(ImTextureStatus_OK);
+      p.Draw(ImGui::GetDrawData(), ImGui::GetPlatformIO().Textures[0]);
+      std::string name = argv[i];
+      std::replace(name.begin(), name.end(), ':', '_');
+      p.Save(out / (name + ".ppm"));
+    }
     return 0;
   }
   db::Viewer viewer;

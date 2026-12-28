@@ -41,6 +41,8 @@ set(HARMONYRECOMP_SOURCES
     src/endless.cpp
     src/party_scale.cpp
     src/curses.cpp
+    src/curses_page.cpp
+    src/curses_page_view.cpp
     src/rival.cpp
     src/crush_scale.cpp
     src/map_ping.cpp

@@ -6,6 +6,7 @@ pictures of the pages asked for. Seconds, no game.
   python mod_workspace/tools/imgui_checks/run_database_view.py --install <folder with game/ and user_data/> --out <folder> topic:start item:3:0
   ... --high 1080 list:item:3:0 chapter:1@2   # next to the list; two pages further on
   ... --imgui <sdk>/thirdparty/imgui
+  ... curses:5:0          # the curses page of chapter select: the set of curses, the row
   ... --audit   # every page without a picture, full numbers, an explanation or a source
 
 The pictures show the game's own tables: never commit them.
@@ -42,7 +43,7 @@ def main() -> int:
     cxx = os.environ.get("CXX", "clang++" if os.name == "nt" else "g++")
     with tempfile.TemporaryDirectory() as tmp:
         exe = Path(tmp) / ("database_view" + (".exe" if os.name == "nt" else ""))
-        build = subprocess.run([cxx, "-std=c++20", "-O1", f"-I{imgui}", f"-I{SRC}", str(HERE / "database_view.cpp"), str(SRC / "database_view.cpp"), str(SRC / "book_canvas.cpp"),
+        build = subprocess.run([cxx, "-std=c++20", "-O1", f"-I{imgui}", f"-I{SRC}", str(HERE / "database_view.cpp"), str(SRC / "database_view.cpp"), str(SRC / "book_canvas.cpp"), str(SRC / "curses_page_view.cpp"),
                                 *(str(imgui / n) for n in ("imgui.cpp", "imgui_widgets.cpp", "imgui_draw.cpp", "imgui_tables.cpp")), "-o", str(exe)],
                                capture_output=True, text=True)
         if build.returncode:

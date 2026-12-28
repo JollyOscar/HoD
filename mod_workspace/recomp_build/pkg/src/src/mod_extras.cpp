@@ -94,6 +94,7 @@
 #include "run_stats.h"
 #include "safe_file.h"
 #include "rush_loot_core.h"
+#include "curses_page.h"
 #include "sell_panel_core.h"
 #include "stage_flow.h"
 #include "retired_skills_core.h"
@@ -2588,6 +2589,7 @@ class ExtrasHudDialog final : public rex::ui::ImGuiDialog {
     harmony::achievements::Draw();
     harmony::card_rewards::Draw();
     harmony::card_icons::Draw(io);
+    harmony::curses_page::Draw(io);
     harmony::cards::Draw(io);
     harmony::jukebox::DrawMiniPlayer(io);
   }
