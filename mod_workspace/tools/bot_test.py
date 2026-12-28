@@ -2717,6 +2717,34 @@ def curses_page_check(logs: dict[str, str], args: argparse.Namespace) -> list[tu
     return results
 
 
+def curses_page_coop_steps(i: int, role: str, args: argparse.Namespace) -> list[dict]:
+    """The same page from the lobby: the host puts the first and third curse on with the buttons and starts chapter 1 from the menu."""
+    steps = into_room(role, args.bots)
+    if role == "host":
+        steps += [{"do": "press", "button": "A", "gap_ms": 1000},        # Preparations
+                  *OPEN_CHAPTERS, to_row(1),
+                  {"do": "press", "button": "X", "gap_ms": 1500}, {"do": "press", "button": "A", "gap_ms": 800},
+                  {"do": "press", "button": "Down", "count": 2, "gap_ms": 800},
+                  {"do": "press", "button": "A", "gap_ms": 800}, {"do": "log", "text": "page_filled"}, {"do": "wait", "ms": 3000},
+                  {"do": "press", "button": "B", "gap_ms": 1500}, {"do": "press", "button": "A", "gap_ms": 4000},
+                  {"do": "sync", "name": "picked"}, {"do": "wait", "ms": 4000},  # the guest hears of it
+                  {"do": "press", "button": "B", "gap_ms": 1000}, *HOST_READY_START]
+    else:
+        steps += [{"do": "sync", "name": "picked", "timeout_ms": 120000}]
+    return steps + [{"do": "wait_for", "state": "in_stage", "timeout_ms": 180000}, {"do": "wait", "ms": 5000},
+                    {"do": "curses", "label": "played"}, {"do": "sync", "name": "end", "timeout_ms": 60000}]
+
+
+def curses_page_coop_check(logs: dict[str, str], args: argparse.Namespace) -> list[tuple[bool, str]]:
+    results = []
+    for name, text in logs.items():
+        played = re.search(r"\[test\] curses played: set=(\d+) active=(\d+)", text)
+        results.append((bool(played) and played.group(2) == "5", f"{name}: curses in the stage {played.group(2) if played else None}; want the host's 5"))
+        stages = [s[0] for s in STAGE_LINE.findall(text)]
+        results.append((stages == ["1"], f"{name}: chapters played {stages}; want 1"))
+    return results
+
+
 def rival_steps(i: int, role: str, args: argparse.Namespace) -> list[dict]:
     """Solo Ch1 as Soma, a stage for each character of --rival, who stands beside the player: the player hits it, it hits the player
     (first with only its pad read as this PC's, then with its whole step), the player beats it, the stage must go on, and
@@ -8444,6 +8472,10 @@ SCENARIOS = {
     "curses_page": Scenario(
         "curses_page", "1 bot, solo: X on chapter select opens the curses page; its buttons put curses on, stay hidden from the game, and the stage has them",
         1, curses_page_steps, curses_page_check,
+        mod_settings={"god_mode": False, "selected_tier": 0, "free_play_unlock_all": True}),
+    "curses_page_coop": Scenario(
+        "curses_page_coop", "the host opens the curses page from the lobby; both play the stage with the curses it put on",
+        2, curses_page_coop_steps, curses_page_coop_check,
         mod_settings={"god_mode": False, "selected_tier": 0, "free_play_unlock_all": True}),
     "rival": Scenario(
         "rival", "probe, solo Ch1: a second character (each of --rival IDS) stands in the stage, can be hit, walks up, "
