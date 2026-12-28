@@ -35,6 +35,7 @@
 #include "netplay/online.h"
 #include "netplay/sessions.h"
 #include "party_scale.h"
+#include "rival.h"
 #if __has_include("sorin_gear_core.h")
 #include "sorin_gear_core.h"
 #define SORIN_HAS_GEAR 1
@@ -2431,6 +2432,11 @@ REX_HOOK_RAW(sub_82449C30) {
 REX_HOOK_RAW(sub_824495E8) {
   using namespace harmony::sorin_moves;
   const uint32_t player = ctx.r3.u32;
+  if (harmony::rival::BeginInput(ctx, base, player, static_cast<float>(ctx.f1.f64))) {
+    __imp__sub_824495E8(ctx, base);
+    harmony::rival::EndInput(player);
+    return;
+  }
   if (!player || !REX_KERNEL_MEMORY() || !IsLocal(player) || !IsSorin(player) ||
       !harmony::stage_flow::IsInStage()) {
     __imp__sub_824495E8(ctx, base);

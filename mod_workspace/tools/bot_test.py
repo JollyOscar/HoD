@@ -54,9 +54,9 @@ Script steps (TOML [[step]] tables, `do = "<action>"`), see src/testbot.cpp:
   stick x y [ms]                               left stick, -1..1 (y up = +1)
   press_until button state [n every_ms timeout_ms]
   wait_for state [n timeout_ms required=true not=false]   not=true waits until the state is false
-     states: main_menu database_row (the hand is on it, menu with the compendiums) menu_row (n = chapter under the hand on chapter select, 31 Boss Rush, 32 Endless)
+     states: main_menu database_row (the hand is on it, menu with the compendiums) menu_row (n = chapter under the hand on chapter select, 30 Boss Rush, 31 Endless, 32 daily challenge)
              lobby host_lobby guest_lobby solo_prep in_stage results online hosting
-             peers (n = reachable peers) chapter (n = chapter) player (local player position known)
+             peers (n = reachable peers) chapter (n = chapter) player (local player position known) hurt (has lost HP in this stage)
              book (a grimoire's first page) mod_page (one of the mod's own pages)
   sync name [bots timeout_ms]                  file barrier shared by all bots
   warp x y [label] | warp_boss [chapter outside_door] | expect_pos x y [tolerance]
@@ -124,6 +124,8 @@ Script steps (TOML [[step]] tables, `do = "<action>"`), see src/testbot.cpp:
   set_gold gold                                bot's own save: this much gold
   records [chapter=1 label hard_score hard_time]  log a chapter's four records; with hard_score: first put that Hard
                                                record into the bot's own save
+  daily [chapter skip locked]                  it is the next day whose challenge is this chapter; locked = as if this PC didn't have it
+  rival [op=state|arm|without|warp|wait_here|hp|skip label]  the curse Hunted: the character that comes after the player (rival.h)
   track_enemy name | warp_enemy [dx dy]        follow one enemy's live position, warp next to it
 
 Limits: all bots share one PC and loopback, so real internet latency/loss is not tested;
@@ -146,6 +148,7 @@ import subprocess
 import sys
 import tempfile
 import time
+from collections import Counter
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Callable
@@ -588,7 +591,8 @@ def prepare_bot(bot: Bot, exe: Path, mod_settings: dict, extras_settings: dict,
     ud = must_be_bot_path(bot.user_data)
     ud.mkdir(exist_ok=True)
     if not keep_save:
-        (ud / "mod_records.toml").unlink(missing_ok=True)  # the sandbox may have none to put over it
+        for own in ("mod_records.toml", "mod_daily.toml"):  # the sandbox may have none to put over it
+            (ud / own).unlink(missing_ok=True)
     for item in src_ud.iterdir():
         if item.name in ("cache", "jukebox_cache", "logs"):
             continue
@@ -1351,8 +1355,9 @@ def menu_tiers_coop_check(logs: dict[str, str], args: argparse.Namespace) -> lis
     return results
 
 
-# Boss Rush and Endless under the last chapter of the game's chapter select (rows 31 and 32 of its list)
-MENU_ROW = {"boss_rush": 31, "endless": 32}
+# Boss Rush and Endless under the last chapter of the game's chapter select (rows 30 and 31 of its list), then the daily challenge
+MENU_ROW = {"boss_rush": 29, "endless": 30}
+DAILY_ROW, PRACTICE_ROW = 31, 32
 MODE_PREP = re.compile(r"\[test\] menu mode: page (\d+) shows '([^']*)'")
 MODE_RUN = re.compile(r"\[test\] rush_state (\w+): active=(\w+) finished=\w+ mirror=(\w+) endless=(\w+) wave=(\d+) "
                       r"ch=(\d+) route=(\S+) tier=(\d+)")
@@ -1374,9 +1379,10 @@ def menu_modes_prepare(bot: Bot, args: argparse.Namespace) -> None:
     path = must_be_bot_path(bot.user_data) / "mod_extras.toml"
     text = path.read_text(encoding="utf-8")
     for key, value in {"full_1": 492340, "full_3": 754329, "endless_start_1": 128, "endless_start_3": 1}.items():
-        text, n = re.subn(rf"(?m)^{key} = \d+$", f"{key} = {value}", text)
-        if n != 1:
-            raise SystemExit(f"[ERROR] {key} found {n} times in {path}")
+        text = re.sub(rf"(?m)^{key} = \d+\n?", "", text)  # a file from before that key has none
+        if "[boss_rush_pbs]" not in text:
+            text = text.rstrip() + "\n\n[boss_rush_pbs]\n"
+        text = text.replace("[boss_rush_pbs]\n", f"[boss_rush_pbs]\n{key} = {value}\n", 1)
     path.write_text(text, encoding="utf-8")
 
 
@@ -2596,6 +2602,498 @@ def party_scale_check(logs: dict[str, str], args: argparse.Namespace) -> list[tu
         maxes[name] = mx
     results.append((len(set(maxes.values())) == 1 and len(maxes) == n,
                     f"boss max HP per bot {maxes}; want the same on all {n}"))
+    return results
+
+
+POTION_GID = 2322
+CURSES_ALL = 7  # curses_core.h: Swift Foes 1, Cruel Foes 2, No Healing 4
+
+
+def curses_steps(i: int, role: str, args: argparse.Namespace) -> list[dict]:
+    """Ch1 twice. First with every curse, set by the host only; then the host has none while the guests set all of
+    theirs. Each time: what counts on this bot, enemy speed, a potion after losing 60 HP, and 10 s of touching the boss."""
+    steps = into_room(role, args.bots)
+    for label, host_set, guest_set in (("on", CURSES_ALL, 0), ("off", 0, CURSES_ALL)):
+        steps += [{"do": "curses", "label": f"lobby_{label}", "set": host_set if role == "host" else guest_set},
+                  {"do": "wait", "ms": 4000},
+                  {"do": "sync", "name": f"set_{label}", "timeout_ms": 120000}]
+        if role == "host":
+            steps.append({"do": "launch", "chapter": 1, "hard": False})
+        steps += [{"do": "wait_for", "state": "chapter", "n": 1, "timeout_ms": 360000},
+                  {"do": "wait_for", "state": "player", "timeout_ms": 120000},
+                  {"do": "wait", "ms": 2000},
+                  {"do": "curses", "label": label},
+                  {"do": "enemy_clock", "op": "start", "label": label},
+                  {"do": "hp", "delta": -60},
+                  {"do": "wait", "ms": 1500},
+                  {"do": "eat", "gid": POTION_GID},
+                  {"do": "wait", "ms": 5000},
+                  {"do": "enemy_clock", "op": "stop", "label": label},
+                  {"do": "curses", "label": f"instage_{label}", "set": 1},
+                  {"do": "sync", "name": f"boss_{label}", "timeout_ms": 120000},
+                  {"do": "track_enemy", "name": BOSS_CODE[1]},
+                  {"do": "warp_boss", "chapter": 1},
+                  {"do": "wait", "ms": 3000},
+                  {"do": "log", "text": f"touch_{label}"}]
+        for _ in range(6):  # where warp_boss puts them it never touches them
+            steps += [{"do": "warp_enemy", "dx": 0, "dy": 0}, {"do": "wait", "ms": 1650}]
+        steps += [{"do": "log", "text": f"touched_{label}"},
+                  {"do": "sync", "name": f"done_{label}", "timeout_ms": 120000}]
+        if role == "host":
+            steps.append({"do": "return_lobby"})
+        steps += [{"do": "wait_for", "state": "host_lobby" if role == "host" else "guest_lobby", "timeout_ms": 120000},
+                  {"do": "wait", "ms": 4000},
+                  {"do": "sync", "name": f"lobby_{label}", "timeout_ms": 120000}]
+    return steps
+
+
+CURSE_STATE = re.compile(r"\[test\] curses (on|off): set=(\d+) active=(\d+) speed=([\d.]+) damage=([\d.]+) luck=(\d+)")
+CURSE_CLOCK = re.compile(r"\[test\] enemy_clock (on|off): enemies (\d+) ratio ([\d.]+) others (\d+) ratio ([\d.]+)")
+CURSE_HIT = re.compile(r"\[test\] curse: hit ([\d.]+) -> ([\d.]+)")
+HP_CHANGE = re.compile(r"\[test\] run_stats hp (-?\d+) -> (-?\d+)")
+ATE = re.compile(r"\[test\] ate item \d+: hp (-?\d+) -> (-?\d+)")
+
+
+def touch_losses(text: str, label: str) -> list[int]:
+    """HP lost each time while the bot stood in the boss. Not the last blow: it takes only what is left."""
+    part = text.partition(f"touch_{label}")[2].partition(f"touched_{label}")[0]
+    return [int(m.group(1)) - int(m.group(2)) for m in HP_CHANGE.finditer(part) if int(m.group(1)) > int(m.group(2)) > 0]
+
+
+def curses_check(logs: dict[str, str], args: argparse.Namespace) -> list[tuple[bool, str]]:
+    results = []
+    want = {"on": (CURSES_ALL, 1.2, 1.5, 15), "off": (0, 1.0, 1.0, 0)}
+    for name, text in logs.items():
+        states = {m.group(1): (int(m.group(3)), float(m.group(4)), float(m.group(5)), int(m.group(6))) for m in CURSE_STATE.finditer(text)}
+        clocks = {m.group(1): m for m in CURSE_CLOCK.finditer(text)}
+        for label in ("on", "off"):
+            results.append((states.get(label) == want[label],
+                            f"{name}: {label}: (curses, speed, damage, luck) {states.get(label)}; want {want[label]}, the host's"))
+            m = clocks.get(label)
+            ok = bool(m) and int(m.group(2)) > 0 and abs(float(m.group(3)) - want[label][1]) < 0.005 and abs(float(m.group(5)) - 1.0) < 0.001
+            results.append((ok, f"{name}: {label}: enemies x{m.group(3) if m else '?'}, the rest x{m.group(5) if m else '?'}; "
+                                f"want x{want[label][1]:.2f} and x1.00"))
+            results.append((f"curses set instage_{label}: refused" in text, f"{name}: {label}: curses can't be changed in the stage"))
+        ate = [(int(m.group(1)), int(m.group(2))) for m in ATE.finditer(text)]
+        results.append((len(ate) == 2 and ate[0][1] <= ate[0][0], f"{name}: potion with No Healing {ate[:1]}; want no gain"))
+        results.append((len(ate) == 2 and ate[1][1] > ate[1][0], f"{name}: potion without curses {ate[1:]}; want a gain"))
+        on, _, off = text.partition("[test] curses set lobby_off")
+        hits = [(float(m.group(1)), float(m.group(2))) for m in CURSE_HIT.finditer(on)]
+        results.append((all(abs(b - 1.5 * a) < 0.2 for a, b in hits), f"{name}: Cruel Foes: every one of {len(hits)} hit(s) x1.5"))
+        results.append(("[test] curse:" not in off, f"{name}: nothing of a curse in the second stage"))
+        cursed, plain = touch_losses(text, "on"), touch_losses(text, "off")
+        usual = [Counter(x).most_common(1)[0][0] if x else 0 for x in (cursed, plain)]  # the boss's touch, not another attack
+        results.append((usual[1] > 0 and abs(usual[0] - 1.5 * usual[1]) <= 1.0,
+                        f"{name}: HP lost per touch {usual[0]} with Cruel Foes, {usual[1]} without; want x1.5 (all: {cursed} / {plain})"))
+    return results
+
+
+def curses_page_steps(i: int, role: str, args: argparse.Namespace) -> list[dict]:
+    """Solo, with the buttons only: X on chapter select opens the curses page, the first and third curse are put on, B closes it,
+    and the chapter under the hand (which must not have moved) is played with them."""
+    return BOOT + [
+        {"do": "press", "button": "A", "gap_ms": 3500},  # Single Player
+        {"do": "wait_for", "state": "solo_prep", "timeout_ms": 20000},
+        *OPEN_CHAPTERS, to_row(1), {"do": "log", "text": "page_button"}, {"do": "wait", "ms": 3000},
+        {"do": "press", "button": "X", "gap_ms": 1500},
+        {"do": "press", "button": "A", "gap_ms": 800},
+        {"do": "press", "button": "Down", "count": 2, "gap_ms": 800},
+        {"do": "press", "button": "A", "gap_ms": 800}, {"do": "log", "text": "page_filled"}, {"do": "wait", "ms": 4000},
+        {"do": "press", "button": "B", "gap_ms": 1500}, {"do": "log", "text": "page_closed"}, {"do": "wait", "ms": 3000},
+        {"do": "wait_for", "state": "menu_row", "n": 1, "timeout_ms": 3000},
+        {"do": "press", "button": "A", "gap_ms": 3500},
+        *START_FROM_CHAPTERS, {"do": "curses", "label": "played"}, {"do": "state"}]
+
+
+CURSES_PAGE = re.compile(r"\[test\] curses page: open=(\w+) row=(\d+) set=(\d+)")
+
+
+def curses_page_check(logs: dict[str, str], args: argparse.Namespace) -> list[tuple[bool, str]]:
+    results = []
+    want = [("true", "0", "0"), ("true", "0", "1"), ("true", "1", "1"), ("true", "2", "1"), ("true", "2", "5"), ("false", "2", "5")]
+    for name, text in logs.items():
+        seen = CURSES_PAGE.findall(text)
+        results.append((seen == want, f"{name}: (open, row, curses) after each button {seen}; want {want}"))
+        played = re.search(r"\[test\] curses played: set=(\d+) active=(\d+)", text)
+        results.append((bool(played) and played.groups() == ("5", "5"), f"{name}: curses in the stage {played.groups() if played else None}; want 5"))
+        stages = [s[0] for s in STAGE_LINE.findall(text)]
+        results.append((stages == ["1"], f"{name}: chapters played {stages}; want 1, the page's buttons don't reach the game"))
+    return results
+
+
+def curses_page_coop_steps(i: int, role: str, args: argparse.Namespace) -> list[dict]:
+    """The same page from the lobby: the host puts the first and third curse on with the buttons and starts chapter 1 from the menu."""
+    steps = into_room(role, args.bots)
+    if role == "host":
+        steps += [{"do": "press", "button": "A", "gap_ms": 1000},        # Preparations
+                  *OPEN_CHAPTERS, to_row(1),
+                  {"do": "press", "button": "X", "gap_ms": 1500}, {"do": "press", "button": "A", "gap_ms": 800},
+                  {"do": "press", "button": "Down", "count": 2, "gap_ms": 800},
+                  {"do": "press", "button": "A", "gap_ms": 800}, {"do": "log", "text": "page_filled"}, {"do": "wait", "ms": 3000},
+                  {"do": "press", "button": "B", "gap_ms": 1500}, {"do": "press", "button": "A", "gap_ms": 4000},
+                  {"do": "sync", "name": "picked"}, {"do": "wait", "ms": 4000},  # the guest hears of it
+                  {"do": "press", "button": "B", "gap_ms": 1000}, *HOST_READY_START]
+    else:
+        steps += [{"do": "sync", "name": "picked", "timeout_ms": 120000}]
+    return steps + [{"do": "wait_for", "state": "in_stage", "timeout_ms": 180000}, {"do": "wait", "ms": 5000},
+                    {"do": "curses", "label": "played"}, {"do": "sync", "name": "end", "timeout_ms": 60000}]
+
+
+def curses_page_coop_check(logs: dict[str, str], args: argparse.Namespace) -> list[tuple[bool, str]]:
+    results = []
+    for name, text in logs.items():
+        played = re.search(r"\[test\] curses played: set=(\d+) active=(\d+)", text)
+        results.append((bool(played) and played.group(2) == "5", f"{name}: curses in the stage {played.group(2) if played else None}; want the host's 5"))
+        stages = [s[0] for s in STAGE_LINE.findall(text)]
+        results.append((stages == ["1"], f"{name}: chapters played {stages}; want 1"))
+    return results
+
+
+def daily_clear(dx: int = 0, coop: bool = True) -> list[dict]:
+    """In the stage: the rules that count, the boss hits the player (no God Mode), then it dies and the chest ends the stage."""
+    wait = [{"do": "wait", "ms": 12000}] if coop else [  # Gergoth doesn't come to the door by himself, and 12 s next to him are deadly
+        {"do": "wait", "ms": 3000}, {"do": "track_enemy", "name": BOSS_CODE[1]}, {"do": "warp_enemy", "dx": 0},
+        {"do": "wait_for", "state": "hurt", "timeout_ms": 20000}]
+    back = [] if coop else [{"do": "warp_boss", "chapter": 1}, {"do": "wait", "ms": 1500}]  # the warp to the chest only works from there
+    return [{"do": "curses", "label": "played"},
+            {"do": "warp_boss", "chapter": 1}, *wait, {"do": "god"}, *back, *([{"do": "sync", "name": "kill"}] if coop else []), {"do": "kill_boss"},
+            {"do": "wait", "ms": 4000}, {"do": "warp_boss_chest", "dx": dx, "dy": -24}, *([{"do": "sync", "name": "chest"}] if coop else []),
+            {"do": "open_boss_chest", "dx": dx, "tries": 6},
+            {"do": "wait_for", "state": "results", "timeout_ms": 60000}, {"do": "wait", "ms": 3000}]
+
+
+def daily_steps(i: int, role: str, args: argparse.Namespace) -> list[dict]:
+    """Solo on Hard, over a poor Hard record: the daily row, a clear, the row again (still picked, with the result), then
+    the row as a player sees it who doesn't have the chapter, where A must do nothing, and an ordinary chapter after it."""
+    pick = {"do": "press", "button": "A", "gap_ms": 3500}
+    return BOOT + [
+        pick, {"do": "wait_for", "state": "solo_prep", "timeout_ms": 20000},  # Single Player
+        {"do": "daily", "chapter": 1}, {"do": "records", "label": "before", "hard_score": 1, "hard_time": 500000},
+        *OPEN_CHAPTERS, {"do": "press", "button": "RB", "gap_ms": 1200}, to_row(DAILY_ROW),
+        {"do": "log", "text": "daily_row"}, {"do": "wait", "ms": 3000}, pick,
+        {"do": "log", "text": "daily_prep"}, {"do": "wait", "ms": 3000},
+        *START_FROM_CHAPTERS, *daily_clear(coop=False), {"do": "records", "label": "after"},
+        {"do": "press_until", "button": "A", "state": "solo_prep", "every_ms": 2500, "timeout_ms": 120000}, {"do": "wait", "ms": 4000},
+        {"do": "log", "text": "daily_again"}, *OPEN_CHAPTERS, {"do": "wait_for", "state": "menu_row", "n": DAILY_ROW, "timeout_ms": 8000}, {"do": "wait", "ms": 2000},
+        {"do": "press", "button": "B", "gap_ms": 3500}, {"do": "daily", "locked": True}, OPEN_CHAPTERS[-1],
+        {"do": "wait_for", "state": "menu_row", "n": DAILY_ROW, "timeout_ms": 8000},
+        {"do": "log", "text": "daily_locked"}, {"do": "wait", "ms": 3000}, pick,
+        {"do": "wait_for", "state": "menu_row", "n": DAILY_ROW, "timeout_ms": 1000}, {"do": "log", "text": "daily_refused"},
+        to_row(1), pick, {"do": "curses", "label": "after"}]
+
+
+DAILY_DAY = re.compile(r"\[test\] daily: day (\d+) chapter (\d+) curses (\d+)")
+DAILY_ROW_LINE = re.compile(r"\[test\] daily row: day (\d+) '([^']*)' step (\d) open (\w+) score (\S+) time (\S+)")
+DAILY_DONE = re.compile(r"\[mod\] Daily challenge cleared: day (\d+) chapter (\d+) step (\d) (\S+) score (\d+) time (\S+?)(?:, a new best)?\s")
+CURSES_NOW = re.compile(r"\[test\] curses (\w+): set=(\d+) active=(\d+) speed=[\d.]+ damage=[\d.]+ luck=(\d+)")
+
+
+def daily_check(logs: dict[str, str], args: argparse.Namespace) -> list[tuple[bool, str]]:
+    results = []
+    for name, text in logs.items():
+        day, done = DAILY_DAY.search(text), DAILY_DONE.search(text + "\n")
+        curses = {m[0]: m[1:] for m in CURSES_NOW.findall(text)}
+        want = (day.group(3), day.group(3), "10") if day else None
+        results.append((bool(day) and curses.get("played") == want,
+                        f"{name}: (curses, active, LCK) in the stage {curses.get('played')}; want {want}: the day's, and God Mode off though the settings have it on"))
+        hurt = re.search(r"Stage stats \(local\).* damage=(\d+)", text)
+        results.append((bool(hurt) and int(hurt.group(1)) > 0, f"{name}: HP lost to the boss {hurt.group(1) if hurt else None}; want more than 0, without God Mode"))
+        after = dict(p.split("=") for label, words in RECORDS.findall(text) if label == "after" for p in words.split())
+        hard = record_row(after["hard"]) if after else None
+        got = (done.group(5), done.group(6)) if done else None
+        results.append((bool(done) and done.group(1, 3, 4) == (day.group(1), "1", "solo") and got == hard,
+                        f"{name}: result kept {done.groups() if done else None}; want the score and time the game itself has for Hard, {hard}"))
+        rows = DAILY_ROW_LINE.findall(text)
+        first = [r for r in rows if r[2] == "1" and r[3] == "true"][:1]
+        results.append((bool(first) and first[0][1] == "Daily: Ch. 1" and first[0][4:] == ("---------", "--:--.--"), f"{name}: the row before {first}"))
+        again = text.partition("daily_again")[2]
+        kept = [r for r in DAILY_ROW_LINE.findall(again) if r[2] == "1" and r[3] == "true"][:1]
+        results.append((bool(kept) and kept[0][4:] == got, f"{name}: the row after it {kept}; want {got}"))
+        shut = [r for r in DAILY_ROW_LINE.findall(again) if r[3] == "false"]
+        results.append((bool(shut), f"{name}: the row without the chapter {shut[-1:]}"))
+        refused = again.partition("daily_locked")[2].partition("daily_refused")[0]
+        results.append(("picked:" not in refused and "daily_refused" in again, f"{name}: A does nothing on it"))
+        results.append((curses.get("after", ("",))[0] == "0", f"{name}: curses after picking a chapter {curses.get('after')}; want none"))
+        shown = [w for page, w in MODE_PREP.findall(text) if page == "40"]
+        results.append((shown.count("Daily Challenge") >= 2 and shown[-1:] == ["a chapter"],
+                        f"{name}: preparation shows {shown}; want the daily challenge before and after the stage, then a chapter"))
+        results.append((not re.search(r"\[test\] FAIL", text), f"{name}: every menu step got where it should"))
+    return results
+
+
+def practice_steps(i: int, role: str, args: argparse.Namespace) -> list[dict]:
+    """Solo: X on the practice row, other options and back again, then the stage. At the boss: hits, a hit that would kill it, gold
+    that must not stay. Then back to the menu, where the save must be as before, and an ordinary chapter."""
+    pick, down, ok = ({"do": "press", "button": b, "gap_ms": g} for b, g in (("A", 3500), ("Down", 800), ("A", 800)))
+    fight = {"do": "fight_boss", "until": "dead", "timeout_ms": 12000}  # never: it can't be beaten
+    return BOOT + [
+        pick, {"do": "wait_for", "state": "solo_prep", "timeout_ms": 20000},  # Single Player
+        *OPEN_CHAPTERS, to_row(PRACTICE_ROW), {"do": "log", "text": "practice_row"}, {"do": "wait", "ms": 3000},
+        {"do": "press", "button": "X", "gap_ms": 1500}, {"do": "press", "button": "Right", "gap_ms": 1000},
+        {"do": "log", "text": "practice_options"}, {"do": "wait", "ms": 3000}, {"do": "press", "button": "Left", "gap_ms": 1000},
+        down, down, ok, {"do": "press", "button": "B", "gap_ms": 1500}, {"do": "log", "text": "practice_closed"}, pick,
+        {"do": "log", "text": "practice_prep"}, {"do": "wait", "ms": 3000}, {"do": "save_data", "label": "before", "mark": True},
+        *START_FROM_CHAPTERS, {"do": "wait", "ms": 4000}, {"do": "track_enemy", "name": BOSS_CODE[1]},
+        fight, {"do": "practice", "label": "hits"},
+        {"do": "log", "text": "practice_readout"}, {"do": "wait", "ms": 1500},
+        {"do": "boss_hp_set", "hp": 1.0}, {"do": "wait", "ms": 500}, fight,
+        {"do": "practice", "label": "after_kill"}, {"do": "set_gold", "gold": 1234567}, {"do": "save_data", "label": "inside"}, {"do": "wait", "ms": 1000},
+        {"do": "return_lobby"}, {"do": "wait_for", "state": "solo_prep", "timeout_ms": 120000}, {"do": "wait", "ms": 4000},
+        {"do": "save_data", "label": "after"}, {"do": "practice", "label": "over"},
+        *OPEN_CHAPTERS, {"do": "wait_for", "state": "menu_row", "n": PRACTICE_ROW, "timeout_ms": 8000}, to_row(1), pick,
+        {"do": "log", "text": "practice_chapter"},
+        # Picked again, but then a Boss Rush from F6 starts in the same chapter: that one is no practice
+        {"do": "log", "text": "practice_then_rush"}, pick, to_row(PRACTICE_ROW), pick,
+        {"do": "boss_rush", "start": 1, "end": 1, "tier": 0}, {"do": "wait_for", "state": "in_stage", "timeout_ms": 180000},
+        {"do": "wait_for", "state": "player", "timeout_ms": 60000}, {"do": "wait", "ms": 4000},
+        {"do": "practice", "label": "rush"}, {"do": "rush_state", "label": "rush"}]
+
+
+PRACTICE_NOW = re.compile(r"\[test\] practice (\w+): active=(\w+) hits=(\d+) damage=(\d+)")
+PRACTICE_PAGE = re.compile(r"\[test\] practice page: open=(\w+) row=(\d) chapter=(\d+) hp=(\w+) still=(\w+) safe=(\w+) mp=(\w+)")
+LAST_CHAPTER = "+14076"  # where chapter select puts the hand next time; the game writes it when a stage is started
+SAVE_DATA = re.compile(r"\[test\] save_data (\w+): different=(\d+)([ +\d]*)")
+
+
+def practice_check(logs: dict[str, str], args: argparse.Namespace) -> list[tuple[bool, str]]:
+    results = []
+    for name, whole in logs.items():
+        text, _, rush = whole.partition("practice_then_rush")
+        began = [m[1] for m in PRACTICE_NOW.findall(rush)]
+        results.append((began == ["false"] and "Practice no longer picked: the mod starts" in rush and "rush_state rush: active=true" in rush,
+                        f"{name}: Practice picked, then a Boss Rush from F6: practice active {began}; want false, and the run is on"))
+        pages = PRACTICE_PAGE.findall(text)
+        chapters = [p[2] for p in pages]
+        results.append((chapters[:3] == ["1", "2", "1"] and pages[-1:] == [("false", "2", "1", "true", "true", "true", "true")],
+                        f"{name}: options page: chapters {chapters}, at the end {pages[-1:]}; want 1, 2, 1 and everything on, closed"))
+        now = {m[0]: m[1:] for m in PRACTICE_NOW.findall(text)}
+        hits, killed, over = (now.get(k, ("", "0", "0")) for k in ("hits", "after_kill", "over"))
+        results.append((hits[0] == "true" and int(hits[2]) > 0, f"{name}: damage shown at the boss {hits}; the mod took the player there"))
+        results.append((killed[0] == "true" and int(killed[2]) > int(hits[2]) and "Stage ended: boss clear" not in text,
+                        f"{name}: damage after its HP was set to 1 {killed}; want more than before, it is still there"))
+        saves = {m[0]: (int(m[1]), m[2].strip()) for m in SAVE_DATA.findall(text)}
+        results.append((saves.get("inside", (0, ""))[0] > 0 and saves.get("after", (-1, "?"))[1] in ("", LAST_CHAPTER),
+                        f"{name}: bytes of the save changed inside {saves.get('inside')}, back in the menu {saves.get('after')}; want some, then none but the last chapter"))
+        results.append((over[0] == "false" and "Stage stats (local)" not in text, f"{name}: practice is over in the menu {over}, no line in the stage log"))
+        shown = [w for page, w in MODE_PREP.findall(text) if page == "40"]
+        results.append(("Practice" in shown and shown[-1:] == ["a chapter"], f"{name}: preparation shows {shown}; want Practice, then a chapter"))
+        results.append((not re.search(r"\[test\] FAIL", whole), f"{name}: every menu step got where it should"))
+    return results
+
+
+def daily_coop_steps(i: int, role: str, args: argparse.Namespace) -> list[dict]:
+    """Host and guest have different days on their clocks: both must play the host's, and each keeps the result."""
+    steps = into_room(role, args.bots)
+    if role == "host":
+        steps += [{"do": "daily", "chapter": 1}, {"do": "press", "button": "A", "gap_ms": 1000}, *OPEN_CHAPTERS, to_row(DAILY_ROW),
+                  {"do": "press", "button": "A", "gap_ms": 4000}, {"do": "sync", "name": "picked"},
+                  {"do": "wait", "ms": 8000}, {"do": "press", "button": "B", "gap_ms": 1000}, *HOST_READY_START]
+    else:
+        steps += [{"do": "daily", "chapter": 2}, {"do": "sync", "name": "picked", "timeout_ms": 120000}]
+    return steps + [{"do": "wait_for", "state": "in_stage", "timeout_ms": 180000}, {"do": "wait_for", "state": "player", "timeout_ms": 60000},
+                    {"do": "wait", "ms": 8000}, *daily_clear(-10 if role == "host" else 10), {"do": "sync", "name": "end", "timeout_ms": 60000}]
+
+
+def daily_coop_check(logs: dict[str, str], args: argparse.Namespace) -> list[tuple[bool, str]]:
+    results = []
+    host = DAILY_DAY.search(logs.get("bot1", ""))
+    for name, text in logs.items():
+        curses = {m[0]: m[1:] for m in CURSES_NOW.findall(text)}
+        want = (host.group(3), host.group(3), "10") if host else None
+        results.append((bool(host) and curses.get("played") == want, f"{name}: (curses, active, LCK) {curses.get('played')}; want the host's day {want}"))
+        done = DAILY_DONE.search(text + "\n")
+        results.append((bool(done and host) and done.group(1, 2, 4) == (host.group(1), "1", "co-op"),
+                        f"{name}: result kept {done.groups() if done else None}; want the host's day {host.group(1) if host else None}, co-op"))
+        shown = [w for page, w in MODE_PREP.findall(text) if page in ("12", "13")]
+        results.append(("Daily Challenge" in shown, f"{name}: lobby shows {sorted(set(shown))}"))
+    return results
+
+
+RIVAL_BOSS_HP = 1200  # Ch1's first boss form alone (party_scale_core.h): a rival must not count as a second player
+
+
+# A katana: quick, and it hits from 6 to 59 px in front. The axe of the sandbox's Soma passes over whoever stands close and is not tall.
+RIVAL_SWORD = [{"do": "set_equip", "char": 1, "slot": 0, "gid": 51 + 6}, {"do": "set_equip", "char": 1, "slot": 1, "gid": 0}]
+
+
+def rival_steps(i: int, role: str, args: argparse.Namespace) -> list[dict]:
+    """Solo Ch1 as Soma, a stage for each character of --rival, who steps in after a few seconds: the player hits it, stands still
+    while it attacks, and beats it. Then, one per stage in turn: back to the lobby with it beaten, the boss chest with its extra item,
+    the player's death beside one that is alive, and one that has to leave for the boss."""
+    def swings(n: int) -> list[dict]:
+        return [step for _ in range(n) for step in ({"do": "rival", "op": "warp", "dx": -36}, {"do": "press", "button": "X", "ms": 80, "gap_ms": 700})]
+
+    heal = {"do": "hp", "delta": 9999}
+    to_lobby = [{"do": "return_lobby"}, {"do": "wait_for", "state": "solo_prep", "timeout_ms": 90000}]
+    beat = [{"do": "rival", "op": "hp", "to": 1}, {"do": "wait", "ms": 300}, *swings(6), {"do": "wait", "ms": 5000},
+            {"do": "rival", "op": "state", "label": "beaten"}, {"do": "state"}]
+    ends = [("beaten", [*beat, *to_lobby]),
+            ("chest", [*beat, {"do": "god"}, {"do": "warp_boss", "chapter": 1}, {"do": "wait", "ms": 4000}, {"do": "kill_boss"}, {"do": "wait", "ms": 4000},
+                       {"do": "warp_boss_chest", "dx": 0, "dy": -24}, {"do": "open_boss_chest", "dx": 0, "tries": 6},
+                       {"do": "wait_for", "state": "results", "timeout_ms": 60000}, {"do": "god", "on": False},
+                       {"do": "press_until", "button": "A", "state": "solo_prep", "every_ms": 2500, "timeout_ms": 90000}]),
+            ("death", [{"do": "hp", "delta": -9999}, {"do": "wait", "ms": 1500},
+                       {"do": "press_until", "button": "A", "state": "solo_prep", "every_ms": 3000, "timeout_ms": 90000}]),
+            ("boss", [{"do": "warp_boss", "chapter": 1}, {"do": "wait", "ms": 5000}, {"do": "rival", "op": "state", "label": "at_boss"}, *to_lobby])]
+    steps = BOOT + [{"do": "set_char", "char": 1}, *RIVAL_SWORD, {"do": "press_until", "button": "A", "state": "solo_prep", "every_ms": 2500, "timeout_ms": 60000},
+                    {"do": "wait", "ms": 2500}]
+    for n, char in enumerate(parse_chapters(args.rival, 12)):
+        end, last = ends[n % len(ends)]
+        fight = [{"do": "wait", "ms": 1000}, {"do": "rival", "op": "state", "label": "from"}, heal, {"do": "wait", "ms": 9000},
+                 {"do": "rival", "op": "state", "label": "to"}, heal, {"do": "log", "text": "swings"}, *swings(4), heal]
+        steps += [{"do": "log", "text": f"rival_char {char} {end}"}, {"do": "rival", "op": "arm", "char": char, "wait": 4},
+                  {"do": "launch", "chapter": 1, "hard": False},
+                  {"do": "wait_for", "state": "chapter", "n": 1, "timeout_ms": 120000},
+                  {"do": "wait_for", "state": "player", "timeout_ms": 60000},
+                  {"do": "wait", "ms": 2000}, {"do": "rival", "op": "state", "label": "waiting"}, {"do": "boss_bar", "label": "rival"},
+                  {"do": "party_scale", "label": "rival"},
+                  {"do": "press", "button": "Right", "ms": 2500, "gap_ms": 300},
+                  {"do": "rival", "op": "wait_here", "timeout_ms": 20000, "label": "came"},
+                  {"do": "rival", "op": "skip", "steps": len(fight), "label": "fight"}, *fight, *last,
+                  {"do": "wait", "ms": 4000}, {"do": "log", "text": "rival_gone"}]
+    return steps
+
+
+RIVAL_HIT = re.compile(r"\[test\] rival hit: on (rival|player) damage (-?[\d.]+) as (-?[\d.]+)")
+RIVAL_STATE = re.compile(r"\[test\] rival \w+ (\w+): char=(\d+) phase=(\d) hidden=(\w+) slot=(-?\d+) steps=(\d+) state=(\d+) "
+                         r"pos=\((-?\d+),(-?\d+)\) own=\((-?\d+),(-?\d+)\) hp=(-?\d+)/(-?\d+) dealt=(-?\d+) beaten=(\w+)")
+RIVAL_KEYS = ("char", "phase", "hidden", "slot", "steps", "state", "x", "y", "own_x", "own_y", "hp", "max_hp", "dealt", "beaten")
+
+
+def rival_states(text: str) -> dict[str, dict]:
+    return {m.group(1): {k: v if v in ("true", "false") else int(v) for k, v in zip(RIVAL_KEYS, m.groups()[1:])} for m in RIVAL_STATE.finditer(text)}
+
+
+def rival_char_check(text: str, char: int, end: str) -> list[tuple[bool, str]]:
+    seen = rival_states(text)
+    waiting, came, a, b = (seen.get(k) for k in ("waiting", "came", "from", "to"))
+    stood, _, swung = text.partition("[test] swings")
+    presses = [int(m, 16) for m in re.findall(r"rival presses (0x[0-9a-f]+)", stood)]
+    on_player = [float(m[2]) for m in RIVAL_HIT.findall(stood) if m[0] == "player"]
+    on_rival = [float(m[2]) for m in RIVAL_HIT.findall(swung) if m[0] == "rival"]
+    boss = BAR_FAFNI.search(text)
+    players = re.search(r"\[test\] party_scale rival: mode=\d+ players=(\d+)", text)
+    results = [
+        (bool(waiting) and waiting["char"] == char and waiting["phase"] == 0 and waiting["hidden"] == "true" and waiting["slot"] == -1,
+         f"waits unseen, off the player list: {waiting}"),
+        (bool(boss) and int(boss.group(3)) == RIVAL_BOSS_HP and bool(players) and players.group(1) == "1",
+         f"the stage is a solo one: boss HP {boss.group(3) if boss else None}, players {players.group(1) if players else None}"),
+        (bool(came) and came["phase"] == 1 and abs(came["x"] - came["own_x"]) < 450, f"steps in near the player: {came}"),
+        (bool(b) and abs(b["x"] - b["own_x"]) < 130, f"walks up to the player: {b and (b['x'], b['own_x'])}, before {a and (a['x'], a['own_x'])}"),
+        (sum(1 for p in presses if p & 0x20) >= 3 and len(on_player) >= 2, f"its weapon and skills hit: pressed {[hex(p) for p in presses]}, the player lost {on_player}"),
+        (bool(on_rival), f"the player's swings count: {on_rival}")]
+    if end in ("beaten", "chest"):
+        last = seen.get("beaten")
+        results.append((bool(last) and last["beaten"] == "true" and last["phase"] == 3 and last["hidden"] == "true", f"can be beaten, then it is gone: {last}"))
+        tail = text.partition("rival state beaten")[2]
+        state = re.search(r"in_stage=(\w+).*?results=(\w+)", tail)
+        results.append((bool(state) and state.groups() == ("true", "false"), f"the stage goes on after that: {state.groups() if state else None}"))
+    if end == "chest":
+        results.append((text.count("Rival: one more item from the boss chest") == 1, "the boss chest gives one item more, once"))
+    if end == "boss":
+        last = seen.get("at_boss")
+        results.append((bool(last) and last["phase"] == 3 and last["hidden"] == "true" and last["beaten"] == "false", f"leaves for the boss: {last}"))
+    results.append(("rival_gone" in text and "Rival: left with the stage" in text, f"the stage's end ({end}) takes it along, and the game runs on"))
+    return results
+
+
+def rival_check(logs: dict[str, str], args: argparse.Namespace) -> list[tuple[bool, str]]:
+    results = []
+    for name, text in logs.items():
+        parts = re.split(r"\[test\] rival_char (\d+) (\w+)", text)
+        seen = {int(c): (end, part) for c, end, part in zip(parts[1::3], parts[2::3], parts[3::3])}
+        for char in parse_chapters(args.rival, 12):
+            end, part = seen.get(char, ("?", ""))
+            results += [(ok, f"{name}: character {char}: {line}") for ok, line in rival_char_check(part, char, end)]
+    return results
+
+
+RIVAL_CAST = 0xFFF
+GUEST_WITHOUT = sum(1 << (c - 1) for c in (5, 8, 9, 10, 11))  # Julius is the only DLC character the guest of rival_coop counts as having
+
+
+def rival_pick(seed: int, cast: int) -> int:
+    """Pick in rival_core.h, for a room."""
+    v = seed ^ 0x52495641
+    for shift, times in ((16, 0x7FEB352D), (15, 0x846CA68B), (16, 1)):
+        v = (v ^ v >> shift) * times & 0xFFFFFFFF
+    there = [c for c in range(1, 13) if cast >> (c - 1) & 1]
+    return there[v % len(there)]
+
+
+def rival_coop_steps(i: int, role: str, args: argparse.Namespace) -> list[dict]:
+    """The host puts Hunted on; the usual rules pick who comes. Both see the same one in the same place, both can hurt it and
+    be hurt, the guest's hit ends it, and each gets the extra item from the boss chest. The guest counts as one without most DLC."""
+    swing = [step for _ in range(5) for step in ({"do": "rival", "op": "warp", "dx": -36 if role == "host" else 36},
+                                                 {"do": "press", "button": "X", "ms": 80, "gap_ms": 700})]
+    steps = into_room(role, args.bots) + [{"do": "curses", "label": "lobby", "set": 8 if role == "host" else 0}, {"do": "wait", "ms": 4000},
+                                          {"do": "rival", "op": "arm", "char": -1, "wait": 6}, {"do": "sync", "name": "set", "timeout_ms": 120000}]
+    steps[len(BOOT):len(BOOT)] = [{"do": "set_char", "char": 1}, *RIVAL_SWORD]  # read when the room opens
+    if role != "host":
+        steps.insert(len(BOOT), {"do": "rival", "op": "without", "cast": GUEST_WITHOUT})
+    if role == "host":
+        steps.append({"do": "launch", "chapter": 1, "hard": False})
+    steps += [{"do": "wait_for", "state": "chapter", "n": 1, "timeout_ms": 360000}, {"do": "wait_for", "state": "player", "timeout_ms": 120000},
+              {"do": "wait", "ms": 2000}, {"do": "curses", "label": "rival"}, {"do": "rival", "op": "state", "label": "waiting"},
+              {"do": "party_scale", "label": "rival"},
+              {"do": "press", "button": "Right", "ms": 2500, "gap_ms": 300},
+              {"do": "rival", "op": "wait_here", "timeout_ms": 30000, "label": "came"}, {"do": "sync", "name": "came", "timeout_ms": 60000}]
+    for k in range(4):
+        steps += [{"do": "sync", "name": f"look{k}", "timeout_ms": 60000}, {"do": "rival", "op": "state", "label": f"look{k}"},
+                  {"do": "hp", "delta": 9999}, {"do": "wait", "ms": 3000}]
+    for who in ("host", "guest"):
+        steps += [{"do": "sync", "name": f"{who}_swings", "timeout_ms": 60000}, {"do": "log", "text": f"{who}_swings"},
+                  *(swing if (role == "host") == (who == "host") else []), {"do": "hp", "delta": 9999},
+                  {"do": "sync", "name": f"{who}_swung", "timeout_ms": 60000}, {"do": "wait", "ms": 1000}, {"do": "rival", "op": "state", "label": f"after_{who}"}]
+    if role == "host":
+        steps += [{"do": "rival", "op": "hp", "to": 1}, {"do": "wait", "ms": 1000}]
+    steps += [{"do": "sync", "name": "low", "timeout_ms": 60000}, *(swing if role != "host" else []),
+              {"do": "sync", "name": "beaten", "timeout_ms": 60000}, {"do": "wait", "ms": 5000}, {"do": "rival", "op": "state", "label": "beaten"},
+              {"do": "god"}, {"do": "sync", "name": "boss", "timeout_ms": 60000}, {"do": "warp_boss", "chapter": 1}, {"do": "wait", "ms": 5000},
+              {"do": "sync", "name": "kill", "timeout_ms": 60000}, {"do": "kill_boss"}, {"do": "wait", "ms": 5000},
+              {"do": "warp_boss_chest", "dx": 0 if role == "host" else 24, "dy": -24}, {"do": "sync", "name": "chest", "timeout_ms": 60000},
+              {"do": "open_boss_chest", "dx": 0 if role == "host" else 24, "tries": 6},
+              {"do": "wait_for", "state": "results", "timeout_ms": 60000}, {"do": "wait", "ms": 6000}, {"do": "log", "text": "rival_gone"}]
+    return steps
+
+
+def rival_coop_check(logs: dict[str, str], args: argparse.Namespace) -> list[tuple[bool, str]]:
+    results = []
+    seen = {name: rival_states(text) for name, text in logs.items()}
+    shared = re.findall(r"Rival: characters everybody here has: (\w+) \((\d+) guests\)", logs.get("bot1", ""))
+    guest = RIVAL_CAST & ~GUEST_WITHOUT
+    results.append((shared[-1:] == [(f"{guest:03X}", str(args.bots - 1))], f"the host's list is what the guest has too: {shared}; want {guest:03X} at the end"))
+    came = re.search(r"Rival: \w+ waits in this stage \(seed (\w+)", logs.get("bot1", ""))
+    seed = int(came.group(1), 16) if came else 0
+    alone = rival_pick(seed, RIVAL_CAST), rival_pick(seed, guest)
+    who = {name: s.get("waiting", {}).get("char") for name, s in seen.items()}
+    results.append((bool(came) and set(who.values()) == {alone[1]}, f"one the guest has: {who}, want {alone[1]}. Each from its own game would have been {alone}"
+                    + (": the same by chance, this seed doesn't tell" if alone[0] == alone[1] else "")))
+    for label in ("waiting", "came"):
+        who = {name: s.get(label, {}).get("char") for name, s in seen.items()}
+        results.append((len(set(who.values())) == 1 and None not in who.values(), f"{label}: the same character for everybody: {who}"))
+    looks = []
+    for k in range(4):
+        at = [s.get(f"look{k}") for s in seen.values()]
+        if all(at):
+            looks.append(max(abs(a["x"] - at[0]["x"]) for a in at))
+    results.append((len(looks) == 4 and sorted(looks)[2] < 90, f"in the same place for everybody: {looks} apart"))
+    for label in ("after_host", "after_guest"):
+        hp = {name: s.get(label, {}).get("hp") for name, s in seen.items()}
+        results.append((None not in hp.values() and max(hp.values()) - min(hp.values()) <= 1, f"{label}: the same HP for everybody: {hp}"))
+    for name, text in logs.items():
+        s = seen[name]
+        players = re.search(r"\[test\] party_scale rival: mode=\d+ players=(\d+)", text)
+        results.append((bool(players) and int(players.group(1)) == args.bots, f"{name}: players counted: {players.group(1) if players else None}"))
+        results.append((any(m[0] == "rival" for m in RIVAL_HIT.findall(text)), f"{name}: its own swings count"))
+        last = s.get("beaten")
+        results.append((bool(last) and last["beaten"] == "true" and last["phase"] == 3, f"{name}: beaten: {last}"))
+        results.append((text.count("Rival: one more item from the boss chest") == 1, f"{name}: one more item, once"))
+        results.append(("rival_gone" in text and "Rival: left with the stage" in text, f"{name}: the stage's end takes it along"))
+    hits = {name: sum(1 for m in RIVAL_HIT.findall(text) if m[0] == "player") for name, text in logs.items()}
+    results.append((sum(hits.values()) >= 2, f"it hurts players: {hits}"))
+    steps = [seen[next(iter(seen))].get(k, {}).get("hp", 0) for k in ("look3", "after_host", "after_guest")]
+    results.append((steps[0] > steps[1] > steps[2], f"the host's swings and the guest's both cost it HP: {steps}"))
     return results
 
 
@@ -8246,6 +8744,41 @@ SCENARIOS = {
                       "party_boss_scaling": 0},
         host_mod_settings={"party_boss_scaling": 2},
         extras_settings={"boss_hp_bar": True}),
+    "curses": Scenario(
+        "curses", "2 bots, Ch1 Normal twice: first the host alone sets Swift Foes, Cruel Foes and No Healing, then none while the guest "
+                  "sets all; checks both bots play by the host's: enemy speed, damage of real hits, a potion, LCK, and no change in the stage",
+        2, curses_steps, curses_check,
+        mod_settings={"god_mode": False, "selected_tier": 0, "free_play_unlock_all": True, "party_boss_scaling": 0}),
+    "curses_page": Scenario(
+        "curses_page", "1 bot, solo: X on chapter select opens the curses page; its buttons put curses on, stay hidden from the game, and the stage has them",
+        1, curses_page_steps, curses_page_check,
+        mod_settings={"god_mode": False, "selected_tier": 0, "free_play_unlock_all": True}),
+    "curses_page_coop": Scenario(
+        "curses_page_coop", "the host opens the curses page from the lobby; both play the stage with the curses it put on",
+        2, curses_page_coop_steps, curses_page_coop_check,
+        mod_settings={"god_mode": False, "selected_tier": 0, "free_play_unlock_all": True}),
+    "daily": Scenario(
+        "daily", "1 bot, solo: the daily challenge's row under Endless starts its chapter with the day's curses and without God Mode, "
+                 "the clear is kept and shown, and a chapter that isn't there can't be started",
+        1, daily_steps, daily_check, timeout_s=900,
+        mod_settings={"god_mode": True, "selected_tier": 0, "free_play_unlock_all": True}),
+    "practice": Scenario(
+        "practice", "1 bot, solo: the practice row's options page, a boss that can't be beaten, the damage readout, and a save that is the same afterwards",
+        1, practice_steps, practice_check, timeout_s=900,
+        mod_settings={"god_mode": False, "selected_tier": 0, "free_play_unlock_all": True}),
+    "daily_coop": Scenario(
+        "daily_coop", "host and guest have different days on their clocks: both play the host's challenge and each keeps the result",
+        2, daily_coop_steps, daily_coop_check,
+        mod_settings={"god_mode": True, "selected_tier": 0, "free_play_unlock_all": True}),
+    "rival": Scenario(
+        "rival", "solo Ch1, a stage for each character of --rival: it steps in, follows, hits with weapon and skills, can be beaten; "
+                 "the extra item, the player's death, leaving for the boss",
+        1, rival_steps, rival_check, timeout_s=2400,
+        mod_settings={"god_mode": False, "selected_tier": 0, "free_play_unlock_all": True, "party_boss_scaling": 0}),
+    "rival_coop": Scenario(
+        "rival_coop", "the curse Hunted in a room: the same rival in the same place for everybody, both players' hits count, and each gets the extra item",
+        2, rival_coop_steps, rival_coop_check,
+        mod_settings={"god_mode": False, "selected_tier": 0, "free_play_unlock_all": True, "party_boss_scaling": 0}),
     "dual_crush": Scenario(
         "dual_crush", "both bots trigger dual crushes on --chapter's boss on --difficulty hardplus|legend (or in an "
                       "Endless run at --crush-wave N): every crush hit is x2 / x4 / the wave curve, against the DEF "
@@ -8932,6 +9465,7 @@ def build_parser() -> argparse.ArgumentParser:
                        help="sorin_moves: outline his live damage boxes on screen")
         p.add_argument("--sorin", choices=("host", "all", "none"), default="host",
                        help="sorin: who picks character 12 (none: whatever the save holds)")
+        p.add_argument("--rival", default="2-12", help="rival: who comes, a stage each (default 2-12: everybody; the player is Soma)")
         p.add_argument("--partner", type=int, default=2, help="sorin_crush: who does it with Sorin (6 = Shanoa; default 2, Alucard)")
         p.add_argument("--keep-save", action="store_true",
                        help="bots keep the profile and save of their last run instead of a fresh sandbox copy")

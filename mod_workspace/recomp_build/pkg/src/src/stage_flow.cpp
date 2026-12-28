@@ -37,6 +37,7 @@
 #include "netplay/online.h"
 #include "netplay/sessions.h"
 #include "notice.h"
+#include "practice.h"
 #include "run_stats.h"
 #include "safe_file.h"
 
@@ -1501,6 +1502,10 @@ REX_HOOK_RAW(sub_82445228) {
     return;
   }
   if (harmony::sorin_moves::OnButtonPressed(ctx, base)) return;  // Sorin's skill buttons
+  if (harmony::menu_modes::HidesPress(ctx.r3.u32)) {  // A on a daily challenge that can't be played here
+    ctx.r3.u64 = 0u;
+    return;
+  }
   if (harmony::sorin_skills::HidesPress(ctx.r3.u32)) {  // A on one of his skills in the equipment menu: there is nothing to pick
     ctx.r3.u64 = 0u;
     return;
@@ -1612,6 +1617,7 @@ REX_HOOK_RAW(sub_82479998) {
     }
 
     if (st < 11 || lifecycle_ev == 1) harmony::menu_pages::OnStageLoading();
+    harmony::practice::OnSceneStep(base, ch, st == 11, st >= 12);
     if (should_clear_chests) {
       harmony::mod_tiers::ClearTransientChestState();
     }
@@ -1625,6 +1631,9 @@ REX_HOOK_RAW(sub_82479998) {
       harmony::extras::OnStageLifecycleEvent(lifecycle_ev, ch, is_hard, end_reason);
     }
     MaybeRebroadcastHostCmd();
+    __imp__sub_82479998(ctx, base);
+    harmony::practice::OnSceneStepped(base, st >= 12);
+    return;
   }
   __imp__sub_82479998(ctx, base);
 }
@@ -1717,6 +1726,7 @@ REX_HOOK_RAW(sub_8241E600) {
     return;
   }
 
+  harmony::practice::OnResults(base);
   const auto now = Clock::now();
   uint32_t state = ReadGuestU32(base, page38 + 352u);
   const uint32_t stage_result = ReadGuestU32(base, kSaveManagerAddr + kSaveMgrResultOff);
@@ -2098,7 +2108,7 @@ REX_HOOK_RAW(sub_824077B8) {
     __imp__sub_824077B8(ctx, base);
   }
   if (exiting == 0u && LeavesForStage(base, lobby + 110u, lobby + 132u)) {
-    harmony::menu_modes::OnStart(base, 12, !synth_launch_a);
+    harmony::menu_modes::OnStart(ctx, base, 12, !synth_launch_a);
   }
 
   // Only mark Host Ready consumed once Page 12 actually flipped lobby+113 to 1.
@@ -2260,6 +2270,7 @@ REX_HOOK_RAW(sub_8243CE40) {
     __imp__sub_8243CE40(ctx, base);
     return;
   }
+  harmony::practice::OnMenus(base);
   harmony::extras::OnSellMenuTick(ctx, base, 40);
   if (ReadGuestU8(base, prep + 86u) == 0u) harmony::menu_tiers::OnPrepTick(ctx, base, prep, 40);
 
@@ -2337,7 +2348,7 @@ REX_HOOK_RAW(sub_8243CE40) {
     __imp__sub_8243CE40(ctx, base);
   }
   if (exiting == 0u && LeavesForStage(base, prep + 86u, prep + 88u)) {
-    harmony::menu_modes::OnStart(base, 40, !synth_start_a);
+    harmony::menu_modes::OnStart(ctx, base, 40, !synth_start_a);
   }
 
   // Only mark Solo Start consumed once Page 40 actually entered its exiting transition.
@@ -2358,6 +2369,7 @@ REX_HOOK_RAW(sub_8243DEE8) {
       ResetTransitionLocked(S());
     }
   }
+  harmony::practice::OnMenus(base);
   harmony::menu_modes::OnMainMenu();
   if (harmony::menu_pages::OnMainMenu(ctx, base)) return;
   __imp__sub_8243DEE8(ctx, base);

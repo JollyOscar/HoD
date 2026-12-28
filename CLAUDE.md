@@ -105,8 +105,8 @@ PowerShell session. First full build (extract, codegen, compile; 10-30 min, ~10 
   The tier is saved on A; guests and Survival keep the game's switch. Offline test `tools/tests/menu_tiers_core_test.cpp`; bot scenarios `menu_tiers`,
   `menu_tiers_coop`, `menu_tiers_locked`. Survival = the byte at +4 of the lobby object (SaveManager +19228) is 0; +4040 is only set in solo and is not it.
   In a stage and on its results use `menu_tiers::SpecialStage` (Survival, or that solo flag). Bot scenario `survival_flow` (a match lasts 3 minutes).
-- `menu_modes.{h,cpp}` + `menu_modes_core.h` — Boss Rush / Endless as two rows under the last chapter of chapter select (solo and host, not Survival): entries
-  31 / 32 of the game's own list with the stage index of the run's first chapter, so the game never stores our numbers. Picking one only marks it; the run
+- `menu_modes.{h,cpp}` + `menu_modes_core.h` — Boss Rush / Endless as rows under the last chapter of chapter select (solo and host, not Survival): entries
+  29 / 30 of the game's own list (31 = the daily challenge, `daily`; 32 = practice, `practice`; the list's score table ends at 32) with the stage index of the run's first chapter, so the game never stores our numbers. Picking one only marks it; the run
   begins when the game itself starts from the preparation screen (`OnStart`, called by `stage_flow`). Route = the one set in F6. Guests get the name through extras
   type 14 (display only). Offline test `tools/tests/menu_modes_core_test.cpp`; bot scenarios `menu_modes`, `menu_modes_coop`, `menu_survival`.
 - `tier_records.{h,cpp}` + `tier_records_core.h` — own High Score / Best Time per chapter for Hard+ and Legend (`user_data/mod_records.toml`, local); the
@@ -148,6 +148,26 @@ PowerShell session. First full build (extract, codegen, compile; 10-30 min, ~10 
   player: Ch1 Gergoth 1200 -> 1680 with 2 players, 2160 with 3). Players = filled slots of the game's 6-slot player list (same on every client); bosses = boss_hud's form list.
   Rides the Endless HP tracking (`endless::OnEnemyUpdate(..., extra)`). Offline test `tools/tests/party_scale_core_test.cpp`; bot
   scenario `party_scale` (`--bots 3` also logs the game's own 3-player scaling).
+- `curses.{h,cpp}` + `curses_core.h` — curses: handicaps the host sets before a stage, each adds LCK. Host-synced
+  (`ModSettings::curses`, TIER wire v13 byte [29], never saved, can't change in a stage). Swift Foes: the `sub_825BEF78` loop; Cruel Foes: the finished damage (after DEF) in damage_meter's `sub_8245F478` hook; No Healing:
+  ModifyHP `sub_8244E268`, own player only, a revive still works. Numbers are proposals for Dennis. Offline test `tools/tests/curses_core_test.cpp`; bot scenario `curses`.
+- `curses_page.{h,cpp}` + `curses_page_core.h`, `curses_page_view.{h,cpp}` — their page: X on chapter select (solo or host, not Survival), a copy of the game's Shop page drawn over the book (Alex: new pages are 1:1 copies of
+  the game's, only the content is new). Read on the game thread with the game's own button calls, so keyboard, pad and bots all work; while it is open the step of chapter select is left out. `book_canvas`'s `Place` puts the
+  book where the game's menus have it. Text places and sizes are the Shop page's own (tables in the .cpp). Look without the game: `run_database_view.py ... curses:5:0`. Offline test `tools/tests/curses_page_core_test.cpp`; bot scenarios `curses_page`, `curses_page_coop`.
+- `daily.{h,cpp}` + `daily_core.h` — daily challenge: the row under Endless. The UTC date gives a chapter and two curses (`Of`; a change of it changes everybody's day), the player picks the difficulty; best score and time
+  per day, difficulty and solo / co-op in `user_data/mod_daily.toml` (local). The row and the run are in `menu_modes`: an ordinary stage of that chapter, which stays picked for the next try. Meanwhile `mod_tiers::SetDailyRules` puts fixed rules
+  over the host's own settings (host-synced: they travel as the host's rules; the day goes with extras type 14). The result is read where the game works out its own records (`OnStageRecords`, called from `tier_records`). F3 is refused. A chapter
+  the player doesn't have shows "Not unlocked" and A does nothing (`HidesPress`). Offline test `tools/tests/daily_core_test.cpp`; bot scenarios `daily`, `daily_coop` (`daily` action = another day).
+- `practice.{h,cpp}` + `practice_core.h` — practice room: the last row of chapter select, solo only, so not host-synced. An ordinary stage that starts at its boss (`extras::WarpToBoss`), who can't be beaten (`KeepsHp`: refilled to 200,000 in
+  `boss_hud::OnEnemyUpdate`), with a damage readout. Options page: X on the row (`curses_page`, which draws both pages). Nothing is kept: the save data (0x3B00 bytes at SaveManager +4120) is copied while the stage loads and put back when it ends, on the
+  results page before it saves, and in the menu. **Anything new that writes a file of the mod's own during a stage must ask `practice::Active()`.** Offline test `tools/tests/practice_core_test.cpp`; bot scenario `practice`.
+- `rival.{h,cpp}` + `rival_core.h` — the curse Hunted (host-synced: yes, it is one of the curses): 40 to 80 s into a stage another character steps in, follows the player and fights with their own weapon and skills. Beaten = one more roll of
+  the boss chest for everybody (`TakeReward`, in `sub_823A8F78`). All numbers are proposals in `kRules`. A second player object, made by a second call of `sub_8245C990` right after the scene made its players (hook `sub_8245C808`, alone and in co-op),
+  always on the thread's real registers: a call that loads a module must never run on a copied `PPCContext`. Until it comes it is hidden (object +12) and off the game's player list, so a solo stage stays one. The mod's own loops skip it
+  (`guest::g_not_a_player` in `PlayerInSlot`): ask `rival::Is` in anything new that takes a player object from the game. It is another PC's player (+2352 = 2) and this PC's only inside the calls that need it (input, the start of an attack
+  in `sub_824470B8`, gear from the save, being hit); scripted input (+2364) makes the game treat it as an enemy: players can hit it, and its weapon hits the player but no enemy. Its HP is counted by the mod (`Duel`), the game's is kept full;
+  its hits take a share of the player's max HP. It leaves the player list before the scene ends (`sub_8247C4E0`), else the game crashes. Its own kicks and staffs (`BoxGroup`) and the shots of its shots (`Attacker`) need the mod's help to count as its. Co-op: every PC has its own copy, picked by the stage seed (lobby object, SaveManager +19228, at +240); the host sends place, buttons and HP
+  (extras type 16; type 17 = which characters a guest's game has: the rival is one everybody has, `ModSettings::shared_cast`), each PC works out the hits of and on its own player, guests send what they dealt. Offline test `tools/tests/rival_core_test.cpp`; bot scenarios `rival` (`--rival 2,3` = a stage for each), `rival_coop`.
 - `cards.{h,cpp}` + `cards_core.h` — enemy cards: Hard+ and Legend (`ActiveHardTierLevel() >= 1`, so Endless follows its loot tier), 1% per kill on Hard+ and 3% on Legend (`DropRate`),
   one per compendium enemy, rolled by each client for itself in the kill count hook `sub_82247990`; collection in `user_data/mod_cards.toml`
   (local). Gold (boss) = +1 Luck, green (Ch10/11 mini boss) = +1.25% MP regen, both only for the player's own character. Pickup uses the game's

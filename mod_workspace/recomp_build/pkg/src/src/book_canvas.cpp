@@ -21,8 +21,6 @@ uint32_t Next(std::string_view s, size_t& at) {
   return !wide && code < 256u ? code : U'?';
 }
 
-constexpr float kMiddle = kPageTop + kPageH * 0.5f;
-
 }  // namespace
 
 // ---- Art
@@ -96,7 +94,7 @@ const Art::Letters& Art::Font(Face face) {
 
 // ---- Canvas
 
-Canvas::Canvas(Art& art, ImDrawList* draw, ImVec2 screen) : art_(art), draw_(draw) {
+Canvas::Canvas(Art& art, ImDrawList* draw, ImVec2 screen, const Place& place) : art_(art), draw_(draw), place_(place) {
   scale_ = std::min(screen.x / kWide, screen.y / kHigh);
   left_ = (screen.x - kWide * scale_) * 0.5f;
   top_ = (screen.y - kHigh * scale_) * 0.5f;
@@ -105,14 +103,15 @@ Canvas::Canvas(Art& art, ImDrawList* draw, ImVec2 screen) : art_(art), draw_(dra
 
 // How much taller the book is at x: its middle is nearer than its edges.
 float Canvas::Bend(float x) const {
-  const float t = std::clamp(1.0f - std::fabs(x - kSpine) / kPageW, 0.0f, 1.0f);
-  return 1.0f + 0.03f * std::sin(t * 1.5708f);
+  const float t = std::clamp(1.0f - std::fabs(x - place_.spine) / place_.width, 0.0f, 1.0f);
+  return 1.0f + place_.bend * std::sin(t * 1.5708f);
 }
 
 void Canvas::Finish() {
+  const float middle = place_.top + place_.high * 0.5f;
   for (int i = first_; i < draw_->VtxBuffer.Size; ++i) {
     ImVec2& p = draw_->VtxBuffer[i].pos;
-    p = ImVec2(left_ + p.x * scale_, top_ + (kMiddle + (p.y - kMiddle) * Bend(p.x)) * scale_);
+    p = ImVec2(left_ + (p.x + (place_.shift ? place_.shift(p.x) : 0.0f)) * scale_, top_ + (middle + (p.y - middle) * Bend(p.x)) * scale_);
   }
   first_ = draw_->VtxBuffer.Size;
 }
@@ -120,7 +119,8 @@ void Canvas::Finish() {
 ImVec2 Canvas::Mouse() const {
   const ImVec2 m = ImGui::GetIO().MousePos;
   const float x = (m.x - left_) / scale_, y = (m.y - top_) / scale_;
-  return {x, kMiddle + (y - kMiddle) / Bend(x)};
+  const float middle = place_.top + place_.high * 0.5f;
+  return {x, middle + (y - middle) / Bend(x)};
 }
 
 void Canvas::Book() {
@@ -138,17 +138,22 @@ void Canvas::Book() {
     across(kTop - kH * kStrip + 6.0f, kH * kStrip, kStrip, -kStrip);
     across(kTop, kH, 0.0f, 1.0f);
   }
+  Pages();
+}
+
+void Canvas::Pages() {
+  const Box left{place_.spine - place_.width, place_.top, place_.width, place_.high}, right{place_.spine, place_.top, place_.width, place_.high};
   const Texture& l = art_.Get("menu/left_page00.dds");
   const Texture& r = art_.Get("menu/right_page00.dds");
-  if (l) Image(l, kLeftPage);
-  else Fill(kLeftPage, IM_COL32(186, 160, 122, 255));
-  if (r) Image(r, kRightPage);
-  else Fill(kRightPage, IM_COL32(186, 160, 122, 255));
+  if (l) Image(l, left);
+  else Fill(left, IM_COL32(186, 160, 122, 255));
+  if (r) Image(r, right);
+  else Fill(right, IM_COL32(186, 160, 122, 255));
   for (int i = 0; i < 12; ++i) {  // the fold
     const float d = static_cast<float>(i) * 2.5f;
     const ImU32 shade = IM_COL32(40, 18, 6, 70 - 6 * i);
-    Fill({kSpine - d - 2.5f, kPageTop, 2.5f, kPageH}, shade);
-    Fill({kSpine + d, kPageTop, 2.5f, kPageH}, shade);
+    Fill({place_.spine - d - 2.5f, place_.top, 2.5f, place_.high}, shade);
+    Fill({place_.spine + d, place_.top, 2.5f, place_.high}, shade);
   }
 }
 
@@ -157,7 +162,7 @@ float Canvas::Width(Face face, float size, std::string_view text) const {
   if (!l.texture) return ImGui::GetFont()->CalcTextSizeA(size * 0.7f, FLT_MAX, 0.0f, text.data(), text.data() + text.size()).x;
   const float k = size / static_cast<float>(l.font.line);
   float w = 0.0f;
-  for (size_t at = 0; at < text.size();) w += static_cast<float>(l.font.letters[Next(text, at)].step) * k;
+  for (size_t at = 0; at < text.size();) w += (static_cast<float>(l.font.letters[Next(text, at)].step) - closer_) * k;
   return w;
 }
 
@@ -187,11 +192,11 @@ void Canvas::Fitted(Face face, float size, float x, float y, float room, std::st
         draw_->AddImage(l.texture.id, {gx, gy}, {gx + w * k * squeeze, gy + h * k}, {u / l.texture.w, v / l.texture.h},
                         {(u + w) / l.texture.w, (v + h) / l.texture.h}, c);
       }
-      at_x += static_cast<float>(g.step) * k * squeeze;
+      at_x += (static_cast<float>(g.step) - closer_) * k * squeeze;
     }
   };
   // The game's letters have a light edge below, as if pressed into the paper.
-  if (face != Face::kButtons) run(size * 0.045f, size * 0.045f, IM_COL32(255, 240, 210, static_cast<int>((colour >> IM_COL32_A_SHIFT) * 90u / 255u)));
+  if (edge_ && face != Face::kButtons) run(size * 0.045f, size * 0.045f, IM_COL32(255, 240, 210, static_cast<int>((colour >> IM_COL32_A_SHIFT) * 90u / 255u)));
   run(0.0f, 0.0f, colour);
 }
 
@@ -295,7 +300,9 @@ float Canvas::Button(char button, float x, float y, float size) {
   const game_art::Letter& g = l.font.letters[static_cast<uint8_t>(code)];
   const float k = size / static_cast<float>(std::max(1, g.h)), w = static_cast<float>(g.w) * k;
   // The letter is cut out of the button's shape: something light has to lie below.
-  if (button != '+') draw_->AddRectFilled({x + w * 0.2f, y + size * 0.2f}, {x + w * 0.8f, y + size * 0.8f}, IM_COL32(240, 230, 205, 255));
+  const auto lighter = [&](int shift) { return static_cast<int>(((colour >> shift) & 0xFFu) * 6u / 10u + 90u); };
+  const ImU32 below = edge_ ? IM_COL32(240, 230, 205, 255) : IM_COL32(lighter(IM_COL32_R_SHIFT), lighter(IM_COL32_G_SHIFT), lighter(IM_COL32_B_SHIFT), 255);
+  if (button != '+') draw_->AddRectFilled({x + w * 0.2f, y + size * 0.2f}, {x + w * 0.8f, y + size * 0.8f}, below);
   Image(l.texture, {x, y, w, size}, {static_cast<float>(g.u), static_cast<float>(g.v), static_cast<float>(g.w), static_cast<float>(g.h)}, colour);
   return w;
 }

@@ -7,6 +7,8 @@
 #include "balance_probe.h"
 #include "card_rewards.h"
 #include "crush_scale.h"
+#include "curses.h"
+#include "rival.h"
 #include "sorin_moves.h"
 #include "ui_layout.h"
 
@@ -29,6 +31,7 @@
 #include "netplay/netplay.h"
 #include "netplay/online.h"
 #include "netplay/sessions.h"
+#include "practice.h"
 #include "run_stats.h"
 #include "stage_flow.h"
 #include "testbot.h"
@@ -320,7 +323,7 @@ bool BossDownSeen() {
 
 bool Wanted() {
   return harmony::stage_flow::IsInStage() &&
-         (CardEnabled() || ShareEnabled() || harmony::testbot::Active() ||
+         (CardEnabled() || ShareEnabled() || harmony::testbot::Active() || harmony::practice::Active() ||
           harmony::sorin_moves::WantsEnemies());
 }
 
@@ -402,7 +405,10 @@ void OnEnemyHp(uint32_t obj, float prev_hp, float hp, bool is_boss, float max_hp
   if (!(share > 0.0f)) return;
   s.mine.total_damage += share;
   ++s.mine.hits;
-  if (is_boss) s.mine.boss_damage += share;
+  if (is_boss) {
+    s.mine.boss_damage += share;
+    harmony::practice::OnBossDamage(share);
+  }
   if (kill) ++s.mine.kills;
   s.dirty = true;
   if (harmony::testbot::Active() && is_boss) {
@@ -839,12 +845,19 @@ REX_HOOK_RAW(sub_8245F3C8) {
 
 // sub_8245F478(f1 = damage, r4 = attack handle) -> the hit's final damage (the attacker's effect 43).
 // Every hit handler calls it right after the damage formula, and so does TakeDamage (sub_8244BF10, r31 = the player hit).
-// Blue card rewards come on top, for the local player only.
+// Blue card rewards come on top, for the local player only; then the curse Cruel Foes.
 REX_HOOK_RAW(sub_8245F478) {
   const uint32_t attack = ctx.r4.u32;
   const bool player_hit = ctx.lr == 0x8244C420u;
   __imp__sub_8245F478(ctx, base);
-  if (player_hit) ctx.f1.f64 = harmony::card_rewards::Taken(base, ctx.f1.f64, ctx.r31.u32, attack);
-  else if (dm::t_hit_enemy != 0) ctx.f1.f64 = harmony::card_rewards::Dealt(base, ctx.f1.f64, dm::t_hit_enemy, attack);
+  if (player_hit) {
+    const uint32_t player = ctx.r31.u32;
+    if (harmony::rival::Is(player)) {
+      ctx.f1.f64 = harmony::rival::DamageOnRival(ctx, base, ctx.f1.f64);
+    } else {
+      const double damage = harmony::rival::DamageOnPlayer(ctx, base, player, attack, ctx.f1.f64);
+      ctx.f1.f64 = harmony::curses::OnDamage(base, harmony::card_rewards::Taken(base, damage, player, attack));
+    }
+  } else if (dm::t_hit_enemy != 0) ctx.f1.f64 = harmony::card_rewards::Dealt(base, ctx.f1.f64, dm::t_hit_enemy, attack);
   if (dm::t_hit_enemy != 0 && dm::t_local_attack != 0) dm::t_attack_dmg = static_cast<float>(ctx.f1.f64);
 }

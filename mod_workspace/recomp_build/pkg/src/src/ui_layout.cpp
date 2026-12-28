@@ -30,15 +30,17 @@ struct OverlayDef {
   ImVec2 placeholder;  // placeholder size (px at scale 1) until the overlay was seen
 };
 
-constexpr std::array<OverlayDef, 18> kOverlays = {{
+constexpr std::array<OverlayDef, 20> kOverlays = {{
     {"##harmony_mod_tier", "Difficulty tier / host settings", {1.0f, 0.0f}, {-8.0f, 8.0f}, {1.0f, 0.0f}, {230.0f, 64.0f}},
     {"##hrmod_boss_hp", "Boss HP bar", {0.5f, 1.0f}, {0.0f, -10.0f}, {0.5f, 1.0f}, {640.0f, 48.0f}},
+    {"##hrmod_rival", "Rival HP bar", {0.5f, 1.0f}, {0.0f, -10.0f}, {0.5f, 1.0f}, {640.0f, 48.0f}},
     {"##hrmod_loot_feed", "Loot feed", {1.0f, 0.0f}, {-12.0f, 62.0f}, {1.0f, 0.0f}, {300.0f, 120.0f}},
     {"##hrmod_lobby_loot", "Party loot (lobby)", {1.0f, 0.0f}, {-12.0f, 62.0f}, {1.0f, 0.0f}, {320.0f, 160.0f}},
     {"##hrmod_mvp_card", "MVP card", {0.5f, 0.30f}, {0.0f, 0.0f}, {0.5f, 0.0f}, {460.0f, 200.0f}},
     {"##hrmod_results_card", "Stage results card", {0.0f, 0.42f}, {14.0f, 0.0f}, {0.0f, 0.5f}, {300.0f, 200.0f}},
     {"##hrmod_endless_card", "Endless scoreboard", {0.5f, 0.22f}, {0.0f, 0.0f}, {0.5f, 0.0f}, {520.0f, 220.0f}},
     {"##hrmod_boss_rush", "Boss Rush / Endless timer", {0.0f, 0.0f}, {10.0f, 78.0f}, {0.0f, 0.0f}, {250.0f, 80.0f}},
+    {"##hrmod_practice", "Practice damage", {0.0f, 0.0f}, {10.0f, 78.0f}, {0.0f, 0.0f}, {250.0f, 80.0f}},
     {"##hrmod_skl_revive", "Skeleton self-revive", {0.5f, 1.0f}, {0.0f, -34.0f}, {0.5f, 1.0f}, {270.0f, 60.0f}},
     {"##hrmod_shop_sell", "Sell Extras (prep screen)", {0.634f, 0.65f}, {0.0f, 0.0f}, {0.0f, 0.0f}, {400.0f, 130.0f}},
     {"##harmony_stage_flow_hud", "Stage flow banner", {0.5f, 0.0f}, {0.0f, 14.0f}, {0.5f, 0.0f}, {320.0f, 60.0f}},

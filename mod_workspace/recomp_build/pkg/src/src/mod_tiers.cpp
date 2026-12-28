@@ -61,16 +61,21 @@
 #include "card_rewards_core.h"
 #include "cards.h"
 #include "pity.h"
+#include "curses.h"
+#include "curses_page.h"
 #include "party_scale.h"
 #include "party_scale_core.h"
 #include "pity_core.h"
 #include "stage_flow.h"
+#include "rival.h"
+#include "rival_core.h"
 #include "run_stats.h"
 #include "safe_file.h"
 #include "sorin_crush.h"
 #include "sorin_moves.h"
 #include "sorin_skills_core.h"
 #include "endless.h"
+#include "practice.h"
 #include "voice_language.h"
 #include "weapon_special.h"
 #include "yamato_wave.h"
@@ -205,6 +210,8 @@ struct State {
   int tech_fps_mode = 1;                 // 0=Off, 1=Classic 60 FPS Feel, 2=30 FPS Glitch Feel
   int pity_mode = harmony::pity::kDefaultMode;  // 0=Off, 1=Gentle, 2=Strong
   int party_boss_scaling = harmony::party_scale::kDefaultMode;  // 0=Off, 1=Light, 2=Standard
+  harmony::curses::Set curses = 0;  // of the coming stage; not in the file
+  std::optional<harmony::curses::Set> daily;  // the daily challenge is on, with these curses (SetDailyRules)
 
   // Loot Randomizer (Host-synced): 0=Off, 1=Balanced, 2=Chaos
   int rando_mode = 0;
@@ -738,7 +745,7 @@ void HandleSaveWritten(const uint8_t* buf, uint32_t length) {
         const uint32_t stage_result =
             rex::memory::load_and_swap<uint32_t>(sm + kSaveManagerResultOff);
         const uint8_t is_hard = sm[kSaveManagerIsHardOff];
-        if (stage_result == 2 && is_hard != 0 && !menu_tiers::SpecialStage(mem->virtual_membase())) {
+        if (stage_result == 2 && is_hard != 0 && !harmony::practice::Active() && !menu_tiers::SpecialStage(mem->virtual_membase())) {
           S().active_clear_recorded = true;
           const int ch = S().active_chapter;
           const HardTier tier = S().active_tier;
@@ -1151,6 +1158,23 @@ ModSettings LocalSettingsLocked(const State& s) {
   out.rando_seed = s.rando_seed;
   out.pity_mode = s.pity_mode;
   out.party_boss_scaling = s.party_boss_scaling;
+  out.curses = s.curses;
+  out.shared_cast = harmony::rival::SharedCastNow();
+  if (s.daily.has_value()) {  // the same for everybody who plays it; what doesn't change the fight stays the host's
+    const ModSettings plain;
+    out.curses = *s.daily;
+    out.god_mode = out.infinite_mana = false;
+    out.bonus_mp_regen = plain.bonus_mp_regen;
+    out.skeleton_revive_mode = plain.skeleton_revive_mode;
+    out.skeleton_revive_kills = plain.skeleton_revive_kills;
+    out.skeleton_revive_seconds = plain.skeleton_revive_seconds;
+    out.party_boss_scaling = 0;
+  }
+  if (harmony::practice::Picked()) {
+    const auto practice = harmony::practice::Get();
+    out.god_mode = practice.safe;
+    out.infinite_mana = practice.full_mp;
+  }
   return out;
 }
 
@@ -1174,7 +1198,7 @@ bool SettingsEqual(const ModSettings& a, const ModSettings& b) {
          a.boss_chest_sync_mode == b.boss_chest_sync_mode && a.tech_fps_mode == b.tech_fps_mode &&
          a.free_play == b.free_play && a.pity_mode == b.pity_mode &&
          a.rando_mode == b.rando_mode && a.rando_seed == b.rando_seed &&
-         a.party_boss_scaling == b.party_boss_scaling;
+         a.party_boss_scaling == b.party_boss_scaling && a.curses == b.curses;
 }
 
 const char* ChestDupeLabel(int mode) {
@@ -1269,6 +1293,7 @@ std::string FormatQolSummary(const ModSettings& ms) {
     out += " | BossHP +" + std::to_string(harmony::party_scale::PercentPerPlayer(ms.party_boss_scaling)) +
            "%/player";
   }
+  if (ms.curses != 0) out += " | Curses: " + harmony::curses::Names(ms.curses);
   if (ms.pity_mode == 1) {
     out += " | Pity";
   } else if (ms.pity_mode == 2) {
@@ -1300,7 +1325,7 @@ std::vector<uint8_t> EncodeLocalModSettings() {
   // 0x40 / 0x80 (Shanoa Glyph Fluidity, Jonathan mastery boost) were removed in v3.2.2: always 0.
   return {
       static_cast<uint8_t>(ms.tier),
-      12u,  // wire version 12: v11 ([27] chest dupe window / 10 ms) + [28] party boss scaling
+      13u,  // wire version 13: v12 ([28] party boss scaling) + [29] curses, [30..31] shared cast
       static_cast<uint8_t>(std::clamp(ms.mastery_exp_mult, 1, 10)),
       static_cast<uint8_t>(std::clamp(ms.charlotte_absorb_mult, 1, 10)),
       static_cast<uint8_t>(std::clamp(ms.charlotte_absorb_copies, 1, 9)),
@@ -1328,6 +1353,9 @@ std::vector<uint8_t> EncodeLocalModSettings() {
       static_cast<uint8_t>(ms.rando_seed),
       static_cast<uint8_t>(ClampDupeWindowMs(ms.chest_dupe_window_ms) / 10),
       static_cast<uint8_t>(harmony::party_scale::ClampMode(ms.party_boss_scaling)),
+      harmony::curses::Known(ms.curses),
+      static_cast<uint8_t>(ms.shared_cast >> 8),
+      static_cast<uint8_t>(ms.shared_cast),
   };
 }
 
@@ -1400,6 +1428,11 @@ bool DecodeModSettings(const std::vector<uint8_t>& payload, ModSettings* out) {
   ms.party_boss_scaling = 0;
   if (payload.size() >= 29 && payload[1] >= 12u) {
     ms.party_boss_scaling = harmony::party_scale::ClampMode(payload[28]);
+  }
+  // v13: a host without curses has none.
+  ms.curses = payload.size() >= 30 && payload[1] >= 13u ? harmony::curses::Known(payload[29]) : harmony::curses::Set{0};
+  if (payload.size() >= 32 && payload[1] >= 13u) {
+    ms.shared_cast = static_cast<uint16_t>((payload[30] << 8 | payload[31]) & harmony::rival::kWholeCast);
   }
   *out = ms;
   return true;
@@ -1948,7 +1981,7 @@ int EffectiveSomaSoulBonus() {
 
 int EffectiveBonusMpRegen() {
   std::lock_guard lock(S().mutex);
-  return S().host_override.has_value() ? S().host_override->bonus_mp_regen : S().bonus_mp_regen;
+  return S().host_override.has_value() ? S().host_override->bonus_mp_regen : LocalSettingsLocked(S()).bonus_mp_regen;
 }
 
 // Charlotte and Yoko dive kicks are part of the mod and always on (no toggle since v3.0.11).
@@ -1960,24 +1993,24 @@ bool EffectiveYokoDiveKick() { return true; }
 int EffectiveSkeletonReviveMode() {
   std::lock_guard lock(S().mutex);
   return S().host_override.has_value() ? S().host_override->skeleton_revive_mode
-                                       : S().skeleton_revive_mode;
+                                       : LocalSettingsLocked(S()).skeleton_revive_mode;
 }
 
 int EffectiveSkeletonReviveKills() {
   std::lock_guard lock(S().mutex);
   return S().host_override.has_value() ? S().host_override->skeleton_revive_kills
-                                       : S().skeleton_revive_kills;
+                                       : LocalSettingsLocked(S()).skeleton_revive_kills;
 }
 
 int EffectiveSkeletonReviveSeconds() {
   std::lock_guard lock(S().mutex);
   return S().host_override.has_value() ? S().host_override->skeleton_revive_seconds
-                                       : S().skeleton_revive_seconds;
+                                       : LocalSettingsLocked(S()).skeleton_revive_seconds;
 }
 
 bool EffectiveInfiniteMana() {
   std::lock_guard lock(S().mutex);
-  return S().host_override.has_value() ? S().host_override->infinite_mana : S().infinite_mana;
+  return S().host_override.has_value() ? S().host_override->infinite_mana : LocalSettingsLocked(S()).infinite_mana;
 }
 
 static std::atomic<bool> g_test_god{false};
@@ -1990,7 +2023,7 @@ bool EffectiveGodMode() { return g_test_god.load(std::memory_order_relaxed) || G
 
 bool GodModeSetting() {
   std::lock_guard lock(S().mutex);
-  return S().host_override.has_value() ? S().host_override->god_mode : S().god_mode;
+  return S().host_override.has_value() ? S().host_override->god_mode : LocalSettingsLocked(S()).god_mode;
 }
 
 int EffectiveChestDupeMode() {
@@ -2029,7 +2062,39 @@ int EffectivePityMode() {
 
 int EffectivePartyBossScaling() {
   std::lock_guard lock(S().mutex);
-  return S().host_override.has_value() ? S().host_override->party_boss_scaling : S().party_boss_scaling;
+  return S().host_override.has_value() ? S().host_override->party_boss_scaling : LocalSettingsLocked(S()).party_boss_scaling;
+}
+
+bool SetCurses(uint8_t set) {
+  if (harmony::stage_flow::IsInStage()) return false;
+  const auto known = harmony::curses::Known(set);
+  {
+    std::lock_guard lock(S().mutex);
+    if (S().curses == known) return true;
+    S().curses = known;
+  }
+  REXLOG_INFO("[mod] Curses: {}", known ? harmony::curses::Names(known) : std::string("none"));
+  return true;
+}
+
+uint8_t OwnCurses() {
+  std::lock_guard lock(S().mutex);
+  return S().curses;
+}
+
+void SetDailyRules(std::optional<uint8_t> curses) {
+  std::lock_guard lock(S().mutex);
+  S().daily = curses;
+}
+
+uint8_t EffectiveCurses() {
+  std::lock_guard lock(S().mutex);
+  return S().host_override.has_value() ? S().host_override->curses : LocalSettingsLocked(S()).curses;
+}
+
+uint16_t EffectiveSharedCast() {
+  std::lock_guard lock(S().mutex);
+  return S().host_override.has_value() ? S().host_override->shared_cast : harmony::rival::SharedCastNow();
 }
 
 bool ShowTierHud() {
@@ -2344,6 +2409,7 @@ void TogglePatchNotes() {
 TierHudDialog::TierHudDialog(rex::ui::ImGuiDrawer* drawer) : ImGuiDialog(drawer) {}
 
 void TierHudDialog::OnDraw(ImGuiIO& io) {
+  if (harmony::curses_page::IsShown()) return;
   const ModSettings eff = EffectiveSettings();
   const HardTier tier = eff.tier;
   const auto host_override = HostOverrideSettings();
@@ -3169,7 +3235,8 @@ REX_HOOK_RAW(sub_822300F0) {
   const bool own = local_p && rex::memory::load_and_swap<uint32_t>(local_p) == 1u;
   __imp__sub_822300F0(ctx, base);
   const int bonus = harmony::mod_tiers::EffectiveBonusLuck() + harmony::mod_tiers::TierLuckBonus() +
-                    (own ? harmony::cards::LuckBonusNow() : 0);
+                    (own ? harmony::cards::LuckBonusNow() : 0) +
+                    harmony::curses::LuckBonus(harmony::curses::Active(base), harmony::mod_tiers::EffectiveGodMode());
   if (bonus > 0) {
     ctx.f1.f64 = static_cast<double>(
         static_cast<float>(ctx.f1.f64 + static_cast<double>(bonus)));
@@ -4053,6 +4120,18 @@ REX_HOOK_RAW(sub_823A8F78) {
       RerunChestRoll(ctx, base, mem, chest, dt);
       t_chest_gives = 0u;
     }
+    // The curse Hunted: beating the rival gives one more item, for everybody in the stage.
+    if (harmony::rival::TakeReward()) {
+      std::vector<std::pair<uint32_t, uint32_t>> weights;
+      {
+        std::lock_guard lock(BlueDupe().mutex);
+        const auto it = BlueDupe().boss_sync.find(chest);
+        if (it != BlueDupe().boss_sync.end()) weights = it->second.saved_orig_weights;
+      }
+      RestoreChestWeights(mem, weights);  // else LCK counts twice
+      REXLOG_INFO("[mod] Rival: one more item from the boss chest");
+      RerunChestRoll(ctx, base, mem, chest, dt);
+    }
   }
 
   if (signal_boss_down) {
@@ -4283,6 +4362,17 @@ REX_HOOK_RAW(sub_823D34E0) {
 // When God Mode is enabled, blocks all incoming damage (>= 0.0) with zero knockback/hitstun
 // while still allowing negative-damage healing and Charlotte/Shanoa spell/glyph absorption.
 REX_HOOK_RAW(sub_8244BF10) {
+  {
+    const harmony::rival::HitScope rival_hit(ctx, base, ctx.r3.u32, ctx.r9.u32);
+    if (rival_hit.refused()) {
+      ctx.r3.u64 = 0u;
+      return;
+    }
+    if (harmony::rival::Is(ctx.r3.u32)) {  // nothing below is about it
+      __imp__sub_8244BF10(ctx, base);
+      return;
+    }
+  }
   if (harmony::mod_tiers::EffectiveGodMode() && ctx.f1.f64 >= 0.0) {
     ctx.r3.u64 = 0u;
     return;
@@ -4321,10 +4411,15 @@ REX_HOOK_RAW(sub_8244BF10) {
 // while allowing positive heals cleanly.
 // Run stats: for the local player in a stage, reads HP before and after to count the HP really lost.
 REX_HOOK_RAW(sub_8244E268) {
+  const uint32_t game_player = ctx.r3.u32;
+  if (harmony::rival::Is(game_player)) {
+    __imp__sub_8244E268(ctx, base);
+    return;
+  }
   if ((harmony::mod_tiers::EffectiveGodMode() || harmony::sorin_crush::Shielded()) && ctx.f1.f64 < 0.0) {
     return;
   }
-  const uint32_t game_player = ctx.r3.u32;
+  if (harmony::curses::Refuses(ctx, base, game_player, ctx.f1.f64)) return;
   if (ctx.f1.f64 >= 0.0 || !harmony::run_stats::WantsHpChange(game_player)) {
     __imp__sub_8244E268(ctx, base);
     return;

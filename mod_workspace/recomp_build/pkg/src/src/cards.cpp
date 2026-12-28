@@ -39,6 +39,8 @@
 #include "netplay/online.h"
 #include "netplay/sessions.h"
 #include "notice.h"
+#include "practice.h"
+#include "rival.h"
 #include "sorin_skills_core.h"
 #include "stage_flow.h"
 #include "testbot.h"
@@ -240,6 +242,7 @@ double FindFloor(PPCContext& ctx, uint8_t* base, double x, double y) {
 }
 
 void OnKill(PPCContext& ctx, uint8_t* base, uint32_t enemy, uint32_t enemy_id) {
+  if (harmony::practice::Active()) return;
   const int tier = harmony::mod_tiers::ActiveHardTierLevel();
   const Card* card = Find(enemy_id);
   const double x = F32(enemy + kEnemyX), y = F32(enemy + kEnemyY);
@@ -749,6 +752,7 @@ REX_HOOK_RAW(sub_823C9448) {
 // Green cards: the local player's own MP regen.
 REX_HOOK_RAW(sub_82447D40) {
   const uint32_t player = ctx.r3.u32;
+  harmony::rival::EndAttack(player);  // before anything here asks whose player it is
   const bool own = cards::U32(player + cards::kPlayerIsLocal) == 1u;
   const auto boost = cards::BeginRegen(own ? cards::U32(player + cards::kPlayerDll) : 0u);
   __imp__sub_82447D40(ctx, base);

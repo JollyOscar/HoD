@@ -31,6 +31,8 @@ set(HARMONYRECOMP_SOURCES
     src/stage_flow.cpp
     src/menu_tiers.cpp
     src/menu_modes.cpp
+    src/daily.cpp
+    src/practice.cpp
     src/tier_records.cpp
     src/boss_hud.cpp
     src/level_up.cpp
@@ -40,6 +42,10 @@ set(HARMONYRECOMP_SOURCES
     src/balance_probe.cpp
     src/endless.cpp
     src/party_scale.cpp
+    src/curses.cpp
+    src/curses_page.cpp
+    src/curses_page_view.cpp
+    src/rival.cpp
     src/crush_scale.cpp
     src/map_ping.cpp
     src/teammates.cpp

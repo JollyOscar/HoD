@@ -22,8 +22,16 @@ static bool Same(Route r, int start, int end) { return r.start == start && r.end
 
 int main() {
   constexpr uint32_t kAll = 0xFFEu, kBase = 0x7Eu;  // chapters 1-11, 1-6
-  CHECK(ModeOfRow(31) == Mode::kBossRush && ModeOfRow(32) == Mode::kEndless, "our rows");
-  for (uint32_t c = 0; c <= 30; ++c) CHECK(ModeOfRow(c) == Mode::kNone, "a chapter is not ours");
+  CHECK(ModeOfRow(29) == Mode::kBossRush && ModeOfRow(30) == Mode::kEndless && ModeOfRow(31) == Mode::kDaily && ModeOfRow(32) == Mode::kPractice, "our rows");
+  for (Mode m : {Mode::kBossRush, Mode::kEndless, Mode::kDaily, Mode::kPractice}) CHECK(ModeOfRow(RowOf(m)) == m, "and back");
+  for (uint32_t c = 0; c <= 28; ++c) CHECK(ModeOfRow(c) == Mode::kNone, "a chapter is not ours");
+
+  for (Mode m : {Mode::kDaily, Mode::kPractice}) {
+    CHECK(StaysPicked(m, 3, 3, false) && StaysPicked(m, 3, 0, false), "its own chapter, again or not known yet");
+    CHECK(!StaysPicked(m, 3, 4, false), "another chapter ends it");
+    CHECK(!StaysPicked(m, 3, 3, true) && !StaysPicked(m, 3, 0, true), "so does a run, also one that starts in the same chapter");
+  }
+  CHECK(!StaysPicked(Mode::kBossRush, 3, 3, false) && !StaysPicked(Mode::kNone, 0, 0, false), "a run is only marked until it starts");
 
   CHECK(Same(InstalledRoute(kAll, 1, 11), 1, 11), "everything installed");
   CHECK(Same(InstalledRoute(kBase, 1, 11), 1, 6), "no DLC: stops at 6");

@@ -72,6 +72,7 @@
 #include "crush_scale.h"
 #include "endless.h"
 #include "endless_core.h"
+#include "daily.h"
 #include "damage_meter.h"
 #include "balance_probe.h"
 #include "jukebox.h"
@@ -94,6 +95,7 @@
 #include "run_stats.h"
 #include "safe_file.h"
 #include "rush_loot_core.h"
+#include "curses_page.h"
 #include "sell_panel_core.h"
 #include "stage_flow.h"
 #include "retired_skills_core.h"
@@ -105,6 +107,8 @@
 #include "special_items.h"
 #include "sprite_preview_core.h"
 #include "card_sound.h"
+#include "practice.h"
+#include "rival.h"
 #include "yamato_id.h"
 #include "widescreen.h"
 #include "wishlist_core.h"
@@ -118,6 +122,7 @@ extern "C" REX_FUNC(__imp__sub_8244E268);  // ModifyHP(game_player, f1=delta_hp)
 extern "C" REX_FUNC(__imp__sub_82224B48);  // SaveAddItemCount(save_buf, gid, delta) (clamps 0..max)
 extern "C" REX_FUNC(__imp__sub_823C9C98);  // GetItemPrice(gid): buy price, gold bag value for gold
 REX_EXTERN(sub_82227480);  // UnlockAward(id): the shop calls it with 10 at >= 1,000,000 G
+extern "C" REX_FUNC(sub_8245B100);  // (slots, global item id, from slot): a consumable's effect
 extern "C" REX_FUNC(sub_8244E268);  // ModifyHP through the mod's hook (God Mode, run stats)
 extern "C" REX_FUNC(sub_8244DCA0);  // SetStatus(game_player, r4=id, r5=on, f1=duration)
 extern "C" REX_FUNC(__imp__sub_825FC4B0);  // Alloc(allocator, size, align)
@@ -827,6 +832,7 @@ struct ExtrasState {
   float skeleton_elapsed_sec = 0.0f;
   Clock::time_point last_revive_trigger{};
   Clock::time_point boss_down_at{};
+  uint32_t test_eat = 0;  // test bed only: consumable to use on the game thread
   float test_hp_delta = 0.0f;  // test bed only: HP change to apply on the game thread  // boss went down: revive a skeleton local player
   int test_status = -1;        // test bed only: status effect to give, and for how long
   float test_status_secs = 0.0f;
@@ -1988,6 +1994,16 @@ void OnNetPacket(uint32_t from_vip, uint16_t /*from_port*/, const uint8_t* data,
   // another party's. (Palettes may come early: they only wait for their player to show up.)
   if (type != kPktPaletteSync && harmony::netplay::sessions::CurrentSessionId() == 0u) return;
 
+  if (type == harmony::extras_packet::kPktCast) {
+    harmony::rival::OnCastPacket(from_vip, data, len);
+    return;
+  }
+  if (type == harmony::extras_packet::kPktRival) {
+    const bool from_host = len > 7 && data[7] != 0u && FromOurHost(from_vip);
+    harmony::rival::OnNetPacket(from_vip, from_host, data, len);
+    return;
+  }
+
   if (type == harmony::menu_modes::kPktMenuMode) {
     if (FromOurHost(from_vip)) harmony::menu_modes::OnNetPacket(data, len);
     return;
@@ -2577,6 +2593,8 @@ class ExtrasHudDialog final : public rex::ui::ImGuiDialog {
     harmony::boss_hud::Draw(io);
     harmony::damage_meter::Draw(io);
     harmony::endless::Draw(io);
+    harmony::practice::Draw(io);
+    harmony::rival::Draw(io);
     harmony::sorin_moves::Draw(io);
     harmony::card_aura::Draw(io);  // before the crush: its darkness and its glass lie over the auras
     harmony::sorin_crush::Draw(io);
@@ -2586,6 +2604,7 @@ class ExtrasHudDialog final : public rex::ui::ImGuiDialog {
     harmony::achievements::Draw();
     harmony::card_rewards::Draw();
     harmony::card_icons::Draw(io);
+    harmony::curses_page::Draw(io);
     harmony::cards::Draw(io);
     harmony::jukebox::DrawMiniPlayer(io);
   }
@@ -2800,6 +2819,7 @@ void Init(const std::filesystem::path& user_data_root,
   harmony::cards::Init(user_data_root);
   harmony::card_aura::Init(user_data_root);
   harmony::tier_records::Init(user_data_root);
+  harmony::daily::Init(user_data_root);
 }
 
 void LogStatus() {
@@ -3200,6 +3220,7 @@ void ConvertColEntry(const uint8_t* e, uint32_t mode, uint8_t* out) {
 void OnLocalItemObtained(uint32_t global_item_id, uint32_t /*count*/, bool is_absorb) {
   const auto [itype, iid] = FromGlobalItemId(global_item_id);
   if (itype == 1 || itype == 0) return;  // Ignore gold bags
+  if (harmony::practice::Active()) return;  // isn't kept
 
   if (harmony::special_items::Stars(itype, iid, 0) >= 6) ChimeForDrop(global_item_id, "own");
   const int new_cnt = std::max(1, ReadOwnedCountByGid(global_item_id));
@@ -3476,6 +3497,7 @@ void BroadcastAutoWarp(const LocalTickPlan& plan) {
 // Test bed: an HP change or a status the test driver asked for, through the game's own calls.
 void ApplyTestHitAndStatus(PPCContext& ctx, uint8_t* base, uint32_t game_player) {
   float hp_delta = 0.0f;
+  uint32_t eat = 0;
   int status = -1;
   float status_secs = 0.0f;
   {
@@ -3484,6 +3506,7 @@ void ApplyTestHitAndStatus(PPCContext& ctx, uint8_t* base, uint32_t game_player)
     status_secs = E().test_status_secs;
     hp_delta = E().test_hp_delta;
     E().test_hp_delta = 0.0f;
+    eat = std::exchange(E().test_eat, 0u);
   }
   if (hp_delta != 0.0f) {
     // Test bed: through the hook, like a real hit (God Mode blocks it; run stats measures it).
@@ -3493,6 +3516,16 @@ void ApplyTestHitAndStatus(PPCContext& ctx, uint8_t* base, uint32_t game_player)
     sub_8244E268(ctx, base);
     ctx = saved_ctx;
     REXLOG_INFO("[extras] Test: HP changed by {:.0f}", hp_delta);
+  }
+  if (eat != 0u) {
+    const float before = harmony::run_stats::ReadPlayerHp(ctx, base, game_player);
+    const PPCContext saved_ctx = ctx;
+    ctx.r3.u64 = harmony::guest::U32(game_player + 2504u);  // the player's slots
+    ctx.r4.u64 = eat;
+    ctx.r5.u64 = 0u;  // not out of a slot: nothing is used up
+    sub_8245B100(ctx, base);
+    ctx = saved_ctx;
+    REXLOG_INFO("[test] ate item {}: hp {:.0f} -> {:.0f}", eat, before, harmony::run_stats::ReadPlayerHp(ctx, base, game_player));
   }
   if (status >= 0) {
     const PPCContext saved_ctx = ctx;
@@ -4290,6 +4323,7 @@ void OnMainLoopTick(PPCContext& ctx, uint8_t* base) {
   harmony::endless::Tick();
   harmony::cards::OnMainLoopTick();
   harmony::menu_modes::OnMainLoopTick();
+  harmony::rival::OnMainLoopTick();
   harmony::voice_language::OnMainLoopTick(base);
   harmony::skill_levels::OnMainLoopTick(base);
   harmony::sorin_slot::OnMainLoopTick(base);
@@ -4490,6 +4524,10 @@ void WarpToBossHotkey() {
   const bool host = harmony::netplay::sessions::IsHosting();
   if (!solo && !host) {
     harmony::notice::Post("Only the Host can warp the party to the boss.", 3.0);
+    return;
+  }
+  if (harmony::menu_modes::DailyDay() != 0) {
+    harmony::notice::Post("No boss warp in the daily challenge: everybody walks.", 3.0);
     return;
   }
   const int ch = harmony::stage_flow::CurrentStageChapter();
@@ -6800,6 +6838,11 @@ void TestAdjustHp(float delta) {
   E().test_hp_delta += delta;
 }
 
+void TestEat(uint32_t gid) {
+  std::lock_guard lock(E().mutex);
+  E().test_eat = gid;
+}
+
 void TestSetStatus(int id, float secs) {
   std::lock_guard lock(E().mutex);
   E().test_status = id;
@@ -6831,6 +6874,8 @@ void TestRequestWarp(float x, float y, const std::string& label) {
   E().pending_warp_label = label;
   E().pending_warp_settle = false;  // raw test warps land exactly where asked
 }
+
+void WarpToBoss(int chapter) { TriggerBossWarpInternal(chapter, false, false); }
 
 bool TestBossWarp(int chapter, bool outside_door, float sink_px) {
   if (chapter < 1 || chapter > 11) return false;
@@ -6888,6 +6933,11 @@ harmony::achievements::Rush RushNow() {
   std::lock_guard lock(E().mutex);
   const auto& r = E().rush;
   return {r.active && !r.finished, r.endless, r.start_ch, r.end_ch, r.wave};
+}
+
+bool BossRushRunning() {
+  std::lock_guard lock(E().mutex);
+  return E().rush.active && !E().rush.finished;
 }
 
 bool HasSorin() { return ListedCharCount() == kCharCount; }

@@ -15,6 +15,7 @@
 #include <sstream>
 #include <string>
 #include <thread>
+#include <utility>
 #include <vector>
 
 #include <toml++/toml.hpp>
@@ -38,9 +39,13 @@
 #include "boss_hud.h"
 #include "card_aura.h"
 #include "card_rewards.h"
+#include "curses.h"
 #include "party_scale.h"
+#include "practice.h"
+#include "daily.h"
 #include "damage_meter.h"
 #include "balance_probe.h"
+#include "rival.h"
 #include "run_stats.h"
 #include "map_ping.h"
 #include "teammates.h"
@@ -225,6 +230,12 @@ std::optional<bool> StateReached(const std::string& state, int64_t n) {
   if (state == "in_stage") return sf::IsInStage();
   if (state == "sell_menu") return harmony::extras::TestSellMenuOpen();
   if (state == "results") return sf::IsOnResultsScreen();
+  if (state == "hurt") {  // the player has lost HP in this stage
+    for (const auto& row : harmony::run_stats::PartySnapshot()) {
+      if (row.local) return row.damage_taken > 0u;
+    }
+    return false;
+  }
   if (state == "book") return harmony::book_loadouts::BookOpen();
   if (state == "mod_page") return harmony::menu_pages::IsOpen();
   if (state == "online") return harmony::netplay::online::Connected();
@@ -277,6 +288,8 @@ bool Barrier(const std::string& name, int count, int64_t timeout_ms) {
   }
   return false;
 }
+
+size_t g_skip_steps = 0;  // script thread: leave out this many steps after the one that set it
 
 // Runs one step. False = the script failed (stop here).
 bool RunStep(size_t index, const Step& step) {
@@ -770,6 +783,72 @@ bool RunStep(size_t index, const Step& step) {
     TEST_LOG("menu_page {}: {}", Arg<std::string>(a, "label", ""), harmony::menu_pages::IsOpen() ? "open" : "closed");
     return true;
   }
+  if (act == "curses") {
+    // set = the curses of the coming stage (bits of curses_core.h), refused in a stage. Then logs what counts now.
+    const std::string label = Arg<std::string>(a, "label", "");
+    if (a.contains("set")) {
+      const bool ok = harmony::mod_tiers::SetCurses(static_cast<uint8_t>(ArgNum(a, "set", 0)));
+      TEST_LOG("curses set {}: {}", label, ok ? "ok" : "refused");
+    }
+    TEST_LOG("curses {}: {}", label, harmony::curses::DescribeForTest(REX_KERNEL_MEMORY()->virtual_membase()));
+    return true;
+  }
+  if (act == "daily") {
+    // chapter [skip] = it is the next day with that chapter from now on; locked = as if this PC didn't have today's chapter.
+    if (a.contains("chapter")) {
+      const int day = harmony::daily::TestDay(static_cast<int>(ArgNum(a, "chapter", 1)), static_cast<int>(ArgNum(a, "skip", 0)));
+      TEST_LOG("daily: day {} chapter {} curses {}", day, harmony::daily::Of(day).chapter, harmony::daily::Of(day).curses);
+    }
+    if (a.contains("locked")) harmony::daily::TestLock(Arg<bool>(a, "locked", false));
+    return true;
+  }
+  if (act == "practice") {
+    TEST_LOG("practice {}: active={} {}", Arg<std::string>(a, "label", ""), harmony::practice::Active(), harmony::practice::TestDescribe());
+    return true;
+  }
+  if (act == "save_data") {  // mark = remember the game's save data as it is now; else what is different since then
+    TEST_LOG("save_data {}: {}", Arg<std::string>(a, "label", ""),
+             harmony::practice::TestSave(REX_KERNEL_MEMORY()->virtual_membase(), Arg<bool>(a, "mark", false)));
+    return true;
+  }
+  if (act == "eat") {
+    // gid = global item id of a consumable; its effect is applied and HP before and after are logged.
+    harmony::extras::TestEat(static_cast<uint32_t>(ArgNum(a, "gid", 2322)));
+    return SleepMs(1500);
+  }
+  if (act == "rival") {
+    // op: arm (char, 0 = the usual rules, -1 = the usual one but after `wait`; wait: seconds; before the stage loads) |
+    // without (cast: bits of characters this game is to count as not having) | warp (dx: stand beside it, looking at it) | hp (to) | state |
+    // wait_here (timeout_ms) | skip (steps: when none is there)
+    const std::string op = Arg<std::string>(a, "op", "state"), label = Arg<std::string>(a, "label", "");
+    if (op == "arm") {
+      harmony::rival::TestArm(static_cast<int>(ArgNum(a, "char", 2)), static_cast<float>(ArgNum(a, "wait", 5.0)));
+    } else if (op == "without") {
+      harmony::rival::TestWithout(static_cast<uint16_t>(ArgNum(a, "cast", 0)));
+    } else if (op == "skip") {
+      const bool skip = !harmony::rival::TestHere();
+      if (skip) g_skip_steps = static_cast<size_t>(ArgNum(a, "steps", 0));
+      TEST_LOG("rival skip {}: {}", label, skip);
+      return true;
+    } else if (op == "wait_here") {
+      for (int left = static_cast<int>(ArgNum(a, "timeout_ms", 30000)); left > 0 && !harmony::rival::TestHere(); left -= 200) {
+        if (!SleepMs(200)) return false;
+      }
+    } else if (op == "hp") {
+      harmony::rival::TestSetHp(static_cast<float>(ArgNum(a, "to", 1)));
+    } else if (op == "warp") {
+      float x = 0.0f, y = 0.0f;
+      if (harmony::rival::TestPos(&x, &y)) {
+        harmony::extras::TestRequestWarp(x + static_cast<float>(ArgNum(a, "dx", -30.0)), y, "rival");
+        if (!SleepMs(300)) return false;
+        g_lx = ArgNum(a, "dx", -30.0) < 0.0 ? 32767 : -32767;  // turn to it
+        if (!SleepMs(80)) return false;
+        g_lx = 0;
+      }
+    }
+    TEST_LOG("rival {} {}: {}", op, label, harmony::rival::TestDescribe());
+    return SleepMs(150);
+  }
   if (act == "party_scale") {
     TEST_LOG("party_scale {}: {}", Arg<std::string>(a, "label", ""), harmony::party_scale::DescribeForTest());
     return true;
@@ -1201,6 +1280,7 @@ void RunScript() {
       ok = false;
       break;
     }
+    i += std::exchange(g_skip_steps, 0);
   }
   ReleaseAll();
   if (d.stop.load() && ok && i < d.steps.size()) {

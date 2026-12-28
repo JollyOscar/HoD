@@ -80,6 +80,13 @@ std::vector<std::filesystem::path> DlcFolders(const std::filesystem::path& dlc) 
   return folders;
 }
 
+void FindRoots() {
+  if (!g_roots.empty()) return;
+  const std::vector<std::filesystem::path> dlc = DlcFolders(g_dlc);
+  g_roots = {g_game, g_game / "opd"};  // the game's own enemy pictures lie in opd, a DLC's don't
+  g_roots.insert(g_roots.end(), dlc.begin(), dlc.end());
+}
+
 // A picture as the game sees it: with the icons the mod draws into the game's sheets as they are read.
 Bytes ReadPicture(const std::string& path) {
   for (const auto& root : g_roots) {
@@ -187,13 +194,17 @@ void DrawPanel() {
   ImGui::PopTextWrapPos();
 }
 
+book::Art* GameArt() {
+  if (!g_drawer) return nullptr;
+  FindRoots();
+  return &g_art;
+}
+
 bool DrawBook() {
   if (!g_drawer) return true;
   if (!g_asked) {
     g_asked = true;
-    const std::vector<std::filesystem::path> dlc = DlcFolders(g_dlc);
-    g_roots = {g_game, g_game / "opd"};  // the game's own enemy pictures lie in opd, a DLC's don't
-    g_roots.insert(g_roots.end(), dlc.begin(), dlc.end());
+    FindRoots();
     g_reading = std::async(std::launch::async, ReadBook, g_game, g_dlc);
   }
   if (g_reading.valid() && g_reading.wait_for(std::chrono::seconds(0)) == std::future_status::ready) g_book = g_reading.get();
