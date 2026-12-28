@@ -1,11 +1,11 @@
 {
   "mod_name": "Castlevania: Harmony of Despair - Custom Expansion Mod",
-  "mod_version": "3.3.2",
+  "mod_version": "3.3.3",
   "changelog": [
     "NEW (v3.3.3): The game has its own database now, an open book in the game's own look: Database in the main menu, under the compendiums in the lobby's menu and at the grimoires, or F6 > Database. Look up every character, weapon, armor, skill, food, enemy and chapter: what it does, who can use it, hidden effects, and where it drops with the chance on every difficulty. With pictures of everything. Search for anything, or go from page to page. All numbers come from your own game files, so custom gear and Sorin are in it. What we could not confirm is marked.",
     "CHANGE (v3.3.3): Sorin's taunt is a facepalm now: his hand goes to his face, his shoulders rise and sink in a long sigh, and he stays like that until you let go of Up. The sigh makes no sound any more; his ghost and its music are the same.",
-    "FIX (v3.3.4): Plain swords and maces that Sorin borrows from Soma and Alucard have a clean steel blade or a plain iron one in his hand, not the chipped blade of his Threadbare Edge or the hook of his Kabutowari.",
-    "CHANGE (v3.3.4): The small picture of Sorin beside his HP bar, which his teammates see in a chapter, shows him upright from the waist up, like everybody else's. It used to be a crouch. On the party cards in the lobby he walks upright instead of running bent low. His moves in the stages are the same.",
+    "FIX (v3.3.3): Plain swords and maces that Sorin borrows from Soma and Alucard have a clean steel blade or a plain iron one in his hand, not the chipped blade of his Threadbare Edge or the hook of his Kabutowari.",
+    "CHANGE (v3.3.3): The small picture of Sorin beside his HP bar, which his teammates see in a chapter, shows him upright from the waist up, like everybody else's. It used to be a crouch. On the party cards in the lobby he walks upright instead of running bent low. His moves in the stages are the same.",
     "CHANGE (v3.3.3): Sorin has a new painted portrait in the outfit he wears in the game: on character select, on his status and gear pages, and as the small face beside your HP bar.",
     "CHANGE (v3.3.3): Sorin's slide and dive kick are redrawn. He slides low and leaning back with a hand on his sheath, also down slopes, and dives in one straight line with his coat trailing behind him. Damage, reach and hit boxes are the same.",
     "CHANGE (v3.3.3): Sorin has new hair in every move, in his taunt and on its ghost: rough layers in several shades, with strands over a smaller face. His poses, timing and hit boxes are the same.",
