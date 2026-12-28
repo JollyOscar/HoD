@@ -3,13 +3,13 @@
 
 Off unless mod_config.json says "rafe": {"enabled": true}, or HOD_RAFE=1 for a test build (HOD_RAFE=0 = off).
 Same way in as Sorin's (patchers/sorin.py); src/rafe.cpp gives him Jonathan's code. His sprites and whips are our own drawings
-(tools/build_rafe_art.py), timed by the player's own files. His menu pictures are still Jonathan's, copied here. His stats, whips, clothes and story: patchers/rafe_gear.py.
+(tools/build_rafe_art.py), timed by the player's own files, and so are his menu pictures (tools/build_rafe_menu.py). His stats, whips,
+clothes and story: patchers/rafe_gear.py.
 """
 
 from __future__ import annotations
 
 import os
-import shutil
 import struct
 from fnmatch import fnmatch
 from pathlib import Path
@@ -22,7 +22,7 @@ BASE_ID = 3  # Jonathan
 NAME_TAG = b"Rafe"
 SPRITE = b"rafe/p_rafe"   # data/opd/player/<this>.opd
 MODULE_FILE = "dllRafe.dll"
-PORTRAIT, BASE_PORTRAIT = 12, 2
+PORTRAIT = 12
 MENU_NAMES = ("chara_SEL", "ui_chara", "ui_face", "g_face")
 PLACEHOLDER = b"Rafe Harrow: placeholder, the mod provides this character's code.\n"
 
@@ -77,6 +77,7 @@ def apply(target_data: Path, cfg: dict) -> dict:
     path = target_data / "player" / "player_default.def"
     path.write_bytes(add_record(path.read_bytes()))
     (target_data / "player_dll" / MODULE_FILE).write_bytes(PLACEHOLDER)
-    for name in MENU_NAMES:
-        shutil.copyfile(target_data / "menu" / f"{name}{BASE_PORTRAIT:02d}.dds", target_data / "menu" / f"{name}{PORTRAIT:02d}.dds")
-    return {"enabled": True, "frames": info["frames"], "sheets": info["sheets"], "whips": len(whips), "portrait": "stand-in"}
+    import build_rafe_menu
+
+    build_rafe_menu.build(target_data / "menu", target_data / "menu")
+    return {"enabled": True, "frames": info["frames"], "sheets": info["sheets"], "whips": len(whips)}

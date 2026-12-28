@@ -314,6 +314,8 @@ PowerShell session. First full build (extract, codegen, compile; 10-30 min, ~10 
   hooks. An empty hand gets Carter's Whip back (`OnMainLoopTick`). Offline test `tools/tests/rafe_menu_core_test.cpp`.
 - `patchers/rafe_gear.py` + `rafe_text.h` — his stats, story, 3 whips and the +1 / +2 of the best (weapons 225..229, all with the Vampire Killer's pictures: keep them few and alike) and 5 clothes (armour 400..404), their drops: all numbers are proposals for Dennis. He also wears what Jonathan can wear (`rafe_can_use` = `rafe::CanUse`).
   **Nothing may change for the others:** after a change build once with `HOD_RAFE=0` and once with `1` and run `tools/check_new_character.py <without> <with> --id 13` (tables, equip masks, every chest roll); without him the build is byte-identical.
+- Rafe's painted portrait: `tools/rafe_art/portrait.png` (Alex's painting, cut out by `cut_portrait.py <painting>`: the whip's tip is taken off the handle there), put into the four menu
+  pictures (number 12) by `tools/build_rafe_menu.py` with the helpers of `build_sorin_menu.py`; Sorin's pictures must come out the same after a change to those.
 - `rafe_movelist.{h,cpp}` + `rafe_movelist_core.h` — F6 > Character > Rafe's Cards and the words of his database pages (`moves:rafe`, `card:0..6`), built from `kPairs` / `kTune`; only finished pairs are listed. His three achievements
   (`kFullSpread`, `kFinalReading`, `kThirteenthCard`) count a pair as a skill of category `kRafePairs` and need only cards he starts with. Database, F6 tab and achievements show nothing of him where the install doesn't list him.
   He is never a rival (`rival.cpp`, `kWholeCast`). Offline test `tools/tests/rafe_movelist_core_test.cpp`.

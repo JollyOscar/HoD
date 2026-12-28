@@ -71,10 +71,11 @@ BASE: dict[int, list[tuple[str, int]]] = {
     70: pick("swing", (4, 3), (5, 3), (6, 3), (7, 4), (8, 5), (9, 13)),
     37: film("crouch", range(4, 15), 5), 40: RECOVER + IDLE, 42: film("crouch", range(4, 15), 5),
     # cards and everything thrown or cast
-    20: pick("magic", *MAGIC), 21: pick("magic_low", *MAGIC) + LOW, 27: pick("tower", (0, 2), (1, 1), (4, 3), (5, 5), (6, 5), (7, 5), (8, 5), (9, 5)),
-    22: HURT + IDLE, 23: pick("hurtf", (1, 2), (2, 3), (3, 6), (4, 6), (5, 6), (6, 6), (7, 6)),
+    21: pick("magic_low", *MAGIC) + LOW, 27: pick("tower", (0, 2), (1, 1), (4, 3), (5, 5), (6, 5), (7, 5), (8, 5), (9, 5)),
+    20: HURT, 22: HURT + IDLE, 23: pick("hurtf", (1, 2), (2, 3), (3, 6), (4, 6), (5, 6), (6, 6), (7, 6)),
     57: pick("hurtf", (1, 5), (2, 5), (3, 5), (4, 5), (5, 6)), 71: pick("hurtb", (0, 5), (1, 5), (2, 5), (3, 5), (4, 6)),
-    24: POWER, 25: POWER, 59: film("crush", (2, 3, 4), 6), 62: POWER, 58: film("crush", (2, 3, 4, 5), 6), 60: pick("magic_air", (6, 1)),
+    24: POWER, 59: film("crush", (2, 3, 4), 6), 62: POWER, 58: film("crush", (2, 3, 4, 5), 6), 60: pick("magic_air", (6, 1)),
+    25: film("dead", range(15), [4, 4, 4, 4, 4, 5, 5, 5, 5, 3, 3, 3, 4, 6, 14]),  # state 31: his HP is gone
     17: pick("throw", *THROW), 18: pick("throw_air", (3, 2), (4, 2), (5, 2), (6, 6), (7, 6)),
     39: pick("throw", *THROW), 41: pick("throw_low", *THROW), 43: pick("throw_air", *THROW),
     45: pick("throw", (2, 5), (3, 5)), 46: pick("tower", (4, 3), (5, 4)),

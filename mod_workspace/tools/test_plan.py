@@ -154,6 +154,8 @@ RULES = [
     # ---- art
     Rule("mod_workspace/tools/sorin_art/* mod_workspace/tools/build_sorin_*.py",
          note="pictures: a gif from the tool; new hit boxes: check_sorin_boxes.py, then sorin_body"),
+    Rule("mod_workspace/tools/rafe_art/* mod_workspace/tools/build_rafe_menu.py", look="his page on character select and the HP bar face, HOD_RAFE=1",
+         note="pictures only: Sorin's must come out as before (build_sorin_menu.py)"),
     # ---- never needs the game
     Rule("*.md docs/* PATCH_NOTES.md .gitignore .gitattributes .github/* mod_workspace/tools/* *.bat *.ps1", note=NOTHING),
     Rule("mod_workspace/build_mod.py mod_workspace/hod_paths.py mod_workspace/installs.py "

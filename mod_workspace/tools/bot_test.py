@@ -7642,7 +7642,7 @@ def rafe_pages_check(logs: dict[str, str], args: argparse.Namespace) -> list[tup
     return out
 
 
-RAFE_WEARS = ((0, 51 + 227), (2, 551 + 403), (3, 551 + 404), (4, 551 + 402))  # Last Trump, his hat, coat and scarf
+RAFE_WEARS = ((0, 51 + 227), (2, 551 + 403), (3, 551 + 404), (5, 551 + 402))  # Last Trump, his hat, coat and scarf
 RAFE_STATES = {"slide": 10, "dive": 22}
 
 
