@@ -70,6 +70,7 @@ set(HARMONYRECOMP_SOURCES
     src/custom_gear_moves.cpp
     src/skill_levels.cpp
     src/sorin_slot.cpp
+    src/rafe.cpp
     src/mastery_growth.cpp
     src/miser_ring.cpp
     src/tough_ring.cpp

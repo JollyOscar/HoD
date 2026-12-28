@@ -55,7 +55,7 @@ from patchers.difficulty import DIFFICULTY_PRESETS, patch_stage_difficulty
 from patchers.drops import STAGE_CHAPTER, keep_vanilla_floors, patch_enemy_params, patch_stage_drops
 from patchers.randomizer import write_class_table
 from patchers.gear import ALL_GUARDS, ALL_WEAPONS, DLC04_HASH, apply_custom_gear_tables, wire_custom_gear_drops
-from patchers import late_gear, sorin, sorin_gear
+from patchers import late_gear, rafe, sorin, sorin_gear
 from patchers.ssd_editor import SsdFile
 import hod_paths
 from chest_model import ItemModel
@@ -122,6 +122,7 @@ def reset_to_vanilla(quiet: bool = False) -> int:
     if hrmod_dir.exists():
         shutil.rmtree(hrmod_dir)
     sorin.remove(GAME_BASE)
+    rafe.remove(GAME_BASE)
 
     restored = 0
     for src in VANILLA_BASE.rglob("*"):
@@ -177,6 +178,8 @@ def build_mod(cfg: dict) -> dict:
     report["sorin"] = sorin_gear.apply_tables(VANILLA_ROOT, USER_DLC, cfg)
     #     and his roster record, sprites and menu pictures (generated from this install's own files)
     report["sorin_character"] = sorin.apply(VANILLA_BASE, GAME_BASE, cfg)
+    #     Rafe Harrow, in the making ("rafe", off): needs the .def Sorin's step just wrote
+    report["rafe"] = rafe.apply(GAME_BASE, cfg)
 
     # 1e. Gear after Sorin's reserved ids (Yamato, the +1 of 3 and 4-star gear)
     report["late_gear"] = late_gear.apply(VANILLA_ROOT, USER_DLC, cfg)
@@ -953,7 +956,7 @@ def collect_pack_files(include_exe: bool = True) -> List[Tuple[Path, str, str]]:
         van = VANILLA_BASE / rel
         is_new_tier = cur.name.endswith("_set_hardplus.dat") or cur.name.endswith("_set_legend.dat")
         is_mod_asset = (bool(rel.parts) and rel.parts[0] == "hrmod"  # v3 loot catalog etc.
-                        or sorin.is_own_file(rel.as_posix()))
+                        or sorin.is_own_file(rel.as_posix()) or rafe.is_own_file(rel.as_posix()))
         is_retired = (Path("base_data") / rel).as_posix() in RETIRED_MOD_FILES
         if is_new_tier or is_mod_asset or is_retired:
             cur_b = cur.read_bytes()

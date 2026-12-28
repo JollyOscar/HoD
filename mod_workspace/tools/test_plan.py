@@ -104,6 +104,7 @@ RULES = [
     Rule("sorin_crush.cpp sorin_crush.h", ("sorin_crush",)),
     Rule("sorin_movelist.*", look="F6 > Character > Sorin's Moves, playing him and not (`bot_test.py menu --keep-open`, one screenshot each)"),
     Rule("sorin_gear.cpp", ("sorin_gear",)),
+    Rule("rafe.cpp", ("rafe",)),
     Rule("sorin_slot.*", ("sorin",)),
     Rule("sorin_sound.* game_voice.* weapon_sound.*", look="listen once, solo (--sound record)"),
     Rule("yamato_wave.* weapon_special.*", ("sorin_yamato",)),

@@ -7563,6 +7563,52 @@ def fly_xp_check(logs: dict[str, str], args: argparse.Namespace) -> list[tuple[b
     return out
 
 
+def rafe_steps(i: int, role: str, args: argparse.Namespace) -> list[dict]:
+    """Rafe Harrow (character 13) alone in Ch1: the whip standing, running, off ledges, into a wall and on the boss."""
+    whip = lambda n, gap=650: {"do": "press", "button": "X", "ms": 120, "gap_ms": gap, "count": n}
+    mark = lambda name: {"do": "mark", "name": "rafe " + name}
+    run = lambda side, n: [{"do": "hold", "button": side}, {"do": "wait", "ms": 600}, whip(n), {"do": "release", "button": side}, {"do": "wait", "ms": 900}]
+    steps = BOOT + [{"do": "roster", "select": 13}, {"do": "wait", "ms": 1500}, {"do": "roster"},
+                    {"do": "press_until", "button": "A", "state": "solo_prep", "every_ms": 2500, "timeout_ms": 60000},
+                    {"do": "wait", "ms": 2500}, {"do": "launch", "chapter": 1, "hard": False},
+                    {"do": "wait_for", "state": "in_stage", "timeout_ms": 180000}, {"do": "wait_for", "state": "player", "timeout_ms": 60000},
+                    {"do": "god"}, {"do": "wait", "ms": 4000}, {"do": "press", "button": "RS", "gap_ms": 1000}]
+    steps += [mark("stand"), whip(3, 900), mark("run")] + run("Right", 6) + run("Left", 6)
+    steps += [mark("air"), {"do": "hold", "button": "Right"}, {"do": "wait", "ms": 400}, {"do": "press", "button": "A", "ms": 250, "gap_ms": 50}, whip(1, 1200),
+              {"do": "release", "button": "Right"}, {"do": "wait", "ms": 600}]
+    steps += [mark("boss"), {"do": "warp_boss", "chapter": 1}, {"do": "wait", "ms": 5000}, {"do": "track_enemy", "name": BOSS_CODE[1]},
+              {"do": "fight_boss", "timeout_ms": 60000}, {"do": "wait", "ms": 1500}, {"do": "boss_hp_set", "frac": 1.0}, {"do": "enemy_hold"}]
+    for name, held in (("hit standing", False), ("hit running", True)):
+        steps += [{"do": "warp_enemy", "dx": -230 if held else -90, "dy": -20, **CH1_ROOM}, {"do": "wait", "ms": 700}, mark(name),
+                  {"do": "probe", "op": "start", "label": name.replace(" ", "_")}, *([{"do": "hold", "button": "Right"}, {"do": "wait", "ms": 350}] if held else []),
+                  whip(2), *([{"do": "release", "button": "Right"}] if held else []), {"do": "wait", "ms": 700}, {"do": "probe", "op": "stop"}]
+    steps += [{"do": "track_enemy", "name": ""}, mark("wall")] + run("Left", 8)
+    return steps + [mark("end"), {"do": "state"}]
+
+
+def rafe_check(logs: dict[str, str], args: argparse.Namespace) -> list[tuple[bool, str]]:
+    text = "\n".join(logs.values())
+    out = [("[rafe] character object" in text, "his character object was made with ID 13")]
+    parts = dict(re.findall(r"\[test\] mark rafe ([a-z ]+?) t=(.*?)(?=\[test\] mark rafe |\Z)", text, re.S))
+    row = re.compile(r"\[test\] rafe st=(\d+) kind=(\d+) ground=(\d+) left=(\d+) x=(\S+) y=(\S+) vx=(\S+) vy=(\S+) run=(\S+) dt=(\S+)")
+
+    def swings(part: str) -> tuple[list[float], float]:
+        """(real speed on the ground in each step of a standing swing, his running speed)"""
+        rows = [[float(v) for v in m] for m in row.findall(parts.get(part, ""))]
+        return ([(b[4] - a[4]) / b[9] for a, b in zip(rows, rows[1:]) if a[0] == b[0] == 23 and b[1] == 0 and a[2] == b[2] == 1 and b[9] > 0],
+                max((r[8] for r in rows), default=0.0))
+    still, _ = swings("stand")
+    moving, speed = swings("run")
+    median = sorted(abs(v) for v in moving)[len(moving) // 2] if moving else 0.0
+    out.append((len(still) > 5 and max(map(abs, still)) < 5, f"standing: {len(still)} steps of the swing, fastest {max(map(abs, still), default=-1):.0f} px/s"))
+    out.append((speed > 0 and len(moving) > 20 and median > 0.9 * speed, f"running: {len(moving)} steps of the swing at {median:.0f} px/s, he runs at {speed:.0f}"))
+    for name in ("hit_standing", "hit_running"):
+        hits = len(re.findall(rf"\[probe-hit\] {name} ", text))
+        out.append((hits > 0, f"{name}: {hits} hits on the boss"))
+    out.append(("mark rafe end" in text, "the game ran to the end"))
+    return out
+
+
 SKULL_CLASS = "0x821ed4d8"  # method table of the skull the Yorick ("succ") kicks: a shot that can be destroyed
 
 
@@ -8490,6 +8536,10 @@ SCENARIOS = {
     "fly_xp": Scenario(
         "fly_xp", "1 solo bot (Richter, Shanoa, Yoko, Maria) casts into Beelzebub's flies: experience once per cast",
         1, fly_xp_steps, fly_xp_check, timeout_s=1500,
+        mod_settings={"god_mode": True, "infinite_mana": True, "selected_tier": 0, "free_play_unlock_all": True}),
+    "rafe": Scenario(
+        "rafe", "1 solo bot: Rafe Harrow (character 13, needs a HOD_RAFE=1 sandbox) whips standing, running, in the air, into a wall and on the Ch1 boss",
+        1, rafe_steps, rafe_check, timeout_s=600,
         mod_settings={"god_mode": True, "infinite_mana": True, "selected_tier": 0, "free_play_unlock_all": True}),
     "yorick_skull": Scenario(
         "yorick_skull", "1 solo bot (Soma, then Sorin) hits the skulls the Yoricks kick: a shot with HP, no enemy, must not be read as one",
