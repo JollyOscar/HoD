@@ -1,6 +1,6 @@
 {
   "mod_name": "Castlevania: Harmony of Despair - Custom Expansion Mod",
-  "mod_version": "3.3.3",
+  "mod_version": "3.3.4",
   "changelog": [
     "FIX (v3.3.4): The Sell Extras box no longer covers the players' cards on the Make preparations screens. In the co-op lobby it sits on the right page of the book under Shop, in Single Player at the bottom of the left page. On a small window it lists fewer items, with the total always shown. If you moved the box yourself (F6 > HUD > Unlock layout), it stays where you put it.",
     "FIX (v3.3.4): Database: short tables no longer break across two pages, like the Strength table of Dracula's second form.",
