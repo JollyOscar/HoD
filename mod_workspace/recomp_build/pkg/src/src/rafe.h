@@ -16,7 +16,10 @@ void AfterConstruct(uint32_t player);
 // sub_8246E108: his slot of a held weapon's record gets the pictures of his base character.
 void BorrowWeaponPicture(uint32_t record);
 // sub_82446AD8, around the game's step of a player.
-void BeforePlayerStep(PPCContext& ctx, uint8_t* base, uint32_t player, uint32_t object, bool is_local);
+void BeforePlayerStep(PPCContext& ctx, uint8_t* base, uint32_t player, uint32_t object, bool is_local, float dt);
 void AfterPlayerStep(uint32_t player, uint32_t object, bool is_local, float dt);
+
+// sub_823C4C40, every box the game adds in a step: r3 its shape, r6 its owner.
+void OnBox(uint8_t* base, uint32_t shape, uint32_t owner);
 
 }  // namespace harmony::rafe

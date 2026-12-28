@@ -989,12 +989,12 @@ void Count(int Shared::*counter) {
 
 }  // namespace
 
-// Moves him sideways on the engine's next step, up to the first wall: +2520 is the displacement
+// Both also for Rafe (rafe.cpp). Moves him sideways on the engine's next step, up to the first wall: +2520 is the displacement
 // the engine adds to a player's position (a boss pushing him, a moving floor), and the two probes
 // give back the x where his body still fits. Small steps, so a thin wall is never skipped.
-static void Shove(PPCContext& ctx, uint8_t* base, uint32_t player, float dx) {
+float Reach(PPCContext& ctx, uint8_t* base, uint32_t player, float dx, float lift) {
   const float from = F32(player + kPosOff) + F32(player + kShoveOff);
-  const float y = F32(player + kPosOff + 4u);
+  const float y = F32(player + kPosOff + 4u) - lift;
   const float side = dx < 0.0f ? -1.0f : 1.0f;
   float x = from, left = std::fabs(dx);
   Guest(ctx, [&] {
@@ -1014,7 +1014,12 @@ static void Shove(PPCContext& ctx, uint8_t* base, uint32_t player, float dx) {
       if (gain < piece - 0.5f) break;
     }
   });
-  PutF32(player + kShoveOff, F32(player + kShoveOff) + (x - from));
+  return x - from;
+}
+
+void Shove(PPCContext& ctx, uint8_t* base, uint32_t player, float dx) {
+  const float go = Reach(ctx, base, player, dx, 0.0f);
+  PutF32(player + kShoveOff, F32(player + kShoveOff) + go);
 }
 
 // The directions held, as the game puts them into its list of recent inputs (sub_824495E8): the pad's cross, else the stick.

@@ -16,7 +16,7 @@ bool CanUse(GameCheck&& game_check) {
 }
 
 // States of the character object (+572) and kinds of a swing (+308) in Jonathan's module.
-inline constexpr uint32_t kStateSwing = 23u;
+inline constexpr uint32_t kStateIdle = 1u, kStateSwing = 23u;
 inline constexpr uint32_t kSwingStanding = 0u;
 
 // The whip doesn't stop him: while the swing he does on his feet is out, he keeps going at his running

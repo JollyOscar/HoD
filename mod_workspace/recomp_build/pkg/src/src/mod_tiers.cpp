@@ -4540,7 +4540,7 @@ REX_HOOK_RAW(sub_82446AD8) {
     s_last_god_player.store(0u, std::memory_order_release);
   }
 
-  if (player_dll) harmony::rafe::BeforePlayerStep(ctx, base, game_player, player_dll, is_local);
+  if (player_dll) harmony::rafe::BeforePlayerStep(ctx, base, game_player, player_dll, is_local, dt);
   __imp__sub_82446AD8(ctx, base);
   if (player_dll) harmony::rafe::AfterPlayerStep(game_player, player_dll, is_local, dt);
 

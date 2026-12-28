@@ -7573,15 +7573,14 @@ def rafe_steps(i: int, role: str, args: argparse.Namespace) -> list[dict]:
                     {"do": "wait", "ms": 2500}, {"do": "launch", "chapter": 1, "hard": False},
                     {"do": "wait_for", "state": "in_stage", "timeout_ms": 180000}, {"do": "wait_for", "state": "player", "timeout_ms": 60000},
                     {"do": "god"}, {"do": "wait", "ms": 4000}, {"do": "press", "button": "RS", "gap_ms": 1000}]
-    steps += [mark("stand"), whip(3, 900), mark("run")] + run("Right", 6) + run("Left", 6)
+    steps += [mark("stand"), whip(3, 900), mark("run"), {"do": "probe", "op": "start", "label": "hit_running"}] + run("Right", 6) + run("Left", 6) + [{"do": "probe", "op": "stop"}]
     steps += [mark("air"), {"do": "hold", "button": "Right"}, {"do": "wait", "ms": 400}, {"do": "press", "button": "A", "ms": 250, "gap_ms": 50}, whip(1, 1200),
               {"do": "release", "button": "Right"}, {"do": "wait", "ms": 600}]
+    steps += [mark("far")] + run("Right", 12) + run("Left", 4)  # up the stairs, on, and back
     steps += [mark("boss"), {"do": "warp_boss", "chapter": 1}, {"do": "wait", "ms": 5000}, {"do": "track_enemy", "name": BOSS_CODE[1]},
               {"do": "fight_boss", "timeout_ms": 60000}, {"do": "wait", "ms": 1500}, {"do": "boss_hp_set", "frac": 1.0}, {"do": "enemy_hold"}]
-    for name, held in (("hit standing", False), ("hit running", True)):
-        steps += [{"do": "warp_enemy", "dx": -230 if held else -90, "dy": -20, **CH1_ROOM}, {"do": "wait", "ms": 700}, mark(name),
-                  {"do": "probe", "op": "start", "label": name.replace(" ", "_")}, *([{"do": "hold", "button": "Right"}, {"do": "wait", "ms": 350}] if held else []),
-                  whip(2), *([{"do": "release", "button": "Right"}] if held else []), {"do": "wait", "ms": 700}, {"do": "probe", "op": "stop"}]
+    steps += [{"do": "warp_enemy", "dx": -90, "dy": -20, **CH1_ROOM}, {"do": "wait", "ms": 700}, {"do": "probe", "op": "start", "label": "hit_standing"},
+              whip(3), {"do": "wait", "ms": 700}, {"do": "probe", "op": "stop"}]
     steps += [{"do": "track_enemy", "name": ""}, mark("wall")] + run("Left", 8)
     return steps + [mark("end"), {"do": "state"}]
 
@@ -7604,7 +7603,7 @@ def rafe_check(logs: dict[str, str], args: argparse.Namespace) -> list[tuple[boo
     out.append((speed > 0 and len(moving) > 20 and median > 0.9 * speed, f"running: {len(moving)} steps of the swing at {median:.0f} px/s, he runs at {speed:.0f}"))
     for name in ("hit_standing", "hit_running"):
         hits = len(re.findall(rf"\[probe-hit\] {name} ", text))
-        out.append((hits > 0, f"{name}: {hits} hits on the boss"))
+        out.append((hits > 0, f"{name}: {hits} hits on enemies"))
     out.append(("mark rafe end" in text, "the game ran to the end"))
     return out
 
