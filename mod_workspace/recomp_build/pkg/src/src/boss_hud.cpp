@@ -18,6 +18,7 @@
 #include "ui_layout.h"
 #include "damage_meter.h"
 #include "practice.h"
+#include "rival.h"
 #include "run_stats.h"
 #include "stage_flow.h"
 #include "testbot.h"
@@ -183,7 +184,29 @@ void SetShowNumbers(bool on) { S().show_numbers.store(on, std::memory_order_rela
 
 bool Wanted() {
   return harmony::stage_flow::IsInStage() &&
-         (Enabled() || harmony::testbot::Active() || harmony::practice::Active() || harmony::damage_meter::Wanted());
+         (Enabled() || harmony::testbot::Active() || harmony::practice::Active() || harmony::damage_meter::Wanted() || harmony::rival::Wanted());
+}
+
+bool Fighting() {
+  auto& s = S();
+  std::lock_guard lock(s.mutex);
+  const auto now = Clock::now();
+  const Boss b = PickLocked(s, now);
+  if (!b.obj) return false;
+  // Closer than the bar needs it: some stages lead past the boss's room long before.
+  const bool here = s.have_player && now - s.player_at < std::chrono::milliseconds(1000) && std::fabs(s.px - b.e.x) < 420.0f &&
+                    std::fabs(s.py - b.e.y) < 260.0f;
+  return here || b.e.hp < b.e.max_hp - 0.01f || s.reached_form > 0;
+}
+
+float FullHp() {
+  auto& s = S();
+  std::lock_guard lock(s.mutex);
+  float most = 0.0f;
+  for (const auto& [obj, e] : s.enemies) {
+    if (FormIndex(s.chapter, e.name) == 0) most = std::max(most, e.max_hp);
+  }
+  return most;
 }
 
 const char* BossName(int chapter) { return kBosses[chapter >= 1 && chapter <= 11 ? chapter : 0].name; }
@@ -304,7 +327,6 @@ void Draw(ImGuiIO& io) {
   g_reserved_bottom.store(0.0f, std::memory_order_relaxed);
   const auto now = Clock::now();
   Boss b;
-  bool numbers = true;
   std::string boss_name;
   float ghost = 0.0f;
   {
@@ -315,7 +337,6 @@ void Draw(ImGuiIO& io) {
       s.shown_obj = 0;
       return;
     }
-    numbers = ShowNumbers();
     boss_name = kBosses[s.chapter].name;
     const float frac = std::clamp(b.e.hp / b.e.max_hp, 0.0f, 1.0f);
     const float dt = s.last_draw == Clock::time_point{}
@@ -334,10 +355,14 @@ void Draw(ImGuiIO& io) {
     if (now - s.last_change > std::chrono::milliseconds(500)) s.ghost = std::max(frac, s.ghost - 0.4f * dt);
     ghost = s.ghost;
   }
-  const float frac = std::clamp(b.e.hp / b.e.max_hp, 0.0f, 1.0f);
+  DrawBar(io, "##hrmod_boss_hp", {boss_name, b.e.hp, b.e.max_hp, ghost});
+}
+
+void DrawBar(ImGuiIO& io, const char* id, const Bar& bar) {
+  const float frac = std::clamp(bar.hp / bar.max_hp, 0.0f, 1.0f);
 
   // F6 > HUD > Unlock layout: the player's size for the bar.
-  const float ui_scale = ui_layout::Scale("##hrmod_boss_hp");
+  const float ui_scale = ui_layout::Scale(id);
   const float w = std::clamp(io.DisplaySize.x * 0.5f, 320.0f, 900.0f) * ui_scale;
   const float bar_h = std::max(10.0f, io.DisplaySize.y * 0.018f) * ui_scale;
   constexpr ImGuiWindowFlags kFlags =
@@ -350,12 +375,12 @@ void Draw(ImGuiIO& io) {
   ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 4.0f);
   ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 0.0f);
   ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(8.0f, 4.0f));
-  if (harmony::ui_layout::Begin("##hrmod_boss_hp",
+  if (harmony::ui_layout::Begin(id,
                                 ImVec2(io.DisplaySize.x * 0.5f, io.DisplaySize.y - kBottomGap),
                                 ImVec2(0.5f, 1.0f), kFlags | ImGuiWindowFlags_AlwaysAutoResize)) {
-    ImGui::TextColored(ImVec4(0.98f, 0.88f, 0.60f, 1.0f), "%s", boss_name.c_str());
-    if (numbers) {
-      const std::string txt = fmt::format("{:.0f} / {:.0f}", std::ceil(b.e.hp), b.e.max_hp);
+    ImGui::TextColored(ImVec4(0.98f, 0.88f, 0.60f, 1.0f), "%s", bar.name.c_str());
+    if (ShowNumbers()) {
+      const std::string txt = fmt::format("{:.0f} / {:.0f}", std::ceil(bar.hp), bar.max_hp);
       ImGui::SameLine(w - ImGui::CalcTextSize(txt.c_str()).x + 8.0f);
       ImGui::TextColored(ImVec4(0.85f, 0.85f, 0.88f, 1.0f), "%s", txt.c_str());
     }
@@ -364,8 +389,8 @@ void Draw(ImGuiIO& io) {
     auto* dl = ImGui::GetWindowDrawList();
     dl->AddRectFilled(ImVec2(p0.x - 2, p0.y - 2), ImVec2(p1.x + 2, p1.y + 2), IM_COL32(10, 8, 12, 200), 3.0f);
     dl->AddRectFilled(p0, p1, IM_COL32(45, 20, 24, 230), 2.0f);
-    if (ghost > frac) {
-      dl->AddRectFilled(ImVec2(p0.x + w * frac, p0.y), ImVec2(p0.x + w * ghost, p1.y),
+    if (bar.ghost > frac) {
+      dl->AddRectFilled(ImVec2(p0.x + w * frac, p0.y), ImVec2(p0.x + w * bar.ghost, p1.y),
                         IM_COL32(240, 210, 140, 220));
     }
     if (frac > 0.0f) {
@@ -380,7 +405,7 @@ void Draw(ImGuiIO& io) {
     dl->AddRect(ImVec2(p0.x - 1, p0.y - 1), ImVec2(p1.x + 1, p1.y + 1), IM_COL32(200, 170, 110, 200), 2.0f);
     ImGui::Dummy(ImVec2(w, bar_h + 2.0f));
     // Notices (bottom centre) stack above the bar instead of covering it, unless the player moved it.
-    g_reserved_bottom.store(ui_layout::IsMoved("##hrmod_boss_hp") ? 0.0f : ImGui::GetWindowHeight() + kBottomGap + 4.0f,
+    g_reserved_bottom.store(ui_layout::IsMoved(id) ? 0.0f : ImGui::GetWindowHeight() + kBottomGap + 4.0f,
                             std::memory_order_relaxed);
   }
   ImGui::End();

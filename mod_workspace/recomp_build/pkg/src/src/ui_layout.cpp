@@ -30,9 +30,10 @@ struct OverlayDef {
   ImVec2 placeholder;  // placeholder size (px at scale 1) until the overlay was seen
 };
 
-constexpr std::array<OverlayDef, 19> kOverlays = {{
+constexpr std::array<OverlayDef, 20> kOverlays = {{
     {"##harmony_mod_tier", "Difficulty tier / host settings", {1.0f, 0.0f}, {-8.0f, 8.0f}, {1.0f, 0.0f}, {230.0f, 64.0f}},
     {"##hrmod_boss_hp", "Boss HP bar", {0.5f, 1.0f}, {0.0f, -10.0f}, {0.5f, 1.0f}, {640.0f, 48.0f}},
+    {"##hrmod_rival", "Rival HP bar", {0.5f, 1.0f}, {0.0f, -10.0f}, {0.5f, 1.0f}, {640.0f, 48.0f}},
     {"##hrmod_loot_feed", "Loot feed", {1.0f, 0.0f}, {-12.0f, 62.0f}, {1.0f, 0.0f}, {300.0f, 120.0f}},
     {"##hrmod_lobby_loot", "Party loot (lobby)", {1.0f, 0.0f}, {-12.0f, 62.0f}, {1.0f, 0.0f}, {320.0f, 160.0f}},
     {"##hrmod_mvp_card", "MVP card", {0.5f, 0.30f}, {0.0f, 0.0f}, {0.5f, 0.0f}, {460.0f, 200.0f}},

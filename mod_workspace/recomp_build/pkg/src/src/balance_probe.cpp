@@ -18,7 +18,6 @@
 #include <rex/system/kernel_state.h>
 
 #include "damage_meter.h"
-#include "rival.h"
 #include "testbot.h"
 
 // AddCollider(r3 shape, r4 flags, r5 room, r6 owner handle, r7, r8 damage, r10 knockback, f1 re-hit s,
@@ -556,6 +555,5 @@ REX_HOOK_RAW(sub_823C4C40) {
     harmony::balance_probe::OnArenaCollider(ctx, base);
   }
   if (harmony::balance_probe::g_boxes.load(std::memory_order_relaxed) || harmony::balance_probe::g_body_lines.load(std::memory_order_relaxed) > 0) harmony::balance_probe::OnBodyBox(ctx, base);
-  harmony::rival::OnAttackBox(base, ctx.r3.u32, ctx.r4.u32, ctx.r6.u32, ctx.r8.s32);
   __imp__sub_823C4C40(ctx, base);
 }

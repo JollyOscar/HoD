@@ -1,46 +1,41 @@
-// Rival (in work, a probe): a second character in a solo stage that fights the player. Only the test driver can arm it
-// (action `rival`), so players never meet it. What the game does by itself and what is changed here: rival.cpp.
+// Rival, the curse Hunted: some time into a stage another character steps in and fights the player. Rules and numbers: rival_core.h.
+// What the game does by itself and what is changed here: rival.cpp. In a room every PC has its own copy of the rival; the host's
+// decides where it is, what it does and when it is beaten, and each PC works out the hits of and on its own player.
 #pragma once
 
+#include <cstddef>
 #include <cstdint>
 #include <string>
 
+struct ImGuiIO;
 struct PPCContext;
 
 namespace harmony::rival {
 
 bool Is(uint32_t player);  // whether this player object is the rival
+bool Wanted();             // whether one is in this stage, there already or not
+int Slot();                // its place in the game's player list, -1 = not on it
 
-// Round the game's step of a player: with "whole step" on, the game takes the rival for this PC's own player during it.
-class StepScope {
- public:
-  explicit StepScope(uint32_t player);
-  ~StepScope();
-  StepScope(const StepScope&) = delete;
-  StepScope& operator=(const StepScope&) = delete;
-
- private:
-  uint32_t player_ = 0, control_ = 0;
-};
-
-// Round TakeDamage: lets the player's hits land on the rival, and logs the hits of both.
+// Round TakeDamage. `refused`: the hit is not to count (on the rival, but not from this PC's player).
 class HitScope {
  public:
-  HitScope(PPCContext& ctx, uint8_t* base, uint32_t victim, uint32_t attack_handle, double damage);
+  HitScope(PPCContext& ctx, uint8_t* base, uint32_t victim, uint32_t attack_handle);
   ~HitScope();
   HitScope(const HitScope&) = delete;
   HitScope& operator=(const HitScope&) = delete;
+  bool refused() const { return refused_; }
 
  private:
-  enum class Kind : uint8_t { kNone, kOnRival, kOnPlayer };
   PPCContext& ctx_;
   uint8_t* base_;
-  Kind kind_ = Kind::kNone;
+  bool on_rival_ = false, refused_ = false;
   uint32_t victim_ = 0, control_ = 0, deaths_ = 0;
   uint8_t unhurt_ = 0;
-  float hp_ = 0.0f;
-  double damage_ = 0.0;
 };
+
+// The finished damage of a hit, after DEF (sub_8245F478): what the game is to take off for it.
+double DamageOnRival(PPCContext& ctx, uint8_t* base, double damage);
+double DamageOnPlayer(PPCContext& ctx, uint8_t* base, uint32_t player, uint32_t attack_handle, double damage);  // unchanged when the rival isn't behind it
 
 // Round ReadPlayerInput (sub_824495E8): true when the rival's pad was filled in and the caller must call EndInput after it.
 bool BeginInput(PPCContext& ctx, uint8_t* base, uint32_t player, float dt);
@@ -50,15 +45,19 @@ void EndInput(uint32_t player);
 void BeginAttack(uint32_t player);
 void EndAttack(uint32_t player);
 
-// Round AddCollider (balance_probe's hook): logs the attack boxes of the rival that hurt, in a fight.
-void OnAttackBox(uint8_t* base, uint32_t shape, uint32_t flags, uint32_t owner, int32_t damage);
+// Before the game steps its objects (sub_825BEF78).
+void OnWorldStep(PPCContext& ctx, uint8_t* base, float dt);
 
-// Test driver. character 0 = none. Counts for the next solo stage.
-void TestArm(int character);
-void TestFight(bool on);
-void TestWholeStep(bool on);
-void TestSetHp(float hp);  // at the rival's next step
-bool TestThere();
+// True once per stage when the rival was beaten: the boss chest gives one more item.
+bool TakeReward();
+
+void OnNetPacket(uint32_t from_vip, bool from_host, const uint8_t* data, size_t len);
+void Draw(ImGuiIO& io);
+
+// Test driver. The next stage gets this character (0 = the usual rules), `wait` seconds after it starts.
+void TestArm(int character, float wait);
+void TestSetHp(float hp);
+bool TestHere();
 bool TestPos(float* x, float* y);
 std::string TestDescribe();
 

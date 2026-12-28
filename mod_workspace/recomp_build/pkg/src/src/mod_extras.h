@@ -115,6 +115,7 @@ void WarpToBossHotkey();
 // Game thread, once a boss chest has given its own item: the local player's roll for this chapter's
 // Boss Rush exclusive (rush_loot_core.h). Global item id to give on top, 0 = nothing.
 uint32_t RollBossRushExclusive();
+bool BossRushRunning();  // or Endless, the host's included
 
 // For the Boss Rush and Endless rows of chapter select (menu_modes.cpp). Tiers 0 Normal .. 3 Legend.
 std::pair<int, int> RushRoute();  // first and last chapter set in F6

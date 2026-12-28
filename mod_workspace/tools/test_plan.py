@@ -87,7 +87,7 @@ RULES = [
     Rule("curses_page*.*", ("curses_page", "curses_page_coop"), look="the page and the X button on chapter select next to the Shop page (run_database_view.py ... curses:5:0 draws it without the game)"),
     Rule("practice.cpp practice.h", ("practice",), look="its row, the X page and the damage readout at the top left"),
     Rule("daily.cpp daily.h", ("daily", "daily_coop"), look="the row under Endless, and the preparation screen with it"),
-    Rule("rival.cpp rival.h", ("rival",)),
+    Rule("rival.cpp rival.h", ("rival", "rival_coop")),
     Rule("randomizer.cpp randomizer.h", ("rando",)),
     Rule("rush_loot_core.h", note="its offline test rolls the table"),
     Rule("sorin_moves.cpp sorin_moves.h", ("sorin_charge", "sorin_follow", "sorin_body", "sorin_moves"),

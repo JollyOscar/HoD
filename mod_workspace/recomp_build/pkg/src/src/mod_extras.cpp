@@ -108,6 +108,7 @@
 #include "sprite_preview_core.h"
 #include "card_sound.h"
 #include "practice.h"
+#include "rival.h"
 #include "yamato_id.h"
 #include "widescreen.h"
 #include "wishlist_core.h"
@@ -1993,6 +1994,12 @@ void OnNetPacket(uint32_t from_vip, uint16_t /*from_port*/, const uint8_t* data,
   // another party's. (Palettes may come early: they only wait for their player to show up.)
   if (type != kPktPaletteSync && harmony::netplay::sessions::CurrentSessionId() == 0u) return;
 
+  if (type == harmony::extras_packet::kPktRival) {
+    const bool from_host = len > 7 && data[7] != 0u && FromOurHost(from_vip);
+    harmony::rival::OnNetPacket(from_vip, from_host, data, len);
+    return;
+  }
+
   if (type == harmony::menu_modes::kPktMenuMode) {
     if (FromOurHost(from_vip)) harmony::menu_modes::OnNetPacket(data, len);
     return;
@@ -2583,6 +2590,7 @@ class ExtrasHudDialog final : public rex::ui::ImGuiDialog {
     harmony::damage_meter::Draw(io);
     harmony::endless::Draw(io);
     harmony::practice::Draw(io);
+    harmony::rival::Draw(io);
     harmony::sorin_moves::Draw(io);
     harmony::card_aura::Draw(io);  // before the crush: its darkness and its glass lie over the auras
     harmony::sorin_crush::Draw(io);
@@ -6920,6 +6928,11 @@ harmony::achievements::Rush RushNow() {
   std::lock_guard lock(E().mutex);
   const auto& r = E().rush;
   return {r.active && !r.finished, r.endless, r.start_ch, r.end_ch, r.wave};
+}
+
+bool BossRushRunning() {
+  std::lock_guard lock(E().mutex);
+  return E().rush.active && !E().rush.finished;
 }
 
 bool HasSorin() { return ListedCharCount() == kCharCount; }

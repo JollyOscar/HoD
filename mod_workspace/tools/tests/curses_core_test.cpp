@@ -22,7 +22,7 @@ int main() {
   Check(RefusesHeal(kNoHeal, 0.1, 1.0f, false), "No Healing: not even a little");
   Check(!RefusesHeal(kNoHeal, -50.0, 100.0f, false), "No Healing: losing HP goes on");
   Check(!RefusesHeal(kNoHeal, 300.0, 0.0f, false) && !RefusesHeal(kNoHeal, 300.0, 20.0f, true), "No Healing: the dead and skeletons can be revived");
-  Check(LuckBonus(kSwift, false) == 5 && LuckBonus(kAll, false) == 15, "each curse adds a step of LCK");
+  Check(LuckBonus(kSwift, false) == 5 && LuckBonus(kAll, false) == 20 && Bit(Curse::kHunted) == 8, "each curse adds a step of LCK");
   Check(LuckBonus(0xFF, false) <= kMostLuck, "never more than the most");
   Check(LuckBonus(kAll, true) == 0, "God Mode earns nothing");
   Check(Known(0xFF) == kAll && Known(kCruel) == kCruel, "curses of a newer build are dropped");

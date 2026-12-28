@@ -4108,6 +4108,18 @@ REX_HOOK_RAW(sub_823A8F78) {
       RerunChestRoll(ctx, base, mem, chest, dt);
       t_chest_gives = 0u;
     }
+    // The curse Hunted: beating the rival gives one more item, for everybody in the stage.
+    if (harmony::rival::TakeReward()) {
+      std::vector<std::pair<uint32_t, uint32_t>> weights;
+      {
+        std::lock_guard lock(BlueDupe().mutex);
+        const auto it = BlueDupe().boss_sync.find(chest);
+        if (it != BlueDupe().boss_sync.end()) weights = it->second.saved_orig_weights;
+      }
+      RestoreChestWeights(mem, weights);  // else LCK counts twice
+      REXLOG_INFO("[mod] Rival: one more item from the boss chest");
+      RerunChestRoll(ctx, base, mem, chest, dt);
+    }
   }
 
   if (signal_boss_down) {
@@ -4338,6 +4350,17 @@ REX_HOOK_RAW(sub_823D34E0) {
 // When God Mode is enabled, blocks all incoming damage (>= 0.0) with zero knockback/hitstun
 // while still allowing negative-damage healing and Charlotte/Shanoa spell/glyph absorption.
 REX_HOOK_RAW(sub_8244BF10) {
+  {
+    const harmony::rival::HitScope rival_hit(ctx, base, ctx.r3.u32, ctx.r9.u32);
+    if (rival_hit.refused()) {
+      ctx.r3.u64 = 0u;
+      return;
+    }
+    if (harmony::rival::Is(ctx.r3.u32)) {  // nothing below is about it
+      __imp__sub_8244BF10(ctx, base);
+      return;
+    }
+  }
   if (harmony::mod_tiers::EffectiveGodMode() && ctx.f1.f64 >= 0.0) {
     ctx.r3.u64 = 0u;
     return;
@@ -4359,7 +4382,6 @@ REX_HOOK_RAW(sub_8244BF10) {
   // Only HP really lost stops his draw and costs a focus pip.
   const uint32_t hit_player = ctx.r3.u32;
   const double hit_damage = ctx.f1.f64;
-  const harmony::rival::HitScope rival_hit(ctx, base, hit_player, ctx.r9.u32, hit_damage);
   if (!harmony::sorin_moves::IsLocalSorin(hit_player)) {
     __imp__sub_8244BF10(ctx, base);
     return;
@@ -4377,10 +4399,14 @@ REX_HOOK_RAW(sub_8244BF10) {
 // while allowing positive heals cleanly.
 // Run stats: for the local player in a stage, reads HP before and after to count the HP really lost.
 REX_HOOK_RAW(sub_8244E268) {
+  const uint32_t game_player = ctx.r3.u32;
+  if (harmony::rival::Is(game_player)) {
+    __imp__sub_8244E268(ctx, base);
+    return;
+  }
   if ((harmony::mod_tiers::EffectiveGodMode() || harmony::sorin_crush::Shielded()) && ctx.f1.f64 < 0.0) {
     return;
   }
-  const uint32_t game_player = ctx.r3.u32;
   if (harmony::curses::Refuses(ctx, base, game_player, ctx.f1.f64)) return;
   if (ctx.f1.f64 >= 0.0 || !harmony::run_stats::WantsHpChange(game_player)) {
     __imp__sub_8244E268(ctx, base);
@@ -4501,10 +4527,7 @@ REX_HOOK_RAW(sub_82446AD8) {
     s_last_god_player.store(0u, std::memory_order_release);
   }
 
-  {
-    const harmony::rival::StepScope rival_step(game_player);
-    __imp__sub_82446AD8(ctx, base);
-  }
+  __imp__sub_82446AD8(ctx, base);
 
   if (inf_mp) {
     refill_local_mp();

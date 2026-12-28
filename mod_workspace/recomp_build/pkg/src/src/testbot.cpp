@@ -811,28 +811,27 @@ bool RunStep(size_t index, const Step& step) {
     return SleepMs(1500);
   }
   if (act == "rival") {
-    // op: arm (char; before the stage loads) | warp (dx) | fight / whole (on) | hp (to) | state |
-    // skip (steps: when no rival is there)
+    // op: arm (char, 0 = the usual rules, -1 = the usual one but after `wait`; wait: seconds; before the stage loads) | warp (dx: stand beside it, looking at it) | hp (to) | state |
+    // wait_here (timeout_ms) | skip (steps: when none is there)
     const std::string op = Arg<std::string>(a, "op", "state"), label = Arg<std::string>(a, "label", "");
-    const bool on = Arg<bool>(a, "on", true);
     if (op == "arm") {
-      harmony::rival::TestArm(static_cast<int>(ArgNum(a, "char", 2)));
+      harmony::rival::TestArm(static_cast<int>(ArgNum(a, "char", 2)), static_cast<float>(ArgNum(a, "wait", 5.0)));
     } else if (op == "skip") {
-      const bool skip = !harmony::rival::TestThere();
+      const bool skip = !harmony::rival::TestHere();
       if (skip) g_skip_steps = static_cast<size_t>(ArgNum(a, "steps", 0));
       TEST_LOG("rival skip {}: {}", label, skip);
       return true;
-    } else if (op == "fight") {
-      harmony::rival::TestFight(on);
-    } else if (op == "whole") {
-      harmony::rival::TestWholeStep(on);
+    } else if (op == "wait_here") {
+      for (int left = static_cast<int>(ArgNum(a, "timeout_ms", 30000)); left > 0 && !harmony::rival::TestHere(); left -= 200) {
+        if (!SleepMs(200)) return false;
+      }
     } else if (op == "hp") {
       harmony::rival::TestSetHp(static_cast<float>(ArgNum(a, "to", 1)));
     } else if (op == "warp") {
       float x = 0.0f, y = 0.0f;
       if (harmony::rival::TestPos(&x, &y)) {
         harmony::extras::TestRequestWarp(x + static_cast<float>(ArgNum(a, "dx", -30.0)), y, "rival");
-        if (!SleepMs(600)) return false;
+        if (!SleepMs(300)) return false;
         g_lx = ArgNum(a, "dx", -30.0) < 0.0 ? 32767 : -32767;  // turn to it
         if (!SleepMs(80)) return false;
         g_lx = 0;

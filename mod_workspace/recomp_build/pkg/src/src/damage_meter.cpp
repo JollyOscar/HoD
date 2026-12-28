@@ -851,10 +851,13 @@ REX_HOOK_RAW(sub_8245F478) {
   const bool player_hit = ctx.lr == 0x8244C420u;
   __imp__sub_8245F478(ctx, base);
   if (player_hit) {
-    if (!harmony::rival::Is(ctx.r31.u32)) {
-      ctx.f1.f64 = harmony::curses::OnDamage(base, harmony::card_rewards::Taken(base, ctx.f1.f64, ctx.r31.u32, attack));
+    const uint32_t player = ctx.r31.u32;
+    if (harmony::rival::Is(player)) {
+      ctx.f1.f64 = harmony::rival::DamageOnRival(ctx, base, ctx.f1.f64);
+    } else {
+      const double damage = harmony::rival::DamageOnPlayer(ctx, base, player, attack, ctx.f1.f64);
+      ctx.f1.f64 = harmony::curses::OnDamage(base, harmony::card_rewards::Taken(base, damage, player, attack));
     }
-  }
-  else if (dm::t_hit_enemy != 0) ctx.f1.f64 = harmony::card_rewards::Dealt(base, ctx.f1.f64, dm::t_hit_enemy, attack);
+  } else if (dm::t_hit_enemy != 0) ctx.f1.f64 = harmony::card_rewards::Dealt(base, ctx.f1.f64, dm::t_hit_enemy, attack);
   if (dm::t_hit_enemy != 0 && dm::t_local_attack != 0) dm::t_attack_dmg = static_cast<float>(ctx.f1.f64);
 }

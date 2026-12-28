@@ -43,6 +43,17 @@ float ReservedBottom();
 // ImGui thread: draws the bar (bottom centre) when a boss is engaged.
 void Draw(ImGuiIO& io);
 
+// The chapter's boss is close to the player or has been hit, and the full HP of its first form (0 = not seen yet).
+bool Fighting();
+float FullHp();
+
+// ImGui thread: a bar like the boss's (its place and size: ui_layout, by `id`). Notices keep clear of it. `ghost`: the pale part behind the HP.
+struct Bar {
+  std::string name;
+  float hp = 0.0f, max_hp = 1.0f, ghost = 0.0f;
+};
+void DrawBar(ImGuiIO& io, const char* id, const Bar& bar);
+
 // Test bed: the tracked boss has taken damage (or a later form is up).
 bool TestBossHurt();
 // Test bed: on the next update, sets the tracked boss's current HP (only while the driver is on).

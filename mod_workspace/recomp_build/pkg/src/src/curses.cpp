@@ -8,7 +8,9 @@
 
 #include "guest_mem.h"
 #include "menu_tiers.h"
+#include "mod_extras.h"
 #include "mod_tiers.h"
+#include "practice.h"
 #include "run_stats.h"
 #include "stage_flow.h"
 #include "testbot.h"
@@ -18,10 +20,14 @@ namespace {
 constexpr uint32_t kPlayerIsLocal = 2352u;
 }
 
-Set Active(uint8_t* base) {
-  const Set set = mod_tiers::EffectiveCurses();
-  return set != 0u && stage_flow::IsInStage() && !menu_tiers::SpecialStage(base) ? set : Set{0};
+Set ActiveWhileLoading(uint8_t* base) {
+  Set set = mod_tiers::EffectiveCurses();
+  // Boss Rush and Endless go straight to their bosses: no time for a rival, so nothing for it either.
+  if (Has(set, Curse::kHunted) && (extras::BossRushRunning() || practice::Active() || practice::Picked())) set = static_cast<Set>(set & ~Bit(Curse::kHunted));
+  return set != 0u && !menu_tiers::SpecialStage(base) ? set : Set{0};
 }
+
+Set Active(uint8_t* base) { return stage_flow::IsInStage() ? ActiveWhileLoading(base) : Set{0}; }
 
 bool Refuses(PPCContext& ctx, uint8_t* base, uint32_t game_player, double hp_change) {
   if (hp_change <= 0.0 || !game_player || guest::U32(game_player + kPlayerIsLocal) != 1u) return false;

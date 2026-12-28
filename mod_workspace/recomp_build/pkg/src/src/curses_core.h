@@ -13,7 +13,7 @@
 namespace harmony::curses {
 
 // Bit numbers of the set the host sends (TIER payload byte [29]): never change or reuse one, add new ones at the end.
-enum class Curse : uint8_t { kSwiftFoes, kCruelFoes, kNoHealing, kCount };
+enum class Curse : uint8_t { kSwiftFoes, kCruelFoes, kNoHealing, kHunted, kCount };
 using Set = uint8_t;
 
 struct Info {
@@ -25,6 +25,7 @@ inline constexpr std::array<Info, static_cast<size_t>(Curse::kCount)> kInfos = {
     {"Swift Foes", "Every enemy and boss moves and attacks faster.", 1},
     {"Cruel Foes", "Every hit you take hurts more.", 1},
     {"No Healing", "Nothing restores HP.", 1},
+    {"Hunted", "Another hero comes after you. Beat them for one more item from the boss.", 1},
 }};
 
 inline constexpr float kSwiftSpeed = 1.2f;
