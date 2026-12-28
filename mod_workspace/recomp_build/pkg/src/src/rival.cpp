@@ -3,13 +3,17 @@
 // What the game does (read from its code, docs in the plan):
 //   sub_8245C990  makes a player: r3 place in the roster, r4 slot; returns its handle. It loads the character's module and pictures.
 //   sub_82479998  (the stage scene) calls it in solo for slot 0 and then sets the player up itself (address 0x8247A244 on): what
-//                 SetUp does here. In co-op it calls sub_8247B9D0 per lobby player, which does both and enters it into the party.
-// So there are several ways to make a second one; the probe tries them one after the other (Way), a stage each.
+//                 SetUp does here, right after it. (In co-op sub_8247B9D0 does that per lobby player. A rival made that way, or set up
+//                 as another PC's player, never moves: its module then waits for that PC.)
+//   sub_82459E30  gives a player the gear of their character in this PC's save when they first step, but only the PC's own player.
+//   sub_8247C4E0  (the scene ends) takes the players off the list, but the list closes up after each one, so in solo a second
+//                 player stays on it when its object is gone, and the next stage end crashes. The rival leaves first here.
 //   +2352         the control. 2: TakeDamage does nothing (the owner's PC does it) and the pad isn't read. 1: it also gets what
 //                 belongs to this PC's player. The rival is a 2, and a 1 only inside the few calls that need it.
-//   +2364 / +2365 scripted input. A player with the first set and the second clear can be hit by players in every mode
-//                 (sub_8244BF10), and its hurt box is of the kind their attacks touch (sub_8244B018). Always so for the rival;
-//                 for the player only inside those two calls.
+//   +2364 / +2365 scripted input. A player with the first set and the second clear counts as an enemy: players can hit it in every
+//                 mode (sub_8244BF10, sub_8244B018), and its weapon hits like an enemy's (sub_8246C408: attack group 0x40000000),
+//                 so it hurts the player and no enemy. Always so for the rival.
+//   +2644 / +2648 the power of the weapon in each hand, for a control of 2 (sub_824519C8). The owner's PC sends it; here we fill it in.
 
 #include "generated/default/harmonyrecomp_init.h"
 
@@ -29,7 +33,8 @@
 #include "testbot.h"
 
 extern "C" REX_FUNC(__imp__sub_8245C990);  // makes a player object
-extern "C" REX_FUNC(__imp__sub_8244B018);  // puts a player's hurt boxes into the room
+extern "C" REX_FUNC(__imp__sub_82459E30);  // a player's gear when they first step
+extern "C" REX_FUNC(__imp__sub_8247C4E0);  // the stage scene lets go of its players
 extern "C" REX_FUNC(__imp__sub_8244E268);  // ModifyHP
 
 namespace harmony::rival {
@@ -48,17 +53,25 @@ constexpr uint32_t kSetUpMethod = 24u, kSinceStart = 0x82931880u, kSecondsStart 
 constexpr uint32_t kOwn = 1u, kRemote = 2u;
 constexpr uint32_t kSave = 0x82933588u, kSaveIsSolo = 4038u, kSaveUnhurt = 19404u;  // bytes; the second = nothing has hurt the player yet
 constexpr uint32_t kStagePtr = 0x8291D9C8u, kStageDeaths = 84u;
+constexpr uint32_t kHandle = 4u, kGear = 2504u, kGearOwner = 104u, kHandPower = 2644u;
+constexpr int kMaxLines = 60;  // per stage and kind
 constexpr uint32_t kRosterPtr = 0x8291D968u;  // the list of characters and players
 
 std::atomic<int> g_character{0};
-std::atomic<int> g_way{0};
-std::atomic<bool> g_whole_step{false}, g_fight{false}, g_waiting{false};
-std::atomic<bool> g_was_hit{false}, g_has_hit{false};  // what the probe has to show
+std::atomic<bool> g_whole_step{false}, g_fight{false}, g_making{false};
+std::atomic<int> g_lines_state{0}, g_lines_box{0}, g_lines_miss{0};
 std::atomic<float> g_set_hp{-1.0f};
 std::atomic<uint32_t> g_player{0u}, g_slot{0u};
 std::atomic<int> g_steps{0};
 Brain g_brain;  // the rival's own step only
+uint32_t g_last_state = 0;  // the same
 thread_local uint32_t t_control = kRemote;  // from BeginInput to EndInput
+
+uint32_t ObjectOf(uint32_t handle) {  // any object of the game, not only one on the list of players
+  const uint32_t objects = U32(guest::kObjectsPtr), table = objects ? U32(objects + 172u) : 0u;
+  const uint32_t entry = table + ((handle << 4) & 0xFFFF0u);
+  return handle && table && U32(entry) == handle ? U32(entry + 4u) : 0u;
+}
 
 uint32_t OwnPlayer() {
   for (uint32_t slot = 0; slot < guest::kPlayerSlots; ++slot) {
@@ -101,14 +114,14 @@ class KeepRegisters {
 };
 
 // What the scene does with the solo player it has just made.
-void SetUp(PPCContext& ctx, uint8_t* base, uint32_t player, uint32_t control) {
+void SetUp(PPCContext& ctx, uint8_t* base, uint32_t player) {
   const uint32_t module = U32(player + kModule);
-  SetU32(player + kControl, control);
-  REXLOG_INFO("[test] rival: setting up {:#x}, module {:#x}, control {}", player, module, control);
+  SetU32(player + kControl, kOwn);  // else its module takes no input
+  REXLOG_INFO("[test] rival: setting up {:#x}, module {:#x}", player, module);
   if (module) {
     const KeepRegisters keep(ctx);
     ctx.r3.u64 = module;
-    ctx.r4.u64 = control;
+    ctx.r4.u64 = kOwn;
     REX_CALL_INDIRECT_FUNC(U32(U32(module) + kSetUpMethod));
   }
   SetU32(player + kNetId, 1u);
@@ -121,11 +134,27 @@ void SetUp(PPCContext& ctx, uint8_t* base, uint32_t player, uint32_t control) {
   SetByte(player + kOutfit + 1u, 0u);
 }
 
-// `ctx` = the registers at a place where the scene itself makes players (kept); `scene` = the scene.
-void Make(PPCContext& ctx, uint8_t* base, uint32_t scene) {
+// The weapon in a hand (0, 1) as the game works it out for its own player.
+float HandPower(PPCContext& ctx, uint8_t* base, uint32_t player, uint32_t hand) {
+  const uint32_t gear = U32(player + kGear), item = gear ? U32(gear + 4u * hand) : 0u;
+  if (!item) return 0.0f;
+  const KeepRegisters keep(ctx);
+  ctx.r3.u64 = item;
+  sub_823C8BE8(ctx, base);  // -> its id among the weapons
+  const uint32_t id = ctx.r3.u32;
+  const uint32_t control = U32(player + kControl);
+  SetU32(player + kControl, kOwn);
+  ctx.r3.u64 = player;
+  ctx.r4.u64 = id;
+  sub_824519C8(ctx, base);
+  SetU32(player + kControl, control);
+  return std::isfinite(ctx.f1.f64) ? static_cast<float>(ctx.f1.f64) : 0.0f;
+}
+
+// `ctx` = the registers at a place where the scene itself makes players (kept).
+void Make(PPCContext& ctx, uint8_t* base) {
   constexpr uint32_t kSlot = 1u;
   const int character = g_character.load();
-  const auto way = static_cast<Way>(g_way.load());
   if (PlayerInSlot(kSlot)) {
     REXLOG_INFO("[test] rival: slot {} is taken", kSlot);
     return;
@@ -134,38 +163,24 @@ void Make(PPCContext& ctx, uint8_t* base, uint32_t scene) {
   ctx.r3.u64 = static_cast<uint32_t>(character);
   sub_8245C6E8(ctx, base);  // character -> place in the roster
   const uint32_t place = ctx.r3.u32;
-  REXLOG_INFO("[test] rival: way {}, character {} (roster {}), slot {}, scene {:#x}", static_cast<int>(way), character,
-              static_cast<int32_t>(place), kSlot, scene);
+  REXLOG_INFO("[test] rival: character {} (roster {}), slot {}", character, static_cast<int32_t>(place), kSlot);
   if (place == 0xFFFFFFFFu) return;
   const uint32_t roster = U32(kRosterPtr), r28 = ctx.r28.u32;
-  if (way == Way::kLobbyCall) {
-    ctx.r3.u64 = scene;
-    ctx.r4.u64 = 1u;  // network id
-    ctx.r5.u64 = kRemote;
-    ctx.r6.u64 = place;
-    ctx.r7.u64 = kSlot;
-    ctx.r8.u64 = 0u;
-    ctx.r9.u64 = 0u;
-    ctx.r10.u64 = static_cast<uint32_t>(character);
-    sub_8247B9D0(ctx, base);
-    REXLOG_INFO("[test] rival: the party's call came back");
-  } else {
-    ctx.r3.u64 = place;
-    ctx.r4.u64 = kSlot;
-    __imp__sub_8245C990(ctx, base);
-    REXLOG_INFO("[test] rival: the game made handle {:#x}", ctx.r3.u32);
-  }
+  ctx.r3.u64 = place;
+  ctx.r4.u64 = kSlot;
+  __imp__sub_8245C990(ctx, base);
+  REXLOG_INFO("[test] rival: the game made handle {:#x}", ctx.r3.u32);
   REXLOG_INFO("[test] rival: roster {:#x} -> {:#x}, r28 {:#x} -> {:#x} (both must be unchanged)", roster, U32(kRosterPtr), r28, ctx.r28.u32);
   const uint32_t player = PlayerInSlot(kSlot);
   if (!player) {
     REXLOG_INFO("[test] rival: nobody in slot {}", kSlot);
     return;
   }
-  if (way != Way::kLobbyCall) SetUp(ctx, base, player, way == Way::kInsideRemote ? kRemote : kOwn);
-  SetU32(player + kControl, kRemote);
-  SetHittable(player, true);
   g_slot.store(kSlot);
   g_player.store(player);
+  SetUp(ctx, base, player);
+  SetU32(player + kControl, kRemote);
+  SetHittable(player, true);
   REXLOG_INFO("[test] rival: made {}", TestDescribe());
 }
 
@@ -195,9 +210,6 @@ HitScope::HitScope(PPCContext& ctx, uint8_t* base, uint32_t victim, uint32_t att
     SetHittable(victim, true);
   } else if (Is(damage_meter::AttackOwner(base, attack_handle))) {
     kind_ = Kind::kOnPlayer;
-    scripted_ = Byte(victim + kScripted);
-    scripted_off_ = Byte(victim + kScriptedOff);
-    SetHittable(victim, true);
   } else {
     return;
   }
@@ -214,13 +226,8 @@ HitScope::~HitScope() {
       REXLOG_INFO("[test] rival: its death was counted as a player's ({} -> {}), taken back", deaths_, U32(stage + kStageDeaths));
       SetU32(stage + kStageDeaths, deaths_);
     }
-  } else {
-    SetByte(victim_ + kScripted, scripted_);
-    SetByte(victim_ + kScriptedOff, scripted_off_);
   }
-  if (hp < hp_) (kind_ == Kind::kOnRival ? g_was_hit : g_has_hit).store(true);
-  static std::atomic<int> turned_away{0};
-  if (hp < hp_ || turned_away.fetch_add(1) < 10) {
+  if (hp < hp_ || g_lines_miss.fetch_add(1) < 10) {
     REXLOG_INFO("[test] rival hit: {} power {:.0f} hp {:.0f} -> {:.0f} result {}", kind_ == Kind::kOnRival ? "on rival" : "on player",
                 damage_, hp_, hp, static_cast<int32_t>(ctx_.r3.u32));
   }
@@ -250,6 +257,15 @@ bool BeginInput(PPCContext& ctx, uint8_t* base, uint32_t player, float dt) {
   SetHittable(player, true);
   SetU32(player + kHeld, pad.held);
   SetU32(player + kPressed, pad.pressed);
+  for (uint32_t hand = 0; hand < 2u; ++hand) {
+    if (uint8_t* p = At(player + kHandPower + 4u * hand)) rex::memory::store_and_swap<float>(p, HandPower(ctx, base, player, hand));
+  }
+  const uint32_t module = U32(player + kModule), state = module ? U32(module + kState) : 0u;
+  if ((state != g_last_state || pad.pressed) && g_fight.load() && g_lines_state.fetch_add(1) < kMaxLines) {
+    REXLOG_INFO("[test] rival does: state {} -> {}{}, player {:.0f} away", g_last_state, state, pad.pressed ? ", presses attack" : "",
+                own ? F32(own + kFeet) - F32(player + kFeet) : 0.0f);
+  }
+  g_last_state = state;
   t_control = U32(player + kControl);
   SetU32(player + kControl, kOwn);
   return true;
@@ -259,15 +275,17 @@ void EndInput(uint32_t player) {
   SetU32(player + kControl, t_control);
 }
 
-void AfterSceneStep(PPCContext& ctx, uint8_t* base, uint32_t scene) {
-  if (g_waiting.exchange(false)) Make(ctx, base, scene);
+void OnAttackBox(uint8_t* base, uint32_t shape, uint32_t flags, uint32_t owner, int32_t damage) {
+  const uint32_t player = g_player.load(std::memory_order_relaxed);
+  if (!player || !Is(player) || g_lines_box.load() >= kMaxLines) return;
+  if (ObjectOf(owner) != player && damage_meter::AttackOwner(base, owner) != player) return;
+  if (g_lines_box.fetch_add(1) >= kMaxLines) return;
+  REXLOG_INFO("[test] rival attack box: flags {:#x} damage {} at {:.0f} {:.0f} {:.0f} {:.0f}", flags, damage, F32(shape + 8u), F32(shape + 12u),
+              F32(shape + 16u), F32(shape + 20u));
 }
 
-void TestArm(int character, Way way) {
-  g_way.store(static_cast<int>(way));
+void TestArm(int character) {
   g_whole_step.store(false);
-  g_was_hit.store(false);
-  g_has_hit.store(false);
   g_fight.store(false);
   g_character.store(character);
 }
@@ -275,7 +293,6 @@ void TestFight(bool on) { g_fight.store(on); }
 void TestWholeStep(bool on) { g_whole_step.store(on); }
 void TestSetHp(float hp) { g_set_hp.store(hp); }
 bool TestThere() { return Is(g_player.load()); }
-bool TestProven() { return g_was_hit.load() && g_has_hit.load(); }
 
 bool TestPos(float* x, float* y) {
   const uint32_t player = g_player.load();
@@ -289,10 +306,12 @@ std::string TestDescribe() {
   const uint32_t player = g_player.load();
   if (!Is(player)) return "none";
   const uint32_t module = U32(player + kModule), own = OwnPlayer();
-  return fmt::format("char={} control={} steps={} state={} pos=({:.0f},{:.0f}) own=({:.0f},{:.0f}) skeleton={} deaths={}", U32(player + kCharacter),
+  const uint32_t gear = U32(player + kGear);
+  return fmt::format("char={} control={} steps={} state={} pos=({:.0f},{:.0f}) own=({:.0f},{:.0f}) skeleton={} deaths={} weapons={}/{} power={:.0f}/{:.0f}", U32(player + kCharacter),
                      U32(player + kControl), g_steps.load(), module ? U32(module + kState) : 0u, F32(player + kFeet), F32(player + kFeet + 4u),
                      own ? F32(own + kFeet) : 0.0f, own ? F32(own + kFeet + 4u) : 0.0f, guest::LooksLikeSkeleton(player),
-                     U32(kStagePtr) ? U32(U32(kStagePtr) + kStageDeaths) : 0u);
+                     U32(kStagePtr) ? U32(U32(kStagePtr) + kStageDeaths) : 0u, gear ? U32(gear) : 0u, gear ? U32(gear + 4u) : 0u,
+                     F32(player + kHandPower), F32(player + kHandPower + 4u));
 }
 
 }  // namespace harmony::rival
@@ -300,37 +319,48 @@ std::string TestDescribe() {
 // Slot 0 = this PC's player, made while a solo stage loads.
 REX_HOOK_RAW(sub_8245C990) {
   using namespace harmony::rival;
-  const uint32_t slot = ctx.r4.u32, scene = ctx.r21.u32;  // the scene keeps itself in r21
+  const uint32_t slot = ctx.r4.u32;
   __imp__sub_8245C990(ctx, base);
   if (slot != 0u) return;
   g_player.store(0u);
-  g_waiting.store(false);
   g_steps.store(0);
   g_brain = {};
+  g_last_state = 0;
+  for (auto* lines : {&g_lines_state, &g_lines_box, &g_lines_miss}) lines->store(0);
   if (g_character.load() <= 0 || !harmony::testbot::Active()) return;
   if (Byte(kSave + kSaveIsSolo) == 0u) {
     REXLOG_INFO("[test] rival: not a solo stage");
     return;
   }
-  const auto way = static_cast<Way>(g_way.load());
-  if (way == Way::kInside || way == Way::kInsideRemote) {
-    Make(ctx, base, scene);
-  } else {
-    g_waiting.store(true);
-  }
+  g_making.store(true);
+  Make(ctx, base);
+  g_making.store(false);
 }
 
-// The player's hurt boxes: with a rival in the stage they are of the kind a player's attack touches.
-REX_HOOK_RAW(sub_8244B018) {
+// The rival wears what this PC's save has for that character.
+REX_HOOK_RAW(sub_82459E30) {
   using namespace harmony::rival;
-  const uint32_t player = ctx.r3.u32;
-  if (!g_player.load(std::memory_order_relaxed) || !Is(g_player.load()) || !player || Is(player)) {
-    __imp__sub_8244B018(ctx, base);
+  const uint32_t gear = ctx.r3.u32;
+  const uint32_t owner = g_making.load() || g_player.load() ? ObjectOf(U32(gear + kGearOwner)) : 0u;
+  if (!owner || !(g_making.load() ? owner != OwnPlayer() : Is(owner))) {
+    __imp__sub_82459E30(ctx, base);
     return;
   }
-  const uint8_t scripted = Byte(player + kScripted), off = Byte(player + kScriptedOff);
-  SetHittable(player, true);
-  __imp__sub_8244B018(ctx, base);
-  SetByte(player + kScripted, scripted);
-  SetByte(player + kScriptedOff, off);
+  const uint32_t control = U32(owner + kControl);
+  SetU32(owner + kControl, kOwn);
+  __imp__sub_82459E30(ctx, base);
+  SetU32(owner + kControl, control);
+  REXLOG_INFO("[test] rival: gear from the save, weapons {}/{}", U32(gear), U32(gear + 4u));
+}
+
+// The scene ends: the rival goes first, while its object is still there.
+REX_HOOK_RAW(sub_8247C4E0) {
+  using namespace harmony::rival;
+  if (const uint32_t player = g_player.exchange(0u); player && player == PlayerInSlot(g_slot.load())) {
+    const KeepRegisters keep(ctx);
+    ctx.r3.u64 = U32(player + kHandle);
+    sub_8245CBF0(ctx, base);  // off the list, and its object goes
+    REXLOG_INFO("[test] rival: left with the stage, slot {} {}", g_slot.load(), PlayerInSlot(g_slot.load()) ? "still taken" : "is free");
+  }
+  __imp__sub_8247C4E0(ctx, base);
 }

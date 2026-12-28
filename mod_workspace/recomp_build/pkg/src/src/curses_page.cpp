@@ -108,6 +108,11 @@ bool OnSelectStep(PPCContext& ctx, uint8_t* base, uint32_t page) {
   return was_open || g_page.open;
 }
 
+bool IsShown() {
+  std::lock_guard lock(g_mutex);
+  return g_shared.open && Clock::now() - g_shared.at <= kFresh;
+}
+
 void Draw(ImGuiIO& io) {
   Shared now;
   {

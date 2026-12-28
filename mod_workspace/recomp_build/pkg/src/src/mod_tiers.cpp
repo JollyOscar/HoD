@@ -62,6 +62,7 @@
 #include "cards.h"
 #include "pity.h"
 #include "curses.h"
+#include "curses_page.h"
 #include "party_scale.h"
 #include "party_scale_core.h"
 #include "pity_core.h"
@@ -2369,6 +2370,7 @@ void TogglePatchNotes() {
 TierHudDialog::TierHudDialog(rex::ui::ImGuiDrawer* drawer) : ImGuiDialog(drawer) {}
 
 void TierHudDialog::OnDraw(ImGuiIO& io) {
+  if (harmony::curses_page::IsShown()) return;
   const ModSettings eff = EffectiveSettings();
   const HardTier tier = eff.tier;
   const auto host_override = HostOverrideSettings();

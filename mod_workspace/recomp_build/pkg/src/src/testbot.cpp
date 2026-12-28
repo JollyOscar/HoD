@@ -791,14 +791,14 @@ bool RunStep(size_t index, const Step& step) {
     return SleepMs(1500);
   }
   if (act == "rival") {
-    // op: arm (char, way; before the stage loads) | warp (dx) | fight / whole (on) | hp (to) | state |
-    // skip (steps, when = "none": no rival is there, "proven": a way has worked)
+    // op: arm (char; before the stage loads) | warp (dx) | fight / whole (on) | hp (to) | state |
+    // skip (steps: when no rival is there)
     const std::string op = Arg<std::string>(a, "op", "state"), label = Arg<std::string>(a, "label", "");
     const bool on = Arg<bool>(a, "on", true);
     if (op == "arm") {
-      harmony::rival::TestArm(static_cast<int>(ArgNum(a, "char", 2)), static_cast<harmony::rival::Way>(static_cast<int>(ArgNum(a, "way", 1))));
+      harmony::rival::TestArm(static_cast<int>(ArgNum(a, "char", 2)));
     } else if (op == "skip") {
-      const bool skip = Arg<std::string>(a, "when", "none") == "none" ? !harmony::rival::TestThere() : harmony::rival::TestProven();
+      const bool skip = !harmony::rival::TestThere();
       if (skip) g_skip_steps = static_cast<size_t>(ArgNum(a, "steps", 0));
       TEST_LOG("rival skip {}: {}", label, skip);
       return true;
