@@ -102,8 +102,9 @@ def totals(drops) -> dict:
 
 
 M = model()
-custom_min_tier = {(3, w["id"]): w.get("min_tier", 0) for w in ALL_WEAPONS}
-custom_min_tier.update({(4, g["id"]): g.get("min_tier", 0) for g in ALL_GUARDS})
+custom_tiers = {(3, w["id"]): (w.get("min_tier", 0), w.get("max_tier", 2)) for w in ALL_WEAPONS}  # tiers it may drop on
+custom_tiers.update({(4, g["id"]): (g.get("min_tier", 0), g.get("max_tier", 2)) for g in ALL_GUARDS})
+custom_found = {k: set() for k in custom_tiers}
 hard_stems = [s for s, (_, hard) in D.STAGE_CHAPTER.items() if hard]
 problems = {k: [] for k in ("untouched", "floors", "over", "budget", "pool", "tier_gear", "zero", "kinds", "normal")}
 custom_seen = 0
@@ -145,9 +146,11 @@ for stem in sorted(D.STAGE_CHAPTER):
                 if n and vs > 0 and M.pool_share(got, pa, pb, cid)[0] < vs * (1 - MAX_POOL_LOSS) - 1e-6:
                     problems["pool"].append((stem, tier, kind, cid))
             for k in g:
-                if k in custom_min_tier:
+                if k in custom_tiers:
                     custom_seen += 1
-                    if custom_min_tier[k] > tier:
+                    custom_found[k].add(tier)
+                    lo, hi = custom_tiers[k]
+                    if not lo <= tier <= hi:
                         problems["tier_gear"].append((stem, tier, k))
             if any(d.weight == 0 for d in got):
                 problems["zero"].append((stem, tier, kind))
@@ -159,19 +162,27 @@ for key, what in (("normal", "Normal and plain Hard stay byte for byte vanilla")
                   ("over", "no chest lists more than 1000 (the roll is per mille)"),
                   ("budget", "every chest stays inside its colour's budget (drops.TIER_BUDGETS, or vanilla + 0.5% per addition)"),
                   ("pool", f"no character loses more than {MAX_POOL_LOSS:.0%} of a chest's random pool share"),
-                  ("tier_gear", "custom gear only on the tier its min_tier allows"),
+                  ("tier_gear", "custom gear only on the tiers its min_tier and max_tier allow"),
                   ("zero", "no entry is left at weight 0")):
     bad = problems[key]
     check(not bad, what + (f": {bad[:3]}" if bad else ""))
 check(custom_seen > 0, f"custom gear was wired in at all ({custom_seen} entries over all stages and tiers)")
+# Every placed item drops on each tier from its min_tier (Hard+ at the lowest) to its max_tier, none missing.
+# ("chest_pool" gear needs a chest with that pool, which the made-up chests may not have.)
+specs = [((3, w["id"]), w) for w in ALL_WEAPONS] + [((4, g["id"]), g) for g in ALL_GUARDS]
+missing = [(s["name"], sorted(custom_found[k])) for k, s in specs if s["drops"] and "chest_pool" not in s
+           and custom_found[k] != set(range(max(1, s.get("min_tier", 0)), s.get("max_tier", 2) + 1))]
+check(not missing, "every placed item drops on all of its tiers, Hard+ only gear on Hard+ alone"
+      + (f": {missing[:3]}" if missing else ""))
 
 legend_more = 0
 for stem in hard_stems:
     h1, h2 = build(stem, 1, M), build(stem, 2, M)
     c1, c2 = h1.boss_chest(stem), h2.boss_chest(stem)
     k1, k2 = totals(c1.get_chest_drops()), totals(c2.get_chest_drops())
-    legend_more += len(k2) >= len(k1)
-check(legend_more == len(hard_stems), "Legend's boss chest lists at least what Hard+'s does")
+    hardplus_only = {k for k in k1 if custom_tiers.get(k, (0, 2))[1] < 2}
+    legend_more += len(k2) >= len(k1) - len(hardplus_only)
+check(legend_more == len(hard_stems), "Legend's boss chest lists at least what Hard+'s does, but for the Hard+ only gear")
 
 # ================================================================ the helpers on their own
 

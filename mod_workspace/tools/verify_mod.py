@@ -302,6 +302,8 @@ def verify_characters():
 def verify_stages():
     wep_tier = {w["id"]: w["min_tier"] for w in ALL_WEAPONS}
     grd_tier = {g["id"]: g["min_tier"] for g in ALL_GUARDS}
+    wep_max = {w["id"]: w.get("max_tier", 2) for w in ALL_WEAPONS}  # 1 = Hard+ only
+    grd_max = {g["id"]: g.get("max_tier", 2) for g in ALL_GUARDS}
 
     seen_by_tier = {0: set(), 1: set(), 2: set()}
     promoted_by_tier = {0: 0, 1: 0, 2: 0}
@@ -449,14 +451,16 @@ def verify_stages():
                             continue
                         if d.item_type == 3 and d.item_id >= 145:
                             assert d.item_id in wep_tier
-                            assert wep_tier[d.item_id] <= t_lvl, (
-                                f"Weapon {d.item_id} (min_tier={wep_tier[d.item_id]}) leaked into tier {t_lvl} ({fname})"
+                            assert wep_tier[d.item_id] <= t_lvl <= wep_max[d.item_id], (
+                                f"Weapon {d.item_id} (min_tier={wep_tier[d.item_id]}, max_tier={wep_max[d.item_id]}) "
+                                f"leaked into tier {t_lvl} ({fname})"
                             )
                             seen_by_tier[t_lvl].add(("W", d.item_id))
                         elif d.item_type == 4 and d.item_id >= 250:
                             assert d.item_id in grd_tier
-                            assert grd_tier[d.item_id] <= t_lvl, (
-                                f"Guard {d.item_id} (min_tier={grd_tier[d.item_id]}) leaked into tier {t_lvl} ({fname})"
+                            assert grd_tier[d.item_id] <= t_lvl <= grd_max[d.item_id], (
+                                f"Guard {d.item_id} (min_tier={grd_tier[d.item_id]}, max_tier={grd_max[d.item_id]}) "
+                                f"leaked into tier {t_lvl} ({fname})"
                             )
                             seen_by_tier[t_lvl].add(("G", d.item_id))
                         elif d.item_type == 5:
@@ -488,7 +492,9 @@ def verify_stages():
     exp_t1 = {("W", w["id"]) for w in ALL_WEAPONS if w["min_tier"] <= 1 and w["drops"]} | {
         ("G", g["id"]) for g in ALL_GUARDS if g["min_tier"] <= 1
     }
-    exp_t2 = {("W", w["id"]) for w in ALL_WEAPONS if w["drops"]} | {("G", g["id"]) for g in ALL_GUARDS}
+    exp_t2 = {("W", w["id"]) for w in ALL_WEAPONS if w["drops"] and w.get("max_tier", 2) >= 2} | {
+        ("G", g["id"]) for g in ALL_GUARDS if g.get("max_tier", 2) >= 2
+    }
     assert seen_by_tier[0] == exp_t0, f"Tier 0 mismatch: {seen_by_tier[0] ^ exp_t0}"
     assert seen_by_tier[1] == exp_t1, f"Tier 1 mismatch: {seen_by_tier[1] ^ exp_t1}"
     assert seen_by_tier[2] == exp_t2, f"Tier 2 mismatch: {seen_by_tier[2] ^ exp_t2}"
