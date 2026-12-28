@@ -21,6 +21,9 @@ CALLS = {
     "OnNetPacket": ({"mod_extras.cpp": 1}, "p.session_id != session || !Sane(p)", "keeps what to draw and hear, touches no game memory"),
     "Draw": ({"mod_extras.cpp": 1}, "(s.fx.empty() && !s.own.on)) return;", "nothing to draw without a Rafe"),
     "Init": ({"mod_extras.cpp": 1}, "const Loaded loaded = Load(g_path);", "Load never throws (rafe_cards_core_test)"),
+    "Level": ({"rafe_menu.cpp": 1, "rafe_movelist.cpp": 1, "sorin_skills.cpp": 1}, "FoundNow().copies", "reads only; asked for his card ids only"),
+    "SuitInHand": ({"sorin_skills.cpp": 1}, "FoundNow().hand", "reads only; asked for his card ids only"),
+    "SetSuit": ({"rafe_menu.cpp": 1}, "!Has(g_found.copies, CardOf(suit))) return false;", "his own file; the page asks only while he is shown"),
     "TestSetCopies": ({"testbot.cpp": 1}, "if (!testbot::Active() ||", "test driver"),
     "DescribeForTest": ({"testbot.cpp": 1}, "", "test driver, reads only"),
 }

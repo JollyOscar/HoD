@@ -252,7 +252,8 @@ void Viewer::List(const Book& book, const Live& live, Canvas& c, const Input& in
   // For whom.
   const Box kWho{kPage.x + 10.0f, 122.0f, kPage.w - 20.0f, 24.0f};
   if (in.y || Clicked(c, kWho, in)) {
-    character_ = (character_ + 1) % ((book.has_sorin() ? kCharacters : kCharacters - 1) + 1);
+    do character_ = (character_ + 1) % (kCharacters + 1);
+    while (character_ != 0 && !book.Listed(character_));
     changed_ = true;
   }
   float x = kWho.x;

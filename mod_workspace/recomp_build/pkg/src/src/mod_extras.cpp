@@ -89,6 +89,7 @@
 #include "sorin_slot.h"
 #include "card_aura.h"
 #include "sorin_movelist.h"
+#include "rafe_movelist.h"
 #include "card_icons.h"
 #include "card_rewards.h"
 #include "cards.h"
@@ -109,6 +110,8 @@
 #include "sprite_preview_core.h"
 #include "card_sound.h"
 #include "practice.h"
+#include "rafe_core.h"
+#include "rafe_menu.h"
 #include "rival.h"
 #include "yamato_id.h"
 #include "widescreen.h"
@@ -4341,6 +4344,7 @@ void OnMainLoopTick(PPCContext& ctx, uint8_t* base) {
   harmony::voice_language::OnMainLoopTick(base);
   harmony::skill_levels::OnMainLoopTick(base);
   harmony::sorin_slot::OnMainLoopTick(base);
+  harmony::rafe_menu::OnMainLoopTick(base);
   harmony::achievements::OnMainLoopTick(ctx, base);
 }
 
@@ -6141,6 +6145,10 @@ void BuildsTab::Draw() {
     harmony::sorin_movelist::DrawPanel(ReadActiveCharId() == kSorinChar);
     ImGui::EndTabItem();
   }
+  if (HasRafe() && ImGui::BeginTabItem("Rafe's Cards")) {
+    harmony::rafe_movelist::DrawPanel(ReadActiveCharId() == static_cast<int>(rafe::kCharId));
+    ImGui::EndTabItem();
+  }
 
   ImGui::EndTabBar();
 }
@@ -6956,6 +6964,7 @@ bool BossRushRunning() {
 }
 
 bool HasSorin() { return ListedCharCount(kSorinChar) == kSorinChar; }
+bool HasRafe() { return ListedCharCount(static_cast<int>(rafe::kCharId)) == static_cast<int>(rafe::kCharId); }
 
 std::vector<uint32_t> PlusItems() {
   std::vector<uint32_t> out;
@@ -7126,6 +7135,7 @@ std::string ItemName(uint32_t global_item_id) {
   if (const auto skill = sorin_skills::SkillOfGid(global_item_id); skill != sorin_skills::kNone) {
     return sorin_skills::kInfo[skill].name;  // the level-up pop-up
   }
+  if (const int card = rafe_menu::CardOfGid(global_item_id); card >= 0) return rafe::kInfo[card].name;
   std::lock_guard lock(E().mutex);
   return LookupItemNameByGidLocked(E(), global_item_id, nullptr);
 }

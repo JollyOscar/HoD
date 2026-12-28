@@ -1,11 +1,18 @@
 # Patch Notes: Castlevania HoD Expansion Mod
 
-Latest: **v3.3.4**. Newest release first. Every note is the text published with that release on GitHub.
+Latest: **v3.3.5**. Newest release first. Every note is the text published with that release on GitHub.
 
 **Updating:** open `launch_modded.bat` as usual; it updates before the game starts. Everyone in a co-op room needs
 the same version: different versions can't join each other.
 
 New install: download [HoD_ModPack.zip](https://github.com/JollyOscar/HoD/releases/latest/download/HoD_ModPack.zip), extract it and run `install_mod.bat`.
+
+## v3.3.5 (2026-12-28)
+
+- **New:** 26 more +1 items. On Hard+ only (not on Legend): Crimson Cloak (Soma, Alucard), Valkyrie Mail, Mask and Greaves (Shanoa), Daybreak (Alucard), Dainslef (Soma, Alucard), Ascalon (Soma), Viking Helmet (Soma, Alucard, Jonathan, Julius, Richter, Simon, Fuma, Sorin), Brilliant Mail (Jonathan, Julius, Richter, Simon, Fuma), Rosary (everyone but Soma, Alucard and Sorin), Moon Brooch, Arachne Hennin and Succubus Boots (Shanoa, Charlotte, Yoko, Maria), Gambler Glasses, Power Belt and Feather Boots (everyone). On Legend only: Healing Mail, Heavy Armor, Dragon Helm, Shogun Helmet, Benten Raiment, Balmung, Alucard Shield, Tear Of Blood, Diamond Brooch and Princess Tiara. Each one drops from chests that give the normal version on Hard.
+- **Balance:** Nine +1 items drop on Legend only now, no longer on Hard+: Dracula's Tunic, Robe Decollete, Europa's Dress, Witch's Hat, Midnight Tiara, Simon's Cloak, Minerva Greaves, Artemis Shoes and Vorpal Blade. Dracula's Tunic, Robe Decollete, Witch's Hat, Midnight Tiara and Minerva Greaves got stronger to match. The other Legend-only gear that was only as strong as Hard+ gear got stronger too: the Samurai set, Demon's Mail, Fuma's set, Retro Helm, Boots and Cloak, Longinus +1 (ATK 96), Claimh Solais +2 (ATK 140) and Yasutsuna +2 (ATK 76).
+
+Sync hash `8EFB35132F28` · [Release page](https://github.com/JollyOscar/HoD/releases/tag/v3.3.5)
 
 ## v3.3.4 (2026-12-28)
 

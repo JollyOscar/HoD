@@ -31,6 +31,7 @@
 
 #include "dead_loot.h"
 #include "mod_extras.h"
+#include "rafe_menu_core.h"
 #include "sorin_skills_core.h"
 
 extern "C" REX_FUNC(__imp__sub_823C8D50);
@@ -203,6 +204,10 @@ REX_HOOK_RAW(sub_823C8D50) {
   const uint32_t gid = ctx.r3.u32;
   if (const auto skill = harmony::sorin_skills::SkillOfGid(gid); skill != harmony::sorin_skills::kNone) {
     ctx.r3.u64 = harmony::sorin_skills::TextId(skill, true);
+    return;
+  }
+  if (const int card = harmony::rafe_menu::CardOfGid(gid); card >= 0) {
+    ctx.r3.u64 = harmony::rafe_menu::NameId(card);
     return;
   }
   __imp__sub_823C8D50(ctx, base);

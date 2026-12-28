@@ -722,6 +722,7 @@ int IdentifyPlayerColCharId(const std::string& path) {
   if (ends("c_simon.col")) return 10;   // Simon Belmont
   if (ends("c_fuma.col")) return 11;    // Getsu Fuma
   if (ends("c_sorin.col")) return 12;   // Sorin Valcrest
+  if (ends("c_rafe.col")) return 13;    // Rafe Harrow
   return 0;
 }
 

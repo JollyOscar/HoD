@@ -32,7 +32,7 @@ int main() {
     if (rule.kind == HeroRule::Kind::kFinish || rule.kind == HeroRule::Kind::kOneCast) {
       CHECK(!sl::ByCopies(rule.category));  // the game tells no hits of those
       for (uint32_t id = 0; id < 64; ++id) {
-        if (rule.ids & SkillBit(id)) CHECK(id == 9 ? rule.hero == 3 : sl::Has(static_cast<uint32_t>(rule.hero), rule.category, id));
+        if (rule.ids & SkillBit(id)) CHECK(rule.category == kRafePairs ? id < 12 && rule.hero == 13 : id == 9 ? rule.hero == 3 : sl::Has(static_cast<uint32_t>(rule.hero), rule.category, id));
       }
     }
   }
@@ -41,6 +41,38 @@ int main() {
     int n = 0;
     for (const HeroRule& rule : rules::kAll) n += rule.id == info.id ? 1 : 0;
     CHECK(n + (ProgressOf(info.id, {}).goal > 0 ? 1 : 0) == 1);
+  }
+
+  // ---- Rafe's cards
+  {
+    using namespace harmony::rafe;
+    HeroStage s;
+    s.OnStageStarted(0);
+    int ready = 0;
+    for (int a = 0; a < kArcanas; ++a) {
+      for (int k = 0; k < kSuits; ++k) {
+        const auto arcana = static_cast<Arcana>(a);
+        const auto suit = static_cast<Suit>(k);
+        if (!Ready(arcana, suit) || !StartsWith(CardOf(arcana)) || !StartsWith(CardOf(suit))) continue;
+        CHECK(!s.OnClear(Won(13, 1, 0)).test(Index(Id::kFullSpread)));
+        s.OnCast(PairSkill(arcana, suit));
+        if (++ready == 4) break;
+      }
+      if (ready == 4) break;
+    }
+    CHECK(ready == 4 && Only(s.OnClear(Won(13, 1, 0)), Id::kFullSpread));  // the cards he starts with are enough
+    CHECK(s.OnClear(Won(3, 1, 0)).none());                                 // nobody else's
+    CHECK(Only(HeroStage().OnClear(Won(13, 5, 2)), Id::kThirteenthCard) && HeroStage().OnClear(Won(13, 5, 1)).none());
+    CHECK(PairSkill(kNoArcana, kFlame).category == 0u);
+    HeroStage b;
+    b.OnStageStarted(0);
+    b.OnAttack(7, true, true, 10.0);
+    CHECK(b.OnKill(13, 7, true, 10.0).none());                      // the game counts the kill first
+    CHECK(Only(b.OnSkillHit(13, PairSkill(kMagician, kFrost), 10.0), Id::kFinalReading));
+    HeroStage w;
+    w.OnStageStarted(0);
+    w.OnAttack(7, true, true, 10.0);
+    CHECK(w.OnKill(13, 7, true, 10.0).none() && w.OnSkillHit(13, PairSkill(kMagician, kFrost), 11.0).none());  // the whip did it
   }
 
   // ---- Different skills in one chapter

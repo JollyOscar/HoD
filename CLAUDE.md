@@ -183,8 +183,8 @@ PowerShell session. First full build (extract, codegen, compile; 10-30 min, ~10 
   left out of what belongs behind the character. Every client draws everyone's from extras type 13 (display only); "Show teammates' auras" is
   local. A new aura = a drawing function in `art`, an `Id` and a line in `kLooks`. The F6 preview uses the same code on the standing sprite.
   Offline test `tools/tests/card_aura_core_test.cpp`; bot action `aura`.
-- `achievements.{h,cpp}` + `achievements_core.h` — 72 achievements, 1,075 points: the game's 12 (caught in `sub_82227480`, where the game unlocks them; its names, texts and
-  pictures `x_rslt01..12.png` are read from the player's own files, `png_core.h`) and 60 of the mod's (list, texts, aura pairs: `kInfos`). Every character has three of their own, 45 points together
+- `achievements.{h,cpp}` + `achievements_core.h` — 75 achievements, 1,120 points (72 and 1,075 without Rafe): the game's 12 (caught in `sub_82227480`, where the game unlocks them; its names, texts and
+  pictures `x_rslt01..12.png` are read from the player's own files, `png_core.h`) and 63 of the mod's (list, texts, aura pairs: `kInfos`). Every character has three of their own, 45 points together
   (`Info::hero` = the heading in the list; saved by key, so never change a key). `hero_achievements_core.h` holds what must happen in a stage (`rules::kAll`: skills used or not used, last hit on a boss,
   kills with one cast, a boss without losing HP), fed by the cast request `sub_8244CA98`, the experience of a hit `sub_8245D008` (none for souls, dark magic and spells) and the hit handlers; "has cleared
   chapter N as X" is in the record (`cleared_by`, filled once from the stage log). Offline test `tools/tests/hero_achievements_core_test.cpp`; bot scenario `hero_achievements` (`--cast`).
@@ -309,6 +309,14 @@ PowerShell session. First full build (extract, codegen, compile; 10-30 min, ~10 
   His body calls `OnWhip` every step of a lash (else the changed whip does nothing) and plays it at `WhipOf().speed`; `MoveOf` says which pose to show. Effects are plain shapes until they have pictures.
   He must never change anything for others: every call into `rafe_cards` from a shared hook does nothing unless its player is a Rafe (`tools/tests/rafe_guard_test.py` lists them all: a new call needs its line there).
   Offline test `tools/tests/rafe_cards_core_test.cpp`; bot scenarios `rafe_cards`, `rafe_cards_coop` (need a `HOD_RAFE=1` sandbox); bot action `rafe`.
+- `rafe_menu.{h,cpp}` + `rafe_menu_core.h` — his cards on the game's own equipment page: B / Up / Side / Down + B show the four Arcana, RB the Suit in hand (A = next Suit). As with Sorin's skills the ids stand in his
+  save slots only while one of the page's functions runs (`ShownCards`, beside every `ShownSlots` in `sorin_skills.cpp`). Name, text, MP, level bar (`sub_823E5050`) and icon (cells 112..118 of the subweapon sheet, stand-ins) are answered by
+  hooks. An empty hand gets Carter's Whip back (`OnMainLoopTick`). Offline test `tools/tests/rafe_menu_core_test.cpp`.
+- `patchers/rafe_gear.py` + `rafe_text.h` — his stats, story, 8 whips (weapons 225..232) and 5 clothes (armour 400..404), their drops: all numbers are proposals for Dennis. He also wears what Jonathan can wear (`rafe_can_use` = `rafe::CanUse`).
+  **Nothing may change for the others:** after a change build once with `HOD_RAFE=0` and once with `1` and run `tools/check_new_character.py <without> <with> --id 13` (tables, equip masks, every chest roll); without him the build is byte-identical.
+- `rafe_movelist.{h,cpp}` + `rafe_movelist_core.h` — F6 > Character > Rafe's Cards and the words of his database pages (`moves:rafe`, `card:0..6`), built from `kPairs` / `kTune`; only finished pairs are listed. His three achievements
+  (`kFullSpread`, `kFinalReading`, `kThirteenthCard`) count a pair as a skill of category `kRafePairs` and need only cards he starts with. Database, F6 tab and achievements show nothing of him where the install doesn't list him.
+  He is never a rival (`rival.cpp`, `kWholeCast`). Offline test `tools/tests/rafe_movelist_core_test.cpp`.
 - `player_moves.{h,cpp}` — engine calls for a player's own moves (only Rafe's use them so far; Sorin keeps his own copies in `sorin_moves.cpp`): MP, sounds, attack and element flags, a hit box of our own, moving a player up to a wall, the directions held.
 - `randomizer.{h,cpp}` — v3.1 Loot Randomizer: one seeded permutation of items (host-synced `rando_mode`/`rando_seed`, wire v10 bytes
   [22..26]) applied to chest rolls (`sub_823AA6D8` return, after pity, hook in mod_tiers), enemy item drops (`sub_82242F18`, enemy+62360) and

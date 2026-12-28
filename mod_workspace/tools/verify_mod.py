@@ -63,10 +63,10 @@ from patchers.gear import (
     YAMATO_ID,
     _load_all_guard_records,
 )
-from patchers import late_gear, sorin_gear
+from patchers import late_gear, rafe_gear, sorin_gear
 from patchers.ssd_editor import SsdFile
 from txrc_tool import TxrcFile
-from chest_model import CHAR_IDS, SORIN_ID, ItemModel, misplaced_five_stars
+from chest_model import CHAR_IDS, RAFE_ID, SORIN_ID, ItemModel, misplaced_five_stars
 
 VB_BASE = MOD_ROOT / "vanilla_backup" / "base_data"
 VB_DLC = MOD_ROOT / "vanilla_backup" / "dlc_data"
@@ -83,6 +83,10 @@ SORIN_ON = sorin_gear.enabled(CFG)
 SORIN_KEYS = sorin_gear.item_keys()
 N_SORIN_WEAPONS = len(sorin_gear.SORIN_WEAPONS)  # his ids hold blank records while he is off
 N_SORIN_GUARDS = len(sorin_gear.SORIN_GUARDS)
+RAFE_ON = rafe_gear.enabled(CFG)
+RAFE_KEYS = rafe_gear.item_keys()
+OWN_KEYS = SORIN_KEYS | RAFE_KEYS  # only one of the mod's own characters can use these
+LAST_GUARD = (rafe_gear.RAFE_GUARDS if RAFE_ON else LATE_GUARDS)[-1]["id"]
 
 
 def verify_tables_and_txrc():
@@ -111,7 +115,7 @@ def verify_tables_and_txrc():
     # 2. Verify GURD DLC07 + 6-language TXRCs
     g07 = (USER_DLC / DLC07_HASH / "data" / "item" / "guardset_dlc07.dat").read_bytes()
     magic, ver, cnt, sid, res = struct.unpack(">4s4I", g07[:20])
-    assert magic == b"GURD" and sid == 245 and sid + cnt == LATE_GUARDS[-1]["id"] + 1
+    assert magic == b"GURD" and sid == 245 and sid + cnt == LAST_GUARD + 1
     assert len(g07) == 20 + cnt * 78
     for lang in LANGS:
         tx = TxrcFile.load(USER_DLC / DLC07_HASH / "data" / "text" / f"textres07_{lang}.txrc")
@@ -324,7 +328,7 @@ def verify_stages():
     cfg = json.loads((WORKSPACE / "mod_config.json").read_text(encoding="utf-8"))
     max_pool_loss = float(cfg.get("drops", {}).get("max_pool_loss", 0.10))
     custom_keys = ({(3, w["id"]) for w in ALL_WEAPONS} | {(4, g["id"]) for g in ALL_GUARDS}
-                   | set(sorin_gear.tier_gear()))
+                   | set(sorin_gear.tier_gear()) | set(rafe_gear.tier_gear()))
     rolls_checked = 0
     pool_checked = 0
     worst_pool_ratio = 1.0
@@ -333,7 +337,7 @@ def verify_stages():
         nonlocal rolls_checked
         for c in ssd.chests():
             _, _, pa, pb = c.get_chest_header()
-            for cid in [*CHAR_IDS, SORIN_ID]:
+            for cid in [*CHAR_IDS, SORIN_ID, RAFE_ID]:
                 leaked = custom_keys & set(model.roll(c.get_chest_drops(), pa, pb, cid))
                 assert not leaked, f"Custom gear {sorted(leaked)} in a {fname} chest roll (char {cid})"
                 rolls_checked += 1
@@ -444,9 +448,12 @@ def verify_stages():
                     most, cid = model.fullest_list(drops)
                     assert most <= 1000, f"Chest weight > 1000 for character {cid} on {fname}: {most}"
                     if c is bc:
-                        shared = sum(d.weight for d in drops if (d.item_type, d.item_id) not in SORIN_KEYS)
+                        shared = sum(d.weight for d in drops if (d.item_type, d.item_id) not in OWN_KEYS)
                         assert shared <= 950, f"Boss chest weight > 950 on {fname}: {shared}"
                     for d in drops:
+                        if (d.item_type, d.item_id) in RAFE_KEYS:
+                            assert RAFE_ON and c is bc, f"Rafe's gear in {fname}"  # see verify_rafe
+                            continue
                         if (d.item_type, d.item_id) in SORIN_KEYS:
                             assert SORIN_ON and c is bc, f"Sorin's gear in {fname}"  # see verify_sorin
                             continue
@@ -523,7 +530,7 @@ def verify_five_star_chests():
         size = (len(raw) - 20) // max(count, 1)
         five |= {(kind[0], start + i) for i in range(count)
                  if struct.unpack_from(">H", raw, 20 + i * size + kind[1])[0] == 5}
-    five -= SORIN_KEYS  # his gear has no vanilla chest, see verify_sorin
+    five -= OWN_KEYS  # their gear has no vanilla chest, see verify_sorin and verify_rafe
     base_of = {(3, w["id"]): (3, w["base_id"]) for w in ALL_WEAPONS} | {(4, g["id"]): (4, g["base_id"]) for g in ALL_GUARDS}
     assert {k for k in base_of if k not in five} == set(), "custom gear that is not 5-star"
 
@@ -557,7 +564,8 @@ def verify_late_gear():
     header = (WORKSPACE / "recomp_build/pkg/src/src/yamato_id.h").read_text()
     assert f"kYamatoWeaponId = {YAMATO_ID}u;" in header, "yamato_id.h and gear.py disagree"
     taken = set(range(first)) | {w["id"] for w in ALL_WEAPONS} | (
-        {w["id"] for w in sorin_gear.SORIN_WEAPONS} if SORIN_ON else set())
+        {w["id"] for w in sorin_gear.SORIN_WEAPONS} if SORIN_ON else set()) | (
+        {w["id"] for w in rafe_gear.RAFE_WEAPONS} if RAFE_ON else set())
     for wid in range(first + 1, YAMATO_ID):  # nobody can hold a blank record, no chest gives it
         if wid not in taken:
             rec = record(wid)
@@ -637,6 +645,87 @@ def verify_skill_levels():
     print(f"[PASS] Skill levels 10 to 15: {sum(map(len, attack.values())) - 1} skills that hit, {len(passive)} passive souls stay at nine copies.")
 
 
+def verify_rafe():
+    """Rafe's gear: records and text as specified, usable by nobody else, nobody else's chests changed by it, his own
+    items obtainable on the tiers they belong to. Off: his weapon ids are blank (verify_late_gear) and nothing names him."""
+    R = rafe_gear
+    roster = (GAME_BASE / "player" / "player_default.def").read_bytes()
+    from patchers.sorin import record_id, split_records
+    mine = [r for r in split_records(roster) if record_id(r) == RAFE_ID]
+    tables = ((DLC16_HASH, "16", "weaponset", 150, (0, 1), R.RAFE_WEAPONS, 56, 52, 2), (DLC07_HASH, "07", "guardset", 78, (2, 3), R.RAFE_GUARDS, 0, 16, 10))
+    if not RAFE_ON:
+        assert not mine and not any(p.name == "dllRafe.dll" for p in (GAME_BASE / "player_dll").glob("*")), "Rafe is off but in the roster"
+        for pkg, num, *_ in tables:
+            for lang in LANGS:
+                tx = TxrcFile.load(USER_DLC / pkg / "data" / "text" / f"textres{num}_{lang}.txrc")
+                assert not {R.FULL_NAME, *(s["name"] for s in R.RAFE_WEAPONS + R.RAFE_GUARDS)} & {t for c in tx.categories for t in c}
+        print("[SKIP] Rafe is off (mod_config.json rafe.enabled); nothing of him was built")
+        return
+    assert len(mine) == 1 and struct.unpack_from(">15I", mine[0], 44) == R.STARTING_GIDS and struct.unpack_from(">3I", mine[0], 4) == R.TEXT_IDS
+    for pkg, num, table, size, cats, specs, name_off, mask_off, switch_off in tables:
+        raw = (USER_DLC / pkg / "data" / "item" / f"{table}_dlc{num}.dat").read_bytes()
+        sid = struct.unpack_from(">I", raw, 12)[0]
+        for lang in LANGS:
+            tx = TxrcFile.load(USER_DLC / pkg / "data" / "text" / f"textres{num}_{lang}.txrc")
+            if num == "16":
+                assert tuple(tx.get(c, R.TEXT_INDEX) for c in R.TEXT_CATS) == (R.FULL_NAME, R.BIO, R.SHORT_NAME)
+            for spec in specs:
+                rec = raw[20 + (spec["id"] - sid) * size:][:size]
+                nid, did = struct.unpack_from(">II", rec, name_off)
+                assert tx.get(cats[0], nid) == spec["name"] and tx.get(cats[1], did) == spec["desc"]
+                assert len(spec["name"]) <= 22 and all(len(x) <= 36 for x in spec["desc"].split("\n"))
+                assert struct.unpack_from(">I", rec, mask_off)[0] == R.RAFE_BIT, spec["name"]
+                switch = struct.unpack_from(">H", rec, switch_off)[0]
+                assert bool(switch) == (spec.get("pool") is not None) and not (switch and "min_tier" in spec), spec["name"]
+
+    src = WORKSPACE / "recomp_build/pkg/src/src"
+    text_h = (src / "rafe_text.h").read_text(encoding="utf-8")  # his texts once more, for players without the Fuma DLC
+    for name, value in (("kFullName", R.FULL_NAME), ("kShortName", R.SHORT_NAME), ("kBio", R.BIO)):
+        code = re.search(rf"{name} =(.*?);\n", text_h, re.S).group(1)
+        assert "".join(re.findall(r'"(.*?)"', code)).replace("\\n", "\n") == value, f"rafe_text.h: {name} differs"
+    core = (src / "custom_gear_core.h").read_text(encoding="utf-8")
+    assert f"kFirstWhip = {R.FIRST_WEAPON}, kWhips = {len(R.RAFE_WEAPONS)}, kBaseWhip = {R.BASE_WHIP};" in core, "custom_gear_core.h: his whips"
+
+    stages = {p.stem for root in (VB_BASE, VB_DLC) for p in root.rglob("stage*_set_hard.dat")}
+    for spec in R.RAFE_WEAPONS + R.RAFE_GUARDS:
+        assert {s for s, _ in spec.get("drops", ())} <= stages, f"{spec['name']} is placed in a stage that doesn't exist"
+    model = ItemModel.from_install(GAME_BASE, USER_DLC)
+    assert not any(model.usable(k, c) for k in RAFE_KEYS for c in (*CHAR_IDS, SORIN_ID))
+    assert all(model.usable(k, RAFE_ID) for k in RAFE_KEYS)
+    others = [k for k in model.raw_mask if model.usable(k, RAFE_ID) and k not in RAFE_KEYS]
+    assert {k for k in others if k[0] == 3} == {(3, R.BASE_WHIP)} and {k[0] for k in others} == {3, 4, 13}, "Rafe can use another character's skill"
+    assert {k for k in others if k[0] == 4} == {k for k in model.raw_mask if k[0] == 4 and model.usable(k, R.JONATHAN_ID)}
+
+    seen, best, compared, worst = {m: set() for m in range(4)}, {}, 0, 0
+    from gen_loot_catalog import stage_files
+    for path, _stem, chapter, mode in stage_files():
+        for c in SsdFile.load(path).chests():
+            _, _, pa, pb = c.get_chest_header()
+            drops = c.get_chest_drops()
+            rest = [d for d in drops if (d.item_type, d.item_id) not in RAFE_KEYS]
+            for cid in (*CHAR_IDS, SORIN_ID):
+                roll = model.roll(drops, pa, pb, cid)
+                assert roll == model.roll(rest, pa, pb, cid) and not RAFE_KEYS & set(roll), f"{path.name}: char {cid} changed"
+                compared += 1
+            his = model.roll(drops, pa, pb, RAFE_ID)
+            listed = sum(d.weight for d in drops if model.usable((d.item_type, d.item_id), RAFE_ID))
+            worst = max(worst, listed)
+            assert listed <= 1000, f"{path.name}: Rafe's list sums to {listed}"
+            for k in RAFE_KEYS & set(his):
+                seen[mode].add(k)
+                if his[k][0] > best.get(k, (0,))[0]:
+                    best[k] = (his[k][0], chapter, mode)
+    tier = R.tier_gear()
+    base_line = {(t, s["id"]) for t, lst in ((3, R.RAFE_WEAPONS), (4, R.RAFE_GUARDS)) for s in lst if s.get("pool") is not None}
+    for mode in range(4):
+        assert seen[mode] & set(tier) == {k for k, t in tier.items() if t <= mode - 1}, f"mode {mode}: Rafe's tier gear"
+        missing = (base_line if mode else {(3, 226)}) - seen[mode]
+        assert not missing, f"mode {mode}: Rafe cannot find {sorted(missing)}"
+    lowest = min(best.items(), key=lambda kv: kv[1][0])
+    print(f"[PASS] Rafe: {len(R.RAFE_WEAPONS)} whips + {len(R.RAFE_GUARDS)} clothes, text in {len(LANGS)} languages; {compared} rolls of the other "
+          f"characters unchanged by them; his fullest list {worst}; rarest item {lowest[0]} {lowest[1][0] / 10:.1f}% at its best chest.")
+
+
 def verify_sorin():
     """Sorin's gear: records and text as specified, usable by nobody else, no other character's
     chest changed by it, and every item obtainable by him on the tiers it belongs to."""
@@ -658,7 +747,7 @@ def verify_sorin():
     ):
         raw = (USER_DLC / pkg / "data" / "item" / f"{table}_dlc{num}.dat").read_bytes()
         m, _, cnt, sid, _ = struct.unpack(">4s4I", raw[:20])
-        last = (LATE_WEAPONS if num == "16" else LATE_GUARDS)[-1]["id"]
+        last = LATE_WEAPONS[-1]["id"] if num == "16" else LAST_GUARD
         assert m == magic and sid + cnt == last + 1 and len(raw) == 20 + cnt * size
         for lang in LANGS:
             tx = TxrcFile.load(USER_DLC / pkg / "data" / "text" / f"textres{num}_{lang}.txrc")
@@ -709,6 +798,7 @@ def verify_sorin():
     in_exe = {i for a, b in re.findall(r"\{(\d+), (\d+)\}", ranges) for i in range(int(a), int(b) + 1)}
     assert fits == S.BORROWED_SWORDS == in_exe, f"swords he can borrow: {sorted(fits ^ S.BORROWED_SWORDS)} {sorted(fits ^ in_exe)}"
     others = [k for k in model.raw_mask if model.usable(k, SORIN_ID) and k not in SORIN_KEYS]
+    assert not RAFE_KEYS & set(others), "Sorin can use Rafe's gear"
     assert {k[1] for k in others if k[0] == 3} == S.BORROWED_SWORDS | {S.BARE_KNUCKLES} | {w["id"] for w in LATE_WEAPONS if w.get("char_mask", 0) & S.SORIN_BIT}
     assert {k[0] for k in others} == {3, 4, 13}, "Sorin can use another character's skill"
 
@@ -909,6 +999,7 @@ if __name__ == "__main__":
     verify_late_gear()
     verify_skill_levels()
     verify_sorin()
+    verify_rafe()
     verify_card_jingles()
     verify_enemies()
     verify_rando()

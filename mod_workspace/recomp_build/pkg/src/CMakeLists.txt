@@ -71,6 +71,7 @@ set(HARMONYRECOMP_SOURCES
     src/skill_levels.cpp
     src/sorin_slot.cpp
     src/rafe.cpp
+    src/rafe_menu.cpp
     src/rafe_cards.cpp
     src/player_moves.cpp
     src/mastery_growth.cpp
@@ -96,6 +97,7 @@ set(HARMONYRECOMP_SOURCES
     src/sorin_crush.cpp
     src/sorin_lift.cpp
     src/sorin_movelist.cpp
+    src/rafe_movelist.cpp
     third_party/stb_vorbis.c
     src/netplay/gamesock.cpp
     src/netplay/hooks.cpp
