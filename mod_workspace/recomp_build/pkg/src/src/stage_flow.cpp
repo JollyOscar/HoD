@@ -37,6 +37,7 @@
 #include "netplay/online.h"
 #include "netplay/sessions.h"
 #include "notice.h"
+#include "rival.h"
 #include "run_stats.h"
 #include "safe_file.h"
 
@@ -1627,6 +1628,7 @@ REX_HOOK_RAW(sub_82479998) {
     MaybeRebroadcastHostCmd();
   }
   __imp__sub_82479998(ctx, base);
+  harmony::rival::AfterSceneStep(ctx, base, scene_game);
 }
 
 // Hook 3: sub_8247C050(CSceneGame*) -> Host/Solo per-frame stage-end check (state == 11).

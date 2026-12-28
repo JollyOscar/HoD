@@ -46,11 +46,24 @@ class HitScope {
 bool BeginInput(PPCContext& ctx, uint8_t* base, uint32_t player, float dt);
 void EndInput(uint32_t player);
 
-// Test driver. character 0 = none. as_own: made as this PC's own player and then switched to a remote one; whole_step: see StepScope.
-void TestArm(int character, bool as_own, bool whole_step);
+// stage_flow, after each step of the stage scene (sub_82479998): makes the rival when it is to come after the scene's own player.
+void AfterSceneStep(PPCContext& ctx, uint8_t* base, uint32_t scene);
+
+// How the rival is made (the numbers are the test script's).
+enum class Way : int {
+  kInside = 1,        // right after the game made the own player, set up like it
+  kAfter = 2,         // the same, once the scene has finished that step
+  kInsideRemote = 3,  // like 1, but set up as another PC's player
+  kLobbyCall = 4,     // the game's own call for a member of the party
+};
+
+// Test driver. character 0 = none. Counts for the next solo stage.
+void TestArm(int character, Way way);
 void TestFight(bool on);
 void TestWholeStep(bool on);
 void TestSetHp(float hp);  // at the rival's next step
+bool TestThere();
+bool TestProven();  // since TestArm: it has lost HP to the player and the player to it
 bool TestPos(float* x, float* y);
 std::string TestDescribe();
 

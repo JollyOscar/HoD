@@ -124,7 +124,7 @@ Script steps (TOML [[step]] tables, `do = "<action>"`), see src/testbot.cpp:
   set_gold gold                                bot's own save: this much gold
   records [chapter=1 label hard_score hard_time]  log a chapter's four records; with hard_score: first put that Hard
                                                record into the bot's own save
-  rival [op=state|arm|warp|fight|whole|hp label]  solo: a second character that fights the player (rival.h)
+  rival [op=state|arm|warp|fight|whole|hp|skip label]  solo: a second character that fights the player (rival.h)
   track_enemy name | warp_enemy [dx dy]        follow one enemy's live position, warp next to it
 
 Limits: all bots share one PC and loopback, so real internet latency/loss is not tested;
@@ -2685,56 +2685,81 @@ def curses_check(logs: dict[str, str], args: argparse.Namespace) -> list[tuple[b
 
 
 def rival_steps(i: int, role: str, args: argparse.Namespace) -> list[dict]:
-    """Solo Ch1 with a second character beside the player. The player hits it, it hits the player (first with only its
-    pad read as this PC's, then with its whole step), the player beats it, and the stage must go on."""
+    """Solo Ch1 with a second character beside the player, a stage for each way of making it (--rival-ways) until one works.
+    The player hits it, it hits the player (first with only its pad read as this PC's, then with its whole step), the
+    player beats it, and the stage must go on."""
     def swings(n: int) -> list[dict]:
         return [{"do": "rival", "op": "warp", "dx": -30}, {"do": "press", "button": "X", "ms": 80, "gap_ms": 700, "count": n}]
 
-    steps = BOOT + [{"do": "set_char", "char": 1}, {"do": "press_until", "button": "A", "state": "solo_prep", "every_ms": 2500, "timeout_ms": 60000},
-                    {"do": "wait", "ms": 2500},
-                    {"do": "rival", "op": "arm", "char": args.rival, "own": args.rival_made == "own", "whole": False},
-                    {"do": "launch", "chapter": 1, "hard": False},
-                    {"do": "wait_for", "state": "chapter", "n": 1, "timeout_ms": 120000},
-                    {"do": "wait_for", "state": "player", "timeout_ms": 60000},
-                    {"do": "wait", "ms": 5000},
-                    {"do": "rival", "op": "state", "label": "made"}, {"do": "wait", "ms": 3000},  # for a screenshot
-                    *swings(3), {"do": "rival", "op": "state", "label": "after_swings"}]
+    def skip(when: str, steps: list[dict], label: str) -> list[dict]:
+        return [{"do": "rival", "op": "skip", "when": when, "steps": len(steps), "label": label}, *steps]
+
+    fight = [{"do": "wait", "ms": 3000}, *swings(3), {"do": "rival", "op": "state", "label": "after_swings"}]  # first a screenshot
     for label, whole in (("pad", False), ("whole", True)):
-        steps += [{"do": "log", "text": f"fight_{label}"}, {"do": "rival", "op": "whole", "on": whole}, {"do": "rival", "op": "warp", "dx": -160},
+        fight += [{"do": "log", "text": f"fight_{label}"}, {"do": "rival", "op": "whole", "on": whole}, {"do": "rival", "op": "warp", "dx": -160},
                   {"do": "rival", "op": "state", "label": f"{label}_from"}, {"do": "rival", "op": "fight", "on": True}, {"do": "wait", "ms": 8000},
                   {"do": "rival", "op": "fight", "on": False}, {"do": "rival", "op": "state", "label": f"{label}_to"},
                   {"do": "log", "text": f"fought_{label}"}]
-    return steps + [{"do": "rival", "op": "hp", "to": 1}, {"do": "wait", "ms": 500}, *swings(3), {"do": "wait", "ms": 8000},
-                    {"do": "rival", "op": "state", "label": "beaten"}, {"do": "state"},
-                    {"do": "press", "button": "Right", "ms": 1000, "gap_ms": 300}, {"do": "state"}]
+    fight += [{"do": "rival", "op": "hp", "to": 1}, {"do": "wait", "ms": 500}, *swings(3), {"do": "wait", "ms": 8000},
+              {"do": "rival", "op": "state", "label": "beaten"}, {"do": "state"},
+              {"do": "press", "button": "Right", "ms": 1000, "gap_ms": 300}, {"do": "state"}]
+    steps = BOOT + [{"do": "set_char", "char": 1}, {"do": "press_until", "button": "A", "state": "solo_prep", "every_ms": 2500, "timeout_ms": 60000},
+                    {"do": "wait", "ms": 2500}]
+    rest: list[dict] = []
+    for way in reversed(parse_chapters(args.rival_ways, 4)):
+        one = [{"do": "log", "text": f"rival_way {way}"}, {"do": "rival", "op": "arm", "char": args.rival, "way": way},
+               {"do": "launch", "chapter": 1, "hard": False},
+               {"do": "wait_for", "state": "chapter", "n": 1, "timeout_ms": 120000},
+               {"do": "wait_for", "state": "player", "timeout_ms": 60000},
+               {"do": "wait", "ms": 5000},
+               {"do": "rival", "op": "state", "label": "made"}, *skip("none", fight, "fight")]
+        if rest:
+            rest = [{"do": "return_lobby"}, {"do": "wait_for", "state": "solo_prep", "timeout_ms": 90000}, {"do": "wait", "ms": 4000}, *rest]
+            one += skip("proven", rest, "other ways")
+        rest = one
+    return steps + rest
 
 
 RIVAL_HIT = re.compile(r"\[test\] rival hit: on (rival|player) power -?[\d.]+ hp (-?\d+) -> (-?\d+)")
 RIVAL_STATE = re.compile(r"\[test\] rival state (\w+): char=(\d+) control=(\d+) steps=(\d+) state=(\d+) pos=\((-?\d+),(-?\d+)\)")
 
 
+def rival_way_check(text: str, char: int) -> list[tuple[bool, str]]:
+    seen = {m.group(1): [int(v) for v in m.groups()[1:]] for m in RIVAL_STATE.finditer(text)}
+    made, first = seen.get("made"), text.partition("fight_pad")[0]
+
+    def hits(part: str, who: str) -> list[tuple[int, int]]:
+        return [(int(a), int(b)) for w, a, b in RIVAL_HIT.findall(part) if w == who and int(b) < int(a)]
+
+    fights = {}
+    for label in ("pad", "whole"):
+        part = text.partition(f"fight_{label}")[2].partition(f"fought_{label}")[0]
+        a, b = seen.get(f"{label}_from"), seen.get(f"{label}_to")
+        fights[label] = (abs(b[4] - a[4]) if a and b else 0, hits(part, "player"))
+    last = text.partition("rival hp ")[2]
+    beaten = any(b <= 0 for _, b in hits(last, "rival"))
+    states = re.findall(r"in_stage=(\w+).*?results=(\w+)", last)
+    return [(bool(made) and made[0] == char and made[2] > 0, f"a second character stands in the solo stage and is stepped: {made}"),
+            (bool(hits(first, "rival")), f"the player's swings take its HP: {hits(first, 'rival')}"),
+            (any(moved > 40 for moved, _ in fights.values()), "it walks: " + ", ".join(f"{k} {v[0]}" for k, v in fights.items())),
+            (any(h for _, h in fights.values()), "its swings take the player's HP: " + ", ".join(f"{k} {v[1]}" for k, v in fights.items())),
+            (beaten, f"it can be beaten: {hits(last, 'rival')}"),
+            (beaten and bool(states) and all(s == ("true", "false") for s in states), f"the stage goes on after it was beaten: {states}")]
+
+
 def rival_check(logs: dict[str, str], args: argparse.Namespace) -> list[tuple[bool, str]]:
+    """The way that got furthest counts; what the others did is in the lines."""
     results = []
     for name, text in logs.items():
-        seen = {m.group(1): [int(v) for v in m.groups()[1:]] for m in RIVAL_STATE.finditer(text)}
-        made, first = seen.get("made"), text.partition("fight_pad")[0]
-
-        def hits(part: str, who: str) -> list[tuple[int, int]]:
-            return [(int(a), int(b)) for w, a, b in RIVAL_HIT.findall(part) if w == who and int(b) < int(a)]
-
-        results.append((bool(made) and made[0] == args.rival and made[2] > 0, f"{name}: a second character stands in the solo stage and is stepped: {made}"))
-        results.append((bool(hits(first, "rival")), f"{name}: the player's swings take its HP: {hits(first, 'rival')}"))
-        ways = {}
-        for label in ("pad", "whole"):
-            part = text.partition(f"fight_{label}")[2].partition(f"fought_{label}")[0]
-            a, b = seen.get(f"{label}_from"), seen.get(f"{label}_to")
-            ways[label] = (abs(b[4] - a[4]) if a and b else 0, hits(part, "player"))
-        results.append((any(moved > 40 for moved, _ in ways.values()), f"{name}: it walks: " + ", ".join(f"{k} {v[0]}" for k, v in ways.items())))
-        results.append((any(h for _, h in ways.values()), f"{name}: its swings take the player's HP: " + ", ".join(f"{k} {v[1]}" for k, v in ways.items())))
-        last = text.partition("rival hp ")[2]
-        results.append((any(b <= 0 for _, b in hits(last, "rival")), f"{name}: it can be beaten: {hits(last, 'rival')}"))
-        states = re.findall(r"in_stage=(\w+).*?results=(\w+)", last)
-        results.append((bool(states) and all(s == ("true", "false") for s in states), f"{name}: the stage goes on afterwards: {states}"))
+        parts = re.split(r"\[test\] rival_way (\d)", text)
+        ways = {int(w): rival_way_check(part, args.rival) for w, part in zip(parts[1::2], parts[2::2])}
+        if not ways:
+            results.append((False, f"{name}: no stage was started"))
+            continue
+        best = max(ways, key=lambda w: sum(ok for ok, _ in ways[w]))
+        score = ", ".join(f"way {w}: {sum(ok for ok, _ in r)} of {len(r)}" for w, r in ways.items())
+        results += [(ok, f"{name}: way {best}: {line}") for ok, line in ways[best]]
+        results.append((all(ok for ok, _ in ways[best]), f"{name}: {score}"))
     return results
 
 
@@ -8391,7 +8416,7 @@ SCENARIOS = {
         2, curses_steps, curses_check,
         mod_settings={"god_mode": False, "selected_tier": 0, "free_play_unlock_all": True, "party_boss_scaling": 0}),
     "rival": Scenario(
-        "rival", "probe, solo Ch1: a second character (--rival ID, --rival-made own|remote) stands in the stage, can be hit, walks up, "
+        "rival", "probe, solo Ch1: a second character (--rival ID, --rival-ways 1-4: how it is made) stands in the stage, can be hit, walks up, "
                  "hits back and can be beaten without ending the stage",
         1, rival_steps, rival_check,
         mod_settings={"god_mode": False, "selected_tier": 0, "free_play_unlock_all": True}),
@@ -9082,8 +9107,7 @@ def build_parser() -> argparse.ArgumentParser:
         p.add_argument("--sorin", choices=("host", "all", "none"), default="host",
                        help="sorin: who picks character 12 (none: whatever the save holds)")
         p.add_argument("--rival", type=int, default=2, help="rival: the other character (default 2, Alucard; the player is Soma)")
-        p.add_argument("--rival-made", choices=("own", "remote"), default="own",
-                       help="rival: made the way the game makes this PC's player, or another PC's")
+        p.add_argument("--rival-ways", default="1-4", help="rival: ways of making it, tried in turn until one works (Way in src/rival.h)")
         p.add_argument("--partner", type=int, default=2, help="sorin_crush: who does it with Sorin (6 = Shanoa; default 2, Alucard)")
         p.add_argument("--keep-save", action="store_true",
                        help="bots keep the profile and save of their last run instead of a fresh sandbox copy")

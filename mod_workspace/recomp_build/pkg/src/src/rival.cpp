@@ -1,9 +1,10 @@
 // Rival (in work, a probe): see rival.h.
 //
 // What the game does (read from its code, docs in the plan):
-//   sub_8247B9D0  makes one player while the stage loads: r4 network id, r5 control (1 = this PC's player, 2 = another PC's),
-//                 r6 place in the roster, r7 slot, r8 outfit, r10 character. It is called once per lobby player, so a second
-//                 call right after the own player's adds one in the next slot.
+//   sub_8245C990  makes a player: r3 place in the roster, r4 slot; returns its handle. It loads the character's module and pictures.
+//   sub_82479998  (the stage scene) calls it in solo for slot 0 and then sets the player up itself (address 0x8247A244 on): what
+//                 SetUp does here. In co-op it calls sub_8247B9D0 per lobby player, which does both and enters it into the party.
+// So there are several ways to make a second one; the probe tries them one after the other (Way), a stage each.
 //   +2352         the control. 2: TakeDamage does nothing (the owner's PC does it) and the pad isn't read. 1: it also gets what
 //                 belongs to this PC's player. The rival is a 2, and a 1 only inside the few calls that need it.
 //   +2364 / +2365 scripted input. A player with the first set and the second clear can be hit by players in every mode
@@ -27,7 +28,7 @@
 #include "run_stats.h"
 #include "testbot.h"
 
-extern "C" REX_FUNC(__imp__sub_8247B9D0);  // makes one player of the stage
+extern "C" REX_FUNC(__imp__sub_8245C990);  // makes a player object
 extern "C" REX_FUNC(__imp__sub_8244B018);  // puts a player's hurt boxes into the room
 extern "C" REX_FUNC(__imp__sub_8244E268);  // ModifyHP
 
@@ -42,12 +43,16 @@ using guest::U32;
 
 constexpr uint32_t kFeet = 2260u, kCharacter = 2328u, kModule = 2340u, kControl = 2352u, kScripted = 2364u, kScriptedOff = 2365u,
                    kHeld = 2368u, kPressed = 2372u, kState = 572u;
+constexpr uint32_t kOutfit = 88u, kPad = 2356u, kNetId = 2360u, kReadsPad = 2380u, kSince = 2388u, kSinceSeconds = 2396u;  // as the scene fills them
+constexpr uint32_t kSetUpMethod = 24u, kSinceStart = 0x82931880u, kSecondsStart = 0x82102FDCu;
 constexpr uint32_t kOwn = 1u, kRemote = 2u;
-constexpr uint32_t kSave = 0x82933588u, kSaveMode = 4024u, kSaveUnhurt = 19404u;  // mode 0 = solo; the byte = nothing has hurt the player yet
+constexpr uint32_t kSave = 0x82933588u, kSaveIsSolo = 4038u, kSaveUnhurt = 19404u;  // bytes; the second = nothing has hurt the player yet
 constexpr uint32_t kStagePtr = 0x8291D9C8u, kStageDeaths = 84u;
 
 std::atomic<int> g_character{0};
-std::atomic<bool> g_as_own{true}, g_whole_step{false}, g_fight{false};
+std::atomic<int> g_way{0};
+std::atomic<bool> g_whole_step{false}, g_fight{false}, g_waiting{false};
+std::atomic<bool> g_was_hit{false}, g_has_hit{false};  // what the probe has to show
 std::atomic<float> g_set_hp{-1.0f};
 std::atomic<uint32_t> g_player{0u}, g_slot{0u};
 std::atomic<int> g_steps{0};
@@ -76,47 +81,72 @@ void SetHittable(uint32_t player, bool on) {
   SetByte(player + kScriptedOff, 0u);
 }
 
-// `own` = the call that made this PC's player, as it was before the game ran it.
-void MakeBeside(const PPCContext& own, uint8_t* base) {
+// What the scene does with the solo player it has just made.
+void SetUp(PPCContext call, uint8_t* base, uint32_t player, uint32_t control) {
+  const uint32_t module = U32(player + kModule);
+  SetU32(player + kControl, control);
+  REXLOG_INFO("[test] rival: setting up {:#x}, module {:#x}, control {}", player, module, control);
+  if (module) {
+    call.r3.u64 = module;
+    call.r4.u64 = control;
+    PPCContext& ctx = call;
+    REX_CALL_INDIRECT_FUNC(U32(U32(module) + kSetUpMethod));
+  }
+  SetU32(player + kNetId, 1u);
+  SetU32(player + kPad, 0u);
+  SetU32(player + kReadsPad, 1u);
+  SetU32(player + kSince, U32(kSinceStart));
+  SetU32(player + kSince + 4u, U32(kSinceStart + 4u));
+  SetU32(player + kSinceSeconds, U32(kSecondsStart));
+  SetByte(player + kOutfit, 0u);
+  SetByte(player + kOutfit + 1u, 0u);
+}
+
+// `from` = the registers at a place where the scene itself makes players; `scene` = the scene.
+void Make(const PPCContext& from, uint8_t* base, uint32_t scene) {
+  constexpr uint32_t kSlot = 1u;
   const int character = g_character.load();
-  g_player.store(0u);
-  g_steps.store(0);
-  g_brain = {};
-  if (character <= 0 || !testbot::Active()) return;
-  const uint32_t slot = own.r7.u32 + 1u;
-  if (U32(kSave + kSaveMode) != 0u || slot >= guest::kPlayerSlots || PlayerInSlot(slot)) {
-    REXLOG_INFO("[test] rival: not made (mode {}, slot {})", U32(kSave + kSaveMode), slot);
+  const auto way = static_cast<Way>(g_way.load());
+  if (PlayerInSlot(kSlot)) {
+    REXLOG_INFO("[test] rival: slot {} is taken", kSlot);
     return;
   }
-  PPCContext call = own;
+  PPCContext call = from;
   call.r3.u64 = static_cast<uint32_t>(character);
   sub_8245C6E8(call, base);  // character -> place in the roster
   const uint32_t place = call.r3.u32;
-  if (place == 0xFFFFFFFFu) {
-    REXLOG_INFO("[test] rival: no character {}", character);
-    return;
+  REXLOG_INFO("[test] rival: way {}, character {} (roster {}), slot {}, scene {:#x}", static_cast<int>(way), character,
+              static_cast<int32_t>(place), kSlot, scene);
+  if (place == 0xFFFFFFFFu) return;
+  call = from;
+  if (way == Way::kLobbyCall) {
+    call.r3.u64 = scene;
+    call.r4.u64 = 1u;  // network id
+    call.r5.u64 = kRemote;
+    call.r6.u64 = place;
+    call.r7.u64 = kSlot;
+    call.r8.u64 = 0u;
+    call.r9.u64 = 0u;
+    call.r10.u64 = static_cast<uint32_t>(character);
+    sub_8247B9D0(call, base);
+    REXLOG_INFO("[test] rival: the party's call came back");
+  } else {
+    call.r3.u64 = place;
+    call.r4.u64 = kSlot;
+    __imp__sub_8245C990(call, base);
+    REXLOG_INFO("[test] rival: the game made handle {:#x}", call.r3.u32);
   }
-  const uint32_t control = g_as_own.load() ? kOwn : kRemote;
-  REXLOG_INFO("[test] rival: making character {} (roster {}) in slot {} as {}", character, place, slot, control);
-  call = own;
-  call.r4.u64 = (own.r4.u32 + 1u) & 0xFFu;  // nobody's network id
-  call.r5.u64 = control;
-  call.r6.u64 = place;
-  call.r7.u64 = slot;
-  call.r8.u64 = 0u;
-  call.r9.u64 = 0u;
-  call.r10.u64 = static_cast<uint32_t>(character);
-  __imp__sub_8247B9D0(call, base);
-  const uint32_t player = PlayerInSlot(slot);
+  const uint32_t player = PlayerInSlot(kSlot);
   if (!player) {
-    REXLOG_INFO("[test] rival: the game made none");
+    REXLOG_INFO("[test] rival: nobody in slot {}", kSlot);
     return;
   }
+  if (way != Way::kLobbyCall) SetUp(from, base, player, way == Way::kInsideRemote ? kRemote : kOwn);
   SetU32(player + kControl, kRemote);
   SetHittable(player, true);
-  g_slot.store(slot);
+  g_slot.store(kSlot);
   g_player.store(player);
-  REXLOG_INFO("[test] rival: made {:#x}, module {:#x}", player, U32(player + kModule));
+  REXLOG_INFO("[test] rival: made {}", TestDescribe());
 }
 
 }  // namespace
@@ -168,6 +198,7 @@ HitScope::~HitScope() {
     SetByte(victim_ + kScripted, scripted_);
     SetByte(victim_ + kScriptedOff, scripted_off_);
   }
+  if (hp < hp_) (kind_ == Kind::kOnRival ? g_was_hit : g_has_hit).store(true);
   static std::atomic<int> turned_away{0};
   if (hp < hp_ || turned_away.fetch_add(1) < 10) {
     REXLOG_INFO("[test] rival hit: {} power {:.0f} hp {:.0f} -> {:.0f} result {}", kind_ == Kind::kOnRival ? "on rival" : "on player",
@@ -208,15 +239,23 @@ void EndInput(uint32_t player) {
   SetU32(player + kControl, t_control);
 }
 
-void TestArm(int character, bool as_own, bool whole_step) {
-  g_as_own.store(as_own);
-  g_whole_step.store(whole_step);
+void AfterSceneStep(PPCContext& ctx, uint8_t* base, uint32_t scene) {
+  if (g_waiting.exchange(false)) Make(ctx, base, scene);
+}
+
+void TestArm(int character, Way way) {
+  g_way.store(static_cast<int>(way));
+  g_whole_step.store(false);
+  g_was_hit.store(false);
+  g_has_hit.store(false);
   g_fight.store(false);
   g_character.store(character);
 }
 void TestFight(bool on) { g_fight.store(on); }
 void TestWholeStep(bool on) { g_whole_step.store(on); }
 void TestSetHp(float hp) { g_set_hp.store(hp); }
+bool TestThere() { return Is(g_player.load()); }
+bool TestProven() { return g_was_hit.load() && g_has_hit.load(); }
 
 bool TestPos(float* x, float* y) {
   const uint32_t player = g_player.load();
@@ -238,10 +277,27 @@ std::string TestDescribe() {
 
 }  // namespace harmony::rival
 
-REX_HOOK_RAW(sub_8247B9D0) {
-  const PPCContext before = ctx;
-  __imp__sub_8247B9D0(ctx, base);
-  if (before.r5.u32 == harmony::rival::kOwn) harmony::rival::MakeBeside(before, base);
+// Slot 0 = this PC's player, made while a solo stage loads.
+REX_HOOK_RAW(sub_8245C990) {
+  using namespace harmony::rival;
+  const uint32_t slot = ctx.r4.u32, scene = ctx.r21.u32;  // the scene keeps itself in r21
+  __imp__sub_8245C990(ctx, base);
+  if (slot != 0u) return;
+  g_player.store(0u);
+  g_waiting.store(false);
+  g_steps.store(0);
+  g_brain = {};
+  if (g_character.load() <= 0 || !harmony::testbot::Active()) return;
+  if (Byte(kSave + kSaveIsSolo) == 0u) {
+    REXLOG_INFO("[test] rival: not a solo stage");
+    return;
+  }
+  const auto way = static_cast<Way>(g_way.load());
+  if (way == Way::kInside || way == Way::kInsideRemote) {
+    Make(ctx, base, scene);  // on a copy of the registers
+  } else {
+    g_waiting.store(true);
+  }
 }
 
 // The player's hurt boxes: with a rival in the stage they are of the kind a player's attack touches.
