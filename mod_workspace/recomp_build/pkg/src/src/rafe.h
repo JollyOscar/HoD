@@ -1,0 +1,22 @@
+#pragma once
+
+#include <cstdint>
+
+#include <rex/hook.h>
+
+// Rafe Harrow (character 13), off unless the data build put him in the roster ("rafe" in mod_config.json).
+// The functions he needs are already hooked for Sorin or in mod_tiers: those hooks call these.
+namespace harmony::rafe {
+
+// sub_826565F0: loads his base character's module when the path is dllRafe.dll. False = not his.
+bool LoadModule(PPCContext& ctx, uint8_t* base);
+// sub_824457B8, before and after the game's constructor.
+bool IsHisModule(uint32_t path);
+void AfterConstruct(uint32_t player);
+// sub_8246E108: his slot of a held weapon's record gets the pictures of his base character.
+void BorrowWeaponPicture(uint32_t record);
+// sub_82446AD8, around the game's step of a player.
+void BeforePlayerStep(PPCContext& ctx, uint8_t* base, uint32_t player, uint32_t object, bool is_local);
+void AfterPlayerStep(uint32_t player, uint32_t object, bool is_local, float dt);
+
+}  // namespace harmony::rafe

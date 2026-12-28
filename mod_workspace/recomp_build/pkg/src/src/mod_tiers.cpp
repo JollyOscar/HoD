@@ -72,6 +72,7 @@
 #include "run_stats.h"
 #include "safe_file.h"
 #include "sorin_crush.h"
+#include "rafe.h"
 #include "sorin_moves.h"
 #include "sorin_skills_core.h"
 #include "endless.h"
@@ -4539,7 +4540,9 @@ REX_HOOK_RAW(sub_82446AD8) {
     s_last_god_player.store(0u, std::memory_order_release);
   }
 
+  if (player_dll) harmony::rafe::BeforePlayerStep(ctx, base, game_player, player_dll, is_local);
   __imp__sub_82446AD8(ctx, base);
+  if (player_dll) harmony::rafe::AfterPlayerStep(game_player, player_dll, is_local, dt);
 
   if (inf_mp) {
     refill_local_mp();

@@ -20,6 +20,7 @@
 
 #include "generated/default/harmonyrecomp_init.h"
 
+#include "rafe.h"
 #include "sorin_skills_core.h"
 #include "sorin_slot.h"
 #include "sorin_text.h"
@@ -118,6 +119,7 @@ void harmony::sorin_slot::AfterAttackStart(size_t n, uint32_t state) {
 
 // sub_826565F0(r3 module path, r4 flags) -> module handle, 0 = failed (LoadLibraryEx)
 REX_HOOK_RAW(sub_826565F0) {
+  if (harmony::rafe::LoadModule(ctx, base)) return;  // the mod's other character
   auto* mem = REX_KERNEL_MEMORY();
   char* path = (mem && ctx.r3.u32) ? mem->TranslateVirtual<char*>(ctx.r3.u32) : nullptr;
   char* name = SorinModuleName(path);
@@ -141,8 +143,10 @@ REX_HOOK_RAW(sub_824457B8) {
   auto* mem = REX_KERNEL_MEMORY();
   const bool sorin =
       mem && ctx.r4.u32 && SorinModuleName(mem->TranslateVirtual<char*>(ctx.r4.u32)) != nullptr;
+  const bool rafe = mem && harmony::rafe::IsHisModule(ctx.r4.u32);
   __imp__sub_824457B8(ctx, base);
   const uint32_t player = ctx.r3.u32;
+  if (rafe) harmony::rafe::AfterConstruct(player);
   if (!sorin || !player) return;
   auto word = [&](uint32_t addr) { return mem->TranslateVirtual<uint8_t*>(addr); };
   const uint32_t object = rex::memory::load_and_swap<uint32_t>(word(player + kPlayerModuleOff));
