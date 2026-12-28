@@ -115,7 +115,7 @@ REX_HOOK_RAW(sub_8246C3E8) {
 REX_HOOK_RAW(sub_8246E108) {
   const uint32_t id = U32(ctx.r3.u32 + 388u);
   const uint32_t holder = HolderId(ctx, base, U32(ctx.r3.u32 + 392u));
-  if (holder == harmony::rafe::kCharId) harmony::rafe::BorrowWeaponPicture(WeaponRecord(ctx, base, id));
+  if (holder == harmony::rafe::kCharId) harmony::rafe::SetWeaponPicture(WeaponRecord(ctx, base, id), id);
   if (holder == kCharId && IsBorrowedSword(id)) {
     if (const uint32_t rec = WeaponRecord(ctx, base, id)) {
       const uint32_t look = BorrowedLook(id, U32(rec + kRecordElements));

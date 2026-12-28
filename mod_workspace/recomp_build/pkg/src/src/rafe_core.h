@@ -14,6 +14,18 @@ inline constexpr uint32_t kWeaponGids = 51u, kGuardGids = 551u, kSubweaponGids =
 inline constexpr uint32_t kBaseWhip = kWeaponGids + 123u;       // the Vampire Killer, which his whips are made from
 inline constexpr uint32_t kBareKnuckles = kWeaponGids + 121u;   // what the game puts into an empty hand
 
+// The picture of a weapon in his hand (the last of the four picture bytes of its record), 0 = its own. Same as "gfx" in rafe_gear.py.
+inline constexpr uint32_t WhipPicture(uint32_t weapon_id) {
+  constexpr uint32_t kSteel = 0xD2u, kBlue = 0xD5u, kGold = 0xD6u;
+  if (weapon_id == kBaseWhip - kWeaponGids || weapon_id == 225u) return kSteel;
+  return weapon_id == 226u ? kBlue : weapon_id >= 227u && weapon_id <= 229u ? kGold : 0u;
+}
+
+// His own animations (tools/rafe_art/poses.py), after the 83 of his base character, and their lengths in ticks of 1/60 s.
+inline constexpr uint32_t kAnimCount = 99u;
+inline constexpr uint32_t kAnimWhip = 34u, kAnimWhipRunning = 83u, kAnimCard = 84u, kAnimCardLow = 85u, kAnimCardAir = 86u, kAnimRush = 87u, kAnimRushIce = 88u;
+inline constexpr uint32_t kCardTicks = 18u, kRushTicks = 28u, kRushIceTicks = 34u;
+
 // Which items he can use, the same rule as rafe_can_use() in patchers/rafe_gear.py. game_check(char id) is the game's own mask test.
 // Whips: his own and the one they are made from. Armour: his own and everything Jonathan can wear. The rest is the
 // game's answer for a character no table names: consumables yes, everybody's skills no. His own skills are his cards.
