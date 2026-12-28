@@ -5,7 +5,7 @@ Off unless he is on (patchers/rafe.py: "rafe" in mod_config.json, HOD_RAFE=1/0).
 from this file. BALANCE: every number here is a proposal for Dennis.
 
 What it adds when on
-  * weapons 225..232 in the Fuma DLC weapon table (weaponset_dlc16.dat), in ids that hold blank records otherwise
+  * weapons 225..229 in the Fuma DLC weapon table (weaponset_dlc16.dat), in ids that hold blank records otherwise
     (patchers/late_gear.py writes that part of the table, 195..224 stay free for Sorin), and armour 400..404 at the end of the
     Ch11 DLC guard table (346..399 stay free for other gear). IDs are save data: append only, never renumber;
   * his full name, story and short name in textres16, categories 6/7/8, index 2 (1 = Sorin's, blank while Sorin is off);
@@ -68,25 +68,19 @@ WHIP_SLOT, SUIT_SLOT = 0, 12
 # ---- items ------------------------------------------------------------------------------------------------------------
 # pool: random chest pool (10 = lowest ... 0 = highest), None = never. drops: (stage stem, per-mille weight) boss chest entries
 # for Hard+ (min_tier 1) / Legend (2). Stars: 5 only for Last Trump, the last of his line.
+# Only a few whips of his own, and they look like the Vampire Killer, as every whip user's does (Alex, 2026-12-28): the pictures are its.
 
 RAFE_WEAPONS: List[dict] = [
     {"id": 225, "name": "Carter's Whip", "rarity": 1, "atk": 14, "pool": None,
      "desc": "It drove his father's wagon.\nThe horses never felt it once."},
-    {"id": 226, "name": "Blackthorn Lash", "rarity": 2, "atk": 24, "stats": {"mnd": 1}, "pool": 8,
-     "desc": "Braided from a hedge that grew\non a grave. It still has thorns."},
-    {"id": 227, "name": "Tollkeeper", "rarity": 3, "atk": 36, "stats": {"str": 1, "mnd": 1}, "pool": 5,
-     "desc": "It hung at a bridge for years.\nMost travellers simply paid."},
-    {"id": 228, "name": "Crossroads", "rarity": 4, "atk": 50, "stats": {"str": 1, "int": 1, "mnd": 1}, "pool": 2,
+    {"id": 226, "name": "Crossroads", "rarity": 3, "atk": 40, "stats": {"str": 1, "int": 1, "mnd": 1}, "pool": 5,
      "desc": "Four cords, one from each road.\nIt always knows the way back."},
-    {"id": 229, "name": "Last Trump", "rarity": 5, "atk": 62, "stats": {"str": 2, "int": 2, "mnd": 2}, "pool": 0,
+    {"id": 227, "name": "Last Trump", "rarity": 5, "atk": 62, "stats": {"str": 2, "int": 2, "mnd": 2}, "pool": 0,
      "desc": "The card a reader never shows.\nRafe wears it on his belt."},
-    {"id": 230, "name": "Crossroads +1", "rarity": 4, "atk": 68, "stats": {"str": 3, "int": 3, "mnd": 3}, "min_tier": 1,
-     "drops": [("stage00_02_set_hard", 34), ("stage00_07_set_hard", 34)],
-     "desc": "A fifth cord, from a road that\nis on nobody's map."},
-    {"id": 231, "name": "Last Trump +1", "rarity": 5, "atk": 76, "stats": {"str": 4, "int": 4, "mnd": 4}, "min_tier": 1,
+    {"id": 228, "name": "Last Trump +1", "rarity": 5, "atk": 76, "stats": {"str": 4, "int": 4, "mnd": 4}, "min_tier": 1,
      "drops": [("stage00_08_set_hard", 32), ("stage00_10_set_hard", 32)],
      "desc": "Turned over a second time.\nIt was the same card."},
-    {"id": 232, "name": "Last Trump +2", "rarity": 5, "atk": 82, "stats": {"str": 6, "int": 6, "mnd": 6}, "min_tier": 2,
+    {"id": 229, "name": "Last Trump +2", "rarity": 5, "atk": 82, "stats": {"str": 6, "int": 6, "mnd": 6}, "min_tier": 2,
      "drops": [("stage00_11_set_hard", 32)],
      "desc": "Nothing in the deck beats it.\nHe has looked."},
 ]

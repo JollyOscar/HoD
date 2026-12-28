@@ -52,7 +52,7 @@ constexpr uint32_t kLateBaseWeapon[] = {
 constexpr uint32_t kLateWeaponCount = sizeof(kLateBaseWeapon) / sizeof(kLateBaseWeapon[0]);
 
 // Rafe's whips (patchers/rafe_gear.py), all made from the Vampire Killer.
-constexpr uint32_t kFirstWhip = 225, kWhips = 8, kBaseWhip = 123;
+constexpr uint32_t kFirstWhip = 225, kWhips = 5, kBaseWhip = 123;
 
 constexpr uint32_t kBadelaire = 19;  // the game grows this one with play time, by its id
 
