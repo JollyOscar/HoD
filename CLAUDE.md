@@ -302,6 +302,14 @@ PowerShell session. First full build (extract, codegen, compile; 10-30 min, ~10 
 - `sorin_movelist.{h,cpp}` + `sorin_movelist_core.h` — F6 > Character > Sorin's Moves (only where the install has him): every input, MP cost and effect,
   focus, and each sword's draw traits. Display only. The words are built from `kTune`, the beats and `kDrawTraits`, so a balance change updates the page;
   a new move or input needs a row in `Moves()`. Offline test `tools/tests/sorin_movelist_core_test.cpp` (run from the repo root: it checks the sword names against `patchers/sorin_gear.py`).
+- `rafe_cards.{h,cpp}` + `rafe_cards_core.h`, `rafe_moves_core.h`, `rafe_found_core.h`, `rafe_net_core.h` — Rafe Harrow's cards (character 13, off by default; his body is `rafe.cpp`).
+  RB / Y turn the Suit in hand, B plays an Arcana: alone The Magician (changes the whip for 14 s), with a side The Chariot (rush), Up The Tower, Down The Moon. Four of the twelve pairs exist (`kPairs[..].ready`:
+  Magician and Chariot with Flame and Frost); a card that is in no finished pair is never given. A pair, its MP and power = `kPairs`; how the moves run = `kTune`; which boss has which card = `kBossCards`: all proposals for Dennis.
+  Card ids 20..26 (category 10) and their places are saved: only append. What he owns is in `user_data/mod_rafe.toml`. Only his own PC adds hit boxes; friends get effects and his state with extras type 18 (host-synced: yes).
+  His body calls `OnWhip` every step of a lash (else the changed whip does nothing) and plays it at `WhipOf().speed`; `MoveOf` says which pose to show. Effects are plain shapes until they have pictures.
+  He must never change anything for others: every call into `rafe_cards` from a shared hook does nothing unless its player is a Rafe (`tools/tests/rafe_guard_test.py` lists them all: a new call needs its line there).
+  Offline test `tools/tests/rafe_cards_core_test.cpp`; bot scenarios `rafe_cards`, `rafe_cards_coop` (need a `HOD_RAFE=1` sandbox); bot action `rafe`.
+- `player_moves.{h,cpp}` — engine calls for a player's own moves (only Rafe's use them so far; Sorin keeps his own copies in `sorin_moves.cpp`): MP, sounds, attack and element flags, a hit box of our own, moving a player up to a wall, the directions held.
 - `randomizer.{h,cpp}` — v3.1 Loot Randomizer: one seeded permutation of items (host-synced `rando_mode`/`rando_seed`, wire v10 bytes
   [22..26]) applied to chest rolls (`sub_823AA6D8` return, after pity, hook in mod_tiers), enemy item drops (`sub_82242F18`, enemy+62360) and
   soul drops (`sub_82239560` r6). Classes come from `hrmod/rando_classes.tsv` (`patchers/randomizer.py`, which is the reference

@@ -9,14 +9,13 @@
 
 #include "generated/default/harmonyrecomp_init.h"
 
-#include "damage_meter.h"
 #include "guest_mem.h"
 #include "rafe.h"
+#include "rafe_cards.h"
 #include "rafe_core.h"
 #include "sorin_moves.h"
 #include "testbot.h"
 
-#include <atomic>
 #include <cmath>
 #include <cstring>
 
@@ -38,7 +37,9 @@ constexpr char kModule[] = "dllRafe.dll";
 constexpr char kBaseModule[] = "dllJonathan.dll";  // longer than kModule: needs a string of its own
 constexpr size_t kMaxPath = 256;
 constexpr uint32_t kVtableHead = 16u, kVtableBytes = 2048u, kVtableGetId = 576u;
-constexpr uint32_t kIdOff = 2328u, kObjectOff = 2340u, kPadOff = 2356u, kPosOff = 2260u;
+constexpr uint32_t kPlayerAttackFlags = 0x80000001u;
+constexpr uint32_t kOpdOff = 44u, kOpdSeconds = 104u;  // his sprite animation: seconds into it
+constexpr uint32_t kLocalOff = 2352u, kIdOff = 2328u, kObjectOff = 2340u, kPadOff = 2356u, kPosOff = 2260u;
 constexpr uint32_t kPhysicsOff = 88u, kSwingKindOff = 308u, kGroundOff = 556u, kFrozenOff = 2932u, kStateOff = 572u, kFacingLeftOff = 592u;
 constexpr uint32_t kShoveOff = 2520u, kFeetOff = 2444u, kAnimOff = 56u;
 constexpr float kUphill = 0.7f;  // the game runs him up stairs (45 degrees) at 0.7 of his speed
@@ -48,7 +49,12 @@ constexpr uint32_t kDpadLeft = 3u, kDpadRight = 4u;
 
 uint32_t g_path = 0, g_vtable = 0, g_id_thunk = 0;
 float g_run = 0.0f, g_last_vx = 0.0f;  // his running speed, as the game last ran him
-std::atomic<uint32_t> g_swinging{0u};   // the player whose whip is out
+struct WhipEnd {
+  bool seen = false, told = false;  // a box in this step; the cards were told it is out
+  float x = 0.0f, y = 0.0f;         // its far end, from his place
+};
+WhipEnd g_whip;                             // of this PC's player
+thread_local uint32_t t_boxes_of = 0;  // whose boxes the game is building
 bool g_ran_on = false;                 // the last swing moved him
 
 void AnswersId(PPCContext& ctx, uint8_t*) { ctx.r3.u64 = harmony::rafe::kCharId; }
@@ -159,10 +165,16 @@ void BorrowWeaponPicture(uint32_t record) {
 }
 
 void BeforePlayerStep(PPCContext& ctx, uint8_t* base, uint32_t player, uint32_t object, bool is_local, float dt) {
-  if (!is_local || U32(player + kIdOff) != kCharId) return;
+  if (U32(player + kIdOff) != kCharId) return;
+  // A slower lash (Frost): his animation, which also times the hits and the end of the swing, gets less time, on friends' PCs too.
+  if (U32(object + kStateOff) == kStateSwing && U32(player + kFrozenOff) == 0u && dt > 0.0f && dt < 0.25f) {
+    const uint32_t opd = U32(player + kOpdOff);
+    const float less = (1.0f - rafe_cards::WhipOf(player).speed) * dt;
+    if (less > 0.0f && IsGuestPtr(opd) && F32(opd + kOpdSeconds) > less) PutF32(opd + kOpdSeconds, F32(opd + kOpdSeconds) - less);
+  }
+  if (!is_local) return;
   const uint32_t physics = U32(object + kPhysicsOff), state = U32(object + kStateOff);
   if (!IsGuestPtr(physics)) return;
-  g_swinging.store(state == kStateSwing ? player : 0u, std::memory_order_relaxed);
   const bool ground = U32(object + kGroundOff) == 1u;
   const int side = HeldSide(ctx, base, U32(player + kPadOff));
   const float vx = F32(physics + kVx);
@@ -177,10 +189,25 @@ void BeforePlayerStep(PPCContext& ctx, uint8_t* base, uint32_t player, uint32_t 
   if (speed != 0.0f && !pause && dt > 0.0f && dt < 0.25f) Walk(ctx, base, player, speed * dt);
 }
 
-void OnBox(uint8_t* base, uint32_t shape, uint32_t owner) {
-  if (g_swinging.load(std::memory_order_relaxed) == 0u || !testbot::Active() || !damage_meter::TestIsLocalAttack(base, owner)) return;
-  REXLOG_INFO("[test] rafe box owner={:#x} type={} {:.0f} {:.0f} {:.0f} {:.0f}", owner, U32(shape + 4u), F32(shape + 8u), F32(shape + 12u),
-              F32(shape + 16u), F32(shape + 20u));
+void BeforeHitboxes(uint32_t player) {
+  if (!player || U32(player + kIdOff) != kCharId || U32(player + kLocalOff) != 1u) return;
+  // The box of the last step, moved to where he is now: 1/60 s late, which the cards don't notice.
+  const uint32_t object = U32(player + kObjectOff);
+  const bool live = g_whip.seen && IsGuestPtr(object) && U32(object + kStateOff) == kStateSwing;
+  if (live || g_whip.told) rafe_cards::OnWhip({live, F32(player + kPosOff) + g_whip.x, F32(player + kPosOff + 4u) + g_whip.y});
+  g_whip = {.told = live};
+  t_boxes_of = player;
+}
+
+void AfterHitboxes() { t_boxes_of = 0u; }
+
+void OnBox(uint32_t shape, uint32_t flags) {
+  const uint32_t player = t_boxes_of;
+  if (!player || (flags & kPlayerAttackFlags) != kPlayerAttackFlags || !IsGuestPtr(shape) || U32(shape + 4u) != 1u) return;
+  const float x = F32(player + kPosOff), y = F32(player + kPosOff + 4u);
+  const float x0 = F32(shape + 8u) - x, y0 = F32(shape + 12u) - y, x1 = F32(shape + 16u) - x, y1 = F32(shape + 20u) - y;
+  const float far_x = std::fabs(x0) > std::fabs(x1) ? x0 : x1;
+  if (!g_whip.seen || std::fabs(far_x) > std::fabs(g_whip.x)) g_whip = {true, g_whip.told, far_x, 0.5f * (y0 + y1)};
 }
 
 void AfterPlayerStep(uint32_t player, uint32_t object, bool is_local, float dt) {

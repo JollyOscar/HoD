@@ -9,6 +9,7 @@
 #include "crush_scale.h"
 #include "curses.h"
 #include "rival.h"
+#include "rafe_cards.h"
 #include "sorin_moves.h"
 #include "ui_layout.h"
 
@@ -324,7 +325,7 @@ bool BossDownSeen() {
 bool Wanted() {
   return harmony::stage_flow::IsInStage() &&
          (CardEnabled() || ShareEnabled() || harmony::testbot::Active() || harmony::practice::Active() ||
-          harmony::sorin_moves::WantsEnemies());
+          harmony::sorin_moves::WantsEnemies() || harmony::rafe_cards::Plays());
 }
 
 void SetLocalPlayer(uint32_t game_player) { S().local_player.store(game_player, std::memory_order_relaxed); }
@@ -706,6 +707,7 @@ void RecordLocalHit(uint32_t enemy, int local_attack, bool measured, float hp_dr
                     float attack_dmg, bool lethal, bool with_others) {
   if (local_attack == 0) return;
   harmony::sorin_moves::OnLocalHit(enemy, measured ? hp_drop : attack_dmg);
+  harmony::rafe_cards::OnLocalHit(enemy, measured ? hp_drop : attack_dmg);
   harmony::balance_probe::OnLocalHit(enemy, measured ? hp_drop : attack_dmg, lethal);
   const bool dual = local_attack == 2;
   float amount = 0.0f;
