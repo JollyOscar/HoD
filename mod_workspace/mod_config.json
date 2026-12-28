@@ -1,6 +1,6 @@
 {
   "mod_name": "Castlevania: Harmony of Despair - Custom Expansion Mod",
-  "mod_version": "3.3.3",
+  "mod_version": "3.3.4",
   "changelog": [
     "NEW (v3.3.4): Curses. On chapter select press X (Single Player, or the host of a room) and pick handicaps for the next stage: Swift Foes (enemies and bosses are 20% faster), Cruel Foes (hits hurt 50% more), No Healing (nothing gives HP back) and Hunted. Each one gives everybody 5 LCK, up to 20 with all four. In co-op the whole room plays with the host's curses. They are off again when you restart the game, and with God Mode on they give no LCK.",
     "NEW (v3.3.4): Hunted, the curse with a rival: 40 to 80 seconds into the stage another character comes after you, any of the cast, with their own weapon and skills. Beat them and everybody gets one more item from the boss's chest. They leave when the boss fight begins. In a room everyone fights the same one; DLC characters only come if every player in the room has them. Not in Boss Rush, Endless, the daily challenge or Practice, not in a full room of six, and not with God Mode on.",
