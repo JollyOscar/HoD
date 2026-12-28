@@ -19,6 +19,9 @@
 //                 and the first half has cleared the scripted masks by then. sub_82448A58 is called right before that part and
 //                 sub_82447D40 right after it (nobody else calls them), so BeginAttack and EndAttack sit there.
 //   sub_8245CF08  "is every player down?", over the list: the rival doesn't count.
+//   sub_82440E68  a player's member number in the room, 0 = not in it. Few callers check for 0: an enemy that is after the rival would be
+//                 run by no PC and look for it at (0, 0). So the rival counts as the player it is after; sub_8244F0E8 (makes the name
+//                 above a player's head, and crashes on a 0) is left out for it.
 //   +12           what the game does with an object: bit 0 its step, bit 1 the second half of it, bit 3 drawing. All off = hidden.
 //   +2644 / +2648 the power of the weapon in each hand, for a control of 2 (sub_824519C8). The owner's PC sends it; here we fill it in.
 
@@ -63,6 +66,8 @@ extern "C" REX_FUNC(__imp__sub_8245CF08);  // is every player down?
 extern "C" REX_FUNC(__imp__sub_82459E30);  // a player's gear when they first step
 extern "C" REX_FUNC(__imp__sub_8247C4E0);  // the stage scene lets go of its players
 extern "C" REX_FUNC(__imp__sub_82448A58);  // the last call before the game looks at the attack buttons
+extern "C" REX_FUNC(__imp__sub_82440E68);  // a player's member number in the room
+extern "C" REX_FUNC(__imp__sub_8244F0E8);  // the name above a player's head
 extern "C" REX_FUNC(__imp__sub_8244E268);  // ModifyHP
 
 namespace harmony::rival {
@@ -76,6 +81,7 @@ using Clock = std::chrono::steady_clock;
 
 constexpr uint32_t kFeet = 2260u, kCharacter = 2328u, kModule = 2340u, kControl = 2352u, kScripted = 2364u, kScriptedOff = 2365u,
                    kHeld = 2368u, kPressed = 2372u, kState = 572u, kAttackHand = 2476u, kNoHand = 6u;
+constexpr uint32_t kShielded = 2376u, kBlinks = 2464u;  // bytes, either one turns hits away
 constexpr uint32_t kOutfit = 88u, kPad = 2356u, kNetId = 2360u, kReadsPad = 2380u, kSince = 2388u, kSinceSeconds = 2396u;  // as the scene fills them
 constexpr uint32_t kSetUpMethod = 24u, kMaxHpMethod = 696u, kSinceStart = 0x82931880u, kSecondsStart = 0x82102FDCu;
 constexpr uint32_t kPhysics = 88u, kPhysicsX = 328u;  // of the module; then x, y, their speeds
@@ -133,6 +139,7 @@ struct Stage {
 };
 Stage g_stage;
 
+thread_local bool t_counted = false;  // the hit being worked out got as far as its damage
 thread_local uint32_t t_control = kRemote;  // from BeginInput to EndInput
 std::atomic<uint32_t> g_press{0u};          // pressed in the first half of the step, for the second
 thread_local uint32_t t_attacker = 0u, t_attacker_control = kRemote;  // from BeginAttack to EndAttack
@@ -418,6 +425,14 @@ uint32_t Prey(uint32_t rival) {
 
 }  // namespace
 
+uint32_t StandsFor(uint32_t handle) {
+  const uint32_t player = g_player.load(std::memory_order_relaxed);
+  if (!player || handle != g_handle.load(std::memory_order_relaxed)) return handle;
+  uint32_t other = Prey(player);
+  if (!other) other = OwnPlayer();
+  return other ? U32(other + kHandle) : handle;
+}
+
 bool Is(uint32_t player) { return player != 0u && player == g_player.load(std::memory_order_relaxed); }
 bool Wanted() { return g_player.load(std::memory_order_relaxed) != 0u; }
 int Slot() { return SlotOf(g_handle.load()); }
@@ -433,6 +448,7 @@ HitScope::HitScope(PPCContext& ctx, uint8_t* base, uint32_t victim, uint32_t att
   if (!attacker || attacker == victim || U32(attacker + kControl) != kOwn) refused_ = true;
   if (refused_) return;
   on_rival_ = true;
+  t_counted = false;
   control_ = U32(victim + kControl);
   unhurt_ = Byte(kSave + kSaveUnhurt);
   if (const uint32_t stage = U32(kStagePtr)) deaths_ = U32(stage + kStageDeaths);
@@ -443,6 +459,10 @@ HitScope::HitScope(PPCContext& ctx, uint8_t* base, uint32_t victim, uint32_t att
 HitScope::~HitScope() {
   if (!on_rival_) return;
   SetU32(victim_ + kControl, control_);
+  if (!t_counted && testbot::Active()) {  // the game turned it away itself
+    REXLOG_INFO("[test] rival hit: turned away, blinking {} shielded {} state {}", Byte(victim_ + kBlinks), Byte(victim_ + kShielded),
+                U32(U32(victim_ + kModule) + kState));
+  }
   SetByte(kSave + kSaveUnhurt, unhurt_);  // the player's own record, not the rival's
   if (const uint32_t stage = U32(kStagePtr)) SetU32(stage + kStageDeaths, deaths_);
   bool lives = false;
@@ -454,6 +474,7 @@ HitScope::~HitScope() {
 }
 
 double DamageOnRival(PPCContext& ctx, uint8_t* base, double damage) {
+  t_counted = true;
   const uint32_t player = g_player.load();
   const bool decides = Decides();
   bool over = false;
@@ -517,7 +538,7 @@ bool BeginInput(PPCContext& ctx, uint8_t* base, uint32_t player, float dt) {
   SetU32(player + kHeld, pad.held);
   SetU32(player + kPressed, pad.pressed);
   g_press.fetch_or(pad.pressed);
-  for (uint32_t hand = 0; hand < 2u; ++hand) SetF32(player + kHandPower + 4u * hand, HandPower(ctx, base, player, hand));
+  for (uint32_t hand = 0; hand < 2u; ++hand) SetF32(player + kHandPower + 4u * hand, std::max(1.0f, HandPower(ctx, base, player, hand)));  // 0 would never count as a hit
   if (pad.pressed && testbot::Active()) REXLOG_INFO("[test] rival presses {:#x} at ({:.0f}, {:.0f})", pad.pressed, there.x, there.y);
   t_control = U32(player + kControl);
   SetU32(player + kControl, kOwn);
@@ -723,6 +744,15 @@ REX_HOOK_RAW(sub_8245C808) {
   Forget();
   Make(ctx, base);
   __imp__sub_8245C808(ctx, base);
+}
+
+REX_HOOK_RAW(sub_82440E68) {
+  ctx.r3.u64 = harmony::rival::StandsFor(ctx.r3.u32);
+  __imp__sub_82440E68(ctx, base);
+}
+
+REX_HOOK_RAW(sub_8244F0E8) {
+  if (!harmony::rival::Is(ctx.r3.u32)) __imp__sub_8244F0E8(ctx, base);
 }
 
 REX_HOOK_RAW(sub_82448A58) {

@@ -58,6 +58,21 @@ int main() {
     for (int i = 0; i < 60 * 5; ++i) up.Step({20.0f, -400.0f}, kDt);
     Check(up.Lost(), "far above is out of reach");
   }
+  for (const float reach : {30.0f, 36.0f, 88.0f}) {  // a player who stands still: every swing starts at a distance where it hits
+    Brain b(reach);
+    float x = 2.0f, moved = 0.0f;
+    int swings = 0;
+    bool far_enough = true, faced = true;
+    uint32_t before = 0;
+    for (int i = 0; i < 60 * 20; ++i) {
+      const Pad p = b.Step({x, 0.0f, moved}, kDt);
+      if (p.pressed & (kAttack | kSub | kSkill)) ++swings, far_enough &= std::fabs(x) >= 12.0f && std::fabs(x) <= reach, faced &= before == (x < 0.0f ? kLeft : kRight);
+      before = p.held;
+      moved = (p.held & kRight) ? 2.0f : (p.held & kLeft) ? -2.0f : 0.0f;
+      x -= moved;
+    }
+    Check(swings >= 11 && far_enough && faced, "keeps a little distance and faces the player");
+  }
   {
     Check(MaxHp(1200.0f) == 360.0f && MaxHp(0.0f) == kRules.least_hp, "HP from the boss's");
     Check(DamageTo(5.0f, 1000.0f) == 40.0f && DamageTo(90.0f, 1000.0f) == 90.0f, "a weak weapon still gets there");

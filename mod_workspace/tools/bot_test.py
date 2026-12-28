@@ -2754,8 +2754,9 @@ def daily_clear(dx: int = 0, coop: bool = True) -> list[dict]:
     wait = [{"do": "wait", "ms": 12000}] if coop else [  # Gergoth doesn't come to the door by himself, and 12 s next to him are deadly
         {"do": "wait", "ms": 3000}, {"do": "track_enemy", "name": BOSS_CODE[1]}, {"do": "warp_enemy", "dx": 0},
         {"do": "wait_for", "state": "hurt", "timeout_ms": 20000}]
+    back = [] if coop else [{"do": "warp_boss", "chapter": 1}, {"do": "wait", "ms": 1500}]  # the warp to the chest only works from there
     return [{"do": "curses", "label": "played"},
-            {"do": "warp_boss", "chapter": 1}, *wait, {"do": "god"}, *([{"do": "sync", "name": "kill"}] if coop else []), {"do": "kill_boss"},
+            {"do": "warp_boss", "chapter": 1}, *wait, {"do": "god"}, *back, *([{"do": "sync", "name": "kill"}] if coop else []), {"do": "kill_boss"},
             {"do": "wait", "ms": 4000}, {"do": "warp_boss_chest", "dx": dx, "dy": -24}, *([{"do": "sync", "name": "chest"}] if coop else []),
             {"do": "open_boss_chest", "dx": dx, "tries": 6},
             {"do": "wait_for", "state": "results", "timeout_ms": 60000}, {"do": "wait", "ms": 3000}]
@@ -2902,16 +2903,20 @@ def daily_coop_check(logs: dict[str, str], args: argparse.Namespace) -> list[tup
 RIVAL_BOSS_HP = 1200  # Ch1's first boss form alone (party_scale_core.h): a rival must not count as a second player
 
 
+# A katana: quick, and it hits from 6 to 59 px in front. The axe of the sandbox's Soma passes over whoever stands close and is not tall.
+RIVAL_SWORD = [{"do": "set_equip", "char": 1, "slot": 0, "gid": 51 + 6}, {"do": "set_equip", "char": 1, "slot": 1, "gid": 0}]
+
+
 def rival_steps(i: int, role: str, args: argparse.Namespace) -> list[dict]:
     """Solo Ch1 as Soma, a stage for each character of --rival, who steps in after a few seconds: the player hits it, stands still
     while it attacks, and beats it. Then, one per stage in turn: back to the lobby with it beaten, the boss chest with its extra item,
     the player's death beside one that is alive, and one that has to leave for the boss."""
     def swings(n: int) -> list[dict]:
-        return [step for _ in range(n) for step in ({"do": "rival", "op": "warp", "dx": -30}, {"do": "press", "button": "X", "ms": 80, "gap_ms": 700})]
+        return [step for _ in range(n) for step in ({"do": "rival", "op": "warp", "dx": -36}, {"do": "press", "button": "X", "ms": 80, "gap_ms": 700})]
 
     heal = {"do": "hp", "delta": 9999}
     to_lobby = [{"do": "return_lobby"}, {"do": "wait_for", "state": "solo_prep", "timeout_ms": 90000}]
-    beat = [{"do": "rival", "op": "hp", "to": 1}, {"do": "wait", "ms": 300}, *swings(4), {"do": "wait", "ms": 5000},
+    beat = [{"do": "rival", "op": "hp", "to": 1}, {"do": "wait", "ms": 300}, *swings(6), {"do": "wait", "ms": 5000},
             {"do": "rival", "op": "state", "label": "beaten"}, {"do": "state"}]
     ends = [("beaten", [*beat, *to_lobby]),
             ("chest", [*beat, {"do": "god"}, {"do": "warp_boss", "chapter": 1}, {"do": "wait", "ms": 4000}, {"do": "kill_boss"}, {"do": "wait", "ms": 4000},
@@ -2921,12 +2926,12 @@ def rival_steps(i: int, role: str, args: argparse.Namespace) -> list[dict]:
             ("death", [{"do": "hp", "delta": -9999}, {"do": "wait", "ms": 1500},
                        {"do": "press_until", "button": "A", "state": "solo_prep", "every_ms": 3000, "timeout_ms": 90000}]),
             ("boss", [{"do": "warp_boss", "chapter": 1}, {"do": "wait", "ms": 5000}, {"do": "rival", "op": "state", "label": "at_boss"}, *to_lobby])]
-    steps = BOOT + [{"do": "set_char", "char": 1}, {"do": "press_until", "button": "A", "state": "solo_prep", "every_ms": 2500, "timeout_ms": 60000},
+    steps = BOOT + [{"do": "set_char", "char": 1}, *RIVAL_SWORD, {"do": "press_until", "button": "A", "state": "solo_prep", "every_ms": 2500, "timeout_ms": 60000},
                     {"do": "wait", "ms": 2500}]
     for n, char in enumerate(parse_chapters(args.rival, 12)):
         end, last = ends[n % len(ends)]
         fight = [{"do": "wait", "ms": 1000}, {"do": "rival", "op": "state", "label": "from"}, heal, {"do": "wait", "ms": 9000},
-                 {"do": "rival", "op": "state", "label": "to"}, heal, {"do": "log", "text": "swings"}, *swings(3), heal]
+                 {"do": "rival", "op": "state", "label": "to"}, heal, {"do": "log", "text": "swings"}, *swings(4), heal]
         steps += [{"do": "log", "text": f"rival_char {char} {end}"}, {"do": "rival", "op": "arm", "char": char, "wait": 4},
                   {"do": "launch", "chapter": 1, "hard": False},
                   {"do": "wait_for", "state": "chapter", "n": 1, "timeout_ms": 120000},
@@ -2997,10 +3002,11 @@ def rival_check(logs: dict[str, str], args: argparse.Namespace) -> list[tuple[bo
 def rival_coop_steps(i: int, role: str, args: argparse.Namespace) -> list[dict]:
     """The host puts Hunted on; the usual rules pick who comes. Both see the same one in the same place, both can hurt it and
     be hurt, the guest's hit ends it, and each gets the extra item from the boss chest."""
-    swing = [step for _ in range(3) for step in ({"do": "rival", "op": "warp", "dx": -30 if role == "host" else 30},
+    swing = [step for _ in range(5) for step in ({"do": "rival", "op": "warp", "dx": -36 if role == "host" else 36},
                                                  {"do": "press", "button": "X", "ms": 80, "gap_ms": 700})]
     steps = into_room(role, args.bots) + [{"do": "curses", "label": "lobby", "set": 8 if role == "host" else 0}, {"do": "wait", "ms": 4000},
                                           {"do": "rival", "op": "arm", "char": -1, "wait": 6}, {"do": "sync", "name": "set", "timeout_ms": 120000}]
+    steps[len(BOOT):len(BOOT)] = [{"do": "set_char", "char": 1}, *RIVAL_SWORD]  # read when the room opens
     if role == "host":
         steps.append({"do": "launch", "chapter": 1, "hard": False})
     steps += [{"do": "wait_for", "state": "chapter", "n": 1, "timeout_ms": 360000}, {"do": "wait_for", "state": "player", "timeout_ms": 120000},

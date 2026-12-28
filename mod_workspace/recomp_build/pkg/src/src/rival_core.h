@@ -144,14 +144,16 @@ struct Sight {
   float moved = 0.0f;          // how far the rival went sideways since the last step
 };
 
-// How close it has to be to swing: the whips reach further.
-constexpr float Reach(int character) { return character == 3 || character == 4 || character == 5 || character == 10 ? 88.0f : 36.0f; }
+// How close it has to be to swing: the whips reach further, Yoko's staff (8) less.
+constexpr float Reach(int character) { return character == 8 ? 30.0f : character == 3 || character == 4 || character == 5 || character == 10 ? 88.0f : 36.0f; }
 
 // Walks and jumps after the player and swings: one press, then a pause as long as a slow swing. Every fourth press is a skill
 // (the hand of the sub-weapon, then the skill button, in turn).
 class Brain {
  public:
   static constexpr float kPause = 1.0f, kTap = 0.08f, kHigh = 56.0f, kJumpHeld = 0.35f, kJumpPause = 1.0f, kStuck = 0.25f;
+  // Most weapons start to hit a little in front of their owner, so it doesn't stay on the player's spot.
+  static constexpr float kTooClose = 22.0f, kFreeAgain = 0.6f, kBackFor = 0.5f;
   static constexpr float kLost = 4.0f, kLostX = 520.0f, kLostY = 260.0f;
 
   explicit Brain(float reach = 36.0f) : reach_(reach) {}
@@ -168,13 +170,19 @@ class Brain {
     }
     const uint32_t side = s.dx < 0.0f ? kLeft : kRight;
     const bool level = std::fabs(s.dy) < kHigh;
+    if (level && turned_ == 0.0f && since_ >= kFreeAgain && back_ < kBackFor && (away < kTooClose || (back_ > 0.0f && away < reach_ * 0.8f))) {
+      back_ += dt;
+      turned_ = 0.0f;
+      pad.held = s.dx < 0.0f ? kRight : kLeft;
+      return pad;
+    }
     // `turned_`: a step towards the player comes before every swing, so it looks at them.
     if (away > reach_ || (level && since_ >= kPause && turned_ < kTap)) {
       pad.held = side;
       turned_ = away > reach_ ? 0.0f : turned_ + dt;
       blocked_ = away > reach_ && std::fabs(s.moved) < 20.0f * dt ? blocked_ + dt : 0.0f;
     } else if (level && since_ >= kPause) {
-      since_ = turned_ = blocked_ = 0.0f;
+      since_ = turned_ = blocked_ = back_ = 0.0f;
       ++presses_;
       button_ = presses_ % 4 != 0 ? kAttack : presses_ % 8 != 0 ? kSub : kSkill;
       pad.held = pad.pressed = button_;
@@ -196,7 +204,7 @@ class Brain {
   void Found() { lost_ = blocked_ = 0.0f; }
 
  private:
-  float reach_, since_ = kPause, turned_ = 0.0f, jump_ = kJumpPause, blocked_ = 0.0f, lost_ = 0.0f;
+  float reach_, since_ = kPause, turned_ = 0.0f, jump_ = kJumpPause, blocked_ = 0.0f, lost_ = 0.0f, back_ = 0.0f;
   int presses_ = 0;
   uint32_t button_ = kAttack;
   bool drops_ = false;
