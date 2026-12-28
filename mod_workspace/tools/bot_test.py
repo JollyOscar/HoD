@@ -7585,6 +7585,56 @@ def rafe_steps(i: int, role: str, args: argparse.Namespace) -> list[dict]:
     return steps + [mark("end"), {"do": "state"}]
 
 
+def rafe_pages_steps(i: int, role: str, args: argparse.Namespace) -> list[dict]:
+    """The equipment page of Rafe, Sorin and Jonathan with every row opened, the compendium and the sale; then Rafe wins Ch1 in his
+    own clothes, which saves. --keep-save, on a build without him: the same menus with that save. Screenshots at each "shot" mark."""
+    shot = lambda name: [{"do": "mark", "name": f"shot {name}"}, {"do": "wait", "ms": 1600}]
+    press = lambda b, gap=900, n=1: {"do": "press", "button": b, "gap_ms": gap, "count": n}
+    prep = [{"do": "press_until", "button": "A", "state": "solo_prep", "every_ms": 2500, "timeout_ms": 60000}, {"do": "wait", "ms": 2500}]
+    back = [{"do": "press_until", "button": "B", "state": "main_menu", "every_ms": 2500, "timeout_ms": 60000}, {"do": "wait", "ms": 1500}]
+    book = [press("Down", 500, 2), press("A", 3000)]
+    wear = [{"do": "set_equip", "char": 13, "slot": s, "gid": g} for s, g in RAFE_WEARS]
+
+    def pages(who: str, rows: int) -> list[dict]:
+        out = [*book, *shot(f"{who} book"), press("A", 3000), *shot(f"{who} gear")]
+        for n in range(rows):
+            out += [press("A", 1500), *shot(f"{who} row {n}"), press("B", 900), press("Down", 700)]
+        return out + [press("B", 2000), press("B", 2000)]
+    steps = list(BOOT) + [{"do": "roster"}]
+    if args.keep_save:  # as the save left it: his character is gone
+        return steps + [*shot("main"), *prep, *shot("prep"), {"do": "state"}, *pages("kept", 3), {"do": "sell_extras", "keep": 2, "seed": False}, {"do": "wait", "ms": 1500},
+                        *back, {"do": "roster", "select": 3}, {"do": "wait", "ms": 1500}, *prep, *shot("jonathan"), {"do": "launch", "chapter": 1, "hard": False},
+                        {"do": "wait_for", "state": "in_stage", "timeout_ms": 120000}, {"do": "wait_for", "state": "player", "timeout_ms": 60000}, {"do": "wait", "ms": 3000},
+                        *shot("stage"), {"do": "mark", "name": "rafe end"}, {"do": "state"}]
+    for cid, who in ((12, "sorin"), (3, "jonathan"), (13, "rafe")):
+        steps += [{"do": "roster", "select": cid}, {"do": "wait", "ms": 1500}, *(wear if cid == 13 else []), *prep, *pages(who, 11 if cid == 13 else 6)]
+        if cid != 13:
+            steps += back
+    steps += [*shot("prep"), {"do": "launch", "chapter": 1, "hard": False}, {"do": "wait_for", "state": "in_stage", "timeout_ms": 180000},
+              {"do": "wait_for", "state": "player", "timeout_ms": 60000}, {"do": "god"}, {"do": "wait", "ms": 3000}, *shot("stage"), *beat_gergoth(),
+              {"do": "press_until", "button": "A", "state": "solo_prep", "every_ms": 2500, "timeout_ms": 120000}, {"do": "wait", "ms": 4000},
+              *({"do": "equipped", "char": 13, "slot": s} for s, _ in RAFE_WEARS), {"do": "launch", "chapter": 1, "hard": False}, {"do": "wait_for", "state": "in_stage", "timeout_ms": 180000},
+              {"do": "wait_for", "state": "player", "timeout_ms": 60000}, {"do": "god", "on": False}, {"do": "wait", "ms": 3000}, {"do": "mark", "name": "rafe hurt"},
+              {"do": "warp_boss", "chapter": 1}, {"do": "wait", "ms": 4000}, {"do": "track_enemy", "name": BOSS_CODE[1]}, {"do": "warp_enemy", "dx": 0},
+              {"do": "wait_for", "state": "hurt", "timeout_ms": 30000, "required": False}, {"do": "wait", "ms": 2500},
+              {"do": "mark", "name": "rafe dead"}, {"do": "hp", "delta": -9999, "until": "dead", "tries": 60}, {"do": "wait", "ms": 6000}]
+    return steps + [{"do": "mark", "name": "rafe end"}, {"do": "state"}]
+
+
+def rafe_pages_check(logs: dict[str, str], args: argparse.Namespace) -> list[tuple[bool, str]]:
+    text = "\n".join(logs.values())
+    out = [("mark rafe end" in text, "the game ran to the end")]
+    if args.keep_save:
+        return out + [("[rafe] character object" not in text, "nobody is Rafe in this build")]
+    got = {int(s): int(g) for s, g in re.findall(r"equipped char 13 slot (\d+): (\d+)", text)}
+    out.append((got == dict(RAFE_WEARS), f"after a won stage he still wears {got}; want {dict(RAFE_WEARS)}"))
+    for part in ("hurt", "dead"):
+        rows = re.findall(r"rafe anim (\d+) logical \d+ state (\d+)", (text.split(f"mark rafe {part}", 1) + [""])[1].split("mark rafe ", 1)[0])
+        out.append((bool(rows), f"{part}: (animation, state) {list(dict.fromkeys(rows))}"))
+    return out
+
+
+RAFE_WEARS = ((0, 51 + 229), (2, 551 + 403), (3, 551 + 404), (4, 551 + 402))  # Last Trump, his hat, coat and scarf
 RAFE_STATES = {"slide": 10, "dive": 22}
 
 
@@ -7604,8 +7654,8 @@ def rafe_moves_steps(i: int, role: str, args: argparse.Namespace) -> list[dict]:
                     {"do": "wait_for", "state": "player", "timeout_ms": 60000}, {"do": "wait", "ms": 4000}]
     for name, part in tour:
         steps += [{"do": "mark", "name": "rafe " + name}, *part]
-    # The zombies further on in the first room hit him.
-    steps += [{"do": "mark", "name": "rafe hurt"}, {"do": "stick", "x": 1, "y": 0, "ms": 3500}, {"do": "wait_for", "state": "hurt", "timeout_ms": 30000}, {"do": "wait", "ms": 2500},
+    steps += [{"do": "mark", "name": "rafe hurt"}, {"do": "warp_boss", "chapter": 1}, {"do": "wait", "ms": 4000}, {"do": "track_enemy", "name": BOSS_CODE[1]}, {"do": "warp_enemy", "dx": 0},
+              {"do": "wait_for", "state": "hurt", "timeout_ms": 30000, "required": False}, {"do": "wait", "ms": 2500},
               {"do": "mark", "name": "rafe dead"}, {"do": "hp", "delta": -9999, "until": "dead", "tries": 60}, {"do": "wait", "ms": 6000}]
     return steps + [{"do": "mark", "name": "rafe end"}, {"do": "state"}]
 
@@ -7658,8 +7708,7 @@ def rafe_cards_steps(i: int, role: str, args: argparse.Namespace) -> list[dict]:
         steps = BOOT + pick + [{"do": "press_until", "button": "A", "state": "solo_prep", "every_ms": 2500, "timeout_ms": 60000}]
     else:
         steps = into_room(role, args.bots)
-        if play:
-            steps[len(BOOT):len(BOOT)] = pick
+        steps[len(BOOT):len(BOOT)] = pick if play else [{"do": "roster", "select": 3}, {"do": "wait", "ms": 1500}, {"do": "roster"}]  # the friend: Jonathan, whose code he shares
     if play:
         steps += [{"do": "wait", "ms": 2500}, {"do": "launch", "chapter": 1, "hard": False}]
     steps += [{"do": "wait_for", "state": "in_stage", "timeout_ms": 180000}, {"do": "wait_for", "state": "player", "timeout_ms": 60000},
@@ -7680,6 +7729,13 @@ def rafe_cards_steps(i: int, role: str, args: argparse.Namespace) -> list[dict]:
                               {"do": "release", "button": "Right"}, {"do": "wait", "ms": 1600}]
                 steps += [note(f"post_{suit}_{move}"), {"do": "enemy_hold", "on": False}, {"do": "wait", "ms": 500}]
         steps += [{"do": "press", "button": "Y", "ms": 80, "gap_ms": 600}, note("back")]
+    if args.bots > 1:
+        steps += [{"do": "sync", "name": "jonathan", "timeout_ms": 400000}]
+        if not play:
+            steps += [{"do": "warp_boss", "chapter": 1}, {"do": "wait", "ms": 4000}, {"do": "warp_enemy", "dx": -90, "dy": -20, "face": True, **CH1_ROOM}, {"do": "wait", "ms": 700},
+                      {"do": "probe", "op": "start", "label": "jonathan"}, {"do": "press", "button": "X", "ms": 120, "gap_ms": 1100, "count": 3}, {"do": "probe", "op": "stop"},
+                      {"do": "probe", "op": "start", "label": "jonathan_run"}, {"do": "hold", "button": "Left"}, {"do": "wait", "ms": 500},
+                      {"do": "press", "button": "X", "ms": 80, "gap_ms": 350}, {"do": "probe", "op": "stop"}, {"do": "release", "button": "Left"}]
     return steps + [{"do": "sync", "name": "end", "timeout_ms": 400000}, {"do": "state"}]
 
 
@@ -7707,6 +7763,8 @@ def rafe_cards_check(logs: dict[str, str], args: argparse.Namespace) -> list[tup
     turns = re.findall(r"rafe takes (\w+) in hand", text)
     out.append((turns == ["frost", "flame"], f"RB, then Y: {turns}"))
     for name, log in friends:
+        out.append((len(re.findall(r"\[probe-hit\] jonathan ", log)) > 0 and "[rafe] character object" in text, f"{name}: Jonathan's whip hits the boss next to him: {len(re.findall(r'[[]probe-hit[]] jonathan ', log))}"))
+        out.append(("rafe st=" not in log and "rafe plays" not in log, f"{name}: Jonathan has nothing of Rafe's"))
         got = {int(k): log.count(f"rafe effect {k} ") for k in range(1, 6)}
         out.append((got[1] == 2 and got[2] == 3 and got[3] == 3 and got[4] == 2 and got[5] >= 2, f"{name}: effects received {got} (1 cards, 2 blast, 3 slam, 4 rush, 5 flame)"))
         for want in ("whip flame", "whip frost", "rush flame", "rush frost"):
@@ -8646,6 +8704,11 @@ SCENARIOS = {
         "rafe", "1 solo bot: Rafe Harrow (character 13, needs a HOD_RAFE=1 sandbox) whips standing, running, in the air, into a wall and on the Ch1 boss",
         1, rafe_steps, rafe_check, timeout_s=600,
         mod_settings={"god_mode": True, "infinite_mana": True, "selected_tier": 0, "free_play_unlock_all": True}),
+    "rafe_pages": Scenario(
+        "rafe_pages", "1 solo bot: equipment page of Rafe, Sorin and Jonathan, then he wins Ch1 in his own clothes; again with --keep-save on a build without him: "
+                      "the same save still works (first run needs a HOD_RAFE=1 sandbox; screenshots at the \"shot\" marks)",
+        1, rafe_pages_steps, rafe_pages_check, timeout_s=900,
+    ),
     "rafe_moves": Scenario(
         "rafe_moves", "1 solo bot: Rafe does each ordinary move once; lists the animations of his sprite file the game plays (needs a HOD_RAFE=1 sandbox)",
         1, rafe_moves_steps, rafe_moves_check, timeout_s=600,
