@@ -41,6 +41,7 @@
 #include "card_rewards.h"
 #include "curses.h"
 #include "party_scale.h"
+#include "daily.h"
 #include "damage_meter.h"
 #include "balance_probe.h"
 #include "rival.h"
@@ -783,6 +784,15 @@ bool RunStep(size_t index, const Step& step) {
       TEST_LOG("curses set {}: {}", label, ok ? "ok" : "refused");
     }
     TEST_LOG("curses {}: {}", label, harmony::curses::DescribeForTest(REX_KERNEL_MEMORY()->virtual_membase()));
+    return true;
+  }
+  if (act == "daily") {
+    // chapter [skip] = it is the next day with that chapter from now on; locked = as if this PC didn't have today's chapter.
+    if (a.contains("chapter")) {
+      const int day = harmony::daily::TestDay(static_cast<int>(ArgNum(a, "chapter", 1)), static_cast<int>(ArgNum(a, "skip", 0)));
+      TEST_LOG("daily: day {} chapter {} curses {}", day, harmony::daily::Of(day).chapter, harmony::daily::Of(day).curses);
+    }
+    if (a.contains("locked")) harmony::daily::TestLock(Arg<bool>(a, "locked", false));
     return true;
   }
   if (act == "eat") {

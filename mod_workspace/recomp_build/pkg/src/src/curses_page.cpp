@@ -93,8 +93,10 @@ void OnSelectOpened() { g_page = {}; }
 
 bool OnSelectStep(PPCContext& ctx, uint8_t* base, uint32_t page) {
   const bool was_open = g_page.open;
-  const curses::Set before = mod_tiers::EffectiveCurses();
-  const Result result = Step(g_page, Read(ctx, base), before);
+  const curses::Set before = mod_tiers::OwnCurses();
+  Buttons buttons = Read(ctx, base);
+  if (!g_page.open && menu_modes::OnDailyRow(base, page)) buttons.open = false;  // that one has its own
+  const Result result = Step(g_page, buttons, before);
   if (result.set != before) mod_tiers::SetCurses(result.set);
   if (result.sound != Sound::kNone) {
     Call(ctx, base, sub_823DC270, result.sound == Sound::kBack ? kSoundBack : result.sound == Sound::kMove ? kSoundMove : kSoundConfirm);
@@ -103,7 +105,7 @@ bool OnSelectStep(PPCContext& ctx, uint8_t* base, uint32_t page) {
   if (g_page.open != was_open) ShowHint(ctx, base, page);
   {
     std::lock_guard lock(g_mutex);
-    g_shared = {{mod_tiers::EffectiveCurses(), g_page.row, mod_tiers::EffectiveGodMode()}, g_page.open, Clock::now()};
+    g_shared = {{mod_tiers::OwnCurses(), g_page.row, mod_tiers::EffectiveGodMode()}, g_page.open, Clock::now()};
   }
   return was_open || g_page.open;
 }

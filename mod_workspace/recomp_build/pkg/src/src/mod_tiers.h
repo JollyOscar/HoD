@@ -223,6 +223,10 @@ int EffectivePartyBossScaling();
 // Curses (curses_core.h): the host's in co-op. Setting them is refused in a stage, so a stage keeps the set it began with.
 bool SetCurses(uint8_t set);
 uint8_t EffectiveCurses();
+uint8_t OwnCurses();  // the ones this player has put on, also while the daily challenge has its own
+// The daily challenge (menu_modes): while set, the host's (or solo player's) rules are these curses, no God Mode, no infinite MP, no
+// extra MP regen, the usual revive and no party boss HP. The player's own settings stay as they are.
+void SetDailyRules(std::optional<uint8_t> curses);
 
 // HUD Tier Badge visibility preference (persisted in mod_progress.toml).
 bool ShowTierHud();

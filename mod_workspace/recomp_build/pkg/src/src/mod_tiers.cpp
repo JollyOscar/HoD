@@ -209,6 +209,7 @@ struct State {
   int pity_mode = harmony::pity::kDefaultMode;  // 0=Off, 1=Gentle, 2=Strong
   int party_boss_scaling = harmony::party_scale::kDefaultMode;  // 0=Off, 1=Light, 2=Standard
   harmony::curses::Set curses = 0;  // of the coming stage; not in the file
+  std::optional<harmony::curses::Set> daily;  // the daily challenge is on, with these curses (SetDailyRules)
 
   // Loot Randomizer (Host-synced): 0=Off, 1=Balanced, 2=Chaos
   int rando_mode = 0;
@@ -1156,6 +1157,16 @@ ModSettings LocalSettingsLocked(const State& s) {
   out.pity_mode = s.pity_mode;
   out.party_boss_scaling = s.party_boss_scaling;
   out.curses = s.curses;
+  if (s.daily.has_value()) {  // the same for everybody who plays it; what doesn't change the fight stays the host's
+    const ModSettings plain;
+    out.curses = *s.daily;
+    out.god_mode = out.infinite_mana = false;
+    out.bonus_mp_regen = plain.bonus_mp_regen;
+    out.skeleton_revive_mode = plain.skeleton_revive_mode;
+    out.skeleton_revive_kills = plain.skeleton_revive_kills;
+    out.skeleton_revive_seconds = plain.skeleton_revive_seconds;
+    out.party_boss_scaling = 0;
+  }
   return out;
 }
 
@@ -1957,7 +1968,7 @@ int EffectiveSomaSoulBonus() {
 
 int EffectiveBonusMpRegen() {
   std::lock_guard lock(S().mutex);
-  return S().host_override.has_value() ? S().host_override->bonus_mp_regen : S().bonus_mp_regen;
+  return S().host_override.has_value() ? S().host_override->bonus_mp_regen : LocalSettingsLocked(S()).bonus_mp_regen;
 }
 
 // Charlotte and Yoko dive kicks are part of the mod and always on (no toggle since v3.0.11).
@@ -1969,24 +1980,24 @@ bool EffectiveYokoDiveKick() { return true; }
 int EffectiveSkeletonReviveMode() {
   std::lock_guard lock(S().mutex);
   return S().host_override.has_value() ? S().host_override->skeleton_revive_mode
-                                       : S().skeleton_revive_mode;
+                                       : LocalSettingsLocked(S()).skeleton_revive_mode;
 }
 
 int EffectiveSkeletonReviveKills() {
   std::lock_guard lock(S().mutex);
   return S().host_override.has_value() ? S().host_override->skeleton_revive_kills
-                                       : S().skeleton_revive_kills;
+                                       : LocalSettingsLocked(S()).skeleton_revive_kills;
 }
 
 int EffectiveSkeletonReviveSeconds() {
   std::lock_guard lock(S().mutex);
   return S().host_override.has_value() ? S().host_override->skeleton_revive_seconds
-                                       : S().skeleton_revive_seconds;
+                                       : LocalSettingsLocked(S()).skeleton_revive_seconds;
 }
 
 bool EffectiveInfiniteMana() {
   std::lock_guard lock(S().mutex);
-  return S().host_override.has_value() ? S().host_override->infinite_mana : S().infinite_mana;
+  return S().host_override.has_value() ? S().host_override->infinite_mana : LocalSettingsLocked(S()).infinite_mana;
 }
 
 static std::atomic<bool> g_test_god{false};
@@ -1999,7 +2010,7 @@ bool EffectiveGodMode() { return g_test_god.load(std::memory_order_relaxed) || G
 
 bool GodModeSetting() {
   std::lock_guard lock(S().mutex);
-  return S().host_override.has_value() ? S().host_override->god_mode : S().god_mode;
+  return S().host_override.has_value() ? S().host_override->god_mode : LocalSettingsLocked(S()).god_mode;
 }
 
 int EffectiveChestDupeMode() {
@@ -2038,7 +2049,7 @@ int EffectivePityMode() {
 
 int EffectivePartyBossScaling() {
   std::lock_guard lock(S().mutex);
-  return S().host_override.has_value() ? S().host_override->party_boss_scaling : S().party_boss_scaling;
+  return S().host_override.has_value() ? S().host_override->party_boss_scaling : LocalSettingsLocked(S()).party_boss_scaling;
 }
 
 bool SetCurses(uint8_t set) {
@@ -2053,9 +2064,19 @@ bool SetCurses(uint8_t set) {
   return true;
 }
 
+uint8_t OwnCurses() {
+  std::lock_guard lock(S().mutex);
+  return S().curses;
+}
+
+void SetDailyRules(std::optional<uint8_t> curses) {
+  std::lock_guard lock(S().mutex);
+  S().daily = curses;
+}
+
 uint8_t EffectiveCurses() {
   std::lock_guard lock(S().mutex);
-  return S().host_override.has_value() ? S().host_override->curses : S().curses;
+  return S().host_override.has_value() ? S().host_override->curses : LocalSettingsLocked(S()).curses;
 }
 
 bool ShowTierHud() {

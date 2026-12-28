@@ -1501,6 +1501,10 @@ REX_HOOK_RAW(sub_82445228) {
     return;
   }
   if (harmony::sorin_moves::OnButtonPressed(ctx, base)) return;  // Sorin's skill buttons
+  if (harmony::menu_modes::HidesPress(ctx.r3.u32)) {  // A on a daily challenge that can't be played here
+    ctx.r3.u64 = 0u;
+    return;
+  }
   if (harmony::sorin_skills::HidesPress(ctx.r3.u32)) {  // A on one of his skills in the equipment menu: there is nothing to pick
     ctx.r3.u64 = 0u;
     return;

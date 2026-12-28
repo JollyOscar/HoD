@@ -31,6 +31,7 @@ set(HARMONYRECOMP_SOURCES
     src/stage_flow.cpp
     src/menu_tiers.cpp
     src/menu_modes.cpp
+    src/daily.cpp
     src/tier_records.cpp
     src/boss_hud.cpp
     src/level_up.cpp

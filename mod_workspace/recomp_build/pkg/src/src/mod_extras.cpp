@@ -72,6 +72,7 @@
 #include "crush_scale.h"
 #include "endless.h"
 #include "endless_core.h"
+#include "daily.h"
 #include "damage_meter.h"
 #include "balance_probe.h"
 #include "jukebox.h"
@@ -2804,6 +2805,7 @@ void Init(const std::filesystem::path& user_data_root,
   harmony::cards::Init(user_data_root);
   harmony::card_aura::Init(user_data_root);
   harmony::tier_records::Init(user_data_root);
+  harmony::daily::Init(user_data_root);
 }
 
 void LogStatus() {
@@ -4506,6 +4508,10 @@ void WarpToBossHotkey() {
   const bool host = harmony::netplay::sessions::IsHosting();
   if (!solo && !host) {
     harmony::notice::Post("Only the Host can warp the party to the boss.", 3.0);
+    return;
+  }
+  if (harmony::menu_modes::DailyDay() != 0) {
+    harmony::notice::Post("No boss warp in the daily challenge: everybody walks.", 3.0);
     return;
   }
   const int ch = harmony::stage_flow::CurrentStageChapter();

@@ -325,6 +325,14 @@ inline constexpr Topic kTopics[] = {
      "- Each one gives everybody 5 LCK, up to 20. With God Mode on they give nothing.\n"
      "- They stay on until you take them off or close the game. Survival has none.\n"
      "> topic:luck\n> topic:tiers"},
+    {"daily", "enemy:death", Section::kModes, "Daily challenge", "daily challenge day date best time curse",
+     "The last row where you select the chapter. Every day it is another chapter with two curses, and the same for everybody who plays this version.\n"
+     "- The day changes at midnight UTC. A challenge you have already picked stays, so a room can play on past midnight.\n"
+     "- You choose the difficulty. Your best score and time of the day are kept for each one, alone and in a room separately.\n"
+     "- The rules are fixed meanwhile: no God Mode, no infinite MP, no extra MP regen, no party boss HP, the usual revive, no boss warp.\n"
+     "- Each of the two curses gives 5 LCK. Your own curses rest and are back when you pick something else.\n"
+     "- If a chapter isn't unlocked on your PC, the row says so.\n"
+     "> topic:curses\n> topic:tiers"},
     {"survival", "char:2", Section::kModes, "Survival", "versus pvp fight players",
      "The original game's fight of players against each other: the last one standing wins. A match lasts 3 minutes. The mod's difficulties don't "
      "apply here.\n"

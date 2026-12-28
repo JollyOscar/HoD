@@ -212,6 +212,7 @@ REX_HOOK_RAW(sub_82414908) {
   g_select.running = true;
   __imp__sub_82414908(ctx, base);
   g_select.running = false;
+  harmony::menu_modes::OnSelectTicked();
   const int after = SelectStep(base);
   // The game wrote its own "Hard" if its switch ran.
   if (after != before) {
