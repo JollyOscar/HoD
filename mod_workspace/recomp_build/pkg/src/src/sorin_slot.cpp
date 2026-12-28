@@ -21,6 +21,8 @@
 #include "generated/default/harmonyrecomp_init.h"
 
 #include "rafe.h"
+#include "rafe_menu_core.h"
+#include "rafe_text.h"
 #include "sorin_skills_core.h"
 #include "sorin_slot.h"
 #include "sorin_text.h"
@@ -187,7 +189,7 @@ REX_HOOK_RAW(sub_825B3890) {
   const char* text = harmony::sorin::TextOfParts(ctx.r6.u32, ctx.r7.u32, ctx.r8.u32);
   if (!text) text = harmony::sorin_skills::TextOfParts(ctx.r6.u32, ctx.r7.u32, ctx.r8.u32);
   if (!text) text = harmony::rafe::TextOfParts(ctx.r6.u32, ctx.r7.u32, ctx.r8.u32);
-  if (!text) text = harmony::rafe_menu::TextOfParts(ctx.r6.u32, ctx.r7.u32, ctx.r8.u32);
+  if (!text) text = harmony::rafe_menu::CardText(ctx.r6.u32, ctx.r7.u32, ctx.r8.u32);
   __imp__sub_825B3890(ctx, base);
   if (!text || !buffer || ctx.r3.u32 == 0u || std::strlen(text) >= room) return;
   if (auto* out = REX_KERNEL_MEMORY()->TranslateVirtual<char*>(buffer)) {

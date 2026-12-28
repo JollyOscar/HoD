@@ -83,6 +83,7 @@
 #include "voice_language.h"
 #include "sorin_crush.h"
 #include "sorin_gear_core.h"
+#include "rafe_cards.h"
 #include "sorin_moves.h"
 #include "sorin_skills_core.h"
 #include "sorin_slot.h"
@@ -108,6 +109,8 @@
 #include "sprite_preview_core.h"
 #include "card_sound.h"
 #include "practice.h"
+#include "rafe_core.h"
+#include "rafe_menu.h"
 #include "rival.h"
 #include "yamato_id.h"
 #include "widescreen.h"
@@ -1975,6 +1978,10 @@ void OnNetPacket(uint32_t from_vip, uint16_t /*from_port*/, const uint8_t* data,
     harmony::sorin_moves::OnNetPacket(from_vip, data, len);
     return;
   }
+  if (type == kPktRafe) {
+    harmony::rafe_cards::OnNetPacket(from_vip, data, len);
+    return;
+  }
   if (type == kPktCardPickup) {
     harmony::cards::OnNetPacket(from_vip, data, len);
     return;
@@ -2599,6 +2606,7 @@ class ExtrasHudDialog final : public rex::ui::ImGuiDialog {
     harmony::practice::Draw(io);
     harmony::rival::Draw(io);
     harmony::sorin_moves::Draw(io);
+    harmony::rafe_cards::Draw(io);
     harmony::card_aura::Draw(io);  // before the crush: its darkness and its glass lie over the auras
     harmony::sorin_crush::Draw(io);
     harmony::teammates::Draw(io);
@@ -2820,6 +2828,7 @@ void Init(const std::filesystem::path& user_data_root,
   E().initialized = true;
   harmony::pity::Init(user_data_root);
   harmony::cards::Init(user_data_root);
+  harmony::rafe_cards::Init(user_data_root);
   harmony::card_aura::Init(user_data_root);
   harmony::tier_records::Init(user_data_root);
   harmony::daily::Init(user_data_root);
@@ -4387,6 +4396,7 @@ void RequestBossDownRevive() {
 
 void OnStageLifecycleEvent(int event_type, int chapter, bool /*is_hard*/, int end_reason) {
   harmony::cards::OnStageChange(event_type == 2 || event_type == 3);
+  harmony::rafe_cards::OnStageChange();
   std::string toast;
   {
     std::lock_guard lock(E().mutex);

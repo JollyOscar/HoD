@@ -9,13 +9,13 @@
 
 #include "rafe_menu.h"
 
-#include <atomic>
 #include <cmath>
 
 #include <rex/hook.h>
 #include <rex/logging.h>
 
 #include "mod_extras.h"
+#include "rafe_cards.h"
 #include "rafe_core.h"
 #include "rafe_text.h"
 
@@ -28,28 +28,21 @@ extern "C" REX_FUNC(sub_823F4090);  // the details of its row
 namespace harmony::rafe_menu {
 namespace {
 
+using rafe_cards::Level;
+using rafe_cards::SuitInHand;
+
 constexpr uint32_t kSaveManager = 0x82933588u;
 constexpr uint32_t kCurrentCharacter = kSaveManager + 4033u;  // u8, from 1
 constexpr uint32_t kButtonA = 13u, kConfirmSound = 4u;
-constexpr uint32_t SlotAt(uint32_t slot) { return kSaveManager + 4120u + (kRafe * 15u + slot - 5u) * 4u; }  // 15 u32 per character
-
-std::atomic<int> g_suit{kFlame};
-int StartLevel(int card) { return StartsWith(card) && Usable(card) ? 1 : 0; }
-Suit StartSuit() { return static_cast<Suit>(g_suit.load(std::memory_order_relaxed)); }
-void SetStartSuit(Suit suit) { g_suit.store(suit, std::memory_order_relaxed); }
-Source g_source{&StartLevel, &StartSuit, &SetStartSuit};
+constexpr uint32_t SlotAt(uint32_t slot) { return kSaveManager + 4120u + (kCharId * 15u + slot - 5u) * 4u; }  // 15 u32 per character
 
 thread_local bool t_shown = false;
 thread_local uint32_t t_row_slot = 0;     // the row's slot inside the page's step, 0 = not on one of his cards
 thread_local bool t_new_suit = false;
 
-bool IsHis(uint8_t* base) { return REX_LOAD_U8(kCurrentCharacter) == kRafe; }
+bool IsHis(uint8_t* base) { return REX_LOAD_U8(kCurrentCharacter) == kCharId; }
 
 }  // namespace
-
-void SetSource(const Source& source) { g_source = source; }
-int Level(int card) { return card >= 0 && card < kCards ? g_source.level(card) : 0; }
-Suit SuitInHand() { return g_source.suit_in_hand(); }
 
 ShownCards::ShownCards(uint8_t* base) : base_(base) {
   if (t_shown || !IsHis(base)) return;  // one page inside another: the outer one put them there
@@ -96,8 +89,7 @@ bool HidesPress(PPCContext& ctx, uint8_t* base) {
   const bool pressed = (ctx.r3.u32 & 0xFFu) != 0u;
   ctx = saved;
   const Suit now = SuitInHand(), next = NextSuit(now, &Level);
-  if (pressed && next != now) {
-    g_source.set_suit(next);
+  if (pressed && next != now && rafe_cards::SetSuit(next)) {
     t_new_suit = true;
     REXLOG_INFO("[rafe] Suit in hand from the menu: {}", kInfo[CardOf(next)].name);
   }
@@ -121,10 +113,10 @@ void OnMainLoopTick(uint8_t* base) {
 // sub_823E5050(r3 character, r4 global item id) -> how far the level bar of a skill slot is filled, 0..1, below 0 = none
 REX_HOOK_RAW(sub_823E5050) {
   using namespace harmony::rafe_menu;
-  const int card = ctx.r3.u32 == harmony::rafe::kRafe ? CardOfGid(ctx.r4.u32) : -1;
+  const int card = ctx.r3.u32 == harmony::rafe::kCharId ? CardOfGid(ctx.r4.u32) : -1;
   if (card < 0) {
     __imp__sub_823E5050(ctx, base);
     return;
   }
-  ctx.f1.f64 = BarOf(Level(card));
+  ctx.f1.f64 = BarOf(harmony::rafe_cards::Level(card));
 }

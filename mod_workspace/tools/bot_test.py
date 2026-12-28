@@ -7609,6 +7609,74 @@ def rafe_check(logs: dict[str, str], args: argparse.Namespace) -> list[tuple[boo
     return out
 
 
+# (Suit, MP of The Magician, MP of The Chariot, effect number of its lash) as in rafe_cards_core.h and rafe_net_core.h
+RAFE_SUITS = [("flame", 12, 9, 2), ("frost", 12, 9, 3)]
+
+
+def rafe_cards_steps(i: int, role: str, args: argparse.Namespace) -> list[dict]:
+    """The host's Rafe plays his first four pairs on the held Ch1 boss; in co-op the guest only watches."""
+    play = role == "host" or args.bots == 1
+    pick = [{"do": "roster", "select": 13}, {"do": "wait", "ms": 1500}, {"do": "roster"}]
+    if args.bots == 1:
+        steps = BOOT + pick + [{"do": "press_until", "button": "A", "state": "solo_prep", "every_ms": 2500, "timeout_ms": 60000}]
+    else:
+        steps = into_room(role, args.bots)
+        if play:
+            steps[len(BOOT):len(BOOT)] = pick
+    if play:
+        steps += [{"do": "wait", "ms": 2500}, {"do": "launch", "chapter": 1, "hard": False}]
+    steps += [{"do": "wait_for", "state": "in_stage", "timeout_ms": 180000}, {"do": "wait_for", "state": "player", "timeout_ms": 60000},
+              {"do": "god"}, {"do": "track_enemy", "name": BOSS_CODE[1]}, {"do": "wait", "ms": 4000}, {"do": "sync", "name": "start", "timeout_ms": 120000}]
+    if play:
+        note = lambda label: {"do": "rafe", "label": label}
+        steps += [{"do": "warp_boss", "chapter": 1}, {"do": "wait", "ms": 5000}, {"do": "fight_boss", "timeout_ms": 60000}, {"do": "wait", "ms": 1500}]
+        for n, (suit, *_) in enumerate(RAFE_SUITS):
+            if n:
+                steps += [{"do": "press", "button": "RB", "ms": 80, "gap_ms": 600}]
+            for move, dx in (("magician", -110), ("chariot", -170)):
+                steps += [{"do": "god"}, {"do": "boss_hp_set", "frac": 1.0}, {"do": "mana_full"}, {"do": "enemy_hold"},
+                          {"do": "warp_enemy", "dx": dx, "dy": -20, "face": True, **CH1_ROOM}, {"do": "wait", "ms": 700}, note(f"pre_{suit}_{move}")]
+                if move == "magician":
+                    steps += [{"do": "press", "button": "B", "ms": 80, "gap_ms": 900}, {"do": "press", "button": "X", "ms": 120, "gap_ms": 1100, "count": 3}]
+                else:
+                    steps += [{"do": "hold", "button": "Right"}, {"do": "wait", "ms": 120}, {"do": "press", "button": "B", "ms": 80, "gap_ms": 700},
+                              {"do": "release", "button": "Right"}, {"do": "wait", "ms": 1600}]
+                steps += [note(f"post_{suit}_{move}"), {"do": "enemy_hold", "on": False}, {"do": "wait", "ms": 500}]
+        steps += [{"do": "press", "button": "Y", "ms": 80, "gap_ms": 600}, note("back")]
+    return steps + [{"do": "sync", "name": "end", "timeout_ms": 400000}, {"do": "state"}]
+
+
+def rafe_cards_check(logs: dict[str, str], args: argparse.Namespace) -> list[tuple[bool, str]]:
+    """Each pair is played, paid for and lands; RB and Y turn the Suit; the friend's game is told about everything."""
+    (_, text), *friends = logs.items()
+    out = []
+    for suit, *costs, _ in RAFE_SUITS:
+        for move, cost in zip(("magician", "chariot"), costs):
+            part, rest = (text.split(f"rafe cards pre_{suit}_{move}:", 1)[-1].split(f"rafe cards post_{suit}_{move}:", 1) + [""])[:2]
+            line = rest.split("\n", 1)[0]
+            count = lambda key: float((re.findall(rf"\b{key} (-?\d+)", line) or ["-1"])[0])
+            paid = [float(x) for x in re.findall(r"rafe pays (\S+) MP", part)]
+            out.append((part.count(f"rafe plays {move} with {suit}") == 1 and len(paid) == 1 and abs(paid[0] - cost) < 1,
+                        f"{move} + {suit}: played {part.count(f'rafe plays {move} with {suit}')} times, paid {paid}, want {cost}"))
+            if move == "magician":
+                shape = "blast" if suit == "flame" else "slam"
+                out.append((count(shape) == 3, f"{move} + {suit}: {count(shape):.0f} of 3 lashes made a {shape} (0 = his body doesn't call rafe_cards::OnWhip)"))
+            else:
+                out.append((count("way") > 40, f"{move} + {suit}: rushed {count('way'):.0f} units"))
+                if suit == "flame":
+                    out.append((count("flames") >= 2, f"{move} + {suit}: {count('flames'):.0f} flames on the ground"))
+            hits = count(f"{move}_{suit}")
+            out.append((hits > 0, f"{move} + {suit}: {hits:.0f} hits on the boss, {count('damage'):.0f} damage"))
+    turns = re.findall(r"rafe takes (\w+) in hand", text)
+    out.append((turns == ["frost", "flame"], f"RB, then Y: {turns}"))
+    for name, log in friends:
+        got = {int(k): log.count(f"rafe effect {k} ") for k in range(1, 6)}
+        out.append((got[1] == 2 and got[2] == 3 and got[3] == 3 and got[4] == 2 and got[5] >= 2, f"{name}: effects received {got} (1 cards, 2 blast, 3 slam, 4 rush, 5 flame)"))
+        for want in ("whip flame", "whip frost", "rush flame", "rush frost"):
+            out.append((bool(re.search(rf"rafe of a friend [^\n]*{want}", log)), f"{name}: is told '{want}'"))
+    return out
+
+
 SKULL_CLASS = "0x821ed4d8"  # method table of the skull the Yorick ("succ") kicks: a shot that can be destroyed
 
 
@@ -8541,6 +8609,14 @@ SCENARIOS = {
         "rafe", "1 solo bot: Rafe Harrow (character 13, needs a HOD_RAFE=1 sandbox) whips standing, running, in the air, into a wall and on the Ch1 boss",
         1, rafe_steps, rafe_check, timeout_s=600,
         mod_settings={"god_mode": True, "infinite_mana": True, "selected_tier": 0, "free_play_unlock_all": True}),
+    "rafe_cards": Scenario(
+        "rafe_cards", "1 solo bot: Rafe's first four card pairs on the held Ch1 boss: played, paid for, landed (needs a HOD_RAFE=1 sandbox)",
+        1, rafe_cards_steps, rafe_cards_check, timeout_s=600,
+        mod_settings={"god_mode": True, "infinite_mana": False, "selected_tier": 0, "free_play_unlock_all": True}),
+    "rafe_cards_coop": Scenario(
+        "rafe_cards_coop", "the same by the host in co-op: the guest's game is told about every effect, his whip and his rush",
+        2, rafe_cards_steps, rafe_cards_check, timeout_s=900,
+        mod_settings={"god_mode": True, "infinite_mana": False, "selected_tier": 0, "free_play_unlock_all": True}),
     "yorick_skull": Scenario(
         "yorick_skull", "1 solo bot (Soma, then Sorin) hits the skulls the Yoricks kick: a shot with HP, no enemy, must not be read as one",
         1, yorick_skull_steps, yorick_skull_check, timeout_s=600,

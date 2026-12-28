@@ -142,6 +142,6 @@ REX_HOOK_RAW(sub_823C98B0) {
     __imp__sub_823C98B0(ctx, base);
     return ctx.r3.u32 != 0u;
   };
-  const bool ok = char_id == harmony::rafe::kCharId ? harmony::rafe::CanUse(game_check) : harmony::sorin::CanUse(gid, game_check);
+  const bool ok = char_id == harmony::rafe::kCharId ? harmony::rafe::CanUse(gid, game_check) : harmony::sorin::CanUse(gid, game_check);
   ctx.r3.u64 = ok ? 1u : 0u;
 }

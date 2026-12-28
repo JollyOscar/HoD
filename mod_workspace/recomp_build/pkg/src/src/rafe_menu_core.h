@@ -65,7 +65,7 @@ constexpr uint32_t DescId(int card, Suit in_hand) {
   const uint32_t suit = Is(in_hand) ? static_cast<uint32_t>(in_hand) : 0u;
   return kTextPackageOfCards << 26 | kDescText << 16 | (static_cast<uint32_t>(card) << 4 | suit);
 }
-constexpr const char* TextOfParts(uint32_t top, uint32_t category, uint32_t index) {  // top = id >> 22, see sorin_text.h
+constexpr const char* CardText(uint32_t top, uint32_t category, uint32_t index) {  // top = id >> 22, see sorin_text.h
   if (top != kTextPackageOfCards << 4) return nullptr;
   if (category == kNameText) return index < static_cast<uint32_t>(kCards) ? kInfo[index].name : nullptr;
   const int card = static_cast<int>(index >> 4), suit = static_cast<int>(index & 15u);

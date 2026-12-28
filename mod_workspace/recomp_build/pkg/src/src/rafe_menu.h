@@ -9,17 +9,6 @@ struct PPCContext;
 // Rafe's cards on the game's Offensive Gear page (rafe_menu.cpp). Nothing here does anything while another character is chosen.
 namespace harmony::rafe_menu {
 
-// Where the cards he owns and the Suit in his hand are kept. rafe_cards.cpp sets these when it starts; until then he has the cards he
-// starts with, one copy each, and the Suit is forgotten when the game closes.
-struct Source {
-  int (*level)(int card);     // copies he has, 0 = not his
-  Suit (*suit_in_hand)();
-  void (*set_suit)(Suit suit);
-};
-void SetSource(const Source& source);
-int Level(int card);
-Suit SuitInHand();
-
 // His cards are in his skill slots of the save while this exists and he is the character of the menu. They are taken out again before
 // the page function returns: nothing of it is ever in the save, his inventory or a stage.
 class ShownCards {

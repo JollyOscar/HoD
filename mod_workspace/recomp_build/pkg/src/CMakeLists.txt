@@ -71,6 +71,9 @@ set(HARMONYRECOMP_SOURCES
     src/skill_levels.cpp
     src/sorin_slot.cpp
     src/rafe.cpp
+    src/rafe_menu.cpp
+    src/rafe_cards.cpp
+    src/player_moves.cpp
     src/mastery_growth.cpp
     src/miser_ring.cpp
     src/tough_ring.cpp

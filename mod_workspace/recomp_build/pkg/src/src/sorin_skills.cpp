@@ -24,6 +24,8 @@
 #include <rex/memory/utils.h>
 #include <rex/system/kernel_state.h>
 
+#include "rafe_cards.h"
+#include "rafe_core.h"
 #include "rafe_menu.h"
 #include "skill_levels.h"
 #include "sorin_counter.h"
@@ -150,7 +152,7 @@ using namespace harmony::sorin_skills;
 
 // Rafe's cards are answered in the same hooks: his card behind a question about an item, or -1.
 static int CardOf(uint32_t character, uint32_t category, uint32_t id) {
-  return character == harmony::rafe::kRafe && category == harmony::rafe::kCategory ? harmony::rafe::CardOfId(id) : -1;
+  return character == harmony::rafe::kCharId && category == harmony::rafe::kCategory ? harmony::rafe::CardOfId(id) : -1;
 }
 
 // The pages: the equipment page's names, details and drawing, the shop's list of what he wears, and the skill page's
@@ -204,7 +206,7 @@ REX_HOOK_RAW(sub_823F36F8) {
 REX_HOOK_RAW(sub_823CA6D8) {
   const Skill s = ctx.r3.u32 == kSorin ? SkillOfId(ctx.r4.u32, ctx.r5.u32) : kNone;
   if (const int card = CardOf(ctx.r3.u32, ctx.r4.u32, ctx.r5.u32); card >= 0) {
-    ctx.r3.u64 = static_cast<uint32_t>(harmony::rafe_menu::Level(card));
+    ctx.r3.u64 = static_cast<uint32_t>(harmony::rafe_cards::Level(card));
     return;
   }
   if (s == kNone) {
@@ -217,7 +219,7 @@ REX_HOOK_RAW(sub_823CA6D8) {
 // sub_823CA298(r3 item category, r4 id) -> MP it costs, 0 = none
 REX_HOOK_RAW(sub_823CA298) {
   const Skill s = SkillOfId(ctx.r3.u32, ctx.r4.u32);
-  if (const int card = CardOf(harmony::rafe::kRafe, ctx.r3.u32, ctx.r4.u32); card >= 0) {
+  if (const int card = CardOf(harmony::rafe::kCharId, ctx.r3.u32, ctx.r4.u32); card >= 0) {
     ctx.r3.u64 = harmony::rafe_menu::MpOf(card);
     return;
   }
@@ -232,7 +234,7 @@ REX_HOOK_RAW(sub_823CA298) {
 REX_HOOK_RAW(sub_823C90C0) {
   const Skill s = SkillOfGid(ctx.r3.u32);
   if (const int card = harmony::rafe_menu::CardOfGid(ctx.r3.u32); card >= 0) {
-    ctx.r3.u64 = harmony::rafe_menu::DescId(card, harmony::rafe_menu::SuitInHand());
+    ctx.r3.u64 = harmony::rafe_menu::DescId(card, harmony::rafe_cards::SuitInHand());
     return;
   }
   if (s == kNone) {

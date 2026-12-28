@@ -38,6 +38,7 @@
 #include "netplay/sessions.h"
 #include "notice.h"
 #include "practice.h"
+#include "rafe_menu.h"
 #include "run_stats.h"
 #include "safe_file.h"
 

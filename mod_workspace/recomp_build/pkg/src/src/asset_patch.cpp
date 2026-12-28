@@ -1,6 +1,8 @@
 // The game's own files, changed as they are read: see asset_patch.h.
 
 #include "asset_patch.h"
+#include "rafe_menu_core.h"
+#include "rafe_text.h"
 
 #include <algorithm>
 #include <atomic>

@@ -35,6 +35,7 @@
 #include "netplay/online.h"
 #include "netplay/sessions.h"
 #include "party_scale.h"
+#include "rafe_cards.h"
 #include "rival.h"
 #if __has_include("sorin_gear_core.h")
 #include "sorin_gear_core.h"
@@ -1112,6 +1113,10 @@ bool BookOpen() {
 }
 
 bool OnButtonPressed(PPCContext& ctx, uint8_t* base) {
+  if (harmony::rafe_cards::Hides(ctx.r3.u32)) {
+    ctx.r3.u64 = 0u;
+    return true;
+  }
   InputRead* r = t_read;
   if (!r) return false;
   const uint32_t button = ctx.r3.u32;
@@ -2437,6 +2442,7 @@ REX_HOOK_RAW(sub_824495E8) {
     harmony::rival::EndInput(player);
     return;
   }
+  if (harmony::rafe_cards::ReadInput(ctx, base, player)) return;
   if (!player || !REX_KERNEL_MEMORY() || !IsLocal(player) || !IsSorin(player) ||
       !harmony::stage_flow::IsInStage()) {
     __imp__sub_824495E8(ctx, base);
@@ -2569,6 +2575,7 @@ REX_HOOK_RAW(sub_824451B0) {
   using namespace harmony::sorin_moves;
   const uint32_t button = ctx.r3.u32;
   __imp__sub_824451B0(ctx, base);
+  if (harmony::rafe_cards::Hides(button)) ctx.r3.u64 = 0u;
   InputRead* r = t_read;
   if (!r) return;
   if (button == r->attack) {

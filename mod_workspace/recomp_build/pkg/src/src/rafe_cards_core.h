@@ -13,9 +13,9 @@
 #include <cstddef>
 #include <cstdint>
 
-namespace harmony::rafe {
+#include "rafe_core.h"
 
-constexpr uint32_t kRafe = 13;  // his character number
+namespace harmony::rafe {
 
 enum Arcana : int { kNoArcana = -1, kMagician = 0, kChariot, kTower, kMoon, kArcanas };
 enum Suit : int { kNoSuit = -1, kFlame = 0, kFrost, kStorm, kSuits };
