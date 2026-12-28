@@ -111,13 +111,16 @@ struct Mode {
 constexpr float LashSpeed(Suit mode) { return mode == kFrost ? kTune.frost_speed : 1.0f; }
 
 // One lash hits once with its card: at the moment the whip is longest, so the tip is where the player sees it.
+// Measured in the game: boxes from 0.117 s on, at first only the wind-up (22 behind him, in pictures that stand still for a moment);
+// fully out from 0.315 to 0.55 s, 83 in front of him. So a tip nearer than kLeastReach isn't the lash yet.
+constexpr float kLeastReach = 60.0f, kTipStands = 0.06f;
 struct Lash {
   bool out = false, done = false;
   float best = 0, x = 0, y = 0, still = 0;
   // Each step while he lashes, `live` = the whip's own boxes are out, `reach` = from him to the tip. True = now, at (x, y).
   bool Step(bool live, float tip_x, float tip_y, float reach, float dt) {
     if (!live) {
-      const bool fire = out && !done;
+      const bool fire = out && !done && best >= kLeastReach;
       const float at_x = x, at_y = y;
       *this = {};
       x = at_x, y = at_y;
@@ -129,7 +132,7 @@ struct Lash {
       return false;
     }
     still += dt;
-    if (done || still < 0.03f) return false;
+    if (done || best < kLeastReach || still < kTipStands) return false;
     done = true;
     return true;
   }
