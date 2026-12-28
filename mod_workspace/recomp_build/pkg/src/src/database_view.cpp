@@ -492,44 +492,8 @@ bool Viewer::Shown(const Entry& entry, const Block& b) {
   return true;
 }
 
-float Viewer::High(size_t from, size_t to, int head) const {
-  float h = head >= 0 ? rows_[static_cast<size_t>(head)].h : 0.0f;
-  for (size_t i = from; i < to; ++i) h += rows_[i].h;
-  return h;
-}
-
 // Fills one page after the other.
-void Viewer::Flow() {
-  columns_.clear();
-  constexpr float kHigh = book::kLeftText.h - 26.0f;
-  size_t from = 0;
-  while (from < rows_.size()) {
-    const int head = rows_[from].head;
-    float used = head >= 0 ? rows_[static_cast<size_t>(head)].h : 0.0f;
-    size_t to = from;
-    while (to < rows_.size() && used + rows_[to].h <= kHigh) used += rows_[to++].h;
-    if (to == from) ++to;  // higher than a page: on a page of its own
-    if (to < rows_.size()) {
-      size_t cut = to;
-      while (cut > from + 1 && rows_[cut - 1].keep) --cut;
-      if (cut > from + 1) to = cut;
-    }
-    columns_.push_back({from, to, head});
-    from = to;
-  }
-  // Two last pages side by side, the right one nearly empty: let a whole part begin there instead.
-  if (columns_.empty() || columns_.size() % 2u != 0u) return;
-  Leaf &l = columns_[columns_.size() - 2u], &r = columns_.back();
-  float best = High(r.from, r.to, r.head);
-  if (best > kHigh * 0.45f) return;
-  size_t cut = 0;
-  for (size_t i = l.from + 1u; i < l.to; ++i) {
-    if (!rows_[i].part) continue;
-    const float right = High(i, r.to, -1), lower = std::min(High(l.from, i, l.head), right);
-    if (right <= kHigh && lower > best) best = lower, cut = i;
-  }
-  if (cut != 0u) l.to = r.from = cut, r.head = -1;
-}
+void Viewer::Flow() { columns_ = flow::Share(rows_, book::kLeftText.h - 26.0f); }
 
 void Viewer::Header(const Book& book, const Entry& entry, Canvas& c) {
   const Item* item = book.ItemOf(entry.key);
