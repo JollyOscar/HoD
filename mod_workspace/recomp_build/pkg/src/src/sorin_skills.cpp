@@ -24,6 +24,7 @@
 #include <rex/memory/utils.h>
 #include <rex/system/kernel_state.h>
 
+#include "rafe_menu.h"
 #include "skill_levels.h"
 #include "sorin_counter.h"
 #include "sorin_moves_core.h"
@@ -147,46 +148,65 @@ void AddXp(PPCContext& ctx, uint8_t* base, uint32_t handle) {
 
 using namespace harmony::sorin_skills;
 
+// Rafe's cards are answered in the same hooks: his card behind a question about an item, or -1.
+static int CardOf(uint32_t character, uint32_t category, uint32_t id) {
+  return character == harmony::rafe::kRafe && category == harmony::rafe::kCategory ? harmony::rafe::CardOfId(id) : -1;
+}
+
 // The pages: the equipment page's names, details and drawing, the shop's list of what he wears, and the skill page's
 // names, details and drawing.
 REX_HOOK_RAW(sub_823E60C8) {
   const ShownSlots shown(base);
+  const harmony::rafe_menu::ShownCards rafes(base);
   __imp__sub_823E60C8(ctx, base);
 }
 REX_HOOK_RAW(sub_823E6340) {
   const ShownSlots shown(base);
+  const harmony::rafe_menu::ShownCards rafes(base);
   __imp__sub_823E6340(ctx, base);
 }
 REX_HOOK_RAW(sub_823E5950) {
   const ShownSlots shown(base);
+  const harmony::rafe_menu::ShownCards rafes(base);
   __imp__sub_823E5950(ctx, base);
 }
 // The step of the Offensive Gear page. A opens the list of what can go into the slot: for his skills it would be empty.
 REX_HOOK_RAW(sub_823F3498) {
   t_on_skill = REX_LOAD_U8(kCurrentCharacter) == kSorin && IsSkillSlot(SlotOfRow(REX_LOAD_U32(ctx.r3.u32 + kPageRow)));
+  const uint32_t page = ctx.r3.u32;
+  harmony::rafe_menu::BeforeStep(base, SlotOfRow(REX_LOAD_U32(page + kPageRow)));
   __imp__sub_823F3498(ctx, base);
   t_on_skill = false;
+  harmony::rafe_menu::AfterStep(ctx, base, page);
 }
 REX_HOOK_RAW(sub_823ED0A0) {
   const ShownSlots shown(base);
+  const harmony::rafe_menu::ShownCards rafes(base);
   __imp__sub_823ED0A0(ctx, base);
 }
 REX_HOOK_RAW(sub_823F3E70) {
   const ShownSlots shown(base);
+  const harmony::rafe_menu::ShownCards rafes(base);
   __imp__sub_823F3E70(ctx, base);
 }
 REX_HOOK_RAW(sub_823F4090) {
   const ShownSlots shown(base);
+  const harmony::rafe_menu::ShownCards rafes(base);
   __imp__sub_823F4090(ctx, base);
 }
 REX_HOOK_RAW(sub_823F36F8) {
   const ShownSlots shown(base);
+  const harmony::rafe_menu::ShownCards rafes(base);
   __imp__sub_823F36F8(ctx, base);
 }
 
 // sub_823CA6D8(r3 character, r4 item category, r5 id) -> level 1..9, 0 = not owned. More than 9 is for skill_levels.cpp to say.
 REX_HOOK_RAW(sub_823CA6D8) {
   const Skill s = ctx.r3.u32 == kSorin ? SkillOfId(ctx.r4.u32, ctx.r5.u32) : kNone;
+  if (const int card = CardOf(ctx.r3.u32, ctx.r4.u32, ctx.r5.u32); card >= 0) {
+    ctx.r3.u64 = static_cast<uint32_t>(harmony::rafe_menu::Level(card));
+    return;
+  }
   if (s == kNone) {
     __imp__sub_823CA6D8(ctx, base);
     return;
@@ -197,6 +217,10 @@ REX_HOOK_RAW(sub_823CA6D8) {
 // sub_823CA298(r3 item category, r4 id) -> MP it costs, 0 = none
 REX_HOOK_RAW(sub_823CA298) {
   const Skill s = SkillOfId(ctx.r3.u32, ctx.r4.u32);
+  if (const int card = CardOf(harmony::rafe::kRafe, ctx.r3.u32, ctx.r4.u32); card >= 0) {
+    ctx.r3.u64 = harmony::rafe_menu::MpOf(card);
+    return;
+  }
   if (s == kNone) {
     __imp__sub_823CA298(ctx, base);
     return;
@@ -207,6 +231,10 @@ REX_HOOK_RAW(sub_823CA298) {
 // sub_823C90C0(r3 global item id) -> text id of its description
 REX_HOOK_RAW(sub_823C90C0) {
   const Skill s = SkillOfGid(ctx.r3.u32);
+  if (const int card = harmony::rafe_menu::CardOfGid(ctx.r3.u32); card >= 0) {
+    ctx.r3.u64 = harmony::rafe_menu::DescId(card, harmony::rafe_menu::SuitInHand());
+    return;
+  }
   if (s == kNone) {
     __imp__sub_823C90C0(ctx, base);
     return;

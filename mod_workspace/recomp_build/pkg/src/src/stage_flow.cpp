@@ -1510,6 +1510,10 @@ REX_HOOK_RAW(sub_82445228) {
     ctx.r3.u64 = 0u;
     return;
   }
+  if (harmony::rafe_menu::HidesPress(ctx, base)) {  // the same for Rafe's cards
+    ctx.r3.u64 = 0u;
+    return;
+  }
   __imp__sub_82445228(ctx, base);
 }
 

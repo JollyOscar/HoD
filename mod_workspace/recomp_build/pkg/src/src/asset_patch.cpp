@@ -41,7 +41,11 @@ icon_sheet::Patcher& Icons() {  // every icon of the mod on that sheet
 
 icon_sheet::Patcher& SubIcons() {  // the same for the subweapon sheet
   using namespace sorin_skills;
-  static icon_sheet::Patcher patcher({SheetIcon(kDash), SheetIcon(kAwaken), SheetIcon(kDistant), SheetIcon(kBlades), SheetIcon(kCounter), SheetIcon(kRising)});
+  static icon_sheet::Patcher patcher([] {
+    std::vector<icon_sheet::Icon> icons{SheetIcon(kDash), SheetIcon(kAwaken), SheetIcon(kDistant), SheetIcon(kBlades), SheetIcon(kCounter), SheetIcon(kRising)};
+    for (int card = 0; card < rafe::kCards; ++card) icons.push_back(rafe_menu::SheetIcon(card));
+    return icons;
+  }());
   return patcher;
 }
 
@@ -117,6 +121,9 @@ void OnRead(File file, uint64_t offset, uint8_t* buf, uint32_t size) {
   if (file == File::kCharacters) {
     if (offset == 0u && !HasFumaDlc() && sorin::GiveSpareSword(buf, size)) {
       REXLOG_INFO("[sorin] no Fuma DLC: he starts with a sword of the base game");
+    }
+    if (offset == 0u && !HasFumaDlc() && rafe::GiveSpareWhip(buf, size)) {
+      REXLOG_INFO("[rafe] no Fuma DLC: he starts with a whip of the base game");
     }
     return;
   }

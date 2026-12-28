@@ -3,7 +3,7 @@
 
 Off unless mod_config.json says "rafe": {"enabled": true}, or HOD_RAFE=1 for a test build (HOD_RAFE=0 = off).
 Same way in as Sorin's (patchers/sorin.py); src/rafe.cpp gives him Jonathan's code. Until he has art of his own
-he borrows Jonathan's sprites and pictures, copied here from the player's own files.
+he borrows Jonathan's sprites and pictures, copied here from the player's own files. His stats, whips, clothes and story: patchers/rafe_gear.py.
 """
 
 from __future__ import annotations
@@ -14,6 +14,7 @@ import struct
 from pathlib import Path
 
 from patchers.sorin import record_id, split_records
+from patchers import rafe_gear
 
 RAFE_ID = 13
 BASE_ID = 3  # Jonathan
@@ -25,6 +26,8 @@ PLACEHOLDER = b"Rafe Harrow: placeholder, the mod provides this character's code
 
 
 def enabled(cfg: dict) -> bool:
+    if not cfg.get("custom_gear", {}).get("enabled", True):
+        return False  # his whips sit in the custom gear's table
     forced = os.environ.get("HOD_RAFE", "").strip()
     return forced == "1" if forced in ("0", "1") else bool(cfg.get("rafe", {}).get("enabled", False))
 
@@ -44,7 +47,7 @@ def add_record(data: bytes) -> bytes:
     rec = bytearray(next(r for r in records if record_id(r) == BASE_ID))
     struct.pack_into(">I", rec, 0, RAFE_ID)
     rec[104:120] = NAME_TAG.ljust(16, b"\0")
-    records.append(bytes(rec))
+    records.append(rafe_gear.patch_character_record(rec))
     return struct.pack(">I", len(records)) + b"".join(records)
 
 
