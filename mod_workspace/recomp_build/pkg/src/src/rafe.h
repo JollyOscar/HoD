@@ -16,7 +16,16 @@ void AfterConstruct(uint32_t player);
 // sub_8246E108: his slot of a held weapon's record gets the pictures of his base character.
 void BorrowWeaponPicture(uint32_t record);
 // sub_82446AD8, around the game's step of a player.
-void BeforePlayerStep(PPCContext& ctx, uint8_t* base, uint32_t player, uint32_t object, bool is_local);
+void BeforePlayerStep(PPCContext& ctx, uint8_t* base, uint32_t player, uint32_t object, bool is_local, float dt);
 void AfterPlayerStep(uint32_t player, uint32_t object, bool is_local, float dt);
+
+// sub_8244A450, around the game's building of a player's hit boxes: where the whip's far end is, for his cards.
+void BeforeHitboxes(uint32_t player);
+void AfterHitboxes();
+// sub_823C4C40, every box the game adds in a step: r3 its shape, r4 its flags.
+void OnBox(uint32_t shape, uint32_t flags);
+
+// Test builds: the animation of his sprite file the game plays, logged when it changes.
+void OnAnim(uint32_t player, uint32_t anim);
 
 }  // namespace harmony::rafe

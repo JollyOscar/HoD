@@ -466,7 +466,7 @@ int ReadActiveCharId() {
 }
 
 // Characters to list in the F6 menus: the mod's own ones (the last ones) only when this install has them.
-int ListedCharCount() {
+int ListedCharCount(int only = 0) {
   auto* mem = REX_KERNEL_MEMORY();
   if (!mem) return kGameCharCount;
   auto rd = [&](uint32_t addr) {
@@ -477,10 +477,14 @@ int ListedCharCount() {
   const uint32_t begin = rd(mgr + 4u), end = rd(mgr + 8u);
   if (!begin || end <= begin || (end - begin) / kRosterStride > 32u) return kGameCharCount;
   int most = kGameCharCount;
+  bool found = false;
   for (uint32_t rec = begin; rec + kRosterStride <= end; rec += kRosterStride) {
-    if (const uint32_t id = rd(rec); id <= static_cast<uint32_t>(kCharCount)) most = std::max(most, static_cast<int>(id));
+    if (const uint32_t id = rd(rec); id <= static_cast<uint32_t>(kCharCount)) {
+      most = std::max(most, static_cast<int>(id));
+      found |= static_cast<int>(id) == only;
+    }
   }
-  return most;
+  return only ? (found ? only : 0) : most;
 }
 
 int ReadCharColorSlot(int char_id) {
@@ -6959,8 +6963,8 @@ bool BossRushRunning() {
   return E().rush.active && !E().rush.finished;
 }
 
-bool HasSorin() { return ListedCharCount() >= kSorinChar; }
-bool HasRafe() { return ListedCharCount() >= static_cast<int>(rafe::kCharId); }
+bool HasSorin() { return ListedCharCount(kSorinChar) == kSorinChar; }
+bool HasRafe() { return ListedCharCount(static_cast<int>(rafe::kCharId)) == static_cast<int>(rafe::kCharId); }
 
 std::vector<uint32_t> PlusItems() {
   std::vector<uint32_t> out;

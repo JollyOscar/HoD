@@ -4193,6 +4193,7 @@ REX_HOOK_RAW(sub_8244A250) {
   const uint32_t game_player = ctx.r3.u32;
   const uint32_t anim_id = ctx.r4.u32;
   __imp__sub_8244A250(ctx, base);
+  harmony::rafe::OnAnim(game_player, ctx.r3.u32);
   ctx.r3.u64 = harmony::sorin_moves::PoseAnim(game_player, ctx.r3.u32);  // Sorin's own poses
 
   if (anim_id != 45u && anim_id != 46u && anim_id != 38u && anim_id != 39u) {
@@ -4272,7 +4273,9 @@ REX_HOOK_RAW(sub_8244A450) {
   g_sorin_body_box_only = harmony::sorin_moves::OnlyBodyBox(game_player);
   g_sorin_stands = harmony::sorin_moves::StandsToCounter(game_player);
   g_rafe_body = harmony::rafe_cards::BodyHeight(game_player);
+  harmony::rafe::BeforeHitboxes(game_player);
   __imp__sub_8244A450(ctx, base);
+  harmony::rafe::AfterHitboxes();
   g_sorin_body_box_only = prev_pose;
   g_sorin_stands = false;
   g_rafe_body = 0;
@@ -4547,7 +4550,7 @@ REX_HOOK_RAW(sub_82446AD8) {
     s_last_god_player.store(0u, std::memory_order_release);
   }
 
-  if (player_dll) harmony::rafe::BeforePlayerStep(ctx, base, game_player, player_dll, is_local);
+  if (player_dll) harmony::rafe::BeforePlayerStep(ctx, base, game_player, player_dll, is_local, dt);
   __imp__sub_82446AD8(ctx, base);
   if (player_dll) harmony::rafe::AfterPlayerStep(game_player, player_dll, is_local, dt);
 

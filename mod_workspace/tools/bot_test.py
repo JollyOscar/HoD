@@ -7573,17 +7573,55 @@ def rafe_steps(i: int, role: str, args: argparse.Namespace) -> list[dict]:
                     {"do": "wait", "ms": 2500}, {"do": "launch", "chapter": 1, "hard": False},
                     {"do": "wait_for", "state": "in_stage", "timeout_ms": 180000}, {"do": "wait_for", "state": "player", "timeout_ms": 60000},
                     {"do": "god"}, {"do": "wait", "ms": 4000}, {"do": "press", "button": "RS", "gap_ms": 1000}]
-    steps += [mark("stand"), whip(3, 900), mark("run")] + run("Right", 6) + run("Left", 6)
+    steps += [mark("stand"), whip(3, 900), mark("run"), {"do": "probe", "op": "start", "label": "hit_running"}] + run("Right", 6) + run("Left", 6) + [{"do": "probe", "op": "stop"}]
     steps += [mark("air"), {"do": "hold", "button": "Right"}, {"do": "wait", "ms": 400}, {"do": "press", "button": "A", "ms": 250, "gap_ms": 50}, whip(1, 1200),
               {"do": "release", "button": "Right"}, {"do": "wait", "ms": 600}]
+    steps += [mark("far")] + run("Right", 12) + run("Left", 4)  # up the stairs, on, and back
     steps += [mark("boss"), {"do": "warp_boss", "chapter": 1}, {"do": "wait", "ms": 5000}, {"do": "track_enemy", "name": BOSS_CODE[1]},
               {"do": "fight_boss", "timeout_ms": 60000}, {"do": "wait", "ms": 1500}, {"do": "boss_hp_set", "frac": 1.0}, {"do": "enemy_hold"}]
-    for name, held in (("hit standing", False), ("hit running", True)):
-        steps += [{"do": "warp_enemy", "dx": -230 if held else -90, "dy": -20, **CH1_ROOM}, {"do": "wait", "ms": 700}, mark(name),
-                  {"do": "probe", "op": "start", "label": name.replace(" ", "_")}, *([{"do": "hold", "button": "Right"}, {"do": "wait", "ms": 350}] if held else []),
-                  whip(2), *([{"do": "release", "button": "Right"}] if held else []), {"do": "wait", "ms": 700}, {"do": "probe", "op": "stop"}]
+    steps += [{"do": "warp_enemy", "dx": -90, "dy": -20, **CH1_ROOM}, {"do": "wait", "ms": 700}, {"do": "probe", "op": "start", "label": "hit_standing"},
+              whip(3), {"do": "wait", "ms": 700}, {"do": "probe", "op": "stop"}]
     steps += [{"do": "track_enemy", "name": ""}, mark("wall")] + run("Left", 8)
     return steps + [mark("end"), {"do": "state"}]
+
+
+RAFE_STATES = {"slide": 10, "dive": 22}
+
+
+def rafe_moves_steps(i: int, role: str, args: argparse.Namespace) -> list[dict]:
+    """Rafe does everything a character can do once: which animations of his sprite file the game plays, in which state."""
+    def tap(button: str, after: int = 1500, ms: int = 120) -> list[dict]:
+        return [{"do": "press", "button": button, "ms": ms}, {"do": "wait", "ms": after}]
+    low, up = [{"do": "hold", "button": "Down"}, {"do": "wait", "ms": 700}], [{"do": "release", "button": "Down"}, {"do": "wait", "ms": 700}]
+    jump = [{"do": "press", "button": "A", "ms": 300}]
+    tour = [("stand", [{"do": "wait", "ms": 2500}]), ("run", [{"do": "stick", "x": 1, "y": 0, "ms": 1000}, {"do": "wait", "ms": 800}, {"do": "stick", "x": -1, "y": 0, "ms": 900}, {"do": "wait", "ms": 800}]),
+            ("jump", jump + [{"do": "wait", "ms": 1500}]), ("double jump", jump + [{"do": "wait", "ms": 60}] + jump + [{"do": "wait", "ms": 1500}]),
+            ("backdash", tap("LB")), ("crouch", low + up), ("slide", low + tap("A") + up), ("hold up", [{"do": "stick", "x": 0, "y": 1, "ms": 4000}, {"do": "wait", "ms": 1000}]),
+            ("dive", jump + [{"do": "wait", "ms": 60}] + jump + [{"do": "wait", "ms": 60}] + tap("Down+A")),
+            ("whip", tap("X")), ("whip low", low + tap("X") + up), ("whip air", jump + tap("X")), ("whip up", tap("Up+X")), ("whip held", tap("X", 1500, 1500))]
+    steps = BOOT + [{"do": "roster", "select": 13}, {"do": "wait", "ms": 1500}, {"do": "press_until", "button": "A", "state": "solo_prep", "every_ms": 2500, "timeout_ms": 60000},
+                    {"do": "wait", "ms": 2500}, {"do": "launch", "chapter": 1, "hard": False}, {"do": "wait_for", "state": "in_stage", "timeout_ms": 180000},
+                    {"do": "wait_for", "state": "player", "timeout_ms": 60000}, {"do": "wait", "ms": 4000}]
+    for name, part in tour:
+        steps += [{"do": "mark", "name": "rafe " + name}, *part]
+    steps += [{"do": "mark", "name": "rafe hurt"}, {"do": "warp_boss", "chapter": 1}, {"do": "wait", "ms": 5000}, {"do": "track_enemy", "name": BOSS_CODE[1]},
+              {"do": "fight_boss", "timeout_ms": 60000}, {"do": "warp_enemy", "dx": -30, "dy": -20, **CH1_ROOM}, {"do": "wait", "ms": 9000},
+              {"do": "warp_enemy", "dx": -30, "dy": -20, **CH1_ROOM}, {"do": "wait", "ms": 6000}, {"do": "mark", "name": "rafe dead"}, {"do": "hp", "delta": -9999},
+              {"do": "wait", "ms": 6000}]
+    return steps + [{"do": "mark", "name": "rafe end"}, {"do": "state"}]
+
+
+def rafe_moves_check(logs: dict[str, str], args: argparse.Namespace) -> list[tuple[bool, str]]:
+    text = "\n".join(logs.values())
+    parts = re.findall(r"\[test\] mark rafe ([a-z ]+?) t=(.*?)(?=\[test\] mark rafe |\Z)", text, re.S)
+    out, seen = [], set()
+    for name, part in parts:
+        rows = [(int(a), int(s)) for a, s in re.findall(r"rafe anim (\d+) logical \d+ state (\d+)", part)]
+        seen |= {a for a, _ in rows}
+        want = RAFE_STATES.get(name)
+        out.append((want is None or any(s == want for _, s in rows), f"{name}: (animation, state) {list(dict.fromkeys(rows))}"))
+    out.append(("mark rafe end" in text and len(seen) > 5, f"animations played: {sorted(seen)}"))
+    return out
 
 
 def rafe_check(logs: dict[str, str], args: argparse.Namespace) -> list[tuple[bool, str]]:
@@ -7604,7 +7642,7 @@ def rafe_check(logs: dict[str, str], args: argparse.Namespace) -> list[tuple[boo
     out.append((speed > 0 and len(moving) > 20 and median > 0.9 * speed, f"running: {len(moving)} steps of the swing at {median:.0f} px/s, he runs at {speed:.0f}"))
     for name in ("hit_standing", "hit_running"):
         hits = len(re.findall(rf"\[probe-hit\] {name} ", text))
-        out.append((hits > 0, f"{name}: {hits} hits on the boss"))
+        out.append((hits > 0, f"{name}: {hits} hits on enemies"))
     out.append(("mark rafe end" in text, "the game ran to the end"))
     return out
 
@@ -8609,6 +8647,10 @@ SCENARIOS = {
         "rafe", "1 solo bot: Rafe Harrow (character 13, needs a HOD_RAFE=1 sandbox) whips standing, running, in the air, into a wall and on the Ch1 boss",
         1, rafe_steps, rafe_check, timeout_s=600,
         mod_settings={"god_mode": True, "infinite_mana": True, "selected_tier": 0, "free_play_unlock_all": True}),
+    "rafe_moves": Scenario(
+        "rafe_moves", "1 solo bot: Rafe does each ordinary move once; lists the animations of his sprite file the game plays (needs a HOD_RAFE=1 sandbox)",
+        1, rafe_moves_steps, rafe_moves_check, timeout_s=600,
+    ),
     "rafe_cards": Scenario(
         "rafe_cards", "1 solo bot: Rafe's first four card pairs on the held Ch1 boss: played, paid for, landed (needs a HOD_RAFE=1 sandbox)",
         1, rafe_cards_steps, rafe_cards_check, timeout_s=600,

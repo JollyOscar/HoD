@@ -18,6 +18,7 @@
 #include <rex/system/kernel_state.h>
 
 #include "damage_meter.h"
+#include "rafe.h"
 #include "rival.h"
 #include "testbot.h"
 
@@ -550,6 +551,7 @@ bool TestSetGold(uint32_t gold) {
 
 REX_HOOK_RAW(sub_823C4C40) {
   ctx.r4.u64 = harmony::rival::BoxGroup(ctx.r6.u32, ctx.r3.u32, ctx.r4.u32, static_cast<uint32_t>(ctx.lr));
+  harmony::rafe::OnBox(ctx.r3.u32, ctx.r4.u32);
   if (harmony::balance_probe::g_armed.load(std::memory_order_relaxed)) {
     harmony::balance_probe::OnCollider(ctx, base);
   }
