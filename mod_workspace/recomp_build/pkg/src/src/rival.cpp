@@ -13,6 +13,9 @@
 //   +2364 / +2365 scripted input. A player with the first set and the second clear counts as an enemy: players can hit it in every
 //                 mode (sub_8244BF10, sub_8244B018), and its weapon hits like an enemy's (sub_8246C408: attack group 0x40000000),
 //                 so it hurts the player and no enemy. Always so for the rival.
+//   sub_824470B8  the second half of a player's step. Only here a press of the attack button starts the weapon, only for a control of 1,
+//                 and the first half has cleared the scripted masks by then. sub_82448A58 is called right before that part and
+//                 sub_82447D40 right after it (nobody else calls them), so BeginAttack and EndAttack sit there.
 //   +2644 / +2648 the power of the weapon in each hand, for a control of 2 (sub_824519C8). The owner's PC sends it; here we fill it in.
 
 #include "generated/default/harmonyrecomp_init.h"
@@ -35,6 +38,7 @@
 extern "C" REX_FUNC(__imp__sub_8245C990);  // makes a player object
 extern "C" REX_FUNC(__imp__sub_82459E30);  // a player's gear when they first step
 extern "C" REX_FUNC(__imp__sub_8247C4E0);  // the stage scene lets go of its players
+extern "C" REX_FUNC(__imp__sub_82448A58);  // the last call before the game looks at the attack buttons
 extern "C" REX_FUNC(__imp__sub_8244E268);  // ModifyHP
 
 namespace harmony::rival {
@@ -47,7 +51,7 @@ using guest::SetU32;
 using guest::U32;
 
 constexpr uint32_t kFeet = 2260u, kCharacter = 2328u, kModule = 2340u, kControl = 2352u, kScripted = 2364u, kScriptedOff = 2365u,
-                   kHeld = 2368u, kPressed = 2372u, kState = 572u;
+                   kHeld = 2368u, kPressed = 2372u, kState = 572u, kAttackHand = 2476u;  // which hand attacks, 6 = none
 constexpr uint32_t kOutfit = 88u, kPad = 2356u, kNetId = 2360u, kReadsPad = 2380u, kSince = 2388u, kSinceSeconds = 2396u;  // as the scene fills them
 constexpr uint32_t kSetUpMethod = 24u, kSinceStart = 0x82931880u, kSecondsStart = 0x82102FDCu;
 constexpr uint32_t kOwn = 1u, kRemote = 2u;
@@ -59,13 +63,15 @@ constexpr uint32_t kRosterPtr = 0x8291D968u;  // the list of characters and play
 
 std::atomic<int> g_character{0};
 std::atomic<bool> g_whole_step{false}, g_fight{false}, g_making{false};
-std::atomic<int> g_lines_state{0}, g_lines_box{0}, g_lines_miss{0};
+std::atomic<int> g_lines_state{0}, g_lines_box{0}, g_lines_miss{0}, g_lines_attack{0};
 std::atomic<float> g_set_hp{-1.0f};
 std::atomic<uint32_t> g_player{0u}, g_slot{0u};
 std::atomic<int> g_steps{0};
 Brain g_brain;  // the rival's own step only
 uint32_t g_last_state = 0;  // the same
 thread_local uint32_t t_control = kRemote;  // from BeginInput to EndInput
+std::atomic<uint32_t> g_press{0u};          // pressed in the first half of the step, for the second
+thread_local uint32_t t_attacker = 0u, t_attacker_control = kRemote, t_press = 0u, t_hand = 0u;  // from BeginAttack to EndAttack
 
 uint32_t ObjectOf(uint32_t handle) {  // any object of the game, not only one on the list of players
   const uint32_t objects = U32(guest::kObjectsPtr), table = objects ? U32(objects + 172u) : 0u;
@@ -257,6 +263,7 @@ bool BeginInput(PPCContext& ctx, uint8_t* base, uint32_t player, float dt) {
   SetHittable(player, true);
   SetU32(player + kHeld, pad.held);
   SetU32(player + kPressed, pad.pressed);
+  g_press.fetch_or(pad.pressed);
   for (uint32_t hand = 0; hand < 2u; ++hand) {
     if (uint8_t* p = At(player + kHandPower + 4u * hand)) rex::memory::store_and_swap<float>(p, HandPower(ctx, base, player, hand));
   }
@@ -275,9 +282,33 @@ void EndInput(uint32_t player) {
   SetU32(player + kControl, t_control);
 }
 
+void BeginAttack(uint32_t player) {
+  if (!Is(player)) return;
+  t_attacker = player;
+  t_attacker_control = U32(player + kControl);
+  t_press = g_press.exchange(0u);
+  t_hand = U32(player + kAttackHand);
+  SetU32(player + kControl, kOwn);
+  SetU32(player + kHeld, t_press);
+  SetU32(player + kPressed, t_press);
+}
+
+void EndAttack(uint32_t player) {
+  if (!player || t_attacker != player) return;
+  t_attacker = 0u;
+  SetU32(player + kControl, t_attacker_control);
+  SetU32(player + kHeld, 0u);
+  SetU32(player + kPressed, 0u);
+  if (t_press && g_lines_attack.fetch_add(1) < kMaxLines) {
+    const uint32_t module = U32(player + kModule), gear = U32(player + kGear);
+    REXLOG_INFO("[test] rival attack: hand {} -> {}, state {} (next {}), weapon object {:#x}", t_hand, U32(player + kAttackHand),
+                module ? U32(module + kState) : 0u, module ? U32(module + kState + 8u) : 0u, gear ? U32(gear + 80u) : 0u);
+  }
+}
+
 void OnAttackBox(uint8_t* base, uint32_t shape, uint32_t flags, uint32_t owner, int32_t damage) {
   const uint32_t player = g_player.load(std::memory_order_relaxed);
-  if (!player || !Is(player) || g_lines_box.load() >= kMaxLines) return;
+  if (!player || damage <= 0 || !g_fight.load() || !Is(player) || g_lines_box.load() >= kMaxLines) return;
   if (ObjectOf(owner) != player && damage_meter::AttackOwner(base, owner) != player) return;
   if (g_lines_box.fetch_add(1) >= kMaxLines) return;
   REXLOG_INFO("[test] rival attack box: flags {:#x} damage {} at {:.0f} {:.0f} {:.0f} {:.0f}", flags, damage, F32(shape + 8u), F32(shape + 12u),
@@ -326,7 +357,8 @@ REX_HOOK_RAW(sub_8245C990) {
   g_steps.store(0);
   g_brain = {};
   g_last_state = 0;
-  for (auto* lines : {&g_lines_state, &g_lines_box, &g_lines_miss}) lines->store(0);
+  for (auto* lines : {&g_lines_state, &g_lines_box, &g_lines_miss, &g_lines_attack}) lines->store(0);
+  g_press.store(0u);
   if (g_character.load() <= 0 || !harmony::testbot::Active()) return;
   if (Byte(kSave + kSaveIsSolo) == 0u) {
     REXLOG_INFO("[test] rival: not a solo stage");
@@ -335,6 +367,12 @@ REX_HOOK_RAW(sub_8245C990) {
   g_making.store(true);
   Make(ctx, base);
   g_making.store(false);
+}
+
+REX_HOOK_RAW(sub_82448A58) {
+  const uint32_t player = ctx.r3.u32;
+  __imp__sub_82448A58(ctx, base);
+  harmony::rival::BeginAttack(player);
 }
 
 // The rival wears what this PC's save has for that character.

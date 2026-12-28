@@ -46,7 +46,11 @@ class HitScope {
 bool BeginInput(PPCContext& ctx, uint8_t* base, uint32_t player, float dt);
 void EndInput(uint32_t player);
 
-// Round AddCollider (balance_probe's hook): logs the rival's own attack boxes.
+// Round the place where the game starts an attack: from the hook on sub_82448A58 to the start of sub_82447D40 (hooked in cards.cpp).
+void BeginAttack(uint32_t player);
+void EndAttack(uint32_t player);
+
+// Round AddCollider (balance_probe's hook): logs the attack boxes of the rival that hurt, in a fight.
 void OnAttackBox(uint8_t* base, uint32_t shape, uint32_t flags, uint32_t owner, int32_t damage);
 
 // Test driver. character 0 = none. Counts for the next solo stage.

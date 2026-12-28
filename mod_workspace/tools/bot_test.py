@@ -2765,13 +2765,14 @@ def rival_char_check(text: str, char: int) -> list[tuple[bool, str]]:
         fights[label] = (abs(b[4] - a[4]) if a and b else 0, hits(part, "player"))
     last = text.partition("rival hp ")[2]
     beaten = any(b <= 0 for _, b in hits(last, "rival"))
-    states = re.findall(r"in_stage=(\w+).*?results=(\w+)", last)
+    states = re.findall(r"in_stage=(\w+).*?results=(\w+)", last)[:2]  # the script's two; the lobby after them has one too
     swung = len(re.findall(r"rival does: .*presses attack", text))
-    boxes = re.findall(r"rival attack box: flags (\w+) damage (-?\d+)", text)
+    begun = [a for a in re.findall(r"rival attack: hand (\d+) -> (\d+)", text) if a[0] == "6" and a[1] != "6"]
+    boxes = [b for b in re.findall(r"rival attack box: flags (\w+) damage (-?\d+)", text) if int(b[1]) > 0]
     return [(bool(made) and made[0] == char and made[2] > 0, f"a second character stands in the solo stage and is stepped: {made}"),
             (bool(hits(first, "rival")), f"the player's swings take its HP: {hits(first, 'rival')}"),
             (any(moved > 40 for moved, _ in fights.values()), "it walks: " + ", ".join(f"{k} {v[0]}" for k, v in fights.items())),
-            (bool(boxes), f"it swings: attack pressed {swung} times, {len(boxes)} attack boxes, the first {boxes[:1]}"),
+            (bool(begun and boxes), f"it swings: attack pressed {swung} times, begun {len(begun)} times, {len(boxes)} attack boxes, the first {boxes[:1]}"),
             (any(h for _, h in fights.values()), "its swings take the player's HP: " + ", ".join(f"{k} {v[1]}" for k, v in fights.items())),
             (beaten, f"it can be beaten: {hits(last, 'rival')}"),
             (beaten and bool(states) and all(s == ("true", "false") for s in states), f"the stage goes on after it was beaten: {states}"),
