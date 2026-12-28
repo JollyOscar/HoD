@@ -25,4 +25,7 @@ void AfterHitboxes();
 // sub_823C4C40, every box the game adds in a step: r3 its shape, r4 its flags.
 void OnBox(uint32_t shape, uint32_t flags);
 
+// Test builds: the animation of his sprite file the game plays, logged when it changes.
+void OnAnim(uint32_t player, uint32_t anim);
+
 }  // namespace harmony::rafe

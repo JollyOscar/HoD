@@ -4192,6 +4192,7 @@ REX_HOOK_RAW(sub_8244A250) {
   const uint32_t game_player = ctx.r3.u32;
   const uint32_t anim_id = ctx.r4.u32;
   __imp__sub_8244A250(ctx, base);
+  harmony::rafe::OnAnim(game_player, ctx.r3.u32);
   ctx.r3.u64 = harmony::sorin_moves::PoseAnim(game_player, ctx.r3.u32);  // Sorin's own poses
 
   if (anim_id != 45u && anim_id != 46u && anim_id != 38u && anim_id != 39u) {

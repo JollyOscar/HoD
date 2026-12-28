@@ -219,4 +219,14 @@ void AfterPlayerStep(uint32_t player, uint32_t object, bool is_local, float dt) 
               F32(player + kPosOff + 4u), F32(physics + kVx), F32(physics + kVy), g_run, dt, U32(player + kAnimOff));
 }
 
+void OnAnim(uint32_t player, uint32_t anim) {
+  if (!testbot::Active() || !player || U32(player + kIdOff) != kCharId || U32(player + kLocalOff) != 1u) return;
+  const uint32_t object = U32(player + kObjectOff), state = IsGuestPtr(object) ? U32(object + kStateOff) : 0u;
+  static uint32_t s_anim = ~0u, s_state = ~0u;
+  if (anim == s_anim && state == s_state) return;
+  s_anim = anim;
+  s_state = state;
+  REXLOG_INFO("[test] rafe anim {} logical {} state {}", anim, U32(player + kAnimOff), state);
+}
+
 }  // namespace harmony::rafe
