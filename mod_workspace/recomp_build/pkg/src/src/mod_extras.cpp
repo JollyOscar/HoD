@@ -89,6 +89,7 @@
 #include "sorin_slot.h"
 #include "card_aura.h"
 #include "sorin_movelist.h"
+#include "rafe_movelist.h"
 #include "card_icons.h"
 #include "card_rewards.h"
 #include "cards.h"
@@ -6138,6 +6139,10 @@ void BuildsTab::Draw() {
   // Sorin's move list: only where this install has him.
   if (HasSorin() && ImGui::BeginTabItem("Sorin's Moves")) {
     harmony::sorin_movelist::DrawPanel(ReadActiveCharId() == kSorinChar);
+    ImGui::EndTabItem();
+  }
+  if (HasRafe() && ImGui::BeginTabItem("Rafe's Cards")) {
+    harmony::rafe_movelist::DrawPanel(ReadActiveCharId() == static_cast<int>(rafe::kCharId));
     ImGui::EndTabItem();
   }
 
