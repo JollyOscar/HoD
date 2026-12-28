@@ -332,6 +332,10 @@ PowerShell session. First full build (extract, codegen, compile; 10-30 min, ~10 
   His art is in `tools/sorin_art/`: `look.png` + `look.json` (every body picture; swap art here), `poses.py` (which picture each frame shows),
   `takes.png` + `takes.json` (finished pictures with sword and slash: his own moves 104-124 and 130-143 and the base animations listed in `poses.KATANA` with their ticks and hit boxes, and the sets idle, ready, run, jump, crouch, hurt, which replace the same sets of `look.png`), `rig.py` (sheath and blade on top), `motion.py` (timing, slash shapes), `portrait.png` (made by `cut_portrait.py <painting>`). 1 sprite pixel = 1 world unit. Every box after box 0 of a frame in `p_sorin.opd` is a real attack box: after
   changing a cut run `tools/check_sorin_boxes.py --opd <built sorin folder> --weapons <built wp folder>` (drawn slash vs hitbox, per tick).
+- `tools/build_rafe_art.py` + `tools/rafe_art/` — the art of Rafe Harrow, the whip hunter (character 13): `pics.png` / `pics.json` (every body picture, PixelLab), `whip.png` / `whip.json` (his whip, tick by tick, five metals),
+  `poses.py` (what he does in each of Jonathan's 83 animations, then his own 83..98: only append). Writes `p_rafe` and the whips `wpd2..d6` (steel, thorn, copper, blue, gold); timings and boxes come from the
+  installed game, so never commit its output. While he runs, a swing is animation 83 instead of 34. Crouching, the game draws the whip 16 px lower. The whip's boxes are 3 px lower than Jonathan's, as his fist is.
+  Offline test `tools/tests/rafe_art_test.py`; `--preview p.png` shows every animation.
 - `custom_gear_gfx.cpp` — custom +1/+2 weapons (145+) load base-game weapon sprites/hitboxes. The game builds a held weapon's
   `.opd` path in `sub_8246CA28` from the record's graphic bytes (+80, 16 per-character slots x 4 bytes) and, for ids >142 in a DLC
   table, prefixes that DLC package's root (only Simon/Fuma ship sprites there). The hook on `sub_8246D800` reports the base table for
