@@ -104,9 +104,10 @@ class GimmickRecord:
 
     def set_chest_drops(self, drops: List[ChestDrop]) -> None:
         assert self.is_chest and len(self.payload) >= 16
-        total_w = sum(d.weight for d in drops)
-        if total_w > 1000:
-            raise ValueError(f"Chest at ({self.x},{self.y}) drop weight sum {total_w} exceeds 1000")
+        # The whole list may add up to more than 1000: the game rolls only what the opener can use, so the
+        # limit is 1000 per character (tools/chest_model.py ItemModel.fullest_list, checked by build_mod).
+        if any(d.weight > 1000 for d in drops):
+            raise ValueError(f"Chest at ({self.x},{self.y}) has a drop weight over 1000")
         new_pay = bytearray(self.payload[:16])
         for d in drops:
             new_pay += struct.pack(">HHI", d.item_type, d.item_id, d.weight)
