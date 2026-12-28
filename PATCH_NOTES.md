@@ -1,11 +1,22 @@
 # Patch Notes: Castlevania HoD Expansion Mod
 
-Latest: **v3.3.3**. Newest release first. Every note is the text published with that release on GitHub.
+Latest: **v3.3.4**. Newest release first. Every note is the text published with that release on GitHub.
 
 **Updating:** open `launch_modded.bat` as usual; it updates before the game starts. Everyone in a co-op room needs
 the same version: different versions can't join each other.
 
 New install: download [HoD_ModPack.zip](https://github.com/JollyOscar/HoD/releases/latest/download/HoD_ModPack.zip), extract it and run `install_mod.bat`.
+
+## v3.3.4 (2026-12-28)
+
+- **New:** Curses. On chapter select press X (Single Player, or the host of a room) and pick handicaps for the next stage: Swift Foes (enemies and bosses are 20% faster), Cruel Foes (hits hurt 50% more), No Healing (nothing gives HP back) and Hunted. Each one gives everybody 5 LCK, up to 20 with all four. In co-op the whole room plays with the host's curses. They are off again when you restart the game, and with God Mode on they give no LCK.
+- **New:** Hunted, the curse with a rival: 40 to 80 seconds into the stage another character comes after you, any of the cast, with their own weapon and skills. Beat them and everybody gets one more item from the boss's chest. They leave when the boss fight begins. In a room everyone fights the same one; DLC characters only come if every player in the room has them. Not in Boss Rush, Endless, the daily challenge or Practice, not in a full room of six, and not with God Mode on.
+- **New:** Daily challenge, a row under Endless on chapter select. Every day another chapter with two curses, the same for everybody who plays this version. You choose the difficulty, and your best score and time of the day are kept, solo and co-op apart. A new day starts at midnight UTC.
+- **New:** Practice, the last row on chapter select in Single Player. You start at the boss of any chapter you have, it can't be beaten, and a readout at the top left shows your damage. Press X on the row to pick the boss, let it stand still, or play without losing HP or MP. Nothing from Practice is kept: no items, gold, experience or records.
+- **Fix:** The Sell Extras box no longer covers the players' cards on the Make preparations screens. In the co-op lobby it sits on the right page of the book under Shop, in Single Player at the bottom of the left page. On a small window it lists fewer items, with the total always shown. If you moved the box yourself (F6 > HUD > Unlock layout), it stays where you put it.
+- **Fix:** Database: short tables no longer break across two pages, like the Strength table of Dracula's second form.
+
+Sync hash `5C6299C5D894` · [Release page](https://github.com/JollyOscar/HoD/releases/tag/v3.3.4)
 
 ## v3.3.3 (2026-12-28)
 
