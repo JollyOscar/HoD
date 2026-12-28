@@ -716,6 +716,9 @@ def _render_p2p_guide(pack_hash_short: str, report: dict) -> str:
     tier_names = {0: "Hard+", 1: "Hard+", 2: "Legend"}
     tier_display = {0: "Hard (Tier 1+)", 1: "Hard+ (Tier 2+)", 2: "Legend (Tier 3)"}
 
+    def tier_of(spec):
+        return "Hard+ only (Tier 2)" if spec.get("max_tier", 2) < 2 else tier_display[spec.get("min_tier", 0)]
+
     def fmt_drops(spec):
         parts = []
         for s, kind, w in spec["drops"]:
@@ -724,11 +727,11 @@ def _render_p2p_guide(pack_hash_short: str, report: dict) -> str:
         return ", ".join(parts) or "Not placed yet"
 
     wep_lines = "\n".join(
-        f"| `{w['id']}` | **{w['name']}** | `{tier_display[w.get('min_tier', 0)]}` | ATK `{w['atk']}` | {fmt_drops(w)} |"
+        f"| `{w['id']}` | **{w['name']}** | `{tier_of(w)}` | ATK `{w['atk']}` | {fmt_drops(w)} |"
         for w in ALL_WEAPONS
     )
     grd_lines = "\n".join(
-        f"| `{g['id']}` | **{g['name']}** | `{tier_display[g.get('min_tier', 0)]}` | {fmt_drops(g)} |"
+        f"| `{g['id']}` | **{g['name']}** | `{tier_of(g)}` | {fmt_drops(g)} |"
         for g in ALL_GUARDS
     )
 
@@ -736,6 +739,7 @@ def _render_p2p_guide(pack_hash_short: str, report: dict) -> str:
     t1_cnt = sum(1 for x in ALL_WEAPONS + ALL_GUARDS if x.get("min_tier", 0) == 1)
     t2_wep_cnt = sum(1 for x in ALL_WEAPONS if x.get("min_tier", 0) == 2)
     t2_grd_cnt = sum(1 for x in ALL_GUARDS if x.get("min_tier", 0) == 2)
+    t1_only_cnt = sum(1 for x in ALL_WEAPONS + ALL_GUARDS if x.get("max_tier", 2) < 2)
 
     sorin_section = ""
     if report.get("sorin", {}).get("enabled"):
@@ -768,8 +772,8 @@ Open **F6 → Expansion** anytime (or press **F8** to toggle the HUD badge) to c
 |---|---|---|---|
 | **Normal** | Available from start | 100% Vanilla Normal stats | Boosted Normal leveling drops, `5%–16%` soul rates & character-filtered spell/skill chest drops |
 | **Hard** *(Tier 1)* | Clear **Ch6 Normal** *(native)* | Vanilla Hard stats | Moderate QOL vanilla 5★ (`2.5%–5.5%`) + **{t0_cnt} Starter `+1` Items** (incl. `Sage Ring +1` & `Master Ring +1`) |
-| **Hard+** *(Tier 2)* | Clear **Ch6 Hard** *(auto-detected from save!)* | `1.60×–1.90×` Hard HP, `1.30×–1.35×` ATK | All Tier 1 drops + **{t1_cnt} Mid-Endgame `+1` Gear** (incl. Shanoa Glyphs, `Witch's Hat +1`, `Soul Eater Ring +1`, `Alucard Mail +1`) |
-| **Legend** *(Tier 3)* | Clear **Ch6 Hard+** or **Ch11 Hard+** | `2.65×–3.40×` Hard HP, `1.70×–1.85×` ATK + **124 stage-native elite remixes** | All Tier 1–2 drops + **{t2_wep_cnt} Ultimate `+2` Weapons & {t2_grd_cnt} Mythic `+1` Items** (incl. `Astral Ring +1`) |
+| **Hard+** *(Tier 2)* | Clear **Ch6 Hard** *(auto-detected from save!)* | `1.60×–1.90×` Hard HP, `1.30×–1.35×` ATK | All Tier 1 drops + **{t1_cnt} Mid-Endgame `+1` Gear** (incl. Shanoa Glyphs, `Soul Eater Ring +1`, `Alucard Mail +1`; {t1_only_cnt} of them Hard+ only) |
+| **Legend** *(Tier 3)* | Clear **Ch6 Hard+** or **Ch11 Hard+** | `2.65×–3.40×` Hard HP, `1.70×–1.85×` ATK + **124 stage-native elite remixes** | All Tier 1–2 drops but the Hard+ only gear + **{t2_wep_cnt} Ultimate `+2` Weapons & {t2_grd_cnt} Mythic `+1` Items** (incl. `Astral Ring +1`) |
 
 ### Organized Host QoL Sliders (**F6 → Expansion**, automatically synced to all Guests!)
 - **Progression & Economy (Host):**
