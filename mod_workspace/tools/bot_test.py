@@ -7634,7 +7634,7 @@ def rafe_pages_check(logs: dict[str, str], args: argparse.Namespace) -> list[tup
     return out
 
 
-RAFE_WEARS = ((0, 51 + 229), (2, 551 + 403), (3, 551 + 404), (4, 551 + 402))  # Last Trump, his hat, coat and scarf
+RAFE_WEARS = ((0, 51 + 227), (2, 551 + 403), (3, 551 + 404), (4, 551 + 402))  # Last Trump, his hat, coat and scarf
 RAFE_STATES = {"slide": 10, "dive": 22}
 
 
@@ -7725,17 +7725,17 @@ def rafe_cards_steps(i: int, role: str, args: argparse.Namespace) -> list[dict]:
                 if move == "magician":
                     steps += [{"do": "press", "button": "B", "ms": 80, "gap_ms": 900}, {"do": "press", "button": "X", "ms": 120, "gap_ms": 1100, "count": 3}]
                 else:
-                    steps += [{"do": "hold", "button": "Right"}, {"do": "wait", "ms": 120}, {"do": "press", "button": "B", "ms": 80, "gap_ms": 700},
-                              {"do": "release", "button": "Right"}, {"do": "wait", "ms": 1600}]
+                    steps += [{"do": "stick", "x": 1, "y": 0, "toward": True}, {"do": "wait", "ms": 120}, {"do": "press", "button": "B", "ms": 80, "gap_ms": 700},
+                              {"do": "stick", "x": 0, "y": 0}, {"do": "wait", "ms": 1600}]
                 steps += [note(f"post_{suit}_{move}"), {"do": "enemy_hold", "on": False}, {"do": "wait", "ms": 500}]
         steps += [{"do": "press", "button": "Y", "ms": 80, "gap_ms": 600}, note("back")]
     if args.bots > 1:
         steps += [{"do": "sync", "name": "jonathan", "timeout_ms": 400000}]
         if not play:
-            steps += [{"do": "warp_boss", "chapter": 1}, {"do": "wait", "ms": 4000}, {"do": "warp_enemy", "dx": -90, "dy": -20, "face": True, **CH1_ROOM}, {"do": "wait", "ms": 700},
+            steps += [{"do": "warp_boss", "chapter": 1}, {"do": "wait", "ms": 4000}, {"do": "enemy_hold"}, {"do": "warp_enemy", "dx": -90, "dy": -20, "face": True, **CH1_ROOM}, {"do": "wait", "ms": 700},
                       {"do": "probe", "op": "start", "label": "jonathan"}, {"do": "press", "button": "X", "ms": 120, "gap_ms": 1100, "count": 3}, {"do": "probe", "op": "stop"},
-                      {"do": "probe", "op": "start", "label": "jonathan_run"}, {"do": "hold", "button": "Left"}, {"do": "wait", "ms": 500},
-                      {"do": "press", "button": "X", "ms": 80, "gap_ms": 350}, {"do": "probe", "op": "stop"}, {"do": "release", "button": "Left"}]
+                      {"do": "probe", "op": "start", "label": "jonathan_run"}, {"do": "stick", "x": -1, "y": 0, "toward": True}, {"do": "wait", "ms": 500},
+                      {"do": "press", "button": "X", "ms": 80, "gap_ms": 350}, {"do": "probe", "op": "stop"}, {"do": "stick", "x": 0, "y": 0}]
     return steps + [{"do": "sync", "name": "end", "timeout_ms": 400000}, {"do": "state"}]
 
 
@@ -8707,11 +8707,11 @@ SCENARIOS = {
     "rafe_pages": Scenario(
         "rafe_pages", "1 solo bot: equipment page of Rafe, Sorin and Jonathan, then he wins Ch1 in his own clothes; again with --keep-save on a build without him: "
                       "the same save still works (first run needs a HOD_RAFE=1 sandbox; screenshots at the \"shot\" marks)",
-        1, rafe_pages_steps, rafe_pages_check, timeout_s=900,
+        1, rafe_pages_steps, rafe_pages_check, timeout_s=900, mod_settings={"god_mode": False},
     ),
     "rafe_moves": Scenario(
         "rafe_moves", "1 solo bot: Rafe does each ordinary move once; lists the animations of his sprite file the game plays (needs a HOD_RAFE=1 sandbox)",
-        1, rafe_moves_steps, rafe_moves_check, timeout_s=600,
+        1, rafe_moves_steps, rafe_moves_check, timeout_s=600, mod_settings={"god_mode": False},
     ),
     "rafe_cards": Scenario(
         "rafe_cards", "1 solo bot: Rafe's first four card pairs on the held Ch1 boss: played, paid for, landed (needs a HOD_RAFE=1 sandbox)",

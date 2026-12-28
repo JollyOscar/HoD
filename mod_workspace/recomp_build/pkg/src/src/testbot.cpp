@@ -91,6 +91,7 @@ std::atomic<uint32_t> g_buttons{0};
 std::atomic<uint32_t> g_lt{0};
 std::atomic<uint32_t> g_rt{0};
 std::atomic<int32_t> g_lx{0};
+int g_enemy_side = 1;  // the script thread only: which way the enemy of the last warp_enemy is
 std::atomic<int32_t> g_ly{0};
 std::atomic<uint32_t> g_packet{1};
 
@@ -371,8 +372,9 @@ bool RunStep(size_t index, const Step& step) {
     return true;
   }
   if (act == "stick") {
-    const double x = std::clamp(ArgNum(a, "x", 0.0), -1.0, 1.0);
+    double x = std::clamp(ArgNum(a, "x", 0.0), -1.0, 1.0);
     const double y = std::clamp(ArgNum(a, "y", 0.0), -1.0, 1.0);
+    if (Arg<bool>(a, "toward", false)) x *= g_enemy_side;  // 1 = to the enemy of the last warp_enemy, whichever side the room had space on
     g_lx = static_cast<int32_t>(std::lround(x * 32767.0));
     g_ly = static_cast<int32_t>(std::lround(y * 32767.0));
     const int64_t ms = static_cast<int64_t>(ArgNum(a, "ms", 0));
@@ -1158,6 +1160,7 @@ bool RunStep(size_t index, const Step& step) {
     const float ty = y + static_cast<float>(ArgNum(a, "dy", 0.0));
     harmony::extras::TestRequestWarp(tx, ty, "enemy");
     TEST_LOG("warp_enemy enemy at ({:.0f}, {:.0f}) -> ({:.0f}, {:.0f})", x, y, tx, ty);
+    g_enemy_side = tx < x ? 1 : -1;
     if (Arg<bool>(a, "face", false)) {
       if (!SleepMs(500)) return false;
       g_lx = tx < x ? 32767 : -32767;
