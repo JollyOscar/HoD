@@ -134,6 +134,7 @@ static_assert(sizeof(CastPacket) == 16, "extras packets are on the wire: their s
 // Set while a stage loads, read by the hooks.
 std::atomic<uint32_t> g_player{0u}, g_handle{0u};
 std::atomic<int> g_steps{0};
+std::atomic<uint16_t> g_test_without{0};
 std::atomic<int> g_test_character{0};  // -1 = the usual one, but after g_test_wait
 std::atomic<float> g_test_wait{5.0f}, g_test_hp{-1.0f};
 
@@ -348,6 +349,7 @@ uint16_t Installed() {
   for (uint32_t record = begin; record + kRosterStride <= end; record += kRosterStride) {
     if (const uint32_t c = U32(record); c >= 1u && c <= static_cast<uint32_t>(database::kCharacters)) out |= Bit(static_cast<int>(c));
   }
+  if (testbot::Active()) out &= static_cast<uint16_t>(~g_test_without.load());
   return out;
 }
 
@@ -834,6 +836,7 @@ void TestArm(int character, float wait) {
   g_test_character.store(character);
   g_test_wait.store(wait);
 }
+void TestWithout(uint16_t cast) { g_test_without.store(cast); }
 void TestSetHp(float hp) { g_test_hp.store(hp); }
 bool TestHere() {
   std::lock_guard lock(g_mutex);

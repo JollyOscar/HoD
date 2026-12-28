@@ -125,7 +125,7 @@ Script steps (TOML [[step]] tables, `do = "<action>"`), see src/testbot.cpp:
   records [chapter=1 label hard_score hard_time]  log a chapter's four records; with hard_score: first put that Hard
                                                record into the bot's own save
   daily [chapter skip locked]                  it is the next day whose challenge is this chapter; locked = as if this PC didn't have it
-  rival [op=state|arm|warp|wait_here|hp|skip label]  the curse Hunted: the character that comes after the player (rival.h)
+  rival [op=state|arm|without|warp|wait_here|hp|skip label]  the curse Hunted: the character that comes after the player (rival.h)
   track_enemy name | warp_enemy [dx dy]        follow one enemy's live position, warp next to it
 
 Limits: all bots share one PC and loopback, so real internet latency/loss is not tested;
@@ -2843,7 +2843,7 @@ def practice_steps(i: int, role: str, args: argparse.Namespace) -> list[dict]:
         *OPEN_CHAPTERS, {"do": "wait_for", "state": "menu_row", "n": PRACTICE_ROW, "timeout_ms": 8000}, to_row(1), pick,
         {"do": "log", "text": "practice_chapter"},
         # Picked again, but then a Boss Rush from F6 starts in the same chapter: that one is no practice
-        pick, to_row(PRACTICE_ROW), pick, {"do": "log", "text": "practice_then_rush"},
+        {"do": "log", "text": "practice_then_rush"}, pick, to_row(PRACTICE_ROW), pick,
         {"do": "boss_rush", "start": 1, "end": 1, "tier": 0}, {"do": "wait_for", "state": "in_stage", "timeout_ms": 180000},
         {"do": "wait_for", "state": "player", "timeout_ms": 60000}, {"do": "wait", "ms": 4000},
         {"do": "practice", "label": "rush"}, {"do": "rush_state", "label": "rush"}]
@@ -2860,7 +2860,7 @@ def practice_check(logs: dict[str, str], args: argparse.Namespace) -> list[tuple
     for name, whole in logs.items():
         text, _, rush = whole.partition("practice_then_rush")
         began = [m[1] for m in PRACTICE_NOW.findall(rush)]
-        results.append((began == ["false"] and "Practice no longer picked" in rush and "rush_state rush: active=true" in rush,
+        results.append((began == ["false"] and "Practice no longer picked: the mod starts" in rush and "rush_state rush: active=true" in rush,
                         f"{name}: Practice picked, then a Boss Rush from F6: practice active {began}; want false, and the run is on"))
         pages = PRACTICE_PAGE.findall(text)
         chapters = [p[2] for p in pages]
@@ -3008,14 +3008,29 @@ def rival_check(logs: dict[str, str], args: argparse.Namespace) -> list[tuple[bo
     return results
 
 
+RIVAL_CAST = 0xFFF
+GUEST_WITHOUT = sum(1 << (c - 1) for c in (5, 8, 9, 10, 11))  # Julius is the only DLC character the guest of rival_coop counts as having
+
+
+def rival_pick(seed: int, cast: int) -> int:
+    """Pick in rival_core.h, for a room."""
+    v = seed ^ 0x52495641
+    for shift, times in ((16, 0x7FEB352D), (15, 0x846CA68B), (16, 1)):
+        v = (v ^ v >> shift) * times & 0xFFFFFFFF
+    there = [c for c in range(1, 13) if cast >> (c - 1) & 1]
+    return there[v % len(there)]
+
+
 def rival_coop_steps(i: int, role: str, args: argparse.Namespace) -> list[dict]:
     """The host puts Hunted on; the usual rules pick who comes. Both see the same one in the same place, both can hurt it and
-    be hurt, the guest's hit ends it, and each gets the extra item from the boss chest."""
+    be hurt, the guest's hit ends it, and each gets the extra item from the boss chest. The guest counts as one without most DLC."""
     swing = [step for _ in range(5) for step in ({"do": "rival", "op": "warp", "dx": -36 if role == "host" else 36},
                                                  {"do": "press", "button": "X", "ms": 80, "gap_ms": 700})]
     steps = into_room(role, args.bots) + [{"do": "curses", "label": "lobby", "set": 8 if role == "host" else 0}, {"do": "wait", "ms": 4000},
                                           {"do": "rival", "op": "arm", "char": -1, "wait": 6}, {"do": "sync", "name": "set", "timeout_ms": 120000}]
     steps[len(BOOT):len(BOOT)] = [{"do": "set_char", "char": 1}, *RIVAL_SWORD]  # read when the room opens
+    if role != "host":
+        steps.insert(len(BOOT), {"do": "rival", "op": "without", "cast": GUEST_WITHOUT})
     if role == "host":
         steps.append({"do": "launch", "chapter": 1, "hard": False})
     steps += [{"do": "wait_for", "state": "chapter", "n": 1, "timeout_ms": 360000}, {"do": "wait_for", "state": "player", "timeout_ms": 120000},
@@ -3046,7 +3061,14 @@ def rival_coop_check(logs: dict[str, str], args: argparse.Namespace) -> list[tup
     results = []
     seen = {name: rival_states(text) for name, text in logs.items()}
     shared = re.findall(r"Rival: characters everybody here has: (\w+) \((\d+) guests\)", logs.get("bot1", ""))
-    results.append((shared[-1:] == [("FFF", str(args.bots - 1))], f"the host knows what every guest's game has: {shared}; want the whole cast at the end"))
+    guest = RIVAL_CAST & ~GUEST_WITHOUT
+    results.append((shared[-1:] == [(f"{guest:03X}", str(args.bots - 1))], f"the host's list is what the guest has too: {shared}; want {guest:03X} at the end"))
+    came = re.search(r"Rival: \w+ waits in this stage \(seed (\w+)", logs.get("bot1", ""))
+    seed = int(came.group(1), 16) if came else 0
+    alone = rival_pick(seed, RIVAL_CAST), rival_pick(seed, guest)
+    who = {name: s.get("waiting", {}).get("char") for name, s in seen.items()}
+    results.append((bool(came) and set(who.values()) == {alone[1]}, f"one the guest has: {who}, want {alone[1]}. Each from its own game would have been {alone}"
+                    + (": the same by chance, this seed doesn't tell" if alone[0] == alone[1] else "")))
     for label in ("waiting", "came"):
         who = {name: s.get(label, {}).get("char") for name, s in seen.items()}
         results.append((len(set(who.values())) == 1 and None not in who.values(), f"{label}: the same character for everybody: {who}"))

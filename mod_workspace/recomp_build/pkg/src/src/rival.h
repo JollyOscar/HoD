@@ -68,6 +68,7 @@ void Draw(ImGuiIO& io);
 // Test driver. The next stage gets this character (0 = the usual rules), `wait` seconds after it starts.
 void TestArm(int character, float wait);
 void TestSetHp(float hp);
+void TestWithout(uint16_t cast);  // this game counts as one without these characters (bit n - 1 = character n)
 bool TestHere();
 bool TestPos(float* x, float* y);
 std::string TestDescribe();

@@ -817,11 +817,14 @@ bool RunStep(size_t index, const Step& step) {
     return SleepMs(1500);
   }
   if (act == "rival") {
-    // op: arm (char, 0 = the usual rules, -1 = the usual one but after `wait`; wait: seconds; before the stage loads) | warp (dx: stand beside it, looking at it) | hp (to) | state |
+    // op: arm (char, 0 = the usual rules, -1 = the usual one but after `wait`; wait: seconds; before the stage loads) |
+    // without (cast: bits of characters this game is to count as not having) | warp (dx: stand beside it, looking at it) | hp (to) | state |
     // wait_here (timeout_ms) | skip (steps: when none is there)
     const std::string op = Arg<std::string>(a, "op", "state"), label = Arg<std::string>(a, "label", "");
     if (op == "arm") {
       harmony::rival::TestArm(static_cast<int>(ArgNum(a, "char", 2)), static_cast<float>(ArgNum(a, "wait", 5.0)));
+    } else if (op == "without") {
+      harmony::rival::TestWithout(static_cast<uint16_t>(ArgNum(a, "cast", 0)));
     } else if (op == "skip") {
       const bool skip = !harmony::rival::TestHere();
       if (skip) g_skip_steps = static_cast<size_t>(ArgNum(a, "steps", 0));
