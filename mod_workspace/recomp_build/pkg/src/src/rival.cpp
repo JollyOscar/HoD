@@ -15,6 +15,9 @@
 //   +2364 / +2365 scripted input. A player with the first set and the second clear counts as an enemy: players can hit it in every
 //                 mode (sub_8244BF10, sub_8244B018), and its weapon hits like an enemy's (sub_8246C408: attack group 0x40000000),
 //                 so it hurts the player and no enemy. Always so for the rival.
+//   sub_8244A450  adds the boxes of a character's own picture. Its attack box (kicks, a staff that is part of the picture) always goes in
+//                 as a player's (0x80000000), scripted or not: BoxGroup puts the rival's among the enemies'.
+//   sub_8244B258  a player is hit by a box. The box keeps the handle of its attack (+16) and of that attack's owner (+20).
 //   sub_824470B8  the second half of a player's step. Only here a press of the attack button starts the weapon, only for a control of 1,
 //                 and the first half has cleared the scripted masks by then. sub_82448A58 is called right before that part and
 //                 sub_82447D40 right after it (nobody else calls them), so BeginAttack and EndAttack sit there.
@@ -68,6 +71,7 @@ extern "C" REX_FUNC(__imp__sub_8247C4E0);  // the stage scene lets go of its pla
 extern "C" REX_FUNC(__imp__sub_82448A58);  // the last call before the game looks at the attack buttons
 extern "C" REX_FUNC(__imp__sub_82440E68);  // a player's member number in the room
 extern "C" REX_FUNC(__imp__sub_8244F0E8);  // the name above a player's head
+extern "C" REX_FUNC(__imp__sub_8244B258);  // a player is hit by a box
 extern "C" REX_FUNC(__imp__sub_8244E268);  // ModifyHP
 
 namespace harmony::rival {
@@ -88,9 +92,11 @@ constexpr uint32_t kPhysics = 88u, kPhysicsX = 328u;  // of the module; then x, 
 constexpr uint32_t kOwn = 1u, kRemote = 2u;
 constexpr uint32_t kSave = 0x82933588u, kSaveIsSolo = 4038u, kSaveHard = 4036u, kSaveUnhurt = 19404u;  // bytes; the last = nothing has hurt the player yet
 constexpr uint32_t kStagePtr = 0x8291D9C8u, kStageDeaths = 84u;
-constexpr uint32_t kRoomPtr = 0x8291D95Cu, kRoomSeed = 240u;  // the seed the host gives every PC for a stage
+constexpr uint32_t kLobby = 19228u, kLobbySeed = 240u;  // of the save object; the seed the host gives every PC for a stage, in the lobby object
 constexpr uint32_t kHandle = 4u, kDoes = 12u, kDoesAll = 0xBu, kGear = 2504u, kGearOwner = 104u, kHandPower = 2644u;
 constexpr uint32_t kNetIdOfRival = 0x7Fu;
+constexpr uint32_t kBoxOwner = 20u;
+constexpr uint32_t kBodyAttackBox = 0x8244AD1Cu;  // in sub_8244A450, after the call that adds the attack box of a character's own picture
 constexpr float kLift = 28.0f;    // it steps in a little above the ground: where a character's place is measured differs by about that
 constexpr float kLinger = 3.0f;   // hidden, but still on the player list: its last shots look it up there
 
@@ -142,6 +148,7 @@ Stage g_stage;
 thread_local bool t_counted = false;  // the hit being worked out got as far as its damage
 thread_local uint32_t t_control = kRemote;  // from BeginInput to EndInput
 std::atomic<uint32_t> g_press{0u};          // pressed in the first half of the step, for the second
+thread_local uint32_t t_box_owner = 0u;  // the handle a hit box names as the owner of its attack, while a player is hit by it
 thread_local uint32_t t_attacker = 0u, t_attacker_control = kRemote;  // from BeginAttack to EndAttack
 
 uint32_t ObjectOf(uint32_t handle) {  // any object of the game, not only one on the list of players
@@ -337,7 +344,8 @@ void Make(PPCContext& ctx, uint8_t* base) {
     return;
   }
   const bool solo = Solo();
-  const uint32_t room = U32(kRoomPtr), seed = solo || !room ? std::random_device{}() : U32(room + kRoomSeed);
+  // The scene starts the game's own random numbers from the same value a little earlier, so every PC has it by now.
+  const uint32_t lobby = U32(kSave + kLobby), seed = solo || !lobby ? std::random_device{}() : U32(lobby + kLobbySeed);
   const uint32_t own = OwnPlayer();
   const int forced = testbot::Active() ? g_test_character.load() : 0;
   const int character = forced > 0 ? forced : Pick(seed, Installed(ctx, base), solo && own ? static_cast<int>(U32(own + kCharacter)) : 0);
@@ -437,9 +445,30 @@ bool Is(uint32_t player) { return player != 0u && player == g_player.load(std::m
 bool Wanted() { return g_player.load(std::memory_order_relaxed) != 0u; }
 int Slot() { return SlotOf(g_handle.load()); }
 
+uint32_t Attacker(uint8_t* base, uint32_t attack_handle) {
+  if (const uint32_t player = damage_meter::AttackOwner(base, attack_handle)) return player;
+  // The shot of a shot, or one that is gone already: up from owner to owner. Enemies (0x4, 0x40) have other things in that field.
+  constexpr uint32_t kFlags = 8u, kShotOwner = 164u, kIsPlayer = 0x2u, kIsShot = 0x38u, kIsEnemy = 0x44u;
+  for (uint32_t handle : {attack_handle, t_box_owner}) {
+    for (int step = 0; step < 4 && handle; ++step) {
+      const uint32_t object = ObjectOf(handle), flags = object ? U32(object + kFlags) : 0u;
+      if (flags & kIsPlayer) return object;
+      if ((flags & kIsEnemy) || !(flags & kIsShot)) break;
+      handle = U32(object + kShotOwner);
+    }
+  }
+  return 0u;
+}
+
+uint32_t BoxGroup(uint32_t owner_handle, uint32_t group, uint32_t return_address) {
+  constexpr uint32_t kPlayers = 0x80000000u, kEnemies = 0x40000000u, kGroups = 0xC0000000u, kPlain = 0x1u;
+  if (return_address != kBodyAttackBox || !owner_handle || owner_handle != g_handle.load() || (group & kGroups) != kPlayers) return group;
+  return (group & ~(kGroups | kPlain)) | kEnemies;
+}
+
 HitScope::HitScope(PPCContext& ctx, uint8_t* base, uint32_t victim, uint32_t attack_handle) : ctx_(ctx), base_(base), victim_(victim) {
   if (!Is(victim)) return;
-  const uint32_t attacker = damage_meter::AttackOwner(base, attack_handle);
+  const uint32_t attacker = Attacker(base, attack_handle);
   {
     std::lock_guard lock(g_mutex);
     refused_ = g_stage.duel.phase() != Phase::kHere || g_stage.hidden;
@@ -493,7 +522,15 @@ double DamageOnRival(PPCContext& ctx, uint8_t* base, double damage) {
 }
 
 double DamageOnPlayer(PPCContext& ctx, uint8_t* base, uint32_t player, uint32_t attack_handle, double damage) {
-  if (!Wanted() || !Is(damage_meter::AttackOwner(base, attack_handle))) return damage;
+  if (!Wanted()) return damage;
+  if (!Is(Attacker(base, attack_handle))) {
+    if (testbot::Active()) {
+      const uint32_t object = ObjectOf(attack_handle);
+      REXLOG_INFO("[test] rival hit: not its own, damage {:.0f} from {:#x} flags {:#x} owner {:#x}, box owner {:#x}", damage, attack_handle,
+                  object ? U32(object + 8u) : 0u, object ? U32(object + 164u) : 0u, t_box_owner);
+    }
+    return damage;
+  }
   const double share = static_cast<double>(std::round(CallFloat(ctx, base, player, kMaxHpMethod) * HitShare(Tier())));
   if (testbot::Active()) REXLOG_INFO("[test] rival hit: on player damage {:.0f} as {:.0f}", damage, share);
   return std::max(1.0, share);
@@ -744,6 +781,14 @@ REX_HOOK_RAW(sub_8245C808) {
   Forget();
   Make(ctx, base);
   __imp__sub_8245C808(ctx, base);
+}
+
+REX_HOOK_RAW(sub_8244B258) {
+  using namespace harmony::rival;
+  const uint32_t before = t_box_owner, hit = Wanted() ? ctx.r5.u32 : 0u, box = hit ? U32(hit) : 0u;
+  t_box_owner = box ? U32(box + kBoxOwner) : 0u;
+  __imp__sub_8244B258(ctx, base);
+  t_box_owner = before;
 }
 
 REX_HOOK_RAW(sub_82440E68) {

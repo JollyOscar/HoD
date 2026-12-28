@@ -3026,7 +3026,7 @@ def rival_coop_steps(i: int, role: str, args: argparse.Namespace) -> list[dict]:
     steps += [{"do": "sync", "name": "low", "timeout_ms": 60000}, *(swing if role != "host" else []),
               {"do": "sync", "name": "beaten", "timeout_ms": 60000}, {"do": "wait", "ms": 5000}, {"do": "rival", "op": "state", "label": "beaten"},
               {"do": "god"}, {"do": "sync", "name": "boss", "timeout_ms": 60000}, {"do": "warp_boss", "chapter": 1}, {"do": "wait", "ms": 5000},
-              {"do": "sync", "name": "kill", "timeout_ms": 60000}, *([{"do": "kill_boss"}] if role == "host" else []), {"do": "wait", "ms": 5000},
+              {"do": "sync", "name": "kill", "timeout_ms": 60000}, {"do": "kill_boss"}, {"do": "wait", "ms": 5000},
               {"do": "warp_boss_chest", "dx": 0 if role == "host" else 24, "dy": -24}, {"do": "sync", "name": "chest", "timeout_ms": 60000},
               {"do": "open_boss_chest", "dx": 0 if role == "host" else 24, "tries": 6},
               {"do": "wait_for", "state": "results", "timeout_ms": 60000}, {"do": "wait", "ms": 6000}, {"do": "log", "text": "rival_gone"}]
