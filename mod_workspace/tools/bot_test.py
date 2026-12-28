@@ -7642,7 +7642,7 @@ def rafe_pages_check(logs: dict[str, str], args: argparse.Namespace) -> list[tup
     return out
 
 
-RAFE_WEARS = ((0, 51 + 227), (2, 551 + 403), (3, 551 + 404), (5, 551 + 402))  # Last Trump, his hat, coat and scarf
+RAFE_WEARS = ((0, 51 + 227), (2, 551 + 403), (3, 551 + 404), (7, 551 + 402))  # Last Trump, his hat, coat and scarf
 RAFE_STATES = {"slide": 10, "dive": 22}
 
 
@@ -7656,10 +7656,14 @@ def rafe_moves_steps(i: int, role: str, args: argparse.Namespace) -> list[dict]:
             ("jump", jump + [{"do": "wait", "ms": 1500}]), ("double jump", jump + [{"do": "wait", "ms": 60}] + jump + [{"do": "wait", "ms": 1500}]),
             ("backdash", tap("LB")), ("crouch", low + up), ("slide", low + tap("A") + up), ("hold up", [{"do": "stick", "x": 0, "y": 1, "ms": 4000}, {"do": "wait", "ms": 1000}]),
             ("dive", jump + [{"do": "wait", "ms": 60}] + jump + [{"do": "wait", "ms": 60}] + tap("Down+A")),
-            ("whip", tap("X")), ("whip low", low + tap("X") + up), ("whip air", jump + tap("X")), ("whip up", tap("Up+X")), ("whip held", tap("X", 1500, 1500))]
+            ("whip", tap("X")), ("whip low", low + tap("X") + up), ("whip air", jump + tap("X")), ("whip up", tap("Up+X")), ("whip held", tap("X", 1500, 1500)),
+            ("whip run", [{"do": "stick", "x": 1, "y": 0}, {"do": "wait", "ms": 500}, *tap("X", 500), *tap("X", 700), {"do": "stick", "x": 0, "y": 0}, {"do": "wait", "ms": 800}])]
+    rush = lambda x: [{"do": "stick", "x": x, "y": 0}, {"do": "wait", "ms": 120}, *tap("B", 500), {"do": "stick", "x": 0, "y": 0}, {"do": "wait", "ms": 1500}]
+    lash = [*tap("B", 900), *tap("X", 1100), *tap("X", 1300)]
+    tour += [("flame lash", [{"do": "mana_full"}, *lash]), ("flame rush", rush(-1)), ("frost lash", [{"do": "mana_full"}, *tap("RB", 600), *lash]), ("frost rush", rush(1))]
     steps = BOOT + [{"do": "roster", "select": 13}, {"do": "wait", "ms": 1500}, {"do": "press_until", "button": "A", "state": "solo_prep", "every_ms": 2500, "timeout_ms": 60000},
                     {"do": "wait", "ms": 2500}, {"do": "launch", "chapter": 1, "hard": False}, {"do": "wait_for", "state": "in_stage", "timeout_ms": 180000},
-                    {"do": "wait_for", "state": "player", "timeout_ms": 60000}, {"do": "wait", "ms": 4000}]
+                    {"do": "wait_for", "state": "player", "timeout_ms": 60000}, {"do": "wait", "ms": 4000}, {"do": "press", "button": "RS", "gap_ms": 1500}]  # camera zoom, for the film
     for name, part in tour:
         steps += [{"do": "mark", "name": "rafe " + name}, *part]
     steps += [{"do": "mark", "name": "rafe hurt"}, {"do": "warp_boss", "chapter": 1}, {"do": "wait", "ms": 4000}, {"do": "track_enemy", "name": BOSS_CODE[1]}, {"do": "warp_enemy", "dx": 0},
