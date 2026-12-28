@@ -19,11 +19,10 @@ void BorrowWeaponPicture(uint32_t record);
 void BeforePlayerStep(PPCContext& ctx, uint8_t* base, uint32_t player, uint32_t object, bool is_local, float dt);
 void AfterPlayerStep(uint32_t player, uint32_t object, bool is_local, float dt);
 
-// sub_8244A450, around the game's building of a player's hit boxes: where the whip's far end is, for his cards.
+// sub_8244A450, before the game builds a player's own hit boxes: tells his cards where the whip's far end is.
 void BeforeHitboxes(uint32_t player);
-void AfterHitboxes();
-// sub_823C4C40, every box the game adds in a step: r3 its shape, r4 its flags.
-void OnBox(uint32_t shape, uint32_t flags);
+// sub_823C4C40, every box the game adds: r3 its shape, r4 its flags, r6 its owner, and where it was called from.
+void OnBox(uint8_t* base, uint32_t shape, uint32_t flags, uint32_t owner, uint32_t from);
 
 // Test builds: the animation of his sprite file the game plays, logged when it changes.
 void OnAnim(uint32_t player, uint32_t anim);

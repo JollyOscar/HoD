@@ -9,6 +9,7 @@
 
 #include "generated/default/harmonyrecomp_init.h"
 
+#include "damage_meter.h"
 #include "guest_mem.h"
 #include "rafe.h"
 #include "rafe_cards.h"
@@ -16,6 +17,7 @@
 #include "sorin_moves.h"
 #include "testbot.h"
 
+#include <atomic>
 #include <cmath>
 #include <cstring>
 
@@ -54,7 +56,8 @@ struct WhipEnd {
   float x = 0.0f, y = 0.0f;         // its far end, from his place
 };
 WhipEnd g_whip;                             // of this PC's player
-thread_local uint32_t t_boxes_of = 0;  // whose boxes the game is building
+constexpr uint32_t kWeaponBox = 0x824843A4u;  // where the held weapon adds its boxes (return address)
+std::atomic<uint32_t> g_lashing{0u};         // this PC's player while his whip is out
 bool g_ran_on = false;                 // the last swing moved him
 
 void AnswersId(PPCContext& ctx, uint8_t*) { ctx.r3.u64 = harmony::rafe::kCharId; }
@@ -196,14 +199,12 @@ void BeforeHitboxes(uint32_t player) {
   const bool live = g_whip.seen && IsGuestPtr(object) && U32(object + kStateOff) == kStateSwing;
   if (live || g_whip.told) rafe_cards::OnWhip({live, F32(player + kPosOff) + g_whip.x, F32(player + kPosOff + 4u) + g_whip.y});
   g_whip = {.told = live};
-  t_boxes_of = player;
+  g_lashing.store(IsGuestPtr(object) && U32(object + kStateOff) == kStateSwing ? player : 0u, std::memory_order_relaxed);
 }
 
-void AfterHitboxes() { t_boxes_of = 0u; }
-
-void OnBox(uint32_t shape, uint32_t flags) {
-  const uint32_t player = t_boxes_of;
-  if (!player || (flags & kPlayerAttackFlags) != kPlayerAttackFlags || !IsGuestPtr(shape) || U32(shape + 4u) != 1u) return;
+void OnBox(uint8_t* base, uint32_t shape, uint32_t flags, uint32_t owner, uint32_t from) {
+  const uint32_t player = g_lashing.load(std::memory_order_relaxed);
+  if (!player || from != kWeaponBox || !damage_meter::TestIsLocalAttack(base, owner) || (flags & kPlayerAttackFlags) != kPlayerAttackFlags || !IsGuestPtr(shape) || U32(shape + 4u) != 1u) return;
   const float x = F32(player + kPosOff), y = F32(player + kPosOff + 4u);
   const float x0 = F32(shape + 8u) - x, y0 = F32(shape + 12u) - y, x1 = F32(shape + 16u) - x, y1 = F32(shape + 20u) - y;
   const float far_x = std::fabs(x0) > std::fabs(x1) ? x0 : x1;

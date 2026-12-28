@@ -7604,10 +7604,9 @@ def rafe_moves_steps(i: int, role: str, args: argparse.Namespace) -> list[dict]:
                     {"do": "wait_for", "state": "player", "timeout_ms": 60000}, {"do": "wait", "ms": 4000}]
     for name, part in tour:
         steps += [{"do": "mark", "name": "rafe " + name}, *part]
-    steps += [{"do": "mark", "name": "rafe hurt"}, {"do": "warp_boss", "chapter": 1}, {"do": "wait", "ms": 5000}, {"do": "track_enemy", "name": BOSS_CODE[1]},
-              {"do": "fight_boss", "timeout_ms": 60000}, {"do": "warp_enemy", "dx": -30, "dy": -20, **CH1_ROOM}, {"do": "wait", "ms": 9000},
-              {"do": "warp_enemy", "dx": -30, "dy": -20, **CH1_ROOM}, {"do": "wait", "ms": 6000}, {"do": "mark", "name": "rafe dead"}, {"do": "hp", "delta": -9999},
-              {"do": "wait", "ms": 6000}]
+    # The zombies further on in the first room hit him.
+    steps += [{"do": "mark", "name": "rafe hurt"}, {"do": "stick", "x": 1, "y": 0, "ms": 3500}, {"do": "wait_for", "state": "hurt", "timeout_ms": 30000}, {"do": "wait", "ms": 2500},
+              {"do": "mark", "name": "rafe dead"}, {"do": "hp", "delta": -9999, "until": "dead", "tries": 60}, {"do": "wait", "ms": 6000}]
     return steps + [{"do": "mark", "name": "rafe end"}, {"do": "state"}]
 
 

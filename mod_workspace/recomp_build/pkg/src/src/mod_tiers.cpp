@@ -4274,7 +4274,6 @@ REX_HOOK_RAW(sub_8244A450) {
   g_rafe_body = harmony::rafe_cards::BodyHeight(game_player);
   harmony::rafe::BeforeHitboxes(game_player);
   __imp__sub_8244A450(ctx, base);
-  harmony::rafe::AfterHitboxes();
   g_sorin_body_box_only = prev_pose;
   g_sorin_stands = false;
   g_rafe_body = 0;
