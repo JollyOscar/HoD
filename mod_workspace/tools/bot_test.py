@@ -7595,19 +7595,27 @@ def rafe_pages_steps(i: int, role: str, args: argparse.Namespace) -> list[dict]:
     book = [press("Down", 500, 2), press("A", 3000)]
     wear = [{"do": "set_equip", "char": 13, "slot": s, "gid": g} for s, g in RAFE_WEARS]
 
-    def pages(who: str, rows: int) -> list[dict]:
-        out = [*book, *shot(f"{who} book"), press("A", 3000), *shot(f"{who} gear")]
+    def pages(who: str, rows: int, opens: tuple[int, ...]) -> list[dict]:
+        """opens = the rows where A opens a list, which B closes again."""
+        out = [*book, *shot(f"{who} book"), press("A", 3000)]
         for n in range(rows):
-            out += [press("A", 1500), *shot(f"{who} row {n}"), press("B", 900), press("Down", 700)]
-        return out + [press("B", 2000), press("B", 2000)]
+            out += [*shot(f"{who} row {n}"), press("A", 1500), *shot(f"{who} row {n} A"), *([press("B", 1500)] if n in opens else []), press("Down", 700)]
+        return out + [press("B", 2500), *shot(f"{who} left"), press("B", 2000)]
+
+    def compendium(who: str) -> list[dict]:
+        """The end of each list of the Item Compendium: blank records would stand there."""
+        out = [*book, press("Down", 700, 4), press("A", 2500)]  # Martial Arts is a row too
+        for n in range(8):
+            out += [press("Up", 700), *shot(f"{who} items {n}"), press("RB", 1200)]
+        return out + [press("B", 2500), *shot(f"{who} items left"), press("B", 2000)]
     steps = list(BOOT) + [{"do": "roster"}]
     if args.keep_save:  # as the save left it: his character is gone
-        return steps + [*shot("main"), *prep, *shot("prep"), {"do": "state"}, *pages("kept", 3), {"do": "sell_extras", "keep": 2, "seed": False}, {"do": "wait", "ms": 1500},
+        return steps + [*shot("main"), *prep, *shot("prep"), {"do": "state"}, *pages("kept", 2, (0,)), *compendium("kept"), {"do": "sell_extras", "keep": 2, "seed": False}, {"do": "wait", "ms": 1500},
                         *back, {"do": "roster", "select": 3}, {"do": "wait", "ms": 1500}, *prep, *shot("jonathan"), {"do": "launch", "chapter": 1, "hard": False},
                         {"do": "wait_for", "state": "in_stage", "timeout_ms": 120000}, {"do": "wait_for", "state": "player", "timeout_ms": 60000}, {"do": "wait", "ms": 3000},
                         *shot("stage"), {"do": "mark", "name": "rafe end"}, {"do": "state"}]
     for cid, who in ((12, "sorin"), (3, "jonathan"), (13, "rafe")):
-        steps += [{"do": "roster", "select": cid}, {"do": "wait", "ms": 1500}, *(wear if cid == 13 else []), *prep, *pages(who, 11 if cid == 13 else 6)]
+        steps += [{"do": "roster", "select": cid}, {"do": "wait", "ms": 1500}, *(wear if cid == 13 else []), *prep, *pages(who, 6, {12: (0,), 3: (0, 1, 2, 3, 4, 5), 13: (0,)}[cid]), *(compendium(who) if cid == 13 else [])]
         if cid != 13:
             steps += back
     steps += [*shot("prep"), {"do": "launch", "chapter": 1, "hard": False}, {"do": "wait_for", "state": "in_stage", "timeout_ms": 180000},
