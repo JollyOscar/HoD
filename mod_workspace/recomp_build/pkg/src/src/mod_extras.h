@@ -142,6 +142,7 @@ bool OutfitHasCustomColours(int char_id, int outfit);  // someone in the room re
 void TestOutfit(int char_id, int slot);  // dev: the outfit colour (0..7) this bot plays a character in
 void TestPaletteScan(int char_id);  // dev: log where guest memory holds that character's palettes
 void TestRequestWarp(float x, float y, const std::string& label);
+void WarpToBoss(int chapter);  // this player only (practice)
 bool TestBossWarp(int chapter, bool outside_door, float sink_px = 0.0f);
 bool TestStartBossRush(int start_ch, int end_ch, int tier_mode, bool endless = false, int start_wave = 1);
 // F6 "Stop" (an Endless run ends with its scoreboard); returns the toast.

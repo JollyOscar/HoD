@@ -1,5 +1,6 @@
-// The curses page: X on chapter select opens it, for whoever decides (solo or host), not in Survival. It looks like a page of
-// the game's own (curses_page_view.h) and is played with the game's own buttons. The curses themselves: curses.h.
+// The pages X opens on chapter select: the curses, for whoever decides (solo or host), not in Survival; on the practice row the
+// practice room's options; on the daily challenge nothing. They look like a page of
+// the game's own (curses_page_view.h) and are played with the game's own buttons. The curses themselves: curses.h.
 #pragma once
 
 #include <cstdint>

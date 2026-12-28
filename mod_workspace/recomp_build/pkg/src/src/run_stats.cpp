@@ -37,6 +37,7 @@
 #include "netplay/netplay.h"
 #include "netplay/online.h"
 #include "netplay/sessions.h"
+#include "practice.h"
 #include "stage_flow.h"
 #include "testbot.h"
 
@@ -563,6 +564,7 @@ void Shutdown() {
 }
 
 void OnStageStarted(int chapter, bool is_hard, bool is_solo, bool is_survival) {
+  if (harmony::practice::Active()) return;  // no line in the log, no card, no achievements
   const int hard_level = harmony::mod_tiers::ActiveHardTierLevel();  // 0 Hard, 1 Hard+, 2 Legend
   const int cid = ReadLocalCharId();
   harmony::achievements::OnStageStarted(is_hard ? 1 + std::clamp(hard_level, 0, 2) : 0);

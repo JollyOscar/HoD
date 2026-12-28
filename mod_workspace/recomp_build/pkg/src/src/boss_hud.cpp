@@ -17,6 +17,7 @@
 
 #include "ui_layout.h"
 #include "damage_meter.h"
+#include "practice.h"
 #include "run_stats.h"
 #include "stage_flow.h"
 #include "testbot.h"
@@ -182,8 +183,10 @@ void SetShowNumbers(bool on) { S().show_numbers.store(on, std::memory_order_rela
 
 bool Wanted() {
   return harmony::stage_flow::IsInStage() &&
-         (Enabled() || harmony::testbot::Active() || harmony::damage_meter::Wanted());
+         (Enabled() || harmony::testbot::Active() || harmony::practice::Active() || harmony::damage_meter::Wanted());
 }
+
+const char* BossName(int chapter) { return kBosses[chapter >= 1 && chapter <= 11 ? chapter : 0].name; }
 
 void OnLocalPlayerPos(float x, float y) {
   if (!std::isfinite(x) || !std::isfinite(y)) return;
@@ -278,6 +281,18 @@ void OnEnemyUpdate(uint8_t* base, uint32_t obj, const std::string& name) {
       std::memcpy(base + obj + kHpOff, &bits, 4);
       e.hp = max_hp;
     }
+    // Practice: this form can't be beaten. Not before it is there to be fought (a later form waits at full HP).
+    if (hp > 0.0f && harmony::practice::KeepsHp(form == 2 || !kBosses[chapter].forms[form + 1])) {
+      const float full = std::max(max_hp, harmony::practice::kManyHp);
+      if (hp < full || max_hp < full) {
+        uint32_t bits;
+        std::memcpy(&bits, &full, 4);
+        bits = __builtin_bswap32(bits);
+        std::memcpy(base + obj + kHpOff, &bits, 4);
+        std::memcpy(base + obj + kMaxHpOff, &bits, 4);
+        e.hp = e.max_hp = full;
+      }
+    }
     MaybeLogLocked(s, PickLocked(s, now));
   }
 }
@@ -294,7 +309,7 @@ void Draw(ImGuiIO& io) {
   float ghost = 0.0f;
   {
     std::lock_guard lock(s.mutex);
-    if (!Enabled() || !harmony::stage_flow::IsInStage()) return;
+    if (!Enabled() || !harmony::stage_flow::IsInStage() || harmony::practice::KeepsHp(false)) return;  // endless HP: nothing to show
     b = PickLocked(s, now);
     if (!b.visible) {
       s.shown_obj = 0;

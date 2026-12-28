@@ -22,9 +22,9 @@ static bool Same(Route r, int start, int end) { return r.start == start && r.end
 
 int main() {
   constexpr uint32_t kAll = 0xFFEu, kBase = 0x7Eu;  // chapters 1-11, 1-6
-  CHECK(ModeOfRow(30) == Mode::kBossRush && ModeOfRow(31) == Mode::kEndless && ModeOfRow(32) == Mode::kDaily, "our rows");
-  for (Mode m : {Mode::kBossRush, Mode::kEndless, Mode::kDaily}) CHECK(ModeOfRow(RowOf(m)) == m, "and back");
-  for (uint32_t c = 0; c <= 29; ++c) CHECK(ModeOfRow(c) == Mode::kNone, "a chapter is not ours");
+  CHECK(ModeOfRow(29) == Mode::kBossRush && ModeOfRow(30) == Mode::kEndless && ModeOfRow(31) == Mode::kDaily && ModeOfRow(32) == Mode::kPractice, "our rows");
+  for (Mode m : {Mode::kBossRush, Mode::kEndless, Mode::kDaily, Mode::kPractice}) CHECK(ModeOfRow(RowOf(m)) == m, "and back");
+  for (uint32_t c = 0; c <= 28; ++c) CHECK(ModeOfRow(c) == Mode::kNone, "a chapter is not ours");
 
   CHECK(Same(InstalledRoute(kAll, 1, 11), 1, 11), "everything installed");
   CHECK(Same(InstalledRoute(kBase, 1, 11), 1, 6), "no DLC: stops at 6");

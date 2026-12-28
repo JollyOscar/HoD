@@ -31,6 +31,7 @@
 #include "netplay/netplay.h"
 #include "netplay/online.h"
 #include "netplay/sessions.h"
+#include "practice.h"
 #include "run_stats.h"
 #include "stage_flow.h"
 #include "testbot.h"
@@ -322,7 +323,7 @@ bool BossDownSeen() {
 
 bool Wanted() {
   return harmony::stage_flow::IsInStage() &&
-         (CardEnabled() || ShareEnabled() || harmony::testbot::Active() ||
+         (CardEnabled() || ShareEnabled() || harmony::testbot::Active() || harmony::practice::Active() ||
           harmony::sorin_moves::WantsEnemies());
 }
 
@@ -404,7 +405,10 @@ void OnEnemyHp(uint32_t obj, float prev_hp, float hp, bool is_boss, float max_hp
   if (!(share > 0.0f)) return;
   s.mine.total_damage += share;
   ++s.mine.hits;
-  if (is_boss) s.mine.boss_damage += share;
+  if (is_boss) {
+    s.mine.boss_damage += share;
+    harmony::practice::OnBossDamage(share);
+  }
   if (kill) ++s.mine.kills;
   s.dirty = true;
   if (harmony::testbot::Active() && is_boss) {

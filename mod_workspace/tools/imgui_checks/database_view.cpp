@@ -2,7 +2,7 @@
 // and walks through every page like a player with a controller. See run_database_view.py.
 //
 //   database_view <install folder> <output folder> [<page key> ...]
-//   database_view <install folder> <output folder> curses:<set>:<row> [...]   (the curses page of chapter select; "curses" alone: its button)
+//   database_view <install folder> <output folder> curses:<set>:<row> practice:<row> [...]   (the pages of chapter select; "curses" alone: the button)
 //   database_view <install folder> <output folder> --audit
 // lists every page that lacks a picture, a number the game's files have, an explanation or a source, and what can't be filled.
 // Writes one picture (.ppm) per key; without an install folder that has game files there is nothing to see.
@@ -312,7 +312,7 @@ int main(int argc, char** argv) {
     Audit(book, art, packages).Run();
     return 0;
   }
-  if (argc > 3 && std::string(argv[3]).rfind("curses", 0) == 0) {  // the curses page, which needs no tables
+  if (argc > 3 && (std::string(argv[3]).rfind("curses", 0) == 0 || std::string(argv[3]).rfind("practice", 0) == 0)) {  // these need no tables
     for (int i = 3; i < argc; ++i) {
       harmony::curses_page::View view;
       const bool page = std::sscanf(argv[i], "curses:%hhu:%d", &view.set, &view.row) == 2;
@@ -320,8 +320,10 @@ int main(int argc, char** argv) {
       p.rgb.assign(static_cast<size_t>(p.w * p.h * 3), 0.05f);
       io.DeltaTime = 1.0f / 60.0f;
       ImGui::NewFrame();
-      if (page) harmony::curses_page::DrawPage(art, ImGui::GetBackgroundDrawList(), size, view);
-      else harmony::curses_page::DrawButton(art, ImGui::GetBackgroundDrawList(), size, 3);
+      int row = 0;
+      if (std::sscanf(argv[i], "practice:%d", &row) == 1) harmony::curses_page::DrawPractice(art, ImGui::GetBackgroundDrawList(), size, {.chapter = 2}, row, "Puppet Master");
+      else if (page) harmony::curses_page::DrawPage(art, ImGui::GetBackgroundDrawList(), size, view);
+      else harmony::curses_page::DrawButton(art, ImGui::GetBackgroundDrawList(), size, "Curses (2)");
       ImGui::Render();
       for (ImTextureData* t : ImGui::GetPlatformIO().Textures) t->SetStatus(ImTextureStatus_OK);
       p.Draw(ImGui::GetDrawData(), ImGui::GetPlatformIO().Textures[0]);

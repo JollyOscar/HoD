@@ -7,6 +7,7 @@ pictures of the pages asked for. Seconds, no game.
   ... --high 1080 list:item:3:0 chapter:1@2   # next to the list; two pages further on
   ... --imgui <sdk>/thirdparty/imgui
   ... curses:5:0          # the curses page of chapter select: the set of curses, the row
+  ... practice:0          # the practice room's options: the row
   ... --audit   # every page without a picture, full numbers, an explanation or a source
 
 The pictures show the game's own tables: never commit them.

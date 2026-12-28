@@ -1,4 +1,4 @@
-// harmonyrecomp - Boss Rush, Endless and the daily challenge as rows under the last chapter of the game's chapter select.
+// harmonyrecomp - Boss Rush, Endless, the daily challenge and the practice room as rows under the last chapter of the game's chapter select.
 // Picking one only marks it; the run begins with the game's own Start the Game.
 
 #pragma once
@@ -20,6 +20,9 @@ void OnSelectOpened(uint8_t* base);
 void OnSelectTick(uint8_t* base, uint32_t page);
 void OnSelectTicked();
 bool OnDailyRow(uint8_t* base, uint32_t page);  // the hand is on the daily challenge
+bool OnPracticeRow(uint8_t* base, uint32_t page);
+uint32_t ChaptersOffered(uint8_t* base, uint32_t page);  // on the list on screen: bit n = chapter n
+void OnPracticeChanged(PPCContext& ctx, uint8_t* base, uint32_t page);  // another boss was chosen for that row
 // During that step: this press of A is on a daily challenge that this player can't play, so the game must not see it.
 bool HidesPress(uint32_t button);
 void OnSelectPicked(uint8_t* base, uint32_t page);
@@ -44,7 +47,7 @@ void OnNetPacket(const uint8_t* data, size_t len);
 // Writes a text of the game's (a widget of one of its pages); returns how many lines it takes there.
 uint32_t SetText(PPCContext& ctx, uint8_t* base, uint32_t widget, const std::string& words);
 
-// Test driver: the chapter number of the row the hand is on (30 Boss Rush, 31 Endless, 32 daily), 0 = not open.
+// Test driver: the chapter number of the row the hand is on (29 Boss Rush, 30 Endless, 31 daily, 32 practice), 0 = not open.
 int TestRow();
 
 }  // namespace harmony::menu_modes

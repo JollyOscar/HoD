@@ -8,7 +8,7 @@
 //
 // Picking a row makes its mode pending. The preparation screens show it, and the run begins at the moment
 // the player starts the game there. The daily challenge is an ordinary stage of its chapter with rules of its own
-// (mod_tiers::SetDailyRules), and stays picked after it, for the next try. Picking a chapter, the main menu or leaving the room forgets it.
+// (mod_tiers::SetDailyRules); practice, only alone, is one that keeps nothing (practice.h). Both stay picked after it, for the next try. Picking a chapter, the main menu or leaving the room forgets it.
 // Only for who decides (solo or host), never in Survival; a guest is told what the host picked.
 
 #include "generated/default/harmonyrecomp_init.h"
@@ -29,12 +29,14 @@
 #include <rex/system/kernel_state.h>
 
 #include "achievements.h"
+#include "boss_hud.h"
 #include "daily.h"
 #include "menu_tiers.h"
 #include "menu_tiers_core.h"
 #include "mod_extras.h"
 #include "mod_tiers.h"
 #include "netplay/sessions.h"
+#include "practice.h"
 #include "stage_flow.h"
 #include "testbot.h"
 #include "tier_records.h"
@@ -106,6 +108,7 @@ uint8_t g_real_last_chapter = 0;
 bool g_last_chapter_swapped = false;
 thread_local bool g_hide_map = false;  // Endless: the next picture page 32 draws is its map
 int g_day = 0;               // of the daily row
+uint32_t g_offered[2] = {};   // the chapters on the Normal / Hard list
 bool g_day_open[2] = {};     // whether its chapter is there on the Normal / Hard list
 thread_local bool g_hide_press = false;
 int g_test_row = 0;
@@ -178,8 +181,19 @@ uint32_t ChapterOfRow(uint8_t* base, uint32_t page, int row) {
 
 bool DailyOpen(uint8_t* base, uint32_t page) { return g_day_open[U32(base, page + kPageHardTab) != 0u ? 1 : 0]; }
 
+// The boss of the practice row, on the list on screen
+int PracticeChapter(uint8_t* base, uint32_t page) {
+  return practice::ChapterFor(g_offered[U32(base, page + kPageHardTab) != 0u ? 1 : 0], practice::Get().chapter);
+}
+Route RouteOfRow(uint8_t* base, uint32_t page, Mode mode) {
+  if (mode != Mode::kPractice) return g_route;
+  const int chapter = PracticeChapter(base, page);
+  return {chapter, chapter};
+}
+
 // What stands in the place of the chapter's name
 std::string NameLines(Mode mode, Route route, int day) {
+  if (mode == Mode::kPractice) return boss_hud::BossName(route.start);
   return mode == Mode::kDaily ? daily::Lines(daily::Of(day).curses) : RouteText(route);
 }
 std::string TitleOf(Mode mode, int day) { return mode == Mode::kDaily ? daily::Title(daily::Of(day).chapter) : NameOf(mode); }
@@ -218,6 +232,14 @@ void FillOwnRows(PPCContext& ctx, uint8_t* base, uint32_t page, int first, bool 
       if (testbot::Active()) {
         REXLOG_INFO("[test] daily row: day {} '{}' step {} open {} score {} time {}", g_day, TitleOf(mode, g_day), step, DailyOpen(base, page), score, time);
       }
+      continue;
+    }
+    if (mode == Mode::kPractice) {  // has no results
+      const uint32_t row = kRowTable + kRowStride * static_cast<uint32_t>(i);
+      const auto widget = [&](uint32_t column) { return U32(base, page + 4u * U32(base, row + column)); };
+      SetText(ctx, base, widget(0u), NameOf(mode));
+      SetText(ctx, base, widget(kRowScore), BossesText(0));
+      SetText(ctx, base, widget(kRowTime), TimeText(0u));
       continue;
     }
     const extras::RushBest best = extras::BestRun(g_route.start, g_route.end, menu_tiers::ShownStep(base, page));
@@ -262,6 +284,7 @@ void AddRows(PPCContext& ctx, uint8_t* base, uint32_t page) {
     for (uint32_t at = list.begin; at < list.end; at += kEntry) {
       if (const uint32_t chapter = U32(base, at); chapter >= 1u && chapter <= 11u) offered |= 1u << chapter;
     }
+    g_offered[tab] = offered;
     g_day_open[tab] = Has(offered, day_chapter) && !daily::TestLocked();
     if (offered == 0u) continue;
     // A chapter that isn't there still gets its row (with any stage's number, and A does nothing), so the player learns why.
@@ -274,6 +297,10 @@ void AddRows(PPCContext& ctx, uint8_t* base, uint32_t page) {
       AddRow(base, list, kEndlessRow, Call(ctx, base, __imp__sub_825926B0, static_cast<uint32_t>(chapter)));
     }
     AddRow(base, list, kDailyRow, day_stage);
+    if (U8(base, kSave + kSaveIsSolo) != 0) {
+      const int chapter = practice::ChapterFor(offered, practice::Get().chapter);
+      AddRow(base, list, kPracticeRow, Call(ctx, base, __imp__sub_825926B0, static_cast<uint32_t>(chapter)));
+    }
   }
 }
 
@@ -281,6 +308,7 @@ void ForgetLocked(const char* why) {
   if (g_pending.mode == Mode::kNone) return;
   REXLOG_INFO("[mod] {} no longer picked: {}", NameOf(g_pending.mode), why);
   if (g_pending.mode == Mode::kDaily) mod_tiers::SetDailyRules(std::nullopt);
+  if (g_pending.mode == Mode::kPractice) practice::SetPicked(0);
   g_pending = {};
   g_send = true;
 }
@@ -307,6 +335,15 @@ void OnSelectPicked(uint8_t* base, uint32_t page) {
   std::lock_guard lock(g_mutex);
   if (mode == Mode::kNone) {
     ForgetLocked("a chapter was picked");
+    return;
+  }
+  practice::SetPicked(0);
+  if (mode == Mode::kPractice) {
+    const int chapter = PracticeChapter(base, page);
+    mod_tiers::SetDailyRules(std::nullopt);
+    g_pending = {{mode, {chapter, chapter}, 0}, true, chapter};
+    practice::SetPicked(chapter);
+    REXLOG_INFO("[mod] Practice picked: Chapter {}", chapter);
     return;
   }
   if (mode == Mode::kDaily) {
@@ -361,7 +398,7 @@ void OnStart(uint8_t* base, int page, bool by_player) {
   {
     std::lock_guard lock(g_mutex);
     pick = g_pending;
-    if (pick.mode == Mode::kDaily) return;  // stays picked: an ordinary start of its chapter
+    if (pick.mode == Mode::kDaily || pick.mode == Mode::kPractice) return;  // stays picked: an ordinary start of its chapter
     ForgetLocked(by_player ? "the game starts" : "the mod starts a chapter");
   }
   if (!by_player || pick.mode == Mode::kNone || pick.solo != (page == 40) || menu_tiers::Survival(base)) return;
@@ -385,8 +422,8 @@ void OnMainLoopTick() {
     if (hosting) g_hosting_at = now;
     if (in_stage) {
       const int chapter = stage_flow::CurrentStageChapter();  // 0 = not known yet
-      const bool daily_stage = g_pending.mode == Mode::kDaily && (chapter == 0 || chapter == g_pending.first) && !rush;
-      if (!daily_stage) ForgetLocked("a stage is on");
+      const bool stays = (g_pending.mode == Mode::kDaily || g_pending.mode == Mode::kPractice) && (chapter == 0 || chapter == g_pending.first) && !rush;
+      if (!stays) ForgetLocked("a stage is on");
     } else if (!g_pending.solo && now - g_hosting_at > kRepeat) {
       ForgetLocked("the room is gone");
     }
@@ -450,6 +487,23 @@ bool OnDailyRow(uint8_t* base, uint32_t page) {
   return ModeOfRow(ChapterOfRow(base, page, static_cast<int>(U32(base, page + kPageRow)))) == Mode::kDaily;
 }
 
+bool OnPracticeRow(uint8_t* base, uint32_t page) {
+  return ModeOfRow(ChapterOfRow(base, page, static_cast<int>(U32(base, page + kPageRow)))) == Mode::kPractice;
+}
+
+uint32_t ChaptersOffered(uint8_t* base, uint32_t page) { return g_offered[U32(base, page + kPageHardTab) != 0u ? 1 : 0]; }
+
+void OnPracticeChanged(PPCContext& ctx, uint8_t* base, uint32_t page) {
+  for (uint32_t tab = 0; tab < 2; ++tab) {
+    const List list = ListOf(base, page, tab);
+    const int stage = Call(ctx, base, __imp__sub_825926B0, static_cast<uint32_t>(practice::ChapterFor(g_offered[tab], practice::Get().chapter)));
+    for (uint32_t at = list.begin; at < list.end; at += kEntry) {
+      if (U32(base, at) == kPracticeRow && stage >= 0) PutU32(base, at + 4u, static_cast<uint32_t>(stage));
+    }
+  }
+  Call(ctx, base, sub_824159E0, page);  // the name and the map
+}
+
 bool HidesPress(uint32_t button) { return g_hide_press && button == kButtonA; }
 
 void OnSelectTicked() { g_hide_press = false; }
@@ -485,7 +539,7 @@ REX_HOOK_RAW(sub_824159E0) {
   const Mode mode = ModeOfRow(ChapterOfRow(base, page, static_cast<int>(U32(base, page + kPageRow))));
   if (mode == Mode::kNone) return;
   const bool locked = mode == Mode::kDaily && !DailyOpen(base, page);
-  SetName(ctx, base, U32(base, page + kPageName), locked ? harmony::daily::kLocked : NameLines(mode, g_route, g_day), kSelectName);
+  SetName(ctx, base, U32(base, page + kPageName), locked ? harmony::daily::kLocked : NameLines(mode, RouteOfRow(base, page, mode), g_day), kSelectName);
 }
 
 // The map would give away the chapter Endless starts in. It is the first picture the page asks for.

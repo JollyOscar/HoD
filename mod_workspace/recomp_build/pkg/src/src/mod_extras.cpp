@@ -107,6 +107,7 @@
 #include "special_items.h"
 #include "sprite_preview_core.h"
 #include "card_sound.h"
+#include "practice.h"
 #include "yamato_id.h"
 #include "widescreen.h"
 #include "wishlist_core.h"
@@ -2581,6 +2582,7 @@ class ExtrasHudDialog final : public rex::ui::ImGuiDialog {
     harmony::boss_hud::Draw(io);
     harmony::damage_meter::Draw(io);
     harmony::endless::Draw(io);
+    harmony::practice::Draw(io);
     harmony::sorin_moves::Draw(io);
     harmony::card_aura::Draw(io);  // before the crush: its darkness and its glass lie over the auras
     harmony::sorin_crush::Draw(io);
@@ -3206,6 +3208,7 @@ void ConvertColEntry(const uint8_t* e, uint32_t mode, uint8_t* out) {
 void OnLocalItemObtained(uint32_t global_item_id, uint32_t /*count*/, bool is_absorb) {
   const auto [itype, iid] = FromGlobalItemId(global_item_id);
   if (itype == 1 || itype == 0) return;  // Ignore gold bags
+  if (harmony::practice::Active()) return;  // isn't kept
 
   if (harmony::special_items::Stars(itype, iid, 0) >= 6) ChimeForDrop(global_item_id, "own");
   const int new_cnt = std::max(1, ReadOwnedCountByGid(global_item_id));
@@ -6858,6 +6861,8 @@ void TestRequestWarp(float x, float y, const std::string& label) {
   E().pending_warp_label = label;
   E().pending_warp_settle = false;  // raw test warps land exactly where asked
 }
+
+void WarpToBoss(int chapter) { TriggerBossWarpInternal(chapter, false, false); }
 
 bool TestBossWarp(int chapter, bool outside_door, float sink_px) {
   if (chapter < 1 || chapter > 11) return false;

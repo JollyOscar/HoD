@@ -37,6 +37,7 @@
 #include "netplay/online.h"
 #include "netplay/sessions.h"
 #include "notice.h"
+#include "practice.h"
 #include "run_stats.h"
 #include "safe_file.h"
 
@@ -1616,6 +1617,7 @@ REX_HOOK_RAW(sub_82479998) {
     }
 
     if (st < 11 || lifecycle_ev == 1) harmony::menu_pages::OnStageLoading();
+    harmony::practice::OnSceneStep(base, ch, st == 11, st >= 12);
     if (should_clear_chests) {
       harmony::mod_tiers::ClearTransientChestState();
     }
@@ -1629,6 +1631,9 @@ REX_HOOK_RAW(sub_82479998) {
       harmony::extras::OnStageLifecycleEvent(lifecycle_ev, ch, is_hard, end_reason);
     }
     MaybeRebroadcastHostCmd();
+    __imp__sub_82479998(ctx, base);
+    harmony::practice::OnSceneStepped(base, st >= 12);
+    return;
   }
   __imp__sub_82479998(ctx, base);
 }
@@ -1721,6 +1726,7 @@ REX_HOOK_RAW(sub_8241E600) {
     return;
   }
 
+  harmony::practice::OnResults(base);
   const auto now = Clock::now();
   uint32_t state = ReadGuestU32(base, page38 + 352u);
   const uint32_t stage_result = ReadGuestU32(base, kSaveManagerAddr + kSaveMgrResultOff);
@@ -2264,6 +2270,7 @@ REX_HOOK_RAW(sub_8243CE40) {
     __imp__sub_8243CE40(ctx, base);
     return;
   }
+  harmony::practice::OnMenus(base);
   harmony::extras::OnSellMenuTick(ctx, base, 40);
   if (ReadGuestU8(base, prep + 86u) == 0u) harmony::menu_tiers::OnPrepTick(ctx, base, prep, 40);
 
@@ -2362,6 +2369,7 @@ REX_HOOK_RAW(sub_8243DEE8) {
       ResetTransitionLocked(S());
     }
   }
+  harmony::practice::OnMenus(base);
   harmony::menu_modes::OnMainMenu();
   if (harmony::menu_pages::OnMainMenu(ctx, base)) return;
   __imp__sub_8243DEE8(ctx, base);

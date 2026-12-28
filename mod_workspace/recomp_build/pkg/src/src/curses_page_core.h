@@ -11,7 +11,7 @@ namespace harmony::curses_page {
 inline constexpr int kRows = static_cast<int>(curses::Curse::kCount);
 
 struct Buttons {
-  bool up = false, down = false, ok = false, back = false, open = false;
+  bool up = false, down = false, left = false, right = false, ok = false, back = false, open = false;
 };
 enum class Sound { kNone, kMove, kConfirm, kBack };
 

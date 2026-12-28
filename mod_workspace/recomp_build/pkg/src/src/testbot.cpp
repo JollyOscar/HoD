@@ -41,6 +41,7 @@
 #include "card_rewards.h"
 #include "curses.h"
 #include "party_scale.h"
+#include "practice.h"
 #include "daily.h"
 #include "damage_meter.h"
 #include "balance_probe.h"
@@ -793,6 +794,15 @@ bool RunStep(size_t index, const Step& step) {
       TEST_LOG("daily: day {} chapter {} curses {}", day, harmony::daily::Of(day).chapter, harmony::daily::Of(day).curses);
     }
     if (a.contains("locked")) harmony::daily::TestLock(Arg<bool>(a, "locked", false));
+    return true;
+  }
+  if (act == "practice") {
+    TEST_LOG("practice {}: active={} {}", Arg<std::string>(a, "label", ""), harmony::practice::Active(), harmony::practice::TestDescribe());
+    return true;
+  }
+  if (act == "save_data") {  // mark = remember the game's save data as it is now; else what is different since then
+    TEST_LOG("save_data {}: {}", Arg<std::string>(a, "label", ""),
+             harmony::practice::TestSave(REX_KERNEL_MEMORY()->virtual_membase(), Arg<bool>(a, "mark", false)));
     return true;
   }
   if (act == "eat") {

@@ -40,6 +40,7 @@
 #include "mod_extras.h"
 #include "mod_tiers.h"
 #include "png_core.h"
+#include "practice.h"
 #include "run_stats.h"
 #include "safe_file.h"
 #include "skill_levels.h"
@@ -173,6 +174,7 @@ const char* GoalLocked(Id id) {
 
 // Unlocks what is still locked of these. One pop-up each, or a single one for old progress and for many at once.
 void UnlockLocked(const Set& earned, bool old_progress) {
+  if (practice::Active()) return;  // nothing counts there
   constexpr int kOneByOne = 3;
   std::vector<Id> fresh;
   int points = 0;

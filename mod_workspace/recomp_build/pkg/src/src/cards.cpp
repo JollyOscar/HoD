@@ -39,6 +39,7 @@
 #include "netplay/online.h"
 #include "netplay/sessions.h"
 #include "notice.h"
+#include "practice.h"
 #include "rival.h"
 #include "sorin_skills_core.h"
 #include "stage_flow.h"
@@ -241,6 +242,7 @@ double FindFloor(PPCContext& ctx, uint8_t* base, double x, double y) {
 }
 
 void OnKill(PPCContext& ctx, uint8_t* base, uint32_t enemy, uint32_t enemy_id) {
+  if (harmony::practice::Active()) return;
   const int tier = harmony::mod_tiers::ActiveHardTierLevel();
   const Card* card = Find(enemy_id);
   const double x = F32(enemy + kEnemyX), y = F32(enemy + kEnemyY);

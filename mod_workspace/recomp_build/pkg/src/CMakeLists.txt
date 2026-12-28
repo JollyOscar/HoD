@@ -32,6 +32,7 @@ set(HARMONYRECOMP_SOURCES
     src/menu_tiers.cpp
     src/menu_modes.cpp
     src/daily.cpp
+    src/practice.cpp
     src/tier_records.cpp
     src/boss_hud.cpp
     src/level_up.cpp

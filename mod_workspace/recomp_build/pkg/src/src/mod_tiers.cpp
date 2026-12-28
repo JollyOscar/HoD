@@ -74,6 +74,7 @@
 #include "sorin_moves.h"
 #include "sorin_skills_core.h"
 #include "endless.h"
+#include "practice.h"
 #include "voice_language.h"
 #include "weapon_special.h"
 #include "yamato_wave.h"
@@ -743,7 +744,7 @@ void HandleSaveWritten(const uint8_t* buf, uint32_t length) {
         const uint32_t stage_result =
             rex::memory::load_and_swap<uint32_t>(sm + kSaveManagerResultOff);
         const uint8_t is_hard = sm[kSaveManagerIsHardOff];
-        if (stage_result == 2 && is_hard != 0 && !menu_tiers::SpecialStage(mem->virtual_membase())) {
+        if (stage_result == 2 && is_hard != 0 && !harmony::practice::Active() && !menu_tiers::SpecialStage(mem->virtual_membase())) {
           S().active_clear_recorded = true;
           const int ch = S().active_chapter;
           const HardTier tier = S().active_tier;
@@ -1166,6 +1167,11 @@ ModSettings LocalSettingsLocked(const State& s) {
     out.skeleton_revive_kills = plain.skeleton_revive_kills;
     out.skeleton_revive_seconds = plain.skeleton_revive_seconds;
     out.party_boss_scaling = 0;
+  }
+  if (harmony::practice::Picked()) {
+    const auto practice = harmony::practice::Get();
+    out.god_mode = practice.safe;
+    out.infinite_mana = practice.full_mp;
   }
   return out;
 }

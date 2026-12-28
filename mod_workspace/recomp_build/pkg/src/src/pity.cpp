@@ -20,6 +20,7 @@
 #include "mod_tiers.h"
 #include "notice.h"
 #include "pity_core.h"
+#include "practice.h"
 #include "safe_file.h"
 #include "testbot.h"
 
@@ -81,7 +82,7 @@ void Init(const std::filesystem::path& user_data_root) {
 }
 
 uint32_t OnChestRoll(rex::memory::Memory* mem, uint32_t chest, uint32_t rolled_gid) {
-  if (!mem || !chest || !rolled_gid) return rolled_gid;
+  if (!mem || !chest || !rolled_gid || harmony::practice::Active()) return rolled_gid;
   const int mode = harmony::mod_tiers::EffectivePityMode();
 
   // The runtime list: `listed` entries from the stage file (+260 count), then the pool the game

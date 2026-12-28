@@ -8,6 +8,7 @@
 #include <cstddef>
 #include <iterator>
 #include <string>
+#include <vector>
 
 #include "curses_page_core.h"
 
@@ -62,9 +63,20 @@ void Prompt(Canvas& c, char button, float x, float line, const std::string& word
   Text(c, Face::kTitle, kButton, x + width + 5.0f, line, words);
 }
 
-}  // namespace
+// What a page shows in the places of the Shop page's texts.
+struct Line {
+  std::string name;
+  bool ticked = false;
+};
+struct Shop {
+  std::string left, right;         // the headings of the two pages
+  std::string name, text;          // about the row the hand is on
+  std::string label, value;        // in the bar at the bottom
+  std::vector<Line> lines;
+  int row = 0;
+};
 
-void DrawPage(book::Art& art, ImDrawList* draw, ImVec2 screen, const View& view) {
+void DrawShop(book::Art& art, ImDrawList* draw, ImVec2 screen, const Shop& shop) {
   Canvas paper(art, draw, screen, kPaper);
   paper.Pages();
   paper.Finish();
@@ -74,34 +86,53 @@ void DrawPage(book::Art& art, ImDrawList* draw, ImVec2 screen, const View& view)
   if (const auto& t = art.Get("menu/shop1_l0.dds")) c.Image(t, left);
   if (const auto& t = art.Get("menu/shop1_r0.dds")) c.Image(t, right);
 
-  Text(c, Face::kTitle, kBig, 354.0f, 165.0f, "Curses");
-  Text(c, Face::kTitle, kBig, 833.0f, 179.0f, "Handicaps");
+  Text(c, Face::kTitle, kBig, 354.0f, 165.0f, shop.left);
+  Text(c, Face::kTitle, kBig, 833.0f, 179.0f, shop.right);
 
-  const curses::Info& info = curses::kInfos[static_cast<size_t>(view.row)];
   float line = 233.0f;
-  Text(c, Face::kTitle, kBig, kLeft, line, info.name);
+  Text(c, Face::kTitle, kBig, kLeft, line, shop.name);
   line += 41.0f;
-  for (const std::string& words : c.Wrap(Face::kText, kSmall, kLeftWidth, info.text)) {
+  for (const std::string& words : c.Wrap(Face::kText, kSmall, kLeftWidth, shop.text)) {
     Text(c, Face::kText, kSmall, kLeft, line, words);
     line += kLinePitch;
   }
-  Text(c, Face::kText, kSmall, 527.0f, 470.0f, "Bonus LCK", kBlack, 0.3f);
-  Text(c, Face::kText, kSmall, 709.0f, 470.0f, LuckText(view.set, view.god_mode), kBlack, 1.0f);
+  Text(c, Face::kText, kSmall, 527.0f, 470.0f, shop.label, kBlack, 0.3f);
+  Text(c, Face::kText, kSmall, 709.0f, 470.0f, shop.value, kBlack, 1.0f);
 
-  for (int i = 0; i < kRows; ++i) {
+  for (int i = 0; i < static_cast<int>(shop.lines.size()); ++i) {
+    const Line& entry = shop.lines[static_cast<size_t>(i)];
     const float y = kListY + kListPitch * static_cast<float>(i);
-    if (curses::Has(view.set, At(i))) Tick(c, 896.0f, y);
-    Text(c, Face::kTitle, kBig, kListX, y, curses::kInfos[static_cast<size_t>(i)].name, i == view.row ? kMarked : kBlack, 0.0f, kNarrow);
-    if (i == view.row) c.Pen(872.0f, y - 13.0f);
+    if (entry.ticked) Tick(c, 896.0f, y);
+    Text(c, Face::kTitle, kBig, kListX, y, entry.name, i == shop.row ? kMarked : kBlack, 0.0f, kNarrow);
+    if (i == shop.row) c.Pen(872.0f, y - 13.0f);
   }
   Prompt(c, 'A', 403.0f, 673.0f, "OK");
   Prompt(c, 'B', 559.0f, 673.0f, "Back");
   c.Finish();
 }
 
-void DrawButton(book::Art& art, ImDrawList* draw, ImVec2 screen, curses::Set set) {
+}  // namespace
+
+void DrawPage(book::Art& art, ImDrawList* draw, ImVec2 screen, const View& view) {
+  const curses::Info& info = curses::kInfos[static_cast<size_t>(view.row)];
+  Shop shop{"Curses", "Handicaps", info.name, info.text, "Bonus LCK", LuckText(view.set, view.god_mode), {}, view.row};
+  for (int i = 0; i < kRows; ++i) shop.lines.push_back({curses::kInfos[static_cast<size_t>(i)].name, curses::Has(view.set, At(i))});
+  DrawShop(art, draw, screen, shop);
+}
+
+void DrawPractice(book::Art& art, ImDrawList* draw, ImVec2 screen, practice::Options options, int row, const std::string& boss) {
+  const practice::RowText& info = practice::kRowTexts[row];
+  Shop shop{"Practice", "Options", row == practice::kBoss ? boss : info.name, info.text, "Chapter", std::to_string(options.chapter), {}, row};
+  for (int i = 0; i < practice::kRows; ++i) {
+    const bool* on = practice::Switch(options, i);
+    shop.lines.push_back({practice::kRowTexts[i].name, on && *on});
+  }
+  DrawShop(art, draw, screen, shop);
+}
+
+void DrawButton(book::Art& art, ImDrawList* draw, ImVec2 screen, const std::string& words) {
   Canvas c(art, draw, screen, kPrint);
-  Prompt(c, 'X', 949.0f, 664.0f, ButtonText(set));
+  Prompt(c, 'X', 949.0f, 664.0f, words);
   c.Finish();
 }
 

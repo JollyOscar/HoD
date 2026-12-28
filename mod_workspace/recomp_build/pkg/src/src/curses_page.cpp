@@ -1,4 +1,4 @@
-// The curses page: see curses_page.h.
+// The curses and practice pages: see curses_page.h.
 //
 // Chapter select (page 32, sub_82414908 every frame) doesn't use X. Its texts: +0 the line at the top (text 0x10005D), then the
 // rest. While our page is open its step is left out, so it stands still under ours.
@@ -19,9 +19,11 @@
 
 #include "curses_page_core.h"
 #include "curses_page_view.h"
+#include "boss_hud.h"
 #include "database.h"
 #include "menu_modes.h"
 #include "mod_tiers.h"
+#include "practice.h"
 #include "testbot.h"
 
 namespace harmony::curses_page {
@@ -30,19 +32,24 @@ namespace {
 using Clock = std::chrono::steady_clock;
 
 constexpr uint32_t kSave = 0x82933588u, kSavePad = 4u;
-constexpr uint32_t kUp = 1u, kStickUp = 17u, kDown = 2u, kStickDown = 18u, kButtonA = 13u, kButtonB = 14u, kButtonX = 15u;
+constexpr uint32_t kUp = 1u, kStickUp = 17u, kDown = 2u, kStickDown = 18u, kLeft = 3u, kStickLeft = 19u, kRight = 4u, kStickRight = 20u, kButtonA = 13u, kButtonB = 14u, kButtonX = 15u;
 constexpr uint32_t kSoundBack = 0u, kSoundMove = 1u, kSoundConfirm = 4u;
 constexpr uint32_t kHint = 0x10005Du, kBuffer = 256u;
 constexpr auto kFresh = std::chrono::milliseconds(250);  // chapter select steps every frame while it is there
 
+enum class Kind { kNone, kCurses, kPractice };
 struct Shared {
+  Kind kind = Kind::kNone;
   View view;
+  practice::Options practice;
   bool open = false;
   Clock::time_point at{};
 };
 std::mutex g_mutex;
 Shared g_shared;
-Page g_page;  // game thread
+// Game thread
+Page g_page;
+Kind g_kind = Kind::kNone;
 
 template <class... Args>
 uint32_t Call(PPCContext& ctx, uint8_t* base, PPCFunc* function, Args... args) {
@@ -69,12 +76,14 @@ Buttons Read(PPCContext& ctx, uint8_t* base) {
   b.back = pressed(kButtonB);
   b.up = repeats(kUp) || repeats(kStickUp);
   b.down = repeats(kDown) || repeats(kStickDown);
+  b.left = repeats(kLeft) || repeats(kStickLeft);
+  b.right = repeats(kRight) || repeats(kStickRight);
   return b;
 }
 
 // The game's own words again when the page closes, in its language.
 void ShowHint(PPCContext& ctx, uint8_t* base, uint32_t page) {
-  std::string words = HintText(mod_tiers::EffectiveGodMode());
+  std::string words = g_kind == Kind::kPractice ? practice::kHint : HintText(mod_tiers::EffectiveGodMode());
   if (!g_page.open) {
     static const uint32_t buffer = REX_KERNEL_MEMORY()->SystemHeapAlloc(kBuffer);
     if (!buffer) return;
@@ -95,17 +104,37 @@ bool OnSelectStep(PPCContext& ctx, uint8_t* base, uint32_t page) {
   const bool was_open = g_page.open;
   const curses::Set before = mod_tiers::OwnCurses();
   Buttons buttons = Read(ctx, base);
-  if (!g_page.open && menu_modes::OnDailyRow(base, page)) buttons.open = false;  // that one has its own
-  const Result result = Step(g_page, buttons, before);
-  if (result.set != before) mod_tiers::SetCurses(result.set);
+  if (!g_page.open) {
+    g_kind = menu_modes::OnDailyRow(base, page) ? Kind::kNone : menu_modes::OnPracticeRow(base, page) ? Kind::kPractice : Kind::kCurses;
+    if (g_kind == Kind::kNone) buttons.open = false;  // that one has its own curses
+  }
+  Result result{Sound::kNone, before};
+  if (g_kind == Kind::kPractice) {
+    practice::Options options = practice::Get();
+    const uint32_t offered = menu_modes::ChaptersOffered(base, page);
+    options.chapter = practice::ChapterFor(offered, options.chapter);
+    const practice::Result step = practice::Step(g_page, buttons, options, offered);
+    result.sound = step.sound;
+    if (step.options != options) practice::Set(step.options);
+    if (step.options.chapter != options.chapter) menu_modes::OnPracticeChanged(ctx, base, page);
+  } else {
+    result = Step(g_page, buttons, before);
+    if (result.set != before) mod_tiers::SetCurses(result.set);
+  }
   if (result.sound != Sound::kNone) {
     Call(ctx, base, sub_823DC270, result.sound == Sound::kBack ? kSoundBack : result.sound == Sound::kMove ? kSoundMove : kSoundConfirm);
-    if (testbot::Active()) REXLOG_INFO("[test] curses page: open={} row={} set={}", g_page.open, g_page.row, result.set);
+    if (testbot::Active() && g_kind == Kind::kPractice) {
+      const practice::Options o = practice::Get();
+      REXLOG_INFO("[test] practice page: open={} row={} chapter={} hp={} still={} safe={} mp={}", g_page.open, g_page.row, o.chapter, o.endless_hp,
+                  o.stands_still, o.safe, o.full_mp);
+    } else if (testbot::Active()) {
+      REXLOG_INFO("[test] curses page: open={} row={} set={}", g_page.open, g_page.row, result.set);
+    }
   }
   if (g_page.open != was_open) ShowHint(ctx, base, page);
   {
     std::lock_guard lock(g_mutex);
-    g_shared = {{mod_tiers::OwnCurses(), g_page.row, mod_tiers::EffectiveGodMode()}, g_page.open, Clock::now()};
+    g_shared = {g_kind, {mod_tiers::OwnCurses(), g_page.row, mod_tiers::EffectiveGodMode()}, practice::Get(), g_page.open, Clock::now()};
   }
   return was_open || g_page.open;
 }
@@ -125,8 +154,11 @@ void Draw(ImGuiIO& io) {
   book::Art* art = database::GameArt();
   if (!art) return;
   ImDrawList* draw = ImGui::GetBackgroundDrawList();  // under the mod's own windows
-  if (now.open) DrawPage(*art, draw, io.DisplaySize, now.view);
-  else DrawButton(*art, draw, io.DisplaySize, now.view.set);
+  const bool practice = now.kind == Kind::kPractice;
+  if (now.kind == Kind::kNone) return;
+  if (!now.open) DrawButton(*art, draw, io.DisplaySize, practice ? practice::kButton : ButtonText(now.view.set));
+  else if (practice) DrawPractice(*art, draw, io.DisplaySize, now.practice, now.view.row, boss_hud::BossName(now.practice.chapter));
+  else DrawPage(*art, draw, io.DisplaySize, now.view);
 }
 
 }  // namespace harmony::curses_page

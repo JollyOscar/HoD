@@ -1356,8 +1356,8 @@ def menu_tiers_coop_check(logs: dict[str, str], args: argparse.Namespace) -> lis
 
 
 # Boss Rush and Endless under the last chapter of the game's chapter select (rows 30 and 31 of its list), then the daily challenge
-MENU_ROW = {"boss_rush": 30, "endless": 31}
-DAILY_ROW = 32
+MENU_ROW = {"boss_rush": 29, "endless": 30}
+DAILY_ROW, PRACTICE_ROW = 31, 32
 MODE_PREP = re.compile(r"\[test\] menu mode: page (\d+) shows '([^']*)'")
 MODE_RUN = re.compile(r"\[test\] rush_state (\w+): active=(\w+) finished=\w+ mirror=(\w+) endless=(\w+) wave=(\d+) "
                       r"ch=(\d+) route=(\S+) tier=(\d+)")
@@ -1379,9 +1379,10 @@ def menu_modes_prepare(bot: Bot, args: argparse.Namespace) -> None:
     path = must_be_bot_path(bot.user_data) / "mod_extras.toml"
     text = path.read_text(encoding="utf-8")
     for key, value in {"full_1": 492340, "full_3": 754329, "endless_start_1": 128, "endless_start_3": 1}.items():
-        text, n = re.subn(rf"(?m)^{key} = \d+$", f"{key} = {value}", text)
-        if n != 1:
-            raise SystemExit(f"[ERROR] {key} found {n} times in {path}")
+        text = re.sub(rf"(?m)^{key} = \d+\n?", "", text)  # a file from before that key has none
+        if "[boss_rush_pbs]" not in text:
+            text = text.rstrip() + "\n\n[boss_rush_pbs]\n"
+        text = text.replace("[boss_rush_pbs]\n", f"[boss_rush_pbs]\n{key} = {value}\n", 1)
     path.write_text(text, encoding="utf-8")
 
 
@@ -2749,9 +2750,9 @@ def curses_page_coop_check(logs: dict[str, str], args: argparse.Namespace) -> li
 
 
 def daily_clear(dx: int = 0, coop: bool = True) -> list[dict]:
-    """In the stage: the rules that count, then the boss dies and the chest ends it."""
-    return [{"do": "curses", "label": "played"}, {"do": "god"},
-            {"do": "warp_boss", "chapter": 1}, {"do": "wait", "ms": 4000}, *([{"do": "sync", "name": "kill"}] if coop else []), {"do": "kill_boss"},
+    """In the stage: the rules that count, the boss hits the player (no God Mode), then it dies and the chest ends the stage."""
+    return [{"do": "curses", "label": "played"},
+            {"do": "warp_boss", "chapter": 1}, {"do": "wait", "ms": 12000}, {"do": "god"}, *([{"do": "sync", "name": "kill"}] if coop else []), {"do": "kill_boss"},
             {"do": "wait", "ms": 4000}, {"do": "warp_boss_chest", "dx": dx, "dy": -24}, *([{"do": "sync", "name": "chest"}] if coop else []),
             {"do": "open_boss_chest", "dx": dx, "tries": 6},
             {"do": "wait_for", "state": "results", "timeout_ms": 60000}, {"do": "wait", "ms": 3000}]
@@ -2791,6 +2792,8 @@ def daily_check(logs: dict[str, str], args: argparse.Namespace) -> list[tuple[bo
         want = (day.group(3), day.group(3), "10") if day else None
         results.append((bool(day) and curses.get("played") == want,
                         f"{name}: (curses, active, LCK) in the stage {curses.get('played')}; want {want}: the day's, and God Mode off though the settings have it on"))
+        hurt = re.search(r"Stage stats \(local\).* damage=(\d+)", text)
+        results.append((bool(hurt) and int(hurt.group(1)) > 0, f"{name}: HP lost to the boss {hurt.group(1) if hurt else None}; want more than 0, without God Mode"))
         after = dict(p.split("=") for label, words in RECORDS.findall(text) if label == "after" for p in words.split())
         hard = record_row(after["hard"]) if after else None
         got = (done.group(5), done.group(6)) if done else None
@@ -2810,6 +2813,57 @@ def daily_check(logs: dict[str, str], args: argparse.Namespace) -> list[tuple[bo
         shown = [w for page, w in MODE_PREP.findall(text) if page == "40"]
         results.append((shown.count("Daily Challenge") >= 2 and shown[-1:] == ["a chapter"],
                         f"{name}: preparation shows {shown}; want the daily challenge before and after the stage, then a chapter"))
+        results.append((not re.search(r"\[test\] FAIL", text), f"{name}: every menu step got where it should"))
+    return results
+
+
+def practice_steps(i: int, role: str, args: argparse.Namespace) -> list[dict]:
+    """Solo: X on the practice row, other options and back again, then the stage. At the boss: hits, a hit that would kill it, gold
+    that must not stay. Then back to the menu, where the save must be as before, and an ordinary chapter."""
+    pick, down, ok = ({"do": "press", "button": b, "gap_ms": g} for b, g in (("A", 3500), ("Down", 800), ("A", 800)))
+    fight = {"do": "fight_boss", "until": "dead", "timeout_ms": 12000}  # never: it can't be beaten
+    return BOOT + [
+        pick, {"do": "wait_for", "state": "solo_prep", "timeout_ms": 20000},  # Single Player
+        *OPEN_CHAPTERS, to_row(PRACTICE_ROW), {"do": "log", "text": "practice_row"}, {"do": "wait", "ms": 3000},
+        {"do": "press", "button": "X", "gap_ms": 1500}, {"do": "press", "button": "Right", "gap_ms": 1000},
+        {"do": "log", "text": "practice_options"}, {"do": "wait", "ms": 3000}, {"do": "press", "button": "Left", "gap_ms": 1000},
+        down, down, ok, {"do": "press", "button": "B", "gap_ms": 1500}, {"do": "log", "text": "practice_closed"}, pick,
+        {"do": "log", "text": "practice_prep"}, {"do": "wait", "ms": 3000}, {"do": "save_data", "label": "before", "mark": True},
+        *START_FROM_CHAPTERS, {"do": "wait", "ms": 4000}, {"do": "track_enemy", "name": BOSS_CODE[1]},
+        fight, {"do": "practice", "label": "hits"},
+        {"do": "log", "text": "practice_readout"}, {"do": "wait", "ms": 1500},
+        {"do": "boss_hp_set", "hp": 1.0}, {"do": "wait", "ms": 500}, fight,
+        {"do": "practice", "label": "after_kill"}, {"do": "set_gold", "gold": 1234567}, {"do": "save_data", "label": "inside"}, {"do": "wait", "ms": 1000},
+        {"do": "return_lobby"}, {"do": "wait_for", "state": "solo_prep", "timeout_ms": 120000}, {"do": "wait", "ms": 4000},
+        {"do": "save_data", "label": "after"}, {"do": "practice", "label": "over"},
+        *OPEN_CHAPTERS, {"do": "wait_for", "state": "menu_row", "n": PRACTICE_ROW, "timeout_ms": 8000}, to_row(1), pick,
+        {"do": "log", "text": "practice_chapter"}]
+
+
+PRACTICE_NOW = re.compile(r"\[test\] practice (\w+): active=(\w+) hits=(\d+) damage=(\d+)")
+PRACTICE_PAGE = re.compile(r"\[test\] practice page: open=(\w+) row=(\d) chapter=(\d+) hp=(\w+) still=(\w+) safe=(\w+) mp=(\w+)")
+LAST_CHAPTER = "+14076"  # where chapter select puts the hand next time; the game writes it when a stage is started
+SAVE_DATA = re.compile(r"\[test\] save_data (\w+): different=(\d+)([ +\d]*)")
+
+
+def practice_check(logs: dict[str, str], args: argparse.Namespace) -> list[tuple[bool, str]]:
+    results = []
+    for name, text in logs.items():
+        pages = PRACTICE_PAGE.findall(text)
+        chapters = [p[2] for p in pages]
+        results.append((chapters[:3] == ["1", "2", "1"] and pages[-1:] == [("false", "2", "1", "true", "true", "true", "true")],
+                        f"{name}: options page: chapters {chapters}, at the end {pages[-1:]}; want 1, 2, 1 and everything on, closed"))
+        now = {m[0]: m[1:] for m in PRACTICE_NOW.findall(text)}
+        hits, killed, over = (now.get(k, ("", "0", "0")) for k in ("hits", "after_kill", "over"))
+        results.append((hits[0] == "true" and int(hits[2]) > 0, f"{name}: damage shown at the boss {hits}; the mod took the player there"))
+        results.append((killed[0] == "true" and int(killed[2]) > int(hits[2]) and "Stage ended: boss clear" not in text,
+                        f"{name}: damage after its HP was set to 1 {killed}; want more than before, it is still there"))
+        saves = {m[0]: (int(m[1]), m[2].strip()) for m in SAVE_DATA.findall(text)}
+        results.append((saves.get("inside", (0, ""))[0] > 0 and saves.get("after", (-1, "?"))[1] in ("", LAST_CHAPTER),
+                        f"{name}: bytes of the save changed inside {saves.get('inside')}, back in the menu {saves.get('after')}; want some, then none but the last chapter"))
+        results.append((over[0] == "false" and "Stage stats (local)" not in text, f"{name}: practice is over in the menu {over}, no line in the stage log"))
+        shown = [w for page, w in MODE_PREP.findall(text) if page == "40"]
+        results.append(("Practice" in shown and shown[-1:] == ["a chapter"], f"{name}: preparation shows {shown}; want Practice, then a chapter"))
         results.append((not re.search(r"\[test\] FAIL", text), f"{name}: every menu step got where it should"))
     return results
 
@@ -8579,6 +8633,10 @@ SCENARIOS = {
                  "the clear is kept and shown, and a chapter that isn't there can't be started",
         1, daily_steps, daily_check, timeout_s=900,
         mod_settings={"god_mode": True, "selected_tier": 0, "free_play_unlock_all": True}),
+    "practice": Scenario(
+        "practice", "1 bot, solo: the practice row's options page, a boss that can't be beaten, the damage readout, and a save that is the same afterwards",
+        1, practice_steps, practice_check, timeout_s=900,
+        mod_settings={"god_mode": False, "selected_tier": 0, "free_play_unlock_all": True}),
     "daily_coop": Scenario(
         "daily_coop", "host and guest have different days on their clocks: both play the host's challenge and each keeps the result",
         2, daily_coop_steps, daily_coop_check,

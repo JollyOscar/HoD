@@ -1,25 +1,29 @@
-// harmonyrecomp - which chapters the Boss Rush, Endless and daily challenge rows of chapter select stand for, and what the
+// harmonyrecomp - which chapters the Boss Rush, Endless, daily challenge and practice rows of chapter select stand for, and what the
 // rows say. No game code in here (tools/tests/menu_modes_core_test.cpp).
 
 #pragma once
 
+#include <cstddef>
 #include <cstdint>
 #include <cstdio>
 #include <string>
 
 namespace harmony::menu_modes {
 
-enum class Mode : uint8_t { kNone = 0, kBossRush = 1, kEndless = 2, kDaily = 3 };
+enum class Mode : uint8_t { kNone = 0, kBossRush = 1, kEndless = 2, kDaily = 3, kPractice = 4 };
 
 // The rows' chapter numbers in the game's list: after every real one (the list is sorted by them), and
 // still inside the 32 chapters its score table has room for.
-constexpr uint32_t kBossRushRow = 30, kEndlessRow = 31, kDailyRow = 32;
+constexpr uint32_t kBossRushRow = 29, kEndlessRow = 30, kDailyRow = 31, kPracticeRow = 32;
 
 constexpr Mode ModeOfRow(uint32_t chapter) {
-  return chapter == kBossRushRow ? Mode::kBossRush : chapter == kEndlessRow ? Mode::kEndless : chapter == kDailyRow ? Mode::kDaily : Mode::kNone;
+  return chapter >= kBossRushRow && chapter <= kPracticeRow ? static_cast<Mode>(chapter - kBossRushRow + 1u) : Mode::kNone;
 }
-constexpr uint32_t RowOf(Mode mode) { return mode == Mode::kDaily ? kDailyRow : mode == Mode::kEndless ? kEndlessRow : kBossRushRow; }
-constexpr const char* NameOf(Mode mode) { return mode == Mode::kDaily ? "Daily Challenge" : mode == Mode::kEndless ? "Endless" : "Boss Rush"; }
+constexpr uint32_t RowOf(Mode mode) { return kBossRushRow + static_cast<uint32_t>(mode) - 1u; }
+constexpr const char* NameOf(Mode mode) {
+  constexpr const char* kNames[] = {"", "Boss Rush", "Endless", "Daily Challenge", "Practice"};
+  return kNames[static_cast<size_t>(mode)];
+}
 
 // Sets of chapters: bit n = chapter n.
 constexpr bool Has(uint32_t chapters, int chapter) { return (chapters >> chapter & 1u) != 0u; }
