@@ -2108,7 +2108,7 @@ REX_HOOK_RAW(sub_824077B8) {
     __imp__sub_824077B8(ctx, base);
   }
   if (exiting == 0u && LeavesForStage(base, lobby + 110u, lobby + 132u)) {
-    harmony::menu_modes::OnStart(base, 12, !synth_launch_a);
+    harmony::menu_modes::OnStart(ctx, base, 12, !synth_launch_a);
   }
 
   // Only mark Host Ready consumed once Page 12 actually flipped lobby+113 to 1.
@@ -2348,7 +2348,7 @@ REX_HOOK_RAW(sub_8243CE40) {
     __imp__sub_8243CE40(ctx, base);
   }
   if (exiting == 0u && LeavesForStage(base, prep + 86u, prep + 88u)) {
-    harmony::menu_modes::OnStart(base, 40, !synth_start_a);
+    harmony::menu_modes::OnStart(ctx, base, 40, !synth_start_a);
   }
 
   // Only mark Solo Start consumed once Page 40 actually entered its exiting transition.

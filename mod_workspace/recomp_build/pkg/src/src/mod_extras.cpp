@@ -1994,6 +1994,10 @@ void OnNetPacket(uint32_t from_vip, uint16_t /*from_port*/, const uint8_t* data,
   // another party's. (Palettes may come early: they only wait for their player to show up.)
   if (type != kPktPaletteSync && harmony::netplay::sessions::CurrentSessionId() == 0u) return;
 
+  if (type == harmony::extras_packet::kPktCast) {
+    harmony::rival::OnCastPacket(from_vip, data, len);
+    return;
+  }
   if (type == harmony::extras_packet::kPktRival) {
     const bool from_host = len > 7 && data[7] != 0u && FromOurHost(from_vip);
     harmony::rival::OnNetPacket(from_vip, from_host, data, len);
@@ -4319,6 +4323,7 @@ void OnMainLoopTick(PPCContext& ctx, uint8_t* base) {
   harmony::endless::Tick();
   harmony::cards::OnMainLoopTick();
   harmony::menu_modes::OnMainLoopTick();
+  harmony::rival::OnMainLoopTick();
   harmony::voice_language::OnMainLoopTick(base);
   harmony::skill_levels::OnMainLoopTick(base);
   harmony::sorin_slot::OnMainLoopTick(base);

@@ -91,6 +91,23 @@ int main() {
     }
     Check(fine && seen.size() == 11, "every other character comes, never the player's own; the same seed gives the same one");
     Check(Pick(7, 1u << 4, 0) == 5 && Pick(7, 1u << 4, 5) == 0 && Pick(7, 0, 0) == 0, "only who is there");
+    // A room: one game has every DLC, the other only Julius. Both pick from what the host sends.
+    const uint16_t host = kWholeCast, guest = kNoDlcCast | Bit(4), shared = SharedCast(host, {guest}, 1);
+    bool differs = false, there = true;
+    std::set<int> came;
+    for (uint32_t s = 0; s < 500; ++s) {
+      differs |= Pick(s, host, 0) != Pick(s, guest, 0);
+      const int c = Pick(s, shared, 0);
+      there &= c != 0 && (host & guest & Bit(c)) != 0;
+      came.insert(c);
+    }
+    Check(differs, "each picking from its own characters goes wrong");
+    Check(shared == guest && there && came.size() == 7, "with the shared ones both have whoever comes, and all of them can");
+    Check(SharedCast(guest, {host}, 1) == shared, "whoever hosts");
+    Check(SharedCast(kWholeCast, {kWholeCast, kWholeCast}, 2) == kWholeCast, "everybody has everything: the whole cast");
+    Check(SharedCast(kWholeCast, {kWholeCast}, 2) == kNoDlcCast && SharedCast(kWholeCast, {}, 1) == kNoDlcCast, "one hasn't answered: no DLC");
+    Check(SharedCast(kWholeCast, {kWholeCast, guest}, 1) == guest, "one who has just left only makes it smaller");
+    Check(StageId(9, 4) == StageId(9, 4) && StageId(9, 4) != StageId(9, 5) && StageId(9, 4) != StageId(10, 4), "a stage's name");
   }
   {
     Duel d;

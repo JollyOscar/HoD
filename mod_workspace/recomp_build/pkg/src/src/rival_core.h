@@ -34,6 +34,23 @@ constexpr uint32_t Mix(uint32_t v) {
   return v ^ (v >> 16);
 }
 
+// Sets of characters: bit n - 1 = character n. Six of the cast are DLC, which not everybody has.
+constexpr uint16_t Bit(int character) { return static_cast<uint16_t>(1u << (character - 1)); }
+inline constexpr uint16_t kWholeCast = 0xFFFu;
+inline constexpr uint16_t kNoDlcCast = Bit(1) | Bit(2) | Bit(3) | Bit(6) | Bit(7) | Bit(12);
+
+// The characters everybody in a room has. `answers`: what each guest's game has. Until all `guests` have answered only the ones
+// nobody needs a DLC for.
+inline uint16_t SharedCast(uint16_t own, const std::vector<uint16_t>& answers, int guests) {
+  if (static_cast<int>(answers.size()) < guests) own &= kNoDlcCast;
+  for (const uint16_t a : answers) own &= a;
+  return own;
+}
+
+// Names a stage in the rival packets. The character is part of it: should two games have picked differently after all, they
+// don't listen to each other, and the guest's rival never comes.
+constexpr uint32_t StageId(uint32_t seed, int character) { return seed ^ Mix(static_cast<uint32_t>(character)); }
+
 // Which of the characters in `installed` (bit n - 1 = character n) comes. Never the one the player plays, `own` (0 = don't care:
 // in a room, where every PC has to pick the same one). 0 = nobody can.
 constexpr int Pick(uint32_t seed, uint32_t installed, int own) {

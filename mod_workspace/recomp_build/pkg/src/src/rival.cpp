@@ -94,6 +94,7 @@ constexpr uint32_t kOwn = 1u, kRemote = 2u;
 constexpr uint32_t kSave = 0x82933588u, kSaveIsSolo = 4038u, kSaveHard = 4036u, kSaveUnhurt = 19404u;  // bytes; the last = nothing has hurt the player yet
 constexpr uint32_t kStagePtr = 0x8291D9C8u, kStageDeaths = 84u;
 constexpr uint32_t kLobby = 19228u, kLobbySeed = 240u;  // of the save object; the seed the host gives every PC for a stage, in the lobby object
+constexpr uint32_t kRosterPtr = 0x8291D968u, kRosterStride = 808u;  // the list of characters; a record starts with the character
 constexpr uint32_t kHandle = 4u, kDoes = 12u, kDoesAll = 0xBu, kGear = 2504u, kGearOwner = 104u, kHandPower = 2644u;
 constexpr uint32_t kNetIdOfRival = 0x7Fu;
 constexpr uint32_t kBoxOwner = 20u;
@@ -109,7 +110,7 @@ struct RivalPacket {
   uint8_t phase;      // Phase, host only
   uint8_t from_host;  // 1: everything but `dealt` counts; 0: a guest's `dealt`
   uint64_t session_id;
-  uint32_t stage;  // the seed of this stage
+  uint32_t stage;  // StageId
   uint32_t seq;
   float x, y, hp, max_hp;
   uint32_t held;
@@ -119,6 +120,17 @@ struct RivalPacket {
 #pragma pack(pop)
 static_assert(sizeof(RivalPacket) == 52, "extras packets are on the wire: their size must not change");
 
+#pragma pack(push, 1)
+struct CastPacket {
+  uint32_t magic;
+  uint8_t version;
+  uint8_t type;
+  uint16_t cast;  // Installed
+  uint64_t session_id;
+};
+#pragma pack(pop)
+static_assert(sizeof(CastPacket) == 16, "extras packets are on the wire: their size must not change");
+
 // Set while a stage loads, read by the hooks.
 std::atomic<uint32_t> g_player{0u}, g_handle{0u};
 std::atomic<int> g_steps{0};
@@ -127,6 +139,13 @@ std::atomic<float> g_test_wait{5.0f}, g_test_hp{-1.0f};
 
 // Game threads and the net's: never call another module while holding it.
 std::mutex g_mutex;
+struct Answer {
+  uint16_t cast = 0;
+  Clock::time_point at{};
+};
+std::unordered_map<uint32_t, Answer> g_answers;  // host: per guest
+uint64_t g_answers_of = 0;                       // the session they are from
+std::atomic<uint16_t> g_shared_cast{kNoDlcCast};
 struct Stage {
   Duel duel;
   Brain brain{};
@@ -320,13 +339,14 @@ bool Show(PPCContext& ctx, uint8_t* base, uint32_t player, Point at) {
 }
 
 // Which characters this install has, bit n - 1 = character n.
-uint32_t Installed(PPCContext& ctx, uint8_t* base) {
-  uint32_t out = 0;
-  for (int c = 1; c <= database::kCharacters; ++c) {
-    const KeepRegisters keep(ctx);
-    ctx.r3.u64 = static_cast<uint32_t>(c);
-    sub_8245C6E8(ctx, base);  // character -> place in the roster
-    if (ctx.r3.u32 != 0xFFFFFFFFu) out |= 1u << (c - 1);
+// The characters this PC's game has, from its list of them. 0 = not loaded yet.
+uint16_t Installed() {
+  const uint32_t roster = U32(kRosterPtr);
+  const uint32_t begin = roster ? U32(roster + 4u) : 0u, end = roster ? U32(roster + 8u) : 0u;
+  if (!begin || end <= begin || (end - begin) / kRosterStride > 32u) return 0;
+  uint16_t out = 0;
+  for (uint32_t record = begin; record + kRosterStride <= end; record += kRosterStride) {
+    if (const uint32_t c = U32(record); c >= 1u && c <= static_cast<uint32_t>(database::kCharacters)) out |= Bit(static_cast<int>(c));
   }
   return out;
 }
@@ -349,7 +369,7 @@ void Make(PPCContext& ctx, uint8_t* base) {
   const uint32_t lobby = U32(kSave + kLobby), seed = solo || !lobby ? std::random_device{}() : U32(lobby + kLobbySeed);
   const uint32_t own = OwnPlayer();
   const int forced = testbot::Active() ? g_test_character.load() : 0;
-  const int character = forced > 0 ? forced : Pick(seed, Installed(ctx, base), solo && own ? static_cast<int>(U32(own + kCharacter)) : 0);
+  const int character = forced > 0 ? forced : Pick(seed, solo ? Installed() : mod_tiers::EffectiveSharedCast(), solo && own ? static_cast<int>(U32(own + kCharacter)) : 0);
   if (character <= 0) return;
   const KeepRegisters keep(ctx);
   ctx.r3.u64 = static_cast<uint32_t>(character);
@@ -406,7 +426,7 @@ void Send() {
     pkt.phase = static_cast<uint8_t>(g_stage.duel.phase());
     pkt.from_host = host ? 1u : 0u;
     pkt.session_id = session;
-    pkt.stage = g_stage.seed;
+    pkt.stage = StageId(g_stage.seed, g_stage.character);
     pkt.seq = ++g_stage.seq;
     pkt.x = g_stage.x;
     pkt.y = g_stage.y;
@@ -716,6 +736,57 @@ bool TakeReward() {
   return g_stage.reward_taken = true;
 }
 
+uint16_t SharedCastNow() { return g_shared_cast.load(std::memory_order_relaxed); }
+
+void OnMainLoopTick() {
+  // Every guest repeats its answer, so a lost packet or a new host doesn't matter. An answer counts long enough for a slow load.
+  constexpr auto kEvery = std::chrono::seconds(2), kKept = std::chrono::seconds(20);
+  static Clock::time_point last{};
+  const auto now = Clock::now();
+  if (now - last < std::chrono::milliseconds(500)) return;
+  const uint64_t session = netplay::sessions::CurrentSessionId();
+  const bool hosting = netplay::sessions::IsHosting();
+  if (session != 0u && !hosting) {
+    if (now - last < kEvery) return;
+    last = now;
+    CastPacket pkt{};
+    extras_packet::Stamp(pkt, extras_packet::kPktCast);
+    pkt.cast = Installed();
+    pkt.session_id = session;
+    if (pkt.cast != 0u) extras::BroadcastExtrasPacket(&pkt, sizeof(pkt));
+    return;
+  }
+  last = now;
+  const int guests = netplay::sessions::HostedMemberCount() - 1;
+  const bool in_stage = stage_flow::IsInStage();
+  uint16_t cast = kNoDlcCast;
+  {
+    std::lock_guard lock(g_mutex);
+    if (g_answers_of != session) {
+      g_answers.clear();
+      g_answers_of = session;
+    } else if (in_stage) {
+      return;  // a stage keeps the one it began with
+    }
+    if (session != 0u) {
+      std::erase_if(g_answers, [&](const auto& a) { return now - a.second.at > kKept; });
+      std::vector<uint16_t> answers;
+      for (const auto& [vip, a] : g_answers) answers.push_back(a.cast);
+      cast = SharedCast(Installed(), answers, guests);
+    }
+  }
+  if (g_shared_cast.exchange(cast) != cast) REXLOG_INFO("[mod] Rival: characters everybody here has: {:03X} ({} guests)", cast, guests);
+}
+
+void OnCastPacket(uint32_t from_vip, const uint8_t* data, size_t len) {
+  if (!data || len < sizeof(CastPacket)) return;
+  CastPacket pkt{};
+  std::memcpy(&pkt, data, sizeof(pkt));
+  if (pkt.session_id == 0u || pkt.session_id != netplay::sessions::CurrentSessionId() || !netplay::sessions::IsHosting()) return;
+  std::lock_guard lock(g_mutex);
+  g_answers[from_vip] = {static_cast<uint16_t>(pkt.cast & kWholeCast), Clock::now()};
+}
+
 void OnNetPacket(uint32_t from_vip, bool from_host, const uint8_t* data, size_t len) {
   if (!data || len < sizeof(RivalPacket)) return;
   RivalPacket pkt{};
@@ -728,7 +799,7 @@ void OnNetPacket(uint32_t from_vip, bool from_host, const uint8_t* data, size_t 
   const bool hosting = netplay::sessions::IsHosting();
   std::lock_guard lock(g_mutex);
   auto& s = g_stage;
-  if (s.character == 0 || pkt.stage != s.seed) return;
+  if (s.character == 0 || pkt.stage != StageId(s.seed, s.character)) return;
   if (hosting && pkt.from_host == 0u) {
     float& known = s.dealt_by[from_vip];
     if (pkt.dealt > known) {

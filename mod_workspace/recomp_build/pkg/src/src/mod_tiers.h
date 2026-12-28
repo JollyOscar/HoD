@@ -83,6 +83,8 @@ struct ModSettings {
   int party_boss_scaling = 0;
   // Curses of the coming stage (v13, Host-synced): a set of curses_core.h bits. Never saved.
   uint8_t curses = 0;
+  // Which characters everybody in the room has (v13, bit n - 1 = character n): the rival of the curse Hunted is one of them.
+  uint16_t shared_cast = 0;
 };
 
 // Initialize persistence from <user_data_root>/mod_progress.toml and scan
@@ -223,6 +225,7 @@ int EffectivePartyBossScaling();
 // Curses (curses_core.h): the host's in co-op. Setting them is refused in a stage, so a stage keeps the set it began with.
 bool SetCurses(uint8_t set);
 uint8_t EffectiveCurses();
+uint16_t EffectiveSharedCast();  // see ModSettings::shared_cast
 uint8_t OwnCurses();  // the ones this player has put on, also while the daily challenge has its own
 // The daily challenge (menu_modes): while set, the host's (or solo player's) rules are these curses, no God Mode, no infinite MP, no
 // extra MP regen, the usual revive and no party boss HP. The player's own settings stay as they are.

@@ -31,7 +31,7 @@ void OnSelectStepChanged(PPCContext& ctx, uint8_t* base, uint32_t page);
 // The solo (40), host (12) and guest (13) preparation screens have just written their chapter.
 void OnPrepText(PPCContext& ctx, uint8_t* base, uint32_t screen, int page);
 // A solo or host preparation screen is on its way into the stage. by_player: not the mod's own launch.
-void OnStart(uint8_t* base, int page, bool by_player);
+void OnStart(PPCContext& ctx, uint8_t* base, int page, bool by_player);
 void OnMainMenu();
 // The day of the daily challenge that is picked or being played, also as a guest of the host's. 0 = none.
 int DailyDay();

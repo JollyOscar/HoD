@@ -57,6 +57,11 @@ void OnWorldStep(PPCContext& ctx, uint8_t* base, float dt);
 // True once per stage when the rival was beaten: the boss chest gives one more item.
 bool TakeReward();
 
+// In a room: guests tell the host which characters their game has, and the host works out the ones everybody has.
+void OnMainLoopTick();
+uint16_t SharedCastNow();  // the host's result so far; never locks
+
+void OnCastPacket(uint32_t from_vip, const uint8_t* data, size_t len);
 void OnNetPacket(uint32_t from_vip, bool from_host, const uint8_t* data, size_t len);
 void Draw(ImGuiIO& io);
 

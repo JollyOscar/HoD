@@ -393,15 +393,19 @@ void OnPrepText(PPCContext& ctx, uint8_t* base, uint32_t screen, int page) {
   if (page == 13) logged = pick.mode;
 }
 
-void OnStart(uint8_t* base, int page, bool by_player) {
+void OnStart(PPCContext& ctx, uint8_t* base, int page, bool by_player) {
+  const uint32_t lobby = U32(base, kSave + kSaveLobby);
+  const uint32_t stage = page == 12 && lobby ? U32(base, lobby + kLobbyStage) : U8(base, kSave + kSaveStage);
+  const int chapter = Call(ctx, base, __imp__sub_82592710, stage);
+  const bool rush = extras::BossRushRunning();
   Pending pick;
   {
     std::lock_guard lock(g_mutex);
     pick = g_pending;
-    if (pick.mode == Mode::kDaily || pick.mode == Mode::kPractice) return;  // stays picked: an ordinary start of its chapter
+    if (StaysPicked(pick.mode, pick.first, chapter, rush)) return;
     ForgetLocked(by_player ? "the game starts" : "the mod starts a chapter");
   }
-  if (!by_player || pick.mode == Mode::kNone || pick.solo != (page == 40) || menu_tiers::Survival(base)) return;
+  if (!by_player || (pick.mode != Mode::kBossRush && pick.mode != Mode::kEndless) || pick.solo != (page == 40) || menu_tiers::Survival(base)) return;
   extras::BeginRushFromMenu(pick.mode == Mode::kEndless, pick.first, pick.route.start, pick.route.end,
                             menu_tiers::CurrentStep(base));
 }
@@ -422,8 +426,7 @@ void OnMainLoopTick() {
     if (hosting) g_hosting_at = now;
     if (in_stage) {
       const int chapter = stage_flow::CurrentStageChapter();  // 0 = not known yet
-      const bool stays = (g_pending.mode == Mode::kDaily || g_pending.mode == Mode::kPractice) && (chapter == 0 || chapter == g_pending.first) && !rush;
-      if (!stays) ForgetLocked("a stage is on");
+      if (!StaysPicked(g_pending.mode, g_pending.first, chapter, rush)) ForgetLocked("a stage is on");
     } else if (!g_pending.solo && now - g_hosting_at > kRepeat) {
       ForgetLocked("the room is gone");
     }

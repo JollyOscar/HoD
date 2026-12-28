@@ -324,7 +324,7 @@ inline constexpr Topic kTopics[] = {
      "- No Healing: nothing restores HP. A dead player can still be brought back.\n"
      "- Hunted: 40 to 80 seconds into the stage another character comes after you, with a weapon and skills of their own. They follow you, only players can hurt "
      "them, and their hits take a fixed part of your max HP, 7% on Normal up to 15% on Legend. Beat them and everybody gets one more item from the boss chest. "
-     "They leave when the boss fight begins. Nobody comes in Boss Rush, in Endless or to a full room of six.\n"
+     "They leave when the boss fight begins. Nobody comes in Boss Rush, in Endless or to a full room of six. In a room it is somebody everyone has: DLC characters only come if every player owns them.\n"
      "- Each one gives everybody 5 LCK, up to 20. With God Mode on they give nothing.\n"
      "- They stay on until you take them off or close the game. Survival has none.\n"
      "> topic:luck\n> topic:tiers"},

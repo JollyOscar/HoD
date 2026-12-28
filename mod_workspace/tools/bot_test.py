@@ -2841,7 +2841,12 @@ def practice_steps(i: int, role: str, args: argparse.Namespace) -> list[dict]:
         {"do": "return_lobby"}, {"do": "wait_for", "state": "solo_prep", "timeout_ms": 120000}, {"do": "wait", "ms": 4000},
         {"do": "save_data", "label": "after"}, {"do": "practice", "label": "over"},
         *OPEN_CHAPTERS, {"do": "wait_for", "state": "menu_row", "n": PRACTICE_ROW, "timeout_ms": 8000}, to_row(1), pick,
-        {"do": "log", "text": "practice_chapter"}]
+        {"do": "log", "text": "practice_chapter"},
+        # Picked again, but then a Boss Rush from F6 starts in the same chapter: that one is no practice
+        pick, to_row(PRACTICE_ROW), pick, {"do": "log", "text": "practice_then_rush"},
+        {"do": "boss_rush", "start": 1, "end": 1, "tier": 0}, {"do": "wait_for", "state": "in_stage", "timeout_ms": 180000},
+        {"do": "wait_for", "state": "player", "timeout_ms": 60000}, {"do": "wait", "ms": 4000},
+        {"do": "practice", "label": "rush"}, {"do": "rush_state", "label": "rush"}]
 
 
 PRACTICE_NOW = re.compile(r"\[test\] practice (\w+): active=(\w+) hits=(\d+) damage=(\d+)")
@@ -2852,7 +2857,11 @@ SAVE_DATA = re.compile(r"\[test\] save_data (\w+): different=(\d+)([ +\d]*)")
 
 def practice_check(logs: dict[str, str], args: argparse.Namespace) -> list[tuple[bool, str]]:
     results = []
-    for name, text in logs.items():
+    for name, whole in logs.items():
+        text, _, rush = whole.partition("practice_then_rush")
+        began = [m[1] for m in PRACTICE_NOW.findall(rush)]
+        results.append((began == ["false"] and "Practice no longer picked" in rush and "rush_state rush: active=true" in rush,
+                        f"{name}: Practice picked, then a Boss Rush from F6: practice active {began}; want false, and the run is on"))
         pages = PRACTICE_PAGE.findall(text)
         chapters = [p[2] for p in pages]
         results.append((chapters[:3] == ["1", "2", "1"] and pages[-1:] == [("false", "2", "1", "true", "true", "true", "true")],
@@ -2868,7 +2877,7 @@ def practice_check(logs: dict[str, str], args: argparse.Namespace) -> list[tuple
         results.append((over[0] == "false" and "Stage stats (local)" not in text, f"{name}: practice is over in the menu {over}, no line in the stage log"))
         shown = [w for page, w in MODE_PREP.findall(text) if page == "40"]
         results.append(("Practice" in shown and shown[-1:] == ["a chapter"], f"{name}: preparation shows {shown}; want Practice, then a chapter"))
-        results.append((not re.search(r"\[test\] FAIL", text), f"{name}: every menu step got where it should"))
+        results.append((not re.search(r"\[test\] FAIL", whole), f"{name}: every menu step got where it should"))
     return results
 
 
@@ -3036,6 +3045,8 @@ def rival_coop_steps(i: int, role: str, args: argparse.Namespace) -> list[dict]:
 def rival_coop_check(logs: dict[str, str], args: argparse.Namespace) -> list[tuple[bool, str]]:
     results = []
     seen = {name: rival_states(text) for name, text in logs.items()}
+    shared = re.findall(r"Rival: characters everybody here has: (\w+) \((\d+) guests\)", logs.get("bot1", ""))
+    results.append((shared[-1:] == [("FFF", str(args.bots - 1))], f"the host knows what every guest's game has: {shared}; want the whole cast at the end"))
     for label in ("waiting", "came"):
         who = {name: s.get(label, {}).get("char") for name, s in seen.items()}
         results.append((len(set(who.values())) == 1 and None not in who.values(), f"{label}: the same character for everybody: {who}"))

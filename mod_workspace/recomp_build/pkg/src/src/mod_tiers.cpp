@@ -68,6 +68,7 @@
 #include "pity_core.h"
 #include "stage_flow.h"
 #include "rival.h"
+#include "rival_core.h"
 #include "run_stats.h"
 #include "safe_file.h"
 #include "sorin_crush.h"
@@ -1158,6 +1159,7 @@ ModSettings LocalSettingsLocked(const State& s) {
   out.pity_mode = s.pity_mode;
   out.party_boss_scaling = s.party_boss_scaling;
   out.curses = s.curses;
+  out.shared_cast = harmony::rival::SharedCastNow();
   if (s.daily.has_value()) {  // the same for everybody who plays it; what doesn't change the fight stays the host's
     const ModSettings plain;
     out.curses = *s.daily;
@@ -1323,7 +1325,7 @@ std::vector<uint8_t> EncodeLocalModSettings() {
   // 0x40 / 0x80 (Shanoa Glyph Fluidity, Jonathan mastery boost) were removed in v3.2.2: always 0.
   return {
       static_cast<uint8_t>(ms.tier),
-      13u,  // wire version 13: v12 ([28] party boss scaling) + [29] curses
+      13u,  // wire version 13: v12 ([28] party boss scaling) + [29] curses, [30..31] shared cast
       static_cast<uint8_t>(std::clamp(ms.mastery_exp_mult, 1, 10)),
       static_cast<uint8_t>(std::clamp(ms.charlotte_absorb_mult, 1, 10)),
       static_cast<uint8_t>(std::clamp(ms.charlotte_absorb_copies, 1, 9)),
@@ -1352,6 +1354,8 @@ std::vector<uint8_t> EncodeLocalModSettings() {
       static_cast<uint8_t>(ClampDupeWindowMs(ms.chest_dupe_window_ms) / 10),
       static_cast<uint8_t>(harmony::party_scale::ClampMode(ms.party_boss_scaling)),
       harmony::curses::Known(ms.curses),
+      static_cast<uint8_t>(ms.shared_cast >> 8),
+      static_cast<uint8_t>(ms.shared_cast),
   };
 }
 
@@ -1427,6 +1431,9 @@ bool DecodeModSettings(const std::vector<uint8_t>& payload, ModSettings* out) {
   }
   // v13: a host without curses has none.
   ms.curses = payload.size() >= 30 && payload[1] >= 13u ? harmony::curses::Known(payload[29]) : harmony::curses::Set{0};
+  if (payload.size() >= 32 && payload[1] >= 13u) {
+    ms.shared_cast = static_cast<uint16_t>((payload[30] << 8 | payload[31]) & harmony::rival::kWholeCast);
+  }
   *out = ms;
   return true;
 }
@@ -2083,6 +2090,11 @@ void SetDailyRules(std::optional<uint8_t> curses) {
 uint8_t EffectiveCurses() {
   std::lock_guard lock(S().mutex);
   return S().host_override.has_value() ? S().host_override->curses : LocalSettingsLocked(S()).curses;
+}
+
+uint16_t EffectiveSharedCast() {
+  std::lock_guard lock(S().mutex);
+  return S().host_override.has_value() ? S().host_override->shared_cast : harmony::rival::SharedCastNow();
 }
 
 bool ShowTierHud() {

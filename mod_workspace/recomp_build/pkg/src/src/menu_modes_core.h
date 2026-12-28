@@ -25,6 +25,12 @@ constexpr const char* NameOf(Mode mode) {
   return kNames[static_cast<size_t>(mode)];
 }
 
+// The daily challenge and practice are an ordinary stage of their chapter and stay picked for the next try. They end when another
+// stage starts or a Boss Rush / Endless run is on. `chapter` = the one that starts or is on, 0 = not known yet.
+constexpr bool StaysPicked(Mode mode, int picked, int chapter, bool rush) {
+  return (mode == Mode::kDaily || mode == Mode::kPractice) && !rush && (chapter == 0 || chapter == picked);
+}
+
 // Sets of chapters: bit n = chapter n.
 constexpr bool Has(uint32_t chapters, int chapter) { return (chapters >> chapter & 1u) != 0u; }
 
