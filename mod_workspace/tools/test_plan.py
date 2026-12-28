@@ -84,6 +84,7 @@ RULES = [
     Rule("fly_xp.*", ("fly_xp",)),
     Rule("party_scale.cpp party_scale.h", ("party_scale",)),
     Rule("curses.cpp curses.h", ("curses",)),
+    Rule("rival.cpp rival.h", ("rival",)),
     Rule("randomizer.cpp randomizer.h", ("rando",)),
     Rule("rush_loot_core.h", note="its offline test rolls the table"),
     Rule("sorin_moves.cpp sorin_moves.h", ("sorin_charge", "sorin_follow", "sorin_body", "sorin_moves"),

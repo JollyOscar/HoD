@@ -7,6 +7,8 @@
 #include "balance_probe.h"
 #include "card_rewards.h"
 #include "crush_scale.h"
+#include "curses.h"
+#include "rival.h"
 #include "sorin_moves.h"
 #include "ui_layout.h"
 
@@ -839,12 +841,16 @@ REX_HOOK_RAW(sub_8245F3C8) {
 
 // sub_8245F478(f1 = damage, r4 = attack handle) -> the hit's final damage (the attacker's effect 43).
 // Every hit handler calls it right after the damage formula, and so does TakeDamage (sub_8244BF10, r31 = the player hit).
-// Blue card rewards come on top, for the local player only.
+// Blue card rewards come on top, for the local player only; then the curse Cruel Foes.
 REX_HOOK_RAW(sub_8245F478) {
   const uint32_t attack = ctx.r4.u32;
   const bool player_hit = ctx.lr == 0x8244C420u;
   __imp__sub_8245F478(ctx, base);
-  if (player_hit) ctx.f1.f64 = harmony::card_rewards::Taken(base, ctx.f1.f64, ctx.r31.u32, attack);
+  if (player_hit) {
+    if (!harmony::rival::Is(ctx.r31.u32)) {
+      ctx.f1.f64 = harmony::curses::OnDamage(base, harmony::card_rewards::Taken(base, ctx.f1.f64, ctx.r31.u32, attack));
+    }
+  }
   else if (dm::t_hit_enemy != 0) ctx.f1.f64 = harmony::card_rewards::Dealt(base, ctx.f1.f64, dm::t_hit_enemy, attack);
   if (dm::t_hit_enemy != 0 && dm::t_local_attack != 0) dm::t_attack_dmg = static_cast<float>(ctx.f1.f64);
 }

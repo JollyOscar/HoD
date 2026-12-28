@@ -37,6 +37,7 @@ inline constexpr Set kAll = static_cast<Set>((1u << static_cast<unsigned>(Curse:
 constexpr Set Known(int set) { return static_cast<Set>(static_cast<unsigned>(set) & kAll); }  // drops what this build doesn't know
 
 constexpr float EnemySpeed(Set set) { return Has(set, Curse::kSwiftFoes) ? kSwiftSpeed : 1.0f; }
+// On the damage that is left after the player's DEF, so good armour doesn't make the curse worse.
 constexpr float DamageTaken(Set set) { return Has(set, Curse::kCruelFoes) ? kCruelDamage : 1.0f; }
 
 // A gain of HP is refused, except for a player who is down: being revived is not healing.

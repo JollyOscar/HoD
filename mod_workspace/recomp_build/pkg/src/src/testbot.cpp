@@ -42,6 +42,7 @@
 #include "party_scale.h"
 #include "damage_meter.h"
 #include "balance_probe.h"
+#include "rival.h"
 #include "run_stats.h"
 #include "map_ping.h"
 #include "teammates.h"
@@ -785,6 +786,31 @@ bool RunStep(size_t index, const Step& step) {
     // gid = global item id of a consumable; its effect is applied and HP before and after are logged.
     harmony::extras::TestEat(static_cast<uint32_t>(ArgNum(a, "gid", 2322)));
     return SleepMs(1500);
+  }
+  if (act == "rival") {
+    // op: arm (char, own, whole; before the stage loads) | warp (dx, face) | fight / whole (on) | hp (to) | state
+    const std::string op = Arg<std::string>(a, "op", "state"), label = Arg<std::string>(a, "label", "");
+    const bool on = Arg<bool>(a, "on", true);
+    if (op == "arm") {
+      harmony::rival::TestArm(static_cast<int>(ArgNum(a, "char", 2)), Arg<bool>(a, "own", true), Arg<bool>(a, "whole", false));
+    } else if (op == "fight") {
+      harmony::rival::TestFight(on);
+    } else if (op == "whole") {
+      harmony::rival::TestWholeStep(on);
+    } else if (op == "hp") {
+      harmony::rival::TestSetHp(static_cast<float>(ArgNum(a, "to", 1)));
+    } else if (op == "warp") {
+      float x = 0.0f, y = 0.0f;
+      if (harmony::rival::TestPos(&x, &y)) {
+        harmony::extras::TestRequestWarp(x + static_cast<float>(ArgNum(a, "dx", -30.0)), y, "rival");
+        if (!SleepMs(600)) return false;
+        g_lx = ArgNum(a, "dx", -30.0) < 0.0 ? 32767 : -32767;  // turn to it
+        if (!SleepMs(80)) return false;
+        g_lx = 0;
+      }
+    }
+    TEST_LOG("rival {} {}: {}", op, label, harmony::rival::TestDescribe());
+    return SleepMs(150);
   }
   if (act == "party_scale") {
     TEST_LOG("party_scale {}: {}", Arg<std::string>(a, "label", ""), harmony::party_scale::DescribeForTest());

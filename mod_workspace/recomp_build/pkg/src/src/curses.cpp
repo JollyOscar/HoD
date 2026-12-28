@@ -34,7 +34,7 @@ bool Refuses(PPCContext& ctx, uint8_t* base, uint32_t game_player, double hp_cha
 }
 
 double OnDamage(uint8_t* base, double damage) {
-  if (damage <= 0.0) return damage;  // the game heals and absorbs with negative damage
+  if (damage <= 0.0) return damage;
   const float more = DamageTaken(Active(base));
   if (more == 1.0f) return damage;
   if (testbot::Active()) REXLOG_INFO("[test] curse: hit {:.1f} -> {:.1f}", damage, damage * more);

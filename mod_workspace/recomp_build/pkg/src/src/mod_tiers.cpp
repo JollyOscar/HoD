@@ -66,6 +66,7 @@
 #include "party_scale_core.h"
 #include "pity_core.h"
 #include "stage_flow.h"
+#include "rival.h"
 #include "run_stats.h"
 #include "safe_file.h"
 #include "sorin_crush.h"
@@ -4324,12 +4325,12 @@ REX_HOOK_RAW(sub_8244BF10) {
   if (ctx.f1.f64 > 0.0) {
     const float m = harmony::endless::EnemyAtkMult();
     if (m != 1.0f) ctx.f1.f64 *= static_cast<double>(m);
-    ctx.f1.f64 = harmony::curses::OnDamage(base, ctx.f1.f64);
   }
   // Sorin: the game can turn the hit away inside this call (blinking after a hit, a teammate's swing).
   // Only HP really lost stops his draw and costs a focus pip.
   const uint32_t hit_player = ctx.r3.u32;
   const double hit_damage = ctx.f1.f64;
+  const harmony::rival::HitScope rival_hit(ctx, base, hit_player, ctx.r9.u32, hit_damage);
   if (!harmony::sorin_moves::IsLocalSorin(hit_player)) {
     __imp__sub_8244BF10(ctx, base);
     return;
@@ -4471,7 +4472,10 @@ REX_HOOK_RAW(sub_82446AD8) {
     s_last_god_player.store(0u, std::memory_order_release);
   }
 
-  __imp__sub_82446AD8(ctx, base);
+  {
+    const harmony::rival::StepScope rival_step(game_player);
+    __imp__sub_82446AD8(ctx, base);
+  }
 
   if (inf_mp) {
     refill_local_mp();

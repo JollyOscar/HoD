@@ -15,7 +15,8 @@ namespace harmony::curses {
 Set Active(uint8_t* base);
 // Whether this change of a player's HP is refused (No Healing). Only for this PC's own player: the others' HP comes from their game.
 bool Refuses(PPCContext& ctx, uint8_t* base, uint32_t game_player, double hp_change);
-double OnDamage(uint8_t* base, double damage);  // what a hit on a player does (Cruel Foes)
+// Cruel Foes: the finished damage of a hit on a player, after DEF and only for hits that land (sub_8245F478, damage_meter.cpp).
+double OnDamage(uint8_t* base, double damage);
 
 std::string DescribeForTest(uint8_t* base);
 
