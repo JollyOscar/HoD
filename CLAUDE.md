@@ -186,6 +186,7 @@ PowerShell session. First full build (extract, codegen, compile; 10-30 min, ~10 
   each entry without a picture, a number, an explanation or a source. Weapon specials: `docs/research/weapon_specials.md`.
   The book opens on its contents (`Section::kContents`: one entry per section, no tutorial, Alex's wish). `Art::Soon` spreads new pictures over frames (`ms_per_frame`), so lists use it instead of `Get`. The game's
   compendium pictures are cut where its parchment frame lies on them: `MendCuts` closes the gaps. `database.cpp` includes the SDK's `immediate_drawer.h` last (windows.h macros).
+  `page_flow_core.h` shares an entry out over the pages: a table of up to 40% of a page is never split. Offline test `tools/tests/page_flow_core_test.cpp`.
   `book_canvas` draws in the game's 1280 x 720 units with its paper, fonts, pen, buttons, icons and portraits, read from the player's files (never commit any). Offline tests `tools/tests/database_core_test.cpp` (made-up tables), `game_art_core_test.cpp`; pictures of every page from an install without the game: `tools/imgui_checks/run_database_view.py`. How the hidden effects were found: `docs/research/hidden_passives.md`.
 - `book_loadouts.{h,cpp}` + `book_loadouts_core.h` — saved loadouts at the grimoires in a stage: X on the book's first page (menu page 17, made by `sub_823ED5A8`, step `sub_823EDAA8`) opens the list as a page of
   `menu_pages`, A puts one on through the game's own equip calls (`sub_8245A400` / `sub_8245A7D0`), so nothing new is sent (host-synced: no). The lobby uses the same page 17 and stays as it is:
@@ -378,6 +379,8 @@ PowerShell session. First full build (extract, codegen, compile; 10-30 min, ~10 
   Third-party audio, optional and never committed (gitignored). Without it the build prints a warning and the special plays the game's own opening and sword sounds.
 - 6-star drop chime (`card_sound::PlaySixStar`): plays when a 6-star item (`special_items`) drops for the local player (`OnLocalItemObtained`) or a teammate (their loot
   packet). `mod_assets/six_star_drop.wav`, our own, made by `tools/gen_six_star_drop.py` (numpy). Goes before the card and level-up jingles; toggle `six_star_chime`, F6 > HUD.
+- `sell_panel_core.h` — where the Sell Extras box goes on the preparation screens (free paper of the book, never the players' cards; places in the game's 1280 x 720 menu units) and how much of its list
+  fits there. A box the player moved stays put and shows everything. Offline test `tools/tests/sell_panel_core_test.cpp`; bot scenario `sell_extras`.
 - `ui_layout.{h,cpp}` — movable/resizable overlays (F6 > HUD > Unlock layout): every mod overlay opens its window with
   `ui_layout::Begin(id, default_pos, pivot, flags)` instead of SetNextWindowPos + Begin (ids listed in `kOverlays`); drag to
   move, wheel to resize, placeholders for overlays not on screen, Lock in saves `user_data/mod_ui_layout.toml`. Local only.

@@ -11,6 +11,7 @@
 
 #include "book_canvas.h"
 #include "database_pages.h"
+#include "page_flow_core.h"
 
 namespace harmony::database {
 
@@ -58,7 +59,6 @@ class Viewer {
   void BlockRows(const Book& book, const Block& b, book::Canvas& c);
   void TableRows(const Book& book, const Block& b, book::Canvas& c);
   void Flow();
-  float High(size_t from, size_t to, int head) const;
 
   void List(const Book& book, const Live& live, book::Canvas& c, const Input& in);
   void Column(book::Canvas& c, size_t column, const book::Box& at, const Input& in);
@@ -84,11 +84,7 @@ class Viewer {
   std::vector<Place> back_;
   std::string made_for_;
   std::vector<Row> rows_;
-  struct Leaf {
-    size_t from, to;  // rows [from, to)
-    int head;         // a table goes on here: the row with its headings
-  };
-  std::vector<Leaf> columns_;  // one per page
+  std::vector<flow::Leaf> columns_;  // one per page
   int spread_ = 0, picked_ = -1;                    // the two pages in view, and the row the pen points at
 };
 

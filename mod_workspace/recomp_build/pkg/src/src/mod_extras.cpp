@@ -94,6 +94,7 @@
 #include "run_stats.h"
 #include "safe_file.h"
 #include "rush_loot_core.h"
+#include "sell_panel_core.h"
 #include "stage_flow.h"
 #include "retired_skills_core.h"
 #include "tier_records.h"
@@ -105,6 +106,7 @@
 #include "sprite_preview_core.h"
 #include "card_sound.h"
 #include "yamato_id.h"
+#include "widescreen.h"
 #include "wishlist_core.h"
 
 // Native TU2 2.04 guest functions used by Loadouts (#3), Loot Feed (#1), and Skeleton Revive (#9).
@@ -2197,6 +2199,7 @@ class ExtrasHudDialog final : public rex::ui::ImGuiDialog {
     std::vector<SellLine> shop_plan;
     bool shop_plan_valid = false, shop_capped = false, shop_armed = false;
     int shop_keep = kSellKeepMin;
+    int shop_page = 0;
     std::string shop_status;
     std::vector<std::string> shop_names;
   };
@@ -2213,6 +2216,7 @@ class ExtrasHudDialog final : public rex::ui::ImGuiDialog {
         if (E().sell_armed && now - E().sell_armed_at > std::chrono::seconds(5)) E().sell_armed = false;
         snap.shop_armed = E().sell_armed;
         snap.shop_keep = E().sell_keep;
+        snap.shop_page = E().menu_page;
         if (now - E().sell_status_at < std::chrono::seconds(6)) snap.shop_status = E().sell_status;
         for (size_t i = 0; i < snap.shop_plan.size() && i < 8; ++i) {
           snap.shop_names.push_back(LookupItemNameByGidLocked(E(), snap.shop_plan[i].gid));
@@ -2347,25 +2351,80 @@ class ExtrasHudDialog final : public rex::ui::ImGuiDialog {
 
   // Sell Extras on the Make preparations screens.
   void DrawSellPanel(ImGuiIO& io, const HudSnapshot& snap) {
-    // 1c. Sell Extras panel on the Make preparations screens (Single Player prep, co-op lobby; left side)
+    // 1c. Sell Extras panel on the Make preparations screens (Single Player prep, co-op lobby)
     if (snap.show_shop) {
+      constexpr const char* kId = "##hrmod_shop_sell";
+      constexpr ImVec2 kPad(10.0f, 7.0f);
+      constexpr float kColumnGap = 16.0f;
       uint64_t total_gold = 0;
       int total_items = 0;
       for (const auto& l : snap.shop_plan) {
         total_gold += static_cast<uint64_t>(l.unit_gold) * static_cast<uint64_t>(l.sell);
         total_items += l.sell;
       }
-      const std::string key = SellHotkeyName();
+      const std::string total =
+          std::to_string(total_items) + " item(s) for " + std::to_string(total_gold) + " G";
+      const std::string key = "Press " + SellHotkeyName() + (snap.shop_armed ? " again to sell" : " to sell");
+      std::vector<std::string> counts;
+      for (size_t i = 0; i < snap.shop_names.size(); ++i) {
+        const auto& l = snap.shop_plan[i];
+        counts.push_back("x" + std::to_string(l.sell) + "  " +
+                         std::to_string(static_cast<unsigned long long>(l.unit_gold) * l.sell) + " G");
+      }
+      const bool selling = snap.shop_plan_valid && total_items > 0;
+      constexpr const char* kTitle = "SELL EXTRAS";
+      constexpr const char* kHint = "Weapons and armor only. Never consumables, magic,\nsubweapons or martial arts.";
+      const std::string keeps = "keeps " + std::to_string(snap.shop_keep) + " of each + equipped";
+
+      // On free paper, never on the players' cards or the menu: as much of the list as fits there.
+      // Where the player put the panel is theirs: there it shows everything.
+      const auto frame = harmony::widescreen::FrameFor(io.DisplaySize.x, io.DisplaySize.y);
+      const auto place = harmony::sell_panel::PlaceFor(snap.shop_page, {frame.ui.x, frame.ui.y, frame.ui.w, frame.ui.h});
+      const float scale = harmony::ui_layout::Scale(kId);
+      const float spacing = ImGui::GetStyle().ItemSpacing.y;
+      harmony::sell_panel::Content content;
+      content.line = ImGui::GetFontSize() * scale + spacing;
+      content.separator = 1.0f + spacing;
+      content.pad_x = kPad.x;
+      content.pad_y = kPad.y;
+      content.gap = kColumnGap;
+      content.title = (ImGui::CalcTextSize(kTitle).x + ImGui::CalcTextSize(keeps.c_str()).x) * scale + 8.0f;
+      content.hint = ImGui::CalcTextSize(kHint).x * scale;
+      const float inside = std::max(100.0f, place.w - kPad.x * 2.0f);  // the result of a sale wraps there
+      if (!snap.shop_status.empty()) {
+        content.extra = static_cast<int>(std::ceil(ImGui::CalcTextSize(snap.shop_status.c_str()).x * scale / inside));
+      }
+      if (selling) {
+        content.names = static_cast<int>(snap.shop_names.size());
+        content.rest = snap.shop_plan.size() > snap.shop_names.size();
+        content.total = ImGui::CalcTextSize(total.c_str()).x * scale;
+        content.key = ImGui::CalcTextSize(key.c_str()).x * scale;
+        content.extra += snap.shop_capped ? 1 : 0;
+        for (size_t i = 0; i < counts.size(); ++i) {
+          content.widest = std::max(content.widest, (ImGui::CalcTextSize(snap.shop_names[i].c_str()).x +
+                                                     ImGui::CalcTextSize(counts[i].c_str()).x) * scale + 6.0f);
+        }
+      }
+      harmony::sell_panel::Fit fit;
+      if (harmony::ui_layout::IsMoved(kId)) {
+        fit.names = content.names;
+        fit.more = content.rest;
+        fit.hint = true;
+      } else {
+        fit = harmony::sell_panel::FitTo(place, content);
+      }
+
       ImGui::SetNextWindowBgAlpha(0.82f);
       ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 5.0f);
-      ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(10.0f, 7.0f));
-      if (harmony::ui_layout::Begin("##hrmod_shop_sell", ImVec2(12.0f, io.DisplaySize.y * 0.22f),
-                                    ImVec2(0.0f, 0.0f), kHudFlags)) {
-        ImGui::TextColored(ImVec4(0.98f, 0.85f, 0.35f, 1.0f), "SELL EXTRAS");
+      ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, kPad);
+      if (harmony::ui_layout::Begin(kId, ImVec2(place.x, place.y), ImVec2(0.0f, 0.0f), kHudFlags)) {
+        ImGui::SetWindowFontScale(scale * fit.text);
+        ImGui::TextColored(ImVec4(0.98f, 0.85f, 0.35f, 1.0f), "%s", kTitle);
         ImGui::SameLine(0.0f, 8.0f);
-        ImGui::TextColored(ImVec4(0.75f, 0.75f, 0.78f, 1.0f), "keeps %d of each + equipped", snap.shop_keep);
-        ImGui::TextColored(ImVec4(0.6f, 0.6f, 0.65f, 1.0f),
-                           "Weapons and armor only. Never consumables, magic,\nsubweapons or martial arts.");
+        ImGui::TextColored(ImVec4(0.75f, 0.75f, 0.78f, 1.0f), "%s", keeps.c_str());
+        if (fit.hint) {
+          ImGui::TextColored(ImVec4(0.6f, 0.6f, 0.65f, 1.0f), "%s", kHint);
+        }
         ImGui::Separator();
         if (!snap.shop_plan_valid) {
           ImGui::TextColored(ImVec4(0.6f, 0.6f, 0.65f, 1.0f), "Reading inventory...");
@@ -2374,32 +2433,32 @@ class ExtrasHudDialog final : public rex::ui::ImGuiDialog {
                              snap.shop_capped ? "Gold is at the cap: nothing to sell."
                                          : "Nothing to sell.");
         } else {
-          for (size_t i = 0; i < snap.shop_names.size(); ++i) {
-            const auto& l = snap.shop_plan[i];
-            ImGui::Text("%s", snap.shop_names[i].c_str());
+          for (int i = 0; i < fit.names; ++i) {
+            const int column = i % fit.columns;
+            if (column > 0) {
+              ImGui::SameLine(kPad.x + static_cast<float>(column) * (content.widest * fit.text + kColumnGap));
+            }
+            ImGui::TextUnformatted(snap.shop_names[static_cast<size_t>(i)].c_str());
             ImGui::SameLine(0.0f, 6.0f);
-            ImGui::TextColored(ImVec4(0.75f, 0.75f, 0.78f, 1.0f), "x%d  %llu G", l.sell,
-                               static_cast<unsigned long long>(l.unit_gold) * l.sell);
+            ImGui::TextColored(ImVec4(0.75f, 0.75f, 0.78f, 1.0f), "%s", counts[static_cast<size_t>(i)].c_str());
           }
-          if (snap.shop_plan.size() > snap.shop_names.size()) {
+          if (fit.more) {
             ImGui::TextColored(ImVec4(0.6f, 0.6f, 0.65f, 1.0f), "...and %zu more",
-                               snap.shop_plan.size() - snap.shop_names.size());
+                               snap.shop_plan.size() - static_cast<size_t>(fit.names));
           }
-          ImGui::Separator();
-          ImGui::TextColored(ImVec4(0.55f, 0.95f, 0.65f, 1.0f), "%d item(s) for %llu G", total_items,
-                             static_cast<unsigned long long>(total_gold));
+          if (fit.names > 0) ImGui::Separator();
+          ImGui::TextColored(ImVec4(0.55f, 0.95f, 0.65f, 1.0f), "%s", total.c_str());
+          if (fit.one_line) ImGui::SameLine(0.0f, kColumnGap);
+          ImGui::TextColored(snap.shop_armed ? ImVec4(1.0f, 0.55f, 0.45f, 1.0f) : ImVec4(0.98f, 0.85f, 0.35f, 1.0f),
+                             "%s", key.c_str());
           if (snap.shop_capped) {
             ImGui::TextColored(ImVec4(1.0f, 0.78f, 0.35f, 1.0f), "Stops at the 99,999,999 G cap.");
           }
-          if (snap.shop_armed) {
-            ImGui::TextColored(ImVec4(1.0f, 0.55f, 0.45f, 1.0f), "Press %s again to sell", key.c_str());
-          } else {
-            ImGui::TextColored(ImVec4(0.98f, 0.85f, 0.35f, 1.0f), "Press %s to sell", key.c_str());
-          }
         }
         if (!snap.shop_status.empty()) {
-          ImGui::Separator();
+          ImGui::PushTextWrapPos(kPad.x + inside);
           ImGui::TextColored(ImVec4(0.55f, 0.95f, 0.65f, 1.0f), "%s", snap.shop_status.c_str());
+          ImGui::PopTextWrapPos();
         }
       }
       ImGui::End();
