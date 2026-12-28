@@ -410,8 +410,8 @@ uint32_t Prey(uint32_t rival) {
   for (uint32_t slot = 0; slot < guest::kPlayerSlots; ++slot) {
     const uint32_t p = guest::PlayerInSlot(slot);
     if (!p || guest::LooksLikeSkeleton(p)) continue;
-    const float far = std::hypot(F32(p + kFeet) - F32(rival + kFeet), F32(p + kFeet + 4u) - F32(rival + kFeet + 4u));
-    if (!best || far < best_far) best = p, best_far = far;
+    const float distance = std::hypot(F32(p + kFeet) - F32(rival + kFeet), F32(p + kFeet + 4u) - F32(rival + kFeet + 4u));
+    if (!best || distance < best_far) best = p, best_far = distance;
   }
   return best;
 }

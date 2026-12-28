@@ -305,9 +305,10 @@ void OnEnemyUpdate(uint8_t* base, uint32_t obj, const std::string& name) {
       e.hp = max_hp;
     }
     // Practice: this form can't be beaten. Not before it is there to be fought (a later form waits at full HP).
-    if (hp > 0.0f && harmony::practice::KeepsHp(form == 2 || !kBosses[chapter].forms[form + 1])) {
+    // Asks e.hp, which a test's set HP is in already: read again on the next update, a hit in between could end the fight.
+    if (e.hp > 0.0f && harmony::practice::KeepsHp(form == 2 || !kBosses[chapter].forms[form + 1])) {
       const float full = std::max(max_hp, harmony::practice::kManyHp);
-      if (hp < full || max_hp < full) {
+      if (e.hp < full || max_hp < full) {
         uint32_t bits;
         std::memcpy(&bits, &full, 4);
         bits = __builtin_bswap32(bits);

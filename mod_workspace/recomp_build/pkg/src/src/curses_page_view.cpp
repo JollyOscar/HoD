@@ -92,6 +92,7 @@ void DrawShop(book::Art& art, ImDrawList* draw, ImVec2 screen, const Shop& shop)
   float line = 233.0f;
   Text(c, Face::kTitle, kBig, kLeft, line, shop.name);
   line += 41.0f;
+  c.Tight(1.0f);  // as Text prints it, so that the lines are measured right
   for (const std::string& words : c.Wrap(Face::kText, kSmall, kLeftWidth, shop.text)) {
     Text(c, Face::kText, kSmall, kLeft, line, words);
     line += kLinePitch;

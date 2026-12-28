@@ -56,7 +56,7 @@ Script steps (TOML [[step]] tables, `do = "<action>"`), see src/testbot.cpp:
   wait_for state [n timeout_ms required=true not=false]   not=true waits until the state is false
      states: main_menu database_row (the hand is on it, menu with the compendiums) menu_row (n = chapter under the hand on chapter select, 30 Boss Rush, 31 Endless, 32 daily challenge)
              lobby host_lobby guest_lobby solo_prep in_stage results online hosting
-             peers (n = reachable peers) chapter (n = chapter) player (local player position known)
+             peers (n = reachable peers) chapter (n = chapter) player (local player position known) hurt (has lost HP in this stage)
              book (a grimoire's first page) mod_page (one of the mod's own pages)
   sync name [bots timeout_ms]                  file barrier shared by all bots
   warp x y [label] | warp_boss [chapter outside_door] | expect_pos x y [tolerance]
@@ -2751,8 +2751,11 @@ def curses_page_coop_check(logs: dict[str, str], args: argparse.Namespace) -> li
 
 def daily_clear(dx: int = 0, coop: bool = True) -> list[dict]:
     """In the stage: the rules that count, the boss hits the player (no God Mode), then it dies and the chest ends the stage."""
+    wait = [{"do": "wait", "ms": 12000}] if coop else [  # Gergoth doesn't come to the door by himself, and 12 s next to him are deadly
+        {"do": "wait", "ms": 3000}, {"do": "track_enemy", "name": BOSS_CODE[1]}, {"do": "warp_enemy", "dx": 0},
+        {"do": "wait_for", "state": "hurt", "timeout_ms": 20000}]
     return [{"do": "curses", "label": "played"},
-            {"do": "warp_boss", "chapter": 1}, {"do": "wait", "ms": 12000}, {"do": "god"}, *([{"do": "sync", "name": "kill"}] if coop else []), {"do": "kill_boss"},
+            {"do": "warp_boss", "chapter": 1}, *wait, {"do": "god"}, *([{"do": "sync", "name": "kill"}] if coop else []), {"do": "kill_boss"},
             {"do": "wait", "ms": 4000}, {"do": "warp_boss_chest", "dx": dx, "dy": -24}, *([{"do": "sync", "name": "chest"}] if coop else []),
             {"do": "open_boss_chest", "dx": dx, "tries": 6},
             {"do": "wait_for", "state": "results", "timeout_ms": 60000}, {"do": "wait", "ms": 3000}]

@@ -81,8 +81,8 @@ struct RowText {
 };
 inline constexpr RowText kRowTexts[kRows] = {
     {"Boss", "The boss to practice on. Left and right pick another."},
-    {"Endless HP", "It stays at full HP. Off: it loses HP and changes form, but its last form can't be beaten."},
-    {"Stands Still", "It stops after your hit and moves again when you leave it alone for 5 seconds."},
+    {"Endless HP", "It can't lose HP. Off: it can, but its last form never falls."},
+    {"Stands Still", "It stops when you hit it, until you leave it alone for 5 seconds."},
     {"No Damage", "Nothing it does hurts you."},
     {"Endless MP", "Your MP never runs out."},
 };

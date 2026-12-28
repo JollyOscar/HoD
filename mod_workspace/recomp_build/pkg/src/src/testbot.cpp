@@ -230,6 +230,12 @@ std::optional<bool> StateReached(const std::string& state, int64_t n) {
   if (state == "in_stage") return sf::IsInStage();
   if (state == "sell_menu") return harmony::extras::TestSellMenuOpen();
   if (state == "results") return sf::IsOnResultsScreen();
+  if (state == "hurt") {  // the player has lost HP in this stage
+    for (const auto& row : harmony::run_stats::PartySnapshot()) {
+      if (row.local) return row.damage_taken > 0u;
+    }
+    return false;
+  }
   if (state == "book") return harmony::book_loadouts::BookOpen();
   if (state == "mod_page") return harmony::menu_pages::IsOpen();
   if (state == "online") return harmony::netplay::online::Connected();
