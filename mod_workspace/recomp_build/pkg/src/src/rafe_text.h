@@ -29,7 +29,7 @@ inline constexpr const char* TextOfParts(uint32_t top, uint32_t category, uint32
 }
 
 constexpr uint32_t kWeaponGid = 51u;
-constexpr uint32_t kStartWhipGid = kWeaponGid + 225u;  // Carter's Whip
+constexpr uint32_t kStartWhipGid = kWeaponGid + 225u;  // Hunter's Whip
 constexpr uint32_t kSpareWhipGid = kWeaponGid + 123u;  // the Vampire Killer of the base game, which it is made from
 
 // data/player/player_default.def (layout: GiveSpareSword in sorin_text.h). True if his starting whip was replaced.

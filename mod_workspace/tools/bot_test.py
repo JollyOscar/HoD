@@ -3190,9 +3190,10 @@ def sorin_crush_steps(i: int, role: str, args: argparse.Namespace) -> list[dict]
     back = 140 if hurt else 0
     for k in range(6 if hurt else 3):
         steps += [{"do": "sync", "name": f"crush{k}", "timeout_ms": 120000}]
+        late = (role == "host") != (args.partner == 13 and k % 2 == 1)  # who presses second; with Rafe in turn
         if i < 2:
             steps += [{"do": "warp_enemy", "dx": (-60 if role == "host" else -48) - back, "dy": -8},
-                      {"do": "wait", "ms": 3500 if role == "host" else 2500},
+                      {"do": "wait", "ms": 3500 if late else 2500},
                       {"do": "press", "button": "RT", "ms": 150, "gap_ms": 100},
                       {"do": "wait", "ms": 16000 if role == "host" else 17000}]  # the crush is over, also in slow copies
         else:
@@ -8542,6 +8543,25 @@ def fps_probe_check(logs: dict[str, str], args: argparse.Namespace) -> list[tupl
     return out
 
 
+def rafe_spread_steps(i: int, role: str, args: argparse.Namespace) -> list[dict]:
+    """Rafe plays his four pairs, then clears Ch1: the achievement Full Spread. The setting God Mode is off (it blocks achievements)."""
+    steps = BOOT + [{"do": "roster", "select": 13}, {"do": "wait", "ms": 1500},
+                    {"do": "press_until", "button": "A", "state": "solo_prep", "every_ms": 2500, "timeout_ms": 60000}, {"do": "wait", "ms": 2500},
+                    {"do": "launch", "chapter": 1, "hard": False}, {"do": "wait_for", "state": "in_stage", "timeout_ms": 180000},
+                    {"do": "wait_for", "state": "player", "timeout_ms": 60000}, {"do": "wait", "ms": 5000}, {"do": "god"}]
+    for n in range(2):
+        steps += [{"do": "press", "button": "RB", "ms": 80, "gap_ms": 1000}] if n else []
+        steps += [{"do": "mana_full"}, {"do": "press", "button": "B", "ms": 80, "gap_ms": 2500}, {"do": "rafe", "label": f"magician{n}"}, {"do": "mana_full"},
+                  {"do": "stick", "x": 1, "y": 0}, {"do": "wait", "ms": 120}, {"do": "press", "button": "B", "ms": 80, "gap_ms": 700},
+                  {"do": "stick", "x": 0, "y": 0}, {"do": "wait", "ms": 2000}, {"do": "rafe", "label": f"chariot{n}"}]
+    return steps + [*beat_gergoth(), {"do": "wait", "ms": 3000}, {"do": "state"}]
+
+
+def rafe_spread_check(logs: dict[str, str], args: argparse.Namespace) -> list[tuple[bool, str]]:
+    text = "".join(logs.values())
+    return [("[achievements] unlocked full_spread" in text, "four pairs in one chapter and a clear earn Full Spread")]
+
+
 SCENARIOS = {
     "sorin_moves": Scenario(
         "sorin_moves", "the host plays Sorin and uses each of his skills on the Ch1 boss (--sorin none: "
@@ -8725,6 +8745,10 @@ SCENARIOS = {
         "rafe_moves", "1 solo bot: Rafe does each ordinary move once; lists the animations of his sprite file the game plays (needs a HOD_RAFE=1 sandbox)",
         1, rafe_moves_steps, rafe_moves_check, timeout_s=600, mod_settings={"god_mode": False},
     ),
+    "rafe_spread": Scenario(
+        "rafe_spread", "1 solo bot: Rafe plays his four pairs, clears Ch1 and gets the achievement Full Spread (needs a HOD_RAFE=1 sandbox)",
+        1, rafe_spread_steps, rafe_spread_check, timeout_s=600, prepare=achievements_prepare,
+        mod_settings={"god_mode": False, "infinite_mana": False, "selected_tier": 0, "free_play_unlock_all": True}),
     "rafe_cards": Scenario(
         "rafe_cards", "1 solo bot: Rafe's first four card pairs on the held Ch1 boss: played, paid for, landed (needs a HOD_RAFE=1 sandbox)",
         1, rafe_cards_steps, rafe_cards_check, timeout_s=600,

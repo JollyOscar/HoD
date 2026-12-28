@@ -72,8 +72,8 @@ WHIP_SLOT, SUIT_SLOT = 0, 12
 # Only a few whips of his own, and they look like the Vampire Killer, as every whip user's does (Alex, 2026-12-28): the pictures are its.
 
 RAFE_WEAPONS: List[dict] = [
-    {"id": 225, "gfx": 0xD2, "name": "Carter's Whip", "rarity": 1, "atk": 14, "pool": None,
-     "desc": "It drove his father's wagon.\nThe horses never felt it once."},
+    {"id": 225, "gfx": 0xD2, "name": "Hunter's Whip", "rarity": 1, "atk": 14, "pool": None,
+     "desc": "A plain whip, no blessing on it.\nThe cards bring the rest."},
     {"id": 226, "gfx": 0xD5, "name": "Crossroads", "rarity": 3, "atk": 40, "stats": {"str": 1, "int": 1, "mnd": 1}, "pool": 5,
      "desc": "Four cords, one from each road.\nIt always knows the way back."},
     {"id": 227, "gfx": 0xD6, "name": "Last Trump", "rarity": 5, "atk": 62, "stats": {"str": 2, "int": 2, "mnd": 2}, "pool": 0,
