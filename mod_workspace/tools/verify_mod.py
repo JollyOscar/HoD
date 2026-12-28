@@ -440,8 +440,9 @@ def verify_stages():
                             floors_checked += 1
                 for c in cur_ssd.chests():
                     drops = c.get_chest_drops()
-                    tot = sum(d.weight for d in drops)
-                    assert tot <= 1000, f"Chest weight > 1000 on {fname}: {tot}"
+                    # The limit is per character: the game rolls only what the opener can use.
+                    most, cid = model.fullest_list(drops)
+                    assert most <= 1000, f"Chest weight > 1000 for character {cid} on {fname}: {most}"
                     if c is bc:
                         shared = sum(d.weight for d in drops if (d.item_type, d.item_id) not in SORIN_KEYS)
                         assert shared <= 950, f"Boss chest weight > 950 on {fname}: {shared}"

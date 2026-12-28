@@ -273,6 +273,10 @@ def build_mod(cfg: dict) -> dict:
                 boss_sum = sum(d.weight for d in bc.get_chest_drops()
                                if (d.item_type, d.item_id) not in sorin_gear.item_keys())
                 assert boss_sum <= 950, f"Boss chest weight overflow on {out_name}: {boss_sum}"
+                for c in verify_ssd.chests():
+                    most, cid = item_model.fullest_list(c.get_chest_drops())
+                    assert most <= 1000, (f"Chest at ({c.x},{c.y}) on {out_name}: character {cid}'s own drops add up "
+                                          f"to {most}, over 1000")
 
                 out_dst.parent.mkdir(parents=True, exist_ok=True)
                 out_dst.write_bytes(out_bytes)

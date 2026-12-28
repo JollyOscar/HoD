@@ -133,8 +133,8 @@ for stem in sorted(D.STAGE_CHAPTER):
             low = [(k, g.get(k, 0), wv) for k, wv in w.items() if g.get(k, 0) < wv]
             if low:
                 problems["floors"].append((stem, tier, kind, low))
-            if sum(g.values()) > 1000:
-                problems["over"].append((stem, tier, kind, sum(g.values())))
+            if M.fullest_list(got)[0] > 1000:
+                problems["over"].append((stem, tier, kind, M.fullest_list(got)))
             # A chest whose vanilla entries alone fill the budget still keeps each addition at 5
             # (0.5%), so it does not vanish (keep_vanilla_floors).
             budget = max(D.TIER_BUDGETS[kind], sum(w.values()) + 5 * len(set(g) - set(w)))
@@ -159,7 +159,7 @@ for key, what in (("normal", "Normal and plain Hard stay byte for byte vanilla")
                   ("kinds", "chest colours read back as built"),
                   ("untouched", "brown and red chests are never touched on Hard+ / Legend"),
                   ("floors", "no vanilla entry ends below its vanilla Hard weight (duplicates counted together)"),
-                  ("over", "no chest lists more than 1000 (the roll is per mille)"),
+                  ("over", "no character's own list in a chest is over 1000 (the roll is per mille)"),
                   ("budget", "every chest stays inside its colour's budget (drops.TIER_BUDGETS, or vanilla + 0.5% per addition)"),
                   ("pool", f"no character loses more than {MAX_POOL_LOSS:.0%} of a chest's random pool share"),
                   ("tier_gear", "custom gear only on the tiers its min_tier and max_tier allow"),
@@ -263,6 +263,14 @@ check(m.roll([ChestDrop(13, 0, 300)], -1, -1, 1) == {(13, 0): (300.0, "L"), CM.E
       "no pool: the rest is the 2000G gold bag")
 over = m.roll([ChestDrop(13, 0, 1500), ChestDrop(13, 1, 500)], 3, -1, 1)
 check(over == {(13, 0): (750.0, "L"), (13, 1): (250.0, "L")}, "a list over 1000 rolls in 0..sum, the pool gets nothing")
+# fullest_list: the limit of 1000 counts what one character can use, never the whole chest
+m.mask[(3, 172)], m.raw_mask[(3, 172)] = 0, 1 << 11  # one of Sorin's own swords
+crowded = [ChestDrop(13, 0, 600), ChestDrop(8, 6, 300), ChestDrop(5, 4, 200), ChestDrop(3, 172, 350)]
+check(sum(d.weight for d in crowded) == 1450 and m.fullest_list(crowded) == (950, CM.SORIN_ID),
+      f"a chest over 1000 in all is fine while every character stays under it, Sorin counted too ({m.fullest_list(crowded)})")
+check(m.fullest_list(crowded + [ChestDrop(8, 6, 101)]) == (1001, 7), "...one character over 1000 is found")
+check(m.roll(crowded, -1, -1, 7)[(8, 6)] == (300.0, "L") and m.roll(crowded, -1, -1, 5)[(5, 4)] == (200.0, "L"),
+      "...and up to it every item's chance is its own weight")
 share, n = m.pool_share(drops, 3, 4, 1)
 check(n == len(pool_soma) and abs(share - 750) < 1e-9, "pool_share agrees with roll")
 check(m.pool_share(drops, -1, -1, 1) == (0.0, 0), "pool_share of no pool")
