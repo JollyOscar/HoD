@@ -1,11 +1,28 @@
 # Patch Notes: Castlevania HoD Expansion Mod
 
-Latest: **v3.3.2**. Newest release first. Every note is the text published with that release on GitHub.
+Latest: **v3.3.3**. Newest release first. Every note is the text published with that release on GitHub.
 
 **Updating:** open `launch_modded.bat` as usual; it updates before the game starts. Everyone in a co-op room needs
 the same version: different versions can't join each other.
 
 New install: download [HoD_ModPack.zip](https://github.com/JollyOscar/HoD/releases/latest/download/HoD_ModPack.zip), extract it and run `install_mod.bat`.
+
+## v3.3.3 (2026-12-28)
+
+- **New:** The game has its own database now, an open book in the game's own look: Database in the main menu, under the compendiums in the lobby's menu and at the grimoires, or F6 > Database. Look up every character, weapon, armor, skill, food, enemy and chapter: what it does, who can use it, hidden effects, and where it drops with the chance on every difficulty. With pictures of everything. Search for anything, or go from page to page. All numbers come from your own game files, so custom gear and Sorin are in it. What we could not confirm is marked.
+- **Change:** Sorin's taunt is a facepalm now: his hand goes to his face, his shoulders rise and sink in a long sigh, and he stays like that until you let go of Up. The sigh makes no sound any more; his ghost and its music are the same.
+- **Fix:** Plain swords and maces that Sorin borrows from Soma and Alucard have a clean steel blade or a plain iron one in his hand, not the chipped blade of his Threadbare Edge or the hook of his Kabutowari.
+- **Change:** The small picture of Sorin beside his HP bar, which his teammates see in a chapter, shows him upright from the waist up, like everybody else's. It used to be a crouch. On the party cards in the lobby he walks upright instead of running bent low. His moves in the stages are the same.
+- **Change:** Sorin has a new painted portrait in the outfit he wears in the game: on character select, on his status and gear pages, and as the small face beside your HP bar.
+- **Change:** Sorin's slide and dive kick are redrawn. He slides low and leaning back with a hand on his sheath, also down slopes, and dives in one straight line with his coat trailing behind him. Damage, reach and hit boxes are the same.
+- **Change:** Sorin has new hair in every move, in his taunt and on its ghost: rough layers in several shades, with strands over a smaller face. His poses, timing and hit boxes are the same.
+- **New:** Every one of Sorin's 30 swords has its own look now: its own icon in the menus and its own blade and guard in his hand. The +1 and +2 swords are richer versions of the sword they are made from.
+- **Change:** Fewer of Sorin's swords have 5 stars: only Valcrest Unbowed and Starless Meridian with their +1 and +2 keep them, 14 others have 4 now, and Murasame, Onimaru and the Ironbound Sheath have 3 instead of 4. Their stats and where they drop are the same. Rare drop protection only counts 5-star items, so it no longer covers those 14.
+- **New:** Sorin's Counter Draw has a stance of its own: he holds the sheathed sword upright in front of him for exactly as long as a hit sets off the counter, on the ground and in the air, and lowers it when the moment is over. That moment is longer now: 0.5 seconds instead of 0.3. Another skill in between ends it. Your friends see the stance too.
+- **Fix:** Sorin's draws in the air cut across and down now. Only the Rising Cut swings upwards. Damage and reach are the same.
+- **Fix:** The flame of Sorin's awakened form, his orbiting blades and his other effects stay on him when the camera moves, on your screen and on your friends'.
+
+Sync hash `65259820FF3A` · [Release page](https://github.com/JollyOscar/HoD/releases/tag/v3.3.3)
 
 ## v3.3.2 (2026-12-27)
 

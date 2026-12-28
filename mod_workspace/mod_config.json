@@ -2,6 +2,8 @@
   "mod_name": "Castlevania: Harmony of Despair - Custom Expansion Mod",
   "mod_version": "3.3.3",
   "changelog": [
+    "FIX (v3.3.4): The Sell Extras box no longer covers the players' cards on the Make preparations screens. In the co-op lobby it sits on the right page of the book under Shop, in Single Player at the bottom of the left page. On a small window it lists fewer items, with the total always shown. If you moved the box yourself (F6 > HUD > Unlock layout), it stays where you put it.",
+    "FIX (v3.3.4): Database: short tables no longer break across two pages, like the Strength table of Dracula's second form.",
     "NEW (v3.3.3): The game has its own database now, an open book in the game's own look: Database in the main menu, under the compendiums in the lobby's menu and at the grimoires, or F6 > Database. Look up every character, weapon, armor, skill, food, enemy and chapter: what it does, who can use it, hidden effects, and where it drops with the chance on every difficulty. With pictures of everything. Search for anything, or go from page to page. All numbers come from your own game files, so custom gear and Sorin are in it. What we could not confirm is marked.",
     "CHANGE (v3.3.3): Sorin's taunt is a facepalm now: his hand goes to his face, his shoulders rise and sink in a long sigh, and he stays like that until you let go of Up. The sigh makes no sound any more; his ghost and its music are the same.",
     "FIX (v3.3.3): Plain swords and maces that Sorin borrows from Soma and Alucard have a clean steel blade or a plain iron one in his hand, not the chipped blade of his Threadbare Edge or the hook of his Kabutowari.",
