@@ -132,9 +132,25 @@ static void Whip() {
     }
     Check(fired == 2 && Near(at, 596.0f, 0.6f), "one explosion a lash, at the far tip");
   }
+  for (const float speed : {1.0f, kTune.frost_speed}) {  // his real whip: pictures that stand still, the wind-up behind him first
+    for (const float fps : {30.0f, 60.0f, 144.0f}) {
+      Lash l;
+      float when = 0, at = 0;
+      int fired = 0;
+      for (int i = 0; i < static_cast<int>(1.2f * fps); ++i) {
+        const float t = static_cast<float>(i) / fps, u = t * speed;
+        const float tip = u < 0.20f ? -22.0f : u < 0.26f ? 30.0f : u < 0.315f ? 55.0f : 83.0f;
+        if (l.Step(u > 0.117f && u < 0.55f, tip, 0, std::fabs(tip), 1 / fps)) ++fired, at = l.x, when = u;
+      }
+      Check(fired == 1 && at == 83.0f && when > 0.315f && when < 0.45f, "his real lash: once, at the far tip, while it is out");
+    }
+  }
+  Lash broken;
+  broken.Step(true, -22, 0, 22, 0.1f);
+  Check(!broken.Step(false, 0, 0, 0, 0.02f), "hit while winding up: nothing explodes");
   Lash quick;
-  quick.Step(true, 10, 0, 10, 0.02f);
-  Check(quick.Step(false, 0, 0, 0, 0.02f) && quick.x == 10.0f && !quick.Step(false, 0, 0, 0, 0.02f), "a whip that is out for one step still counts, once");
+  quick.Step(true, 80, 0, 80, 0.02f);
+  Check(quick.Step(false, 0, 0, 0, 0.02f) && quick.x == 80.0f && !quick.Step(false, 0, 0, 0, 0.02f), "a whip that is out for one step still counts, once");
   const auto slam = SlamRects(100, 200, 40, 195);
   Check(slam[0].x0 == 40 && slam[0].x1 == 100 && slam[1].y0 < 200 - 60 && slam[1].x0 < 100 && slam[1].x1 > 100, "the stiff whip: in front (left too) and above");
 }
