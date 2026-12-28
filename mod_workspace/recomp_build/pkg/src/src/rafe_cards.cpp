@@ -138,8 +138,8 @@ uint32_t g_next_id = 0;
 std::atomic<bool> g_plays{false};
 thread_local std::array<uint32_t, 3> t_hidden{};  // his buttons, while the game reads the pad
 
-// Sorin's are 0x6000..0x6FFF.
-uint32_t NewAttackId() { return 0x7000u + (g_next_id++ & 0xFFFu); }
+// 0x7100..0x7FFF: Sorin's are 0x6000..0x6FFF, those of his dual crush 0x7000 and a few more (sorin_crush.cpp).
+uint32_t NewAttackId() { return 0x7100u + g_next_id++ % 0xF00u; }
 
 // ---- Shared with the drawing and network threads -----------------------------------
 
