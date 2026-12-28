@@ -40,6 +40,7 @@
 
 
 #include "controller_remap.h"
+#include "database.h"
 #include "crash_log.h"
 #include "dlc.h"
 #include "game_fixes.h"
@@ -121,6 +122,7 @@ class HarmonyrecompApp : public rex::ReXApp {
     harmony::ui_layout::Init(paths.user_data_root);
     harmony::level_up::Init(paths.user_data_root, paths.game_data_root);
     harmony::achievements::Init(paths.user_data_root, paths.game_data_root);
+    harmony::database::Init(paths.user_data_root, paths.game_data_root);
     harmony::card_sound::Init(paths.user_data_root, paths.game_data_root);
     harmony::weapon_sound::Init(paths.user_data_root, paths.game_data_root);
     harmony::sorin_moves::Init(paths.user_data_root, paths.game_data_root);
@@ -172,6 +174,7 @@ class HarmonyrecompApp : public rex::ReXApp {
       harmony::sorin_crush::InitUi(immediate_drawer(), gpu->presenter());
     }
     harmony::achievements::InitUi(immediate_drawer());
+    harmony::database::InitUi(immediate_drawer());
     harmony::InstallGameFixes(runtime());
     harmony::InstallControllerRemap(runtime());
     harmony::mod_tiers::LogStatus();
@@ -342,6 +345,7 @@ class HarmonyrecompApp : public rex::ReXApp {
     onscreen_keyboard_.reset();
     harmony::menu_pages::Shutdown();
     harmony::achievements::Shutdown();
+    harmony::database::Shutdown();
     harmony::sorin_crush::Shutdown();
     harmony::run_stats::Shutdown();
     harmony::level_up::Shutdown();

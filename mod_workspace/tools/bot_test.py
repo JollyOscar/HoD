@@ -54,7 +54,7 @@ Script steps (TOML [[step]] tables, `do = "<action>"`), see src/testbot.cpp:
   stick x y [ms]                               left stick, -1..1 (y up = +1)
   press_until button state [n every_ms timeout_ms]
   wait_for state [n timeout_ms required=true not=false]   not=true waits until the state is false
-     states: main_menu menu_row (n = chapter under the hand on chapter select, 31 Boss Rush, 32 Endless)
+     states: main_menu database_row (the hand is on it, menu with the compendiums) menu_row (n = chapter under the hand on chapter select, 31 Boss Rush, 32 Endless)
              lobby host_lobby guest_lobby solo_prep in_stage results online hosting
              peers (n = reachable peers) chapter (n = chapter) player (local player position known)
              book (a grimoire's first page) mod_page (one of the mod's own pages)
@@ -85,7 +85,8 @@ Script steps (TOML [[step]] tables, `do = "<action>"`), see src/testbot.cpp:
                                                bot has and what is counted for it
   blue_cards n [show]                          card rewards as if n blue cards were owned (-1 = the real number); show = the
                                                message for that step
-  menu_page [tab] [close] [label]              the mod's pages over the main menu: tab 0 Auras, 1 Color Palettes; logs open or closed
+  menu_page [tab] [close] [database] [label]   the mod's pages over the main menu: tab 0 Auras, 1 Color Palettes; logs open or closed;
+                                               database = a page of the database book to open ("item:3:6", "char:1", "enemy:x1dr00")
   aura [id] [colour] [rainbow] [show_team] [label]  wear a card aura (id 0 = none) as if every card were owned; logs what is drawn
   teammates [label]                            log the teammate locator view (pos, dist, down, arrow)
   jukebox [op arg label]                       jukebox/mini player: op play N|play_pause|next|prev|seek S|
@@ -3847,6 +3848,41 @@ def achievements_check(logs: dict[str, str], args: argparse.Namespace) -> list[t
         out.append((have.get("start", ([], "0"))[1] == "1", f"{name}: old progress counted, has {have.get('start')}"))
         new = set(have.get("popup", ([], ""))[0]) - set(have.get("start", ([], ""))[0])
         out.append((HANDED_OUT in new, f"{name}: new with the pop-up: {sorted(new)}; want {HANDED_OUT}"))
+    return out
+
+
+def database_menu_steps(i: int, role: str, args: argparse.Namespace) -> list[dict]:
+    """The Database row of the main menu, then the one under the compendiums on the preparation screen: from both sides, past it and back.
+    Stops at each menu and in each book for a screenshot."""
+    def book(label: str) -> list[dict]:
+        return [{"do": "press", "button": "A", "gap_ms": 1500}, {"do": "menu_page", "label": label}, {"do": "wait", "ms": 6000},
+                {"do": "menu_page", "close": True, "label": f"{label}_closed"}, {"do": "wait", "ms": 1500}]
+
+    def move(button: str, on: bool) -> list[dict]:
+        return [{"do": "press", "button": button, "gap_ms": 700}, {"do": "wait_for", "state": "database_row", "not": not on, "timeout_ms": 5000}]
+    return BOOT + [{"do": "wait", "ms": 4000}, {"do": "press", "button": "Down", "count": 7, "gap_ms": 600}, {"do": "wait", "ms": 5000},
+                   *book("main"), {"do": "press", "button": "Up", "count": 7, "gap_ms": 600}, {"do": "press", "button": "A", "gap_ms": 3500},
+                   {"do": "wait_for", "state": "solo_prep", "timeout_ms": 20000}, {"do": "wait", "ms": 2500},
+                   {"do": "press", "button": "Down", "count": 2, "gap_ms": 500}, {"do": "press", "button": "A", "gap_ms": 3000},
+                   # Upwards: the way down passes over Martial Arts or not, by what the character wears
+                   {"do": "press", "button": "Up", "count": 5, "gap_ms": 700}, *move("Up", True), {"do": "wait", "ms": 5000}, *book("lobby"),
+                   *move("Down", False), *move("Up", True), *move("Up", False), {"do": "wait", "ms": 4000}, *move("Down", True),
+                   {"do": "press", "button": "B", "gap_ms": 3000}, {"do": "wait_for", "state": "solo_prep", "timeout_ms": 10000},
+                   {"do": "press", "button": "A", "gap_ms": 3000}, {"do": "wait_for", "state": "database_row", "not": True, "timeout_ms": 5000},
+                   # Opened another way than the row (as from F6), it closes too when a stage starts
+                   {"do": "press", "button": "B", "gap_ms": 3000}, {"do": "wait_for", "state": "solo_prep", "timeout_ms": 10000},
+                   {"do": "menu_page", "database": "section:1", "label": "f6"}, {"do": "launch", "chapter": 1, "hard": False},
+                   {"do": "wait_for", "state": "in_stage", "timeout_ms": 120000}, {"do": "menu_page", "label": "stage"}]
+
+
+def database_menu_check(logs: dict[str, str], args: argparse.Namespace) -> list[tuple[bool, str]]:
+    out = []
+    for name, text in logs.items():
+        seen = dict(MENU_PAGE.findall(text))
+        out.append((seen == {"main": "open", "main_closed": "closed", "lobby": "open", "lobby_closed": "closed", "f6": "open", "stage": "closed"}, f"{name}: books {seen}"))
+        opened = re.findall(r"\[mod\] page opened: (\w+)", text)
+        out.append((opened == ["Database"] * 3, f"{name}: opened {opened}"))
+        out.append(("no Database row" not in text, f"{name}: the row is in the menu with the compendiums"))
     return out
 
 
@@ -8255,6 +8291,10 @@ SCENARIOS = {
         "achievements", "Main menu, 1 bot: the names of the game's 12 achievements, the Achievements and Customization pages, a pop-up "
         "(stops at each for a screenshot)",
         1, achievements_steps, achievements_check, prepare=achievements_prepare, mod_settings={"god_mode": False}),
+    "database_menu": Scenario(
+        "database_menu", "Main menu and the menu with the compendiums, 1 bot: their Database rows open the book, the menus work on after it, and a stage that starts closes it "
+        "(stops at each for a screenshot)",
+        1, database_menu_steps, database_menu_check),
     "achievements_coop": Scenario(
         "achievements_coop", "Ch1 on Hard, 2 bots, the guest a skeleton when Gergoth dies: Boned for the host only, Tough Blood, no Storm the "
         "Castle after a warp; the aura of Half a Deck shows with 46 cards and not with 45",

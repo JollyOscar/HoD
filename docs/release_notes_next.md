@@ -2,7 +2,7 @@
 
 **This is a draft, not a release.** Everything below has its line in the `changelog` of `mod_config.json` (the in-game F9 notes).
 `PATCH_NOTES.md` is written from published releases by `tools/gen_patch_notes.py`.
-v3.3.2 is the live release; this lists what comes on top of it: #206, #208, #209, #211, #212, #214 and #215 are in `main`; the database (#205) and Sorin's new menu portrait (#213) still have to be merged and added here.
+v3.3.2 is the live release; this lists what comes on top of it: #205, #206, #208, #209 and #211 to #215, all in `main`.
 
 ## New
 
@@ -14,6 +14,7 @@ v3.3.2 is the live release; this lists what comes on top of it: #206, #208, #209
 
 - Sorin has new hair in every move, in his taunt and on its ghost.
 - Sorin stands upright in the small picture beside his HP bar on a teammate's screen, and walks upright on the party cards in the lobby.
+- Sorin has a new painted portrait in the outfit he wears in the game: on character select, on his status and gear pages, and as the small face beside your HP bar.
 - Sorin's slide and dive kick are redrawn. Damage, reach and hit boxes are the same.
 - Sorin's taunt is a facepalm with a long, silent sigh. His ghost and its music are the same.
 - Fewer of Sorin's swords have 5 stars: six keep them, 14 have 4 now, three have 3 instead of 4. Stats and drop places are the same. Rare drop protection only counts 5-star items, so it no longer covers those 14.
@@ -27,6 +28,7 @@ v3.3.2 is the live release; this lists what comes on top of it: #206, #208, #209
 ## Known issues
 
 - None of this has been played over real internet.
+- Database: on the page of Dracula's second form the Strength table breaks across the two pages.
 
 ## At the release
 
@@ -42,3 +44,5 @@ Check on the release build before publishing:
 - Sorin's new slide and dive kick: the slide down a slope, another outfit, the awakened colours, and what a teammate sees.
 - Sorin's taunt: get hit in the middle of it, once with the hand going up and once while he stays slumped.
 - Sorin's figure in Color Palettes and in the database.
+- Sorin's new portrait: character select, and the small face in a chapter.
+- The database opens and searches on this build. Its PC check ran without #213 and #215.
