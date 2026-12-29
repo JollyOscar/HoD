@@ -170,7 +170,8 @@ inline Font ReadFont(const Bytes& kbf, const Bytes& dds) {
     const uint32_t code = Be32(kbf, 32 + 16 * static_cast<size_t>(i));
     if (code >= f.letters.size()) continue;
     const int column = static_cast<int>(i) % columns, down = static_cast<int>(i) / columns;
-    f.letters[code] = {e[6], e[7], static_cast<int8_t>(e[8]), static_cast<int8_t>(e[9]), e[10], column * cell, down * row, true};
+    // each cell starts with an empty row and column
+    f.letters[code] = {e[6], e[7], static_cast<int8_t>(e[8]), static_cast<int8_t>(e[9]), e[10], column * cell + 1, down * row + 1, true};
   }
   f.line = kbf[12];
   f.picture = std::move(p);

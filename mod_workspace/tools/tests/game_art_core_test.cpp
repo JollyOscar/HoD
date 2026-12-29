@@ -127,7 +127,7 @@ static void TestFont() {
   CHECK(f.letters['A'].known && f.letters['g'].known && !f.letters['b'].known);
   const Letter& l = f.letters['g'];
   CHECK(l.w == 2 && l.h == 1 && l.x == -1 && l.y == 3 && l.step == 5);
-  CHECK(l.u == 0 && l.v == 1);  // one cell per row, so the second letter is below the first
+  CHECK(l.u == 1 && l.v == 2);  // one cell per row, so the second letter is below the first; a cell starts with an empty row and column
   CHECK(Is(f.picture, 1, 1, {255, 255, 255, 40}));
   kbf[13] = 3;  // a cell wider than the picture
   CHECK(ReadFont(kbf, dds).picture.w == 0);

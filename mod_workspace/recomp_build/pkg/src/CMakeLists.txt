@@ -27,6 +27,7 @@ set(HARMONYRECOMP_SOURCES
     src/fps_probe.cpp
     src/game_fixes.cpp
     src/jukebox.cpp
+    src/jukebox_view.cpp
     src/mod_tiers.cpp
     src/stage_flow.cpp
     src/menu_tiers.cpp
