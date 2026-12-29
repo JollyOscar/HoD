@@ -232,8 +232,7 @@ int main(int argc, char** argv) {
       {jv::Do::kGameMusic, "game music"}, {jv::Do::kSource, "source"}, {jv::Do::kSaveSong, "save song"}, {jv::Do::kCancelSave, "cancel"}, {jv::Do::kLobbySync, "sync"},
       {jv::Do::kLobbyShare, "share"}, {jv::Do::kClearCache, "clear cache"}, {jv::Do::kPlayMode, "playback mode"}, {jv::Do::kOpenFolder, "open folder"}, {jv::Do::kRescan, "rescan"},
       {jv::Do::kAllOn, "all on"}, {jv::Do::kAllOff, "all off"}, {jv::Do::kTick, "shuffle tick"}, {jv::Do::kPlaySong, "play a song"}, {jv::Do::kOverride, "stage song"},
-      {jv::Do::kClearOverrides, "clear all"}, {jv::Do::kRefreshLobby, "refresh"}, {jv::Do::kFetchAll, "download all"}, {jv::Do::kFetchLobby, "download one"}, {jv::Do::kLook, "look"},
-      {jv::Do::kMiniMode, "small player mode"}};
+      {jv::Do::kClearOverrides, "clear all"}, {jv::Do::kRefreshLobby, "refresh"}, {jv::Do::kFetchAll, "download all"}, {jv::Do::kFetchLobby, "download one"}, {jv::Do::kLook, "look"}};
   for (const auto& [what, name] : kAll) Check(done.contains(what), std::string("controller: ") + name);
   std::printf("%s\n", g_failed == 0 ? "PASS" : "FAILED");
   ImGui::DestroyContext();

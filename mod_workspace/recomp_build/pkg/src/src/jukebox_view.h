@@ -23,7 +23,7 @@ enum class Do {
   kSaveSong, kFetchSong, kCancelSave, kLobbySync, kLobbyShare, kClearCache, kPlayMode, kOpenFolder, kRescan,
   kAllOn, kAllOff, kTick, kPlaySong,  // list
   kOverride, kClearOverrides,         // slot, list, index (-1: the game's own)
-  kRefreshLobby, kFetchAll, kFetchLobby, kLook, kMiniMode, kHodSeconds,
+  kRefreshLobby, kFetchAll, kFetchLobby, kLook, kHodSeconds,
 };
 enum List { kMine = 0, kHod = 1 };
 struct Press {
@@ -79,7 +79,7 @@ struct Tab {
   std::vector<Slot> slots;
   std::vector<LobbySong> lobby;
   Look look = Look::kBrass;
-  int mini_mode = 2, hod_seconds = 180;
+  int hod_seconds = 180;
 };
 // What stays from frame to frame.
 enum class Page { kMine, kHod, kOverrides, kLobby, kPlayer };

@@ -954,20 +954,10 @@ void Lobby(Kit& k, const Tab& t, TabState& state, Press& out) {
 }
 
 void PlayerPage(Kit& k, const Tab& t, Press& out) {
-  constexpr const char* kModes[] = {"Off", "Always", "While a jukebox song plays", "Pop up on song change"};
   k.BeginList("##player");
   k.Row();
   k.Label("Look", false);
   if (const int look = k.ChoiceRow("##look", kLookNames, nullptr, static_cast<int>(Look::kCount), static_cast<int>(t.look)); look >= 0) out = {Do::kLook, static_cast<float>(look)};
-  ImGui::Dummy({1.0f, k.Px(8.0f)});
-  k.Row();
-  k.Label("Show the small player", false);
-  if (k.BeginPick("##mode", kModes[std::clamp(t.mini_mode, 0, 3)], k.Px(220.0f))) {
-    for (int i = 0; i < 4; ++i) {
-      if (k.Option(i, kModes[i], i == t.mini_mode)) out = {Do::kMiniMode, static_cast<float>(i)};
-    }
-    k.EndPick();
-  }
   ImGui::Dummy({1.0f, k.Px(8.0f)});
   k.Row();
   k.Label("HoD songs: next song after", false);
@@ -987,7 +977,7 @@ void PlayerPage(Kit& k, const Tab& t, Press& out) {
   ImGui::Dummy({1.0f, k.Px(8.0f)});
   k.Paragraph("The small player shows the song and its time. It opens to all its buttons with the mouse on it, after one of its keys, and while F6 is open.");
   k.Paragraph("Numpad 5 play or pause, 4 and 6 previous and next (F10 too), 8 and 2 volume, 7 shuffle, 9 repeat, 0 show or hide it, + gives it the mouse and back.");
-  k.Paragraph("Move or resize it with F6 > HUD > Unlock layout. Keys: bind_music_* in harmonyrecomp.toml. All of this is only on your screen.");
+  k.Paragraph("F6 > HUD: when it shows, and Unlock layout to move or resize it. Keys: bind_music_* in harmonyrecomp.toml. All of this is only on your screen.");
   k.EndList();
 }
 

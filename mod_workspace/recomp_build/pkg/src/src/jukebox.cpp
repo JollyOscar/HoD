@@ -4123,7 +4123,7 @@ void SetVolumeLocked(State& s, int pct) {
   SaveConfigLocked(s);
 }
 
-// F6 > HUD: the small player's own settings (F6 > Jukebox > Player has the same ones).
+// F6 > HUD: when the small player shows (its look is in F6 > Jukebox > Player).
 bool DrawMiniPlayerSettingsLocked(State& s) {
   bool changed = false;
   int mode = std::clamp(s.mini_player_mode, 0, 3);
@@ -4142,13 +4142,7 @@ bool DrawMiniPlayerSettingsLocked(State& s) {
         "  Numpad 8 / 2 volume up / down, Numpad 7 shuffle, Numpad 9 repeat song,\n"
         "  Numpad 0 show / hide this box, Numpad + mouse to the player.\n"
         "Keys can be changed in harmonyrecomp.toml (bind_music_*). Move or resize it with\n"
-        "F6 > HUD > Unlock layout. Only on your screen.");
-  }
-  int look = static_cast<int>(s.look);
-  ImGui::SetNextItemWidth(220.0f);
-  if (ImGui::Combo("Music player look##player_look", &look, jukebox_view::kLookNames, static_cast<int>(jukebox_view::Look::kCount))) {
-    s.look = jukebox_view::LookFrom(look);
-    changed = true;
+        "F6 > HUD > Unlock layout. Its look: F6 > Jukebox > Player. Only on your screen.");
   }
   if (changed) SaveConfigLocked(s);
   return changed;
@@ -4605,7 +4599,6 @@ jukebox_view::Tab DescribeTabLocked(State& s, bool online, const std::string& ro
   t.look = s.look;
   t.where = s.current_ctx.in_stage ? "Chapter " + std::to_string(s.current_ctx.chapter) + (s.current_ctx.is_boss ? ", boss fight" : ", stage") : "Menus and lobby";
   t.where += s.want_mute_music.load(std::memory_order_relaxed) ? ". The game's own music is muted, sounds and voices stay on." : ". Sounds and voices always stay on.";
-  t.mini_mode = s.mini_player_mode;
   t.hod_seconds = s.builtin_song_sec;
   t.lobby_sync = s.lobby_sync;
   t.lobby_share = s.lobby_share_custom;
@@ -4857,11 +4850,6 @@ bool DoTabPressLocked(State& s, const Press& press, bool online, bool hod_page) 
     }
     case Do::kLook:
       s.look = jukebox_view::LookFrom(static_cast<int>(press.value));
-      SaveConfigLocked(s);
-      break;
-    case Do::kMiniMode:
-      s.mini_player_mode = std::clamp(static_cast<int>(press.value), 0, 3);
-      s.poked_at = SteadyClock::now();
       SaveConfigLocked(s);
       break;
     case Do::kHodSeconds:
