@@ -440,10 +440,14 @@ void GraphicsMenuDialog::OnDraw(ImGuiIO& io) {
 void GraphicsMenuDialog::DrawHud() {
   ImGui::TextDisabled("On-screen displays. Only your screen; saved between sessions.");
   ImGui::Spacing();
-  DrawHudGeneral();
-  extras::DrawHudToggles();
-  ImGui::Spacing();
-  ui_layout::DrawHudSection();
+  // Its own scroll area, so the tab row stays in view.
+  if (ImGui::BeginChild("##hud_sections", ImVec2(0.0f, 0.0f), ImGuiChildFlags_NavFlattened)) {
+    DrawHudGeneral();
+    extras::DrawHudToggles();
+    ImGui::Spacing();
+    ui_layout::DrawHudSection();
+  }
+  ImGui::EndChild();
 }
 
 void GraphicsMenuDialog::DrawHudGeneral() {

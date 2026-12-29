@@ -24,8 +24,8 @@ void LogStatus();
 // randomizer is off or the item is not shuffled. `source` is only for the log line.
 uint32_t RemapGid(uint32_t gid, const char* source);
 
-// F6 > Gameplay section (mode, seed, map code). Drawn inside the host-only block.
-void DrawMenuSection();
+// F6 > Gameplay section (mode, seed, map code). A guest sees the host's, greyed out.
+void DrawMenuSection(bool is_guest);
 
 // Map code of the effective mode / seed (first 8 hex digits of the fingerprint), "" when off.
 std::string EffectiveMapCode();

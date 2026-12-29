@@ -4871,9 +4871,11 @@ void DrawBossRushLootLocked() {
       ImGui::Text("%.2f%%", x.per_10000 / 100.0f);
       ImGui::TableNextColumn();
       if (harmony::rush_loot::CanUse(x, char_id)) {
-        ImGui::TextUnformatted(who.c_str());
+        ImGui::TextWrapped("%s", who.c_str());
       } else {
+        ImGui::PushTextWrapPos(0.0f);
         ImGui::TextColored(ImVec4(1.0f, 0.55f, 0.35f, 1.0f), "%s", who.c_str());
+        ImGui::PopTextWrapPos();
         if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s can't get this item.", kCharNames[char_id]);
       }
       ImGui::TableNextColumn();
@@ -5029,6 +5031,7 @@ void DrawDropTablesLocked() {
   }
   ImGui::SameLine();
   ImGui::Checkbox("Missing (not full)", &E().loot_viewer_missing_only);
+  ImGui::PushTextWrapPos(0.0f);
   if (E().loot_viewer_class_filter < 0 || E().loot_viewer_class_filter == 3) {
     ImGui::TextDisabled(
         "Online co-op: every blue chest gives Water of Life (base game rule). The blue tables here "
@@ -5040,6 +5043,7 @@ void DrawDropTablesLocked() {
         "Chance per chest, solo, base luck. Each chest rolls once: its own list, then an even pick "
         "from the random gear this character can use (marked random).");
   }
+  ImGui::PopTextWrapPos();
 
   ImGui::SetNextItemWidth(240.0f);
   ImGui::InputTextWithHint("##lt_search", "Search item name...", E().loot_viewer_search,
@@ -6223,9 +6227,11 @@ void DrawHudToggles() {
       harmony::map_ping::SetPadCombo(pad);
       dirty = true;
     }
+    ImGui::PushTextWrapPos(0.0f);
     ImGui::TextDisabled("Press G (rebind in harmonyrecomp.toml, bind_map_ping) to mark where you stand. Teammates in "
                         "the same chapter see an arrow to it with your name and distance for 8 s; "
                         "as a skeleton it says HELP.");
+    ImGui::PopTextWrapPos();
   }
   if (ImGui::CollapsingHeader("Sounds & Voices##hud")) {
     int voice = static_cast<int>(harmony::voice_language::Choice()) + 1;

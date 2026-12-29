@@ -181,7 +181,7 @@ std::string EffectiveMapCode() {
   return S().map_fp.size() >= 8 ? S().map_fp.substr(0, 8) : std::string{};
 }
 
-void DrawMenuSection() {
+void DrawMenuSection(bool is_guest) {
   if (!ImGui::CollapsingHeader("Loot Randomizer")) return;
   ImGui::Indent(6.0f);
   ImGui::PushTextWrapPos(ImGui::GetFontSize() * 34.0f);
@@ -208,12 +208,14 @@ void DrawMenuSection() {
       "Same seed = same game: co-op guests use yours, racers type the same seed.");
   int mode = harmony::mod_tiers::RandoMode();
   uint32_t seed = harmony::mod_tiers::RandoSeed();
+  if (is_guest) harmony::mod_tiers::EffectiveRando(&mode, &seed);
   static const char* kModes[] = {"Off (Vanilla loot)", "Balanced (same rarity)",
                                  "Chaos (any rarity)"};
   auto new_seed = [] {
     std::mt19937 rng{std::random_device{}()};
     return std::uniform_int_distribution<uint32_t>(1u, 999999u)(rng);
   };
+  ImGui::BeginDisabled(is_guest);
   if (ImGui::Combo("Randomizer", &mode, kModes, IM_ARRAYSIZE(kModes))) {
     if (mode != 0 && seed == 0u) seed = new_seed();
     harmony::mod_tiers::SetRando(mode, seed);
@@ -232,6 +234,7 @@ void DrawMenuSection() {
         "Same map code on two PCs = the same shuffle. The Loot viewer still lists the "
         "unshuffled tables.");
   }
+  ImGui::EndDisabled();
   ImGui::PopTextWrapPos();
   ImGui::Unindent(6.0f);
   ImGui::Spacing();

@@ -2599,6 +2599,7 @@ void ModTierTab::Draw() {
       }
 
       int pity_mode = PityMode();
+      ImGui::SetNextItemWidth(290.0f);  // its longest choice
       if (PickMode("Rare Drop Pity Protection", &pity_mode, harmony::pity::kModeCount,
                    harmony::pity::ModeLabel)) {
         SetPityMode(pity_mode);
@@ -2628,11 +2629,9 @@ void ModTierTab::Draw() {
         }
       }
     });
-    ImGui::BeginDisabled(is_guest);
     ImGui::PushItemWidth(195.0f);
-    harmony::rando::DrawMenuSection();
+    harmony::rando::DrawMenuSection(is_guest);
     ImGui::PopItemWidth();
-    ImGui::EndDisabled();
     HostSection("Spells, Glyphs & Souls", is_guest, [] {
       bool cha_guaranteed = CharlotteAbsorbGuaranteed();
       int cha_mult = CharlotteAbsorbMultiplier();
