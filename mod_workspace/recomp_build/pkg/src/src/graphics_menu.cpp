@@ -229,14 +229,13 @@ GraphicsMenuDialog::GraphicsMenuDialog(rex::ui::ImGuiDrawer* drawer,
     : ImGuiDialog(drawer),
       config_path_(std::move(config_path)),
       toggle_fps_(std::move(toggle_fps)),
-      toggle_tier_hud_(toggle_tier_hud),
+      toggle_tier_hud_(std::move(toggle_tier_hud)),
       request_close_(std::move(request_close)),
       start_scale_(Get("resolution_scale")),
       start_aa_(Get("swap_post_effect")),
       start_fullscreen_(Get("fullscreen")),
       start_language_(Get("user_language")),
-      start_aspect_(Get("aspect_ratio")),
-      expansion_(std::move(toggle_tier_hud)) {
+      start_aspect_(Get("aspect_ratio")) {
   teammates::SetMenuOpen(true);
   jukebox::SetMenuOpen(true);
 }
@@ -526,10 +525,6 @@ void GraphicsMenuDialog::DrawGraphics() {
                         "faster above 60. 30 FPS (F7 switches 30/60): for speedruns, glitches\n"
                         "that need a lower frame rate. Unlocked: as fast as possible.");
     }
-  }
-  bool fps = ShowFps();
-  if (ImGui::Checkbox("FPS counter (F2)", &fps) && toggle_fps_) {
-    toggle_fps_(fps);
   }
   ComboSetting("Anisotropic filtering", "anisotropic_override", kAniso);
   ImGui::TextDisabled("  applies to newly loaded textures");

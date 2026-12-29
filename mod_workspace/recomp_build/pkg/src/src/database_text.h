@@ -166,7 +166,7 @@ inline constexpr Topic kTopics[] = {
      "- The mod adds levels 10 to 12 once you have unlocked Hard+, and 13 to 15 with Legend. They go on at the same pace.\n"
      "- Skills that don't attack stay at 9 or fewer. Their page says how many copies help.\n"
      "# Faster\n"
-     "- The host's Mastery XP option multiplies experience. The mod's standard is 5x.\n"
+     "- With the mod every hit gives 10x the original game's experience.\n"
      "- A Master Ring adds the normal amount once more. Two of them: three times.\n"
      "- 20 blue enemy cards: +25%.\n"
      "> topic:growth\n> topic:options"},
@@ -348,9 +348,9 @@ inline constexpr Topic kTopics[] = {
      "The original game's fight of players against each other: the last one standing wins. A match lasts 3 minutes. The mod's difficulties don't "
      "apply here.\n"
      "> topic:coop"},
-    {"options", "item:4:129", Section::kModes, "Options that change the numbers", "f6 host settings mastery xp gold luck infinite mana god mode slider",
+    {"options", "item:4:129", Section::kModes, "Options that change the numbers", "f6 host settings gold luck infinite mana god mode slider",
      "These are in F6 > Expansion. In a room the host's choice counts for everybody. What is set right now is listed at the end of this page.\n"
-     "- Mastery XP: how fast skills that level by use grow. Gold: how much you find.\n"
+     "- Gold: how much you find.\n"
      "- Bonus Luck: extra LCK for everybody, for enemies and chests.\n"
      "- Charlotte's and Shanoa's absorbing: how easily they learn from enemies' magic, and how many copies at once.\n"
      "- Soma's soul bonus: works like more Soul Eaters.\n"

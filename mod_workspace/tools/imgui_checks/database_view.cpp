@@ -339,7 +339,7 @@ int main(int argc, char** argv) {
   live.owned = [](uint32_t gid) { return static_cast<int>(gid % 3u); };
   live.wished = [](int, int id) { return id % 2 == 0; };
   live.set_wished = [](int, int, bool) {};
-  live.options = {{"Mastery XP", "5x"}, {"Gold", "2x"}};
+  live.options = {{"Mastery XP", "10x"}, {"Gold", "2x"}};
   const auto frame = [&](Picture* into) {
     io.DeltaTime = 1.0f / 60.0f;
     ImGui::NewFrame();

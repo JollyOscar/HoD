@@ -4907,20 +4907,13 @@ void DrawDropTablesLocked() {
   // ---- Top Bar: Live Co-op Loot Feed Controls ----
   if (ImGui::CollapsingHeader("Live Co-op Loot Feed (HUD & P2P)", ImGuiTreeNodeFlags_DefaultOpen)) {
     bool dirty = false;
-    if (ImGui::Checkbox("Show Loot Feed HUD", &E().loot_feed_enabled)) dirty = true;
-    ImGui::SameLine();
     if (ImGui::Checkbox("Share My Pulls with Party", &E().loot_feed_broadcast)) dirty = true;
     if (ImGui::IsItemHovered()) {
       ImGui::SetTooltip("Sends every item you pick up (not gold) to your teammates.\n"
                         "Each player's own Feed Min Rarity decides what pops up on their HUD;\n"
                         "Loot History always lists everything.");
     }
-    ImGui::SameLine();
-    if (ImGui::Checkbox("Party Loot in Lobby", &E().loot_lobby_panel)) dirty = true;
-    if (ImGui::IsItemHovered()) {
-      ImGui::SetTooltip("Shows everyone's pulls from this session in the lobby (top right).\n"
-                        "Uses the Feed Min Rarity and the feed's player (F1 switches).");
-    }
+    ImGui::TextDisabled("Turn the feed and the lobby's Party Loot panel on or off in the HUD tab.");
     {
       std::vector<std::string> players;
       for (const auto& e : E().loot_history) AddPlayerOnce(players, e.player);
@@ -6162,12 +6155,20 @@ void DrawHudToggles() {
   }
   ImGui::EndDisabled();
   bool card = harmony::damage_meter::CardEnabled();
-  if (ImGui::Checkbox("MVP card when the boss goes down##hud", &card)) {
+  if (ImGui::Checkbox("MVP / results card when a stage ends##hud", &card)) {
     harmony::damage_meter::SetCardEnabled(card);
     dirty = true;
   }
-  tip("Party damage card after a boss kill. Sharing your damage with the party is a\n"
-      "separate option (Boss Rush tab) and stays on even when the card is hidden.");
+  tip("Boss down: the MVP card (damage dealt, kills, deaths, damage taken, heals).\n"
+      "Failed stage (wipe or time-out): a results card with the same numbers.\n"
+      "Every stage is logged to hrmod/run_stats.tsv either way.");
+  ImGui::SameLine();
+  bool share = harmony::damage_meter::ShareEnabled();
+  if (ImGui::Checkbox("Share my damage with the party##hud", &share)) {
+    harmony::damage_meter::SetShareEnabled(share);
+    dirty = true;
+  }
+  tip("Your damage on your teammates' cards. Works even when your own card is hidden.");
   if (ImGui::Checkbox("Boss Rush timer##hud", &E().rush_timer_hud)) dirty = true;
   tip("Top left during a Boss Rush. The run is still timed and personal bests still save.");
   bool endless_card = harmony::endless::CardEnabled();
@@ -6184,6 +6185,8 @@ void DrawHudToggles() {
   tip("Top right, when you or a teammate picks something up.\n"
       "Minimum rarity and the feed's player are in the Loot tab.");
   if (ImGui::Checkbox("Party Loot panel in the lobby##hud", &E().loot_lobby_panel)) dirty = true;
+  tip("Everyone's pulls from this session, top right in the lobby.\n"
+      "Uses the feed's minimum rarity and player (F1 switches).");
 
   ImGui::Spacing();
   ImGui::TextDisabled("Sell Extras");
@@ -6285,39 +6288,6 @@ void BossRushTab::Draw() {
   const bool hosting = harmony::netplay::sessions::IsHosting();
   const bool is_guest = !solo && !hosting && harmony::netplay::online::Connected();
   const int active_ch = harmony::stage_flow::CurrentStageChapter();
-
-  // ---- Section 0: Boss HP Bar (local only) ----
-  if (ImGui::CollapsingHeader("Boss HP Bar", ImGuiTreeNodeFlags_DefaultOpen)) {
-    std::lock_guard lock(E().mutex);
-    bool bar = harmony::boss_hud::Enabled(), numbers = harmony::boss_hud::ShowNumbers();
-    bool dirty = false;
-    if (ImGui::Checkbox("Show boss HP bar", &bar)) {
-      harmony::boss_hud::SetEnabled(bar);
-      dirty = true;
-    }
-    ImGui::SameLine();
-    if (ImGui::Checkbox("Show HP numbers", &numbers)) {
-      harmony::boss_hud::SetShowNumbers(numbers);
-      dirty = true;
-    }
-    ImGui::TextDisabled("Appears near the boss or once it is hit. Only on your screen; nothing is sent to the party.");
-    bool card = harmony::damage_meter::CardEnabled(), share = harmony::damage_meter::ShareEnabled();
-    if (ImGui::Checkbox("MVP / results card when a stage ends", &card)) {
-      harmony::damage_meter::SetCardEnabled(card);
-      dirty = true;
-    }
-    if (ImGui::IsItemHovered()) {
-      ImGui::SetTooltip("Boss down: the MVP card (damage dealt, kills, deaths, damage taken, heals).\n"
-                        "Failed stage (wipe or time-out): a results card with the same numbers.\n"
-                        "Every stage is logged to hrmod/run_stats.tsv either way.");
-    }
-    ImGui::SameLine();
-    if (ImGui::Checkbox("Share my damage with the party", &share)) {
-      harmony::damage_meter::SetShareEnabled(share);
-      dirty = true;
-    }
-    if (dirty) SaveExtrasConfigLocked(E());
-  }
 
   // ---- Co-op Map Pings (local display; the ping itself goes to the party) ----
   if (ImGui::CollapsingHeader("Co-op Map Pings", ImGuiTreeNodeFlags_DefaultOpen)) {

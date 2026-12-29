@@ -35,11 +35,13 @@ enum class HardTier : uint8_t {
 
 constexpr uint32_t kPropertyModTier = 0x54494552u;  // 'TIER' (stripped before guest sees properties)
 
+// Experience of skills that level by use, times the original game's. Fixed, the same for everybody.
+constexpr int kMasteryExpMult = 10;
+
 struct ModSettings {
   HardTier tier = HardTier::kHard;
 
   // Progression & Economy (Host-synced)
-  int mastery_exp_mult = 5;              // 1..10x (default 5x)
   int gold_mult = 2;                     // 1..10x in-stage gold drops (default 2x)
   int bonus_luck = 0;                    // 0..50 global LCK bonus (default +0)
 
@@ -124,8 +126,6 @@ void SetFreePlayUnlockAll(bool enabled);
 void SetSelectedTier(HardTier tier);
 
 // Local QoL slider controls (broadcast to guests when hosting; persisted in mod_progress.toml).
-int MasteryExpMultiplier();
-void SetMasteryExpMultiplier(int mult);
 int GoldMultiplier();
 void SetGoldMultiplier(int mult);
 int BonusLuck();
@@ -179,7 +179,6 @@ void SetPartyBossScaling(int mode);
 void ResetQolDefaults();
 
 // Effective runtime QoL values (use host settings when guest in co-op).
-int EffectiveMasteryExpMultiplier();
 int EffectiveGoldMultiplier();
 int EffectiveBonusLuck();
 // 0 outside a Hard+/Legend stage, 1 in Hard+, 2 in Legend (the tier the current stage loaded).
@@ -287,12 +286,7 @@ class TierHudDialog final : public rex::ui::ImGuiDialog {
 // "Expansion" tab inside the F6 Settings menu.
 class ModTierTab {
  public:
-  using ToggleHud = std::function<void(bool)>;
-  explicit ModTierTab(ToggleHud toggle_hud = {});
   void Draw();
-
- private:
-  ToggleHud toggle_hud_;
 };
 
 }  // namespace harmony::mod_tiers

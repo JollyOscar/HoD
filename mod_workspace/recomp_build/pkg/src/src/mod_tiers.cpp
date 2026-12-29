@@ -179,7 +179,6 @@ struct State {
   bool auto_patch_notes = true;  // show the patch notes card once after an update
 
   // Progression & Economy (Host-synced)
-  int mastery_exp_mult = 5;              // 1..10x subweapon / hunter skill / spell mastery XP
   int gold_mult = 2;                     // 1..10x in-stage gold drops & chest gold
   int bonus_luck = 0;                    // 0..50 global LCK bonus (drops, souls, crits)
 
@@ -285,7 +284,6 @@ void SaveProgressLocked(const State& s) {
   out << "show_tier_hud = " << (s.show_tier_hud ? "true" : "false") << "\n";
   out << "auto_patch_notes = " << (s.auto_patch_notes ? "true" : "false") << "\n";
   out << "stat_defaults_rev = " << kStatDefaultsRev << "\n";
-  out << "mastery_exp_mult = " << s.mastery_exp_mult << "\n";
   out << "gold_mult = " << s.gold_mult << "\n";
   out << "bonus_luck = " << s.bonus_luck << "\n";
   out << "charlotte_absorb_mult = " << s.charlotte_absorb_mult << "\n";
@@ -340,9 +338,6 @@ void LoadProgressLocked(State& s) {
     if (auto v = tbl["free_play_unlock_all"].value<bool>()) s.free_play_unlock_all = *v;
     if (auto v = tbl["show_tier_hud"].value<bool>()) s.show_tier_hud = *v;
     if (auto v = tbl["auto_patch_notes"].value<bool>()) s.auto_patch_notes = *v;
-    if (auto v = tbl["mastery_exp_mult"].value<int64_t>()) {
-      s.mastery_exp_mult = static_cast<int>(std::clamp<int64_t>(*v, 1, 10));
-    }
     if (auto v = tbl["gold_mult"].value<int64_t>()) {
       s.gold_mult = static_cast<int>(std::clamp<int64_t>(*v, 1, 10));
     }
@@ -423,15 +418,14 @@ void LoadProgressLocked(State& s) {
       s.last_seen_mod_version = *v;
     }
     // v3.0.10: character stats stay vanilla. Settings files written before then carry the old
-    // stat-changing defaults (MP regen, 7x mastery XP):
+    // stat-changing default (MP regen):
     // put them back to the vanilla-stat defaults once, and keep whatever the host sets afterwards.
     const int64_t rev = tbl["stat_defaults_rev"].value<int64_t>().value_or(0);
     if (rev < kStatDefaultsRev) {
-      s.mastery_exp_mult = 5;
       s.bonus_mp_regen = 0;
       s.stat_defaults_migrated = true;
       REXLOG_INFO("[mod] Settings from an older version: stat options reset to vanilla "
-                  "(no bonus MP regen, 5x mastery XP)");
+                  "(no bonus MP regen)");
     }
   } catch (const toml::parse_error& err) {
     REXLOG_WARN("[mod] failed to parse {}: {}", PathToUtf8Safe(s.progress_path), err.description());
@@ -450,7 +444,7 @@ void ScanSaveBufferLocked(State& s, const uint8_t* buf, size_t size, bool post_u
     REXLOG_INFO("[mod] Chapter 6 Hard clear detected in savedata.dat -> Hard+ unlocked!");
     if (post_unlock_toast) {
       harmony::notice::Post(
-          "Hard+ Difficulty Unlocked! Pick it with LB / RB on chapter select, or in F6 > Expansion.", 8.0);
+          "Hard+ Difficulty Unlocked! Pick it with LB / RB on chapter select.", 8.0);
     }
   }
 }
@@ -734,7 +728,7 @@ void HandleSaveWritten(const uint8_t* buf, uint32_t length) {
     const bool had_hard_ch6 = S().hard_ch6_cleared;
     ScanSaveBufferLocked(S(), buf, length, /*post_unlock_toast=*/false);
     if (!had_hard_ch6 && S().hard_ch6_cleared) {
-      toast_msg = "Hard+ Difficulty Unlocked! Pick it with LB / RB on chapter select, or in F6 > Expansion.";
+      toast_msg = "Hard+ Difficulty Unlocked! Pick it with LB / RB on chapter select.";
     }
 
     // 2. Check if we just finished an active Hard / Hard+ / Legend chapter with CLEAR status!
@@ -753,7 +747,7 @@ void HandleSaveWritten(const uint8_t* buf, uint32_t length) {
 
           if (tier == HardTier::kHard && ch == 6 && !S().hard_ch6_cleared) {
             S().hard_ch6_cleared = true;
-            toast_msg = "Hard+ Difficulty Unlocked! Pick it with LB / RB on chapter select, or in F6 > Expansion.";
+            toast_msg = "Hard+ Difficulty Unlocked! Pick it with LB / RB on chapter select.";
           } else if (tier == HardTier::kHardPlus) {
             S().hardplus_mask |= bit;
             const bool had_legend = S().hardplus_ch6_cleared || S().hardplus_ch11_cleared;
@@ -761,7 +755,7 @@ void HandleSaveWritten(const uint8_t* buf, uint32_t length) {
             if (ch == 11) S().hardplus_ch11_cleared = true;
             if (!had_legend && (S().hardplus_ch6_cleared || S().hardplus_ch11_cleared)) {
               toast_msg =
-                  "LEGEND Difficulty Unlocked! Pick it with LB / RB on chapter select, or in F6 > Expansion.";
+                  "LEGEND Difficulty Unlocked! Pick it with LB / RB on chapter select.";
             } else {
               toast_msg = "Hard+ Chapter " + std::to_string(ch) + " Cleared!";
             }
@@ -1093,12 +1087,12 @@ void LogStatus() {
   std::lock_guard lock(S().mutex);
   REXLOG_INFO(
       "[mod] 4-Tier Expansion v{} active (root={}, tier={}, Hard+={}, Legend={}, FreePlay={}, "
-      "XP={}x, Gold={}x, LCK=+{}, Cha={}+{}, Sha={}, Soma=+{}, MP=+{}, ChaDive={}, "
+      "Gold={}x, LCK=+{}, Cha={}+{}, Sha={}, Soma=+{}, MP=+{}, ChaDive={}, "
       "InfMP={}, God={}, Dupe={}, BossSync={}, TechFPS={}, HUD={})",
       kCurrentModVersion, PathToUtf8Safe(S().user_data_root), TierName(S().selected_tier),
       S().hard_ch6_cleared ? "unlocked" : "locked",
       (S().hardplus_ch6_cleared || S().hardplus_ch11_cleared) ? "unlocked" : "locked",
-      S().free_play_unlock_all ? "on" : "off", S().mastery_exp_mult, S().gold_mult, S().bonus_luck,
+      S().free_play_unlock_all ? "on" : "off", S().gold_mult, S().bonus_luck,
       S().charlotte_absorb_guaranteed ? "100%" : (std::to_string(S().charlotte_absorb_mult) + "x"),
       S().charlotte_absorb_copies,
       S().shanoa_absorb_guaranteed ? "100%" : (std::to_string(S().shanoa_absorb_mult) + "x"),
@@ -1132,7 +1126,6 @@ namespace {
 ModSettings LocalSettingsLocked(const State& s) {
   ModSettings out;
   out.tier = ClampTierLocked(s, s.selected_tier);
-  out.mastery_exp_mult = s.mastery_exp_mult;
   out.gold_mult = s.gold_mult;
   out.bonus_luck = s.bonus_luck;
   out.charlotte_absorb_mult = s.charlotte_absorb_mult;
@@ -1179,8 +1172,7 @@ ModSettings LocalSettingsLocked(const State& s) {
 }
 
 bool SettingsEqual(const ModSettings& a, const ModSettings& b) {
-  return a.tier == b.tier && a.mastery_exp_mult == b.mastery_exp_mult &&
-         a.gold_mult == b.gold_mult && a.bonus_luck == b.bonus_luck &&
+  return a.tier == b.tier && a.gold_mult == b.gold_mult && a.bonus_luck == b.bonus_luck &&
          a.charlotte_absorb_mult == b.charlotte_absorb_mult &&
          a.charlotte_absorb_guaranteed == b.charlotte_absorb_guaranteed &&
          a.charlotte_absorb_copies == b.charlotte_absorb_copies &&
@@ -1239,8 +1231,7 @@ const char* SkeletonReviveLabel(int mode) {
 }
 
 std::string FormatQolSummary(const ModSettings& ms) {
-  std::string out = "XP " + std::to_string(ms.mastery_exp_mult) + "x";
-  if (ms.gold_mult > 1) out += " | Gold " + std::to_string(ms.gold_mult) + "x";
+  std::string out = "Gold " + std::to_string(ms.gold_mult) + "x";
   if (ms.bonus_mp_regen > 0) out += " | MP +" + std::to_string(ms.bonus_mp_regen);
   if (ms.bonus_luck > 0) out += " | LCK +" + std::to_string(ms.bonus_luck);
   out += " | Cha ";
@@ -1326,7 +1317,7 @@ std::vector<uint8_t> EncodeLocalModSettings() {
   return {
       static_cast<uint8_t>(ms.tier),
       13u,  // wire version 13: v12 ([28] party boss scaling) + [29] curses, [30..31] shared cast
-      static_cast<uint8_t>(std::clamp(ms.mastery_exp_mult, 1, 10)),
+      static_cast<uint8_t>(kMasteryExpMult),  // [2] was the skill XP slider: fixed now, not read
       static_cast<uint8_t>(std::clamp(ms.charlotte_absorb_mult, 1, 10)),
       static_cast<uint8_t>(std::clamp(ms.charlotte_absorb_copies, 1, 9)),
       flags,
@@ -1364,7 +1355,6 @@ bool DecodeModSettings(const std::vector<uint8_t>& payload, ModSettings* out) {
   ModSettings ms;
   ms.tier = static_cast<HardTier>(payload[0]);
   if (payload.size() >= 6 && payload[1] >= 2u) {
-    ms.mastery_exp_mult = std::clamp<int>(payload[2], 1, 10);
     ms.charlotte_absorb_mult = std::clamp<int>(payload[3], 1, 10);
     ms.charlotte_absorb_copies = std::clamp<int>(payload[4], 1, 9);
     ms.charlotte_absorb_guaranteed = (payload[5] & 0x01u) != 0;
@@ -1509,22 +1499,6 @@ void SetSelectedTier(HardTier tier) {
     SaveProgressLocked(S());
   }
   REXLOG_INFO("[mod] Active Hard tier set to {}", TierName(applied));
-}
-
-int MasteryExpMultiplier() {
-  std::lock_guard lock(S().mutex);
-  return S().mastery_exp_mult;
-}
-
-void SetMasteryExpMultiplier(int mult) {
-  const int clamped = std::clamp(mult, 1, 10);
-  {
-    std::lock_guard lock(S().mutex);
-    if (S().mastery_exp_mult == clamped) return;
-    S().mastery_exp_mult = clamped;
-    SaveProgressLocked(S());
-  }
-  REXLOG_INFO("[mod] Subweapon / Spell Mastery XP rate set to {}x", clamped);
 }
 
 int GoldMultiplier() {
@@ -1872,7 +1846,6 @@ void SetTechFpsMode(int mode) {
 void ResetQolDefaults() {
   {
     std::lock_guard lock(S().mutex);
-    S().mastery_exp_mult = 5;
     S().gold_mult = 2;
     S().bonus_luck = 0;
     S().charlotte_absorb_mult = 5;
@@ -1898,14 +1871,9 @@ void ResetQolDefaults() {
     SaveProgressLocked(S());
   }
   REXLOG_INFO(
-      "[mod] QoL sliders reset to defaults (XP=5x, Gold=2x, LCK=+0, Cha=5x +1, Sha=2x, "
+      "[mod] QoL sliders reset to defaults (Gold=2x, LCK=+0, Cha=5x +1, Sha=2x, "
       "Soma=+0, MP=+0, ChaKick=ON, YokoKick=ON, "
       "SklRev=Kill 5, InfMP=OFF, God=OFF, Dupe=500ms, BossSync=Classic, TechFPS=60Hz)");
-}
-
-int EffectiveMasteryExpMultiplier() {
-  std::lock_guard lock(S().mutex);
-  return S().host_override.has_value() ? S().host_override->mastery_exp_mult : S().mastery_exp_mult;
 }
 
 int EffectiveGoldMultiplier() {
@@ -2451,11 +2419,7 @@ void TierHudDialog::OnDraw(ImGuiIO& io) {
 
 // ---- F6 Expansion Tab ----------------------------------------------------------
 
-ModTierTab::ModTierTab(ToggleHud toggle_hud) : toggle_hud_(std::move(toggle_hud)) {}
-
 void ModTierTab::Draw() {
-  const bool hp_unlocked = IsHardPlusUnlocked();
-  const bool leg_unlocked = IsLegendUnlocked();
   bool free_play = FreePlayUnlockAll();
   const auto host_override = HostOverrideSettings();
   const std::string host_name = HostOverrideHostName();
@@ -2466,8 +2430,8 @@ void ModTierTab::Draw() {
   ImGui::TextColored(ImVec4(0.95f, 0.82f, 0.40f, 1.0f),
                      "Castlevania HoD 4-Tier Expansion (v%s)", kCurrentModVersion);
   ImGui::TextDisabled(
-      "Choose which difficulty tier loads for Hard Mode and tune Host QoL sliders. "
-      "Normal Mode keeps vanilla enemy stats with boosted drops.");
+      "Host rules for the whole party. Pick the difficulty (Normal, Hard, Hard+, Legend) with "
+      "LB / RB on chapter select.");
   ImGui::PopTextWrapPos();
   ImGui::Spacing();
 
@@ -2496,7 +2460,7 @@ void ModTierTab::Draw() {
   }
 
   // Responsive scroll container so Expansion adapts smoothly to resized / popped-out windows!
-  const float footer_reserve = ImGui::GetFrameHeightWithSpacing() * 2.5f + 22.0f;
+  const float footer_reserve = ImGui::GetFrameHeightWithSpacing() * 2.0f + ImGui::GetTextLineHeightWithSpacing() * (free_play ? 4.0f : 3.0f) + 10.0f;
   const float max_panel_h = std::max(140.0f, ImGui::GetContentRegionAvail().y - footer_reserve);
   if (ImGui::BeginChild("##exp_host_sections", ImVec2(0.0f, max_panel_h), false)) {
     // ---- Section 0: Stage Control & Quick Farm (Solo & Co-op) ------------------
@@ -2506,53 +2470,6 @@ void ModTierTab::Draw() {
 
     if (is_guest) ImGui::BeginDisabled();
 
-    // ---- Section 1: Difficulty Tier --------------------------------------------
-    if (ImGui::CollapsingHeader("Difficulty Tier (Host)", ImGuiTreeNodeFlags_DefaultOpen)) {
-      ImGui::Indent(6.0f);
-      int current = static_cast<int>(LocalTier());
-
-      if (ImGui::RadioButton("Hard (Tier 1) - Vanilla Hard (stats and drops)", current == 0)) {
-        SetSelectedTier(HardTier::kHard);
-        harmony::notice::Post("Hard Tier set to: Hard (Tier 1)", 3.5);
-      }
-
-      const bool can_hp = hp_unlocked || free_play;
-      if (!can_hp) ImGui::BeginDisabled();
-      if (ImGui::RadioButton("Hard+ (Tier 2) - 2x HP, 1.5x ATK, 1.15x speed + boosted chests, +1 gear",
-                             current == 1)) {
-        SetSelectedTier(HardTier::kHardPlus);
-        harmony::notice::Post("Hard Tier set to: Hard+ (Tier 2)", 3.5);
-      }
-      if (!can_hp) ImGui::EndDisabled();
-      if (!hp_unlocked) {
-        ImGui::TextColored(ImVec4(0.85f, 0.65f, 0.35f, 1.0f),
-                           "  Unlock: Clear Chapter 6 (Dracula) on Hard%s",
-                           free_play ? " [Bypassed via Free Play]" : "");
-      } else {
-        ImGui::TextColored(ImVec4(0.45f, 0.90f, 0.50f, 1.0f),
-                           "  Unlocked! (Hard+ Chapters Cleared: %d/11)", HardPlusClearedCount());
-      }
-
-      const bool can_leg = leg_unlocked || free_play;
-      if (!can_leg) ImGui::BeginDisabled();
-      if (ImGui::RadioButton("Legend (Tier 3) - 4x HP, 2.25x ATK, 1.3x speed + elites, +2 gear",
-                             current == 2)) {
-        SetSelectedTier(HardTier::kLegend);
-        harmony::notice::Post("Hard Tier set to: LEGEND (Tier 3)", 3.5);
-      }
-      if (!can_leg) ImGui::EndDisabled();
-      if (!leg_unlocked) {
-        ImGui::TextColored(ImVec4(0.90f, 0.45f, 0.45f, 1.0f),
-                           "  Unlock: Clear Chapter 6 or Chapter 11 on Hard+%s",
-                           free_play ? " [Bypassed via Free Play]" : "");
-      } else {
-        ImGui::TextColored(ImVec4(0.45f, 0.90f, 0.50f, 1.0f),
-                           "  Unlocked! (Legend Chapters Cleared: %d/11)", LegendClearedCount());
-      }
-      ImGui::Unindent(6.0f);
-      ImGui::Spacing();
-    }
-
     ImGui::PushItemWidth(195.0f);
 
     // ---- Section 1b: Loot Randomizer (randomizer.cpp) ---------------------------
@@ -2561,16 +2478,6 @@ void ModTierTab::Draw() {
     // ---- Section 2: Progression & Economy --------------------------------------
     if (ImGui::CollapsingHeader("Progression & Economy (Host)", ImGuiTreeNodeFlags_DefaultOpen)) {
       ImGui::Indent(6.0f);
-
-      int xp_mult = MasteryExpMultiplier();
-      if (ImGui::SliderInt("Skill / Spell Mastery XP", &xp_mult, 1, 10, "%dx")) {
-        SetMasteryExpMultiplier(xp_mult);
-      }
-      if (ImGui::IsItemHovered()) {
-        ImGui::SetTooltip("Multiplies subweapon, hunter skill, and spell mastery XP.\n"
-                          "Applies to Jonathan, Julius, Richter, Simon, Maria, Yoko, Shanoa & Fuma.\n"
-                          "1x = Vanilla, 5x = Expansion default.");
-      }
 
       int gold_mult = GoldMultiplier();
       if (ImGui::SliderInt("Gold Earned Multiplier", &gold_mult, 1, 10, "%dx")) {
@@ -2893,21 +2800,24 @@ void ModTierTab::Draw() {
   }
   if (ImGui::IsItemHovered()) {
     ImGui::SetTooltip("Unlocks Hard Mode + all installed Chapters (1-11) in Stage Select and\n"
-                      "lets you pick Hard+ or Legend immediately without modifying your save.\n"
+                      "lets you pick Hard+ or Legend right away without modifying your save.\n"
                       "If already on Stage Select, back out and re-enter to switch to Hard.");
   }
   if (free_play) {
     ImGui::TextColored(ImVec4(0.55f, 0.92f, 0.65f, 1.0f),
-                       "  In Stage Select, toggle Difficulty from Normal -> Hard to play %s!",
-                       TierName(LocalTier()));
+                       "  Every difficulty is open: LB / RB on chapter select.");
+  }
+  if (IsHardPlusUnlocked()) {
+    ImGui::TextDisabled("Hard+: %d/11 chapters cleared", HardPlusClearedCount());
+  } else {
+    ImGui::TextDisabled("Hard+: clear Chapter 6 on Hard to unlock");
+  }
+  if (IsLegendUnlocked()) {
+    ImGui::TextDisabled("Legend: %d/11 chapters cleared", LegendClearedCount());
+  } else {
+    ImGui::TextDisabled("Legend: clear Chapter 6 or 11 on Hard+ to unlock");
   }
 
-  bool show_hud = ShowTierHud();
-  if (ImGui::Checkbox("Show HUD Tier Badge (F8)", &show_hud)) {
-    SetShowTierHud(show_hud);
-    if (toggle_hud_) toggle_hud_(show_hud);
-  }
-  ImGui::SameLine();
   if (ImGui::SmallButton("Patch Notes (F9)")) {
     TogglePatchNotes();
   }
@@ -2982,7 +2892,7 @@ REX_HOOK_RAW(sub_822252D0) {
 
 // sub_8245D008(attacker, skill_type, skill_sub_id) -> AddSubweaponOrSpellMasteryExp
 // Central hit-based mastery XP function for Jonathan, Julius, Richter, Simon, Maria,
-// Yoko, Shanoa, and Getsu Fuma. Scales XP by EffectiveMasteryExpMultiplier() (5x default).
+// Yoko, Shanoa, and Getsu Fuma. Scales XP by kMasteryExpMult.
 namespace {
 
 // Use-based mastery level (sub_823CA6D8 for categories 5/9/10/11): 0 when the item is not owned,
@@ -3029,7 +2939,7 @@ REX_HOOK_RAW(sub_8245D008) {
   const uint32_t sub_id = ctx.r5.u32;
   harmony::achievements::OnSkillHit(ctx.r3.u32, ctx.r4.u32, sub_id);
   const int before = category != 0u ? ReadUseMasteryLevel(category, sub_id, char_id) : -1;
-  int mult = harmony::mod_tiers::EffectiveMasteryExpMultiplier();
+  int mult = harmony::mod_tiers::kMasteryExpMult;
   const int32_t skill_type = ctx.r4.s32;
   if (skill_type != 1 && skill_type != 3 && skill_type != 6 && skill_type != 7) mult = 1;
   struct Hit {

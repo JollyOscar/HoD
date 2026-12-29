@@ -1264,7 +1264,6 @@ void DrawMenuSection() {
   double confirm_restart_left = 0.0;
   double confirm_return_left = 0.0;
   bool save_on_return = true;
-  bool show_prompt = true;
   bool allow_y = true;
 
   {
@@ -1285,7 +1284,6 @@ void DrawMenuSection() {
     mode = S().mode;
     acked_guests = static_cast<int>(S().acked_guest_vips.size());
     save_on_return = S().save_pickups_on_return;
-    show_prompt = S().show_post_boss_prompt;
     allow_y = S().allow_controller_y_quick_farm;
 
     if (S().confirm_restart_until > now) {
@@ -1454,15 +1452,6 @@ void DrawMenuSection() {
         "When ON (recommended), returning to Lobby mid-stage runs HoD's native Auto-Save (~0.5s)\n"
         "so any souls, spells, gold, or brown/green/blue chest items you picked up are kept.\n"
         "When OFF, skips the Results screen immediately.");
-  }
-
-  if (ImGui::Checkbox("Show Post-Boss Quick Farm prompt on Results##sf_prompt", &show_prompt)) {
-    SetShowPostBossPrompt(show_prompt);
-  }
-  if (ImGui::IsItemHovered()) {
-    ImGui::SetTooltip(
-        "Shows a compact top-center Quick Farm reminder banner on the Post-Boss Results screen.\n"
-        "Never steals keyboard, mouse, or controller focus.");
   }
 
   if (ImGui::Checkbox("Allow [Y] button Quick Farm on Results screen##sf_ybtn", &allow_y)) {

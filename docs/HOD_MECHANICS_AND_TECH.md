@@ -19,7 +19,7 @@ cross-checked against this repo's data dumps and recompiled code. Each claim is 
 - **Water of Life** revives a skeleton. It comes from **blue chests**, which only matter online; there are 3–6 per stage (Ch10 has 6). **[data]**
 - **No XP levels.** Characters grow through *mastery*: using subweapons, spells, souls and glyphs, or collecting
   copies of them, which raises stats. Characters differ in whether use or copies drive growth. **[community]**
-  The mod's `mastery_exp_mult` slider (default 5×) and Jonathan's 2× subweapon boost act on this system. **[code]**
+  The mod's fixed 10× skill XP (`kMasteryExpMult`) and Jonathan's 2× subweapon boost act on this system. **[code]**
 - **Drops are character-specific.** Gear, spells, souls and so on only drop for the character you're playing. **[community]**
 - The original Xbox 360 game runs its logic at a fixed **60 FPS**. **[code]** (`framerate_fixes.cpp`)
 
