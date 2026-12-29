@@ -99,7 +99,7 @@ PowerShell session. First full build (extract, codegen, compile; 10-30 min, ~10 
 
 ### C++ mod files (`recomp_build/pkg/src/src/`)
 - `mod_tiers.{h,cpp}` — 4-tier difficulty (redirects `*_set_hard.dat` → `_hardplus` / `_legend`), unlocks in `user_data/mod_progress.toml`,
-  all host-synced QoL sliders (`ModSettings`), lobby property `'TIER'` wire payload (v8), Expansion tab, tier HUD, patch-notes card (F9).
+  all host-synced QoL sliders (`ModSettings`), lobby property `'TIER'` wire payload (v8), F6 > Gameplay (`ModTierTab`), tier HUD, patch-notes card (F9).
 - `menu_tiers.{h,cpp}` + `menu_tiers_core.h` — Hard+ / Legend in the game's own menus: LB / RB on chapter select (page 32, `sub_82414908`) goes through all
   four, the preparation screens (solo 40, host 12, guest 13) and the title card show the tier. The game's own value stays 0 / 1: never give it 2 or 3.
   The tier is saved on A; guests and Survival keep the game's switch. Offline test `tools/tests/menu_tiers_core_test.cpp`; bot scenarios `menu_tiers`,
@@ -116,11 +116,11 @@ PowerShell session. First full build (extract, codegen, compile; 10-30 min, ~10 
   bot scenarios `tier_records` (again with `--keep-save` = after a restart), `tier_records_coop`.
 - `mod_extras.{h,cpp}` — v3: Loot viewer + loot feed, Loadout presets, Color palettes (.COL patch in `NtReadFile`), Skeleton revive,
   Boss Rush / boss warp (F3), loot feed player switch (F1), lobby Party Loot panel, Loot History. P2P sideband UDP port **47662**.
-  F6 > Loot has two sub-tabs: Drop Tables & Feed, and Boss Rush (`DrawBossRushLootLocked`: Boss Rush exclusives only).
+  F6 > Collection has Loot and Boss Rush Loot (`DrawBossRushLootLocked`: Boss Rush exclusives only). Each display switch exists once, in F6 > HUD (`DrawHudToggles`).
   Boss Rush exclusives (`rush_loot_core.h`, one table for the roll and the tab; offline test `tools/tests/rush_loot_core_test.cpp`): one flat roll per
   player and run when that boss's chest opens, on top of the chest's own item (`RollBossRushExclusive`, given by `RerunChestRoll` in `mod_tiers.cpp`).
   Yamato: Ryukotsuki, Legend, 0.5%, Soma/Alucard/Sorin. They are in no chest list, so pity, luck, the randomizer and the loot catalog don't know them.
-  Wishlist & farm planner (F6 > Loot, Wish column; ranking math in `wishlist_core.h`, offline test `tools/tests/wishlist_core_test.cpp`):
+  Wishlist & farm planner (F6 > Collection > Loot, Wish column; ranking math in `wishlist_core.h`, offline test `tools/tests/wishlist_core_test.cpp`):
   local only, list in `mod_extras.toml` as `[type, id]` pairs; wished drops always toast in the loot feed (`[test] wishlist drop` in test builds).
   Its packet types and header are in `extras_packet.h` (one list for every module; never reuse a number). The palette data (themes, `PaletteSpec`, skins, hair splits)
   and the color math are in `extras_palette.{h,cpp}`; the editor, the .COL patcher and co-op sync stay in `mod_extras.cpp`.
@@ -198,7 +198,7 @@ PowerShell session. First full build (extract, codegen, compile; 10-30 min, ~10 
   row (6) is "Customization": auras and color palettes, the same panels as in F6 (`card_aura::DrawPanel`, `extras::DrawPaletteEditor`), and the marketplace row (7) is "Database", a page over the whole screen (`Page::kDatabase`), also from F6. A row of ours = a line in `kOurs`. The game stands still under an open page; a stage that starts closes it (`OnStageLoading`).
 - `database_row.{h,cpp}` + `database_row_core.h` — the Database row under the Item Compendium in page 17 (preparation screens and grimoires), a real eleventh row: the game's ten are moved closer together in its table of places (0x828F9488), ours has two texts of its own,
   and while the hand is on it the game believes it is on row 4. The page's hooks `sub_823ED5A8` / `sub_823EDAA8` are in `book_loadouts.cpp`. Offline test `tools/tests/database_row_core_test.cpp`; bot scenario `database_menu` (both menus).
-- `database.{h,cpp}` + `database_core.h`, `database_text.h`, `database_pages.h`, `database_view.{h,cpp}`, `book_canvas.{h,cpp}`, `game_art_core.h` — the in-game database, an open book in the game's own look (main menu > Database; under the compendiums; F6 > Database):
+- `database.{h,cpp}` + `database_core.h`, `database_text.h`, `database_pages.h`, `database_view.{h,cpp}`, `book_canvas.{h,cpp}`, `game_art_core.h` — the in-game database, an open book in the game's own look (main menu > Database; under the compendiums; F6 > Collection > Database):
   every character, item, skill, enemy, chapter, plus how the game works. All numbers and names are read on the player's PC from their own files (tables, DLC, stage files, `loot_catalog.tsv`), so new gear, drops and
   tier changes show up by themselves; never put a table's numbers in the repo. By hand, in `database_text.h`: topics, character guides, what each armor effect does (`Effect`). **A change to a rule, option, move or mode
   needs its lines there**; what was neither read in the code nor measured starts with "? " (shown as "Not confirmed"). Chances are without LCK, pity and the randomizer. Display only, not host-synced.
@@ -378,7 +378,7 @@ PowerShell session. First full build (extract, codegen, compile; 10-30 min, ~10 
   `$ModSettingsFiles` (`update_mod.ps1` and its copy in `mod_workspace/updater/`) and `SETTINGS_FILES` (`installs.py`). Offline test `tools/tests/safe_file_test.cpp`.
 - Extras packets without a session id (loot, chest press, revive, boss warp, Boss Rush state) are dropped while we are in no session: a search
   connects to other public rooms. Host commands also need `FromOurHost`.
-- `special_items.cpp` — items in `kSpecial` (Yamato) get a pulsing blue outline on their name and their own star rating (6*, crimson in F6 > Loot only, `LootTabColor`; the item record stays at 5 because the randomizer's table holds it, and the loot packet stays at 1-5), display only: game menus (the font's own outline, switched on per text object), the pickup bubble (blue copies behind the text) and the mod's ImGui lists (`special_items::Name`). Followed by the name's text id, so descriptions and other names stay as they are in every language.
+- `special_items.cpp` — items in `kSpecial` (Yamato) get a pulsing blue outline on their name and their own star rating (6*, crimson in F6 > Collection > Loot only, `LootTabColor`; the item record stays at 5 because the randomizer's table holds it, and the loot packet stays at 1-5), display only: game menus (the font's own outline, switched on per text object), the pickup bubble (blue copies behind the text) and the mod's ImGui lists (`special_items::Name`). Followed by the name's text id, so descriptions and other names stay as they are in every language.
 - `yamato_wave.cpp` — the Yamato (`kYamatoWeaponId`) throws the Muramasa's wave after its slash, light blue. The player DLLs ask for the wave by weapon id
   (6/7/10/141/142), so their three attack-start functions are wrapped (Soma, Alucard) and see 142 only while they run; the request, the
   packet to other players and the damage keep the Yamato's id. Colours: row 200 of `opd/common/c_com00.col` (`yamato_look_core.h`).
@@ -410,7 +410,7 @@ PowerShell session. First full build (extract, codegen, compile; 10-30 min, ~10 
   LockUntilRelease, claimed each frame), so Dear ImGui's A (confirm) and B (revert) never reach the box; it reads the raw key state, draws on the foreground list and types
   with `io.AddInputCharacter` / Backspace / arrows / Enter; B = `ClearActiveID` a frame later (keeps the text). A or Y starts editing a box: Dear ImGui's own rule is Y only, so two context hooks
   (after NewFrame, before EndFrame) show a pad A that activates the selected widget as a keyboard press for that one frame (`EditOnA`); only InputText reacts.
-  Toggle `onscreen_keyboard` (F6 > Controls > Controller), local only. Offline test `tools/tests/osk_core_test.cpp`; against the SDK's real Dear ImGui:
+  Toggle `onscreen_keyboard` (F6 > Settings > Controls > Controller), local only. Offline test `tools/tests/osk_core_test.cpp`; against the SDK's real Dear ImGui:
   `tools/imgui_checks/run_osk_harness.py` (needs the SDK clone). No bot can test it (bots drive the game's XInput, not the SDK's UI pad): a look with a real pad.
 - `skin_fx.h` — palette skins (F6 > Color Palettes > Skins dropdown, presets in `mod_extras.cpp` `kSkinPresets`): exact 15-colour palettes that sync like
   any palette; a skin can also retouch a character's sprite sheets (`.CSR`: 560-byte header + 128x128 4bpp) as the game reads them

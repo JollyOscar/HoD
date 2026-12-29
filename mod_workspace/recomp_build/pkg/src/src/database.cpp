@@ -141,7 +141,7 @@ std::vector<std::pair<std::string, std::string>> Options() {
   constexpr std::array<const char*, 3> kRando = {"Off", "Balanced", "Chaos"};
   return {
       {"Difficulty", mod_tiers::TierName(mod_tiers::EffectiveTier())},
-      {"Mastery XP", times(s.mastery_exp_mult)},
+      {"Mastery XP", times(mod_tiers::kMasteryExpMult)},
       {"Gold", times(s.gold_mult)},
       {"Bonus luck", plus(s.bonus_luck)},
       {"Charlotte absorbs", s.charlotte_absorb_guaranteed ? "Always" : times(s.charlotte_absorb_mult)},

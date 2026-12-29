@@ -166,7 +166,7 @@ inline constexpr Topic kTopics[] = {
      "- The mod adds levels 10 to 12 once you have unlocked Hard+, and 13 to 15 with Legend. They go on at the same pace.\n"
      "- Skills that don't attack stay at 9 or fewer. Their page says how many copies help.\n"
      "# Faster\n"
-     "- The host's Mastery XP option multiplies experience. The mod's standard is 5x.\n"
+     "- With the mod every hit gives 10x the original game's experience.\n"
      "- A Master Ring adds the normal amount once more. Two of them: three times.\n"
      "- 20 blue enemy cards: +25%.\n"
      "> topic:growth\n> topic:options"},
@@ -197,7 +197,7 @@ inline constexpr Topic kTopics[] = {
      "- LCK adds about 0.01% per point to each listed piece of gear. That is little: luck matters more for enemies.\n"
      "- Each item's page here lists the chests that have it, with the chance for your character on each difficulty.\n"
      "# Hunting one item\n"
-     "Press Add to wishlist on its page, then use the farm planner in F6 > Loot. It ranks where to get it fastest.\n"
+     "Press Add to wishlist on its page, then use the farm planner in F6 > Collection > Loot. It ranks where to get it fastest.\n"
      "# With friends\n"
      "If several of you press open at nearly the same moment, the mod gives everybody one item per player who made it. The window is a host option.\n"
      "> topic:pity\n> topic:coop\n> topic:options"},
@@ -280,7 +280,7 @@ inline constexpr Topic kTopics[] = {
      "- The host's Gold option multiplies gold. The mod's standard is 2x.\n"
      "> topic:chests\n> topic:options"},
     {"tech", "item:4:1", Section::kRules, "Movement tricks", "speedrun glitch corner boost triangle jump backdash cancel fps",
-     "None of this is needed to win. Players found these; most are easier at 60 frames per second (F7 or F6 > Graphics).\n"
+     "None of this is needed to win. Players found these; most are easier at 60 frames per second (F7 or F6 > Settings > Graphics).\n"
      "- Triangle jump: dive kick off walls as fast as you can. The quickest normal way to move for most characters.\n"
      "- Kick bounce: dive kick from enemy to enemy, or off a friend, to stay in the air.\n"
      "- Back-dash cancel: a back-dash cuts off a subweapon, and crouching cuts off the back-dash. Repeat to throw very fast.\n"
@@ -301,11 +301,11 @@ inline constexpr Topic kTopics[] = {
      "- Enemy cards: 1% per kill on Hard+, 3% on Legend.\n"
      "- Skill levels 10 to 12 with Hard+ unlocked, 13 to 15 with Legend.\n"
      "# Unlocking\n"
-     "- Hard+: beat Chapter 6 on Hard. Legend: beat Chapter 6 or 11 on Hard+. Or switch on Free Play in F6 > Expansion.\n"
+     "- Hard+: beat Chapter 6 on Hard. Legend: beat Chapter 6 or 11 on Hard+. Or switch on Free Play in F6 > Gameplay.\n"
      "- Change the difficulty with LB and RB on chapter select.\n"
      "> topic:options\n> topic:cards\n> topic:chests"},
     {"rush", "item:3:240", Section::kModes, "Boss Rush", "boss rush yamato route exclusive",
-     "One boss after the other, without the way there. You pick the first and last chapter and the difficulty in F6 > Boss Rush, or choose it "
+     "One boss after the other, without the way there. You pick the first and last chapter and the difficulty in F6 > Gameplay > Boss Rush & Endless, or choose it "
      "under the last chapter on chapter select.\n"
      "- Every boss still leaves its chest.\n"
      "- One weapon only comes from here: the Yamato, from Ryukotsuki's chest on Legend, 0.5% per run, for Soma, Alucard and Sorin. Luck does not "
@@ -348,9 +348,9 @@ inline constexpr Topic kTopics[] = {
      "The original game's fight of players against each other: the last one standing wins. A match lasts 3 minutes. The mod's difficulties don't "
      "apply here.\n"
      "> topic:coop"},
-    {"options", "item:4:129", Section::kModes, "Options that change the numbers", "f6 host settings mastery xp gold luck infinite mana god mode slider",
-     "These are in F6 > Expansion. In a room the host's choice counts for everybody. What is set right now is listed at the end of this page.\n"
-     "- Mastery XP: how fast skills that level by use grow. Gold: how much you find.\n"
+    {"options", "item:4:129", Section::kModes, "Options that change the numbers", "f6 host settings gold luck infinite mana god mode slider",
+     "These are in F6 > Gameplay. In a room the host's choice counts for everybody. What is set right now is listed at the end of this page.\n"
+     "- Gold: how much you find.\n"
      "- Bonus Luck: extra LCK for everybody, for enemies and chests.\n"
      "- Charlotte's and Shanoa's absorbing: how easily they learn from enemies' magic, and how many copies at once.\n"
      "- Soma's soul bonus: works like more Soul Eaters.\n"
@@ -380,7 +380,7 @@ inline constexpr Topic kTopics[] = {
      "- Blue (everybody else) count together:"},
     {"extras", "item:4:116", Section::kModes, "Achievements, auras and colors", "achievement aura palette color color customization",
      "Only for looks and pride: none of it changes the game's numbers.\n"
-     "- Achievements: main menu > Achievements, or F6 > Achievements.\n"
+     "- Achievements: main menu > Achievements, or F6 > Collection > Achievements.\n"
      "- Auras: a glow round your character. Each is unlocked by one achievement, or all of them by collecting every enemy card.\n"
      "- Color palettes: recolor your character. Friends see it too.\n"
      "Auras and colors are under Customization in the main menu.\n"

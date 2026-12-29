@@ -337,7 +337,6 @@ void FinishEditing() {
 void DrawHudSection() {
   auto& s = S();
   std::lock_guard lock(s.mutex);
-  ImGui::TextDisabled("Layout");
   if (ImGui::Button("Unlock layout (move / resize)##layout")) StartEditingLocked(s);
   if (ImGui::IsItemHovered()) {
     ImGui::SetTooltip("Drag any overlay to move it, mouse wheel over it to resize it,\n"

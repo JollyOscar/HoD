@@ -521,7 +521,7 @@ class ResultsCardDialog final : public rex::ui::ImGuiDialog {
       } else if (missing > 0) {
         ImGui::TextDisabled("%d teammate(s) sent no stats (older mod version?)", missing);
       }
-      ImGui::TextDisabled("Logged to hrmod/run_stats.tsv  |  hide: F6 > Boss Rush > Boss HP Bar");
+      ImGui::TextDisabled("Logged to hrmod/run_stats.tsv  |  hide: F6 > HUD");
     }
     ImGui::End();
     ImGui::PopStyleColor(1);
@@ -853,7 +853,7 @@ void DrawMenuSection() {
       "When the boss goes down, the MVP card adds each player's deaths, damage taken and healing "
       "items used to the damage dealt. A stage that fails (wipe or time-out) gets a results card "
       "with the same numbers. Every client measures its own player and shares it with the party. "
-      "Both cards follow the card setting in F6 > Boss Rush > Boss HP Bar. Display only: nothing "
+      "Both cards follow the card setting in F6 > HUD. Display only: nothing "
       "changes in the game.");
   std::string tsv;
   bool have_last = false;

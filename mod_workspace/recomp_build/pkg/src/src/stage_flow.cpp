@@ -630,7 +630,7 @@ class StageFlowHudDialog final : public rex::ui::ImGuiDialog {
         }
 
         if (snap.is_host_or_solo) {
-          ImGui::TextDisabled("Open F6 > Expansion to cancel");
+          ImGui::TextDisabled("Open F6 > Gameplay to cancel");
         }
       } else if (snap.show_results_card) {
         ImGui::TextColored(ImVec4(0.98f, 0.84f, 0.38f, 1.0f),
@@ -644,7 +644,7 @@ class StageFlowHudDialog final : public rex::ui::ImGuiDialog {
                                "Quick Farm Replay: Press [F5]   |   Normal Lobby: Press [A]");
           }
           ImGui::TextDisabled(
-              "Auto-saves all boss chest loot, souls, gold & mastery before replaying  |  F6 > Expansion");
+              "Auto-saves all boss chest loot, souls, gold & mastery before replaying  |  F6 > Gameplay");
         } else {
           ImGui::TextColored(ImVec4(0.68f, 0.92f, 1.0f, 1.0f),
                              "Waiting on Host (normal Lobby return or Quick Farm Replay)");
@@ -1240,7 +1240,7 @@ void QuickFarmHotkey() {
   }
 }
 
-// ---- F6 > Expansion UI Section -------------------------------------------------
+// ---- F6 > Gameplay UI Section -------------------------------------------------
 
 void DrawMenuSection() {
   const auto now = Clock::now();
@@ -1264,7 +1264,6 @@ void DrawMenuSection() {
   double confirm_restart_left = 0.0;
   double confirm_return_left = 0.0;
   bool save_on_return = true;
-  bool show_prompt = true;
   bool allow_y = true;
 
   {
@@ -1285,7 +1284,6 @@ void DrawMenuSection() {
     mode = S().mode;
     acked_guests = static_cast<int>(S().acked_guest_vips.size());
     save_on_return = S().save_pickups_on_return;
-    show_prompt = S().show_post_boss_prompt;
     allow_y = S().allow_controller_y_quick_farm;
 
     if (S().confirm_restart_until > now) {
@@ -1307,8 +1305,7 @@ void DrawMenuSection() {
       in_results && (results_state == 0u || results_state == 2u || results_state == 3u) &&
       results_stage_result == 2u && !is_survival && !is_guest && mode == FlowMode::kIdle;
 
-  if (!ImGui::CollapsingHeader("Stage Control & Quick Farm (Solo & Co-op)",
-                               ImGuiTreeNodeFlags_DefaultOpen)) {
+  if (!ImGui::CollapsingHeader("Stage Control & Quick Farm")) {
     return;
   }
 
@@ -1454,15 +1451,6 @@ void DrawMenuSection() {
         "When ON (recommended), returning to Lobby mid-stage runs HoD's native Auto-Save (~0.5s)\n"
         "so any souls, spells, gold, or brown/green/blue chest items you picked up are kept.\n"
         "When OFF, skips the Results screen immediately.");
-  }
-
-  if (ImGui::Checkbox("Show Post-Boss Quick Farm prompt on Results##sf_prompt", &show_prompt)) {
-    SetShowPostBossPrompt(show_prompt);
-  }
-  if (ImGui::IsItemHovered()) {
-    ImGui::SetTooltip(
-        "Shows a compact top-center Quick Farm reminder banner on the Post-Boss Results screen.\n"
-        "Never steals keyboard, mouse, or controller focus.");
   }
 
   if (ImGui::Checkbox("Allow [Y] button Quick Farm on Results screen##sf_ybtn", &allow_y)) {

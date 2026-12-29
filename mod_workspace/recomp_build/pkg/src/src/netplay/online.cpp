@@ -27,7 +27,7 @@ enum : uint8_t {
   kWelcome = 101, kPong, kRoomOpened, kRoomListResult, kConnected, kPeer, kRelayed, kError,
 };
 // kKeepalive carries the sender's clock (v0.6+); kKeepaliveAck echoes it
-// for the ping shown in F6 > Online. Older versions ignore both extras.
+// for the ping shown in F6 > Settings > Online. Older versions ignore both extras.
 enum : uint8_t { kPunch = 1, kPunchAck, kData, kKeepalive, kKeepaliveAck };
 
 constexpr uint32_t kVirtualNet = 0x0A420000;  // 10.66.0.0/16

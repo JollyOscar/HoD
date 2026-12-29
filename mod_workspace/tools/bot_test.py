@@ -94,7 +94,7 @@ Script steps (TOML [[step]] tables, `do = "<action>"`), see src/testbot.cpp:
   wish type id [on=true]                       tick/untick a wishlist item (saves mod_extras.toml)
   dump_enemies [label name len follow]         log enemy objects as hex (RE probe)
   enemy_clock [op=start|stop label]            measure the dt the update loop gives enemies vs everything else
-  fps rate [settle_ms=1500]                    frame rate limit at once, as F6 > Graphics (0 = unlocked)
+  fps rate [settle_ms=1500]                    frame rate limit at once, as F6 > Settings > Graphics (0 = unlocked)
   fps_probe [op=start|stop label seconds name bytes enemy_bytes wait=true]  log which object fields step per
                                                frame (src/fps_probe.h; tools/fps_probe.py reads it); motion=true: also
                                                every object's place per frame, fps_motion_<label>.csv in the game folder,
