@@ -437,6 +437,10 @@ PowerShell session. First full build (extract, codegen, compile; 10-30 min, ~10 
   what: `docs/research/fps_enemy_logic.md`). Toml changes need `scripts/build.py` (codegen). Offline test `tools/tests/frame_step_core_test.cpp`.
   Finding the field: bot scenario `fps_probe` (`src/fps_probe.cpp`, test bed) + `tools/fps_probe.py where|report|motion`.
 - `jukebox.{h,cpp}` — BGM switching + custom music (miniaudio/stb_vorbis), P2P sync/streaming. Port **47659**.
+- `jukebox_view.{h,cpp}` + `jukebox_view_core.h` — how the small music player and F6 > Jukebox look: Brass (default), Parchment, Modern (`player_look` in `jukebox.toml`, local). Dear ImGui only:
+  `jukebox.cpp` describes what plays (`DescribeTabLocked`) and does what was pressed (`DoTabPressLocked`). Letters and paper come from the player's own game files (Modern: Windows' Segoe UI), baked at the exact size
+  shown; a name with other letters falls back to the overlay's font. The small player shows song and time, and opens for the mouse, its keys, F6 and the layout editor (`ShowsAll`). A new look = a line in `Look`, `kLookNames`, `kColours`
+  and `Kit::Back`. Pictures and button presses without the game: `tools/imgui_checks/run_jukebox_view.py`. Offline test `tools/tests/jukebox_view_core_test.cpp`.
 - Modified upstream files: `graphics_menu.*` (F6 tabs), `harmonyrecomp_app.h` (hooks/hotkeys/build tag), `netplay/{lobby,netplay,sessions}.*`,
   `notice.cpp`, `saves.cpp`, `CMakeLists.txt`, `scripts/build.py` (pre-applied TU in `assets/default.xexp`).
 - Netplay build tag `2.04-ExMod<ver>` must change whenever host-synced behavior changes so mismatched builds can't join.

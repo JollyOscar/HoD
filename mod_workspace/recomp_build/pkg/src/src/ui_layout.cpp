@@ -49,7 +49,7 @@ constexpr std::array<OverlayDef, 20> kOverlays = {{
     {"##hrmod_card_reward", "Card reward message", {0.5f, 0.6f}, {0.0f, 0.0f}, {0.5f, 1.0f}, {300.0f, 60.0f}},
     {"##harmony_notice", "Notices", {0.5f, 1.0f}, {0.0f, -24.0f}, {0.5f, 1.0f}, {360.0f, 40.0f}},
     {"##harmony_mod_patch_notes", "Patch notes card", {1.0f, 1.0f}, {-14.0f, -14.0f}, {1.0f, 1.0f}, {420.0f, 240.0f}},
-    {"##hrmod_music_player", "Mini music player", {0.0f, 1.0f}, {14.0f, -14.0f}, {0.0f, 1.0f}, {290.0f, 70.0f}},
+    {"##hrmod_music_player", "Mini music player", {0.0f, 1.0f}, {14.0f, -14.0f}, {0.0f, 1.0f}, {290.0f, 119.0f}},
     {"##harmony_fps", "FPS counter", {0.0f, 0.0f}, {8.0f, 8.0f}, {0.0f, 0.0f}, {110.0f, 40.0f}},
 }};
 constexpr size_t kCount = kOverlays.size();

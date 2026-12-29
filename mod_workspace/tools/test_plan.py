@@ -73,6 +73,7 @@ RULES = [
     Rule("endless.cpp endless.h", ("endless",), note="endless_over / endless_leave only if the end of a run changed"),
     Rule("enemy_speed.*", ("results_card",)),
     Rule("jukebox.*", ("jukebox_sync",)),
+    Rule("jukebox_view.*", look="its pictures in all three looks (imgui_checks/run_jukebox_view.py --install; it also presses every button), then the small player once in the game"),
     Rule("level_up.*", ("level_up",)),
     Rule("map_ping.cpp map_ping.h pity.cpp pity.h", ("pity_ping --chapter 7 --hard",)),
     Rule("mastery_growth.cpp", ("mastery_growth --cast IDS",), note="IDS = only the characters that changed"),
