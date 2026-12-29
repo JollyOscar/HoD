@@ -668,7 +668,7 @@ bool RunStep(size_t index, const Step& step) {
     return true;
   }
   if (act == "fps") {
-    // Frame rate limit, as F6 > Graphics sets it (applies at once): rate = 30/60/90/120/144/..., 0 = unlocked.
+    // Frame rate limit, as F6 > Settings > Graphics sets it (applies at once): rate = 30/60/90/120/144/..., 0 = unlocked.
     const int rate = static_cast<int>(ArgNum(a, "rate", 60));
     rex::cvar::SetFlagByName("vsync", rate > 0 ? "true" : "false");
     if (rate > 0) rex::cvar::SetFlagByName("vsync_rate", std::to_string(rate));
@@ -880,7 +880,7 @@ bool RunStep(size_t index, const Step& step) {
     return true;
   }
   if (act == "wish") {
-    // Wishlist: tick an item like the Wish box in F6 > Loot does (saves mod_extras.toml).
+    // Wishlist: tick an item like the Wish box in F6 > Collection > Loot does (saves mod_extras.toml).
     const int type = static_cast<int>(ArgNum(a, "type", 0));
     const int id = static_cast<int>(ArgNum(a, "id", 0));
     const bool on = Arg<bool>(a, "on", true);

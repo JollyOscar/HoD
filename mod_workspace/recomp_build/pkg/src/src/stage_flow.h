@@ -8,7 +8,7 @@
 //      to Co-op Lobby (or Solo Chapter Select) without closing the room or disconnecting peers,
 //      optionally running native Auto-Save so mid-stage pickups (gold/souls/chests) are kept.
 //   3. Post-Boss Quick Farm (Host / Solo): after clearing a boss, offers a 1-press Replay option
-//      (F5, controller [Y], or F6 > Expansion) that strictly runs HoD's full native Auto-Save
+//      (F5, controller [Y], or F6 > Gameplay) that strictly runs HoD's full native Auto-Save
 //      first so 100% of boss chest loot, gold, souls, mastery XP, and clear flags are saved to
 //      disk before automatically relaunching everyone into the exact same chapter.
 
@@ -79,7 +79,7 @@ void SetShowPostBossPrompt(bool enabled);
 bool AllowControllerYQuickFarm();
 void SetAllowControllerYQuickFarm(bool enabled);
 
-// Draw the "Stage Control & Quick Farm" section inside F6 > Expansion.
+// Draw the "Stage Control & Quick Farm" section inside F6 > Gameplay.
 void DrawMenuSection();
 
 }  // namespace harmony::stage_flow

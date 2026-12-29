@@ -49,7 +49,7 @@ RULES = [
     # ---- engine: one feature each
     Rule("boss_hud.*", ("boss_hp_bar --chapters 1",), note="other chapters only if the boss list changed"),
     Rule("hero_achievements_core.h", ("hero_achievements",), note="--cast = the characters whose rules changed"),
-    Rule("achievements.* png_core.h", ("achievements_coop",), look="F6 > Achievements and a pop-up (one screenshot each)"),
+    Rule("achievements.* png_core.h", ("achievements_coop",), look="F6 > Collection > Achievements and a pop-up (one screenshot each)"),
     Rule("book_loadouts.cpp book_loadouts.h", ("book_loadouts",), look="the grimoire's first page and the list (one screenshot each)"),
     Rule("menu_pages.*", ("achievements", "database_menu"), look="the pages (the scenarios stop at each)"),
     Rule("database_row*.*", ("database_menu",), look="the menu with the compendiums: eleven rows inside the box, the hand on ours"),
@@ -127,7 +127,7 @@ RULES = [
          look="the changed panel (`bot_test.py menu --keep-open`, one screenshot)"),
     Rule("widescreen.h", look="one overlay that uses it, at 16:9 and at the aspect ratio it is for (docs/research/widescreen.md)"),
     Rule("game_dialog_nav.*", look="Exit Game box with keyboard and pad"),
-    Rule("osk.cpp osk.h", look="type a name with a real pad in F6 > Online (one screenshot with the keyboard up)",
+    Rule("osk.cpp osk.h", look="type a name with a real pad in F6 > Settings > Online (one screenshot with the keyboard up)",
          note="python mod_workspace/tools/imgui_checks/run_osk_harness.py first (seconds, no game)"),
     Rule("safe_file.h test_audio.h sorin_text.h *_core.h", note="its offline test is the whole check"),
     Rule("testbot.* balance_probe.* test_audio.cpp", note="test driver only: rerun the one scenario that uses what changed"),

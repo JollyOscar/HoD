@@ -1,4 +1,4 @@
-// The in-game database (Database in the main menu, under the compendiums in the lobby's menu and at a grimoire, or F6 > Database): an open book like the game's own, with every character, item, skill, enemy
+// The in-game database (Database in the main menu, under the compendiums in the lobby's menu and at a grimoire, or F6 > Collection > Database): an open book like the game's own, with every character, item, skill, enemy
 // and chapter, and how the game works, for somebody who is new to it.
 //
 // Files: database_core.h reads the player's own game files (nothing of theirs is in this repo), database_text.h is what was

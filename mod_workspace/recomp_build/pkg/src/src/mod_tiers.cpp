@@ -2273,7 +2273,7 @@ class PatchNotesDialog final : public rex::ui::ImGuiDialog {
       ImGui::ProgressBar(frac, ImVec2(-1.0f, 3.0f), "");
       ImGui::PopStyleColor(2);
 
-      ImGui::TextDisabled("Auto-closes in %ds  |  F9 to dismiss  |  F6 > Expansion",
+      ImGui::TextDisabled("Auto-closes in %ds  |  F9 to dismiss  |  F6 > Gameplay",
                           static_cast<int>(std::ceil(remaining)));
     }
     ImGui::End();
@@ -2417,68 +2417,166 @@ void TierHudDialog::OnDraw(ImGuiIO& io) {
   ImGui::End();
 }
 
-// ---- F6 Expansion Tab ----------------------------------------------------------
+// ---- F6 Gameplay Tab ----------------------------------------------------------
+
+namespace {
+
+// A short list of modes: `label` gives each one's name.
+bool PickMode(const char* name, int* mode, int count, const char* (*label)(int)) {
+  bool changed = false;
+  if (ImGui::BeginCombo(name, label(*mode))) {
+    for (int i = 0; i < count; ++i) {
+      if (ImGui::Selectable(label(i), i == *mode) && i != *mode) {
+        *mode = i;
+        changed = true;
+      }
+      if (i == *mode) ImGui::SetItemDefaultFocus();
+    }
+    ImGui::EndCombo();
+  }
+  return changed;
+}
+
+// A closed section of host rules; what is in it is greyed out for a guest.
+template <typename Body>
+void HostSection(const char* name, bool is_guest, Body body) {
+  if (!ImGui::CollapsingHeader(name)) return;
+  ImGui::Indent(6.0f);
+  ImGui::PushItemWidth(195.0f);
+  ImGui::BeginDisabled(is_guest);
+  body();
+  ImGui::EndDisabled();
+  ImGui::PopItemWidth();
+  ImGui::Unindent(6.0f);
+  ImGui::Spacing();
+}
+
+}  // namespace
 
 void ModTierTab::Draw() {
-  bool free_play = FreePlayUnlockAll();
   const auto host_override = HostOverrideSettings();
-  const std::string host_name = HostOverrideHostName();
-  const bool hosting = harmony::netplay::sessions::IsHosting();
   const bool is_guest = host_override.has_value();
 
-  ImGui::PushTextWrapPos(ImGui::GetFontSize() * 34.0f);
-  ImGui::TextColored(ImVec4(0.95f, 0.82f, 0.40f, 1.0f),
-                     "Castlevania HoD 4-Tier Expansion (v%s)", kCurrentModVersion);
-  ImGui::TextDisabled(
-      "Host rules for the whole party. Pick the difficulty (Normal, Hard, Hard+, Legend) with "
-      "LB / RB on chapter select.");
+  if (is_guest) {
+    const std::string host = HostOverrideHostName();
+    ImGui::TextColored(ImVec4(0.45f, 0.90f, 1.0f, 1.0f), "You play by the rules of the host%s: %s",
+                       host.empty() ? "" : (" (" + host + ")").c_str(), TierName(host_override->tier));
+    ImGui::PushTextWrapPos(0.0f);
+    ImGui::TextDisabled("%s", FormatQolSummary(*host_override).c_str());
+    ImGui::PopTextWrapPos();
+  } else if (harmony::netplay::sessions::IsHosting()) {
+    const ModSettings local = LocalSettings();
+    ImGui::TextColored(ImVec4(0.45f, 0.95f, 0.55f, 1.0f), "Hosting: your friends play by these rules");
+    if (ImGui::IsItemHovered()) {
+      ImGui::SetTooltip("%s\n%s", TierName(local.tier), FormatQolSummary(local).c_str());
+    }
+  }
+  const std::string hard_plus = IsHardPlusUnlocked() ? std::to_string(HardPlusClearedCount()) + "/11 cleared"
+                                                     : "locked (clear Chapter 6 on Hard)";
+  const std::string legend = IsLegendUnlocked() ? std::to_string(LegendClearedCount()) + "/11 cleared"
+                                                : "locked (clear Chapter 6 or 11 on Hard+)";
+  ImGui::PushTextWrapPos(0.0f);
+  ImGui::TextDisabled("Difficulty: LB / RB on chapter select.  Hard+ %s, Legend %s", hard_plus.c_str(), legend.c_str());
   ImGui::PopTextWrapPos();
   ImGui::Spacing();
 
-  // Live co-op sync banner (pinned above scroll area)
-  if (is_guest) {
-    ImGui::TextColored(ImVec4(0.45f, 0.90f, 1.0f, 1.0f),
-                       "Co-op Synced to Host%s: %s",
-                       host_name.empty() ? "" : (" (" + host_name + ")").c_str(),
-                       TierTag(host_override->tier));
-    const std::string qol = FormatQolSummary(*host_override);
-    ImGui::PushTextWrapPos(ImGui::GetFontSize() * 34.0f);
-    ImGui::TextColored(ImVec4(0.65f, 0.92f, 1.0f, 1.0f), "  Host Rules: %s", qol.c_str());
-    ImGui::TextDisabled("  Guests inherit the host's tier & QoL settings until leaving the lobby.");
-    ImGui::PopTextWrapPos();
-    ImGui::Separator();
-  } else if (hosting) {
-    const ModSettings local = LocalSettings();
-    const std::string qol = FormatQolSummary(local);
-    ImGui::TextColored(ImVec4(0.45f, 0.95f, 0.55f, 1.0f),
-                       "Hosting Lobby - Broadcasting: %s", TierTag(local.tier));
-    ImGui::PushTextWrapPos(ImGui::GetFontSize() * 34.0f);
-    ImGui::TextColored(ImVec4(0.60f, 0.95f, 0.68f, 1.0f), "  Host Rules: %s", qol.c_str());
-    ImGui::TextDisabled("  Friends automatically sync to your tier & sliders before each stage.");
-    ImGui::PopTextWrapPos();
-    ImGui::Separator();
-  }
-
-  // Responsive scroll container so Expansion adapts smoothly to resized / popped-out windows!
-  const float footer_reserve = ImGui::GetFrameHeightWithSpacing() * 2.0f + ImGui::GetTextLineHeightWithSpacing() * (free_play ? 4.0f : 3.0f) + 10.0f;
-  const float max_panel_h = std::max(140.0f, ImGui::GetContentRegionAvail().y - footer_reserve);
-  if (ImGui::BeginChild("##exp_host_sections", ImVec2(0.0f, max_panel_h), false)) {
-    // ---- Section 0: Stage Control & Quick Farm (Solo & Co-op) ------------------
+  if (ImGui::BeginChild("##gameplay_sections", ImVec2(0.0f, 0.0f), ImGuiChildFlags_NavFlattened)) {
     harmony::stage_flow::DrawMenuSection();
-    // ---- Stage results card & run log (local display, never host-locked) ----------
-    harmony::run_stats::DrawMenuSection();
+    HostSection("Co-op", is_guest, [] {
+      bool dupe_on = NormalizeChestDupeMode(ChestDupeMode()) == 1;
+      if (ImGui::Checkbox("Chest Dupe", &dupe_on)) SetChestDupeMode(dupe_on ? 1 : 0);
+      if (ImGui::IsItemHovered()) {
+        ImGui::SetTooltip(
+            "Every chest colour except the boss chest (brown, green, red, blue, purple).\n"
+            "When several players press open (RT / R2) within the window, everyone gets\n"
+            "one drop per player who pressed in time (2 in time = 2 drops each, 3 = 3 each...).\n"
+            "Ping is allowed for on top of the window.\n"
+            "Blue chests are not duped: each player who pressed open in time gets one drop,\n"
+            "anyone who missed the window gets none.\n"
+            "Online every blue chest gives Water of Life (base game rule, every difficulty).\n"
+            "Off is the original game: whoever is first over the network gets it.");
+      }
+      if (dupe_on) {
+        ImGui::Indent(18.0f);
+        int window_ms = ChestDupeWindowMs();
+        if (ImGui::SliderInt("Chest Dupe Window", &window_ms, kDupeWindowMinMs, kDupeWindowMaxMs,
+                             "%d ms")) {
+          SetChestDupeWindowMs(window_ms);
+        }
+        if (ImGui::IsItemHovered()) {
+          ImGui::SetTooltip(
+              "How close together players must press open for a chest to dupe.\n"
+              "100 ms (strict) to 500 ms [Default]. Ping is allowed for on top.\n"
+              "Host-synced: the host's window applies to the whole party.");
+        }
+        ImGui::Unindent(18.0f);
+      }
 
-    if (is_guest) ImGui::BeginDisabled();
+      int boss_sync = BossChestSyncMode();
+      if (PickMode("Boss Chest Sync Bonus", &boss_sync, 3, BossChestSyncLabel)) {
+        SetBossChestSyncMode(boss_sync);
+      }
+      if (ImGui::IsItemHovered()) {
+        ImGui::SetTooltip(
+            "Boss Chest (Gold Chest) dupe: when several players open it (RT / R2) within the\n"
+            "window, the whole party gets one drop per player who pressed in time,\n"
+            "wherever they are on the map. Ping is allowed for on top.\n"
+            "  Off (Vanilla): standard 1 Boss Chest drop for whoever opens it.\n"
+            "  Classic (500ms Sync) [Default]: open it within half a second of each other.\n"
+            "  Generous (1000ms Sync): open it within a second of each other.\n"
+            "(2 in time = 2 drops each, 3 = 3 each, up to 6. Solo = normal 1 drop.)");
+      }
 
-    ImGui::PushItemWidth(195.0f);
+      int party_scaling = PartyBossScaling();
+      if (PickMode("Party-Size Boss HP", &party_scaling, harmony::party_scale::kModeCount,
+                   harmony::party_scale::ModeLabel)) {
+        SetPartyBossScaling(party_scaling);
+      }
+      if (ImGui::IsItemHovered()) {
+        ImGui::SetTooltip(
+            "Gives bosses a little more HP per extra player in the stage, on top of the game's own\n"
+            "co-op boost (+40%% per extra player), so a full party doesn't melt them. Bosses only (every form); regular\n"
+            "enemies and boss damage stay as they are. Solo is never affected.\n"
+            "  Off (Vanilla) [Default]\n"
+            "  Light: +5%% per extra player (2p x1.05, 4p x1.15, 6p x1.25)\n"
+            "  Standard: +10%% per extra player (2p x1.10, 4p x1.30, 6p x1.50)\n"
+            "Even on Standard every extra player still makes the fight shorter. Host-synced.");
+      }
+      {
+        const int players = harmony::party_scale::PlayersInStage();
+        if (players > 0) {
+          ImGui::TextDisabled("This stage: %d player(s) -> boss HP x%.2f", players,
+                              harmony::party_scale::BossMult());
+        }
+      }
 
-    // ---- Section 1b: Loot Randomizer (randomizer.cpp) ---------------------------
-    harmony::rando::DrawMenuSection();
+      int skl_mode = SkeletonReviveMode();
+      if (PickMode("Skeleton Self-Revive", &skl_mode, 4, SkeletonReviveLabel)) {
+        SetSkeletonReviveMode(skl_mode);
+      }
+      if (ImGui::IsItemHovered()) {
+        ImGui::SetTooltip(
+            "Escape skeleton purgatory without waiting 15 minutes for a teammate!\n"
+            "  Off (Vanilla): standard Water of Life revive only.\n"
+            "  Kill X Enemies: kill enemies as a Skeleton to break the curse and self-revive.\n"
+            "  Auto-Revive Timer: automatically revive after surviving N seconds as a Skeleton.\n"
+            "  Kill X or Timer: whichever finishes first revives you! Host-synced.");
+      }
 
-    // ---- Section 2: Progression & Economy --------------------------------------
-    if (ImGui::CollapsingHeader("Progression & Economy (Host)", ImGuiTreeNodeFlags_DefaultOpen)) {
-      ImGui::Indent(6.0f);
-
+      if (skl_mode == 1 || skl_mode == 3) {
+        int kills = SkeletonReviveKills();
+        if (ImGui::SliderInt("Kills to Self-Revive", &kills, 1, 20, "%d kills")) {
+          SetSkeletonReviveKills(kills);
+        }
+      }
+      if (skl_mode == 2 || skl_mode == 3) {
+        int secs = SkeletonReviveSeconds();
+        if (ImGui::SliderInt("Auto-Revive Timer", &secs, 10, 180, "%d sec")) {
+          SetSkeletonReviveSeconds(secs);
+        }
+      }
+    });
+    HostSection("Loot & Gold", is_guest, [] {
       int gold_mult = GoldMultiplier();
       if (ImGui::SliderInt("Gold Earned Multiplier", &gold_mult, 1, 10, "%dx")) {
         SetGoldMultiplier(gold_mult);
@@ -2501,8 +2599,8 @@ void ModTierTab::Draw() {
       }
 
       int pity_mode = PityMode();
-      if (ImGui::SliderInt("Rare Drop Pity Protection", &pity_mode, 0,
-                           harmony::pity::kModeCount - 1, harmony::pity::ModeLabel(pity_mode))) {
+      if (PickMode("Rare Drop Pity Protection", &pity_mode, harmony::pity::kModeCount,
+                   harmony::pity::ModeLabel)) {
         SetPityMode(pity_mode);
       }
       if (ImGui::IsItemHovered()) {
@@ -2529,16 +2627,13 @@ void ModTierTab::Draw() {
                               harmony::pity::CurrentDryStreak());
         }
       }
-
-      ImGui::Unindent(6.0f);
-      ImGui::Spacing();
-    }
-
-    // ---- Section 3: Spell, Glyph & Soul Farming --------------------------------
-    if (ImGui::CollapsingHeader("Spell, Glyph & Soul Farming (Host)",
-                                ImGuiTreeNodeFlags_DefaultOpen)) {
-      ImGui::Indent(6.0f);
-
+    });
+    ImGui::BeginDisabled(is_guest);
+    ImGui::PushItemWidth(195.0f);
+    harmony::rando::DrawMenuSection();
+    ImGui::PopItemWidth();
+    ImGui::EndDisabled();
+    HostSection("Spells, Glyphs & Souls", is_guest, [] {
       bool cha_guaranteed = CharlotteAbsorbGuaranteed();
       int cha_mult = CharlotteAbsorbMultiplier();
       if (cha_guaranteed) ImGui::BeginDisabled();
@@ -2598,37 +2693,6 @@ void ModTierTab::Draw() {
                           "0 = Default (vanilla rates).");
       }
 
-      ImGui::Unindent(6.0f);
-      ImGui::Spacing();
-    }
-
-    // ---- Section 4: Combat & Mobility QoL --------------------------------------
-    if (ImGui::CollapsingHeader("Combat & Mobility QoL (Host)", ImGuiTreeNodeFlags_DefaultOpen)) {
-      ImGui::Indent(6.0f);
-
-      int party_scaling = PartyBossScaling();
-      if (ImGui::SliderInt("Party-Size Boss HP", &party_scaling, 0, harmony::party_scale::kModeCount - 1,
-                           harmony::party_scale::ModeLabel(party_scaling))) {
-        SetPartyBossScaling(party_scaling);
-      }
-      if (ImGui::IsItemHovered()) {
-        ImGui::SetTooltip(
-            "Gives bosses a little more HP per extra player in the stage, on top of the game's own\n"
-            "co-op boost (+40%% per extra player), so a full party doesn't melt them. Bosses only (every form); regular\n"
-            "enemies and boss damage stay as they are. Solo is never affected.\n"
-            "  Off (Vanilla) [Default]\n"
-            "  Light: +5%% per extra player (2p x1.05, 4p x1.15, 6p x1.25)\n"
-            "  Standard: +10%% per extra player (2p x1.10, 4p x1.30, 6p x1.50)\n"
-            "Even on Standard every extra player still makes the fight shorter. Host-synced.");
-      }
-      {
-        const int players = harmony::party_scale::PlayersInStage();
-        if (players > 0) {
-          ImGui::TextDisabled("This stage: %d player(s) -> boss HP x%.2f", players,
-                              harmony::party_scale::BossMult());
-        }
-      }
-
       int mp_regen = BonusMpRegen();
       if (ImGui::SliderInt("Bonus MP Recovery", &mp_regen, 0, 5,
                            mp_regen == 0 ? "Off (Vanilla)" : "+%d tier(s)")) {
@@ -2639,7 +2703,38 @@ void ModTierTab::Draw() {
                           "+1 = Sage Ring, +2 = Chaos Ring, +3 = Bishamon Raiment.\n"
                           "Default = Off (vanilla). Applies when entering a stage or changing gear (Grimoire).");
       }
+    });
+    HostSection("High-FPS Tech", is_guest, [] {
+      int tech_mode = TechFpsMode();
+      if (PickMode("High-FPS Tech Consistency", &tech_mode, 3, TechFpsLabel)) {
+        SetTechFpsMode(tech_mode);
+      }
+      if (ImGui::IsItemHovered()) {
+        ImGui::SetTooltip(
+            "Keeps Dive Kick Ledge Boosts, Acceleration Glitch, HardLand / Backdash / Slide\n"
+            "distances, and Jump Apex height consistent at 90/120/144/240+ FPS:\n"
+            "  Off (Vanilla): raw high-FPS physics (narrower ledge-boost windows above 60 FPS).\n"
+            "  Classic 60 FPS Feel [Default]: restores exact 60 FPS landing-frame ledge slide,\n"
+            "    HardLand/Backdash/Slide Euler distance, and Jump Apex without touching inputs.\n"
+            "  30 FPS Glitch Feel: gives full 30-FPS Dive Kick Ledge Boost slide-off windows\n"
+            "    while keeping smooth 60-240+ FPS visuals!");
+      }
 
+      ImGui::PushTextWrapPos(ImGui::GetFontSize() * 32.0f);
+      ImGui::TextDisabled(
+          "Tip: Press F7 anytime for console 30 FPS skips (restores your normal FPS on press).");
+      ImGui::PopTextWrapPos();
+    });
+    if (ImGui::CollapsingHeader("Boss Rush & Endless")) {
+      ImGui::Indent(6.0f);
+      harmony::extras::DrawBossRushSection();
+      ImGui::Unindent(6.0f);
+      ImGui::Spacing();
+    }
+    harmony::run_stats::DrawMenuSection();
+    if (ImGui::CollapsingHeader("Practice (God Mode, Infinite Mana, Free Play, Boss Warp)")) {
+      ImGui::Indent(6.0f);
+      ImGui::BeginDisabled(is_guest);
       bool inf_mp = InfiniteMana();
       if (ImGui::Checkbox("Infinite Mana (All Characters)", &inf_mp)) {
         SetInfiniteMana(inf_mp);
@@ -2660,170 +2755,42 @@ void ModTierTab::Draw() {
             "HP drains, and instant-death crushers while still letting Charlotte absorb spells\n"
             "and Shanoa absorb glyphs! Host-synced; toggles live mid-stage!");
       }
-
-      ImGui::Unindent(6.0f);
+      ImGui::EndDisabled();
+      bool free_play = FreePlayUnlockAll();
+      if (ImGui::Checkbox("Free Play (Unlock Hard Mode, All Chapters & All Tiers)", &free_play)) {
+        SetFreePlayUnlockAll(free_play);
+        if (free_play) {
+          harmony::notice::Post(
+              "Free Play ON: Hard Mode & all chapters unlocked in Stage Select!", 5.0);
+        }
+      }
+      if (ImGui::IsItemHovered()) {
+        ImGui::SetTooltip("Unlocks Hard Mode + all installed Chapters (1-11) in Stage Select and\n"
+                          "lets you pick Hard+ or Legend right away without modifying your save.\n"
+                          "If already on Stage Select, back out and re-enter to switch to Hard.");
+      }
+      if (free_play) {
+        ImGui::TextColored(ImVec4(0.55f, 0.92f, 0.65f, 1.0f),
+                           "  Every difficulty is open: LB / RB on chapter select.");
+      }
       ImGui::Spacing();
-    }
-
-    // ---- Section 4b: Skeleton Self-Revive / Death Rework (Host) ----------------
-    if (ImGui::CollapsingHeader("Skeleton Self-Revive / Death Rework (Host)",
-                                ImGuiTreeNodeFlags_DefaultOpen)) {
-      ImGui::Indent(6.0f);
-
-      int skl_mode = SkeletonReviveMode();
-      if (ImGui::SliderInt("Self-Revive Mode", &skl_mode, 0, 3, SkeletonReviveLabel(skl_mode))) {
-        SetSkeletonReviveMode(skl_mode);
-      }
-      if (ImGui::IsItemHovered()) {
-        ImGui::SetTooltip(
-            "Escape skeleton purgatory without waiting 15 minutes for a teammate!\n"
-            "  Off (Vanilla): standard Water of Life revive only.\n"
-            "  Kill X Enemies: kill enemies as a Skeleton to break the curse and self-revive.\n"
-            "  Auto-Revive Timer: automatically revive after surviving N seconds as a Skeleton.\n"
-            "  Kill X or Timer: whichever finishes first revives you! Host-synced.");
-      }
-
-      if (skl_mode == 1 || skl_mode == 3) {
-        int kills = SkeletonReviveKills();
-        if (ImGui::SliderInt("Kills to Self-Revive", &kills, 1, 20, "%d kills")) {
-          SetSkeletonReviveKills(kills);
-        }
-      }
-      if (skl_mode == 2 || skl_mode == 3) {
-        int secs = SkeletonReviveSeconds();
-        if (ImGui::SliderInt("Auto-Revive Timer", &secs, 10, 180, "%d sec")) {
-          SetSkeletonReviveSeconds(secs);
-        }
-      }
-
+      harmony::extras::DrawBossWarpSection();
       ImGui::Unindent(6.0f);
-      ImGui::Spacing();
     }
-
-    // ---- Section 5: Tech & Glitch Consistency ----------------------------------
-    if (ImGui::CollapsingHeader("Tech & Glitch Consistency (Host)",
-                                ImGuiTreeNodeFlags_DefaultOpen)) {
-      ImGui::Indent(6.0f);
-
-      int dupe_pos = NormalizeChestDupeMode(ChestDupeMode());  // 0 Off, 1 Dupe
-      if (ImGui::SliderInt("Co-op Chest Dupe", &dupe_pos, 0, 1, ChestDupeLabel(dupe_pos))) {
-        SetChestDupeMode(dupe_pos);
-      }
-      if (ImGui::IsItemHovered()) {
-        ImGui::SetTooltip(
-            "Every chest colour except the boss chest (brown, green, red, blue, purple).\n"
-            "Dupe: when several players press open (RT / R2) within the window, everyone gets\n"
-            "one drop per player who pressed in time (2 in time = 2 drops each, 3 = 3 each...).\n"
-            "Ping is allowed for on top of the window.\n"
-            "Blue chests are not duped: each player who pressed open in time gets one drop,\n"
-            "anyone who missed the window gets none.\n"
-            "Online every blue chest gives Water of Life (base game rule, every difficulty).\n"
-            "  Off (Vanilla Ping): raw network race (<1 frame on low-ping P2P).\n"
-            "  Dupe [Default]: open within the window set below (100 to 500 ms).");
-      }
-      if (dupe_pos == 1) {
-        int window_ms = ChestDupeWindowMs();
-        if (ImGui::SliderInt("Chest Dupe Window", &window_ms, kDupeWindowMinMs, kDupeWindowMaxMs,
-                             "%d ms")) {
-          SetChestDupeWindowMs(window_ms);
-        }
-        if (ImGui::IsItemHovered()) {
-          ImGui::SetTooltip(
-              "How close together players must press open for a chest to dupe.\n"
-              "100 ms (strict) to 500 ms [Default]. Ping is allowed for on top.\n"
-              "Host-synced: the host's window applies to the whole party.");
-        }
-      }
-
-      int boss_sync = BossChestSyncMode();
-      if (ImGui::SliderInt("Co-op Boss Chest Sync Bonus", &boss_sync, 0, 2,
-                           BossChestSyncLabel(boss_sync))) {
-        SetBossChestSyncMode(boss_sync);
-      }
-      if (ImGui::IsItemHovered()) {
-        ImGui::SetTooltip(
-            "Boss Chest (Gold Chest) dupe: when several players open it (RT / R2) within the\n"
-            "window, the whole party gets one drop per player who pressed in time,\n"
-            "wherever they are on the map. Ping is allowed for on top.\n"
-            "  Off (Vanilla): standard 1 Boss Chest drop for whoever opens it.\n"
-            "  Classic (500ms Sync) [Default]: open it within half a second of each other.\n"
-            "  Generous (1000ms Sync): open it within a second of each other.\n"
-            "(2 in time = 2 drops each, 3 = 3 each, up to 6. Solo = normal 1 drop.)");
-      }
-
-      int tech_mode = TechFpsMode();
-      if (ImGui::SliderInt("High-FPS Tech Consistency", &tech_mode, 0, 2,
-                           TechFpsLabel(tech_mode))) {
-        SetTechFpsMode(tech_mode);
-      }
-      if (ImGui::IsItemHovered()) {
-        ImGui::SetTooltip(
-            "Keeps Dive Kick Ledge Boosts, Acceleration Glitch, HardLand / Backdash / Slide\n"
-            "distances, and Jump Apex height consistent at 90/120/144/240+ FPS:\n"
-            "  Off (Vanilla): raw high-FPS physics (narrower ledge-boost windows above 60 FPS).\n"
-            "  Classic 60 FPS Feel [Default]: restores exact 60 FPS landing-frame ledge slide,\n"
-            "    HardLand/Backdash/Slide Euler distance, and Jump Apex without touching inputs.\n"
-            "  30 FPS Glitch Feel: gives full 30-FPS Dive Kick Ledge Boost slide-off windows\n"
-            "    while keeping smooth 60-240+ FPS visuals!");
-      }
-
-      ImGui::PushTextWrapPos(ImGui::GetFontSize() * 32.0f);
-      ImGui::TextDisabled(
-          "Tip: Press F7 anytime for console 30 FPS skips (restores your normal FPS on press).");
-      ImGui::PopTextWrapPos();
-
-      ImGui::Unindent(6.0f);
-      ImGui::Spacing();
-    }
-
-    ImGui::PopItemWidth();
 
     ImGui::Spacing();
-    if (ImGui::SmallButton("Reset All QoL Sliders to Expansion Defaults")) {
+    ImGui::BeginDisabled(is_guest);
+    if (ImGui::SmallButton("Reset All to Defaults")) {
       ResetQolDefaults();
-      harmony::notice::Post("QoL sliders reset to Expansion defaults!", 3.5);
+      harmony::notice::Post("Host rules are back to the mod's defaults", 3.5);
     }
-
-    if (is_guest) ImGui::EndDisabled();
+    ImGui::EndDisabled();
+    ImGui::SameLine();
+    if (ImGui::SmallButton("Patch Notes (F9)")) TogglePatchNotes();
+    ImGui::TextDisabled("Build tag: 2.04-ExMod%s (isolated from public vanilla lobbies)",
+                        kCurrentModVersion);
   }
   ImGui::EndChild();
-
-  ImGui::Separator();
-
-  // Local options (always interactive even for Guests)
-  if (ImGui::Checkbox("Free Play (Unlock Hard Mode, All Chapters & All Tiers)", &free_play)) {
-    SetFreePlayUnlockAll(free_play);
-    if (free_play) {
-      harmony::notice::Post(
-          "Free Play ON: Hard Mode & all chapters unlocked in Stage Select!", 5.0);
-    }
-  }
-  if (ImGui::IsItemHovered()) {
-    ImGui::SetTooltip("Unlocks Hard Mode + all installed Chapters (1-11) in Stage Select and\n"
-                      "lets you pick Hard+ or Legend right away without modifying your save.\n"
-                      "If already on Stage Select, back out and re-enter to switch to Hard.");
-  }
-  if (free_play) {
-    ImGui::TextColored(ImVec4(0.55f, 0.92f, 0.65f, 1.0f),
-                       "  Every difficulty is open: LB / RB on chapter select.");
-  }
-  if (IsHardPlusUnlocked()) {
-    ImGui::TextDisabled("Hard+: %d/11 chapters cleared", HardPlusClearedCount());
-  } else {
-    ImGui::TextDisabled("Hard+: clear Chapter 6 on Hard to unlock");
-  }
-  if (IsLegendUnlocked()) {
-    ImGui::TextDisabled("Legend: %d/11 chapters cleared", LegendClearedCount());
-  } else {
-    ImGui::TextDisabled("Legend: clear Chapter 6 or 11 on Hard+ to unlock");
-  }
-
-  if (ImGui::SmallButton("Patch Notes (F9)")) {
-    TogglePatchNotes();
-  }
-
-  ImGui::TextDisabled("Build tag: 2.04-ExMod%s (isolated from public vanilla lobbies)",
-                      kCurrentModVersion);
 }
 
 }  // namespace harmony::mod_tiers

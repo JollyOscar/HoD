@@ -147,7 +147,7 @@ These make **distances** match 60 FPS, but they **don't widen either one-frame w
 made it worse: fix 1 shifts where the slide ends without making the timing easier.
 
 **Options, from simplest to best:**
-1. **Play tech runs at a 60 FPS limit** (F6 → Graphics). That's exact console behavior and needs no code.
+1. **Play tech runs at a 60 FPS limit** (F6 → Settings > Graphics). That's exact console behavior and needs no code.
 2. **A "60 Hz tech window" assist:** at the end of landing recovery, treat the floor-to-air transition and the jump press as
    simultaneous if they happen within 1/60 s of each other (or 1/30 s for 30 FPS feel). That restores the console's
    timing window at any FPS without changing distances. It needs locating the recovery-end and jump-input handling

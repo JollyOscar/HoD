@@ -5060,7 +5060,7 @@ void JukeboxTab::Draw() {
                          reachable_peers == 1 ? "" : "s", s.cached_shared_count,
                          s.cached_shared_count == 1 ? "" : "s");
     } else {
-      ImGui::TextDisabled("  Room Sync ready (host or join a room in F6 > Online)");
+      ImGui::TextDisabled("  Room Sync ready (host or join a room in F6 > Settings > Online)");
     }
     if (s.cached_shared_count > 0) {
       ImGui::SameLine();

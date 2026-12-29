@@ -1,4 +1,4 @@
-// harmonyrecomp - save data: where it is and a one-click backup (F6 > Saves).
+// harmonyrecomp - save data: where it is and a one-click backup (F6 > Settings > Saves).
 
 #include "saves.h"
 

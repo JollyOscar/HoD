@@ -238,7 +238,7 @@ bool AutoPatchNotes();
 void SetAutoPatchNotes(bool show);
 
 // Unintrusive bottom-right "What's New" patch notes card (auto-shown once after an update,
-// toggleable/dismissible anytime with F9 or from F6 > Expansion; never steals input).
+// toggleable/dismissible anytime with F9 or from F6 > Gameplay; never steals input).
 void InitPatchNotesUi(rex::ui::ImGuiDrawer* drawer, rex::ui::WindowedAppContext* app_context);
 void ShutdownPatchNotesUi();
 void MaybeShowStartupPatchNotes();
@@ -252,7 +252,7 @@ std::optional<HardTier> HostOverrideTier();
 std::optional<ModSettings> HostOverrideSettings();
 std::string HostOverrideHostName();
 
-// Progress summary counts for F6 > Expansion tab.
+// Progress summary counts for F6 > Gameplay tab.
 int HardPlusClearedCount();
 int LegendClearedCount();
 uint32_t HardPlusClearedMask();
@@ -283,7 +283,7 @@ class TierHudDialog final : public rex::ui::ImGuiDialog {
   void OnDraw(ImGuiIO& io) override;
 };
 
-// "Expansion" tab inside the F6 Settings menu.
+// The Gameplay tab of the F6 menu.
 class ModTierTab {
  public:
   void Draw();

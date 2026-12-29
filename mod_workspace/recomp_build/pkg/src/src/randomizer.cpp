@@ -182,7 +182,7 @@ std::string EffectiveMapCode() {
 }
 
 void DrawMenuSection() {
-  if (!ImGui::CollapsingHeader("Loot Randomizer (Host)")) return;
+  if (!ImGui::CollapsingHeader("Loot Randomizer")) return;
   ImGui::Indent(6.0f);
   ImGui::PushTextWrapPos(ImGui::GetFontSize() * 34.0f);
   bool loaded = false;

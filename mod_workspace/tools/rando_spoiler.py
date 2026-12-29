@@ -7,7 +7,7 @@ hrmod/loot_catalog.tsv, stage files), so it shows exactly what the engine does.
     python mod_workspace\\tools\\rando_spoiler.py --seed 123456 --mode chaos --chapter 1 --difficulty hard
     python mod_workspace\\tools\\rando_spoiler.py --seed 123456 --fingerprint   # map code only
 
-The map code printed first is what F6 > Expansion > Loot Randomizer shows (first 8 hex digits).
+The map code printed first is what F6 > Gameplay > Loot Randomizer shows (first 8 hex digits).
 """
 
 from __future__ import annotations
