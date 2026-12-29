@@ -1,11 +1,20 @@
 # Patch Notes: Castlevania HoD Expansion Mod
 
-Latest: **v3.3.5**. Newest release first. Every note is the text published with that release on GitHub.
+Latest: **v3.3.6**. Newest release first. Every note is the text published with that release on GitHub.
 
 **Updating:** open `launch_modded.bat` as usual; it updates before the game starts. Everyone in a co-op room needs
 the same version: different versions can't join each other.
 
 New install: download [HoD_ModPack.zip](https://github.com/JollyOscar/HoD/releases/latest/download/HoD_ModPack.zip), extract it and run `install_mod.bat`.
+
+## v3.3.6 (2026-12-29)
+
+- **New:** The music player has a new look, in three themes: Brass (the default), Parchment and Modern. The small player on the screen shows just the song and its time while you play and opens to all its buttons when the mouse is on it, when you press one of its keys, or while F6 is open. The Jukebox tab matches it. Change the theme in F6 > Jukebox > Player; when the small player shows is in F6 > HUD.
+- **Fix:** The letters in the in-game database were missing their bottom and right edge.
+- **Change:** Skill experience is now always 10x the original game's, for everybody. It was 5x with a slider in F6 > Expansion, and the slider is gone.
+- **Change:** Tidier F6 menu: 6 tabs instead of 12. Settings holds Graphics, Controls, Online and Saves; HUD everything on screen; Gameplay the host rules, Boss Rush and a Practice section (God Mode, Infinite Mana, Free Play, Boss Warp), all closed until you open them; Collection the loot tables, achievements and database. The difficulty picker is gone from F6: pick Normal, Hard, Hard+ or Legend with LB / RB on chapter select. The switches for on-screen displays are only in F6 > HUD now, not in a second tab as well.
+
+Sync hash `88B07F92B7F6` · [Release page](https://github.com/JollyOscar/HoD/releases/tag/v3.3.6)
 
 ## v3.3.5 (2026-12-28)
 
