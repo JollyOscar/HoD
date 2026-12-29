@@ -51,6 +51,7 @@
 #include "teammates.h"
 #include "voice_language.h"
 #include "sorin_crush.h"
+#include "rafe_cards.h"
 #include "sorin_moves.h"
 #include "jukebox.h"
 #include "game_dialog_nav.h"
@@ -710,6 +711,12 @@ bool RunStep(size_t index, const Step& step) {
                                       Arg<bool>(a, "follow", false));
     TEST_LOG("dump_enemies armed {} t={}", Arg<std::string>(a, "label", ""), WallMs());
     return SleepMs(300);
+  }
+  if (act == "rafe") {
+    // Rafe's cards: card = 0..6 with copies = N (not saved); logs what happened since the last call.
+    if (a.contains("card")) harmony::rafe_cards::TestSetCopies(static_cast<int>(ArgNum(a, "card", -1)), static_cast<int>(ArgNum(a, "copies", 1)));
+    TEST_LOG("rafe cards {}: {}", Arg<std::string>(a, "label", ""), harmony::rafe_cards::DescribeForTest());
+    return true;
   }
   if (act == "sorin") {
     // Sorin's moves: act_as = true gives them to the local character, focus = N sets the meter;

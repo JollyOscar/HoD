@@ -83,11 +83,13 @@
 #include "voice_language.h"
 #include "sorin_crush.h"
 #include "sorin_gear_core.h"
+#include "rafe_cards.h"
 #include "sorin_moves.h"
 #include "sorin_skills_core.h"
 #include "sorin_slot.h"
 #include "card_aura.h"
 #include "sorin_movelist.h"
+#include "rafe_movelist.h"
 #include "card_icons.h"
 #include "card_rewards.h"
 #include "cards.h"
@@ -108,6 +110,8 @@
 #include "sprite_preview_core.h"
 #include "card_sound.h"
 #include "practice.h"
+#include "rafe_core.h"
+#include "rafe_menu.h"
 #include "rival.h"
 #include "yamato_id.h"
 #include "widescreen.h"
@@ -178,7 +182,8 @@ constexpr std::array<uint32_t, 17> kFallbackBounds = {
 constexpr uint32_t kItemIdEnd = 8331u;  // one past the last global item id
 static_assert(kFallbackBounds.back() == kItemIdEnd);
 
-constexpr int kCharCount = 12;  // 12 = the mod's own character (sorin_slot.cpp)
+constexpr int kCharCount = 13;  // 12 and 13 = the mod's own characters (sorin_slot.cpp, rafe.cpp)
+constexpr int kSorinChar = 12, kGameCharCount = 11;
 // Everything per character, by char id (0 = none). folder: under data/opd/player/, in the base game or a DLC
 // package (dlc). col: the character's palette file there. preview: a standing-pose sprite sheet next to it.
 struct CharInfo {
@@ -202,6 +207,7 @@ constexpr CharInfo kChars[kCharCount + 1] = {
     {"Simon Belmont", "simon", "c_simon.col", "f_simon00.csr", true},        // 10
     {"Getsu Fuma", "fuma", "c_fuma.col", "f_fuma00.csr", true},              // 11
     {"Sorin Valcrest", "sorin", "c_sorin.col", "f_sorin00.csr", false},      // 12
+    {"Rafe Harrow", "rafe", "c_rafe.col", "f_rafe00.csr", false},            // 13
 };
 static_assert(std::size(kChars) == kCharCount + 1);
 constexpr auto kCharNames = [] {
@@ -459,21 +465,26 @@ int ReadActiveCharId() {
   return (cid >= 1 && cid <= kCharCount) ? cid : 0;
 }
 
-// Characters to list in the F6 menus: the last one (Sorin) only when this install has him.
-int ListedCharCount() {
+// Characters to list in the F6 menus: the mod's own ones (the last ones) only when this install has them.
+int ListedCharCount(int only = 0) {
   auto* mem = REX_KERNEL_MEMORY();
-  if (!mem) return kCharCount - 1;
+  if (!mem) return kGameCharCount;
   auto rd = [&](uint32_t addr) {
     return rex::memory::load_and_swap<uint32_t>(mem->TranslateVirtual<const uint8_t*>(addr));
   };
   const uint32_t mgr = rd(kRosterPtrAddr);
-  if (!mgr) return kCharCount - 1;
+  if (!mgr) return kGameCharCount;
   const uint32_t begin = rd(mgr + 4u), end = rd(mgr + 8u);
-  if (!begin || end <= begin || (end - begin) / kRosterStride > 32u) return kCharCount - 1;
+  if (!begin || end <= begin || (end - begin) / kRosterStride > 32u) return kGameCharCount;
+  int most = kGameCharCount;
+  bool found = false;
   for (uint32_t rec = begin; rec + kRosterStride <= end; rec += kRosterStride) {
-    if (rd(rec) == static_cast<uint32_t>(kCharCount)) return kCharCount;
+    if (const uint32_t id = rd(rec); id <= static_cast<uint32_t>(kCharCount)) {
+      most = std::max(most, static_cast<int>(id));
+      found |= static_cast<int>(id) == only;
+    }
   }
-  return kCharCount - 1;
+  return only ? (found ? only : 0) : most;
 }
 
 int ReadCharColorSlot(int char_id) {
@@ -1342,7 +1353,7 @@ void EnsureOrigColLoadedLocked(ExtrasState& s, int char_id) {
     if (source.char_id == char_id && LoadStandingPreview(s.sprites[char_id], p.parent_path(), source)) return;
   }
   LoadSpritePreview(s.sprites[char_id], p.parent_path(), info.preview,
-                    char_id == kCharCount);  // the last one is Sorin
+                    char_id == kSorinChar);
 }
 
 // The character's standing sprite as a palette shows it: a skin or hair split also retouches the sheet.
@@ -1972,6 +1983,10 @@ void OnNetPacket(uint32_t from_vip, uint16_t /*from_port*/, const uint8_t* data,
     harmony::sorin_moves::OnNetPacket(from_vip, data, len);
     return;
   }
+  if (type == kPktRafe) {
+    harmony::rafe_cards::OnNetPacket(from_vip, data, len);
+    return;
+  }
   if (type == kPktCardPickup) {
     harmony::cards::OnNetPacket(from_vip, data, len);
     return;
@@ -2596,6 +2611,7 @@ class ExtrasHudDialog final : public rex::ui::ImGuiDialog {
     harmony::practice::Draw(io);
     harmony::rival::Draw(io);
     harmony::sorin_moves::Draw(io);
+    harmony::rafe_cards::Draw(io);
     harmony::card_aura::Draw(io);  // before the crush: its darkness and its glass lie over the auras
     harmony::sorin_crush::Draw(io);
     harmony::teammates::Draw(io);
@@ -2817,6 +2833,7 @@ void Init(const std::filesystem::path& user_data_root,
   E().initialized = true;
   harmony::pity::Init(user_data_root);
   harmony::cards::Init(user_data_root);
+  harmony::rafe_cards::Init(user_data_root);
   harmony::card_aura::Init(user_data_root);
   harmony::tier_records::Init(user_data_root);
   harmony::daily::Init(user_data_root);
@@ -4327,6 +4344,7 @@ void OnMainLoopTick(PPCContext& ctx, uint8_t* base) {
   harmony::voice_language::OnMainLoopTick(base);
   harmony::skill_levels::OnMainLoopTick(base);
   harmony::sorin_slot::OnMainLoopTick(base);
+  harmony::rafe_menu::OnMainLoopTick(base);
   harmony::achievements::OnMainLoopTick(ctx, base);
 }
 
@@ -4383,6 +4401,7 @@ void RequestBossDownRevive() {
 
 void OnStageLifecycleEvent(int event_type, int chapter, bool /*is_hard*/, int end_reason) {
   harmony::cards::OnStageChange(event_type == 2 || event_type == 3);
+  harmony::rafe_cards::OnStageChange();
   std::string toast;
   {
     std::lock_guard lock(E().mutex);
@@ -6025,9 +6044,9 @@ void BuildsTab::Draw() {
           ImGui::SameLine(0.0f, 0.0f);
           harmony::special_items::Name(w0, dim, harmony::special_items::IsSpecialGid(preset.slots[0]));
           ImGui::SameLine(0.0f, 0.0f);
-          // Sorin (kCharCount, the last one) has no Y hand: Y is his distant cut and the row is off in his record
+          // Sorin has no Y hand: Y is his distant cut and the row is off in his record
           // (patchers/sorin_gear.py), so no "/ (Empty)" for him. LoadLoadoutsLocked empties it in older loadouts.
-          if (cid != kCharCount) {
+          if (cid != kSorinChar) {
             ImGui::TextDisabled(" / ");
             ImGui::SameLine(0.0f, 0.0f);
             harmony::special_items::Name(w1, dim, harmony::special_items::IsSpecialGid(preset.slots[1]));
@@ -6069,8 +6088,12 @@ void BuildsTab::Draw() {
     ImGui::EndTabItem();
   }
   // Sorin's move list: only where this install has him.
-  if (ListedCharCount() == kCharCount && ImGui::BeginTabItem("Sorin's Moves")) {
-    harmony::sorin_movelist::DrawPanel(ReadActiveCharId() == kCharCount);
+  if (HasSorin() && ImGui::BeginTabItem("Sorin's Moves")) {
+    harmony::sorin_movelist::DrawPanel(ReadActiveCharId() == kSorinChar);
+    ImGui::EndTabItem();
+  }
+  if (HasRafe() && ImGui::BeginTabItem("Rafe's Cards")) {
+    harmony::rafe_movelist::DrawPanel(ReadActiveCharId() == static_cast<int>(rafe::kCharId));
     ImGui::EndTabItem();
   }
 
@@ -6897,7 +6920,8 @@ bool BossRushRunning() {
   return E().rush.active && !E().rush.finished;
 }
 
-bool HasSorin() { return ListedCharCount() == kCharCount; }
+bool HasSorin() { return ListedCharCount(kSorinChar) == kSorinChar; }
+bool HasRafe() { return ListedCharCount(static_cast<int>(rafe::kCharId)) == static_cast<int>(rafe::kCharId); }
 
 std::vector<uint32_t> PlusItems() {
   std::vector<uint32_t> out;
@@ -7068,6 +7092,7 @@ std::string ItemName(uint32_t global_item_id) {
   if (const auto skill = sorin_skills::SkillOfGid(global_item_id); skill != sorin_skills::kNone) {
     return sorin_skills::kInfo[skill].name;  // the level-up pop-up
   }
+  if (const int card = rafe_menu::CardOfGid(global_item_id); card >= 0) return rafe::kInfo[card].name;
   std::lock_guard lock(E().mutex);
   return LookupItemNameByGidLocked(E(), global_item_id, nullptr);
 }

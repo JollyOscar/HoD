@@ -47,6 +47,7 @@ MODE_NAMES = {MODE_OFF: "off", MODE_BALANCED: "balanced", MODE_CHAOS: "chaos"}
 # Not shuffled: 1 gold, 13 USEI consumables (Water of Life and other stage items live there).
 SHUFFLE_TYPES = (3, 4, 5, 6, 7, 8, 9, 10, 11, 12)
 SORIN_ONLY_MASK = 0x800  # patchers/sorin_gear.py SORIN_BIT
+RAFE_ONLY_MASK = 0x1000  # patchers/rafe_gear.py RAFE_BIT
 RARITY_U16 = {"WEPN": 72, "GURD": 36}  # same fields tools/hod_inspector.py reads
 
 MASK64 = (1 << 64) - 1
@@ -56,16 +57,16 @@ GOLDEN = 0x9E3779B97F4A7C15
 def custom_gear_keys() -> Set[Key]:
     """The mod's tier-gated +1 / +2 gear (never shuffled in or out)."""
     from patchers.gear import ALL_GUARDS, ALL_WEAPONS
-    from patchers.sorin_gear import tier_gear
+    from patchers import rafe_gear, sorin_gear
 
     return ({(3, w["id"]) for w in ALL_WEAPONS} | {(4, g["id"]) for g in ALL_GUARDS}
-            | set(tier_gear()))
+            | set(sorin_gear.tier_gear()) | set(rafe_gear.tier_gear()))
 
 
 def _class_order(key: tuple) -> tuple:
-    """Classes sort by (category, mask, band), Sorin-only items after everything else: class ids
-    seed the shuffle, so adding him must not renumber (and reshuffle) anybody else's items."""
-    return (key[1] == SORIN_ONLY_MASK, key)
+    """Classes sort by (category, mask, band), Sorin-only items after everything else and Rafe-only ones after those: class ids
+    seed the shuffle, so adding either must not renumber (and reshuffle) anybody else's items."""
+    return ((SORIN_ONLY_MASK, RAFE_ONLY_MASK).index(key[1]) + 1 if key[1] in (SORIN_ONLY_MASK, RAFE_ONLY_MASK) else 0, key)
 
 
 def rarity_band(rarity: int) -> int:
@@ -192,7 +193,7 @@ class ClassTable:
         bkeys = {}
         ckeys = {}
         for k in picked:
-            # Items no vanilla character can use are Sorin's: they keep his bit as their mask.
+            # Items no vanilla character can use are Sorin's or Rafe's: they keep that bit as their mask.
             m = model.mask[k] or getattr(model, "raw_mask", {}).get(k, 0)
             band = rarity_band(rarities.get(k, 0)) if k[0] in (3, 4) else 0
             bkeys[k] = (k[0], m, band)

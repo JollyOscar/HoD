@@ -72,6 +72,8 @@
 #include "run_stats.h"
 #include "safe_file.h"
 #include "sorin_crush.h"
+#include "rafe.h"
+#include "rafe_cards.h"
 #include "sorin_moves.h"
 #include "sorin_skills_core.h"
 #include "endless.h"
@@ -714,6 +716,7 @@ int IdentifyPlayerColCharId(const std::string& path) {
   if (ends("c_simon.col")) return 10;   // Simon Belmont
   if (ends("c_fuma.col")) return 11;    // Getsu Fuma
   if (ends("c_sorin.col")) return 12;   // Sorin Valcrest
+  if (ends("c_rafe.col")) return 13;    // Rafe Harrow
   return 0;
 }
 
@@ -3522,6 +3525,7 @@ void SyncYokoDiveKickVtable(rex::memory::Memory* mem, uint32_t player_dll) {
 thread_local uint32_t g_cha_dive_hitbox_anim = 0u;
 thread_local bool g_sorin_body_box_only = false;  // Sorin shows one of his own poses
 thread_local bool g_sorin_stands = false;  // and waits for a hit in his counter's stance
+thread_local int g_rafe_body = 0;  // the same for Rafe in his rush on ice: how high he can be hit, 0 = as he is
 
 void SyncCharlotteDiveKickVtable(rex::memory::Memory* mem, uint32_t game_player,
                                  uint32_t player_dll) {
@@ -4065,6 +4069,7 @@ REX_HOOK_RAW(sub_8244A250) {
   const uint32_t game_player = ctx.r3.u32;
   const uint32_t anim_id = ctx.r4.u32;
   __imp__sub_8244A250(ctx, base);
+  harmony::rafe::OnAnim(game_player, ctx.r3.u32);
   ctx.r3.u64 = harmony::sorin_moves::PoseAnim(game_player, ctx.r3.u32);  // Sorin's own poses
 
   if (anim_id != 45u && anim_id != 46u && anim_id != 38u && anim_id != 39u) {
@@ -4143,11 +4148,15 @@ REX_HOOK_RAW(sub_8244A450) {
   const bool prev_pose = g_sorin_body_box_only;
   g_sorin_body_box_only = harmony::sorin_moves::OnlyBodyBox(game_player);
   g_sorin_stands = harmony::sorin_moves::StandsToCounter(game_player);
+  g_rafe_body = harmony::rafe_cards::BodyHeight(game_player);
+  harmony::rafe::BeforeHitboxes(game_player);
   __imp__sub_8244A450(ctx, base);
   g_sorin_body_box_only = prev_pose;
   g_sorin_stands = false;
+  g_rafe_body = 0;
   g_cha_dive_hitbox_anim = prev_dive;
   harmony::sorin_moves::AfterHitboxes(ctx, base, game_player);
+  harmony::rafe_cards::AfterHitboxes(ctx, base, game_player);
 }
 
 // sub_8225B9F0(opd_inst, frame_idx) -> GetOpdFrameHitboxCount
@@ -4172,12 +4181,13 @@ REX_HOOK_RAW(sub_823D34E0) {
   if (dive_anim == 0u) {
     const uint32_t rect = ctx.r3.u32;
     const bool body = g_sorin_stands && ctx.r6.u32 == 0u;
+    const int low = ctx.r6.u32 == 0u ? g_rafe_body : 0;  // Rafe's rush on ice goes under attacks
     __imp__sub_823D34E0(ctx, base);
-    if (body && rect) {  // left, top, right, bottom
+    if ((body || low) && rect) {  // left, top, right, bottom
       auto* r = REX_KERNEL_MEMORY()->TranslateVirtual<uint8_t*>(rect);
       const auto top = static_cast<int32_t>(rex::memory::load_and_swap<uint32_t>(r + 4u));
       const auto bottom = static_cast<int32_t>(rex::memory::load_and_swap<uint32_t>(r + 12u));
-      rex::memory::store_and_swap<uint32_t>(r + 4u, static_cast<uint32_t>(std::min(top, bottom - harmony::sorin_moves::kStandingBody)));
+      rex::memory::store_and_swap<uint32_t>(r + 4u, static_cast<uint32_t>(low ? std::max(top, bottom - low) : std::min(top, bottom - harmony::sorin_moves::kStandingBody)));
     }
     return;
   }
@@ -4415,7 +4425,9 @@ REX_HOOK_RAW(sub_82446AD8) {
     s_last_god_player.store(0u, std::memory_order_release);
   }
 
+  if (player_dll) harmony::rafe::BeforePlayerStep(ctx, base, game_player, player_dll, is_local, dt);
   __imp__sub_82446AD8(ctx, base);
+  if (player_dll) harmony::rafe::AfterPlayerStep(game_player, player_dll, is_local, dt);
 
   if (inf_mp) {
     refill_local_mp();
@@ -4426,6 +4438,7 @@ REX_HOOK_RAW(sub_82446AD8) {
     harmony::extras::OnLocalPlayerTick(ctx, base, game_player, player_dll, dt);
   }
   harmony::sorin_moves::AfterPlayerStep(ctx, base, game_player, player_dll, is_local, dt);
+  harmony::rafe_cards::AfterPlayerStep(ctx, base, game_player, player_dll, is_local, dt);
   if (mem) harmony::voice_language::OnPlayer(ctx, base, game_player, is_local, harmony::party_scale::SlotOf(base, game_player));
 
   const int tech_mode = harmony::mod_tiers::EffectiveTechFpsMode();

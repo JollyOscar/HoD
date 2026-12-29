@@ -361,13 +361,13 @@ def build_weapon(base_rec: bytes, spec: dict, tx_idx: int) -> bytes:
     return bytes(rec)
 
 
-def build_guard(base_rec: bytes, spec: dict, tx_idx: int) -> bytes:
+def build_guard(base_rec: bytes, spec: dict, tx_idx: int, mask: int = SORIN_BIT) -> bytes:
     rec = bytearray(base_rec)
     assert len(rec) == 78
     struct.pack_into(">II", rec, 0, tx_idx, tx_idx)
     struct.pack_into(">hH", rec, 8, *_pool_fields(spec))
     struct.pack_into(">H", rec, 14, spec["effect"][0])
-    struct.pack_into(">I", rec, 16, SORIN_BIT)
+    struct.pack_into(">I", rec, 16, mask)
     struct.pack_into(">h", rec, 44, spec["effect"][1])
     stats = spec["stats"]
     names = ("str", "int", "con", "mnd", "lck", "hp", "mp", "def")

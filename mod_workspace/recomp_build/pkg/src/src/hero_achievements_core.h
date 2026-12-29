@@ -19,6 +19,7 @@
 #include <vector>
 
 #include "achievements_core.h"
+#include "rafe_cards_core.h"
 #include "skill_levels_core.h"
 
 namespace harmony::achievements {
@@ -45,6 +46,14 @@ struct HeroRule {
 
 constexpr uint64_t SkillBit(uint32_t id) { return uint64_t{1} << id; }
 constexpr int kHardUp = 1, kHardPlusUp = 2;
+
+// A pair of Rafe's cards counts as one skill of a category the game doesn't have.
+constexpr uint32_t kRafePairs = 100;
+constexpr skill_levels::Item PairSkill(rafe::Arcana a, rafe::Suit s) {
+  if (!rafe::Is(a) || !rafe::Is(s)) return {};
+  return {kRafePairs, static_cast<uint32_t>(a) * static_cast<uint32_t>(rafe::kSuits) + static_cast<uint32_t>(s)};
+}
+constexpr uint64_t kAnyPair = (uint64_t{1} << (rafe::kArcanas * rafe::kSuits)) - 1u;
 
 namespace rules {
 using K = HeroRule::Kind;
@@ -74,6 +83,9 @@ inline constexpr HeroRule kAll[] = {
     {.id = Id::kNintendoHard, .hero = 10, .min_tier = kHardPlusUp, .chapter = 10, .no_deaths = true, .no_heals = true},
     {.id = Id::kStarShower, .hero = 11, .kind = K::kFinish, .category = sl::kSubweapon, .ids = SkillBit(19)},
     {.id = Id::kTheLastBrother, .hero = 11, .min_tier = kHardPlusUp, .chapter = 11, .no_heals = true},
+    {.id = Id::kFullSpread, .hero = 13, .category = kRafePairs, .ids = kAnyPair, .count = 4},
+    {.id = Id::kFinalReading, .hero = 13, .kind = K::kFinish, .category = kRafePairs, .ids = kAnyPair},
+    {.id = Id::kThirteenthCard, .hero = 13, .min_tier = kHardPlusUp, .chapter = 5, .no_deaths = true},
 };
 }  // namespace rules
 
