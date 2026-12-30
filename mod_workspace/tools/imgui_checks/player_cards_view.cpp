@@ -73,11 +73,13 @@ int main(int argc, char** argv) {
     return reinterpret_cast<ImTextureID>(sheets.back().get());
   };
   std::map<int, ImTextureID> art[2];
+  std::map<int, harmony::png::Picture> pictures;
   int read = 0;
   for (const pc::Card& c : pc::kCards) {
     const auto bytes = ReadAll(art_dir / (std::string(c.file) + ".png"));
     const auto p = harmony::png::Read(bytes.data(), bytes.size());
     if (p.w != 213u || p.h != 84u) continue;
+    pictures[c.id] = p;
     for (const int sharp : {0, 1}) art[sharp][c.id] = texture(static_cast<int>(p.w), static_cast<int>(p.h), p.rgba, sharp != 0);
     ++read;
   }
@@ -206,7 +208,7 @@ int main(int argc, char** argv) {
     const pc::Pixels px{shot.px.data(), shot.w, shot.h, static_cast<size_t>(shot.w) * 4u};
     const pc::Box area{0.0f, 0.0f, static_cast<float>(shot.w), static_cast<float>(shot.h)};
     const pc::Seen seen = pc::Look(px, area, 0);
-    Check(seen.up && seen.box_empty, "the player's card is found in the lobby's picture");
+    Check(seen.up, std::string("the player's card is found in the lobby's picture (") + (seen.online ? "online" : "offline") + (seen.box_empty ? ", empty box)" : ")"));
     for (int row = 1; row < pc::kRows; ++row) Check(!pc::Look(px, area, row).up, "place " + std::to_string(row + 1) + " is empty");
     const float k = static_cast<float>(shot.w) / 1280.0f;
     Picture p{shot.w, shot.h, std::vector<float>(static_cast<size_t>(shot.w * shot.h * 3))};
@@ -218,8 +220,7 @@ int main(int argc, char** argv) {
       pc::OverGame o;
       o.card = &c;
       o.art = art[1][c.id];
-      o.text = texture(seen.w, seen.h, pc::Paint(seen, c), false);
-      o.box_empty = seen.box_empty;
+      o.letters = texture(seen.w, seen.h, pc::Paint(seen, c, pictures[c.id].rgba.data(), static_cast<int>(pictures[c.id].w), static_cast<int>(pictures[c.id].h)), false);
       o.light = seen.light;
       pc::DrawOverGame(ImGui::GetBackgroundDrawList(), {std::round(pc::kCard.x * k), std::round(pc::CardTop(0) * k)}, {k, k}, o);
       ImGui::Render();

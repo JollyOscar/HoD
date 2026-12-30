@@ -16,10 +16,8 @@ namespace harmony::player_cards {
 // One card over the game's picture. `at` = the top left corner of its paper on the screen, `unit` = how big one menu unit is there.
 struct OverGame {
   ImTextureID art{};   // of the style
-  ImTextureID text{};  // Paint()
-  float text_high = kInkBottom;  // how far down it goes, in units
+  ImTextureID letters{};  // Paint(): the names, and the art round what the game shows in kThings
   const Card* card = nullptr;
-  bool box_empty = false;
   float light = 1.0f;  // as bright as the game's
   float alpha = 1.0f;
 };

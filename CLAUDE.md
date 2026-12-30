@@ -187,7 +187,8 @@ PowerShell session. First full build (extract, codegen, compile; 10-30 min, ~10 
 - `player_cards.{h,cpp}` + `player_cards_core.h`, `player_cards_view.{h,cpp}` — 30 styles for a player's card in the lobby, each unlocked by one achievement (`kCards`; the numbers are saved and
   sent, never change one; 101 to 110 are kept for animated Prestige cards). The game draws all six cards itself (`sub_82400140`, one paper for everybody), so the mod draws over its picture: a thread
   looks at it (`Presenter::CaptureGuestOutput`, as Sorin's crush does) about 4 times a second while a lobby may be up, `Look` finds the face-up paper cards and cuts out their black letters, and
-  `DrawOverGame` lays the art on with holes for the portrait, the signal bars and the ready mark, then the letters again in light colours. Whose card it is (`Whose`): the name the game writes on it
+  `DrawOverGame` lays the art on with holes for the portrait and `kThings`, then `Paint`'s layer: the letters again in light colours, and in `kThings` the art wherever `Cover` finds only paper. Online that leaves the signal bars and
+  the ready mark; offline the game's lion ornament lies there, and the art covers it, as it does an empty free box. No letter is read from the ornament. Whose card it is (`Whose`): the name the game writes on it
   (`sub_82636BA8` / `sub_82636618`, hooked in `special_items.cpp`), else the lobby object's member list (LN+284, 40 bytes each, found by XUID), else a card alone is the player's own. No match = the
   game's own card stays. The log line `[cards] player cards: ...` says what was found. Friends' cards come by extras type 19 (display only, not host-synced; an unknown number is the plain card).
   Choice in `user_data/mod_player_cards.toml`, local. Art: `mod_assets/player_cards/*.png` (213 x 84, one pixel a menu unit), our own. Tab: Customization and F6 > Character.

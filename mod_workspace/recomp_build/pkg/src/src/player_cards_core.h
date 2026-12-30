@@ -15,6 +15,7 @@
 #include <iterator>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 #include "achievements_core.h"
@@ -181,14 +182,26 @@ constexpr int kRows = 6;
 constexpr Box kCard{69.0f, 132.5f, 212.5f, 83.5f};
 constexpr float kPitch = 96.0f;  // from one card to the next
 constexpr Box kPortrait{5.0f, 24.0f, 52.0f, 58.0f};
-constexpr Box kStatus{87.5f, 53.5f, 124.5f, 26.0f};    // a free box, the signal bars, the ready mark
+constexpr Box kStatus{87.5f, 53.5f, 124.5f, 26.0f};    // online: a free box, the signal bars, the ready mark
+constexpr float kBarsLeft = 126.0f;                    // where the free box ends
 constexpr Box kFree{89.5f, 55.5f, 35.0f, 22.0f};       // the paper in the free box
+constexpr Box kMark{186.0f, 58.0f, 22.0f, 17.0f};      // in the ready mark, and nothing but paper beside the ornament that lies there offline
+constexpr Box kBarsFoot{128.0f, 76.0f, 27.0f, 2.5f};    // the lowest part of the bars' black box; paper below the ornament
+constexpr Box kThings{86.0f, 48.5f, 125.5f, 33.0f};    // all of either, with paper round it
 constexpr Box kTagText{2.5f, 1.0f, 205.5f, 22.0f};     // the player's name
 constexpr Box kHeroText{58.5f, 25.5f, 150.0f, 27.0f};  // the character's
 constexpr Box kBlank{60.0f, 57.0f, 24.0f, 22.0f};     // nothing but paper on every card
 constexpr float kInkBottom = 53.0f;  // no letters below
+constexpr float kLayerHigh = 82.5f;  // of what Paint() makes: the letters, and down to the end of kThings
 
 constexpr float CardTop(int row) { return kCard.y + kPitch * static_cast<float>(row); }
+
+// The left side of the art is a little darker, so that the names stand out.
+inline float Shade(float x) {
+  constexpr float kFrom = 128.0f, kTo = 172.0f, kDark = 0.78f;
+  const float t = std::clamp((x - kFrom) / (kTo - kFrom), 0.0f, 1.0f);
+  return kDark + (1.0f - kDark) * t * t * (3.0f - 2.0f * t);
+}
 
 // ---- Reading the picture -------------------------------------------------------------
 
@@ -203,8 +216,10 @@ struct Seen {
   bool up = false;          // a player's card lies here, face up
   float light = 1.0f;       // how bright: less than 1 while the page fades
   bool box_empty = false;   // nothing in the free box
-  int w = 0, h = 0;         // of `ink`: the card's width, and down to kInkBottom
+  bool online = false;      // the bars and the mark are there. Else the game's ornament lies in their place: the art covers it
+  int w = 0, h = 0;         // of `ink` and `cover`: the card's width, and down to kLayerHigh
   std::vector<uint8_t> ink; // the letters, 0..255
+  std::vector<uint8_t> cover;  // in kThings: 0 = the game's picture stays, 255 = its paper, between = the edge of a thing on the paper
   uint64_t key = 0;         // changes with the letters
 };
 
@@ -243,6 +258,86 @@ inline bool IsPaper(const Patch& p) {
          p.r - p.b >= p.light * 0.12f && p.r - p.b <= p.light * 0.60f;
 }
 
+// What lies on the paper in kThings, and what is only paper. The game puts different things there (the ready mark and the signal bars online,
+// an ornament offline), so nothing about their shape is taken for granted: the paper is followed from its edges until something ends it.
+inline void Cover(const Pixels& px, int card_x, int card_y, float kx, float ky, Seen* s) {
+  const auto n = static_cast<size_t>(s->w) * static_cast<size_t>(s->h);
+  s->cover.assign(n, 0);
+  const int x0 = static_cast<int>(std::lround(kThings.x * kx)), x1 = std::min(s->w, static_cast<int>(std::lround((kThings.x + kThings.w) * kx)));
+  const int y0 = static_cast<int>(std::lround(kThings.y * ky)), y1 = std::min(s->h, static_cast<int>(std::lround((kThings.y + kThings.h) * ky)));
+  const auto place = [&](int x, int y) { return static_cast<size_t>(y * s->w + x); };
+  const auto pixel = [&](int x, int y) { return px.at + px.stride * static_cast<size_t>(card_y + y) + static_cast<size_t>(card_x + x) * 4u; };
+  const auto light = [&](const uint8_t* p) { return static_cast<float>(p[0] + p[1] + p[2]) / 3.0f / s->light; };
+  const auto paper = [&](int x, int y) {
+    const uint8_t* p = pixel(x, y);
+    const float l = light(p), warm = static_cast<float>(p[0] - p[2]) / s->light;
+    return l > 98.0f && l < 220.0f && p[0] >= p[1] && p[1] >= p[2] && warm > l * 0.08f && warm < l * 0.52f;
+  };
+  // One patch of neighbours that `same` takes, from (x, y): marked in `seen`, its places in `out`.
+  std::vector<uint8_t> seen(n);
+  std::vector<std::pair<int, int>> out;
+  const auto fill = [&](int x, int y, bool corners, const auto& same) {
+    const auto add = [&](int xx, int yy) {
+      if (xx < x0 || xx >= x1 || yy < y0 || yy >= y1 || seen[place(xx, yy)] || !same(xx, yy)) return;
+      seen[place(xx, yy)] = 1;
+      out.emplace_back(xx, yy);
+    };
+    size_t at = out.size();
+    add(x, y);
+    for (; at < out.size(); ++at) {
+      const auto [cx, cy] = out[at];
+      for (int d = -1; d <= 1; d += 2) add(cx + d, cy), add(cx, cy + d);
+      if (!corners) continue;
+      for (int d = -1; d <= 1; d += 2) add(cx + d, cy - 1), add(cx + d, cy + 1);
+    }
+  };
+  for (int x = x0; x < x1; ++x) fill(x, y0, false, paper), fill(x, y1 - 1, false, paper);
+  for (int y = y0; y < y1; ++y) fill(x0, y, false, paper), fill(x1 - 1, y, false, paper);
+  for (const auto& [x, y] : out) s->cover[place(x, y)] = 255;
+  // The rest are things, except what ends above them (the foot of a letter) and specks. A thing is no letter.
+  const float unit = kx * ky;
+  const int foot = static_cast<int>(std::lround(kInkBottom * ky));
+  const auto rest = [&](int x, int y) { return s->cover[place(x, y)] == 0; };
+  for (int y = y0; y < y1; ++y) {
+    for (int x = x0; x < x1; ++x) {
+      if (seen[place(x, y)] || !rest(x, y)) continue;
+      out.clear();
+      fill(x, y, true, rest);
+      const bool low = std::any_of(out.begin(), out.end(), [&](const auto& p) { return p.second >= foot; });
+      const bool thing = low && static_cast<float>(out.size()) >= 6.0f * unit;
+      for (const auto& [xx, yy] : out) {
+        if (thing) s->ink[place(xx, yy)] = 0;
+        else s->cover[place(xx, yy)] = 255;
+      }
+    }
+  }
+  // The player wants to see the art: the ornament and an empty box give way to it.
+  const int bars = static_cast<int>(std::lround(kBarsLeft * kx));
+  for (int y = y0; y < y1; ++y) {
+    for (int x = x0; x < (!s->online ? x1 : s->box_empty ? std::min(x1, bars) : x0); ++x) s->cover[place(x, y)] = 255;
+  }
+  // Where a thing's dark edge runs out into the paper, half of the paper would stay as a light line.
+  const std::vector<uint8_t> hard = s->cover;
+  const int reach = std::max(1, static_cast<int>(std::lround(kx * 0.5f)));
+  for (int y = y0; y < y1; ++y) {
+    for (int x = x0; x < x1; ++x) {
+      if (hard[place(x, y)]) continue;
+      bool near_paper = false;
+      for (int d = -reach; d <= reach && !near_paper; ++d) {
+        near_paper = (x + d >= x0 && x + d < x1 && hard[place(x + d, y)]) || (y + d >= y0 && y + d < y1 && hard[place(x, y + d)]);
+      }
+      const float l = light(pixel(x, y));
+      if (near_paper && l > 24.0f && l < 150.0f) s->cover[place(x, y)] = static_cast<uint8_t>(l / kPaperLight * 254.0f);
+    }
+  }
+  // One pixel more all round: on the screen the hole in the art may begin a pixel beside this one.
+  for (int y = std::max(0, y0 - 1); y < std::min(s->h, y1 + 1); ++y) {
+    for (int x = std::max(0, x0 - 1); x < std::min(s->w, x1 + 1); ++x) {
+      if (x < x0 || x >= x1 || y < y0 || y >= y1) s->cover[place(x, y)] = 255;
+    }
+  }
+}
+
 // `game` = where the game's 1280 x 720 units lie in the picture.
 inline Seen Look(const Pixels& px, const Box& game, int row) {
   Seen s;
@@ -251,16 +346,14 @@ inline Seen Look(const Pixels& px, const Box& game, int row) {
   const Patch blank = Measure(px, game, left, top, kBlank);
   if (!IsPaper(blank)) return s;
   s.light = std::min(1.0f, blank.light / kPaperLight);
-  const Patch box = Measure(px, game, left, top, kFree);
-  s.box_empty = IsPaper(box);
   const float kx = game.w / 1280.0f, ky = game.h / 720.0f;
   const int x0 = static_cast<int>(std::lround(game.x + left * kx)), y0 = static_cast<int>(std::lround(game.y + top * ky));
-  s.w = static_cast<int>(std::lround(kCard.w * kx)), s.h = static_cast<int>(std::lround(kInkBottom * ky));
+  s.box_empty = IsPaper(Measure(px, game, left, top, kFree));
+  s.w = static_cast<int>(std::lround(kCard.w * kx)), s.h = static_cast<int>(std::lround(kLayerHigh * ky));
   if (x0 < 0 || y0 < 0 || x0 + s.w > px.w || y0 + s.h > px.h) return {};
   s.ink.assign(static_cast<size_t>(s.w) * static_cast<size_t>(s.h), 0);
-  float found[2] = {};
   // The letters are black, the paper never is. Their grey edge stays with the paper: the light letters get one of their own.
-  const auto read = [&](const Box& b, float black, float* sum) {
+  const auto read = [&](const Box& b, float black) {
     const int bx0 = static_cast<int>(std::lround(b.x * kx)), bx1 = std::min(s.w, static_cast<int>(std::lround((b.x + b.w) * kx)));
     const int by0 = static_cast<int>(std::lround(b.y * ky)), by1 = std::min(s.h, static_cast<int>(std::lround((b.y + b.h) * ky)));
     for (int y = by0; y < by1; ++y) {
@@ -268,25 +361,33 @@ inline Seen Look(const Pixels& px, const Box& game, int row) {
       for (int x = bx0; x < bx1; ++x, p += 4) {
         const float l = static_cast<float>(p[0] + p[1] + p[2]) / 3.0f / s.light;
         const float a = std::clamp((black + 18.0f - l) / 36.0f, 0.0f, 1.0f);
-        *sum += a;
         s.ink[static_cast<size_t>(y * s.w + x)] = static_cast<uint8_t>(std::lround(a * 255.0f));
       }
     }
   };
-  read(kTagText, 86.0f, &found[0]);
-  read(kHeroText, 80.0f, &found[1]);
+  read(kTagText, 86.0f);
+  read(kHeroText, 80.0f);
+  const Patch bars = Measure(px, game, left, top, kBarsFoot);
+  s.online = !IsPaper(Measure(px, game, left, top, kMark)) || bars.light < kPaperLight * 0.25f * s.light;
+  Cover(px, x0, y0, kx, ky, &s);
+  float found[2] = {};
+  for (int y = 0; y < s.h; ++y) {
+    for (int x = 0; x < s.w; ++x) found[static_cast<float>(y) >= (kTagText.y + kTagText.h) * ky] += static_cast<float>(s.ink[static_cast<size_t>(y * s.w + x)]) / 255.0f;
+  }
   // A name that can't be read must not vanish under the art: then the card stays as the game draws it.
   const float unit = kx * ky;
   if (found[0] < 6.0f * unit || found[1] < 12.0f * unit || found[0] > 1700.0f * unit || found[1] > 1700.0f * unit) return {};
   uint64_t key = 14695981039346656037ull;
   for (const uint8_t v : s.ink) key = (key ^ (v >> 5)) * 1099511628211ull;
+  for (const uint8_t v : s.cover) key = (key ^ (v >> 5)) * 1099511628211ull;
   s.key = (key ^ static_cast<uint64_t>(s.w)) | 1u;
   s.up = true;
   return s;
 }
 
-// The letters in the card's colours, a dark edge of one unit round them: R, G, B, A, as wide and high as `ink`.
-inline std::vector<uint8_t> Paint(const Seen& s, const Card& card) {
+// What goes over the art, R, G, B, A, as wide and high as `ink`: the letters in the card's colours with a dark edge of one unit round them,
+// and the art itself (`art`: R, G, B, A, `art_w` x `art_h` for the whole card) where kThings has only paper.
+inline std::vector<uint8_t> Paint(const Seen& s, const Card& card, const uint8_t* art, int art_w, int art_h) {
   const int r = std::max(1, static_cast<int>(std::lround(static_cast<float>(s.w) / kCard.w)));
   const auto n = static_cast<size_t>(s.w) * static_cast<size_t>(s.h);
   std::vector<uint8_t> wide(n), rim(n);
@@ -313,6 +414,16 @@ inline std::vector<uint8_t> Paint(const Seen& s, const Card& card) {
     out[i * 4u + 1u] = mix(card.text.g, card.edge.g);
     out[i * 4u + 2u] = mix(card.text.b, card.edge.b);
     out[i * 4u + 3u] = static_cast<uint8_t>(std::lround(all * 255.0f));
+    if (!s.cover[i] || !art || art_w <= 0 || art_h <= 0) continue;
+    const float x = (static_cast<float>(i % static_cast<size_t>(s.w)) + 0.5f) / static_cast<float>(s.w);
+    const float y = (static_cast<float>(i / static_cast<size_t>(s.w)) + 0.5f) / static_cast<float>(s.h) * kLayerHigh / kCard.h;
+    const uint8_t* under = art + static_cast<size_t>(std::min(art_h - 1, static_cast<int>(y * static_cast<float>(art_h))) * art_w +
+                                                     std::min(art_w - 1, static_cast<int>(x * static_cast<float>(art_w)))) * 4u;
+    const float shade = static_cast<float>(s.cover[i]) / 255.0f * Shade(x * kCard.w);
+    for (size_t c = 0; c < 3; ++c) {
+      out[i * 4u + c] = static_cast<uint8_t>(std::lround(static_cast<float>(out[i * 4u + c]) * all + static_cast<float>(under[c]) * shade * (1.0f - all)));
+    }
+    out[i * 4u + 3u] = 255;
   }
   return out;
 }

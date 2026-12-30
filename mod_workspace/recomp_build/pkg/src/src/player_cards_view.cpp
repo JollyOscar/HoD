@@ -20,16 +20,8 @@ ImU32 Colour(const Rgb& c, float light, float alpha) {
   const auto part = [&](uint8_t v) { return static_cast<int>(std::lround(static_cast<float>(v) * light)); };
   return IM_COL32(part(c.r), part(c.g), part(c.b), static_cast<int>(std::lround(255.0f * alpha)));
 }
-Rgb Half(const Rgb& c) { return {static_cast<uint8_t>(c.r / 2), static_cast<uint8_t>(c.g / 2), static_cast<uint8_t>(c.b / 2)}; }
 
-// The left side of the art is a little darker, so that the names stand out.
-float Shade(float x) {
-  constexpr float kFrom = 128.0f, kTo = 172.0f, kDark = 0.78f;
-  const float t = std::clamp((x - kFrom) / (kTo - kFrom), 0.0f, 1.0f);
-  return kDark + (1.0f - kDark) * t * t * (3.0f - 2.0f * t);
-}
-
-// The art on a card's paper with round corners. `holes`: the portrait and the status boxes stay open.
+// The art on a card's paper with round corners. `holes`: the portrait and kThings stay open.
 void DrawArt(ImDrawList* draw, ImTextureID art, ImVec2 at, ImVec2 unit, bool holes, float light, float alpha) {
   const auto x_at = [&](float x) { return std::round(at.x + x * unit.x); };
   const auto y_at = [&](float y) { return std::round(at.y + y * unit.y); };
@@ -62,7 +54,7 @@ void DrawArt(ImDrawList* draw, ImTextureID art, ImVec2 at, ImVec2 unit, bool hol
     const float edge = std::min(y0, kCard.h - y1), in = edge >= kCorner ? 0.0f : kCorner - std::sqrt(std::max(0.0f, kCorner * kCorner - (kCorner - edge) * (kCorner - edge)));
     float from = in;
     if (holes) {
-      for (const Box& hole : {kPortrait, kStatus}) {
+      for (const Box& hole : {kPortrait, kThings}) {
         if (y0 < hole.y || y1 > hole.y + hole.h) continue;
         piece(from, y0, hole.x, y1);
         from = hole.x + hole.w;
@@ -75,7 +67,7 @@ void DrawArt(ImDrawList* draw, ImTextureID art, ImVec2 at, ImVec2 unit, bool hol
   float cuts[24];
   int n = 0;
   for (float y = 0.0f; y < kCorner; y += kStep) cuts[n++] = y;
-  for (const float y : {kCorner, kPortrait.y, kStatus.y, kStatus.y + kStatus.h}) cuts[n++] = y;
+  for (const float y : {kCorner, kPortrait.y, kThings.y, kThings.y + kThings.h}) cuts[n++] = y;
   for (float y = kCorner; y >= 0.0f; y -= kStep) cuts[n++] = kCard.h - y;
   cuts[n++] = kPortrait.y + kPortrait.h;
   std::sort(cuts, cuts + n);
@@ -184,11 +176,10 @@ void DrawSample(ImDrawList* draw, const Tab& tab, const Card* card, ImVec2 p, fl
     draw->AddImage(tab.figure, pt(x, y), pt(x + w, y + h));
   }
 
-  // The free box, the signal bars and "not ready"
+  // The free box (a style runs on under it), the signal bars and "not ready"
   const float y0 = kStatus.y, y1 = kStatus.y + kStatus.h;
   const ImU32 line = IM_COL32(24, 18, 14, 255);
-  if (card) fill({kFree.x - 1.0f, kFree.y - 1.0f, kFree.w + 2.0f, kFree.h + 2.0f}, Colour(Half(card->edge), 1.0f, 1.0f));
-  draw->AddRect(pt(88.0f, y0 + 0.5f), pt(125.5f, y1 - 0.5f), line, 0.0f, 0, std::max(1.0f, u));
+  if (!card) draw->AddRect(pt(88.0f, y0 + 0.5f), pt(125.5f, y1 - 0.5f), line, 0.0f, 0, std::max(1.0f, u));
   draw->AddRectFilled(pt(126.0f, y0), pt(156.5f, y1), IM_COL32(6, 6, 6, 255));
   const ImU32 bars = IM_COL32(240, 238, 214, 255);
   draw->AddRectFilled(pt(129.0f, y0 + 8.0f), pt(135.0f, y0 + 10.0f), bars);
@@ -259,16 +250,13 @@ void DrawHowTo(const Tab& tab, const Card* card) {
 }  // namespace
 
 void DrawOverGame(ImDrawList* draw, ImVec2 at, ImVec2 unit, const OverGame& o) {
-  if (!o.card || !o.art || !o.text) return;
+  if (!o.card || !o.art || !o.letters) return;
   DrawArt(draw, o.art, at, unit, true, o.light, o.alpha);
-  if (o.box_empty) {
-    draw->AddRectFilled({at.x + kFree.x * unit.x, at.y + kFree.y * unit.y}, {at.x + (kFree.x + kFree.w) * unit.x, at.y + (kFree.y + kFree.h) * unit.y},
-                        Colour(Half(o.card->edge), o.light, o.alpha));
-  }
-  DrawFrame(draw, at, unit, o.light, o.alpha);
   const int light = static_cast<int>(std::lround(255.0f * o.light));
-  draw->AddImage(o.text, at, {at.x + kCard.w * unit.x, at.y + o.text_high * unit.y}, {0.0f, 0.0f}, {1.0f, 1.0f},
+  const auto y_at = [&](float y) { return std::round(at.y + y * unit.y); };  // as DrawArt has the edges of the hole
+  draw->AddImage(o.letters, {std::round(at.x), std::round(at.y)}, {std::round(at.x + kCard.w * unit.x), y_at(kLayerHigh)}, {0.0f, 0.0f}, {1.0f, 1.0f},
                  IM_COL32(light, light, light, static_cast<int>(std::lround(255.0f * o.alpha))));
+  DrawFrame(draw, at, unit, o.light, o.alpha);
 }
 
 bool DrawTab(Tab& tab) {

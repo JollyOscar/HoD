@@ -162,7 +162,7 @@ void Worker() {
 
 struct Art {
   bool read = false;
-  uint32_t w = 0, h = 0;
+  png::Picture picture;
   Texture sharp, smooth;
 };
 std::map<int, Art> g_art;
@@ -184,6 +184,7 @@ const Art& ArtOf(const Card& card) {
     REXLOG_WARN("[cards] player cards: no picture for {} ({})", card.name, path.string());
     return a;
   }
+  a.picture = p;
   a.sharp = g_drawer->CreateTexture(p.w, p.h, rex::ui::ImmediateTextureFilter::kNearest, false, p.rgba.data());
   a.smooth = g_drawer->CreateTexture(p.w, p.h, rex::ui::ImmediateTextureFilter::kLinear, false, p.rgba.data());
   return a;
@@ -192,8 +193,7 @@ const Art& ArtOf(const Card& card) {
 struct Row {  // one place for a card on the screen
   int card = kPlain;
   uint64_t key = 0;
-  Texture text;
-  bool box_empty = false;
+  Texture letters;
   float light = 1.0f, alpha = 0.0f;
 };
 std::array<Row, kRows> g_rows;
@@ -260,13 +260,13 @@ void Draw(ImGuiIO& io) {
     const Card* card = who == kNobody || (who != 0 && !show_team) ? nullptr : Find(players[static_cast<size_t>(who)].card);
     if (now && card) {
       if (r.key != now->key || r.card != card->id) {
-        const std::vector<uint8_t> letters = Paint(*now, *card);
-        r.text = g_drawer->CreateTexture(static_cast<uint32_t>(now->w), static_cast<uint32_t>(now->h),
+        const png::Picture& art = ArtOf(*card).picture;
+        const std::vector<uint8_t> letters = Paint(*now, *card, art.rgba.data(), static_cast<int>(art.w), static_cast<int>(art.h));
+        r.letters = g_drawer->CreateTexture(static_cast<uint32_t>(now->w), static_cast<uint32_t>(now->h),
                                          rex::ui::ImmediateTextureFilter::kLinear, false, letters.data());
         r.key = now->key;
         r.card = card->id;
       }
-      r.box_empty = now->box_empty;
       r.light = r.alpha > 0.0f ? r.light + (now->light - r.light) * std::min(1.0f, step * 14.0f) : now->light;
       r.alpha = std::min(1.0f, r.alpha + step / 0.15f);
     } else {
@@ -274,21 +274,20 @@ void Draw(ImGuiIO& io) {
       r.alpha = now ? std::max(0.0f, r.alpha - step / 0.15f) : 0.0f;
     }
     if (r.alpha <= 0.0f) {
-      r.text.reset();
+      r.letters.reset();
       r.key = 0;
       r.card = kPlain;
       continue;
     }
     const Card* style = Find(r.card);
-    if (!style || !r.text) continue;
+    if (!style || !r.letters) continue;
     const Art& art = ArtOf(*style);
     if (!art.sharp || !art.smooth) continue;  // its file is missing: the game's own card stays
     const bool whole = std::abs(unit.x - std::round(unit.x)) < 0.01f && std::abs(unit.y - std::round(unit.y)) < 0.01f;
     OverGame o;
     o.art = IdOf(whole ? art.sharp : art.smooth);
-    o.text = IdOf(r.text);
+    o.letters = IdOf(r.letters);
     o.card = style;
-    o.box_empty = r.box_empty;
     o.light = r.light;
     o.alpha = r.alpha;
     const ImVec2 at(frame.ui.x + kCard.x * unit.x, frame.ui.y + CardTop(i) * unit.y);
