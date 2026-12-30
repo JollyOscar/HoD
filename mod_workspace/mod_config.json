@@ -2,6 +2,7 @@
   "mod_name": "Castlevania: Harmony of Despair - Custom Expansion Mod",
   "mod_version": "3.3.6",
   "changelog": [
+    "FIXED (v3.3.7): In the color palette editor the hue slider stays where you put it while you move the circle. It used to slide up and down with it. The Hair color picker had the same problem.",
     "NEW (v3.3.6): The music player has a new look, in three themes: Brass (the default), Parchment and Modern. The small player on the screen shows just the song and its time while you play and opens to all its buttons when the mouse is on it, when you press one of its keys, or while F6 is open. The Jukebox tab matches it. Change the theme in F6 > Jukebox > Player; when the small player shows is in F6 > HUD.",
     "FIXED (v3.3.6): The letters in the in-game database were missing their bottom and right edge.",
     "CHANGE (v3.3.6): Skill experience is now always 10x the original game's, for everybody. It was 5x with a slider in F6 > Expansion, and the slider is gone.",

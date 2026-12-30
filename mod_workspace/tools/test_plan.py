@@ -120,6 +120,8 @@ RULES = [
     Rule("guest_mem.h", ("aura", "aura_unlock", "sorin_crush", "sorin_gear", "results_card"),
          note="the shared memory reads: one run of each module that uses them"),
     Rule("extras_palette.*", ("palette_sync",), look="F6 > Character: the palette preview and a skin (one screenshot)"),
+    Rule("pick_5bit.h", look="F6 > Character > Color Palettes: move a swatch's hue slider, then drag the circle; the slider stays (also Hair color)",
+         note="python mod_workspace/tools/imgui_checks/run_palette_pick_harness.py first (seconds, no game)"),
     Rule("sorin_sword_icons.h", look="one of Sorin's swords in the equip menu (one screenshot)",
          note="made by sorin_art/sword_art.py; sorin_sword_art_test.py says if it is out of date"),
     Rule("asset_patch.* icon_sheet_core.h yamato_look_core.h yamato_id.h special_items.*",

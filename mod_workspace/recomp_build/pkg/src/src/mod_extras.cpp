@@ -92,6 +92,7 @@
 #include "card_rewards.h"
 #include "cards.h"
 #include "party_scale.h"
+#include "pick_5bit.h"
 #include "run_stats.h"
 #include "safe_file.h"
 #include "rush_loot_core.h"
@@ -5553,8 +5554,9 @@ void PaletteSplitLocked(PaletteUi& pu) {
       // One pick colors every hair shade: the lightest gets it exactly, the others keep their
       // original brightness relative to it, so the hair keeps its shading.
       const uint8_t e0 = hs->entry[0];
-      float hair[3] = {spec.override_rgb[e0][0] / 31.0f, spec.override_rgb[e0][1] / 31.0f, spec.override_rgb[e0][2] / 31.0f};
-      if (ImGui::ColorEdit3("Hair color", hair, ImGuiColorEditFlags_NoInputs | ImGuiColorEditFlags_NoOptions)) {
+      uint8_t pick[3] = {spec.override_rgb[e0][0], spec.override_rgb[e0][1], spec.override_rgb[e0][2]};
+      float hair[3] = {};
+      if (Pick5Bit("Hair color", pick, ImGuiColorEditFlags_NoInputs | ImGuiColorEditFlags_NoOptions, hair)) {
         float h = 0.0f, sat = 0.0f, v = 0.0f;
         RgbToHsv(hair[0], hair[1], hair[2], &h, &sat, &v);
         auto bright = [&](int e) { return std::max({orig64[e * 4], orig64[e * 4 + 1], orig64[e * 4 + 2]}) / 31.0f; };
@@ -5610,14 +5612,14 @@ void PaletteColorsLocked(PaletteUi& pu) {
     if (i > 1) ImGui::SameLine(0.0f, 4.0f);
     ImGui::PushID(i);
     const uint16_t bit = static_cast<uint16_t>(1u << i);
-    float f3[3] = {custom64[i * 4] / 31.0f, custom64[i * 4 + 1] / 31.0f, custom64[i * 4 + 2] / 31.0f};
-    if (ImGui::ColorEdit3("##pick", f3,
-                          ImGuiColorEditFlags_NoInputs | ImGuiColorEditFlags_NoLabel |
-                              ImGuiColorEditFlags_NoTooltip | ImGuiColorEditFlags_NoOptions)) {
+    uint8_t pick[3] = {custom64[i * 4], custom64[i * 4 + 1], custom64[i * 4 + 2]};
+    if (Pick5Bit("##pick", pick,
+                 ImGuiColorEditFlags_NoInputs | ImGuiColorEditFlags_NoLabel | ImGuiColorEditFlags_NoTooltip |
+                     ImGuiColorEditFlags_NoOptions)) {
       spec.override_mask |= bit;
       spec.lock_mask &= static_cast<uint16_t>(~bit);
       for (int k = 0; k < 3; ++k) {
-        spec.override_rgb[i][k] = To5Bit(f3[k]);
+        spec.override_rgb[i][k] = pick[k];
       }
       if (spec.theme_id == 0) spec.theme_id = kCustomThemeId;
       dirty = true;
