@@ -378,12 +378,13 @@ inline constexpr Topic kTopics[] = {
      "- Gold (bosses): +1 LCK each.\n"
      "- Green (the small bosses of Chapters 10 and 11): MP comes back 1.25% faster each.\n"
      "- Blue (everybody else) count together:"},
-    {"extras", "item:4:116", Section::kModes, "Achievements, auras and colors", "achievement aura palette color color customization",
+    {"extras", "item:4:116", Section::kModes, "Achievements, auras and colors", "achievement aura palette color color customization player card lobby",
      "Only for looks and pride: none of it changes the game's numbers.\n"
      "- Achievements: main menu > Achievements, or F6 > Collection > Achievements.\n"
      "- Auras: a glow round your character. Each is unlocked by one achievement, or all of them by collecting every enemy card.\n"
      "- Color palettes: recolor your character. Friends see it too.\n"
-     "Auras and colors are under Customization in the main menu.\n"
+     "- Player cards: a style for your card in the lobby. Each is unlocked by one achievement. Friends see it too.\n"
+     "Auras, colors and player cards are under Customization in the main menu.\n"
      "> topic:cards"},
     {"keys", "button:X", Section::kModes, "The mod's keys", "keyboard shortcut hotkey f1 f2 f3 f5 f6 f7 f8 f9 f10 f11 f12",
      "- F6: the mod's menu, with this database. It is also in the main menu, and in the menu with the compendiums (lobby and grimoires).\n"

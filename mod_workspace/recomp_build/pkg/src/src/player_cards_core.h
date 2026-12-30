@@ -1,0 +1,399 @@
+// Player cards: the list, the unlock rules, the packet, the saved choice, and how a player's card in the lobby is found and read in
+// the game's own picture. No game code in here (offline test: tools/tests/player_cards_core_test.cpp).
+//
+// The game draws all six cards of the lobby itself, on one paper picture for everybody, so a style can't be handed to it. The mod draws
+// over the game's picture instead: the art goes on the card with holes where the portrait, the signal bars and the ready mark are, and the
+// two names come back in light letters, cut out of that same picture. So every name looks as the game writes it, in every language.
+#pragma once
+
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <cstddef>
+#include <cstdint>
+#include <cstring>
+#include <iterator>
+#include <string>
+#include <string_view>
+#include <vector>
+
+#include "achievements_core.h"
+
+namespace harmony::player_cards {
+
+struct Rgb {
+  uint8_t r = 0, g = 0, b = 0;
+};
+
+// A style. The numbers are saved and sent: never change or reuse one. 0 = the game's plain paper card. 101 to 110 are kept for the
+// animated cards of the Prestige levels (213 x 84 like these, 10 pictures a second).
+struct Card {
+  uint8_t id;
+  const char* name;
+  const char* file;  // hrmod/player_cards/<file>.png
+  Rgb text, edge;    // the letters on it and the dark edge round them
+  achievements::Id from;
+};
+constexpr int kPlain = 0;
+constexpr const char* kPlainName = "Plain card";
+
+using Ach = achievements::Id;
+constexpr Card kCards[] = {
+    {1, "Bat swarm", "bat-swarm", {236, 240, 250}, {8, 8, 18}, Ach::kVampireHunter},
+    {2, "Cherry blossoms", "cherry-blossoms", {255, 226, 236}, {34, 12, 34}, Ach::kCherryBlossomRoad},
+    {3, "Blood roses", "blood-roses", {255, 220, 210}, {18, 6, 8}, Ach::kWeedKiller},
+    {4, "Frost", "frost", {240, 252, 255}, {8, 26, 54}, Ach::kColdSnap},
+    {5, "Thunderstorm", "thunderstorm", {240, 244, 255}, {10, 12, 30}, Ach::kStormTheCastle},
+    {6, "Clockwork", "clockwork", {255, 232, 170}, {26, 12, 6}, Ach::kBossRusher},
+    {7, "Golden hoard", "golden-hoard", {255, 244, 190}, {40, 16, 4}, Ach::kDeepPockets},
+    {8, "Skulls", "skulls", {255, 232, 200}, {14, 8, 10}, Ach::kSlaughtervania},
+    {9, "Blood moon", "blood-moon", {255, 226, 150}, {30, 4, 8}, Ach::kHunterLegend},
+    {10, "Magic circle", "magic-circle", {236, 220, 255}, {16, 8, 34}, Ach::kLivingLegend},
+    {11, "Stained glass", "stained-glass", {255, 246, 220}, {12, 10, 16}, Ach::kLordOfTheCastle},
+    {12, "Watching eyes", "watching-eyes", {255, 232, 206}, {26, 4, 14}, Ach::kStaringContest},
+    {13, "Raven feathers", "raven-feathers", {232, 234, 250}, {12, 10, 24}, Ach::kClippedWings},
+    {14, "Candlelight", "candlelight", {255, 240, 200}, {40, 12, 6}, Ach::kEndlessNight},
+    {15, "Graveyard", "graveyard", {234, 244, 220}, {8, 18, 20}, Ach::kBoned},
+    {16, "Grim Reaper", "grim-reaper", {240, 246, 232}, {6, 8, 10}, Ach::kDeathsDoor},
+    {17, "Soul fire", "soul-fire", {220, 255, 246}, {2, 20, 34}, Ach::kSoulKeeper},
+    {18, "Holy light", "holy-light", {255, 254, 240}, {94, 46, 8}, Ach::kUntouchableLegend},
+    {19, "Falling star", "falling-star", {240, 240, 255}, {10, 8, 36}, Ach::kSleepless},
+    {20, "Blue slash", "blue-slash", {236, 248, 255}, {4, 14, 44}, Ach::kJudgment},
+    {21, "Tarot deck", "tarot-deck", {255, 238, 196}, {36, 6, 14}, Ach::kFullDeck},
+    {22, "Golden sun", "golden-sun", {255, 244, 200}, {70, 22, 10}, Ach::kGoldCollector},
+    {23, "Twin flames", "twin-flames", {255, 240, 230}, {24, 6, 26}, Ach::kGrimSynergy},
+    {24, "Angel wings", "angel-wings", {255, 255, 255}, {30, 38, 80}, Ach::kLifeguard},
+    {25, "Inferno", "inferno", {255, 240, 200}, {44, 6, 6}, Ach::kBeyondHard},
+    {26, "Pipe organ", "pipe-organ", {255, 240, 206}, {28, 10, 26}, Ach::kFullCast},
+    {27, "Broken chains", "broken-chains", {246, 240, 255}, {16, 12, 28}, Ach::kPastTheLimit},
+    {28, "Dripping blood", "dripping-blood", {255, 232, 226}, {30, 4, 8}, Ach::kToughBlood},
+    {29, "Old library", "old-library", {255, 240, 204}, {26, 12, 6}, Ach::kBookworm},
+    {30, "8-bit castle", "8-bit-castle", {252, 252, 252}, {0, 0, 0}, Ach::kBackTo1986},
+};
+constexpr int kCardCount = static_cast<int>(std::size(kCards));
+
+constexpr const Card* Find(int id) {
+  for (const Card& c : kCards) {
+    if (c.id == id) return &c;
+  }
+  return nullptr;
+}
+
+// ---- Unlocked, chosen, worn --------------------------------------------------------
+
+template <typename Has>  // Has(achievements::Id) -> bool
+bool Unlocked(int id, Has&& has) {
+  const Card* card = Find(id);
+  return id == kPlain || (card && has(card->from));
+}
+template <typename Has>
+int UnlockedCount(Has&& has) {
+  return static_cast<int>(std::count_if(std::begin(kCards), std::end(kCards), [&](const Card& c) { return has(c.from); }));
+}
+
+struct Choice {
+  bool on = true, show_team = true;
+  int card = kPlain;
+  bool operator==(const Choice&) const = default;
+};
+// What the others see: a card this player may not wear (any more) is the plain one.
+template <typename Has>
+int Worn(const Choice& c, Has&& has) {
+  return c.on && Unlocked(c.card, has) ? c.card : kPlain;
+}
+
+// user_data/mod_player_cards.toml: three plain lines.
+inline std::string ToText(const Choice& c) {
+  return std::string("# F6 > Character > Player Cards\nenabled = ") + (c.on ? "true" : "false") + "\nshow_teammates = " +
+         (c.show_team ? "true" : "false") + "\ncard = " + std::to_string(c.card) + "\n";
+}
+// Whatever is missing, damaged or from a newer version stays at its default.
+inline Choice FromText(std::string_view text) {
+  Choice c;
+  while (!text.empty()) {
+    const size_t end = std::min(text.find('\n'), text.size());
+    std::string_view line = text.substr(0, end);
+    text.remove_prefix(std::min(end + 1, text.size()));
+    line = line.substr(0, line.find('#'));
+    const size_t eq = line.find('=');
+    if (eq == std::string_view::npos) continue;
+    const auto trim = [](std::string_view s) {
+      const size_t from = s.find_first_not_of(" \t\r"), to = s.find_last_not_of(" \t\r");
+      return from == std::string_view::npos ? std::string_view() : s.substr(from, to - from + 1);
+    };
+    const std::string_view key = trim(line.substr(0, eq)), value = trim(line.substr(eq + 1));
+    const auto flag = [&](bool* out) {
+      if (value == "true" || value == "false") *out = value == "true";
+    };
+    if (key == "enabled") flag(&c.on);
+    if (key == "show_teammates") flag(&c.show_team);
+    if (key == "card" && !value.empty() && value.size() <= 3 && value.find_first_not_of("0123456789") == std::string_view::npos) {
+      const int id = std::stoi(std::string(value));
+      c.card = Find(id) ? id : kPlain;
+    }
+  }
+  return c;
+}
+
+// ---- The packet --------------------------------------------------------------------
+
+constexpr uint8_t kPktPlayerCard = 19;  // extras sideband packet type (extras_packet.h)
+
+#pragma pack(push, 1)
+struct CardPacket {
+  uint32_t magic = 0;
+  uint8_t version = 0;
+  uint8_t type = 0;
+  uint8_t card = 0;  // 0 = the plain one
+  uint8_t reserved = 0;
+  uint64_t session_id = 0;  // other parties' packets are dropped
+  uint64_t xuid = 0;        // the sender, as the game knows them
+  char name[16] = {};       // and as their card shows them
+};
+#pragma pack(pop)
+static_assert(sizeof(CardPacket) == 40);
+
+struct Said {
+  int card = kPlain;
+  uint64_t xuid = 0;
+  std::string name;
+};
+// False: not for us. A card this version doesn't have is the plain one, and a longer packet of a newer version is read as far as we know it.
+inline bool ReadPacket(const uint8_t* data, size_t len, uint64_t session, Said* out) {
+  CardPacket pkt;
+  if (!data || len < sizeof(pkt)) return false;
+  std::memcpy(&pkt, data, sizeof(pkt));
+  if (pkt.type != kPktPlayerCard || session == 0 || pkt.session_id != session) return false;
+  out->card = Find(pkt.card) ? pkt.card : kPlain;
+  out->xuid = pkt.xuid;
+  out->name.assign(pkt.name, strnlen(pkt.name, sizeof(pkt.name)));
+  return true;
+}
+
+// ---- Where things are on a card ------------------------------------------------------
+
+// In the game's 1280 x 720 menu units, measured on a 2560 x 1440 picture of the host's lobby. Everything but kCard is counted from the
+// top left corner of the card's paper. The art has one pixel for each unit.
+struct Box {
+  float x = 0.0f, y = 0.0f, w = 0.0f, h = 0.0f;
+};
+constexpr int kRows = 6;
+constexpr Box kCard{69.0f, 132.5f, 212.5f, 83.5f};
+constexpr float kPitch = 96.0f;  // from one card to the next
+constexpr Box kPortrait{5.0f, 24.0f, 52.0f, 58.0f};
+constexpr Box kStatus{87.5f, 53.5f, 124.5f, 26.0f};    // a free box, the signal bars, the ready mark
+constexpr Box kFree{89.5f, 55.5f, 35.0f, 22.0f};       // the paper in the free box
+constexpr Box kTagText{2.5f, 1.0f, 205.5f, 22.0f};     // the player's name
+constexpr Box kHeroText{58.5f, 25.5f, 150.0f, 27.0f};  // the character's
+constexpr Box kBlank{60.0f, 57.0f, 24.0f, 22.0f};     // nothing but paper on every card
+constexpr float kInkBottom = 53.0f;  // no letters below
+
+constexpr float CardTop(int row) { return kCard.y + kPitch * static_cast<float>(row); }
+
+// ---- Reading the picture -------------------------------------------------------------
+
+struct Pixels {  // R, G, B, anything
+  const uint8_t* at = nullptr;
+  int w = 0, h = 0;
+  size_t stride = 0;
+};
+
+// One place for a card.
+struct Seen {
+  bool up = false;          // a player's card lies here, face up
+  float light = 1.0f;       // how bright: less than 1 while the page fades
+  bool box_empty = false;   // nothing in the free box
+  int w = 0, h = 0;         // of `ink`: the card's width, and down to kInkBottom
+  std::vector<uint8_t> ink; // the letters, 0..255
+  uint64_t key = 0;         // changes with the letters
+};
+
+constexpr float kPaperLight = 154.0f;  // of the paper, at full brightness
+constexpr float kDarkest = 0.35f;      // darker than this is no card any more
+
+struct Patch {
+  float r = 0.0f, g = 0.0f, b = 0.0f, light = 0.0f, spread = 0.0f;
+};
+inline Patch Measure(const Pixels& px, const Box& game, float card_x, float card_y, const Box& b) {
+  const float k = game.w / 1280.0f, ky = game.h / 720.0f;
+  const auto at = [](float v, int most) { return std::clamp(static_cast<int>(std::lround(v)), 0, most); };
+  const int x0 = at(game.x + (card_x + b.x) * k, px.w), x1 = at(game.x + (card_x + b.x + b.w) * k, px.w);
+  const int y0 = at(game.y + (card_y + b.y) * ky, px.h), y1 = at(game.y + (card_y + b.y + b.h) * ky, px.h);
+  Patch out;
+  double sum[3] = {}, light = 0.0, square = 0.0;
+  int n = 0;
+  for (int y = y0; y < y1; ++y) {
+    const uint8_t* p = px.at + px.stride * static_cast<size_t>(y) + static_cast<size_t>(x0) * 4u;
+    for (int x = x0; x < x1; ++x, p += 4, ++n) {
+      const double l = (p[0] + p[1] + p[2]) / 3.0;
+      for (int c = 0; c < 3; ++c) sum[c] += p[c];
+      light += l;
+      square += l * l;
+    }
+  }
+  if (n == 0) return out;
+  out.r = static_cast<float>(sum[0] / n), out.g = static_cast<float>(sum[1] / n), out.b = static_cast<float>(sum[2] / n);
+  out.light = static_cast<float>(light / n);
+  out.spread = static_cast<float>(std::sqrt(std::max(0.0, square / n - (light / n) * (light / n))));
+  return out;
+}
+// The card's tan paper, even and bright enough. The back of an empty place has gold lions on black: far from even.
+inline bool IsPaper(const Patch& p) {
+  return p.light >= kPaperLight * kDarkest && p.light <= kPaperLight * 1.45f && p.spread <= p.light * 0.12f && p.r > p.g && p.g > p.b &&
+         p.r - p.b >= p.light * 0.12f && p.r - p.b <= p.light * 0.60f;
+}
+
+// `game` = where the game's 1280 x 720 units lie in the picture.
+inline Seen Look(const Pixels& px, const Box& game, int row) {
+  Seen s;
+  if (!px.at || px.w < 320 || px.h < 180 || !(game.w > 0.0f) || !(game.h > 0.0f) || row < 0 || row >= kRows) return s;
+  const float left = kCard.x, top = CardTop(row);
+  const Patch blank = Measure(px, game, left, top, kBlank);
+  if (!IsPaper(blank)) return s;
+  s.light = std::min(1.0f, blank.light / kPaperLight);
+  const Patch box = Measure(px, game, left, top, kFree);
+  s.box_empty = IsPaper(box);
+  const float kx = game.w / 1280.0f, ky = game.h / 720.0f;
+  const int x0 = static_cast<int>(std::lround(game.x + left * kx)), y0 = static_cast<int>(std::lround(game.y + top * ky));
+  s.w = static_cast<int>(std::lround(kCard.w * kx)), s.h = static_cast<int>(std::lround(kInkBottom * ky));
+  if (x0 < 0 || y0 < 0 || x0 + s.w > px.w || y0 + s.h > px.h) return {};
+  s.ink.assign(static_cast<size_t>(s.w) * static_cast<size_t>(s.h), 0);
+  float found[2] = {};
+  // The letters are black, the paper never is. Their grey edge stays with the paper: the light letters get one of their own.
+  const auto read = [&](const Box& b, float black, float* sum) {
+    const int bx0 = static_cast<int>(std::lround(b.x * kx)), bx1 = std::min(s.w, static_cast<int>(std::lround((b.x + b.w) * kx)));
+    const int by0 = static_cast<int>(std::lround(b.y * ky)), by1 = std::min(s.h, static_cast<int>(std::lround((b.y + b.h) * ky)));
+    for (int y = by0; y < by1; ++y) {
+      const uint8_t* p = px.at + px.stride * static_cast<size_t>(y0 + y) + static_cast<size_t>(x0 + bx0) * 4u;
+      for (int x = bx0; x < bx1; ++x, p += 4) {
+        const float l = static_cast<float>(p[0] + p[1] + p[2]) / 3.0f / s.light;
+        const float a = std::clamp((black + 18.0f - l) / 36.0f, 0.0f, 1.0f);
+        *sum += a;
+        s.ink[static_cast<size_t>(y * s.w + x)] = static_cast<uint8_t>(std::lround(a * 255.0f));
+      }
+    }
+  };
+  read(kTagText, 86.0f, &found[0]);
+  read(kHeroText, 80.0f, &found[1]);
+  // A name that can't be read must not vanish under the art: then the card stays as the game draws it.
+  const float unit = kx * ky;
+  if (found[0] < 6.0f * unit || found[1] < 12.0f * unit || found[0] > 1700.0f * unit || found[1] > 1700.0f * unit) return {};
+  uint64_t key = 14695981039346656037ull;
+  for (const uint8_t v : s.ink) key = (key ^ (v >> 5)) * 1099511628211ull;
+  s.key = (key ^ static_cast<uint64_t>(s.w)) | 1u;
+  s.up = true;
+  return s;
+}
+
+// The letters in the card's colours, a dark edge of one unit round them: R, G, B, A, as wide and high as `ink`.
+inline std::vector<uint8_t> Paint(const Seen& s, const Card& card) {
+  const int r = std::max(1, static_cast<int>(std::lround(static_cast<float>(s.w) / kCard.w)));
+  const auto n = static_cast<size_t>(s.w) * static_cast<size_t>(s.h);
+  std::vector<uint8_t> wide(n), rim(n);
+  for (int pass = 0; pass < 2; ++pass) {  // the brightest within r, first along the lines, then down
+    const std::vector<uint8_t>& from = pass == 0 ? s.ink : wide;
+    std::vector<uint8_t>& to = pass == 0 ? wide : rim;
+    for (int y = 0; y < s.h; ++y) {
+      for (int x = 0; x < s.w; ++x) {
+        uint8_t most = 0;
+        for (int d = -r; d <= r; ++d) {
+          const int xx = pass == 0 ? x + d : x, yy = pass == 0 ? y : y + d;
+          if (xx >= 0 && yy >= 0 && xx < s.w && yy < s.h) most = std::max(most, from[static_cast<size_t>(yy * s.w + xx)]);
+        }
+        to[static_cast<size_t>(y * s.w + x)] = most;
+      }
+    }
+  }
+  std::vector<uint8_t> out(n * 4u);
+  for (size_t i = 0; i < n; ++i) {
+    // The letter over its edge, as one half-clear pixel
+    const float a = static_cast<float>(s.ink[i]) / 255.0f, b = static_cast<float>(rim[i]) / 255.0f * (1.0f - a), all = a + b;
+    const auto mix = [&](uint8_t t, uint8_t e) { return static_cast<uint8_t>(all > 0.0f ? std::lround((t * a + e * b) / all) : e); };
+    out[i * 4u] = mix(card.text.r, card.edge.r);
+    out[i * 4u + 1u] = mix(card.text.g, card.edge.g);
+    out[i * 4u + 2u] = mix(card.text.b, card.edge.b);
+    out[i * 4u + 3u] = static_cast<uint8_t>(std::lround(all * 255.0f));
+  }
+  return out;
+}
+
+// ---- Whose card is it ------------------------------------------------------------------
+
+struct Player {
+  std::string name;
+  uint64_t xuid = 0;
+  int card = kPlain;
+};
+constexpr int kNobody = -1;
+
+// `players`: this one first, then everybody whose choice is known. `texts`: the names the game wrote on the cards, "" = not found.
+// `members`: the players in the order of the game's own list, as places in `players`, kNobody = somebody unknown.
+// Returns a place in `players` for each card, kNobody = leave it as it is.
+inline std::array<int, kRows> Whose(const std::array<bool, kRows>& up, const std::vector<Player>& players,
+                                    const std::array<std::string, kRows>& texts, const std::vector<int>& members) {
+  std::array<int, kRows> out;
+  out.fill(kNobody);
+  std::vector<bool> used(players.size());
+  const auto give = [&](int row, int player) {
+    out[static_cast<size_t>(row)] = player;
+    used[static_cast<size_t>(player)] = true;
+  };
+  const int cards = static_cast<int>(std::count(up.begin(), up.end(), true));
+  if (players.empty() || cards == 0) return out;
+  const auto alone = static_cast<size_t>(std::find(up.begin(), up.end(), true) - up.begin());
+  const bool other = std::any_of(players.begin() + 1, players.end(), [&](const Player& p) { return p.name == texts[alone]; });
+  if (cards == 1 && (!other || players[0].name == texts[alone])) {  // the only card is this player's, unless it says something else
+    give(static_cast<int>(alone), 0);
+    return out;
+  }
+  // The name on the card. Two players with one name can't be told apart by it.
+  for (int row = 0; row < kRows; ++row) {
+    const std::string& text = texts[static_cast<size_t>(row)];
+    if (!up[static_cast<size_t>(row)] || text.empty() || std::count(texts.begin(), texts.end(), text) != 1) continue;
+    const auto same = [&](const Player& p) { return p.name == text; };
+    if (std::count_if(players.begin(), players.end(), same) != 1) continue;
+    give(row, static_cast<int>(std::find_if(players.begin(), players.end(), same) - players.begin()));
+  }
+  // The game's list of players, where it has as many as there are cards and says nothing else than the names do.
+  if (static_cast<int>(members.size()) == cards) {
+    std::array<int, kRows> by_list = out;
+    bool fits = true;
+    size_t next = 0;
+    for (int row = 0; row < kRows; ++row) {
+      if (!up[static_cast<size_t>(row)]) continue;
+      const int player = members[next++];
+      int& there = by_list[static_cast<size_t>(row)];
+      if (player < 0 || player >= static_cast<int>(players.size())) {
+        fits = fits && there == kNobody;
+        continue;
+      }
+      if (there != kNobody) fits = fits && there == player;
+      else if (std::find(by_list.begin(), by_list.end(), player) != by_list.end()) fits = false;
+      else there = player;
+    }
+    if (fits) return by_list;
+  }
+  // One card and one player left over
+  if (static_cast<int>(players.size()) == cards && std::count(used.begin(), used.end(), false) == 1) {
+    for (int row = 0; row < kRows; ++row) {
+      if (up[static_cast<size_t>(row)] && out[static_cast<size_t>(row)] == kNobody) {
+        give(row, static_cast<int>(std::find(used.begin(), used.end(), false) - used.begin()));
+      }
+    }
+  }
+  return out;
+}
+
+// Which card a text of the game stands on, by its place in menu units. kNobody = on none, or not where a player's name is.
+constexpr int RowOfName(float x, float y) {
+  if (x < kCard.x - 8.0f || x > kCard.x + kCard.w) return kNobody;
+  for (int row = 0; row < kRows; ++row) {
+    if (y >= CardTop(row) - 8.0f && y < CardTop(row) + 24.0f) return row;
+  }
+  return kNobody;
+}
+
+// The characters' names as short as on their cards, for the pictures in the menu.
+constexpr const char* kHeroes[] = {"", "Soma", "Alucard", "Jonathan", "Julius", "Richter", "Shanoa", "Charlotte", "Yoko", "Maria", "Simon", "Getsu Fuma", "Sorin"};
+
+}  // namespace harmony::player_cards

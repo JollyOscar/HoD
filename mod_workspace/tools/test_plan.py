@@ -54,6 +54,8 @@ RULES = [
     Rule("menu_pages.*", ("achievements", "database_menu"), look="the pages (the scenarios stop at each)"),
     Rule("database_row*.*", ("database_menu",), look="the menu with the compendiums: eleven rows inside the box, the hand on ours"),
     Rule("card_aura.*", ("aura",)),
+    Rule("player_cards*.*", ("player_cards",), look="the lobby with both cards on, and the Player Cards tab in Customization and in F6 (one screenshot each)",
+         note="python mod_workspace/tools/imgui_checks/run_player_cards_view.py first (seconds, no game: draws every card and the tab)"),
     Rule("database*.* book_canvas.* game_art_core.h", look="the database: the list, one item, one enemy, one character (bot action menu_page database=..., one screenshot each)",
          note="python mod_workspace/tools/imgui_checks/run_database_view.py first (seconds, no game: draws every page)"),
     Rule("card_rewards.*", ("card_rewards --cast 1,5,6,7",), look="the message and the Monster Compendium (one screenshot each)",
