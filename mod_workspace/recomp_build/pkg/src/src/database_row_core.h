@@ -103,6 +103,7 @@ class Rows {
     return std::any_of(rows_.begin(), rows_.end(), [](const Row& row) { return row.on && !row.Quiet(); });
   }
   size_t size() const { return rows_.size(); }
+  const std::vector<Row>& All() const { return rows_; }
 
  private:
   std::vector<Row> rows_;
