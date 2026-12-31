@@ -4481,6 +4481,8 @@ def database_menu_check(logs: dict[str, str], args: argparse.Namespace) -> list[
         opened = re.findall(r"\[mod\] page opened: (\w+)", text)
         out.append((opened == ["Database"] * 3, f"{name}: opened {opened}"))
         out.append(("no Database row" not in text, f"{name}: the row is in the menu with the compendiums"))
+        said = re.findall(r"\[mod\] Database row: (.*)", text)  # two menus at once is fine, a row that had to be hidden is not
+        out.append((all("opened before" in line for line in said), f"{name}: the row came and went with its menu {said}"))
     return out
 
 

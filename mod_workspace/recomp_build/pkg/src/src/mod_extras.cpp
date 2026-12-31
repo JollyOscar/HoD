@@ -74,6 +74,7 @@
 #include "endless_core.h"
 #include "daily.h"
 #include "damage_meter.h"
+#include "database_row.h"
 #include "balance_probe.h"
 #include "jukebox.h"
 #include "level_up.h"
@@ -4336,6 +4337,7 @@ void OnMainLoopTick(PPCContext& ctx, uint8_t* base) {
   harmony::endless::Tick();
   harmony::cards::OnMainLoopTick();
   harmony::menu_modes::OnMainLoopTick();
+  harmony::database_row::OnFrame(base);
   harmony::rival::OnMainLoopTick();
   harmony::voice_language::OnMainLoopTick(base);
   harmony::skill_levels::OnMainLoopTick(base);
