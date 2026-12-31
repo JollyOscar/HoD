@@ -438,10 +438,9 @@ struct Player {
 constexpr int kNobody = -1;
 
 // `players`: this one first, then everybody whose choice is known. `texts`: the names the game wrote on the cards, "" = not found.
-// `members`: the players in the order of the game's own list, as places in `players`, kNobody = somebody unknown.
 // Returns a place in `players` for each card, kNobody = leave it as it is.
 inline std::array<int, kRows> Whose(const std::array<bool, kRows>& up, const std::vector<Player>& players,
-                                    const std::array<std::string, kRows>& texts, const std::vector<int>& members) {
+                                    const std::array<std::string, kRows>& texts) {
   std::array<int, kRows> out;
   out.fill(kNobody);
   std::vector<bool> used(players.size());
@@ -465,25 +464,6 @@ inline std::array<int, kRows> Whose(const std::array<bool, kRows>& up, const std
     if (std::count_if(players.begin(), players.end(), same) != 1) continue;
     give(row, static_cast<int>(std::find_if(players.begin(), players.end(), same) - players.begin()));
   }
-  // The game's list of players, where it has as many as there are cards and says nothing else than the names do.
-  if (static_cast<int>(members.size()) == cards) {
-    std::array<int, kRows> by_list = out;
-    bool fits = true;
-    size_t next = 0;
-    for (int row = 0; row < kRows; ++row) {
-      if (!up[static_cast<size_t>(row)]) continue;
-      const int player = members[next++];
-      int& there = by_list[static_cast<size_t>(row)];
-      if (player < 0 || player >= static_cast<int>(players.size())) {
-        fits = fits && there == kNobody;
-        continue;
-      }
-      if (there != kNobody) fits = fits && there == player;
-      else if (std::find(by_list.begin(), by_list.end(), player) != by_list.end()) fits = false;
-      else there = player;
-    }
-    if (fits) return by_list;
-  }
   // One card and one player left over
   if (static_cast<int>(players.size()) == cards && std::count(used.begin(), used.end(), false) == 1) {
     for (int row = 0; row < kRows; ++row) {
@@ -493,15 +473,6 @@ inline std::array<int, kRows> Whose(const std::array<bool, kRows>& up, const std
     }
   }
   return out;
-}
-
-// Which card a text of the game stands on, by its place in menu units. kNobody = on none, or not where a player's name is.
-constexpr int RowOfName(float x, float y) {
-  if (x < kCard.x - 8.0f || x > kCard.x + kCard.w) return kNobody;
-  for (int row = 0; row < kRows; ++row) {
-    if (y >= CardTop(row) - 8.0f && y < CardTop(row) + 24.0f) return row;
-  }
-  return kNobody;
 }
 
 // The characters' names as short as on their cards, for the pictures in the menu.

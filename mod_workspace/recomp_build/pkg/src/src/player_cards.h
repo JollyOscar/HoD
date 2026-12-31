@@ -26,10 +26,7 @@ void Shutdown();  // before the drawer goes
 
 void OnMainLoopTick();  // game thread
 void OnNetPacket(uint32_t from_vip, const uint8_t* data, size_t len);
-// The game writes `text` (guest address) on a text object, draws it, or throws it away. Any game thread.
-void OnSetText(uint32_t object, uint32_t text);
-void OnTextDrawn(uint32_t object);
-void OnTextGone(uint32_t object);
+void OnPanel(uint32_t panel);  // game thread: the game has filled the panel with the players' cards
 
 // UI thread
 void Draw(ImGuiIO& io);  // over the game's cards

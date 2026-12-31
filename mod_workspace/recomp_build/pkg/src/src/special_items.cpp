@@ -31,7 +31,6 @@
 
 #include "dead_loot.h"
 #include "mod_extras.h"
-#include "player_cards.h"
 #include "sorin_skills_core.h"
 
 extern "C" REX_FUNC(__imp__sub_823C8D50);
@@ -241,7 +240,6 @@ REX_HOOK_RAW(sub_823DC188) {
 
 // sub_82636BA8(r3 text object, r4 text, r5 encoding): SetText
 REX_HOOK_RAW(sub_82636BA8) {
-  harmony::player_cards::OnSetText(ctx.r3.u32, ctx.r4.u32);
   if (g_text_ids.load(std::memory_order_relaxed) != 0 && ctx.r4.u32 != 0) {
     auto* mem = REX_KERNEL_MEMORY();
     const auto* text = mem ? mem->TranslateVirtual<const char*>(ctx.r4.u32) : nullptr;
@@ -260,7 +258,6 @@ REX_HOOK_RAW(sub_82636BA8) {
 
 // sub_826365A0(r3 text object): destructor
 REX_HOOK_RAW(sub_826365A0) {
-  harmony::player_cards::OnTextGone(ctx.r3.u32);
   if (g_marked.load(std::memory_order_relaxed) != 0) {
     std::lock_guard lock(g_names.mutex);
     Mark(ctx.r3.u32, false);
@@ -270,7 +267,6 @@ REX_HOOK_RAW(sub_826365A0) {
 
 // sub_82636618(r3 text object, ...): draws it
 REX_HOOK_RAW(sub_82636618) {
-  harmony::player_cards::OnTextDrawn(ctx.r3.u32);
   auto* mem = REX_KERNEL_MEMORY();
   uint8_t* attr = nullptr;
   if (mem && IsMarked(ctx.r3.u32)) {

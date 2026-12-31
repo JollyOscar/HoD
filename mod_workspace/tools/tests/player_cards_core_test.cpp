@@ -277,34 +277,21 @@ static void WhoseIsIt() {
   using Out = std::array<int, kRows>;
   const Rows one{true}, two{true, true}, three{true, true, true};
   const std::vector<Player> me{{"Simon", 1, 3}}, pair{{"Simon", 1, 3}, {"Maria", 2, 5}}, trio{{"Simon", 1, 3}, {"Maria", 2, 5}, {"Julius", 3, 0}};
-  CHECK((Whose(one, me, {}, {}) == Out{0, -1, -1, -1, -1, -1}));
-  CHECK((Whose({}, me, {}, {}) == Out{-1, -1, -1, -1, -1, -1}));
-  CHECK((Whose(one, {}, {}, {}) == Out{-1, -1, -1, -1, -1, -1}));
-  CHECK((Whose(one, pair, Texts{"Maria"}, {}) == Out{1, -1, -1, -1, -1, -1}));  // the other's, for a moment
+  CHECK((Whose(one, me, {}) == Out{0, -1, -1, -1, -1, -1}));
+  CHECK((Whose({}, me, {}) == Out{-1, -1, -1, -1, -1, -1}));
+  CHECK((Whose(one, {}, {}) == Out{-1, -1, -1, -1, -1, -1}));
+  CHECK((Whose(one, pair, Texts{"Maria"}) == Out{1, -1, -1, -1, -1, -1}));  // the other's, for a moment
   // By name
-  CHECK((Whose(two, pair, Texts{"Maria", "Simon"}, {}) == Out{1, 0, -1, -1, -1, -1}));
+  CHECK((Whose(two, pair, Texts{"Maria", "Simon"}) == Out{1, 0, -1, -1, -1, -1}));
   // One name is enough for two, but not for three
-  CHECK((Whose(two, pair, Texts{"Maria"}, {}) == Out{1, 0, -1, -1, -1, -1}));
-  CHECK((Whose(three, trio, Texts{"Maria"}, {}) == Out{1, -1, -1, -1, -1, -1}));
+  CHECK((Whose(two, pair, Texts{"Maria"}) == Out{1, 0, -1, -1, -1, -1}));
+  CHECK((Whose(three, trio, Texts{"Maria"}) == Out{1, -1, -1, -1, -1, -1}));
   // A player whose mod says nothing: their card stays as it is, and so do cards nothing is known about
-  CHECK((Whose(three, pair, Texts{"Simon", "Sypha", "Maria"}, {}) == Out{0, -1, 1, -1, -1, -1}));
-  CHECK((Whose(two, me, {}, {}) == Out{-1, -1, -1, -1, -1, -1}));
-  // By the game's list
-  CHECK((Whose(three, trio, {}, {1, 0, 2}) == Out{1, 0, 2, -1, -1, -1}));
-  CHECK((Whose(two, me, {}, {kNobody, 0}) == Out{-1, 0, -1, -1, -1, -1}));
-  CHECK((Whose({true, false, true}, pair, {}, {1, 0}) == Out{1, -1, 0, -1, -1, -1}));
-  // The names count more than a list that doesn't fit them, or is too long or too short
-  CHECK((Whose(two, pair, Texts{"Maria", "Simon"}, {0, 1}) == Out{1, 0, -1, -1, -1, -1}));
-  CHECK((Whose(three, trio, {}, {1, 0}) == Out{-1, -1, -1, -1, -1, -1}));
-  CHECK((Whose(two, pair, {}, {7, 0}) == Out{-1, 0, -1, -1, -1, -1}));
-  CHECK((Whose(two, pair, {}, {0, 0}) == Out{-1, -1, -1, -1, -1, -1}));
-  // Two with the same name: the list tells them apart, the name doesn't
+  CHECK((Whose(three, pair, Texts{"Simon", "Sypha", "Maria"}) == Out{0, -1, 1, -1, -1, -1}));
+  CHECK((Whose(two, me, {}) == Out{-1, -1, -1, -1, -1, -1}));
+  // Two with the same name: nothing tells them apart, so both cards stay as they are
   const std::vector<Player> twins{{"Player", 1, 3}, {"Player", 2, 5}};
-  CHECK((Whose(two, twins, Texts{"Player", "Player"}, {}) == Out{-1, -1, -1, -1, -1, -1}));
-  CHECK((Whose(two, twins, Texts{"Player", "Player"}, {1, 0}) == Out{1, 0, -1, -1, -1, -1}));
-
-  CHECK(RowOfName(75, 136) == 0 && RowOfName(160, 232) == 1 && RowOfName(75, 616) == 5);
-  CHECK(RowOfName(400, 136) == kNobody && RowOfName(75, 180) == kNobody && RowOfName(75, 20) == kNobody && RowOfName(NAN, NAN) == kNobody);
+  CHECK((Whose(two, twins, Texts{"Player", "Player"}) == Out{-1, -1, -1, -1, -1, -1}));
 }
 
 int main() {

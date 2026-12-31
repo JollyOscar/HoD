@@ -4132,9 +4132,13 @@ def aura_steps(i: int, role: str, args: argparse.Namespace) -> list[dict]:
 
 
 def player_cards_steps(i: int, role: str, args: argparse.Namespace) -> list[dict]:
-    """In the lobby: both put a card on and look, then the guest takes the plain one again."""
+    """While the team is put together and again in the lobby: both put a card on and look, then the guest takes the plain one again."""
     mine = 4 if role == "host" else 30
-    return into_room(role, args.bots) + [
+    room = into_room(role, args.bots)
+    joined = next(k for k, step in enumerate(room) if step.get("name") == "all_joined") + 1
+    room[joined:joined] = [{"do": "player_card", "id": mine}, {"do": "wait", "ms": 5000}, {"do": "player_card", "label": "team"},
+                           {"do": "sync", "name": "team_seen", "timeout_ms": 60000}]
+    return room + [
         {"do": "sync", "name": "room", "timeout_ms": 120000},
         {"do": "player_card", "id": mine}, {"do": "wait", "ms": 5000},
         {"do": "player_card", "label": "both"}, {"do": "wait", "ms": 3000},  # for a screenshot
@@ -4153,8 +4157,9 @@ def player_cards_check(logs: dict[str, str], args: argparse.Namespace) -> list[t
     for k, (name, text) in enumerate(logs.items()):
         seen = {label: {("own" if own else "mate"): (int(card), int(place)) for place, card, own in PLAYER_CARD_RX.findall(body)}
                 for label, body in PLAYER_CARD_LOG.findall(text)}
-        both, one = seen.get("both", {}), seen.get("one", {})
+        team, both, one = seen.get("team", {}), seen.get("both", {}), seen.get("one", {})
         want = {"own": 4, "mate": 30} if k == 0 else {"own": 30, "mate": 4}
+        out.append(({w: c for w, (c, _) in team.items()} == want, f"{name}: before Finalize Team {team}; want {want}"))
         out.append(({w: c for w, (c, _) in both.items()} == want, f"{name}: cards in the lobby {both}; want {want}"))
         left = {"own": 4} if k == 0 else {"mate": 4}
         out.append(({w: c for w, (c, _) in one.items()} == left, f"{name}: after the guest took the plain card {one}; want {left}"))
