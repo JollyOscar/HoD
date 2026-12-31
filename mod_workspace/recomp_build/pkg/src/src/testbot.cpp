@@ -42,6 +42,9 @@
 #include "curses.h"
 #include "party_scale.h"
 #include "lobby_countdown.h"
+#include "prestige.h"
+#include "prestige_page.h"
+#include "prestige_rows.h"
 #include "player_cards.h"
 #include "practice.h"
 #include "daily.h"
@@ -228,6 +231,8 @@ std::optional<bool> StateReached(const std::string& state, int64_t n) {
   if (state == "host_lobby") return sf::LobbyKind() == 1;
   if (state == "guest_lobby") return sf::LobbyKind() == 2;
   if (state == "solo_prep") return sf::LobbyKind() == 3;
+  if (state == "prestige_message") return harmony::prestige::FriendMessage().age >= 0.0;
+  if (state == "prestige_row") return harmony::prestige_rows::HandOnRow();
   if (state == "database_row") return harmony::database_row::HandOnRow();
   if (state == "menu_row") return harmony::menu_modes::TestRow() == n;
   if (state == "in_stage") return sf::IsInStage();
@@ -773,6 +778,18 @@ bool RunStep(size_t index, const Step& step) {
     TEST_LOG("countdown {}: {}", Arg<std::string>(a, "label", ""), harmony::lobby_countdown::DescribeForTest());
     return true;
   }
+  if (act == "prestige") {
+    // level + seals = this bot's from now on; a = true holds A down on the page, false lets go; page (0 seals, 1 confirm, 2 Death, 3 the new level)
+    // + at (seconds) shows that picture; look opens the page as F6 does; forget_warp = as if the bot had walked to the boss. Then logs where things are.
+    if (a.contains("level")) harmony::prestige::TestSet(static_cast<int>(ArgNum(a, "level", 0)), static_cast<uint32_t>(ArgNum(a, "seals", 0)));
+    if (Arg<bool>(a, "forget_warp", false)) harmony::prestige::TestForgetWarp();
+    if (a.contains("a")) harmony::prestige_page::TestHoldA(Arg<bool>(a, "a", false));
+    if (Arg<bool>(a, "look", false)) harmony::prestige_page::OpenToLook();
+    if (a.contains("page")) harmony::prestige_page::TestJump(static_cast<int>(ArgNum(a, "page", 0)), ArgNum(a, "at", 0));
+    if (!SleepMs(150)) return false;
+    TEST_LOG("prestige {}: {} page {}", Arg<std::string>(a, "label", ""), harmony::prestige::TestDescribe(), harmony::prestige_page::TestDescribe());
+    return true;
+  }
   if (act == "voice") {
     // choice = -1 the game's language, 0 English, 1 Japanese: as F6 > HUD does it.
     harmony::voice_language::SetChoice(static_cast<harmony::voice_language::Voice>(ArgNum(a, "choice", -1)));
@@ -1085,7 +1102,7 @@ bool RunStep(size_t index, const Step& step) {
   }
   if (act == "gear_stats") {
     return harmony::balance_probe::TestGearStats(static_cast<int>(ArgNum(a, "char", 0)), static_cast<int>(ArgNum(a, "slot", 0)),
-                                                 static_cast<uint32_t>(ArgNum(a, "gid", 0)));
+                                                 static_cast<uint32_t>(ArgNum(a, "gid", 0)), Arg<bool>(a, "shown", false));
   }
   if (act == "clear_chapter") {
     const int ch = static_cast<int>(ArgNum(a, "chapter", 6));

@@ -358,6 +358,9 @@ def build_mod(cfg: dict) -> dict:
     shutil.copytree(Path(__file__).resolve().parent / "mod_assets" / "countdown", GAME_BASE / "hrmod" / "countdown", dirs_exist_ok=True,
                     ignore=shutil.ignore_patterns("*.ttf"))
 
+    # 6b8. Prestige (src/prestige_page.cpp): our own orbs, seals, cards and words, and the licence of the typeface. No picture of the game's.
+    shutil.copytree(Path(__file__).resolve().parent / "mod_assets" / "prestige", GAME_BASE / "hrmod" / "prestige", dirs_exist_ok=True)
+
     # 6c. The Yamato's special attack sound (src/weapon_sound.cpp): third-party audio too, same rules.
     #     Without the file the special keeps the game's own sounds.
     special_src = Path(__file__).resolve().parent / "local_assets" / "yamato_special.mp3"

@@ -3,6 +3,7 @@
 
 #include <filesystem>
 #include <string>
+#include <vector>
 
 namespace harmony::saves {
 
@@ -18,6 +19,8 @@ std::filesystem::path BackupFolder();
 // Copies the save folder to a new dated backup folder. Returns a message for
 // the menu ("backed up 3 files to ...", or what went wrong).
 std::string BackupNow();
+// The same, with some files from outside the save folder. False: it is not complete, `message` says why.
+bool Backup(const std::vector<std::filesystem::path>& more, std::string* message);
 
 // Number of backups made so far.
 int BackupCount();

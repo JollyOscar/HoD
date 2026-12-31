@@ -36,6 +36,7 @@ namespace harmony::extras {
 uint32_t ExtrasNetMagic();
 uint8_t ExtrasNetWireVersion();
 void BroadcastExtrasPacket(const void* data, size_t len);
+void ClearLoadouts();  // Prestige: the gear of the saved loadouts is gone
 
 // Loads persisted v3 preferences (<user_data_root>/mod_extras.toml), loadout presets
 // (<user_data_root>/mod_loadouts.toml), and the build-time loot catalog

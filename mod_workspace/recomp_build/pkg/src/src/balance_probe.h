@@ -33,7 +33,7 @@ uint32_t TestEquipped(int char_id, int slot);  // global item id in a slot of th
 bool TestClearChapter(int chapter, bool hard);  // marks a chapter as beaten in this bot's save
 // Logs "[gear-stats] ..." = the game's own stat block for that character wearing only `gid` in `slot`
 // (0 = nothing), worked out on the game thread in a stage; the save's equipment is put back at once.
-bool TestGearStats(int char_id, int slot, uint32_t gid);
+bool TestGearStats(int char_id, int slot, uint32_t gid, bool shown = false);  // shown = with what the mod adds, as a menu shows it
 // In a stage, on the game thread: the local player changes one slot the way the game's own book menu does
 // (gid 0 = take it off), so one stage can go through many weapons, armour sets and skills. Logs "[equip-now]".
 bool TestEquipNow(int slot, uint32_t gid);

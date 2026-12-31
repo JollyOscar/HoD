@@ -285,7 +285,7 @@ void Canvas::Pen(float x, float y) {
   else draw_->AddTriangleFilled({x - 12.0f, y - 6.0f}, {x, y}, {x - 12.0f, y + 6.0f}, kRed);
 }
 
-float Canvas::Button(char button, float x, float y, float size) {
+float Canvas::Button(char button, float x, float y, float size, bool on) {
   const auto& l = art_.Font(Face::kButtons);
   char code = button;
   ImU32 colour = IM_COL32(70, 60, 54, 255);
@@ -296,6 +296,7 @@ float Canvas::Button(char button, float x, float y, float size) {
   else if (button == 'L') code = 0x5F;
   else if (button == 'R') code = 0x60;
   else if (button == '+') code = '9';
+  if (!on) colour = IM_COL32(110, 104, 96, 255);
   if (!l.texture) return Text(Face::kText, size, x, y, std::string(1, button), colour);
   const game_art::Letter& g = l.font.letters[static_cast<uint8_t>(code)];
   const float k = size / static_cast<float>(std::max(1, g.h)), w = static_cast<float>(g.w) * k;

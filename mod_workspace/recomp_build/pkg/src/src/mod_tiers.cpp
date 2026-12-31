@@ -76,6 +76,7 @@
 #include "sorin_skills_core.h"
 #include "endless.h"
 #include "practice.h"
+#include "prestige.h"
 #include "voice_language.h"
 #include "weapon_special.h"
 #include "yamato_wave.h"
@@ -722,6 +723,7 @@ void HandleSaveWritten(const uint8_t* buf, uint32_t length) {
   auto* mem = REX_KERNEL_MEMORY();
 
   std::string toast_msg;
+  int legend_clear = 0;
   {
     std::lock_guard lock(S().mutex);
     // 1. Always refresh vanilla Ch6 Normal/Hard flags from the save payload.
@@ -761,6 +763,7 @@ void HandleSaveWritten(const uint8_t* buf, uint32_t length) {
             }
           } else if (tier == HardTier::kLegend) {
             S().legend_mask |= bit;
+            legend_clear = ch;
             toast_msg = "LEGEND Chapter " + std::to_string(ch) + " Cleared!";
           }
           SaveProgressLocked(S());
@@ -773,6 +776,7 @@ void HandleSaveWritten(const uint8_t* buf, uint32_t length) {
   if (!toast_msg.empty()) {
     harmony::notice::Post(std::move(toast_msg), 8.0);
   }
+  if (legend_clear != 0) harmony::prestige::OnLegendClear(legend_clear);
 }
 
 // The path to open instead of the one the game asks for, else "".
@@ -1499,6 +1503,15 @@ void SetSelectedTier(HardTier tier) {
     SaveProgressLocked(S());
   }
   REXLOG_INFO("[mod] Active Hard tier set to {}", TierName(applied));
+}
+
+void ResetProgress() {
+  std::lock_guard lock(S().mutex);
+  State& s = S();
+  s.hard_unlocked_in_save = s.hard_ch6_cleared = s.hardplus_ch6_cleared = s.hardplus_ch11_cleared = false;
+  s.hardplus_mask = s.legend_mask = 0;
+  s.selected_tier = ClampTierLocked(s, HardTier::kHard);
+  SaveProgressLocked(s);
 }
 
 int GoldMultiplier() {

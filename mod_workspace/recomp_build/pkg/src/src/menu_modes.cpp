@@ -486,6 +486,7 @@ int TestRow() {
   return Clock::now() - g_test_row_at < std::chrono::milliseconds(500) ? g_test_row : 0;
 }
 
+int ChapterOnRow(uint8_t* base, uint32_t page) { return static_cast<int>(ChapterOfRow(base, page, static_cast<int>(U32(base, page + kPageRow)))); }
 bool OnDailyRow(uint8_t* base, uint32_t page) {
   return ModeOfRow(ChapterOfRow(base, page, static_cast<int>(U32(base, page + kPageRow)))) == Mode::kDaily;
 }

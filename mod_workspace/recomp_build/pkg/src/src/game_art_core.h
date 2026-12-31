@@ -222,7 +222,7 @@ inline Picture ReadSprite(const Bytes& csr, const Bytes& col, int row, int x, in
   for (int j = 0; j < h; ++j) {
     for (int i = 0; i < w; ++i) {
       const int at = (y + j) * kDim + x + i;
-      const int c = px[at / 2] >> ((at & 1) * 4) & 15;
+      const int c = px[at / 2] >> ((~at & 1) * 4) & 15;  // the left one of two pixels is the high half
       if (c == 0) continue;
       const uint8_t* e = &col[from + static_cast<size_t>(c) * 4u];
       uint8_t* to = &p.rgba[static_cast<size_t>(j * w + i) * 4u];
@@ -234,8 +234,9 @@ inline Picture ReadSprite(const Bytes& csr, const Bytes& col, int row, int x, in
 }
 
 // One picture of an .opd, put together from its sheets. `sheet(name)` reads one of them. Empty when something is missing.
+// at_x, at_y: where its corner lies from the point the figure stands on.
 template <typename SheetFn>
-Picture ReadFigure(const Bytes& opd, int picture, const Bytes& col, SheetFn&& sheet) {
+Picture ReadFigure(const Bytes& opd, int picture, const Bytes& col, SheetFn&& sheet, int* at_x = nullptr, int* at_y = nullptr) {
   using detail::Be32;
   constexpr size_t kTable = 16, kSheet = 38, kPicture = 45, kHit = 8, kPart = 22;
   const auto u8 = [&](size_t at) -> int { return at < opd.size() ? opd[at] : 0; };
@@ -255,6 +256,8 @@ Picture ReadFigure(const Bytes& opd, int picture, const Bytes& col, SheetFn&& sh
     x1 = std::max(x1, part(i, 0) + part(i, 5)), y1 = std::max(y1, part(i, 1) + part(i, 6));
   }
   if (count == 0 || x1 - x0 < 1 || y1 - y0 < 1 || x1 - x0 > 1024 || y1 - y0 > 1024) return {};
+  if (at_x) *at_x = x0;
+  if (at_y) *at_y = y0;
   Picture out{x1 - x0, y1 - y0, std::vector<uint8_t>(static_cast<size_t>((x1 - x0) * (y1 - y0)) * 4u)};
   for (size_t i = count; i-- > 0;) {  // the first part lies on top
     const size_t name = sheets + kTable + kSheet * static_cast<size_t>(part(i, 2)), length = static_cast<size_t>(u8(name));

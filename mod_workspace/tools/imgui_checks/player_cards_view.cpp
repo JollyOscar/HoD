@@ -85,6 +85,18 @@ int main(int argc, char** argv) {
   }
   Check(read == pc::kCardCount, std::to_string(read) + " of " + std::to_string(pc::kCardCount) + " pictures read, 213 x 84 each");
 
+  // The Prestige cards that are drawings: the first of the 4 x 6 pictures on each sheet
+  for (const pc::Card& c : pc::kPrestigeCards) {
+    const std::string n = (c.level < 10 ? "0" : "") + std::to_string(c.level);
+    const auto bytes = ReadAll(art_dir.parent_path() / "prestige" / ("card-" + n + ".png"));
+    if (bytes.empty()) continue;  // made from the player's own files in the game
+    const auto p = harmony::png::Read(bytes.data(), bytes.size());
+    Check(p.w == 852u && p.h == 504u, std::string(c.name) + ": 24 pictures of 213 x 84");
+    art[0][c.id] = texture(static_cast<int>(p.w), static_cast<int>(p.h), p.rgba, false);
+  }
+  const auto card_at = [](int index) { return index == 0 ? 0 : index <= pc::kCardCount ? int{pc::kCards[index - 1].id} : int{pc::kPrestigeCards[index - 1 - pc::kCardCount].id}; };
+  constexpr int kAll = 1 + pc::kCardCount + pc::kPrestigeCount;
+
   harmony::book::Art game;
   game.read = [&](const std::string& path) { return install.empty() ? harmony::game_art::Bytes{} : ReadAll(install / "game/assets/data" / path); };
   game.make = [&](const harmony::game_art::Picture& p, bool sharp) { return texture(p.w, p.h, p.rgba, sharp); };
@@ -99,7 +111,11 @@ int main(int argc, char** argv) {
     const auto& info = harmony::achievements::Of(id);
     return pc::Tab::Goal{info.name, info.goal, info.unit ? "640,000 of 1,000,000 " + std::string(info.unit) : "", 0.64f};
   };
-  tab.art = [&](const pc::Card& c) { return art[0][c.id]; };
+  tab.art = [&](const pc::Card& c) { return c.level == 0 ? pc::Picture{art[0][c.id]} : pc::Picture{art[0][c.id], {0.0f, 0.0f}, {0.25f, 1.0f / 6.0f}}; };
+  tab.prestige = 4;
+  int orbs = 0, asked = 0;
+  tab.orb = [&](ImDrawList*, int, ImVec2, float) { ++orbs; };
+  tab.seals = [&] { ++asked; };
   tab.game = &game;
   std::vector<uint8_t> man(16 * 44 * 4);
   for (int y = 0; y < 44; ++y) {
@@ -154,7 +170,7 @@ int main(int argc, char** argv) {
   }
 
   // ---- Its buttons, by mouse: an unlocked card is put on, a locked one only looked at
-  const ImVec2 win{940.0f, 1500.0f};
+  const ImVec2 win{940.0f, 1900.0f};
   scroll = 0.0f;
   const auto click = [&](int index) {
     frame(win, win, 1.0f, "");
@@ -165,7 +181,7 @@ int main(int argc, char** argv) {
       for (float x = 10.0f; x < win.x - 20.0f; x += 40.0f) {
         io.AddMousePosEvent(x, y);
         frame(win, win, 1.0f, "");
-        const int id = index == 0 ? 0 : pc::kCards[index - 1].id;
+        const int id = card_at(index);
         const ImGuiID want = ImHashStr("##card", 0, ImHashData(&id, sizeof(id), w->ID));
         if (ImGui::GetCurrentContext()->HoveredId != want) continue;
         io.AddMouseButtonEvent(0, true);
@@ -179,16 +195,17 @@ int main(int argc, char** argv) {
   };
   tab.choice = {};
   int right_ones = 0;
-  for (int i = 0; i <= pc::kCardCount; ++i) {
-    const int before = tab.choice.card, id = i == 0 ? 0 : pc::kCards[i - 1].id;
+  for (int i = 0; i < kAll; ++i) {
+    const int before = tab.choice.card, id = card_at(i);
     tab.choice.on = false;
     if (!click(i)) continue;
-    const bool open = pc::Unlocked(id, tab.has);
+    const bool open = pc::Unlocked(id, tab.has, tab.prestige);
     right_ones += tab.choice.card == (open ? id : before) && tab.choice.on == open;
   }
-  Check(right_ones == pc::kCardCount + 1, std::to_string(right_ones) + " of 31 cards answer a click as they should");
+  Check(right_ones == kAll, std::to_string(right_ones) + " of " + std::to_string(kAll) + " cards answer a click as they should");
+  Check(orbs > 0 && asked == 0, "the Prestige cards show their orbs");
 
-  // ---- By controller, from the card that was clicked last: two rows up, one to the right, A puts it on
+  // ---- By controller, from the card that was clicked last: one to the left and up into the last whole row of the others, A puts it on
   io.AddMousePosEvent(-1.0f, -1.0f);
   tab.choice = {};
   tab.has = [](Id) { return true; };
@@ -199,8 +216,8 @@ int main(int argc, char** argv) {
     io.AddKeyEvent(key, false);
     for (int i = 0; i < 3; ++i) frame(win, win, 1.0f, "");
   };
-  for (const ImGuiKey k : {ImGuiKey_GamepadDpadUp, ImGuiKey_GamepadDpadUp, ImGuiKey_GamepadDpadRight, ImGuiKey_GamepadFaceDown}) tap(k);
-  Check(tab.choice.card == pc::kCards[20].id, "a card is put on with the controller (card " + std::to_string(tab.choice.card) + ")");
+  for (const ImGuiKey k : {ImGuiKey_GamepadDpadLeft, ImGuiKey_GamepadDpadUp, ImGuiKey_GamepadDpadUp, ImGuiKey_GamepadDpadUp, ImGuiKey_GamepadFaceDown}) tap(k);
+  Check(tab.choice.card == 28, "a card is put on with the controller (card " + std::to_string(tab.choice.card) + ")");
 
   // ---- The lobby
   if (!lobby.empty()) {
@@ -219,7 +236,7 @@ int main(int argc, char** argv) {
       ImGui::NewFrame();
       pc::OverGame o;
       o.card = &c;
-      o.art = art[1][c.id];
+      o.art = {art[1][c.id]};
       o.letters = texture(seen.w, seen.h, pc::Paint(seen, c, pictures[c.id].rgba.data(), static_cast<int>(pictures[c.id].w), static_cast<int>(pictures[c.id].h)), false);
       o.light = seen.light;
       pc::DrawOverGame(ImGui::GetBackgroundDrawList(), {std::round(pc::kCard.x * k), std::round(pc::CardTop(0) * k)}, {k, k}, o);

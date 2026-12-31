@@ -22,7 +22,7 @@ ImU32 Colour(const Rgb& c, float light, float alpha) {
 }
 
 // The art on a card's paper with round corners. `holes`: the portrait and kThings stay open.
-void DrawArt(ImDrawList* draw, ImTextureID art, ImVec2 at, ImVec2 unit, bool holes, float light, float alpha) {
+void DrawArt(ImDrawList* draw, const Picture& art, ImVec2 at, ImVec2 unit, bool holes, float light, float alpha) {
   const auto x_at = [&](float x) { return std::round(at.x + x * unit.x); };
   const auto y_at = [&](float y) { return std::round(at.y + y * unit.y); };
   constexpr float kArtW = 213.0f, kArtH = 84.0f;
@@ -36,7 +36,8 @@ void DrawArt(ImDrawList* draw, ImTextureID art, ImVec2 at, ImVec2 unit, bool hol
     const auto quad = [&](float a, float b) {
       if (x_at(b) <= x_at(a) || y_at(y1) <= y_at(y0)) return;
       const int first = draw->VtxBuffer.Size;
-      draw->AddImage(art, {x_at(a), y_at(y0)}, {x_at(b), y_at(y1)}, {a / kArtW, y0 / kArtH}, {b / kArtW, y1 / kArtH});
+      const auto uv = [&](float x, float y) { return ImVec2(art.from.x + (art.to.x - art.from.x) * x / kArtW, art.from.y + (art.to.y - art.from.y) * y / kArtH); };
+      draw->AddImage(art.id, {x_at(a), y_at(y0)}, {x_at(b), y_at(y1)}, uv(a, y0), uv(b, y1));
       for (int i = first; i < draw->VtxBuffer.Size; ++i) {
         ImDrawVert& v = draw->VtxBuffer[i];
         v.col = colour(v.pos.x < (x_at(a) + x_at(b)) * 0.5f ? a : b);
@@ -145,8 +146,8 @@ void DrawSample(ImDrawList* draw, const Tab& tab, const Card* card, ImVec2 p, fl
   draw->AddRectFilled(p, {p.x + width, p.y + kSampleH * u}, IM_COL32(246, 246, 244, 255), 5.0f * u);
   draw->AddRectFilled(pt(-2.0f, -1.5f), pt(kCard.w + 2.0f, kCard.h + 1.5f), IM_COL32(26, 20, 16, 255), 4.0f * u);
   const ImVec2 paper = pt(0.0f, 0.0f), unit(u, u);
-  const ImTextureID art = card && tab.art ? tab.art(*card) : ImTextureID{};
-  if (card && art) {
+  const Picture art = card && tab.art ? tab.art(*card) : Picture{};
+  if (card && art.id) {
     DrawArt(draw, art, paper, unit, false, 1.0f, 1.0f);
   } else if (card) {
     fill({0.0f, 0.0f, kCard.w, kCard.h}, Colour(card->edge, 1.0f, 1.0f), kCorner);
@@ -202,6 +203,8 @@ void DrawSample(ImDrawList* draw, const Tab& tab, const Card* card, ImVec2 p, fl
   Letters(draw, tab.game, book::Face::kText, tab.name, tag.x, tag.y, 16.0f * u, 200.0f * u, 0.0f, ink, edge, around);
   Letters(draw, tab.game, book::Face::kTitle, tab.hero, hero.x, hero.y, 18.0f * u, (kHeroText.w - 8.0f) * u, 0.5f, ink, edge, around);
 
+  if (card && card->level > 0 && tab.orb) tab.orb(draw, card->level, pt(kOrb.x + kOrb.w * 0.5f, kOrb.y + kOrb.h * 0.5f), kOrb.h * u);
+
   if (!locked) return;
   draw->AddRectFilled(p, {p.x + width, p.y + kSampleH * u}, IM_COL32(10, 12, 12, 168), 5.0f * u);
   const float q = 8.0f * u;  // the padlock
@@ -226,6 +229,12 @@ void FittedLine(ImVec2 at, float room, ImU32 colour, const std::string& words) {
   ImGui::GetWindowDrawList()->AddText(font, fit, {at.x, at.y + (size - fit) * 0.5f}, colour, words.c_str());
 }
 
+Tab::Goal GoalOf(const Tab& tab, const Card& card) {
+  if (card.level == 0) return tab.goal(card.from);
+  return {"Prestige " + std::to_string(card.level), "Beat every chapter on Legend" + (card.level > 1 ? ", " + std::to_string(card.level) + " times" : std::string()),
+          "Prestige " + std::to_string(tab.prestige) + " of " + std::to_string(card.level), static_cast<float>(tab.prestige) / static_cast<float>(card.level)};
+}
+
 void DrawHowTo(const Tab& tab, const Card* card) {
   ImGui::PushTextWrapPos(0.0f);
   ImGui::TextUnformatted(card ? card->name : kPlainName);
@@ -234,8 +243,8 @@ void DrawHowTo(const Tab& tab, const Card* card) {
     ImGui::PopTextWrapPos();
     return;
   }
-  const bool open = tab.has(card->from);
-  const Tab::Goal goal = tab.goal(card->from);
+  const bool open = Unlocked(card->id, tab.has, tab.prestige);
+  const Tab::Goal goal = GoalOf(tab, *card);
   ImGui::TextColored(open ? kOpenText : kLockedText, "%s", open ? "Unlocked" : "Locked. How to get it:");
   ImGui::TextUnformatted(goal.name.c_str());
   ImGui::TextUnformatted(goal.goal.c_str());
@@ -250,7 +259,7 @@ void DrawHowTo(const Tab& tab, const Card* card) {
 }  // namespace
 
 void DrawOverGame(ImDrawList* draw, ImVec2 at, ImVec2 unit, const OverGame& o) {
-  if (!o.card || !o.art || !o.letters) return;
+  if (!o.card || !o.art.id || !o.letters) return;
   DrawArt(draw, o.art, at, unit, true, o.light, o.alpha);
   const int light = static_cast<int>(std::lround(255.0f * o.light));
   const auto y_at = [&](float y) { return std::round(at.y + y * unit.y); };  // as DrawArt has the edges of the hole
@@ -266,11 +275,17 @@ bool DrawTab(Tab& tab) {
   ImGui::SameLine(0.0f, ImGui::GetFontSize() * 1.6f);
   ImGui::Checkbox("Show teammates' cards", &choice.show_team);
   if (ImGui::IsItemHovered()) ImGui::SetTooltip("Off hides them on your screen only. The others still see yours.");
+  if (tab.seals) {
+    const float gap = ImGui::GetFontSize() * 1.6f, wide = ImGui::CalcTextSize("Prestige seals").x + ImGui::GetStyle().FramePadding.x * 2.0f;
+    if (ImGui::GetItemRectMax().x + gap + wide <= ImGui::GetCursorScreenPos().x + ImGui::GetContentRegionAvail().x) ImGui::SameLine(0.0f, gap);
+    if (ImGui::Button("Prestige seals")) tab.seals();
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip("Which chapters you have beaten on Legend for the next Prestige level.");
+  }
   ImGui::Spacing();
 
   static int viewed = -1;  // UI thread only: a locked card can be looked at, but not used
   const int looked = viewed >= 0 ? viewed : choice.card;
-  const auto open = [&](int id) { return Unlocked(id, tab.has); };
+  const auto open = [&](int id) { return Unlocked(id, tab.has, tab.prestige); };
   const float width = ImGui::GetContentRegionAvail().x, line = ImGui::GetTextLineHeightWithSpacing(), em = ImGui::GetFontSize();
   ImDrawList* draw = ImGui::GetWindowDrawList();
 
@@ -290,15 +305,14 @@ bool DrawTab(Tab& tab) {
     ImGui::EndGroup();
   }
   ImGui::Separator();
-  ImGui::TextDisabled("%d of %d unlocked", UnlockedCount(tab.has), kCardCount);
+  ImGui::TextDisabled("%d of %d unlocked", UnlockedCount(tab.has, tab.prestige), kCardCount + kPrestigeCount);
   ImGui::Spacing();
 
   // All of them, five in a row
   constexpr int kColumns = 5;
   const float gap = std::max(6.0f, em * 0.8f), w = std::floor((width - gap * (kColumns - 1) - 6.0f) / kColumns), h = std::floor(w * kSampleH / kSampleW);
-  const ImVec2 origin = ImGui::GetCursorScreenPos();
-  for (int i = 0; i <= kCardCount; ++i) {
-    const Card* card = i == 0 ? nullptr : &kCards[i - 1];
+  ImVec2 origin = ImGui::GetCursorScreenPos();
+  const auto cell = [&](int i, const Card* card) {
     const int id = card ? card->id : kPlain, column = i % kColumns, row = i / kColumns;
     const float cell_h = h + line * 2.0f + em * 0.6f;
     const ImVec2 p(origin.x + 3.0f + (w + gap) * static_cast<float>(column), origin.y + 3.0f + cell_h * static_cast<float>(row));
@@ -311,7 +325,7 @@ bool DrawTab(Tab& tab) {
       viewed = id;
       if (open(id)) choice.card = id, choice.on = true;
     }
-    if (!ImGui::IsItemVisible()) continue;
+    if (!ImGui::IsItemVisible()) return;
     const bool mine = id == choice.card, unlocked = open(id), looked_at = id == looked;
     if (mine || looked_at || hovered) {
       const ImVec2 a(p.x - 3.0f, p.y - 3.0f), b(p.x + w + 3.0f, p.y + h + 3.0f);
@@ -321,7 +335,7 @@ bool DrawTab(Tab& tab) {
     DrawSample(draw, tab, card, p, w, !unlocked);
     const ImU32 dim = ImGui::GetColorU32(ImGuiCol_TextDisabled);
     const ImU32 name = mine ? ImGui::GetColorU32(kYours) : unlocked ? ImGui::GetColorU32(ImGuiCol_Text) : dim;
-    const Tab::Goal goal = card ? tab.goal(card->from) : Tab::Goal{};
+    const Tab::Goal goal = card ? GoalOf(tab, *card) : Tab::Goal{};
     FittedLine({p.x, p.y + h + 4.0f}, w, name, card ? card->name : kPlainName);
     FittedLine({p.x, p.y + h + 4.0f + line * 0.92f}, w, mine ? ImGui::GetColorU32(kYours) : dim, mine ? "Yours" : card ? goal.name : "Always yours");
     if (hovered && card) {
@@ -329,7 +343,16 @@ bool DrawTab(Tab& tab) {
       if (!unlocked && !goal.progress.empty()) tip += "\n" + goal.progress;
       ImGui::SetTooltip("%s", tip.c_str());
     }
-  }
+  };
+  for (int i = 0; i <= kCardCount; ++i) cell(i, i == 0 ? nullptr : &kCards[i - 1]);
+  ImGui::Spacing();
+  ImGui::TextColored(kYours, "Prestige cards");
+  ImGui::SameLine(0.0f, em);
+  ImGui::PushTextWrapPos(0.0f);
+  ImGui::TextDisabled("One for each Prestige level. They move.");
+  ImGui::PopTextWrapPos();
+  origin = ImGui::GetCursorScreenPos();
+  for (int i = 0; i < kPrestigeCount; ++i) cell(i, &kPrestigeCards[i]);
   return !(choice == before);
 }
 

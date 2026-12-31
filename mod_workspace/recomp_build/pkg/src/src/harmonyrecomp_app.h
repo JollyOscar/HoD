@@ -50,6 +50,8 @@
 #include "map_ping.h"
 #include "osk.h"
 #include "player_cards.h"
+#include "prestige.h"
+#include "prestige_page.h"
 #include "sorin_crush.h"
 #include "mod_extras.h"
 #include "run_stats.h"
@@ -120,6 +122,9 @@ class HarmonyrecompApp : public rex::ReXApp {
     harmony::stage_flow::Init(paths.user_data_root);
     harmony::jukebox::Init(paths.user_data_root, rex::filesystem::GetExecutableFolder());
     harmony::extras::Init(paths.user_data_root, paths.game_data_root);
+    harmony::saves::SetUserDataRoot(paths.user_data_root);
+    harmony::prestige::Init(paths.user_data_root);
+    harmony::prestige_page::Init(paths.game_data_root);
     harmony::rando::Init(paths.user_data_root, paths.game_data_root);
     harmony::run_stats::Init(paths.user_data_root);
     harmony::ui_layout::Init(paths.user_data_root);
@@ -180,6 +185,7 @@ class HarmonyrecompApp : public rex::ReXApp {
     harmony::achievements::InitUi(immediate_drawer());
     harmony::lobby_countdown::InitUi(immediate_drawer());
     harmony::database::InitUi(immediate_drawer());
+    harmony::prestige_page::InitUi(immediate_drawer());
     harmony::InstallGameFixes(runtime());
     harmony::InstallControllerRemap(runtime());
     harmony::ui_pad::Install(drawer_, runtime());
@@ -354,6 +360,7 @@ class HarmonyrecompApp : public rex::ReXApp {
     harmony::database::Shutdown();
     harmony::sorin_crush::Shutdown();
     harmony::player_cards::Shutdown();
+    harmony::prestige_page::Shutdown();
     harmony::lobby_countdown::Shutdown();
     harmony::run_stats::Shutdown();
     harmony::level_up::Shutdown();

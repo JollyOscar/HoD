@@ -26,14 +26,14 @@ struct Rgb {
   uint8_t r = 0, g = 0, b = 0;
 };
 
-// A style. The numbers are saved and sent: never change or reuse one. 0 = the game's plain paper card. 101 to 110 are kept for the
-// animated cards of the Prestige levels (213 x 84 like these, 10 pictures a second).
+// A style. The numbers are saved and sent: never change or reuse one. 0 = the game's plain paper card.
 struct Card {
   uint8_t id;
   const char* name;
   const char* file;  // hrmod/player_cards/<file>.png
   Rgb text, edge;    // the letters on it and the dark edge round them
-  achievements::Id from;
+  achievements::Id from{};
+  int level = 0;  // or: comes with this Prestige level, and moves (prestige_page::Card)
 };
 constexpr int kPlain = 0;
 constexpr const char* kPlainName = "Plain card";
@@ -73,7 +73,26 @@ constexpr Card kCards[] = {
 };
 constexpr int kCardCount = static_cast<int>(std::size(kCards));
 
+// The cards of the Prestige levels: kFrames pictures a second.
+constexpr double kFrames = 10.0;
+constexpr Card kPrestigeCards[] = {
+    {101, "Moonlit blade", "", {240, 246, 252}, {10, 14, 22}, {}, 1},
+    {102, "Ghost ship", "", {226, 255, 220}, {6, 24, 18}, {}, 2},
+    {103, "Waking coffin", "", {246, 228, 255}, {28, 8, 44}, {}, 3},
+    {104, "Howling moon", "", {236, 250, 255}, {12, 16, 44}, {}, 4},
+    {105, "Phantom rider", "", {250, 232, 255}, {26, 10, 34}, {}, 5},
+    {106, "Death", "", {240, 230, 255}, {24, 10, 44}, {}, 6},
+    {107, "Night creatures", "", {255, 226, 220}, {26, 2, 6}, {}, 7},
+    {108, "Legion", "", {226, 255, 240}, {6, 24, 24}, {}, 8},
+    {109, "Red eclipse", "", {255, 226, 226}, {34, 6, 14}, {}, 9},
+    {110, "Richter vs. Dracula", "", {255, 240, 208}, {10, 12, 34}, {}, 10},
+};
+constexpr int kPrestigeCount = static_cast<int>(std::size(kPrestigeCards));
+
 constexpr const Card* Find(int id) {
+  for (const Card& c : kPrestigeCards) {
+    if (c.id == id) return &c;
+  }
   for (const Card& c : kCards) {
     if (c.id == id) return &c;
   }
@@ -82,14 +101,14 @@ constexpr const Card* Find(int id) {
 
 // ---- Unlocked, chosen, worn --------------------------------------------------------
 
-template <typename Has>  // Has(achievements::Id) -> bool
-bool Unlocked(int id, Has&& has) {
+template <typename Has>  // Has(achievements::Id) -> bool; prestige = the player's level
+bool Unlocked(int id, Has&& has, int prestige) {
   const Card* card = Find(id);
-  return id == kPlain || (card && has(card->from));
+  return id == kPlain || (card && (card->level > 0 ? prestige >= card->level : has(card->from)));
 }
 template <typename Has>
-int UnlockedCount(Has&& has) {
-  return static_cast<int>(std::count_if(std::begin(kCards), std::end(kCards), [&](const Card& c) { return has(c.from); }));
+int UnlockedCount(Has&& has, int prestige) {
+  return std::clamp(prestige, 0, kPrestigeCount) + static_cast<int>(std::count_if(std::begin(kCards), std::end(kCards), [&](const Card& c) { return has(c.from); }));
 }
 
 struct Choice {
@@ -99,8 +118,8 @@ struct Choice {
 };
 // What the others see: a card this player may not wear (any more) is the plain one.
 template <typename Has>
-int Worn(const Choice& c, Has&& has) {
-  return c.on && Unlocked(c.card, has) ? c.card : kPlain;
+int Worn(const Choice& c, Has&& has, int prestige) {
+  return c.on && Unlocked(c.card, has, prestige) ? c.card : kPlain;
 }
 
 // user_data/mod_player_cards.toml: three plain lines.
@@ -192,6 +211,7 @@ constexpr Box kTagText{2.5f, 1.0f, 205.5f, 22.0f};     // the player's name
 constexpr Box kHeroText{58.5f, 25.5f, 150.0f, 27.0f};  // the character's
 constexpr Box kBlank{60.0f, 57.0f, 24.0f, 22.0f};     // nothing but paper on every card
 constexpr float kInkBottom = 53.0f;  // no letters below
+constexpr Box kOrb{177.5f, 0.0f, 32.0f, 32.0f};         // a Prestige level's, right of the character's name
 constexpr float kLayerHigh = 82.5f;  // of what Paint() makes: the letters, and down to the end of kThings
 
 constexpr float CardTop(int row) { return kCard.y + kPitch * static_cast<float>(row); }
@@ -434,6 +454,7 @@ struct Player {
   std::string name;
   uint64_t xuid = 0;
   int card = kPlain;
+  int prestige = 0;  // their level
 };
 constexpr int kNobody = -1;
 

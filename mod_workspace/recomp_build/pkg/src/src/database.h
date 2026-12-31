@@ -10,6 +10,8 @@
 #include <filesystem>
 #include <string>
 
+#include "game_art_core.h"
+
 namespace rex::ui {
 class ImmediateDrawer;
 }
@@ -26,6 +28,7 @@ void InitUi(rex::ui::ImmediateDrawer* drawer);
 void Shutdown();
 void DrawPanel();  // the tab: what it is, and the button that opens the book
 book::Art* GameArt();  // the game's pictures and letters, for other pages in its look (curses_page.cpp); null while there is no screen
+game_art::Bytes GameFile(const std::string& path);  // any thread: a file below the game's or a DLC's data folder
 bool DrawBook();   // over the whole screen, inside a window of menu_pages. True: the player wants to leave
 void TestOpen(const std::string& key);  // test driver, any thread: that page ("item:3:6"), and the book if it is closed
 

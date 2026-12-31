@@ -13,9 +13,15 @@
 
 namespace harmony::player_cards {
 
+// A picture on the graphics card, or a part of one.
+struct Picture {
+  ImTextureID id{};
+  ImVec2 from{0.0f, 0.0f}, to{1.0f, 1.0f};
+};
+
 // One card over the game's picture. `at` = the top left corner of its paper on the screen, `unit` = how big one menu unit is there.
 struct OverGame {
-  ImTextureID art{};   // of the style
+  Picture art;  // of the style
   ImTextureID letters{};  // Paint(): the names, and the art round what the game shows in kThings
   const Card* card = nullptr;
   float light = 1.0f;  // as bright as the game's
@@ -33,7 +39,10 @@ struct Tab {
     float part = 0.0f;
   };
   std::function<Goal(achievements::Id)> goal;
-  std::function<ImTextureID(const Card&)> art;  // smooth; none = the file is missing
+  std::function<Picture(const Card&)> art;      // smooth; none = the file is missing or not read yet
+  int prestige = 0;                             // the player's level
+  std::function<void(ImDrawList*, int level, ImVec2 middle, float high)> orb;
+  std::function<void()> seals;                  // shows the Prestige seals; none = no button here
   book::Art* game = nullptr;                    // letters and paper from the player's game files, may be null
   ImTextureID figure{};                         // the player's character as they stand
   ImVec2 figure_size{};

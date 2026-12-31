@@ -26,11 +26,14 @@
 #include "card_rewards_core.h"
 #include "card_sound.h"
 #include "damage_meter.h"
+#include "prestige.h"
+#include "prestige_core.h"
 #include "testbot.h"
 #include "ui_layout.h"
 
 extern "C" REX_FUNC(__imp__sub_8245AD10);
 extern "C" REX_FUNC(sub_8245ABE8);  // (equipment): adds the gear up again
+extern "C" REX_FUNC(sub_8245C6E8);  // (character) -> its place in the table
 extern "C" REX_FUNC(sub_8245CD58);  // (handle) -> player
 
 namespace harmony::card_rewards {
@@ -43,7 +46,7 @@ constexpr uint32_t kFlags = 8u, kOwner = 164u;
 constexpr uint32_t kEnemyFlag = 0x4u, kEnemyShotFlag = 0x10u;
 constexpr uint32_t kEnemyRecord = 192u, kRecordId = 2u, kRecordSoulRate = 44u;
 constexpr uint32_t kPlayerDll = 2340u, kPlayerIsLocal = 2352u, kPlayerEquipment = 2504u;
-constexpr uint32_t kIsSkeleton = 168u, kGetMaxHp = 696u;  // methods of the character
+constexpr uint32_t kIsSkeleton = 168u, kGetId = 576u, kGetMaxHp = 696u;  // methods of the character
 constexpr uint32_t kEquipmentPlayer = 104u, kTotalsMaxHp = 8u;
 constexpr uint32_t kSoulAdd = 0x821D8700u, kSoulMult = 0x821C67C8u;  // sub_82243248: per Soul Eater
 
@@ -113,6 +116,13 @@ bool IsSkeleton(const PPCContext& ctx, uint8_t* base, uint32_t player) {
   return (CallCharacter(ctx, base, player, kIsSkeleton).r3.u32 & 0xFFu) != 0u;
 }
 
+uint32_t PlaceOf(const PPCContext& ctx, uint8_t* base, uint32_t character) {
+  PPCContext call = ctx;
+  call.r3.u64 = character;
+  sub_8245C6E8(call, base);
+  return call.r3.u32;
+}
+
 void ShowLocked(const Step* step) {
   g_popup = {step, Clock::now(), false};
   REXLOG_INFO("[cards] {} blue cards: {}", step->cards, step->text);
@@ -157,7 +167,7 @@ double Taken(uint8_t* base, double damage, uint32_t player, uint32_t attack_hand
 }
 
 int ExtraXp(PPCContext& ctx, uint8_t* base, uint32_t attacker_handle, uint32_t kind, uint32_t id, int times) {
-  const int percent = SkillXpPercent(OwnedNow());
+  const int percent = SkillXpPercent(OwnedNow()) + prestige::SkillXpPercent(prestige::Level());
   if (percent == 0) return 0;
   PPCContext call = ctx;
   call.r3.u64 = attacker_handle;
@@ -169,8 +179,8 @@ int ExtraXp(PPCContext& ctx, uint8_t* base, uint32_t attacker_handle, uint32_t k
 }
 
 int SoulLuck(uint8_t* base, uint32_t enemy, float luck, float rings) {
-  const int percent = SoulPercent(OwnedNow());
-  if (percent == 0 || TargetOf(EnemyId(base, enemy)) != Target::kRegular) return 0;
+  const int percent = (TargetOf(EnemyId(base, enemy)) == Target::kRegular ? SoulPercent(OwnedNow()) : 0) + prestige::SoulPercent(prestige::Level());
+  if (percent == 0) return 0;
   const int rate = REX_LOAD_U16(REX_LOAD_U32(enemy + kEnemyRecord) + kRecordSoulRate);
   if (rate == 0) return 0;  // no soul
   const int chance = rate + static_cast<int>(luck), n = std::clamp(static_cast<int>(rings), 0, 16);
@@ -184,10 +194,10 @@ int SoulLuck(uint8_t* base, uint32_t enemy, float luck, float rings) {
 }
 
 int AbsorbPercent(uint8_t* base, uint32_t shot) {
-  const int percent = SoulPercent(OwnedNow());
-  if (percent == 0 || shot == 0u) return percent;  // only regular enemies leave glyphs (Aliorumnas, Nova Skeleton)
+  const int percent = SoulPercent(OwnedNow()), more = prestige::AbsorbPercent(prestige::Level());
+  if (percent == 0 || shot == 0u) return percent + more;  // only regular enemies leave glyphs (Aliorumnas, Nova Skeleton)
   const uint32_t id = EnemyId(base, EnemyBehind(base, shot));
-  const int got = TargetOf(id) == Target::kRegular ? percent : 0;
+  const int got = TargetOf(id) == Target::kRegular ? percent + more : more;
   if (Testing()) REXLOG_INFO("[test] reward spell enemy={} percent={}", id, got);
   return got;
 }
@@ -271,6 +281,8 @@ REX_HOOK_RAW(sub_8245AD10) {
   const uint32_t player = rewards::ObjectOf(base, REX_LOAD_U32(ctx.r3.u32 + rewards::kEquipmentPlayer));
   const bool own = rewards::IsLocal(base, player);
   if (own && !rewards::IsSkeleton(ctx, base, player)) {
+    const uint32_t character = rewards::CallCharacter(ctx, base, player, rewards::kGetId).r3.u32;
+    harmony::prestige::RaiseGear(ctx, base, rewards::PlaceOf(ctx, base, character), totals);
     const int hp = rewards::MaxHpNow();
     rewards::g_hp_given.store(hp, std::memory_order_relaxed);
     if (hp > 0) {
