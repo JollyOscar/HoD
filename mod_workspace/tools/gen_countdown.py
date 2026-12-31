@@ -96,18 +96,27 @@ def bell():
 
 
 def tick():
-    """A pendulum clock: the tooth drops on the pallet, 9 ms later the wheel comes to rest, and the wooden case answers."""
-    t = np.arange(int(0.22 * SR)) / SR
+    """A large old pendulum clock, dark and wooden: a loud tick, a third of a second later a soft tock, and each comes back faintly from the hall."""
+    t = np.arange(int(0.75 * SR)) / SR
     rng = np.random.default_rng(3)
 
-    def knock(at, loud, bright):
+    def knock(at, loud, pitch):
         u = np.maximum(t - at, 0)
-        on = (t >= at) * np.minimum(1, u / 0.0002)
-        metal = sum(g * np.sin(2 * np.pi * f * u) * np.exp(-u / d) for f, g, d in ((2480, 1, .007), (3910, .8 * bright, .005), (5630, .55 * bright, .0035), (7400, .3 * bright, .002)))
-        wood = sum(g * np.sin(2 * np.pi * f * u) * np.exp(-u / d) for f, g, d in ((410, .5, .018), (690, .55, .014), (1130, .5, .010)))
-        return loud * on * (metal + 1.3 * wood + 0.3 * rng.standard_normal(len(t)) * np.exp(-u / 0.0012))
-    x = knock(0.0, .55, 1.0) + knock(0.009, 1.0, .8)
-    return x * np.minimum(1, (t[-1] - t) / 0.03)
+        on = (t >= at) * np.minimum(1, u / 0.0015)
+        # The wood holds for a moment, then stops short
+        body = np.exp(-(u / 0.017) ** 1.6) + 0.10 * np.exp(-u / 0.022)
+        modes = ((1590, 1.0), (1262, .62), (1031, .80), (911, .5), (652, .5), (368, .72), (286, .3))
+        tone = sum(g * np.sin(2 * np.pi * f * pitch * u + rng.uniform(0, 2 * np.pi)) for f, g in modes)
+        noise = np.fft.rfft(rng.standard_normal(len(t)))
+        f = np.fft.rfftfreq(len(t), 1 / SR)
+        noise = np.fft.irfft(noise * np.exp(-((f - 1250) / 650) ** 2), len(t))
+        return loud * on * body * (tone + 1.1 * noise / noise.std())
+    dry = knock(0.0, 1.0, 1.0) + knock(0.32, .3, .97)
+    x = dry.copy()
+    for late, gain in ((0.098, .24), (0.196, .06)):
+        n = int(late * SR)
+        x[n:] += gain * dry[:-n]
+    return x * np.minimum(1, (t[-1] - t) / 0.05)
 
 
 if __name__ == "__main__":
