@@ -26,6 +26,12 @@ inline float ChancePercent(float luck) { return luck > 0.0f ? std::min(luck * kP
 // roll: 0 up to, not including, 1.
 inline bool IsCrit(float luck, float roll) { return roll * 100.0f < ChancePercent(luck); }
 
+// ---- The sound ---------------------------------------------------------------------------------------------
+
+// Several crits at once (many enemies, a skill with many hits) are one sound; the next one may cut it off after this.
+constexpr int64_t kSoundGapMs = 80;
+inline bool SoundDue(int64_t last_ms, int64_t now_ms) { return now_ms - last_ms >= kSoundGapMs; }
+
 // ---- The number --------------------------------------------------------------------------------------------
 
 constexpr float kNumberSize = 1.3f;  // of a normal one

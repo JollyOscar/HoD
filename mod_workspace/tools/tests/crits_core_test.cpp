@@ -86,6 +86,8 @@ int main() {
   CHECK(!PointFrameAtMark(other.data(), static_cast<uint32_t>(other.size())));
   CHECK(!PointFrameAtMark(opd.data(), static_cast<uint32_t>(opd.size()) - 1));
 
+  CHECK(!SoundDue(1000, 1000) && !SoundDue(1000, 1079) && SoundDue(1000, 1080));
+
   std::printf(g_failed ? "%d checks failed\n" : "all crit checks passed\n", g_failed);
   return g_failed != 0;
 }

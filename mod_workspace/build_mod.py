@@ -340,6 +340,9 @@ def build_mod(cfg: dict) -> dict:
     # 6b2b. The sound of an unlocked achievement (src/achievements.cpp), our own too: tools/gen_achievement.py.
     shutil.copyfile(Path(__file__).resolve().parent / "mod_assets" / "achievement.wav", GAME_BASE / "hrmod" / "achievement.wav")
 
+    # 6b2c. The sound of a critical hit (src/crits.cpp): made by Frank with ElevenLabs.
+    shutil.copyfile(Path(__file__).resolve().parent / "mod_assets" / "crit.wav", GAME_BASE / "hrmod" / "crit.wav")
+
     # 6b3. Sorin's sounds (src/weapon_sound.cpp), our own too: tools/gen_sorin_perfect.py, gen_sorin_crush.py and
     #      gen_sorin_sounds.py. (His voice is made by the game as it starts, from the player's own files.)
     for src in sorted((Path(__file__).resolve().parent / "mod_assets").glob("sorin_*.wav")):

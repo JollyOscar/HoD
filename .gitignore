@@ -23,6 +23,7 @@
 !/mod_workspace/mod_assets/card_pickup_*.wav
 !/mod_workspace/mod_assets/six_star_drop.wav
 !/mod_workspace/mod_assets/achievement.wav
+!/mod_workspace/mod_assets/crit.wav
 !/mod_workspace/mod_assets/countdown/*.wav
 !/mod_workspace/mod_assets/sorin_*.wav
 __pycache__/

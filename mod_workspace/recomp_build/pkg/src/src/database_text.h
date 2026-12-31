@@ -107,7 +107,7 @@ inline constexpr Topic kTopics[] = {
      "- Hitting a weakness is worth more than a few points of STR.\n"
      "> topic:elements\n> topic:defense\n> topic:growth\n> topic:crits"},
     {"crits", "item:4:98", Section::kRules, "Critical hits", "critical crit chance lck luck gold number",
-     "The mod adds critical hits: now and then a hit does 1.5 times its damage. Its number is larger, gold and ends with an exclamation mark.\n"
+     "The mod adds critical hits: now and then a hit does 1.5 times its damage. Its number is larger, gold and ends with an exclamation mark, and it has a sound of its own.\n"
      "- Your chance is 1% for every 4 LCK, up to 25% at 100 LCK. It is the same on every difficulty.\n"
      "- All your LCK counts: gear, food, gold enemy cards, Prestige, curses, the host's Bonus Luck, and the +15 of Hard+ or +30 of Legend.\n"
      "- Weapons, subweapons, souls, spells, glyphs and beasts can all crit. Every hit of an attack rolls for itself.\n"

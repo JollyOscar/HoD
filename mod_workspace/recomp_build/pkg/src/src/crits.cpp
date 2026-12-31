@@ -10,6 +10,7 @@
 #include "crits.h"
 
 #include <atomic>
+#include <chrono>
 #include <cstdint>
 #include <random>
 
@@ -19,6 +20,7 @@
 #include "crits_core.h"
 #include "damage_meter.h"
 #include "testbot.h"
+#include "weapon_sound.h"
 
 extern "C" REX_FUNC(sub_822300F0);  // (player) -> LCK, with everything the mod adds (mod_tiers.cpp)
 extern "C" REX_FUNC(__imp__sub_825A8088);
@@ -29,6 +31,7 @@ namespace harmony::crits {
 namespace {
 
 constexpr uint32_t kPlayerIsLocal = 2352u;
+constexpr uint32_t kPlayerX = 2284u, kPlayerY = 2288u;  // f32
 
 // Damage number
 constexpr uint32_t kNumberClock = 8u;   // -> +12 f32: its age in seconds
@@ -71,6 +74,16 @@ float Roll() {
   return std::uniform_real_distribution<float>(0.0f, 1.0f)(dice);
 }
 
+// Heard from where the player stands, so a crit far away is as clear as one next to them.
+void PlayCrit(uint8_t* base, uint32_t player) {
+  static std::atomic<int64_t> last{-kSoundGapMs};
+  const int64_t now = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
+  int64_t before = last.load(std::memory_order_relaxed);
+  if (!SoundDue(before, now) || !last.compare_exchange_strong(before, now)) return;
+  harmony::weapon_sound::PlayAt(harmony::weapon_sound::kCrit, player, LoadF(base, player + kPlayerX), LoadF(base, player + kPlayerY));
+  if (harmony::testbot::Active()) REXLOG_INFO("[test] crit sound ready={}", harmony::weapon_sound::Ready(harmony::weapon_sound::kCrit) ? 1 : 0);
+}
+
 void SetScale(uint8_t* base, uint32_t digits, float age) {
   const float scale = NumberScale(age);
   StoreF(base, digits + kScaleX, scale);
@@ -102,6 +115,7 @@ double OnHit(PPCContext& ctx, uint8_t* base, double damage, uint32_t attack_hand
   if (player == 0u || REX_LOAD_U32(player + kPlayerIsLocal) != 1u) return damage;
   const float luck = LuckOf(ctx, base, player);
   t_crit = IsCrit(luck, Roll());
+  if (t_crit) PlayCrit(base, player);
   const double out = t_crit ? static_cast<float>(damage * kDamage) : damage;
   if (harmony::testbot::Active()) {
     REXLOG_INFO("[test] crit roll luck={:.1f} chance={:.2f} crit={} {:.3f} -> {:.3f}", luck, ChancePercent(luck), t_crit ? 1 : 0, damage, out);

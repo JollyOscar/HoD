@@ -8060,6 +8060,8 @@ def crits_check(logs: dict[str, str], args: argparse.Namespace) -> list[tuple[bo
     text, out = "\n".join(logs.values()), []
     for n in ("digits' sheet", "common sprites"):
         out.append((f'[mod] crits: the "!" is in the {n}' in text, f'the "!" is in the {n}'))
+    sounds = re.findall(r"\[test\] crit sound ready=(\d)", text)
+    out.append((bool(sounds) and "0" not in sounds, f"the crit sound played {sounds.count('1')} times ({sounds.count('0')} without the file)"))
     for name, part in re.findall(r"\[test\] mark crit (\d+ \w+)(?: t=\d+)?\n(.*?)(?=\[test\] mark crit )", text, re.S):
         rolls = [(float(l), float(c), int(k), float(a), float(b)) for l, c, k, a, b in CRIT_ROLL.findall(part)]
         crits = sum(k for _, _, k, _, _ in rolls)

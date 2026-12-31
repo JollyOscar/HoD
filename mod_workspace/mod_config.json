@@ -2,7 +2,7 @@
   "mod_name": "Castlevania: Harmony of Despair - Custom Expansion Mod",
   "mod_version": "3.3.8",
   "changelog": [
-    "NEW (v3.3.9): Critical hits, on every difficulty. Each hit with a weapon, subweapon, soul, spell or glyph has a chance to do 1.5 times its damage: 1% for every 4 LCK, up to 25%. The number of a critical hit is larger, gold with a dark red edge, and ends with an exclamation mark. Dual crushes never crit.",
+    "NEW (v3.3.9): Critical hits, on every difficulty. Each hit with a weapon, subweapon, soul, spell or glyph has a chance to do 1.5 times its damage: 1% for every 4 LCK, up to 25%. The number of a critical hit is larger, gold with a dark red edge, and ends with an exclamation mark, and you hear a sound of its own. Dual crushes never crit.",
     "FIXED (v3.3.8): Your player card and your friends' cards in the lobby stay on while a chapter loads. They used to turn back into plain paper cards.",
     "CHANGE (v3.3.8): The X of Start countdown looks like the game's own button.",
     "NEW (v3.3.7): Prestige. Beat all eleven chapters on Legend, and you can start over from Normal for a permanent bonus, up to ten times. Each level gives +2% STR, INT, CON and MND, +3 LCK, 5% more skill experience, 5% more soul drops and 10% more spells and glyphs absorbed, an orb by your name that friends see, and an animated player card. You lose gear, gold, skill levels, saved loadouts and chapters; you keep every skill at level 1, martial arts, outfits, records, enemy cards and achievements. Your save is backed up first. Chapters you already beat on Legend count; runs with God Mode, infinite MP, Free Play or Boss Warp don't. Find it in the main menu and in online lobbies; your seals are also in F6 > Character > Player Cards.",
