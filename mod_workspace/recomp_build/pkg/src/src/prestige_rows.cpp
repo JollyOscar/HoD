@@ -30,6 +30,7 @@
 #include "prestige.h"
 #include "prestige_core.h"
 #include "prestige_page.h"
+#include "testbot.h"
 #include "widescreen.h"
 
 extern "C" REX_FUNC(__imp__sub_82408748);
@@ -141,6 +142,7 @@ void OnTexts(PPCContext& ctx, uint8_t* base, uint32_t screen, int page) {
     return;
   }
   row.screen = screen;
+  if (testbot::Active()) REXLOG_INFO("[test] prestige row of page {} made", page);
   std::lock_guard lock(g_mutex);
   g_rows.Add(row);
   g_count.store(g_rows.size(), std::memory_order_relaxed);
@@ -149,6 +151,7 @@ void OnTexts(PPCContext& ctx, uint8_t* base, uint32_t screen, int page) {
 void OnGone(PPCContext& ctx, uint8_t* base, uint32_t screen) {
   const Row row = TakeRow(screen);
   if (!row.screen) return;
+  if (testbot::Active()) REXLOG_INFO("[test] prestige row of page {} gone", row.menu);
   for (const Text& text : {row.black, row.red}) {
     if (!text.object) continue;
     if (REX_LOAD_U32(kTexts) != 0u) Call(ctx, base, sub_82370798, text.widget);
@@ -187,6 +190,16 @@ void HandToRow(PPCContext& ctx, uint8_t* base, uint32_t screen, const Menu& menu
   const uint32_t line = REX_LOAD_U32(screen);
   menu_modes::SetText(ctx, base, line, Line());
   Call(ctx, base, sub_823DC8B8, line);  // puts it in the middle, by its number of lines
+}
+
+// Test bed: a text of ours that shows while the game's row above it doesn't is on somebody else's page.
+void LogLeftBehind(uint8_t* base) {
+  for (const Row& row : g_rows.All()) {
+    const Menu& menu = *MenuOf(row.menu);
+    const uint32_t above = REX_LOAD_U32(row.screen + 4u * TextOf(base, menu, menu.above));
+    const bool ours = row.black.object && REX_LOAD_U8(row.black.widget + kVisible) != 0u, games = above && REX_LOAD_U8(above + kVisible) != 0u;
+    if (ours && !games) REXLOG_INFO("[test] prestige row of page {} shows without its page", row.menu);
+  }
 }
 
 bool FriendsPanelOpen(uint8_t* base) {
@@ -257,6 +270,7 @@ bool HidesButtons() { return g_hides; }
 void OnFrame(uint8_t* base) {
   if (g_count.load(std::memory_order_relaxed) == 0u) return;
   std::lock_guard lock(g_mutex);
+  if (testbot::Active()) LogLeftBehind(base);
   g_rows.Frame([base](const Row& row) {
     Show(base, row.black, false);
     Show(base, row.red, false);
