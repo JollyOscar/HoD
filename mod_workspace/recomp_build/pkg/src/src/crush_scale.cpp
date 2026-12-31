@@ -22,6 +22,7 @@
 #include <rex/logging.h>
 
 #include "card_rewards.h"
+#include "crits.h"
 #include "crush_scale_core.h"
 #include "endless.h"
 #include "testbot.h"
@@ -132,6 +133,7 @@ core::HitScale ScaleForEnemy(PPCContext& ctx, uint8_t* base, uint32_t enemy, con
 
 // A boss part's hit function: r3 = the enemy, r4 = the attack (*(r4)+16 = its handle).
 struct PartHit {
+  harmony::crits::HitScope crit_scope;
   uint32_t prev = t_crush_enemy, prev_enemy = t_part_enemy, prev_attack = t_part_attack;
   PartHit(const PPCContext& ctx, const uint8_t* base) {
     const uint32_t handle = LoadU32(base, LoadU32(base, ctx.r4.u32) + 16u);
@@ -205,7 +207,8 @@ REX_HOOK_RAW(sub_82227B70) {
   if (cs::t_crush_enemy != 0 && cs::t_crush_enemy == enemy) CrushFormula(ctx, base, enemy);
   else __imp__sub_82227B70(ctx, base);
   if (cs::t_part_enemy != 0 && cs::t_part_enemy == enemy) {
-    ctx.f1.f64 = harmony::card_rewards::Dealt(base, ctx.f1.f64, enemy, cs::t_part_attack);
+    const double dealt = harmony::card_rewards::Dealt(base, ctx.f1.f64, enemy, cs::t_part_attack);
+    ctx.f1.f64 = harmony::crits::OnHit(ctx, base, dealt, cs::t_part_attack);
   }
 }
 

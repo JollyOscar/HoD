@@ -57,6 +57,7 @@ set(HARMONYRECOMP_SOURCES
     src/card_icons.cpp
     src/cards.cpp
     src/card_rewards.cpp
+    src/crits.cpp
     src/achievements.cpp
     src/book_canvas.cpp
     src/database.cpp

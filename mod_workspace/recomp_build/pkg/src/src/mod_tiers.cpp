@@ -181,7 +181,7 @@ struct State {
 
   // Progression & Economy (Host-synced)
   int gold_mult = 2;                     // 1..10x in-stage gold drops & chest gold
-  int bonus_luck = 0;                    // 0..50 global LCK bonus (drops, souls, crits)
+  int bonus_luck = 0;                    // 0..50 global LCK bonus (drops, souls, critical hits)
 
   // Spell, Glyph & Soul Farming (Host-synced)
   int charlotte_absorb_mult = 5;         // 1..10x Charlotte spell absorb chance (5x matches Shanoa)
@@ -2607,7 +2607,8 @@ void ModTierTab::Draw() {
       }
       if (ImGui::IsItemHovered()) {
         ImGui::SetTooltip("Adds flat bonus Luck to ALL 11 characters.\n"
-                          "Boosts chest drops, enemy item/soul drops, spell/glyph absorb, and crits.\n"
+                          "Boosts chest drops, enemy item/soul drops, spell/glyph absorb, and\n"
+                          "critical hits: 1% chance for every 4 LCK, 25% at most.\n"
                           "0 = Vanilla default.");
       }
 
@@ -3116,7 +3117,7 @@ REX_HOOK_RAW(sub_82452ED0) {
 
 // sub_822300F0(player) -> GetPlayerLuck (float f1)
 // Adds Host-synced EffectiveBonusLuck() (+0..+50) for ALL 11 characters, smoothly
-// boosting chest drops, mob item/soul drops, spell/glyph absorb, and critical rate.
+// boosting chest drops, mob item/soul drops, spell/glyph absorb, and critical hits (crits.cpp).
 // Gold enemy cards add theirs for the local player's own character only (player +2352 == 1).
 REX_HOOK_RAW(sub_822300F0) {
   auto* mem = REX_KERNEL_MEMORY();

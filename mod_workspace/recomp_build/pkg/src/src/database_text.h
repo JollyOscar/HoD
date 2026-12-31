@@ -105,7 +105,17 @@ inline constexpr Topic kTopics[] = {
      "- DEF hurts many small hits more than one big hit.\n"
      "- On Hard+ and Legend enemies have more DEF, so weak fast weapons fall behind.\n"
      "- Hitting a weakness is worth more than a few points of STR.\n"
-     "> topic:elements\n> topic:defense\n> topic:growth"},
+     "> topic:elements\n> topic:defense\n> topic:growth\n> topic:crits"},
+    {"crits", "item:4:98", Section::kRules, "Critical hits", "critical crit chance lck luck gold number",
+     "The mod adds critical hits: now and then a hit does 1.5 times its damage. Its number is larger, gold and ends with an exclamation mark.\n"
+     "- Your chance is 1% for every 4 LCK, up to 25% at 100 LCK. It is the same on every difficulty.\n"
+     "- All your LCK counts: gear, food, gold enemy cards, Prestige, curses, the host's Bonus Luck, and the +15 of Hard+ or +30 of Legend.\n"
+     "- Weapons, subweapons, souls, spells, glyphs and beasts can all crit. Every hit of an attack rolls for itself.\n"
+     "- Dual crushes never crit.\n"
+     "- The 1.5 counts after the enemy's DEF and resistances.\n"
+     "- With friends, everybody sees the gold numbers of their own hits only. The damage counts for all.\n"
+     "Example: at 100 LCK a quarter of your hits are critical, so you do 12.5% more damage on average.\n"
+     "> topic:luck\n> topic:damage\n> topic:stats"},
     {"defense", "item:4:167", Section::kRules, "How to take less damage", "def con mnd armor defense survive resist",
      "The same rule works for you: your DEF is all your gear's DEF plus half your CON.\n"
      "- DEF helps against everything.\n"
@@ -121,8 +131,8 @@ inline constexpr Topic kTopics[] = {
      "- MND lowers damage from fire, ice, lightning, holy and dark attacks by about 0.4% per point.\n"
      "- LCK adds 0.1% to every enemy drop and soul, and a little to the gear in chests. It also helps Charlotte catch spells.\n"
      "- HP and MP: everybody starts with 300 HP and 100 MP. Only gear and enemy cards change that.\n"
-     "? Whether LCK also changes critical hits. The mod's own menu says so, but we have not found it in the game's code.\n"
-     "> topic:damage\n> topic:luck"},
+     "- LCK is also your chance of a critical hit: 1% for every 4 points, up to 25%.\n"
+     "> topic:damage\n> topic:crits\n> topic:luck"},
     {"elements", "item:4:85", Section::kRules, "Weaknesses and resistances", "element slash strike pierce fire ice lightning holy dark weak",
      "Every attack has one or more kinds: slash, strike, pierce, fire, ice, lightning, holy or dark. Each enemy takes more or less from each.\n"
      "- An enemy's page here shows what it is weak to and what it resists.\n"
@@ -202,13 +212,13 @@ inline constexpr Topic kTopics[] = {
      "If several of you press open at nearly the same moment, the mod gives everybody one item per player who made it. The window is a host option.\n"
      "> topic:pity\n> topic:coop\n> topic:options"},
     {"luck", "item:4:98", Section::kRules, "Is luck worth it?", "lck thief ring ebisu soul eater drop rate farming",
-     "For enemy drops and souls: yes. Many of them are 2% to 5%, and 20 LCK adds 2%. For chests: hardly.\n"
+     "For enemy drops and souls: yes. Many of them are 2% to 5%, and 20 LCK adds 2%. For chests: hardly. It also gives you critical hits.\n"
      "- Thief Ring, Ebisu Raiment: better item drops from enemies. They work together, also two of the same.\n"
      "- Soul Eater: the same for souls.\n"
      "- Several foods give LCK for a while.\n"
      "- Gold enemy cards give +1 LCK each, for good.\n"
      "Example: a 2% drop with 20 LCK is 4%. With one Thief Ring it is (4 + 0.5) x 1.5 = 6.75%. With two it is (6.75 + 0.5) x 1.5 = 10.9%.\n"
-     "> topic:enemy_drops\n> topic:chests\n> topic:cards"},
+     "> topic:crits\n> topic:enemy_drops\n> topic:chests\n> topic:cards"},
     {"food", "item:13:23", Section::kRules, "How food and buffs work", "buff eat potion meal duration stack timer",
      "Food heals at once, and many meals also raise your stats for a few minutes.\n"
      "- Only one buff at a time. Eating something else with a buff replaces the old one, even if the old one was better.\n"
@@ -351,7 +361,7 @@ inline constexpr Topic kTopics[] = {
     {"options", "item:4:129", Section::kModes, "Options that change the numbers", "f6 host settings gold luck infinite mana god mode slider",
      "These are in F6 > Gameplay. In a room the host's choice counts for everybody. What is set right now is listed at the end of this page.\n"
      "- Gold: how much you find.\n"
-     "- Bonus Luck: extra LCK for everybody, for enemies and chests.\n"
+     "- Bonus Luck: extra LCK for everybody, for enemies, chests and critical hits.\n"
      "- Charlotte's and Shanoa's absorbing: how easily they learn from enemies' magic, and how many copies at once.\n"
      "- Soma's soul bonus: works like more Soul Eaters.\n"
      "- Bonus MP Recovery, Infinite Mana, God Mode.\n"
