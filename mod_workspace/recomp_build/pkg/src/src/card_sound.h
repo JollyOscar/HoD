@@ -32,6 +32,9 @@ bool SixStarPlaying();
 // Any thread: an achievement is unlocked. Goes before the card jingles; quiet while the 6-star chime plays.
 void PlayAchievement();
 
+// Any thread: the lobby countdown (lobby_countdown.h): the bell as it starts, the tick of its last seconds.
+void PlayCountdown(bool tick);
+
 // Game thread: the game set the volume (0..127) of one of its sound categories.
 void OnCategoryVolume(uint32_t category, uint32_t volume);
 

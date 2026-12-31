@@ -354,6 +354,10 @@ def build_mod(cfg: dict) -> dict:
     # 6b6. The player cards (src/player_cards.cpp), our own pictures.
     shutil.copytree(Path(__file__).resolve().parent / "mod_assets" / "player_cards", GAME_BASE / "hrmod" / "player_cards", dirs_exist_ok=True)
 
+    # 6b7. The lobby countdown (src/lobby_countdown.cpp): our own pictures, letters and sounds, and the licences of the typefaces.
+    shutil.copytree(Path(__file__).resolve().parent / "mod_assets" / "countdown", GAME_BASE / "hrmod" / "countdown", dirs_exist_ok=True,
+                    ignore=shutil.ignore_patterns("*.ttf"))
+
     # 6c. The Yamato's special attack sound (src/weapon_sound.cpp): third-party audio too, same rules.
     #     Without the file the special keeps the game's own sounds.
     special_src = Path(__file__).resolve().parent / "local_assets" / "yamato_special.mp3"

@@ -63,6 +63,7 @@
 #include "notice.h"
 #include "ui_layout.h"
 #include "level_up.h"
+#include "lobby_countdown.h"
 #include "achievements.h"
 #include "menu_pages.h"
 #include "card_sound.h"
@@ -176,6 +177,7 @@ class HarmonyrecompApp : public rex::ReXApp {
       harmony::player_cards::InitUi(immediate_drawer(), gpu->presenter());
     }
     harmony::achievements::InitUi(immediate_drawer());
+    harmony::lobby_countdown::InitUi(immediate_drawer());
     harmony::database::InitUi(immediate_drawer());
     harmony::InstallGameFixes(runtime());
     harmony::InstallControllerRemap(runtime());
@@ -350,6 +352,7 @@ class HarmonyrecompApp : public rex::ReXApp {
     harmony::database::Shutdown();
     harmony::sorin_crush::Shutdown();
     harmony::player_cards::Shutdown();
+    harmony::lobby_countdown::Shutdown();
     harmony::run_stats::Shutdown();
     harmony::level_up::Shutdown();
     harmony::card_sound::Shutdown();
