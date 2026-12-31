@@ -56,6 +56,7 @@ RULES = [
     Rule("card_aura.*", ("aura",)),
     Rule("player_cards*.*", ("player_cards",), look="the lobby with both cards on, and the Player Cards tab in Customization and in F6 (one screenshot each)",
          note="python mod_workspace/tools/imgui_checks/run_player_cards_view.py first (seconds, no game: draws every card and the tab)"),
+    Rule("prestige_rows.*", ("prestige_leave",), look="the lobby's book while its page turns: no Prestige on the other page"),
     Rule("prestige*.* game_text.h", ("prestige", "prestige_cut_early", "prestige_cut_late", "prestige_seal", "prestige_coop"), look="the page, Death and the new level, the row in both menus, the orbs on the lobby's cards",
          note="python mod_workspace/tools/imgui_checks/run_prestige_view.py first (seconds, no game)"),
     Rule("lobby_countdown*.*", ("lobby_countdown",), look="the banner in the lobby and over the shop, gold and red (one screenshot each); listen once"),

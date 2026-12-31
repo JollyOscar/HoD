@@ -4346,6 +4346,38 @@ def prestige_coop_steps(i: int, role: str, args: argparse.Namespace) -> list[dic
     return steps + [sync("host_done"), *prestige_look("after_host", 3500), {"do": "player_card", "label": "after_host"}, sync("end")]
 
 
+def prestige_leave_steps(i: int, role: str, args: argparse.Namespace) -> list[dict]:
+    """In one lobby, the host and then the guest: into each page of the lobby's menu and back, then the chapter starts."""
+    press = lambda button, gap=600, **more: {"do": "press", "button": button, "gap_ms": gap, **more}
+    steps = into_room(role, args.bots) + [{"do": "prestige", "level": 4, "seals": 0}, {"do": "sync", "name": "room", "timeout_ms": 180000}]
+    if role == "guest":
+        steps += [press("Down"), press("A", 1500), press("Up", 700)]  # it isn't ready any more, and on Preparations
+    steps += [press("A", 1500)]
+    for row in range(4):  # B comes back to the same row, not to the left page
+        steps += [*([press("Down")] if row else []), *prestige_look(f"before{row}"), press("A", 3000), *prestige_look(f"page{row}"),
+                  press("B", 3000), *prestige_look(f"back{row}")]
+    steps += [press("Down"), {"do": "wait_for", "state": "prestige_row", "timeout_ms": 5000}, press("B", 1500),
+              {"do": "sync", "name": "looked", "timeout_ms": 180000}]
+    if role == "host":
+        steps += [{"do": "launch", "chapter": 1, "hard": False}]
+    return steps + [{"do": "wait_for", "state": "in_stage", "timeout_ms": 180000}, {"do": "wait", "ms": 2000}]
+
+
+def prestige_leave_check(logs: dict[str, str], args: argparse.Namespace) -> list[tuple[bool, str]]:
+    out = []
+    for name, text in logs.items():
+        lobby = "12" if name == list(logs)[0] else "13"
+        gone = re.findall(r"\[test\] prestige row of page (\d+) gone", text)
+        left = re.findall(r"\[test\] prestige row of page (\d+) shows without its page", text)
+        out.append((gone.count(lobby) >= 5, f"{name}: left its lobby {gone.count(lobby)} times; want 5 (four pages and the stage)"))
+        out.append((not left, f"{name}: pictures with the row on another page: {({p: left.count(p) for p in sorted(set(left))}) or 'none'}"))
+        came = re.findall(r"\[test\] prestige orb of page (\d+) comes", text)
+        turning = re.findall(r"\[test\] prestige orb of page (\d+) shows while the book turns", text)
+        out.append((came.count(lobby) >= 5, f"{name}: the orb came {came.count(lobby)} times; want 5 (at first and back from four pages)"))
+        out.append((not turning, f"{name}: pictures with the orb while the book turns: {({p: turning.count(p) for p in sorted(set(turning))}) or 'none'}"))
+    return out
+
+
 def prestige_seal_steps(i: int, role: str, args: argparse.Namespace) -> list[dict]:
     """Solo Ch1 on Legend: the character's stats at level 0 and 10, then the clear gives the chapter's seal, stamped on the results and on chapter select."""
     rb, start = {"do": "press", "button": "RB", "gap_ms": 1500}, {"do": "press", "button": "A", "gap_ms": 3500}
@@ -9273,6 +9305,9 @@ SCENARIOS = {
         "prestige_coop", "Prestige in one lobby: 2 bots, first the guest, then the host; orbs on the cards, the message, and the room falls back to "
         "what everybody has",
         2, prestige_coop_steps, prestige_coop_check, timeout_s=700, prepare=prestige_prepare, mod_settings={"free_play_unlock_all": False}),
+    "prestige_leave": Scenario(
+        "prestige_leave", "The Prestige row in the lobby, 2 bots: into every page of the menu, back, and into a stage; the row never shows on another page",
+        2, prestige_leave_steps, prestige_leave_check, timeout_s=500, prepare=prestige_prepare),
     "aura_unlock": Scenario(
         "aura_unlock", "Card auras without test cheats: the host's copy owns all 92 cards and wears its aura, the guest's is one "
         "short and wears none; in a test build with HRMOD_TEST_CARD_RATE=1 the guest then wins Gergoth's card and gets its aura",
