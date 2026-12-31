@@ -3,7 +3,7 @@
 
 letters.bin    the letters of the two typefaces lying there (Jacquard 24 and 12, OFL), as 1-bit pictures
 glow.png       the glow round the banner: red channel = the wide one, green = the tight one (110 x 440 banner, 70 round it, at half size)
-bell.wav       a deep bell for its start, tick.wav for the last three seconds: made from sine waves and noise
+bell.wav       a church bell for its start, tick.wav a clock's tick for the last three seconds: made from sine waves and noise
 
 Usage: python gen_countdown.py   (needs numpy and Pillow)
 """
@@ -71,23 +71,43 @@ def save(name, x, peak):
 
 
 def bell():
-    t = np.arange(int(3.2 * SR)) / SR
+    """One stroke of a church bell in G: the partials bells are tuned to (hum, prime, minor third, fifth, nominal) and the bright ones of the
+    stroke above them. Each is a close pair of tones, as no casting is quite round: that is the slow beating of the ring."""
+    t = np.arange(int(6.0 * SR)) / SR
+    rng = np.random.default_rng(10)
     x = np.zeros_like(t)
-    # The partials of a church bell on a low A: hum, prime, tierce, quint, nominal and above
-    for ratio, gain, fall in ((0.5, .55, 1.5), (1, .8, 1.1), (1.19, .55, .9), (1.5, .3, .65), (2, .7, .6), (2.51, .28, .36), (3.01, .22, .25), (4.17, .14, .14), (5.43, .08, .09)):
-        for off in (-0.35, 0.35):  # two close tones: it beats a little, as a cast bell does
-            x += gain / 2 * np.sin(2 * np.pi * (110 * ratio + off) * t + off) * np.exp(-t / fall)
-    strike = np.random.default_rng(10).standard_normal(len(t)) * np.exp(-t / 0.012) * 0.25
-    x += np.convolve(strike, np.ones(12) / 12, "same")
-    x *= np.minimum(1, t / 0.002) * np.minimum(1, (t[-1] - t) / 0.3)
-    return x
+    #        ratio  loud  rings for (s)  beats a second
+    partials = ((0.5, .42, 3.4, .35), (1, .60, 2.3, .55), (1.189, .62, 2.0, .8), (1.498, .22, 1.2, .9), (2, 1.0, 1.35, 1.1), (2.51, .30, .75, 1.6),
+                (2.66, .24, .65, 1.9), (3.01, .50, .70, 1.7), (4.16, .42, .45, 2.3), (5.43, .30, .28, 3.1), (6.79, .22, .18, 3.7), (8.21, .16, .12, 4.3), (9.7, .10, .08, 5.0))
+    for ratio, loud, ring, beat in partials:
+        f = 196.0 * ratio
+        for part, off in ((.62, -beat / 2), (.38, beat / 2)):
+            x += loud * part * np.sin(2 * np.pi * (f + off) * t + rng.uniform(0, 2 * np.pi)) * np.exp(-t / ring)
+    clapper = rng.standard_normal(len(t)) * np.exp(-t / 0.006)
+    x += 0.5 * np.convolve(clapper, np.hanning(9) / 4, "same")
+    dry = x * np.minimum(1, t / 0.0015)
+    # The tower and the square below it
+    room = rng.standard_normal(int(1.6 * SR)) * np.exp(-np.arange(int(1.6 * SR)) / SR / 0.45)
+    room = np.convolve(room, np.hanning(25) / 12, "same")
+    n = len(dry) + len(room)
+    wet = np.fft.irfft(np.fft.rfft(dry, n) * np.fft.rfft(room, n), n)[:len(dry)]
+    x = dry + 0.22 * wet / np.abs(wet).max() * np.abs(dry).max()
+    return x * np.minimum(1, (t[-1] - t) / 1.2)
 
 
 def tick():
-    t = np.arange(int(0.16 * SR)) / SR
-    x = sum(g * np.sin(2 * np.pi * f * t) * np.exp(-t / d) for f, g, d in ((820, .8, .022), (1630, .5, .014), (2790, .3, .008), (240, .5, .03)))
-    x += np.random.default_rng(3).standard_normal(len(t)) * np.exp(-t / 0.003) * 0.5
-    return x * np.minimum(1, t / 0.0006)
+    """A pendulum clock: the tooth drops on the pallet, 9 ms later the wheel comes to rest, and the wooden case answers."""
+    t = np.arange(int(0.22 * SR)) / SR
+    rng = np.random.default_rng(3)
+
+    def knock(at, loud, bright):
+        u = np.maximum(t - at, 0)
+        on = (t >= at) * np.minimum(1, u / 0.0002)
+        metal = sum(g * np.sin(2 * np.pi * f * u) * np.exp(-u / d) for f, g, d in ((2480, 1, .007), (3910, .8 * bright, .005), (5630, .55 * bright, .0035), (7400, .3 * bright, .002)))
+        wood = sum(g * np.sin(2 * np.pi * f * u) * np.exp(-u / d) for f, g, d in ((410, .5, .018), (690, .55, .014), (1130, .5, .010)))
+        return loud * on * (metal + 1.3 * wood + 0.3 * rng.standard_normal(len(t)) * np.exp(-u / 0.0012))
+    x = knock(0.0, .55, 1.0) + knock(0.009, 1.0, .8)
+    return x * np.minimum(1, (t[-1] - t) / 0.03)
 
 
 if __name__ == "__main__":
