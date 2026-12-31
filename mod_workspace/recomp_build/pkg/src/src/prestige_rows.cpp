@@ -2,9 +2,10 @@
 //
 //   page 39, main menu    texts sub_8243EAD0, hand sub_8243EE30(menu, row), draw sub_8243E8F8, end sub_8243DA68; +96 row 0..8, +100 state (0 =
 //                         choosing), +106 leaving. A row has a black text and a red one that shows while the hand is on it.
-//   page 12, host's lobby texts sub_82408748, hand on the right page sub_82408C50(lobby, row), end sub_824070F8; +96 row 0..3, +100 where the hand
-//                         is (1 = right page), +110 leaving, +113 ready. One red text (+60) for the whole page, which the hand brings along.
-//   page 13, guest's      texts sub_82406670, hand sub_82406B10, end sub_82405668; the same but red +64, leaving +106, ready +109.
+//   page 12, host's lobby texts sub_82408748, hand on the right page sub_82408C50(lobby, row), end sub_824070F8; +96 row 0..3, draw sub_824083E8, +100
+//                         where the hand is (1 = right page), +108 shown, +110 leaving, +113 ready. One red text (+60) for the whole page, which the hand brings along.
+//   page 13, guest's      texts sub_82406670, hand sub_82406B10, draw sub_82406478, end sub_82405668; the same but red +64, shown +104, leaving +106, ready +109.
+// The draw is what shows and hides a page's texts, also while the book turns to another page and this one takes no step any more: ours follow there.
 // The pages' ends get the page, whose +156 is the screen all others get.
 
 #include "generated/default/harmonyrecomp_init.h"
@@ -36,6 +37,8 @@
 extern "C" REX_FUNC(__imp__sub_82408748);
 extern "C" REX_FUNC(__imp__sub_82406670);
 extern "C" REX_FUNC(__imp__sub_8243E8F8);
+extern "C" REX_FUNC(__imp__sub_824083E8);
+extern "C" REX_FUNC(__imp__sub_82406478);
 extern "C" REX_FUNC(__imp__sub_8243DA68);
 extern "C" REX_FUNC(__imp__sub_824070F8);
 extern "C" REX_FUNC(__imp__sub_82405668);
@@ -178,6 +181,7 @@ void Follow(uint8_t* base, uint32_t screen, const Menu& menu) {
   Show(base, row->black, row->black.shows);
   Show(base, row->red, row->red.shows);
   if (row->on) ShowGamesRed(base, screen, menu, false);
+  if (!row->black.shows && g_orb.page == menu.page) g_orb = {};  // at once, not when it is too old
   if (row->black.shows) g_orb = {Clock::now(), LoadF32(base, PlaceX(base, menu, menu.above)) * kUnits, OurY(base, menu) * kUnits, menu.page};
 }
 
@@ -323,6 +327,16 @@ REX_HOOK_RAW(sub_8243E8F8) {
   const uint32_t menu = ctx.r3.u32;
   __imp__sub_8243E8F8(ctx, base);
   rows::Follow(base, menu, rows::kMenus[0]);
+}
+REX_HOOK_RAW(sub_824083E8) {
+  const uint32_t lobby = ctx.r3.u32;
+  __imp__sub_824083E8(ctx, base);
+  rows::Follow(base, lobby, rows::kMenus[1]);
+}
+REX_HOOK_RAW(sub_82406478) {
+  const uint32_t lobby = ctx.r3.u32;
+  __imp__sub_82406478(ctx, base);
+  rows::Follow(base, lobby, rows::kMenus[2]);
 }
 
 REX_HOOK_RAW(sub_8243DA68) {
