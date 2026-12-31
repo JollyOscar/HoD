@@ -6,7 +6,10 @@
 //                         where the hand is (1 = right page), +108 shown, +110 leaving, +113 ready. One red text (+60) for the whole page, which the hand brings along.
 //   page 13, guest's      texts sub_82406670, hand sub_82406B10, draw sub_82406478, end sub_82405668; the same but red +64, shown +104, leaving +106, ready +109.
 // The draw is what shows and hides a page's texts, also while the book turns to another page and this one takes no step any more: ours follow there.
-// The pages' ends get the page, whose +156 is the screen all others get.
+// The pages' ends get the page, whose +156 is the screen all others get; the screen has its page at +136, +132 (host's lobby) or +124 (guest's).
+// The book turns by a page's two sheets, page +8 and +64: sheet +52 is the side it goes to (1 or 0), +44 the way there, which sub_823D9758 moves each
+// step until it is 1 or 0 as well. The next page shares the sheet between them, and takes its steps meanwhile.
+// A page sets its +153 in its last step, right before the turn starts.
 
 #include "generated/default/harmonyrecomp_init.h"
 
@@ -18,6 +21,7 @@
 #include <cmath>
 #include <iterator>
 #include <mutex>
+#include <utility>
 
 #include <imgui.h>
 
@@ -26,6 +30,7 @@
 
 #include "database_row_core.h"
 #include "game_text.h"
+#include "guest_mem.h"
 #include "menu_modes.h"
 #include "menu_pages.h"
 #include "prestige.h"
@@ -59,15 +64,16 @@ struct Menu {
   int above, below;  // the game's rows round ours
   uint32_t leaving, ready;  // 0 = there is no such thing
   uint32_t red;     // the one red text of the page, 0 = every row has its own
+  uint32_t page_at;  // where the screen has its page
   PPCFunc* hand;
 };
 const Menu kMenus[] = {
-    {kMainMenu, 0x828FDD58u, 0x821CA7CCu, 7, 8, 106u, 0u, 0u, sub_8243EE30},
-    {kHostLobby, 0x828FB168u, 0x821D13DCu, 3, 0, 110u, 113u, 60u, sub_82408C50},
-    {kGuestLobby, 0x828FAFC8u, 0x821D1574u, 3, 0, 106u, 109u, 64u, sub_82406B10},
+    {kMainMenu, 0x828FDD58u, 0x821CA7CCu, 7, 8, 106u, 0u, 0u, 136u, sub_8243EE30},
+    {kHostLobby, 0x828FB168u, 0x821D13DCu, 3, 0, 110u, 113u, 60u, 132u, sub_82408C50},
+    {kGuestLobby, 0x828FAFC8u, 0x821D1574u, 3, 0, 106u, 109u, 64u, 124u, sub_82406B10},
 };
 constexpr uint32_t kRow = 96u, kState = 100u, kRedTexts = 9u;  // of the main menu: a row's red text comes that much after its black one
-constexpr uint32_t kSave = 0x82933588u, kSavePad = 4u, kPageScreen = 156u, kButtonA = 13u, kConfirmSound = 4u;
+constexpr uint32_t kSave = 0x82933588u, kSavePad = 4u, kPageScreen = 156u, kPageLeaves = 153u, kButtonA = 13u, kConfirmSound = 4u;
 constexpr uint32_t kFriendsPanel = 0x8291D950u;  // -> -> object: +28 there, +36 open
 constexpr const char* kName = "Prestige";
 
@@ -169,7 +175,20 @@ void ShowGamesRed(uint8_t* base, uint32_t screen, const Menu& menu, bool shows) 
   if (red) REX_STORE_U8(red + kVisible, shows ? 1u : 0u);
 }
 
-// Our texts show with the row above, which the game shows and hides with the page.
+// The book is still turning to or from the page of this screen.
+bool Turning(uint32_t screen, const Menu& menu) {
+  const uint32_t page = guest::U32(screen + menu.page_at);
+  if (!guest::IsGuestPtr(page)) return false;
+  for (const uint32_t at : {8u, 64u}) {
+    const uint32_t sheet = guest::U32(page + at);
+    if (!guest::IsGuestPtr(sheet)) continue;
+    const float way = guest::F32(sheet + 44u);
+    if (guest::U32(sheet + 52u) == 1u ? way < 1.0f : way > 0.0f) return true;
+  }
+  return false;
+}
+
+// Our texts show with the row above, which the game shows and hides with the page. The orb is no part of the page, so it waits until that lies flat.
 void Follow(uint8_t* base, uint32_t screen, const Menu& menu) {
   std::lock_guard lock(g_mutex);
   Row* row = g_rows.Find(screen);
@@ -181,8 +200,11 @@ void Follow(uint8_t* base, uint32_t screen, const Menu& menu) {
   Show(base, row->black, row->black.shows);
   Show(base, row->red, row->red.shows);
   if (row->on) ShowGamesRed(base, screen, menu, false);
-  if (!row->black.shows && g_orb.page == menu.page) g_orb = {};  // at once, not when it is too old
-  if (row->black.shows) g_orb = {Clock::now(), LoadF32(base, PlaceX(base, menu, menu.above)) * kUnits, OurY(base, menu) * kUnits, menu.page};
+  const uint32_t page = REX_LOAD_U32(screen + menu.page_at);
+  const bool leaves = page && REX_LOAD_U8(page + kPageLeaves) != 0u;
+  const bool orb = row->black.shows && !leaves && !Turning(screen, menu);
+  if (!orb && g_orb.page == menu.page) g_orb = {};  // at once, not when it is too old
+  if (orb) g_orb = {Clock::now(), LoadF32(base, PlaceX(base, menu, menu.above)) * kUnits, OurY(base, menu) * kUnits, menu.page};
 }
 
 // The game's hand goes to the row above, which stands in our place meanwhile.
@@ -194,6 +216,14 @@ void HandToRow(PPCContext& ctx, uint8_t* base, uint32_t screen, const Menu& menu
   const uint32_t line = REX_LOAD_U32(screen);
   menu_modes::SetText(ctx, base, line, Line());
   Call(ctx, base, sub_823DC8B8, line);  // puts it in the middle, by its number of lines
+}
+
+// Test bed, UI thread: the orb was just drawn, for the first time since it was away or again.
+void LogOrb(int page, bool first) {
+  if (first) REXLOG_INFO("[test] prestige orb of page {} comes", page);
+  std::lock_guard lock(g_mutex);
+  for (const Row& row : g_rows.All())
+    if (row.menu == page && Turning(row.screen, *MenuOf(page))) REXLOG_INFO("[test] prestige orb of page {} shows while the book turns", page);
 }
 
 // Test bed: a text of ours that shows while the game's row above it doesn't is on somebody else's page.
@@ -297,12 +327,16 @@ void Draw(ImGuiIO& io) {
   const bool there = orb.page != 0 && Clock::now() - orb.at < std::chrono::milliseconds(120) && !menu_pages::IsOpen();
   alpha = there ? std::min(1.0f, alpha + io.DeltaTime / 0.2f) : 0.0f;
   const int level = prestige::Level();
+  static bool drawn = false;  // for the test bed
+  const bool first = !std::exchange(drawn, false);
   if (!there || level == 0) return;
   const widescreen::core::Frame frame = widescreen::FrameFor(io.DisplaySize.x, io.DisplaySize.y);
   if (!frame.ui.Valid()) return;
   constexpr float kBeside = 142.0f, kUp = 7.0f, kHigh = 64.0f;  // right of the word, two pixels each at 1440p
   const ImVec2 unit(frame.ui.w / 1280.0f, frame.ui.h / 720.0f);
   prestige_page::DrawOrb(ImGui::GetBackgroundDrawList(), level, {frame.ui.x + (orb.x + kBeside) * unit.x, frame.ui.y + (orb.y - kUp) * unit.y}, kHigh * unit.y, alpha);
+  drawn = true;
+  if (testbot::Active()) LogOrb(orb.page, first);
 }
 
 }  // namespace harmony::prestige_rows

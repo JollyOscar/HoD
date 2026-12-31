@@ -4351,10 +4351,11 @@ def prestige_leave_steps(i: int, role: str, args: argparse.Namespace) -> list[di
     steps = into_room(role, args.bots) + [{"do": "prestige", "level": 4, "seals": 0}, {"do": "sync", "name": "room", "timeout_ms": 180000}]
     if role == "guest":
         steps += [press("Down"), press("A", 1500), press("Up", 700)]  # it isn't ready any more, and on Preparations
-    for row in range(4):
-        steps += [press("A", 1500), *([press("Down", count=row)] if row else []), *prestige_look(f"before{row}"), press("A", 3000), *prestige_look(f"page{row}"),
+    steps += [press("A", 1500)]
+    for row in range(4):  # B comes back to the same row, not to the left page
+        steps += [*([press("Down")] if row else []), *prestige_look(f"before{row}"), press("A", 3000), *prestige_look(f"page{row}"),
                   press("B", 3000), *prestige_look(f"back{row}")]
-    steps += [press("A", 1500), press("Down", count=4), {"do": "wait_for", "state": "prestige_row", "timeout_ms": 5000}, press("B", 1500),
+    steps += [press("Down"), {"do": "wait_for", "state": "prestige_row", "timeout_ms": 5000}, press("B", 1500),
               {"do": "sync", "name": "looked", "timeout_ms": 180000}]
     if role == "host":
         steps += [{"do": "launch", "chapter": 1, "hard": False}]
@@ -4369,6 +4370,10 @@ def prestige_leave_check(logs: dict[str, str], args: argparse.Namespace) -> list
         left = re.findall(r"\[test\] prestige row of page (\d+) shows without its page", text)
         out.append((gone.count(lobby) >= 5, f"{name}: left its lobby {gone.count(lobby)} times; want 5 (four pages and the stage)"))
         out.append((not left, f"{name}: pictures with the row on another page: {({p: left.count(p) for p in sorted(set(left))}) or 'none'}"))
+        came = re.findall(r"\[test\] prestige orb of page (\d+) comes", text)
+        turning = re.findall(r"\[test\] prestige orb of page (\d+) shows while the book turns", text)
+        out.append((came.count(lobby) >= 5, f"{name}: the orb came {came.count(lobby)} times; want 5 (at first and back from four pages)"))
+        out.append((not turning, f"{name}: pictures with the orb while the book turns: {({p: turning.count(p) for p in sorted(set(turning))}) or 'none'}"))
     return out
 
 
