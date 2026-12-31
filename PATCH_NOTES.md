@@ -1,11 +1,18 @@
 # Patch Notes: Castlevania HoD Expansion Mod
 
-Latest: **v3.3.8**. Newest release first. Every note is the text published with that release on GitHub.
+Latest: **v3.3.9**. Newest release first. Every note is the text published with that release on GitHub.
 
 **Updating:** open `launch_modded.bat` as usual; it updates before the game starts. Everyone in a co-op room needs
 the same version: different versions can't join each other.
 
 New install: download [HoD_ModPack.zip](https://github.com/JollyOscar/HoD/releases/latest/download/HoD_ModPack.zip), extract it and run `install_mod.bat`.
+
+## v3.3.9 (2026-12-31)
+
+- **New:** Critical hits, on every difficulty. Each hit with a weapon, subweapon, soul, spell or glyph has a chance to do 1.5 times its damage: 1% for every 4 LCK, up to 25%. The number of a critical hit is larger, gold with a dark red edge, and ends with an exclamation mark, and you hear a sound of its own. Dual crushes never crit.
+- **Fix:** The Prestige label of the lobby no longer shows on the next page while the book turns, for example over Status when you choose Preparations. The orb beside it, there and in the main menu, waits until the page lies flat.
+
+Sync hash `362C302CDF4D` · [Release page](https://github.com/JollyOscar/HoD/releases/tag/v3.3.9)
 
 ## v3.3.8 (2026-12-31)
 
