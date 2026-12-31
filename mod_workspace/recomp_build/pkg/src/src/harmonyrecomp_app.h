@@ -64,6 +64,7 @@
 #include "netplay/netplay.h"
 #include "notice.h"
 #include "ui_layout.h"
+#include "ui_pad.h"
 #include "level_up.h"
 #include "lobby_countdown.h"
 #include "achievements.h"
@@ -187,6 +188,7 @@ class HarmonyrecompApp : public rex::ReXApp {
     harmony::prestige_page::InitUi(immediate_drawer());
     harmony::InstallGameFixes(runtime());
     harmony::InstallControllerRemap(runtime());
+    harmony::ui_pad::Install(drawer_, runtime());
     harmony::mod_tiers::LogStatus();
     harmony::extras::LogStatus();
     harmony::rando::LogStatus();
