@@ -39,6 +39,7 @@ constexpr uint32_t kNumberDigits = 12u;  // -> the digits
 constexpr uint32_t kAge = 12u;
 constexpr uint32_t kOffsetX = 8u, kSprites = 28u, kPlacesAt = 52u, kScaleX = 80u, kScaleY = 84u;  // of the digits
 constexpr uint32_t kSpritePalette = 84u;  // u16
+constexpr uint32_t kSpriteAutoSmooth = 156u;  // u8, see Dress
 constexpr float kPlaceWidth = 7.0f;
 
 thread_local bool t_crit = false;       // the hit being worked out is one
@@ -93,7 +94,13 @@ void SetScale(uint8_t* base, uint32_t digits, float age) {
 void Dress(uint8_t* base, uint32_t number) {
   const uint32_t digits = REX_LOAD_U32(number + kNumberDigits);
   if (digits == 0u) return;
-  for (uint32_t i = 0; i < kPlaces; ++i) REX_STORE_U16(REX_LOAD_U32(digits + kSprites + 4u * i) + kSpritePalette, kPalette);
+  for (uint32_t i = 0; i < kPlaces; ++i) {
+    const uint32_t sprite = REX_LOAD_U32(digits + kSprites + 4u * i);
+    REX_STORE_U16(sprite + kSpritePalette, kPalette);
+    // sub_823D1FE8 smooths a sprite whose scale is not a whole number, and a crit's never is. Off: hard pixels at
+    // any size, like the normal numbers next to it.
+    REX_STORE_U8(sprite + kSpriteAutoSmooth, 0u);
+  }
   SetScale(base, digits, 0.0f);
   if (!g_mark_sheet.load(std::memory_order_relaxed) || !g_mark_frame.load(std::memory_order_relaxed)) return;
   int32_t place[kPlaces];
