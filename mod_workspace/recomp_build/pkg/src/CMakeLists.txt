@@ -19,6 +19,7 @@ set(HARMONYRECOMP_SOURCES
     src/saves.cpp
     src/widescreen.cpp
     src/controller_remap.cpp
+    src/ui_pad.cpp
     src/controls_menu.cpp
     src/online_menu.cpp
     src/crash_log.cpp

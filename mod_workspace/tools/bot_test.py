@@ -65,6 +65,7 @@ Script steps (TOML [[step]] tables, `do = "<action>"`), see src/testbot.cpp:
   rush_stop | rush_state [label]               host: F6 Stop / End Endless Run; log Boss Rush + Endless state
   palette_scan [char=1]                        dev: log where guest memory holds that character's palettes
   kill_boss                                    force this client's boss chest out of idle
+  ui_pad_storm [ms=30000]                      F6 open, rumble and forced repaints together; logs whether the window froze
   abort                                        end the game with abort(), like the SDK on a lost graphics device (crash file check)
   warp_boss_chest [dx dy state timeout_ms]     warp to the boss chest once it settled (state>=5)
   hp delta [until=dead tries=10] | tier n | return_lobby | restart_stage | follow path
@@ -7566,6 +7567,20 @@ def fly_xp_check(logs: dict[str, str], args: argparse.Namespace) -> list[tuple[b
 SKULL_CLASS = "0x821ed4d8"  # method table of the skull the Yorick ("succ") kicks: a shot that can be destroyed
 
 
+def ui_pad_steps(i: int, role: str, args: argparse.Namespace) -> list[dict]:
+    """F6 open, rumble without a break, repaints forced from outside: the three things that froze the whole game."""
+    return BOOT + [{"do": "ui_pad_storm", "ms": 30000}]
+
+
+def ui_pad_check(logs: dict[str, str], args: argparse.Namespace) -> list[tuple[bool, str]]:
+    m = re.search(r"ui pad storm: (\w+) after (\d+) ms, controller (\w+), (\d+) rumbles, (\d+) forced paints, (\d+) got", "\n".join(logs.values()))
+    if not m:
+        return [(False, "no result of the storm in the log")]
+    return [(m[3] == "yes", "a controller is connected (without one the test proves nothing)"),
+            (m[1] == "alive", f"the window still answers: {m[1]} after {int(m[2]) / 1000:.1f} s, {m[4]} rumbles, {m[5]} forced paints"),
+            (int(m[6]) > 0, f"{m[6]} of the paints took the last reading instead of waiting")]
+
+
 def yorick_skull_steps(i: int, role: str, args: argparse.Namespace) -> list[dict]:
     """Soma's sword, then Sorin's rising cut, into the skulls the Yoricks of chapter 2 kick."""
     steps = list(BOOT)
@@ -8491,6 +8506,9 @@ SCENARIOS = {
         "fly_xp", "1 solo bot (Richter, Shanoa, Yoko, Maria) casts into Beelzebub's flies: experience once per cast",
         1, fly_xp_steps, fly_xp_check, timeout_s=1500,
         mod_settings={"god_mode": True, "infinite_mana": True, "selected_tier": 0, "free_play_unlock_all": True}),
+    "ui_pad": Scenario(
+        "ui_pad", "1 solo bot, F6 open, rumble and forced repaints at once for 30 s: the game must not freeze (needs a connected controller)",
+        1, ui_pad_steps, ui_pad_check),
     "yorick_skull": Scenario(
         "yorick_skull", "1 solo bot (Soma, then Sorin) hits the skulls the Yoricks kick: a shot with HP, no enemy, must not be read as one",
         1, yorick_skull_steps, yorick_skull_check, timeout_s=600,

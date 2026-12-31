@@ -413,6 +413,10 @@ PowerShell session. First full build (extract, codegen, compile; 10-30 min, ~10 
   (after NewFrame, before EndFrame) show a pad A that activates the selected widget as a keyboard press for that one frame (`EditOnA`); only InputText reacts.
   Toggle `onscreen_keyboard` (F6 > Settings > Controls > Controller), local only. Offline test `tools/tests/osk_core_test.cpp`; against the SDK's real Dear ImGui:
   `tools/imgui_checks/run_osk_harness.py` (needs the SDK clone). No bot can test it (bots drive the game's XInput, not the SDK's UI pad): a look with a real pad.
+- `ui_pad.{h,cpp}` + `ui_pad_core.h` — how the mod's pages read the controller; replaces the SDK's own source (`SetGamepadSource`, set in `rex_app.cpp`). The SDK's way could freeze the whole
+  game for good while a page that takes the mouse is open: a repaint forced by another program (window picture, overlay) is delivered inside SDL's search for controllers, the page then waits for the
+  input driver's lock, and the game's rumble call (60 a second) holds that lock and waits for SDL's. So a paint inside a sent message (`InSendMessageEx`) gets the last reading and takes no lock.
+  Never ask `InputSystem` for anything from code that draws a page. Offline test `tools/tests/ui_pad_core_test.cpp`; bot scenario `ui_pad` (needs a connected controller, freezes in under a second without the fix).
 - `skin_fx.h` — palette skins (F6 > Color Palettes > Skins dropdown, presets in `mod_extras.cpp` `kSkinPresets`): exact 15-colour palettes that sync like
   any palette; a skin can also retouch a character's sprite sheets (`.CSR`: 560-byte header + 128x128 4bpp) as the game reads them
   (`OnPlayerCsrRead`, from the user's own files, nothing shipped), for every client whose party has that skin. Python reference/preview:

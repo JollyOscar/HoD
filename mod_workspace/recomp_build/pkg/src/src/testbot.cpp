@@ -60,6 +60,7 @@
 #include "stage_flow.h"
 #include "skill_levels.h"
 #include "tier_records.h"
+#include "ui_pad.h"
 
 #define TEST_LOG(...) REXLOG_INFO("[test] {}", fmt::format(__VA_ARGS__))
 
@@ -307,6 +308,10 @@ bool RunStep(size_t index, const Step& step) {
   }
   if (act == "mark") {
     TEST_LOG("mark {} t={}", Arg<std::string>(a, "name", ""), WallMs());
+    return true;
+  }
+  if (act == "ui_pad_storm") {
+    TEST_LOG("{}", harmony::ui_pad::TestStorm(static_cast<uint32_t>(ArgNum(a, "ms", 30000))));
     return true;
   }
   if (act == "wait") {
