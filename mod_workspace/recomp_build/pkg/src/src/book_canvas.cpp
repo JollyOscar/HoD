@@ -25,6 +25,8 @@ uint32_t Next(std::string_view s, size_t& at) {
 
 // ---- Art
 
+constexpr const char* kButtonSheet = "menu/ranktex_0.dds";
+
 Texture Art::Make(const game_art::Picture& p, bool sharp) {
   Texture t;
   if (p.w == 0 || !make) return t;
@@ -57,6 +59,7 @@ const Texture& Art::Get(const std::string& path, bool sharp) {
     picture = game_art::ReadDds(read(path));
   }
   if (path.find("enemy/dictionary/") != std::string::npos) game_art::MendCuts(picture);
+  if (path == kButtonSheet) game_art::AsOnScreen(picture), game_art::Soften(picture);
   return textures_[path] = Make(picture, sharp);
 }
 
@@ -286,6 +289,14 @@ void Canvas::Pen(float x, float y) {
 }
 
 float Canvas::Button(char button, float x, float y, float size, bool on) {
+  // Beside the game's own prompts: the coloured button they show, 48 x 48 in its sheet. Size and place measured on them.
+  if (const size_t which = std::string_view("ABXY").find(button); !edge_ && on && which != std::string_view::npos) {
+    if (const Texture& sheet = art_.Get(kButtonSheet)) {
+      const float kx = size * 0.02300f, ky = size * 0.0221f;
+      Image(sheet, {x + size * 0.5f - 24.5f * kx, y + size * 0.5f - 23.5f * ky, 48.0f * kx, 46.0f * ky}, {48.0f * static_cast<float>(which), 33.0f, 48.0f, 46.0f});
+      return size;
+    }
+  }
   const auto& l = art_.Font(Face::kButtons);
   char code = button;
   ImU32 colour = IM_COL32(70, 60, 54, 255);

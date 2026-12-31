@@ -177,6 +177,24 @@ static void TestFigure() {
   }
 }
 
+static void TestOnScreen() {
+  // Measured on the game's own prompts: the picture's colour and what is on the screen.
+  Picture p{3, 1, {32, 78, 145, 255, 131, 174, 197, 200, 0, 255, 172, 0}};
+  AsOnScreen(p);
+  constexpr int kSeen[] = {17, 65, 133, 255, 119, 166, 191, 200, 0, 255, 164, 0};
+  for (size_t i = 0; i < p.rgba.size(); ++i) CHECK(std::abs(static_cast<int>(p.rgba[i]) - kSeen[i]) <= 2);
+}
+
+static void TestSoften() {
+  Picture p{4, 1, {200, 0, 0, 255, 200, 0, 0, 255, 9, 9, 9, 0, 9, 9, 9, 0}};
+  Soften(p);
+  CHECK(Is(p, 0, 0, {200, 0, 0, 255}));  // even stays even, also at the edge of the picture
+  CHECK(p.rgba[7] == 191 && p.rgba[11] == 64 && p.rgba[15] == 0);  // a hard edge becomes a soft one,
+  CHECK(p.rgba[4] == 200 && p.rgba[8] == 200 && p.rgba[9] == 0);   // and what can't be seen doesn't colour it
+  Picture none;
+  Soften(none);
+}
+
 static void TestCuts() {
   Picture p{100, 80, std::vector<uint8_t>(100 * 80 * 4)};
   const auto set = [&](int x, int y, uint8_t r, uint8_t a) { p.rgba[static_cast<size_t>(y * 100 + x) * 4] = r, p.rgba[static_cast<size_t>(y * 100 + x) * 4 + 3] = a; };
@@ -197,6 +215,8 @@ static void TestCuts() {
 
 int main() {
   TestDds();
+  TestOnScreen();
+  TestSoften();
   TestCuts();
   TestArc();
   TestFont();

@@ -304,6 +304,13 @@ static void WhoseIsIt() {
   CHECK((Whose(two, twins, Texts{"Player", "Player"}) == Out{-1, -1, -1, -1, -1, -1}));
 }
 
+static void Sliding() {
+  CHECK(SlideOf(0.0f) == Slide::kRest && SlideOf(-0.6f) == Slide::kRest);
+  CHECK(SlideOf(-14.5f) == Slide::kMoving && SlideOf(-280.0f) == Slide::kMoving);
+  CHECK(SlideOf(-282.0f) == Slide::kAway && SlideOf(-341.0f) == Slide::kAway);
+  CHECK(SlideOf(700.0f) == Slide::kAway && SlideOf(std::nanf("")) == Slide::kAway);  // not a place for a card
+}
+
 int main() {
   List();
   Unlocking();
@@ -312,6 +319,7 @@ int main() {
   Reading();
   Bottom();
   WhoseIsIt();
+  Sliding();
   std::printf(g_fail ? "%d checks failed\n" : "player cards: all checks passed\n", g_fail);
   return g_fail ? 1 : 0;
 }

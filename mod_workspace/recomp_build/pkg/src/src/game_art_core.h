@@ -211,6 +211,37 @@ inline void MendCuts(Picture& p) {
   }
 }
 
+// The game shows the pictures of its menus a little darker than their files have them. Measured on the buttons A, B and X of its prompts.
+inline void AsOnScreen(Picture& p) {
+  for (size_t i = 0; i < p.rgba.size(); ++i) {
+    if (i % 4 == 3) continue;
+    const int v = p.rgba[i];
+    p.rgba[i] = static_cast<uint8_t>(std::max(0, v - std::min(15, (255 - v) * 21 / 200)));
+  }
+}
+
+// Each pixel with a quarter of the ones beside it, across and down: as soft as the game's own prompts are.
+inline void Soften(Picture& p) {
+  for (const bool down : {false, true}) {
+    const std::vector<uint8_t> from = p.rgba;
+    for (int y = 0; y < p.h; ++y) {
+      for (int x = 0; x < p.w; ++x) {
+        int sum[4] = {};
+        for (int d = -1; d <= 1; ++d) {
+          const int at_x = down ? x : std::clamp(x + d, 0, p.w - 1), at_y = down ? std::clamp(y + d, 0, p.h - 1) : y;
+          const uint8_t* q = &from[static_cast<size_t>(at_y * p.w + at_x) * 4u];
+          const int share = q[3] * (d == 0 ? 2 : 1);
+          for (int k = 0; k < 3; ++k) sum[k] += q[k] * share;
+          sum[3] += share;
+        }
+        uint8_t* to = &p.rgba[static_cast<size_t>(y * p.w + x) * 4u];
+        for (int k = 0; k < 3 && sum[3] > 0; ++k) to[k] = static_cast<uint8_t>((sum[k] + sum[3] / 2) / sum[3]);
+        to[3] = static_cast<uint8_t>((sum[3] + 2) / 4);
+      }
+    }
+  }
+}
+
 // A part of a sprite sheet in one row of its colours. Colour 0 is see-through.
 inline Picture ReadSprite(const Bytes& csr, const Bytes& col, int row, int x, int y, int w, int h) {
   constexpr int kDim = 128;

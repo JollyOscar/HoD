@@ -4134,7 +4134,8 @@ def aura_steps(i: int, role: str, args: argparse.Namespace) -> list[dict]:
 
 
 def player_cards_steps(i: int, role: str, args: argparse.Namespace) -> list[dict]:
-    """While the team is put together and again in the lobby: both put a card on and look, then the guest takes the plain one again."""
+    """While the team is put together and again in the lobby: both put a card on and look, then the guest takes the plain one again.
+    Then into the stage: the cards stay while it loads, and are gone in it."""
     mine = 4 if role == "host" else 30
     room = into_room(role, args.bots)
     joined = next(k for k, step in enumerate(room) if step.get("name") == "all_joined") + 1
@@ -4147,6 +4148,14 @@ def player_cards_steps(i: int, role: str, args: argparse.Namespace) -> list[dict
         {"do": "sync", "name": "seen", "timeout_ms": 60000},
         *([{"do": "player_card", "id": 0}] if role != "host" else []), {"do": "wait", "ms": 4000},
         {"do": "player_card", "label": "one"},
+        {"do": "sync", "name": "one_seen", "timeout_ms": 60000},
+        *([{"do": "press", "button": "Down", "gap_ms": 600}, {"do": "press", "button": "A", "gap_ms": 1500}] if role == "host" else []),
+        {"do": "sync", "name": "ready", "timeout_ms": 60000},
+        *([{"do": "wait", "ms": 1000}] if role == "host" else []),
+        {"do": "press", "button": "X", "gap_ms": 0}, {"do": "wait", "ms": 3500 if role == "host" else 4500},  # the second X = start now
+        {"do": "state"}, {"do": "player_card", "label": "loading"},
+        {"do": "wait_for", "state": "in_stage", "timeout_ms": 90000}, {"do": "wait", "ms": 1500},
+        {"do": "player_card", "label": "stage"},
         {"do": "sync", "name": "end", "timeout_ms": 60000}]
 
 
@@ -4165,6 +4174,10 @@ def player_cards_check(logs: dict[str, str], args: argparse.Namespace) -> list[t
         out.append(({w: c for w, (c, _) in both.items()} == want, f"{name}: cards in the lobby {both}; want {want}"))
         left = {"own": 4} if k == 0 else {"mate": 4}
         out.append(({w: c for w, (c, _) in one.items()} == left, f"{name}: after the guest took the plain card {one}; want {left}"))
+        loading = {w: c for w, (c, _) in seen.get("loading", {}).items()}
+        out.append((loading == left and "main_menu=false lobby_kind=0 in_stage=false" in text,
+                    f"{name}: while the stage loads {loading}; want {left}"))
+        out.append(("player_card stage: nothing drawn" in text, f"{name}: no card in the stage"))
         places.append((both.get("own", (0, 0))[1], both.get("mate", (0, 0))[1]))
         out += [(True, f"{name}: {line}") for line in re.findall(r"\[cards\] player cards: (.*matched.*)", text)[-1:]]
     out.append((len(places) == 2 and 0 not in places[0] and places[0] == places[1][::-1], f"the same places on both screens: {places} (own, mate)"))
@@ -9138,7 +9151,7 @@ SCENARIOS = {
         2, aura_steps, aura_check, timeout_s=600,
         mod_settings={"god_mode": False, "selected_tier": 0, "free_play_unlock_all": True}),
     "player_cards": Scenario(
-        "player_cards", "Player cards: 2 bots in the lobby, the host wears Frost, the guest the 8-bit castle, then the plain card; checks "
+        "player_cards", "Player cards: 2 bots in the lobby, the host wears Frost, the guest the 8-bit castle, then the plain card, then into the stage; checks "
         "that both see both, each on its own place (stops for a screenshot)",
         2, player_cards_steps, player_cards_check, timeout_s=300),
     "lobby_countdown": Scenario(
