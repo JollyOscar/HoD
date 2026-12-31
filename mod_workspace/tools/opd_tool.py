@@ -9,7 +9,7 @@ OPD layout (big endian; every one of the 15 player files parses and rebuilds byt
   frames     : u16 count, u8 45 (header), u8 8 (hitbox), u8 22 (part), 11 bytes 0, then per frame
                45-byte header (byte 40 = hitboxes, byte 42 = parts), hitboxes, parts
                hitbox = s16 x, y, u16 w, h          (relative to the character's origin = feet)
-               part   = s16 x, y, u16 sheet, u, v, w, h, u8 flags, u8 palette row, 6 bytes 0
+               part   = s16 x, y, u16 sheet, u, v, w, h, u8 palette row, u8 flip (2 = left-right, 1 = upside down), 6 bytes 0
   animations : u16 count, u8 39 (header), u8 21 (step), 12 bytes 0, then per animation
                39-byte header (bytes 0..27 = zero-terminated editor name, byte 34 = steps), steps
                step = u16 frame, u16 duration (1/60 s), 17 bytes (kept as they are)
@@ -45,13 +45,13 @@ class Part:
     v: int
     w: int
     h: int
-    flags: int = 0
     pal: int = 0
+    flip: int = 0
     tail: bytes = b"\0" * 6
 
     def pack(self) -> bytes:
         return struct.pack(">hh5HBB", self.x, self.y, self.sheet, self.u, self.v, self.w, self.h,
-                           self.flags, self.pal) + self.tail
+                           self.pal, self.flip) + self.tail
 
 
 @dataclass
@@ -201,6 +201,10 @@ class Renderer:
             if p.sheet >= len(self.sheets) or p.w == 0:
                 continue
             src = self.sheets[p.sheet][p.v:p.v + p.h, p.u:p.u + p.w]
+            if p.flip & 2:
+                src = src[:, ::-1]
+            if p.flip & 1:
+                src = src[::-1]
             for yy in range(src.shape[0]):
                 ty = p.y - y0 + yy
                 if not 0 <= ty < img.shape[0]:

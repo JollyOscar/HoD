@@ -350,7 +350,7 @@ uint16_t Installed() {
     if (const uint32_t c = U32(record); c >= 1u && c <= static_cast<uint32_t>(database::kCharacters)) out |= Bit(static_cast<int>(c));
   }
   if (testbot::Active()) out &= static_cast<uint16_t>(~g_test_without.load());
-  return out;
+  return out & kWholeCast;  // Rafe (13) is no rival: his cards only listen to the local player
 }
 
 bool StageHasOne(uint8_t* base) {

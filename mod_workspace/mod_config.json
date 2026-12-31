@@ -265,6 +265,9 @@
   "sorin": {
     "enabled": true
   },
+  "rafe": {
+    "enabled": false
+  },
   "charlotte_buffs": {
     "enabled": true
   },

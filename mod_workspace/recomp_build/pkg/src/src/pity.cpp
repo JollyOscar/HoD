@@ -27,7 +27,7 @@
 namespace harmony::pity {
 namespace {
 
-constexpr int kChars = 13;  // index 0 = unknown character, 1..12
+constexpr int kChars = 14;  // index 0 = unknown character, 1..13 (12 and 13 = the mod's own; an older file is shorter: they start at 0)
 
 struct State {
   std::mutex mutex;
