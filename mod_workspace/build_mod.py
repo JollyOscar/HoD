@@ -351,6 +351,9 @@ def build_mod(cfg: dict) -> dict:
     # 6b5. The pictures of Sorin's attack effects (src/sorin_fx_art.h), our own drawings: tools/build_sorin_fx.py.
     shutil.copyfile(Path(__file__).resolve().parent / "mod_assets" / "sorin_fx.bin", GAME_BASE / "hrmod" / "sorin_fx.bin")
 
+    # 6b6. The player cards (src/player_cards.cpp), our own pictures.
+    shutil.copytree(Path(__file__).resolve().parent / "mod_assets" / "player_cards", GAME_BASE / "hrmod" / "player_cards", dirs_exist_ok=True)
+
     # 6b7. The lobby countdown (src/lobby_countdown.cpp): our own pictures, letters and sounds, and the licences of the typefaces.
     shutil.copytree(Path(__file__).resolve().parent / "mod_assets" / "countdown", GAME_BASE / "hrmod" / "countdown", dirs_exist_ok=True,
                     ignore=shutil.ignore_patterns("*.ttf"))

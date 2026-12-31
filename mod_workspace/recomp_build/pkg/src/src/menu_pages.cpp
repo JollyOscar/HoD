@@ -27,6 +27,7 @@
 #include "game_dialog_nav.h"
 #include "menu_modes.h"
 #include "mod_extras.h"
+#include "player_cards.h"
 #include "stage_flow.h"
 
 extern "C" REX_FUNC(__imp__sub_8243EAD0);
@@ -60,7 +61,7 @@ struct RowOfOurs {
   Page page;
   const char* line;  // explains it
 };
-constexpr RowOfOurs kOurs[] = {{kStorageRow, Page::kCustomization, "Your aura and your colors."},
+constexpr RowOfOurs kOurs[] = {{kStorageRow, Page::kCustomization, "Your aura, your colors and your player card."},
                                {kDownloadsRow, Page::kDatabase, "Look up every character, item, skill, enemy and chapter."}};
 
 const RowOfOurs* OursAt(uint32_t row) {
@@ -156,7 +157,7 @@ class PageDialog final : public rex::ui::ImGuiDialog {
   }
 
   void DrawCustomization(bool busy) {
-    constexpr int kTabs = 2;
+    constexpr int kTabs = 3;
     int go = g_tab.exchange(-1, std::memory_order_relaxed);
     if (!busy && ImGui::IsKeyPressed(ImGuiKey_GamepadL1, false)) go = (tab_ + kTabs - 1) % kTabs;
     if (!busy && ImGui::IsKeyPressed(ImGuiKey_GamepadR1, false)) go = (tab_ + 1) % kTabs;
@@ -169,6 +170,7 @@ class PageDialog final : public rex::ui::ImGuiDialog {
     };
     tab(0, "Auras", card_aura::DrawPanel);
     tab(1, "Color Palettes", extras::DrawPaletteEditor);
+    tab(2, "Player Cards", player_cards::DrawPanel);
     ImGui::EndTabBar();
   }
 

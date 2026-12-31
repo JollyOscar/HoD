@@ -94,6 +94,8 @@
 #include "cards.h"
 #include "party_scale.h"
 #include "pick_5bit.h"
+#include "player_cards.h"
+#include "player_cards_core.h"
 #include "run_stats.h"
 #include "safe_file.h"
 #include "rush_loot_core.h"
@@ -279,7 +281,8 @@ constexpr uint16_t kExtrasNetPort = kPort;
 constexpr uint32_t kExtrasMagic = kMagic;
 constexpr uint8_t kExtrasWireVer = kWireVer;
 static_assert(harmony::sorin_moves::kPktSorin == kPktSorin && harmony::card_aura::kPktAura == kPktAura &&
-                  harmony::menu_modes::kPktMenuMode == kPktMenuMode && harmony::voice_language::kPktVoice == kPktVoice,
+                  harmony::menu_modes::kPktMenuMode == kPktMenuMode && harmony::voice_language::kPktVoice == kPktVoice &&
+                  harmony::player_cards::kPktPlayerCard == kPktPlayerCard,
               "a module's own packet type differs from extras_packet.h");
 
 #pragma pack(push, 1)
@@ -1982,6 +1985,10 @@ void OnNetPacket(uint32_t from_vip, uint16_t /*from_port*/, const uint8_t* data,
     harmony::card_aura::OnNetPacket(from_vip, data, len);
     return;
   }
+  if (type == kPktPlayerCard) {
+    harmony::player_cards::OnNetPacket(from_vip, data, len);
+    return;
+  }
   if (type == harmony::voice_language::kPktVoice) {
     harmony::voice_language::OnNetPacket(from_vip, data, len);
     return;
@@ -2591,6 +2598,7 @@ class ExtrasHudDialog final : public rex::ui::ImGuiDialog {
 
   // The other modules' overlays, in their drawing order.
   void DrawModuleOverlays(ImGuiIO& io) {
+    harmony::player_cards::Draw(io);  // the lobby, so before everything else
     harmony::lobby_countdown::Draw(io);
     // Boss HP bar (bottom centre, local only) and the MVP card after a boss goes down.
     harmony::boss_hud::Draw(io);
@@ -2821,6 +2829,7 @@ void Init(const std::filesystem::path& user_data_root,
   harmony::pity::Init(user_data_root);
   harmony::cards::Init(user_data_root);
   harmony::card_aura::Init(user_data_root);
+  harmony::player_cards::Init(user_data_root, game_data_root);
   harmony::lobby_countdown::Init(game_data_root);
   harmony::tier_records::Init(user_data_root);
   harmony::daily::Init(user_data_root);
@@ -4332,6 +4341,7 @@ void OnMainLoopTick(PPCContext& ctx, uint8_t* base) {
   harmony::skill_levels::OnMainLoopTick(base);
   harmony::sorin_slot::OnMainLoopTick(base);
   harmony::achievements::OnMainLoopTick(ctx, base);
+  harmony::player_cards::OnMainLoopTick();
 }
 
 // ---- Boss Rush exclusives (called from mod_tiers.cpp) --------------------------
@@ -6071,6 +6081,10 @@ void BuildsTab::Draw() {
   }
   if (ImGui::BeginTabItem("Aura")) {
     harmony::card_aura::DrawPanel();
+    ImGui::EndTabItem();
+  }
+  if (ImGui::BeginTabItem("Player Cards")) {
+    harmony::player_cards::DrawPanel();
     ImGui::EndTabItem();
   }
   // Sorin's move list: only where this install has him.

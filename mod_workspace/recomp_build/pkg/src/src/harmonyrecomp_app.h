@@ -49,6 +49,7 @@
 #include "jukebox.h"
 #include "map_ping.h"
 #include "osk.h"
+#include "player_cards.h"
 #include "sorin_crush.h"
 #include "mod_extras.h"
 #include "run_stats.h"
@@ -173,6 +174,7 @@ class HarmonyrecompApp : public rex::ReXApp {
     // Not in OnCreateDialogs: there is no runtime yet when the dialogs are made.
     if (auto* gpu = static_cast<rex::graphics::GraphicsSystem*>(runtime() ? runtime()->graphics_system() : nullptr)) {
       harmony::sorin_crush::InitUi(immediate_drawer(), gpu->presenter());
+      harmony::player_cards::InitUi(immediate_drawer(), gpu->presenter());
     }
     harmony::achievements::InitUi(immediate_drawer());
     harmony::lobby_countdown::InitUi(immediate_drawer());
@@ -349,6 +351,7 @@ class HarmonyrecompApp : public rex::ReXApp {
     harmony::achievements::Shutdown();
     harmony::database::Shutdown();
     harmony::sorin_crush::Shutdown();
+    harmony::player_cards::Shutdown();
     harmony::lobby_countdown::Shutdown();
     harmony::run_stats::Shutdown();
     harmony::level_up::Shutdown();

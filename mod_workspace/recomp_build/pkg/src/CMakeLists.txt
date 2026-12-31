@@ -62,6 +62,8 @@ set(HARMONYRECOMP_SOURCES
     src/database_view.cpp
     src/database_row.cpp
     src/card_aura.cpp
+    src/player_cards.cpp
+    src/player_cards_view.cpp
     src/menu_pages.cpp
     src/book_loadouts.cpp
     src/card_sound.cpp
