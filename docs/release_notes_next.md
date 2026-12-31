@@ -6,6 +6,7 @@ v3.3.5 is the live release; this lists what comes on top of it: #228 and #229.
 
 ## New
 
+- Lobby countdown: in an online lobby, press X when you are ready to start a 10 second countdown that everybody sees. X again starts at once, B cancels. At 0 the stage starts, and players who are still in the shop or the equipment menu are brought back. Move and resize it in F6 > HUD.
 - The music player has a new look in three themes: Brass (the default), Parchment and Modern. The small player shows just the song and its time while you play, and opens to all its buttons when the mouse is on it, when you press one of its keys, or while F6 is open. Theme: F6 > Jukebox > Player. When the small player shows: F6 > HUD.
 
 ## Changes

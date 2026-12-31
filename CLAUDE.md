@@ -184,6 +184,11 @@ PowerShell session. First full build (extract, codegen, compile; 10-30 min, ~10 
   left out of what belongs behind the character. Every client draws everyone's from extras type 13 (display only); "Show teammates' auras" is
   local. A new aura = a drawing function in `art`, an `Id` and a line in `kLooks`. The F6 preview uses the same code on the standing sprite.
   Offline test `tools/tests/card_aura_core_test.cpp`; bot action `aura`.
+- `lobby_countdown.{h,cpp}` + `lobby_countdown_core.h` — finalized online lobby: X of a **ready** player starts 10 seconds that everybody sees, X again (any ready player) starts at once, B in the lobby (anybody) cancels; in shop and
+  equipment menus B only goes back and the time runs on. Not ready: X stays the game's "Search for more members". The host keeps the time (virtual UDP port **47663**, state 4 times a second; a guest's press is sent until the state shows it).
+  At 0: `stage_flow::RequestLobbyStart` (`FlowMode::kLobbyCountdown`, packet type 7: ready, wait for the guests' acks, Start); `sub_82417A60` (the step of the page manager) presses B for a player who is in another page, so each menu closes
+  the game's own way (turned back by force after 5 s). Rules: Frank's design. Changing the packet needs a new netplay build tag. Art and sounds: `mod_assets/countdown` (`tools/gen_countdown.py`; the Jacquard typefaces are OFL, their licences are installed with them).
+  Offline test `tools/tests/lobby_countdown_core_test.cpp`; bot scenario `lobby_countdown`, bot action `countdown`.
 - `achievements.{h,cpp}` + `achievements_core.h` — 72 achievements, 1,075 points: the game's 12 (caught in `sub_82227480`, where the game unlocks them; its names, texts and
   pictures `x_rslt01..12.png` are read from the player's own files, `png_core.h`) and 60 of the mod's (list, texts, aura pairs: `kInfos`). Every character has three of their own, 45 points together
   (`Info::hero` = the heading in the list; saved by key, so never change a key). `hero_achievements_core.h` holds what must happen in a stage (`rules::kAll`: skills used or not used, last hit on a boss,
@@ -513,7 +518,7 @@ python mod_workspace\tools\bot_test.py run stage_flow --room b   # parallel room
 - **Parallel rooms**: each `--room NAME` gets its own `bots-NAME/` folder, private server and lobby ports (first free block
   from 47770, or `--server-port` / `--lobby-port-base`), sync barriers, logs and `running.json`, so several threads can run
   scenarios at once (also pass `--room` to `check`, `stop`, `clean`, `menu`). No `--room` = classic `bots/`, 47670, 47700+.
-  The sideband ports 47659/47661/47662 are virtual ports inside each room's server tunnel (no OS socket), and the game
+  The sideband ports 47659/47661/47662/47663 are virtual ports inside each room's server tunnel (no OS socket), and the game
   socket falls back to a free port in test mode, so rooms never collide on them. The tool refuses only while the stable
   game or the same room's bots run; sandbox play and other rooms are allowed (CPU is shared).
 - **Sessions and speed**: `run a,b,c` goes back to the lobby (solo: main menu) between scenarios, cuts the log into one report each and
@@ -529,7 +534,7 @@ python mod_workspace\tools\bot_test.py run stage_flow --room b   # parallel room
   user_data copied fresh each run). The exe must contain the test driver: default is the sandbox exe, `--exe` picks another
   (e.g. `mod_workspace\recomp_build\pkg\src\out\build\win-amd64-release\harmonyrecomp.exe`).
 - A private copy of the online server (`server/hrnp_server.py`, unchanged, wrapped in `bot_test.py _serve`) runs on
-  127.0.0.1:47670, so rooms, search and the sideband ports 47659/47661/47662 work exactly as online. Each bot gets its own
+  127.0.0.1:47670, so rooms, search and the sideband ports 47659/47661/47662/47663 work exactly as online. Each bot gets its own
   `netplay_name`, lobby port (47700+2i) and a free game port (`gamesock.cpp` falls back when 49000 is taken, test mode only).
 - Scripts are TOML `[[step]]` lists generated per bot; actions are listed in the `bot_test.py` docstring (press/hold buttons,
   `press_until` / `wait_for` a state, `sync` barriers between bots, `warp`, `warp_boss`, `launch` a chapter, `boss_rush`).

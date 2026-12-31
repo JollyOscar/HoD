@@ -37,6 +37,7 @@ set(HARMONYRECOMP_SOURCES
     src/tier_records.cpp
     src/boss_hud.cpp
     src/level_up.cpp
+    src/lobby_countdown.cpp
     src/game_dialog_nav.cpp
     src/osk.cpp
     src/damage_meter.cpp

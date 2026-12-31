@@ -132,8 +132,12 @@ void DrawPractice(book::Art& art, ImDrawList* draw, ImVec2 screen, practice::Opt
 }
 
 void DrawButton(book::Art& art, ImDrawList* draw, ImVec2 screen, const std::string& words) {
+  DrawPrompt(art, draw, screen, 'X', 949.0f, 664.0f, words);
+}
+
+void DrawPrompt(book::Art& art, ImDrawList* draw, ImVec2 screen, char button, float x, float line, const std::string& words) {
   Canvas c(art, draw, screen, kPrint);
-  Prompt(c, 'X', 949.0f, 664.0f, words);
+  Prompt(c, button, x, line, words);
   c.Finish();
 }
 

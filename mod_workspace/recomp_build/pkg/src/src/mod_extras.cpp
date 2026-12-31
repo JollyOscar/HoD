@@ -77,6 +77,7 @@
 #include "balance_probe.h"
 #include "jukebox.h"
 #include "level_up.h"
+#include "lobby_countdown.h"
 #include "map_ping.h"
 #include "menu_modes.h"
 #include "teammates.h"
@@ -2590,6 +2591,7 @@ class ExtrasHudDialog final : public rex::ui::ImGuiDialog {
 
   // The other modules' overlays, in their drawing order.
   void DrawModuleOverlays(ImGuiIO& io) {
+    harmony::lobby_countdown::Draw(io);
     // Boss HP bar (bottom centre, local only) and the MVP card after a boss goes down.
     harmony::boss_hud::Draw(io);
     harmony::damage_meter::Draw(io);
@@ -2819,6 +2821,7 @@ void Init(const std::filesystem::path& user_data_root,
   harmony::pity::Init(user_data_root);
   harmony::cards::Init(user_data_root);
   harmony::card_aura::Init(user_data_root);
+  harmony::lobby_countdown::Init(game_data_root);
   harmony::tier_records::Init(user_data_root);
   harmony::daily::Init(user_data_root);
 }

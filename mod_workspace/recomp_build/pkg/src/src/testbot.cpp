@@ -41,6 +41,7 @@
 #include "card_rewards.h"
 #include "curses.h"
 #include "party_scale.h"
+#include "lobby_countdown.h"
 #include "practice.h"
 #include "daily.h"
 #include "damage_meter.h"
@@ -751,6 +752,10 @@ bool RunStep(size_t index, const Step& step) {
       if (!SleepMs(300)) return false;
     }
     TEST_LOG("aura {}: {}", Arg<std::string>(a, "label", ""), harmony::card_aura::DescribeForTest());
+    return true;
+  }
+  if (act == "countdown") {
+    TEST_LOG("countdown {}: {}", Arg<std::string>(a, "label", ""), harmony::lobby_countdown::DescribeForTest());
     return true;
   }
   if (act == "voice") {

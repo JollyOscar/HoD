@@ -765,6 +765,10 @@ def verify_card_jingles():
         assert (GAME_BASE / "hrmod" / f"card_pickup_{kind}.wav").is_file(), f"no {kind} card jingle"
     assert (GAME_BASE / "hrmod" / "achievement.wav").is_file(), "no achievement sound"
     print("[OK] Enemy card pickup jingles and the achievement sound")
+    ours = sorted(p.name for p in (Path(__file__).resolve().parents[1] / "mod_assets" / "countdown").iterdir() if p.suffix != ".ttf")
+    there = sorted(p.name for p in (GAME_BASE / "hrmod" / "countdown").glob("*"))
+    assert len(ours) == 16 and there == ours, f"lobby countdown: {len(there)} of {len(ours)} files installed"
+    print("[OK] The lobby countdown's pictures, letters and sounds")
 
 
 def verify_enemies():

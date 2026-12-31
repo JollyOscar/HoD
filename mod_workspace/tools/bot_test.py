@@ -4131,6 +4131,68 @@ def aura_steps(i: int, role: str, args: argparse.Namespace) -> list[dict]:
     return steps
 
 
+# The lobby's rows: Preparations / Ready / Start the Game (host) or Redo Preparations (guest). Preparations opens only while not ready, and
+# has Change Characters / Select a Chapter (host) / Main Menu (equipment) / Shop.
+def countdown_look(label: str, wait_ms: int = 1500) -> list[dict]:
+    return [{"do": "wait", "ms": wait_ms}, {"do": "countdown", "label": label}, {"do": "sync", "name": f"looked_{label}", "timeout_ms": 90000}]
+
+
+def lobby_countdown_steps(i: int, role: str, args: argparse.Namespace) -> list[dict]:
+    """In one lobby: X while not ready is the game's; guest starts, host cancels; guest starts at once again and cancels itself; host starts
+    with the guest in the shop until it is over. In the stage it ends; back in the lobby the guest starts with the host in the equipment menu
+    until it is over; and in the third round the guest starts and the host presses "start now"."""
+    host = role == "host"
+    sync = lambda name: {"do": "sync", "name": name, "timeout_ms": 120000}
+    press = lambda button, gap=600, **more: {"do": "press", "button": button, "gap_ms": gap, **more}
+    by = lambda who, *steps: list(steps) if who == role else []
+    stage = lambda n: [{"do": "wait_for", "state": "in_stage", "timeout_ms": 90000}, {"do": "state"}, *countdown_look(f"stage{n}", 3000)]
+    lobby = lambda n: [sync(f"back{n}"), *by("host", {"do": "return_lobby"}),
+                       {"do": "wait_for", "state": "host_lobby" if host else "guest_lobby", "timeout_ms": 90000}, {"do": "wait", "ms": 4000}, sync(f"lobby{n}")]
+    steps = into_room(role, args.bots) + [sync("room")]
+    steps += countdown_look("before")
+    steps += by("host", press("Down"), press("A", 1500)) + [sync("ready")] + countdown_look("ready")
+    steps += by("guest", press("X")) + countdown_look("first", 2000)
+    steps += by("host", press("B")) + countdown_look("cancel1", 700)
+    steps += by("guest", press("X", 1000), press("B")) + [sync("cancelled2")] + countdown_look("cancel2", 700)
+    # The guest isn't ready now, and in the shop
+    steps += by("guest", press("A", 1500), press("Up"), press("A", 1500), press("Down", count=3), press("A", 2500)) + [sync("shop")]
+    steps += by("host", press("X")) + countdown_look("shop", 2500)
+    steps += by("guest", press("B", 2000)) + [sync("shop_left")] + countdown_look("shop_back", 200)  # B only goes back there
+    steps += by("guest", press("A", 1500)) + stage(1)
+    # The host isn't ready now, and in the equipment menu
+    steps += lobby(1) + by("guest", press("Down"), press("A", 1500)) + by("host", press("A", 1500), press("Down", count=2), press("A", 2500)) + [sync("gear")]
+    steps += by("guest", press("X")) + countdown_look("gear", 2500) + [{"do": "wait", "ms": 4500}] + countdown_look("red", 100) + stage(2)
+    steps += lobby(2) + by("guest", press("Down"), press("A", 1500)) + by("host", press("Down"), press("A", 1500)) + [sync("ready3")]
+    steps += by("guest", press("X")) + countdown_look("third", 1500) + by("host", press("X")) + stage(3)
+    return steps + [sync("end")]
+
+
+COUNTDOWN_LOG = re.compile(r"\[test\] countdown (\w+): (\w+) second (\d+) by '([^']*)' prompt '([^']*)' page (\d+)")
+
+
+def lobby_countdown_check(logs: dict[str, str], args: argparse.Namespace) -> list[tuple[bool, str]]:
+    out, seen = [], {}
+    host, guest = list(logs)
+    for name, text in logs.items():
+        seen[name] = {label: (phase, int(second), who, prompt, int(page)) for label, phase, second, who, prompt, page in COUNTDOWN_LOG.findall(text)}
+        out.append((len(re.findall(r"Stage started: Chapter", text)) == 3, f"{name}: {len(re.findall('Stage started: Chapter', text))} of 3 stages started"))
+        out.append(("doesn't close by itself" not in text, f"{name}: every menu closed the game's own way"))
+    # label: (phase, who, the host's X line, the guest's)
+    start, now = "Start countdown", "Start now"
+    want = {"before": ("none", "", "", start), "ready": ("none", "", start, start), "first": ("counting", guest, now, now), "cancel1": ("cancelled", host, start, start),
+            "cancel2": ("cancelled", guest, start, start), "shop": ("counting", host, now, ""), "shop_back": ("counting", host, now, ""), "gear": ("counting", guest, "", now),
+            "red": ("counting", guest, "", now), "third": ("counting", guest, now, now), "stage1": ("none", "", "", ""), "stage2": ("none", "", "", ""), "stage3": ("none", "", "", "")}
+    for label, (phase, who, *prompts) in want.items():
+        for name, prompt in zip(logs, prompts):
+            got = seen[name].get(label, ("not seen", 0, "", "", 0))
+            ok = (got[0], got[2], got[3]) == (phase, who, prompt) and (label != "red" or 1 <= got[1] <= 3)
+            out.append((ok, f"{name}: {label}: {got}; want {phase} by '{who}', X = '{prompt}'"))
+        both = [seen[name].get(label, ("", 99))[1] for name in logs]
+        out.append((abs(both[0] - both[1]) <= 1, f"{label}: the same second on both: {both}"))
+    out.append((seen[guest].get("shop", (0,) * 5)[4] == 59 and seen[host].get("gear", (0,) * 5)[4] == 17, "the guest was in the shop and the host in the equipment menu"))
+    return out
+
+
 # Ch1 Normal: a ledge in the middle, where the camera is far enough in that a wrongly placed aura would be in the picture,
 # and the far right end of the stage.
 AURA_LEDGE, AURA_AWAY = (1600, 968), (3950, 2120)
@@ -8815,6 +8877,11 @@ SCENARIOS = {
         "each draws, nothing in the lobby, the teammates switch, taking it off and dying in one",
         2, aura_steps, aura_check, timeout_s=600,
         mod_settings={"god_mode": False, "selected_tier": 0, "free_play_unlock_all": True}),
+    "lobby_countdown": Scenario(
+        "lobby_countdown", "Lobby countdown: 2 bots start it, cancel it, let it run out with the guest in the shop and with the host in the "
+        "equipment menu, and start at once; both see the same",
+        2, lobby_countdown_steps, lobby_countdown_check, timeout_s=900,
+        mod_settings={"god_mode": True, "selected_tier": 0, "free_play_unlock_all": True}),
     "aura_unlock": Scenario(
         "aura_unlock", "Card auras without test cheats: the host's copy owns all 92 cards and wears its aura, the guest's is one "
         "short and wears none; in a test build with HRMOD_TEST_CARD_RATE=1 the guest then wins Gergoth's card and gets its aura",

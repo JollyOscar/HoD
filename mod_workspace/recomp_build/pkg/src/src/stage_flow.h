@@ -43,6 +43,14 @@ bool RequestPostBossQuickFarm();
 // skip_lobby (host / solo, from Results or a stage): go from Results straight to the stage, the party too
 // (lobby_skip_core.h). A player it doesn't work out for (a guest that never answers) goes through the lobby pass.
 bool RequestAdvanceToChapter(int next_chapter, bool is_hard, bool skip_lobby = false);
+// Lobby countdown (lobby_countdown.h), host: everybody back to the lobby and ready, then the lobby's own chapter starts.
+bool RequestLobbyStart();
+// That start is on its way, on the host and on a guest that was told.
+bool LobbyStarting();
+// Guest: the host isn't starting after all.
+void DropLobbyStart();
+// Host: tells the guests again, from a page where no lobby step does.
+void RepeatHostCommand();
 // The lobby skip can happen for at least one kind of player in this build (F6 shows its setting only then).
 bool LobbySkipBuilt();
 void CancelPendingTransition();
