@@ -39,6 +39,7 @@
 #include "boss_hud.h"
 #include "card_aura.h"
 #include "card_rewards.h"
+#include "crits.h"
 #include "curses.h"
 #include "party_scale.h"
 #include "lobby_countdown.h"
@@ -801,6 +802,13 @@ bool RunStep(size_t index, const Step& step) {
     if (const std::string key = Arg<std::string>(a, "unlock", ""); !key.empty()) harmony::achievements::TestUnlock(key);
     if (Arg<bool>(a, "popup", false)) harmony::achievements::ShowTestPopup();
     TEST_LOG("achievements {}: {}", Arg<std::string>(a, "label", ""), harmony::achievements::TestDescribe());
+    return true;
+  }
+  if (act == "crit_luck") {
+    // Critical hits as if the player had n LCK (-1 = their own).
+    const int n = static_cast<int>(ArgNum(a, "n", -1));
+    harmony::crits::TestSetLuck(n);
+    TEST_LOG("crit_luck {}", n);
     return true;
   }
   if (act == "blue_cards") {

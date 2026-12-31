@@ -62,6 +62,8 @@ bool BossDownSeen();
 
 // The player behind an attack (their shot's owner, the one who started a dual crush), or 0.
 uint32_t AttackOwner(uint8_t* base, uint32_t attack_handle);
+// The same, but 0 for a dual crush.
+uint32_t SoloAttackOwner(uint8_t* base, uint32_t attack_handle);
 
 // Test bed.
 std::string DescribeForTest();

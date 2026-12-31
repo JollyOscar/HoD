@@ -70,6 +70,7 @@ constexpr Entry kFiles[] = {
     {kSorinCutHit + 1, "sorin_cut_hit2.wav", 1.7f, Kind::kTouch},
     {kSorinCutHit + 2, "sorin_cut_hit3.wav", 2.0f, Kind::kTouch},
     {kSorinCutMiss, "sorin_cut_miss.wav", 0.55f, Kind::kTouch},
+    {kCrit, "crit.wav", 1.2f, Kind::kTouch},
     {kSorinShatter, "sorin_shatter.wav", 1.5f},
     {kSorinCuts, "sorin_crush_cuts.wav"},
     // The touch of each sword, in the order of SlashOf (sorin_sound_core.h).
@@ -244,7 +245,7 @@ bool Decode(const Entry& entry, std::vector<float>* pcm) {
 
 // The effects of his sword and skills. His awakening has its own level, the taunt and the dual crush keep theirs.
 bool Effect(const Entry& entry) {
-  if (entry.weapon == kSorinAwaken || entry.weapon == kSorinClub) return false;
+  if (entry.weapon == kSorinAwaken || entry.weapon == kSorinClub || entry.weapon == kCrit) return false;
   return entry.kind == Kind::kTouch || entry.kind == Kind::kLoop || entry.weapon == kSorinPerfect;
 }
 // His dual crush breaks everybody's screen, so everybody hears it, wherever they are.

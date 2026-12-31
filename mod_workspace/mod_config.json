@@ -2,6 +2,7 @@
   "mod_name": "Castlevania: Harmony of Despair - Custom Expansion Mod",
   "mod_version": "3.3.8",
   "changelog": [
+    "NEW (v3.3.9): Critical hits, on every difficulty. Each hit with a weapon, subweapon, soul, spell or glyph has a chance to do 1.5 times its damage: 1% for every 4 LCK, up to 25%. The number of a critical hit is larger, gold with a dark red edge, and ends with an exclamation mark, and you hear a sound of its own. Dual crushes never crit.",
     "FIXED (v3.3.9): The Prestige label of the lobby no longer shows on the next page while the book turns, for example over Status when you choose Preparations. The orb beside it, there and in the main menu, waits until the page lies flat.",
     "FIXED (v3.3.8): Your player card and your friends' cards in the lobby stay on while a chapter loads. They used to turn back into plain paper cards.",
     "CHANGE (v3.3.8): The X of Start countdown looks like the game's own button.",

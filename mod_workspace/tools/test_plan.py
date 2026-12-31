@@ -64,6 +64,7 @@ RULES = [
          note="python mod_workspace/tools/imgui_checks/run_database_view.py first (seconds, no game: draws every page)"),
     Rule("card_rewards.*", ("card_rewards --cast 1,5,6,7",), look="the message and the Monster Compendium (one screenshot each)",
          note="5 = HP, damage, experience; 1 souls, 7 spells, 6 glyphs: only the ones that changed"),
+    Rule("crits.cpp crits.h", ("crits", "crits_coop"), look="a crit's number beside a normal one (one screenshot)"),
     Rule("cards.*", ("aura_unlock", "yorick_skull"), note="needs a HRMOD_TEST_CARD_RATE=1 test build for the card win"),
     Rule("card_icons.* card_icon_art.h card_art.h", look="Monster Compendium (one screenshot)"),
     Rule("card_sound.*", look="listen once (--sound record)"),
@@ -185,6 +186,7 @@ WORDS = [
     (r"achievements?::", "achievements_coop"),
     (r"menu_pages::", "achievements"),
     (r"database_row::", "database_menu"),
+    (r"crits::|critical hits", "crits"),
     (r"card_rewards::", "card_rewards --cast 1,5,6,7"),
     (r"aura", "aura"),
     (r"sprite_preview|SpritePreview", "achievements"),  # opens Color Palettes (Soma); Sorin's preview: look in F6

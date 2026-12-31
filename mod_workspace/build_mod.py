@@ -340,6 +340,9 @@ def build_mod(cfg: dict) -> dict:
     # 6b2b. The sound of an unlocked achievement (src/achievements.cpp), our own too: tools/gen_achievement.py.
     shutil.copyfile(Path(__file__).resolve().parent / "mod_assets" / "achievement.wav", GAME_BASE / "hrmod" / "achievement.wav")
 
+    # 6b2c. The sound of a critical hit (src/crits.cpp): made by Frank with ElevenLabs.
+    shutil.copyfile(Path(__file__).resolve().parent / "mod_assets" / "crit.wav", GAME_BASE / "hrmod" / "crit.wav")
+
     # 6b3. Sorin's sounds (src/weapon_sound.cpp), our own too: tools/gen_sorin_perfect.py, gen_sorin_crush.py and
     #      gen_sorin_sounds.py. (His voice is made by the game as it starts, from the player's own files.)
     for src in sorted((Path(__file__).resolve().parent / "mod_assets").glob("sorin_*.wav")):
@@ -793,7 +796,7 @@ Open **F6 → Gameplay** anytime (or press **F8** to toggle the HUD badge) for t
 - **Progression & Economy (Host):**
   - **Skill / Spell Mastery XP is a fixed `10×`** (no slider): Jonathan, Julius, Richter, Simon, Maria, Yoko, Shanoa & Getsu Fuma.
   - **Gold Earned Multiplier (`1×–10×`, default `2×`):** Multiplies in-stage coin/gold bag/chest gold drops (helps shop buys & `Miser Ring` 10M cap, 20M for the `+1`, without altering shop prices).
-  - **Bonus Luck (`+0` to `+50`, default `Off`):** Global flat Luck boost for all 11 characters (chests, enemy drops, absorb & crits).
+  - **Bonus Luck (`+0` to `+50`, default `Off`):** Global flat Luck boost for all 11 characters (chests, enemy drops, absorb & critical hits: 1% per 4 LCK, 25% at most).
 - **Spell, Glyph & Soul Farming (Host):**
   - **Charlotte Absorb Chance (`1×–10×`, default `5×` + `100%` toggle)** & **Charlotte Copies / Absorb (`+1..+9`, default `+1`)**.
   - **Shanoa Glyph Absorb (`1×–5×`, default `2×` + `100%` toggle):** Multiplies Shanoa's enemy glyph absorb rate on top of vanilla.

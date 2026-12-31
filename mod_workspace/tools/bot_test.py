@@ -84,6 +84,7 @@ Script steps (TOML [[step]] tables, `do = "<action>"`), see src/testbot.cpp:
   pity_set dry                                 pity protection: set this character's dry streak
   achievements [unlock] [popup] [label]        unlock = hand out one by its key (see achievements_core.h), popup = the sample pop-up; logs what this
                                                bot has and what is counted for it
+  crit_luck n                                  critical hits as if the player had n LCK (-1 = their own; bots start with 0 = none)
   blue_cards n [show]                          card rewards as if n blue cards were owned (-1 = the real number); show = the
                                                message for that step
   menu_page [tab] [close] [database] [label]   the mod's pages over the main menu: tab 0 Auras, 1 Color Palettes; logs open or closed;
@@ -8053,6 +8054,94 @@ def card_rewards_check(logs: dict[str, str], args: argparse.Namespace) -> list[t
     return out
 
 
+CRIT_LUCKS = (0, 40, 400)
+
+
+def crits_steps(i: int, role: str, args: argparse.Namespace) -> list[dict]:
+    """Fuma's sword and subweapon, and Charlotte's spell, on the Ch1 boss held still: no LCK, 40, far past the cap, and at last their own."""
+    steps = list(BOOT)
+    for cid in parse_chapters(args.cast, 12):
+        spell = cid == 7
+        gid = SKILL_GID[8] + 11 if spell else SKILL_GID[5] + 17
+        steps += [{"do": "set_char", "char": cid}]
+        if spell:
+            steps += [{"do": "set_mastery", "char": cid, "category": 8, "first": 0, "count": 26, "level": 9}]
+        steps += [{"do": "set_equip", "char": cid, "slot": 8, "gid": gid},
+                  {"do": "press_until", "button": "A", "state": "solo_prep", "every_ms": 2500, "timeout_ms": 60000}, {"do": "wait", "ms": 2500},
+                  {"do": "launch", "chapter": 1, "hard": False}, {"do": "wait_for", "state": "chapter", "n": 1, "timeout_ms": 120000},
+                  {"do": "wait_for", "state": "player", "timeout_ms": 60000}, {"do": "wait", "ms": 5000},
+                  # Kept at full HP: at half of it he breaks the floor, and a boss held in that fall can't be hit.
+                  {"do": "track_enemy", "name": BOSS_CODE[1], "hp": 1200}, {"do": "warp_boss", "chapter": 1}, {"do": "wait", "ms": 4000}]
+        for luck in CRIT_LUCKS if not spell else (400,):
+            steps += [{"do": "crit_luck", "n": luck}, {"do": "mark", "name": f"crit {cid} {luck}"}]
+            for _ in range(4 if spell else 5 if luck else 2):
+                steps += skill_to_boss() + [{"do": "press", "button": "X", "ms": 80, "gap_ms": 450}] * (0 if spell else 12)
+                steps += [{"do": "mana_full"}, {"do": "press", "button": "B", "ms": 100, "gap_ms": 1500}] * (6 if spell else 3)
+        steps += [{"do": "crit_luck", "n": -1}, {"do": "mark", "name": f"crit {cid} own"}, *skill_to_boss(), {"do": "mana_full"},
+                  *[{"do": "press", "button": "B" if spell else "X", "ms": 80, "gap_ms": 1500}] * 3, {"do": "crit_luck", "n": 0}, {"do": "mark", "name": "crit end"},
+                  {"do": "enemy_hold", "on": False}, {"do": "return_lobby"}, {"do": "wait_for", "state": "solo_prep", "timeout_ms": 90000},
+                  {"do": "wait", "ms": 2500}, {"do": "press_until", "button": "B", "state": "main_menu", "every_ms": 2500, "timeout_ms": 60000},
+                  {"do": "wait", "ms": 1500}]
+    return steps + [{"do": "state"}]
+
+
+CRIT_ROLL = re.compile(r"\[test\] crit roll luck=([\d.]+) chance=([\d.]+) crit=(\d) ([\d.]+) -> ([\d.]+)")
+
+
+def crits_check(logs: dict[str, str], args: argparse.Namespace) -> list[tuple[bool, str]]:
+    text, out = "\n".join(logs.values()), []
+    for n in ("digits' sheet", "common sprites"):
+        out.append((f'[mod] crits: the "!" is in the {n}' in text, f'the "!" is in the {n}'))
+    sounds = re.findall(r"\[test\] crit sound ready=(\d)", text)
+    out.append((bool(sounds) and "0" not in sounds, f"the crit sound played {sounds.count('1')} times ({sounds.count('0')} without the file)"))
+    for name, part in re.findall(r"\[test\] mark crit (\d+ \w+)(?: t=\d+)?\n(.*?)(?=\[test\] mark crit )", text, re.S):
+        rolls = [(float(l), float(c), int(k), float(a), float(b)) for l, c, k, a, b in CRIT_ROLL.findall(part)]
+        crits = sum(k for _, _, k, _, _ in rolls)
+        want = {c for _, c, _, _, _ in rolls}
+        right = all(c == min(l / 4, 25) and abs(b - a * (1.5 if k else 1)) < 0.01 for l, c, k, a, b in rolls)
+        p = max(want, default=0) / 100
+        near = abs(crits - len(rolls) * p) <= 4 * (len(rolls) * p * (1 - p)) ** 0.5 + 0.01
+        some = crits > 0 or not name.endswith(" 400")  # 24 casts of a spell without one: 1 in 1000
+        out.append((len(rolls) >= (1 if name.endswith("own") else 4) and right and near and some,
+                    f"{name} LCK: {crits} of {len(rolls)} hits critical, chance {sorted(want)}%, LCK {sorted({r[0] for r in rolls})}"))
+        numbers = [(int(n), int(d)) for n, d in re.findall(r"\[test\] crit number (-?\d+) dressed=(\d)", part)]
+        # The game itself takes 4 times the damage off Gergoth for some hits (normal ones too), after the roll; the number shows that.
+        shown = [(int(b), int(4 * b)) for _, _, k, _, b in rolls if k]
+        same = len(numbers) == len(shown) and all(n in s for (n, _), s in zip(numbers, shown))
+        out.append((all(d for _, d in numbers) and same, f"{name}: gold numbers {numbers[:4]}, crits {shown[:4]} ({len(numbers)} / {len(shown)})"))
+    return out
+
+
+def crits_coop_steps(i: int, role: str, args: argparse.Namespace) -> list[dict]:
+    """The guest hits the held Ch1 boss far past the cap; both read the boss's HP before and after."""
+    host = role == "host"
+    steps = into_room(role, args.bots)
+    steps[len(BOOT):len(BOOT)] = [{"do": "set_char", "char": 1 if host else 11}]
+    if host:
+        steps += [{"do": "wait", "ms": 2000}, {"do": "launch", "chapter": 1, "hard": True}]
+    steps += [{"do": "wait_for", "state": "in_stage", "timeout_ms": 180000}, {"do": "wait_for", "state": "player", "timeout_ms": 60000},
+              {"do": "wait", "ms": 5000}, {"do": "track_enemy", "name": BOSS_CODE[1]}, {"do": "warp_boss", "chapter": 1}, {"do": "wait", "ms": 5000},
+              {"do": "sync", "name": "boss", "timeout_ms": 60000}, {"do": "enemy_hold"}, {"do": "wait", "ms": 1500},
+              {"do": "boss_bar", "label": "before"}, {"do": "sync", "name": "hit", "timeout_ms": 60000}]
+    if not host:
+        steps += [{"do": "crit_luck", "n": 400}, {"do": "warp_enemy", "dx": -60, "dy": -20, "min_x": 3110, "face": True}, {"do": "wait", "ms": 500}]
+        steps += [{"do": "press", "button": "X", "ms": 80, "gap_ms": 500}] * 5 + [{"do": "wait", "ms": 1000}]
+    return steps + [{"do": "sync", "name": "done", "timeout_ms": 60000}, {"do": "wait", "ms": 1500}, {"do": "boss_bar", "label": "after"},
+                    {"do": "sync", "name": "end", "timeout_ms": 60000}, {"do": "state"}]
+
+
+def crits_coop_check(logs: dict[str, str], args: argparse.Namespace) -> list[tuple[bool, str]]:
+    rolls = [(int(k), float(b)) for _, _, k, _, b in CRIT_ROLL.findall(logs["bot2"])]
+    lost = []
+    for text in logs.values():
+        hp = {m[0]: int(m[1]) for m in re.findall(r"\[test\] boss_bar (\w+): .*? hp=(\d+) ", text)}
+        lost.append(hp.get("before", 0) - hp.get("after", 0))
+    dealt = sum(b for _, b in rolls)
+    return [(any(k for k, _ in rolls), f"the guest's hits: {len(rolls)}, critical {sum(k for k, _ in rolls)}, together {dealt:.1f} damage"),
+            (min(lost) > 0 and max(lost) - min(lost) <= 1 and abs(lost[0] - dealt) <= 2, f"boss HP lost, seen by each bot: {lost}"),
+            (not CRIT_ROLL.search(logs["bot1"]), "the host's game rolls nothing for the guest's hits")]
+
+
 def custom_gear_runs(args: argparse.Namespace) -> list[tuple[int, int]]:
     """[(character id, weapon id)], each base weapon right before its custom one. --weapons picks custom ids."""
     weapons, _, recs, _ = custom_gear_tables()
@@ -8867,6 +8956,15 @@ SCENARIOS = {
                         "experience (Richter), souls (Soma), spells (Charlotte), glyphs (Shanoa); --cast 5 = only Richter's part",
         1, card_rewards_steps, card_rewards_check, timeout_s=1500,
         mod_settings={"god_mode": False, "infinite_mana": True, "selected_tier": 0, "free_play_unlock_all": True}),
+    "crits": Scenario(
+        "crits", "1 solo bot: critical hits of a sword and a subweapon (Fuma) and a spell (Charlotte) on Gergoth: how many at 0, 40 and 400 LCK, "
+                 "1.5 times the damage, the gold number (--cast 11 = only Fuma)",
+        1, crits_steps, crits_check, timeout_s=900,
+        mod_settings={"god_mode": True, "infinite_mana": True, "selected_tier": 0, "free_play_unlock_all": True}),
+    "crits_coop": Scenario(
+        "crits_coop", "2 bots: the guest's critical hits take the same HP off the boss in both games",
+        2, crits_coop_steps, crits_coop_check,
+        mod_settings={"god_mode": True, "infinite_mana": True, "selected_tier": 0, "free_play_unlock_all": True}),
     "custom_gear": Scenario(
         "custom_gear", "1 solo bot: the game's own stat totals for every custom +1/+2 item, then every custom weapon "
                        "against the vanilla weapon it is made from: same hitboxes, more damage, real boss hits "
