@@ -1,11 +1,23 @@
 # Patch Notes: Castlevania HoD Expansion Mod
 
-Latest: **v3.3.6**. Newest release first. Every note is the text published with that release on GitHub.
+Latest: **v3.3.7**. Newest release first. Every note is the text published with that release on GitHub.
 
 **Updating:** open `launch_modded.bat` as usual; it updates before the game starts. Everyone in a co-op room needs
 the same version: different versions can't join each other.
 
 New install: download [HoD_ModPack.zip](https://github.com/JollyOscar/HoD/releases/latest/download/HoD_ModPack.zip), extract it and run `install_mod.bat`.
+
+## v3.3.7 (2026-12-31)
+
+- **New:** Prestige. Beat all eleven chapters on Legend, and you can start over from Normal for a permanent bonus, up to ten times. Each level gives +2% STR, INT, CON and MND, +3 LCK, 5% more skill experience, 5% more soul drops and 10% more spells and glyphs absorbed, an orb by your name that friends see, and an animated player card. You lose gear, gold, skill levels, saved loadouts and chapters; you keep every skill at level 1, martial arts, outfits, records, enemy cards and achievements. Your save is backed up first. Chapters you already beat on Legend count; runs with God Mode, infinite MP, Free Play or Boss Warp don't. Find it in the main menu and in online lobbies; your seals are also in F6 > Character > Player Cards.
+- **New:** Lobby countdown. In an online lobby, press X when you are ready to start a 10 second countdown that everybody sees. X again starts at once, B cancels. At 0 the stage starts, and players still in the shop or the equipment menu are brought back. Move and resize it in F6 > HUD.
+- **New:** Player cards. Give your card in the lobby a style of its own: 30 of them, from Bat swarm to 8-bit castle, each unlocked by an achievement. Styles for achievements you already have are open right away, and the plain paper card is always there. Pick yours in Customization in the main menu, or in F6 > Character > Player Cards, which also shows how to get each one and how far you are. Friends in your lobby with this version see it; you can switch off your own card or theirs.
+- **Fix:** In the color palette editor the hue slider stays where you put it while you move the circle. It used to slide up and down with it. The Hair color picker had the same problem.
+- **Fix:** The Database label of the menu with the compendiums no longer stays on the screen over the lobby and every other menu.
+- **Fix:** In rare cases the whole game froze for good while F6 or another page of the mod was open with a controller connected.
+- **Fix:** The pen, the skull and the ticks in the in-game book were drawn with every two dots swapped.
+
+Sync hash `92D570816702` · [Release page](https://github.com/JollyOscar/HoD/releases/tag/v3.3.7)
 
 ## v3.3.6 (2026-12-29)
 
