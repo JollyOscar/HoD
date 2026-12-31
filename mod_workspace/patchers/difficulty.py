@@ -107,10 +107,9 @@ LEGEND_PROMOTIONS: Dict[int, List[Tuple[str, str, int]]] = {
         ("dula00", "YA_SK7", 2),
         ("snip0", "final", 3),
     ],
-    # Ch7 (Astarte): Skeleton -> Final Guard, Mummy -> Nova Skeleton, Harpy -> Fire Demon,
-    # Yorick ("succ") -> Malachi
+    # Ch7 (Astarte): Mummy -> Nova Skeleton, Harpy -> Fire Demon, Yorick ("succ") -> Malachi
+    # Skeletons stay: Final Guards high on the outer sides of the pyramid were no fun (Frank, 2026-12-31).
     7: [
-        ("ya_skl", "final", 2),
         ("mum", "YA_SK7", 3),
         ("harpy", "frdm", 2),
         ("succ", "evil", 2),

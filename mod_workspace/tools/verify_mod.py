@@ -11,7 +11,7 @@ Validates:
     items, checked on what each character can really roll (chest list + the game's random pool)
   - 5-star gear on Hard+ / Legend only in the chests that give it on vanilla Hard
   - Hard+ / Legend additions cost no character's random pool more than drops.max_pool_loss
-  - All 124 Legend enemy promotions are 100% stage-native
+  - All 122 Legend enemy promotions are 100% stage-native
   - All 6 EnemyParam*.dat soul/item boosts (bosses untouched)
   - dist/HoD_ModPack.zip manifest SHA-256 verification (including game_bin/harmonyrecomp.exe)
 """
@@ -499,10 +499,10 @@ def verify_stages():
     assert seen_by_tier[0] == exp_t0, f"Tier 0 mismatch: {seen_by_tier[0] ^ exp_t0}"
     assert seen_by_tier[1] == exp_t1, f"Tier 1 mismatch: {seen_by_tier[1] ^ exp_t1}"
     assert seen_by_tier[2] == exp_t2, f"Tier 2 mismatch: {seen_by_tier[2] ^ exp_t2}"
-    assert promoted_by_tier[0] == 0 and promoted_by_tier[1] == 0 and promoted_by_tier[2] == 124
+    assert promoted_by_tier[0] == 0 and promoted_by_tier[1] == 0 and promoted_by_tier[2] == 122
     print(
         f"[PASS] All 44 stage files verified: Normal and Hard byte-identical to vanilla, "
-        f"Hard+ ({len(exp_t1)} custom), Legend ({len(exp_t2)} custom + 124 stage-native elite remixes); "
+        f"Hard+ ({len(exp_t1)} custom), Legend ({len(exp_t2)} custom + 122 stage-native elite remixes); "
         f"{floors_checked} vanilla drops on Hard+/Legend at least as common as on Hard; "
         f"{rolls_checked} Normal/Hard chest rolls (list + random pool, per character) without custom gear; "
         f"{pool_checked} Hard+/Legend random pools within {max_pool_loss:.0%} of Hard "
