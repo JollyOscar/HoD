@@ -8038,14 +8038,15 @@ def crits_steps(i: int, role: str, args: argparse.Namespace) -> list[dict]:
                   {"do": "press_until", "button": "A", "state": "solo_prep", "every_ms": 2500, "timeout_ms": 60000}, {"do": "wait", "ms": 2500},
                   {"do": "launch", "chapter": 1, "hard": False}, {"do": "wait_for", "state": "chapter", "n": 1, "timeout_ms": 120000},
                   {"do": "wait_for", "state": "player", "timeout_ms": 60000}, {"do": "wait", "ms": 5000},
-                  {"do": "track_enemy", "name": BOSS_CODE[1]}, {"do": "warp_boss", "chapter": 1}, {"do": "wait", "ms": 4000}]
+                  # Kept at full HP: at half of it he breaks the floor, and a boss held in that fall can't be hit.
+                  {"do": "track_enemy", "name": BOSS_CODE[1], "hp": 1200}, {"do": "warp_boss", "chapter": 1}, {"do": "wait", "ms": 4000}]
         for luck in CRIT_LUCKS if not spell else (400,):
             steps += [{"do": "crit_luck", "n": luck}, {"do": "mark", "name": f"crit {cid} {luck}"}]
-            for _ in range(2 if spell or not luck else 5):
+            for _ in range(4 if spell else 5 if luck else 2):
                 steps += skill_to_boss() + [{"do": "press", "button": "X", "ms": 80, "gap_ms": 450}] * (0 if spell else 12)
-                steps += [{"do": "mana_full"}, {"do": "press", "button": "B", "ms": 100, "gap_ms": 1500}] * 3
-        steps += [{"do": "crit_luck", "n": -1}, {"do": "mark", "name": f"crit {cid} own"}, *skill_to_boss(),
-                  {"do": "press", "button": "B" if spell else "X", "ms": 80, "gap_ms": 1500}, {"do": "crit_luck", "n": 0}, {"do": "mark", "name": "crit end"},
+                steps += [{"do": "mana_full"}, {"do": "press", "button": "B", "ms": 100, "gap_ms": 1500}] * (6 if spell else 3)
+        steps += [{"do": "crit_luck", "n": -1}, {"do": "mark", "name": f"crit {cid} own"}, *skill_to_boss(), {"do": "mana_full"},
+                  *[{"do": "press", "button": "B" if spell else "X", "ms": 80, "gap_ms": 1500}] * 3, {"do": "crit_luck", "n": 0}, {"do": "mark", "name": "crit end"},
                   {"do": "enemy_hold", "on": False}, {"do": "return_lobby"}, {"do": "wait_for", "state": "solo_prep", "timeout_ms": 90000},
                   {"do": "wait", "ms": 2500}, {"do": "press_until", "button": "B", "state": "main_menu", "every_ms": 2500, "timeout_ms": 60000},
                   {"do": "wait", "ms": 1500}]
@@ -8066,11 +8067,14 @@ def crits_check(logs: dict[str, str], args: argparse.Namespace) -> list[tuple[bo
         right = all(c == min(l / 4, 25) and abs(b - a * (1.5 if k else 1)) < 0.01 for l, c, k, a, b in rolls)
         p = max(want, default=0) / 100
         near = abs(crits - len(rolls) * p) <= 4 * (len(rolls) * p * (1 - p)) ** 0.5 + 0.01
-        out.append((len(rolls) >= (1 if name.endswith("own") else 4) and right and near,
+        some = crits > 0 or not name.endswith(" 400")  # 24 casts of a spell without one: 1 in 1000
+        out.append((len(rolls) >= (1 if name.endswith("own") else 4) and right and near and some,
                     f"{name} LCK: {crits} of {len(rolls)} hits critical, chance {sorted(want)}%, LCK {sorted({r[0] for r in rolls})}"))
         numbers = [(int(n), int(d)) for n, d in re.findall(r"\[test\] crit number (-?\d+) dressed=(\d)", part)]
-        shown = [int(b) for _, _, k, _, b in rolls if k]
-        out.append((all(d for _, d in numbers) and [n for n, _ in numbers] == shown, f"{name}: gold numbers {numbers[:4]}, crits {shown[:4]} ({len(numbers)} / {len(shown)})"))
+        # The game itself takes 4 times the damage off Gergoth for some hits (normal ones too), after the roll; the number shows that.
+        shown = [(int(b), int(4 * b)) for _, _, k, _, b in rolls if k]
+        same = len(numbers) == len(shown) and all(n in s for (n, _), s in zip(numbers, shown))
+        out.append((all(d for _, d in numbers) and same, f"{name}: gold numbers {numbers[:4]}, crits {shown[:4]} ({len(numbers)} / {len(shown)})"))
     return out
 
 
