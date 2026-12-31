@@ -1,11 +1,18 @@
 # Patch Notes: Castlevania HoD Expansion Mod
 
-Latest: **v3.3.7**. Newest release first. Every note is the text published with that release on GitHub.
+Latest: **v3.3.8**. Newest release first. Every note is the text published with that release on GitHub.
 
 **Updating:** open `launch_modded.bat` as usual; it updates before the game starts. Everyone in a co-op room needs
 the same version: different versions can't join each other.
 
 New install: download [HoD_ModPack.zip](https://github.com/JollyOscar/HoD/releases/latest/download/HoD_ModPack.zip), extract it and run `install_mod.bat`.
+
+## v3.3.8 (2026-12-31)
+
+- **Fix:** Your player card and your friends' cards in the lobby stay on while a chapter loads. They used to turn back into plain paper cards.
+- **Change:** The X of Start countdown looks like the game's own button.
+
+Sync hash `6944D4A33377` · [Release page](https://github.com/JollyOscar/HoD/releases/tag/v3.3.8)
 
 ## v3.3.7 (2026-12-31)
 
