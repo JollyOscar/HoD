@@ -4,6 +4,7 @@
   "changelog": [
     "NEW (v3.3.7): Player cards. Give your card in the lobby a style of its own: 30 of them, from Bat swarm to 8-bit castle, each unlocked by an achievement. Styles for achievements you already have are open right away, and the plain paper card is always there. Pick yours in Customization in the main menu, or in F6 > Character > Player Cards, which also shows how to get each one and how far you are. Friends in your lobby with this version see it; you can switch off your own card or theirs.",
     "FIXED (v3.3.7): In the color palette editor the hue slider stays where you put it while you move the circle. It used to slide up and down with it. The Hair color picker had the same problem.",
+    "FIXED (v3.3.7): The Database label of the menu with the compendiums no longer stays on the screen over the lobby and every other menu.",
     "NEW (v3.3.6): The music player has a new look, in three themes: Brass (the default), Parchment and Modern. The small player on the screen shows just the song and its time while you play and opens to all its buttons when the mouse is on it, when you press one of its keys, or while F6 is open. The Jukebox tab matches it. Change the theme in F6 > Jukebox > Player; when the small player shows is in F6 > HUD.",
     "FIXED (v3.3.6): The letters in the in-game database were missing their bottom and right edge.",
     "CHANGE (v3.3.6): Skill experience is now always 10x the original game's, for everybody. It was 5x with a slider in F6 > Expansion, and the slider is gone.",
