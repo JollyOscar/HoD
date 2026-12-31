@@ -136,7 +136,7 @@ static void TestFont() {
 
 static void TestSprite() {
   Bytes csr(560 + 8192), col(32 + 2 * 64);
-  csr[560 + 64 * 5 + 1] = 0x21;  // y 5: x 2 = colour 1, x 3 = colour 2
+  csr[560 + 64 * 5 + 1] = 0x12;  // y 5: x 2 = colour 1, x 3 = colour 2
   const uint8_t red[] = {0, 0, 63}, over[] = {255, 63, 0};  // B G R
   std::memcpy(&col[32 + 64 + 4], red, 3);
   std::memcpy(&col[32 + 64 + 8], over, 3);
@@ -152,7 +152,7 @@ static void TestSprite() {
 static void TestFigure() {
   // One sheet; picture 0 has one part, picture 1 two: the first on top, the second turned round and in other colours.
   Bytes csr(560 + 8192), col(32 + 2 * 64);
-  csr[560] = 0x21;  // the first two pixels: colours 1, 2
+  csr[560] = 0x12;  // the first two pixels: colours 1, 2
   col[32 + 4 + 2] = 63, col[32 + 8 + 1] = 63, col[32 + 64 + 4] = 63;  // row 0: red, green; row 1: blue, black
   constexpr size_t kSheets = 80, kPictures = kSheets + 16 + 38;
   Bytes opd(kPictures + 16 + 2 * 45 + 8 + 3 * 22);

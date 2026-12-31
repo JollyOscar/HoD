@@ -28,6 +28,7 @@
 #include <rex/system/kernel_state.h>
 
 #include "curses_page.h"
+#include "prestige_page.h"
 #include "menu_modes.h"
 #include "menu_tiers_core.h"
 #include "mod_tiers.h"
@@ -219,6 +220,7 @@ REX_HOOK_RAW(sub_82414908) {
     ShowStep(ctx, base, U32(base, page + kPageWord), after, "chapter select");
     harmony::menu_modes::OnSelectStepChanged(ctx, base, page);
   }
+  if (after == kLegend) harmony::prestige_page::OnSelect(U8(base, page + kPageLeaving) != 0 ? 0 : harmony::menu_modes::ChapterOnRow(base, page));
   if (g_select.hidden && after != before) PlayMenuSound(ctx, base, kSoundValue);
   if (!was_leaving && U8(base, page + kPageLeaving) != 0) {
     if (after != kNormal && g_select.tier != g_select.saved) harmony::mod_tiers::SetSelectedTier(g_select.tier);

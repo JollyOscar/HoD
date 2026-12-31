@@ -19,6 +19,7 @@ void OnSelectOpening(uint8_t* base);
 void OnSelectOpened(uint8_t* base);
 void OnSelectTick(uint8_t* base, uint32_t page);
 void OnSelectTicked();
+int ChapterOnRow(uint8_t* base, uint32_t page);  // of the row the hand is on: 1 to 11, or one of the rows of ours (TestRow)
 bool OnDailyRow(uint8_t* base, uint32_t page);  // the hand is on the daily challenge
 bool OnPracticeRow(uint8_t* base, uint32_t page);
 uint32_t ChaptersOffered(uint8_t* base, uint32_t page);  // on the list on screen: bit n = chapter n

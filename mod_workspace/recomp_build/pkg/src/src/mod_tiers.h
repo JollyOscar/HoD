@@ -124,6 +124,7 @@ bool IsTierSelectable(HardTier tier);
 bool FreePlayUnlockAll();
 void SetFreePlayUnlockAll(bool enabled);
 void SetSelectedTier(HardTier tier);
+void ResetProgress();  // Prestige: no chapter is beaten on Hard+ or Legend any more
 
 // Local QoL slider controls (broadcast to guests when hosting; persisted in mod_progress.toml).
 int GoldMultiplier();

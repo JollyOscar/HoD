@@ -54,10 +54,17 @@ std::filesystem::path BackupFolder() {
 }
 
 std::string BackupNow() {
+  std::string message;
+  Backup({}, &message);
+  return message;
+}
+
+bool Backup(const std::vector<std::filesystem::path>& more, std::string* message) {
   const auto source = SaveFolder();
   std::error_code ec;
   if (!std::filesystem::is_directory(source, ec)) {
-    return "no save data yet (" + source.string() + ")";
+    *message = "no save data yet (" + source.string() + ")";
+    return false;
   }
   std::time_t t = std::time(nullptr);
   std::tm tm{};
@@ -70,7 +77,10 @@ std::string BackupNow() {
   std::strftime(stamp, sizeof(stamp), "%Y-%m-%d_%H%M%S", &tm);
   const auto target = BackupFolder() / stamp;
   std::filesystem::create_directories(target, ec);
-  if (ec) return "could not create " + target.string() + ": " + ec.message();
+  if (ec) {
+    *message = "could not create " + target.string() + ": " + ec.message();
+    return false;
+  }
   int files = 0;
   for (auto it = std::filesystem::recursive_directory_iterator(source, ec);
        !ec && it != std::filesystem::recursive_directory_iterator(); it.increment(ec)) {
@@ -85,12 +95,19 @@ std::string BackupNow() {
     }
     if (ec) break;
   }
+  for (const auto& path : more) {
+    if (ec || !std::filesystem::exists(path, ec)) continue;
+    std::filesystem::copy_file(path, target / path.filename(), std::filesystem::copy_options::overwrite_existing, ec);
+    if (!ec) ++files;
+  }
   if (ec) {
     REXLOG_WARN("[saves] backup to {} failed: {}", target.string(), ec.message());
-    return "backup failed: " + ec.message();
+    *message = "backup failed: " + ec.message();
+    return false;
   }
   REXLOG_INFO("[saves] backed up {} file(s) to {}", files, target.string());
-  return "backed up " + std::to_string(files) + " file(s) to save-backups/" + stamp;
+  *message = "backed up " + std::to_string(files) + " file(s) to save-backups/" + stamp;
+  return files > 0;
 }
 
 int BackupCount() {

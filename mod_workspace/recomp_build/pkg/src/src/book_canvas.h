@@ -85,6 +85,7 @@ class Canvas {
   float Width(Face face, float size, std::string_view text) const;
   // As the game's smaller book has them: closer together (pixels of the font), and without the light edge.
   void Tight(float closer) { closer_ = closer, edge_ = false; }
+  void LightEdge(bool on) { edge_ = on; }
   // size = height of a line. Returns the width.
   float Text(Face face, float size, float x, float y, std::string_view text, ImU32 colour = kInk, float align = 0.0f);
   // Narrower letters if it doesn't fit, never cut off.
@@ -101,7 +102,7 @@ class Canvas {
   // The pen the game points with; its tip is at x, y.
   void Pen(float x, float y);
   // A button as the game shows it (A, B, X, Y, or L / R for the bumpers, + for the directional pad). Returns the width.
-  float Button(char button, float x, float y, float size);
+  float Button(char button, float x, float y, float size, bool on = true);
   float Bar(Box at, float from, float to);  // the scroll bar of bone; returns the middle of the skull
 
   ImVec2 Mouse() const;  // in units, on the bent page

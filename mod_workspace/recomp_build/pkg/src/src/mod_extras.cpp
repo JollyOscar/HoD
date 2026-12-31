@@ -96,6 +96,9 @@
 #include "party_scale.h"
 #include "pick_5bit.h"
 #include "player_cards.h"
+#include "prestige.h"
+#include "prestige_page.h"
+#include "prestige_rows.h"
 #include "player_cards_core.h"
 #include "run_stats.h"
 #include "safe_file.h"
@@ -1986,6 +1989,10 @@ void OnNetPacket(uint32_t from_vip, uint16_t /*from_port*/, const uint8_t* data,
     harmony::card_aura::OnNetPacket(from_vip, data, len);
     return;
   }
+  if (type == harmony::extras_packet::kPktPrestige) {
+    harmony::prestige::OnNetPacket(from_vip, data, len);
+    return;
+  }
   if (type == kPktPlayerCard) {
     harmony::player_cards::OnNetPacket(from_vip, data, len);
     return;
@@ -2601,6 +2608,9 @@ class ExtrasHudDialog final : public rex::ui::ImGuiDialog {
   void DrawModuleOverlays(ImGuiIO& io) {
     harmony::player_cards::Draw(io);  // the lobby, so before everything else
     harmony::lobby_countdown::Draw(io);
+    harmony::prestige_rows::Draw(io);
+    harmony::prestige_page::DrawStamps(io);
+    harmony::prestige_page::DrawFriendMessage(io);
     // Boss HP bar (bottom centre, local only) and the MVP card after a boss goes down.
     harmony::boss_hud::Draw(io);
     harmony::damage_meter::Draw(io);
@@ -2834,6 +2844,12 @@ void Init(const std::filesystem::path& user_data_root,
   harmony::lobby_countdown::Init(game_data_root);
   harmony::tier_records::Init(user_data_root);
   harmony::daily::Init(user_data_root);
+}
+
+void ClearLoadouts() {
+  std::lock_guard lock(E().mutex);
+  for (int cid = 1; cid <= kCharCount; ++cid) E().loadouts[cid].clear();
+  SaveLoadoutsLocked(E());
 }
 
 void LogStatus() {
@@ -3453,6 +3469,7 @@ void WatchCh2LeverLocked(LocalTickPlan& plan, int lever_state, Clock::time_point
 void TakePendingWarpLocked(LocalTickPlan& plan, Clock::time_point now) {
   if (E().pending_warp) {
     harmony::achievements::OnBossWarp();
+    harmony::prestige::OnBossWarp();
     E().pending_warp = false;
     plan.do_warp = true;
     plan.warp_x = E().pending_warp_x;
@@ -4338,11 +4355,14 @@ void OnMainLoopTick(PPCContext& ctx, uint8_t* base) {
   harmony::cards::OnMainLoopTick();
   harmony::menu_modes::OnMainLoopTick();
   harmony::database_row::OnFrame(base);
+  harmony::prestige_rows::OnFrame(base);
   harmony::rival::OnMainLoopTick();
   harmony::voice_language::OnMainLoopTick(base);
   harmony::skill_levels::OnMainLoopTick(base);
   harmony::sorin_slot::OnMainLoopTick(base);
   harmony::achievements::OnMainLoopTick(ctx, base);
+  harmony::prestige::OnMainLoopTick(ctx, base);
+  harmony::prestige_page::OnMainLoopTick(ctx, base);
   harmony::player_cards::OnMainLoopTick();
 }
 

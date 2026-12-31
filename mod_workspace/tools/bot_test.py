@@ -140,6 +140,7 @@ import hashlib
 import heapq
 import inspect
 import json
+import math
 import os
 import re
 import shutil
@@ -4228,6 +4229,207 @@ def lobby_countdown_check(logs: dict[str, str], args: argparse.Namespace) -> lis
         both = [seen[name].get(label, ("", 99))[1] for name in logs]
         out.append((abs(both[0] - both[1]) <= 1, f"{label}: the same second on both: {both}"))
     out.append((seen[guest].get("shop", (0,) * 5)[4] == 59 and seen[host].get("gear", (0,) * 5)[4] == 17, "the guest was in the shop and the host in the equipment menu"))
+    return out
+
+
+ALL_SEALS = 0x7FF
+
+
+def prestige_look(label: str, wait_ms: int = 1200, **more) -> list[dict]:
+    return [{"do": "wait", "ms": wait_ms}, {"do": "prestige", "label": label, **more}]
+
+
+def prestige_through(tag: str) -> list[dict]:
+    """The page is open and all seals are there: A, then A for five seconds, Death, the new level, A."""
+    return [*prestige_look(f"{tag}_seals", 2500), {"do": "prestige", "a": True}, {"do": "wait", "ms": 200}, {"do": "prestige", "a": False},
+            *prestige_look(f"{tag}_confirm"), {"do": "prestige", "a": True}, *prestige_look(f"{tag}_short", 3000), {"do": "prestige", "a": False},
+            *prestige_look(f"{tag}_let_go"), {"do": "prestige", "a": True}, *prestige_look(f"{tag}_hold", 3300), {"do": "wait", "ms": 2200},
+            {"do": "prestige", "a": False},
+            *prestige_look(f"{tag}_death1", 300), *prestige_look(f"{tag}_death2", 700), *prestige_look(f"{tag}_death3", 700), *prestige_look(f"{tag}_death4", 700),
+            *prestige_look(f"{tag}_new", 3500), *prestige_look(f"{tag}_words", 3000), {"do": "prestige", "a": True}, {"do": "wait", "ms": 200},
+            {"do": "prestige", "a": False}, *prestige_look(f"{tag}_after", 2500)]
+
+
+def prestige_prepare(bot: Bot, args: argparse.Namespace) -> None:
+    """The bot's own copies only: Prestige as if it had never been there, and the save as it is now to compare with."""
+    ud = must_be_bot_path(bot.user_data)
+    (ud / "mod_prestige.toml").unlink(missing_ok=True)
+    shutil.rmtree(must_be_bot_path(ud / "save-backups"), ignore_errors=True)
+    shutil.copy2(bot_save(ud), must_be_bot_path(bot.dir / "savedata_before.dat"))
+
+
+def bot_save(ud: Path) -> Path:
+    return max(ud.glob("[0-9A-F]*/58410A7A/00000001/dchd_savedata/savedata.dat"), key=lambda p: p.stat().st_mtime)
+
+
+PRESTIGE_CUT_GID = 1551  # the first skill
+
+
+def prestige_cut_prepare(counts: bool) -> Callable[[Bot, argparse.Namespace], None]:
+    """A reset the power went out in: the new save lies beside the old one, and the new level is written (counts) or not yet."""
+    def prepare(bot: Bot, args: argparse.Namespace) -> None:
+        prestige_prepare(bot, args)
+        save = must_be_bot_path(bot_save(bot.user_data))
+        new = bytearray(save.read_bytes())
+        new[1000 + PRESTIGE_CUT_GID] ^= 0x10  # a skill's level, so the two can be told apart
+        save.with_name("savedata.dat.prestige").write_bytes(new)
+        (must_be_bot_path(bot.user_data) / "mod_prestige.toml").write_text(f"level = {3 if counts else 2}\nseals = {0 if counts else ALL_SEALS}\npending = {str(counts).lower()}\n", encoding="utf-8")
+    return prepare
+
+
+def prestige_cut_check(counts: bool) -> Callable[[dict[str, str], argparse.Namespace], list[tuple[bool, str]]]:
+    def check(logs: dict[str, str], args: argparse.Namespace) -> list[tuple[bool, str]]:
+        out = []
+        for name, text in logs.items():
+            ud = must_be_bot_path(BOTS / name / "user_data")
+            at = 1000 + PRESTIGE_CUT_GID
+            changed = bot_save(ud).read_bytes()[at] != (BOTS / name / "savedata_before.dat").read_bytes()[at]
+            seen, toml = prestige_logs(text).get("fresh", {}), (ud / "mod_prestige.toml").read_text(encoding="utf-8")
+            masks = re.findall(r"(\w+_mask) = (\d+)", (ud / "mod_progress.toml").read_text(encoding="utf-8"))
+            out.append((changed == counts, f"{name}: the game has the {'new' if changed else 'old'} save"))
+            out.append(((seen.get("level"), seen.get("seals")) == ((3, 0) if counts else (2, ALL_SEALS)), f"{name}: {seen}"))
+            out.append(("pending = false" in toml, f"{name}: {toml.splitlines()}"))
+            out.append((not list(ud.rglob("savedata.dat.prestige")), f"{name}: nothing half done is left"))
+            out.append((bool(masks) and all((int(v) == 0) == counts for _, v in masks), f"{name}: chapters beaten {masks}"))
+        return out
+    return check
+
+
+def prestige_steps(i: int, role: str, args: argparse.Namespace) -> list[dict]:
+    """Main menu: the row, the page with a seal missing, then all of it. After that the same row again and the lobby of one player."""
+    down = {"do": "press", "button": "Down", "count": 8, "gap_ms": 600}
+    a, b = {"do": "press", "button": "A", "gap_ms": 1500}, {"do": "press", "button": "B", "gap_ms": 1500}
+    on = {"do": "wait_for", "state": "prestige_row", "timeout_ms": 5000}
+    return BOOT + [{"do": "wait", "ms": 4000}, {"do": "prestige", "label": "fresh"}, {"do": "prestige", "level": 2, "seals": ALL_SEALS & ~0x10}, down, on,
+                   *prestige_look("row"), {"do": "press", "button": "Down", "gap_ms": 700}, {"do": "wait_for", "state": "prestige_row", "not": True, "timeout_ms": 5000},
+                   {"do": "press", "button": "Up", "gap_ms": 700}, on, a, *prestige_look("missing", 2500),
+                   {"do": "prestige", "a": True}, {"do": "wait", "ms": 200}, {"do": "prestige", "a": False}, *prestige_look("missing_a"),
+                   {"do": "menu_page", "close": True}, {"do": "wait", "ms": 1500}, {"do": "prestige", "level": 2, "seals": ALL_SEALS},
+                   {"do": "save_data", "mark": True}, a, *prestige_through("solo"), *prestige_look("row_after"),
+                   {"do": "press", "button": "Up", "count": 8, "gap_ms": 600}, {"do": "press", "button": "A", "gap_ms": 3500},
+                   {"do": "wait_for", "state": "solo_prep", "timeout_ms": 20000}, *prestige_look("prep", 2500),
+                   {"do": "press", "button": "Down", "count": 2, "gap_ms": 500}, {"do": "press", "button": "A", "gap_ms": 3000}, *prestige_look("gear", 2000)]
+
+
+def prestige_coop_steps(i: int, role: str, args: argparse.Namespace) -> list[dict]:
+    """In one lobby: the guest prestiges from the lobby's menu, the host sees its orb and the message; then the host does."""
+    host = role == "host"
+    sync = lambda name: {"do": "sync", "name": name, "timeout_ms": 180000}
+    press = lambda button, gap=600, **more: {"do": "press", "button": button, "gap_ms": gap, **more}
+    by = lambda who, *steps: list(steps) if who == role else []
+    row = {"do": "wait_for", "state": "prestige_row", "timeout_ms": 5000}
+    steps = into_room(role, args.bots) + [sync("room"), {"do": "prestige", "level": 4 if host else 1, "seals": ALL_SEALS}, *prestige_look("orbs", 4000),
+                                          {"do": "player_card", "label": "orbs"}, {"do": "player_card", "id": 104 if host else 101}, {"do": "wait", "ms": 3000},
+                                          {"do": "player_card", "label": "cards"}, *prestige_look("cards"), sync("seen")]
+    # The guest isn't ready now, and in the menu with the shop
+    steps += by("guest", press("Down"), press("A", 1500), press("Up", 700), press("A", 1500), press("Down", count=4), row, *prestige_look("menu"), press("A", 1500),
+                *prestige_through("guest"))
+    steps += by("host", {"do": "wait_for", "state": "prestige_message", "timeout_ms": 120000}, *prestige_look("message", 1500))
+    steps += [sync("guest_done"), *prestige_look("after_guest", 3500), {"do": "player_card", "label": "after_guest"}, sync("looked")]
+    steps += by("host", press("A", 1500), press("Down", count=4), row, press("A", 1500), *prestige_through("host"))
+    steps += by("guest", {"do": "wait_for", "state": "prestige_message", "timeout_ms": 120000}, *prestige_look("message", 1500))
+    return steps + [sync("host_done"), *prestige_look("after_host", 3500), {"do": "player_card", "label": "after_host"}, sync("end")]
+
+
+def prestige_seal_steps(i: int, role: str, args: argparse.Namespace) -> list[dict]:
+    """Solo Ch1 on Legend: the character's stats at level 0 and 10, then the clear gives the chapter's seal, stamped on the results and on chapter select."""
+    rb, start = {"do": "press", "button": "RB", "gap_ms": 1500}, {"do": "press", "button": "A", "gap_ms": 3500}
+    stats = lambda level: [{"do": "prestige", "level": level, "seals": 0, "label": f"stats{level}"}, {"do": "wait", "ms": 400},
+                           {"do": "gear_stats", "char": 1, "slot": 0, "gid": 51, "shown": True}, {"do": "wait", "ms": 1200}]
+    return BOOT + [start, {"do": "wait_for", "state": "solo_prep", "timeout_ms": 20000}, *OPEN_CHAPTERS, to_row(1), rb, rb, rb, *prestige_look("select_before"),
+                   start, *START_FROM_CHAPTERS, *stats(0), *stats(10), {"do": "prestige", "level": 0, "seals": 0}, {"do": "god"}, *beat_gergoth()[:-2], {"do": "wait", "ms": 700},
+                   {"do": "prestige", "forget_warp": True}, *beat_gergoth()[-2:], *prestige_look("stamp", 600), *prestige_look("results", 4000),
+                   {"do": "press_until", "button": "A", "state": "solo_prep", "every_ms": 2500, "timeout_ms": 120000}, {"do": "wait", "ms": 4000},
+                   *OPEN_CHAPTERS, to_row(1), *prestige_look("select_after", 2500), to_row(2), *prestige_look("select_next")]
+
+
+PRESTIGE_LOG = re.compile(r"\[test\] prestige (\w+): level (\d+) seals (\d+) reset (\d)(?: room chapter (\d+) difficulty (\d+))? message '([^']*)' page (.*)")
+
+
+def prestige_logs(text: str) -> dict[str, dict]:
+    return {m[0]: {"level": int(m[1]), "seals": int(m[2]), "reset": int(m[3]), "room": (m[4], m[5]), "message": m[6], "page": m[7].strip()} for m in PRESTIGE_LOG.findall(text)}
+
+
+def prestige_save_check(name: str, level: int) -> list[tuple[bool, str]]:
+    """The save on the disk, against the one from before."""
+    ud = must_be_bot_path(BOTS / name / "user_data")
+    before, after = (BOTS / name / "savedata_before.dat").read_bytes(), bot_save(ud).read_bytes()
+    toml = (ud / "mod_prestige.toml").read_text(encoding="utf-8")
+    owned = lambda data: [b >> 4 for b in data[1000:1000 + 8331]]  # how many, a skill's level; the low half = seen
+    was, now = owned(before), owned(after)
+    first, end = 1551, 2321  # skills, by global id (prestige_core.h)
+    kept = [g for g in range(first, end) if was[g]]
+    lost = [g for g in kept if now[g] != 1]
+    gear = [g for g in range(1, 8331) if not first <= g < end and now[g]]
+    had = [g for g in range(1, 8331) if not first <= g < end and was[g]]
+    backups = list((ud / "save-backups").rglob("savedata.dat"))
+    return [(len(before) == len(after) == 0x3B00, f"{name}: the save has its size"),
+            (bool(kept) and not lost, f"{name}: {len(kept)} skills kept at level 1, not so: {lost[:9]}"),
+            (len(gear) < len(had), f"{name}: {len(had)} other items before, {len(gear)} after (starter gear): {gear[:20]}"),
+            (f"level = {level}" in toml and "pending = false" in toml, f"{name}: {toml.splitlines()}"),
+            (any(b.read_bytes() == before for b in backups), f"{name}: {len(backups)} backups of the save"),
+            (not list(ud.rglob("savedata.dat.prestige")), f"{name}: nothing half done is left")]
+
+
+def prestige_through_check(name: str, seen: dict[str, dict], tag: str, before: int, text: str) -> list[tuple[bool, str]]:
+    want = {"seals": (before, ALL_SEALS, 0, "open"), "confirm": (before, ALL_SEALS, 0, "open"), "short": (before, ALL_SEALS, 0, "open"), "let_go": (before, ALL_SEALS, 0, "open"),
+            "hold": (before, ALL_SEALS, 0, "open"), "death1": (before + 1, 0, 2, "open playing"), "words": (before + 1, 0, 2, "open playing")}
+    out = []
+    for label, w in want.items():
+        s = seen.get(f"{tag}_{label}")
+        got = (s["level"], s["seals"], s["reset"], s["page"]) if s else None
+        out.append((got == w, f"{name}: {tag} {label}: {got}; want {w}"))
+    after = seen.get(f"{tag}_after", {})
+    out.append((after.get("level") == before + 1 and after.get("page") == "closed", f"{name}: {tag} afterwards {after}"))
+    sounds = re.findall(r"\[test\] prestige sound (\w+) -> (-?\d+)", text)
+    out.append((all(h != "-1" for _, h in sounds) and {"SE_BS_DEATH_KAMA_DERU", "SE_BS_DEATH_KAMA_SWING"} <= {n for n, _ in sounds}, f"{name}: sounds {sounds}"))
+    return out
+
+
+def prestige_check(logs: dict[str, str], args: argparse.Namespace) -> list[tuple[bool, str]]:
+    out = []
+    for name, text in logs.items():
+        seen = prestige_logs(text)
+        out.append((seen.get("missing", {}).get("page") == "open" and seen.get("missing_a", {}).get("reset") == 0 and seen["missing_a"]["level"] == 2,
+                    f"{name}: with a seal missing nothing happens: {seen.get('missing_a')}"))
+        out += prestige_through_check(name, seen, "solo", 2, text) + prestige_save_check(name, 3)
+    return out
+
+
+def prestige_seal_check(logs: dict[str, str], args: argparse.Namespace) -> list[tuple[bool, str]]:
+    out, stats = [], (28, 32, 36, 40)  # STR, INT, CON, MND of a menu's totals
+    for name, text in logs.items():
+        seen, cheats = prestige_logs(text), "god_mode = true" in (BOTS / name / "user_data" / "mod_progress.toml").read_text(encoding="utf-8")
+        got = seen.get("select_after", {}).get("seals")
+        out.append((got == (0 if cheats else 1), f"{name}: seals after the clear{' with God Mode' if cheats else ''}: {got}"))
+        stamped = seen.get("results", {}).get("page", "").endswith("stamped 1")
+        out.append((stamped != cheats, f"{name}: the results show {'a' if stamped else 'no'} seal"))
+        out.append(((re.search(r"\[prestige\] chapter 1 beaten on Legend: (.*)", text) or [""])[0] != "", f"{name}: {re.findall(r'.prestige. chapter 1 beaten.*', text)}"))
+        blocks = [{int(k): float(v) for k, v in (kv.split("=") for kv in m[4].split()) if not v.startswith("0x")} for m in GEAR_STATS.finditer(text)]
+        if len(blocks) != 2:
+            out.append((False, f"{name}: {len(blocks)} of 2 stat totals logged"))
+            continue
+        pairs = [(blocks[0].get(s), blocks[1].get(s)) for s in stats]
+        out.append((all(a and b == math.ceil(round(a * 1.2, 3)) for a, b in pairs), f"{name}: STR, INT, CON, MND at level 0 and 10: {pairs}; want +20% rounded up"))
+        luck = (blocks[0].get(44), blocks[1].get(44))
+        out.append((None not in luck and luck[1] - luck[0] == 30, f"{name}: LCK {luck}; want +30"))
+    return out
+
+
+def prestige_coop_check(logs: dict[str, str], args: argparse.Namespace) -> list[tuple[bool, str]]:
+    host, guest = list(logs)
+    seen = {name: prestige_logs(text) for name, text in logs.items()}
+    out = prestige_through_check(guest, seen[guest], "guest", 1, logs[guest]) + prestige_through_check(host, seen[host], "host", 4, logs[host])
+    out += prestige_save_check(guest, 2) + prestige_save_check(host, 5)
+    for name, who, level in ((host, guest, 2), (guest, host, 5)):
+        got = seen[name].get("message", {}).get("message")
+        out.append((got == f"{who} {level}", f"{name}: message '{got}'; want '{who} {level}'"))
+    orbs = {name: {label: sorted(int(x) for x in re.findall(r"orb \d:(\d+)", body)) for label, body in PLAYER_CARD_LOG.findall(text)} for name, text in logs.items()}
+    room = seen[host].get("after_guest", {}).get("room")
+    out.append((room == ("1", "1"), f"{host}: after the guest lost its chapters the room is on chapter and difficulty {room}"))
+    want = {"orbs": [1, 4], "cards": [1, 4], "after_guest": [2, 4], "after_host": [2, 5]}
+    for name in logs:
+        out.append((orbs[name] == want, f"{name}: orbs {orbs[name]}; want {want}"))
     return out
 
 
@@ -8926,6 +9128,22 @@ SCENARIOS = {
         "equipment menu, and start at once; both see the same",
         2, lobby_countdown_steps, lobby_countdown_check, timeout_s=900,
         mod_settings={"god_mode": True, "selected_tier": 0, "free_play_unlock_all": True}),
+    "prestige": Scenario(
+        "prestige", "Prestige: 1 bot at level 2 opens the main menu's row, is stopped by a missing seal, then prestiges; the save on the disk starts "
+        "over with every skill at level 1 and a backup beside it",
+        1, prestige_steps, prestige_check, timeout_s=400, prepare=prestige_prepare),
+    **{f"prestige_{name}": Scenario(
+        f"prestige_{name}", f"Prestige cut short by a power cut {when}",
+        1, lambda i, role, args: BOOT + [{"do": "wait", "ms": 3000}, *prestige_look("fresh")], prestige_cut_check(counts), timeout_s=300, prepare=prestige_cut_prepare(counts))
+       for name, when, counts in (("cut_early", "before the new level is written: all stays as it was", False), ("cut_late", "after it: the next start finishes it", True))},
+    "prestige_seal": Scenario(
+        "prestige_seal", "Prestige: 1 bot beats Ch1 on Legend and gets its seal on the results and on chapter select; stats at level 0 and 10",
+        1, prestige_seal_steps, prestige_seal_check, timeout_s=700, prepare=prestige_prepare,
+        mod_settings={"god_mode": False, "infinite_mana": False, "selected_tier": 0, "free_play_unlock_all": False}),
+    "prestige_coop": Scenario(
+        "prestige_coop", "Prestige in one lobby: 2 bots, first the guest, then the host; orbs on the cards, the message, and the room falls back to "
+        "what everybody has",
+        2, prestige_coop_steps, prestige_coop_check, timeout_s=700, prepare=prestige_prepare, mod_settings={"free_play_unlock_all": False}),
     "aura_unlock": Scenario(
         "aura_unlock", "Card auras without test cheats: the host's copy owns all 92 cards and wears its aura, the guest's is one "
         "short and wears none; in a test build with HRMOD_TEST_CARD_RATE=1 the guest then wins Gergoth's card and gets its aura",

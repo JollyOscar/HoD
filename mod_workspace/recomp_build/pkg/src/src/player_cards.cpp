@@ -33,6 +33,9 @@
 #include "netplay/sessions.h"
 #include "player_cards_core.h"
 #include "player_cards_view.h"
+#include "prestige.h"
+#include "prestige_page.h"
+#include "menu_pages.h"
 #include "png_core.h"
 #include "safe_file.h"
 #include "stage_flow.h"
@@ -66,6 +69,7 @@ ImTextureID IdOf(const Texture& t) { return reinterpret_cast<ImTextureID>(t.get(
 struct Mate {
   Said said;
   uint64_t session = 0;
+  uint32_t vip = 0;
   Clock::time_point at{};
 };
 
@@ -101,7 +105,7 @@ rex::ui::ImmediateDrawer* g_drawer = nullptr;
 bool Has(achievements::Id id) { return harmony::achievements::Has(id); }
 
 // Not under the mutex: asks the achievements.
-int WornNow(const Choice& c, int test) { return test >= 0 ? (Find(test) ? test : kPlain) : Worn(c, Has); }
+int WornNow(const Choice& c, int test) { return test >= 0 ? (Find(test) ? test : kPlain) : Worn(c, Has, harmony::prestige::Level()); }
 
 // ---- Looking at the game's picture -----------------------------------------------------------
 
@@ -182,8 +186,65 @@ const Art& ArtOf(const Card& card) {
   return a;
 }
 
+// A Prestige level's card: all its frames on one sheet.
+struct Moving {
+  std::shared_ptr<const prestige_page::CardSheet> sheet;
+  Texture sharp, smooth;
+};
+std::map<int, Moving> g_moving;
+
+int FrameNow(int frames) {
+  return static_cast<int>(static_cast<int64_t>(std::chrono::duration<double>(Clock::now().time_since_epoch()).count() * kFrames) % frames);
+}
+
+constexpr int kArtW = 213, kArtH = 84;
+
+// What a card shows right now. frame = -1: nothing to show (its file is missing or it is still being read).
+struct Shown {
+  int frame = -1;
+  Picture sharp, smooth;
+};
+Shown LookOf(const Card& card) {
+  if (card.level == 0) {
+    const Art& a = ArtOf(card);
+    return a.sharp && a.smooth ? Shown{0, {IdOf(a.sharp)}, {IdOf(a.smooth)}} : Shown{};
+  }
+  Moving& m = g_moving[card.id];
+  if (!m.sheet) {
+    m.sheet = prestige_page::Card(card.level);
+    if (!m.sheet || m.sheet->frames == 0 || !g_drawer) return {};
+    const game_art::Picture& p = m.sheet->picture;
+    m.sharp = g_drawer->CreateTexture(static_cast<uint32_t>(p.w), static_cast<uint32_t>(p.h), rex::ui::ImmediateTextureFilter::kNearest, false, p.rgba.data());
+    m.smooth = g_drawer->CreateTexture(static_cast<uint32_t>(p.w), static_cast<uint32_t>(p.h), rex::ui::ImmediateTextureFilter::kLinear, false, p.rgba.data());
+  }
+  if (!m.sharp || !m.smooth) return {};
+  Shown look;
+  look.frame = FrameNow(m.sheet->frames);
+  const float w = static_cast<float>(kArtW) / static_cast<float>(m.sheet->picture.w), h = static_cast<float>(kArtH) / static_cast<float>(m.sheet->picture.h);
+  const float x = static_cast<float>(look.frame % m.sheet->columns) * w, y = static_cast<float>(look.frame / m.sheet->columns) * h;
+  look.sharp = {IdOf(m.sharp), {x, y}, {x + w, y + h}};
+  look.smooth = {IdOf(m.smooth), {x, y}, {x + w, y + h}};
+  return look;
+}
+
+// Its pixels, for Paint().
+std::vector<uint8_t> PixelsOf(const Card& card, int frame) {
+  if (card.level == 0) return ArtOf(card).picture.rgba;
+  std::vector<uint8_t> out;
+  const auto& sheet = g_moving[card.id].sheet;
+  if (!sheet || frame < 0) return out;
+  const int x = frame % sheet->columns * kArtW, y = frame / sheet->columns * kArtH;
+  for (int line = 0; line < kArtH; ++line) {
+    const auto from = sheet->picture.rgba.begin() + static_cast<ptrdiff_t>(((y + line) * sheet->picture.w + x) * 4);
+    out.insert(out.end(), from, from + kArtW * 4);
+  }
+  return out;
+}
+
 struct Row {  // one place for a card on the screen
-  int card = kPlain;
+  int card = kPlain, frame = -1;
+  int orb = 0;  // the level whose orb is there
+  float orb_alpha = 0.0f;
   uint64_t key = 0;
   Texture letters;
   float light = 1.0f, alpha = 0.0f;
@@ -203,10 +264,11 @@ std::vector<Player> Players(Shared& s, bool* show_team) {
     test = s.test;
     players.push_back(me);
     for (const auto& [from, m] : s.mates) {
-      if (session != 0u && m.session == session && Since(m.at) < kForget) players.push_back({m.said.name, m.said.xuid, m.said.card});
+      if (session != 0u && m.session == session && Since(m.at) < kForget) players.push_back({m.said.name, m.said.xuid, m.said.card, harmony::prestige::LevelOf(m.vip)});
     }
   }
   players[0].card = WornNow(choice, test);
+  players[0].prestige = harmony::prestige::Level();
   *show_team = choice.show_team;
   return players;
 }
@@ -230,7 +292,7 @@ void Draw(ImGuiIO& io) {
   std::array<bool, kRows> up{};
   std::transform(seen.begin(), seen.end(), up.begin(), [](const auto& p) { return p != nullptr; });
   const bool any = std::find(up.begin(), up.end(), true) != up.end();
-  if (!any && std::all_of(g_rows.begin(), g_rows.end(), [](const Row& r) { return r.alpha <= 0.0f; })) return;
+  if (!any && std::all_of(g_rows.begin(), g_rows.end(), [](const Row& r) { return r.alpha <= 0.0f && r.orb_alpha <= 0.0f; })) return;
 
   bool show_team = true;
   const std::vector<Player> players = Players(s, &show_team);
@@ -238,21 +300,23 @@ void Draw(ImGuiIO& io) {
 
   const ImVec2 unit(frame.ui.w / 1280.0f, frame.ui.h / 720.0f);
   const float step = std::min(io.DeltaTime, 0.1f);
-  std::string drawn;
+  std::string drawn, orbs;
   for (int i = 0; i < kRows; ++i) {
     const auto k = static_cast<size_t>(i);
     Row& r = g_rows[k];
     const Seen* now = seen[k].get();
     const int who = whose[k];
     const Card* card = who == kNobody || (who != 0 && !show_team) ? nullptr : Find(players[static_cast<size_t>(who)].card);
+    const Shown look = card ? LookOf(*card) : Shown{};
     if (now && card) {
-      if (r.key != now->key || r.card != card->id) {
-        const png::Picture& art = ArtOf(*card).picture;
-        const std::vector<uint8_t> letters = Paint(*now, *card, art.rgba.data(), static_cast<int>(art.w), static_cast<int>(art.h));
+      if (r.key != now->key || r.card != card->id || r.frame != look.frame) {
+        const std::vector<uint8_t> art = PixelsOf(*card, look.frame);
+        const std::vector<uint8_t> letters = Paint(*now, *card, art.empty() ? nullptr : art.data(), kArtW, kArtH);
         r.letters = g_drawer->CreateTexture(static_cast<uint32_t>(now->w), static_cast<uint32_t>(now->h),
                                          rex::ui::ImmediateTextureFilter::kLinear, false, letters.data());
         r.key = now->key;
         r.card = card->id;
+        r.frame = look.frame;
       }
       r.light = r.alpha > 0.0f ? r.light + (now->light - r.light) * std::min(1.0f, step * 14.0f) : now->light;
       r.alpha = std::min(1.0f, r.alpha + step / 0.15f);
@@ -268,11 +332,11 @@ void Draw(ImGuiIO& io) {
     }
     const Card* style = Find(r.card);
     if (!style || !r.letters) continue;
-    const Art& art = ArtOf(*style);
-    if (!art.sharp || !art.smooth) continue;  // its file is missing: the game's own card stays
+    const Shown shown = LookOf(*style);
+    if (shown.frame < 0) continue;  // its file is missing: the game's own card stays
     const bool whole = std::abs(unit.x - std::round(unit.x)) < 0.01f && std::abs(unit.y - std::round(unit.y)) < 0.01f;
     OverGame o;
-    o.art = IdOf(whole ? art.sharp : art.smooth);
+    o.art = whole ? shown.sharp : shown.smooth;
     o.letters = IdOf(r.letters);
     o.card = style;
     o.light = r.light;
@@ -280,6 +344,18 @@ void Draw(ImGuiIO& io) {
     const ImVec2 at(frame.ui.x + kCard.x * unit.x, frame.ui.y + CardTop(i) * unit.y);
     DrawOverGame(ImGui::GetBackgroundDrawList(), at, unit, o);  // over the game, under the mod's own windows
     drawn += (drawn.empty() ? "" : "; ") + std::string("place ") + std::to_string(i + 1) + " card " + std::to_string(r.card) + (who == 0 ? " own" : "");
+  }
+  for (int i = 0; i < kRows; ++i) {  // the orbs, over the cards
+    const auto k = static_cast<size_t>(i);
+    Row& r = g_rows[k];
+    const Seen* now = seen[k].get();
+    const int level = whose[k] == kNobody ? 0 : players[static_cast<size_t>(whose[k])].prestige;
+    if (level > 0) r.orb = level;
+    r.orb_alpha = !now ? 0.0f : level > 0 ? std::min(1.0f, r.orb_alpha + step / 0.15f) : std::max(0.0f, r.orb_alpha - step / 0.15f);
+    if (r.orb_alpha <= 0.0f) continue;
+    const ImVec2 middle(frame.ui.x + (kCard.x + kOrb.x + kOrb.w * 0.5f) * unit.x, frame.ui.y + (CardTop(i) + kOrb.y + kOrb.h * 0.5f) * unit.y);
+    harmony::prestige_page::DrawOrb(ImGui::GetBackgroundDrawList(), r.orb, middle, kOrb.h * unit.y, r.orb_alpha * std::min(1.0f, now->light));
+    orbs += " orb " + std::to_string(i + 1) + ":" + std::to_string(r.orb);
   }
   // Once per change, so that a log from a real lobby shows how the cards found their players.
   std::string note = std::to_string(std::count(up.begin(), up.end(), true)) + " cards, " + std::to_string(players.size()) + " players known, " +
@@ -294,7 +370,7 @@ void Draw(ImGuiIO& io) {
   }
   if (harmony::testbot::Active()) {
     std::lock_guard lock(s.mutex);
-    s.drawn = std::move(drawn);
+    s.drawn = drawn + orbs;
   }
 }
 
@@ -313,7 +389,10 @@ void DrawPanel() {
     const achievements::Row row = achievements::RowOf(id);
     return Tab::Goal{row.name, row.goal, row.progress, row.part};
   };
-  tab.art = [](const Card& c) { return IdOf(ArtOf(c).smooth); };
+  tab.art = [](const Card& c) { return LookOf(c).smooth; };
+  tab.prestige = harmony::prestige::Level();
+  tab.orb = [](ImDrawList* draw, int level, ImVec2 middle, float high) { harmony::prestige_page::DrawOrb(draw, level, middle, high, 1.0f); };
+  if (!harmony::menu_pages::IsOpen()) tab.seals = harmony::prestige_page::OpenToLook;
   tab.game = harmony::database::GameArt();
   // The character as they stand, in the colours they wear
   static harmony::extras::StandingPicture shown;
@@ -367,7 +446,7 @@ void OnNetPacket(uint32_t from_vip, const uint8_t* data, size_t len) {
   Shared& s = S();
   std::lock_guard lock(s.mutex);
   std::erase_if(s.mates, [&](const auto& m) { return m.second.session != session || Since(m.second.at) > kForget; });
-  if (s.mates.size() < kMostMates || s.mates.count(from_vip)) s.mates[from_vip] = {std::move(said), session, Clock::now()};
+  if (s.mates.size() < kMostMates || s.mates.count(from_vip)) s.mates[from_vip] = {std::move(said), session, from_vip, Clock::now()};
 }
 
 void OnMainLoopTick() {
@@ -437,6 +516,7 @@ void Shutdown() {
   if (g_worker.joinable()) g_worker.join();
   g_rows = {};
   g_art.clear();
+  g_moving.clear();
   g_figure.reset();
   g_drawer = nullptr;
 }

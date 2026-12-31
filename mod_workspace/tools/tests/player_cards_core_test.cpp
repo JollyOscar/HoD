@@ -40,7 +40,14 @@ static void List() {
   CHECK(ids.size() == 30 && *ids.begin() == 1 && *ids.rbegin() == 30);
   CHECK(names.size() == 30 && files.size() == 30);
   CHECK(from.size() == 30);  // each its own achievement
-  CHECK(!Find(0) && !Find(31) && !Find(101) && !Find(-1));
+  CHECK(!Find(0) && !Find(31) && !Find(100) && !Find(111) && !Find(-1));
+
+  CHECK(kPrestigeCount == 10);
+  for (int i = 0; i < kPrestigeCount; ++i) {
+    const Card& c = kPrestigeCards[i];
+    CHECK_FOR(c.id == 101 + i && c.level == 1 + i && Find(c.id) == &c && names.insert(c.name).second, c.name);
+    CHECK_FOR(c.text.r + c.text.g + c.text.b > c.edge.r + c.edge.g + c.edge.b + 300, c.name);
+  }
 
   const auto dir = std::filesystem::path(__FILE__).parent_path() / ".." / ".." / "mod_assets" / "player_cards";
   size_t there = 0;
@@ -58,18 +65,21 @@ static void Unlocking() {
   const auto none = [](Ach) { return false; };
   const auto all = [](Ach) { return true; };
   const auto one = [](Ach a) { return a == Ach::kColdSnap; };
-  CHECK(Unlocked(kPlain, none) && !Unlocked(4, none) && Unlocked(4, one) && !Unlocked(5, one) && Unlocked(30, all));
-  CHECK(!Unlocked(31, all) && !Unlocked(101, all) && !Unlocked(-1, all));
-  CHECK(UnlockedCount(none) == 0 && UnlockedCount(one) == 1 && UnlockedCount(all) == 30);
-  CHECK(Worn({true, true, 4}, one) == 4);
-  CHECK(Worn({true, false, 4}, one) == 4);   // hiding the others' doesn't hide one's own
-  CHECK(Worn({false, true, 4}, one) == kPlain);
-  CHECK(Worn({true, true, 5}, one) == kPlain);  // chosen in a copied file, but not earned
-  CHECK(Worn({true, true, 99}, all) == kPlain);
+  CHECK(Unlocked(kPlain, none, 0) && !Unlocked(4, none, 0) && Unlocked(4, one, 0) && !Unlocked(5, one, 0) && Unlocked(30, all, 0));
+  CHECK(!Unlocked(31, all, 0) && !Unlocked(101, all, 0) && !Unlocked(-1, all, 0));
+  CHECK(UnlockedCount(none, 0) == 0 && UnlockedCount(one, 0) == 1 && UnlockedCount(all, 0) == 30);
+  CHECK(Unlocked(101, none, 1) && !Unlocked(102, all, 1) && Unlocked(110, none, 10) && !Unlocked(110, all, 9) && !Unlocked(111, all, 10));
+  CHECK(UnlockedCount(all, 4) == 34 && UnlockedCount(none, 99) == 10);
+  CHECK(Worn({true, true, 104}, none, 4) == 104 && Worn({true, true, 104}, all, 3) == kPlain);
+  CHECK(Worn({true, true, 4}, one, 0) == 4);
+  CHECK(Worn({true, false, 4}, one, 0) == 4);   // hiding the others' doesn't hide one's own
+  CHECK(Worn({false, true, 4}, one, 0) == kPlain);
+  CHECK(Worn({true, true, 5}, one, 0) == kPlain);  // chosen in a copied file, but not earned
+  CHECK(Worn({true, true, 99}, all, 0) == kPlain);
 }
 
 static void Saving() {
-  for (const Choice& c : {Choice{}, Choice{false, true, 7}, Choice{true, false, 30}, Choice{false, false, 0}}) CHECK(FromText(ToText(c)) == c);
+  for (const Choice& c : {Choice{}, Choice{false, true, 7}, Choice{true, false, 30}, Choice{false, false, 0}, Choice{true, true, 110}}) CHECK(FromText(ToText(c)) == c);
   const Choice fresh;
   CHECK(fresh.on && fresh.show_team && fresh.card == kPlain);
   CHECK(FromText("") == fresh);
@@ -97,7 +107,7 @@ static void Packets() {
   std::vector<uint8_t> longer(data, data + sizeof(pkt));
   longer.resize(200, 0xEE);
   CHECK(ReadPacket(longer.data(), longer.size(), 77, &said) && said.card == 9);
-  for (const int id : {0, 31, 101, 255}) {  // a card of a newer version
+  for (const int id : {0, 31, 111, 255}) {  // a card of a newer version
     pkt.card = static_cast<uint8_t>(id);
     CHECK(ReadPacket(data, sizeof(pkt), 77, &said) && said.card == kPlain);
   }

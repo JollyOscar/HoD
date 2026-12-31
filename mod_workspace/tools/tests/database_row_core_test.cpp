@@ -134,7 +134,30 @@ void TestLeftBehind() {
   Check(!rows.HandOnRow(), "not on a page that is gone");
 }
 
+// The Prestige row: between the last two rows of nine, or after the last of four, where the hand goes round the end.
+void OtherMenus() {
+  struct { int rows, above, below; } menus[] = {{9, 7, 8}, {4, 3, 0}};
+  for (const auto& m : menus) {
+    const auto walk = [&](int way) {
+      bool ours = false;
+      int row = 0, seen_ours = 0;
+      std::set<int> seen{0};
+      for (int i = 0; i < m.rows + 1; ++i) {
+        const Hand hand = Step(ours, row, (row + way + m.rows) % m.rows, m.above, m.below);
+        ours = hand.ours, row = hand.row;
+        if (ours) ++seen_ours, Check(row == m.above && hand.moved, "on ours the game believes the row above");
+        else seen.insert(row);
+      }
+      Check(seen_ours == 1 && static_cast<int>(seen.size()) == m.rows && row == 0 && !ours, "once round is every row and ours once");
+    };
+    walk(1);
+    walk(-1);
+    Check(Step(true, m.above, m.above, m.above, m.below).ours, "stays without a step");
+  }
+}
+
 int main() {
+  OtherMenus();
   TestLeftBehind();
   for (const bool martial_arts : {true, false}) {
     for (const int way : {1, -1}) {

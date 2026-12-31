@@ -24,14 +24,15 @@ struct Hand {
 };
 
 // The game took a step and moved the hand from `before` to `after` (one row, or round the ends).
-constexpr Hand Step(bool ours, int before, int after) {
+// Ours is between `above` and `below`, which is the first row when the hand goes round the end there.
+constexpr Hand Step(bool ours, int before, int after, int above = kRowAbove, int below = kRowAbove + 1) {
   if (before == after) return {ours, after, false};
   if (ours) {
-    if (after == kRowAbove - 1) return {false, kRowAbove, true};  // up: to the Item Compendium, not past it
+    if (after == above - 1) return {false, above, true};  // up: to the row above, not past it
     return {false, after, false};                                 // down: where the game went is right
   }
-  const bool past = (before == kRowAbove && after == kRowAbove + 1) || (before == kRowAbove + 1 && after == kRowAbove);
-  if (past) return {true, kRowAbove, true};
+  const bool past = (before == above && after == below) || (before == below && after == above);
+  if (past) return {true, above, true};
   return {false, after, false};
 }
 
@@ -44,6 +45,7 @@ struct Text {
 // Our row on one page
 struct Row {
   uint32_t screen = 0;
+  int menu = 0;         // which of the menus (prestige_rows.cpp)
   Text black, red;
   bool on = false;      // the hand is on it
   bool opened = false;  // the database was opened from here

@@ -1,6 +1,8 @@
 // harmonyrecomp - Stage Flow Control (Mid-Stage Restart, Return to Lobby, Post-Boss Quick Farm)
 
 #include "stage_flow.h"
+#include "prestige.h"
+#include "prestige_rows.h"
 #include "sorin_moves.h"
 #include "sorin_skills.h"
 #include "ui_layout.h"
@@ -1540,6 +1542,10 @@ REX_HOOK_RAW(sub_82445228) {
     ctx.r3.u64 = 1u;
     return;
   }
+  if (harmony::prestige_rows::HidesButtons()) {  // the Prestige page is open over the lobby
+    ctx.r3.u64 = 0u;
+    return;
+  }
   if (harmony::lobby_countdown::OnButton(ctx)) return;  // the lobby countdown brings the player back
   if (harmony::sorin_moves::OnButtonPressed(ctx, base)) return;  // Sorin's skill buttons
   if (harmony::menu_modes::HidesPress(ctx.r3.u32)) {  // A on a daily challenge that can't be played here
@@ -2148,8 +2154,10 @@ REX_HOOK_RAW(sub_824077B8) {
   {
     const harmony::lobby_countdown::LobbyStep countdown(ctx, base, lobby, 12);
     ScopedFakePressA fake_a(synth_ready_a || synth_launch_a);
-    __imp__sub_824077B8(ctx, base);
+    const harmony::prestige_rows::Step prestige(ctx, base, lobby, harmony::prestige_rows::kHostLobby);
+    if (!prestige.skip) __imp__sub_824077B8(ctx, base);
   }
+  harmony::prestige::OnHostLobby(ctx, base, lobby);
   if (exiting == 0u && LeavesForStage(base, lobby + 110u, lobby + 132u)) {
     harmony::menu_modes::OnStart(ctx, base, 12, !synth_launch_a);
   }
@@ -2295,7 +2303,8 @@ REX_HOOK_RAW(sub_82405AD0) {
   {
     const harmony::lobby_countdown::LobbyStep countdown(ctx, base, lobby, 13);
     ScopedFakePressA fake_a(synth_ready_a);
-    __imp__sub_82405AD0(ctx, base);
+    const harmony::prestige_rows::Step prestige(ctx, base, lobby, harmony::prestige_rows::kGuestLobby);
+    if (!prestige.skip) __imp__sub_82405AD0(ctx, base);
   }
 
   // Only mark Guest Ready consumed once Page 13 actually flipped lobby+109 to 1.
@@ -2415,6 +2424,7 @@ REX_HOOK_RAW(sub_8243DEE8) {
   }
   harmony::practice::OnMenus(base);
   harmony::menu_modes::OnMainMenu();
-  if (harmony::menu_pages::OnMainMenu(ctx, base)) return;
+  const harmony::prestige_rows::Step prestige(ctx, base, ctx.r3.u32, harmony::prestige_rows::kMainMenu);
+  if (prestige.skip || harmony::menu_pages::OnMainMenu(ctx, base)) return;
   __imp__sub_8243DEE8(ctx, base);
 }
