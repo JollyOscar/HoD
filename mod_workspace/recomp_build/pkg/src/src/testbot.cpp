@@ -41,6 +41,7 @@
 #include "card_rewards.h"
 #include "curses.h"
 #include "party_scale.h"
+#include "player_cards.h"
 #include "practice.h"
 #include "daily.h"
 #include "damage_meter.h"
@@ -753,6 +754,15 @@ bool RunStep(size_t index, const Step& step) {
     TEST_LOG("aura {}: {}", Arg<std::string>(a, "label", ""), harmony::card_aura::DescribeForTest());
     return true;
   }
+  if (act == "player_card") {
+    // The player card as if it were unlocked: id = 1..30 puts it on (0 = the plain one, -1 = the saved choice). Then logs what lies over the lobby.
+    if (a.contains("id")) {
+      harmony::player_cards::TestSet(static_cast<int>(ArgNum(a, "id", 0)));
+      if (!SleepMs(1000)) return false;
+    }
+    TEST_LOG("player_card {}: {}", Arg<std::string>(a, "label", ""), harmony::player_cards::DescribeForTest());
+    return true;
+  }
   if (act == "voice") {
     // choice = -1 the game's language, 0 English, 1 Japanese: as F6 > HUD does it.
     harmony::voice_language::SetChoice(static_cast<harmony::voice_language::Voice>(ArgNum(a, "choice", -1)));
@@ -775,7 +785,7 @@ bool RunStep(size_t index, const Step& step) {
     return SleepMs(300);
   }
   if (act == "menu_page") {
-    // The mod's pages over the main menu: tab = 0 Auras, 1 Color Palettes; close = true; database = the page of the book to open. The bot's pad doesn't reach them.
+    // The mod's pages over the main menu: tab = 0 Auras, 1 Color Palettes, 2 Player Cards; close = true; database = the page of the book to open. The bot's pad doesn't reach them.
     if (a.contains("tab")) harmony::menu_pages::TestTab(static_cast<int>(ArgNum(a, "tab", 0)));
     if (Arg<bool>(a, "close", false)) harmony::menu_pages::Close();
     if (a.contains("database")) harmony::database::TestOpen(Arg<std::string>(a, "database", ""));

@@ -4131,6 +4131,44 @@ def aura_steps(i: int, role: str, args: argparse.Namespace) -> list[dict]:
     return steps
 
 
+def player_cards_steps(i: int, role: str, args: argparse.Namespace) -> list[dict]:
+    """While the team is put together and again in the lobby: both put a card on and look, then the guest takes the plain one again."""
+    mine = 4 if role == "host" else 30
+    room = into_room(role, args.bots)
+    joined = next(k for k, step in enumerate(room) if step.get("name") == "all_joined") + 1
+    room[joined:joined] = [{"do": "player_card", "id": mine}, {"do": "wait", "ms": 5000}, {"do": "player_card", "label": "team"},
+                           {"do": "sync", "name": "team_seen", "timeout_ms": 60000}]
+    return room + [
+        {"do": "sync", "name": "room", "timeout_ms": 120000},
+        {"do": "player_card", "id": mine}, {"do": "wait", "ms": 5000},
+        {"do": "player_card", "label": "both"}, {"do": "wait", "ms": 3000},  # for a screenshot
+        {"do": "sync", "name": "seen", "timeout_ms": 60000},
+        *([{"do": "player_card", "id": 0}] if role != "host" else []), {"do": "wait", "ms": 4000},
+        {"do": "player_card", "label": "one"},
+        {"do": "sync", "name": "end", "timeout_ms": 60000}]
+
+
+PLAYER_CARD_LOG = re.compile(r"\[test\] player_card (\w+): (.*)")
+PLAYER_CARD_RX = re.compile(r"place (\d) card (\d+)( own)?")
+
+
+def player_cards_check(logs: dict[str, str], args: argparse.Namespace) -> list[tuple[bool, str]]:
+    out, places = [], []
+    for k, (name, text) in enumerate(logs.items()):
+        seen = {label: {("own" if own else "mate"): (int(card), int(place)) for place, card, own in PLAYER_CARD_RX.findall(body)}
+                for label, body in PLAYER_CARD_LOG.findall(text)}
+        team, both, one = seen.get("team", {}), seen.get("both", {}), seen.get("one", {})
+        want = {"own": 4, "mate": 30} if k == 0 else {"own": 30, "mate": 4}
+        out.append(({w: c for w, (c, _) in team.items()} == want, f"{name}: before Finalize Team {team}; want {want}"))
+        out.append(({w: c for w, (c, _) in both.items()} == want, f"{name}: cards in the lobby {both}; want {want}"))
+        left = {"own": 4} if k == 0 else {"mate": 4}
+        out.append(({w: c for w, (c, _) in one.items()} == left, f"{name}: after the guest took the plain card {one}; want {left}"))
+        places.append((both.get("own", (0, 0))[1], both.get("mate", (0, 0))[1]))
+        out += [(True, f"{name}: {line}") for line in re.findall(r"\[cards\] player cards: (.*matched.*)", text)[-1:]]
+    out.append((len(places) == 2 and 0 not in places[0] and places[0] == places[1][::-1], f"the same places on both screens: {places} (own, mate)"))
+    return out
+
+
 # Ch1 Normal: a ledge in the middle, where the camera is far enough in that a wrongly placed aura would be in the picture,
 # and the far right end of the stage.
 AURA_LEDGE, AURA_AWAY = (1600, 968), (3950, 2120)
@@ -8815,6 +8853,10 @@ SCENARIOS = {
         "each draws, nothing in the lobby, the teammates switch, taking it off and dying in one",
         2, aura_steps, aura_check, timeout_s=600,
         mod_settings={"god_mode": False, "selected_tier": 0, "free_play_unlock_all": True}),
+    "player_cards": Scenario(
+        "player_cards", "Player cards: 2 bots in the lobby, the host wears Frost, the guest the 8-bit castle, then the plain card; checks "
+        "that both see both, each on its own place (stops for a screenshot)",
+        2, player_cards_steps, player_cards_check, timeout_s=300),
     "aura_unlock": Scenario(
         "aura_unlock", "Card auras without test cheats: the host's copy owns all 92 cards and wears its aura, the guest's is one "
         "short and wears none; in a test build with HRMOD_TEST_CARD_RATE=1 the guest then wins Gergoth's card and gets its aura",
