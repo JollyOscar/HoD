@@ -214,6 +214,12 @@ constexpr float kInkBottom = 53.0f;  // no letters below
 constexpr Box kOrb{177.5f, 0.0f, 32.0f, 32.0f};         // a Prestige level's, right of the character's name
 constexpr float kLayerHigh = 82.5f;  // of what Paint() makes: the letters, and down to the end of kThings
 
+// A card slides in from the left and out again: how far it is from its place.
+enum class Slide { kRest, kMoving, kAway };
+constexpr Slide SlideOf(float x) {
+  return x > -1.0f && x < 1.0f ? Slide::kRest : x > -(kCard.x + kCard.w) && x < 1.0f ? Slide::kMoving : Slide::kAway;
+}
+
 constexpr float CardTop(int row) { return kCard.y + kPitch * static_cast<float>(row); }
 
 // The left side of the art is a little darker, so that the names stand out.

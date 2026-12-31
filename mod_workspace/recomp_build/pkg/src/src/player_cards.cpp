@@ -57,9 +57,12 @@ double Since(Clock::time_point t) { return std::chrono::duration<double>(Clock::
 
 // The team panel at the left of every lobby page (sub_82400140 fills it, every frame): six cards from +4, a pointer to a pointer each. In a card
 // the name on it is a string: letters or a pointer to them at +4, their number at +20, the room for them at +24 (less than 16 = in the string).
-constexpr uint32_t kPanelCards = 4u, kCardName = 120u, kNameText = 4u, kNameSize = 20u, kNameRoom = 24u;
+// At +76 is how far the card has slid (SlideOf), in units of a picture 1920 wide: -512 = away. The panel lives on in a stage, with every card away.
+constexpr uint32_t kPanelCards = 4u, kCardSlide = 76u, kCardName = 120u, kNameText = 4u, kNameSize = 20u, kNameRoom = 24u;
 constexpr uint32_t kLongestName = 15;
+constexpr float kAwayAt = 512.0f / 1.5f;
 constexpr size_t kMostMates = 8;
+constexpr size_t kPictureLate = 3;  // a frame of the game is on the screen this many frames after its panel was filled
 constexpr double kResend = 2.0, kForget = 10.0, kPanelGone = 0.5;  // seconds
 
 ImTextureID IdOf(const Texture& t) { return reinterpret_cast<ImTextureID>(t.get()); }
@@ -84,9 +87,10 @@ struct Shared {
 
   std::map<uint32_t, Mate> mates;           // by their address
   std::array<std::string, kRows> on_cards;  // the names the game wrote on them
+  std::array<float, kRows> slide{};         // where they are, see SlideOf
   Clock::time_point panel_at{};             // when the game last filled its team panel
 
-  bool look = false;  // the team panel is up
+  bool look = false;  // there are cards on the screen
   Box game{0.0f, 0.0f, 1.0f, 1.0f};  // where the game's menus lie in its picture, as parts of it
   Clock::time_point hurry{};         // look often until then
   std::array<std::shared_ptr<const Seen>, kRows> seen{};
@@ -139,6 +143,10 @@ void Worker() {
     }
     lock.lock();
     if (!s.look) continue;
+    for (size_t i = 0; i < seen.size(); ++i) {  // one that slides can't be read: it keeps what was read when it lay still
+      const Slide slide = SlideOf(s.slide[i]);
+      if (slide != Slide::kRest) seen[i] = slide == Slide::kMoving ? s.seen[i] : nullptr;
+    }
     bool changed = false;
     for (size_t i = 0; i < seen.size(); ++i) {
       const Seen *a = s.seen[i].get(), *b = seen[i].get();
@@ -282,12 +290,17 @@ void Draw(ImGuiIO& io) {
   if (!frame.picture.Valid() || !frame.ui.Valid()) return;
   std::array<std::shared_ptr<const Seen>, kRows> seen{};
   std::array<std::string, kRows> texts;
+  std::array<float, kRows> slide{};
   {
     std::lock_guard lock(s.mutex);
     s.game = {(frame.ui.x - frame.picture.x) / frame.picture.w, (frame.ui.y - frame.picture.y) / frame.picture.h,
               frame.ui.w / frame.picture.w, frame.ui.h / frame.picture.h};
     if (s.look && Since(s.seen_at) < 1.5) seen = s.seen;
     texts = s.on_cards;
+    slide = s.slide;
+  }
+  for (size_t i = 0; i < seen.size(); ++i) {
+    if (SlideOf(slide[i]) == Slide::kAway) seen[i] = nullptr;
   }
   std::array<bool, kRows> up{};
   std::transform(seen.begin(), seen.end(), up.begin(), [](const auto& p) { return p != nullptr; });
@@ -341,7 +354,7 @@ void Draw(ImGuiIO& io) {
     o.card = style;
     o.light = r.light;
     o.alpha = r.alpha;
-    const ImVec2 at(frame.ui.x + kCard.x * unit.x, frame.ui.y + CardTop(i) * unit.y);
+    const ImVec2 at(frame.ui.x + (kCard.x + slide[k]) * unit.x, frame.ui.y + CardTop(i) * unit.y);
     DrawOverGame(ImGui::GetBackgroundDrawList(), at, unit, o);  // over the game, under the mod's own windows
     drawn += (drawn.empty() ? "" : "; ") + std::string("place ") + std::to_string(i + 1) + " card " + std::to_string(r.card) + (who == 0 ? " own" : "");
   }
@@ -353,7 +366,7 @@ void Draw(ImGuiIO& io) {
     if (level > 0) r.orb = level;
     r.orb_alpha = !now ? 0.0f : level > 0 ? std::min(1.0f, r.orb_alpha + step / 0.15f) : std::max(0.0f, r.orb_alpha - step / 0.15f);
     if (r.orb_alpha <= 0.0f) continue;
-    const ImVec2 middle(frame.ui.x + (kCard.x + kOrb.x + kOrb.w * 0.5f) * unit.x, frame.ui.y + (CardTop(i) + kOrb.y + kOrb.h * 0.5f) * unit.y);
+    const ImVec2 middle(frame.ui.x + (kCard.x + slide[k] + kOrb.x + kOrb.w * 0.5f) * unit.x, frame.ui.y + (CardTop(i) + kOrb.y + kOrb.h * 0.5f) * unit.y);
     harmony::prestige_page::DrawOrb(ImGui::GetBackgroundDrawList(), r.orb, middle, kOrb.h * unit.y, r.orb_alpha * std::min(1.0f, now->light));
     orbs += " orb " + std::to_string(i + 1) + ":" + std::to_string(r.orb);
   }
@@ -426,16 +439,23 @@ void DrawPanel() {
 void OnPanel(uint32_t panel) {
   using namespace harmony::guest;
   std::array<std::string, kRows> names;
+  std::array<float, kRows> slide;
+  slide.fill(-kAwayAt);
   for (uint32_t i = 0; i < static_cast<uint32_t>(kRows); ++i) {
     const uint32_t holder = U32(panel + kPanelCards + 4u * i), card = IsGuestPtr(holder) ? U32(holder) : 0u;
     if (!IsGuestPtr(card)) continue;
+    slide[i] = F32(card + kCardSlide) / 1.5f;
     const uint32_t name = card + kCardName, size = U32(name + kNameSize);
     const uint32_t text = U32(name + kNameRoom) < 16u ? name + kNameText : U32(name + kNameText);
     if (size <= kLongestName && IsGuestPtr(text)) names[i].assign(reinterpret_cast<const char*>(At(text)), size);
   }
+  static std::array<std::array<float, kRows>, kPictureLate> later{};
+  static size_t turn = 0;
+  std::swap(slide, later[turn++ % kPictureLate]);
   Shared& s = S();
   std::lock_guard lock(s.mutex);
   s.on_cards = std::move(names);
+  s.slide = slide;
   s.panel_at = Clock::now();
 }
 
@@ -458,12 +478,14 @@ void OnMainLoopTick() {
   const std::string mine = harmony::netplay::Gamertag();
   Choice choice;
   int test;
+  bool look;
   {
     std::lock_guard lock(s.mutex);
     choice = s.choice;
     test = s.test;
-    // Every page with the cards has the panel, also those where the team is still being put together.
-    const bool look = g_presenter != nullptr && menus && Since(s.panel_at) < kPanelGone;
+    // Every page with the cards, also those where the team is still being put together and those shown while a stage loads.
+    look = g_presenter != nullptr && Since(s.panel_at) < kPanelGone &&
+           std::any_of(s.slide.begin(), s.slide.end(), [](float x) { return SlideOf(x) != Slide::kAway; });
     if (look != s.look) {
       s.look = look;
       s.hurry = Clock::now() + std::chrono::seconds(1);
@@ -472,7 +494,7 @@ void OnMainLoopTick() {
   }
 
   // The others in the lobby are told every 2 s, so one who joins late learns it too.
-  if (session == 0u || !menus || !harmony::netplay::online::Connected()) return;
+  if (session == 0u || !(menus || look) || !harmony::netplay::online::Connected()) return;
   const int worn = WornNow(choice, test);
   if (Since(sent_at) < (worn == sent ? kResend : 0.2)) return;
   sent = worn;
