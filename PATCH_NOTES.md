@@ -1,11 +1,17 @@
 # Patch Notes: Castlevania HoD Expansion Mod
 
-Latest: **v3.3.9**. Newest release first. Every note is the text published with that release on GitHub.
+Latest: **v3.3.10**. Newest release first. Every note is the text published with that release on GitHub.
 
 **Updating:** open `launch_modded.bat` as usual; it updates before the game starts. Everyone in a co-op room needs
 the same version: different versions can't join each other.
 
 New install: download [HoD_ModPack.zip](https://github.com/JollyOscar/HoD/releases/latest/download/HoD_ModPack.zip), extract it and run `install_mod.bat`.
+
+## v3.3.10 (2027-01-01)
+
+- **Change:** On Legend, the two Final Guards on the outer sides of the pyramid in Chapter 7 are gone. The Skeletons of the original game stand there again. The two Final Guards inside the pyramid stay.
+
+Sync hash `98DD9493C896` · [Release page](https://github.com/JollyOscar/HoD/releases/tag/v3.3.10)
 
 ## v3.3.9 (2026-12-31)
 
