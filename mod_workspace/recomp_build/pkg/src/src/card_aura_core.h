@@ -59,6 +59,9 @@ const T* AtSwap(const std::array<T, kHistory>& all, uint32_t shown) {
 constexpr uint32_t kMissedPictures = 3;
 constexpr bool StillThere(uint32_t drawn, uint32_t shown) { return shown - drawn <= kMissedPictures; }
 
+// Characters who trail an afterimage of their own: Soma, Alucard and Sorin. The Afterimage aura gives it to all others.
+constexpr bool OwnAfterimage(uint32_t character) { return character == 1u || character == 2u || character == 12u; }
+
 // How solid the game draws a body: the last byte of the colour it draws it in. It fades out on death.
 constexpr float Solidity(uint32_t colour) { return static_cast<float>(colour & 0xFFu) / 255.0f; }
 
@@ -86,6 +89,14 @@ constexpr Ramp kPink{{{150, 54, 100}, {228, 104, 154}, {255, 168, 200}, {255, 22
 constexpr Ramp kVolt{{{30, 70, 190}, {70, 150, 255}, {150, 215, 255}, {196, 230, 255}}};  // last = core of an arc
 constexpr Ramp kWaxRamp{{{110, 84, 50}, {170, 150, 130}, {232, 222, 200}, {250, 244, 226}}};
 constexpr Ramp kCloudRamp{{{34, 36, 54}, {58, 62, 88}, {92, 98, 130}, {92, 98, 130}}};
+constexpr Ramp kFireRamp{{{176, 30, 12}, {240, 92, 20}, {255, 176, 48}, {255, 244, 190}}};
+constexpr Ramp kHoly{{{60, 90, 190}, {112, 164, 250}, {196, 222, 255}, {255, 255, 255}}};
+constexpr Ramp kTeal{{{12, 84, 104}, {30, 168, 180}, {120, 232, 226}, {226, 255, 250}}};
+constexpr Ramp kPaper{{{104, 80, 50}, {176, 146, 100}, {226, 206, 164}, {255, 248, 226}}};
+constexpr Ramp kHeartRed{{{40, 6, 16}, {216, 40, 48}, {255, 116, 104}, {255, 244, 236}}};
+constexpr Ramp kSteel{{{34, 74, 120}, {84, 150, 210}, {160, 212, 246}, {240, 252, 255}}};
+constexpr Ramp kRedEye{{{120, 0, 12}, {236, 16, 28}, {255, 72, 60}, {255, 214, 200}}};
+constexpr Ramp kAbyss{{{44, 14, 84}, {112, 34, 182}, {190, 92, 246}, {252, 220, 255}}};
 constexpr Ramp Flat(double r, double g, double b) { return {{{r, g, b}, {r, g, b}, {r, g, b}, {r, g, b}}}; }
 constexpr Rgb kDark{12, 10, 20};
 
@@ -94,6 +105,8 @@ enum class Id : uint8_t {
   kCards = 1, kSun = 2, kWisps = 4, kBats = 5, kMoon = 9, kCandles = 14, kRavens = 15, kChains = 16, kFrost = 17,
   kRunes = 18, kSkulls = 19, kRoses = 20, kRibbon = 21, kGlass = 22, kEyes = 24, kStorm = 25, kClock = 26,
   kMusic = 27, kStars = 28, kHands = 29, kSakura = 30, kSparks = 31, kOutline = 32, kEnergy = 33,
+  kAfterimage = 34, kAblaze = 35, kCross = 36, kButterflies = 37, kPages = 38, kHearts = 39, kSwords = 40, kRift = 41,
+  kDrums = 42, kGlyph = 43, kShade = 44, kEcho = 45,
 };
 
 struct Look {
@@ -129,6 +142,18 @@ constexpr Look kLooks[] = {
     {Id::kSparks, "Electric sparks", 1, {{{"Sparks", kVolt}}}},
     {Id::kOutline, "Glowing outline", 1, {{{"Glow", kBlue}}}},
     {Id::kEnergy, "Pink energy", 1, {{{"Energy", Flat(255, 34, 112), Shades::kFlat}}}},
+    {Id::kAfterimage, "Split soul", 2, {{{"Left", kBlue}, {"Right", kCrimson}}}},
+    {Id::kAblaze, "Ablaze", 1, {{{"Fire", kFireRamp}}}},
+    {Id::kCross, "Grand cross", 1, {{{"Light", kHoly}}}},
+    {Id::kButterflies, "Butterflies", 2, {{{"Butterfly 1", kViolet}, {"Butterfly 2", kTeal}}}},
+    {Id::kPages, "Spell pages", 2, {{{"Paper", kPaper}, {"Magic", kViolet}}}},
+    {Id::kHearts, "8-bit hearts", 1, {{{"Hearts", kHeartRed}}}},
+    {Id::kSwords, "Phantom swords", 1, {{{"Swords", kSteel}}}},
+    {Id::kRift, "Chaos rift", 1, {{{"Rift", kAbyss}}}},
+    {Id::kDrums, "Thunder drums", 2, {{{"Drums", kGold}, {"Lightning", kVolt}}}},
+    {Id::kGlyph, "Great glyph", 2, {{{"Glyph", kTeal}, {"Signs", kGold}}}},
+    {Id::kShade, "Crimson gaze", 2, {{{"Glow", kCrimson}, {"Eye", kRedEye}}}},
+    {Id::kEcho, "Afterimage", 0, {}},  // the game draws it itself: see card_aura.cpp
 };
 constexpr int kLookCount = static_cast<int>(std::size(kLooks));
 
@@ -195,6 +220,12 @@ struct Shape {
   std::array<uint8_t, kW * kH> body{};  // 1 = a pixel of the character
   std::array<uint8_t, kW * kH> hide{};  // the same and what they hold: nothing "behind" is drawn there
   double height = 44.0;                 // from the origin up to the top of the head
+  static constexpr int kTrail = 24;     // pictures, at 60 a second
+  struct Eye {
+    bool ok = false, left = false;  // known; the character looks to the left
+    double x = 0.0, y = 0.0;        // from the origin, y down
+    std::array<std::pair<double, double>, kTrail> trail{};  // where it was in the stage, from where it is now, newest first
+  } eye;
   uint64_t key = 0;                     // changes with the picture; 0 = don't keep anything worked out from it
 
   void Clear() {
@@ -1168,6 +1199,268 @@ inline void Sparks(Canvas& c, double t, double sh, const Ramp& R) {
   }
 }
 
+// ---- The second set: each belongs to a character's own achievement -------------------
+
+// A great cross of light standing behind the back.
+inline void HolyCross(Canvas& c, double t, double sh, const Ramp& R) {
+  const double w = kTau * t / kLoop, pul = 0.86 + 0.14 * sin(w * 2), my = kFeet - sh * 0.80;
+  const int top = Int(my - 32), bottom = kFeet + 1, side = 27;
+  for (int y = top - 8; y <= bottom + 4; ++y) {
+    for (int x = -side - 8; x <= side + 8; ++x) {
+      // distance to either bar; both get wider towards their ends
+      const double down = y - my, v_end = down < 0 ? -down / (my - top) : down / (bottom - my), h_end = std::abs(x) / static_cast<double>(side);
+      const double vw = 3.2 + 2.6 * std::pow(min(1.0, v_end), 5), hw = 3.2 + 2.6 * std::pow(min(1.0, h_end), 5);
+      const double dv = std::hypot(max(0.0, std::abs(x) - vw), max({0.0, static_cast<double>(top - y), static_cast<double>(y - bottom)}));
+      const double dh = std::hypot(max(0.0, std::fabs(down) - hw), max(0, std::abs(x) - side));
+      const double d = min(dv, dh);
+      if (d <= 0) {
+        const double in = max(vw - std::abs(x) - (v_end > 1 ? 9 : 0), hw - std::fabs(down) - (h_end > 1 ? 9 : 0));
+        const bool gleam = std::fabs(Frac((x + y - top) / 90.0 - t / kLoop * 2) - 0.5) < 0.045;
+        c.Put(kCX + x, y, R[in < 1.0 ? 1 : in < 2.3 && !gleam ? 2 : 3], kBehind * (0.94 * pul));
+      } else if (d < 8) {
+        c.Put(kCX + x, y, R[1], kBehind * (0.42 * pul * std::pow(1 - d / 8, 1.6)));
+      }
+    }
+  }
+  for (int i = 0; i < 12; ++i) {  // rays from where the bars meet
+    const double a = kTau * (i / 12.0 + 1 / 24.0) + 0.05 * sin(w + i), len = (i % 3 == 1 ? 33 : 25) + 4 * sin(w * 3 + i * 2);
+    for (int q = 9; q < Int(len); ++q) c.Put(kCX + q * cos(a), my + q * sin(a), R[q < 17 ? 3 : 2], kBehind * (0.75 * (1 - q / len) * pul + 0.1));
+  }
+  for (int i = 0; i < 7; ++i) {  // little crosses rising round the body
+    const double ph = Frac(t / kLoop + i / 7.0), th = kTau * (ph * 0.8 + i * 0.37), x = kCX + 30 * cos(th), y = kFeet - 4 - ph * 50 + 4 * sin(th);
+    Sprite(c, x, y, {"..3..", "..3..", "33333", "..3..", "..2..", "..2.."}, {{'2', R[2]}, {'3', R[3]}}, Vis(sin(th)) * min({1.0, ph * 6, (1 - ph) * 5}));
+  }
+  Motes(c, t, 12, 1, 3, 60, kFeet - 2, 56, R[3]);
+}
+
+constexpr const char* kButterfly[3][9] = {
+    {"22..1.1..22", "2442.1.2442", "24332123342", "23332123332", ".222212222.", "..2331332..", ".2343.3432.", ".2332.2332.", "..22...22.."},
+    {"...........", ".22.1.1.22.", ".2421.1242.", ".233212332.", "..22212222.", "..2331332..", "..243.342..", "...22.22...", "..........."},
+    {"....1.1....", "....2.2....", "...24.42...", "...23132...", "...23132...", "....212....", "...23132...", "...22.22...", "..........."}};
+inline void Butterflies(Canvas& c, double t, const Ramp* ramps) {
+  const double w = kTau * t / kLoop;
+  for (const auto& [z, i] : BackToFront<7>(t)) {
+    const Ramp& R = ramps[i % 2];
+    const double th = kTau * (t / kLoop + i / 7.0);
+    const auto at = [&](double a) {
+      return std::pair{kCX + (25 + 5 * sin(a * 2 + i)) * cos(a), kMid - 4.0 + (i % 3 - 1) * 15 + 6 * sin(a) + 4 * sin(a * 3 + i * 2)};
+    };
+    for (int q = 1; q < 16; ++q) {  // glitter left behind
+      const double a = th - q * 0.055;
+      const auto [x, y] = at(a);
+      if ((q + Int(t * kFps / 2) + i) % 3) continue;
+      c.Put(x, y + q * 0.35, R[q < 6 ? 3 : 2], Vis(sin(a)) * (1 - q / 16.0));
+    }
+    const auto [x, y] = at(th);
+    const Al v = Vis(z);
+    Glow(c, x, y, 9, R[1], v * (0.34 + 0.06 * sin(w * 3 + i)));
+    const auto& f = kButterfly[kFlap[(Int(t * kFps / 2) + i) % 4]];
+    Sprite(c, x, y, {f[0], f[1], f[2], f[3], f[4], f[5], f[6], f[7], f[8]}, {{'1', R[0]}, {'2', R[1]}, {'3', R[2]}, {'4', R[3]}}, {0.8 + 0.2 * Smooth(z + 0.5), v.behind});
+  }
+  Motes(c, t, 12, 4, 5, 60, kFeet - 2, 50, ramps[0][2], 0.8);
+}
+
+// A page from the front or turned away: `turn` = how wide it is seen, `tilt` = one side higher than the other.
+inline void Page(Canvas& c, double x, double y, double turn, double tilt, const Ramp& P, const Rgb& ink, Al al) {
+  const int half = max(0, Int(std::fabs(turn) * 4.6));
+  for (int xx = -half; xx <= half; ++xx) {
+    const double dy = tilt * xx + 0.9 * sin(xx * 0.7);
+    for (int yy = -6; yy < 6; ++yy) {
+      const bool edge = yy == -6 || yy == 5 || xx == -half || xx == half, line = half > 1 && std::abs(xx) < half - 1 && yy > -5 && yy < 4 && yy % 2 == 0;
+      c.Put(x + xx, y + yy + dy, line ? ink : P[edge ? 1 : turn > 0 ? 3 : 2], al);
+    }
+  }
+}
+inline void Pages(Canvas& c, double t, double sh, const Ramp& P, const Ramp& M) {
+  const double w = kTau * t / kLoop;
+  for (int i = 0; i < 70; ++i) {  // the circle of light the pages rise from
+    const double th = kTau * i / 70;
+    c.Put(kCX + 27 * cos(th), kFeet + 5.5 * sin(th), M[i % 7 == 0 ? 3 : 1], Ground(sin(th), 0.55 + 0.3 * sin(th * 4 - w * 2)));
+  }
+  constexpr int n = 9;
+  struct S {
+    double z, x, y, turn, tilt, al;
+  };
+  std::array<S, n> all;
+  for (int i = 0; i < n; ++i) {
+    const double ph = Frac(t / kLoop + i * (1.0 / n)), th = kTau * (ph * 1.5 + i * 0.13), r = 24 + 7 * sin(ph * kTau / 2);
+    all[static_cast<size_t>(i)] = {sin(th), kCX + r * cos(th), kFeet - 5 - ph * 54 + 5 * sin(th), cos(kTau * (ph * 2 + Rnd(i))), 0.35 * sin(kTau * (ph * 2 + Rnd(i, 2))),
+                                   min({1.0, ph * 8, (1 - ph) * 6})};
+  }
+  std::sort(all.begin(), all.end(), [](const S& a, const S& b) { return a.z < b.z; });
+  for (const S& p : all) {
+    Glow(c, p.x, p.y, 9, M[1], Vis(p.z) * (0.28 * p.al));
+    Page(c, p.x, p.y, p.turn, p.tilt, P, M[0], Vis(p.z) * p.al);
+  }
+  const double by = kFeet - sh - 15 + 1.5 * sin(w);  // the open book over the head
+  Glow(c, kCX, by - 1, 17, M[1], kBehind * (0.42 + 0.1 * sin(w * 2)));
+  Sprite(c, kCX, by, {"..333333...333333..", ".33LLLL33.33LLLL33.", ".333333323233333333", ".33LLLL33233LLLL33.", ".333333332333333333", ".22222222122222222.", "1222222221222222221",
+                      "1111111111111111111", "...11111111111111..."},
+         {{'1', M[0]}, {'2', P[1]}, {'3', P[3]}, {'L', M[1]}}, 1.0);
+  for (int i = 0; i < 9; ++i) {
+    const double ph = Frac(t / kLoop * 2 + Rnd(i));
+    c.Put(kCX - 8 + 16 * Rnd(i, 1), by - 5 - ph * 12, M[ph < 0.5 ? 3 : 2], kBehind * (1 - ph));
+  }
+}
+
+// Hearts as an old console drew them: big pixels, hard steps.
+inline void Hearts(Canvas& c, double t, const Ramp& R) {
+  constexpr const char* kHeart[6] = {".XX.XX.", "X31X11X", "X11111X", ".X111X.", "..X1X..", "...X..."};
+  constexpr int kSteps = 32;  // 8 drawings a second
+  const int s = Int(t / kLoop * kSteps + 1.0e-6) % kSteps;
+  const double st = s * kLoop / kSteps;
+  const auto heart = [&](double x, double y, int size, int beat, Al v) {
+    const double x0 = std::floor(x) - 3.5 * size, y0 = std::floor(y) - 3 * size;
+    for (int yy = 0; yy < 6; ++yy) {
+      for (int xx = 0; xx < 7; ++xx) {
+        const char ch = kHeart[yy][xx];
+        if (ch == '.') continue;
+        for (int q = 0; q < size * size; ++q) {
+          c.Put(x0 + xx * size + q % size, y0 + yy * size + q / size, ch == 'X' ? R[0] : ch == '3' ? R[3] : R[beat ? 2 : 1], v);
+        }
+      }
+    }
+  };
+  for (const auto& [z, i] : BackToFront<8>(st)) {
+    const Orbit o = At(st, i, 8, 31, kMid - 1, 9);
+    const int beat = (s / 2 + i) % 4 == 0;
+    heart(o.x, o.y - (beat ? 2 : 0), i % 2 ? 1 : 2, beat, {z > 0 ? 1.0 : 0.75, z < 0});
+  }
+  for (int i = 0; i < 6; ++i) {  // small ones float up and blink away
+    const int age = (s + Int(i * 5.34)) % kSteps;
+    if (age > 24 && age % 2) continue;
+    heart(kCX + Int((Rnd(i, 1) - 0.5) * 56) + (age / 3 % 2 ? 1 : -1), kFeet - 20 - age * 1.5, 1, age / 2 % 2, kBehind * (age > 26 ? 0.0 : 0.9));
+  }
+}
+
+// Spectral swords fanned out behind the back.
+inline void Swords(Canvas& c, double t, double sh, const Ramp& R) {
+  constexpr int n = 7;
+  const double w = kTau * t / kLoop, my = kFeet - sh * 0.5;
+  for (int i : {0, 6, 1, 5, 2, 4, 3}) {
+    const double a = (i - 3) * 0.47 + 0.03 * sin(w + i), out = 19 + 2.5 * sin(w * 2 + i * 1.1), dx = sin(a), dy = -cos(a);
+    const double k = Frac(t / kLoop * 2 - i / static_cast<double>(n)), flash = max(0.0, 1 - k * 4);
+    const double len = i == 3 ? 42 : 38;
+    for (int yy = -70; yy < 30; ++yy) {
+      for (int xx = -66; xx < 67; ++xx) {
+        const double along = xx * dx + yy * dy - out, off = -xx * dy + yy * dx, side = std::fabs(off);
+        if (along < -1 || along > len + 3 || side > 9) continue;
+        int shade = -1;
+        if (along < 7) shade = side < 1.1 ? (Int(along) % 2 ? 0 : 1) : along < 1 && side < 2 ? 2 : -1;  // grip and pommel
+        else if (along < 9) shade = side < 5.4 ? (along < 8 ? 1 : 3) : -1;  // guard
+        else if (along < len) shade = side < 2.1 * min(1.0, (len - along) / 7 + 0.1) ? (side < 0.6 ? 1 : off < 0 ? 3 : 2) : -1;
+        if (shade >= 0) {
+          c.Put(kCX + xx, my + yy, flash > 0.3 && along > 9 ? R[3] : R[static_cast<size_t>(shade)], kBehind * (0.82 + 0.18 * flash));
+        } else if (along > 8 && side < 5) {
+          c.Put(kCX + xx, my + yy, R[1], kBehind * ((0.10 + 0.34 * flash) * (1 - side / 5) * min(1.0, (len + 3 - along) / 6)));
+        }
+      }
+    }
+  }
+  Motes(c, t, 14, 1, 6, 66, kFeet - 4, 50, R[2]);
+}
+
+// The thunder god's ring of drums, struck one after the other.
+inline void Drums(Canvas& c, double t, double sh, const Ramp& D, const Ramp& V) {
+  constexpr int n = 9;
+  const double w = kTau * t / kLoop, my = kFeet - sh * 0.62, rad = 37 + 0.6 * sin(w);
+  const auto at = [&](double i) {
+    const double a = kTau * (0.5 + (i - 1.5) / 12.0);  // from low on the left over the head to low on the right
+    return std::pair{kCX + rad * cos(a), my + rad * sin(a)};
+  };
+  for (int i = 0; i <= 260; ++i) {
+    const double a = kTau * (0.5 + (i / 260.0 * (n - 1) - 1.0) / 12.0);
+    for (int q = -1; q < 2; ++q) c.Put(kCX + (rad + q) * cos(a), my + (rad + q) * sin(a), D[q > 0 ? 2 : q < 0 ? 0 : 1], kBehind);
+  }
+  const double beat = t / kLoop * n * 2;  // twice round in a loop
+  const int now = Int(beat) % n;
+  const double since = Frac(beat);
+  for (int i = 0; i < n; ++i) {
+    const auto [x, y] = at(i + 0.5);
+    const double hit = i == now ? 1 - since : 0.0, r = 6.6 + hit;
+    if (hit > 0) Glow(c, x, y, 14, V[1], kBehind * (0.7 * hit));
+    for (int yy = -9; yy < 10; ++yy) {
+      for (int xx = -9; xx < 10; ++xx) {
+        const double d = std::hypot(xx, yy);
+        if (d > r) continue;
+        const double th = std::atan2(yy, xx);
+        const bool comma = d < 4.2 && sin(th * 3 + d * 0.9 + 0.6) > 0.25 && d > 0.9;
+        const Rgb face = hit > 0.35 ? V[3] : Rgb{238, 224, 196};
+        c.Put(x + xx, y + yy, d > r - 1.1 ? D[0] : d > r - 2.2 ? D[yy < 0 ? 3 : 1] : comma ? (hit > 0.35 ? V[1] : Rgb{150, 30, 34}) : face, kBehind);
+      }
+    }
+  }
+  const auto [x0, y0] = at(now + 0.5);
+  const auto [x1, y1] = at((now + 1) % n + 0.5);
+  if (now + 1 < n && since < 0.75) {  // the bolt jumps on to the next
+    double px = x0, py = y0;
+    for (int q = 1; q <= 5; ++q) {
+      const double u = q / 5.0, nx = x0 + (x1 - x0) * u + (q < 5 ? 7 * (Rnd(now * 5 + q, Int(since * 4)) - 0.5) : 0), ny = y0 + (y1 - y0) * u + (q < 5 ? 7 * (Rnd(now * 5 + q, 3 + Int(since * 4)) - 0.5) : 0);
+      Line(c, px + 1, py, nx + 1, ny, V[1], kBehind * 0.8);
+      Line(c, px, py, nx, ny, V[3], kBehind);
+      px = nx;
+      py = ny;
+    }
+  }
+  for (int i = 0; i < 6; ++i) {  // sparks round the struck one
+    const double a = kTau * (i / 6.0 + Rnd(now)), r = 9 + 8 * since;
+    for (int q = 0; q < 3; ++q) c.Put(x0 + (r + q) * cos(a), y0 + (r + q) * sin(a), V[2], kBehind * (1 - since));
+  }
+}
+
+// A great glyph standing upright behind the back, its parts turning against each other.
+inline void Glyph(Canvas& c, double t, double sh, const Ramp& R, const Ramp& L) {
+  const double w = kTau * t / kLoop, my = kFeet - sh * 0.62;
+  const auto ring = [&](double r, const Rgb& col, double al) {
+    Seen seen;
+    for (int i = 0; i < 400; ++i) {
+      const int x = Int(std::nearbyint(kCX + r * cos(kTau * i / 400))), y = Int(std::nearbyint(my + r * sin(kTau * i / 400)));
+      if (seen.Fresh(x, y)) c.Put(x, y, col, kBehind * al);
+    }
+  };
+  for (int y = -37; y < 38; ++y) {  // soft light in it
+    for (int x = -37; x < 38; ++x) {
+      const double d = std::hypot(x, y);
+      if (d < 37) c.Put(kCX + x, my + y, R[d < 24 ? 0 : 1], kBehind * (0.24 * (1 - d / 48) + 0.06 * sin(w * 2)));
+    }
+  }
+  ring(37, R[1], 0.95);
+  ring(36, R[2], 0.95);
+  ring(27, R[2], 0.95);
+  ring(12, R[2], 0.9);
+  for (int k = 0; k < 2; ++k) {  // a star of two triangles
+    const double a = w / 3 + (k ? kTau / 2 : 0) - kTau / 4;
+    for (int i = 0; i < 3; ++i) {
+      const double b = a + i * kTau / 3, e = b + kTau / 3;
+      Line(c, kCX + 27 * cos(b), my + 27 * sin(b), kCX + 27 * cos(e), my + 27 * sin(e), R[k ? 1 : 2], kBehind);
+    }
+  }
+  for (int i = 0; i < 4; ++i) {  // and a square turning the other way
+    const double b = -w / 4 + i * kTau / 4, e = b + kTau / 4;
+    Line(c, kCX + 18 * cos(b), my + 18 * sin(b), kCX + 18 * cos(e), my + 18 * sin(e), R[3], kBehind * 0.85);
+  }
+  for (int i = 0; i < 12; ++i) {  // signs between the rings
+    const double a = kTau * i / 12 - kTau / 4, lit = 0.5 + 0.5 * sin(w * 2 - i * kTau / 6);
+    const auto& P = kRune[i % 8];
+    for (int yy = 0; yy < 5; ++yy) {
+      for (int xx = 0; xx < 5; ++xx) {
+        if (P[yy][xx] == '#') c.Put(kCX + 31.5 * cos(a) + xx - 2, my + 31.5 * sin(a) + yy - 2, L[lit > 0.7 ? 3 : 2], kBehind * (0.55 + 0.45 * lit));
+      }
+    }
+  }
+  for (int i = 0; i < 3; ++i) {  // lights drawn from it, round the body
+    const double th = w + kTau * i / 3;
+    for (int q = 18; q >= 0; --q) {
+      const double a = th - q * 0.05, x = kCX + 27 * cos(a), y = my + 6 + 9 * sin(a + i);
+      const Al v = Vis(sin(a)) * (1 - q / 19.0);
+      c.Put(x, y, L[q < 3 ? 3 : q < 9 ? 2 : 1], v);
+      if (q < 8) c.Put(x, y + 1, L[q < 2 ? 3 : 1], v * 0.85);
+    }
+    Glow(c, kCX + 27 * cos(th), my + 6 + 9 * sin(th + i), 6, L[1], Vis(sin(th)) * 0.5);
+  }
+  Motes(c, t, 10, 2, 8, 60, kFeet - 2, 50, L[2]);
+}
+
 // ---- The two that follow the character's outline -----------------------------------
 
 // For every pixel near the character: how far it is from them. `up` and `down` stretch the distance above and below.
@@ -1190,8 +1483,13 @@ inline void Distance(const Shape& s, int reach, double up, double down, std::vec
   }
 }
 
+struct Field {
+  std::vector<float> d;
+  uint64_t key = 0;
+};
 // Worked out once per picture of the character.
 struct Work {
+  Field fire, rift, glow;
   std::vector<float> dist, flame;
   uint64_t near_key = 0, flame_key = 0;
 };
@@ -1288,6 +1586,149 @@ inline void Energy(Canvas& c, double t, const Rgb& col, Work* work) {
   }
 }
 
+// ---- Three more that hug the character ----------------------------------------------
+
+inline const std::vector<float>& Near(const Shape& s, Field* f, int reach, double up, double down) {
+  if (!s.key || f->key != s.key || f->d.empty()) {
+    Distance(s, reach, up, down, &f->d);
+    f->key = s.key;
+  }
+  return f->d;
+}
+
+// Pale copies of the character that slip out at both sides and back again.
+inline void Afterimage(Canvas& c, double t, const Ramp& A, const Ramp& B) {
+  const Shape& s = *c.shape;
+  const double w = kTau * t / kLoop;
+  for (int k = 3; k >= 1; --k) {
+    for (int side = -1; side < 2; side += 2) {
+      const Ramp& R = side < 0 ? A : B;
+      const double out = 0.5 - 0.5 * cos(w * 2 - k * 0.55 + (side < 0 ? 0.0 : 0.7));
+      const int dx = side * Int(std::nearbyint(1 + k * (0.9 + 2.2 * out))), dy = -Int(std::nearbyint(k * 0.7 * sin(w * 2 + k + side)));
+      const double al = (0.92 - 0.2 * k) * (0.72 + 0.28 * out);
+      for (int y = 0; y < kH; ++y) {
+        for (int x = 0; x < kW; ++x) {
+          if (!s.Body(x - dx, y - dy)) continue;
+          const bool rim = !s.Body(x - dx + side, y - dy) || !s.Body(x - dx, y - dy - 1);
+          c.Put(x, y, R[rim ? (k == 1 ? 3 : 2) : k == 3 ? 0 : 1], kBehind * (rim ? al : al * 0.75));
+        }
+      }
+    }
+  }
+}
+
+// The character burns: tongues of fire run up the body and off the head and shoulders.
+inline void Ablaze(Canvas& c, double t, const Ramp& R, Work* work) {
+  constexpr int kSteps = 60;  // 15 drawings a second
+  const auto& close = Near(*c.shape, &work->fire, 13, 0.42, 1.7);
+  const int s = Int(t / kLoop * kSteps + 1.0e-6) % kSteps;
+  const double w = kTau * s / kSteps;
+  for (int y = 0; y < kH; ++y) {
+    for (int x = 0; x < kW; ++x) {
+      const double d = close[static_cast<size_t>(y * kW + x)];
+      if (d <= 0 || d > 8) continue;
+      const int X = x - kCX, Y = y - kFeet;
+      const double sway = 1.3 * sin(Y * 0.24 + w * 8);
+      const double n = 0.55 * sin((X + sway) * 0.95 + 0.5 * sin(Y * 0.13 + w * 4)) + 0.45 * sin((X - sway) * 0.53 + Y * 0.16 + w * 10 + 1.3) + 0.35 * sin(X * 1.9 + Y * 0.38 + w * 15);
+      const double reach = 2.7 + 2.1 * n, u = d / max(0.1, reach);
+      if (d > max(0.9, reach)) continue;
+      c.Put(x, y, R[d < 1.2 && u < 0.5 ? 3 : u < 0.55 ? 2 : u < 0.85 ? 1 : 0], kBehind * 0.96);
+    }
+  }
+  for (int i = 0; i < 12; ++i) {  // sparks straight up
+    const double ph = Frac(t / kLoop * (2 + i % 3) + Rnd(i)), x = kCX + (Rnd(i, 1) - 0.5) * 24 + 1.5 * sin(kTau * (ph * 2 + Rnd(i, 2)));
+    c.Put(x, kFeet - 12 - ph * 48, R[ph < 0.5 ? 3 : 1], kBehind * min(1.0, (1 - ph) * 2));
+  }
+}
+
+// A dark tear in the shape of the character, turning round them and drawing light in.
+inline void Rift(Canvas& c, double t, double sh, const Ramp& R, Work* work) {
+  const auto& close = Near(*c.shape, &work->rift, 9, 1.0, 1.0);
+  const double w = kTau * t / kLoop, my = kFeet - sh * 0.5;
+  for (int i = 0; i < 18; ++i) {  // sparks are drawn in, faster and faster
+    const double ph = Frac(t / kLoop * (1 + i % 2) + Rnd(i)), r = 1 - ph * ph, th = kTau * (Rnd(i, 1) + ph * ph * 0.35);
+    for (int q = 0; q < 4; ++q) {
+      const double rq = r + q * 0.05 * (1 + ph), a = th - q * 0.06;
+      const double y = my + (6 + (sh * 0.5 + 8) * rq) * sin(a);
+      if (y < kFeet + 4) c.Put(kCX + (4 + 21 * rq) * cos(a), y, R[q == 0 ? 3 : q < 2 ? 2 : 1], kBehind * (min(1.0, ph * 5) * (1 - q / 5.0)));
+    }
+  }
+  for (int y = 0; y < kH; ++y) {
+    for (int x = 0; x < kW; ++x) {
+      const double d = close[static_cast<size_t>(y * kW + x)];
+      if (d <= 0 || d > 9) continue;
+      const double X = x - kCX, Y = (y - my) * 0.62, th = std::atan2(Y, X), r = std::hypot(X, Y);
+      const double edge = 5.6 + 1.0 * sin(th * 5 + w * 3) + 0.7 * sin(th * 8 - w * 4);
+      if (d > edge + 2) continue;
+      if (d > edge) {
+        c.Put(x, y, R[1], kBehind * (d > edge + 1 ? 0.18 : 0.42));
+        continue;
+      }
+      const double v = sin(th * 3 + r * 0.42 + w * 4);
+      c.Put(x, y, d > edge - 1.1 ? R[v > 0.3 ? 3 : 2] : v > 0.75 ? R[2] : v > 0.25 ? R[1] : v > -0.35 ? R[0] : kDark, kBehind * 0.97);
+    }
+  }
+}
+
+// A shadow over the character, deepest at the head and gone at the thighs, with a red glow round it that fades the
+// same way, and one red eye whose light stays behind in the air when they move.
+inline void Shade(Canvas& c, double t, double sh, const Ramp& G, const Ramp& E, Work* work) {
+  const Shape& s = *c.shape;
+  const auto& close = Near(s, &work->glow, 6, 1.0, 1.0);
+  const double w = kTau * t / kLoop, pul = 0.9 + 0.1 * sin(w * 2);
+  const double top = kFeet - sh + 3, end = kFeet - sh * 0.43;
+  const auto depth = [&](double y) { return 1 - std::pow(std::clamp((y - top) / (end - top), 0.0, 1.0), 1.7); };
+  for (int y = 0; y < kH; ++y) {
+    const double deep = depth(y);
+    if (deep <= 0) break;
+    for (int x = 0; x < kW; ++x) {
+      if (s.Body(x, y)) {
+        c.Put(x, y, {4, 2, 6}, 0.96 * deep);
+        continue;
+      }
+      const double d = close[static_cast<size_t>(y * kW + x)];
+      if (d > 6) continue;
+      c.Put(x, y, G[d <= 1 ? 2 : 1], kBehind * (deep * pul * (d <= 1 ? 1.0 : 0.62 * std::pow(1 - (d - 1) / 5.5, 1.5))));
+    }
+  }
+  if (!s.eye.ok) return;
+  const double ex = kCX + s.eye.x, ey = kFeet + s.eye.y, face = s.eye.left ? -1 : 1;
+  // Where the eye was, oldest first. The light drifts up and back a little, so it also licks when nobody moves.
+  constexpr int n = Shape::kTrail;
+  const auto& last = s.eye.trail[n - 1];
+  const double speed = min(1.0, std::hypot(last.first, last.second) / 14), calm = 0.45 + 0.55 * speed;
+  const auto at = [&](int i) {
+    const double a = static_cast<double>(i) / (n - 1);
+    return std::pair{ex + s.eye.trail[static_cast<size_t>(i)].first - face * 6 * a * calm, ey + s.eye.trail[static_cast<size_t>(i)].second - a * (4.5 + 1.5 * sin(w * 3 - a * 5)) * calm};
+  };
+  for (int pass = 0; pass < 2; ++pass) {  // its glow, then the light itself
+    for (int i = n - 2; i >= 0; --i) {
+      const auto [x0, y0] = at(i + 1);
+      const auto [x1, y1] = at(i);
+      const double a = static_cast<double>(i) / (n - 1), al = std::pow(1 - a, 1.1) * (0.3 + 0.7 * speed);
+      const int m = Int(max(std::fabs(x1 - x0), std::fabs(y1 - y0))) + 1;
+      for (int q = 0; q < m; ++q) {
+        const double x = x0 + (x1 - x0) * q / m, y = y0 + (y1 - y0) * q / m;
+        const double rim = min({1.0, (x - 2) / 20, (kW - 2 - x) / 20, (y - 2) / 12});  // never cut off at the edge of the canvas
+        if (rim <= 0) continue;
+        if (pass == 0) {
+          c.Put(x, y - 1, E[1], 0.34 * al * rim);
+          c.Put(x, y + 1, E[1], 0.34 * al * rim);
+          if (a < 0.5) c.Put(x, y + 2, E[0], 0.22 * al * rim);
+          continue;
+        }
+        c.Put(x, y, E[a < 0.22 ? 3 : a < 0.5 ? 2 : 1], al * rim);
+        if (a < 0.62) c.Put(x, y + 1, E[a < 0.16 ? 2 : 1], al * rim * min(1.0, (0.62 - a) * 3.5));
+        if (a < 0.3) c.Put(x, y - 1, E[1], al * rim * min(1.0, (0.3 - a) * 4));
+      }
+    }
+  }
+  Glow(c, ex, ey, 6, E[1], 0.75 * pul);
+  for (int q = -1; q < 2; ++q) c.Put(ex + q, ey, E[q == 0 ? 3 : 2], 1.0);
+  c.Put(ex, ey + 1, E[2], 1.0);
+  c.Put(ex + face, ey - 1, E[1], 0.9);
+}
+
 }  // namespace art
 
 // Draws one aura. `seconds` can be any growing time; `colours` = the picks of that aura.
@@ -1328,6 +1769,18 @@ inline void Render(const Look& look, const Colours& colours, double seconds, con
     case Id::kSparks: return art::Sparks(c, t, sh, r[0]);
     case Id::kOutline: return art::Outline(c, t, r[0], work);
     case Id::kEnergy: return art::Energy(c, t, r[0][1], work);
+    case Id::kAfterimage: return art::Afterimage(c, t, r[0], r[1]);
+    case Id::kAblaze: return art::Ablaze(c, t, r[0], work);
+    case Id::kCross: return art::HolyCross(c, t, sh, r[0]);
+    case Id::kButterflies: return art::Butterflies(c, t, r.data());
+    case Id::kPages: return art::Pages(c, t, sh, r[0], r[1]);
+    case Id::kHearts: return art::Hearts(c, t, r[0]);
+    case Id::kSwords: return art::Swords(c, t, sh, r[0]);
+    case Id::kRift: return art::Rift(c, t, sh, r[0], work);
+    case Id::kShade: return art::Shade(c, t, sh, r[0], r[1], work);
+    case Id::kDrums: return art::Drums(c, t, sh, r[0], r[1]);
+    case Id::kGlyph: return art::Glyph(c, t, sh, r[0], r[1]);
+    case Id::kEcho: return;
   }
 }
 

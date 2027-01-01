@@ -1,4 +1,4 @@
-// Player cards: 30 styles for a player's card in the lobby, each unlocked by an achievement, and seen by the friends in it.
+// Player cards: 40 styles for a player's card in the lobby, each unlocked by an achievement, and seen by the friends in it.
 //
 // The list, the unlock rules, the packet, the saved choice and how a card is found in the game's picture: player_cards_core.h.
 // What it looks like: player_cards_view.cpp. This file is the part with the game in it: it looks at the game's own picture a few times a

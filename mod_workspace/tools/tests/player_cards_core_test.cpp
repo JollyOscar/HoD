@@ -36,11 +36,11 @@ static void List() {
     const auto bright = [](Rgb x) { return x.r + x.g + x.b; };
     CHECK_FOR(bright(c.text) > bright(c.edge) + 300, c.name);  // light letters, dark edge
   }
-  CHECK(kCardCount == 30);
-  CHECK(ids.size() == 30 && *ids.begin() == 1 && *ids.rbegin() == 30);
-  CHECK(names.size() == 30 && files.size() == 30);
-  CHECK(from.size() == 30);  // each its own achievement
-  CHECK(!Find(0) && !Find(31) && !Find(100) && !Find(111) && !Find(-1));
+  CHECK(kCardCount == 40);
+  CHECK(ids.size() == 40 && *ids.begin() == 1 && *ids.rbegin() == 40);
+  CHECK(names.size() == 40 && files.size() == 40);
+  CHECK(from.size() == 40);  // each its own achievement
+  CHECK(!Find(0) && !Find(41) && !Find(100) && !Find(111) && !Find(-1));
 
   CHECK(kPrestigeCount == 10);
   for (int i = 0; i < kPrestigeCount; ++i) {
@@ -52,7 +52,7 @@ static void List() {
   const auto dir = std::filesystem::path(__FILE__).parent_path() / ".." / ".." / "mod_assets" / "player_cards";
   size_t there = 0;
   for (const auto& e : std::filesystem::directory_iterator(dir)) there += e.path().extension() == ".png" ? 1u : 0u;
-  CHECK(there == 30);
+  CHECK(there == 40);
   for (const Card& c : kCards) {
     std::ifstream in(dir / (std::string(c.file) + ".png"), std::ios::binary);
     const std::vector<char> bytes((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
@@ -66,10 +66,10 @@ static void Unlocking() {
   const auto all = [](Ach) { return true; };
   const auto one = [](Ach a) { return a == Ach::kColdSnap; };
   CHECK(Unlocked(kPlain, none, 0) && !Unlocked(4, none, 0) && Unlocked(4, one, 0) && !Unlocked(5, one, 0) && Unlocked(30, all, 0));
-  CHECK(!Unlocked(31, all, 0) && !Unlocked(101, all, 0) && !Unlocked(-1, all, 0));
-  CHECK(UnlockedCount(none, 0) == 0 && UnlockedCount(one, 0) == 1 && UnlockedCount(all, 0) == 30);
+  CHECK(!Unlocked(41, all, 0) && !Unlocked(101, all, 0) && !Unlocked(-1, all, 0));
+  CHECK(UnlockedCount(none, 0) == 0 && UnlockedCount(one, 0) == 1 && UnlockedCount(all, 0) == 40);
   CHECK(Unlocked(101, none, 1) && !Unlocked(102, all, 1) && Unlocked(110, none, 10) && !Unlocked(110, all, 9) && !Unlocked(111, all, 10));
-  CHECK(UnlockedCount(all, 4) == 34 && UnlockedCount(none, 99) == 10);
+  CHECK(UnlockedCount(all, 4) == 44 && UnlockedCount(none, 99) == 10);
   CHECK(Worn({true, true, 104}, none, 4) == 104 && Worn({true, true, 104}, all, 3) == kPlain);
   CHECK(Worn({true, true, 4}, one, 0) == 4);
   CHECK(Worn({true, false, 4}, one, 0) == 4);   // hiding the others' doesn't hide one's own
@@ -85,7 +85,7 @@ static void Saving() {
   CHECK(FromText("") == fresh);
   CHECK(FromText("garbage\0\x01\xff = = \n\n[x]\ncard") == fresh);
   CHECK(FromText("card = 99999999999999999999\nenabled = maybe\n") == fresh);
-  CHECK(FromText("card = 31\n") == fresh && FromText("card = -1\n") == fresh && FromText("card = \"4\"\n") == fresh);
+  CHECK(FromText("card = 41\n") == fresh && FromText("card = -1\n") == fresh && FromText("card = \"4\"\n") == fresh);
   CHECK((FromText("enabled=false\r\ncard = 12  # mine\r\nnew_thing = 5\r\n") == Choice{false, true, 12}));
   CHECK((FromText("card = 3") == Choice{true, true, 3}));  // no line end
 }
@@ -107,7 +107,7 @@ static void Packets() {
   std::vector<uint8_t> longer(data, data + sizeof(pkt));
   longer.resize(200, 0xEE);
   CHECK(ReadPacket(longer.data(), longer.size(), 77, &said) && said.card == 9);
-  for (const int id : {0, 31, 111, 255}) {  // a card of a newer version
+  for (const int id : {0, 41, 111, 255}) {  // a card of a newer version
     pkt.card = static_cast<uint8_t>(id);
     CHECK(ReadPacket(data, sizeof(pkt), 77, &said) && said.card == kPlain);
   }

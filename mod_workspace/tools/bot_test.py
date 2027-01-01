@@ -4034,7 +4034,7 @@ def teammates_steps(i: int, role: str, args: argparse.Namespace) -> list[dict]:
     return steps
 
 
-AURA_IDS = [1, 2, 4, 5, 9, *range(14, 23), *range(24, 34)]
+AURA_IDS = [1, 2, 4, 5, 9, *range(14, 23), *range(24, 46)]
 AURA_CAST_IDS = (1, 2, 17, 32, 33)
 
 
@@ -4080,7 +4080,7 @@ def aura_cast(args: argparse.Namespace) -> list[int]:
 
 
 def aura_steps(i: int, role: str, args: argparse.Namespace) -> list[dict]:
-    """Ch1 Normal, side by side. The host wears all 24 auras one after the other, the guest a green Frost. Then the host
+    """Ch1 Normal, side by side. The host wears all 36 auras one after the other, the guest a green Frost. Then the host
     hides teammates' auras, jumps, walks and attacks in its own, wears a rainbow, takes it off, and dies in one (Skeleton).
     Before that the guest goes far away, where the game's pointer shows a small picture of it, and comes back."""
     if args.aura_cast:
@@ -9360,7 +9360,7 @@ SCENARIOS = {
         2, jukebox_sync_steps, jukebox_sync_check, timeout_s=600, prepare=jukebox_prepare,
         mod_settings={"god_mode": True, "selected_tier": 0, "free_play_unlock_all": True}),
     "aura": Scenario(
-        "aura", "Card auras: 2 bots in Ch1, the host wears all 24 one after the other, the guest a green one; checks what "
+        "aura", "Card auras: 2 bots in Ch1, the host wears all 36 one after the other, the guest a green one; checks what "
         "each draws, nothing in the lobby, the teammates switch, taking it off and dying in one",
         2, aura_steps, aura_check, timeout_s=600,
         mod_settings={"god_mode": False, "selected_tier": 0, "free_play_unlock_all": True}),

@@ -70,6 +70,16 @@ constexpr Card kCards[] = {
     {28, "Dripping blood", "dripping-blood", {255, 232, 226}, {30, 4, 8}, Ach::kToughBlood},
     {29, "Old library", "old-library", {255, 240, 204}, {26, 12, 6}, Ach::kBookworm},
     {30, "8-bit castle", "8-bit-castle", {252, 252, 252}, {0, 0, 0}, Ach::kBackTo1986},
+    {31, "White tiger", "white-tiger", {238, 246, 255}, {8, 16, 40}, Ach::kHereKitty},
+    {32, "Lighthouse", "lighthouse", {255, 246, 214}, {8, 18, 36}, Ach::kLightsOut},
+    {33, "Haunted gallery", "haunted-gallery", {255, 238, 196}, {10, 20, 26}, Ach::kOutOfTheFrame},
+    {34, "Oni mask", "oni-mask", {255, 234, 206}, {24, 8, 26}, Ach::kFamilyBusiness},
+    {35, "Alchemist's shelf", "alchemists-shelf", {232, 255, 214}, {20, 12, 10}, Ach::kPackRat},
+    {36, "Empty throne", "empty-throne", {255, 232, 200}, {24, 8, 30}, Ach::kGoodbyeFather},
+    {37, "Bone dragon", "bone-dragon", {230, 246, 255}, {10, 16, 32}, Ach::kBoneColdJustice},
+    {38, "Spider's web", "spiders-web", {240, 236, 255}, {18, 10, 36}, Ach::kPoeticJustice},
+    {39, "Sunken cathedral", "sunken-cathedral", {222, 255, 250}, {2, 28, 38}, Ach::kHolyDownpour},
+    {40, "Frozen hourglass", "frozen-hourglass", {226, 244, 255}, {8, 14, 44}, Ach::kUntouchedByTime},
 };
 constexpr int kCardCount = static_cast<int>(std::size(kCards));
 

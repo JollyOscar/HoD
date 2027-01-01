@@ -182,13 +182,16 @@ PowerShell session. First full build (extract, codegen, compile; 10-30 min, ~10 
   LCK = `sub_822300F0`, so all the mod adds counts. Each client rolls for its own player with its own dice (`OnHit`: `sub_8245F478` hook in damage_meter, boss parts: formula hook in crush_scale), never for a dual crush; a teammate's
   screen shows the hit's normal number. The number: `sub_825A8088` makes it, `Dress` gives a crit's its palette row (202 of `c_com00.col`) and the "!" (drawn into a blank place of `f_com05*.csr`; frame 268 of `p_com00.opd` points at it, both in
   `asset_patch.cpp`), `sub_825A7C80` its size and pop. The game blurs any sprite whose scale is not a whole number (`sub_823D1FE8`, sprite byte 156): `Dress` turns that off, so the larger digits stay as sharp as the normal ones. Sound: `mod_assets/crit.wav` (Frank's, made with ElevenLabs), played through `weapon_sound`, at most once in 80 ms. Look: Frank's pick. Bots never crit unless a script says `crit_luck`. Offline test `tools/tests/crits_core_test.cpp`; bot scenarios `crits`, `crits_coop`.
-- `card_aura.{h,cpp}` + `card_aura_core.h` — 24 auras round the player, each unlocked by its achievement, or all by the 92 cards (F6 > Character > Aura; choice and colours in
+- `card_aura.{h,cpp}` + `card_aura_core.h` — 36 auras round the player, each unlocked by its achievement, or all by the 92 cards (F6 > Character > Aura; choice and colours in
   `user_data/mod_aura.toml`, local). Drawn by the overlay in a stage only, never in the lobby or menus. `sub_824476B8` draws one player with all they
   hold; the sprites it hands to `sub_823D2648` give the exact picture and place of that frame, and their pixels (read from the loaded sheets) are
   left out of what belongs behind the character. Every client draws everyone's from extras type 13 (display only); "Show teammates' auras" is
   local. A new aura = a drawing function in `art`, an `Id` and a line in `kLooks`. The F6 preview uses the same code on the standing sprite.
+  Crimson gaze follows the eye: `card_aura_eyes.h` has its place in every picture of every character (worked out once by matching small pieces round the eye; 0 = face hidden), `FollowEye` keeps
+  where it was in the stage for the trail. Afterimage is the game's own trail (effect 1, `sub_82464870`): only Soma, Alucard and Sorin carry its mark (bit 2 of character object +528), `GiveAfterimage`
+  (before `sub_82452F48`) sets it on anybody else who wears that aura, on every client. Nothing is drawn by us.
   Offline test `tools/tests/card_aura_core_test.cpp`; bot action `aura`.
-- `player_cards.{h,cpp}` + `player_cards_core.h`, `player_cards_view.{h,cpp}` — 30 styles for a player's card in the lobby, each unlocked by one achievement (`kCards`; the numbers are saved and
+- `player_cards.{h,cpp}` + `player_cards_core.h`, `player_cards_view.{h,cpp}` — 40 styles for a player's card in the lobby, each unlocked by one achievement (`kCards`; the numbers are saved and
   sent, never change one; 101 to 110 are kept for animated Prestige cards). The game draws all six cards itself (`sub_82400140`, one paper for everybody), so the mod draws over its picture: a thread
   looks at it (`Presenter::CaptureGuestOutput`, as Sorin's crush does) about 4 times a second while the team panel is up (every lobby page, also before Finalize Team), `Look` finds the face-up paper cards and cuts out their black letters, and
   `DrawOverGame` lays the art on with holes for the portrait and `kThings`, then `Paint`'s layer: the letters again in light colours, and in `kThings` the art wherever `Cover` finds only paper. Online that leaves the signal bars and
