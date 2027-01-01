@@ -4376,6 +4376,41 @@ def prestige_steps(i: int, role: str, args: argparse.Namespace) -> list[dict]:
                    {"do": "press", "button": "Down", "count": 2, "gap_ms": 500}, {"do": "press", "button": "A", "gap_ms": 3000}, *prestige_look("gear", 2000)]
 
 
+# Gold in co-op: each player's own Prestige level raises what that player gets from a shared chest. (who opens, index of the red chest)
+PRESTIGE_GOLD_LEVELS = {"bot1": 10, "bot2": 1}
+PRESTIGE_GOLD_PLAN = (("host", 2), ("guest", 3))
+
+
+def prestige_gold_coop_steps(i: int, role: str, args: argparse.Namespace) -> list[dict]:
+    steps = into_room(role, args.bots) + [{"do": "prestige", "level": PRESTIGE_GOLD_LEVELS["bot1" if role == "host" else "bot2"], "seals": 0}]
+    if role == "host":
+        steps += [{"do": "wait", "ms": 2000}, {"do": "launch", "chapter": 1, "hard": False}]
+    steps += [{"do": "wait_for", "state": "in_stage", "timeout_ms": 180000}, {"do": "wait_for", "state": "player", "timeout_ms": 60000},
+              {"do": "god"}, {"do": "set_gold", "gold": 1000}, {"do": "wait", "ms": 5000}]
+    for k, (who, index) in enumerate(PRESTIGE_GOLD_PLAN):
+        x, y = chapter_chests(1, False, "red")[index]
+        if role == who:
+            steps += [{"do": "warp", "x": x, "y": y - 24, "label": f"red chest {index}"}, {"do": "wait", "ms": 2500}]
+        steps += [{"do": "sync", "name": f"gold{k}", "timeout_ms": 60000}, {"do": "mark", "name": f"gold{k}_press"}]
+        if role == who:
+            steps += [{"do": "wait", "ms": 300}, {"do": "press", "button": "RT", "ms": 150, "gap_ms": 100}]
+        steps.append({"do": "wait", "ms": 6000})
+    return steps + [{"do": "sync", "name": "end", "timeout_ms": 60000}, {"do": "state"}]
+
+
+def prestige_gold_coop_check(logs: dict[str, str], args: argparse.Namespace) -> list[tuple[bool, str]]:
+    results = []
+    for name, text in logs.items():
+        level, parts = PRESTIGE_GOLD_LEVELS[name], re.split(r"\[test\] mark gold\d+_press", text)[1:]
+        results.append((len(parts) == len(PRESTIGE_GOLD_PLAN), f"{name}: {len(parts)} chests tried, want {len(PRESTIGE_GOLD_PLAN)}"))
+        for (who, index), part in zip(PRESTIGE_GOLD_PLAN, parts):
+            found = [(int(a), int(b)) for a, b in re.findall(r"\[test\] gold found (\d+) -> (\d+)", part)]
+            purse = [int(m[8]) - int(m[7]) for m in DEAD_ITEM.finditer(part)]
+            ok = len(found) == 1 and found[0][1] == (found[0][0] * (100 + 10 * level) + 50) // 100 and purse == [found[0][1]]
+            results.append((ok, f"{name} (Prestige {level}): red chest {index} opened by the {who}: gold {found}, purse +{purse}; want it once, +{10 * level}%"))
+    return results
+
+
 def prestige_coop_steps(i: int, role: str, args: argparse.Namespace) -> list[dict]:
     """In one lobby: the guest prestiges from the lobby's menu, the host sees its orb and the message; then the host does."""
     host = role == "host"
@@ -9389,6 +9424,9 @@ SCENARIOS = {
         "prestige_coop", "Prestige in one lobby: 2 bots, first the guest, then the host; orbs on the cards, the message, and the room falls back to "
         "what everybody has",
         2, prestige_coop_steps, prestige_coop_check, timeout_s=700, prepare=prestige_prepare, mod_settings={"free_play_unlock_all": False}),
+    "prestige_gold_coop": Scenario(
+        "prestige_gold_coop", "Prestige gold in co-op: 2 bots at level 10 and 1, each opens a red chest of Ch1; both get the gold with their own percent",
+        2, prestige_gold_coop_steps, prestige_gold_coop_check, timeout_s=400, prepare=prestige_prepare),
     "prestige_leave": Scenario(
         "prestige_leave", "The Prestige row in the lobby, 2 bots: into every page of the menu, back, and into a stage; the row never shows on another page",
         2, prestige_leave_steps, prestige_leave_check, timeout_s=500, prepare=prestige_prepare),
