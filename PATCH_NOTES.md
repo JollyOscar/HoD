@@ -1,11 +1,19 @@
 # Patch Notes: Castlevania HoD Expansion Mod
 
-Latest: **v3.3.12**. Newest release first. Every note is the text published with that release on GitHub.
+Latest: **v3.3.13**. Newest release first. Every note is the text published with that release on GitHub.
 
 **Updating:** open `launch_modded.bat` as usual; it updates before the game starts. Everyone in a co-op room needs
 the same version: different versions can't join each other.
 
 New install: download [HoD_ModPack.zip](https://github.com/JollyOscar/HoD/releases/latest/download/HoD_ModPack.zip), extract it and run `install_mod.bat`.
+
+## v3.3.13 (2027-01-01)
+
+- **New:** Each Prestige level gives you 10% more gold, found or from selling. At level 10 you get twice as much.
+- **Change:** The Prestige pages are sharper, with the game's own A and B buttons, and the list of what you keep also names Skills and Martial arts.
+- **Fix:** The red eye of the Crimson gaze aura stays on in many more poses, such as sword swings, whip attacks and jumps. It still goes out when the face is covered or turned away.
+
+Sync hash `4EC48CBEF7DF` · [Release page](https://github.com/JollyOscar/HoD/releases/tag/v3.3.13)
 
 ## v3.3.12 (2027-01-01)
 
