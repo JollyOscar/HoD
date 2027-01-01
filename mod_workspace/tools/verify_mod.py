@@ -776,6 +776,16 @@ def verify_card_jingles():
     print("[OK] Enemy card pickup jingles, the achievement sound, the player cards, the lobby countdown and Prestige")
 
 
+def verify_crimson_gaze():
+    """card_aura_eyes.h was made from the Sorin file that is installed: with another number of pictures his eye stays off."""
+    text = (Path(__file__).resolve().parents[1] / "recomp_build" / "pkg" / "src" / "src" / "card_aura_eyes.h").read_text(encoding="utf-8")
+    eyes = len(re.findall(r"\d+", re.search(r"kSorin\[\] = \{(.*?)\};", text, re.S)[1]))
+    opd = (GAME_BASE / "opd" / "player" / "sorin" / "p_sorin.opd").read_bytes()
+    pictures = struct.unpack_from(">H", opd, struct.unpack_from(">I", opd, 0x20 + 7 * 4)[0])[0]
+    assert eyes == pictures, f"Crimson gaze: eye places for {eyes} pictures of Sorin, his file has {pictures}. Make his part of card_aura_eyes.h anew"
+    print(f"[OK] Crimson gaze: an eye place for each of Sorin's {pictures} pictures")
+
+
 def verify_enemies():
     pairs = [(VB_BASE / "enemy" / "EnemyParam.dat", GAME_BASE / "enemy" / "EnemyParam.dat")]
     for p in sorted(VB_DLC.rglob("EnemyParam*.dat")):
@@ -918,6 +928,7 @@ if __name__ == "__main__":
     verify_late_gear()
     verify_skill_levels()
     verify_sorin()
+    verify_crimson_gaze()
     verify_card_jingles()
     verify_enemies()
     verify_rando()
