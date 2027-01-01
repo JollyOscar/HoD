@@ -1,7 +1,10 @@
 {
   "mod_name": "Castlevania: Harmony of Despair - Custom Expansion Mod",
-  "mod_version": "3.3.12",
+  "mod_version": "3.3.13",
   "changelog": [
+    "NEW (v3.3.13): Each Prestige level gives you 10% more gold, found or from selling. At level 10 you get twice as much.",
+    "CHANGE (v3.3.13): The Prestige pages are sharper, with the game's own A and B buttons, and the list of what you keep also names Skills and Martial arts.",
+    "FIX (v3.3.13): The red eye of the Crimson gaze aura stays on in many more poses, such as sword swings, whip attacks and jumps. It still goes out when the face is covered or turned away.",
     "NEW (v3.3.12): 12 more auras, each unlocked by an achievement or all by the 92 enemy cards: Split soul, Ablaze, Grand cross, Butterflies, Spell pages, 8-bit hearts, Phantom swords, Chaos rift, Thunder drums, Great glyph, Crimson gaze (a dark figure with a glowing red eye that leaves a trail) and Afterimage (the trail that Soma, Alucard and Sorin always have, for everybody else). Pick yours in Customization in the main menu, or in F6 > Character > Aura, which also shows how to get each one.",
     "NEW (v3.3.12): 10 more player cards for the lobby, each unlocked by an achievement: White tiger, Lighthouse, Haunted gallery, Oni mask, Alchemist's shelf, Empty throne, Bone dragon, Spider's web, Sunken cathedral and Frozen hourglass.",
     "NEW (v3.3.12): Alucard's Soul Steal and Dark Metamorphosis go up to level 15 too, like his other spells. Soul Steal hits harder with each level, and from level 10 on both heal more: twice as much at level 15.",
