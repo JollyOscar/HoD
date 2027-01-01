@@ -1,11 +1,19 @@
 # Patch Notes: Castlevania HoD Expansion Mod
 
-Latest: **v3.3.11**. Newest release first. Every note is the text published with that release on GitHub.
+Latest: **v3.3.12**. Newest release first. Every note is the text published with that release on GitHub.
 
 **Updating:** open `launch_modded.bat` as usual; it updates before the game starts. Everyone in a co-op room needs
 the same version: different versions can't join each other.
 
 New install: download [HoD_ModPack.zip](https://github.com/JollyOscar/HoD/releases/latest/download/HoD_ModPack.zip), extract it and run `install_mod.bat`.
+
+## v3.3.12 (2027-01-01)
+
+- **New:** 12 more auras, each unlocked by an achievement or all by the 92 enemy cards: Split soul, Ablaze, Grand cross, Butterflies, Spell pages, 8-bit hearts, Phantom swords, Chaos rift, Thunder drums, Great glyph, Crimson gaze (a dark figure with a glowing red eye that leaves a trail) and Afterimage (the trail that Soma, Alucard and Sorin always have, for everybody else). Pick yours in Customization in the main menu, or in F6 > Character > Aura, which also shows how to get each one.
+- **New:** 10 more player cards for the lobby, each unlocked by an achievement: White tiger, Lighthouse, Haunted gallery, Oni mask, Alchemist's shelf, Empty throne, Bone dragon, Spider's web, Sunken cathedral and Frozen hourglass.
+- **New:** Alucard's Soul Steal and Dark Metamorphosis go up to level 15 too, like his other spells. Soul Steal hits harder with each level, and from level 10 on both heal more: twice as much at level 15.
+
+Sync hash `81004E445F6C` · [Release page](https://github.com/JollyOscar/HoD/releases/tag/v3.3.12)
 
 ## v3.3.11 (2027-01-01)
 
