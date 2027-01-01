@@ -1,11 +1,18 @@
 # Patch Notes: Castlevania HoD Expansion Mod
 
-Latest: **v3.3.10**. Newest release first. Every note is the text published with that release on GitHub.
+Latest: **v3.3.11**. Newest release first. Every note is the text published with that release on GitHub.
 
 **Updating:** open `launch_modded.bat` as usual; it updates before the game starts. Everyone in a co-op room needs
 the same version: different versions can't join each other.
 
 New install: download [HoD_ModPack.zip](https://github.com/JollyOscar/HoD/releases/latest/download/HoD_ModPack.zip), extract it and run `install_mod.bat`.
+
+## v3.3.11 (2027-01-01)
+
+- **Fix:** In co-op, a player could start a stage dead and turn into a skeleton right away, most likely after a failed run. Everybody now starts alive with full HP.
+- **Change:** The sound of a critical hit is a little quieter.
+
+Sync hash `E335118424D2` · [Release page](https://github.com/JollyOscar/HoD/releases/tag/v3.3.11)
 
 ## v3.3.10 (2027-01-01)
 
