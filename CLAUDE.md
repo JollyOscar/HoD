@@ -187,7 +187,7 @@ PowerShell session. First full build (extract, codegen, compile; 10-30 min, ~10 
   hold; the sprites it hands to `sub_823D2648` give the exact picture and place of that frame, and their pixels (read from the loaded sheets) are
   left out of what belongs behind the character. Every client draws everyone's from extras type 13 (display only); "Show teammates' auras" is
   local. A new aura = a drawing function in `art`, an `Id` and a line in `kLooks`. The F6 preview uses the same code on the standing sprite.
-  Crimson gaze follows the eye: `card_aura_eyes.h` has its place in every picture of every character (worked out once by matching small pieces round the eye; 0 = face hidden), `FollowEye` keeps
+  Crimson gaze follows the eye: `card_aura_eyes.h` has its place in every picture of every character (worked out once by matching small pieces round the eye; 0 = face hidden; if Sorin is redrawn his part must be made anew, `verify_mod.py` checks the number of pictures), `FollowEye` keeps
   where it was in the stage for the trail. Afterimage is the game's own trail (effect 1, `sub_82464870`): only Soma, Alucard and Sorin carry its mark (bit 2 of character object +528), `GiveAfterimage`
   (before `sub_82452F48`) sets it on anybody else who wears that aura, on every client. Nothing is drawn by us.
   Offline test `tools/tests/card_aura_core_test.cpp`; bot action `aura`.
