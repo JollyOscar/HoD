@@ -766,7 +766,7 @@ def verify_card_jingles():
     assert (GAME_BASE / "hrmod" / "achievement.wav").is_file(), "no achievement sound"
     ours = sorted(p.name for p in (Path(__file__).resolve().parents[1] / "mod_assets" / "player_cards").glob("*.png"))
     there = sorted(p.name for p in (GAME_BASE / "hrmod" / "player_cards").glob("*.png"))
-    assert len(ours) == 30 and there == ours, f"player cards: {len(there)} of {len(ours)} pictures installed"
+    assert len(ours) == 40 and there == ours, f"player cards: {len(there)} of {len(ours)} pictures installed"
     ours = sorted(p.name for p in (Path(__file__).resolve().parents[1] / "mod_assets" / "countdown").iterdir() if p.suffix != ".ttf")
     there = sorted(p.name for p in (GAME_BASE / "hrmod" / "countdown").glob("*"))
     assert len(ours) == 16 and there == ours, f"lobby countdown: {len(there)} of {len(ours)} files installed"
@@ -774,6 +774,16 @@ def verify_card_jingles():
     there = sorted(p.name for p in (GAME_BASE / "hrmod" / "prestige").glob("*"))
     assert len(ours) == 52 and there == ours, f"Prestige: {len(there)} of {len(ours)} files installed"
     print("[OK] Enemy card pickup jingles, the achievement sound, the player cards, the lobby countdown and Prestige")
+
+
+def verify_crimson_gaze():
+    """card_aura_eyes.h was made from the Sorin file that is installed: with another number of pictures his eye stays off."""
+    text = (Path(__file__).resolve().parents[1] / "recomp_build" / "pkg" / "src" / "src" / "card_aura_eyes.h").read_text(encoding="utf-8")
+    eyes = len(re.findall(r"\d+", re.search(r"kSorin\[\] = \{(.*?)\};", text, re.S)[1]))
+    opd = (GAME_BASE / "opd" / "player" / "sorin" / "p_sorin.opd").read_bytes()
+    pictures = struct.unpack_from(">H", opd, struct.unpack_from(">I", opd, 0x20 + 7 * 4)[0])[0]
+    assert eyes == pictures, f"Crimson gaze: eye places for {eyes} pictures of Sorin, his file has {pictures}. Make his part of card_aura_eyes.h anew"
+    print(f"[OK] Crimson gaze: an eye place for each of Sorin's {pictures} pictures")
 
 
 def verify_enemies():
@@ -918,6 +928,7 @@ if __name__ == "__main__":
     verify_late_gear()
     verify_skill_levels()
     verify_sorin()
+    verify_crimson_gaze()
     verify_card_jingles()
     verify_enemies()
     verify_rando()

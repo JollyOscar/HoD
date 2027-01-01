@@ -217,7 +217,7 @@ int main(int argc, char** argv) {
     for (int i = 0; i < 3; ++i) frame(win, win, 1.0f, "");
   };
   for (const ImGuiKey k : {ImGuiKey_GamepadDpadLeft, ImGuiKey_GamepadDpadUp, ImGuiKey_GamepadDpadUp, ImGuiKey_GamepadDpadUp, ImGuiKey_GamepadFaceDown}) tap(k);
-  Check(tab.choice.card == 28, "a card is put on with the controller (card " + std::to_string(tab.choice.card) + ")");
+  Check(tab.choice.card == 38, "a card is put on with the controller (card " + std::to_string(tab.choice.card) + ")");
 
   // ---- The lobby
   if (!lobby.empty()) {

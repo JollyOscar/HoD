@@ -53,7 +53,7 @@ RULES = [
     Rule("book_loadouts.cpp book_loadouts.h", ("book_loadouts",), look="the grimoire's first page and the list (one screenshot each)"),
     Rule("menu_pages.*", ("achievements", "database_menu"), look="the pages (the scenarios stop at each)"),
     Rule("database_row*.* game_text.h", ("database_menu",), look="the menu with the compendiums: eleven rows inside the box, the hand on ours"),
-    Rule("card_aura.*", ("aura",)),
+    Rule("card_aura*.*", ("aura",)),
     Rule("player_cards*.*", ("player_cards",), look="the lobby with both cards on, and the Player Cards tab in Customization and in F6 (one screenshot each)",
          note="python mod_workspace/tools/imgui_checks/run_player_cards_view.py first (seconds, no game: draws every card and the tab)"),
     Rule("prestige_rows.*", ("prestige_leave",), look="the lobby's book while its page turns: no Prestige on the other page"),
