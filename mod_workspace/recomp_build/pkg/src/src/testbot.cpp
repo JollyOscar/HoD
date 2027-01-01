@@ -39,6 +39,7 @@
 #include "boss_hud.h"
 #include "card_aura.h"
 #include "card_rewards.h"
+#include "clean_spawn.h"
 #include "crits.h"
 #include "curses.h"
 #include "party_scale.h"
@@ -802,6 +803,14 @@ bool RunStep(size_t index, const Step& step) {
     if (const std::string key = Arg<std::string>(a, "unlock", ""); !key.empty()) harmony::achievements::TestUnlock(key);
     if (Arg<bool>(a, "popup", false)) harmony::achievements::ShowTestPopup();
     TEST_LOG("achievements {}: {}", Arg<std::string>(a, "label", ""), harmony::achievements::TestDescribe());
+    return true;
+  }
+  if (act == "stale_spawn") {
+    // Every co-op spawn from now on finds the packet of our own dying player (plant) or whatever is there; fixed = false: without the fix.
+    const bool plant = Arg<bool>(a, "plant", false);
+    const bool fixed = Arg<bool>(a, "fixed", true);
+    harmony::clean_spawn::TestPlant(plant, fixed);
+    TEST_LOG("stale_spawn plant {} fixed {}", plant, fixed);
     return true;
   }
   if (act == "crit_luck") {

@@ -91,6 +91,7 @@ set(HARMONYRECOMP_SOURCES
     src/sorin_sound.cpp
     src/special_items.cpp
     src/dead_loot.cpp
+    src/clean_spawn.cpp
     src/sorin_gear.cpp
     src/mod_extras.cpp
     src/extras_palette.cpp

@@ -70,7 +70,7 @@ constexpr Entry kFiles[] = {
     {kSorinCutHit + 1, "sorin_cut_hit2.wav", 1.7f, Kind::kTouch},
     {kSorinCutHit + 2, "sorin_cut_hit3.wav", 2.0f, Kind::kTouch},
     {kSorinCutMiss, "sorin_cut_miss.wav", 0.55f, Kind::kTouch},
-    {kCrit, "crit.wav", 1.2f, Kind::kTouch},
+    {kCrit, "crit.wav", 0.85f, Kind::kTouch},
     {kSorinShatter, "sorin_shatter.wav", 1.5f},
     {kSorinCuts, "sorin_crush_cuts.wav"},
     // The touch of each sword, in the order of SlashOf (sorin_sound_core.h).

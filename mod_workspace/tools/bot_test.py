@@ -84,6 +84,7 @@ Script steps (TOML [[step]] tables, `do = "<action>"`), see src/testbot.cpp:
   pity_set dry                                 pity protection: set this character's dry streak
   achievements [unlock] [popup] [label]        unlock = hand out one by its key (see achievements_core.h), popup = the sample pop-up; logs what this
                                                bot has and what is counted for it
+  stale_spawn [plant=false fixed=true]         every co-op spawn finds the last state packet of this bot while it was dying (plant); fixed=false = without the fix
   crit_luck n                                  critical hits as if the player had n LCK (-1 = their own; bots start with 0 = none)
   blue_cards n [show]                          card rewards as if n blue cards were owned (-1 = the real number); show = the
                                                message for that step
@@ -4189,6 +4190,55 @@ def player_cards_check(logs: dict[str, str], args: argparse.Namespace) -> list[t
 # has Change Characters / Select a Chapter (host) / Main Menu (equipment) / Shop.
 def countdown_look(label: str, wait_ms: int = 1500) -> list[dict]:
     return [{"do": "wait", "ms": wait_ms}, {"do": "countdown", "label": label}, {"do": "sync", "name": f"looked_{label}", "timeout_ms": 90000}]
+
+
+# round: (the guest finds the packet of itself when it was dying at its spawn, with the fix)
+CLEAN_SPAWN_ROUNDS = {"first": (False, True), "unfixed": (True, False), "fixed": (True, True), "after_fail": (False, True)}
+
+
+def clean_spawn_steps(i: int, role: str, args: argparse.Namespace) -> list[dict]:
+    """Chapter 10 on Legend four times with the same party. Every stage but the last is failed for real (the guest dies until it is a
+    skeleton, then the host dies) and the next one starts from the lobby as players do it. The guest then finds a copy of its own last
+    packet from when it was dead where the game reads at the spawn, without the fix and with it; the last start is as it comes."""
+    host = role == "host"
+    lobby = "host_lobby" if host else "guest_lobby"
+    sync = lambda name: {"do": "sync", "name": name, "timeout_ms": 180000}
+    steps = into_room(role, args.bots)
+    if host:
+        steps += [{"do": "tier", "tier": 2}, {"do": "wait", "ms": 4000}]
+    for k, (name, (plant, fixed)) in enumerate(CLEAN_SPAWN_ROUNDS.items()):
+        steps.append({"do": "stale_spawn", "plant": plant and not host, "fixed": fixed})
+        steps += [sync(f"go_{name}"), {"do": "mark", "name": f"spawn_{name}"}]
+        if host:
+            steps += [{"do": "wait", "ms": 2000}, {"do": "launch", "chapter": 10, "hard": True}]
+        steps += [{"do": "wait_for", "state": "in_stage", "timeout_ms": 180000}, {"do": "wait_for", "state": "player", "timeout_ms": 60000},
+                  {"do": "wait", "ms": 12000}, {"do": "state"}, {"do": "mark", "name": f"over_{name}"}, sync(f"seen_{name}")]
+        if k == len(CLEAN_SPAWN_ROUNDS) - 1:
+            break
+        steps += [{"do": "wait", "ms": 8000}] if host else []
+        steps += [{"do": "hp", "delta": -9999, "until": "dead", "tries": 6}, {"do": "wait_for", "state": "in_stage", "not": True, "timeout_ms": 90000},
+                  {"do": "press_until", "button": "A", "state": lobby, "n": 60, "every_ms": 1500, "timeout_ms": 120000},
+                  {"do": "wait_for", "state": lobby, "timeout_ms": 120000}, {"do": "wait", "ms": 4000}]
+    return steps + [sync("end")]
+
+
+def clean_spawn_check(logs: dict[str, str], args: argparse.Namespace) -> list[tuple[bool, str]]:
+    out = []
+    for name, text in logs.items():
+        for label in CLEAN_SPAWN_ROUNDS:
+            part = re.search(rf"\[test\] mark spawn_{label}\b(.*?)\[test\] mark over_{label}\b", text, re.S)
+            if not part:
+                out.append((False, f"{name}: {label}: the stage was not reached"))
+                continue
+            dead = "[run_stats] Death 1 this stage" in part[1]
+            want = label == "unfixed" and name != "bot1"
+            found = re.search(r"(\[mod\] Spawn: .*|\[test\] spawn: no old .*)", part[1])
+            out.append((dead == want, f"{name}: {label}: {'dead' if dead else 'alive'} 12 s after the start, want {'dead' if want else 'alive'}; "
+                                      f"{found[1].strip() if found else 'no spawn line'}"))
+            out.append((found is not None, f"{name}: {label}: the spawn hook ran"))
+            if name != "bot1" and CLEAN_SPAWN_ROUNDS[label][0]:
+                out.append(("planted the packet" in part[1], f"{name}: {label}: the packet of its own death was planted"))
+    return out
 
 
 def lobby_countdown_steps(i: int, role: str, args: argparse.Namespace) -> list[dict]:
@@ -9008,6 +9058,11 @@ SCENARIOS = {
         2, dead_loot_steps, dead_loot_check,
         mod_settings={"god_mode": False, "skeleton_revive_mode": 0, "chest_dupe_mode": 1, "selected_tier": 0,
                       "free_play_unlock_all": True}),
+    "clean_spawn": Scenario(
+        "clean_spawn", "Ch10 on Legend four times with the same party, each stage failed: the packet of a dead player lies where the game reads at the guest's spawn "
+                       "(without the fix it starts dead, with it alive), then one start as it comes",
+        2, clean_spawn_steps, clean_spawn_check,
+        mod_settings={"god_mode": False, "skeleton_revive_mode": 0, "selected_tier": 0, "free_play_unlock_all": True}),
     "boss_chest": Scenario(
         "boss_chest", "2 bots force a boss chest out (--chapter N, default 1; --hard for vanilla Hard), "
                       "the guest presses --boss-offset ms (300) after the host; checks openers, items "
