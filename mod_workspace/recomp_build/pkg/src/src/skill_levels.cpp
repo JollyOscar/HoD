@@ -7,6 +7,7 @@
 //  - copies: souls, dark magic and spells may stack past nine (sub_823C9800, the most of an item the game holds),
 //  - power: sub_82533878 is attack1 + (attack2 - attack1) / 8 * r6 with r6 = level - 1 and no limit, so r6 = 9..14
 //    gives steps as big as the game's own,
+//  - healing: Soul Steal (BeforeHit) and the blood of Dark Metamorphosis (sub_82460B38),
 //  - the bar in the equipment menu (sub_823F48E8) and the level written next to an item (sub_823E4AB0).
 // Levels 10-12 need Hard+ unlocked, 13-15 Legend: this player's own unlocks, in co-op too. Free Play does not count.
 // Each client works out its own player's hits, so a teammate's shot needs nothing.
@@ -35,6 +36,7 @@ extern "C" REX_FUNC(__imp__sub_823C9800);
 extern "C" REX_FUNC(__imp__sub_823E4AB0);
 extern "C" REX_FUNC(__imp__sub_823F48E8);
 extern "C" REX_FUNC(__imp__sub_82547228);
+extern "C" REX_FUNC(__imp__sub_82460B38);
 
 namespace {
 
@@ -56,6 +58,11 @@ constexpr float kBackDepth = 1.24f, kDepth = 1.25f;  // both in front of the fra
 constexpr uint32_t kPageLayer = 192u;         // of the menu page
 constexpr uint32_t kPlainMaterial = 0x82925068u;
 
+// The effect a player's timed skill runs as: its handle (-1 = none), the skill's id and the kind of the request. And the
+// message "touched blood" with the HP in it.
+constexpr uint32_t kTimedEffect = 2572u, kTimedId = 2592u, kTimedKind = 2612u, kDarkMagicRequest = 4u;
+constexpr uint32_t kMessageId = 4u, kMessageHp = 20u, kTouchedBlood = 274u;
+
 std::atomic<int> g_test_unlock{-1};
 thread_local bool t_tetra = false;            // Tetra Spirit is calling its four ghosts
 thread_local std::optional<Item> t_cast;      // the skill being cast; category 0 = something else, like a weapon's special attack
@@ -68,6 +75,25 @@ int Unlocked() {
   const int test = g_test_unlock.load(std::memory_order_relaxed);
   if (test >= 0) return Cap(test >= 1, test >= 2);
   return Cap(harmony::mod_tiers::IsHardPlusUnlocked(), harmony::mod_tiers::IsLegendUnlocked());
+}
+
+int CopiesLevel(uint8_t* base, Item skill) {
+  return std::max(kGameMax, LevelOfCopies(REX_LOAD_U8(CopiesAt(GidOf(skill))) >> 4, Unlocked()));
+}
+
+// This machine's own Alucard gets `hp` from one of his healing spells: how much it really is.
+int HealOf(uint8_t* base, Item skill, int hp) {
+  static std::array<std::atomic<int>, 2> g_left{};
+  auto& left = g_left[skill.id == kSoulSteal.id];
+  int rest = left.load(std::memory_order_relaxed);
+  const int level = CopiesLevel(base, skill), now = Heal(hp, level, &rest);
+  left.store(rest, std::memory_order_relaxed);
+  if (harmony::testbot::Active()) REXLOG_INFO("[test] skill heal id={} level={} {} -> {}", skill.id, level, hp, now);
+  return now;
+}
+
+bool OwnAlucard(uint8_t* base, uint32_t player) {
+  return player != 0u && REX_LOAD_U32(player + kLocalOff) == 1u && REX_LOAD_U32(player + kCharacterOff) == 2u;
 }
 
 uint8_t* GuestBase() {
@@ -167,14 +193,18 @@ void BeforePower(PPCContext& ctx, uint8_t* base) {
   if (!Has(character, skill.category, skill.id)) return;
   int level = static_cast<int>(from) + 1;
   if (level == kGameMax) {
-    level = ByCopies(skill.category) ? std::max(kGameMax, LevelOfCopies(REX_LOAD_U8(CopiesAt(GidOf(skill))) >> 4, Unlocked()))
-                                     : Level(character, skill.id);
+    level = ByCopies(skill.category) ? CopiesLevel(base, skill) : Level(character, skill.id);
     ctx.r6.u64 = static_cast<uint32_t>(level - 1);
   }
   if (log) {
     REXLOG_INFO("[test] skill power char={} category={} id={} level={} (asked for kind {} id {})", character, skill.category, skill.id,
                 level, ctx.r3.u32, ctx.r4.u32);
   }
+}
+
+void BeforeHit(PPCContext& ctx, uint8_t* base) {
+  if (ctx.f1.f64 != -kSoulHeal || !OwnAlucard(base, ctx.r3.u32)) return;
+  ctx.f1.f64 = -static_cast<double>(HealOf(base, kSoulSteal, 1));
 }
 
 void OnMainLoopTick(uint8_t* base) {
@@ -246,6 +276,22 @@ REX_HOOK_RAW(sub_823E4AB0) {
   const Item item = ItemOf(gid);
   if (!HasGid(character, gid) || ByCopies(item.category) || REX_LOAD_U32(number) != static_cast<uint32_t>(kGameMax)) return;
   REX_STORE_U32(number, static_cast<uint32_t>(Level(character, item.id)));
+}
+
+// sub_82460B38(r3 player, r4 message): the blood of Dark Metamorphosis is a message with the HP in it.
+REX_HOOK_RAW(sub_82460B38) {
+  const uint32_t player = ctx.r3.u32, message = ctx.r4.u32, at = message + kMessageHp;
+  if ((REX_LOAD_U32(message + kMessageId) & 0x7FFFFFFFu) != kTouchedBlood || !OwnAlucard(base, player) ||
+      REX_LOAD_U32(player + kTimedEffect) == ~0u || REX_LOAD_U32(player + kTimedId) != kDarkMetamorphosis.id ||
+      REX_LOAD_U32(player + kTimedKind) != kDarkMagicRequest) {
+    __imp__sub_82460B38(ctx, base);
+    return;
+  }
+  const uint32_t before = REX_LOAD_U32(at);
+  const int hp = static_cast<int>(std::bit_cast<float>(before));  // the game has rounded it
+  if (hp > 0) REX_STORE_U32(at, std::bit_cast<uint32_t>(static_cast<float>(HealOf(base, kDarkMetamorphosis, hp))));
+  __imp__sub_82460B38(ctx, base);
+  REX_STORE_U32(at, before);
 }
 
 // sub_82547228(r3 Tetra Spirit): calls its four ghosts.

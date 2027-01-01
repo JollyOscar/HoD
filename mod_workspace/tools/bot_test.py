@@ -8511,7 +8511,7 @@ def skill_shape(move: dict) -> tuple[int, int, int]:
 # Characters of the skill_levels check: id -> category, ids that go past 9 (skill_levels_core.h; verify_mod checks it). Soma: bullet
 # souls of each make, one of them (39) also Charlotte's Flame Shot, and all that throw another skill's shot (0, 7, 16, 21, 25, 37, 48; 13 =
 # Une, whose shot Buer, 37, throws).
-LEVEL_CAST = {1: (6, (0, 6, 7, 13, 16, 21, 25, 39, 44, 48, 37)), 2: (7, (1, 2, 3)), 6: (9, (0, 1, 2, 3, 5, 6, 7)), 7: (8, tuple(n for n in range(26) if n != 2)),
+LEVEL_CAST = {1: (6, (0, 6, 7, 13, 16, 21, 25, 39, 44, 48, 37)), 2: (7, (1, 2, 3, 4)), 6: (9, (0, 1, 2, 3, 5, 6, 7)), 7: (8, tuple(n for n in range(26) if n != 2)),
               8: (10, (0, 1, 2)), 9: (11, (0, 1, 2, 4)), 11: (5, (17, 18, 19))}
 LEVEL_USED = {6: 0, 8: 0, 9: 1, 11: 19}  # one skill each that levels by use; Zhu Que's hits are the Axe's to the game
 SKILL_LASTS = {(11, 4), (8, 16), (8, 25), (6, 13), (6, 37), (6, 48)}  # their notes, scythes, plants and gas stay (and she sings) for seconds, into the next probe
@@ -8523,6 +8523,22 @@ def level_cast(args: argparse.Namespace) -> list[tuple[int, int, tuple[int, ...]
     only = {int(x) for x in args.skills.split(",")} if args.skills else None
     return [(c, LEVEL_CAST[c][0], tuple(i for i in LEVEL_CAST[c][1] if only is None or i in only))
             for c in sorted(parse_chapters(args.cast, 12)) if c in LEVEL_CAST]
+
+
+def heal_steps(first: int, ids: list[int]) -> list[dict]:
+    """Alucard's Soul Steal (4) and Dark Metamorphosis (0) at the Ch1 boss, at level 9 and 15, with a sword that makes it bleed.
+    Below half its HP it would fall through the floor."""
+    steps = [{"do": "god"}, {"do": "equip_now", "slot": 0, "gid": 90}, {"do": "track_enemy", "name": BOSS_CODE[1]},
+             {"do": "warp_boss", "chapter": 1}, {"do": "wait", "ms": 4000}]
+    near = {"do": "warp_enemy", "dx": -35, "dy": -20, "min_x": 3110, "face": True}
+    for iid in ids:
+        for level in (9, 15):
+            steps += [{"do": "equip_now", "slot": 8, "gid": first + iid}, {"do": "skill_level", "char": 2, "category": 7, "id": iid, "level": level},
+                      {"do": "mana_full"}, *skill_to_boss(), {"do": "mark", "name": f"skill heal {iid} {level}"},
+                      {"do": "press", "button": "B", "ms": 100, "gap_ms": 2500}]
+            for _ in range(0 if iid else 12):
+                steps += [{"do": "boss_hp_set", "frac": 1.0}, near, {"do": "wait", "ms": 150}, {"do": "press", "button": "X", "count": 4, "ms": 60, "gap_ms": 300}]
+    return steps
 
 
 def skill_levels_steps(i: int, role: str, args: argparse.Namespace) -> list[dict]:
@@ -8557,6 +8573,8 @@ def skill_levels_steps(i: int, role: str, args: argparse.Namespace) -> list[dict
                       {"do": "skill_level", "char": cid, "category": cat, "id": iid, "level": 10, "less": 5}, {"do": "mana_full"},
                       {"do": "mark", "name": f"skill {cid} hits"}]
             steps += (skill_to_boss() + [{"do": "press", "button": "B", "ms": 100, "gap_ms": 2400}]) * 2 + [{"do": "wait", "ms": 1500}]
+        if cid == 2:
+            steps += heal_steps(first, [iid for iid in (4, 0) if not args.skills or str(iid) in args.skills.split(",")])
         steps += [{"do": "mark", "name": "skill end"}, {"do": "enemy_hold", "on": False}, {"do": "return_lobby"},
                   {"do": "wait_for", "state": "solo_prep", "timeout_ms": 90000}, {"do": "wait", "ms": 2500},
                   {"do": "press_until", "button": "B", "state": "main_menu", "every_ms": 2500, "timeout_ms": 60000}, {"do": "wait", "ms": 1500}]
@@ -8586,6 +8604,11 @@ def skill_levels_check(logs: dict[str, str], args: argparse.Namespace) -> list[t
         if cat in (6, 7, 8):
             gave = [int(n) for n in re.findall(rf"\[test\] give gid {SKILL_GID[cat] + ids[0]} .*?owned (\d+)", text)]
             out.append((gave == [most for _, most in GIVE_CAPS], f"char {cid}: copies stop at {gave}"))
+        for iid in (i for i in (4, 0) if cid == 2 and (not args.skills or str(i) in args.skills.split(","))):
+            got = {lv: [(int(a), int(b)) for a, b in re.findall(rf"skill heal id={iid} level={lv} (\d+) -> (\d+)", parts.get(f"skill heal {iid} {lv}", ""))]
+                   for lv in (9, 15)}
+            out.append((all(got.values()) and all(b == a * (2 if lv == 15 else 1) for lv, hits in got.items() for a, b in hits),
+                        f"char 2 {items[SKILL_GID[cat] + iid].name}: heals at level 9 {got[9]}, at 15 {got[15]}, want twice as much"))
         if cid in LEVEL_USED:
             gid = SKILL_GID[cat] + LEVEL_USED[cid]
             ups = re.findall(rf"Mastery level up: item {gid} -> Lv (\d+)", parts.get(f"skill {cid} hits", ""))
@@ -8709,6 +8732,7 @@ def skill_levels_coop_steps(i: int, role: str, args: argparse.Namespace) -> list
               {"do": "mark", "name": "chest1_press"}, {"do": "press", "button": "RT", "ms": 150, "gap_ms": 100}, {"do": "wait", "ms": 5000},
               {"do": "track_enemy", "name": BOSS_CODE[1]}, {"do": "warp_boss", "chapter": 1}, {"do": "wait", "ms": 5000},
               {"do": "sync", "name": "boss", "timeout_ms": 60000}, {"do": "enemy_hold"}, {"do": "wait", "ms": 1500}]
+    steps += [{"do": "crit_luck", "n": 0}]  # a critical hit is twice as much
     for level in (9, 15):
         steps += [{"do": "boss_bar", "label": f"before{level}"}, {"do": "sync", "name": f"cast{level}", "timeout_ms": 60000}]
         if not host:
@@ -8742,8 +8766,13 @@ def skill_levels_coop_check(logs: dict[str, str], args: argparse.Namespace) -> l
         hp = {m[0]: int(m[1]) for m in re.findall(r"\[test\] boss_bar (\w+): .*? hp=(\d+) ", text)}
         for level in (9, 15):
             lost.setdefault(level, []).append(hp.get(f"before{level}", 0) - hp.get(f"after{level}", 0))
-    out.append((all(min(v) > 0 and max(v) - min(v) <= 1 for v in lost.values()) and lost[15][0] > lost[9][0],
-                f"boss HP lost to the guest's R. Boomerang, seen by each bot: level 9 {lost[9]}, level 15 {lost[15]}"))
+    # One hit against one hit: how many of a throw land differs, and two at the same moment count as one big one
+    throws = re.split(r"\[test\] skill power char=\d+ category=5 [^\n]*level=(\d+)", guest)
+    hit: dict[int, int] = {9: 0, 15: 0}
+    for level, text in zip(map(int, throws[1::2]), throws[2::2]):
+        hit[level] = min(map(int, re.findall(r"meter hit boss (\d+)", text)), default=0)
+    out.append((all(min(v) > 0 and max(v) - min(v) <= 1 for v in lost.values()) and hit[15] > hit[9] > 0,
+                f"guest's R. Boomerang: a hit {hit[9]} at level 9, {hit[15]} at level 15; boss HP lost, seen by each bot: {lost[9]}, {lost[15]}"))
     got = [[(int(a), int(b), int(c)) for a, b, c in re.findall(r"\[test\] chest item gid (\d+) flag \d+ owned (-?\d+) -> (-?\d+) player \S+ local", t)]
            for t in (host, guest)]
     out.append((got[0] == [(COOP_SPELL, 9, 10), (COOP_SPELL, 10, 11), (COOP_SPELL, 11, 12), (COOP_SPELL, 12, 12)],
