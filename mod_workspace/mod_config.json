@@ -1,7 +1,10 @@
 {
   "mod_name": "Castlevania: Harmony of Despair - Custom Expansion Mod",
-  "mod_version": "3.3.11",
+  "mod_version": "3.3.12",
   "changelog": [
+    "NEW (v3.3.12): 12 more auras, each unlocked by an achievement or all by the 92 enemy cards: Split soul, Ablaze, Grand cross, Butterflies, Spell pages, 8-bit hearts, Phantom swords, Chaos rift, Thunder drums, Great glyph, Crimson gaze (a dark figure with a glowing red eye that leaves a trail) and Afterimage (the trail that Soma, Alucard and Sorin always have, for everybody else). Pick yours in Customization in the main menu, or in F6 > Character > Aura, which also shows how to get each one.",
+    "NEW (v3.3.12): 10 more player cards for the lobby, each unlocked by an achievement: White tiger, Lighthouse, Haunted gallery, Oni mask, Alchemist's shelf, Empty throne, Bone dragon, Spider's web, Sunken cathedral and Frozen hourglass.",
+    "NEW (v3.3.12): Alucard's Soul Steal and Dark Metamorphosis go up to level 15 too, like his other spells. Soul Steal hits harder with each level, and from level 10 on both heal more: twice as much at level 15.",
     "FIXED (v3.3.11): In co-op, a player could start a stage dead and turn into a skeleton right away, most likely after a failed run. Everybody now starts alive with full HP.",
     "CHANGE (v3.3.11): The sound of a critical hit is a little quieter.",
     "CHANGE (v3.3.10): On Legend, the two Final Guards on the outer sides of the pyramid in Chapter 7 are gone. The Skeletons of the original game stand there again. The two Final Guards inside the pyramid stay.",
