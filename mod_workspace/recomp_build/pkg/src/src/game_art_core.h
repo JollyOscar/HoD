@@ -211,6 +211,42 @@ inline void MendCuts(Picture& p) {
   }
 }
 
+// The letters drawn again `times` as fine: smooth curves through the game's pixels, then a firm edge where a letter covers half a pixel.
+// The rows below the last letter go. The letters' places stay in the old pixels.
+inline void Crisp(Font& f, int times) {
+  const Picture& p = f.picture;
+  if (p.w == 0 || times < 2) return;
+  int rows = 0;
+  for (const Letter& l : f.letters) rows = l.known ? std::max(rows, l.v + l.h + 2) : rows;
+  rows = std::min(rows, p.h);
+  std::vector<std::array<float, 4>> part(static_cast<size_t>(times));  // how much each of the four pixels around counts
+  for (int i = 0; i < times; ++i) {
+    const float at = (static_cast<float>(i) + 0.5f) / static_cast<float>(times) - 0.5f, t = at < 0.0f ? at + 1.0f : at, t2 = t * t, t3 = t2 * t;
+    part[static_cast<size_t>(i)] = {(-t3 + 2.0f * t2 - t) / 2.0f, (3.0f * t3 - 5.0f * t2 + 2.0f) / 2.0f, (-3.0f * t3 + 4.0f * t2 + t) / 2.0f, (t3 - t2) / 2.0f};
+  }
+  const auto first = [times](int i) { return i / times - (2 * (i % times) + 1 < times ? 2 : 1); };
+  const int w = p.w * times, h = rows * times;
+  std::vector<float> wide(static_cast<size_t>(w) * static_cast<size_t>(rows));
+  for (int y = 0; y < rows; ++y) {
+    for (int x = 0; x < w; ++x) {
+      float sum = 0.0f;
+      for (int k = 0; k < 4; ++k) sum += part[static_cast<size_t>(x % times)][static_cast<size_t>(k)] * static_cast<float>(p.rgba[static_cast<size_t>(y * p.w + std::clamp(first(x) + k, 0, p.w - 1)) * 4u + 3u]);
+      wide[static_cast<size_t>(y * w + x)] = sum / 255.0f;
+    }
+  }
+  Picture out{w, h, std::vector<uint8_t>(static_cast<size_t>(w) * static_cast<size_t>(h) * 4u, 255)};
+  constexpr float kHalf = 0.46f;  // a little under a half, so that thin strokes stay
+  const float firm = static_cast<float>(times);
+  for (int y = 0; y < h; ++y) {
+    for (int x = 0; x < w; ++x) {
+      float sum = 0.0f;
+      for (int k = 0; k < 4; ++k) sum += part[static_cast<size_t>(y % times)][static_cast<size_t>(k)] * wide[static_cast<size_t>(std::clamp(first(y) + k, 0, rows - 1) * w + x)];
+      out.rgba[static_cast<size_t>(y * w + x) * 4u + 3u] = static_cast<uint8_t>(std::clamp((sum - kHalf) * firm + 0.5f, 0.0f, 1.0f) * 255.0f + 0.5f);
+    }
+  }
+  f.picture = std::move(out);
+}
+
 // The game shows the pictures of its menus a little darker than their files have them. Measured on the buttons A, B and X of its prompts.
 inline void AsOnScreen(Picture& p) {
   for (size_t i = 0; i < p.rgba.size(); ++i) {

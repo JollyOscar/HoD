@@ -77,6 +77,7 @@
 #include "endless.h"
 #include "practice.h"
 #include "prestige.h"
+#include "prestige_core.h"
 #include "voice_language.h"
 #include "weapon_special.h"
 #include "yamato_wave.h"
@@ -3136,7 +3137,8 @@ REX_HOOK_RAW(sub_822300F0) {
 // sub_823C9C98(global_item_id) -> GetItemGoldValue
 // At lr == 0x82461020 (pickup HUD popup) and lr == 0x82461140 (in-stage coin/chest
 // gold grant) inside sub_82460F40, multiplies positive gold values by EffectiveGoldMultiplier().
-// Shop buy/sell prices use different call sites and remain 100% untouched.
+// The player's Prestige adds its percent to what their own character finds (r28 = the player; +2352 == 1: the local one) and, at the three
+// call sites of the shop that take a quarter of the price (the sale, the amount and the list), to what selling pays. Buying stays as it is.
 REX_HOOK_RAW(sub_823C9C98) {
   const uint64_t saved_lr = ctx.lr;
   __imp__sub_823C9C98(ctx, base);
@@ -3147,6 +3149,17 @@ REX_HOOK_RAW(sub_823C9C98) {
           std::min<int64_t>(99999999ll, static_cast<int64_t>(ctx.r3.s32) * mult);
       ctx.r3.s64 = scaled;
     }
+    auto* mem = REX_KERNEL_MEMORY();
+    const auto* local_p = mem && ctx.r28.u32 ? mem->TranslateVirtual<const uint8_t*>(ctx.r28.u32 + 2352u) : nullptr;
+    if (local_p && rex::memory::load_and_swap<uint32_t>(local_p) == 1u) {
+      const int64_t found = ctx.r3.s32;
+      ctx.r3.s64 = harmony::prestige::RaisedGold(found, harmony::prestige::Level());
+      if (harmony::testbot::Active() && saved_lr == 0x82461140u) REXLOG_INFO("[test] gold found {} -> {}", found, ctx.r3.s64);
+    }
+  } else if (saved_lr == 0x82438B48u || saved_lr == 0x824394A0u || saved_lr == 0x8243B23Cu) {
+    const int64_t price = ctx.r3.s32;
+    ctx.r3.s64 = harmony::prestige::RaisedPrice(price, harmony::prestige::Level());
+    if (harmony::testbot::Active() && saved_lr == 0x82438B48u) REXLOG_INFO("[test] gold sold {} -> {}", price / 4, ctx.r3.s64 / 4);
   }
 }
 

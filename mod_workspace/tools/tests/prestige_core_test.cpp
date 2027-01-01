@@ -19,6 +19,12 @@ static void Bonuses() {
   CHECK(StatPercent(0) == 0 && StatPercent(3) == 6 && StatPercent(10) == 20 && StatPercent(11) == 20 && StatPercent(-1) == 0);
   CHECK(Luck(3) == 9 && Luck(10) == 30);
   CHECK(SkillXpPercent(10) == 50 && SoulPercent(10) == 50 && AbsorbPercent(10) == 100 && AbsorbPercent(1) == 10);
+  CHECK(GoldPercent(0) == 0 && GoldPercent(1) == 10 && GoldPercent(10) == 100 && GoldPercent(11) == 100);
+  CHECK(RaisedGold(1000, 0) == 1000 && RaisedGold(1000, 1) == 1100 && RaisedGold(1000, 10) == 2000 && RaisedGold(2, 1) == 2 && RaisedGold(5, 1) == 6);
+  CHECK(RaisedGold(0, 10) == 0 && RaisedGold(-50, 10) == -50 && RaisedGold(99999999, 10) == 99999999);
+  // The shop pays a quarter, rounded down: the same as Sell Extras, which raises the quarter itself
+  for (int64_t price : {1, 4, 7, 400, 1001, 2000000}) for (int level = 0; level <= 10; ++level) CHECK(RaisedPrice(price, level) / 4 == RaisedGold(price / 4, level));
+  CHECK(RaisedPrice(1001, 0) == 1001 && RaisedPrice(0, 10) == 0);
   // A stat: always up to the next whole number, whatever it was
   CHECK(RaisedStat(100.0f, 0) == 100.0f && RaisedStat(100.0f, 1) == 102.0f && RaisedStat(10.0f, 1) == 11.0f && RaisedStat(51.0f, 1) == 53.0f);
   CHECK(RaisedStat(50.0f, 10) == 60.0f && RaisedStat(55.0f, 10) == 66.0f && RaisedStat(150.0f, 1) == 153.0f);
