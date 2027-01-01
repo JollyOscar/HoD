@@ -356,6 +356,8 @@ PowerShell session. First full build (extract, codegen, compile; 10-30 min, ~10 
 - `dead_loot.{h,cpp}` — a dead or skeleton player keeps the item or gold of chests a teammate opens (always on, each client for its own player). Hook on
   `sub_82460F40`: the character module gets a copy of its method table whose "dead?" (+156) and "skeleton?" (+168) answer no, only until both are asked (`OnPastDeadCheck`, first thing in the
   `sub_823C8D50` hook). Not food (eaten on the spot), Water of Life, souls or enemy drops. Bot scenario `dead_loot`.
+- `clean_spawn.{h,cpp}` — at a co-op spawn the game reads a state packet it never wrote (`sub_8247B9D0` -> `sub_824626F0`, fresh heap memory). If an old packet was still whole there, the player
+  started with its action; 31 (dying) survives the set-up that refills the HP, so they were a skeleton before the stage began. The packet is emptied first. Each client for its own player; host-synced: no. Bot scenario `clean_spawn`.
 - `miser_ring.cpp` + `miser_ring_core.h` — the Miser Ring +1 (guard 250) gains attack up to 20 million gold (+20), the plain ring keeps the
   game's 10 million (+10; +1 attack per million). Hooks `sub_8245DF78` (marks each +1 in the effect total; with two rings each keeps its own cap) and `sub_8245F188` (the bonus).
   Offline test `tools/tests/miser_ring_core_test.cpp`; bot scenario `miser_ring`.
