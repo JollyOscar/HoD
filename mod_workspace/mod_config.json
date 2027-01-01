@@ -1,6 +1,6 @@
 {
   "mod_name": "Castlevania: Harmony of Despair - Custom Expansion Mod",
-  "mod_version": "3.3.9",
+  "mod_version": "3.3.10",
   "changelog": [
     "CHANGE (v3.3.10): On Legend, the two Final Guards on the outer sides of the pyramid in Chapter 7 are gone. The Skeletons of the original game stand there again. The two Final Guards inside the pyramid stay.",
     "NEW (v3.3.9): Critical hits, on every difficulty. Each hit with a weapon, subweapon, soul, spell or glyph has a chance to do 1.5 times its damage: 1% for every 4 LCK, up to 25%. The number of a critical hit is larger, gold with a dark red edge, and ends with an exclamation mark, and you hear a sound of its own. Dual crushes never crit.",
