@@ -97,6 +97,7 @@
 #include "pick_5bit.h"
 #include "player_cards.h"
 #include "prestige.h"
+#include "prestige_core.h"
 #include "prestige_page.h"
 #include "prestige_rows.h"
 #include "player_cards_core.h"
@@ -3814,7 +3815,7 @@ void OnLocalPlayerTick(PPCContext& ctx, uint8_t* base, uint32_t game_player, uin
 // Runs on the "Make preparations" screens (Single Player prep, co-op lobby), where no player is
 // loaded (checked: the player manager's 6 handles are all 0 there, bot test 2026-12-21): the
 // items come off the save (sub_82224B48) and gold goes up by buy price / 4 per item (the vanilla
-// shop's sell price), capped at 99,999,999. The Shop and the Preparations screen build the
+// shop's sell price) plus the percent of the player's Prestige, capped at 99,999,999. The Shop and the Preparations screen build the
 // player's inventory from the save when they open, so they show the new counts. If a player is
 // ever loaded there, the sale is refused (its inventory copy would go stale).
 
@@ -3887,7 +3888,7 @@ std::vector<SellLine> BuildSellPlan(PPCContext& ctx, uint8_t* base, int keep_min
       if (owned <= keep) continue;
       const int32_t price = GuestItemPrice(ctx, base, gid);
       if (price <= 0) continue;  // not sellable in the vanilla shop either
-      const uint32_t unit = static_cast<uint32_t>(price) >> 2;
+      const auto unit = static_cast<uint32_t>(harmony::prestige::RaisedGold(price >> 2, harmony::prestige::Level()));  // as the shop pays
       if (unit == 0u) continue;
       const int n = static_cast<int>(
           std::min<uint64_t>(static_cast<uint64_t>(owned - keep), room / unit));

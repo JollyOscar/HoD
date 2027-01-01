@@ -288,6 +288,7 @@ inline constexpr Topic kTopics[] = {
      "- F12 in the sell menu (press twice) sells your extra copies at once.\n"
      "- With a Miser Ring your gold makes you stronger: +1 attack per million you own, up to +10. The +1 ring goes up to +20.\n"
      "- The host's Gold option multiplies gold. The mod's standard is 2x.\n"
+     "- Each Prestige level gives you +10% gold, found or from selling.\n"
      "> topic:chests\n> topic:options"},
     {"tech", "item:4:1", Section::kRules, "Movement tricks", "speedrun glitch corner boost triangle jump backdash cancel fps",
      "None of this is needed to win. Players found these; most are easier at 60 frames per second (F7 or F6 > Settings > Graphics).\n"

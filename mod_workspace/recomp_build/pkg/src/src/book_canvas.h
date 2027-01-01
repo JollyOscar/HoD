@@ -9,6 +9,7 @@
 #include <map>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 #include <imgui.h>
@@ -43,13 +44,14 @@ class Art {
     game_art::Font font;
     Texture texture;
   };
-  const Letters& Font(Face face);
+  // crisp = for letters drawn larger than the game's own: their picture that many times as fine, with firm edges.
+  const Letters& Font(Face face, int crisp = 1);
   void Clear() { textures_.clear(), fonts_.clear(), arc_.clear(), arc_read_ = false; }
 
  private:
   Texture Make(const game_art::Picture& picture, bool sharp);
   std::map<std::string, Texture> textures_;
-  std::map<Face, Letters> fonts_;
+  std::map<std::pair<Face, int>, Letters> fonts_;
   game_art::Bytes arc_;
   bool arc_read_ = false;
   double spent_ms_ = 0.0;
@@ -86,6 +88,8 @@ class Canvas {
   // As the game's smaller book has them: closer together (pixels of the font), and without the light edge.
   void Tight(float closer) { closer_ = closer, edge_ = false; }
   void LightEdge(bool on) { edge_ = on; }
+  // Sharp letters without the light edge, and the game's own coloured buttons.
+  void Crisp();
   // size = height of a line. Returns the width.
   float Text(Face face, float size, float x, float y, std::string_view text, ImU32 colour = kInk, float align = 0.0f);
   // Narrower letters if it doesn't fit, never cut off.
@@ -115,6 +119,7 @@ class Canvas {
   Place place_;
   float closer_ = 0.0f;
   bool edge_ = true;
+  int crisp_ = 0;  // how many times as fine, 0 = the game's own letters
   float scale_, left_, top_;
   int first_;
 };

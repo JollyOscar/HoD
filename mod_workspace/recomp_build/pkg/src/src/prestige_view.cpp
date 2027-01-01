@@ -15,7 +15,7 @@ namespace {
 using book::Canvas;
 using book::Face;
 
-constexpr ImU32 kInk = IM_COL32(20, 12, 8, 255), kSoft = IM_COL32(66, 46, 32, 255), kRed = IM_COL32(150, 12, 12, 255), kGreen = IM_COL32(24, 84, 26, 255);
+constexpr ImU32 kInk = IM_COL32(0, 0, 0, 255), kSoft = IM_COL32(66, 46, 32, 255), kRed = IM_COL32(150, 12, 12, 255), kGreen = IM_COL32(24, 84, 26, 255);
 constexpr ImU32 kGrey = IM_COL32(104, 82, 64, 255), kGoldLine = IM_COL32(168, 120, 40, 255), kDark = IM_COL32(26, 14, 12, 255);
 // The design is drawn for the smaller book of the lobby; this one fills the screen, so everything on it is that much bigger.
 constexpr float kGrow = 1.12f, kGrowY = 352.0f;
@@ -87,7 +87,7 @@ std::vector<Bonus> Bonuses(int level) {
   const auto percent = [](int v) { return "+" + std::to_string(v) + "%"; };
   using namespace prestige;
   return {{percent(StatPercent(level)), "STR, INT, CON, MND"}, {"+" + std::to_string(Luck(level)), "LCK"}, {percent(SkillXpPercent(level)), "Skill XP"},
-          {percent(SoulPercent(level)), "Soul gain"}, {percent(AbsorbPercent(level)), "Spell/Glyph chance"}};
+          {percent(SoulPercent(level)), "Soul gain"}, {percent(AbsorbPercent(level)), "Spell/Glyph chance"}, {percent(GoldPercent(level)), "Gold earned"}};
 }
 
 }  // namespace
@@ -119,7 +119,6 @@ void Pages::Seals(Canvas& c, const Live& live, const Source& from, Wish& wish) {
     const float x = 1457.0f + static_cast<float>(column) * 190.0f + (row == 2 ? 95.0f : 0.0f), y = 398.0f + static_cast<float>(row) * 200.0f;
     const bool done = last || (live.seals >> i & 1u) != 0u;
     const std::string number = std::to_string(i + 1);
-    c.LightEdge(false);
     if (done) {
       if (const book::Texture t = from.picture(Name("seal", i + 1))) c.Image(t, {x / 2.0f - 36.0f, y / 2.0f - 36.0f, 72.0f, 72.0f});
       Words(c, x + 2.0f, y - 1.0f, 74.0f, number, IM_COL32(70, 4, 10, 255));
@@ -132,7 +131,6 @@ void Pages::Seals(Canvas& c, const Live& live, const Source& from, Wish& wish) {
       }
       Words(c, x, y - 5.0f, 74.0f, number, IM_COL32(92, 68, 50, 255));
     }
-    c.LightEdge(true);
   }
 
   const bool can = ready && !live.look_only;
@@ -160,7 +158,7 @@ void Pages::Confirm(Canvas& c, ImDrawList* draw, const Live& live, const Source&
   Words(c, kLeft, 826.0f, 64.0f, "Your bonuses");
   const auto old_bonus = Bonuses(now), new_bonus = Bonuses(next);
   for (size_t i = 0; i < new_bonus.size(); ++i) {
-    const float y = 914.0f + static_cast<float>(i) * 75.0f;
+    const float y = 910.0f + static_cast<float>(i) * 62.0f;
     Words(c, 398.0f, y, 46.0f, new_bonus[i].name, kInk, 0.0f);
     Words(c, 998.0f, y, 46.0f, now > 0 ? old_bonus[i].value : "0", kSoft, 1.0f);
     Arrow(draw, 1033.0f, y + 3.0f, kInk, 0.42f);
@@ -171,12 +169,12 @@ void Pages::Confirm(Canvas& c, ImDrawList* draw, const Live& live, const Source&
     c.Line((x0 + w + 26.0f) / 2.0f, (y + 8.0f) / 2.0f, x1 / 2.0f, (y + 8.0f) / 2.0f, 2.0f, colour);
     int i = 0;
     for (const char* item : items) {
-      Words(c, i % 2 == 0 ? x0 : kColumn, y + 94.0f + static_cast<float>(i / 2) * 72.0f, 54.0f, item, colour, 0.0f);
+      Words(c, i % 2 == 0 ? x0 : kColumn, y + 94.0f + static_cast<float>(i / 2) * 68.0f, 54.0f, item, colour, 0.0f);
       ++i;
     }
   };
-  block(208.0f, "You lose", kRed, {"Gear", "Gold", "Skill levels", "Chapters"});
-  block(486.0f, "You keep", kInk, {"Enemy cards", "Cosmetics", "Kill count", "Damage dealt", "Achievements", "Playtime"});
+  block(200.0f, "You lose", kRed, {"Gear", "Gold", "Skill levels", "Chapters"});
+  block(464.0f, "You keep", kInk, {"Skills", "Martial arts", "Enemy cards", "Cosmetics", "Kill count", "Damage dealt", "Achievements", "Playtime"});
   Rule(c, draw, x0, x1, 840.0f, kInk);
   const bool failed = live.reset == Live::Reset::kFailed;
   Words(c, kRight, 904.0f, failed ? 50.0f : 66.0f, failed ? "Not done: " + live.failed : "This can't be undone.", kRed, 0.5f, x1 - x0);
@@ -317,6 +315,7 @@ Wish Pages::Draw(const Live& live, const Source& from, ImDrawList* draw, ImVec2 
   } else {
     Canvas c(*from.game, draw, screen);
     c.Book();
+    c.Crisp();
     const int first = draw->VtxBuffer.Size;
     if (page_ == Page::kSeals) Seals(c, live, from, wish);
     else Confirm(c, draw, live, from, dt, wish);

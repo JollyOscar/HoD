@@ -18,7 +18,7 @@
 
 namespace harmony::prestige {
 
-constexpr int kMaxLevel = 10, kChapters = 11, kStatPercent = 2, kLuck = 3, kSkillXpPercent = 5, kSoulPercent = 5, kAbsorbPercent = 10;
+constexpr int kMaxLevel = 10, kChapters = 11, kStatPercent = 2, kLuck = 3, kSkillXpPercent = 5, kSoulPercent = 5, kAbsorbPercent = 10, kGoldPercent = 10;
 constexpr uint32_t kAllSeals = (1u << kChapters) - 1u;
 constexpr double kHoldSeconds = 5.0;
 
@@ -30,6 +30,17 @@ constexpr int Luck(int level) { return Sane(level) * kLuck; }
 constexpr int SkillXpPercent(int level) { return Sane(level) * kSkillXpPercent; }
 constexpr int SoulPercent(int level) { return Sane(level) * kSoulPercent; }
 constexpr int AbsorbPercent(int level) { return Sane(level) * kAbsorbPercent; }  // spells and glyphs
+constexpr int GoldPercent(int level) { return Sane(level) * kGoldPercent; }  // found and from selling
+
+constexpr int64_t kMostGold = 99999999;
+// To the nearest whole coin.
+constexpr int64_t RaisedGold(int64_t gold, int level) {
+  return gold <= 0 ? gold : std::min(kMostGold, (gold * (100 + GoldPercent(level)) + 50) / 100);
+}
+// The shop pays a quarter of an item's price: the price whose quarter is the raised pay.
+constexpr int64_t RaisedPrice(int64_t price, int level) {
+  return price <= 0 || GoldPercent(level) == 0 ? price : RaisedGold(price / 4, level) * 4;
+}
 
 // Up to the next whole number, so that the first level already shows on every character.
 inline float RaisedStat(float stat, int level) {
