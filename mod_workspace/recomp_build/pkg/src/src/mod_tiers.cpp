@@ -4280,6 +4280,7 @@ REX_HOOK_RAW(sub_8244BF10) {
     const float m = harmony::endless::EnemyAtkMult();
     if (m != 1.0f) ctx.f1.f64 *= static_cast<double>(m);
   }
+  harmony::skill_levels::BeforeHit(ctx, base);
   // Sorin: the game can turn the hit away inside this call (blinking after a hit, a teammate's swing).
   // Only HP really lost stops his draw and costs a focus pip.
   const uint32_t hit_player = ctx.r3.u32;

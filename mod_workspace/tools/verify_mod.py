@@ -632,9 +632,9 @@ def verify_skill_levels():
     assert set(range(total[b"SOUL"])) - attack[b"SOUL"] == passive, (
         f"skill_levels_core.h: passive souls differ: {set(range(total[b'SOUL'])) - attack[b'SOUL'] ^ passive}")
     want = {b"SWPN": set(range(20)), b"LERN": set(range(26)) - {2}, b"DKMG": {1, 2, 3, 4}, b"GLYP": set(range(8)) - {4},
-            b"SPRT": {0, 1, 2}, b"BST4": {0, 1, 2, 4}}  # dark magic 4, Soul Steal, stays at 9: it heals
+            b"SPRT": {0, 1, 2}, b"BST4": {0, 1, 2, 4}}  # and Dark Metamorphosis, which only heals
     assert {m: attack[m] for m in want} == want, f"skills that hit: {attack}"
-    print(f"[PASS] Skill levels 10 to 15: {sum(map(len, attack.values())) - 1} skills that hit, {len(passive)} passive souls stay at nine copies.")
+    print(f"[PASS] Skill levels 10 to 15: {sum(map(len, attack.values()))} skills that hit, {len(passive)} passive souls stay at nine copies.")
 
 
 def verify_sorin():
