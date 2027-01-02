@@ -8221,6 +8221,45 @@ def rafe_cards_check(logs: dict[str, str], args: argparse.Namespace) -> list[tup
     return out
 
 
+RAFE_KNIFE = 1551
+
+
+def rafe_subweapon_steps(i: int, role: str, args: argparse.Namespace) -> list[dict]:
+    """Rafe with the Knife: Up + X standing, in the air and right after a lash, then X without Up, then Up + X with nothing worn."""
+    wear = lambda gid: {"do": "set_equip", "char": 13, "slot": 9, "gid": gid}
+    steps = BOOT + [{"do": "roster", "select": 13}, {"do": "wait", "ms": 1500}, {"do": "give", "gid": RAFE_KNIFE},
+                    {"do": "press_until", "button": "A", "state": "solo_prep", "every_ms": 2500, "timeout_ms": 60000}, {"do": "wait", "ms": 2500}]
+    up, rest = {"do": "stick", "x": 0, "y": 1}, {"do": "stick", "x": 0, "y": 0}
+    for gid, parts in ((RAFE_KNIFE, ("stand", "air", "lash", "plain")), (0, ("empty",))):
+        steps += [wear(gid), {"do": "launch", "chapter": 1, "hard": False}, {"do": "wait_for", "state": "in_stage", "timeout_ms": 180000},
+                  {"do": "wait_for", "state": "player", "timeout_ms": 60000}, {"do": "god"}, {"do": "track_enemy", "name": BOSS_CODE[1]}, {"do": "wait", "ms": 4000},
+                  {"do": "warp_boss", "chapter": 1}, {"do": "wait", "ms": 5000}, {"do": "fight_boss", "timeout_ms": 60000}, {"do": "wait", "ms": 1500}]
+        for part in parts:
+            steps += [{"do": "god"}, {"do": "boss_hp_set", "frac": 1.0}, {"do": "mana_full"}, {"do": "enemy_hold"},
+                      {"do": "warp_enemy", "dx": -110, "dy": -20, "face": True, **CH1_ROOM}, {"do": "wait", "ms": 900}, {"do": "rafe", "label": f"pre_{part}"}]
+            if part == "air":
+                steps += [{"do": "press", "button": "A", "ms": 150, "gap_ms": 100}]
+            if part == "lash":
+                steps += [{"do": "press", "button": "X", "ms": 80, "gap_ms": 900}]
+            steps += [*([] if part == "plain" else [up, {"do": "wait", "ms": 100}]),
+                      {"do": "press", "button": "X", "ms": 80, "gap_ms": 1100, "count": 1 if part == "air" else 2}, rest,
+                      {"do": "wait", "ms": 600}, {"do": "rafe", "label": f"post_{part}"}, {"do": "enemy_hold", "on": False}]
+        if gid:
+            steps += [{"do": "return_lobby"}, {"do": "wait_for", "state": "solo_prep", "timeout_ms": 90000}, {"do": "wait", "ms": 2500}]
+    return steps + [{"do": "state"}]
+
+
+def rafe_subweapon_check(logs: dict[str, str], args: argparse.Namespace) -> list[tuple[bool, str]]:
+    """Thrown by Up + X only, by the game itself (its experience for the Knife counts), and no card is played for it."""
+    text, out = "\n".join(logs.values()), []
+    for part, want in (("stand", 2), ("air", 1), ("lash", 2), ("plain", 0), ("empty", 0)):
+        seen = text.split(f"rafe cards pre_{part}:", 1)[-1].split(f"rafe cards post_{part}:", 1)[0]
+        thrown, hits = seen.count("rafe throws his subweapon"), len(re.findall(r"mastery xp char=13 category=5 sub=0 ", seen))
+        out.append((thrown == want and (hits > 0) == (want > 0) and "rafe plays" not in seen and "rafe can't play" not in seen,
+                    f"{part}: thrown {thrown} times, want {want}; {hits} hits counted for the Knife"))
+    return out
+
+
 SKULL_CLASS = "0x821ed4d8"  # method table of the skull the Yorick ("succ") kicks: a shot that can be destroyed
 
 
@@ -9316,6 +9355,10 @@ SCENARIOS = {
         "rafe_spread", "1 solo bot: Rafe plays his four pairs, clears Ch1 and gets the achievement Full Spread (needs a HOD_RAFE=1 sandbox)",
         1, rafe_spread_steps, rafe_spread_check, timeout_s=600, prepare=achievements_prepare,
         mod_settings={"god_mode": False, "infinite_mana": False, "selected_tier": 0, "free_play_unlock_all": True}),
+    "rafe_subweapon": Scenario(
+        "rafe_subweapon", "1 solo bot: Rafe throws the Knife with Up + X standing, in the air and after a lash; X alone and an empty slot stay his whip (needs a HOD_RAFE=1 sandbox)",
+        1, rafe_subweapon_steps, rafe_subweapon_check, timeout_s=900,
+        mod_settings={"god_mode": True, "infinite_mana": False, "selected_tier": 0, "free_play_unlock_all": True}),
     "rafe_cards": Scenario(
         "rafe_cards", "1 solo bot: Rafe's first four card pairs on the held Ch1 boss: played, paid for, landed (needs a HOD_RAFE=1 sandbox)",
         1, rafe_cards_steps, rafe_cards_check, timeout_s=600,

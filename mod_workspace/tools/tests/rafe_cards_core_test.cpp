@@ -110,6 +110,30 @@ static void Hand() {
   Check(ElementBit(kFlame) == 3 && ElementBit(kFrost) == 4 && ElementBit(kStorm) == 5, "fire, ice, lightning");
 }
 
+static void Subweapon() {
+  Throw t;
+  t.See(true, true, true, 0, false, true);
+  Check(t.Holds() && t.Take() && !t.Take(), "Up + X: the game sees one press of B");
+  t.See(false, true, false, 1, false, true);
+  Check(t.Holds(), "X stays hidden while he holds it, wherever the stick goes");
+  t.See(false, false, true, 0, false, true);
+  Check(!t.Holds(), "until he lets go");
+  t.See(true, true, true, 0, false, true);
+  t.See(false, false, true, 0, false, true);
+  Check(t.Holds() && t.Take() && !t.Holds(), "a short tap in the pause of a hit still throws");
+  t.See(true, true, true, 0, false, true);
+  t.See(false, false, true, 0, false, true);
+  for (int i = 0; i < 20; ++i) t.Step(1 / 60.0f);
+  Check(!t.Holds() && !t.Take(), "but not much later");
+  const auto throws = [](bool up, int side, bool down, bool can) {
+    Throw x;
+    x.See(true, true, up, side, down, can);
+    return x.Holds() || x.Take();
+  };
+  Check(!throws(false, 0, false, true) && !throws(true, 1, false, true) && !throws(true, -1, false, true) && !throws(true, 0, true, true), "any other direction: his whip");
+  Check(!throws(true, 0, false, false), "nothing worn, or in a rush: his whip");
+}
+
 static void Whip() {
   Mode m;
   Check(!m.On() && LashSpeed(m.suit) == 1.0f, "the usual whip");
@@ -318,6 +342,7 @@ static void Net() {
 }
 
 int main() {
+  Subweapon();
   Cards();
   Hand();
   Whip();

@@ -21,12 +21,14 @@ class ShownCards {
  private:
   uint8_t* base_;
   bool on_ = false;
-  uint32_t real_[kSlots]{};
+  uint32_t real_[kSlots]{}, real_row_ = 0;
 };
 
 // Around the page's own step (sub_823F3498, hooked in sorin_skills.cpp). `row_slot` = the equipment slot of the row he is on.
 void BeforeStep(uint8_t* base, uint32_t row_slot);
 void AfterStep(PPCContext& ctx, uint8_t* base, uint32_t page);
+// Before the game builds the page (sub_823F3010, `session` holds the row to start on): back from his subweapons, back to their row.
+void BeforePage(uint8_t* base, uint32_t session);
 // Inside that step, asked by the game's "was this button pressed": true = the game must not see it. On the Suit, A takes the next one.
 bool HidesPress(PPCContext& ctx, uint8_t* base);
 

@@ -10,7 +10,8 @@ OWN = {"rafe_cards.cpp", "rafe_cards.h", "rafe.cpp", "rafe.h"}
 # function: (where it is called, how often, what its body must hold before anything it changes, why that is enough)
 CALLS = {
     "ReadInput": ({"sorin_moves.cpp": 1}, "!IsRafe(player) || !IsLocal(player) || !stage_flow::IsInStage()) return false;", "the hook goes on as before"),
-    "Hides": ({"sorin_moves.cpp": 2}, "button != 0u && std::find(t_hidden", "t_hidden is only filled inside ReadInput, after its guard"),
+    "Answer": ({"sorin_moves.cpp": 2}, "if (button == 0u || (button != t_hidden.sub && button != t_hidden.rb && button != t_hidden.skill && button != t_hidden.attack)) return -1;",
+               "t_hidden is only filled inside ReadInput, after its guard; -1 = the game's own answer"),
     "BodyHeight": ({"mod_tiers.cpp": 1}, "if (!player || player != L.player || !L.rush.on) return 0;", "0 = the box stays as it is"),
     "AfterHitboxes": ({"mod_tiers.cpp": 1}, "if (!player || player != L.player) return;", "L.player is only set for a Rafe"),
     "AfterPlayerStep": ({"mod_tiers.cpp": 1}, "if (!his || !in_stage || guest::LooksLikeSkeleton(player)) {", "before it only a friend's Rafe is heard"),
@@ -68,7 +69,7 @@ def main() -> int:
         check(not guard or all(w > at for w in writes) or name == "OnStageChange", f"{name}: writes nothing before it")
     check(len(re.findall(r"\bL\.player = |ResetLocal\(player\);", text)) == 2 and "if (L.player != player) ResetLocal(player);" in body(text, "AfterPlayerStep"),
           "L.player is set in one place, after the guard of AfterPlayerStep")
-    check(text.count("t_hidden = {") == 2 and "t_hidden = {sub, rb, skill};" in body(text, "ReadInput"), "buttons are only hidden while his own input is read")
+    check(text.count("t_hidden = {") == 2 and "t_hidden = {sub, rb, skill, L.sub.Holds() ? attack : 0u};" in body(text, "ReadInput"), "buttons are only hidden while his own input is read")
     print(f"{bad} check(s) failed" if bad else "all passed")
     return bool(bad)
 

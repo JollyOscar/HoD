@@ -551,7 +551,8 @@ inline constexpr std::array<Guide, 14> kGuides = {{
      "- B and a direction plays an Arcana: what happens. The Suit in his hand, turned with RB and Y, is its element.\n"
      "- The whip doesn't stop him: hold the direction he faces and he walks on while he lashes.\n"
      "- Bosses give him new cards. A copy of a card is a level.\n"
-     "- He uses his own whips and Jonathan's armor. He has no subweapons."},
+     "- Up + X throws his subweapon, one of those of the other whip users.\n"
+     "- He uses his own whips and Jonathan's armor."},
 }};
 
 struct GroupText {

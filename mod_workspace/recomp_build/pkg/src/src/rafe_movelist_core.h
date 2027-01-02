@@ -41,6 +41,8 @@ inline std::string PairText(Arcana a, Suit s) {
 inline std::vector<Move> Moves() {
   std::vector<Move> m;
   m.push_back({"X", "Lash", "", "The whip in his hand. He can walk on while he lashes: hold the direction he faces."});
+  m.push_back({"Up + X", "Subweapon", "its own MP",
+               "Throws the subweapon he wears, one at a time: all those of the other whip users, which level up by use. With none worn he lashes."});
   m.push_back({"RB / Y", "Next / previous Suit", "", "Turns the Suit in his hand. It decides the element of the next card he plays."});
   for (int a = 0; a < kArcanas; ++a) {
     for (int s = 0; s < kSuits; ++s) {
@@ -55,6 +57,7 @@ inline std::vector<Move> Moves() {
 inline std::vector<std::string> Notes() {
   return {
       "Two cards make one move: the Arcana (B and a direction) says what happens, the Suit in his hand with which element.",
+      "His subweapon is the row under RB on the Offensive Gear page.",
       "Copies of a card are its level, up to " + std::to_string(kMostCopies) + ". Each one past the first adds " + Pct(kPowerPerCopy) +
           " damage to every pair the card is in.",
       "Bosses give cards when he helps to beat them: " + Pct(kBossAgain) + " for one more copy. Any other enemy has a card " + Num(kAnyEnemy * 100.0) + "% of the time.",

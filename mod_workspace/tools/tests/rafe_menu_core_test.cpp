@@ -36,6 +36,10 @@ int main() {
   CHECK(NextSuit(kFrost, level) == kStorm && NextSuit(kStorm, level) == kFlame);
   CHECK(BarOf(0) < 0.0f && BarOf(1) == 0.0f && BarOf(5) == 0.5f && BarOf(9) == 1.0f && BarOf(20) == 1.0f);
 
+  // his subweapon: its row, the slot it is worn in, the row whose list the game opens for that slot
+  CHECK(harmony::sorin_skills::kRowSlots[kSubweaponRow] == kSubweaponRowSlot && harmony::sorin_skills::kRowSlots[kRowOfItsList] == kSubweaponSlot);
+  CHECK(kSubweaponSlot >= kFirstSlot && kSubweaponSlot < kFirstSlot + kSlots && kSubweaponRowSlot == kFirstSlot + kSlots);
+
   // ids: nobody else's, and there and back
   std::set<uint32_t> cells, texts;
   for (int card = 0; card < kCards; ++card) {

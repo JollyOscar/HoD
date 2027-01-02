@@ -2,6 +2,8 @@
 // Cards, names and numbers: rafe_cards_core.h. Offline test: tools/tests/rafe_menu_core_test.cpp. Engine side: rafe_menu.cpp.
 //
 //   X whip   Y empty (it takes the previous Suit)   RB the Suit in his hand, A = the next one   B, Up, Forward, Down + B his Arcana
+//   the row under RB: his subweapon (Up + X). It is a real item in the slot of Up + B, which the game throws from; the row is the
+//   one of Soma's ability soul, empty for everybody else. A there opens the game's own list for the slot of Up + B.
 //
 // To the page a card is an item of the spirit category, as Sorin's skills are. A card he doesn't have leaves its row empty.
 #pragma once
@@ -18,6 +20,7 @@ namespace harmony::rafe_menu {
 using namespace harmony::rafe;
 
 constexpr uint32_t kSlots = 5;  // 8..12: the four Arcana and the Suit in hand
+constexpr uint32_t kSubweaponRowSlot = 13, kSubweaponRow = 3, kRowOfItsList = 5;  // the row shown, and the one whose list is opened
 constexpr uint32_t GidOf(int card) { return card < 0 ? 0u : kCategoryGid + IdOf(card); }  // 0 = an empty slot
 constexpr int CardOfGid(uint32_t gid) { return gid < kCategoryGid ? -1 : CardOfId(gid - kCategoryGid); }
 

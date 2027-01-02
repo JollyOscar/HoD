@@ -21,7 +21,7 @@ int main() {
     CHECK(!m.input.empty() && !m.what.empty() && names.insert(m.name).second);
     CHECK(m.what.find(movelist::kNotYet) == std::string::npos);  // only what can be played
   }
-  CHECK(static_cast<int>(names.size()) == ready + 2);
+  CHECK(static_cast<int>(names.size()) == ready + 3);
   for (int card = 0; card < kCards; ++card) {
     const auto from = movelist::SourcesOf(card, "Boss");
     CHECK(!from.empty() && (Usable(card) || from.size() == 1));

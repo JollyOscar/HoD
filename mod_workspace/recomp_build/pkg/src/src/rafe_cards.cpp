@@ -39,6 +39,7 @@
 #include "widescreen.h"
 
 extern "C" REX_FUNC(__imp__sub_824495E8);  // ReadPlayerInput(player, dt)
+extern "C" REX_FUNC(__imp__sub_824451B0);  // ButtonHeld(button, pad)
 extern "C" REX_FUNC(__imp__sub_82445228);  // ButtonPressed(button, pad)
 
 namespace harmony::rafe_cards {
@@ -53,7 +54,7 @@ using namespace guest::raw;
 
 // Player object
 constexpr uint32_t kOpd = 44u, kFeet = 2260u, kCentre = 2284u, kActive = 2321u, kId = 2328u, kDll = 2340u, kLocal = 2352u, kPad = 2356u,
-                   kScripted = 2364u, kReadsPad = 2380u, kFrozen = 2932u;
+                   kScripted = 2364u, kReadsPad = 2380u, kFrozen = 2932u, kLoadout = 2504u;
 // Character object. The states are Soma's; that Jonathan's module uses the same numbers is not checked yet.
 constexpr uint32_t kPhysics = 88u, kGround = 556u, kState = 572u, kNextState = 580u, kFacingLeft = 592u;
 constexpr uint32_t kStateDive = 22u, kHurtFirst = 26u, kHurtLast = 31u;
@@ -63,8 +64,8 @@ constexpr uint32_t kEnemyX = 88u, kEnemyY = 92u;
 // Buttons as the game numbers them, and where the save keeps the remapping (sub_824495E8)
 constexpr uint32_t kRemap = 4120u;
 constexpr uint32_t kPhysical[9] = {13, 14, 15, 16, 7, 8, 9, 10, 6};
-constexpr uint32_t kActSub = 1u, kActRb = 2u, kActSkill = 3u;
-constexpr uint32_t kDefaultSub = 16u, kDefaultRb = 8u, kDefaultSkill = 14u;
+constexpr uint32_t kActAttack = 0u, kActSub = 1u, kActRb = 2u, kActSkill = 3u;
+constexpr uint32_t kDefaultAttack = 15u, kDefaultSub = 16u, kDefaultRb = 8u, kDefaultSkill = 14u;
 
 // The game's own sounds, until he has some of his own.
 constexpr uint32_t kSeRush = 3u, kSeSlam = 45u, kSeBlast = 172u, kSeTurn = 217u, kSeNo = 220u, kSeCast = 376u;
@@ -110,6 +111,7 @@ struct Local {
   uint32_t player = 0;
   float x = 0, y = 0, feet = 0, dt = 1.0f / 60.0f, power = 1.0f;
   SkillPress skill;
+  Throw sub;
   int turn = 0;  // Suits to go on (+) or back (-)
   bool skill_pressed = false, up = false, down = false;
   int side = 0;
@@ -136,7 +138,11 @@ struct Local {
 Local L;
 uint32_t g_next_id = 0;
 std::atomic<bool> g_plays{false};
-thread_local std::array<uint32_t, 3> t_hidden{};  // his buttons, while the game reads the pad
+// His buttons while the game reads the pad, 0 = the game's own answer. skill: B, which the game may see for his subweapon only.
+struct Hidden {
+  uint32_t sub = 0, rb = 0, skill = 0, attack = 0;
+};
+thread_local Hidden t_hidden{};
 
 // 0x7100..0x7FFF: Sorin's are 0x6000..0x6FFF, those of his dual crush 0x7000 and a few more (sorin_crush.cpp).
 uint32_t NewAttackId() { return 0x7100u + g_next_id++ % 0xF00u; }
@@ -169,7 +175,7 @@ struct Shared {
     uint32_t owned = 0;  // bit per Suit
     Clock::time_point at{};
   } own;
-  int n_turns = 0, n_cast = 0, n_refused = 0, n_blast = 0, n_slam = 0, n_rush = 0, n_flames = 0, n_boxes = 0, n_hits = 0;
+  int n_thrown = 0, n_turns = 0, n_cast = 0, n_refused = 0, n_blast = 0, n_slam = 0, n_rush = 0, n_flames = 0, n_boxes = 0, n_hits = 0;
   int n_hits_of[kArcanas][kSuits] = {};
   float rush_way = 0, hp_taken = 0;
 };
@@ -412,7 +418,16 @@ void OnKill(uint32_t enemy_id) {
 
 // ---- Input ---------------------------------------------------------------------------
 
-bool Hides(uint32_t button) { return button != 0u && std::find(t_hidden.begin(), t_hidden.end(), button) != t_hidden.end(); }
+int Answer(uint32_t button, bool press) {
+  if (button == 0u || (button != t_hidden.sub && button != t_hidden.rb && button != t_hidden.skill && button != t_hidden.attack)) return -1;
+  if (button != t_hidden.skill) return 0;
+  if (!press) return L.sub.Holds() ? 1 : 0;
+  if (!L.sub.Take()) return 0;
+  if (testbot::Active()) REXLOG_INFO("[test] rafe throws his subweapon");
+  std::lock_guard lock(S().mutex);
+  ++S().n_thrown;
+  return 1;
+}
 
 bool ReadInput(PPCContext& ctx, uint8_t* base, uint32_t player) {
   if (!player || !REX_KERNEL_MEMORY() || !IsRafe(player) || !IsLocal(player) || !stage_flow::IsInStage()) return false;
@@ -420,9 +435,10 @@ bool ReadInput(PPCContext& ctx, uint8_t* base, uint32_t player) {
     __imp__sub_824495E8(ctx, base);
     L.skill_pressed = L.up = L.down = false;
     L.side = L.turn = 0;
+    L.sub = {};
     return true;
   }
-  uint32_t sub = kDefaultSub, rb = kDefaultRb, skill = kDefaultSkill;
+  uint32_t attack = kDefaultAttack, sub = kDefaultSub, rb = kDefaultRb, skill = kDefaultSkill;
   const uint32_t pad = U32(player + kPad);
   const PPCContext saved = ctx;
   sub_82223348(ctx, base);
@@ -431,6 +447,7 @@ bool ReadInput(PPCContext& ctx, uint8_t* base, uint32_t player) {
       const uint8_t i = *At(save + kRemap + action);
       return i < 9u ? kPhysical[i] : fallback;
     };
+    attack = physical(kActAttack, kDefaultAttack);
     sub = physical(kActSub, kDefaultSub);
     rb = physical(kActRb, kDefaultRb);
     skill = physical(kActSkill, kDefaultSkill);
@@ -449,9 +466,18 @@ bool ReadInput(PPCContext& ctx, uint8_t* base, uint32_t player) {
     L.up = (dirs & player_moves::kInUp) != 0u;
     L.down = (dirs & player_moves::kInDown) != 0u;
     L.side = (dirs & player_moves::kInLeft) ? -1 : (dirs & player_moves::kInRight) ? 1 : 0;
+    const bool now = pressed(attack);
+    ctx.r3.u64 = attack;
+    ctx.r4.u64 = pad;
+    __imp__sub_824451B0(ctx, base);
+    const uint32_t worn = U32(player + kLoadout);
+    L.sub.See(now, (ctx.r3.u32 & 0xFFu) != 0u, L.up, L.side, L.down,
+              IsGuestPtr(worn) && IsSubweapon(U32(worn + kSubweaponSlot * 4u)) && !L.rush.on);
+  } else {
+    L.sub = {};
   }
   ctx = saved;
-  t_hidden = {sub, rb, skill};
+  t_hidden = {sub, rb, skill, L.sub.Holds() ? attack : 0u};
   __imp__sub_824495E8(ctx, base);
   t_hidden = {};
   return true;
@@ -499,6 +525,7 @@ void AfterPlayerStep(PPCContext& ctx, uint8_t* base, uint32_t player, uint32_t d
     }
   }
   L.waits.Step(dt);
+  L.sub.Step(dt);
   L.mode.Step(dt);
   L.cast = std::max(0.0f, L.cast - dt);
   StepSkill(ctx, base, player, dll, found, facing, grounded, !hurt && !scripted && !dives && !still && !L.rush.on);
@@ -826,12 +853,12 @@ std::string DescribeForTest() {
   std::lock_guard lock(s.mutex);
   char b[400];
   std::snprintf(b, sizeof(b),
-                "cards %s hand %s whip %s turns %d cast %d refused %d blast %d slam %d rush %d way %.0f flames %d boxes %d hits %d damage %.0f "
+                "cards %s hand %s whip %s thrown %d turns %d cast %d refused %d blast %d slam %d rush %d way %.0f flames %d boxes %d hits %d damage %.0f "
                 "of magician_flame %d magician_frost %d chariot_flame %d chariot_frost %d",
-                cards.c_str(), NameOf(found.hand), NameOf(s.own.whip), s.n_turns, s.n_cast, s.n_refused, s.n_blast, s.n_slam, s.n_rush, s.rush_way, s.n_flames,
+                cards.c_str(), NameOf(found.hand), NameOf(s.own.whip), s.n_thrown, s.n_turns, s.n_cast, s.n_refused, s.n_blast, s.n_slam, s.n_rush, s.rush_way, s.n_flames,
                 s.n_boxes, s.n_hits, s.hp_taken, s.n_hits_of[kMagician][kFlame], s.n_hits_of[kMagician][kFrost], s.n_hits_of[kChariot][kFlame],
                 s.n_hits_of[kChariot][kFrost]);
-  s.n_turns = s.n_cast = s.n_refused = s.n_blast = s.n_slam = s.n_rush = s.n_flames = s.n_boxes = s.n_hits = 0;
+  s.n_thrown = s.n_turns = s.n_cast = s.n_refused = s.n_blast = s.n_slam = s.n_rush = s.n_flames = s.n_boxes = s.n_hits = 0;
   s.rush_way = s.hp_taken = 0;
   for (auto& row : s.n_hits_of) std::fill(std::begin(row), std::end(row), 0);
   return b;

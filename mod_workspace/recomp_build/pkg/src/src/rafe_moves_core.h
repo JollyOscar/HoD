@@ -7,6 +7,7 @@
 #include <array>
 #include <cmath>
 #include <cstdint>
+#include <utility>
 
 #include "rafe_cards_core.h"
 #include "sorin_moves_core.h"
@@ -109,6 +110,26 @@ struct Mode {
   }
 };
 constexpr float LashSpeed(Suit mode) { return mode == kFrost ? kTune.frost_speed : 1.0f; }
+
+// ---- Sub weapons: Up + X ----
+// They are the game's own, those of the other whip users, and the game throws them for "Up + B", which is a card of his. So X with the
+// stick straight up is shown to the game as B, and hidden as X until he lets go. Anything else with X is his whip.
+constexpr float kThrowKept = 0.25f;  // the game doesn't read the pad in the pause of a hit: the press waits that long for it
+struct Throw {
+  bool on = false;  // X is his sub weapon and not his whip
+  float ask = 0;    // the press the game has not read yet
+  void See(bool pressed, bool held, bool up, int side, bool down, bool can) {
+    if (pressed) {
+      on = can && up && side == 0 && !down;
+      ask = on ? kThrowKept : 0.0f;
+    } else if (!held) {
+      on = false;
+    }
+  }
+  bool Take() { return std::exchange(ask, 0.0f) > 0.0f; }  // the game asks whether B was pressed: yes, once
+  bool Holds() const { return on || ask > 0.0f; }
+  void Step(float dt) { ask = std::max(0.0f, ask - dt); }
+};
 
 // One lash hits once with its card: at the moment the whip is longest, so the tip is where the player sees it.
 // Measured in the game: boxes from 0.117 s on, at first only the wind-up (22 behind him, in pictures that stand still for a moment);

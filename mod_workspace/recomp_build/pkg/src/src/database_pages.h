@@ -434,7 +434,6 @@ class Book {
     const bool rafes = x.type == kWeapon && x.mask == Bit(kRafe);
     if (rafes) Bullet(p, "Long reach. His whips don't grow: his cards do that work, and a better whip makes them stronger, too.");
     else if (const GroupText* g = WeaponGroup(x.group)) Bullet(p, g->how);
-    if (!rafes && grows && (x.mask & Bit(kRafe)) != 0u) Bullet(p, "In Rafe's hands it stays at the first number.");
     if (grows) Bullet(p, "The first number is without skills, the second with all skills that count at level 9.");
     Bullets(p, kSpecialWeapons, BaseOf(x));
     if ((x.mask & Bit(kSorin)) != 0u && (x.mask & (Bit(1) | Bit(2))) != 0u && x.group != 0) {

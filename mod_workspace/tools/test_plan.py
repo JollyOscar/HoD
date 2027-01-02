@@ -114,7 +114,7 @@ RULES = [
     Rule("sorin_movelist.*", look="F6 > Character > Sorin's Moves, playing him and not (`bot_test.py menu --keep-open`, one screenshot each)"),
     Rule("sorin_gear.cpp", ("sorin_gear",)),
     Rule("rafe.cpp rafe.h rafe_core.h", ("rafe",)),
-    Rule("rafe_cards.cpp rafe_cards.h", ("rafe_cards_coop",), look="one clip of the four pairs",
+    Rule("rafe_cards.cpp rafe_cards.h", ("rafe_cards_coop", "rafe_subweapon"), look="one clip of the four pairs",
          note="the co-op run holds every solo check too; the rules alone: rafe_cards_core_test"),
     Rule("rafe_menu.cpp rafe_menu.h", ("rafe_cards",),
          look="Rafe's skill page (Preparations > equipment): five rows, A on RB turns the Suit, bars, texts; the same page of Jonathan and Sorin"),

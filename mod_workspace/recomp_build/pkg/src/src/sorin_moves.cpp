@@ -1118,8 +1118,8 @@ bool BookOpen() {
 }
 
 bool OnButtonPressed(PPCContext& ctx, uint8_t* base) {
-  if (harmony::rafe_cards::Hides(ctx.r3.u32)) {
-    ctx.r3.u64 = 0u;
+  if (const int his = harmony::rafe_cards::Answer(ctx.r3.u32, true); his >= 0) {
+    ctx.r3.u64 = static_cast<uint32_t>(his);
     return true;
   }
   InputRead* r = t_read;
@@ -2580,7 +2580,7 @@ REX_HOOK_RAW(sub_824451B0) {
   using namespace harmony::sorin_moves;
   const uint32_t button = ctx.r3.u32;
   __imp__sub_824451B0(ctx, base);
-  if (harmony::rafe_cards::Hides(button)) ctx.r3.u64 = 0u;
+  if (const int his = harmony::rafe_cards::Answer(button, false); his >= 0) ctx.r3.u64 = static_cast<uint32_t>(his);
   InputRead* r = t_read;
   if (!r) return;
   if (button == r->attack) {

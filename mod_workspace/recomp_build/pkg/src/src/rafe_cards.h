@@ -60,7 +60,8 @@ Move MoveOf(uint32_t player);  // any player's Rafe
 
 // ---- Called from the hooks other files have.
 bool ReadInput(PPCContext& ctx, uint8_t* base, uint32_t player);  // sub_824495E8. True = it was his, and the game has read its pad
-bool Hides(uint32_t button);                                      // the game asks for a button that is his
+// The game asks for a button, `press` = pressed this frame, else held. -1 = not one of his: its own answer counts. 0 no, 1 yes.
+int Answer(uint32_t button, bool press);
 void AfterPlayerStep(PPCContext& ctx, uint8_t* base, uint32_t player, uint32_t dll, bool is_local, float dt);
 void AfterHitboxes(PPCContext& ctx, uint8_t* base, uint32_t player);  // sub_8244A450
 int BodyHeight(uint32_t player);                                      // how high he can be hit, 0 = as he is

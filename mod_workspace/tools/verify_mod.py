@@ -693,8 +693,9 @@ def verify_rafe():
     assert not any(model.usable(k, c) for k in RAFE_KEYS for c in (*CHAR_IDS, SORIN_ID))
     assert all(model.usable(k, RAFE_ID) for k in RAFE_KEYS)
     others = [k for k in model.raw_mask if model.usable(k, RAFE_ID) and k not in RAFE_KEYS]
-    assert {k for k in others if k[0] == 3} == {(3, R.BASE_WHIP)} and {k[0] for k in others} == {3, 4, 13}, "Rafe can use another character's skill"
-    assert {k for k in others if k[0] == 4} == {k for k in model.raw_mask if k[0] == 4 and model.usable(k, R.JONATHAN_ID)}
+    assert {k for k in others if k[0] == 3} == {(3, R.BASE_WHIP)} and {k[0] for k in others} == {3, 4, 5, 13}, "Rafe can use another character's skill"
+    for kind in (4, 5):  # clothes, subweapons
+        assert {k for k in others if k[0] == kind} == {k for k in model.raw_mask if k[0] == kind and model.usable(k, R.JONATHAN_ID)}
 
     seen, best, compared, worst = {m: set() for m in range(4)}, {}, 0, 0
     from gen_loot_catalog import stage_files

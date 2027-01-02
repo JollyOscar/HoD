@@ -13,8 +13,8 @@ What it adds when on
     random chest pools, the +1 / +2 in Hard+ / Legend boss chests, appended after every other drop step.
 
 Who can use what (rafe_can_use here, CanUse in src/rafe_core.h): his own whips and the Vampire Killer they are made from; armour of
-his own and everything Jonathan can wear; consumables. No subweapons and no martial arts: his skills are his cards, which are no items
-of any table (src/rafe_cards_core.h).
+his own and everything Jonathan can wear; Jonathan's subweapons, as every whip user has them (he throws them with Up + X);
+consumables. No martial arts: his other skills are his cards, which are no items of any table (src/rafe_cards_core.h).
 """
 
 from __future__ import annotations
@@ -63,8 +63,9 @@ TEXT_IDS = tuple((16 << 26) | (c << 16) | TEXT_INDEX for c in TEXT_CATS)
 STARTING_GIDS = (WEAPON_GID + FIRST_WEAPON, 0, 0, GUARD_GID + 163) + (0,) * 11
 
 # Record +40: the slots the equipment menu lets the cursor stop on. Jonathan's are 2..11 and 14. Rafe can also change his whip (0)
-# and the Suit in his hand (12, RB). Slot 1 stays off: Y takes the previous Suit.
-WHIP_SLOT, SUIT_SLOT = 0, 12
+# and the Suit in his hand (12, RB), and his subweapon in the row under it (13, Soma's ability soul; src/rafe_menu_core.h).
+# Slot 1 stays off: Y takes the previous Suit.
+WHIP_SLOT, SUIT_SLOT, SUBWEAPON_ROW = 0, 12, 13
 
 # ---- items ------------------------------------------------------------------------------------------------------------
 # pool: random chest pool (10 = lowest ... 0 = highest), None = never. drops: (stage stem, per-mille weight) boss chest entries
@@ -132,6 +133,8 @@ def rafe_can_use(key: Key, raw_mask: int) -> bool:
         return bool(raw_mask & RAFE_BIT) or iid == BASE_WHIP
     if itype == 4:
         return bool(raw_mask & (RAFE_BIT | JONATHAN_BIT))
+    if itype == 5:
+        return bool(raw_mask & JONATHAN_BIT)
     return False
 
 
@@ -203,6 +206,6 @@ def patch_character_record(rec: bytes) -> bytes:
     struct.pack_into(">HH", out, 28, BASE_HP, BASE_MP)
     out[34:39] = bytes(STATS[k] for k in ("str", "int", "con", "mnd", "lck"))
     slots = struct.unpack_from(">H", out, 40)[0]
-    struct.pack_into(">H", out, 40, slots | 1 << WHIP_SLOT | 1 << SUIT_SLOT)
+    struct.pack_into(">H", out, 40, slots | 1 << WHIP_SLOT | 1 << SUIT_SLOT | 1 << SUBWEAPON_ROW)
     struct.pack_into(">15I", out, 44, *STARTING_GIDS)
     return bytes(out)
