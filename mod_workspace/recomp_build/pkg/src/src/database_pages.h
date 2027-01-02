@@ -994,6 +994,7 @@ class Book {
         for (const uint32_t gid : c.grows) LinkGid(gid, p);
         if (id == 3 || id == 4 || id == 5 || id == 6 || id == 7 || id == 9 || id == 10) Text(p, "The mod counts the character's other skills too, past the old maximum.");
       }
+      if (id == kRafe) Text(p, "For him this counts for the Vampire Killer only. His own whips stay as they are.");
       Link(p, "topic:growth");
     }
     Head(p, "Dual crushes");

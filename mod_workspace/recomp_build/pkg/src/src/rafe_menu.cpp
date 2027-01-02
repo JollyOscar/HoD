@@ -57,6 +57,7 @@ ShownCards::ShownCards(uint8_t* base) : base_(base) {
     REX_STORE_U32(SlotAt(slot), GidOf(CardInSlot(slot, SuitInHand(), &Level)));
   }
   real_row_ = REX_LOAD_U32(SlotAt(kSubweaponRowSlot));
+  if (IsSubweapon(real_row_)) real_row_ = 0u;  // the same: nothing of his is ever worn there
   REX_STORE_U32(SlotAt(kSubweaponRowSlot), real_[kSubweaponSlot - kFirstSlot]);
 }
 

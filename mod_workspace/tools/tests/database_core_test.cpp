@@ -315,7 +315,7 @@ void Rafe() {
   }
   CHECK(!without.Listed(13) && with.Listed(13) && !with.Listed(12) && with.Listed(1));
   CHECK(without.data().Find(kWeapon, 1)->mask == 0x1Cu);  // the game's own mask, nothing added
-  CHECK(!Shows(with.Make("char:13", view), "What raises the weapon's attack"));
+  CHECK(Shows(with.Make("char:13", view), "What raises the weapon's attack") && Shows(with.Make("char:13", view), "the Vampire Killer only"));
   CHECK(Who(kEveryone) == "Everybody" && Who(kEveryone, kEveryone | Bit(kRafe)) == "Everybody but Rafe");
   for (int card = 0; card < harmony::rafe::kCards; ++card) CHECK(Shows(with.Make("card:" + std::to_string(card), view), "Where to get it"));
 }

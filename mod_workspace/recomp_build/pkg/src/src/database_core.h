@@ -416,9 +416,7 @@ inline void ReadCharacters(const Bytes& b, Data& out) {
       for (size_t i = 0; i < 8; ++i) {
         if (const uint32_t gid = U32(b, at + 44 + 4 * i); gid != 0u) c.starts.push_back(gid);
       }
-      if (id != static_cast<uint32_t>(kRafe)) {  // his record has Jonathan's list, but he has none of those skills
-        for (uint32_t i = 0; i < listed; ++i) c.grows.push_back(U32(b, at + kFixed + 4u * i));
-      }
+      for (uint32_t i = 0; i < listed; ++i) c.grows.push_back(U32(b, at + kFixed + 4u * i));
     }
     at += kFixed + 4u * listed;
   }
