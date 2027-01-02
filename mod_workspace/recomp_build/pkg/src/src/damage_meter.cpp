@@ -713,7 +713,7 @@ void RecordLocalHit(uint32_t enemy, int local_attack, bool measured, float hp_dr
                     float attack_dmg, bool lethal, bool with_others) {
   if (local_attack == 0) return;
   harmony::sorin_moves::OnLocalHit(enemy, measured ? hp_drop : attack_dmg);
-  harmony::rafe_cards::OnLocalHit(enemy, measured ? hp_drop : attack_dmg);
+  if (local_attack != 2) harmony::rafe_cards::OnLocalHit(enemy, measured ? hp_drop : attack_dmg);  // a dual crush is no card's hit
   harmony::balance_probe::OnLocalHit(enemy, measured ? hp_drop : attack_dmg, lethal);
   const bool dual = local_attack == 2;
   float amount = 0.0f;
