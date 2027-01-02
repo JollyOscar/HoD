@@ -27,6 +27,8 @@
 #include <rex/memory/utils.h>
 #include <rex/system/kernel_state.h>
 
+#include "curses_page.h"
+#include "prestige_page.h"
 #include "menu_modes.h"
 #include "menu_tiers_core.h"
 #include "mod_tiers.h"
@@ -183,6 +185,7 @@ REX_HOOK_RAW(sub_82414380) {
   }
   if (!page || Survival(base) || !Decides(base)) return;
   g_select.page = page;
+  harmony::curses_page::OnSelectOpened();
   g_select.tier = g_select.saved = harmony::mod_tiers::LocalTier();
   if (const int step = SelectStep(base); step >= kHardPlus) {
     ShowStep(ctx, base, U32(base, page + kPageWord), step, "chapter select");
@@ -199,6 +202,7 @@ REX_HOOK_RAW(sub_82414908) {
     }
     return;
   }
+  if (U8(base, page + kPageLeaving) == 0 && harmony::curses_page::OnSelectStep(ctx, base, page)) return;
   const int before = SelectStep(base);
   const bool was_leaving = U8(base, page + kPageLeaving) != 0;
   if (const HardTier now = harmony::mod_tiers::LocalTier(); now != g_select.saved) {
@@ -209,12 +213,14 @@ REX_HOOK_RAW(sub_82414908) {
   g_select.running = true;
   __imp__sub_82414908(ctx, base);
   g_select.running = false;
+  harmony::menu_modes::OnSelectTicked();
   const int after = SelectStep(base);
   // The game wrote its own "Hard" if its switch ran.
   if (after != before) {
     ShowStep(ctx, base, U32(base, page + kPageWord), after, "chapter select");
     harmony::menu_modes::OnSelectStepChanged(ctx, base, page);
   }
+  if (after == kLegend) harmony::prestige_page::OnSelect(U8(base, page + kPageLeaving) != 0 ? 0 : harmony::menu_modes::ChapterOnRow(base, page));
   if (g_select.hidden && after != before) PlayMenuSound(ctx, base, kSoundValue);
   if (!was_leaving && U8(base, page + kPageLeaving) != 0) {
     if (after != kNormal && g_select.tier != g_select.saved) harmony::mod_tiers::SetSelectedTier(g_select.tier);

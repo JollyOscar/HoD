@@ -35,11 +35,13 @@ enum class HardTier : uint8_t {
 
 constexpr uint32_t kPropertyModTier = 0x54494552u;  // 'TIER' (stripped before guest sees properties)
 
+// Experience of skills that level by use, times the original game's. Fixed, the same for everybody.
+constexpr int kMasteryExpMult = 10;
+
 struct ModSettings {
   HardTier tier = HardTier::kHard;
 
   // Progression & Economy (Host-synced)
-  int mastery_exp_mult = 5;              // 1..10x (default 5x)
   int gold_mult = 2;                     // 1..10x in-stage gold drops (default 2x)
   int bonus_luck = 0;                    // 0..50 global LCK bonus (default +0)
 
@@ -81,6 +83,10 @@ struct ModSettings {
   int pity_mode = 1;
   // Party-size boss scaling (v12, Host-synced): 0=Off, 1=Light, 2=Standard (party_scale_core.h).
   int party_boss_scaling = 0;
+  // Curses of the coming stage (v13, Host-synced): a set of curses_core.h bits. Never saved.
+  uint8_t curses = 0;
+  // Which characters everybody in the room has (v13, bit n - 1 = character n): the rival of the curse Hunted is one of them.
+  uint16_t shared_cast = 0;
 };
 
 // Initialize persistence from <user_data_root>/mod_progress.toml and scan
@@ -118,10 +124,9 @@ bool IsTierSelectable(HardTier tier);
 bool FreePlayUnlockAll();
 void SetFreePlayUnlockAll(bool enabled);
 void SetSelectedTier(HardTier tier);
+void ResetProgress();  // Prestige: no chapter is beaten on Hard+ or Legend any more
 
 // Local QoL slider controls (broadcast to guests when hosting; persisted in mod_progress.toml).
-int MasteryExpMultiplier();
-void SetMasteryExpMultiplier(int mult);
 int GoldMultiplier();
 void SetGoldMultiplier(int mult);
 int BonusLuck();
@@ -175,7 +180,6 @@ void SetPartyBossScaling(int mode);
 void ResetQolDefaults();
 
 // Effective runtime QoL values (use host settings when guest in co-op).
-int EffectiveMasteryExpMultiplier();
 int EffectiveGoldMultiplier();
 int EffectiveBonusLuck();
 // 0 outside a Hard+/Legend stage, 1 in Hard+, 2 in Legend (the tier the current stage loaded).
@@ -218,6 +222,14 @@ int EffectiveBossChestSyncMode();
 int EffectiveTechFpsMode();
 int EffectivePityMode();
 int EffectivePartyBossScaling();
+// Curses (curses_core.h): the host's in co-op. Setting them is refused in a stage, so a stage keeps the set it began with.
+bool SetCurses(uint8_t set);
+uint8_t EffectiveCurses();
+uint16_t EffectiveSharedCast();  // see ModSettings::shared_cast
+uint8_t OwnCurses();  // the ones this player has put on, also while the daily challenge has its own
+// The daily challenge (menu_modes): while set, the host's (or solo player's) rules are these curses, no God Mode, no infinite MP, no
+// extra MP regen, the usual revive and no party boss HP. The player's own settings stay as they are.
+void SetDailyRules(std::optional<uint8_t> curses);
 
 // HUD Tier Badge visibility preference (persisted in mod_progress.toml).
 bool ShowTierHud();
@@ -227,7 +239,7 @@ bool AutoPatchNotes();
 void SetAutoPatchNotes(bool show);
 
 // Unintrusive bottom-right "What's New" patch notes card (auto-shown once after an update,
-// toggleable/dismissible anytime with F9 or from F6 > Expansion; never steals input).
+// toggleable/dismissible anytime with F9 or from F6 > Gameplay; never steals input).
 void InitPatchNotesUi(rex::ui::ImGuiDrawer* drawer, rex::ui::WindowedAppContext* app_context);
 void ShutdownPatchNotesUi();
 void MaybeShowStartupPatchNotes();
@@ -241,7 +253,7 @@ std::optional<HardTier> HostOverrideTier();
 std::optional<ModSettings> HostOverrideSettings();
 std::string HostOverrideHostName();
 
-// Progress summary counts for F6 > Expansion tab.
+// Progress summary counts for F6 > Gameplay tab.
 int HardPlusClearedCount();
 int LegendClearedCount();
 uint32_t HardPlusClearedMask();
@@ -272,15 +284,10 @@ class TierHudDialog final : public rex::ui::ImGuiDialog {
   void OnDraw(ImGuiIO& io) override;
 };
 
-// "Expansion" tab inside the F6 Settings menu.
+// The Gameplay tab of the F6 menu.
 class ModTierTab {
  public:
-  using ToggleHud = std::function<void(bool)>;
-  explicit ModTierTab(ToggleHud toggle_hud = {});
   void Draw();
-
- private:
-  ToggleHud toggle_hud_;
 };
 
 }  // namespace harmony::mod_tiers

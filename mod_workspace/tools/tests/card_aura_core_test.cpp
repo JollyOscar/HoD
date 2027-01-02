@@ -34,6 +34,10 @@ static void Figure(Shape* s) {
   for (int x = 8; x < 40; ++x) s->Set(x, -26, true);
   s->height = s->MeasureHeight();
   s->key = 1;
+  s->eye.ok = true;  // running fast: the trail of the eye reaches past the edge of the canvas
+  s->eye.x = 3;
+  s->eye.y = -38;
+  for (int i = 0; i < Shape::kTrail; ++i) s->eye.trail[static_cast<size_t>(i)] = {-7.0 * i, 2.0 * i};
 }
 
 int main() {
@@ -44,19 +48,19 @@ int main() {
   CHECK(shape->Hidden(kCX + 20, kFeet - 26) && !shape->Body(kCX + 20, kFeet - 26));
   shape->Set(1000, 0, false);  // off the canvas: ignored
 
-  CHECK(kLookCount == 24);
+  CHECK(kLookCount == 36);
   std::set<int> ids;
   std::set<std::string> names;
   for (const Look& l : kLooks) {
     ids.insert(static_cast<int>(l.id));
     names.insert(l.name);
-    CHECK_FOR(FindLook(static_cast<int>(l.id)) == &l && l.picks >= 1 && l.picks <= kMaxPicks, l.name);
+    CHECK_FOR(FindLook(static_cast<int>(l.id)) == &l && l.picks >= (l.id == Id::kEcho ? 0 : 1) && l.picks <= kMaxPicks, l.name);
     std::set<std::string> picks;
     for (int i = 0; i < l.picks; ++i) picks.insert(l.pick[static_cast<size_t>(i)].name);
     CHECK_FOR(static_cast<int>(picks.size()) == l.picks, l.name);
   }
-  CHECK(ids.size() == 24 && names.size() == 24);
-  CHECK(!FindLook(0) && !FindLook(3) && !FindLook(23) && !FindLook(255));
+  CHECK(ids.size() == 36 && names.size() == 36);
+  CHECK(!FindLook(0) && !FindLook(3) && !FindLook(23) && !FindLook(46) && !FindLook(255));
 
   // Rainbow: comes round again, and grey gets a colour
   CHECK(Rainbow(0x3A78EB, 1.0) != 0x3A78EB);
@@ -65,6 +69,7 @@ int main() {
   CHECK(grey.r != grey.g || grey.g != grey.b);
 
   for (const Look& l : kLooks) {
+    if (l.id == Id::kEcho) continue;  // the game draws it
     auto work = std::make_unique<art::Work>(), work2 = std::make_unique<art::Work>();
     const Colours plain = DefaultColours(l);
     int most = 0, drawn = 0;

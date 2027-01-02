@@ -170,7 +170,8 @@ inline Font ReadFont(const Bytes& kbf, const Bytes& dds) {
     const uint32_t code = Be32(kbf, 32 + 16 * static_cast<size_t>(i));
     if (code >= f.letters.size()) continue;
     const int column = static_cast<int>(i) % columns, down = static_cast<int>(i) / columns;
-    f.letters[code] = {e[6], e[7], static_cast<int8_t>(e[8]), static_cast<int8_t>(e[9]), e[10], column * cell, down * row, true};
+    // each cell starts with an empty row and column
+    f.letters[code] = {e[6], e[7], static_cast<int8_t>(e[8]), static_cast<int8_t>(e[9]), e[10], column * cell + 1, down * row + 1, true};
   }
   f.line = kbf[12];
   f.picture = std::move(p);
@@ -210,6 +211,73 @@ inline void MendCuts(Picture& p) {
   }
 }
 
+// The letters drawn again `times` as fine: smooth curves through the game's pixels, then a firm edge where a letter covers half a pixel.
+// The rows below the last letter go. The letters' places stay in the old pixels.
+inline void Crisp(Font& f, int times) {
+  const Picture& p = f.picture;
+  if (p.w == 0 || times < 2) return;
+  int rows = 0;
+  for (const Letter& l : f.letters) rows = l.known ? std::max(rows, l.v + l.h + 2) : rows;
+  rows = std::min(rows, p.h);
+  std::vector<std::array<float, 4>> part(static_cast<size_t>(times));  // how much each of the four pixels around counts
+  for (int i = 0; i < times; ++i) {
+    const float at = (static_cast<float>(i) + 0.5f) / static_cast<float>(times) - 0.5f, t = at < 0.0f ? at + 1.0f : at, t2 = t * t, t3 = t2 * t;
+    part[static_cast<size_t>(i)] = {(-t3 + 2.0f * t2 - t) / 2.0f, (3.0f * t3 - 5.0f * t2 + 2.0f) / 2.0f, (-3.0f * t3 + 4.0f * t2 + t) / 2.0f, (t3 - t2) / 2.0f};
+  }
+  const auto first = [times](int i) { return i / times - (2 * (i % times) + 1 < times ? 2 : 1); };
+  const int w = p.w * times, h = rows * times;
+  std::vector<float> wide(static_cast<size_t>(w) * static_cast<size_t>(rows));
+  for (int y = 0; y < rows; ++y) {
+    for (int x = 0; x < w; ++x) {
+      float sum = 0.0f;
+      for (int k = 0; k < 4; ++k) sum += part[static_cast<size_t>(x % times)][static_cast<size_t>(k)] * static_cast<float>(p.rgba[static_cast<size_t>(y * p.w + std::clamp(first(x) + k, 0, p.w - 1)) * 4u + 3u]);
+      wide[static_cast<size_t>(y * w + x)] = sum / 255.0f;
+    }
+  }
+  Picture out{w, h, std::vector<uint8_t>(static_cast<size_t>(w) * static_cast<size_t>(h) * 4u, 255)};
+  constexpr float kHalf = 0.46f;  // a little under a half, so that thin strokes stay
+  const float firm = static_cast<float>(times);
+  for (int y = 0; y < h; ++y) {
+    for (int x = 0; x < w; ++x) {
+      float sum = 0.0f;
+      for (int k = 0; k < 4; ++k) sum += part[static_cast<size_t>(y % times)][static_cast<size_t>(k)] * wide[static_cast<size_t>(std::clamp(first(y) + k, 0, rows - 1) * w + x)];
+      out.rgba[static_cast<size_t>(y * w + x) * 4u + 3u] = static_cast<uint8_t>(std::clamp((sum - kHalf) * firm + 0.5f, 0.0f, 1.0f) * 255.0f + 0.5f);
+    }
+  }
+  f.picture = std::move(out);
+}
+
+// The game shows the pictures of its menus a little darker than their files have them. Measured on the buttons A, B and X of its prompts.
+inline void AsOnScreen(Picture& p) {
+  for (size_t i = 0; i < p.rgba.size(); ++i) {
+    if (i % 4 == 3) continue;
+    const int v = p.rgba[i];
+    p.rgba[i] = static_cast<uint8_t>(std::max(0, v - std::min(15, (255 - v) * 21 / 200)));
+  }
+}
+
+// Each pixel with a quarter of the ones beside it, across and down: as soft as the game's own prompts are.
+inline void Soften(Picture& p) {
+  for (const bool down : {false, true}) {
+    const std::vector<uint8_t> from = p.rgba;
+    for (int y = 0; y < p.h; ++y) {
+      for (int x = 0; x < p.w; ++x) {
+        int sum[4] = {};
+        for (int d = -1; d <= 1; ++d) {
+          const int at_x = down ? x : std::clamp(x + d, 0, p.w - 1), at_y = down ? std::clamp(y + d, 0, p.h - 1) : y;
+          const uint8_t* q = &from[static_cast<size_t>(at_y * p.w + at_x) * 4u];
+          const int share = q[3] * (d == 0 ? 2 : 1);
+          for (int k = 0; k < 3; ++k) sum[k] += q[k] * share;
+          sum[3] += share;
+        }
+        uint8_t* to = &p.rgba[static_cast<size_t>(y * p.w + x) * 4u];
+        for (int k = 0; k < 3 && sum[3] > 0; ++k) to[k] = static_cast<uint8_t>((sum[k] + sum[3] / 2) / sum[3]);
+        to[3] = static_cast<uint8_t>((sum[3] + 2) / 4);
+      }
+    }
+  }
+}
+
 // A part of a sprite sheet in one row of its colours. Colour 0 is see-through.
 inline Picture ReadSprite(const Bytes& csr, const Bytes& col, int row, int x, int y, int w, int h) {
   constexpr int kDim = 128;
@@ -221,7 +289,7 @@ inline Picture ReadSprite(const Bytes& csr, const Bytes& col, int row, int x, in
   for (int j = 0; j < h; ++j) {
     for (int i = 0; i < w; ++i) {
       const int at = (y + j) * kDim + x + i;
-      const int c = px[at / 2] >> ((at & 1) * 4) & 15;
+      const int c = px[at / 2] >> ((~at & 1) * 4) & 15;  // the left one of two pixels is the high half
       if (c == 0) continue;
       const uint8_t* e = &col[from + static_cast<size_t>(c) * 4u];
       uint8_t* to = &p.rgba[static_cast<size_t>(j * w + i) * 4u];
@@ -233,8 +301,9 @@ inline Picture ReadSprite(const Bytes& csr, const Bytes& col, int row, int x, in
 }
 
 // One picture of an .opd, put together from its sheets. `sheet(name)` reads one of them. Empty when something is missing.
+// at_x, at_y: where its corner lies from the point the figure stands on.
 template <typename SheetFn>
-Picture ReadFigure(const Bytes& opd, int picture, const Bytes& col, SheetFn&& sheet) {
+Picture ReadFigure(const Bytes& opd, int picture, const Bytes& col, SheetFn&& sheet, int* at_x = nullptr, int* at_y = nullptr) {
   using detail::Be32;
   constexpr size_t kTable = 16, kSheet = 38, kPicture = 45, kHit = 8, kPart = 22;
   const auto u8 = [&](size_t at) -> int { return at < opd.size() ? opd[at] : 0; };
@@ -254,6 +323,8 @@ Picture ReadFigure(const Bytes& opd, int picture, const Bytes& col, SheetFn&& sh
     x1 = std::max(x1, part(i, 0) + part(i, 5)), y1 = std::max(y1, part(i, 1) + part(i, 6));
   }
   if (count == 0 || x1 - x0 < 1 || y1 - y0 < 1 || x1 - x0 > 1024 || y1 - y0 > 1024) return {};
+  if (at_x) *at_x = x0;
+  if (at_y) *at_y = y0;
   Picture out{x1 - x0, y1 - y0, std::vector<uint8_t>(static_cast<size_t>((x1 - x0) * (y1 - y0)) * 4u)};
   for (size_t i = count; i-- > 0;) {  // the first part lies on top
     const size_t name = sheets + kTable + kSheet * static_cast<size_t>(part(i, 2)), length = static_cast<size_t>(u8(name));

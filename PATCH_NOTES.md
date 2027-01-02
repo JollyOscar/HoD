@@ -1,11 +1,99 @@
 # Patch Notes: Castlevania HoD Expansion Mod
 
-Latest: **v3.3.3**. Newest release first. Every note is the text published with that release on GitHub.
+Latest: **v3.3.14**. Newest release first. Every note is the text published with that release on GitHub.
 
 **Updating:** open `launch_modded.bat` as usual; it updates before the game starts. Everyone in a co-op room needs
 the same version: different versions can't join each other.
 
 New install: download [HoD_ModPack.zip](https://github.com/JollyOscar/HoD/releases/latest/download/HoD_ModPack.zip), extract it and run `install_mod.bat`.
+
+## v3.3.14 (2027-01-02)
+
+- **Balance:** Demon's Mail +1 and Dracula's Tunic +1 now fit the same roles as their normal versions. Demon's Mail +1 is the sturdy one: more DEF (44), but less STR (11) and no INT or MND. Dracula's Tunic +1 is the all-round one: more STR, INT, CON and MND (13 each) and more MP (24).
+
+Sync hash `6ABC7B3C568C` · [Release page](https://github.com/JollyOscar/HoD/releases/tag/v3.3.14)
+
+## v3.3.13 (2027-01-01)
+
+- **New:** Each Prestige level gives you 10% more gold, found or from selling. At level 10 you get twice as much.
+- **Change:** The Prestige pages are sharper, with the game's own A and B buttons, and the list of what you keep also names Skills and Martial arts.
+- **Fix:** The red eye of the Crimson gaze aura stays on in many more poses, such as sword swings, whip attacks and jumps. It still goes out when the face is covered or turned away.
+
+Sync hash `4EC48CBEF7DF` · [Release page](https://github.com/JollyOscar/HoD/releases/tag/v3.3.13)
+
+## v3.3.12 (2027-01-01)
+
+- **New:** 12 more auras, each unlocked by an achievement or all by the 92 enemy cards: Split soul, Ablaze, Grand cross, Butterflies, Spell pages, 8-bit hearts, Phantom swords, Chaos rift, Thunder drums, Great glyph, Crimson gaze (a dark figure with a glowing red eye that leaves a trail) and Afterimage (the trail that Soma, Alucard and Sorin always have, for everybody else). Pick yours in Customization in the main menu, or in F6 > Character > Aura, which also shows how to get each one.
+- **New:** 10 more player cards for the lobby, each unlocked by an achievement: White tiger, Lighthouse, Haunted gallery, Oni mask, Alchemist's shelf, Empty throne, Bone dragon, Spider's web, Sunken cathedral and Frozen hourglass.
+- **New:** Alucard's Soul Steal and Dark Metamorphosis go up to level 15 too, like his other spells. Soul Steal hits harder with each level, and from level 10 on both heal more: twice as much at level 15.
+
+Sync hash `81004E445F6C` · [Release page](https://github.com/JollyOscar/HoD/releases/tag/v3.3.12)
+
+## v3.3.11 (2027-01-01)
+
+- **Fix:** In co-op, a player could start a stage dead and turn into a skeleton right away, most likely after a failed run. Everybody now starts alive with full HP.
+- **Change:** The sound of a critical hit is a little quieter.
+
+Sync hash `E335118424D2` · [Release page](https://github.com/JollyOscar/HoD/releases/tag/v3.3.11)
+
+## v3.3.10 (2027-01-01)
+
+- **Change:** On Legend, the two Final Guards on the outer sides of the pyramid in Chapter 7 are gone. The Skeletons of the original game stand there again. The two Final Guards inside the pyramid stay.
+
+Sync hash `98DD9493C896` · [Release page](https://github.com/JollyOscar/HoD/releases/tag/v3.3.10)
+
+## v3.3.9 (2026-12-31)
+
+- **New:** Critical hits, on every difficulty. Each hit with a weapon, subweapon, soul, spell or glyph has a chance to do 1.5 times its damage: 1% for every 4 LCK, up to 25%. The number of a critical hit is larger, gold with a dark red edge, and ends with an exclamation mark, and you hear a sound of its own. Dual crushes never crit.
+- **Fix:** The Prestige label of the lobby no longer shows on the next page while the book turns, for example over Status when you choose Preparations. The orb beside it, there and in the main menu, waits until the page lies flat.
+
+Sync hash `362C302CDF4D` · [Release page](https://github.com/JollyOscar/HoD/releases/tag/v3.3.9)
+
+## v3.3.8 (2026-12-31)
+
+- **Fix:** Your player card and your friends' cards in the lobby stay on while a chapter loads. They used to turn back into plain paper cards.
+- **Change:** The X of Start countdown looks like the game's own button.
+
+Sync hash `6944D4A33377` · [Release page](https://github.com/JollyOscar/HoD/releases/tag/v3.3.8)
+
+## v3.3.7 (2026-12-31)
+
+- **New:** Prestige. Beat all eleven chapters on Legend, and you can start over from Normal for a permanent bonus, up to ten times. Each level gives +2% STR, INT, CON and MND, +3 LCK, 5% more skill experience, 5% more soul drops and 10% more spells and glyphs absorbed, an orb by your name that friends see, and an animated player card. You lose gear, gold, skill levels, saved loadouts and chapters; you keep every skill at level 1, martial arts, outfits, records, enemy cards and achievements. Your save is backed up first. Chapters you already beat on Legend count; runs with God Mode, infinite MP, Free Play or Boss Warp don't. Find it in the main menu and in online lobbies; your seals are also in F6 > Character > Player Cards.
+- **New:** Lobby countdown. In an online lobby, press X when you are ready to start a 10 second countdown that everybody sees. X again starts at once, B cancels. At 0 the stage starts, and players still in the shop or the equipment menu are brought back. Move and resize it in F6 > HUD.
+- **New:** Player cards. Give your card in the lobby a style of its own: 30 of them, from Bat swarm to 8-bit castle, each unlocked by an achievement. Styles for achievements you already have are open right away, and the plain paper card is always there. Pick yours in Customization in the main menu, or in F6 > Character > Player Cards, which also shows how to get each one and how far you are. Friends in your lobby with this version see it; you can switch off your own card or theirs.
+- **Fix:** In the color palette editor the hue slider stays where you put it while you move the circle. It used to slide up and down with it. The Hair color picker had the same problem.
+- **Fix:** The Database label of the menu with the compendiums no longer stays on the screen over the lobby and every other menu.
+- **Fix:** In rare cases the whole game froze for good while F6 or another page of the mod was open with a controller connected.
+- **Fix:** The pen, the skull and the ticks in the in-game book were drawn with every two dots swapped.
+
+Sync hash `92D570816702` · [Release page](https://github.com/JollyOscar/HoD/releases/tag/v3.3.7)
+
+## v3.3.6 (2026-12-29)
+
+- **New:** The music player has a new look, in three themes: Brass (the default), Parchment and Modern. The small player on the screen shows just the song and its time while you play and opens to all its buttons when the mouse is on it, when you press one of its keys, or while F6 is open. The Jukebox tab matches it. Change the theme in F6 > Jukebox > Player; when the small player shows is in F6 > HUD.
+- **Fix:** The letters in the in-game database were missing their bottom and right edge.
+- **Change:** Skill experience is now always 10x the original game's, for everybody. It was 5x with a slider in F6 > Expansion, and the slider is gone.
+- **Change:** Tidier F6 menu: 6 tabs instead of 12. Settings holds Graphics, Controls, Online and Saves; HUD everything on screen; Gameplay the host rules, Boss Rush and a Practice section (God Mode, Infinite Mana, Free Play, Boss Warp), all closed until you open them; Collection the loot tables, achievements and database. The difficulty picker is gone from F6: pick Normal, Hard, Hard+ or Legend with LB / RB on chapter select. The switches for on-screen displays are only in F6 > HUD now, not in a second tab as well.
+
+Sync hash `88B07F92B7F6` · [Release page](https://github.com/JollyOscar/HoD/releases/tag/v3.3.6)
+
+## v3.3.5 (2026-12-28)
+
+- **New:** 26 more +1 items. On Hard+ only (not on Legend): Crimson Cloak (Soma, Alucard), Valkyrie Mail, Mask and Greaves (Shanoa), Daybreak (Alucard), Dainslef (Soma, Alucard), Ascalon (Soma), Viking Helmet (Soma, Alucard, Jonathan, Julius, Richter, Simon, Fuma, Sorin), Brilliant Mail (Jonathan, Julius, Richter, Simon, Fuma), Rosary (everyone but Soma, Alucard and Sorin), Moon Brooch, Arachne Hennin and Succubus Boots (Shanoa, Charlotte, Yoko, Maria), Gambler Glasses, Power Belt and Feather Boots (everyone). On Legend only: Healing Mail, Heavy Armor, Dragon Helm, Shogun Helmet, Benten Raiment, Balmung, Alucard Shield, Tear Of Blood, Diamond Brooch and Princess Tiara. Each one drops from chests that give the normal version on Hard.
+- **Balance:** Nine +1 items drop on Legend only now, no longer on Hard+: Dracula's Tunic, Robe Decollete, Europa's Dress, Witch's Hat, Midnight Tiara, Simon's Cloak, Minerva Greaves, Artemis Shoes and Vorpal Blade. Dracula's Tunic, Robe Decollete, Witch's Hat, Midnight Tiara and Minerva Greaves got stronger to match. The other Legend-only gear that was only as strong as Hard+ gear got stronger too: the Samurai set, Demon's Mail, Fuma's set, Retro Helm, Boots and Cloak, Longinus +1 (ATK 96), Claimh Solais +2 (ATK 140) and Yasutsuna +2 (ATK 76).
+
+Sync hash `8EFB35132F28` · [Release page](https://github.com/JollyOscar/HoD/releases/tag/v3.3.5)
+
+## v3.3.4 (2026-12-28)
+
+- **New:** Curses. On chapter select press X (Single Player, or the host of a room) and pick handicaps for the next stage: Swift Foes (enemies and bosses are 20% faster), Cruel Foes (hits hurt 50% more), No Healing (nothing gives HP back) and Hunted. Each one gives everybody 5 LCK, up to 20 with all four. In co-op the whole room plays with the host's curses. They are off again when you restart the game, and with God Mode on they give no LCK.
+- **New:** Hunted, the curse with a rival: 40 to 80 seconds into the stage another character comes after you, any of the cast, with their own weapon and skills. Beat them and everybody gets one more item from the boss's chest. They leave when the boss fight begins. In a room everyone fights the same one; DLC characters only come if every player in the room has them. Not in Boss Rush, Endless, the daily challenge or Practice, not in a full room of six, and not with God Mode on.
+- **New:** Daily challenge, a row under Endless on chapter select. Every day another chapter with two curses, the same for everybody who plays this version. You choose the difficulty, and your best score and time of the day are kept, solo and co-op apart. A new day starts at midnight UTC.
+- **New:** Practice, the last row on chapter select in Single Player. You start at the boss of any chapter you have, it can't be beaten, and a readout at the top left shows your damage. Press X on the row to pick the boss, let it stand still, or play without losing HP or MP. Nothing from Practice is kept: no items, gold, experience or records.
+- **Fix:** The Sell Extras box no longer covers the players' cards on the Make preparations screens. In the co-op lobby it sits on the right page of the book under Shop, in Single Player at the bottom of the left page. On a small window it lists fewer items, with the total always shown. If you moved the box yourself (F6 > HUD > Unlock layout), it stays where you put it.
+- **Fix:** Database: short tables no longer break across two pages, like the Strength table of Dracula's second form.
+
+Sync hash `5C6299C5D894` · [Release page](https://github.com/JollyOscar/HoD/releases/tag/v3.3.4)
 
 ## v3.3.3 (2026-12-28)
 

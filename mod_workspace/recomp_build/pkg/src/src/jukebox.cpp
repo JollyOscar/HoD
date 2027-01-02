@@ -67,6 +67,8 @@
 #include <rex/system/xmemory.h>
 #include <rex/types.h>
 
+#include "database.h"
+#include "jukebox_view.h"
 #include "level_up.h"
 #include "weapon_sound.h"
 #include "mod_extras.h"
@@ -358,6 +360,7 @@ struct State {
   bool repeat_one = false;
   bool shuffle = false;  // Next / Prev / end of song pick a random song (shuffle pool)
   int mini_player_mode = 2;  // MiniPlayerMode
+  jukebox_view::Look look = jukebox_view::Look::kBrass;  // of the player and the F6 tab
   bool lobby_sync = false;          // Opt-in Lobby Jukebox Sync (OFF by default)
   bool lobby_share_custom = true;   // Receive/stream friends' custom songs when opted in
   std::string locked_spec;
@@ -538,6 +541,7 @@ struct State {
   bool navigating_back = false;     // Prev is replaying history: don't push it again
   std::deque<int> custom_history;   // previously played local song indices (Prev in shuffle)
   SteadyClock::time_point poked_at{};  // last song change / transport action (pop-up mode)
+  SteadyClock::time_point key_at{};  // a music key was pressed: the small player opens to show what it did
   std::atomic<bool> menu_open{false};   // F6 open: the mini player always shows
   std::atomic<bool> mouse_mode{false};  // Numpad +: the mouse is handed to the mini player
 
@@ -841,6 +845,7 @@ void SaveConfigLocked(const State& s) {
   out << "music_source = " << s.music_source << "\n";
   out << "builtin_song_sec = " << s.builtin_song_sec << "\n";
   out << "mini_player = " << s.mini_player_mode << "\n";
+  out << "player_look = " << static_cast<int>(s.look) << "\n";
   out << "lobby_sync = " << (s.lobby_sync ? "true" : "false") << "\n";
   out << "lobby_share_custom = " << (s.lobby_share_custom ? "true" : "false") << "\n";
   out << "locked_spec = \"" << EscapeTomlString(s.locked_spec) << "\"\n";
@@ -896,6 +901,7 @@ void LoadConfigLocked(State& s) {
     if (auto v = tbl["mini_player"].value<int64_t>()) {
       s.mini_player_mode = static_cast<int>(std::clamp<int64_t>(*v, 0, 3));
     }
+    if (auto v = tbl["player_look"].value<int64_t>()) s.look = jukebox_view::LookFrom(*v);
     if (auto v = tbl["lobby_sync"].value<bool>()) s.lobby_sync = *v;
     if (auto v = tbl["lobby_share_custom"].value<bool>()) s.lobby_share_custom = *v;
     if (auto v = tbl["locked_spec"].value<std::string>()) s.locked_spec = *v;
@@ -3781,47 +3787,6 @@ std::string SpecToFriendlyLabelLocked(const State& s, const std::string& spec) {
   return "(Game Default)";
 }
 
-bool DrawOverridePickerLocked(const char* combo_id, State& s, std::string* spec_in_out) {
-  bool changed = false;
-  const std::string preview = SpecToFriendlyLabelLocked(s, *spec_in_out);
-  if (ImGui::BeginCombo(combo_id, preview.c_str())) {
-    if (ImGui::Selectable("(Game Default)", spec_in_out->empty())) {
-      spec_in_out->clear();
-      changed = true;
-    }
-    if (!s.custom_tracks.empty()) {
-      ImGui::Separator();
-      ImGui::TextDisabled("-- Custom music/ Tracks --");
-      for (const auto& ct : s.custom_tracks) {
-        const std::string spec = "custom:" + ct.rel_key;
-        const bool sel = (*spec_in_out == spec);
-        const std::string label = "[Custom] " + ct.display_name + "##" + ct.rel_key;
-        if (ImGui::Selectable(label.c_str(), sel)) {
-          *spec_in_out = spec;
-          changed = true;
-        }
-        if (sel) ImGui::SetItemDefaultFocus();
-      }
-    }
-    if (!s.builtin_tracks.empty()) {
-      ImGui::Separator();
-      ImGui::TextDisabled("-- Built-in HoD + DLC Tracks --");
-      for (const auto& bt : s.builtin_tracks) {
-        const std::string spec = "builtin:" + bt.cue_name;
-        const bool sel = (*spec_in_out == spec);
-        const std::string label = "[HoD] " + bt.display_label + "##" + bt.cue_name;
-        if (ImGui::Selectable(label.c_str(), sel)) {
-          *spec_in_out = spec;
-          changed = true;
-        }
-        if (sel) ImGui::SetItemDefaultFocus();
-      }
-    }
-    ImGui::EndCombo();
-  }
-  return changed;
-}
-
 const char* PlayModeLabel(PlayMode m) {
   switch (m) {
     case PlayMode::kDefaultAndOverrides: return "Game Default + Stage/Boss Overrides";
@@ -4127,37 +4092,6 @@ void SetMusicSourceLocked(State& s, int src, bool show_toast) {
   StepTrackLocked(s, +1, show_toast);
 }
 
-// The three source buttons (lit = chosen).
-bool DrawMusicSourceButtonsLocked(State& s, const char* id_suffix, bool compact) {
-  const int cur = std::clamp(s.music_source, 0, 2);
-  bool clicked = false;
-  for (int i = 0; i < 3; ++i) {
-    if (i > 0) ImGui::SameLine();
-    const bool on = (i == cur);
-    if (on) {
-      ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.18f, 0.52f, 0.28f, 0.90f));
-      ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.24f, 0.65f, 0.36f, 0.95f));
-    }
-    const std::string lbl = std::string(kMusicSourceLabels[i]) + "##src" + std::to_string(i) + id_suffix;
-    if (compact ? ImGui::SmallButton(lbl.c_str()) : ImGui::Button(lbl.c_str())) {
-      SetMusicSourceLocked(s, i, /*show_toast=*/false);
-      clicked = true;
-    }
-    if (on) ImGui::PopStyleColor(2);
-    if (ImGui::IsItemHovered()) {
-      static const char* kTips[] = {
-          "Play, Next, Prev, Shuffle and the next song use only your music/ folder.",
-          "Play, Next, Prev, Shuffle and the next song use only HoD's own soundtrack + DLC songs.\n"
-          "HoD songs loop in the game's player; the jukebox moves on after the time set in\n"
-          "the mini player settings (F6 > Jukebox).",
-          "Your music/ folder and HoD's soundtrack + DLC together (in order: your songs, then\n"
-          "HoD's; with Shuffle, one mixed pool)."};
-      ImGui::SetTooltip("%s", kTips[i]);
-    }
-  }
-  return clicked;
-}
-
 void ToggleShuffleLocked(State& s, bool show_toast) {
   s.shuffle = !s.shuffle;
   s.queued_for_gen = 0;  // pick (and advertise) the next song again
@@ -4189,45 +4123,28 @@ void SetVolumeLocked(State& s, int pct) {
   SaveConfigLocked(s);
 }
 
-// F6 > Jukebox and F6 > HUD: the mini player's own settings.
-bool DrawMiniPlayerSettingsLocked(State& s, const char* id_suffix) {
+// F6 > HUD: when the small player shows (its look is in F6 > Jukebox > Player).
+bool DrawMiniPlayerSettingsLocked(State& s) {
   bool changed = false;
   int mode = std::clamp(s.mini_player_mode, 0, 3);
   ImGui::SetNextItemWidth(220.0f);
-  const std::string label = std::string("Mini music player##mini_player") + id_suffix;
-  if (ImGui::Combo(label.c_str(), &mode, kMiniPlayerModeLabels, 4)) {
+  if (ImGui::Combo("Mini music player##mini_player", &mode, kMiniPlayerModeLabels, 4)) {
     s.mini_player_mode = mode;
     s.poked_at = SteadyClock::now();
-    SaveConfigLocked(s);
     changed = true;
   }
   if (ImGui::IsItemHovered()) {
     ImGui::SetTooltip(
-        "A small now-playing box: song, time, shuffle / repeat / volume.\n"
-        "Click its buttons with the mouse (keyboard/mouse players: Numpad + hands the mouse\n"
-        "to the player and back, or open F6). Keys:\n"
+        "A small now-playing box: the song and its time. It opens to all its buttons with the\n"
+        "mouse on it, after one of its keys, and while F6 is open. Keyboard/mouse players:\n"
+        "Numpad + hands the mouse to the player and back. Keys:\n"
         "  Numpad 5 play/pause, Numpad 4 / 6 previous / next (F10 next too),\n"
         "  Numpad 8 / 2 volume up / down, Numpad 7 shuffle, Numpad 9 repeat song,\n"
         "  Numpad 0 show / hide this box, Numpad + mouse to the player.\n"
         "Keys can be changed in harmonyrecomp.toml (bind_music_*). Move or resize it with\n"
-        "F6 > HUD > Unlock layout. Only on your screen.");
+        "F6 > HUD > Unlock layout. Its look: F6 > Jukebox > Player. Only on your screen.");
   }
-  int mins = s.builtin_song_sec;
-  ImGui::SetNextItemWidth(220.0f);
-  const std::string hod_label = std::string("HoD songs: next song after##hod_sec") + id_suffix;
-  const std::string hod_fmt = mins <= 0 ? std::string("never (loop)")
-                                    : std::to_string(mins / 60) + ":" + (mins % 60 < 10 ? "0" : "") +
-                                          std::to_string(mins % 60);
-  if (ImGui::SliderInt(hod_label.c_str(), &mins, 0, 600, hod_fmt.c_str())) {
-    s.builtin_song_sec = mins <= 0 ? 0 : std::max(mins / 15 * 15, 30);
-    SaveConfigLocked(s);
-    changed = true;
-  }
-  if (ImGui::IsItemHovered()) {
-    ImGui::SetTooltip("HoD's own songs loop inside the game's player and never end by themselves.\n"
-                      "The jukebox moves on to the next song after this long (0 = keep looping).\n"
-                      "Songs picked by a Stage/Boss override or Lock Selected always loop.");
-  }
+  if (changed) SaveConfigLocked(s);
   return changed;
 }
 
@@ -4283,6 +4200,7 @@ void StartNetSync() {
 }
 
 void Shutdown() {
+  jukebox_view::Clear();
   bool was_listening = false;
   {
     std::lock_guard lock(S().mutex);
@@ -4328,24 +4246,28 @@ bool TypingInUi() { return ImGui::GetCurrentContext() && ImGui::GetIO().WantText
 
 void NextTrackHotkey() {
   std::lock_guard lock(S().mutex);
+  S().key_at = SteadyClock::now();
   StepTrackLocked(S(), +1, /*show_toast=*/ToastsWantedLocked(S()));
 }
 
 void PrevTrackHotkey() {
   if (TypingInUi()) return;
   std::lock_guard lock(S().mutex);
+  S().key_at = SteadyClock::now();
   PrevTrackLocked(S(), /*show_toast=*/ToastsWantedLocked(S()));
 }
 
 void TogglePlayPauseHotkey() {
   if (TypingInUi()) return;
   std::lock_guard lock(S().mutex);
+  S().key_at = SteadyClock::now();
   TogglePlayPauseLocked(S(), /*show_toast=*/ToastsWantedLocked(S()));
 }
 
 void VolumeStepHotkey(int delta_pct) {
   if (TypingInUi()) return;
   std::lock_guard lock(S().mutex);
+  S().key_at = SteadyClock::now();
   auto& s = S();
   SetVolumeLocked(s, s.custom_volume + delta_pct);
   if (ToastsWantedLocked(s)) {
@@ -4356,12 +4278,14 @@ void VolumeStepHotkey(int delta_pct) {
 void ToggleShuffleHotkey() {
   if (TypingInUi()) return;
   std::lock_guard lock(S().mutex);
+  S().key_at = SteadyClock::now();
   ToggleShuffleLocked(S(), /*show_toast=*/ToastsWantedLocked(S()));
 }
 
 void ToggleRepeatHotkey() {
   if (TypingInUi()) return;
   std::lock_guard lock(S().mutex);
+  S().key_at = SteadyClock::now();
   ToggleRepeatLocked(S(), /*show_toast=*/ToastsWantedLocked(S()));
 }
 
@@ -4454,7 +4378,7 @@ std::string TestCommand(const std::string& op, float arg) {
 
 bool DrawMiniPlayerSettings() {
   std::lock_guard lock(S().mutex);
-  return DrawMiniPlayerSettingsLocked(S(), "_hud");
+  return DrawMiniPlayerSettingsLocked(S());
 }
 
 
@@ -4466,107 +4390,115 @@ constexpr const char* kMiniPlayerId = "##hrmod_music_player";
 constexpr float kMiniPopUpSec = 4.0f;
 constexpr float kMiniFadeSec = 0.6f;
 
-enum class MiniAction { kNone, kPrev, kPlayPause, kNext, kShuffle, kRepeat, kVolume, kSeek, kGameMusic, kSource };
+using jukebox_view::Do;
+using jukebox_view::Press;
 
-struct MiniSnapshot {
-  std::string title;
-  std::string sub;  // second line when there is no seek bar
-  ImVec4 title_col{0.75f, 0.85f, 0.95f, 1.0f};
-  bool custom = false;
-  bool paused = false;
-  bool jukebox_on = false;  // a custom song or a picked HoD track
-  float pos = 0.0f;
-  float len = 0.0f;
-  int volume = 75;
-  bool shuffle = false;
-  bool repeat = false;
-  bool pinned = false;
-  int source = 0;
-  std::string sync;  // lobby sync line
-  int mode = 2;
-  float since_poke = 1e9f;
-};
-
-std::string Ellipsize(const std::string& text, size_t max_chars) {
-  if (text.size() <= max_chars) return text;
-  size_t cut = max_chars - 3;
-  while (cut > 0 && (static_cast<unsigned char>(text[cut]) & 0xC0u) == 0x80u) --cut;  // UTF-8
-  return text.substr(0, cut) + "...";
+float SecondsSince(SteadyClock::time_point t) {
+  return t == SteadyClock::time_point{} ? 1e9f : std::chrono::duration<float>(SteadyClock::now() - t).count();
 }
 
-MiniSnapshot TakeMiniSnapshotLocked(State& s) {
-  MiniSnapshot m;
-  m.mode = s.mini_player_mode;
-  m.volume = s.custom_volume;
-  m.shuffle = ShuffleOnLocked(s);
-  m.repeat = s.repeat_one;
-  m.pinned = s.active_is_pinned;
-  m.source = std::clamp(s.music_source, 0, 2);
-  if (s.poked_at != SteadyClock::time_point{}) {
-    m.since_poke = std::chrono::duration<float>(SteadyClock::now() - s.poked_at).count();
-  }
+jukebox_view::Player DescribePlayerLocked(const State& s) {
+  jukebox_view::Player p;
+  p.volume = s.custom_volume;
+  p.shuffle = ShuffleOnLocked(s);
+  p.repeat = s.repeat_one;
+  p.pinned = s.active_is_pinned;
+  p.source = std::clamp(s.music_source, 0, 2);
   if (s.active_source == ActiveSource::kCustomFile && !s.active_custom_display.empty()) {
-    m.custom = true;
-    m.jukebox_on = true;
-    m.title = s.active_custom_display;
-    m.paused = s.custom_paused;
-    m.title_col = ImVec4(0.50f, 0.95f, 0.65f, 1.0f);
+    p.ours = true;
+    p.title = s.active_custom_display;
+    p.paused = s.custom_paused;
+    p.playing = !s.custom_paused;
     if (s.ma_sound_loaded) {
-      m.len = s.cached_length_sec;
-      m.pos = std::clamp(CurrentCustomPosSecLocked(s), 0.0f, std::max(m.len, 0.0f));
+      p.len = s.cached_length_sec;
+      p.pos = std::clamp(CurrentCustomPosSecLocked(s), 0.0f, std::max(p.len, 0.0f));
     }
+    if (p.len <= 0.1f) p.sub = "Loading...";
   } else if (s.active_source == ActiveSource::kBuiltinTrack && !s.active_builtin_cue.empty()) {
-    m.jukebox_on = true;
+    p.ours = true;
     const int bi = FindBuiltinByCueLocked(s, s.active_builtin_cue);
-    m.title = (bi >= 0) ? s.builtin_tracks[bi].display_label : s.active_builtin_cue;
-    if (s.builtin_next_at != SteadyClock::time_point{} && !s.repeat_one) {
-      const float left = std::chrono::duration<float>(s.builtin_next_at - SteadyClock::now()).count();
-      m.sub = "HoD soundtrack (next song in " + FormatTimeSec(std::max(left, 0.0f)) + ")";
-    } else {
-      m.sub = "HoD soundtrack (loops in the game's player)";
-    }
-    m.title_col = ImVec4(0.98f, 0.84f, 0.42f, 1.0f);
+    p.title = (bi >= 0) ? s.builtin_tracks[bi].display_label : s.active_builtin_cue;
+    p.sub = s.builtin_next_at != SteadyClock::time_point{} && !s.repeat_one
+                ? "HoD soundtrack, next song in " + FormatTimeSec(std::max(-SecondsSince(s.builtin_next_at), 0.0f))
+                : std::string("HoD soundtrack, loops");
   } else {
-    m.title = s.game_native_now_playing.empty() ? std::string("Game music")
-                                                : s.game_native_now_playing;
-    m.sub = "Game music (Numpad 5 starts the jukebox)";
+    p.title = s.game_native_now_playing.empty() ? std::string("Game music") : s.game_native_now_playing;
+    p.sub = "Game music. Numpad 5 starts the jukebox.";
   }
   if (s.lobby_sync) {
-    if (s.we_are_dj) {
-      m.sync = "Lobby sync: you are the DJ";
-    } else if (!s.shared_from_sender.empty()) {
-      m.sync = "Lobby sync: " + s.shared_from_sender + "'s music";
-    }
+    if (s.we_are_dj) p.note = "You are the DJ";
+    else if (!s.shared_from_sender.empty()) p.note = "From " + s.shared_from_sender;
   }
-  return m;
+  return p;
+}
+
+// What both players can ask for.
+void DoPlayerPressLocked(State& s, const Press& press) {
+  switch (press.what) {
+    case Do::kPrev: PrevTrackLocked(s, false); break;
+    case Do::kPlayPause: TogglePlayPauseLocked(s, false); break;
+    case Do::kNext: StepTrackLocked(s, +1, false); break;
+    case Do::kShuffle: ToggleShuffleLocked(s, false); break;
+    case Do::kRepeat: ToggleRepeatLocked(s, false); break;
+    case Do::kSource: SetMusicSourceLocked(s, static_cast<int>(press.value), false); break;
+    case Do::kVolume: SetVolumeLocked(s, static_cast<int>(press.value)); break;
+    case Do::kSeek: SeekCustomLocked(s, press.value); break;
+    case Do::kGameMusic:
+      s.play_mode = PlayMode::kDefaultAndOverrides;
+      ReturnToGameMusicLocked(s, /*broadcast=*/s.lobby_sync);
+      SaveConfigLocked(s);
+      break;
+    default: break;
+  }
 }
 
 }  // namespace
 
 void DrawMiniPlayer(ImGuiIO& io) {
-  MiniSnapshot m;
+  // Every frame, also while it is hidden: the letters are read before the first song, not in the middle of a fight.
+  jukebox_view::Prepare(database::GameArt());
+  jukebox_view::Player p;
+  jukebox_view::Look look;
+  int mode_setting;
+  float since_poke;
+  jukebox_view::Opening opening;
   {
     std::lock_guard lock(S().mutex);
-    if (!S().initialized) return;
-    m = TakeMiniSnapshotLocked(S());
+    const auto& s = S();
+    if (!s.initialized) return;
+    p = DescribePlayerLocked(s);
+    look = s.look;
+    mode_setting = s.mini_player_mode;
+    since_poke = SecondsSince(s.poked_at);
+    opening.since_key = SecondsSince(s.key_at);
   }
-  const bool menu_open = S().menu_open.load(std::memory_order_relaxed) ||
-                         S().mouse_mode.load(std::memory_order_relaxed);
-  const auto mode = static_cast<MiniPlayerMode>(std::clamp(m.mode, 0, 3));
-  const bool poked = m.since_poke < kMiniPopUpSec + kMiniFadeSec;
+  const bool mouse_mode = S().mouse_mode.load(std::memory_order_relaxed);
+  const bool menu_open = S().menu_open.load(std::memory_order_relaxed) || mouse_mode;
+  const bool poked = since_poke < kMiniPopUpSec + kMiniFadeSec;
+
+  // The small player opens under the mouse (its place and the mouse of the frame before).
+  static ImVec2 was_at, was_size;
+  static SteadyClock::time_point hovered_at, moved_at;
+  static bool held = false;
+  if (io.MouseDelta.x != 0.0f || io.MouseDelta.y != 0.0f) moved_at = SteadyClock::now();
+  const bool under_mouse = was_size.x > 0.0f && ImGui::IsMousePosValid() && io.MousePos.x >= was_at.x && io.MousePos.y >= was_at.y &&
+                           io.MousePos.x < was_at.x + was_size.x && io.MousePos.y < was_at.y + was_size.y;
+  if (under_mouse) hovered_at = SteadyClock::now();
+  was_size = ImVec2(0.0f, 0.0f);
+
   float alpha = 1.0f;
-  switch (mode) {
+  switch (static_cast<MiniPlayerMode>(std::clamp(mode_setting, 0, 3))) {
     case MiniPlayerMode::kOff:
       return;
     case MiniPlayerMode::kAlways:
       break;
     case MiniPlayerMode::kWhilePlaying:
-      if (!m.jukebox_on && !menu_open && !poked) return;
+      if (!p.ours && !menu_open && !poked) return;
       break;
     case MiniPlayerMode::kPopUp:
-      if (!menu_open) {
+      if (!menu_open && !under_mouse && !held) {
         if (!poked) return;
-        alpha = std::clamp(1.0f - (m.since_poke - kMiniPopUpSec) / kMiniFadeSec, 0.0f, 1.0f);
+        alpha = std::clamp(1.0f - (since_poke - kMiniPopUpSec) / kMiniFadeSec, 0.0f, 1.0f);
       }
       break;
   }
@@ -4574,224 +4506,239 @@ void DrawMiniPlayer(ImGuiIO& io) {
   // Always clickable (a controller player's mouse is free; in keyboard/mouse mode the game holds
   // the mouse until F6 is open or Numpad + hands it to the player), except while the layout
   // editor owns the mouse for dragging.
-  const bool mouse_mode = S().mouse_mode.load(std::memory_order_relaxed);
-  const bool interactive = !harmony::ui_layout::Editing();
-  ImGuiWindowFlags flags = ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoSavedSettings |
-                           ImGuiWindowFlags_NoFocusOnAppearing | ImGuiWindowFlags_NoNav |
-                           ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoMove;
-  if (!interactive) flags |= ImGuiWindowFlags_NoInputs;
+  const bool editing = harmony::ui_layout::Editing();
+  opening.menu = menu_open;
+  opening.editing = editing;
+  opening.dragging = held;
+  opening.since_hover = SecondsSince(hovered_at);
+  opening.since_moved = SecondsSince(moved_at);
+  const bool all = jukebox_view::ShowsAll(opening);
+  p.mouse_hint = mouse_mode;
 
+  ImGuiWindowFlags flags = ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoFocusOnAppearing |
+                           ImGuiWindowFlags_NoNav | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoBackground;
+  if (editing) flags |= ImGuiWindowFlags_NoInputs;
   const float scale = harmony::ui_layout::Scale(kMiniPlayerId);
-  const float width = 270.0f * scale;
-  MiniAction action = MiniAction::kNone;
-  float action_value = 0.0f;
-
-  ImGui::SetNextWindowBgAlpha(0.72f * alpha);
-  ImGui::PushStyleVar(ImGuiStyleVar_Alpha, alpha);
-  ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 6.0f);
+  Press press;
+  held = false;
+  ImGui::SetNextWindowSize(jukebox_view::PlayerSize(all, mouse_mode, scale), ImGuiCond_Always);
   ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 0.0f);
-  ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(10.0f * scale, 6.0f * scale));
-  ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(6.0f * scale, 3.0f * scale));
+  ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0.0f, 0.0f));
+  ImGui::PushStyleVar(ImGuiStyleVar_WindowMinSize, ImVec2(1.0f, 1.0f));
   // Default: bottom-left corner, clear of the notices (bottom centre) and patch notes (bottom right).
-  if (harmony::ui_layout::Begin(kMiniPlayerId, ImVec2(14.0f, io.DisplaySize.y - 14.0f),
-                                ImVec2(0.0f, 1.0f), flags)) {
-    ImGui::Dummy(ImVec2(width, 0.0f));
-    const char* state = !m.jukebox_on ? "GAME" : (m.custom && m.paused) ? "PAUSED" : "PLAYING";
-    ImGui::TextDisabled("%s", state);
-    ImGui::SameLine();
-    ImGui::TextColored(m.title_col, "%s", Ellipsize(m.title, 34).c_str());
-
-    if (m.custom && m.len > 0.1f) {
-      const std::string overlay = FormatTimeSec(m.pos) + " / " + FormatTimeSec(m.len);
-      if (interactive) {
-        // The song only jumps when the bar is let go: no burst of seeks (and lobby sync packets)
-        // while dragging.
-        static bool dragging = false;
-        static float drag_pos = 0.0f;
-        float seek = dragging ? drag_pos : m.pos;
-        const std::string shown =
-            dragging ? FormatTimeSec(seek) + " / " + FormatTimeSec(m.len) : overlay;
-        ImGui::SetNextItemWidth(width);
-        ImGui::SliderFloat("##mini_seek", &seek, 0.0f, m.len, shown.c_str());
-        if (ImGui::IsItemActive()) {
-          dragging = true;
-          drag_pos = seek;
-        } else if (dragging) {
-          dragging = false;
-          action = MiniAction::kSeek;
-          action_value = drag_pos;
-        }
-      } else {
-        ImGui::PushStyleColor(ImGuiCol_PlotHistogram, ImVec4(0.40f, 0.80f, 0.55f, 0.90f));
-        ImGui::ProgressBar(m.pos / m.len, ImVec2(width, 14.0f * scale), overlay.c_str());
-        ImGui::PopStyleColor();
-      }
-    } else {
-      ImGui::TextDisabled("%s", m.sub.c_str());
-    }
-
-    // Status line: lit = on.
-    const ImVec4 on(0.55f, 0.92f, 1.0f, 1.0f);
-    const ImVec4 off(0.50f, 0.50f, 0.55f, 1.0f);
-    ImGui::TextColored(m.shuffle ? on : off, "Shuffle");
-    ImGui::SameLine();
-    if (m.pinned) {
-      ImGui::TextColored(on, "Repeat (override)");
-    } else {
-      ImGui::TextColored(m.repeat ? on : off, m.repeat ? "Repeat song" : "Then: next song");
-    }
-    ImGui::SameLine();
-    ImGui::TextColored(ImVec4(0.85f, 0.85f, 0.90f, 1.0f), "Vol %d%%", m.volume);
-    if (!m.sync.empty()) ImGui::TextDisabled("%s", m.sync.c_str());
-    if (mouse_mode) {
-      ImGui::TextColored(ImVec4(1.0f, 0.80f, 0.35f, 1.0f), "Mouse on the player (Numpad + gives it back)");
-    }
-
-    if (interactive) {
-      if (ImGui::SmallButton("|<##mini")) action = MiniAction::kPrev;
-      ImGui::SameLine();
-      const char* pp = (m.custom && !m.paused) ? "Pause##mini" : "Play##mini";
-      if (ImGui::SmallButton(pp)) action = MiniAction::kPlayPause;
-      ImGui::SameLine();
-      if (ImGui::SmallButton(">|##mini")) action = MiniAction::kNext;
-      ImGui::SameLine();
-      if (ImGui::SmallButton(m.shuffle ? "Shuffle: on##mini" : "Shuffle: off##mini")) {
-        action = MiniAction::kShuffle;
-      }
-      ImGui::SameLine();
-      if (ImGui::SmallButton(m.repeat ? "Repeat: on##mini" : "Repeat: off##mini")) {
-        action = MiniAction::kRepeat;
-      }
-      // Source: which songs the buttons above play.
-      for (int i = 0; i < 3; ++i) {
-        if (i > 0) ImGui::SameLine();
-        const bool on_src = (i == m.source);
-        if (on_src) {
-          ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.18f, 0.52f, 0.28f, 0.90f));
-          ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.24f, 0.65f, 0.36f, 0.95f));
-        }
-        const std::string lbl = std::string(kMusicSourceLabels[i]) + "##mini_src" + std::to_string(i);
-        if (ImGui::SmallButton(lbl.c_str())) {
-          action = MiniAction::kSource;
-          action_value = static_cast<float>(i);
-        }
-        if (on_src) ImGui::PopStyleColor(2);
-        if (ImGui::IsItemHovered()) {
-          ImGui::SetTooltip(i == 0   ? "Play only your music/ folder."
-                            : i == 1 ? "Play only HoD's soundtrack + DLC songs."
-                                     : "Play your music/ folder and HoD's soundtrack together.");
-        }
-      }
-      int vol = m.volume;
-      ImGui::SetNextItemWidth(width * 0.62f);
-      if (ImGui::SliderInt("##mini_vol", &vol, 0, 100, "Volume %d%%")) {
-        action = MiniAction::kVolume;
-        action_value = static_cast<float>(vol);
-      }
-      if (m.jukebox_on) {
-        ImGui::SameLine();
-        if (ImGui::SmallButton("Game music##mini")) action = MiniAction::kGameMusic;
-        if (ImGui::IsItemHovered()) ImGui::SetTooltip("Stop the jukebox and go back to HoD's own music.");
-      }
-    }
+  if (harmony::ui_layout::Begin(kMiniPlayerId, ImVec2(14.0f, io.DisplaySize.y - 14.0f), ImVec2(0.0f, 1.0f), flags)) {
+    press = jukebox_view::DrawPlayer(p, look, all, scale, alpha, !editing, &held);
+    was_at = ImGui::GetWindowPos();
+    was_size = ImGui::GetWindowSize();
   }
   ImGui::End();
-  ImGui::PopStyleVar(5);
+  ImGui::PopStyleVar(3);
 
-  if (action == MiniAction::kNone) return;
+  if (press.what == Do::kNothing) return;
   std::lock_guard lock(S().mutex);
-  auto& s = S();
-  switch (action) {
-    case MiniAction::kPrev: PrevTrackLocked(s, false); break;
-    case MiniAction::kPlayPause: TogglePlayPauseLocked(s, false); break;
-    case MiniAction::kNext: StepTrackLocked(s, +1, false); break;
-    case MiniAction::kShuffle: ToggleShuffleLocked(s, false); break;
-    case MiniAction::kSource: SetMusicSourceLocked(s, static_cast<int>(action_value), false); break;
-    case MiniAction::kRepeat: ToggleRepeatLocked(s, false); break;
-    case MiniAction::kVolume: SetVolumeLocked(s, static_cast<int>(action_value)); break;
-    case MiniAction::kSeek: SeekCustomLocked(s, action_value); break;
-    case MiniAction::kGameMusic:
-      s.play_mode = PlayMode::kDefaultAndOverrides;
-      ReturnToGameMusicLocked(s, /*broadcast=*/s.lobby_sync);
-      SaveConfigLocked(s);
-      break;
-    case MiniAction::kNone: break;
+  DoPlayerPressLocked(S(), press);
+}
+
+namespace {
+
+// Room line of the tab: who is DJ, how many are there, how far apart.
+std::string DescribeRoomLocked(const State& s, bool online, const std::string& room, int friends) {
+  const std::string count = std::to_string(friends) + (friends == 1 ? " friend" : " friends");
+  if (!online) return s.lobby_sync ? "Host or join an online room first" : "";
+  if (room.empty()) return friends > 0 || s.lobby_sync ? "Online, " + count : "";
+  std::string line = "Room " + room + ", ";
+  if (s.lobby_sync && s.we_are_dj) line += "you are the DJ, " + count;
+  else if (s.lobby_sync && s.has_sync_lock && !s.shared_from_sender.empty()) line += "in time with " + s.shared_from_sender + " (" + fmt::format("{:+d}", s.last_drift_ms) + " ms)";
+  else line += count;
+  return line;
+}
+
+std::string Megabytes(uint32_t chunks, uint32_t file_size) {
+  constexpr float kMb = 1024.0f * 1024.0f;
+  const float all = static_cast<float>(file_size) / kMb;
+  return fmt::format("{:.1f} of {:.1f} MB", std::min(static_cast<float>(chunks) * static_cast<float>(kChunkBytes) / kMb, all), all);
+}
+
+// The places a song can be set for, in the tab's order: menus, all bosses, then stage and boss of every chapter.
+std::string* OverrideSlotLocked(State& s, int slot) {
+  if (slot == 0) return &s.menu_override;
+  if (slot == 1) return &s.global_boss_override;
+  const int chapter = (slot - 2) / 2;
+  if (slot < 2 || chapter >= kNumChapters) return nullptr;
+  return slot % 2 == 0 ? &s.ch_stage_overrides[chapter] : &s.ch_boss_overrides[chapter];
+}
+
+SaveQueueItem SaveItemFor(uint32_t vip, const std::string& sender, const PeerCatalogTrack& t) {
+  SaveQueueItem q;
+  q.src_vip = vip;
+  q.track_idx = t.track_idx;
+  q.file_size = t.file_size;
+  q.track_hash = 0u;
+  q.ext = t.ext;
+  q.display_name = t.display_name;
+  q.sender_name = sender;
+  return q;
+}
+
+bool MissingLocked(State& s, uint32_t vip, const PeerCatalogTrack& t) {
+  return !HasLocalMatchingTrackLocked(s, t.display_name, t.ext, t.file_size) && !IsTrackDownloadingOrQueuedLocked(s, vip, t.track_idx, t.file_size);
+}
+
+// The name of a song set for a place in the game, as the tab's lists show it.
+std::string SongOfSpecLocked(const State& s, const std::string& spec) {
+  std::string name = SpecToFriendlyLabelLocked(s, spec);
+  for (const std::string_view kind : {"[Custom] ", "[HoD] "}) {
+    if (name.starts_with(kind)) name.erase(0, kind.size());
+  }
+  return name;
+}
+
+jukebox_view::Tab DescribeTabLocked(State& s, bool online, const std::string& room, int friends) {
+  jukebox_view::Tab t;
+  t.now = DescribePlayerLocked(s);
+  t.look = s.look;
+  t.where = s.current_ctx.in_stage ? "Chapter " + std::to_string(s.current_ctx.chapter) + (s.current_ctx.is_boss ? ", boss fight" : ", stage") : "Menus and lobby";
+  t.where += s.want_mute_music.load(std::memory_order_relaxed) ? ". The game's own music is muted, sounds and voices stay on." : ". Sounds and voices always stay on.";
+  t.hod_seconds = s.builtin_song_sec;
+  t.lobby_sync = s.lobby_sync;
+  t.lobby_share = s.lobby_share_custom;
+  t.online = online && friends > 0;
+  t.room = DescribeRoomLocked(s, online, room, friends);
+  t.cached = s.cached_shared_count;
+  t.play_mode = static_cast<int>(s.play_mode);
+  for (int m = 0; m < 5; ++m) t.play_modes.push_back(PlayModeLabel(static_cast<PlayMode>(m)));
+  t.can_save = s.active_custom_is_shared_cache && !s.active_custom_path.empty();
+  const auto& offer = s.last_remote_custom_offer;
+  t.can_fetch = !t.can_save && s.lobby_sync && offer.valid && !s.active_custom_is_shared_cache && !s.dl.active &&
+                !HasLocalMatchingTrackLocked(s, offer.display_name, offer.ext, offer.file_size);
+  if (s.dl.active && s.dl.num_chunks > 0u) {
+    t.sync = {true, static_cast<float>(s.dl.chunks_received) / static_cast<float>(s.dl.num_chunks),
+              "Getting " + s.dl.display_name + " from " + s.dl.sender_name + ", " + Megabytes(s.dl.chunks_received, s.dl.file_size)};
+  }
+  if (s.save_dl.active) {
+    t.save.on = true;
+    if (s.save_dl.waiting_meta) {
+      t.save.words = "Asking " + s.save_dl.sender_name + " for " + s.save_dl.display_name;
+    } else {
+      t.save.part = s.save_dl.num_chunks > 0u ? static_cast<float>(s.save_dl.chunks_received) / static_cast<float>(s.save_dl.num_chunks) : 0.0f;
+      t.save.words = "Saving " + s.save_dl.display_name + ", " + Megabytes(s.save_dl.chunks_received, s.save_dl.file_size);
+      if (!s.save_queue.empty()) t.save.words += ", " + std::to_string(s.save_queue.size()) + " more waiting";
+    }
+  }
+  t.folder = PathToUtf8(s.music_dir);
+  for (int i = 0; i < static_cast<int>(s.custom_tracks.size()); ++i) {
+    const auto& c = s.custom_tracks[i];
+    t.songs[jukebox_view::kMine].push_back({c.display_name, c.rel_key, !s.shuffle_excluded.contains(CustomShuffleKey(c.rel_key)),
+                                            s.active_source == ActiveSource::kCustomFile && s.active_custom_index == i});
+  }
+  for (const auto& b : s.builtin_tracks) {
+    t.songs[jukebox_view::kHod].push_back({b.display_label, b.cue_name, !s.shuffle_excluded.contains(BuiltinShuffleKey(b.cue_name)),
+                                           s.active_source == ActiveSource::kBuiltinTrack && s.active_builtin_cue == b.cue_name});
+  }
+  for (int i = 0; std::string* spec = OverrideSlotLocked(s, i); ++i) {
+    jukebox_view::Slot slot;
+    if (i == 0) slot.name = "Menus and lobby";
+    else if (i == 1) slot.name = "Every boss";
+    else slot.name = i % 2 == 0 ? "Stage" : "Boss";
+    if (i >= 2 && i % 2 == 0) slot.heading = kChapterLabels[(i - 2) / 2];
+    if (!spec->empty()) slot.song = SongOfSpecLocked(s, *spec);
+    t.slots.push_back(std::move(slot));
+  }
+  for (const auto& [vip, cat] : s.peer_catalogs) {
+    for (const auto& track : cat.tracks) {
+      bool saving = false;
+      const bool queued = IsTrackDownloadingOrQueuedLocked(s, vip, track.track_idx, track.file_size, &saving);
+      const bool owned = HasLocalMatchingTrackLocked(s, track.display_name, track.ext, track.file_size);
+      const auto got = owned ? jukebox_view::Got::kOwned : saving ? jukebox_view::Got::kSaving : queued ? jukebox_view::Got::kQueued : jukebox_view::Got::kNo;
+      if (got == jukebox_view::Got::kNo) ++t.missing;
+      t.lobby.push_back({cat.sender_name, track.display_name, static_cast<float>(track.file_size) / (1024.0f * 1024.0f), got});
+    }
+  }
+  return t;
+}
+
+void SetLobbySyncLocked(State& s, bool on) {
+  s.lobby_sync = on;
+  if (on) {
+    if (s.room_is_host && s.active_source != ActiveSource::kGameDefault) {
+      MarkLocalDjBroadcastLocked(s);
+    } else {
+      s.pending_send_hello = true;
+      s.hello_retries_left = 4;
+      s.next_hello_retry_at = SteadyClock::now() + std::chrono::milliseconds(650);
+      if (s.active_source == ActiveSource::kCustomFile && !s.active_custom_path.empty()) {
+        CustomTrack* ct_ptr = (s.active_custom_index >= 0 && s.active_custom_index < static_cast<int>(s.custom_tracks.size()))
+                                  ? &s.custom_tracks[s.active_custom_index]
+                                  : nullptr;
+        PrepareServingBytesLocked(s, s.active_custom_path, s.active_custom_ext, s.active_custom_display, ct_ptr);
+      }
+    }
+    harmony::notice::Post("Lobby Jukebox Sync ON: synced to room music!", 3.5);
+  } else {
+    CancelAllDownloadsLocked(s);
+    s.recent_serve.clear();
+    s.we_are_dj = false;
+    s.has_sync_lock = false;
+    s.hello_retries_left = 0;
+    s.shared_from_sender.clear();
+    s.serving_bytes.clear();
+    s.serving_hash = 0;
+    s.serve_queue.clear();
+    s.force_reapply_context = true;
+    harmony::notice::Post("Lobby Jukebox Sync OFF: back to local client music.", 3.0);
   }
 }
 
-void JukeboxTab::Draw() {
-  // Query live online room + peers outside S().mutex!
-  const bool online_connected = harmony::netplay::online::Connected();
-  const std::string host_room = online_connected ? harmony::netplay::online::RoomCode() : "";
-  const std::string joined_room = online_connected ? harmony::netplay::online::JoinedRoom() : "";
-  const std::string active_room = !host_room.empty() ? host_room : joined_room;
-  const auto online_peers = online_connected ? harmony::netplay::online::Peers()
-                                             : std::vector<harmony::netplay::online::PeerInfo>{};
-  int reachable_peers = 0;
-  for (const auto& p : online_peers) {
-    if (p.reachable) ++reachable_peers;
+// The tab's Shuffle: a shuffle Play Mode always shuffles, there it picks a new song. Turned on with nothing of ours
+// playing, it starts a shuffled song right away.
+void PressTabShuffleLocked(State& s, bool hod_page) {
+  if (s.play_mode == PlayMode::kShuffleCustom || s.play_mode == PlayMode::kShuffleBuiltin || s.play_mode == PlayMode::kShuffleCombined) {
+    StepTrackLocked(s, +1, /*show_toast=*/false);
+    return;
   }
-
-  // Defer any external process launch (Explorer) until AFTER S().mutex is released!
-  std::filesystem::path open_dir_after_unlock;
-
-  {
-  std::lock_guard lock(S().mutex);
-  auto& s = S();
-
-  // ---- Top Now-Playing & Context Header --------------------------------------
-  std::string ctx_str = "Menus / Lobby";
-  if (s.current_ctx.in_stage) {
-    ctx_str = "Chapter " + std::to_string(s.current_ctx.chapter) +
-              (s.current_ctx.is_boss ? " (Boss Fight)" : " (Stage)");
+  ToggleShuffleLocked(s, /*show_toast=*/false);
+  const bool playing_custom = s.ma_sound_loaded && s.active_source == ActiveSource::kCustomFile;
+  if (!s.shuffle || playing_custom || (s.lobby_sync && !s.we_are_dj && !s.shared_from_sender.empty())) return;
+  if (hod_page && !s.builtin_tracks.empty()) {
+    const int idx = PickShuffledBuiltinIndexLocked(s, FindBuiltinByCueLocked(s, s.active_builtin_cue));
+    if (idx >= 0) QueueBuiltinIndexLocked(s, idx, /*show_toast=*/false, /*broadcast=*/s.lobby_sync);
+  } else if (!s.custom_tracks.empty()) {
+    const int idx = PickShuffledCustomIndexLocked(s, s.active_custom_index);
+    if (idx >= 0) PlayCustomIndexLocked(s, idx, /*show_toast=*/false, /*broadcast=*/s.lobby_sync);
   }
+}
 
-  std::string now_playing = "(Game Default)";
-  ImVec4 status_col(0.75f, 0.85f, 0.95f, 1.0f);
-  if (s.active_source == ActiveSource::kCustomFile && !s.active_custom_display.empty()) {
-    now_playing = s.active_custom_display;
-    if (!s.shared_from_sender.empty()) {
-      now_playing += " [Shared by " + s.shared_from_sender + "]";
-    }
-    if (s.custom_paused) now_playing += " [PAUSED]";
-    status_col = ImVec4(0.50f, 0.95f, 0.65f, 1.0f);
-  } else if (s.active_source == ActiveSource::kBuiltinTrack && !s.active_builtin_cue.empty()) {
-    const int bi = FindBuiltinByCueLocked(s, s.active_builtin_cue);
-    now_playing = (bi >= 0) ? s.builtin_tracks[bi].display_label : s.active_builtin_cue;
-    if (!s.shared_from_sender.empty()) {
-      now_playing += " [from " + s.shared_from_sender + "]";
-    }
-    status_col = ImVec4(0.98f, 0.84f, 0.42f, 1.0f);
-  } else if (!s.game_native_now_playing.empty()) {
-    now_playing = s.game_native_now_playing + " (Game)";
-  }
+// The key of a song of the tab's lists: "custom:<file>" or "builtin:<cue>"; empty if there is none.
+std::string SongSpecLocked(const State& s, int list, int index) {
+  if (index < 0) return {};
+  if (list == jukebox_view::kMine) return index < static_cast<int>(s.custom_tracks.size()) ? "custom:" + s.custom_tracks[index].rel_key : std::string();
+  return index < static_cast<int>(s.builtin_tracks.size()) ? "builtin:" + s.builtin_tracks[index].cue_name : std::string();
+}
 
-  ImGui::TextColored(status_col, "Now Playing: %s", now_playing.c_str());
-  if (s.active_custom_is_shared_cache && !s.active_custom_path.empty()) {
-    ImGui::SameLine();
-    ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.18f, 0.52f, 0.28f, 0.90f));
-    ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.24f, 0.65f, 0.36f, 0.95f));
-    if (ImGui::SmallButton("Save Song to music/")) {
+void SetShuffledLocked(State& s, int list, int index, bool on) {
+  std::string key;
+  if (list == jukebox_view::kMine && index >= 0 && index < static_cast<int>(s.custom_tracks.size())) key = CustomShuffleKey(s.custom_tracks[index].rel_key);
+  if (list == jukebox_view::kHod && index >= 0 && index < static_cast<int>(s.builtin_tracks.size())) key = BuiltinShuffleKey(s.builtin_tracks[index].cue_name);
+  if (key.empty()) return;
+  if (on) s.shuffle_excluded.erase(key);
+  else s.shuffle_excluded.insert(key);
+}
+
+// What only the tab can ask for. True = open the music folder once the lock is free.
+bool DoTabPressLocked(State& s, const Press& press, bool online, bool hod_page) {
+  const bool on = press.value > 0.5f;
+  switch (press.what) {
+    case Do::kShuffle: PressTabShuffleLocked(s, hod_page); break;
+    case Do::kSaveSong: {
       std::string saved_name;
-      if (SaveCachedFileToMusicFolderLocked(s, s.active_custom_path, s.active_custom_display,
-                                            s.active_custom_ext, &saved_name)) {
+      if (SaveCachedFileToMusicFolderLocked(s, s.active_custom_path, s.active_custom_display, s.active_custom_ext, &saved_name)) {
         harmony::notice::Post("Saved '" + saved_name + "' to your music/ folder!", 3.5);
       } else {
         harmony::notice::Post("Jukebox: Failed to save song to music/", 3.0);
       }
+      break;
     }
-    ImGui::PopStyleColor(2);
-    if (ImGui::IsItemHovered()) {
-      ImGui::SetTooltip("Permanently save this shared track into your local music/ folder.");
-    }
-  } else if (s.lobby_sync && s.last_remote_custom_offer.valid && !s.active_custom_is_shared_cache &&
-             !HasLocalMatchingTrackLocked(s, s.last_remote_custom_offer.display_name,
-                                          s.last_remote_custom_offer.ext,
-                                          s.last_remote_custom_offer.file_size) &&
-             !s.dl.active) {
-    ImGui::SameLine();
-    ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.18f, 0.45f, 0.62f, 0.90f));
-    if (ImGui::SmallButton("Download Current Song")) {
+    case Do::kFetchSong: {
       const auto& o = s.last_remote_custom_offer;
       SaveQueueItem q;
       q.src_vip = o.src_vip;
@@ -4803,697 +4750,143 @@ void JukeboxTab::Draw() {
       q.sender_name = o.sender_name;
       s.save_queue.push_back(std::move(q));
       harmony::notice::Post("Downloading '" + o.display_name + "' to your music/ folder...", 3.5);
+      break;
     }
-    ImGui::PopStyleColor();
-  }
-  ImGui::TextDisabled("Context: %s  |  SFX & Voices: Always ON%s", ctx_str.c_str(),
-                      s.want_mute_music.load(std::memory_order_relaxed)
-                          ? "  |  Game BGM Auto-Muted"
-                          : "");
-
-  // ---- Active P2P Shared Track Download Progress Bar -------------------------
-  if (s.dl.active && s.dl.num_chunks > 0u) {
-    const float frac =
-        static_cast<float>(s.dl.chunks_received) / static_cast<float>(s.dl.num_chunks);
-    const float recv_mb =
-        static_cast<float>(s.dl.chunks_received * kChunkBytes) / (1024.0f * 1024.0f);
-    const float tot_mb = static_cast<float>(s.dl.file_size) / (1024.0f * 1024.0f);
-    char dl_lbl[128];
-    std::snprintf(dl_lbl, sizeof(dl_lbl), "Syncing '%s' from %s (%.1f / %.1f MB)",
-                  s.dl.display_name.c_str(), s.dl.sender_name.c_str(),
-                  std::min(recv_mb, tot_mb), tot_mb);
-    ImGui::PushStyleColor(ImGuiCol_PlotHistogram, ImVec4(0.35f, 0.78f, 0.95f, 0.90f));
-    ImGui::ProgressBar(frac, ImVec2(-1.0f, 0.0f), dl_lbl);
-    ImGui::PopStyleColor();
-  }
-
-  // ---- Active Background Save-to-music/ Progress Bar -------------------------
-  if (s.save_dl.active) {
-    const float frac = (!s.save_dl.waiting_meta && s.save_dl.num_chunks > 0u)
-                           ? (static_cast<float>(s.save_dl.chunks_received) /
-                              static_cast<float>(s.save_dl.num_chunks))
-                           : 0.0f;
-    const float recv_mb =
-        static_cast<float>(s.save_dl.chunks_received * kChunkBytes) / (1024.0f * 1024.0f);
-    const float tot_mb = static_cast<float>(s.save_dl.file_size) / (1024.0f * 1024.0f);
-    char sv_lbl[160];
-    if (s.save_dl.waiting_meta) {
-      std::snprintf(sv_lbl, sizeof(sv_lbl), "Requesting '%s' from %s...",
-                    s.save_dl.display_name.c_str(), s.save_dl.sender_name.c_str());
-    } else if (!s.save_queue.empty()) {
-      std::snprintf(sv_lbl, sizeof(sv_lbl), "Saving '%s' (%.1f/%.1f MB | +%zu queued)",
-                    s.save_dl.display_name.c_str(), std::min(recv_mb, tot_mb), tot_mb,
-                    s.save_queue.size());
-    } else {
-      std::snprintf(sv_lbl, sizeof(sv_lbl), "Saving '%s' to music/ (%.1f/%.1f MB)",
-                    s.save_dl.display_name.c_str(), std::min(recv_mb, tot_mb), tot_mb);
-    }
-    ImGui::PushStyleColor(ImGuiCol_PlotHistogram, ImVec4(0.28f, 0.78f, 0.45f, 0.90f));
-    ImGui::ProgressBar(frac, ImVec2(ImGui::GetContentRegionAvail().x - 62.0f, 0.0f), sv_lbl);
-    ImGui::PopStyleColor();
-    ImGui::SameLine();
-    if (ImGui::SmallButton("Cancel##sv_cancel")) {
+    case Do::kCancelSave:
       s.save_dl = SaveDownload{};
       s.save_queue.clear();
-    }
-  }
-
-  // ---- Custom Audio Seek / Progress Bar --------------------------------------
-  if (s.ma_sound_loaded && s.cached_length_sec > 0.1f) {
-    const float length_sec = s.cached_length_sec;
-    float seek_val = std::clamp(CurrentCustomPosSecLocked(s), 0.0f, length_sec);
-    const std::string time_overlay = FormatTimeSec(seek_val) + " / " + FormatTimeSec(length_sec);
-    ImGui::SetNextItemWidth(-1.0f);
-    if (ImGui::SliderFloat("##jukebox_seek", &seek_val, 0.0f, length_sec, time_overlay.c_str())) {
-      s.cached_cursor_sec = seek_val;
-      s.cached_cursor_at = SteadyClock::now();
-      AudioCmd cmd;
-      cmd.kind = AudioCmdKind::kSeek;
-      cmd.play_gen = s.play_gen;
-      cmd.float_arg = seek_val;
-      PushAudioCmdLocked(s, std::move(cmd));
-      if (s.lobby_sync) {
-        MarkLocalDjBroadcastLocked(s);
+      break;
+    case Do::kLobbySync:
+      SetLobbySyncLocked(s, on);
+      SaveConfigLocked(s);
+      break;
+    case Do::kLobbyShare:
+      s.lobby_share_custom = on;
+      if (!on) {
+        CancelAllDownloadsLocked(s);
+        s.dl_serve_bytes.clear();
+        s.dl_serve_hash = 0u;
+      } else if (online) {
+        s.pending_req_catalogs = true;
       }
-    }
-  }
-
-  // ---- Transport Controls ----------------------------------------------------
-  if (ImGui::Button("|< Prev")) {
-    PrevTrackLocked(s, /*show_toast=*/false);
-  }
-  ImGui::SameLine();
-  if (s.ma_sound_loaded && !s.custom_paused) {
-    if (ImGui::Button("Pause")) {
-      s.cached_cursor_sec = CurrentCustomPosSecLocked(s);
-      s.cached_cursor_at = SteadyClock::now();
-      AudioCmd cmd;
-      cmd.kind = AudioCmdKind::kSetPaused;
-      cmd.play_gen = s.play_gen;
-      cmd.bool_arg = true;
-      PushAudioCmdLocked(s, std::move(cmd));
-      s.custom_paused = true;
-      s.custom_playing = false;
-      s.want_mute_music.store(false, std::memory_order_release);
-      if (s.lobby_sync) MarkLocalDjBroadcastLocked(s);
-    }
-  } else if (s.ma_sound_loaded && s.custom_paused) {
-    if (ImGui::Button("Resume")) {
-      s.cached_cursor_at = SteadyClock::now();
-      AudioCmd cmd;
-      cmd.kind = AudioCmdKind::kSetPaused;
-      cmd.play_gen = s.play_gen;
-      cmd.bool_arg = false;
-      PushAudioCmdLocked(s, std::move(cmd));
-      s.custom_paused = false;
-      s.custom_playing = true;
-      s.want_mute_music.store(true, std::memory_order_release);
-      if (s.lobby_sync) MarkLocalDjBroadcastLocked(s);
-    }
-  } else {
-    if (ImGui::Button("Play")) {
-      if (s.play_mode == PlayMode::kShuffleCombined) {
-        PlayShuffledCombinedLocked(s, /*show_toast=*/false, /*broadcast=*/s.lobby_sync);
-      } else if (!s.custom_tracks.empty()) {
-        PlayCustomIndexLocked(s, 0, /*show_toast=*/false, /*broadcast=*/s.lobby_sync);
-      } else if (!s.builtin_tracks.empty()) {
-        QueueBuiltinIndexLocked(s, 0, /*show_toast=*/false, /*broadcast=*/s.lobby_sync);
+      SaveConfigLocked(s);
+      break;
+    case Do::kClearCache: {
+      std::error_code ec;
+      for (const auto& de : std::filesystem::directory_iterator(s.cache_dir, ec)) {
+        if (de.is_regular_file(ec) && de.path() != s.active_custom_path) std::filesystem::remove(de.path(), ec);
       }
+      PruneSharedCacheLocked(s);
+      break;
     }
-  }
-  ImGui::SameLine();
-  if (ImGui::Button(">| Next (F10)")) {
-    StepTrackLocked(s, +1, /*show_toast=*/false);
-  }
-  ImGui::SameLine();
-  {
-    // Shuffle (was "Random"): same switch as the mini player's. Every song plays once before
-    // any repeats. A shuffle Play Mode always shuffles; then the button picks a new song.
-    const bool mode_shuffles = s.play_mode == PlayMode::kShuffleCustom ||
-                               s.play_mode == PlayMode::kShuffleBuiltin ||
-                               s.play_mode == PlayMode::kShuffleCombined;
-    const bool on = ShuffleOnLocked(s);
-    if (on) {
-      ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.18f, 0.52f, 0.28f, 0.90f));
-      ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.24f, 0.65f, 0.36f, 0.95f));
-    }
-    const bool clicked = ImGui::Button(on ? "Shuffle: On##jb_shuffle" : "Shuffle: Off##jb_shuffle");
-    if (on) ImGui::PopStyleColor(2);
-    if (ImGui::IsItemHovered()) {
-      ImGui::SetTooltip(mode_shuffles
-                            ? "This Play Mode always shuffles. Click to skip to another song.\n"
-                              "Shuffle plays every song once before any song repeats."
-                            : "Shuffle the songs: every song plays once before any song repeats.\n"
-                              "Same switch as the mini player's Shuffle button.");
-    }
-    if (clicked) {
-      if (mode_shuffles) {
-        StepTrackLocked(s, +1, /*show_toast=*/false);
-      } else {
-        ToggleShuffleLocked(s, /*show_toast=*/false);
-        // Turned on with nothing of ours playing: start a shuffled song right away.
-        const bool playing_custom = s.ma_sound_loaded && s.active_source == ActiveSource::kCustomFile;
-        if (s.shuffle && !playing_custom && !(s.lobby_sync && !s.we_are_dj && !s.shared_from_sender.empty())) {
-          if (sub_tab_ == 1 && !s.builtin_tracks.empty()) {
-            const int cur = FindBuiltinByCueLocked(s, s.active_builtin_cue);
-            const int idx = PickShuffledBuiltinIndexLocked(s, cur);
-            if (idx >= 0) QueueBuiltinIndexLocked(s, idx, /*show_toast=*/false, /*broadcast=*/s.lobby_sync);
-          } else if (!s.custom_tracks.empty()) {
-            const int idx = PickShuffledCustomIndexLocked(s, s.active_custom_index);
-            if (idx >= 0) PlayCustomIndexLocked(s, idx, /*show_toast=*/false, /*broadcast=*/s.lobby_sync);
-          }
-        }
+    case Do::kPlayMode:
+      s.play_mode = static_cast<PlayMode>(std::clamp(static_cast<int>(press.value), 0, 4));
+      if (s.play_mode == PlayMode::kLockSelected) {
+        if (s.active_source == ActiveSource::kCustomFile && !s.active_custom_key.empty()) s.locked_spec = "custom:" + s.active_custom_key;
+        else if (s.active_source == ActiveSource::kBuiltinTrack && !s.active_builtin_cue.empty()) s.locked_spec = "builtin:" + s.active_builtin_cue;
       }
-    }
-  }
-  ImGui::SameLine();
-  if (ImGui::Button("Game Music")) {
-    s.play_mode = PlayMode::kDefaultAndOverrides;
-    ReturnToGameMusicLocked(s, /*broadcast=*/s.lobby_sync);
-    SaveConfigLocked(s);
-  }
-  if (ImGui::IsItemHovered()) {
-    ImGui::SetTooltip("Stop custom/jukebox playback and restore HoD's built-in game music.");
-  }
-
-  // ---- Opt-In Room-Tied Co-op Lobby Jukebox Sync -----------------------------
-  ImGui::Spacing();
-  if (ImGui::Checkbox("Sync Jukebox with Lobby (Opt-In)", &s.lobby_sync)) {
-    if (s.lobby_sync) {
-      if (s.room_is_host && s.active_source != ActiveSource::kGameDefault) {
-        MarkLocalDjBroadcastLocked(s);
-      } else {
-        s.pending_send_hello = true;
-        s.hello_retries_left = 4;
-        s.next_hello_retry_at = SteadyClock::now() + std::chrono::milliseconds(650);
-        if (s.active_source == ActiveSource::kCustomFile && !s.active_custom_path.empty()) {
-          CustomTrack* ct_ptr =
-              (s.active_custom_index >= 0 &&
-               s.active_custom_index < static_cast<int>(s.custom_tracks.size()))
-                  ? &s.custom_tracks[s.active_custom_index]
-                  : nullptr;
-          PrepareServingBytesLocked(s, s.active_custom_path, s.active_custom_ext,
-                                    s.active_custom_display, ct_ptr);
-        }
-      }
-      harmony::notice::Post("Lobby Jukebox Sync ON: synced to room music!", 3.5);
-    } else {
-      CancelAllDownloadsLocked(s);
-      s.recent_serve.clear();
-      s.we_are_dj = false;
-      s.has_sync_lock = false;
-      s.hello_retries_left = 0;
-      s.shared_from_sender.clear();
-      s.serving_bytes.clear();
-      s.serving_hash = 0;
-      s.serve_queue.clear();
       s.force_reapply_context = true;
-      harmony::notice::Post("Lobby Jukebox Sync OFF: back to local client music.", 3.0);
+      SaveConfigLocked(s);
+      break;
+    case Do::kOpenFolder: return true;
+    case Do::kRescan:
+      ScanMusicFolderLocked(s);
+      harmony::notice::Post("Jukebox: Found " + std::to_string(s.custom_tracks.size()) + " custom track(s)", 3.0);
+      break;
+    case Do::kAllOn:
+    case Do::kAllOff: {
+      const size_t count = press.list == jukebox_view::kMine ? s.custom_tracks.size() : s.builtin_tracks.size();
+      for (size_t i = 0; i < count; ++i) SetShuffledLocked(s, press.list, static_cast<int>(i), press.what == Do::kAllOn);
+      SaveConfigLocked(s);
+      break;
     }
-    SaveConfigLocked(s);
-  }
-  if (ImGui::IsItemHovered()) {
-    ImGui::SetTooltip(
-        "Opt-in Room-Tied Jukebox Sync! Joining a room automatically drops you into\n"
-        "the room's active song at the exact live timestamp (RTT/2 compensated + 2s\n"
-        "drift lock). Any opted-in player can change music for everyone opted in.");
-  }
-
-  ImGui::SameLine();
-  if (ImGui::Checkbox("Share/Download Custom Songs", &s.lobby_share_custom)) {
-    if (!s.lobby_share_custom) {
-      CancelAllDownloadsLocked(s);
-      s.dl_serve_bytes.clear();
-      s.dl_serve_hash = 0u;
-    } else if (online_connected) {
-      s.pending_req_catalogs = true;
-    }
-    SaveConfigLocked(s);
-  }
-  if (ImGui::IsItemHovered()) {
-    ImGui::SetTooltip(
-        "Allows P2P sharing & downloading of custom .mp3/.wav/.flac/.ogg tracks (up to 25 MB)\n"
-        "with lobby teammates — both for live Lobby Sync playback and the 'Lobby Songs' tab!\n"
-        "Uncheck to keep your local music/ folder private.");
-  }
-
-  if (s.lobby_sync || (online_connected && (!active_room.empty() || !online_peers.empty()))) {
-    if (online_connected && !active_room.empty()) {
-      if (s.lobby_sync && s.we_are_dj) {
-        ImGui::TextColored(ImVec4(0.55f, 0.92f, 0.65f, 1.0f),
-                           "  Room %s (You are Room DJ | %d peer%s | %d cached)",
-                           active_room.c_str(), reachable_peers, reachable_peers == 1 ? "" : "s",
-                           s.cached_shared_count);
-      } else if (s.lobby_sync && s.has_sync_lock && !s.shared_from_sender.empty()) {
-        ImGui::TextColored(ImVec4(0.50f, 0.90f, 1.0f, 1.0f),
-                           "  Room %s | Synced to %s (%+dms | %d cached)", active_room.c_str(),
-                           s.shared_from_sender.c_str(), s.last_drift_ms, s.cached_shared_count);
+    case Do::kTick:
+      SetShuffledLocked(s, press.list, press.index, on);
+      SaveConfigLocked(s);
+      break;
+    case Do::kPlaySong: {
+      const std::string spec = SongSpecLocked(s, press.list, press.index);
+      if (spec.empty()) break;
+      if (press.list == jukebox_view::kMine) {
+        if (!PlayCustomIndexLocked(s, press.index, /*show_toast=*/false, /*broadcast=*/s.lobby_sync)) break;
       } else {
-        ImGui::TextColored(ImVec4(0.55f, 0.92f, 0.65f, 1.0f),
-                           "  Room %s (%s | %d peer%s | %d cached)", active_room.c_str(),
-                           s.lobby_sync ? "Sync Ready" : "Sync Off", reachable_peers,
-                           reachable_peers == 1 ? "" : "s", s.cached_shared_count);
+        QueueBuiltinIndexLocked(s, press.index, /*show_toast=*/false, /*broadcast=*/s.lobby_sync);
       }
-    } else if (online_connected) {
-      ImGui::TextColored(ImVec4(0.55f, 0.92f, 0.65f, 1.0f),
-                         "  Online (%d peer%s | %d cached song%s)", reachable_peers,
-                         reachable_peers == 1 ? "" : "s", s.cached_shared_count,
-                         s.cached_shared_count == 1 ? "" : "s");
-    } else {
-      ImGui::TextDisabled("  Room Sync ready (host or join a room in F6 > Online)");
-    }
-    if (s.cached_shared_count > 0) {
-      ImGui::SameLine();
-      if (ImGui::SmallButton("Clear Cache")) {
-        std::error_code ec;
-        for (const auto& de : std::filesystem::directory_iterator(s.cache_dir, ec)) {
-          if (de.is_regular_file(ec) && de.path() != s.active_custom_path) {
-            std::filesystem::remove(de.path(), ec);
-          }
-        }
-        PruneSharedCacheLocked(s);
-      }
-    }
-  }
-
-  // ---- Mode & Volume ---------------------------------------------------------
-  ImGui::Spacing();
-  ImGui::PushItemWidth(260.0f);
-  if (ImGui::BeginCombo("Playback Mode", PlayModeLabel(s.play_mode))) {
-    for (int m = 0; m < 5; ++m) {
-      const auto pm = static_cast<PlayMode>(m);
-      const bool sel = (s.play_mode == pm);
-      if (ImGui::Selectable(PlayModeLabel(pm), sel)) {
-        s.play_mode = pm;
-        if (pm == PlayMode::kLockSelected) {
-          if (s.active_source == ActiveSource::kCustomFile && !s.active_custom_key.empty()) {
-            s.locked_spec = "custom:" + s.active_custom_key;
-          } else if (s.active_source == ActiveSource::kBuiltinTrack &&
-                     !s.active_builtin_cue.empty()) {
-            s.locked_spec = "builtin:" + s.active_builtin_cue;
-          }
-        }
-        s.force_reapply_context = true;
+      if (s.play_mode == PlayMode::kLockSelected) {
+        s.locked_spec = spec;
         SaveConfigLocked(s);
       }
-      if (sel) ImGui::SetItemDefaultFocus();
+      break;
     }
-    ImGui::EndCombo();
-  }
-
-  if (ImGui::SliderInt("Custom Volume", &s.custom_volume, 0, 100, "%d%%")) {
-    if (s.ma_sound_loaded) {
-      AudioCmd cmd;
-      cmd.kind = AudioCmdKind::kSetVolume;
-      cmd.float_arg = static_cast<float>(s.custom_volume) / 100.0f;
-      PushAudioCmdLocked(s, std::move(cmd));
-    }
-    SaveConfigLocked(s);
-  }
-  ImGui::PopItemWidth();
-  ImGui::SameLine();
-  if (ImGui::Checkbox("Shuffle", &s.shuffle)) {
-    s.poked_at = SteadyClock::now();
-    SaveConfigLocked(s);
-  }
-  if (ImGui::IsItemHovered()) {
-    ImGui::SetTooltip("Next / Prev and the end of a song pick a random song from the shuffle pool\n"
-                      "(the 'In shuffle' ticks in the lists). Numpad 7.");
-  }
-  ImGui::SameLine();
-  bool repeat = s.repeat_one;
-  if (ImGui::Checkbox("Repeat song", &repeat)) {
-    s.repeat_one = !repeat;  // ToggleRepeatLocked flips it back to the ticked value
-    ToggleRepeatLocked(s, /*show_toast=*/false);
-  }
-  if (ImGui::IsItemHovered()) {
-    ImGui::SetTooltip("On: a custom song plays again when it ends.\n"
-                      "Off: the next song starts (random with Shuffle). Numpad 9.\n"
-                      "Songs from a Stage/Boss override or Lock Selected always repeat.");
-  }
-  ImGui::TextUnformatted("Play from:");
-  ImGui::SameLine();
-  DrawMusicSourceButtonsLocked(s, "_tab", /*compact=*/false);
-  DrawMiniPlayerSettingsLocked(s, "_tab");
-
-  ImGui::Separator();
-
-  // ---- Sub-tabs: Custom Music / Built-in HoD+DLC / Stage & Boss Overrides / Lobby Songs ----
-  if (ImGui::BeginTabBar("##jukebox_subtabs")) {
-    const std::string custom_tab_lbl =
-        "Custom music/ (" + std::to_string(s.custom_tracks.size()) + ")###jb_custom";
-    if (ImGui::BeginTabItem(custom_tab_lbl.c_str())) {
-      sub_tab_ = 0;
-      if (ImGui::SmallButton("Open music/ Folder")) {
-        open_dir_after_unlock = s.music_dir;
-      }
-      ImGui::SameLine();
-      if (ImGui::SmallButton("Rescan")) {
-        ScanMusicFolderLocked(s);
-        harmony::notice::Post(
-            "Jukebox: Found " + std::to_string(s.custom_tracks.size()) + " custom track(s)", 3.0);
-      }
-      if (!s.custom_tracks.empty()) {
-        ImGui::SameLine();
-        if (ImGui::SmallButton("All On##c_all")) {
-          for (const auto& ct : s.custom_tracks) {
-            s.shuffle_excluded.erase(CustomShuffleKey(ct.rel_key));
-          }
-          SaveConfigLocked(s);
-        }
-        ImGui::SameLine();
-        if (ImGui::SmallButton("All Off##c_none")) {
-          for (const auto& ct : s.custom_tracks) {
-            s.shuffle_excluded.insert(CustomShuffleKey(ct.rel_key));
-          }
-          SaveConfigLocked(s);
-        }
-      }
-      ImGui::SameLine();
-      ImGui::SetNextItemWidth(std::max(100.0f, ImGui::GetContentRegionAvail().x));
-      ImGui::InputTextWithHint("##custom_filter", "Search custom...", custom_filter_,
-                               sizeof(custom_filter_));
-
-      int custom_in_shuf = 0;
-      for (int i = 0; i < static_cast<int>(s.custom_tracks.size()); ++i) {
-        if (IsCustomInShuffleLocked(s, i)) ++custom_in_shuf;
-      }
-      ImGui::TextDisabled("Folder: %s  |  In Shuffle: %d/%zu", PathToUtf8(s.music_dir).c_str(),
-                          custom_in_shuf, s.custom_tracks.size());
-
-      const float list_h = std::max(120.0f, ImGui::GetContentRegionAvail().y);
-      if (ImGui::BeginChild("##jb_custom_list", ImVec2(0.0f, list_h), true)) {
-        if (s.custom_tracks.empty()) {
-          ImGui::PushTextWrapPos(0.0f);
-          ImGui::TextColored(ImVec4(0.95f, 0.82f, 0.45f, 1.0f),
-                             "No custom music files found yet!");
-          ImGui::Spacing();
-          ImGui::TextWrapped(
-              "Click 'Open music/ Folder' above and drop in any .mp3, .wav, .flac, or .ogg "
-              "tracks (subfolders & Unicode filenames supported!), then click 'Rescan'.");
-          ImGui::Spacing();
-          ImGui::TextDisabled(
-              "Enable 'Sync Jukebox with Lobby' above to share tracks P2P, or browse friends' "
-              "songs under the 'Lobby Songs' tab!");
-          ImGui::PopTextWrapPos();
-        } else {
-          for (int i = 0; i < static_cast<int>(s.custom_tracks.size()); ++i) {
-            const auto& ct = s.custom_tracks[i];
-            if (!ContainsCaseInsensitive(ct.display_name, custom_filter_) &&
-                !ContainsCaseInsensitive(ct.rel_key, custom_filter_)) {
-              continue;
-            }
-            ImGui::PushID(i);
-            const std::string skey = CustomShuffleKey(ct.rel_key);
-            bool in_shuf = (s.shuffle_excluded.find(skey) == s.shuffle_excluded.end());
-            if (ImGui::Checkbox("##shuf_c", &in_shuf)) {
-              if (in_shuf) {
-                s.shuffle_excluded.erase(skey);
-              } else {
-                s.shuffle_excluded.insert(skey);
-              }
-              SaveConfigLocked(s);
-            }
-            if (ImGui::IsItemHovered()) {
-              ImGui::SetTooltip("Include this custom track in Shuffle modes");
-            }
-            ImGui::SameLine();
-            const bool is_active =
-                (s.active_source == ActiveSource::kCustomFile && s.active_custom_index == i);
-            const std::string row =
-                (is_active ? "> " : "  ") + ct.display_name + "##c_" + ct.rel_key;
-            if (ImGui::Selectable(row.c_str(), is_active)) {
-              if (PlayCustomIndexLocked(s, i, /*show_toast=*/false,
-                                        /*broadcast=*/s.lobby_sync)) {
-                if (s.play_mode == PlayMode::kLockSelected) {
-                  s.locked_spec = "custom:" + ct.rel_key;
-                  SaveConfigLocked(s);
-                }
-              }
-            }
-            ImGui::PopID();
-          }
-        }
-      }
-      ImGui::EndChild();
-      ImGui::EndTabItem();
-    }
-
-    const std::string builtin_tab_lbl =
-        "Built-in HoD + DLC (" + std::to_string(s.builtin_tracks.size()) + ")###jb_builtin";
-    if (ImGui::BeginTabItem(builtin_tab_lbl.c_str())) {
-      sub_tab_ = 1;
-      if (!s.builtin_tracks.empty()) {
-        if (ImGui::SmallButton("All On##b_all")) {
-          for (const auto& bt : s.builtin_tracks) {
-            s.shuffle_excluded.erase(BuiltinShuffleKey(bt.cue_name));
-          }
-          SaveConfigLocked(s);
-        }
-        ImGui::SameLine();
-        if (ImGui::SmallButton("All Off##b_none")) {
-          for (const auto& bt : s.builtin_tracks) {
-            s.shuffle_excluded.insert(BuiltinShuffleKey(bt.cue_name));
-          }
-          SaveConfigLocked(s);
-        }
-        ImGui::SameLine();
-      }
-      ImGui::SetNextItemWidth(std::max(100.0f, ImGui::GetContentRegionAvail().x));
-      ImGui::InputTextWithHint("##builtin_filter", "Search Castlevania tracks...", builtin_filter_,
-                               sizeof(builtin_filter_));
-
-      int builtin_in_shuf = 0;
-      for (int i = 0; i < static_cast<int>(s.builtin_tracks.size()); ++i) {
-        if (IsBuiltinInShuffleLocked(s, i)) ++builtin_in_shuf;
-      }
-      ImGui::TextDisabled("Checkbox = Include in Shuffle (%d/%zu enabled)", builtin_in_shuf,
-                          s.builtin_tracks.size());
-
-      const float list_h = std::max(120.0f, ImGui::GetContentRegionAvail().y);
-      if (ImGui::BeginChild("##jb_builtin_list", ImVec2(0.0f, list_h), true)) {
-        if (s.builtin_tracks.empty()) {
-          ImGui::TextDisabled(
-              "Waiting for the game to finish loading its BGM catalog (advance past boot)...");
-        } else {
-          for (int i = 0; i < static_cast<int>(s.builtin_tracks.size()); ++i) {
-            const auto& bt = s.builtin_tracks[i];
-            if (!ContainsCaseInsensitive(bt.display_label, builtin_filter_) &&
-                !ContainsCaseInsensitive(bt.cue_name, builtin_filter_)) {
-              continue;
-            }
-            ImGui::PushID(i);
-            const std::string skey = BuiltinShuffleKey(bt.cue_name);
-            bool in_shuf = (s.shuffle_excluded.find(skey) == s.shuffle_excluded.end());
-            if (ImGui::Checkbox("##shuf_b", &in_shuf)) {
-              if (in_shuf) {
-                s.shuffle_excluded.erase(skey);
-              } else {
-                s.shuffle_excluded.insert(skey);
-              }
-              SaveConfigLocked(s);
-            }
-            if (ImGui::IsItemHovered()) {
-              ImGui::SetTooltip("Include this built-in track in Shuffle modes");
-            }
-            ImGui::SameLine();
-            const bool is_active = (s.active_source == ActiveSource::kBuiltinTrack &&
-                                    s.active_builtin_cue == bt.cue_name);
-            const std::string row = (is_active ? "> " : "  ") + bt.display_label + "  [" +
-                                    bt.cue_name + "]##b_" + bt.cue_name;
-            if (ImGui::Selectable(row.c_str(), is_active)) {
-              QueueBuiltinIndexLocked(s, i, /*show_toast=*/false, /*broadcast=*/s.lobby_sync);
-              if (s.play_mode == PlayMode::kLockSelected) {
-                s.locked_spec = "builtin:" + bt.cue_name;
-                SaveConfigLocked(s);
-              }
-            }
-            ImGui::PopID();
-          }
-        }
-      }
-      ImGui::EndChild();
-      ImGui::EndTabItem();
-    }
-
-    if (ImGui::BeginTabItem("Stage & Boss Overrides###jb_overrides")) {
-      sub_tab_ = 2;
-      bool any_changed = false;
-
-      const float list_h = std::max(120.0f, ImGui::GetContentRegionAvail().y);
-      if (ImGui::BeginChild("##jb_override_scroll", ImVec2(0.0f, list_h), true)) {
-        ImGui::TextDisabled("Assign any Built-in HoD/DLC track or Custom music/ file per context.");
-        ImGui::TextDisabled("Active when Playback Mode = 'Game Default + Stage/Boss Overrides'.");
-        ImGui::Spacing();
-
-        ImGui::PushItemWidth(265.0f);
-        if (DrawOverridePickerLocked("Menus / Lobby / Title", s, &s.menu_override)) {
-          any_changed = true;
-        }
-        if (DrawOverridePickerLocked("All Bosses (Fallback)", s, &s.global_boss_override)) {
-          any_changed = true;
-        }
-        ImGui::Separator();
-
-        for (int i = 0; i < kNumChapters; ++i) {
-          ImGui::PushID(i);
-          ImGui::TextColored(ImVec4(0.92f, 0.84f, 0.52f, 1.0f), "%s", kChapterLabels[i]);
-          ImGui::Indent(8.0f);
-          if (DrawOverridePickerLocked("Stage BGM", s, &s.ch_stage_overrides[i])) {
-            any_changed = true;
-          }
-          if (DrawOverridePickerLocked("Boss BGM", s, &s.ch_boss_overrides[i])) {
-            any_changed = true;
-          }
-          ImGui::Unindent(8.0f);
-          ImGui::PopID();
-        }
-        ImGui::PopItemWidth();
-
-        ImGui::Spacing();
-        if (ImGui::SmallButton("Clear All Overrides")) {
-          s.menu_override.clear();
-          s.global_boss_override.clear();
-          for (int i = 0; i < kNumChapters; ++i) {
-            s.ch_stage_overrides[i].clear();
-            s.ch_boss_overrides[i].clear();
-          }
-          any_changed = true;
-        }
-      }
-      ImGui::EndChild();
-
-      if (any_changed) {
-        s.force_reapply_context = true;
-        SaveConfigLocked(s);
-      }
-      ImGui::EndTabItem();
-    }
-
-    // ---- Sub-tab 4: Lobby Songs (Browse & Download Friends' Custom Tracks) ----
-    size_t total_lobby_tracks = 0;
-    for (const auto& [vip, cat] : s.peer_catalogs) {
-      (void)vip;
-      total_lobby_tracks += cat.tracks.size();
-    }
-    const std::string lobby_tab_lbl =
-        "Lobby Songs (" + std::to_string(total_lobby_tracks) + ")###jb_lobby";
-    if (ImGui::BeginTabItem(lobby_tab_lbl.c_str())) {
-      if (sub_tab_ != 3 && online_connected && reachable_peers > 0) {
-        s.pending_req_catalogs = true;
-      }
-      sub_tab_ = 3;
-
-      if (ImGui::SmallButton("Refresh List")) {
-        s.pending_req_catalogs = true;
-      }
-      ImGui::SameLine();
-
-      // Count how many lobby songs we don't already own or have queued.
-      int missing_cnt = 0;
+    case Do::kOverride:
+      if (std::string* slot = OverrideSlotLocked(s, press.slot)) *slot = SongSpecLocked(s, press.list, press.index);
+      s.force_reapply_context = true;
+      SaveConfigLocked(s);
+      break;
+    case Do::kClearOverrides:
+      for (int i = 0; std::string* slot = OverrideSlotLocked(s, i); ++i) slot->clear();
+      s.force_reapply_context = true;
+      SaveConfigLocked(s);
+      break;
+    case Do::kRefreshLobby: s.pending_req_catalogs = true; break;
+    case Do::kFetchAll: {
+      int added = 0;
       for (const auto& [vip, cat] : s.peer_catalogs) {
         for (const auto& t : cat.tracks) {
-          if (!HasLocalMatchingTrackLocked(s, t.display_name, t.ext, t.file_size) &&
-              !IsTrackDownloadingOrQueuedLocked(s, vip, t.track_idx, t.file_size)) {
-            ++missing_cnt;
-          }
+          if (MissingLocked(s, vip, t)) s.save_queue.push_back(SaveItemFor(vip, cat.sender_name, t)), ++added;
         }
       }
-      if (missing_cnt == 0) ImGui::BeginDisabled();
-      char dl_all_lbl[48];
-      std::snprintf(dl_all_lbl, sizeof(dl_all_lbl), "Download All Missing (%d)", missing_cnt);
-      if (ImGui::SmallButton(dl_all_lbl)) {
-        int added = 0;
-        for (const auto& [vip, cat] : s.peer_catalogs) {
-          for (const auto& t : cat.tracks) {
-            if (!HasLocalMatchingTrackLocked(s, t.display_name, t.ext, t.file_size) &&
-                !IsTrackDownloadingOrQueuedLocked(s, vip, t.track_idx, t.file_size)) {
-              SaveQueueItem q;
-              q.src_vip = vip;
-              q.track_idx = t.track_idx;
-              q.file_size = t.file_size;
-              q.track_hash = 0u;
-              q.ext = t.ext;
-              q.display_name = t.display_name;
-              q.sender_name = cat.sender_name;
-              s.save_queue.push_back(std::move(q));
-              ++added;
-            }
-          }
-        }
-        if (added > 0) {
-          harmony::notice::Post(
-              "Queued " + std::to_string(added) + " lobby song(s) to save into your music/ folder!",
-              3.5);
-        }
-      }
-      if (missing_cnt == 0) ImGui::EndDisabled();
-
-      ImGui::SameLine();
-      ImGui::SetNextItemWidth(150.0f);
-      ImGui::InputTextWithHint("##lobby_filter", "Search friends...", lobby_filter_,
-                               sizeof(lobby_filter_));
-
-      const float list_h = std::max(120.0f, ImGui::GetContentRegionAvail().y);
-      if (ImGui::BeginChild("##jb_lobby_list", ImVec2(0.0f, list_h), true)) {
-        if (!online_connected || reachable_peers == 0) {
-          ImGui::TextDisabled("Join an online co-op room to browse & download friends' custom songs.");
-        } else if (total_lobby_tracks == 0) {
-          ImGui::TextDisabled(
-              "No shared custom songs found from connected teammates yet. Click 'Refresh List'!");
-        } else {
-          int row_id = 0;
-          for (const auto& [vip, cat] : s.peer_catalogs) {
-            if (cat.tracks.empty()) continue;
-            for (const auto& t : cat.tracks) {
-              if (!ContainsCaseInsensitive(t.display_name, lobby_filter_) &&
-                  !ContainsCaseInsensitive(cat.sender_name, lobby_filter_)) {
-                continue;
-              }
-              ImGui::PushID(row_id++);
-              const bool owned = HasLocalMatchingTrackLocked(s, t.display_name, t.ext, t.file_size);
-              bool is_active_dl = false;
-              const bool queued = IsTrackDownloadingOrQueuedLocked(s, vip, t.track_idx, t.file_size,
-                                                                   &is_active_dl);
-              const float mb = static_cast<float>(t.file_size) / (1024.0f * 1024.0f);
-
-              if (owned) {
-                ImGui::TextColored(ImVec4(0.45f, 0.90f, 0.55f, 1.0f), "[Owned]");
-              } else if (is_active_dl) {
-                ImGui::TextColored(ImVec4(0.35f, 0.80f, 0.98f, 1.0f), "[Saving]");
-              } else if (queued) {
-                ImGui::TextColored(ImVec4(0.95f, 0.82f, 0.42f, 1.0f), "[Queued]");
-              } else {
-                if (ImGui::SmallButton("Download")) {
-                  SaveQueueItem q;
-                  q.src_vip = vip;
-                  q.track_idx = t.track_idx;
-                  q.file_size = t.file_size;
-                  q.track_hash = 0u;
-                  q.ext = t.ext;
-                  q.display_name = t.display_name;
-                  q.sender_name = cat.sender_name;
-                  s.save_queue.push_back(std::move(q));
-                }
-              }
-              ImGui::SameLine();
-              ImGui::Text("[%s] %s  (%.1f MB)", cat.sender_name.c_str(), t.display_name.c_str(), mb);
-              ImGui::PopID();
-            }
-          }
-        }
-      }
-      ImGui::EndChild();
-      ImGui::EndTabItem();
+      if (added > 0) harmony::notice::Post("Queued " + std::to_string(added) + " lobby song(s) to save into your music/ folder!", 3.5);
+      break;
     }
-
-    ImGui::EndTabBar();
+    case Do::kFetchLobby: {
+      int row = 0;
+      for (const auto& [vip, cat] : s.peer_catalogs) {
+        for (const auto& t : cat.tracks) {
+          if (row++ == press.index && MissingLocked(s, vip, t)) s.save_queue.push_back(SaveItemFor(vip, cat.sender_name, t));
+        }
+      }
+      break;
+    }
+    case Do::kLook:
+      s.look = jukebox_view::LookFrom(static_cast<int>(press.value));
+      SaveConfigLocked(s);
+      break;
+    case Do::kHodSeconds:
+      s.builtin_song_sec = std::clamp(static_cast<int>(press.value), 0, 900);
+      SaveConfigLocked(s);
+      break;
+    default: DoPlayerPressLocked(s, press); break;
   }
-  }  // release S().mutex BEFORE launching Explorer!
+  return false;
+}
 
-  if (!open_dir_after_unlock.empty()) {
-    OpenMusicFolderInExplorer(open_dir_after_unlock);
+}  // namespace
+
+void JukeboxTab::Draw() {
+  jukebox_view::Prepare(database::GameArt());
+  // Query live online room + peers outside S().mutex!
+  const bool online = harmony::netplay::online::Connected();
+  const std::string host_room = online ? harmony::netplay::online::RoomCode() : "";
+  const std::string room = !host_room.empty() || !online ? host_room : harmony::netplay::online::JoinedRoom();
+  int friends = 0;
+  if (online) {
+    for (const auto& p : harmony::netplay::online::Peers()) friends += p.reachable ? 1 : 0;
   }
+
+  // Explorer is started once S().mutex is free again.
+  std::filesystem::path open_dir;
+  {
+    std::lock_guard lock(S().mutex);
+    auto& s = S();
+    const jukebox_view::Tab tab = DescribeTabLocked(s, online, room, friends);
+    const std::vector<Press> presses = jukebox_view::DrawTab(tab, state_);
+    if (state_.opened_lobby && online && friends > 0) s.pending_req_catalogs = true;
+    for (const Press& press : presses) {
+      if (DoTabPressLocked(s, press, online, state_.page == jukebox_view::Page::kHod)) open_dir = s.music_dir;
+    }
+  }
+  if (!open_dir.empty()) OpenMusicFolderInExplorer(open_dir);
 }
 
 }  // namespace harmony::jukebox

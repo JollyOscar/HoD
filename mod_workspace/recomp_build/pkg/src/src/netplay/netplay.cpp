@@ -180,7 +180,7 @@ void OnHostAd(const lobby::SessionAd* ad) {
 
 void OnRoomCode(const std::string& code) {
   harmony::notice::Post("Online room code: " + code +
-                        " (friends enter it in F6 > Online > Join a room)");
+                        " (friends enter it in F6 > Settings > Online > Join a room)");
 }
 
 void StartOnline() {

@@ -45,13 +45,14 @@ constexpr float kSixStarRms = 0.116f;  // 2 dB over the gold card
 
 // By cards_core.h Kind: the later, the rarer.
 constexpr const char* kFiles[] = {"card_pickup_blue.wav", "card_pickup_green.wav", "card_pickup_gold.wav",
-                                   "achievement.wav", "six_star_drop.wav"};
+                                   "achievement.wav", "six_star_drop.wav", "countdown/bell.wav", "countdown/tick.wav"};
 constexpr size_t kCount = std::size(kFiles);
-constexpr size_t kGoldCard = 2, kAchievement = 3, kSixStar = 4;
+constexpr size_t kGoldCard = 2, kAchievement = 3, kSixStar = 4, kBell = 5, kTick = 6;
 
 constexpr ma_uint32 kRate = 48000;
 constexpr size_t kVoices = 2;  // per clip: one can still fade out
 constexpr float kMaxPeak = 0.7f;  // room for the game's own sounds next to it
+constexpr float kTickPeak = 0.85f;  // so short that it sounds softer than its peak
 constexpr float kSixStarPeak = 0.85f;  // it may stand out more
 constexpr float kSilence = 0.01f;  // -40 dB: what is quieter at the start is skipped
 
@@ -142,7 +143,7 @@ bool Load(ma_engine* engine, size_t kind, Clip* clip) {
     peak = std::max({peak, std::abs(pcm[2 * i]), std::abs(pcm[2 * i + 1])});
   }
   const float rms = static_cast<float>(std::sqrt(loudest / (2.0 * static_cast<double>(window))));
-  clip->gain = kind == kSixStar ? std::min(kSixStarRms / rms, kSixStarPeak / peak) : std::min(kCardRms / rms, kMaxPeak / peak);
+  clip->gain = kind == kSixStar ? std::min(kSixStarRms / rms, kSixStarPeak / peak) : std::min(kCardRms / rms, (kind == kTick ? kTickPeak : kMaxPeak) / peak);
   g_length_ms[kind].store(static_cast<int>((count - start) * 1000u / kRate));
   constexpr ma_uint32 kFlags = MA_SOUND_FLAG_NO_SPATIALIZATION | MA_SOUND_FLAG_NO_PITCH;
   for (; clip->voices < kVoices; ++clip->voices) {
@@ -270,6 +271,11 @@ void Play(uint32_t kind) {
 
 void PlayAchievement() {
   if (Ready(kAchievement)) Play(kAchievement);
+}
+
+void PlayCountdown(bool tick) {
+  const size_t kind = tick ? kTick : kBell;
+  if (Ready(static_cast<uint32_t>(kind))) Play(static_cast<uint32_t>(kind));
 }
 
 bool SixStarEnabled() { return g_six_star_on.load(std::memory_order_relaxed); }

@@ -99,14 +99,14 @@ PowerShell session. First full build (extract, codegen, compile; 10-30 min, ~10 
 
 ### C++ mod files (`recomp_build/pkg/src/src/`)
 - `mod_tiers.{h,cpp}` — 4-tier difficulty (redirects `*_set_hard.dat` → `_hardplus` / `_legend`), unlocks in `user_data/mod_progress.toml`,
-  all host-synced QoL sliders (`ModSettings`), lobby property `'TIER'` wire payload (v8), Expansion tab, tier HUD, patch-notes card (F9).
+  all host-synced QoL sliders (`ModSettings`), lobby property `'TIER'` wire payload (v8), F6 > Gameplay (`ModTierTab`), tier HUD, patch-notes card (F9).
 - `menu_tiers.{h,cpp}` + `menu_tiers_core.h` — Hard+ / Legend in the game's own menus: LB / RB on chapter select (page 32, `sub_82414908`) goes through all
   four, the preparation screens (solo 40, host 12, guest 13) and the title card show the tier. The game's own value stays 0 / 1: never give it 2 or 3.
   The tier is saved on A; guests and Survival keep the game's switch. Offline test `tools/tests/menu_tiers_core_test.cpp`; bot scenarios `menu_tiers`,
   `menu_tiers_coop`, `menu_tiers_locked`. Survival = the byte at +4 of the lobby object (SaveManager +19228) is 0; +4040 is only set in solo and is not it.
   In a stage and on its results use `menu_tiers::SpecialStage` (Survival, or that solo flag). Bot scenario `survival_flow` (a match lasts 3 minutes).
-- `menu_modes.{h,cpp}` + `menu_modes_core.h` — Boss Rush / Endless as two rows under the last chapter of chapter select (solo and host, not Survival): entries
-  31 / 32 of the game's own list with the stage index of the run's first chapter, so the game never stores our numbers. Picking one only marks it; the run
+- `menu_modes.{h,cpp}` + `menu_modes_core.h` — Boss Rush / Endless as rows under the last chapter of chapter select (solo and host, not Survival): entries
+  29 / 30 of the game's own list (31 = the daily challenge, `daily`; 32 = practice, `practice`; the list's score table ends at 32) with the stage index of the run's first chapter, so the game never stores our numbers. Picking one only marks it; the run
   begins when the game itself starts from the preparation screen (`OnStart`, called by `stage_flow`). Route = the one set in F6. Guests get the name through extras
   type 14 (display only). Offline test `tools/tests/menu_modes_core_test.cpp`; bot scenarios `menu_modes`, `menu_modes_coop`, `menu_survival`.
 - `tier_records.{h,cpp}` + `tier_records_core.h` — own High Score / Best Time per chapter for Hard+ and Legend (`user_data/mod_records.toml`, local); the
@@ -116,14 +116,15 @@ PowerShell session. First full build (extract, codegen, compile; 10-30 min, ~10 
   bot scenarios `tier_records` (again with `--keep-save` = after a restart), `tier_records_coop`.
 - `mod_extras.{h,cpp}` — v3: Loot viewer + loot feed, Loadout presets, Color palettes (.COL patch in `NtReadFile`), Skeleton revive,
   Boss Rush / boss warp (F3), loot feed player switch (F1), lobby Party Loot panel, Loot History. P2P sideband UDP port **47662**.
-  F6 > Loot has two sub-tabs: Drop Tables & Feed, and Boss Rush (`DrawBossRushLootLocked`: Boss Rush exclusives only).
+  F6 > Collection has Loot and Boss Rush Loot (`DrawBossRushLootLocked`: Boss Rush exclusives only). Each display switch exists once, in F6 > HUD (`DrawHudToggles`).
   Boss Rush exclusives (`rush_loot_core.h`, one table for the roll and the tab; offline test `tools/tests/rush_loot_core_test.cpp`): one flat roll per
   player and run when that boss's chest opens, on top of the chest's own item (`RollBossRushExclusive`, given by `RerunChestRoll` in `mod_tiers.cpp`).
   Yamato: Ryukotsuki, Legend, 0.5%, Soma/Alucard/Sorin. They are in no chest list, so pity, luck, the randomizer and the loot catalog don't know them.
-  Wishlist & farm planner (F6 > Loot, Wish column; ranking math in `wishlist_core.h`, offline test `tools/tests/wishlist_core_test.cpp`):
+  Wishlist & farm planner (F6 > Collection > Loot, Wish column; ranking math in `wishlist_core.h`, offline test `tools/tests/wishlist_core_test.cpp`):
   local only, list in `mod_extras.toml` as `[type, id]` pairs; wished drops always toast in the loot feed (`[test] wishlist drop` in test builds).
   Its packet types and header are in `extras_packet.h` (one list for every module; never reuse a number). The palette data (themes, `PaletteSpec`, skins, hair splits)
   and the color math are in `extras_palette.{h,cpp}`; the editor, the .COL patcher and co-op sync stay in `mod_extras.cpp`.
+  A swatch for one of the game's 5-bit colors goes through `Pick5Bit` (`pick_5bit.h`), never a bare `ColorEdit3`, or its hue slider wanders (`tools/imgui_checks/run_palette_pick_harness.py`).
 - `guest_mem.h` — the shared guest memory reads (`At`/`U32`/`F32`, unchecked `raw::`), `IsGuestPtr`, the player list (`PlayerInSlot`, `LooksLikeSkeleton`), `IsEnemy` (ask it before reading a hit thing's enemy record: the Yorick's skull has HP too, bot scenario `yorick_skull`).
   `balance_probe.cpp` keeps its own `IsGuestPtr` limit (0xA0000000); `sorin_moves.cpp` and `mod_tiers.cpp` still have their own copies.
 - `teammates.{h,cpp}` + `teammate_core.h` — teammate locator arrows: each client sends its own position 4x/s in a stage (extras type 10),
@@ -148,6 +149,26 @@ PowerShell session. First full build (extract, codegen, compile; 10-30 min, ~10 
   player: Ch1 Gergoth 1200 -> 1680 with 2 players, 2160 with 3). Players = filled slots of the game's 6-slot player list (same on every client); bosses = boss_hud's form list.
   Rides the Endless HP tracking (`endless::OnEnemyUpdate(..., extra)`). Offline test `tools/tests/party_scale_core_test.cpp`; bot
   scenario `party_scale` (`--bots 3` also logs the game's own 3-player scaling).
+- `curses.{h,cpp}` + `curses_core.h` — curses: handicaps the host sets before a stage, each adds LCK. Host-synced
+  (`ModSettings::curses`, TIER wire v13 byte [29], never saved, can't change in a stage). Swift Foes: the `sub_825BEF78` loop; Cruel Foes: the finished damage (after DEF) in damage_meter's `sub_8245F478` hook; No Healing:
+  ModifyHP `sub_8244E268`, own player only, a revive still works. Numbers are proposals for Dennis. Offline test `tools/tests/curses_core_test.cpp`; bot scenario `curses`.
+- `curses_page.{h,cpp}` + `curses_page_core.h`, `curses_page_view.{h,cpp}` — their page: X on chapter select (solo or host, not Survival), a copy of the game's Shop page drawn over the book (Alex: new pages are 1:1 copies of
+  the game's, only the content is new). Read on the game thread with the game's own button calls, so keyboard, pad and bots all work; while it is open the step of chapter select is left out. `book_canvas`'s `Place` puts the
+  book where the game's menus have it. Text places and sizes are the Shop page's own (tables in the .cpp). Look without the game: `run_database_view.py ... curses:5:0`. Offline test `tools/tests/curses_page_core_test.cpp`; bot scenarios `curses_page`, `curses_page_coop`.
+- `daily.{h,cpp}` + `daily_core.h` — daily challenge: the row under Endless. The UTC date gives a chapter and two curses (`Of`; a change of it changes everybody's day), the player picks the difficulty; best score and time
+  per day, difficulty and solo / co-op in `user_data/mod_daily.toml` (local). The row and the run are in `menu_modes`: an ordinary stage of that chapter, which stays picked for the next try. Meanwhile `mod_tiers::SetDailyRules` puts fixed rules
+  over the host's own settings (host-synced: they travel as the host's rules; the day goes with extras type 14). The result is read where the game works out its own records (`OnStageRecords`, called from `tier_records`). F3 is refused. A chapter
+  the player doesn't have shows "Not unlocked" and A does nothing (`HidesPress`). Offline test `tools/tests/daily_core_test.cpp`; bot scenarios `daily`, `daily_coop` (`daily` action = another day).
+- `practice.{h,cpp}` + `practice_core.h` — practice room: the last row of chapter select, solo only, so not host-synced. An ordinary stage that starts at its boss (`extras::WarpToBoss`), who can't be beaten (`KeepsHp`: refilled to 200,000 in
+  `boss_hud::OnEnemyUpdate`), with a damage readout. Options page: X on the row (`curses_page`, which draws both pages). Nothing is kept: the save data (0x3B00 bytes at SaveManager +4120) is copied while the stage loads and put back when it ends, on the
+  results page before it saves, and in the menu. **Anything new that writes a file of the mod's own during a stage must ask `practice::Active()`.** Offline test `tools/tests/practice_core_test.cpp`; bot scenario `practice`.
+- `rival.{h,cpp}` + `rival_core.h` — the curse Hunted (host-synced: yes, it is one of the curses): 40 to 80 s into a stage another character steps in, follows the player and fights with their own weapon and skills. Beaten = one more roll of
+  the boss chest for everybody (`TakeReward`, in `sub_823A8F78`). All numbers are proposals in `kRules`. A second player object, made by a second call of `sub_8245C990` right after the scene made its players (hook `sub_8245C808`, alone and in co-op),
+  always on the thread's real registers: a call that loads a module must never run on a copied `PPCContext`. Until it comes it is hidden (object +12) and off the game's player list, so a solo stage stays one. The mod's own loops skip it
+  (`guest::g_not_a_player` in `PlayerInSlot`): ask `rival::Is` in anything new that takes a player object from the game. It is another PC's player (+2352 = 2) and this PC's only inside the calls that need it (input, the start of an attack
+  in `sub_824470B8`, gear from the save, being hit); scripted input (+2364) makes the game treat it as an enemy: players can hit it, and its weapon hits the player but no enemy. Its HP is counted by the mod (`Duel`), the game's is kept full;
+  its hits take a share of the player's max HP. It leaves the player list before the scene ends (`sub_8247C4E0`), else the game crashes. Its own kicks and staffs (`BoxGroup`) and the shots of its shots (`Attacker`) need the mod's help to count as its. Co-op: every PC has its own copy, picked by the stage seed (lobby object, SaveManager +19228, at +240); the host sends place, buttons and HP
+  (extras type 16; type 17 = which characters a guest's game has: the rival is one everybody has, `ModSettings::shared_cast`), each PC works out the hits of and on its own player, guests send what they dealt. Offline test `tools/tests/rival_core_test.cpp`; bot scenarios `rival` (`--rival 2,3` = a stage for each), `rival_coop`.
 - `cards.{h,cpp}` + `cards_core.h` — enemy cards: Hard+ and Legend (`ActiveHardTierLevel() >= 1`, so Endless follows its loot tier), 1% per kill on Hard+ and 3% on Legend (`DropRate`),
   one per compendium enemy, rolled by each client for itself in the kill count hook `sub_82247990`; collection in `user_data/mod_cards.toml`
   (local). Gold (boss) = +1 Luck, green (Ch10/11 mini boss) = +1.25% MP regen, both only for the player's own character. Pickup uses the game's
@@ -157,12 +178,34 @@ PowerShell session. First full build (extract, codegen, compile; 10-30 min, ~10 
   Each client works it out for its own player: not host-synced, nothing sent (a teammate's screen shows damage numbers without the bonus). "Regular" = enemies with a blue card.
   Finished damage: `sub_8245F478` hook in damage_meter (enemies and, from TakeDamage, the player); boss parts that skip it: formula hook in crush_scale. Max HP: `sub_8245AD10` and the
   menu totals `sub_8245D9A0`. Steps 20 and 30 do nothing for Alucard and Sorin. Compendium page: `card_icons.cpp`. Offline test `tools/tests/card_rewards_core_test.cpp`; bot scenario `card_rewards`.
-- `card_aura.{h,cpp}` + `card_aura_core.h` — 24 auras round the player, each unlocked by its achievement, or all by the 92 cards (F6 > Character > Aura; choice and colours in
+- `crits.{h,cpp}` + `crits_core.h` — critical hits (host-synced: yes, the rule must be the same for everybody; nothing is sent): 1% per 4 LCK, 25% at most, x1.5 on the finished damage. The game has none of its own.
+  LCK = `sub_822300F0`, so all the mod adds counts. Each client rolls for its own player with its own dice (`OnHit`: `sub_8245F478` hook in damage_meter, boss parts: formula hook in crush_scale), never for a dual crush; a teammate's
+  screen shows the hit's normal number. The number: `sub_825A8088` makes it, `Dress` gives a crit's its palette row (202 of `c_com00.col`) and the "!" (drawn into a blank place of `f_com05*.csr`; frame 268 of `p_com00.opd` points at it, both in
+  `asset_patch.cpp`), `sub_825A7C80` its size and pop. The game blurs any sprite whose scale is not a whole number (`sub_823D1FE8`, sprite byte 156): `Dress` turns that off, so the larger digits stay as sharp as the normal ones. Sound: `mod_assets/crit.wav` (Frank's, made with ElevenLabs), played through `weapon_sound`, at most once in 80 ms. Look: Frank's pick. Bots never crit unless a script says `crit_luck`. Offline test `tools/tests/crits_core_test.cpp`; bot scenarios `crits`, `crits_coop`.
+- `card_aura.{h,cpp}` + `card_aura_core.h` — 36 auras round the player, each unlocked by its achievement, or all by the 92 cards (F6 > Character > Aura; choice and colours in
   `user_data/mod_aura.toml`, local). Drawn by the overlay in a stage only, never in the lobby or menus. `sub_824476B8` draws one player with all they
   hold; the sprites it hands to `sub_823D2648` give the exact picture and place of that frame, and their pixels (read from the loaded sheets) are
   left out of what belongs behind the character. Every client draws everyone's from extras type 13 (display only); "Show teammates' auras" is
   local. A new aura = a drawing function in `art`, an `Id` and a line in `kLooks`. The F6 preview uses the same code on the standing sprite.
+  Crimson gaze follows the eye: `card_aura_eyes.h` has its place in every picture of every character (worked out once by matching small pieces round the eye; 0 = face hidden; if Sorin is redrawn his part must be made anew, `verify_mod.py` checks the number of pictures), `FollowEye` keeps
+  where it was in the stage for the trail. Afterimage is the game's own trail (effect 1, `sub_82464870`): only Soma, Alucard and Sorin carry its mark (bit 2 of character object +528), `GiveAfterimage`
+  (before `sub_82452F48`) sets it on anybody else who wears that aura, on every client. Nothing is drawn by us.
   Offline test `tools/tests/card_aura_core_test.cpp`; bot action `aura`.
+- `player_cards.{h,cpp}` + `player_cards_core.h`, `player_cards_view.{h,cpp}` — 40 styles for a player's card in the lobby, each unlocked by one achievement (`kCards`; the numbers are saved and
+  sent, never change one; 101 to 110 are kept for animated Prestige cards). The game draws all six cards itself (`sub_82400140`, one paper for everybody), so the mod draws over its picture: a thread
+  looks at it (`Presenter::CaptureGuestOutput`, as Sorin's crush does) about 4 times a second while the team panel is up (every lobby page, also before Finalize Team), `Look` finds the face-up paper cards and cuts out their black letters, and
+  `DrawOverGame` lays the art on with holes for the portrait and `kThings`, then `Paint`'s layer: the letters again in light colours, and in `kThings` the art wherever `Cover` finds only paper. Online that leaves the signal bars and
+  the ready mark; offline the game's lion ornament lies there, and the art covers it, as it does an empty free box. No letter is read from the ornament. Whose card it is (`Whose`): the name the game writes on it
+  (read from the team panel each frame it is filled, `OnPanel`: card +120 is a string), else a card alone is the player's own. No match = the
+  game's own card stays. The cards stay while a stage loads: what counts is how far the game has slid each one (card +76, `SlideOf`), not the kind of page; the art slides
+  with its card, `kPictureLate` frames after the panel, because the picture is that much later on the screen. In a stage the panel is still filled, with every card away. The log line `[cards] player cards: ...` says what was found. Friends' cards come by extras type 19 (display only, not host-synced; an unknown number is the plain card).
+  Choice in `user_data/mod_player_cards.toml`, local. Art: `mod_assets/player_cards/*.png` (213 x 84, one pixel a menu unit), our own. Tab: Customization and F6 > Character.
+  Offline test `tools/tests/player_cards_core_test.cpp`; pictures and clicks without the game `tools/imgui_checks/run_player_cards_view.py`; bot scenario `player_cards`, bot action `player_card`.
+- `lobby_countdown.{h,cpp}` + `lobby_countdown_core.h` — finalized online lobby: X of a **ready** player starts 10 seconds that everybody sees, X again (any ready player) starts at once, B in the lobby (anybody) cancels; in shop and
+  equipment menus B only goes back and the time runs on. Not ready: X stays the game's "Search for more members". The host keeps the time (virtual UDP port **47663**, state 4 times a second; a guest's press is sent until the state shows it).
+  At 0: `stage_flow::RequestLobbyStart` (`FlowMode::kLobbyCountdown`, packet type 7: ready, wait for the guests' acks, Start); `sub_82417A60` (the step of the page manager) presses B for a player who is in another page, so each menu closes
+  the game's own way (turned back by force after 5 s). Rules: Frank's design. Changing the packet needs a new netplay build tag. Art and sounds: `mod_assets/countdown` (`tools/gen_countdown.py`; the Jacquard typefaces are OFL, their licences are installed with them).
+  Offline test `tools/tests/lobby_countdown_core_test.cpp`; bot scenario `lobby_countdown`, bot action `countdown`.
 - `achievements.{h,cpp}` + `achievements_core.h` — 72 achievements, 1,075 points: the game's 12 (caught in `sub_82227480`, where the game unlocks them; its names, texts and
   pictures `x_rslt01..12.png` are read from the player's own files, `png_core.h`) and 60 of the mod's (list, texts, aura pairs: `kInfos`). Every character has three of their own, 45 points together
   (`Info::hero` = the heading in the list; saved by key, so never change a key). `hero_achievements_core.h` holds what must happen in a stage (`rules::kAll`: skills used or not used, last hit on a boss,
@@ -175,10 +218,10 @@ PowerShell session. First full build (extract, codegen, compile; 10-30 min, ~10 
   Boned differs from the Xbox rule: the whole rest of the party (2+ players) must be skeletons. Every aura has one achievement that unlocks it (`UnlocksAura`); all 92 cards still unlock all.
   Never call another module while holding its lock. Offline test `tools/tests/achievements_core_test.cpp`; bot scenarios `achievements` (menu pages), `achievements_coop`.
 - `menu_pages.{h,cpp}` — the mod's pages over the main menu: the Achievements row opens the list (hook on `sub_826564E8`, the Xbox call that shows nothing here), the Storage Device
-  row (6) is "Customization": auras and color palettes, the same panels as in F6 (`card_aura::DrawPanel`, `extras::DrawPaletteEditor`), and the marketplace row (7) is "Database", a page over the whole screen (`Page::kDatabase`), also from F6. A row of ours = a line in `kOurs`. The game stands still under an open page; a stage that starts closes it (`OnStageLoading`).
+  row (6) is "Customization": auras, color palettes and player cards, the same panels as in F6 (`card_aura::DrawPanel`, `extras::DrawPaletteEditor`, `player_cards::DrawPanel`), and the marketplace row (7) is "Database", a page over the whole screen (`Page::kDatabase`), also from F6. A row of ours = a line in `kOurs`. The game stands still under an open page; a stage that starts closes it (`OnStageLoading`).
 - `database_row.{h,cpp}` + `database_row_core.h` — the Database row under the Item Compendium in page 17 (preparation screens and grimoires), a real eleventh row: the game's ten are moved closer together in its table of places (0x828F9488), ours has two texts of its own,
-  and while the hand is on it the game believes it is on row 4. The page's hooks `sub_823ED5A8` / `sub_823EDAA8` are in `book_loadouts.cpp`. Offline test `tools/tests/database_row_core_test.cpp`; bot scenario `database_menu` (both menus).
-- `database.{h,cpp}` + `database_core.h`, `database_text.h`, `database_pages.h`, `database_view.{h,cpp}`, `book_canvas.{h,cpp}`, `game_art_core.h` — the in-game database, an open book in the game's own look (main menu > Database; under the compendiums; F6 > Database):
+  and while the hand is on it the game believes it is on row 4. The page's hooks `sub_823ED5A8` / `sub_823EDAA8` are in `book_loadouts.cpp`. All pages share one draw list, so a text of ours that outlives its page stays on every menu: each page has its own row (`Rows`), and `OnFrame` hides the texts of a page that no longer steps or draws. Offline test `tools/tests/database_row_core_test.cpp`; bot scenario `database_menu` (both menus).
+- `database.{h,cpp}` + `database_core.h`, `database_text.h`, `database_pages.h`, `database_view.{h,cpp}`, `book_canvas.{h,cpp}`, `game_art_core.h` — the in-game database, an open book in the game's own look (main menu > Database; under the compendiums; F6 > Collection > Database):
   every character, item, skill, enemy, chapter, plus how the game works. All numbers and names are read on the player's PC from their own files (tables, DLC, stage files, `loot_catalog.tsv`), so new gear, drops and
   tier changes show up by themselves; never put a table's numbers in the repo. By hand, in `database_text.h`: topics, character guides, what each armor effect does (`Effect`). **A change to a rule, option, move or mode
   needs its lines there**; what was neither read in the code nor measured starts with "? " (shown as "Not confirmed"). Chances are without LCK, pity and the randomizer. Display only, not host-synced.
@@ -187,7 +230,7 @@ PowerShell session. First full build (extract, codegen, compile; 10-30 min, ~10 
   The book opens on its contents (`Section::kContents`: one entry per section, no tutorial, Alex's wish). `Art::Soon` spreads new pictures over frames (`ms_per_frame`), so lists use it instead of `Get`. The game's
   compendium pictures are cut where its parchment frame lies on them: `MendCuts` closes the gaps. `database.cpp` includes the SDK's `immediate_drawer.h` last (windows.h macros).
   `page_flow_core.h` shares an entry out over the pages: a table of up to 40% of a page is never split. Offline test `tools/tests/page_flow_core_test.cpp`.
-  `book_canvas` draws in the game's 1280 x 720 units with its paper, fonts, pen, buttons, icons and portraits, read from the player's files (never commit any). Offline tests `tools/tests/database_core_test.cpp` (made-up tables), `game_art_core_test.cpp`; pictures of every page from an install without the game: `tools/imgui_checks/run_database_view.py`. How the hidden effects were found: `docs/research/hidden_passives.md`.
+  `book_canvas` draws in the game's 1280 x 720 units with its paper, fonts, pen, buttons, icons and portraits, read from the player's files (never commit any). Beside the game's own prompts (`Tight`) A, B, X, Y are its coloured buttons (`menu/ranktex_0.dds`); on the mod's own pages they are printed with its button font. Offline tests `tools/tests/database_core_test.cpp` (made-up tables), `game_art_core_test.cpp`; pictures of every page from an install without the game: `tools/imgui_checks/run_database_view.py`. How the hidden effects were found: `docs/research/hidden_passives.md`.
 - `book_loadouts.{h,cpp}` + `book_loadouts_core.h` — saved loadouts at the grimoires in a stage: X on the book's first page (menu page 17, made by `sub_823ED5A8`, step `sub_823EDAA8`) opens the list as a page of
   `menu_pages`, A puts one on through the game's own equip calls (`sub_8245A400` / `sub_8245A7D0`), so nothing new is sent (host-synced: no). The lobby uses the same page 17 and stays as it is:
   only a book in a stage has a player handle in its session. Items the player no longer has keep what is worn. Offline test `tools/tests/book_loadouts_core_test.cpp`; bot scenario `book_loadouts`.
@@ -299,7 +342,7 @@ PowerShell session. First full build (extract, codegen, compile; 10-30 min, ~10 
   table, prefixes that DLC package's root (only Simon/Fuma ship sprites there). The hook on `sub_8246D800` reports the base table for
   ids >=145. Without it most custom weapons had no sprite or hitbox. Display only.
 - `skill_levels.{h,cpp}` + `skill_levels_core.h` — levels 10..15 for everybody's skills (`Has`; Sorin's: `sorin_skills`): 10..12 need Hard+ unlocked, 13..15 Legend (this player's own
-  unlocks, Free Play doesn't count). They replaced the +1 / +2 subweapons and spells. Without them: skills that don't hit (18 passive souls, Magnes, Xuan Wu, Dark Metamorphosis), Heal and Soul Steal.
+  unlocks, Free Play doesn't count). They replaced the +1 / +2 subweapons and spells. Without them: skills that don't hit (18 passive souls, Magnes, Xuan Wu) and Charlotte's Heal. The game heals the same at every level; Soul Steal's souls and Dark Metamorphosis's blood heal a sixth more per level from 10 on (`Heal`).
   The game's level lookup `sub_823CA6D8` still says 9 at most and its other counts stop at nine copies, so weapon growth and the collection share of souls / dark magic / spells don't change. By use (subweapons, glyphs, spirits, beasts):
   experience past 99,999 (where level 9 begins) is added by the mod into the save's own count (`sub_8245D008` hook in mod_tiers). By copies (souls, dark magic, spells): `sub_823C9800` allows 12 / 15 of them; the save has four bits, so never more than 15.
   Power gets the real level (`sub_82533878`, r6 = level - 1; many skills throw another skill's shot: while a cast makes its shots the request `sub_8244CA98` says which skill it is, later ones are mapped back in `kBorrowed`, Tetra Spirit's ghosts by `sub_82547228`), the equipment menu gets its own 14-part bar (`sub_823F48E8`) and item details
@@ -316,6 +359,8 @@ PowerShell session. First full build (extract, codegen, compile; 10-30 min, ~10 
 - `dead_loot.{h,cpp}` — a dead or skeleton player keeps the item or gold of chests a teammate opens (always on, each client for its own player). Hook on
   `sub_82460F40`: the character module gets a copy of its method table whose "dead?" (+156) and "skeleton?" (+168) answer no, only until both are asked (`OnPastDeadCheck`, first thing in the
   `sub_823C8D50` hook). Not food (eaten on the spot), Water of Life, souls or enemy drops. Bot scenario `dead_loot`.
+- `clean_spawn.{h,cpp}` — at a co-op spawn the game reads a state packet it never wrote (`sub_8247B9D0` -> `sub_824626F0`, fresh heap memory). If an old packet was still whole there, the player
+  started with its action; 31 (dying) survives the set-up that refills the HP, so they were a skeleton before the stage began. The packet is emptied first. Each client for its own player; host-synced: no. Bot scenario `clean_spawn`.
 - `miser_ring.cpp` + `miser_ring_core.h` — the Miser Ring +1 (guard 250) gains attack up to 20 million gold (+20), the plain ring keeps the
   game's 10 million (+10; +1 attack per million). Hooks `sub_8245DF78` (marks each +1 in the effect total; with two rings each keeps its own cap) and `sub_8245F188` (the bonus).
   Offline test `tools/tests/miser_ring_core_test.cpp`; bot scenario `miser_ring`.
@@ -348,8 +393,8 @@ PowerShell session. First full build (extract, codegen, compile; 10-30 min, ~10 
   (free if vanilla Hard has that item nowhere). `verify_mod` checks it (`misplaced_five_stars` in `tools/chest_model.py`). Lists: `drops.py` extras, `"drops"` in `gear.py`.
 - `patchers/late_gear.py` (tables and text) — weapons after the ids kept for Sorin (165..239), from 240 (`YAMATO_ID` = `src/yamato_id.h`; attack packets hold the id in one byte, so 255 is the last; the Yamato: Muramasa +2 x1.1, Soma/Alucard only;
   specs in `gear.py` `LATE_WEAPONS`). Ids Sorin doesn't use are blank records so ids never move. It reads and writes no picture files.
-  241..248 (Golden Axe to Moon Rod +1) keep the pictures of their base weapon and attack as it (`kLateBaseWeapon`). Armour after Sorin's 282..292: `LATE_GUARDS`, 293..324, all +1
-  of 3 and 4-star pieces; `"res_scale"` multiplies the base item's resistances. `"chest_pool"` in a spec limits its drops to the chests that have the base item. New gear goes at the end of these two lists.
+  241..253 (Golden Axe +1 to Alucard Shield +1) keep the pictures of their base weapon and attack as it (`kLateBaseWeapon`). Armour after Sorin's 282..292: `LATE_GUARDS`, 293..345, +1
+  of 3 and 4-star pieces (and of the 5-star Feather Boots and Healing Mail); `"max_tier": 1` keeps an item on Hard+ only (`wire_custom_gear_drops`, checked by verify_mod and `loot_tables_test.py`); `"res_scale"` multiplies the base item's resistances. `"chest_pool"` in a spec limits its drops to the chests that have the base item. New gear goes at the end of these two lists.
 - `yamato_look_core.h` — the Yamato's pictures, made by `asset_patch.cpp` from the player's own files as the game reads them. Its record has a graphic byte of its own (0xC0): opens of
   `opd/weapon/wp/?_wpc0.*` / `ar/?_arswc0.*`, which don't exist, go to the Muramasa's files and are recoloured in the buffer. The game keeps files by the name it asked for,
   so a real Muramasa in the same room stays red. Menu icon: a 16x16 drawing in cell 140 of the icon sheet (number at byte 44 of the weapon record). Wave and blade colours: rows 200/201 of `c_com00.col`.
@@ -358,7 +403,7 @@ PowerShell session. First full build (extract, codegen, compile; 10-30 min, ~10 
   `$ModSettingsFiles` (`update_mod.ps1` and its copy in `mod_workspace/updater/`) and `SETTINGS_FILES` (`installs.py`). Offline test `tools/tests/safe_file_test.cpp`.
 - Extras packets without a session id (loot, chest press, revive, boss warp, Boss Rush state) are dropped while we are in no session: a search
   connects to other public rooms. Host commands also need `FromOurHost`.
-- `special_items.cpp` — items in `kSpecial` (Yamato) get a pulsing blue outline on their name and their own star rating (6*, crimson in F6 > Loot only, `LootTabColor`; the item record stays at 5 because the randomizer's table holds it, and the loot packet stays at 1-5), display only: game menus (the font's own outline, switched on per text object), the pickup bubble (blue copies behind the text) and the mod's ImGui lists (`special_items::Name`). Followed by the name's text id, so descriptions and other names stay as they are in every language.
+- `special_items.cpp` — items in `kSpecial` (Yamato) get a pulsing blue outline on their name and their own star rating (6*, crimson in F6 > Collection > Loot only, `LootTabColor`; the item record stays at 5 because the randomizer's table holds it, and the loot packet stays at 1-5), display only: game menus (the font's own outline, switched on per text object), the pickup bubble (blue copies behind the text) and the mod's ImGui lists (`special_items::Name`). Followed by the name's text id, so descriptions and other names stay as they are in every language.
 - `yamato_wave.cpp` — the Yamato (`kYamatoWeaponId`) throws the Muramasa's wave after its slash, light blue. The player DLLs ask for the wave by weapon id
   (6/7/10/141/142), so their three attack-start functions are wrapped (Soma, Alucard) and see 142 only while they run; the request, the
   packet to other players and the damage keep the Yamato's id. Colours: row 200 of `opd/common/c_com00.col` (`yamato_look_core.h`).
@@ -390,8 +435,12 @@ PowerShell session. First full build (extract, codegen, compile; 10-30 min, ~10 
   LockUntilRelease, claimed each frame), so Dear ImGui's A (confirm) and B (revert) never reach the box; it reads the raw key state, draws on the foreground list and types
   with `io.AddInputCharacter` / Backspace / arrows / Enter; B = `ClearActiveID` a frame later (keeps the text). A or Y starts editing a box: Dear ImGui's own rule is Y only, so two context hooks
   (after NewFrame, before EndFrame) show a pad A that activates the selected widget as a keyboard press for that one frame (`EditOnA`); only InputText reacts.
-  Toggle `onscreen_keyboard` (F6 > Controls > Controller), local only. Offline test `tools/tests/osk_core_test.cpp`; against the SDK's real Dear ImGui:
+  Toggle `onscreen_keyboard` (F6 > Settings > Controls > Controller), local only. Offline test `tools/tests/osk_core_test.cpp`; against the SDK's real Dear ImGui:
   `tools/imgui_checks/run_osk_harness.py` (needs the SDK clone). No bot can test it (bots drive the game's XInput, not the SDK's UI pad): a look with a real pad.
+- `ui_pad.{h,cpp}` + `ui_pad_core.h` — how the mod's pages read the controller; replaces the SDK's own source (`SetGamepadSource`, set in `rex_app.cpp`). The SDK's way could freeze the whole
+  game for good while a page that takes the mouse is open: a repaint forced by another program (window picture, overlay) is delivered inside SDL's search for controllers, the page then waits for the
+  input driver's lock, and the game's rumble call (60 a second) holds that lock and waits for SDL's. So a paint inside a sent message (`InSendMessageEx`) gets the last reading and takes no lock.
+  Never ask `InputSystem` for anything from code that draws a page. Offline test `tools/tests/ui_pad_core_test.cpp`; bot scenario `ui_pad` (needs a connected controller, freezes in under a second without the fix).
 - `skin_fx.h` — palette skins (F6 > Color Palettes > Skins dropdown, presets in `mod_extras.cpp` `kSkinPresets`): exact 15-colour palettes that sync like
   any palette; a skin can also retouch a character's sprite sheets (`.CSR`: 560-byte header + 128x128 4bpp) as the game reads them
   (`OnPlayerCsrRead`, from the user's own files, nothing shipped), for every client whose party has that skin. Python reference/preview:
@@ -417,6 +466,10 @@ PowerShell session. First full build (extract, codegen, compile; 10-30 min, ~10 
   what: `docs/research/fps_enemy_logic.md`). Toml changes need `scripts/build.py` (codegen). Offline test `tools/tests/frame_step_core_test.cpp`.
   Finding the field: bot scenario `fps_probe` (`src/fps_probe.cpp`, test bed) + `tools/fps_probe.py where|report|motion`.
 - `jukebox.{h,cpp}` — BGM switching + custom music (miniaudio/stb_vorbis), P2P sync/streaming. Port **47659**.
+- `jukebox_view.{h,cpp}` + `jukebox_view_core.h` — how the small music player and F6 > Jukebox look: Brass (default), Parchment, Modern (`player_look` in `jukebox.toml`, local). Dear ImGui only:
+  `jukebox.cpp` describes what plays (`DescribeTabLocked`) and does what was pressed (`DoTabPressLocked`). Letters and paper come from the player's own game files (Modern: Windows' Segoe UI), baked at the exact size
+  shown; a name with other letters falls back to the overlay's font. The small player shows song and time, and opens for the mouse, its keys, F6 and the layout editor (`ShowsAll`). A new look = a line in `Look`, `kLookNames`, `kColours`
+  and `Kit::Back`. Pictures and button presses without the game: `tools/imgui_checks/run_jukebox_view.py`. Offline test `tools/tests/jukebox_view_core_test.cpp`.
 - Modified upstream files: `graphics_menu.*` (F6 tabs), `harmonyrecomp_app.h` (hooks/hotkeys/build tag), `netplay/{lobby,netplay,sessions}.*`,
   `notice.cpp`, `saves.cpp`, `CMakeLists.txt`, `scripts/build.py` (pre-applied TU in `assets/default.xexp`).
 - Netplay build tag `2.04-ExMod<ver>` must change whenever host-synced behavior changes so mismatched builds can't join.
@@ -488,7 +541,7 @@ python mod_workspace\tools\bot_test.py run stage_flow --room b   # parallel room
 - **Parallel rooms**: each `--room NAME` gets its own `bots-NAME/` folder, private server and lobby ports (first free block
   from 47770, or `--server-port` / `--lobby-port-base`), sync barriers, logs and `running.json`, so several threads can run
   scenarios at once (also pass `--room` to `check`, `stop`, `clean`, `menu`). No `--room` = classic `bots/`, 47670, 47700+.
-  The sideband ports 47659/47661/47662 are virtual ports inside each room's server tunnel (no OS socket), and the game
+  The sideband ports 47659/47661/47662/47663 are virtual ports inside each room's server tunnel (no OS socket), and the game
   socket falls back to a free port in test mode, so rooms never collide on them. The tool refuses only while the stable
   game or the same room's bots run; sandbox play and other rooms are allowed (CPU is shared).
 - **Sessions and speed**: `run a,b,c` goes back to the lobby (solo: main menu) between scenarios, cuts the log into one report each and
@@ -504,7 +557,7 @@ python mod_workspace\tools\bot_test.py run stage_flow --room b   # parallel room
   user_data copied fresh each run). The exe must contain the test driver: default is the sandbox exe, `--exe` picks another
   (e.g. `mod_workspace\recomp_build\pkg\src\out\build\win-amd64-release\harmonyrecomp.exe`).
 - A private copy of the online server (`server/hrnp_server.py`, unchanged, wrapped in `bot_test.py _serve`) runs on
-  127.0.0.1:47670, so rooms, search and the sideband ports 47659/47661/47662 work exactly as online. Each bot gets its own
+  127.0.0.1:47670, so rooms, search and the sideband ports 47659/47661/47662/47663 work exactly as online. Each bot gets its own
   `netplay_name`, lobby port (47700+2i) and a free game port (`gamesock.cpp` falls back when 49000 is taken, test mode only).
 - Scripts are TOML `[[step]]` lists generated per bot; actions are listed in the `bot_test.py` docstring (press/hold buttons,
   `press_until` / `wait_for` a state, `sync` barriers between bots, `warp`, `warp_boss`, `launch` a chapter, `boss_rush`).

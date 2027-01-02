@@ -61,16 +61,23 @@
 #include "card_rewards_core.h"
 #include "cards.h"
 #include "pity.h"
+#include "curses.h"
+#include "curses_page.h"
 #include "party_scale.h"
 #include "party_scale_core.h"
 #include "pity_core.h"
 #include "stage_flow.h"
+#include "rival.h"
+#include "rival_core.h"
 #include "run_stats.h"
 #include "safe_file.h"
 #include "sorin_crush.h"
 #include "sorin_moves.h"
 #include "sorin_skills_core.h"
 #include "endless.h"
+#include "practice.h"
+#include "prestige.h"
+#include "prestige_core.h"
 #include "voice_language.h"
 #include "weapon_special.h"
 #include "yamato_wave.h"
@@ -127,7 +134,7 @@ constexpr uint32_t kSaveManagerResultOff = 4028;
 constexpr uint32_t kSaveManagerIsHardOff = 4036;
 constexpr uint32_t kSaveManagerBufferOff = 4120;
 
-constexpr const char* kCurrentModVersion = "3.3.4";
+constexpr const char* kCurrentModVersion = "3.3.14";
 // Bumped when stat-changing defaults change; older settings files get them reset once on load.
 constexpr int kStatDefaultsRev = 1;
 
@@ -174,9 +181,8 @@ struct State {
   bool auto_patch_notes = true;  // show the patch notes card once after an update
 
   // Progression & Economy (Host-synced)
-  int mastery_exp_mult = 5;              // 1..10x subweapon / hunter skill / spell mastery XP
   int gold_mult = 2;                     // 1..10x in-stage gold drops & chest gold
-  int bonus_luck = 0;                    // 0..50 global LCK bonus (drops, souls, crits)
+  int bonus_luck = 0;                    // 0..50 global LCK bonus (drops, souls, critical hits)
 
   // Spell, Glyph & Soul Farming (Host-synced)
   int charlotte_absorb_mult = 5;         // 1..10x Charlotte spell absorb chance (5x matches Shanoa)
@@ -205,6 +211,8 @@ struct State {
   int tech_fps_mode = 1;                 // 0=Off, 1=Classic 60 FPS Feel, 2=30 FPS Glitch Feel
   int pity_mode = harmony::pity::kDefaultMode;  // 0=Off, 1=Gentle, 2=Strong
   int party_boss_scaling = harmony::party_scale::kDefaultMode;  // 0=Off, 1=Light, 2=Standard
+  harmony::curses::Set curses = 0;  // of the coming stage; not in the file
+  std::optional<harmony::curses::Set> daily;  // the daily challenge is on, with these curses (SetDailyRules)
 
   // Loot Randomizer (Host-synced): 0=Off, 1=Balanced, 2=Chaos
   int rando_mode = 0;
@@ -278,7 +286,6 @@ void SaveProgressLocked(const State& s) {
   out << "show_tier_hud = " << (s.show_tier_hud ? "true" : "false") << "\n";
   out << "auto_patch_notes = " << (s.auto_patch_notes ? "true" : "false") << "\n";
   out << "stat_defaults_rev = " << kStatDefaultsRev << "\n";
-  out << "mastery_exp_mult = " << s.mastery_exp_mult << "\n";
   out << "gold_mult = " << s.gold_mult << "\n";
   out << "bonus_luck = " << s.bonus_luck << "\n";
   out << "charlotte_absorb_mult = " << s.charlotte_absorb_mult << "\n";
@@ -333,9 +340,6 @@ void LoadProgressLocked(State& s) {
     if (auto v = tbl["free_play_unlock_all"].value<bool>()) s.free_play_unlock_all = *v;
     if (auto v = tbl["show_tier_hud"].value<bool>()) s.show_tier_hud = *v;
     if (auto v = tbl["auto_patch_notes"].value<bool>()) s.auto_patch_notes = *v;
-    if (auto v = tbl["mastery_exp_mult"].value<int64_t>()) {
-      s.mastery_exp_mult = static_cast<int>(std::clamp<int64_t>(*v, 1, 10));
-    }
     if (auto v = tbl["gold_mult"].value<int64_t>()) {
       s.gold_mult = static_cast<int>(std::clamp<int64_t>(*v, 1, 10));
     }
@@ -416,15 +420,14 @@ void LoadProgressLocked(State& s) {
       s.last_seen_mod_version = *v;
     }
     // v3.0.10: character stats stay vanilla. Settings files written before then carry the old
-    // stat-changing defaults (MP regen, 7x mastery XP):
+    // stat-changing default (MP regen):
     // put them back to the vanilla-stat defaults once, and keep whatever the host sets afterwards.
     const int64_t rev = tbl["stat_defaults_rev"].value<int64_t>().value_or(0);
     if (rev < kStatDefaultsRev) {
-      s.mastery_exp_mult = 5;
       s.bonus_mp_regen = 0;
       s.stat_defaults_migrated = true;
       REXLOG_INFO("[mod] Settings from an older version: stat options reset to vanilla "
-                  "(no bonus MP regen, 5x mastery XP)");
+                  "(no bonus MP regen)");
     }
   } catch (const toml::parse_error& err) {
     REXLOG_WARN("[mod] failed to parse {}: {}", PathToUtf8Safe(s.progress_path), err.description());
@@ -443,7 +446,7 @@ void ScanSaveBufferLocked(State& s, const uint8_t* buf, size_t size, bool post_u
     REXLOG_INFO("[mod] Chapter 6 Hard clear detected in savedata.dat -> Hard+ unlocked!");
     if (post_unlock_toast) {
       harmony::notice::Post(
-          "Hard+ Difficulty Unlocked! Pick it with LB / RB on chapter select, or in F6 > Expansion.", 8.0);
+          "Hard+ Difficulty Unlocked! Pick it with LB / RB on chapter select.", 8.0);
     }
   }
 }
@@ -721,13 +724,14 @@ void HandleSaveWritten(const uint8_t* buf, uint32_t length) {
   auto* mem = REX_KERNEL_MEMORY();
 
   std::string toast_msg;
+  int legend_clear = 0;
   {
     std::lock_guard lock(S().mutex);
     // 1. Always refresh vanilla Ch6 Normal/Hard flags from the save payload.
     const bool had_hard_ch6 = S().hard_ch6_cleared;
     ScanSaveBufferLocked(S(), buf, length, /*post_unlock_toast=*/false);
     if (!had_hard_ch6 && S().hard_ch6_cleared) {
-      toast_msg = "Hard+ Difficulty Unlocked! Pick it with LB / RB on chapter select, or in F6 > Expansion.";
+      toast_msg = "Hard+ Difficulty Unlocked! Pick it with LB / RB on chapter select.";
     }
 
     // 2. Check if we just finished an active Hard / Hard+ / Legend chapter with CLEAR status!
@@ -738,7 +742,7 @@ void HandleSaveWritten(const uint8_t* buf, uint32_t length) {
         const uint32_t stage_result =
             rex::memory::load_and_swap<uint32_t>(sm + kSaveManagerResultOff);
         const uint8_t is_hard = sm[kSaveManagerIsHardOff];
-        if (stage_result == 2 && is_hard != 0 && !menu_tiers::SpecialStage(mem->virtual_membase())) {
+        if (stage_result == 2 && is_hard != 0 && !harmony::practice::Active() && !menu_tiers::SpecialStage(mem->virtual_membase())) {
           S().active_clear_recorded = true;
           const int ch = S().active_chapter;
           const HardTier tier = S().active_tier;
@@ -746,7 +750,7 @@ void HandleSaveWritten(const uint8_t* buf, uint32_t length) {
 
           if (tier == HardTier::kHard && ch == 6 && !S().hard_ch6_cleared) {
             S().hard_ch6_cleared = true;
-            toast_msg = "Hard+ Difficulty Unlocked! Pick it with LB / RB on chapter select, or in F6 > Expansion.";
+            toast_msg = "Hard+ Difficulty Unlocked! Pick it with LB / RB on chapter select.";
           } else if (tier == HardTier::kHardPlus) {
             S().hardplus_mask |= bit;
             const bool had_legend = S().hardplus_ch6_cleared || S().hardplus_ch11_cleared;
@@ -754,12 +758,13 @@ void HandleSaveWritten(const uint8_t* buf, uint32_t length) {
             if (ch == 11) S().hardplus_ch11_cleared = true;
             if (!had_legend && (S().hardplus_ch6_cleared || S().hardplus_ch11_cleared)) {
               toast_msg =
-                  "LEGEND Difficulty Unlocked! Pick it with LB / RB on chapter select, or in F6 > Expansion.";
+                  "LEGEND Difficulty Unlocked! Pick it with LB / RB on chapter select.";
             } else {
               toast_msg = "Hard+ Chapter " + std::to_string(ch) + " Cleared!";
             }
           } else if (tier == HardTier::kLegend) {
             S().legend_mask |= bit;
+            legend_clear = ch;
             toast_msg = "LEGEND Chapter " + std::to_string(ch) + " Cleared!";
           }
           SaveProgressLocked(S());
@@ -772,6 +777,7 @@ void HandleSaveWritten(const uint8_t* buf, uint32_t length) {
   if (!toast_msg.empty()) {
     harmony::notice::Post(std::move(toast_msg), 8.0);
   }
+  if (legend_clear != 0) harmony::prestige::OnLegendClear(legend_clear);
 }
 
 // The path to open instead of the one the game asks for, else "".
@@ -1086,12 +1092,12 @@ void LogStatus() {
   std::lock_guard lock(S().mutex);
   REXLOG_INFO(
       "[mod] 4-Tier Expansion v{} active (root={}, tier={}, Hard+={}, Legend={}, FreePlay={}, "
-      "XP={}x, Gold={}x, LCK=+{}, Cha={}+{}, Sha={}, Soma=+{}, MP=+{}, ChaDive={}, "
+      "Gold={}x, LCK=+{}, Cha={}+{}, Sha={}, Soma=+{}, MP=+{}, ChaDive={}, "
       "InfMP={}, God={}, Dupe={}, BossSync={}, TechFPS={}, HUD={})",
       kCurrentModVersion, PathToUtf8Safe(S().user_data_root), TierName(S().selected_tier),
       S().hard_ch6_cleared ? "unlocked" : "locked",
       (S().hardplus_ch6_cleared || S().hardplus_ch11_cleared) ? "unlocked" : "locked",
-      S().free_play_unlock_all ? "on" : "off", S().mastery_exp_mult, S().gold_mult, S().bonus_luck,
+      S().free_play_unlock_all ? "on" : "off", S().gold_mult, S().bonus_luck,
       S().charlotte_absorb_guaranteed ? "100%" : (std::to_string(S().charlotte_absorb_mult) + "x"),
       S().charlotte_absorb_copies,
       S().shanoa_absorb_guaranteed ? "100%" : (std::to_string(S().shanoa_absorb_mult) + "x"),
@@ -1125,7 +1131,6 @@ namespace {
 ModSettings LocalSettingsLocked(const State& s) {
   ModSettings out;
   out.tier = ClampTierLocked(s, s.selected_tier);
-  out.mastery_exp_mult = s.mastery_exp_mult;
   out.gold_mult = s.gold_mult;
   out.bonus_luck = s.bonus_luck;
   out.charlotte_absorb_mult = s.charlotte_absorb_mult;
@@ -1151,12 +1156,28 @@ ModSettings LocalSettingsLocked(const State& s) {
   out.rando_seed = s.rando_seed;
   out.pity_mode = s.pity_mode;
   out.party_boss_scaling = s.party_boss_scaling;
+  out.curses = s.curses;
+  out.shared_cast = harmony::rival::SharedCastNow();
+  if (s.daily.has_value()) {  // the same for everybody who plays it; what doesn't change the fight stays the host's
+    const ModSettings plain;
+    out.curses = *s.daily;
+    out.god_mode = out.infinite_mana = false;
+    out.bonus_mp_regen = plain.bonus_mp_regen;
+    out.skeleton_revive_mode = plain.skeleton_revive_mode;
+    out.skeleton_revive_kills = plain.skeleton_revive_kills;
+    out.skeleton_revive_seconds = plain.skeleton_revive_seconds;
+    out.party_boss_scaling = 0;
+  }
+  if (harmony::practice::Picked()) {
+    const auto practice = harmony::practice::Get();
+    out.god_mode = practice.safe;
+    out.infinite_mana = practice.full_mp;
+  }
   return out;
 }
 
 bool SettingsEqual(const ModSettings& a, const ModSettings& b) {
-  return a.tier == b.tier && a.mastery_exp_mult == b.mastery_exp_mult &&
-         a.gold_mult == b.gold_mult && a.bonus_luck == b.bonus_luck &&
+  return a.tier == b.tier && a.gold_mult == b.gold_mult && a.bonus_luck == b.bonus_luck &&
          a.charlotte_absorb_mult == b.charlotte_absorb_mult &&
          a.charlotte_absorb_guaranteed == b.charlotte_absorb_guaranteed &&
          a.charlotte_absorb_copies == b.charlotte_absorb_copies &&
@@ -1174,7 +1195,7 @@ bool SettingsEqual(const ModSettings& a, const ModSettings& b) {
          a.boss_chest_sync_mode == b.boss_chest_sync_mode && a.tech_fps_mode == b.tech_fps_mode &&
          a.free_play == b.free_play && a.pity_mode == b.pity_mode &&
          a.rando_mode == b.rando_mode && a.rando_seed == b.rando_seed &&
-         a.party_boss_scaling == b.party_boss_scaling;
+         a.party_boss_scaling == b.party_boss_scaling && a.curses == b.curses;
 }
 
 const char* ChestDupeLabel(int mode) {
@@ -1215,8 +1236,7 @@ const char* SkeletonReviveLabel(int mode) {
 }
 
 std::string FormatQolSummary(const ModSettings& ms) {
-  std::string out = "XP " + std::to_string(ms.mastery_exp_mult) + "x";
-  if (ms.gold_mult > 1) out += " | Gold " + std::to_string(ms.gold_mult) + "x";
+  std::string out = "Gold " + std::to_string(ms.gold_mult) + "x";
   if (ms.bonus_mp_regen > 0) out += " | MP +" + std::to_string(ms.bonus_mp_regen);
   if (ms.bonus_luck > 0) out += " | LCK +" + std::to_string(ms.bonus_luck);
   out += " | Cha ";
@@ -1269,6 +1289,7 @@ std::string FormatQolSummary(const ModSettings& ms) {
     out += " | BossHP +" + std::to_string(harmony::party_scale::PercentPerPlayer(ms.party_boss_scaling)) +
            "%/player";
   }
+  if (ms.curses != 0) out += " | Curses: " + harmony::curses::Names(ms.curses);
   if (ms.pity_mode == 1) {
     out += " | Pity";
   } else if (ms.pity_mode == 2) {
@@ -1300,8 +1321,8 @@ std::vector<uint8_t> EncodeLocalModSettings() {
   // 0x40 / 0x80 (Shanoa Glyph Fluidity, Jonathan mastery boost) were removed in v3.2.2: always 0.
   return {
       static_cast<uint8_t>(ms.tier),
-      12u,  // wire version 12: v11 ([27] chest dupe window / 10 ms) + [28] party boss scaling
-      static_cast<uint8_t>(std::clamp(ms.mastery_exp_mult, 1, 10)),
+      13u,  // wire version 13: v12 ([28] party boss scaling) + [29] curses, [30..31] shared cast
+      static_cast<uint8_t>(kMasteryExpMult),  // [2] was the skill XP slider: fixed now, not read
       static_cast<uint8_t>(std::clamp(ms.charlotte_absorb_mult, 1, 10)),
       static_cast<uint8_t>(std::clamp(ms.charlotte_absorb_copies, 1, 9)),
       flags,
@@ -1328,6 +1349,9 @@ std::vector<uint8_t> EncodeLocalModSettings() {
       static_cast<uint8_t>(ms.rando_seed),
       static_cast<uint8_t>(ClampDupeWindowMs(ms.chest_dupe_window_ms) / 10),
       static_cast<uint8_t>(harmony::party_scale::ClampMode(ms.party_boss_scaling)),
+      harmony::curses::Known(ms.curses),
+      static_cast<uint8_t>(ms.shared_cast >> 8),
+      static_cast<uint8_t>(ms.shared_cast),
   };
 }
 
@@ -1336,7 +1360,6 @@ bool DecodeModSettings(const std::vector<uint8_t>& payload, ModSettings* out) {
   ModSettings ms;
   ms.tier = static_cast<HardTier>(payload[0]);
   if (payload.size() >= 6 && payload[1] >= 2u) {
-    ms.mastery_exp_mult = std::clamp<int>(payload[2], 1, 10);
     ms.charlotte_absorb_mult = std::clamp<int>(payload[3], 1, 10);
     ms.charlotte_absorb_copies = std::clamp<int>(payload[4], 1, 9);
     ms.charlotte_absorb_guaranteed = (payload[5] & 0x01u) != 0;
@@ -1400,6 +1423,11 @@ bool DecodeModSettings(const std::vector<uint8_t>& payload, ModSettings* out) {
   ms.party_boss_scaling = 0;
   if (payload.size() >= 29 && payload[1] >= 12u) {
     ms.party_boss_scaling = harmony::party_scale::ClampMode(payload[28]);
+  }
+  // v13: a host without curses has none.
+  ms.curses = payload.size() >= 30 && payload[1] >= 13u ? harmony::curses::Known(payload[29]) : harmony::curses::Set{0};
+  if (payload.size() >= 32 && payload[1] >= 13u) {
+    ms.shared_cast = static_cast<uint16_t>((payload[30] << 8 | payload[31]) & harmony::rival::kWholeCast);
   }
   *out = ms;
   return true;
@@ -1478,20 +1506,13 @@ void SetSelectedTier(HardTier tier) {
   REXLOG_INFO("[mod] Active Hard tier set to {}", TierName(applied));
 }
 
-int MasteryExpMultiplier() {
+void ResetProgress() {
   std::lock_guard lock(S().mutex);
-  return S().mastery_exp_mult;
-}
-
-void SetMasteryExpMultiplier(int mult) {
-  const int clamped = std::clamp(mult, 1, 10);
-  {
-    std::lock_guard lock(S().mutex);
-    if (S().mastery_exp_mult == clamped) return;
-    S().mastery_exp_mult = clamped;
-    SaveProgressLocked(S());
-  }
-  REXLOG_INFO("[mod] Subweapon / Spell Mastery XP rate set to {}x", clamped);
+  State& s = S();
+  s.hard_unlocked_in_save = s.hard_ch6_cleared = s.hardplus_ch6_cleared = s.hardplus_ch11_cleared = false;
+  s.hardplus_mask = s.legend_mask = 0;
+  s.selected_tier = ClampTierLocked(s, HardTier::kHard);
+  SaveProgressLocked(s);
 }
 
 int GoldMultiplier() {
@@ -1839,7 +1860,6 @@ void SetTechFpsMode(int mode) {
 void ResetQolDefaults() {
   {
     std::lock_guard lock(S().mutex);
-    S().mastery_exp_mult = 5;
     S().gold_mult = 2;
     S().bonus_luck = 0;
     S().charlotte_absorb_mult = 5;
@@ -1865,14 +1885,9 @@ void ResetQolDefaults() {
     SaveProgressLocked(S());
   }
   REXLOG_INFO(
-      "[mod] QoL sliders reset to defaults (XP=5x, Gold=2x, LCK=+0, Cha=5x +1, Sha=2x, "
+      "[mod] QoL sliders reset to defaults (Gold=2x, LCK=+0, Cha=5x +1, Sha=2x, "
       "Soma=+0, MP=+0, ChaKick=ON, YokoKick=ON, "
       "SklRev=Kill 5, InfMP=OFF, God=OFF, Dupe=500ms, BossSync=Classic, TechFPS=60Hz)");
-}
-
-int EffectiveMasteryExpMultiplier() {
-  std::lock_guard lock(S().mutex);
-  return S().host_override.has_value() ? S().host_override->mastery_exp_mult : S().mastery_exp_mult;
 }
 
 int EffectiveGoldMultiplier() {
@@ -1948,7 +1963,7 @@ int EffectiveSomaSoulBonus() {
 
 int EffectiveBonusMpRegen() {
   std::lock_guard lock(S().mutex);
-  return S().host_override.has_value() ? S().host_override->bonus_mp_regen : S().bonus_mp_regen;
+  return S().host_override.has_value() ? S().host_override->bonus_mp_regen : LocalSettingsLocked(S()).bonus_mp_regen;
 }
 
 // Charlotte and Yoko dive kicks are part of the mod and always on (no toggle since v3.0.11).
@@ -1960,24 +1975,24 @@ bool EffectiveYokoDiveKick() { return true; }
 int EffectiveSkeletonReviveMode() {
   std::lock_guard lock(S().mutex);
   return S().host_override.has_value() ? S().host_override->skeleton_revive_mode
-                                       : S().skeleton_revive_mode;
+                                       : LocalSettingsLocked(S()).skeleton_revive_mode;
 }
 
 int EffectiveSkeletonReviveKills() {
   std::lock_guard lock(S().mutex);
   return S().host_override.has_value() ? S().host_override->skeleton_revive_kills
-                                       : S().skeleton_revive_kills;
+                                       : LocalSettingsLocked(S()).skeleton_revive_kills;
 }
 
 int EffectiveSkeletonReviveSeconds() {
   std::lock_guard lock(S().mutex);
   return S().host_override.has_value() ? S().host_override->skeleton_revive_seconds
-                                       : S().skeleton_revive_seconds;
+                                       : LocalSettingsLocked(S()).skeleton_revive_seconds;
 }
 
 bool EffectiveInfiniteMana() {
   std::lock_guard lock(S().mutex);
-  return S().host_override.has_value() ? S().host_override->infinite_mana : S().infinite_mana;
+  return S().host_override.has_value() ? S().host_override->infinite_mana : LocalSettingsLocked(S()).infinite_mana;
 }
 
 static std::atomic<bool> g_test_god{false};
@@ -1990,7 +2005,7 @@ bool EffectiveGodMode() { return g_test_god.load(std::memory_order_relaxed) || G
 
 bool GodModeSetting() {
   std::lock_guard lock(S().mutex);
-  return S().host_override.has_value() ? S().host_override->god_mode : S().god_mode;
+  return S().host_override.has_value() ? S().host_override->god_mode : LocalSettingsLocked(S()).god_mode;
 }
 
 int EffectiveChestDupeMode() {
@@ -2029,7 +2044,39 @@ int EffectivePityMode() {
 
 int EffectivePartyBossScaling() {
   std::lock_guard lock(S().mutex);
-  return S().host_override.has_value() ? S().host_override->party_boss_scaling : S().party_boss_scaling;
+  return S().host_override.has_value() ? S().host_override->party_boss_scaling : LocalSettingsLocked(S()).party_boss_scaling;
+}
+
+bool SetCurses(uint8_t set) {
+  if (harmony::stage_flow::IsInStage()) return false;
+  const auto known = harmony::curses::Known(set);
+  {
+    std::lock_guard lock(S().mutex);
+    if (S().curses == known) return true;
+    S().curses = known;
+  }
+  REXLOG_INFO("[mod] Curses: {}", known ? harmony::curses::Names(known) : std::string("none"));
+  return true;
+}
+
+uint8_t OwnCurses() {
+  std::lock_guard lock(S().mutex);
+  return S().curses;
+}
+
+void SetDailyRules(std::optional<uint8_t> curses) {
+  std::lock_guard lock(S().mutex);
+  S().daily = curses;
+}
+
+uint8_t EffectiveCurses() {
+  std::lock_guard lock(S().mutex);
+  return S().host_override.has_value() ? S().host_override->curses : LocalSettingsLocked(S()).curses;
+}
+
+uint16_t EffectiveSharedCast() {
+  std::lock_guard lock(S().mutex);
+  return S().host_override.has_value() ? S().host_override->shared_cast : harmony::rival::SharedCastNow();
 }
 
 bool ShowTierHud() {
@@ -2240,7 +2287,7 @@ class PatchNotesDialog final : public rex::ui::ImGuiDialog {
       ImGui::ProgressBar(frac, ImVec2(-1.0f, 3.0f), "");
       ImGui::PopStyleColor(2);
 
-      ImGui::TextDisabled("Auto-closes in %ds  |  F9 to dismiss  |  F6 > Expansion",
+      ImGui::TextDisabled("Auto-closes in %ds  |  F9 to dismiss  |  F6 > Gameplay",
                           static_cast<int>(std::ceil(remaining)));
     }
     ImGui::End();
@@ -2344,6 +2391,7 @@ void TogglePatchNotes() {
 TierHudDialog::TierHudDialog(rex::ui::ImGuiDrawer* drawer) : ImGuiDialog(drawer) {}
 
 void TierHudDialog::OnDraw(ImGuiIO& io) {
+  if (harmony::curses_page::IsShown()) return;
   const ModSettings eff = EffectiveSettings();
   const HardTier tier = eff.tier;
   const auto host_override = HostOverrideSettings();
@@ -2383,129 +2431,166 @@ void TierHudDialog::OnDraw(ImGuiIO& io) {
   ImGui::End();
 }
 
-// ---- F6 Expansion Tab ----------------------------------------------------------
+// ---- F6 Gameplay Tab ----------------------------------------------------------
 
-ModTierTab::ModTierTab(ToggleHud toggle_hud) : toggle_hud_(std::move(toggle_hud)) {}
+namespace {
+
+// A short list of modes: `label` gives each one's name.
+bool PickMode(const char* name, int* mode, int count, const char* (*label)(int)) {
+  bool changed = false;
+  if (ImGui::BeginCombo(name, label(*mode))) {
+    for (int i = 0; i < count; ++i) {
+      if (ImGui::Selectable(label(i), i == *mode) && i != *mode) {
+        *mode = i;
+        changed = true;
+      }
+      if (i == *mode) ImGui::SetItemDefaultFocus();
+    }
+    ImGui::EndCombo();
+  }
+  return changed;
+}
+
+// A closed section of host rules; what is in it is greyed out for a guest.
+template <typename Body>
+void HostSection(const char* name, bool is_guest, Body body) {
+  if (!ImGui::CollapsingHeader(name)) return;
+  ImGui::Indent(6.0f);
+  ImGui::PushItemWidth(195.0f);
+  ImGui::BeginDisabled(is_guest);
+  body();
+  ImGui::EndDisabled();
+  ImGui::PopItemWidth();
+  ImGui::Unindent(6.0f);
+  ImGui::Spacing();
+}
+
+}  // namespace
 
 void ModTierTab::Draw() {
-  const bool hp_unlocked = IsHardPlusUnlocked();
-  const bool leg_unlocked = IsLegendUnlocked();
-  bool free_play = FreePlayUnlockAll();
   const auto host_override = HostOverrideSettings();
-  const std::string host_name = HostOverrideHostName();
-  const bool hosting = harmony::netplay::sessions::IsHosting();
   const bool is_guest = host_override.has_value();
 
-  ImGui::PushTextWrapPos(ImGui::GetFontSize() * 34.0f);
-  ImGui::TextColored(ImVec4(0.95f, 0.82f, 0.40f, 1.0f),
-                     "Castlevania HoD 4-Tier Expansion (v%s)", kCurrentModVersion);
-  ImGui::TextDisabled(
-      "Choose which difficulty tier loads for Hard Mode and tune Host QoL sliders. "
-      "Normal Mode keeps vanilla enemy stats with boosted drops.");
+  if (is_guest) {
+    const std::string host = HostOverrideHostName();
+    ImGui::TextColored(ImVec4(0.45f, 0.90f, 1.0f, 1.0f), "You play by the rules of the host%s: %s",
+                       host.empty() ? "" : (" (" + host + ")").c_str(), TierName(host_override->tier));
+    ImGui::PushTextWrapPos(0.0f);
+    ImGui::TextDisabled("%s", FormatQolSummary(*host_override).c_str());
+    ImGui::PopTextWrapPos();
+  } else if (harmony::netplay::sessions::IsHosting()) {
+    const ModSettings local = LocalSettings();
+    ImGui::TextColored(ImVec4(0.45f, 0.95f, 0.55f, 1.0f), "Hosting: your friends play by these rules");
+    if (ImGui::IsItemHovered()) {
+      ImGui::SetTooltip("%s\n%s", TierName(local.tier), FormatQolSummary(local).c_str());
+    }
+  }
+  const std::string hard_plus = IsHardPlusUnlocked() ? std::to_string(HardPlusClearedCount()) + "/11 cleared"
+                                                     : "locked (clear Chapter 6 on Hard)";
+  const std::string legend = IsLegendUnlocked() ? std::to_string(LegendClearedCount()) + "/11 cleared"
+                                                : "locked (clear Chapter 6 or 11 on Hard+)";
+  ImGui::PushTextWrapPos(0.0f);
+  ImGui::TextDisabled("Difficulty: LB / RB on chapter select.  Hard+ %s, Legend %s", hard_plus.c_str(), legend.c_str());
   ImGui::PopTextWrapPos();
   ImGui::Spacing();
 
-  // Live co-op sync banner (pinned above scroll area)
-  if (is_guest) {
-    ImGui::TextColored(ImVec4(0.45f, 0.90f, 1.0f, 1.0f),
-                       "Co-op Synced to Host%s: %s",
-                       host_name.empty() ? "" : (" (" + host_name + ")").c_str(),
-                       TierTag(host_override->tier));
-    const std::string qol = FormatQolSummary(*host_override);
-    ImGui::PushTextWrapPos(ImGui::GetFontSize() * 34.0f);
-    ImGui::TextColored(ImVec4(0.65f, 0.92f, 1.0f, 1.0f), "  Host Rules: %s", qol.c_str());
-    ImGui::TextDisabled("  Guests inherit the host's tier & QoL settings until leaving the lobby.");
-    ImGui::PopTextWrapPos();
-    ImGui::Separator();
-  } else if (hosting) {
-    const ModSettings local = LocalSettings();
-    const std::string qol = FormatQolSummary(local);
-    ImGui::TextColored(ImVec4(0.45f, 0.95f, 0.55f, 1.0f),
-                       "Hosting Lobby - Broadcasting: %s", TierTag(local.tier));
-    ImGui::PushTextWrapPos(ImGui::GetFontSize() * 34.0f);
-    ImGui::TextColored(ImVec4(0.60f, 0.95f, 0.68f, 1.0f), "  Host Rules: %s", qol.c_str());
-    ImGui::TextDisabled("  Friends automatically sync to your tier & sliders before each stage.");
-    ImGui::PopTextWrapPos();
-    ImGui::Separator();
-  }
-
-  // Responsive scroll container so Expansion adapts smoothly to resized / popped-out windows!
-  const float footer_reserve = ImGui::GetFrameHeightWithSpacing() * 2.5f + 22.0f;
-  const float max_panel_h = std::max(140.0f, ImGui::GetContentRegionAvail().y - footer_reserve);
-  if (ImGui::BeginChild("##exp_host_sections", ImVec2(0.0f, max_panel_h), false)) {
-    // ---- Section 0: Stage Control & Quick Farm (Solo & Co-op) ------------------
+  if (ImGui::BeginChild("##gameplay_sections", ImVec2(0.0f, 0.0f), ImGuiChildFlags_NavFlattened)) {
     harmony::stage_flow::DrawMenuSection();
-    // ---- Stage results card & run log (local display, never host-locked) ----------
-    harmony::run_stats::DrawMenuSection();
-
-    if (is_guest) ImGui::BeginDisabled();
-
-    // ---- Section 1: Difficulty Tier --------------------------------------------
-    if (ImGui::CollapsingHeader("Difficulty Tier (Host)", ImGuiTreeNodeFlags_DefaultOpen)) {
-      ImGui::Indent(6.0f);
-      int current = static_cast<int>(LocalTier());
-
-      if (ImGui::RadioButton("Hard (Tier 1) - Vanilla Hard (stats and drops)", current == 0)) {
-        SetSelectedTier(HardTier::kHard);
-        harmony::notice::Post("Hard Tier set to: Hard (Tier 1)", 3.5);
+    HostSection("Co-op", is_guest, [] {
+      bool dupe_on = NormalizeChestDupeMode(ChestDupeMode()) == 1;
+      if (ImGui::Checkbox("Chest Dupe", &dupe_on)) SetChestDupeMode(dupe_on ? 1 : 0);
+      if (ImGui::IsItemHovered()) {
+        ImGui::SetTooltip(
+            "Every chest colour except the boss chest (brown, green, red, blue, purple).\n"
+            "When several players press open (RT / R2) within the window, everyone gets\n"
+            "one drop per player who pressed in time (2 in time = 2 drops each, 3 = 3 each...).\n"
+            "Ping is allowed for on top of the window.\n"
+            "Blue chests are not duped: each player who pressed open in time gets one drop,\n"
+            "anyone who missed the window gets none.\n"
+            "Online every blue chest gives Water of Life (base game rule, every difficulty).\n"
+            "Off is the original game: whoever is first over the network gets it.");
+      }
+      if (dupe_on) {
+        ImGui::Indent(18.0f);
+        int window_ms = ChestDupeWindowMs();
+        if (ImGui::SliderInt("Chest Dupe Window", &window_ms, kDupeWindowMinMs, kDupeWindowMaxMs,
+                             "%d ms")) {
+          SetChestDupeWindowMs(window_ms);
+        }
+        if (ImGui::IsItemHovered()) {
+          ImGui::SetTooltip(
+              "How close together players must press open for a chest to dupe.\n"
+              "100 ms (strict) to 500 ms [Default]. Ping is allowed for on top.\n"
+              "Host-synced: the host's window applies to the whole party.");
+        }
+        ImGui::Unindent(18.0f);
       }
 
-      const bool can_hp = hp_unlocked || free_play;
-      if (!can_hp) ImGui::BeginDisabled();
-      if (ImGui::RadioButton("Hard+ (Tier 2) - 2x HP, 1.5x ATK, 1.15x speed + boosted chests, +1 gear",
-                             current == 1)) {
-        SetSelectedTier(HardTier::kHardPlus);
-        harmony::notice::Post("Hard Tier set to: Hard+ (Tier 2)", 3.5);
-      }
-      if (!can_hp) ImGui::EndDisabled();
-      if (!hp_unlocked) {
-        ImGui::TextColored(ImVec4(0.85f, 0.65f, 0.35f, 1.0f),
-                           "  Unlock: Clear Chapter 6 (Dracula) on Hard%s",
-                           free_play ? " [Bypassed via Free Play]" : "");
-      } else {
-        ImGui::TextColored(ImVec4(0.45f, 0.90f, 0.50f, 1.0f),
-                           "  Unlocked! (Hard+ Chapters Cleared: %d/11)", HardPlusClearedCount());
-      }
-
-      const bool can_leg = leg_unlocked || free_play;
-      if (!can_leg) ImGui::BeginDisabled();
-      if (ImGui::RadioButton("Legend (Tier 3) - 4x HP, 2.25x ATK, 1.3x speed + elites, +2 gear",
-                             current == 2)) {
-        SetSelectedTier(HardTier::kLegend);
-        harmony::notice::Post("Hard Tier set to: LEGEND (Tier 3)", 3.5);
-      }
-      if (!can_leg) ImGui::EndDisabled();
-      if (!leg_unlocked) {
-        ImGui::TextColored(ImVec4(0.90f, 0.45f, 0.45f, 1.0f),
-                           "  Unlock: Clear Chapter 6 or Chapter 11 on Hard+%s",
-                           free_play ? " [Bypassed via Free Play]" : "");
-      } else {
-        ImGui::TextColored(ImVec4(0.45f, 0.90f, 0.50f, 1.0f),
-                           "  Unlocked! (Legend Chapters Cleared: %d/11)", LegendClearedCount());
-      }
-      ImGui::Unindent(6.0f);
-      ImGui::Spacing();
-    }
-
-    ImGui::PushItemWidth(195.0f);
-
-    // ---- Section 1b: Loot Randomizer (randomizer.cpp) ---------------------------
-    harmony::rando::DrawMenuSection();
-
-    // ---- Section 2: Progression & Economy --------------------------------------
-    if (ImGui::CollapsingHeader("Progression & Economy (Host)", ImGuiTreeNodeFlags_DefaultOpen)) {
-      ImGui::Indent(6.0f);
-
-      int xp_mult = MasteryExpMultiplier();
-      if (ImGui::SliderInt("Skill / Spell Mastery XP", &xp_mult, 1, 10, "%dx")) {
-        SetMasteryExpMultiplier(xp_mult);
+      int boss_sync = BossChestSyncMode();
+      if (PickMode("Boss Chest Sync Bonus", &boss_sync, 3, BossChestSyncLabel)) {
+        SetBossChestSyncMode(boss_sync);
       }
       if (ImGui::IsItemHovered()) {
-        ImGui::SetTooltip("Multiplies subweapon, hunter skill, and spell mastery XP.\n"
-                          "Applies to Jonathan, Julius, Richter, Simon, Maria, Yoko, Shanoa & Fuma.\n"
-                          "1x = Vanilla, 5x = Expansion default.");
+        ImGui::SetTooltip(
+            "Boss Chest (Gold Chest) dupe: when several players open it (RT / R2) within the\n"
+            "window, the whole party gets one drop per player who pressed in time,\n"
+            "wherever they are on the map. Ping is allowed for on top.\n"
+            "  Off (Vanilla): standard 1 Boss Chest drop for whoever opens it.\n"
+            "  Classic (500ms Sync) [Default]: open it within half a second of each other.\n"
+            "  Generous (1000ms Sync): open it within a second of each other.\n"
+            "(2 in time = 2 drops each, 3 = 3 each, up to 6. Solo = normal 1 drop.)");
       }
 
+      int party_scaling = PartyBossScaling();
+      if (PickMode("Party-Size Boss HP", &party_scaling, harmony::party_scale::kModeCount,
+                   harmony::party_scale::ModeLabel)) {
+        SetPartyBossScaling(party_scaling);
+      }
+      if (ImGui::IsItemHovered()) {
+        ImGui::SetTooltip(
+            "Gives bosses a little more HP per extra player in the stage, on top of the game's own\n"
+            "co-op boost (+40%% per extra player), so a full party doesn't melt them. Bosses only (every form); regular\n"
+            "enemies and boss damage stay as they are. Solo is never affected.\n"
+            "  Off (Vanilla) [Default]\n"
+            "  Light: +5%% per extra player (2p x1.05, 4p x1.15, 6p x1.25)\n"
+            "  Standard: +10%% per extra player (2p x1.10, 4p x1.30, 6p x1.50)\n"
+            "Even on Standard every extra player still makes the fight shorter. Host-synced.");
+      }
+      {
+        const int players = harmony::party_scale::PlayersInStage();
+        if (players > 0) {
+          ImGui::TextDisabled("This stage: %d player(s) -> boss HP x%.2f", players,
+                              harmony::party_scale::BossMult());
+        }
+      }
+
+      int skl_mode = SkeletonReviveMode();
+      if (PickMode("Skeleton Self-Revive", &skl_mode, 4, SkeletonReviveLabel)) {
+        SetSkeletonReviveMode(skl_mode);
+      }
+      if (ImGui::IsItemHovered()) {
+        ImGui::SetTooltip(
+            "Escape skeleton purgatory without waiting 15 minutes for a teammate!\n"
+            "  Off (Vanilla): standard Water of Life revive only.\n"
+            "  Kill X Enemies: kill enemies as a Skeleton to break the curse and self-revive.\n"
+            "  Auto-Revive Timer: automatically revive after surviving N seconds as a Skeleton.\n"
+            "  Kill X or Timer: whichever finishes first revives you! Host-synced.");
+      }
+
+      if (skl_mode == 1 || skl_mode == 3) {
+        int kills = SkeletonReviveKills();
+        if (ImGui::SliderInt("Kills to Self-Revive", &kills, 1, 20, "%d kills")) {
+          SetSkeletonReviveKills(kills);
+        }
+      }
+      if (skl_mode == 2 || skl_mode == 3) {
+        int secs = SkeletonReviveSeconds();
+        if (ImGui::SliderInt("Auto-Revive Timer", &secs, 10, 180, "%d sec")) {
+          SetSkeletonReviveSeconds(secs);
+        }
+      }
+    });
+    HostSection("Loot & Gold", is_guest, [] {
       int gold_mult = GoldMultiplier();
       if (ImGui::SliderInt("Gold Earned Multiplier", &gold_mult, 1, 10, "%dx")) {
         SetGoldMultiplier(gold_mult);
@@ -2523,13 +2608,15 @@ void ModTierTab::Draw() {
       }
       if (ImGui::IsItemHovered()) {
         ImGui::SetTooltip("Adds flat bonus Luck to ALL 11 characters.\n"
-                          "Boosts chest drops, enemy item/soul drops, spell/glyph absorb, and crits.\n"
+                          "Boosts chest drops, enemy item/soul drops, spell/glyph absorb, and\n"
+                          "critical hits: 1% chance for every 4 LCK, 25% at most.\n"
                           "0 = Vanilla default.");
       }
 
       int pity_mode = PityMode();
-      if (ImGui::SliderInt("Rare Drop Pity Protection", &pity_mode, 0,
-                           harmony::pity::kModeCount - 1, harmony::pity::ModeLabel(pity_mode))) {
+      ImGui::SetNextItemWidth(290.0f);  // its longest choice
+      if (PickMode("Rare Drop Pity Protection", &pity_mode, harmony::pity::kModeCount,
+                   harmony::pity::ModeLabel)) {
         SetPityMode(pity_mode);
       }
       if (ImGui::IsItemHovered()) {
@@ -2556,16 +2643,11 @@ void ModTierTab::Draw() {
                               harmony::pity::CurrentDryStreak());
         }
       }
-
-      ImGui::Unindent(6.0f);
-      ImGui::Spacing();
-    }
-
-    // ---- Section 3: Spell, Glyph & Soul Farming --------------------------------
-    if (ImGui::CollapsingHeader("Spell, Glyph & Soul Farming (Host)",
-                                ImGuiTreeNodeFlags_DefaultOpen)) {
-      ImGui::Indent(6.0f);
-
+    });
+    ImGui::PushItemWidth(195.0f);
+    harmony::rando::DrawMenuSection(is_guest);
+    ImGui::PopItemWidth();
+    HostSection("Spells, Glyphs & Souls", is_guest, [] {
       bool cha_guaranteed = CharlotteAbsorbGuaranteed();
       int cha_mult = CharlotteAbsorbMultiplier();
       if (cha_guaranteed) ImGui::BeginDisabled();
@@ -2625,37 +2707,6 @@ void ModTierTab::Draw() {
                           "0 = Default (vanilla rates).");
       }
 
-      ImGui::Unindent(6.0f);
-      ImGui::Spacing();
-    }
-
-    // ---- Section 4: Combat & Mobility QoL --------------------------------------
-    if (ImGui::CollapsingHeader("Combat & Mobility QoL (Host)", ImGuiTreeNodeFlags_DefaultOpen)) {
-      ImGui::Indent(6.0f);
-
-      int party_scaling = PartyBossScaling();
-      if (ImGui::SliderInt("Party-Size Boss HP", &party_scaling, 0, harmony::party_scale::kModeCount - 1,
-                           harmony::party_scale::ModeLabel(party_scaling))) {
-        SetPartyBossScaling(party_scaling);
-      }
-      if (ImGui::IsItemHovered()) {
-        ImGui::SetTooltip(
-            "Gives bosses a little more HP per extra player in the stage, on top of the game's own\n"
-            "co-op boost (+40%% per extra player), so a full party doesn't melt them. Bosses only (every form); regular\n"
-            "enemies and boss damage stay as they are. Solo is never affected.\n"
-            "  Off (Vanilla) [Default]\n"
-            "  Light: +5%% per extra player (2p x1.05, 4p x1.15, 6p x1.25)\n"
-            "  Standard: +10%% per extra player (2p x1.10, 4p x1.30, 6p x1.50)\n"
-            "Even on Standard every extra player still makes the fight shorter. Host-synced.");
-      }
-      {
-        const int players = harmony::party_scale::PlayersInStage();
-        if (players > 0) {
-          ImGui::TextDisabled("This stage: %d player(s) -> boss HP x%.2f", players,
-                              harmony::party_scale::BossMult());
-        }
-      }
-
       int mp_regen = BonusMpRegen();
       if (ImGui::SliderInt("Bonus MP Recovery", &mp_regen, 0, 5,
                            mp_regen == 0 ? "Off (Vanilla)" : "+%d tier(s)")) {
@@ -2666,7 +2717,38 @@ void ModTierTab::Draw() {
                           "+1 = Sage Ring, +2 = Chaos Ring, +3 = Bishamon Raiment.\n"
                           "Default = Off (vanilla). Applies when entering a stage or changing gear (Grimoire).");
       }
+    });
+    HostSection("High-FPS Tech", is_guest, [] {
+      int tech_mode = TechFpsMode();
+      if (PickMode("High-FPS Tech Consistency", &tech_mode, 3, TechFpsLabel)) {
+        SetTechFpsMode(tech_mode);
+      }
+      if (ImGui::IsItemHovered()) {
+        ImGui::SetTooltip(
+            "Keeps Dive Kick Ledge Boosts, Acceleration Glitch, HardLand / Backdash / Slide\n"
+            "distances, and Jump Apex height consistent at 90/120/144/240+ FPS:\n"
+            "  Off (Vanilla): raw high-FPS physics (narrower ledge-boost windows above 60 FPS).\n"
+            "  Classic 60 FPS Feel [Default]: restores exact 60 FPS landing-frame ledge slide,\n"
+            "    HardLand/Backdash/Slide Euler distance, and Jump Apex without touching inputs.\n"
+            "  30 FPS Glitch Feel: gives full 30-FPS Dive Kick Ledge Boost slide-off windows\n"
+            "    while keeping smooth 60-240+ FPS visuals!");
+      }
 
+      ImGui::PushTextWrapPos(ImGui::GetFontSize() * 32.0f);
+      ImGui::TextDisabled(
+          "Tip: Press F7 anytime for console 30 FPS skips (restores your normal FPS on press).");
+      ImGui::PopTextWrapPos();
+    });
+    if (ImGui::CollapsingHeader("Boss Rush & Endless")) {
+      ImGui::Indent(6.0f);
+      harmony::extras::DrawBossRushSection();
+      ImGui::Unindent(6.0f);
+      ImGui::Spacing();
+    }
+    harmony::run_stats::DrawMenuSection();
+    if (ImGui::CollapsingHeader("Practice (God Mode, Infinite Mana, Free Play, Boss Warp)")) {
+      ImGui::Indent(6.0f);
+      ImGui::BeginDisabled(is_guest);
       bool inf_mp = InfiniteMana();
       if (ImGui::Checkbox("Infinite Mana (All Characters)", &inf_mp)) {
         SetInfiniteMana(inf_mp);
@@ -2687,167 +2769,42 @@ void ModTierTab::Draw() {
             "HP drains, and instant-death crushers while still letting Charlotte absorb spells\n"
             "and Shanoa absorb glyphs! Host-synced; toggles live mid-stage!");
       }
-
-      ImGui::Unindent(6.0f);
+      ImGui::EndDisabled();
+      bool free_play = FreePlayUnlockAll();
+      if (ImGui::Checkbox("Free Play (Unlock Hard Mode, All Chapters & All Tiers)", &free_play)) {
+        SetFreePlayUnlockAll(free_play);
+        if (free_play) {
+          harmony::notice::Post(
+              "Free Play ON: Hard Mode & all chapters unlocked in Stage Select!", 5.0);
+        }
+      }
+      if (ImGui::IsItemHovered()) {
+        ImGui::SetTooltip("Unlocks Hard Mode + all installed Chapters (1-11) in Stage Select and\n"
+                          "lets you pick Hard+ or Legend right away without modifying your save.\n"
+                          "If already on Stage Select, back out and re-enter to switch to Hard.");
+      }
+      if (free_play) {
+        ImGui::TextColored(ImVec4(0.55f, 0.92f, 0.65f, 1.0f),
+                           "  Every difficulty is open: LB / RB on chapter select.");
+      }
       ImGui::Spacing();
-    }
-
-    // ---- Section 4b: Skeleton Self-Revive / Death Rework (Host) ----------------
-    if (ImGui::CollapsingHeader("Skeleton Self-Revive / Death Rework (Host)",
-                                ImGuiTreeNodeFlags_DefaultOpen)) {
-      ImGui::Indent(6.0f);
-
-      int skl_mode = SkeletonReviveMode();
-      if (ImGui::SliderInt("Self-Revive Mode", &skl_mode, 0, 3, SkeletonReviveLabel(skl_mode))) {
-        SetSkeletonReviveMode(skl_mode);
-      }
-      if (ImGui::IsItemHovered()) {
-        ImGui::SetTooltip(
-            "Escape skeleton purgatory without waiting 15 minutes for a teammate!\n"
-            "  Off (Vanilla): standard Water of Life revive only.\n"
-            "  Kill X Enemies: kill enemies as a Skeleton to break the curse and self-revive.\n"
-            "  Auto-Revive Timer: automatically revive after surviving N seconds as a Skeleton.\n"
-            "  Kill X or Timer: whichever finishes first revives you! Host-synced.");
-      }
-
-      if (skl_mode == 1 || skl_mode == 3) {
-        int kills = SkeletonReviveKills();
-        if (ImGui::SliderInt("Kills to Self-Revive", &kills, 1, 20, "%d kills")) {
-          SetSkeletonReviveKills(kills);
-        }
-      }
-      if (skl_mode == 2 || skl_mode == 3) {
-        int secs = SkeletonReviveSeconds();
-        if (ImGui::SliderInt("Auto-Revive Timer", &secs, 10, 180, "%d sec")) {
-          SetSkeletonReviveSeconds(secs);
-        }
-      }
-
+      harmony::extras::DrawBossWarpSection();
       ImGui::Unindent(6.0f);
-      ImGui::Spacing();
     }
-
-    // ---- Section 5: Tech & Glitch Consistency ----------------------------------
-    if (ImGui::CollapsingHeader("Tech & Glitch Consistency (Host)",
-                                ImGuiTreeNodeFlags_DefaultOpen)) {
-      ImGui::Indent(6.0f);
-
-      int dupe_pos = NormalizeChestDupeMode(ChestDupeMode());  // 0 Off, 1 Dupe
-      if (ImGui::SliderInt("Co-op Chest Dupe", &dupe_pos, 0, 1, ChestDupeLabel(dupe_pos))) {
-        SetChestDupeMode(dupe_pos);
-      }
-      if (ImGui::IsItemHovered()) {
-        ImGui::SetTooltip(
-            "Every chest colour except the boss chest (brown, green, red, blue, purple).\n"
-            "Dupe: when several players press open (RT / R2) within the window, everyone gets\n"
-            "one drop per player who pressed in time (2 in time = 2 drops each, 3 = 3 each...).\n"
-            "Ping is allowed for on top of the window.\n"
-            "Blue chests are not duped: each player who pressed open in time gets one drop,\n"
-            "anyone who missed the window gets none.\n"
-            "Online every blue chest gives Water of Life (base game rule, every difficulty).\n"
-            "  Off (Vanilla Ping): raw network race (<1 frame on low-ping P2P).\n"
-            "  Dupe [Default]: open within the window set below (100 to 500 ms).");
-      }
-      if (dupe_pos == 1) {
-        int window_ms = ChestDupeWindowMs();
-        if (ImGui::SliderInt("Chest Dupe Window", &window_ms, kDupeWindowMinMs, kDupeWindowMaxMs,
-                             "%d ms")) {
-          SetChestDupeWindowMs(window_ms);
-        }
-        if (ImGui::IsItemHovered()) {
-          ImGui::SetTooltip(
-              "How close together players must press open for a chest to dupe.\n"
-              "100 ms (strict) to 500 ms [Default]. Ping is allowed for on top.\n"
-              "Host-synced: the host's window applies to the whole party.");
-        }
-      }
-
-      int boss_sync = BossChestSyncMode();
-      if (ImGui::SliderInt("Co-op Boss Chest Sync Bonus", &boss_sync, 0, 2,
-                           BossChestSyncLabel(boss_sync))) {
-        SetBossChestSyncMode(boss_sync);
-      }
-      if (ImGui::IsItemHovered()) {
-        ImGui::SetTooltip(
-            "Boss Chest (Gold Chest) dupe: when several players open it (RT / R2) within the\n"
-            "window, the whole party gets one drop per player who pressed in time,\n"
-            "wherever they are on the map. Ping is allowed for on top.\n"
-            "  Off (Vanilla): standard 1 Boss Chest drop for whoever opens it.\n"
-            "  Classic (500ms Sync) [Default]: open it within half a second of each other.\n"
-            "  Generous (1000ms Sync): open it within a second of each other.\n"
-            "(2 in time = 2 drops each, 3 = 3 each, up to 6. Solo = normal 1 drop.)");
-      }
-
-      int tech_mode = TechFpsMode();
-      if (ImGui::SliderInt("High-FPS Tech Consistency", &tech_mode, 0, 2,
-                           TechFpsLabel(tech_mode))) {
-        SetTechFpsMode(tech_mode);
-      }
-      if (ImGui::IsItemHovered()) {
-        ImGui::SetTooltip(
-            "Keeps Dive Kick Ledge Boosts, Acceleration Glitch, HardLand / Backdash / Slide\n"
-            "distances, and Jump Apex height consistent at 90/120/144/240+ FPS:\n"
-            "  Off (Vanilla): raw high-FPS physics (narrower ledge-boost windows above 60 FPS).\n"
-            "  Classic 60 FPS Feel [Default]: restores exact 60 FPS landing-frame ledge slide,\n"
-            "    HardLand/Backdash/Slide Euler distance, and Jump Apex without touching inputs.\n"
-            "  30 FPS Glitch Feel: gives full 30-FPS Dive Kick Ledge Boost slide-off windows\n"
-            "    while keeping smooth 60-240+ FPS visuals!");
-      }
-
-      ImGui::PushTextWrapPos(ImGui::GetFontSize() * 32.0f);
-      ImGui::TextDisabled(
-          "Tip: Press F7 anytime for console 30 FPS skips (restores your normal FPS on press).");
-      ImGui::PopTextWrapPos();
-
-      ImGui::Unindent(6.0f);
-      ImGui::Spacing();
-    }
-
-    ImGui::PopItemWidth();
 
     ImGui::Spacing();
-    if (ImGui::SmallButton("Reset All QoL Sliders to Expansion Defaults")) {
+    ImGui::BeginDisabled(is_guest);
+    if (ImGui::SmallButton("Reset All to Defaults")) {
       ResetQolDefaults();
-      harmony::notice::Post("QoL sliders reset to Expansion defaults!", 3.5);
+      harmony::notice::Post("Host rules are back to the mod's defaults", 3.5);
     }
-
-    if (is_guest) ImGui::EndDisabled();
+    ImGui::EndDisabled();
+    ImGui::SameLine();
+    if (ImGui::SmallButton("Patch Notes (F9)")) TogglePatchNotes();
+    ImGui::TextDisabled("Build tag: 2.04-ExMod%s (isolated from public vanilla lobbies)",
+                        kCurrentModVersion);
   }
   ImGui::EndChild();
-
-  ImGui::Separator();
-
-  // Local options (always interactive even for Guests)
-  if (ImGui::Checkbox("Free Play (Unlock Hard Mode, All Chapters & All Tiers)", &free_play)) {
-    SetFreePlayUnlockAll(free_play);
-    if (free_play) {
-      harmony::notice::Post(
-          "Free Play ON: Hard Mode & all chapters unlocked in Stage Select!", 5.0);
-    }
-  }
-  if (ImGui::IsItemHovered()) {
-    ImGui::SetTooltip("Unlocks Hard Mode + all installed Chapters (1-11) in Stage Select and\n"
-                      "lets you pick Hard+ or Legend immediately without modifying your save.\n"
-                      "If already on Stage Select, back out and re-enter to switch to Hard.");
-  }
-  if (free_play) {
-    ImGui::TextColored(ImVec4(0.55f, 0.92f, 0.65f, 1.0f),
-                       "  In Stage Select, toggle Difficulty from Normal -> Hard to play %s!",
-                       TierName(LocalTier()));
-  }
-
-  bool show_hud = ShowTierHud();
-  if (ImGui::Checkbox("Show HUD Tier Badge (F8)", &show_hud)) {
-    SetShowTierHud(show_hud);
-    if (toggle_hud_) toggle_hud_(show_hud);
-  }
-  ImGui::SameLine();
-  if (ImGui::SmallButton("Patch Notes (F9)")) {
-    TogglePatchNotes();
-  }
-
-  ImGui::TextDisabled("Build tag: 2.04-ExMod%s (isolated from public vanilla lobbies)",
-                      kCurrentModVersion);
 }
 
 }  // namespace harmony::mod_tiers
@@ -2916,7 +2873,7 @@ REX_HOOK_RAW(sub_822252D0) {
 
 // sub_8245D008(attacker, skill_type, skill_sub_id) -> AddSubweaponOrSpellMasteryExp
 // Central hit-based mastery XP function for Jonathan, Julius, Richter, Simon, Maria,
-// Yoko, Shanoa, and Getsu Fuma. Scales XP by EffectiveMasteryExpMultiplier() (5x default).
+// Yoko, Shanoa, and Getsu Fuma. Scales XP by kMasteryExpMult.
 namespace {
 
 // Use-based mastery level (sub_823CA6D8 for categories 5/9/10/11): 0 when the item is not owned,
@@ -2963,7 +2920,7 @@ REX_HOOK_RAW(sub_8245D008) {
   const uint32_t sub_id = ctx.r5.u32;
   harmony::achievements::OnSkillHit(ctx.r3.u32, ctx.r4.u32, sub_id);
   const int before = category != 0u ? ReadUseMasteryLevel(category, sub_id, char_id) : -1;
-  int mult = harmony::mod_tiers::EffectiveMasteryExpMultiplier();
+  int mult = harmony::mod_tiers::kMasteryExpMult;
   const int32_t skill_type = ctx.r4.s32;
   if (skill_type != 1 && skill_type != 3 && skill_type != 6 && skill_type != 7) mult = 1;
   struct Hit {
@@ -3161,7 +3118,7 @@ REX_HOOK_RAW(sub_82452ED0) {
 
 // sub_822300F0(player) -> GetPlayerLuck (float f1)
 // Adds Host-synced EffectiveBonusLuck() (+0..+50) for ALL 11 characters, smoothly
-// boosting chest drops, mob item/soul drops, spell/glyph absorb, and critical rate.
+// boosting chest drops, mob item/soul drops, spell/glyph absorb, and critical hits (crits.cpp).
 // Gold enemy cards add theirs for the local player's own character only (player +2352 == 1).
 REX_HOOK_RAW(sub_822300F0) {
   auto* mem = REX_KERNEL_MEMORY();
@@ -3169,7 +3126,8 @@ REX_HOOK_RAW(sub_822300F0) {
   const bool own = local_p && rex::memory::load_and_swap<uint32_t>(local_p) == 1u;
   __imp__sub_822300F0(ctx, base);
   const int bonus = harmony::mod_tiers::EffectiveBonusLuck() + harmony::mod_tiers::TierLuckBonus() +
-                    (own ? harmony::cards::LuckBonusNow() : 0);
+                    (own ? harmony::cards::LuckBonusNow() : 0) +
+                    harmony::curses::LuckBonus(harmony::curses::Active(base), harmony::mod_tiers::EffectiveGodMode());
   if (bonus > 0) {
     ctx.f1.f64 = static_cast<double>(
         static_cast<float>(ctx.f1.f64 + static_cast<double>(bonus)));
@@ -3179,7 +3137,8 @@ REX_HOOK_RAW(sub_822300F0) {
 // sub_823C9C98(global_item_id) -> GetItemGoldValue
 // At lr == 0x82461020 (pickup HUD popup) and lr == 0x82461140 (in-stage coin/chest
 // gold grant) inside sub_82460F40, multiplies positive gold values by EffectiveGoldMultiplier().
-// Shop buy/sell prices use different call sites and remain 100% untouched.
+// The player's Prestige adds its percent to what their own character finds (r28 = the player; +2352 == 1: the local one) and, at the three
+// call sites of the shop that take a quarter of the price (the sale, the amount and the list), to what selling pays. Buying stays as it is.
 REX_HOOK_RAW(sub_823C9C98) {
   const uint64_t saved_lr = ctx.lr;
   __imp__sub_823C9C98(ctx, base);
@@ -3190,6 +3149,17 @@ REX_HOOK_RAW(sub_823C9C98) {
           std::min<int64_t>(99999999ll, static_cast<int64_t>(ctx.r3.s32) * mult);
       ctx.r3.s64 = scaled;
     }
+    auto* mem = REX_KERNEL_MEMORY();
+    const auto* local_p = mem && ctx.r28.u32 ? mem->TranslateVirtual<const uint8_t*>(ctx.r28.u32 + 2352u) : nullptr;
+    if (local_p && rex::memory::load_and_swap<uint32_t>(local_p) == 1u) {
+      const int64_t found = ctx.r3.s32;
+      ctx.r3.s64 = harmony::prestige::RaisedGold(found, harmony::prestige::Level());
+      if (harmony::testbot::Active() && saved_lr == 0x82461140u) REXLOG_INFO("[test] gold found {} -> {}", found, ctx.r3.s64);
+    }
+  } else if (saved_lr == 0x82438B48u || saved_lr == 0x824394A0u || saved_lr == 0x8243B23Cu) {
+    const int64_t price = ctx.r3.s32;
+    ctx.r3.s64 = harmony::prestige::RaisedPrice(price, harmony::prestige::Level());
+    if (harmony::testbot::Active() && saved_lr == 0x82438B48u) REXLOG_INFO("[test] gold sold {} -> {}", price / 4, ctx.r3.s64 / 4);
   }
 }
 
@@ -4053,6 +4023,18 @@ REX_HOOK_RAW(sub_823A8F78) {
       RerunChestRoll(ctx, base, mem, chest, dt);
       t_chest_gives = 0u;
     }
+    // The curse Hunted: beating the rival gives one more item, for everybody in the stage.
+    if (harmony::rival::TakeReward()) {
+      std::vector<std::pair<uint32_t, uint32_t>> weights;
+      {
+        std::lock_guard lock(BlueDupe().mutex);
+        const auto it = BlueDupe().boss_sync.find(chest);
+        if (it != BlueDupe().boss_sync.end()) weights = it->second.saved_orig_weights;
+      }
+      RestoreChestWeights(mem, weights);  // else LCK counts twice
+      REXLOG_INFO("[mod] Rival: one more item from the boss chest");
+      RerunChestRoll(ctx, base, mem, chest, dt);
+    }
   }
 
   if (signal_boss_down) {
@@ -4283,6 +4265,17 @@ REX_HOOK_RAW(sub_823D34E0) {
 // When God Mode is enabled, blocks all incoming damage (>= 0.0) with zero knockback/hitstun
 // while still allowing negative-damage healing and Charlotte/Shanoa spell/glyph absorption.
 REX_HOOK_RAW(sub_8244BF10) {
+  {
+    const harmony::rival::HitScope rival_hit(ctx, base, ctx.r3.u32, ctx.r9.u32);
+    if (rival_hit.refused()) {
+      ctx.r3.u64 = 0u;
+      return;
+    }
+    if (harmony::rival::Is(ctx.r3.u32)) {  // nothing below is about it
+      __imp__sub_8244BF10(ctx, base);
+      return;
+    }
+  }
   if (harmony::mod_tiers::EffectiveGodMode() && ctx.f1.f64 >= 0.0) {
     ctx.r3.u64 = 0u;
     return;
@@ -4300,6 +4293,7 @@ REX_HOOK_RAW(sub_8244BF10) {
     const float m = harmony::endless::EnemyAtkMult();
     if (m != 1.0f) ctx.f1.f64 *= static_cast<double>(m);
   }
+  harmony::skill_levels::BeforeHit(ctx, base);
   // Sorin: the game can turn the hit away inside this call (blinking after a hit, a teammate's swing).
   // Only HP really lost stops his draw and costs a focus pip.
   const uint32_t hit_player = ctx.r3.u32;
@@ -4321,10 +4315,15 @@ REX_HOOK_RAW(sub_8244BF10) {
 // while allowing positive heals cleanly.
 // Run stats: for the local player in a stage, reads HP before and after to count the HP really lost.
 REX_HOOK_RAW(sub_8244E268) {
+  const uint32_t game_player = ctx.r3.u32;
+  if (harmony::rival::Is(game_player)) {
+    __imp__sub_8244E268(ctx, base);
+    return;
+  }
   if ((harmony::mod_tiers::EffectiveGodMode() || harmony::sorin_crush::Shielded()) && ctx.f1.f64 < 0.0) {
     return;
   }
-  const uint32_t game_player = ctx.r3.u32;
+  if (harmony::curses::Refuses(ctx, base, game_player, ctx.f1.f64)) return;
   if (ctx.f1.f64 >= 0.0 || !harmony::run_stats::WantsHpChange(game_player)) {
     __imp__sub_8244E268(ctx, base);
     return;

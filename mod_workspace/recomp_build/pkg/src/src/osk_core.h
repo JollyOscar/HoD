@@ -1,7 +1,7 @@
 // On-screen keyboard logic for osk.cpp, kept free of ImGui so it can be tested offline
 // (mod_workspace/tools/tests/osk_core_test.cpp, plain g++).
 //
-// Text boxes (F6 > Online player name, server and room code, palette and preset names,
+// Text boxes (F6 > Settings > Online player name, server and room code, palette and preset names,
 // searches, the randomizer seed, and the SDK's own "type a name" box for the game) are
 // Dear ImGui InputText fields. A controller can select one (A), but then had no way to
 // type: A again only confirmed and B threw the edit away. While a text box is being
@@ -243,7 +243,7 @@ inline void DropLastChar(std::string& s) {
 // instead, for that frame only: a text box then starts editing (as it does for Space or Enter),
 // and buttons, checkboxes, sliders and the rest act exactly as they do for A.
 struct ActivateFrame {
-  bool enabled = true;     // F6 > Controls > Controller, "On-screen keyboard"
+  bool enabled = true;     // F6 > Settings > Controls > Controller, "On-screen keyboard"
   bool pad_nav = false;    // the menu is driven by a controller (Dear ImGui's nav source)
   bool activate = false;   // Dear ImGui is activating the selected widget the A way, nothing else active
   bool a_pressed = false;  // the controller's A went down this frame
@@ -253,7 +253,7 @@ inline bool EditOnA(const ActivateFrame& f) { return f.enabled && f.pad_nav && f
 // When the keyboard takes the controller. Once a frame, with what Dear ImGui knew after
 // the last frame.
 struct Frame {
-  bool enabled = true;        // F6 > Controls > Controller, "On-screen keyboard"
+  bool enabled = true;        // F6 > Settings > Controls > Controller, "On-screen keyboard"
   bool text_active = false;   // a text box is being edited
   bool pad_connected = false;
   uint16_t buttons = 0;       // controller buttons down now

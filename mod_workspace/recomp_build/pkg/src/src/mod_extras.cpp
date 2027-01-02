@@ -72,10 +72,13 @@
 #include "crush_scale.h"
 #include "endless.h"
 #include "endless_core.h"
+#include "daily.h"
 #include "damage_meter.h"
+#include "database_row.h"
 #include "balance_probe.h"
 #include "jukebox.h"
 #include "level_up.h"
+#include "lobby_countdown.h"
 #include "map_ping.h"
 #include "menu_modes.h"
 #include "teammates.h"
@@ -91,9 +94,17 @@
 #include "card_rewards.h"
 #include "cards.h"
 #include "party_scale.h"
+#include "pick_5bit.h"
+#include "player_cards.h"
+#include "prestige.h"
+#include "prestige_core.h"
+#include "prestige_page.h"
+#include "prestige_rows.h"
+#include "player_cards_core.h"
 #include "run_stats.h"
 #include "safe_file.h"
 #include "rush_loot_core.h"
+#include "curses_page.h"
 #include "sell_panel_core.h"
 #include "stage_flow.h"
 #include "retired_skills_core.h"
@@ -105,6 +116,8 @@
 #include "special_items.h"
 #include "sprite_preview_core.h"
 #include "card_sound.h"
+#include "practice.h"
+#include "rival.h"
 #include "yamato_id.h"
 #include "widescreen.h"
 #include "wishlist_core.h"
@@ -118,6 +131,7 @@ extern "C" REX_FUNC(__imp__sub_8244E268);  // ModifyHP(game_player, f1=delta_hp)
 extern "C" REX_FUNC(__imp__sub_82224B48);  // SaveAddItemCount(save_buf, gid, delta) (clamps 0..max)
 extern "C" REX_FUNC(__imp__sub_823C9C98);  // GetItemPrice(gid): buy price, gold bag value for gold
 REX_EXTERN(sub_82227480);  // UnlockAward(id): the shop calls it with 10 at >= 1,000,000 G
+extern "C" REX_FUNC(sub_8245B100);  // (slots, global item id, from slot): a consumable's effect
 extern "C" REX_FUNC(sub_8244E268);  // ModifyHP through the mod's hook (God Mode, run stats)
 extern "C" REX_FUNC(sub_8244DCA0);  // SetStatus(game_player, r4=id, r5=on, f1=duration)
 extern "C" REX_FUNC(__imp__sub_825FC4B0);  // Alloc(allocator, size, align)
@@ -272,7 +286,8 @@ constexpr uint16_t kExtrasNetPort = kPort;
 constexpr uint32_t kExtrasMagic = kMagic;
 constexpr uint8_t kExtrasWireVer = kWireVer;
 static_assert(harmony::sorin_moves::kPktSorin == kPktSorin && harmony::card_aura::kPktAura == kPktAura &&
-                  harmony::menu_modes::kPktMenuMode == kPktMenuMode && harmony::voice_language::kPktVoice == kPktVoice,
+                  harmony::menu_modes::kPktMenuMode == kPktMenuMode && harmony::voice_language::kPktVoice == kPktVoice &&
+                  harmony::player_cards::kPktPlayerCard == kPktPlayerCard,
               "a module's own packet type differs from extras_packet.h");
 
 #pragma pack(push, 1)
@@ -827,6 +842,7 @@ struct ExtrasState {
   float skeleton_elapsed_sec = 0.0f;
   Clock::time_point last_revive_trigger{};
   Clock::time_point boss_down_at{};
+  uint32_t test_eat = 0;  // test bed only: consumable to use on the game thread
   float test_hp_delta = 0.0f;  // test bed only: HP change to apply on the game thread  // boss went down: revive a skeleton local player
   int test_status = -1;        // test bed only: status effect to give, and for how long
   float test_status_secs = 0.0f;
@@ -1048,7 +1064,7 @@ ImVec4 RarityColor(int stars) {
   return ImVec4(0.88f, 0.88f, 0.88f, 1.0f);
 }
 
-// F6 > Loot only: 6* names are crimson there. The feed and the other panels keep RarityColor.
+// F6 > Collection > Loot only: 6* names are crimson there. The feed and the other panels keep RarityColor.
 ImVec4 LootTabColor(int stars) {
   return stars >= 6 ? ImVec4(0.86f, 0.08f, 0.24f, 1.0f) : RarityColor(stars);
 }
@@ -1974,6 +1990,14 @@ void OnNetPacket(uint32_t from_vip, uint16_t /*from_port*/, const uint8_t* data,
     harmony::card_aura::OnNetPacket(from_vip, data, len);
     return;
   }
+  if (type == harmony::extras_packet::kPktPrestige) {
+    harmony::prestige::OnNetPacket(from_vip, data, len);
+    return;
+  }
+  if (type == kPktPlayerCard) {
+    harmony::player_cards::OnNetPacket(from_vip, data, len);
+    return;
+  }
   if (type == harmony::voice_language::kPktVoice) {
     harmony::voice_language::OnNetPacket(from_vip, data, len);
     return;
@@ -1987,6 +2011,16 @@ void OnNetPacket(uint32_t from_vip, uint16_t /*from_port*/, const uint8_t* data,
   // connects this client to the public rooms it finds, so without a session of our own they are
   // another party's. (Palettes may come early: they only wait for their player to show up.)
   if (type != kPktPaletteSync && harmony::netplay::sessions::CurrentSessionId() == 0u) return;
+
+  if (type == harmony::extras_packet::kPktCast) {
+    harmony::rival::OnCastPacket(from_vip, data, len);
+    return;
+  }
+  if (type == harmony::extras_packet::kPktRival) {
+    const bool from_host = len > 7 && data[7] != 0u && FromOurHost(from_vip);
+    harmony::rival::OnNetPacket(from_vip, from_host, data, len);
+    return;
+  }
 
   if (type == harmony::menu_modes::kPktMenuMode) {
     if (FromOurHost(from_vip)) harmony::menu_modes::OnNetPacket(data, len);
@@ -2573,10 +2607,17 @@ class ExtrasHudDialog final : public rex::ui::ImGuiDialog {
 
   // The other modules' overlays, in their drawing order.
   void DrawModuleOverlays(ImGuiIO& io) {
+    harmony::player_cards::Draw(io);  // the lobby, so before everything else
+    harmony::lobby_countdown::Draw(io);
+    harmony::prestige_rows::Draw(io);
+    harmony::prestige_page::DrawStamps(io);
+    harmony::prestige_page::DrawFriendMessage(io);
     // Boss HP bar (bottom centre, local only) and the MVP card after a boss goes down.
     harmony::boss_hud::Draw(io);
     harmony::damage_meter::Draw(io);
     harmony::endless::Draw(io);
+    harmony::practice::Draw(io);
+    harmony::rival::Draw(io);
     harmony::sorin_moves::Draw(io);
     harmony::card_aura::Draw(io);  // before the crush: its darkness and its glass lie over the auras
     harmony::sorin_crush::Draw(io);
@@ -2586,6 +2627,7 @@ class ExtrasHudDialog final : public rex::ui::ImGuiDialog {
     harmony::achievements::Draw();
     harmony::card_rewards::Draw();
     harmony::card_icons::Draw(io);
+    harmony::curses_page::Draw(io);
     harmony::cards::Draw(io);
     harmony::jukebox::DrawMiniPlayer(io);
   }
@@ -2799,7 +2841,16 @@ void Init(const std::filesystem::path& user_data_root,
   harmony::pity::Init(user_data_root);
   harmony::cards::Init(user_data_root);
   harmony::card_aura::Init(user_data_root);
+  harmony::player_cards::Init(user_data_root, game_data_root);
+  harmony::lobby_countdown::Init(game_data_root);
   harmony::tier_records::Init(user_data_root);
+  harmony::daily::Init(user_data_root);
+}
+
+void ClearLoadouts() {
+  std::lock_guard lock(E().mutex);
+  for (int cid = 1; cid <= kCharCount; ++cid) E().loadouts[cid].clear();
+  SaveLoadoutsLocked(E());
 }
 
 void LogStatus() {
@@ -3200,6 +3251,7 @@ void ConvertColEntry(const uint8_t* e, uint32_t mode, uint8_t* out) {
 void OnLocalItemObtained(uint32_t global_item_id, uint32_t /*count*/, bool is_absorb) {
   const auto [itype, iid] = FromGlobalItemId(global_item_id);
   if (itype == 1 || itype == 0) return;  // Ignore gold bags
+  if (harmony::practice::Active()) return;  // isn't kept
 
   if (harmony::special_items::Stars(itype, iid, 0) >= 6) ChimeForDrop(global_item_id, "own");
   const int new_cnt = std::max(1, ReadOwnedCountByGid(global_item_id));
@@ -3418,6 +3470,7 @@ void WatchCh2LeverLocked(LocalTickPlan& plan, int lever_state, Clock::time_point
 void TakePendingWarpLocked(LocalTickPlan& plan, Clock::time_point now) {
   if (E().pending_warp) {
     harmony::achievements::OnBossWarp();
+    harmony::prestige::OnBossWarp();
     E().pending_warp = false;
     plan.do_warp = true;
     plan.warp_x = E().pending_warp_x;
@@ -3476,6 +3529,7 @@ void BroadcastAutoWarp(const LocalTickPlan& plan) {
 // Test bed: an HP change or a status the test driver asked for, through the game's own calls.
 void ApplyTestHitAndStatus(PPCContext& ctx, uint8_t* base, uint32_t game_player) {
   float hp_delta = 0.0f;
+  uint32_t eat = 0;
   int status = -1;
   float status_secs = 0.0f;
   {
@@ -3484,6 +3538,7 @@ void ApplyTestHitAndStatus(PPCContext& ctx, uint8_t* base, uint32_t game_player)
     status_secs = E().test_status_secs;
     hp_delta = E().test_hp_delta;
     E().test_hp_delta = 0.0f;
+    eat = std::exchange(E().test_eat, 0u);
   }
   if (hp_delta != 0.0f) {
     // Test bed: through the hook, like a real hit (God Mode blocks it; run stats measures it).
@@ -3493,6 +3548,16 @@ void ApplyTestHitAndStatus(PPCContext& ctx, uint8_t* base, uint32_t game_player)
     sub_8244E268(ctx, base);
     ctx = saved_ctx;
     REXLOG_INFO("[extras] Test: HP changed by {:.0f}", hp_delta);
+  }
+  if (eat != 0u) {
+    const float before = harmony::run_stats::ReadPlayerHp(ctx, base, game_player);
+    const PPCContext saved_ctx = ctx;
+    ctx.r3.u64 = harmony::guest::U32(game_player + 2504u);  // the player's slots
+    ctx.r4.u64 = eat;
+    ctx.r5.u64 = 0u;  // not out of a slot: nothing is used up
+    sub_8245B100(ctx, base);
+    ctx = saved_ctx;
+    REXLOG_INFO("[test] ate item {}: hp {:.0f} -> {:.0f}", eat, before, harmony::run_stats::ReadPlayerHp(ctx, base, game_player));
   }
   if (status >= 0) {
     const PPCContext saved_ctx = ctx;
@@ -3750,7 +3815,7 @@ void OnLocalPlayerTick(PPCContext& ctx, uint8_t* base, uint32_t game_player, uin
 // Runs on the "Make preparations" screens (Single Player prep, co-op lobby), where no player is
 // loaded (checked: the player manager's 6 handles are all 0 there, bot test 2026-12-21): the
 // items come off the save (sub_82224B48) and gold goes up by buy price / 4 per item (the vanilla
-// shop's sell price), capped at 99,999,999. The Shop and the Preparations screen build the
+// shop's sell price) plus the percent of the player's Prestige, capped at 99,999,999. The Shop and the Preparations screen build the
 // player's inventory from the save when they open, so they show the new counts. If a player is
 // ever loaded there, the sale is refused (its inventory copy would go stale).
 
@@ -3823,7 +3888,7 @@ std::vector<SellLine> BuildSellPlan(PPCContext& ctx, uint8_t* base, int keep_min
       if (owned <= keep) continue;
       const int32_t price = GuestItemPrice(ctx, base, gid);
       if (price <= 0) continue;  // not sellable in the vanilla shop either
-      const uint32_t unit = static_cast<uint32_t>(price) >> 2;
+      const auto unit = static_cast<uint32_t>(harmony::prestige::RaisedGold(price >> 2, harmony::prestige::Level()));  // as the shop pays
       if (unit == 0u) continue;
       const int n = static_cast<int>(
           std::min<uint64_t>(static_cast<uint64_t>(owned - keep), room / unit));
@@ -4290,10 +4355,16 @@ void OnMainLoopTick(PPCContext& ctx, uint8_t* base) {
   harmony::endless::Tick();
   harmony::cards::OnMainLoopTick();
   harmony::menu_modes::OnMainLoopTick();
+  harmony::database_row::OnFrame(base);
+  harmony::prestige_rows::OnFrame(base);
+  harmony::rival::OnMainLoopTick();
   harmony::voice_language::OnMainLoopTick(base);
   harmony::skill_levels::OnMainLoopTick(base);
   harmony::sorin_slot::OnMainLoopTick(base);
   harmony::achievements::OnMainLoopTick(ctx, base);
+  harmony::prestige::OnMainLoopTick(ctx, base);
+  harmony::prestige_page::OnMainLoopTick(ctx, base);
+  harmony::player_cards::OnMainLoopTick();
 }
 
 // ---- Boss Rush exclusives (called from mod_tiers.cpp) --------------------------
@@ -4492,6 +4563,10 @@ void WarpToBossHotkey() {
     harmony::notice::Post("Only the Host can warp the party to the boss.", 3.0);
     return;
   }
+  if (harmony::menu_modes::DailyDay() != 0) {
+    harmony::notice::Post("No boss warp in the daily challenge: everybody walks.", 3.0);
+    return;
+  }
   const int ch = harmony::stage_flow::CurrentStageChapter();
   if (ch < 1 || ch > 11) return;
   bool use_alt = false;
@@ -4503,7 +4578,7 @@ void WarpToBossHotkey() {
 }
 
 // ================================================================================
-// F6 Tab #1: LootTab (In-Game Drop Table Viewer + Live Co-op Loot Feed)
+// F6 > Collection: LootTab (drop tables, wishlist, loot history; Boss Rush loot)
 // ================================================================================
 
 // ---- Wishlist & farm planner (v3.2, local only) ---------------------------------
@@ -4561,7 +4636,7 @@ bool WishCell(ExtrasState& s, int item_type, int item_id, int row) {
   const bool changed = ImGui::Checkbox("##wish", &on);
   ImGui::PopID();
   if (ImGui::IsItemHovered()) {
-    ImGui::SetTooltip(on ? "On your wishlist (F6 > Loot > Wishlist & Farm Planner)"
+    ImGui::SetTooltip(on ? "On your wishlist (F6 > Collection > Loot > Wishlist & Farm Planner)"
                          : "Add to your wishlist: the planner shows where to farm it, and the loot\n"
                            "feed always pops it up, marked WISHLIST, when you or a teammate gets it.");
   }
@@ -4769,7 +4844,7 @@ void DrawNoDropItemsLocked(int char_id, const std::string& needle) {
     ImGui::TextColored(LootTabColor(stars), "(%d*)", stars);
     ImGui::SameLine(0.0f, 8.0f);
     const auto* rush_only = FindBossRushExclusive(item.item_type, item.local_id);
-    ImGui::TextDisabled("%s. Owned:", rush_only ? "Boss Rush only, see the Boss Rush tab" : "No drop location yet");
+    ImGui::TextDisabled("%s. Owned:", rush_only ? "Boss Rush only, see the Boss Rush Loot tab" : "No drop location yet");
     ImGui::SameLine(0.0f, 4.0f);
     OwnedCell(item.item_type, item.local_id, owned);
   }
@@ -4793,7 +4868,7 @@ int LootCharacterComboLocked(ExtrasState& s) {
   return WishlistCharLocked(s);
 }
 
-// F6 > Loot > Boss Rush: loot that only drops in a Boss Rush (rush_loot_core.h, the table the roll uses).
+// F6 > Collection > Boss Rush Loot: loot that only drops in a Boss Rush (rush_loot_core.h, the table the roll uses).
 void DrawBossRushLootLocked() {
   ImGui::TextColored(ImVec4(0.98f, 0.85f, 0.38f, 1.0f), "Boss Rush exclusive loot");
   ImGui::TextWrapped(
@@ -4833,9 +4908,11 @@ void DrawBossRushLootLocked() {
       ImGui::Text("%.2f%%", x.per_10000 / 100.0f);
       ImGui::TableNextColumn();
       if (harmony::rush_loot::CanUse(x, char_id)) {
-        ImGui::TextUnformatted(who.c_str());
+        ImGui::TextWrapped("%s", who.c_str());
       } else {
+        ImGui::PushTextWrapPos(0.0f);
         ImGui::TextColored(ImVec4(1.0f, 0.55f, 0.35f, 1.0f), "%s", who.c_str());
+        ImGui::PopTextWrapPos();
         if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s can't get this item.", kCharNames[char_id]);
       }
       ImGui::TableNextColumn();
@@ -4864,59 +4941,6 @@ void DrawDropTablesLocked() {
                              : (tier == harmony::mod_tiers::HardTier::kHardPlus) ? 2
                                                                                  : 1;
     }
-  }
-
-  // ---- Top Bar: Live Co-op Loot Feed Controls ----
-  if (ImGui::CollapsingHeader("Live Co-op Loot Feed (HUD & P2P)", ImGuiTreeNodeFlags_DefaultOpen)) {
-    bool dirty = false;
-    if (ImGui::Checkbox("Show Loot Feed HUD", &E().loot_feed_enabled)) dirty = true;
-    ImGui::SameLine();
-    if (ImGui::Checkbox("Share My Pulls with Party", &E().loot_feed_broadcast)) dirty = true;
-    if (ImGui::IsItemHovered()) {
-      ImGui::SetTooltip("Sends every item you pick up (not gold) to your teammates.\n"
-                        "Each player's own Feed Min Rarity decides what pops up on their HUD;\n"
-                        "Loot History always lists everything.");
-    }
-    ImGui::SameLine();
-    if (ImGui::Checkbox("Party Loot in Lobby", &E().loot_lobby_panel)) dirty = true;
-    if (ImGui::IsItemHovered()) {
-      ImGui::SetTooltip("Shows everyone's pulls from this session in the lobby (top right).\n"
-                        "Uses the Feed Min Rarity and the feed's player (F1 switches).");
-    }
-    {
-      std::vector<std::string> players;
-      for (const auto& e : E().loot_history) AddPlayerOnce(players, e.player);
-      ImGui::SetNextItemWidth(170.0f);
-      if (ImGui::BeginCombo("Feed Player (F1)", E().loot_feed_player.empty()
-                                                    ? "All players"
-                                                    : E().loot_feed_player.c_str())) {
-        if (ImGui::Selectable("All players", E().loot_feed_player.empty())) E().loot_feed_player.clear();
-        for (const auto& p : players) {
-          if (ImGui::Selectable(p.c_str(), p == E().loot_feed_player)) E().loot_feed_player = p;
-        }
-        ImGui::EndCombo();
-      }
-    }
-
-    ImGui::SetNextItemWidth(170.0f);
-    static constexpr const char* kMinRarityLabels[] = {
-        "All Items (1*+)", "2*+ Uncommon", "3*+ Notable", "4*+ Rare", "5*+ Ultra Rare", "6* Only",
-    };
-    int r_idx = std::clamp(E().loot_feed_min_rarity - 1, 0, 5);
-    if (ImGui::Combo("Feed Min Rarity", &r_idx, kMinRarityLabels, 6)) {
-      E().loot_feed_min_rarity = r_idx + 1;
-      dirty = true;
-    }
-    ImGui::SameLine();
-    if (ImGui::SmallButton("Test Toast")) {
-      LootToast t;
-      t.player = OwnName(harmony::netplay::Gamertag());
-      t.item_name = "Yasutsuna +2";
-      t.rarity = 5;
-      t.new_count = 1;
-      PushLootToastLocked(std::move(t));
-    }
-    if (dirty) SaveExtrasConfigLocked(E());
   }
 
   // ---- Loot History (everyone's pulls this session) ----
@@ -5044,6 +5068,7 @@ void DrawDropTablesLocked() {
   }
   ImGui::SameLine();
   ImGui::Checkbox("Missing (not full)", &E().loot_viewer_missing_only);
+  ImGui::PushTextWrapPos(0.0f);
   if (E().loot_viewer_class_filter < 0 || E().loot_viewer_class_filter == 3) {
     ImGui::TextDisabled(
         "Online co-op: every blue chest gives Water of Life (base game rule). The blue tables here "
@@ -5055,6 +5080,7 @@ void DrawDropTablesLocked() {
         "Chance per chest, solo, base luck. Each chest rolls once: its own list, then an even pick "
         "from the random gear this character can use (marked random).");
   }
+  ImGui::PopTextWrapPos();
 
   ImGui::SetNextItemWidth(240.0f);
   ImGui::InputTextWithHint("##lt_search", "Search item name...", E().loot_viewer_search,
@@ -5175,16 +5201,12 @@ void DrawDropTablesLocked() {
 
 void LootTab::Draw() {
   std::lock_guard lock(E().mutex);
-  if (!ImGui::BeginTabBar("##loot_subtabs")) return;
-  if (ImGui::BeginTabItem("Drop Tables & Feed")) {
-    DrawDropTablesLocked();
-    ImGui::EndTabItem();
-  }
-  if (ImGui::BeginTabItem("Boss Rush")) {
-    DrawBossRushLootLocked();
-    ImGui::EndTabItem();
-  }
-  ImGui::EndTabBar();
+  DrawDropTablesLocked();
+}
+
+void LootTab::DrawBossRush() {
+  std::lock_guard lock(E().mutex);
+  DrawBossRushLootLocked();
 }
 
 // ---- Custom Character Color Palettes (#5): F6 > Character and the main menu's Customization page ----
@@ -5568,8 +5590,9 @@ void PaletteSplitLocked(PaletteUi& pu) {
       // One pick colors every hair shade: the lightest gets it exactly, the others keep their
       // original brightness relative to it, so the hair keeps its shading.
       const uint8_t e0 = hs->entry[0];
-      float hair[3] = {spec.override_rgb[e0][0] / 31.0f, spec.override_rgb[e0][1] / 31.0f, spec.override_rgb[e0][2] / 31.0f};
-      if (ImGui::ColorEdit3("Hair color", hair, ImGuiColorEditFlags_NoInputs | ImGuiColorEditFlags_NoOptions)) {
+      uint8_t pick[3] = {spec.override_rgb[e0][0], spec.override_rgb[e0][1], spec.override_rgb[e0][2]};
+      float hair[3] = {};
+      if (Pick5Bit("Hair color", pick, ImGuiColorEditFlags_NoInputs | ImGuiColorEditFlags_NoOptions, hair)) {
         float h = 0.0f, sat = 0.0f, v = 0.0f;
         RgbToHsv(hair[0], hair[1], hair[2], &h, &sat, &v);
         auto bright = [&](int e) { return std::max({orig64[e * 4], orig64[e * 4 + 1], orig64[e * 4 + 2]}) / 31.0f; };
@@ -5625,14 +5648,14 @@ void PaletteColorsLocked(PaletteUi& pu) {
     if (i > 1) ImGui::SameLine(0.0f, 4.0f);
     ImGui::PushID(i);
     const uint16_t bit = static_cast<uint16_t>(1u << i);
-    float f3[3] = {custom64[i * 4] / 31.0f, custom64[i * 4 + 1] / 31.0f, custom64[i * 4 + 2] / 31.0f};
-    if (ImGui::ColorEdit3("##pick", f3,
-                          ImGuiColorEditFlags_NoInputs | ImGuiColorEditFlags_NoLabel |
-                              ImGuiColorEditFlags_NoTooltip | ImGuiColorEditFlags_NoOptions)) {
+    uint8_t pick[3] = {custom64[i * 4], custom64[i * 4 + 1], custom64[i * 4 + 2]};
+    if (Pick5Bit("##pick", pick,
+                 ImGuiColorEditFlags_NoInputs | ImGuiColorEditFlags_NoLabel | ImGuiColorEditFlags_NoTooltip |
+                     ImGuiColorEditFlags_NoOptions)) {
       spec.override_mask |= bit;
       spec.lock_mask &= static_cast<uint16_t>(~bit);
       for (int k = 0; k < 3; ++k) {
-        spec.override_rgb[i][k] = To5Bit(f3[k]);
+        spec.override_rgb[i][k] = pick[k];
       }
       if (spec.theme_id == 0) spec.theme_id = kCustomThemeId;
       dirty = true;
@@ -5891,7 +5914,7 @@ void DrawPaletteEditor() {
 }
 
 // ================================================================================
-// F6 Tab #2: BuildsTab (Per-Character Loadout Presets + Synced Color Palettes)
+// F6 > Character: BuildsTab (Per-Character Loadout Presets + Synced Color Palettes)
 // ================================================================================
 
 void BuildsTab::Draw() {
@@ -6083,6 +6106,10 @@ void BuildsTab::Draw() {
     harmony::card_aura::DrawPanel();
     ImGui::EndTabItem();
   }
+  if (ImGui::BeginTabItem("Player Cards")) {
+    harmony::player_cards::DrawPanel();
+    ImGui::EndTabItem();
+  }
   // Sorin's move list: only where this install has him.
   if (ListedCharCount() == kCharCount && ImGui::BeginTabItem("Sorin's Moves")) {
     harmony::sorin_movelist::DrawPanel(ReadActiveCharId() == kCharCount);
@@ -6102,190 +6129,137 @@ void SaveSettings() {
 }
 
 void DrawHudToggles() {
-  std::unique_lock lock(E().mutex);
-  bool dirty = false;
   auto tip = [](const char* text) {
     if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", text);
   };
+  bool dirty = false;
 
-  ImGui::TextDisabled("Boss fights");
-  bool bar = harmony::boss_hud::Enabled();
-  if (ImGui::Checkbox("Boss HP bar##hud", &bar)) {
-    harmony::boss_hud::SetEnabled(bar);
-    dirty = true;
-  }
-  tip("Bottom centre, once you are near the boss or it is hit.");
-  ImGui::SameLine();
-  ImGui::BeginDisabled(!bar);
-  bool numbers = harmony::boss_hud::ShowNumbers();
-  if (ImGui::Checkbox("HP numbers##hud", &numbers)) {
-    harmony::boss_hud::SetShowNumbers(numbers);
-    dirty = true;
-  }
-  ImGui::EndDisabled();
-  bool card = harmony::damage_meter::CardEnabled();
-  if (ImGui::Checkbox("MVP card when the boss goes down##hud", &card)) {
-    harmony::damage_meter::SetCardEnabled(card);
-    dirty = true;
-  }
-  tip("Party damage card after a boss kill. Sharing your damage with the party is a\n"
-      "separate option (Boss Rush tab) and stays on even when the card is hidden.");
-  if (ImGui::Checkbox("Boss Rush timer##hud", &E().rush_timer_hud)) dirty = true;
-  tip("Top left during a Boss Rush. The run is still timed and personal bests still save.");
-  bool endless_card = harmony::endless::CardEnabled();
-  if (ImGui::Checkbox("Endless run scoreboard##hud", &endless_card)) {
-    harmony::endless::SetCardEnabled(endless_card);
-    dirty = true;
-  }
-  tip("The card that sums up an Endless run per player when it ends.\n"
-      "Best waves still save; F6 > Boss Rush can show the last card again.");
-
-  ImGui::Spacing();
-  ImGui::TextDisabled("Loot");
-  if (ImGui::Checkbox("Loot feed pop-ups##hud", &E().loot_feed_enabled)) dirty = true;
-  tip("Top right, when you or a teammate picks something up.\n"
-      "Minimum rarity and the feed's player are in the Loot tab.");
-  if (ImGui::Checkbox("Party Loot panel in the lobby##hud", &E().loot_lobby_panel)) dirty = true;
-
-  ImGui::Spacing();
-  ImGui::TextDisabled("Sell Extras");
-  {
-    const std::string lbl = "Sell Extras panel on the Make preparations screen (" + SellHotkeyName() + ")##hud";
-    if (ImGui::Checkbox(lbl.c_str(), &E().shop_panel)) dirty = true;
-  }
-  tip("Shows on the Make preparations screen (Single Player / co-op lobby): what Sell Extras would sell and the gold.\n"
-      "Press the key twice there to sell. It sells spare weapons, armor and accessories;\n"
-      "consumables, subweapons, spells, souls, glyphs, other magic and martial arts are never sold, and\n"
-      "equipped items are always kept. The key works even when the panel is hidden.");
-  ImGui::SetNextItemWidth(120.0f);
-  if (ImGui::SliderInt("Sell Extras: keep at least##hud", &E().sell_keep, kSellKeepMin, 9)) {
-    E().sell_keep = std::clamp(E().sell_keep, kSellKeepMin, 9);
-    E().sell_scan_requested = true;
-    E().sell_armed = false;
-    dirty = true;
-  }
-  tip("Copies of each item Sell Extras always keeps (at least 2).");
-
-  ImGui::Spacing();
-  ImGui::TextDisabled("Voices");
-  int voice = static_cast<int>(harmony::voice_language::Choice()) + 1;
-  ImGui::SetNextItemWidth(160.0f);
-  if (ImGui::Combo("Voice language##hud", &voice, "The game's language\0English\0Japanese\0")) {
-    harmony::voice_language::SetChoice(static_cast<harmony::voice_language::Voice>(voice - 1));
-    dirty = true;
-  }
-  tip("The language your character speaks. It stays until you change it, here or on character select\n"
-      "(hold RT while you confirm your character: the other language).\n"
-      "Teammates hear you in it, and you hear each of them in theirs.");
-
-  ImGui::Spacing();
-  ImGui::TextDisabled("Other");
-  bool mates = harmony::teammates::Enabled();
-  if (ImGui::Checkbox("Teammate arrows##hud", &mates)) {
-    harmony::teammates::SetEnabled(mates);
-    dirty = true;
-  }
-  tip("Co-op: a small arrow at the screen edge for each teammate who is far away in the stage,\n"
-      "with their name and distance; red DOWN when they are a skeleton waiting for a revive.\n"
-      "Your own position is still sent, so teammates keep their arrow to you.");
-  if (ImGui::Checkbox("Skeleton self-revive progress##hud", &E().skeleton_revive_hud)) dirty = true;
-  tip("Bottom centre while you are a skeleton. Reviving still works when hidden.");
-  if (harmony::level_up::DrawSettings()) dirty = true;
-  bool popup = harmony::achievements::PopupEnabled();
-  if (ImGui::Checkbox("Achievement pop-ups##hud", &popup)) {
-    harmony::achievements::SetPopupEnabled(popup);
-    dirty = true;
-  }
-  tip("Lower middle, when you unlock an achievement. The list is in the Achievements tab and the main menu.");
-  ImGui::SameLine();
-  bool popup_sound = harmony::achievements::SoundEnabled();
-  if (ImGui::Checkbox("Sound##hud_achievement", &popup_sound)) {
-    harmony::achievements::SetSoundEnabled(popup_sound);
-    dirty = true;
-  }
-  ImGui::SameLine();
-  if (ImGui::SmallButton("Test##hud_achievement")) harmony::achievements::ShowTestPopup();
-  bool chime = harmony::card_sound::SixStarEnabled();
-  if (ImGui::Checkbox("6-star drop chime##hud", &chime)) {
-    harmony::card_sound::SetSixStarEnabled(chime);
-    dirty = true;
-  }
-  tip("Plays when you or a teammate gets a 6-star drop, at your game SFX volume.\n"
-      "It goes before the level-up jingle and the card sounds.");
-  ImGui::SameLine();
-  ImGui::BeginDisabled(!chime);
-  if (ImGui::SmallButton("Test##hud_six_star")) harmony::card_sound::PlaySixStar();
-  ImGui::EndDisabled();
-  int shatter = harmony::sorin_crush::ScreenEffect();
-  ImGui::SetNextItemWidth(120.0f);
-  if (ImGui::Combo("Sorin's dual crush on screen##hud", &shatter, "Full\0Light\0Off\0")) {
-    harmony::sorin_crush::SetScreenEffect(shatter);
-    dirty = true;
-  }
-  tip("Full: every player's screen shakes, is cut up, stops for a moment and shatters.\n"
-      "Light: clear glass and a little shake, the picture never stops. Off: only faint cuts.\n"
-      "The damage is the same, and nobody can be hurt while it plays.");
-  ImGui::SameLine();
-  if (ImGui::SmallButton("Test##hud_sorin_crush")) harmony::sorin_crush::Preview();
-  if (dirty) SaveExtrasConfigLocked(E());
-  lock.unlock();  // stage_flow takes its own lock
-
-  bool prompt = harmony::stage_flow::ShowPostBossPrompt();
-  if (ImGui::Checkbox("Quick Farm banner on the results screen##hud", &prompt)) {
-    harmony::stage_flow::SetShowPostBossPrompt(prompt);
-  }
-  tip("Top centre after a boss. Quick Farm itself (F5, [Y] if allowed) still works.");
-}
-
-// ================================================================================
-// F6 Tab #3: BossRushTab (Boss Practice Warp & 11-Boss Rush Gauntlet)
-// ================================================================================
-
-void BossRushTab::Draw() {
-  const bool in_stage = harmony::stage_flow::IsInStage();
-  const bool solo = harmony::stage_flow::CurrentStageIsSolo();
-  const bool hosting = harmony::netplay::sessions::IsHosting();
-  const bool is_guest = !solo && !hosting && harmony::netplay::online::Connected();
-  const int active_ch = harmony::stage_flow::CurrentStageChapter();
-
-  // ---- Section 0: Boss HP Bar (local only) ----
-  if (ImGui::CollapsingHeader("Boss HP Bar", ImGuiTreeNodeFlags_DefaultOpen)) {
-    std::lock_guard lock(E().mutex);
-    bool bar = harmony::boss_hud::Enabled(), numbers = harmony::boss_hud::ShowNumbers();
-    bool dirty = false;
-    if (ImGui::Checkbox("Show boss HP bar", &bar)) {
-      harmony::boss_hud::SetEnabled(bar);
-      dirty = true;
+  if (ImGui::CollapsingHeader("Boss Fights##hud", ImGuiTreeNodeFlags_DefaultOpen)) {
+    {
+      std::lock_guard lock(E().mutex);
+      bool bar = harmony::boss_hud::Enabled();
+      if (ImGui::Checkbox("Boss HP bar##hud", &bar)) {
+        harmony::boss_hud::SetEnabled(bar);
+        dirty = true;
+      }
+      tip("Bottom centre, once you are near the boss or it is hit.");
+      ImGui::SameLine();
+      ImGui::BeginDisabled(!bar);
+      bool numbers = harmony::boss_hud::ShowNumbers();
+      if (ImGui::Checkbox("HP numbers##hud", &numbers)) {
+        harmony::boss_hud::SetShowNumbers(numbers);
+        dirty = true;
+      }
+      ImGui::EndDisabled();
+      bool card = harmony::damage_meter::CardEnabled();
+      if (ImGui::Checkbox("MVP / results card when a stage ends##hud", &card)) {
+        harmony::damage_meter::SetCardEnabled(card);
+        dirty = true;
+      }
+      tip("Boss down: the MVP card (damage dealt, kills, deaths, damage taken, heals).\n"
+          "Failed stage (wipe or time-out): a results card with the same numbers.\n"
+          "Every stage is logged to hrmod/run_stats.tsv either way.");
+      ImGui::SameLine();
+      bool share = harmony::damage_meter::ShareEnabled();
+      if (ImGui::Checkbox("Share my damage with the party##hud", &share)) {
+        harmony::damage_meter::SetShareEnabled(share);
+        dirty = true;
+      }
+      tip("Your damage on your teammates' cards. Works even when your own card is hidden.");
+      if (ImGui::Checkbox("Boss Rush timer##hud", &E().rush_timer_hud)) dirty = true;
+      tip("Top left during a Boss Rush. The run is still timed and personal bests still save.");
+      bool endless_card = harmony::endless::CardEnabled();
+      if (ImGui::Checkbox("Endless run scoreboard##hud", &endless_card)) {
+        harmony::endless::SetCardEnabled(endless_card);
+        dirty = true;
+      }
+      tip("The card that sums up an Endless run per player when it ends.\n"
+          "Best waves still save; F6 > Gameplay > Boss Rush & Endless can show the last card again.");
     }
+    // stage_flow takes its own lock
+    bool prompt = harmony::stage_flow::ShowPostBossPrompt();
+    if (ImGui::Checkbox("Quick Farm banner on the results screen##hud", &prompt)) {
+      harmony::stage_flow::SetShowPostBossPrompt(prompt);
+    }
+    tip("Top centre after a boss. Quick Farm itself (F5, [Y] if allowed) still works.");
+  }
+
+  std::lock_guard lock(E().mutex);
+  if (ImGui::CollapsingHeader("Loot##hud", ImGuiTreeNodeFlags_DefaultOpen)) {
+    if (ImGui::Checkbox("Loot feed pop-ups##hud", &E().loot_feed_enabled)) dirty = true;
+    tip("Top right, when you or a teammate picks something up.");
     ImGui::SameLine();
-    if (ImGui::Checkbox("Show HP numbers", &numbers)) {
-      harmony::boss_hud::SetShowNumbers(numbers);
-      dirty = true;
-    }
-    ImGui::TextDisabled("Appears near the boss or once it is hit. Only on your screen; nothing is sent to the party.");
-    bool card = harmony::damage_meter::CardEnabled(), share = harmony::damage_meter::ShareEnabled();
-    if (ImGui::Checkbox("MVP / results card when a stage ends", &card)) {
-      harmony::damage_meter::SetCardEnabled(card);
-      dirty = true;
-    }
+    if (ImGui::Checkbox("Share my pulls with the party##hud", &E().loot_feed_broadcast)) dirty = true;
     if (ImGui::IsItemHovered()) {
-      ImGui::SetTooltip("Boss down: the MVP card (damage dealt, kills, deaths, damage taken, heals).\n"
-                        "Failed stage (wipe or time-out): a results card with the same numbers.\n"
-                        "Every stage is logged to hrmod/run_stats.tsv either way.");
+      ImGui::SetTooltip("Sends every item you pick up (not gold) to your teammates.\n"
+                        "Each player's own Feed minimum rarity decides what pops up on their HUD;\n"
+                        "Loot History always lists everything.");
     }
-    ImGui::SameLine();
-    if (ImGui::Checkbox("Share my damage with the party", &share)) {
-      harmony::damage_meter::SetShareEnabled(share);
+    {
+      std::vector<std::string> players;
+      for (const auto& e : E().loot_history) AddPlayerOnce(players, e.player);
+      ImGui::SetNextItemWidth(170.0f);
+      if (ImGui::BeginCombo("Feed player (F1)", E().loot_feed_player.empty()
+                                                    ? "All players"
+                                                    : E().loot_feed_player.c_str())) {
+        if (ImGui::Selectable("All players", E().loot_feed_player.empty())) E().loot_feed_player.clear();
+        for (const auto& p : players) {
+          if (ImGui::Selectable(p.c_str(), p == E().loot_feed_player)) E().loot_feed_player = p;
+        }
+        ImGui::EndCombo();
+      }
+    }
+
+    ImGui::SetNextItemWidth(170.0f);
+    static constexpr const char* kMinRarityLabels[] = {
+        "All Items (1*+)", "2*+ Uncommon", "3*+ Notable", "4*+ Rare", "5*+ Ultra Rare", "6* Only",
+    };
+    int r_idx = std::clamp(E().loot_feed_min_rarity - 1, 0, 5);
+    if (ImGui::Combo("Feed minimum rarity", &r_idx, kMinRarityLabels, 6)) {
+      E().loot_feed_min_rarity = r_idx + 1;
       dirty = true;
     }
-    if (dirty) SaveExtrasConfigLocked(E());
+    ImGui::SameLine();
+    if (ImGui::SmallButton("Test Toast")) {
+      LootToast t;
+      t.player = OwnName(harmony::netplay::Gamertag());
+      t.item_name = "Yasutsuna +2";
+      t.rarity = 5;
+      t.new_count = 1;
+      PushLootToastLocked(std::move(t));
+    }
+    if (ImGui::Checkbox("Party Loot panel in the lobby##hud", &E().loot_lobby_panel)) dirty = true;
+    tip("Everyone's pulls from this session, top right in the lobby.\n"
+        "Uses the feed's minimum rarity and player (F1 switches).");
+    {
+      const std::string lbl = "Sell Extras panel on the Make preparations screen (" + SellHotkeyName() + ")##hud";
+      if (ImGui::Checkbox(lbl.c_str(), &E().shop_panel)) dirty = true;
+    }
+    tip("Shows on the Make preparations screen (Single Player / co-op lobby): what Sell Extras would sell and the gold.\n"
+        "Press the key twice there to sell. It sells spare weapons, armor and accessories;\n"
+        "consumables, subweapons, spells, souls, glyphs, other magic and martial arts are never sold, and\n"
+        "equipped items are always kept. The key works even when the panel is hidden.");
+    ImGui::SetNextItemWidth(120.0f);
+    if (ImGui::SliderInt("Sell Extras: keep at least##hud", &E().sell_keep, kSellKeepMin, 9)) {
+      E().sell_keep = std::clamp(E().sell_keep, kSellKeepMin, 9);
+      E().sell_scan_requested = true;
+      E().sell_armed = false;
+      dirty = true;
+    }
+    tip("Copies of each item Sell Extras always keeps (at least 2).");
   }
-
-  // ---- Co-op Map Pings (local display; the ping itself goes to the party) ----
-  if (ImGui::CollapsingHeader("Co-op Map Pings", ImGuiTreeNodeFlags_DefaultOpen)) {
-    std::lock_guard lock(E().mutex);
+  if (ImGui::CollapsingHeader("Co-op (Teammate Arrows, Map Pings)##hud")) {
+    bool mates = harmony::teammates::Enabled();
+    if (ImGui::Checkbox("Teammate arrows##hud", &mates)) {
+      harmony::teammates::SetEnabled(mates);
+      dirty = true;
+    }
+    tip("Co-op: a small arrow at the screen edge for each teammate who is far away in the stage,\n"
+        "with their name and distance; red DOWN when they are a skeleton waiting for a revive.\n"
+        "Your own position is still sent, so teammates keep their arrow to you.");
+    if (ImGui::Checkbox("Skeleton self-revive progress##hud", &E().skeleton_revive_hud)) dirty = true;
+    tip("Bottom centre while you are a skeleton. Reviving still works when hidden.");
     bool pings = harmony::map_ping::Enabled(), pad = harmony::map_ping::PadCombo();
-    bool dirty = false;
     if (ImGui::Checkbox("Map pings", &pings)) {
       harmony::map_ping::SetEnabled(pings);
       dirty = true;
@@ -6295,259 +6269,322 @@ void BossRushTab::Draw() {
       harmony::map_ping::SetPadCombo(pad);
       dirty = true;
     }
-    ImGui::TextDisabled("Press G (rebind in Settings > Keybinds) to mark where you stand. Teammates in "
+    ImGui::PushTextWrapPos(0.0f);
+    ImGui::TextDisabled("Press G (rebind in harmonyrecomp.toml, bind_map_ping) to mark where you stand. Teammates in "
                         "the same chapter see an arrow to it with your name and distance for 8 s; "
                         "as a skeleton it says HELP.");
-    if (dirty) SaveExtrasConfigLocked(E());
+    ImGui::PopTextWrapPos();
   }
-
-  // ---- Section 1: Boss Practice Warp ----
-  if (ImGui::CollapsingHeader("Boss Practice Warp (Solo & Co-op)", ImGuiTreeNodeFlags_DefaultOpen)) {
-    bool do_warp = false;
-    int warp_ch = 0;
-    bool warp_alt = false;
-    {
-      std::lock_guard lock(E().mutex);
-      if (in_stage && active_ch >= 1 && active_ch <= 11) {
-        E().practice_warp_ch = active_ch;
-      }
-      const int ch = std::clamp(E().practice_warp_ch, 1, 11);
-      ImGui::Text("Active Chapter: %s",
-                  (in_stage && active_ch >= 1 && active_ch <= 11) ? kChapterNames[active_ch]
-                                                                  : "Not in stage");
-      if (in_stage && active_ch >= 1 && active_ch <= 11) {
-        ImGui::TextDisabled("Target: %s", kBossWarps[active_ch].note);
-      }
-
-      if (!in_stage || is_guest) ImGui::BeginDisabled();
-      ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.22f, 0.54f, 0.80f, 1.0f));
-      const char* btn_lbl = solo ? "Warp to Boss (Now)" : "Warp Party to Boss (P2P)";
-      if (ImGui::Button(btn_lbl)) {
-        do_warp = true;
-        warp_ch = ch;
-        warp_alt = !E().rush.warp_into_arena;
-      }
-      ImGui::PopStyleColor();
-      if (!in_stage || is_guest) ImGui::EndDisabled();
-
-      ImGui::SameLine();
-      if (ImGui::Checkbox("Warp inside the boss arena", &E().rush.warp_into_arena)) {
-        SaveExtrasConfigLocked(E());
-      }
-      if (ImGui::IsItemHovered()) {
-        ImGui::SetTooltip(
-            "ON (default): land inside the boss room, next to its entrance.\n"
-            "OFF: stop just outside the boss door.\n"
-            "Used by the warp button, F3 and Boss Rush.");
-      }
-      if (is_guest) {
-        ImGui::TextColored(ImVec4(0.65f, 0.90f, 1.0f, 1.0f),
-                           "Co-op Guest: When the Host warps, you will warp together automatically.");
-      }
+  if (ImGui::CollapsingHeader("Sounds & Voices##hud")) {
+    int voice = static_cast<int>(harmony::voice_language::Choice()) + 1;
+    ImGui::SetNextItemWidth(160.0f);
+    if (ImGui::Combo("Voice language##hud", &voice, "The game's language\0English\0Japanese\0")) {
+      harmony::voice_language::SetChoice(static_cast<harmony::voice_language::Voice>(voice - 1));
+      dirty = true;
     }
-    if (do_warp && warp_ch >= 1 && warp_ch <= 11) {
-      TriggerBossWarpInternal(warp_ch, warp_alt, !solo);
+    tip("The language your character speaks. It stays until you change it, here or on character select\n"
+        "(hold RT while you confirm your character: the other language).\n"
+        "Teammates hear you in it, and you hear each of them in theirs.");
+    bool chime = harmony::card_sound::SixStarEnabled();
+    if (ImGui::Checkbox("6-star drop chime##hud", &chime)) {
+      harmony::card_sound::SetSixStarEnabled(chime);
+      dirty = true;
+    }
+    tip("Plays when you or a teammate gets a 6-star drop, at your game SFX volume.\n"
+        "It goes before the level-up jingle and the card sounds.");
+    ImGui::SameLine();
+    ImGui::BeginDisabled(!chime);
+    if (ImGui::SmallButton("Test##hud_six_star")) harmony::card_sound::PlaySixStar();
+    ImGui::EndDisabled();
+  }
+  if (ImGui::CollapsingHeader("Pop-ups & Effects##hud")) {
+    if (harmony::level_up::DrawSettings()) dirty = true;
+    bool popup = harmony::achievements::PopupEnabled();
+    if (ImGui::Checkbox("Achievement pop-ups##hud", &popup)) {
+      harmony::achievements::SetPopupEnabled(popup);
+      dirty = true;
+    }
+    tip("Lower middle, when you unlock an achievement. The list is in F6 > Collection > Achievements and the main menu.");
+    ImGui::SameLine();
+    bool popup_sound = harmony::achievements::SoundEnabled();
+    if (ImGui::Checkbox("Sound##hud_achievement", &popup_sound)) {
+      harmony::achievements::SetSoundEnabled(popup_sound);
+      dirty = true;
+    }
+    ImGui::SameLine();
+    if (ImGui::SmallButton("Test##hud_achievement")) harmony::achievements::ShowTestPopup();
+    int shatter = harmony::sorin_crush::ScreenEffect();
+    ImGui::SetNextItemWidth(120.0f);
+    if (ImGui::Combo("Sorin's dual crush on screen##hud", &shatter, "Full\0Light\0Off\0")) {
+      harmony::sorin_crush::SetScreenEffect(shatter);
+      dirty = true;
+    }
+    tip("Full: every player's screen shakes, is cut up, stops for a moment and shatters.\n"
+        "Light: clear glass and a little shake, the picture never stops. Off: only faint cuts.\n"
+        "The damage is the same, and nobody can be hurt while it plays.");
+    ImGui::SameLine();
+    if (ImGui::SmallButton("Test##hud_sorin_crush")) harmony::sorin_crush::Preview();
+  }
+  if (dirty) SaveExtrasConfigLocked(E());
+}
+
+// ================================================================================
+// F6 > Gameplay: Boss Rush & Endless, and the boss warp under Practice
+// ================================================================================
+
+namespace {
+bool IsCoopGuest() {
+  return !harmony::stage_flow::CurrentStageIsSolo() && !harmony::netplay::sessions::IsHosting() &&
+         harmony::netplay::online::Connected();
+}
+}  // namespace
+
+void DrawBossWarpSection() {
+  const bool in_stage = harmony::stage_flow::IsInStage();
+  const bool solo = harmony::stage_flow::CurrentStageIsSolo();
+  const bool is_guest = IsCoopGuest();
+  const int active_ch = harmony::stage_flow::CurrentStageChapter();
+  bool do_warp = false;
+  int warp_ch = 0;
+  bool warp_alt = false;
+  {
+    std::lock_guard lock(E().mutex);
+    if (in_stage && active_ch >= 1 && active_ch <= 11) {
+      E().practice_warp_ch = active_ch;
+    }
+    const int ch = std::clamp(E().practice_warp_ch, 1, 11);
+    ImGui::Text("Active Chapter: %s",
+                (in_stage && active_ch >= 1 && active_ch <= 11) ? kChapterNames[active_ch]
+                                                                : "Not in stage");
+    if (in_stage && active_ch >= 1 && active_ch <= 11) {
+      ImGui::TextDisabled("Target: %s", kBossWarps[active_ch].note);
+    }
+
+    if (!in_stage || is_guest) ImGui::BeginDisabled();
+    ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.22f, 0.54f, 0.80f, 1.0f));
+    const char* btn_lbl = solo ? "Warp to Boss (Now)" : "Warp Party to Boss (P2P)";
+    if (ImGui::Button(btn_lbl)) {
+      do_warp = true;
+      warp_ch = ch;
+      warp_alt = !E().rush.warp_into_arena;
+    }
+    ImGui::PopStyleColor();
+    if (!in_stage || is_guest) ImGui::EndDisabled();
+
+    ImGui::SameLine();
+    if (ImGui::Checkbox("Warp inside the boss arena", &E().rush.warp_into_arena)) {
+      SaveExtrasConfigLocked(E());
+    }
+    if (ImGui::IsItemHovered()) {
+      ImGui::SetTooltip(
+          "ON (default): land inside the boss room, next to its entrance.\n"
+          "OFF: stop just outside the boss door.\n"
+          "Used by the warp button, F3 and Boss Rush.");
+    }
+    if (is_guest) {
+      ImGui::TextColored(ImVec4(0.65f, 0.90f, 1.0f, 1.0f),
+                         "Co-op Guest: When the Host warps, you will warp together automatically.");
     }
   }
+  if (do_warp && warp_ch >= 1 && warp_ch <= 11) {
+    TriggerBossWarpInternal(warp_ch, warp_alt, !solo);
+  }
+}
 
-  ImGui::Separator();
+void DrawBossRushSection() {
+  const bool is_guest = IsCoopGuest();
+  bool start_rush = false;
+  int start_ch_req = 1;
+  bool start_hard_req = true;
+  int start_tier_mode = 2;
+  bool stop_rush = false;
 
-  // ---- Section 2: 11-Boss Rush Gauntlet ----
-  if (ImGui::CollapsingHeader("11-Boss Rush Gauntlet (Timed Ch. 1-11 Chain)",
-                              ImGuiTreeNodeFlags_DefaultOpen)) {
-    bool start_rush = false;
-    int start_ch_req = 1;
-    bool start_hard_req = true;
-    int start_tier_mode = 2;
-    bool stop_rush = false;
+  {
+    std::lock_guard lock(E().mutex);
+    auto& r = E().rush;
 
-    {
-      std::lock_guard lock(E().mutex);
-      auto& r = E().rush;
-
-      if (r.active) {
-        const auto now = Clock::now();
-        const uint32_t tot =
-            r.is_remote_mirror
-                ? r.frozen_total_ms
-                : MsSince(r.run_start, now);
-        ImGui::TextColored(ImVec4(1.0f, 0.84f, 0.32f, 1.0f),
-                           "GAUNTLET ACTIVE: Ch. %d -> Ch. %d (%s) | Current: %s", r.start_ch,
-                           r.end_ch, kTierModeNames[std::clamp(r.tier_mode, 0, 3)],
-                           kChapterNames[std::clamp(r.current_ch, 1, 11)]);
-        ImGui::Text("Elapsed: %s   |   Deaths: %d", FormatTimerMs(tot).c_str(), r.deaths);
-        if (r.endless) {
-          const int wave = std::max(1, r.wave);
-          ImGui::TextColored(ImVec4(0.85f, 0.55f, 1.0f, 1.0f),
-                             "ENDLESS: wave %d (loop %d), %d boss%s beaten. Enemies over %s: HP x%.2f, damage x%.2f, "
-                             "speed x%.2f",
-                             wave, harmony::endless::core::LoopOf(wave, r.start_ch, r.end_ch), wave - 1,
-                             wave == 2 ? "" : "es", kTierModeNames[std::clamp(r.endless_start_tier, 0, 3)],
-                             harmony::endless::core::HpMult(wave), harmony::endless::core::AtkMult(wave),
-                             harmony::endless::core::SpeedMult(wave));
-        }
-        if (!is_guest) {
-          if (ImGui::Button(r.endless ? "End Endless Run (show scoreboard)" : "Stop / Abandon Gauntlet")) {
-            stop_rush = true;
-          }
-          ImGui::SameLine();
-          if (ImGui::Button("Skip / Force Next Boss") && (r.endless || r.current_ch < r.end_ch)) {
-            // Endless: skipping doesn't count as a wave: same strength, next chapter of the loop.
-            r.current_ch = r.endless ? harmony::endless::core::NextChapter(r.current_ch, r.start_ch, r.end_ch)
-                                     : r.current_ch + 1;
-            start_ch_req = r.current_ch;
-            start_hard_req = (r.tier_mode > 0);
-            start_tier_mode = r.tier_mode;
-            start_rush = true;
-          }
-        }
-      } else {
-        if (is_guest) ImGui::BeginDisabled();
-
-        // Preset Route buttons
-        ImGui::TextDisabled("Quick Route:");
-        ImGui::SameLine();
-        if (ImGui::SmallButton("Full 11-Boss (1-11)")) { r.start_ch = 1; r.end_ch = 11; }
-        ImGui::SameLine();
-        if (ImGui::SmallButton("Base Castle (1-6)")) { r.start_ch = 1; r.end_ch = 6; }
-        ImGui::SameLine();
-        if (ImGui::SmallButton("DLC Gauntlet (7-11)")) { r.start_ch = 7; r.end_ch = 11; }
-
-        ImGui::SetNextItemWidth(130.0f);
-        if (ImGui::Combo("Difficulty##br_tier", &r.tier_mode, kTierModeNames, 4)) {
-          r.tier_pick = std::clamp(r.tier_mode, 0, 3);
-          SaveExtrasConfigLocked(E());
+    if (r.active) {
+      const auto now = Clock::now();
+      const uint32_t tot =
+          r.is_remote_mirror
+              ? r.frozen_total_ms
+              : MsSince(r.run_start, now);
+      ImGui::TextColored(ImVec4(1.0f, 0.84f, 0.32f, 1.0f),
+                         "GAUNTLET ACTIVE: Ch. %d -> Ch. %d (%s) | Current: %s", r.start_ch,
+                         r.end_ch, kTierModeNames[std::clamp(r.tier_mode, 0, 3)],
+                         kChapterNames[std::clamp(r.current_ch, 1, 11)]);
+      ImGui::Text("Elapsed: %s   |   Deaths: %d", FormatTimerMs(tot).c_str(), r.deaths);
+      if (r.endless) {
+        const int wave = std::max(1, r.wave);
+        ImGui::TextColored(ImVec4(0.85f, 0.55f, 1.0f, 1.0f),
+                           "ENDLESS: wave %d (loop %d), %d boss%s beaten. Enemies over %s: HP x%.2f, damage x%.2f, "
+                           "speed x%.2f",
+                           wave, harmony::endless::core::LoopOf(wave, r.start_ch, r.end_ch), wave - 1,
+                           wave == 2 ? "" : "es", kTierModeNames[std::clamp(r.endless_start_tier, 0, 3)],
+                           harmony::endless::core::HpMult(wave), harmony::endless::core::AtkMult(wave),
+                           harmony::endless::core::SpeedMult(wave));
+      }
+      if (!is_guest) {
+        if (ImGui::Button(r.endless ? "End Endless Run (show scoreboard)" : "Stop / Abandon Gauntlet")) {
+          stop_rush = true;
         }
         ImGui::SameLine();
-        ImGui::SetNextItemWidth(90.0f);
-        if (ImGui::SliderInt("Start Ch", &r.start_ch, 1, 11)) {
-          if (r.end_ch < r.start_ch) r.end_ch = r.start_ch;
-        }
-        ImGui::SameLine();
-        ImGui::SetNextItemWidth(90.0f);
-        if (ImGui::SliderInt("End Ch", &r.end_ch, r.start_ch, 11)) {}
-
-        bool dirty = false;
-        if (ImGui::Checkbox("Auto-Warp to the Boss on Stage Start", &r.auto_warp)) dirty = true;
-        ImGui::SameLine();
-        if (ImGui::Checkbox("Auto-Advance on Boss Clear", &r.auto_advance)) dirty = true;
-        if (harmony::stage_flow::LobbySkipBuilt()) {
-          // Shown once the start step exists for at least one kind of player (stage_flow.cpp, kStartStepBuilt).
-          if (ImGui::Checkbox("Skip the lobby between bosses", &r.skip_lobby)) dirty = true;
-          if (ImGui::IsItemHovered()) {
-            ImGui::SetTooltip(
-                "After a boss clear the Results screen still saves your loot, then everyone goes straight\n"
-                "into the next stage instead of through the lobby. Guests follow the host. If the skip\n"
-                "can't happen, the party goes through the lobby as before.");
-          }
-        }
-        if (ImGui::Checkbox("Endless mode: random bosses, each one stronger, from the Difficulty above to Legend",
-                            &r.endless)) {
-          dirty = true;
-        }
-        if (ImGui::IsItemHovered()) {
-          ImGui::SetTooltip(
-              "Random bosses from the route (Start Ch -> End Ch), never the same one twice in a row, until\n"
-              "the party fails a stage (wipe, time-out, quitting it) or the host ends the run. The party\n"
-              "always lands in the boss room. Wave 1 plays like the regular game on the Difficulty picked\n"
-              "above (enemies and loot). Every boss beaten is a wave: enemies get HP x%.2f and damage\n"
-              "x%.2f per wave on top of that, compounding (wave 12: HP x%.2f), and speed +%.0f%% per wave\n"
-              "(at most x%.2f). Loot climbs a tier (Normal, Hard, Hard+, Legend; up to the highest one you\n"
-              "have unlocked) once boss HP has caught up with that tier: at waves %d, %d and %d until it is\n"
-              "Legend. A step only upgrades the loot: the enemies keep following the wave curve.\n"
-              "When the run ends, a scoreboard sums up each player's whole run.",
-              1.0f + harmony::endless::core::kHpPerWave, 1.0f + harmony::endless::core::kAtkPerWave,
-              harmony::endless::core::HpMult(12), harmony::endless::core::kSpeedPerWave * 100.0f,
-              harmony::endless::core::kSpeedCap, harmony::endless::core::LootStepWave(1),
-              harmony::endless::core::LootStepWave(2), harmony::endless::core::LootStepWave(3));
-        }
-        if (dirty) SaveExtrasConfigLocked(E());
-
-        ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.18f, 0.58f, 0.28f, 1.0f));
-        if (ImGui::Button(r.endless ? "Start Endless Run!" : "Start Boss Rush Gauntlet!")) {
-          BeginBossRushLocked(E());
-          start_rush = true;
+        if (ImGui::Button("Skip / Force Next Boss") && (r.endless || r.current_ch < r.end_ch)) {
+          // Endless: skipping doesn't count as a wave: same strength, next chapter of the loop.
+          r.current_ch = r.endless ? harmony::endless::core::NextChapter(r.current_ch, r.start_ch, r.end_ch)
+                                   : r.current_ch + 1;
           start_ch_req = r.current_ch;
           start_hard_req = (r.tier_mode > 0);
           start_tier_mode = r.tier_mode;
+          start_rush = true;
         }
-        ImGui::PopStyleColor();
+      }
+    } else {
+      if (is_guest) ImGui::BeginDisabled();
+
+      // Preset Route buttons
+      ImGui::TextDisabled("Quick Route:");
+      ImGui::SameLine();
+      if (ImGui::SmallButton("Full 11-Boss (1-11)")) { r.start_ch = 1; r.end_ch = 11; }
+      ImGui::SameLine();
+      if (ImGui::SmallButton("Base Castle (1-6)")) { r.start_ch = 1; r.end_ch = 6; }
+      ImGui::SameLine();
+      if (ImGui::SmallButton("DLC Gauntlet (7-11)")) { r.start_ch = 7; r.end_ch = 11; }
+
+      ImGui::SetNextItemWidth(130.0f);
+      if (ImGui::Combo("Difficulty##br_tier", &r.tier_mode, kTierModeNames, 4)) {
+        r.tier_pick = std::clamp(r.tier_mode, 0, 3);
+        SaveExtrasConfigLocked(E());
+      }
+      ImGui::SameLine();
+      ImGui::SetNextItemWidth(90.0f);
+      if (ImGui::SliderInt("Start Ch", &r.start_ch, 1, 11)) {
+        if (r.end_ch < r.start_ch) r.end_ch = r.start_ch;
+      }
+      ImGui::SameLine();
+      ImGui::SetNextItemWidth(90.0f);
+      if (ImGui::SliderInt("End Ch", &r.end_ch, r.start_ch, 11)) {}
+
+      bool dirty = false;
+      if (ImGui::Checkbox("Auto-Warp to the Boss on Stage Start", &r.auto_warp)) dirty = true;
+      ImGui::SameLine();
+      if (ImGui::Checkbox("Auto-Advance on Boss Clear", &r.auto_advance)) dirty = true;
+      if (harmony::stage_flow::LobbySkipBuilt()) {
+        // Shown once the start step exists for at least one kind of player (stage_flow.cpp, kStartStepBuilt).
+        if (ImGui::Checkbox("Skip the lobby between bosses", &r.skip_lobby)) dirty = true;
         if (ImGui::IsItemHovered()) {
           ImGui::SetTooltip(
-              "Start from Solo Chapter Select, Co-op Host Lobby, or mid-stage!\n"
-              "Automatically sets the selected tier, launches Chapter 1 (or your Start Ch),\n"
-              "warps straight to each boss door, saves boss loot after every kill, and\n"
-              "chains right into the next chapter back-to-back!");
+              "After a boss clear the Results screen still saves your loot, then everyone goes straight\n"
+              "into the next stage instead of through the lobby. Guests follow the host. If the skip\n"
+              "can't happen, the party goes through the lobby as before.");
         }
-        if (r.finished) {
-          ImGui::SameLine();
-          if (ImGui::SmallButton("Clear Summary HUD")) {
-            r.finished = false;
-            BroadcastBossRushStateLocked(E());
-          }
-        }
-        if (is_guest) ImGui::EndDisabled();
       }
+      if (ImGui::Checkbox("Endless mode: random bosses, each one stronger, from the Difficulty above to Legend",
+                          &r.endless)) {
+        dirty = true;
+      }
+      if (ImGui::IsItemHovered()) {
+        ImGui::SetTooltip(
+            "Random bosses from the route (Start Ch -> End Ch), never the same one twice in a row, until\n"
+            "the party fails a stage (wipe, time-out, quitting it) or the host ends the run. The party\n"
+            "always lands in the boss room. Wave 1 plays like the regular game on the Difficulty picked\n"
+            "above (enemies and loot). Every boss beaten is a wave: enemies get HP x%.2f and damage\n"
+            "x%.2f per wave on top of that, compounding (wave 12: HP x%.2f), and speed +%.0f%% per wave\n"
+            "(at most x%.2f). Loot climbs a tier (Normal, Hard, Hard+, Legend; up to the highest one you\n"
+            "have unlocked) once boss HP has caught up with that tier: at waves %d, %d and %d until it is\n"
+            "Legend. A step only upgrades the loot: the enemies keep following the wave curve.\n"
+            "When the run ends, a scoreboard sums up each player's whole run.",
+            1.0f + harmony::endless::core::kHpPerWave, 1.0f + harmony::endless::core::kAtkPerWave,
+            harmony::endless::core::HpMult(12), harmony::endless::core::kSpeedPerWave * 100.0f,
+            harmony::endless::core::kSpeedCap, harmony::endless::core::LootStepWave(1),
+            harmony::endless::core::LootStepWave(2), harmony::endless::core::LootStepWave(3));
+      }
+      if (dirty) SaveExtrasConfigLocked(E());
 
-      // Personal Bests & Split Table
-      ImGui::Separator();
-      const int tm = std::clamp(r.tier_mode, 0, 3);
-      ImGui::TextDisabled("Personal Bests (%s):  11-Boss: %s  |  Base 1-6: %s  |  DLC 7-11: %s",
-                          kTierModeNames[tm],
-                          r.pb_full_ms[tm] ? FormatTimerMs(r.pb_full_ms[tm]).c_str() : "--:--.-",
-                          r.pb_base_ms[tm] ? FormatTimerMs(r.pb_base_ms[tm]).c_str() : "--:--.-",
-                          r.pb_dlc_ms[tm] ? FormatTimerMs(r.pb_dlc_ms[tm]).c_str() : "--:--.-");
-      // Endless bests are kept per start Difficulty (during a run tier_mode is the loot tier).
-      const int etm = r.endless && r.active ? std::clamp(r.endless_start_tier, 0, 3) : tm;
-      ImGui::TextDisabled("Endless best (from %s): %d boss%s beaten", kTierModeNames[etm], r.endless_best[etm],
-                          r.endless_best[etm] == 1 ? "" : "es");
-      if (harmony::endless::HaveLastCard()) {
+      ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.18f, 0.58f, 0.28f, 1.0f));
+      if (ImGui::Button(r.endless ? "Start Endless Run!" : "Start Boss Rush Gauntlet!")) {
+        BeginBossRushLocked(E());
+        start_rush = true;
+        start_ch_req = r.current_ch;
+        start_hard_req = (r.tier_mode > 0);
+        start_tier_mode = r.tier_mode;
+      }
+      ImGui::PopStyleColor();
+      if (ImGui::IsItemHovered()) {
+        ImGui::SetTooltip(
+            "Start from Solo Chapter Select, Co-op Host Lobby, or mid-stage!\n"
+            "Automatically sets the selected tier, launches Chapter 1 (or your Start Ch),\n"
+            "warps straight to each boss door, saves boss loot after every kill, and\n"
+            "chains right into the next chapter back-to-back!");
+      }
+      if (r.finished) {
         ImGui::SameLine();
-        if (ImGui::SmallButton("Show last Endless scoreboard")) harmony::endless::ShowLastCard();
-      }
-
-      bool has_splits = false;
-      for (uint32_t s : r.splits_ms) {
-        if (s > 0) { has_splits = true; break; }
-      }
-      if (has_splits && ImGui::BeginTable("##br_splits", 2, ImGuiTableFlags_Borders | ImGuiTableFlags_RowBg,
-                                          ImVec2(0.0f, 150.0f))) {
-        ImGui::TableSetupColumn("Boss", ImGuiTableColumnFlags_WidthStretch);
-        ImGui::TableSetupColumn("Split", ImGuiTableColumnFlags_WidthFixed, 90.0f);
-        ImGui::TableHeadersRow();
-        for (int c = r.start_ch; c <= r.end_ch; ++c) {
-          ImGui::TableNextRow();
-          ImGui::TableNextColumn();
-          ImGui::Text("%s", kChapterNames[c]);
-          ImGui::TableNextColumn();
-          if (r.splits_ms[c - 1] > 0) {
-            ImGui::TextColored(ImVec4(0.45f, 0.96f, 0.55f, 1.0f), "%s",
-                               FormatTimerMs(r.splits_ms[c - 1]).c_str());
-          } else if (r.active && c == r.current_ch) {
-            ImGui::TextColored(ImVec4(1.0f, 0.85f, 0.35f, 1.0f), "In Progress");
-          } else {
-            ImGui::TextDisabled("--");
-          }
+        if (ImGui::SmallButton("Clear Summary HUD")) {
+          r.finished = false;
+          BroadcastBossRushStateLocked(E());
         }
-        ImGui::EndTable();
       }
+      if (is_guest) ImGui::EndDisabled();
     }
 
-    if (stop_rush) {
-      std::string msg;
-      {
-        std::lock_guard lock(E().mutex);
-        msg = StopBossRushLocked(E());
-      }
-      harmony::stage_flow::CancelPendingTransition();
-      if (!msg.empty()) harmony::notice::Post(msg, 5.0);
+    // Personal Bests & Split Table
+    ImGui::Separator();
+    const int tm = std::clamp(r.tier_mode, 0, 3);
+    ImGui::TextDisabled("Personal Bests (%s):  11-Boss: %s  |  Base 1-6: %s  |  DLC 7-11: %s",
+                        kTierModeNames[tm],
+                        r.pb_full_ms[tm] ? FormatTimerMs(r.pb_full_ms[tm]).c_str() : "--:--.-",
+                        r.pb_base_ms[tm] ? FormatTimerMs(r.pb_base_ms[tm]).c_str() : "--:--.-",
+                        r.pb_dlc_ms[tm] ? FormatTimerMs(r.pb_dlc_ms[tm]).c_str() : "--:--.-");
+    // Endless bests are kept per start Difficulty (during a run tier_mode is the loot tier).
+    const int etm = r.endless && r.active ? std::clamp(r.endless_start_tier, 0, 3) : tm;
+    ImGui::TextDisabled("Endless best (from %s): %d boss%s beaten", kTierModeNames[etm], r.endless_best[etm],
+                        r.endless_best[etm] == 1 ? "" : "es");
+    if (harmony::endless::HaveLastCard()) {
+      ImGui::SameLine();
+      if (ImGui::SmallButton("Show last Endless scoreboard")) harmony::endless::ShowLastCard();
     }
 
-    if (start_rush) {
-      RememberPreRunTier();
-      LaunchBossRush(start_ch_req, start_hard_req, start_tier_mode);
-      SyncEndlessStartTier(start_tier_mode);
+    bool has_splits = false;
+    for (uint32_t s : r.splits_ms) {
+      if (s > 0) { has_splits = true; break; }
     }
+    if (has_splits && ImGui::BeginTable("##br_splits", 2, ImGuiTableFlags_Borders | ImGuiTableFlags_RowBg,
+                                        ImVec2(0.0f, 150.0f))) {
+      ImGui::TableSetupColumn("Boss", ImGuiTableColumnFlags_WidthStretch);
+      ImGui::TableSetupColumn("Split", ImGuiTableColumnFlags_WidthFixed, 90.0f);
+      ImGui::TableHeadersRow();
+      for (int c = r.start_ch; c <= r.end_ch; ++c) {
+        ImGui::TableNextRow();
+        ImGui::TableNextColumn();
+        ImGui::Text("%s", kChapterNames[c]);
+        ImGui::TableNextColumn();
+        if (r.splits_ms[c - 1] > 0) {
+          ImGui::TextColored(ImVec4(0.45f, 0.96f, 0.55f, 1.0f), "%s",
+                             FormatTimerMs(r.splits_ms[c - 1]).c_str());
+        } else if (r.active && c == r.current_ch) {
+          ImGui::TextColored(ImVec4(1.0f, 0.85f, 0.35f, 1.0f), "In Progress");
+        } else {
+          ImGui::TextDisabled("--");
+        }
+      }
+      ImGui::EndTable();
+    }
+  }
+
+  if (stop_rush) {
+    std::string msg;
+    {
+      std::lock_guard lock(E().mutex);
+      msg = StopBossRushLocked(E());
+    }
+    harmony::stage_flow::CancelPendingTransition();
+    if (!msg.empty()) harmony::notice::Post(msg, 5.0);
+  }
+
+  if (start_rush) {
+    RememberPreRunTier();
+    LaunchBossRush(start_ch_req, start_hard_req, start_tier_mode);
+    SyncEndlessStartTier(start_tier_mode);
   }
 }
 
@@ -6800,6 +6837,11 @@ void TestAdjustHp(float delta) {
   E().test_hp_delta += delta;
 }
 
+void TestEat(uint32_t gid) {
+  std::lock_guard lock(E().mutex);
+  E().test_eat = gid;
+}
+
 void TestSetStatus(int id, float secs) {
   std::lock_guard lock(E().mutex);
   E().test_status = id;
@@ -6819,7 +6861,7 @@ size_t SetWished(int item_type, int item_id, bool on) {
   } else {
     E().wishlist.erase(key);
   }
-  SaveExtrasConfigLocked(E());  // same path as ticking the Wish box in F6 > Loot
+  SaveExtrasConfigLocked(E());  // same path as ticking the Wish box in F6 > Collection > Loot
   return E().wishlist.size();
 }
 
@@ -6831,6 +6873,8 @@ void TestRequestWarp(float x, float y, const std::string& label) {
   E().pending_warp_label = label;
   E().pending_warp_settle = false;  // raw test warps land exactly where asked
 }
+
+void WarpToBoss(int chapter) { TriggerBossWarpInternal(chapter, false, false); }
 
 bool TestBossWarp(int chapter, bool outside_door, float sink_px) {
   if (chapter < 1 || chapter > 11) return false;
@@ -6888,6 +6932,11 @@ harmony::achievements::Rush RushNow() {
   std::lock_guard lock(E().mutex);
   const auto& r = E().rush;
   return {r.active && !r.finished, r.endless, r.start_ch, r.end_ch, r.wave};
+}
+
+bool BossRushRunning() {
+  std::lock_guard lock(E().mutex);
+  return E().rush.active && !E().rush.finished;
 }
 
 bool HasSorin() { return ListedCharCount() == kCharCount; }

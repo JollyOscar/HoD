@@ -21,6 +21,9 @@ void OnEnemyUpdate(uint8_t* base, uint32_t obj, const std::string& name);
 // True when `name` (EnemyParam codename) is one of chapter `chapter`'s boss forms (1..11).
 bool IsBossForm(int chapter, const std::string& name);
 
+// The chapter's boss, "" outside 1..11.
+const char* BossName(int chapter);
+
 // True while enemy updates are wanted (in a stage with the bar enabled or the test driver on).
 bool Wanted();
 
@@ -39,6 +42,17 @@ float ReservedBottom();
 
 // ImGui thread: draws the bar (bottom centre) when a boss is engaged.
 void Draw(ImGuiIO& io);
+
+// The chapter's boss is close to the player or has been hit, and the full HP of its first form (0 = not seen yet).
+bool Fighting();
+float FullHp();
+
+// ImGui thread: a bar like the boss's (its place and size: ui_layout, by `id`). Notices keep clear of it. `ghost`: the pale part behind the HP.
+struct Bar {
+  std::string name;
+  float hp = 0.0f, max_hp = 1.0f, ghost = 0.0f;
+};
+void DrawBar(ImGuiIO& io, const char* id, const Bar& bar);
 
 // Test bed: the tracked boss has taken damage (or a later form is up).
 bool TestBossHurt();

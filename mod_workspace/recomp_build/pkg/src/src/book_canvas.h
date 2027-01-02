@@ -9,6 +9,7 @@
 #include <map>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 #include <imgui.h>
@@ -43,13 +44,14 @@ class Art {
     game_art::Font font;
     Texture texture;
   };
-  const Letters& Font(Face face);
+  // crisp = for letters drawn larger than the game's own: their picture that many times as fine, with firm edges.
+  const Letters& Font(Face face, int crisp = 1);
   void Clear() { textures_.clear(), fonts_.clear(), arc_.clear(), arc_read_ = false; }
 
  private:
   Texture Make(const game_art::Picture& picture, bool sharp);
   std::map<std::string, Texture> textures_;
-  std::map<Face, Letters> fonts_;
+  std::map<std::pair<Face, int>, Letters> fonts_;
   game_art::Bytes arc_;
   bool arc_read_ = false;
   double spent_ms_ = 0.0;
@@ -67,14 +69,27 @@ constexpr Box kLeftText{124.0f, 46.0f, 474.0f, 606.0f}, kRightText{686.0f, 46.0f
 
 constexpr ImU32 kInk = IM_COL32(26, 16, 10, 255), kPale = IM_COL32(84, 54, 34, 255), kRed = IM_COL32(214, 16, 16, 255), kFaint = IM_COL32(60, 38, 24, 120);
 
+// Where the open book lies. The database fills the screen with it; the game's own menus have it smaller, right of the players' cards.
+struct Place {
+  float spine = kSpine, width = kPageW, top = kPageTop, high = kPageH;  // width = of one page
+  float bend = 0.03f;  // how much taller its middle is
+  float (*shift)(float x) = nullptr;  // how far what is printed on it lies from where a flat page has it
+};
+
 class Canvas {
  public:
-  Canvas(Art& art, ImDrawList* draw, ImVec2 screen);
+  Canvas(Art& art, ImDrawList* draw, ImVec2 screen, const Place& place = {});
   void Finish();
   void Skip() { first_ = draw_->VtxBuffer.Size; }  // what was drawn since by others is in place already
-  void Book();  // the table and the two empty pages
+  void Book();   // the table and the two empty pages
+  void Pages();  // the pages alone
 
   float Width(Face face, float size, std::string_view text) const;
+  // As the game's smaller book has them: closer together (pixels of the font), and without the light edge.
+  void Tight(float closer) { closer_ = closer, edge_ = false; }
+  void LightEdge(bool on) { edge_ = on; }
+  // Sharp letters without the light edge, and the game's own coloured buttons.
+  void Crisp();
   // size = height of a line. Returns the width.
   float Text(Face face, float size, float x, float y, std::string_view text, ImU32 colour = kInk, float align = 0.0f);
   // Narrower letters if it doesn't fit, never cut off.
@@ -91,7 +106,7 @@ class Canvas {
   // The pen the game points with; its tip is at x, y.
   void Pen(float x, float y);
   // A button as the game shows it (A, B, X, Y, or L / R for the bumpers, + for the directional pad). Returns the width.
-  float Button(char button, float x, float y, float size);
+  float Button(char button, float x, float y, float size, bool on = true);
   float Bar(Box at, float from, float to);  // the scroll bar of bone; returns the middle of the skull
 
   ImVec2 Mouse() const;  // in units, on the bent page
@@ -101,6 +116,10 @@ class Canvas {
   float Bend(float x) const;
   Art& art_;
   ImDrawList* draw_;
+  Place place_;
+  float closer_ = 0.0f;
+  bool edge_ = true;
+  int crisp_ = 0;  // how many times as fine, 0 = the game's own letters
   float scale_, left_, top_;
   int first_;
 };

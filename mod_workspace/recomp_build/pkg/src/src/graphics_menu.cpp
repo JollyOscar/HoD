@@ -193,7 +193,7 @@ void FpsCounterDialog::OnDraw(ImGuiIO& io) {
   if (harmony::ui_layout::Begin("##harmony_fps", ImVec2(8.0f, 8.0f), ImVec2(0.0f, 0.0f), kFlags)) {
     ImGui::Text("%.0f FPS", fps_);
     ImGui::TextDisabled("%.1f ms", fps_ > 0.0 ? 1000.0 / fps_ : 0.0);
-    // Online: the round trip to each player (F6 > Online has the details).
+    // Online: the round trip to each player (F6 > Settings > Online has the details).
     for (const auto& peer : peers_) {
       if (!peer.reachable) {
         ImGui::TextColored(ImVec4(0.95f, 0.4f, 0.35f, 1.0f), "%s: -", peer.name.c_str());
@@ -214,13 +214,27 @@ void FpsCounterDialog::OnDraw(ImGuiIO& io) {
 //=============================================================================
 
 namespace {
-constexpr int kModuleCount = 12;
+constexpr int kModuleCount = 6;
 constexpr const char* kModuleNames[kModuleCount] = {
-    "Graphics", "Controls", "Online", "Saves", "Expansion", "Loot", "Character", "Boss Rush",
-    "Jukebox", "HUD", "Achievements", "Database",
+    "Settings", "HUD", "Gameplay", "Character", "Collection", "Jukebox",
 };
 // Remember which modular panels are popped out across F6 opens in this session.
 bool g_module_popped[kModuleCount] = {};
+
+// Tabs inside a tab: each page is a name and what draws it.
+template <typename... Pages>
+void SubTabs(const char* id, Pages&&... pages) {
+  if (!ImGui::BeginTabBar(id)) return;
+  const auto page = [](const auto& p) {
+    if (!ImGui::BeginTabItem(p.first)) return;
+    // Its own scroll area, so the tab rows stay in view.
+    if (ImGui::BeginChild(p.first, ImVec2(0.0f, 0.0f), ImGuiChildFlags_NavFlattened)) p.second();
+    ImGui::EndChild();
+    ImGui::EndTabItem();
+  };
+  (page(pages), ...);
+  ImGui::EndTabBar();
+}
 }  // namespace
 
 GraphicsMenuDialog::GraphicsMenuDialog(rex::ui::ImGuiDrawer* drawer,
@@ -229,14 +243,13 @@ GraphicsMenuDialog::GraphicsMenuDialog(rex::ui::ImGuiDrawer* drawer,
     : ImGuiDialog(drawer),
       config_path_(std::move(config_path)),
       toggle_fps_(std::move(toggle_fps)),
-      toggle_tier_hud_(toggle_tier_hud),
+      toggle_tier_hud_(std::move(toggle_tier_hud)),
       request_close_(std::move(request_close)),
       start_scale_(Get("resolution_scale")),
       start_aa_(Get("swap_post_effect")),
       start_fullscreen_(Get("fullscreen")),
       start_language_(Get("user_language")),
-      start_aspect_(Get("aspect_ratio")),
-      expansion_(std::move(toggle_tier_hud)) {
+      start_aspect_(Get("aspect_ratio")) {
   teammates::SetMenuOpen(true);
   jukebox::SetMenuOpen(true);
 }
@@ -244,40 +257,28 @@ GraphicsMenuDialog::GraphicsMenuDialog(rex::ui::ImGuiDrawer* drawer,
 void GraphicsMenuDialog::DrawTabContent(int tab_index) {
   switch (tab_index) {
     case 0:
-      DrawGraphics();
+      SubTabs("##settings_pages", std::pair("Graphics", [this] { DrawGraphics(); }),
+              std::pair("Controls", [this] { controls_.Draw(); }),
+              std::pair("Online", [this] { online_.Draw(); }),
+              std::pair("Saves", [this] { DrawSaves(); }));
       break;
     case 1:
-      controls_.Draw();
-      break;
-    case 2:
-      online_.Draw();
-      break;
-    case 3:
-      DrawSaves();
-      break;
-    case 4:
-      expansion_.Draw();
-      break;
-    case 5:
-      loot_.Draw();
-      break;
-    case 6:
-      builds_.Draw();
-      break;
-    case 7:
-      boss_rush_.Draw();
-      break;
-    case 8:
-      jukebox_.Draw();
-      break;
-    case 9:
       DrawHud();
       break;
-    case 10:
-      achievements::DrawPanel();
+    case 2:
+      gameplay_.Draw();
       break;
-    case 11:
-      database::DrawPanel();
+    case 3:
+      builds_.Draw();
+      break;
+    case 4:
+      SubTabs("##collection_pages", std::pair("Loot", [this] { loot_.Draw(); }),
+              std::pair("Boss Rush Loot", [this] { loot_.DrawBossRush(); }),
+              std::pair("Achievements", [] { achievements::DrawPanel(); }),
+              std::pair("Database", [] { database::DrawPanel(); }));
+      break;
+    case 5:
+      jukebox_.Draw();
       break;
     default:
       break;
@@ -304,7 +305,7 @@ void GraphicsMenuDialog::OnDraw(ImGuiIO& io) {
                                       ImVec2(std::max(600.0f, io.DisplaySize.x - 40.0f),
                                              std::max(400.0f, io.DisplaySize.y - 40.0f)));
   const std::string title =
-      std::string("Settings - HarmonyRecomp ") + BuildVersion() + " (F6)###settings";
+      std::string("HoD Expansion Mod ") + mod_tiers::ModVersion() + " (F6)###settings";
   bool main_open = true;
   if (ImGui::Begin(title.c_str(), &main_open, 0)) {
     if (const std::string update = AvailableUpdate(); !update.empty()) {
@@ -411,7 +412,7 @@ void GraphicsMenuDialog::OnDraw(ImGuiIO& io) {
     const float offset_x = 40.0f + static_cast<float>(i) * 32.0f;
     const float offset_y = 44.0f + static_cast<float>(i) * 26.0f;
     ImGui::SetNextWindowPos(ImVec2(offset_x, offset_y), ImGuiCond_FirstUseEver);
-    const ImVec2 def_sz = (i >= 4) ? ImVec2(560.0f, 520.0f) : ImVec2(410.0f, 420.0f);
+    const ImVec2 def_sz = (i >= 1) ? ImVec2(560.0f, 520.0f) : ImVec2(410.0f, 420.0f);
     ImGui::SetNextWindowSize(def_sz, ImGuiCond_FirstUseEver);
     ImGui::SetNextWindowSizeConstraints(ImVec2(320.0f, 220.0f),
                                         ImVec2(std::max(560.0f, io.DisplaySize.x - 40.0f),
@@ -437,9 +438,20 @@ void GraphicsMenuDialog::OnDraw(ImGuiIO& io) {
 
 // Every on-screen overlay in one place. All local: nothing here is sent to the party.
 void GraphicsMenuDialog::DrawHud() {
-  ImGui::TextDisabled("On-screen overlays. Only your screen; saved between sessions.");
+  ImGui::TextDisabled("On-screen displays. Only your screen; saved between sessions.");
   ImGui::Spacing();
-  ImGui::TextDisabled("General");
+  // Its own scroll area, so the tab row stays in view.
+  if (ImGui::BeginChild("##hud_sections", ImVec2(0.0f, 0.0f), ImGuiChildFlags_NavFlattened)) {
+    DrawHudGeneral();
+    extras::DrawHudToggles();
+    ImGui::Spacing();
+    ui_layout::DrawHudSection();
+  }
+  ImGui::EndChild();
+}
+
+void GraphicsMenuDialog::DrawHudGeneral() {
+  if (!ImGui::CollapsingHeader("General##hud", ImGuiTreeNodeFlags_DefaultOpen)) return;
   bool fps = ShowFps();
   if (ImGui::Checkbox("FPS counter (F2)##hud", &fps) && toggle_fps_) {
     toggle_fps_(fps);
@@ -458,10 +470,6 @@ void GraphicsMenuDialog::DrawHud() {
   }
   if (ImGui::IsItemHovered()) ImGui::SetTooltip("F9 opens the patch notes any time.");
   jukebox::DrawMiniPlayerSettings();
-  ImGui::Spacing();
-  extras::DrawHudToggles();
-  ImGui::Spacing();
-  ui_layout::DrawHudSection();
 }
 
 void GraphicsMenuDialog::DrawSaves() {
@@ -527,10 +535,6 @@ void GraphicsMenuDialog::DrawGraphics() {
                         "that need a lower frame rate. Unlocked: as fast as possible.");
     }
   }
-  bool fps = ShowFps();
-  if (ImGui::Checkbox("FPS counter (F2)", &fps) && toggle_fps_) {
-    toggle_fps_(fps);
-  }
   ComboSetting("Anisotropic filtering", "anisotropic_override", kAniso);
   ImGui::TextDisabled("  applies to newly loaded textures");
 
@@ -554,6 +558,8 @@ void GraphicsMenuDialog::DrawGraphics() {
   RestartHint(start_language_, "user_language");
   ComboSetting("Aspect ratio (experimental)", "aspect_ratio", kAspect);
   RestartHint(start_aspect_, "aspect_ratio");
+  ImGui::Spacing();
+  ImGui::TextDisabled("HarmonyRecomp %s", BuildVersion());
 }
 
 }  // namespace harmony

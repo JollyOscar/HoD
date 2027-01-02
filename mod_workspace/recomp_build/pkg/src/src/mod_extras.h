@@ -36,6 +36,7 @@ namespace harmony::extras {
 uint32_t ExtrasNetMagic();
 uint8_t ExtrasNetWireVersion();
 void BroadcastExtrasPacket(const void* data, size_t len);
+void ClearLoadouts();  // Prestige: the gear of the saved loadouts is gone
 
 // Loads persisted v3 preferences (<user_data_root>/mod_extras.toml), loadout presets
 // (<user_data_root>/mod_loadouts.toml), and the build-time loot catalog
@@ -93,7 +94,8 @@ void OnStageLifecycleEvent(int event_type, int chapter, bool is_hard, int end_re
 
 class LootTab {
  public:
-  void Draw();
+  void Draw();          // drop tables, wishlist, loot history
+  void DrawBossRush();  // what only a Boss Rush gives
 };
 
 class BuildsTab {
@@ -101,10 +103,9 @@ class BuildsTab {
   void Draw();
 };
 
-class BossRushTab {
- public:
-  void Draw();
-};
+// F6 > Gameplay (mod_tiers.cpp): the insides of two of its sections.
+void DrawBossRushSection();  // route, difficulty, start / stop, Endless, bests
+void DrawBossWarpSection();  // under Practice
 
 // The colour palettes of every character: a tab of BuildsTab and of the main menu's Customization page.
 void DrawPaletteEditor();
@@ -115,6 +116,7 @@ void WarpToBossHotkey();
 // Game thread, once a boss chest has given its own item: the local player's roll for this chapter's
 // Boss Rush exclusive (rush_loot_core.h). Global item id to give on top, 0 = nothing.
 uint32_t RollBossRushExclusive();
+bool BossRushRunning();  // or Endless, the host's included
 
 // For the Boss Rush and Endless rows of chapter select (menu_modes.cpp). Tiers 0 Normal .. 3 Legend.
 std::pair<int, int> RushRoute();  // first and last chapter set in F6
@@ -132,8 +134,9 @@ void BeginRushFromMenu(bool endless, int first_ch, int start_ch, int end_ch, int
 // Dev test driver (testbot.cpp, only while HRMOD_TEST_SCRIPT is set). Same code paths as the
 // F6 buttons: a local warp to (x, y), the party boss warp, and the Boss Rush start button.
 void TestAdjustHp(float delta);
+void TestEat(uint32_t gid);  // the effect of a consumable (global item id) on the local player, through the game's own call
 void TestSetStatus(int id, float secs);  // the game's own status effect (poison, curse, stone, ...) on the local player
-// The wishlist of F6 > Loot (catalog type, id). Setting saves mod_extras.toml and returns how many are on the list.
+// The wishlist of F6 > Collection > Loot (catalog type, id). Setting saves mod_extras.toml and returns how many are on the list.
 size_t SetWished(int item_type, int item_id, bool on);
 bool IsWished(int item_type, int item_id);
 void TestRoster(int select_id);  // dev: log the game's roster; select_id > 0 also picks that character
@@ -141,6 +144,7 @@ bool OutfitHasCustomColours(int char_id, int outfit);  // someone in the room re
 void TestOutfit(int char_id, int slot);  // dev: the outfit colour (0..7) this bot plays a character in
 void TestPaletteScan(int char_id);  // dev: log where guest memory holds that character's palettes
 void TestRequestWarp(float x, float y, const std::string& label);
+void WarpToBoss(int chapter);  // this player only (practice)
 bool TestBossWarp(int chapter, bool outside_door, float sink_px = 0.0f);
 bool TestStartBossRush(int start_ch, int end_ch, int tier_mode, bool endless = false, int start_wave = 1);
 // F6 "Stop" (an Endless run ends with its scoreboard); returns the toast.

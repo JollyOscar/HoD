@@ -12,6 +12,7 @@
 #include "boss_hud.h"
 #include "mod_tiers.h"
 #include "party_scale_core.h"
+#include "rival.h"
 #include "stage_flow.h"
 #include "testbot.h"
 
@@ -52,7 +53,8 @@ int CountPlayers(const uint8_t* base) {
   if (!slots) return 0;
   int n = 0;
   for (uint32_t i = 0; i < static_cast<uint32_t>(kMaxPlayers); ++i) {
-    if (ObjectForHandle(base, LoadU32(base, slots + 4u * i)) != 0) ++n;
+    const uint32_t player = ObjectForHandle(base, LoadU32(base, slots + 4u * i));
+    if (player != 0 && !harmony::rival::Is(player)) ++n;
   }
   return n;
 }

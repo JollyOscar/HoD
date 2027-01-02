@@ -42,6 +42,7 @@ LANGS = ("en", "ja", "de", "es", "fr", "it")
 # ---------------------------------------------------------------------------
 # 20 New Weapons (IDs 145..164)
 # min_tier: 0 or 1 = drops on Hard+ and Legend, 2 = Legend only. Normal and plain Hard never get custom gear.
+# max_tier: 1 = Hard+ only (left out = up to Legend). wire_custom_gear_drops skips the item above it.
 # ---------------------------------------------------------------------------
 CUSTOM_WEAPONS: List[dict] = [
     # --- Category 1: Endgame +1 Upgrades of Iconic Base-Game Favorites ---
@@ -94,7 +95,7 @@ CUSTOM_WEAPONS: List[dict] = [
         "origin_tag": 405, "drops": [("stage00_07_set_hard", "boss", 35)],
     },
     {
-        "id": 153, "base_id": 34, "min_tier": 0, "name": "Vorpal Blade +1",
+        "id": 153, "base_id": 34, "min_tier": 2, "name": "Vorpal Blade +1",
         "desc": "Razor-keen blade that carves\nfurther with each swift stride.",
         "atk": 20, "atk2": 20, "stats": {"str": 3, "lck": 2},
         "origin_tag": 410, "drops": [("stage00_10_set_hard", "boss", 40)],
@@ -145,13 +146,13 @@ CUSTOM_WEAPONS: List[dict] = [
     {
         "id": 160, "base_id": 140, "min_tier": 2, "name": "Claimh Solais +2",
         "desc": "Radiant sovereign greatsword\nblazing with pure holy light.",
-        "atk": 126, "atk2": 126, "stats": {"str": 9, "int": 9},
+        "atk": 140, "atk2": 140, "stats": {"str": 9, "int": 9},
         "origin_tag": 410, "drops": [("stage00_10_set_hard", "boss", 32)],
     },
     {
         "id": 161, "base_id": 141, "min_tier": 2, "name": "Yasutsuna +2",
         "desc": "Peerless Doujikiri katana forged\nto sever demons in a flash.",
-        "atk": 58, "atk2": 58, "stats": {"str": 4, "lck": 4},
+        "atk": 76, "atk2": 76, "stats": {"str": 4, "lck": 4},
         "origin_tag": 411, "drops": [("stage00_11_set_hard", "boss", 32)],
     },
     {
@@ -209,7 +210,7 @@ LATE_WEAPONS: List[dict] = [
     {
         "id": 243, "base_id": 125, "min_tier": 2, "name": "Longinus +1",
         "desc": "The spear of divinity, its\nancient light awake once more.",
-        "atk": 84, "atk2": 84, "stats": {"str": 6},  # swings faster than Claimh Solais +2: a little below it per second
+        "atk": 96, "atk2": 96, "stats": {"str": 6},  # swings faster than Claimh Solais +2 (140)
         "origin_tag": 404, "drops": [("stage00_05_set_hard", "boss", 34)],
     },
     {
@@ -241,6 +242,37 @@ LATE_WEAPONS: List[dict] = [
         "desc": "Scepter that has soaked up the\nlight of a full moon.",
         "atk": 52, "atk2": 52, "stats": {"str": 3, "int": 5},
         "origin_tag": 407, "drops": [("stage00_04_set_hard", "purple", 15)],
+    },
+    # --- New +1 picks (Dec 2026): Hard+ only (max_tier 1), then Legend only ---
+    {
+        "id": 249, "base_id": 85, "min_tier": 1, "max_tier": 1, "name": "Daybreak +1",
+        "desc": "Holy blade that wakes at\ndawn with a brighter edge.",
+        "atk": 64, "atk2": 64, "stats": {"str": 4},
+        "origin_tag": 403, "drops": [("stage00_02_set_hard", "boss", 34)],
+    },
+    {
+        "id": 250, "base_id": 82, "min_tier": 1, "max_tier": 1, "name": "Dainslef +1",
+        "desc": "A sword that must draw blood\nonce drawn. Now it never misses.",
+        "atk": 48, "atk2": 48, "stats": {"str": 4},
+        "origin_tag": 403, "drops": [("stage00_02_set_hard", "purple", 15)],
+    },
+    {
+        "id": 251, "base_id": 81, "min_tier": 1, "max_tier": 1, "name": "Ascalon +1",
+        "desc": "Dragon-slaying sword, its\nedge sharpened on a scale.",
+        "atk": 62, "atk2": 62, "stats": {"str": 4},
+        "origin_tag": 406, "drops": [("stage00_08_set_hard", "green", 15)],
+    },
+    {
+        "id": 252, "base_id": 80, "min_tier": 2, "name": "Balmung +1",
+        "desc": "The demonic dragon slayer,\nreforged in dragon fire.",
+        "atk": 77, "atk2": 77, "stats": {"str": 6},
+        "origin_tag": 405, "drops": [("stage00_07_set_hard", "purple", 15)],
+    },
+    {
+        "id": 253, "base_id": 92, "min_tier": 2, "name": "Alucard Shield +1",
+        "desc": "Dracula's son's shield,\nstill strong against all.",
+        "atk": 0, "atk2": 0, "stats": {"con": 12, "mnd": 12, "hp": 30},
+        "origin_tag": 411, "drops": [("stage00_11_set_hard", "purple", 15)],
     },
 ]
 ALL_WEAPONS: List[dict] = CUSTOM_WEAPONS + LATE_WEAPONS
@@ -284,9 +316,9 @@ CUSTOM_GUARDS: List[dict] = [
         "origin_tag": 405, "drops": [("stage00_07_set_hard", "boss", 32)],
     },
     {
-        "id": 255, "base_id": 134, "min_tier": 1, "name": "Dracula's Tunic +1",
+        "id": 255, "base_id": 134, "min_tier": 2, "name": "Dracula's Tunic +1",
         "desc": "Sovereign dark lord's vestments\nwoven with vampire majesty.",
-        "stats": {"str": 10, "int": 10, "con": 10, "mnd": 10, "lck": 6, "hp": 26, "mp": 26, "def": 34},
+        "stats": {"str": 13, "int": 13, "con": 13, "mnd": 13, "lck": 6, "hp": 36, "mp": 24, "def": 37},
         "origin_tag": 406, "drops": [("stage00_08_set_hard", "boss", 32)],
     },
     {
@@ -296,9 +328,9 @@ CUSTOM_GUARDS: List[dict] = [
         "origin_tag": 405, "drops": [("stage00_07_set_hard", "boss", 32)],
     },
     {
-        "id": 257, "base_id": 168, "min_tier": 1, "name": "Robe Decollete +1",
+        "id": 257, "base_id": 168, "min_tier": 2, "name": "Robe Decollete +1",
         "desc": "Exquisite enchanted gown with\naccelerated MP recovery.",
-        "effect_val": 3, "stats": {"str": 8, "int": 10, "con": 12, "mnd": 12, "hp": 35, "mp": 35, "def": 33},
+        "effect_val": 3, "stats": {"str": 8, "int": 12, "con": 13, "mnd": 13, "lck": 0, "hp": 42, "mp": 24, "def": 37},
         "origin_tag": 407, "drops": [("stage00_04_set_hard", "boss", 35)],
     },
     {
@@ -322,7 +354,7 @@ CUSTOM_GUARDS: List[dict] = [
         "origin_tag": 406, "drops": [("stage00_08_set_hard", "boss", 32)],
     },
     {
-        "id": 261, "base_id": 231, "min_tier": 1, "name": "Simon's Cloak +1",
+        "id": 261, "base_id": 231, "min_tier": 2, "name": "Simon's Cloak +1",
         "desc": "Heroic hunter's cloak granting\nstalwart vigor and strength.",
         "stats": {"str": 7, "int": 4, "con": 4, "mnd": 6, "hp": 75, "def": 14},
         "origin_tag": 408, "drops": [("stage00_03_set_hard", "boss", 35)],
@@ -330,19 +362,19 @@ CUSTOM_GUARDS: List[dict] = [
     {
         "id": 262, "base_id": 245, "min_tier": 2, "name": "Fuma's Armor +1",
         "desc": "Masterwork Getsu clan armor\nbrimming with spiritual energy.",
-        "effect_val": 4, "stats": {"str": 13, "int": 13, "con": 5, "mp": 45, "def": 34},
+        "effect_val": 4, "stats": {"str": 15, "int": 15, "con": 10, "mnd": 5, "lck": 0, "hp": 36, "mp": 45, "def": 40},
         "origin_tag": 411, "drops": [("stage00_11_set_hard", "boss", 32)],
     },
     {
         "id": 263, "base_id": 246, "min_tier": 2, "name": "Fuma's Helm +1",
         "desc": "Masterwork Getsu clan helm that\nrapidly channels spiritual power.",
-        "effect_val": 3, "stats": {"str": 10, "int": 10, "mp": 45, "def": 16},
+        "effect_val": 3, "stats": {"str": 12, "int": 12, "con": 6, "mnd": 4, "lck": 0, "hp": 30, "mp": 45, "def": 17},
         "origin_tag": 411, "drops": [("stage00_11_set_hard", "boss", 32)],
     },
     {
         "id": 264, "base_id": 247, "min_tier": 2, "name": "Fuma's Greaves +1",
         "desc": "Masterwork Getsu clan greaves\ngranting wind-swift footing.",
-        "effect_val": 60, "stats": {"str": 8, "int": 8, "mp": 22, "def": 14},
+        "effect_val": 60, "stats": {"str": 10, "int": 10, "con": 5, "mnd": 0, "lck": 0, "hp": 20, "mp": 22, "def": 15},
         "origin_tag": 411, "drops": [("stage00_11_set_hard", "boss", 32)],
     },
     {
@@ -354,19 +386,19 @@ CUSTOM_GUARDS: List[dict] = [
     {
         "id": 266, "base_id": 241, "min_tier": 2, "name": "Retro Helm +1",
         "desc": "8-bit legend's helm empowered\nwith timeless hunter grit.",
-        "effect_val": 6, "stats": {"str": 10, "int": 5, "con": 4, "lck": 8, "hp": 20, "mp": 20, "def": 16},
+        "effect_val": 6, "stats": {"str": 12, "int": 6, "con": 6, "mnd": 3, "lck": 8, "hp": 25, "mp": 20, "def": 17},
         "origin_tag": 410, "drops": [("stage00_10_set_hard", "boss", 32)],
     },
     {
         "id": 267, "base_id": 242, "min_tier": 2, "name": "Retro Boots +1",
         "desc": "8-bit legend's boots infused\nwith swift stride and power.",
-        "effect_val": 55, "stats": {"str": 8, "int": 4, "lck": 6, "hp": 18, "mp": 18, "def": 14},
+        "effect_val": 55, "stats": {"str": 10, "int": 5, "con": 4, "mnd": 0, "lck": 6, "hp": 22, "mp": 18, "def": 15},
         "origin_tag": 410, "drops": [("stage00_10_set_hard", "boss", 32)],
     },
     {
         "id": 268, "base_id": 243, "min_tier": 2, "name": "Retro Cloak +1",
         "desc": "8-bit legend's cloak billowing\nwith classic vampire-slaying vigor.",
-        "effect_val": 5, "stats": {"str": 7, "int": 4, "con": 4, "lck": 5, "hp": 22, "mp": 22, "def": 12},
+        "effect_val": 5, "stats": {"str": 9, "int": 5, "con": 6, "mnd": 0, "lck": 6, "hp": 30, "mp": 22, "def": 14},
         "origin_tag": 410, "drops": [("stage00_10_set_hard", "boss", 32)],
     },
     {
@@ -406,7 +438,7 @@ CUSTOM_GUARDS: List[dict] = [
         "origin_tag": 402, "drops": [("stage00_01_set_hard", "boss", 40)],
     },
     {
-        "id": 275, "base_id": 0, "min_tier": 1, "name": "Artemis Shoes +1",
+        "id": 275, "base_id": 0, "min_tier": 2, "name": "Artemis Shoes +1",
         "desc": "Goddess-blessed boots granting\nwinged speed and arcane mastery.",
         "effect_id": 1, "effect_val": 55,
         "stats": {"int": 10, "con": 6, "mnd": 7, "lck": 9, "mp": 20, "def": 14},
@@ -422,10 +454,10 @@ CUSTOM_GUARDS: List[dict] = [
         "origin_tag": 404, "drops": [("stage00_05_set_hard", "boss", 34), ("stage00_07_set_hard", "boss", 30)],
     },
     {
-        "id": 277, "base_id": 50, "min_tier": 1, "name": "Witch's Hat +1",
+        "id": 277, "base_id": 50, "min_tier": 2, "name": "Witch's Hat +1",
         "desc": "Enchanted hat of the dark sisterhood\nthat hastens MP recovery.",
         "effect_id": 6, "effect_val": 2,
-        "stats": {"int": 13, "mnd": 11, "con": 4, "lck": 6, "mp": 35, "def": 15},
+        "stats": {"str": 0, "int": 14, "con": 6, "mnd": 12, "lck": 6, "hp": 20, "mp": 30, "def": 16},
         "origin_tag": 404, "drops": [("stage00_05_set_hard", "boss", 36), ("stage00_09_set_hard", "boss", 34)],
     },
     {
@@ -460,7 +492,8 @@ CUSTOM_GUARDS: List[dict] = [
 ]
 
 # ---------------------------------------------------------------------------
-# Armor and accessories after Sorin's (282..292); written by patchers/late_gear.py. +1 of 3 and 4-star pieces only.
+# Armor and accessories after Sorin's (282..292); written by patchers/late_gear.py. +1 of 3 and 4-star pieces
+# (and of the 5-star Feather Boots and Healing Mail).
 # ---------------------------------------------------------------------------
 LATE_GUARDS: List[dict] = [
     # --- Hard+ ---
@@ -478,13 +511,13 @@ LATE_GUARDS: List[dict] = [
         "origin_tag": 406, "drops": [("stage00_08_set_hard", "boss", 34)],
     },
     {
-        "id": 295, "base_id": 28, "min_tier": 1, "name": "Minerva Greaves +1",
+        "id": 295, "base_id": 28, "min_tier": 2, "name": "Minerva Greaves +1",
         "desc": "Greaves blessed once more\nby the goddess of war.",
-        "stats": {"str": 8, "int": 8, "mnd": 8, "hp": 15, "mp": 15, "def": 15},
+        "stats": {"str": 8, "int": 9, "con": 0, "mnd": 9, "lck": 0, "hp": 18, "mp": 12, "def": 15},
         "origin_tag": 410, "drops": [("stage00_10_set_hard", "boss", 34)],
     },
     {
-        "id": 296, "base_id": 170, "min_tier": 1, "name": "Europa's Dress +1",
+        "id": 296, "base_id": 170, "min_tier": 2, "name": "Europa's Dress +1",
         "desc": "A dress that carries more of\nthe goddess's blessing.",
         "stats": {"str": 11, "int": 11, "con": 11, "mnd": 11, "lck": 11, "hp": 32, "mp": 32, "def": 33},
         "origin_tag": 410, "drops": [("stage00_10_set_hard", "boss", 34)],
@@ -556,19 +589,19 @@ LATE_GUARDS: List[dict] = [
     {
         "id": 307, "base_id": 177, "min_tier": 2, "name": "Samurai Plate +1",
         "desc": "Armor of a warlord who never\ntook a step back.",
-        "stats": {"str": 11, "int": 6, "con": 9, "mnd": 6, "hp": 60, "def": 37},
+        "stats": {"str": 14, "int": 6, "con": 12, "mnd": 8, "lck": 0, "hp": 70, "mp": 0, "def": 40},
         "origin_tag": 404, "drops": [("stage00_05_set_hard", "boss", 34)],
     },
     {
         "id": 308, "base_id": 43, "min_tier": 2, "name": "Samurai Helmet +1",
         "desc": "Crested helmet of a warlord,\nscarred but unbroken.",
-        "stats": {"str": 10, "con": 8, "hp": 30, "def": 17},
+        "stats": {"str": 14, "int": 3, "con": 10, "mnd": 5, "lck": 0, "hp": 40, "mp": 0, "def": 17},
         "origin_tag": 406, "drops": [("stage00_08_set_hard", "green", 15)],
     },
     {
         "id": 309, "base_id": 5, "min_tier": 2, "name": "Samurai Leggings +1",
         "desc": "Leggings of a warlord who\nmarched through a hundred wars.",
-        "stats": {"str": 8, "con": 5, "hp": 30, "def": 15},
+        "stats": {"str": 11, "int": 0, "con": 7, "mnd": 4, "lck": 0, "hp": 40, "mp": 0, "def": 15},
         "origin_tag": 407, "drops": [("stage00_04_set_hard", "green", 15)],
     },
     {
@@ -581,7 +614,7 @@ LATE_GUARDS: List[dict] = [
     {
         "id": 311, "base_id": 136, "min_tier": 2, "name": "Demon's Mail +1",
         "desc": "Mail whose dark powers no\nlonger sleep.",
-        "stats": {"str": 14, "con": 10, "hp": 35, "def": 40},
+        "stats": {"str": 11, "int": 0, "con": 13, "mnd": 0, "lck": 0, "hp": 60, "mp": 0, "def": 44},
         "origin_tag": 409, "drops": [("stage00_09_set_hard", "purple", 15)],
     },
     # --- Hard+ ---
@@ -653,9 +686,9 @@ LATE_GUARDS: List[dict] = [
         "origin_tag": 405, "drops": [("stage00_07_set_hard", "green", 15)],
     },
     {
-        "id": 323, "base_id": 40, "min_tier": 1, "name": "Midnight Tiara +1",
+        "id": 323, "base_id": 40, "min_tier": 2, "name": "Midnight Tiara +1",
         "desc": "Black tiara whose jewels hold\nthe calm of midnight.",
-        "stats": {"int": 11, "mnd": 18, "hp": 25, "mp": 25, "def": 15},
+        "stats": {"str": 0, "int": 13, "con": 4, "mnd": 20, "lck": 0, "hp": 30, "mp": 20, "def": 16},
         "origin_tag": 408, "drops": [("stage00_03_set_hard", "green", 15)],
     },
     {
@@ -663,6 +696,133 @@ LATE_GUARDS: List[dict] = [
         "desc": "Ring of a fighter who shrugs off\neven the heaviest blows.",
         "effect_val": -40, "stats": {"con": 10, "hp": 30, "def": 6},  # effect 23: shorter stun after a hit (tough_ring.cpp; the game's own +30 makes it longer)
         "origin_tag": 401, "drops": [("stage00_00_set_hard", "boss", 34)],
+    },
+    # --- New +1 picks (Dec 2026): Hard+ only (max_tier 1), then Legend only ---
+    {
+        "id": 325, "base_id": 219, "min_tier": 1, "max_tier": 1, "name": "Crimson Cloak +1",
+        "desc": "Blood-red cloak that grows\nheavier with every hunt.",
+        "stats": {"str": 7, "int": 4, "mnd": 6, "hp": 25, "mp": 20, "def": 11},
+        "origin_tag": 409, "drops": [("stage00_09_set_hard", "green", 15)],
+    },
+    {
+        "id": 326, "base_id": 205, "min_tier": 1, "max_tier": 1, "name": "Valkyrie Mail +1",
+        "desc": "Battle mail of the Valkyries,\nstill proof against poison.",
+        "stats": {"str": 12, "int": 6, "con": 6, "mnd": 12, "hp": 30, "mp": 25, "def": 33},
+        "origin_tag": 406, "drops": [("stage00_08_set_hard", "boss", 34)],
+    },
+    {
+        "id": 327, "base_id": 72, "min_tier": 1, "max_tier": 1, "name": "Valkyrie Mask +1",
+        "desc": "Winged mask that steadies\nthe eye before a strike.",
+        "stats": {"str": 10, "mnd": 10, "hp": 22, "mp": 18, "def": 15},
+        "origin_tag": 410, "drops": [("stage00_10_set_hard", "green", 15)],
+    },
+    {
+        "id": 328, "base_id": 30, "min_tier": 1, "max_tier": 1, "name": "Valkyrie Greaves +1",
+        "desc": "Greaves made for riders\nwho never turn back.",
+        "stats": {"str": 7, "mnd": 6, "lck": 3, "hp": 15, "mp": 12, "def": 14},
+        "origin_tag": 409, "drops": [("stage00_09_set_hard", "green", 15)],
+    },
+    {
+        "id": 329, "base_id": 34, "min_tier": 1, "max_tier": 1, "name": "Gambler Glasses +1",
+        "desc": "Tinted lenses that read the\nodds before the dice land.",
+        "stats": {"str": 3, "int": 3, "lck": 12, "def": 8},
+        "origin_tag": 401, "drops": [("stage00_00_set_hard", "boss", 34)],
+    },
+    {
+        "id": 330, "base_id": 87, "min_tier": 1, "max_tier": 1, "name": "Rosary +1",
+        "desc": "Prayer beads worn smooth\nby a thousand vigils.",
+        "stats": {"con": 8, "mnd": 8, "hp": 25, "def": 5},
+        "origin_tag": 411, "drops": [("stage00_11_set_hard", "green", 15)],
+    },
+    {
+        "id": 331, "base_id": 49, "min_tier": 1, "max_tier": 1, "name": "Viking Helmet +1",
+        "desc": "Horned helm of a raider\nwho came home every time.",
+        "stats": {"str": 9, "con": 4, "hp": 25, "def": 15},
+        "origin_tag": 402, "drops": [("stage00_01_set_hard", "purple", 15)],
+    },
+    {
+        "id": 332, "base_id": 212, "min_tier": 1, "max_tier": 1, "name": "Brilliant Mail +1",
+        "desc": "Shining mail that throws\nsubweapons even harder.",
+        "effect_val": 8, "stats": {"str": 8, "int": 6, "con": 6, "hp": 30, "def": 32},
+        "origin_tag": 404, "drops": [("stage00_05_set_hard", "green", 15)],
+    },
+    {
+        "id": 333, "base_id": 90, "min_tier": 1, "max_tier": 1, "name": "Power Belt +1",
+        "desc": "Thick leather belt that\nputs weight behind a swing.",
+        "stats": {"str": 7, "con": 4, "hp": 25, "def": 5},
+        "origin_tag": 403, "drops": [("stage00_02_set_hard", "boss", 34)],
+    },
+    {
+        "id": 334, "base_id": 115, "min_tier": 1, "max_tier": 1, "name": "Moon Brooch +1",
+        "desc": "Silver brooch that holds\nthe light of a half moon.",
+        "stats": {"int": 4, "con": 5, "mnd": 7, "lck": 3, "hp": 18, "mp": 18, "def": 6},
+        "origin_tag": 407, "drops": [("stage00_04_set_hard", "green", 15)],
+    },
+    {
+        "id": 335, "base_id": 36, "min_tier": 1, "max_tier": 1, "name": "Arachne Hennin +1",
+        "desc": "Tall hat spun from spider\nsilk, light as a thought.",
+        "stats": {"int": 8, "con": 4, "mnd": 8, "lck": 4, "mp": 30, "def": 15},
+        "origin_tag": 406, "drops": [("stage00_08_set_hard", "green", 15)],
+    },
+    {
+        "id": 336, "base_id": 10, "min_tier": 1, "max_tier": 1, "name": "Succubus Boots +1",
+        "desc": "Heeled boots that lend\ntheir wearer a demon's wit.",
+        "stats": {"int": 9, "con": 4, "mnd": 6, "mp": 20, "def": 13},
+        "origin_tag": 405, "drops": [("stage00_07_set_hard", "green", 15)],
+    },
+    {
+        "id": 337, "base_id": 244, "min_tier": 1, "max_tier": 1, "name": "Feather Boots +1",
+        "desc": "Boots light as a feather.\nThe back dash goes further.",
+        "effect_val": 50, "stats": {"str": 4, "int": 4, "con": 4, "hp": 15, "mp": 12, "def": 14},
+        "origin_tag": 410, "drops": [("stage00_10_set_hard", "boss", 34)],
+    },
+    {
+        "id": 338, "base_id": 166, "min_tier": 2, "name": "Healing Mail +1",
+        "desc": "Blessed mail that mends\nits wearer three times faster.",
+        "effect_val": 3, "stats": {"str": 8, "con": 12, "mnd": 10, "hp": 60, "def": 37},
+        "origin_tag": 402, "drops": [("stage00_01_set_hard", "boss", 34)],
+    },
+    {
+        "id": 339, "base_id": 171, "min_tier": 2, "name": "Heavy Armor +1",
+        "desc": "Thick plate, reworked so it\nslows its wearer half as much.",
+        "effect_val": -10, "stats": {"con": 14, "mnd": 12, "hp": 70, "def": 42},
+        "origin_tag": 411, "drops": [("stage00_11_set_hard", "purple", 15)],
+    },
+    {
+        "id": 340, "base_id": 74, "min_tier": 2, "name": "Dragon Helm +1",
+        "desc": "Dragon-crested helm. Its\nwearer's blows bite deeper.",
+        "effect_val": 30, "stats": {"str": 10, "con": 8, "hp": 30, "def": 17},
+        "origin_tag": 410, "drops": [("stage00_10_set_hard", "green", 15)],
+    },
+    {
+        "id": 341, "base_id": 44, "min_tier": 2, "name": "Shogun Helmet +1",
+        "desc": "War helm of a warlord. It\nleaves no room for doubt.",
+        "stats": {"str": 16, "int": -3, "hp": 25, "def": 16},
+        "origin_tag": 404, "drops": [("stage00_05_set_hard", "purple", 15)],
+    },
+    {
+        "id": 342, "base_id": 239, "min_tier": 2, "name": "Benten Raiment +1",
+        "desc": "Robe of the goddess of luck.\nHearts do even more in it.",
+        "effect_val": 75, "stats": {"int": 7, "mnd": 7, "lck": 10, "hp": 25, "mp": 35, "def": 12},
+        "origin_tag": 409, "drops": [("stage00_09_set_hard", "purple", 15)],
+    },
+    {
+        "id": 343, "base_id": 88, "min_tier": 2, "name": "Tear Of Blood +1",
+        "desc": "A crimson tear that never\ndried, warm to the touch.",
+        "stats": {"str": 8, "int": 8, "con": 6, "hp": 30, "mp": 30, "def": 8},
+        "origin_tag": 411, "drops": [("stage00_11_set_hard", "green", 15)],
+    },
+    {
+        "id": 344, "base_id": 107, "min_tier": 2, "name": "Diamond Brooch +1",
+        "desc": "Flawless brooch that sharpens\nevery spell cast near it.",
+        "stats": {"int": 9, "con": 5, "mnd": 8, "lck": 3, "hp": 20, "mp": 20, "def": 6},
+        "origin_tag": 404, "drops": [("stage00_05_set_hard", "boss", 34)],
+    },
+    {
+        "id": 345, "base_id": 42, "min_tier": 2, "name": "Princess Tiara +1",
+        "desc": "Royal tiara whose jewels\nbring luck to the clever.",
+        "stats": {"int": 14, "mnd": 10, "lck": 12, "mp": 40, "def": 16},
+        "origin_tag": 405, "drops": [("stage00_07_set_hard", "boss", 34)],
     },
 ]
 # Every stat these leave out is zero, also where the vanilla piece has one.
@@ -854,9 +1014,9 @@ GEAR_CHESTS = {"boss": (920, 10), "purple": (440, 5), "green": (240, 5)}
 def wire_custom_gear_drops(ssd: SsdFile, stage_stem: str, cfg: dict, tier_level: int = 2) -> int:
     """
     Inject custom +1/+2 gear drops assigned to `stage_stem` into its boss, purple and green chests
-    filtered by `min_tier <= tier_level`:
+    filtered by `min_tier <= tier_level <= max_tier` (max_tier left out = 2):
       tier_level 1 = Hard+  (min_tier 0 and 1: +1 gear & Shanoa glyphs)
-      tier_level 2 = Legend (everything, including the +2 weapons & mythic +1 sets)
+      tier_level 2 = Legend (everything but the Hard+ only gear (max_tier 1), including the +2 weapons & mythic +1 sets)
     Normal and plain Hard (tier_level 0) never get custom gear.
     """
     if tier_level < 1 or not cfg.get("custom_gear", {}).get("enabled", True):
@@ -869,7 +1029,7 @@ def wire_custom_gear_drops(ssd: SsdFile, stage_stem: str, cfg: dict, tier_level:
     additions: Dict[str, List[Tuple[int | None, ChestDrop]]] = {}  # (only chests with this random pool, drop)
     for item_type, specs in ((3, ALL_WEAPONS), (4, ALL_GUARDS)):
         for spec in specs:
-            if spec.get("min_tier", 0) > tier_level:
+            if not spec.get("min_tier", 0) <= tier_level <= spec.get("max_tier", 2):
                 continue
             for st, kind, w in spec["drops"]:
                 assert kind in GEAR_CHESTS, f"{spec['name']}: no {kind} chests"

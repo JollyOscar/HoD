@@ -43,6 +43,11 @@ constexpr uint32_t kLateBaseWeapon[] = {
     8,    // 246 Osafune +1
     106,  // 247 Shotel +1
     62,   // 248 Moon Rod +1
+    85,   // 249 Daybreak +1
+    82,   // 250 Dainslef +1
+    81,   // 251 Ascalon +1
+    80,   // 252 Balmung +1
+    92,   // 253 Alucard Shield +1
 };
 constexpr uint32_t kLateWeaponCount = sizeof(kLateBaseWeapon) / sizeof(kLateBaseWeapon[0]);
 

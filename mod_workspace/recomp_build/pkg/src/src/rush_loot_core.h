@@ -1,5 +1,5 @@
 // Boss Rush exclusives: items that only drop in a Boss Rush. One table for the roll (mod_extras.cpp
-// RollBossRushExclusive) and for F6 > Loot > Boss Rush. No engine, no globals: unit-tested offline
+// RollBossRushExclusive) and for F6 > Collection > Boss Rush Loot. No engine, no globals: unit-tested offline
 // (tools/tests/rush_loot_core_test.cpp).
 //
 // Each client rolls once per run for its own player when the boss chest of that chapter opens, on

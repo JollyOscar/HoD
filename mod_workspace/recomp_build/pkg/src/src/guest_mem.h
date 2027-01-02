@@ -2,6 +2,7 @@
 // One copy for every module; before, each file kept its own.
 #pragma once
 
+#include <atomic>
 #include <cstdint>
 #include <cstring>
 
@@ -63,6 +64,9 @@ inline constexpr uint32_t kPlayerListPtr = 0x8291D968u;
 inline constexpr uint32_t kObjectsPtr = 0x8291D9F0u;
 inline constexpr uint32_t kPlayerSlots = 6;
 
+// The rival of the curse Hunted (rival.cpp) is a player to the game, but none to the mod.
+inline std::atomic<uint32_t> g_not_a_player{0u};
+
 // The player object in a place of the game's player list, or 0.
 inline uint32_t PlayerInSlot(uint32_t slot) {
   const uint32_t list = U32(kPlayerListPtr), objects = U32(kObjectsPtr);
@@ -70,7 +74,8 @@ inline uint32_t PlayerInSlot(uint32_t slot) {
   const uint32_t handle = handles && slot < kPlayerSlots ? U32(handles + 4u * slot) : 0u;
   if (!handle || !table) return 0;
   const uint32_t entry = table + ((handle << 4) & 0xFFFF0u);
-  return U32(entry) == handle ? U32(entry + 4u) : 0u;
+  const uint32_t player = U32(entry) == handle ? U32(entry + 4u) : 0u;
+  return player != g_not_a_player.load(std::memory_order_relaxed) ? player : 0u;
 }
 
 // The player object behind a handle, or 0 when it isn't a player's.

@@ -94,10 +94,10 @@ check(len(again.chests()[2].get_chest_drops()) == 6, "a longer drop list survive
 check(again.gimmicks[3].name == "door" and again.gimmicks[4].x == 999, "records keep their order")
 check([e.codename for e in again.enemies] == ["skeleton", "x" * 23, "zombie"], "an added enemy survives a save")
 check(again.to_bytes() == ssd.to_bytes(), "a saved edit round-trips again")
-check(raises(lambda: c.set_chest_drops([ChestDrop(3, 1, 600), ChestDrop(3, 2, 401)]), ValueError),
-      "a chest over 1000 weight is refused")
-c.set_chest_drops([ChestDrop(3, 1, 600), ChestDrop(3, 2, 400)])
-check(sum(d.weight for d in c.get_chest_drops()) == 1000, "exactly 1000 is allowed")
+check(raises(lambda: c.set_chest_drops([ChestDrop(3, 1, 1001)]), ValueError), "a drop over 1000 weight is refused")
+c.set_chest_drops([ChestDrop(3, 1, 1000), ChestDrop(3, 2, 401)])
+check(sum(d.weight for d in c.get_chest_drops()) == 1401,
+      "a whole chest may pass 1000: the limit is per character (loot_tables_test.py, fullest_list)")
 check(raises(lambda: EnemySpawn(0, 0, 0, "y" * 24).to_bytes(), ValueError), "an enemy codename needs its null byte (max 23)")
 check(raises(lambda: SsdFile.from_bytes(b"SSD?" + bytes(60)), ValueError), "wrong magic is refused")
 check(raises(lambda: SsdFile.from_bytes(raw[:-30]), ValueError), "a cut-off file is refused, not read short")

@@ -7,12 +7,13 @@
 // disk, and none of the game's art is needed by the build or shipped. Display only, local only.
 //   data/gimmick/icon/icon00_weapon.dds   the icons of the enemy cards and the Yamato, in empty cells (icon_sheet_core.h)
 //   data/gimmick/icon/icon00_sub.dds      the icons of Sorin's skills, in empty cells (sorin_skills_core.h)
-//   data/opd/common/c_com00.col           the Yamato's wave and blades, in blank rows (yamato_look_core.h)
+//   data/opd/common/c_com00.col           the Yamato's wave and blades, in blank rows (yamato_look_core.h); a crit's number (crits_core.h)
+//   data/opd/common/p_com00.opd, f_com05*.csr   the "!" of a crit's number, in a blank place (crits_core.h)
 //   data/player/player_default.def        Sorin's starting sword, without the Fuma DLC only (sorin_text.h)
 //   data/opd/weapon/...                   the Yamato's sprites: the Muramasa's files, recoloured (yamato_look_core.h)
 namespace harmony::asset_patch {
 
-enum class File : int { kNone = 0, kIconSheet, kSharedPalette, kSomaOpd, kSomaCol, kAlucardOpd, kAlucardCol, kCharacters, kSubIconSheet };
+enum class File : int { kNone = 0, kIconSheet, kSharedPalette, kSomaOpd, kSomaCol, kAlucardOpd, kAlucardCol, kCharacters, kSubIconSheet, kCommonOpd, kDigitSheet };
 
 // Which of those files a guest path is (mod_tiers.cpp asks when a file is opened).
 File Identify(const std::string& guest_path);

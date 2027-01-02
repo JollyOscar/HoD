@@ -146,6 +146,12 @@ class ItemModel:
         total = max(1000, listed)
         return max(0, 1000 - listed) * 1000.0 / total, len(pool)
 
+    def fullest_list(self, drops) -> Tuple[int, int]:
+        """(weight sum, character id) of the character, Sorin included, who can use the most of a chest's list.
+        Up to 1000 every entry's chance is its own weight; past it the game rolls in 0..sum (rarer items, no pool)."""
+        return max((sum(d.weight for d in drops if self.usable((d.item_type, d.item_id), cid)), cid)
+                   for cid in (*CHAR_IDS, SORIN_ID))
+
 
 def misplaced_five_stars(model: ItemModel, vanilla: Dict[str, list], tiers: Dict[str, list], five: Iterable[Key],
                          base_of: Dict[Key, Key], allowed: Iterable[Tuple[str, Key]] = ()) -> List[Tuple[str, int, Key]]:

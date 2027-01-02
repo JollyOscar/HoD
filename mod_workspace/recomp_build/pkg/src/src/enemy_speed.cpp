@@ -30,10 +30,13 @@
 
 #include "enemy_speed.h"
 #include "boss_hud.h"
+#include "curses.h"
 #include "fps_probe.h"
 #include "frame_step.h"
 #include "endless.h"
 #include "party_scale.h"
+#include "practice.h"
+#include "rival.h"
 #include "sorin_crush.h"
 #include "sorin_lift.h"
 #include "sorin_moves.h"
@@ -408,8 +411,11 @@ REX_HOOK_RAW(sub_825BEF78) {
   uint32_t ea{};
   harmony::sorin_crush::OnStep(static_cast<float>(ctx.f1.f64));
   harmony::frame_step::OnFrame(ctx.f1.f64);  // framerate_fixes.cpp
+  harmony::rival::OnWorldStep(ctx, base, static_cast<float>(ctx.f1.f64));
   const float speed = harmony::mod_tiers::TierEnemySpeed() * harmony::endless::EnemySpeedMult() *
-                      harmony::sorin_crush::EnemyClock() * g_test_hold.load(std::memory_order_relaxed);
+                      harmony::sorin_crush::EnemyClock() * harmony::curses::EnemySpeed(harmony::curses::Active(base)) *
+                      harmony::practice::EnemyClock() *
+                      g_test_hold.load(std::memory_order_relaxed);
   harmony::party_scale::OnUpdateLoop(base);
   const float party_boss = harmony::party_scale::BossMult();
   const bool endless_hp = harmony::endless::HpTracking();

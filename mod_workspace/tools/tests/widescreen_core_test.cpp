@@ -76,7 +76,7 @@ static core::BackBuffer Resolve(const char* setting, uint32_t w = 1920, uint32_t
 }
 
 int main() {
-  // ---- 1. Back buffer sizes, for every choice in F6 > Graphics > Aspect ratio -------------------
+  // ---- 1. Back buffer sizes, for every choice in F6 > Settings > Graphics > Aspect ratio -------------------
   {
     core::BackBuffer b;
     CHECK(!core::ResolveBackBuffer("16:9", 1920, 1080, &b), "16:9 leaves it alone");

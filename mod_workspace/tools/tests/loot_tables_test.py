@@ -102,8 +102,9 @@ def totals(drops) -> dict:
 
 
 M = model()
-custom_min_tier = {(3, w["id"]): w.get("min_tier", 0) for w in ALL_WEAPONS}
-custom_min_tier.update({(4, g["id"]): g.get("min_tier", 0) for g in ALL_GUARDS})
+custom_tiers = {(3, w["id"]): (w.get("min_tier", 0), w.get("max_tier", 2)) for w in ALL_WEAPONS}  # tiers it may drop on
+custom_tiers.update({(4, g["id"]): (g.get("min_tier", 0), g.get("max_tier", 2)) for g in ALL_GUARDS})
+custom_found = {k: set() for k in custom_tiers}
 hard_stems = [s for s, (_, hard) in D.STAGE_CHAPTER.items() if hard]
 problems = {k: [] for k in ("untouched", "floors", "over", "budget", "pool", "tier_gear", "zero", "kinds", "normal")}
 custom_seen = 0
@@ -132,8 +133,8 @@ for stem in sorted(D.STAGE_CHAPTER):
             low = [(k, g.get(k, 0), wv) for k, wv in w.items() if g.get(k, 0) < wv]
             if low:
                 problems["floors"].append((stem, tier, kind, low))
-            if sum(g.values()) > 1000:
-                problems["over"].append((stem, tier, kind, sum(g.values())))
+            if M.fullest_list(got)[0] > 1000:
+                problems["over"].append((stem, tier, kind, M.fullest_list(got)))
             # A chest whose vanilla entries alone fill the budget still keeps each addition at 5
             # (0.5%), so it does not vanish (keep_vanilla_floors).
             budget = max(D.TIER_BUDGETS[kind], sum(w.values()) + 5 * len(set(g) - set(w)))
@@ -145,9 +146,11 @@ for stem in sorted(D.STAGE_CHAPTER):
                 if n and vs > 0 and M.pool_share(got, pa, pb, cid)[0] < vs * (1 - MAX_POOL_LOSS) - 1e-6:
                     problems["pool"].append((stem, tier, kind, cid))
             for k in g:
-                if k in custom_min_tier:
+                if k in custom_tiers:
                     custom_seen += 1
-                    if custom_min_tier[k] > tier:
+                    custom_found[k].add(tier)
+                    lo, hi = custom_tiers[k]
+                    if not lo <= tier <= hi:
                         problems["tier_gear"].append((stem, tier, k))
             if any(d.weight == 0 for d in got):
                 problems["zero"].append((stem, tier, kind))
@@ -156,22 +159,30 @@ for key, what in (("normal", "Normal and plain Hard stay byte for byte vanilla")
                   ("kinds", "chest colours read back as built"),
                   ("untouched", "brown and red chests are never touched on Hard+ / Legend"),
                   ("floors", "no vanilla entry ends below its vanilla Hard weight (duplicates counted together)"),
-                  ("over", "no chest lists more than 1000 (the roll is per mille)"),
+                  ("over", "no character's own list in a chest is over 1000 (the roll is per mille)"),
                   ("budget", "every chest stays inside its colour's budget (drops.TIER_BUDGETS, or vanilla + 0.5% per addition)"),
                   ("pool", f"no character loses more than {MAX_POOL_LOSS:.0%} of a chest's random pool share"),
-                  ("tier_gear", "custom gear only on the tier its min_tier allows"),
+                  ("tier_gear", "custom gear only on the tiers its min_tier and max_tier allow"),
                   ("zero", "no entry is left at weight 0")):
     bad = problems[key]
     check(not bad, what + (f": {bad[:3]}" if bad else ""))
 check(custom_seen > 0, f"custom gear was wired in at all ({custom_seen} entries over all stages and tiers)")
+# Every placed item drops on each tier from its min_tier (Hard+ at the lowest) to its max_tier, none missing.
+# ("chest_pool" gear needs a chest with that pool, which the made-up chests may not have.)
+specs = [((3, w["id"]), w) for w in ALL_WEAPONS] + [((4, g["id"]), g) for g in ALL_GUARDS]
+missing = [(s["name"], sorted(custom_found[k])) for k, s in specs if s["drops"] and "chest_pool" not in s
+           and custom_found[k] != set(range(max(1, s.get("min_tier", 0)), s.get("max_tier", 2) + 1))]
+check(not missing, "every placed item drops on all of its tiers, Hard+ only gear on Hard+ alone"
+      + (f": {missing[:3]}" if missing else ""))
 
 legend_more = 0
 for stem in hard_stems:
     h1, h2 = build(stem, 1, M), build(stem, 2, M)
     c1, c2 = h1.boss_chest(stem), h2.boss_chest(stem)
     k1, k2 = totals(c1.get_chest_drops()), totals(c2.get_chest_drops())
-    legend_more += len(k2) >= len(k1)
-check(legend_more == len(hard_stems), "Legend's boss chest lists at least what Hard+'s does")
+    hardplus_only = {k for k in k1 if custom_tiers.get(k, (0, 2))[1] < 2}
+    legend_more += len(k2) >= len(k1) - len(hardplus_only)
+check(legend_more == len(hard_stems), "Legend's boss chest lists at least what Hard+'s does, but for the Hard+ only gear")
 
 # ================================================================ the helpers on their own
 
@@ -252,6 +263,14 @@ check(m.roll([ChestDrop(13, 0, 300)], -1, -1, 1) == {(13, 0): (300.0, "L"), CM.E
       "no pool: the rest is the 2000G gold bag")
 over = m.roll([ChestDrop(13, 0, 1500), ChestDrop(13, 1, 500)], 3, -1, 1)
 check(over == {(13, 0): (750.0, "L"), (13, 1): (250.0, "L")}, "a list over 1000 rolls in 0..sum, the pool gets nothing")
+# fullest_list: the limit of 1000 counts what one character can use, never the whole chest
+m.mask[(3, 172)], m.raw_mask[(3, 172)] = 0, 1 << 11  # one of Sorin's own swords
+crowded = [ChestDrop(13, 0, 600), ChestDrop(8, 6, 300), ChestDrop(5, 4, 200), ChestDrop(3, 172, 350)]
+check(sum(d.weight for d in crowded) == 1450 and m.fullest_list(crowded) == (950, CM.SORIN_ID),
+      f"a chest over 1000 in all is fine while every character stays under it, Sorin counted too ({m.fullest_list(crowded)})")
+check(m.fullest_list(crowded + [ChestDrop(8, 6, 101)]) == (1001, 7), "...one character over 1000 is found")
+check(m.roll(crowded, -1, -1, 7)[(8, 6)] == (300.0, "L") and m.roll(crowded, -1, -1, 5)[(5, 4)] == (200.0, "L"),
+      "...and up to it every item's chance is its own weight")
 share, n = m.pool_share(drops, 3, 4, 1)
 check(n == len(pool_soma) and abs(share - 750) < 1e-9, "pool_share agrees with roll")
 check(m.pool_share(drops, -1, -1, 1) == (0.0, 0), "pool_share of no pool")

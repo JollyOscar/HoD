@@ -20,6 +20,7 @@
 #include <rex/memory/utils.h>
 #include <rex/system/kernel_state.h>
 
+#include "menu_modes.h"
 #include "menu_tiers.h"
 #include "menu_tiers_core.h"
 #include "mod_tiers.h"
@@ -153,6 +154,9 @@ REX_HOOK_RAW(sub_82223F00) {
 }
 
 REX_HOOK_RAW(sub_82476960) {
-  if (static_cast<uint32_t>(ctx.lr) == harmony::tier_records::kAfterRecords) harmony::tier_records::End(ctx, base);
+  if (static_cast<uint32_t>(ctx.lr) == harmony::tier_records::kAfterRecords) {
+    harmony::tier_records::End(ctx, base);
+    harmony::menu_modes::OnStageRecords(base, ctx.r21.u32, ctx.r27.s32);
+  }
   __imp__sub_82476960(ctx, base);
 }

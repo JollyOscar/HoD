@@ -158,7 +158,7 @@ int main() {
   {
     const std::string h = ReadText("mod_workspace/recomp_build/pkg/src/src/mod_tiers.h");
     if (!h.empty()) {
-      Says("skill_levels", "The mod's standard is " + Num(Find(h, R"(int mastery_exp_mult = (\d+);)", "mastery_exp_mult default")) + "x", "mod_tiers.h");
+      Says("skill_levels", "every hit gives " + Num(Find(h, R"(int kMasteryExpMult = (\d+);)", "kMasteryExpMult")) + "x", "mod_tiers.h");
       Says("shop", "The mod's standard is " + Num(Find(h, R"(int gold_mult = (\d+);)", "gold_mult default")) + "x", "mod_tiers.h");
       Says("death", "standard is " + Num(Find(h, R"(int skeleton_revive_kills = (\d+);)", "skeleton_revive_kills default")) + " kills", "mod_tiers.h");
     }

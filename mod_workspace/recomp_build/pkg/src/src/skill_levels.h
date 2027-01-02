@@ -32,6 +32,9 @@ class Casting {
 // Before the game works out the power of a shot (sub_82533878: r3 kind, r4 id, r5 owner handle, r6 level from 0).
 void BeforePower(PPCContext& ctx, uint8_t* base);
 
+// A player was hit (sub_8244BF10: r3 player, f1 damage). Each soul of Soul Steal comes back as a hit of -1: more from level 10 on.
+void BeforeHit(PPCContext& ctx, uint8_t* base);
+
 // Once a frame: takes the +1 / +2 skills of older versions out of a save that still has them (retired_skills_core.h).
 void OnMainLoopTick(uint8_t* base);
 

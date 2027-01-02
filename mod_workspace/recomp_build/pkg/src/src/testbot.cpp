@@ -15,6 +15,7 @@
 #include <sstream>
 #include <string>
 #include <thread>
+#include <utility>
 #include <vector>
 
 #include <toml++/toml.hpp>
@@ -38,9 +39,20 @@
 #include "boss_hud.h"
 #include "card_aura.h"
 #include "card_rewards.h"
+#include "clean_spawn.h"
+#include "crits.h"
+#include "curses.h"
 #include "party_scale.h"
+#include "lobby_countdown.h"
+#include "prestige.h"
+#include "prestige_page.h"
+#include "prestige_rows.h"
+#include "player_cards.h"
+#include "practice.h"
+#include "daily.h"
 #include "damage_meter.h"
 #include "balance_probe.h"
+#include "rival.h"
 #include "run_stats.h"
 #include "map_ping.h"
 #include "teammates.h"
@@ -55,6 +67,7 @@
 #include "stage_flow.h"
 #include "skill_levels.h"
 #include "tier_records.h"
+#include "ui_pad.h"
 
 #define TEST_LOG(...) REXLOG_INFO("[test] {}", fmt::format(__VA_ARGS__))
 
@@ -220,11 +233,19 @@ std::optional<bool> StateReached(const std::string& state, int64_t n) {
   if (state == "host_lobby") return sf::LobbyKind() == 1;
   if (state == "guest_lobby") return sf::LobbyKind() == 2;
   if (state == "solo_prep") return sf::LobbyKind() == 3;
+  if (state == "prestige_message") return harmony::prestige::FriendMessage().age >= 0.0;
+  if (state == "prestige_row") return harmony::prestige_rows::HandOnRow();
   if (state == "database_row") return harmony::database_row::HandOnRow();
   if (state == "menu_row") return harmony::menu_modes::TestRow() == n;
   if (state == "in_stage") return sf::IsInStage();
   if (state == "sell_menu") return harmony::extras::TestSellMenuOpen();
   if (state == "results") return sf::IsOnResultsScreen();
+  if (state == "hurt") {  // the player has lost HP in this stage
+    for (const auto& row : harmony::run_stats::PartySnapshot()) {
+      if (row.local) return row.damage_taken > 0u;
+    }
+    return false;
+  }
   if (state == "book") return harmony::book_loadouts::BookOpen();
   if (state == "mod_page") return harmony::menu_pages::IsOpen();
   if (state == "online") return harmony::netplay::online::Connected();
@@ -278,6 +299,8 @@ bool Barrier(const std::string& name, int count, int64_t timeout_ms) {
   return false;
 }
 
+size_t g_skip_steps = 0;  // script thread: leave out this many steps after the one that set it
+
 // Runs one step. False = the script failed (stop here).
 bool RunStep(size_t index, const Step& step) {
   const auto& a = step.args;
@@ -294,6 +317,10 @@ bool RunStep(size_t index, const Step& step) {
   }
   if (act == "mark") {
     TEST_LOG("mark {} t={}", Arg<std::string>(a, "name", ""), WallMs());
+    return true;
+  }
+  if (act == "ui_pad_storm") {
+    TEST_LOG("{}", harmony::ui_pad::TestStorm(static_cast<uint32_t>(ArgNum(a, "ms", 30000))));
     return true;
   }
   if (act == "wait") {
@@ -655,7 +682,7 @@ bool RunStep(size_t index, const Step& step) {
     return true;
   }
   if (act == "fps") {
-    // Frame rate limit, as F6 > Graphics sets it (applies at once): rate = 30/60/90/120/144/..., 0 = unlocked.
+    // Frame rate limit, as F6 > Settings > Graphics sets it (applies at once): rate = 30/60/90/120/144/..., 0 = unlocked.
     const int rate = static_cast<int>(ArgNum(a, "rate", 60));
     rex::cvar::SetFlagByName("vsync", rate > 0 ? "true" : "false");
     if (rate > 0) rex::cvar::SetFlagByName("vsync_rate", std::to_string(rate));
@@ -740,6 +767,31 @@ bool RunStep(size_t index, const Step& step) {
     TEST_LOG("aura {}: {}", Arg<std::string>(a, "label", ""), harmony::card_aura::DescribeForTest());
     return true;
   }
+  if (act == "player_card") {
+    // The player card as if it were unlocked: id = 1..30 puts it on (0 = the plain one, -1 = the saved choice). Then logs what lies over the lobby.
+    if (a.contains("id")) {
+      harmony::player_cards::TestSet(static_cast<int>(ArgNum(a, "id", 0)));
+      if (!SleepMs(1000)) return false;
+    }
+    TEST_LOG("player_card {}: {}", Arg<std::string>(a, "label", ""), harmony::player_cards::DescribeForTest());
+    return true;
+  }
+  if (act == "countdown") {
+    TEST_LOG("countdown {}: {}", Arg<std::string>(a, "label", ""), harmony::lobby_countdown::DescribeForTest());
+    return true;
+  }
+  if (act == "prestige") {
+    // level + seals = this bot's from now on; a = true holds A down on the page, false lets go; page (0 seals, 1 confirm, 2 Death, 3 the new level)
+    // + at (seconds) shows that picture; look opens the page as F6 does; forget_warp = as if the bot had walked to the boss. Then logs where things are.
+    if (a.contains("level")) harmony::prestige::TestSet(static_cast<int>(ArgNum(a, "level", 0)), static_cast<uint32_t>(ArgNum(a, "seals", 0)));
+    if (Arg<bool>(a, "forget_warp", false)) harmony::prestige::TestForgetWarp();
+    if (a.contains("a")) harmony::prestige_page::TestHoldA(Arg<bool>(a, "a", false));
+    if (Arg<bool>(a, "look", false)) harmony::prestige_page::OpenToLook();
+    if (a.contains("page")) harmony::prestige_page::TestJump(static_cast<int>(ArgNum(a, "page", 0)), ArgNum(a, "at", 0));
+    if (!SleepMs(150)) return false;
+    TEST_LOG("prestige {}: {} page {}", Arg<std::string>(a, "label", ""), harmony::prestige::TestDescribe(), harmony::prestige_page::TestDescribe());
+    return true;
+  }
   if (act == "voice") {
     // choice = -1 the game's language, 0 English, 1 Japanese: as F6 > HUD does it.
     harmony::voice_language::SetChoice(static_cast<harmony::voice_language::Voice>(ArgNum(a, "choice", -1)));
@@ -753,6 +805,21 @@ bool RunStep(size_t index, const Step& step) {
     TEST_LOG("achievements {}: {}", Arg<std::string>(a, "label", ""), harmony::achievements::TestDescribe());
     return true;
   }
+  if (act == "stale_spawn") {
+    // Every co-op spawn from now on finds the packet of our own dying player (plant) or whatever is there; fixed = false: without the fix.
+    const bool plant = Arg<bool>(a, "plant", false);
+    const bool fixed = Arg<bool>(a, "fixed", true);
+    harmony::clean_spawn::TestPlant(plant, fixed);
+    TEST_LOG("stale_spawn plant {} fixed {}", plant, fixed);
+    return true;
+  }
+  if (act == "crit_luck") {
+    // Critical hits as if the player had n LCK (-1 = their own).
+    const int n = static_cast<int>(ArgNum(a, "n", -1));
+    harmony::crits::TestSetLuck(n);
+    TEST_LOG("crit_luck {}", n);
+    return true;
+  }
   if (act == "blue_cards") {
     // Blue card rewards as if n of them were owned (-1 = the real number); show = the message for that step.
     const int n = static_cast<int>(ArgNum(a, "n", -1));
@@ -762,13 +829,79 @@ bool RunStep(size_t index, const Step& step) {
     return SleepMs(300);
   }
   if (act == "menu_page") {
-    // The mod's pages over the main menu: tab = 0 Auras, 1 Color Palettes; close = true; database = the page of the book to open. The bot's pad doesn't reach them.
+    // The mod's pages over the main menu: tab = 0 Auras, 1 Color Palettes, 2 Player Cards; close = true; database = the page of the book to open. The bot's pad doesn't reach them.
     if (a.contains("tab")) harmony::menu_pages::TestTab(static_cast<int>(ArgNum(a, "tab", 0)));
     if (Arg<bool>(a, "close", false)) harmony::menu_pages::Close();
     if (a.contains("database")) harmony::database::TestOpen(Arg<std::string>(a, "database", ""));
     if (!SleepMs(500)) return false;
     TEST_LOG("menu_page {}: {}", Arg<std::string>(a, "label", ""), harmony::menu_pages::IsOpen() ? "open" : "closed");
     return true;
+  }
+  if (act == "curses") {
+    // set = the curses of the coming stage (bits of curses_core.h), refused in a stage. Then logs what counts now.
+    const std::string label = Arg<std::string>(a, "label", "");
+    if (a.contains("set")) {
+      const bool ok = harmony::mod_tiers::SetCurses(static_cast<uint8_t>(ArgNum(a, "set", 0)));
+      TEST_LOG("curses set {}: {}", label, ok ? "ok" : "refused");
+    }
+    TEST_LOG("curses {}: {}", label, harmony::curses::DescribeForTest(REX_KERNEL_MEMORY()->virtual_membase()));
+    return true;
+  }
+  if (act == "daily") {
+    // chapter [skip] = it is the next day with that chapter from now on; locked = as if this PC didn't have today's chapter.
+    if (a.contains("chapter")) {
+      const int day = harmony::daily::TestDay(static_cast<int>(ArgNum(a, "chapter", 1)), static_cast<int>(ArgNum(a, "skip", 0)));
+      TEST_LOG("daily: day {} chapter {} curses {}", day, harmony::daily::Of(day).chapter, harmony::daily::Of(day).curses);
+    }
+    if (a.contains("locked")) harmony::daily::TestLock(Arg<bool>(a, "locked", false));
+    return true;
+  }
+  if (act == "practice") {
+    TEST_LOG("practice {}: active={} {}", Arg<std::string>(a, "label", ""), harmony::practice::Active(), harmony::practice::TestDescribe());
+    return true;
+  }
+  if (act == "save_data") {  // mark = remember the game's save data as it is now; else what is different since then
+    TEST_LOG("save_data {}: {}", Arg<std::string>(a, "label", ""),
+             harmony::practice::TestSave(REX_KERNEL_MEMORY()->virtual_membase(), Arg<bool>(a, "mark", false)));
+    return true;
+  }
+  if (act == "eat") {
+    // gid = global item id of a consumable; its effect is applied and HP before and after are logged.
+    harmony::extras::TestEat(static_cast<uint32_t>(ArgNum(a, "gid", 2322)));
+    return SleepMs(1500);
+  }
+  if (act == "rival") {
+    // op: arm (char, 0 = the usual rules, -1 = the usual one but after `wait`; wait: seconds; before the stage loads) |
+    // without (cast: bits of characters this game is to count as not having) | warp (dx: stand beside it, looking at it) | hp (to) | state |
+    // wait_here (timeout_ms) | skip (steps: when none is there)
+    const std::string op = Arg<std::string>(a, "op", "state"), label = Arg<std::string>(a, "label", "");
+    if (op == "arm") {
+      harmony::rival::TestArm(static_cast<int>(ArgNum(a, "char", 2)), static_cast<float>(ArgNum(a, "wait", 5.0)));
+    } else if (op == "without") {
+      harmony::rival::TestWithout(static_cast<uint16_t>(ArgNum(a, "cast", 0)));
+    } else if (op == "skip") {
+      const bool skip = !harmony::rival::TestHere();
+      if (skip) g_skip_steps = static_cast<size_t>(ArgNum(a, "steps", 0));
+      TEST_LOG("rival skip {}: {}", label, skip);
+      return true;
+    } else if (op == "wait_here") {
+      for (int left = static_cast<int>(ArgNum(a, "timeout_ms", 30000)); left > 0 && !harmony::rival::TestHere(); left -= 200) {
+        if (!SleepMs(200)) return false;
+      }
+    } else if (op == "hp") {
+      harmony::rival::TestSetHp(static_cast<float>(ArgNum(a, "to", 1)));
+    } else if (op == "warp") {
+      float x = 0.0f, y = 0.0f;
+      if (harmony::rival::TestPos(&x, &y)) {
+        harmony::extras::TestRequestWarp(x + static_cast<float>(ArgNum(a, "dx", -30.0)), y, "rival");
+        if (!SleepMs(300)) return false;
+        g_lx = ArgNum(a, "dx", -30.0) < 0.0 ? 32767 : -32767;  // turn to it
+        if (!SleepMs(80)) return false;
+        g_lx = 0;
+      }
+    }
+    TEST_LOG("rival {} {}: {}", op, label, harmony::rival::TestDescribe());
+    return SleepMs(150);
   }
   if (act == "party_scale") {
     TEST_LOG("party_scale {}: {}", Arg<std::string>(a, "label", ""), harmony::party_scale::DescribeForTest());
@@ -801,7 +934,7 @@ bool RunStep(size_t index, const Step& step) {
     return true;
   }
   if (act == "wish") {
-    // Wishlist: tick an item like the Wish box in F6 > Loot does (saves mod_extras.toml).
+    // Wishlist: tick an item like the Wish box in F6 > Collection > Loot does (saves mod_extras.toml).
     const int type = static_cast<int>(ArgNum(a, "type", 0));
     const int id = static_cast<int>(ArgNum(a, "id", 0));
     const bool on = Arg<bool>(a, "on", true);
@@ -986,7 +1119,7 @@ bool RunStep(size_t index, const Step& step) {
   }
   if (act == "gear_stats") {
     return harmony::balance_probe::TestGearStats(static_cast<int>(ArgNum(a, "char", 0)), static_cast<int>(ArgNum(a, "slot", 0)),
-                                                 static_cast<uint32_t>(ArgNum(a, "gid", 0)));
+                                                 static_cast<uint32_t>(ArgNum(a, "gid", 0)), Arg<bool>(a, "shown", false));
   }
   if (act == "clear_chapter") {
     const int ch = static_cast<int>(ArgNum(a, "chapter", 6));
@@ -1201,6 +1334,7 @@ void RunScript() {
       ok = false;
       break;
     }
+    i += std::exchange(g_skip_steps, 0);
   }
   ReleaseAll();
   if (d.stop.load() && ok && i < d.steps.size()) {

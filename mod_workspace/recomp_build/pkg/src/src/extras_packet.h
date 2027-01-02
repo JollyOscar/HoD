@@ -29,6 +29,11 @@ enum PacketType : uint8_t {
   kPktAura = 13,                // card_aura.h kPktAura
   kPktMenuMode = 14,            // menu_modes.h kPktMenuMode
   kPktVoice = 15,               // voice_language.h kPktVoice
+  kPktRival = 16,               // rival.cpp
+  kPktCast = 17,                // rival.cpp (which characters a guest's game has)
+  // 18 is spoken for: the Rafe Harrow pull requests (kPktRafe)
+  kPktPlayerCard = 19,          // player_cards_core.h kPktPlayerCard
+  kPktPrestige = 20,            // prestige_core.h kPktPrestige
 };
 
 // Every packet struct starts with uint32_t magic, uint8_t version, uint8_t type: fill those three.

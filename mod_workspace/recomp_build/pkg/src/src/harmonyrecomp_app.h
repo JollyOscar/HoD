@@ -49,6 +49,9 @@
 #include "jukebox.h"
 #include "map_ping.h"
 #include "osk.h"
+#include "player_cards.h"
+#include "prestige.h"
+#include "prestige_page.h"
 #include "sorin_crush.h"
 #include "mod_extras.h"
 #include "run_stats.h"
@@ -61,7 +64,9 @@
 #include "netplay/netplay.h"
 #include "notice.h"
 #include "ui_layout.h"
+#include "ui_pad.h"
 #include "level_up.h"
+#include "lobby_countdown.h"
 #include "achievements.h"
 #include "menu_pages.h"
 #include "card_sound.h"
@@ -117,6 +122,9 @@ class HarmonyrecompApp : public rex::ReXApp {
     harmony::stage_flow::Init(paths.user_data_root);
     harmony::jukebox::Init(paths.user_data_root, rex::filesystem::GetExecutableFolder());
     harmony::extras::Init(paths.user_data_root, paths.game_data_root);
+    harmony::saves::SetUserDataRoot(paths.user_data_root);
+    harmony::prestige::Init(paths.user_data_root);
+    harmony::prestige_page::Init(paths.game_data_root);
     harmony::rando::Init(paths.user_data_root, paths.game_data_root);
     harmony::run_stats::Init(paths.user_data_root);
     harmony::ui_layout::Init(paths.user_data_root);
@@ -172,17 +180,21 @@ class HarmonyrecompApp : public rex::ReXApp {
     // Not in OnCreateDialogs: there is no runtime yet when the dialogs are made.
     if (auto* gpu = static_cast<rex::graphics::GraphicsSystem*>(runtime() ? runtime()->graphics_system() : nullptr)) {
       harmony::sorin_crush::InitUi(immediate_drawer(), gpu->presenter());
+      harmony::player_cards::InitUi(immediate_drawer(), gpu->presenter());
     }
     harmony::achievements::InitUi(immediate_drawer());
+    harmony::lobby_countdown::InitUi(immediate_drawer());
     harmony::database::InitUi(immediate_drawer());
+    harmony::prestige_page::InitUi(immediate_drawer());
     harmony::InstallGameFixes(runtime());
     harmony::InstallControllerRemap(runtime());
+    harmony::ui_pad::Install(drawer_, runtime());
     harmony::mod_tiers::LogStatus();
     harmony::extras::LogStatus();
     harmony::rando::LogStatus();
     // Other players must run the same game + expansion mod version; DLC differences
     // are only pointed out (see netplay/lobby.cpp).
-    harmony::netplay::SetBuildInfo(title_update_ ? "2.04-ExMod3.3.4" : "1.04-ExMod3.3.4",
+    harmony::netplay::SetBuildInfo(title_update_ ? "2.04-ExMod3.3.14" : "1.04-ExMod3.3.11",
                                    harmony::BuiltDlcPackages());
     harmony::netplay::Startup();
     harmony::jukebox::StartNetSync();
@@ -347,6 +359,9 @@ class HarmonyrecompApp : public rex::ReXApp {
     harmony::achievements::Shutdown();
     harmony::database::Shutdown();
     harmony::sorin_crush::Shutdown();
+    harmony::player_cards::Shutdown();
+    harmony::prestige_page::Shutdown();
+    harmony::lobby_countdown::Shutdown();
     harmony::run_stats::Shutdown();
     harmony::level_up::Shutdown();
     harmony::card_sound::Shutdown();
