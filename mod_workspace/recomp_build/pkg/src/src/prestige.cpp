@@ -5,7 +5,7 @@
 //   2. the new save next to the old one (savedata.dat.prestige)
 //   3. mod_prestige.toml: the new level, pending = true. From here on the reset counts, and Init finishes it if the game dies
 //   4. the new save takes the old one's place, and the copy the game holds is replaced
-//   5. the mod's own chapter progress and the saved loadouts
+//   5. the mod's own chapter progress, the saved loadouts and the levels of Rafe's cards
 //   6. pending = false
 
 #include "generated/default/harmonyrecomp_init.h"
@@ -37,6 +37,7 @@
 #include "notice.h"
 #include "practice.h"
 #include "prestige_core.h"
+#include "rafe_cards.h"
 #include "safe_file.h"
 #include "saves.h"
 #include "stage_flow.h"
@@ -124,6 +125,7 @@ std::vector<uint8_t> Read(uint32_t address) {
 void ResetRest() {
   mod_tiers::ResetProgress();
   extras::ClearLoadouts();
+  rafe_cards::OnPrestige();
 }
 
 bool Rename(const std::filesystem::path& from, const std::filesystem::path& to) {
@@ -163,7 +165,7 @@ std::string DoReset(PPCContext& ctx, uint8_t* base) {
 
   std::string text;
   const auto root = s.file.parent_path();
-  if (!saves::Backup({root / "mod_prestige.toml", root / "mod_progress.toml", root / "mod_loadouts.toml"}, &text)) return "No backup could be made: " + text;
+  if (!saves::Backup({root / "mod_prestige.toml", root / "mod_progress.toml", root / "mod_loadouts.toml", root / "mod_rafe.toml"}, &text)) return "No backup could be made: " + text;
   {
     std::ofstream out(NewSaveFile(), std::ios::binary | std::ios::trunc);
     out.write(reinterpret_cast<const char*>(now.data()), static_cast<std::streamsize>(now.size()));

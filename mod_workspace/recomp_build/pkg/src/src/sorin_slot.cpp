@@ -20,6 +20,9 @@
 
 #include "generated/default/harmonyrecomp_init.h"
 
+#include "rafe.h"
+#include "rafe_menu_core.h"
+#include "rafe_text.h"
 #include "sorin_skills_core.h"
 #include "sorin_slot.h"
 #include "sorin_text.h"
@@ -118,6 +121,7 @@ void harmony::sorin_slot::AfterAttackStart(size_t n, uint32_t state) {
 
 // sub_826565F0(r3 module path, r4 flags) -> module handle, 0 = failed (LoadLibraryEx)
 REX_HOOK_RAW(sub_826565F0) {
+  if (harmony::rafe::LoadModule(ctx, base)) return;  // the mod's other character
   auto* mem = REX_KERNEL_MEMORY();
   char* path = (mem && ctx.r3.u32) ? mem->TranslateVirtual<char*>(ctx.r3.u32) : nullptr;
   char* name = SorinModuleName(path);
@@ -141,8 +145,10 @@ REX_HOOK_RAW(sub_824457B8) {
   auto* mem = REX_KERNEL_MEMORY();
   const bool sorin =
       mem && ctx.r4.u32 && SorinModuleName(mem->TranslateVirtual<char*>(ctx.r4.u32)) != nullptr;
+  const bool rafe = mem && harmony::rafe::IsHisModule(ctx.r4.u32);
   __imp__sub_824457B8(ctx, base);
   const uint32_t player = ctx.r3.u32;
+  if (rafe) harmony::rafe::AfterConstruct(player);
   if (!sorin || !player) return;
   auto word = [&](uint32_t addr) { return mem->TranslateVirtual<uint8_t*>(addr); };
   const uint32_t object = rex::memory::load_and_swap<uint32_t>(word(player + kPlayerModuleOff));
@@ -177,11 +183,13 @@ REX_HOOK_RAW(sub_824457B8) {
 
 // sub_825B3890(r3 texts, r4 buffer, r5 its size, r6 text id >> 22, r7 category, r8 index) -> 0, or an error: copies
 // a text. His name and story are in the Fuma DLC's text file; without that DLC they come from here. The names of
-// his skills always do (sorin_skills_core.h).
+// his skills always do (sorin_skills_core.h). Rafe's name and cards the same way (rafe_text.h, rafe_menu_core.h).
 REX_HOOK_RAW(sub_825B3890) {
   const uint32_t buffer = ctx.r4.u32, room = ctx.r5.u32;
   const char* text = harmony::sorin::TextOfParts(ctx.r6.u32, ctx.r7.u32, ctx.r8.u32);
   if (!text) text = harmony::sorin_skills::TextOfParts(ctx.r6.u32, ctx.r7.u32, ctx.r8.u32);
+  if (!text) text = harmony::rafe::TextOfParts(ctx.r6.u32, ctx.r7.u32, ctx.r8.u32);
+  if (!text) text = harmony::rafe_menu::CardText(ctx.r6.u32, ctx.r7.u32, ctx.r8.u32);
   __imp__sub_825B3890(ctx, base);
   if (!text || !buffer || ctx.r3.u32 == 0u || std::strlen(text) >= room) return;
   if (auto* out = REX_KERNEL_MEMORY()->TranslateVirtual<char*>(buffer)) {

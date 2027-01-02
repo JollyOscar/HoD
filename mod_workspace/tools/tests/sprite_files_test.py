@@ -46,7 +46,7 @@ def make_opd() -> O.Opd:
     ahdr = struct.pack(">HBB", 0, O.ANIM_HDR, O.STEP_SIZE) + bytes(12)
     head = bytearray(O.FRAME_HDR)
     head[0] = 7  # bytes other than the counts are kept as they are
-    frames = [O.Frame([O.Part(-12, -80, 0, 16, 32, 24, 48, flags=1, pal=2, tail=b"\x01" * 6)], [(-8, -60, 16, 60)], bytes(head)),
+    frames = [O.Frame([O.Part(-12, -80, 0, 16, 32, 24, 48, pal=1, flip=2, tail=b"\x01" * 6)], [(-8, -60, 16, 60)], bytes(head)),
               O.Frame([], [], bytes(O.FRAME_HDR)),
               O.Frame([O.Part(0, 0, 1, 0, 0, 128, 128), O.Part(5, -5, 0, 100, 100, 28, 28)], [], bytes(O.FRAME_HDR))]
     name = bytearray(O.ANIM_HDR)
@@ -63,7 +63,7 @@ check(t[0] == len(blob), "size field = file length")
 back = O.Opd.parse(blob)
 check(back.build() == blob, "OPD round trip is byte for byte")
 check(len(back.frames) == 3 and len(back.anims) == 2 and back.sheet_name(1) == "p_soma01", "counts and sheet names")
-check(back.frames[0].parts[0] == O.Part(-12, -80, 0, 16, 32, 24, 48, 1, 2, b"\x01" * 6), "a part keeps signed x / y, flags, palette row")
+check(back.frames[0].parts[0] == O.Part(-12, -80, 0, 16, 32, 24, 48, 1, 2, b"\x01" * 6), "a part keeps signed x / y, palette row, flip")
 check(back.frames[0].hits == [(-8, -60, 16, 60)] and back.frames[0].header[0] == 7, "hitboxes and frame header bytes")
 check(back.anims[0].name == "stand" and [(s.frame, s.time) for s in back.anims[0].steps] == [(0, 6), (2, 4)], "animation steps")
 check(back.anims[0].steps[1].tail == b"\x02" * 17, "step tail kept")

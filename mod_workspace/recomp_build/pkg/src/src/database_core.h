@@ -18,6 +18,7 @@
 #include <utility>
 #include <vector>
 
+#include "rafe_core.h"
 #include "sorin_gear_core.h"
 
 namespace harmony::database {
@@ -30,10 +31,10 @@ enum Type : int { kMoney = 1, kWeapon = 3, kArmour = 4, kSubweapon = 5, kSoul = 
 constexpr std::array<uint32_t, kTypes> kFirstGid = {0, 1, 41, 51, 551, 1551, 1651, 1851, 1861, 2061, 2161, 2211, 2221, 2321};
 constexpr uint32_t Gid(int type, int id) { return kFirstGid[static_cast<size_t>(type)] + static_cast<uint32_t>(id); }
 
-constexpr int kCharacters = 12;  // ids 1..12
-constexpr int kSorin = 12;
+constexpr int kCharacters = 13;  // ids 1..13
+constexpr int kSorin = 12, kRafe = 13;  // the mod's own: only where the install has them
 constexpr std::array<const char*, kCharacters + 1> kCharacterNames = {
-    "", "Soma", "Alucard", "Jonathan", "Julius", "Richter", "Shanoa", "Charlotte", "Yoko", "Maria", "Simon", "Fuma", "Sorin"};
+    "", "Soma", "Alucard", "Jonathan", "Julius", "Richter", "Shanoa", "Charlotte", "Yoko", "Maria", "Simon", "Fuma", "Sorin", "Rafe"};
 constexpr uint32_t Bit(int character) { return 1u << (character - 1); }
 
 constexpr int kTiers = 4;  // Normal, Hard, Hard+, Legend
@@ -490,14 +491,18 @@ inline Data Read(const std::vector<Package>& packages, std::string_view loot_cat
   if (const auto it = out.item_at.find({static_cast<int>(kWeapon), static_cast<int>(kYamatoWeaponId)}); it != out.item_at.end()) {
     out.items[it->second].rarity = 6;
   }
-  // Sorin: his rule is code, not the table's (sorin_gear.cpp), and only where the install has him.
-  const bool has_sorin = out.characters[kSorin].id != 0;
+  // Sorin and Rafe: their rule is code, not the table's (sorin_gear.cpp), and only where the install has them.
+  const bool has_sorin = out.characters[kSorin].id != 0, has_rafe = out.characters[kRafe].id != 0;
   for (Item& x : out.items) {
     const uint32_t mask = x.mask;
     const bool can = has_sorin && (x.type == kConsumable || x.type == Type::kMoney
                                        ? (mask & kEveryone) == kEveryone
                                        : sorin::CanUse(x.gid(), [&](uint32_t id) { return (mask & Bit(static_cast<int>(id))) != 0u; }));
     x.mask = can ? mask | Bit(kSorin) : mask & ~Bit(kSorin);
+    const bool rafes = has_rafe && (x.type == kConsumable || x.type == Type::kMoney
+                                        ? (mask & kEveryone) == kEveryone
+                                        : rafe::CanUse(x.gid(), [&](uint32_t id) { return (mask & Bit(static_cast<int>(id))) != 0u; }));
+    x.mask = rafes ? x.mask | Bit(kRafe) : x.mask & ~Bit(kRafe);
   }
   ReadChests(loot_catalog, out);
   return out;

@@ -41,6 +41,8 @@
 #include "notice.h"
 #include "practice.h"
 #include "prestige.h"
+#include "rafe_cards.h"
+#include "rafe_menu_core.h"
 #include "rival.h"
 #include "sorin_skills_core.h"
 #include "stage_flow.h"
@@ -722,6 +724,7 @@ REX_HOOK_RAW(sub_82247990) {
   if (cards::g_in_dracula_death) id = cards::kDraculaId;
   else if (id == cards::kDraculaId) return;
   cards::OnKill(ctx, base, enemy, id);
+  harmony::rafe_cards::OnKill(id);
   const cards::Card* card = cards::Find(id);
   if (card && card->kind == cards::Kind::kBoss && cards::AmongSkeletons()) harmony::achievements::OnBossDownAmongSkeletons();
   if (card && card->kind == cards::Kind::kBoss) harmony::achievements::OnBossDown(enemy);  // Sorin's One Draw
@@ -742,6 +745,10 @@ REX_HOOK_RAW(sub_823C9448) {
   }
   if (const auto skill = harmony::sorin_skills::SkillOfGid(ctx.r3.u32); skill != harmony::sorin_skills::kNone) {
     ctx.r3.u64 = harmony::sorin_skills::CellOf(skill);
+    return;
+  }
+  if (const int card = harmony::rafe_menu::CardOfGid(ctx.r3.u32); card >= 0) {
+    ctx.r3.u64 = harmony::rafe_menu::CellOf(card);
     return;
   }
   __imp__sub_823C9448(ctx, base);

@@ -63,7 +63,7 @@ constexpr int kMaxPlayers = 6;  // HoD rooms hold up to 6 players
 constexpr const char* kCharNames[] = {
     "?",          "Soma Cruz", "Alucard",   "Jonathan Morris", "Julius Belmont", "Richter Belmont",
     "Shanoa",     "Charlotte Aulin", "Yoko Belnades", "Maria Renard", "Simon Belmont", "Getsu Fuma",
-    "Sorin Valcrest",
+    "Sorin Valcrest", "Rafe Harrow",
 };
 constexpr int kLastCharId = static_cast<int>(std::size(kCharNames)) - 1;
 constexpr const char* kStageNames[12] = {

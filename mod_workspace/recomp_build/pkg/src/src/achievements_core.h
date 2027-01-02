@@ -31,6 +31,7 @@ enum class Id : uint8_t {
   k1999, kUntouchedByTime, kGrandCross, kDieMonster, kHolyDownpour, kAllegro, kGlyphScholar, kLightsOut, kDominus,
   kShowOff, kBookworm, kNoTimeToHeal, kBelnadesMagic, kChainLightning, kHighPriestess, kFourFriends, kHereKitty, kChildsPlay,
   kBackTo1986, kNothingButTheWhip, kNintendoHard, kFamilyBusiness, kStarShower, kTheLastBrother,
+  kFullSpread, kFinalReading, kThirteenthCard,  // Rafe's
   kCount
 };
 constexpr size_t kCount = static_cast<size_t>(Id::kCount), kGameCount = 12;
@@ -177,6 +178,13 @@ constexpr Info kInfos[] = {
      Symbol::kSkull, 11},
     {Id::kTheLastBrother, "the_last_brother", "The Last Brother",
      "As Getsu Fuma, beat Ryukotsuki on Hard+ or Legend without healing items", 20, A(Aura::kDrums), nullptr, Symbol::kSword, 11},
+    // Rafe's: only with the cards he starts with, so none of them waits for luck. Proposals for Dennis.
+    {Id::kFullSpread, "full_spread", "Full Spread", "As Rafe, play 4 different pairs of cards in one chapter and clear it", 10, 0,
+     nullptr, Symbol::kCard, 13},
+    {Id::kFinalReading, "final_reading", "Final Reading", "As Rafe, finish a boss with a pair of cards", 15, 0, nullptr, Symbol::kSkull,
+     13},
+    {Id::kThirteenthCard, "thirteenth_card", "The Thirteenth Card", "As Rafe, beat Death on Hard+ or Legend without dying", 20, 0,
+     nullptr, Symbol::kMoon, 13},
 };
 static_assert(std::size(kInfos) == kCount);
 
@@ -194,7 +202,7 @@ constexpr const Info* ForAura(int aura) {
 
 constexpr int kChapters = 11;
 constexpr uint32_t kAllChapters = (1u << kChapters) - 1u;
-constexpr int kHeroes = 12;  // character ids 1..12
+constexpr int kHeroes = 13;  // character ids 1..13
 constexpr uint32_t Bit(int chapter) { return 1u << (chapter - 1); }
 
 // The mod's own record. Kept apart from its older files because those also count what was done in God Mode.
@@ -291,7 +299,7 @@ inline Set Reached(const Facts& facts) {
 struct Clear {
   int chapter = 0;    // 1..11
   int tier = 0;       // 0 Normal .. 3 Legend
-  int character = 0;  // 1..12, 0 = not known
+  int character = 0;  // 1..13, 0 = not known
   int deaths = 0, heals = 0;
   uint32_t ms = 0;    // from the start of the stage to its end, 0 = not known
   bool warped = false, god = false;
@@ -353,7 +361,7 @@ class Run {
 // ---- Sorin's own ----------------------------------------------------------------------------
 // Only the local Sorin's own moves count (sorin_moves.cpp tells), never God Mode. Nothing is saved but the unlock.
 
-constexpr int kSorinCharacter = 12;
+constexpr int kSorinCharacter = 12, kRafeCharacter = 13;
 // Proposals for Dennis, like every number of Sorin's.
 constexpr int kUnbrokenDraws = 5;           // perfect draws that landed, in a row
 constexpr float kOneDrawSeconds = 2.0f;     // his last hit on the boss, at most this long before the game counts its death

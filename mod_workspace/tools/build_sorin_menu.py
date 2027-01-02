@@ -46,6 +46,23 @@ def place(size, img: Image.Image, scale: float, at) -> np.ndarray:
     return np.asarray(c).copy()
 
 
+def frame_line(menu: Path) -> tuple[bytes, np.ndarray]:
+    """Header and frame of the bust pictures: how solid its line is at each pixel (0..1)."""
+    # frame line = darkness that every vanilla bust picture has at that pixel
+    line = None
+    for p in sorted(menu.glob("ui_face[01][0-9].dds")):
+        if p.stem in ("ui_face11", "ui_face12"):         # the mod's own
+            continue
+        hdr, f = load(p)
+        dark = f[..., 3] * np.clip(1.0 - f[..., :3].max(-1) / 90.0, 0, 1)
+        line = dark if line is None else np.minimum(line, dark)
+    line[25:195, 135:225] = 0                            # no ornament reaches the middle
+    line[75:150, 40:270] = 0
+    line[150:220, 24:225] = line[140:172, 225:258] = line[172:190, 225:252] = 0     # dark clothes everybody has there, no frame
+    line = np.clip(line / 255.0 * 1.25, 0, 1)[..., None]
+    return hdr, line
+
+
 def build(menu: Path, out: Path) -> None:
     out.mkdir(parents=True, exist_ok=True)
     art = Image.open(ART).convert("RGBA")
@@ -62,18 +79,7 @@ def build(menu: Path, out: Path) -> None:
     big[..., 3] = (big[..., 3].astype(int) * int(v[..., 3].max()) // 255).astype(np.uint8)
     save(out / "ui_chara11.dds", hdr, big)
 
-    # frame line = darkness that every vanilla bust picture has at that pixel
-    line = None
-    for p in sorted(menu.glob("ui_face[01][0-9].dds")):
-        if p.stem == "ui_face11":
-            continue
-        hdr, f = load(p)
-        dark = f[..., 3] * np.clip(1.0 - f[..., :3].max(-1) / 90.0, 0, 1)
-        line = dark if line is None else np.minimum(line, dark)
-    line[25:195, 135:225] = 0                            # no ornament reaches the middle
-    line[75:150, 40:270] = 0
-    line[150:220, 24:225] = line[140:172, 225:258] = line[172:190, 225:252] = 0     # dark clothes everybody has there, no frame
-    line = np.clip(line / 255.0 * 1.25, 0, 1)[..., None]
+    hdr, line = frame_line(menu)
     face = place((line.shape[1], line.shape[0]), pic, SCALE["ui_face"], (HEAD, (165, 66))).astype(float)
     face[:9] = face[-9:] = 0
     face[:, :9] = face[:, -9:] = 0

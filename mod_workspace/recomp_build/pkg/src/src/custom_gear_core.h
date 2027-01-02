@@ -51,11 +51,15 @@ constexpr uint32_t kLateBaseWeapon[] = {
 };
 constexpr uint32_t kLateWeaponCount = sizeof(kLateBaseWeapon) / sizeof(kLateBaseWeapon[0]);
 
+// Rafe's whips (patchers/rafe_gear.py), all made from the Vampire Killer.
+constexpr uint32_t kFirstWhip = 225, kWhips = 5, kBaseWhip = 123;
+
 constexpr uint32_t kBadelaire = 19;  // the game grows this one with play time, by its id
 
 // The vanilla weapon `id` is made from; any other weapon (vanilla, Sorin's swords, the Yamato) is its own base.
 constexpr uint32_t BaseOf(uint32_t id) {
   if (id >= kFirstLateWeapon && id - kFirstLateWeapon < kLateWeaponCount) return kLateBaseWeapon[id - kFirstLateWeapon];
+  if (id >= kFirstWhip && id - kFirstWhip < kWhips) return kBaseWhip;
   return id >= kFirstWeapon && id - kFirstWeapon < kWeaponCount ? kBaseWeapon[id - kFirstWeapon] : id;
 }
 

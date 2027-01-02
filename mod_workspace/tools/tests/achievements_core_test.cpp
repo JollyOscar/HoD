@@ -38,7 +38,7 @@ int main() {
     CHECK(keys.insert(info.key).second);
     if (info.aura) CHECK(auras.insert(info.aura).second && harmony::card_aura::FindLook(info.aura));
   }
-  CHECK(kCount == 72 && games == 200 && ours == 875);
+  CHECK(kCount == 75 && games == 200 && ours == 920);
   for (int hero = 1; hero <= kHeroes; ++hero) {  // three for each character, 45 points together
     int n = 0, points = 0;
     for (const Info& info : kInfos) {
@@ -290,7 +290,7 @@ int main() {
   s.counted = true;
   s.record.cleared = {1, 2, 3, 2047};
   s.dates[Index(Id::kBoned)] = "2026-12-25";
-  s.record.heroes[11] = {1, 0, 0, 64};
+  s.record.heroes[kHeroes - 1] = {1, 0, 0, 64};
   const std::string text = FileText(s);
   CHECK(text.find("cleared_by = [[0, 0, 0, 0], ") != std::string::npos && text.find(", [1, 0, 0, 64]]\n") != std::string::npos);
   CHECK(text.find("counted_characters = false\n") != std::string::npos);

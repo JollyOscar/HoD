@@ -41,6 +41,7 @@
 #include "netplay/sessions.h"
 #include "notice.h"
 #include "practice.h"
+#include "rafe_menu.h"
 #include "run_stats.h"
 #include "safe_file.h"
 
@@ -1553,6 +1554,10 @@ REX_HOOK_RAW(sub_82445228) {
     return;
   }
   if (harmony::sorin_skills::HidesPress(ctx.r3.u32)) {  // A on one of his skills in the equipment menu: there is nothing to pick
+    ctx.r3.u64 = 0u;
+    return;
+  }
+  if (harmony::rafe_menu::HidesPress(ctx, base)) {  // the same for Rafe's cards
     ctx.r3.u64 = 0u;
     return;
   }

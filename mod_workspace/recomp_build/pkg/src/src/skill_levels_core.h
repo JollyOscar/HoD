@@ -28,8 +28,8 @@ constexpr bool AttackSoul(uint32_t id) {
 // (Magnes, Xuan Wu) and Charlotte's Heal. Alucard's spells all go on, the two that heal too (Frank's wish).
 constexpr bool Has(uint32_t character, uint32_t category, uint32_t id) {
   switch (category) {
-    case kSubweapon:  // the first 17 are the whip users' (Jonathan, Julius, Richter, Simon), the rest Getsu Fuma's
-      return id < 17 ? character == 3 || character == 4 || character == 5 || character == 10 : character == 11 && id < 20;
+    case kSubweapon:  // the first 17 are the whip users' (Jonathan, Julius, Richter, Simon, Rafe), the rest Getsu Fuma's
+      return id < 17 ? character == 3 || character == 4 || character == 5 || character == 10 || character == 13 : character == 11 && id < 20;
     case kSoul: return character == 1 && AttackSoul(id);
     case kDarkMagic: return character == 2 && id < 5;
     case kSpell: return character == 7 && id < 26 && id != 2;

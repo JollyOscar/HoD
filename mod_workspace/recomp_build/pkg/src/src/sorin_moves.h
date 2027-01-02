@@ -39,6 +39,11 @@ void Init(const std::filesystem::path& user_data_root, const std::filesystem::pa
 // hidden from the game. True = handled (r3 is set).
 bool OnButtonPressed(PPCContext& ctx, uint8_t* base);
 
+// How far a player could be moved sideways, up to dx or the first wall, looking `lift` higher than he stands.
+float Reach(PPCContext& ctx, uint8_t* base, uint32_t player, float dx, float lift = 0.0f);
+// Moves a player sideways on the engine's next step, up to the first wall.
+void Shove(PPCContext& ctx, uint8_t* base, uint32_t player, float dx);
+
 // Game thread, after the player's step (sub_82446AD8), for every player.
 void AfterPlayerStep(PPCContext& ctx, uint8_t* base, uint32_t player, uint32_t player_dll,
                      bool is_local, float dt);

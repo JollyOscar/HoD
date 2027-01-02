@@ -206,8 +206,8 @@ PowerShell session. First full build (extract, codegen, compile; 10-30 min, ~10 
   At 0: `stage_flow::RequestLobbyStart` (`FlowMode::kLobbyCountdown`, packet type 7: ready, wait for the guests' acks, Start); `sub_82417A60` (the step of the page manager) presses B for a player who is in another page, so each menu closes
   the game's own way (turned back by force after 5 s). Rules: Frank's design. Changing the packet needs a new netplay build tag. Art and sounds: `mod_assets/countdown` (`tools/gen_countdown.py`; the Jacquard typefaces are OFL, their licences are installed with them).
   Offline test `tools/tests/lobby_countdown_core_test.cpp`; bot scenario `lobby_countdown`, bot action `countdown`.
-- `achievements.{h,cpp}` + `achievements_core.h` — 72 achievements, 1,075 points: the game's 12 (caught in `sub_82227480`, where the game unlocks them; its names, texts and
-  pictures `x_rslt01..12.png` are read from the player's own files, `png_core.h`) and 60 of the mod's (list, texts, aura pairs: `kInfos`). Every character has three of their own, 45 points together
+- `achievements.{h,cpp}` + `achievements_core.h` — 75 achievements, 1,120 points (72 and 1,075 without Rafe): the game's 12 (caught in `sub_82227480`, where the game unlocks them; its names, texts and
+  pictures `x_rslt01..12.png` are read from the player's own files, `png_core.h`) and 63 of the mod's (list, texts, aura pairs: `kInfos`). Every character has three of their own, 45 points together
   (`Info::hero` = the heading in the list; saved by key, so never change a key). `hero_achievements_core.h` holds what must happen in a stage (`rules::kAll`: skills used or not used, last hit on a boss,
   kills with one cast, a boss without losing HP), fed by the cast request `sub_8244CA98`, the experience of a hit `sub_8245D008` (none for souls, dark magic and spells) and the hit handlers; "has cleared
   chapter N as X" is in the record (`cleared_by`, filled once from the stage log). Offline test `tools/tests/hero_achievements_core_test.cpp`; bot scenario `hero_achievements` (`--cast`).
@@ -325,6 +325,25 @@ PowerShell session. First full build (extract, codegen, compile; 10-30 min, ~10 
 - `sorin_movelist.{h,cpp}` + `sorin_movelist_core.h` — F6 > Character > Sorin's Moves (only where the install has him): every input, MP cost and effect,
   focus, and each sword's draw traits. Display only. The words are built from `kTune`, the beats and `kDrawTraits`, so a balance change updates the page;
   a new move or input needs a row in `Moves()`. Offline test `tools/tests/sorin_movelist_core_test.cpp` (run from the repo root: it checks the sword names against `patchers/sorin_gear.py`).
+- `rafe_cards.{h,cpp}` + `rafe_cards_core.h`, `rafe_moves_core.h`, `rafe_found_core.h`, `rafe_net_core.h` — Rafe Harrow's cards (character 13, off by default; his body is `rafe.cpp`).
+  RB / Y turn the Suit in hand, B plays an Arcana: alone The Magician (changes the whip for 14 s), with a side The Chariot (rush), Up The Tower, Down The Moon. Four of the twelve pairs exist (`kPairs[..].ready`:
+  Magician and Chariot with Flame and Frost); a card that is in no finished pair is never given. A pair, its MP and power = `kPairs`; how the moves run = `kTune`; which boss has which card = `kBossCards`: all proposals for Dennis.
+  Card ids 20..26 (category 10) and their places are saved: only append. What he owns is in `user_data/mod_rafe.toml`. A Prestige puts every card he has back to level 1 (`OnPrestige`).
+  Up + X = his subweapon: the game's own (Jonathan's, category 5), worn in the real slot 9 and thrown by the game itself, which is shown X as B for that press (`Throw`, `Answer`). Bot scenario `rafe_subweapon`. Only his own PC adds hit boxes; friends get effects and his state with extras type 18 (host-synced: yes).
+  His body calls `OnWhip` every step of a lash (else the changed whip does nothing) and plays it at `WhipOf().speed`; `MoveOf` says which pose to show. Effects are plain shapes until they have pictures.
+  He must never change anything for others: every call into `rafe_cards` from a shared hook does nothing unless its player is a Rafe (`tools/tests/rafe_guard_test.py` lists them all: a new call needs its line there).
+  Offline test `tools/tests/rafe_cards_core_test.cpp`; bot scenarios `rafe_cards`, `rafe_cards_coop` (need a `HOD_RAFE=1` sandbox); bot action `rafe`.
+- `rafe_menu.{h,cpp}` + `rafe_menu_core.h` — his cards on the game's own equipment page: B / Up / Side / Down + B show the four Arcana, RB the Suit in hand (A = next Suit). As with Sorin's skills the ids stand in his
+  save slots only while one of the page's functions runs (`ShownCards`, beside every `ShownSlots` in `sorin_skills.cpp`). Name, text, MP, level bar (`sub_823E5050`) and icon (cells 112..118 of the subweapon sheet, stand-ins) are answered by
+  hooks. The row under RB (slot 13, Soma's) shows his subweapon from slot 9; A opens the game's own list for that slot. An empty hand gets Hunter's Whip back (`OnMainLoopTick`). Offline test `tools/tests/rafe_menu_core_test.cpp`.
+- `patchers/rafe_gear.py` + `rafe_text.h` — his stats, story, 3 whips and the +1 / +2 of the best (weapons 225..229, all with the Vampire Killer's pictures: keep them few and alike) and 5 clothes (armour 400..404), their drops: all numbers are proposals for Dennis. He also wears what Jonathan can wear (`rafe_can_use` = `rafe::CanUse`).
+  **Nothing may change for the others:** after a change build once with `HOD_RAFE=0` and once with `1` and run `tools/check_new_character.py <without> <with> --id 13` (tables, equip masks, every chest roll); without him the build is byte-identical.
+- Rafe's painted portrait: `tools/rafe_art/portrait.png` (Alex's painting, cut out by `cut_portrait.py <painting>`: the whip's tip is taken off the handle there), put into the four menu
+  pictures (number 12) by `tools/build_rafe_menu.py` with the helpers of `build_sorin_menu.py`; Sorin's pictures must come out the same after a change to those.
+- `rafe_movelist.{h,cpp}` + `rafe_movelist_core.h` — F6 > Character > Rafe's Cards and the words of his database pages (`moves:rafe`, `card:0..6`), built from `kPairs` / `kTune`; only finished pairs are listed. His three achievements
+  (`kFullSpread`, `kFinalReading`, `kThirteenthCard`) count a pair as a skill of category `kRafePairs` and need only cards he starts with. Database, F6 tab and achievements show nothing of him where the install doesn't list him.
+  He is never a rival (`rival.cpp`, `kWholeCast`). Offline test `tools/tests/rafe_movelist_core_test.cpp`.
+- `player_moves.{h,cpp}` — engine calls for a player's own moves (only Rafe's use them so far; Sorin keeps his own copies in `sorin_moves.cpp`): MP, sounds, attack and element flags, a hit box of our own, moving a player up to a wall, the directions held.
 - `randomizer.{h,cpp}` — v3.1 Loot Randomizer: one seeded permutation of items (host-synced `rando_mode`/`rando_seed`, wire v10 bytes
   [22..26]) applied to chest rolls (`sub_823AA6D8` return, after pity, hook in mod_tiers), enemy item drops (`sub_82242F18`, enemy+62360) and
   soul drops (`sub_82239560` r6). Classes come from `hrmod/rando_classes.tsv` (`patchers/randomizer.py`, which is the reference
@@ -337,6 +356,10 @@ PowerShell session. First full build (extract, codegen, compile; 10-30 min, ~10 
   His art is in `tools/sorin_art/`: `look.png` + `look.json` (every body picture; swap art here), `poses.py` (which picture each frame shows),
   `takes.png` + `takes.json` (finished pictures with sword and slash: his own moves 104-124 and 130-143 and the base animations listed in `poses.KATANA` with their ticks and hit boxes, and the sets idle, ready, run, jump, crouch, hurt, which replace the same sets of `look.png`), `rig.py` (sheath and blade on top), `motion.py` (timing, slash shapes), `portrait.png` (made by `cut_portrait.py <painting>`). 1 sprite pixel = 1 world unit. Every box after box 0 of a frame in `p_sorin.opd` is a real attack box: after
   changing a cut run `tools/check_sorin_boxes.py --opd <built sorin folder> --weapons <built wp folder>` (drawn slash vs hitbox, per tick).
+- `tools/build_rafe_art.py` + `tools/rafe_art/` — the art of Rafe Harrow, the whip hunter (character 13): `pics.png` / `pics.json` (every body picture, PixelLab), `whip.png` / `whip.json` (his whip, tick by tick, five metals),
+  `poses.py` (what he does in each of Jonathan's 83 animations, then his own 83..98: only append). Writes `p_rafe` and the whips `wpd2..d6` (steel, thorn, copper, blue, gold); timings and boxes come from the
+  installed game, so never commit its output. While he runs, a swing is animation 83 instead of 34. Crouching, the game draws the whip 16 px lower. The whip's boxes are 3 px lower than Jonathan's, as his fist is.
+  Offline test `tools/tests/rafe_art_test.py`; `--preview p.png` shows every animation.
 - `custom_gear_gfx.cpp` — custom +1/+2 weapons (145+) load base-game weapon sprites/hitboxes. The game builds a held weapon's
   `.opd` path in `sub_8246CA28` from the record's graphic bytes (+80, 16 per-character slots x 4 bytes) and, for ids >142 in a DLC
   table, prefixes that DLC package's root (only Simon/Fuma ship sprites there). The hook on `sub_8246D800` reports the base table for

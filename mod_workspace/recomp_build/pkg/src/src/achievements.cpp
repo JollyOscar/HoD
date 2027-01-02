@@ -44,6 +44,7 @@
 #include "run_stats.h"
 #include "safe_file.h"
 #include "skill_levels.h"
+#include "rafe_cards.h"
 #include "sorin_moves.h"
 #include "stage_flow.h"
 #include "testbot.h"
@@ -100,7 +101,7 @@ Clock::time_point g_boss_down_at{};
 Rush g_stage_rush;  // the run the stage belongs to
 bool g_stage_god = false, g_stage_warped = false;
 bool g_ready = false;  // the save has been read
-std::atomic<bool> g_has_sorin{false};  // this install lists him (game thread writes, the lists read)
+std::atomic<bool> g_has_sorin{false}, g_has_rafe{false};  // this install lists him (game thread writes, the lists read)
 Clock::time_point g_menu_at{}, g_next{};
 
 std::array<std::atomic<bool>, kCount> g_has{};
@@ -489,6 +490,18 @@ void DrawRow(Id id, float width) {
   }
 }
 
+// Rafe's cards (rafe_cards.h tells, on the game thread and for this PC's player only).
+void OnPair(rafe::Arcana arcana, rafe::Suit suit) {
+  std::lock_guard lock(g_mutex);
+  g_hero.OnCast(PairSkill(arcana, suit));
+}
+void OnPairHit(rafe::Arcana arcana, rafe::Suit suit, uint32_t) {
+  const bool god = mod_tiers::GodModeSetting();
+  std::lock_guard lock(g_mutex);
+  const Set earned = g_hero.OnSkillHit(kRafeCharacter, PairSkill(arcana, suit), Seconds());
+  if (!god) UnlockLocked(earned, false);
+}
+
 }  // namespace
 
 // ---- Interface -----------------------------------------------------------------------------------------
@@ -500,6 +513,8 @@ void Init(const std::filesystem::path& user_data_root, const std::filesystem::pa
   g_game_root = !game_data_root.empty() ? game_data_root : user_data_root.parent_path() / "game" / "assets";
   LoadLocked();
   for (const Info& info : kInfos) g_has[Index(info.id)].store(g_saved.Has(info.id), std::memory_order_relaxed);
+  rafe_cards::g_on_pair = &OnPair;
+  rafe_cards::g_on_pair_hit = &OnPairHit;
 }
 
 void InitUi(rex::ui::ImmediateDrawer* drawer) { g_drawer = drawer; }
@@ -520,6 +535,7 @@ void OnMainLoopTick(PPCContext& ctx, uint8_t* base) {
   const bool in_stage = stage_flow::IsInStage(), god = in_stage && mod_tiers::GodModeSetting();
   const Rush rush = in_stage ? extras::RushNow() : Rush{};
   g_has_sorin.store(extras::HasSorin(), std::memory_order_relaxed);
+  g_has_rafe.store(extras::HasRafe(), std::memory_order_relaxed);
   bool read_words = false;
   {
     std::lock_guard lock(g_mutex);
@@ -677,7 +693,11 @@ void OnSorinSwing() {
   g_sorin.OnSwing();
 }
 
-bool Listed(Id id) { return Of(id).hero != kSorinCharacter || g_has_sorin.load(std::memory_order_relaxed) || Has(id); }
+bool Listed(Id id) {
+  const int hero = Of(id).hero;
+  if (hero != kSorinCharacter && hero != kRafeCharacter) return true;
+  return (hero == kSorinCharacter ? g_has_sorin : g_has_rafe).load(std::memory_order_relaxed) || Has(id);
+}
 
 Row RowOf(Id id) {
   std::lock_guard lock(g_mutex);

@@ -18,6 +18,7 @@
 #include <rex/system/kernel_state.h>
 
 #include "damage_meter.h"
+#include "rafe.h"
 #include "rival.h"
 #include "testbot.h"
 
@@ -421,7 +422,7 @@ void Stop() {
 }
 
 bool TestSetChar(int char_id) {
-  if (!harmony::testbot::Active() || char_id < 1 || char_id > 12) return false;
+  if (!harmony::testbot::Active() || char_id < 1 || char_id > 13) return false;
   auto* mem = REX_KERNEL_MEMORY();
   uint8_t* p = SaveByte(4032u);
   if (!mem || !p) return false;
@@ -441,7 +442,7 @@ bool TestSetChar(int char_id) {
 }
 
 bool TestSetEquip(int char_id, int slot, uint32_t gid) {
-  if (!harmony::testbot::Active() || char_id < 1 || char_id > 12 || slot < 0 || slot > 14 || gid >= 8331u) return false;
+  if (!harmony::testbot::Active() || char_id < 1 || char_id > 13 || slot < 0 || slot > 14 || gid >= 8331u) return false;
   uint8_t* own = SaveByte(5120u + gid);
   uint8_t* eq = SaveByte(4160u + static_cast<uint32_t>(char_id - 1) * 60u + static_cast<uint32_t>(slot) * 4u);
   if (!own || !eq) return false;
@@ -451,7 +452,7 @@ bool TestSetEquip(int char_id, int slot, uint32_t gid) {
 }
 
 uint32_t TestEquipped(int char_id, int slot) {
-  if (char_id < 1 || char_id > 12 || slot < 0 || slot > 14) return 0u;
+  if (char_id < 1 || char_id > 13 || slot < 0 || slot > 14) return 0u;
   const uint8_t* eq = SaveByte(4160u + static_cast<uint32_t>(char_id - 1) * 60u + static_cast<uint32_t>(slot) * 4u);
   return eq ? rex::memory::load_and_swap<uint32_t>(eq) : 0u;
 }
@@ -514,7 +515,7 @@ bool TestClearChapter(int chapter, bool hard) {
 }
 
 bool TestGearStats(int char_id, int slot, uint32_t gid, bool shown) {
-  if (!harmony::testbot::Active() || char_id < 1 || char_id > 12 || slot < 0 || slot > 14 || gid >= 8331u) return false;
+  if (!harmony::testbot::Active() || char_id < 1 || char_id > 13 || slot < 0 || slot > 14 || gid >= 8331u) return false;
   std::lock_guard lock(g_stats_mutex);
   g_stats_jobs.push_back({char_id, slot, gid, shown});
   g_stats_pending = true;
@@ -523,7 +524,7 @@ bool TestGearStats(int char_id, int slot, uint32_t gid, bool shown) {
 
 bool TestSetMastery(int char_id, uint32_t category, uint32_t sub_id, int level) {
   auto* mem = REX_KERNEL_MEMORY();
-  if (!harmony::testbot::Active() || !mem || char_id < 1 || char_id > 12 || category > 15u || sub_id >= (category == 6u || category == 8u ? 200u : 50u) ||
+  if (!harmony::testbot::Active() || !mem || char_id < 1 || char_id > 13 || category > 15u || sub_id >= (category == 6u || category == 8u ? 200u : 50u) ||
       level < 0 || level > 9) {
     return false;
   }
@@ -553,6 +554,7 @@ bool TestSetGold(uint32_t gold) {
 
 REX_HOOK_RAW(sub_823C4C40) {
   ctx.r4.u64 = harmony::rival::BoxGroup(ctx.r6.u32, ctx.r3.u32, ctx.r4.u32, static_cast<uint32_t>(ctx.lr));
+  harmony::rafe::OnBox(base, ctx.r3.u32, ctx.r4.u32, ctx.r6.u32, static_cast<uint32_t>(ctx.lr));
   if (harmony::balance_probe::g_armed.load(std::memory_order_relaxed)) {
     harmony::balance_probe::OnCollider(ctx, base);
   }
