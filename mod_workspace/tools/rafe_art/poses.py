@@ -109,3 +109,7 @@ MOVES: list[tuple[str, bool, list[tuple[str, int]]]] = [
     ("crush", True, POWER),                                                                           # 97: dual crush
     ("taunt", False, TAUNT),                                                                          # 98
 ]
+
+# Where he can be hit in his own moves: as in this animation of the base character. Not while he is hurt or dead.
+BODY = {"whip_run": 34, "card": 0, "card_low": 5, "card_air": 9, "rush": 0, "rush_ice": 0, "tower": 0, "moon_in": 0, "moon": 0, "moon_out": 0,
+        "crush": 0, "taunt": 0}

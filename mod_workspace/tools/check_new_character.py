@@ -34,6 +34,11 @@ def files(root: Path) -> dict:
     return out
 
 
+def is_set(name: str) -> bool:
+    """The stage files that are compared chest by chest."""
+    return "/stage/" in name and "_set" in name and "stage00" in name
+
+
 def records(raw: bytes) -> dict:
     count, first = struct.unpack_from(">II", raw, 8)
     size = (len(raw) - 20) // max(count, 1)
@@ -51,6 +56,9 @@ def main() -> int:
     ap.add_argument("--id", type=int, default=13)
     a = ap.parse_args()
     off, on = files(a.without), files(a.with_him)
+    for root, found in ((a.without, off), (a.with_him, on)):
+        if not any(n.endswith("player_default.def") for n in found) or not any(is_set(n) for n in found) or not any(n.startswith(DLC.as_posix()) for n in found):
+            raise SystemExit(f"[ERROR] {root} is no built install: an install is a folder with game/ and user_data/")
     models = [ItemModel.from_install(r / "game/assets/data", r / DLC) for r in (a.without, a.with_him)]
     others = [c for c in range(1, 13) if c != a.id]
     his, bad = [], []
@@ -83,9 +91,9 @@ def main() -> int:
             check(set(old) <= set(new), f"{name}: records gone")
         elif name.endswith(".txrc"):
             old, new = TxrcFile.load(off[name]).categories, TxrcFile.load(on[name]).categories
-            check(len(old) == len(new) and all(n[:len(o)] == o or all(p == q or not p.strip() for p, q in zip(o, n)) for o, n in zip(old, new)),
+            check(len(old) == len(new) and all(len(n) >= len(o) and all(p == q or not p.strip() for p, q in zip(o, n)) for o, n in zip(old, new)),
                   f"{name}: a text changed")
-        elif "/stage/" in name:
+        elif is_set(name):
             pass  # below, chest by chest
         elif name.endswith("loot_catalog.tsv"):
             old, new = (set(t.decode("utf-8").splitlines()) for t in (x, y))
@@ -96,7 +104,7 @@ def main() -> int:
         else:
             check(False, f"{name} differs")
     own = set(his)
-    for name in sorted(n for n in off if "/stage/" in n and "_set" in n and "stage00" in n):
+    for name in sorted(n for n in set(off) & set(on) if is_set(n)):
         s, t = SsdFile.load(off[name]), SsdFile.load(on[name])
         cs, ct = s.chests(), t.chests()
         check(len(cs) == len(ct), f"{name}: chest count")

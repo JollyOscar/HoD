@@ -24,6 +24,12 @@ inline constexpr uint32_t WhipPicture(uint32_t weapon_id) {
   return weapon_id == 226u ? kBlue : weapon_id >= 227u && weapon_id <= 229u ? kGold : 0u;
 }
 
+// Whose picture a weapon object of his shows. `object_id` is the base whip's for all his whips, `worn_gid` the item in his first hand.
+inline constexpr uint32_t ShownWhip(uint32_t object_id, uint32_t worn_gid) {
+  const uint32_t worn = worn_gid >= kWeaponGids && worn_gid < kGuardGids ? worn_gid - kWeaponGids : 0u;
+  return object_id == kBaseWhip - kWeaponGids && worn >= 225u && worn <= 229u ? worn : object_id;
+}
+
 // His own animations (tools/rafe_art/poses.py), after the 83 of his base character, and their lengths in ticks of 1/60 s.
 inline constexpr uint32_t kAnimCount = 99u;
 inline constexpr uint32_t kAnimWhip = 34u, kAnimWhipRunning = 83u, kAnimCard = 84u, kAnimCardLow = 85u, kAnimCardAir = 86u, kAnimRush = 87u, kAnimRushIce = 88u;

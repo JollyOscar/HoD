@@ -20,6 +20,8 @@ assert not missing, sorted(missing)
 assert sorted(poses.BASE) == list(range(83))
 assert [m[0] for m in poses.MOVES] == ["whip_run", "card", "card_low", "card_air", "rush", "rush_ice", "tower", "moon_in", "moon", "moon_out",
                                        "hurt", "hurt_back", "blown", "dead", "crush", "taunt"], "the game code plays them by number: only append"
+assert set(poses.BODY) == {m[0] for m in poses.MOVES} - {"hurt", "hurt_back", "blown", "dead"}, "a move without a body box can't be hit"
+assert set(poses.BODY.values()) <= set(poses.BASE) and poses.BODY["whip_run"] == 34
 assert all(t > 0 for line in lines for _, t in line)
 for n in (34, 36, 38, 66):
     assert sum(t for _, t in poses.BASE[n]) == SWING_TICKS, n     # body and whip stay in step
@@ -28,6 +30,12 @@ assert len(whip_places["forward"]) == len(whip_places["down"]) == SWING_TICKS
 if art is None:
     print("rafe_art_test: ok (the pictures themselves not checked: no numpy / PIL here)")
     sys.exit(0)
+one = lambda **k: __import__("types").SimpleNamespace(**k)  # a base file with a body box per frame, the swing's second one with an attack box too
+frames = [one(hits=[(-4, -40, 8, 39)]), one(hits=[(-4, -38, 8, 37), (20, -30, 60, 8)]), one(hits=[])]
+fake = one(frames=frames, anims={n: one(steps=[one(frame=0, time=2), one(frame=1, time=1), one(frame=2, time=1)]) for n in set(poses.BODY.values())})
+stand, lean = [(-4, -40, 8, 39)], [(-4, -38, 8, 37)]
+assert art.body_boxes(fake, "whip_run", 5) == [stand, stand, lean, stand, stand] and art.body_boxes(fake, "card", 3) == [stand] * 3
+assert art.body_boxes(fake, "dead", 2) == [[], []]
 pics, whip = art.Pictures(), art.Pictures("whip")
 assert art.SWING_TICKS == SWING_TICKS and pics.sheet.max() <= 15 and whip.sheet.max() <= 7
 assert set(art.WHIPS.values()) == set(whip_places["looks"])

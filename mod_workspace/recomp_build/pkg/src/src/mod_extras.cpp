@@ -497,6 +497,9 @@ int ListedCharCount(int only = 0) {
   return only ? (found ? only : 0) : most;
 }
 
+// Rafe can be there without Sorin, who has the number before his.
+bool IsListed(int c) { return c <= kGameCharCount || ListedCharCount(c) == c; }
+
 int ReadCharColorSlot(int char_id) {
   auto* mem = REX_KERNEL_MEMORY();
   if (!mem || char_id < 1 || char_id > kCharCount) return 0;
@@ -4880,6 +4883,7 @@ int LootCharacterComboLocked(ExtrasState& s) {
       s.loot_viewer_char = 0;
     }
     for (int c = 1, n = ListedCharCount(); c <= n; ++c) {
+      if (!IsListed(c)) continue;
       if (ImGui::Selectable(kCharNames[c], s.loot_viewer_char == c)) s.loot_viewer_char = c;
     }
     ImGui::EndCombo();
@@ -5877,6 +5881,7 @@ void DrawPaletteEditor() {
     ImGui::SetNextItemWidth(190.0f * ui);
     if (ImGui::BeginCombo("Character##pal_char", kCharNames[E().palette_ui_char])) {
       for (int c = 1, n = ListedCharCount(); c <= n; ++c) {
+        if (!IsListed(c)) continue;
         const bool sel = (c == E().palette_ui_char);
         std::string lbl = kCharNames[c];
         if (c == live_cid) lbl += " (Active)";
@@ -5949,6 +5954,7 @@ void BuildsTab::Draw() {
     ImGui::SetNextItemWidth(190.0f);
     if (ImGui::BeginCombo("Character##lo_char", kCharNames[E().loadout_ui_char])) {
       for (int c = 1, n = ListedCharCount(); c <= n; ++c) {
+        if (!IsListed(c)) continue;
         const bool sel = (c == E().loadout_ui_char);
         std::string lbl = kCharNames[c];
         if (c == live_cid) lbl += " (Active)";

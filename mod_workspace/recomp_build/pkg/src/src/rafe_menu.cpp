@@ -14,6 +14,7 @@
 #include <rex/hook.h>
 #include <rex/logging.h>
 
+#include "dlc.h"
 #include "mod_extras.h"
 #include "rafe_cards.h"
 #include "rafe_core.h"
@@ -126,7 +127,8 @@ uint32_t MpOf(int card) {
 void OnMainLoopTick(uint8_t* base) {
   if (!harmony::extras::HasRafe()) return;
   if (!harmony::rafe::NeedsWhip(REX_LOAD_U32(SlotAt(0)))) return;
-  REX_STORE_U32(SlotAt(0), harmony::rafe::kStartWhipGid);
+  // His own whips are in the files of the Fuma DLC.
+  REX_STORE_U32(SlotAt(0), harmony::HasFumaDlc() ? harmony::rafe::kStartWhipGid : harmony::rafe::kSpareWhipGid);
   REXLOG_INFO("[rafe] his hand was empty: his first whip is back in it");
 }
 

@@ -106,6 +106,7 @@ struct Hit {
 };
 struct Flame {
   float x = 0, feet = 0, age = 0;
+  uint32_t attack_id = 0;  // its trail's: a new rush leaves the old flames theirs
 };
 struct Local {
   uint32_t player = 0;
@@ -325,7 +326,7 @@ void StepRush(PPCContext& ctx, uint8_t* base, uint32_t player, uint32_t dll, boo
   }
   L.trail.Step(L.x, was && L.rush.suit == kFlame && grounded, [&](float x) {
     if (L.flames.size() >= 32) return;
-    L.flames.push_back({x, L.feet, 0});
+    L.flames.push_back({x, L.feet, 0, L.trail_id});
     Show(ctx, base, Fx::kFlame, kFlame, x, L.feet, x, L.feet, L.rush.dir);
     std::lock_guard lock(S().mutex);
     ++S().n_flames;
@@ -592,7 +593,7 @@ void AfterHitboxes(PPCContext& ctx, uint8_t* base, uint32_t player) {
     add(RushRect(L.x, L.feet, L.rush), Damage(L.power, kPairs[kChariot][s].power, kChariot, s, copies), 2.0f, L.rush_id, kChariot, s);
   }
   // One attack for the whole trail, so an enemy across two flames isn't hit twice as often.
-  for (const Flame& f : L.flames) add(TrailRect(f.x, f.feet), Damage(L.power, kTune.trail_power, kChariot, kFlame, copies), kTune.trail_again, L.trail_id, kChariot, kFlame);
+  for (const Flame& f : L.flames) add(TrailRect(f.x, f.feet), Damage(L.power, kTune.trail_power, kChariot, kFlame, copies), kTune.trail_again, f.attack_id, kChariot, kFlame);
   std::lock_guard lock(S().mutex);
   S().n_boxes += static_cast<int>(L.live.size());
 }

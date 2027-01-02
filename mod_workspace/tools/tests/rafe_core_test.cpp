@@ -16,6 +16,7 @@ int main() {
   CHECK(can(1551, 0x01C) && can(1567, 0x004) && !can(1568, 0x400) && !can(1650, 0x1000));  // Jonathan's subweapons, not Fuma's
   CHECK(!can(1651, 0x004) && !can(2231, 0x004));                            // no soul, no martial art
   CHECK(can(7321, 0xFFFF));                                                 // consumables: the game says yes to everybody
+  CHECK(ShownWhip(123, 51 + 226) == 226 && ShownWhip(123, 51 + 229) == 229 && ShownWhip(123, 51 + 123) == 123 && ShownWhip(123, 0) == 123 && ShownWhip(7, 51 + 226) == 7);
   CHECK(NeedsWhip(51 + 121) && !NeedsWhip(0) && !NeedsWhip(51 + 225));
   CHECK(RunningSwingSpeed(23, 0, true, false, 1, 150.0f) == 150.0f);
   CHECK(RunningSwingSpeed(23, 0, true, true, -1, 150.0f) == -150.0f);
