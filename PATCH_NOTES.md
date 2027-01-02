@@ -1,11 +1,17 @@
 # Patch Notes: Castlevania HoD Expansion Mod
 
-Latest: **v3.3.13**. Newest release first. Every note is the text published with that release on GitHub.
+Latest: **v3.3.14**. Newest release first. Every note is the text published with that release on GitHub.
 
 **Updating:** open `launch_modded.bat` as usual; it updates before the game starts. Everyone in a co-op room needs
 the same version: different versions can't join each other.
 
 New install: download [HoD_ModPack.zip](https://github.com/JollyOscar/HoD/releases/latest/download/HoD_ModPack.zip), extract it and run `install_mod.bat`.
+
+## v3.3.14 (2027-01-02)
+
+- **Balance:** Demon's Mail +1 and Dracula's Tunic +1 now fit the same roles as their normal versions. Demon's Mail +1 is the sturdy one: more DEF (44), but less STR (11) and no INT or MND. Dracula's Tunic +1 is the all-round one: more STR, INT, CON and MND (13 each) and more MP (24).
+
+Sync hash `6ABC7B3C568C` · [Release page](https://github.com/JollyOscar/HoD/releases/tag/v3.3.14)
 
 ## v3.3.13 (2027-01-01)
 
