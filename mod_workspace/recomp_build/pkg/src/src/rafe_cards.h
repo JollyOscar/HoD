@@ -67,7 +67,7 @@ void AfterHitboxes(PPCContext& ctx, uint8_t* base, uint32_t player);  // sub_824
 int BodyHeight(uint32_t player);                                      // how high he can be hit, 0 = as he is
 void OnKill(uint32_t enemy_id);                                       // the kill count of the compendium (cards.cpp)
 bool Plays();                                                         // this PC's player is Rafe, in a stage
-void OnLocalHit(uint32_t enemy, float damage);
+void OnLocalHit(uint32_t enemy, float damage, bool by_player);       // by_player: not a whip, shot or crush
 void OnNetPacket(uint32_t from_vip, const uint8_t* data, size_t len);
 void Draw(ImGuiIO& io);
 

@@ -606,9 +606,9 @@ int BodyHeight(uint32_t player) {
 
 bool Plays() { return g_plays.load(std::memory_order_relaxed); }
 
-// Whose hit was it? The box nearest to the enemy's middle; farther than this it was the whip itself.
-void OnLocalHit(uint32_t enemy, float damage) {
-  if (!Plays() || !IsGuestPtr(enemy) || L.live.empty() || !(damage > 0.0f)) return;
+// Whose hit was it? His cards' boxes are his own object's; the box nearest to the enemy's middle is the one.
+void OnLocalHit(uint32_t enemy, float damage, bool by_player) {
+  if (!Plays() || !by_player || !IsGuestPtr(enemy) || L.live.empty() || !(damage > 0.0f)) return;
   const float ex = F32(enemy + kEnemyX), ey = F32(enemy + kEnemyY);
   const Local::Live* best = nullptr;
   float nearest = 150.0f;
