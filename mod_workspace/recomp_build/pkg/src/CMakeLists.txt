@@ -19,6 +19,7 @@ set(HARMONYRECOMP_SOURCES
     src/saves.cpp
     src/widescreen.cpp
     src/controller_remap.cpp
+    src/ui_pad.cpp
     src/controls_menu.cpp
     src/online_menu.cpp
     src/crash_log.cpp
@@ -27,6 +28,7 @@ set(HARMONYRECOMP_SOURCES
     src/fps_probe.cpp
     src/game_fixes.cpp
     src/jukebox.cpp
+    src/jukebox_view.cpp
     src/mod_tiers.cpp
     src/stage_flow.cpp
     src/menu_tiers.cpp
@@ -36,6 +38,7 @@ set(HARMONYRECOMP_SOURCES
     src/tier_records.cpp
     src/boss_hud.cpp
     src/level_up.cpp
+    src/lobby_countdown.cpp
     src/game_dialog_nav.cpp
     src/osk.cpp
     src/damage_meter.cpp
@@ -54,12 +57,19 @@ set(HARMONYRECOMP_SOURCES
     src/card_icons.cpp
     src/cards.cpp
     src/card_rewards.cpp
+    src/crits.cpp
     src/achievements.cpp
     src/book_canvas.cpp
     src/database.cpp
     src/database_view.cpp
     src/database_row.cpp
     src/card_aura.cpp
+    src/player_cards.cpp
+    src/player_cards_view.cpp
+    src/prestige.cpp
+    src/prestige_page.cpp
+    src/prestige_rows.cpp
+    src/prestige_view.cpp
     src/menu_pages.cpp
     src/book_loadouts.cpp
     src/card_sound.cpp
@@ -85,6 +95,7 @@ set(HARMONYRECOMP_SOURCES
     src/sorin_sound.cpp
     src/special_items.cpp
     src/dead_loot.cpp
+    src/clean_spawn.cpp
     src/sorin_gear.cpp
     src/mod_extras.cpp
     src/extras_palette.cpp

@@ -24,7 +24,7 @@ constexpr float kBody = 22.0f, kBodyLine = 22.5f, kSmall = 19.0f, kSmallLine = 1
 constexpr float kFactLabel = 142.0f;
 constexpr ImU32 kUnsureInk = IM_COL32(140, 58, 0, 255), kLinkInk = IM_COL32(28, 58, 128, 255);
 
-// The colours of F6 > Loot, as ink.
+// The colours of F6 > Collection > Loot, as ink.
 ImU32 StarInk(int stars, ImU32 plain) {
   if (stars >= 5) return IM_COL32(128, 66, 0, 255);
   if (stars == 4) return IM_COL32(112, 32, 138, 255);

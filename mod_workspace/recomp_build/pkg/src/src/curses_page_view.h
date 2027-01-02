@@ -20,5 +20,7 @@ void DrawPage(book::Art& art, ImDrawList* draw, ImVec2 screen, const View& view)
 void DrawPractice(book::Art& art, ImDrawList* draw, ImVec2 screen, practice::Options options, int row, const std::string& boss);
 // "X Curses" on chapter select, where the game has its third button on other pages.
 void DrawButton(book::Art& art, ImDrawList* draw, ImVec2 screen, const std::string& words);
+// A button and what it does, printed on the book of the preparation menus: x its left, line where the words stand (1280 x 720 units).
+void DrawPrompt(book::Art& art, ImDrawList* draw, ImVec2 screen, char button, float x, float line, const std::string& words);
 
 }  // namespace harmony::curses_page

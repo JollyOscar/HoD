@@ -105,7 +105,17 @@ inline constexpr Topic kTopics[] = {
      "- DEF hurts many small hits more than one big hit.\n"
      "- On Hard+ and Legend enemies have more DEF, so weak fast weapons fall behind.\n"
      "- Hitting a weakness is worth more than a few points of STR.\n"
-     "> topic:elements\n> topic:defense\n> topic:growth"},
+     "> topic:elements\n> topic:defense\n> topic:growth\n> topic:crits"},
+    {"crits", "item:4:98", Section::kRules, "Critical hits", "critical crit chance lck luck gold number",
+     "The mod adds critical hits: now and then a hit does 1.5 times its damage. Its number is larger, gold and ends with an exclamation mark, and it has a sound of its own.\n"
+     "- Your chance is 1% for every 4 LCK, up to 25% at 100 LCK. It is the same on every difficulty.\n"
+     "- All your LCK counts: gear, food, gold enemy cards, Prestige, curses, the host's Bonus Luck, and the +15 of Hard+ or +30 of Legend.\n"
+     "- Weapons, subweapons, souls, spells, glyphs and beasts can all crit. Every hit of an attack rolls for itself.\n"
+     "- Dual crushes never crit.\n"
+     "- The 1.5 counts after the enemy's DEF and resistances.\n"
+     "- With friends, everybody sees the gold numbers of their own hits only. The damage counts for all.\n"
+     "Example: at 100 LCK a quarter of your hits are critical, so you do 12.5% more damage on average.\n"
+     "> topic:luck\n> topic:damage\n> topic:stats"},
     {"defense", "item:4:167", Section::kRules, "How to take less damage", "def con mnd armor defense survive resist",
      "The same rule works for you: your DEF is all your gear's DEF plus half your CON.\n"
      "- DEF helps against everything.\n"
@@ -121,8 +131,8 @@ inline constexpr Topic kTopics[] = {
      "- MND lowers damage from fire, ice, lightning, holy and dark attacks by about 0.4% per point.\n"
      "- LCK adds 0.1% to every enemy drop and soul, and a little to the gear in chests. It also helps Charlotte catch spells.\n"
      "- HP and MP: everybody starts with 300 HP and 100 MP. Only gear and enemy cards change that.\n"
-     "? Whether LCK also changes critical hits. The mod's own menu says so, but we have not found it in the game's code.\n"
-     "> topic:damage\n> topic:luck"},
+     "- LCK is also your chance of a critical hit: 1% for every 4 points, up to 25%.\n"
+     "> topic:damage\n> topic:crits\n> topic:luck"},
     {"elements", "item:4:85", Section::kRules, "Weaknesses and resistances", "element slash strike pierce fire ice lightning holy dark weak",
      "Every attack has one or more kinds: slash, strike, pierce, fire, ice, lightning, holy or dark. Each enemy takes more or less from each.\n"
      "- An enemy's page here shows what it is weak to and what it resists.\n"
@@ -166,7 +176,7 @@ inline constexpr Topic kTopics[] = {
      "- The mod adds levels 10 to 12 once you have unlocked Hard+, and 13 to 15 with Legend. They go on at the same pace.\n"
      "- Skills that don't attack stay at 9 or fewer. Their page says how many copies help.\n"
      "# Faster\n"
-     "- The host's Mastery XP option multiplies experience. The mod's standard is 5x.\n"
+     "- With the mod every hit gives 10x the original game's experience.\n"
      "- A Master Ring adds the normal amount once more. Two of them: three times.\n"
      "- 20 blue enemy cards: +25%.\n"
      "> topic:growth\n> topic:options"},
@@ -197,18 +207,18 @@ inline constexpr Topic kTopics[] = {
      "- LCK adds about 0.01% per point to each listed piece of gear. That is little: luck matters more for enemies.\n"
      "- Each item's page here lists the chests that have it, with the chance for your character on each difficulty.\n"
      "# Hunting one item\n"
-     "Press Add to wishlist on its page, then use the farm planner in F6 > Loot. It ranks where to get it fastest.\n"
+     "Press Add to wishlist on its page, then use the farm planner in F6 > Collection > Loot. It ranks where to get it fastest.\n"
      "# With friends\n"
      "If several of you press open at nearly the same moment, the mod gives everybody one item per player who made it. The window is a host option.\n"
      "> topic:pity\n> topic:coop\n> topic:options"},
     {"luck", "item:4:98", Section::kRules, "Is luck worth it?", "lck thief ring ebisu soul eater drop rate farming",
-     "For enemy drops and souls: yes. Many of them are 2% to 5%, and 20 LCK adds 2%. For chests: hardly.\n"
+     "For enemy drops and souls: yes. Many of them are 2% to 5%, and 20 LCK adds 2%. For chests: hardly. It also gives you critical hits.\n"
      "- Thief Ring, Ebisu Raiment: better item drops from enemies. They work together, also two of the same.\n"
      "- Soul Eater: the same for souls.\n"
      "- Several foods give LCK for a while.\n"
      "- Gold enemy cards give +1 LCK each, for good.\n"
      "Example: a 2% drop with 20 LCK is 4%. With one Thief Ring it is (4 + 0.5) x 1.5 = 6.75%. With two it is (6.75 + 0.5) x 1.5 = 10.9%.\n"
-     "> topic:enemy_drops\n> topic:chests\n> topic:cards"},
+     "> topic:crits\n> topic:enemy_drops\n> topic:chests\n> topic:cards"},
     {"food", "item:13:23", Section::kRules, "How food and buffs work", "buff eat potion meal duration stack timer",
      "Food heals at once, and many meals also raise your stats for a few minutes.\n"
      "- Only one buff at a time. Eating something else with a buff replaces the old one, even if the old one was better.\n"
@@ -278,9 +288,10 @@ inline constexpr Topic kTopics[] = {
      "- F12 in the sell menu (press twice) sells your extra copies at once.\n"
      "- With a Miser Ring your gold makes you stronger: +1 attack per million you own, up to +10. The +1 ring goes up to +20.\n"
      "- The host's Gold option multiplies gold. The mod's standard is 2x.\n"
+     "- Each Prestige level gives you +10% gold, found or from selling.\n"
      "> topic:chests\n> topic:options"},
     {"tech", "item:4:1", Section::kRules, "Movement tricks", "speedrun glitch corner boost triangle jump backdash cancel fps",
-     "None of this is needed to win. Players found these; most are easier at 60 frames per second (F7 or F6 > Graphics).\n"
+     "None of this is needed to win. Players found these; most are easier at 60 frames per second (F7 or F6 > Settings > Graphics).\n"
      "- Triangle jump: dive kick off walls as fast as you can. The quickest normal way to move for most characters.\n"
      "- Kick bounce: dive kick from enemy to enemy, or off a friend, to stay in the air.\n"
      "- Back-dash cancel: a back-dash cuts off a subweapon, and crouching cuts off the back-dash. Repeat to throw very fast.\n"
@@ -301,11 +312,11 @@ inline constexpr Topic kTopics[] = {
      "- Enemy cards: 1% per kill on Hard+, 3% on Legend.\n"
      "- Skill levels 10 to 12 with Hard+ unlocked, 13 to 15 with Legend.\n"
      "# Unlocking\n"
-     "- Hard+: beat Chapter 6 on Hard. Legend: beat Chapter 6 or 11 on Hard+. Or switch on Free Play in F6 > Expansion.\n"
+     "- Hard+: beat Chapter 6 on Hard. Legend: beat Chapter 6 or 11 on Hard+. Or switch on Free Play in F6 > Gameplay.\n"
      "- Change the difficulty with LB and RB on chapter select.\n"
      "> topic:options\n> topic:cards\n> topic:chests"},
     {"rush", "item:3:240", Section::kModes, "Boss Rush", "boss rush yamato route exclusive",
-     "One boss after the other, without the way there. You pick the first and last chapter and the difficulty in F6 > Boss Rush, or choose it "
+     "One boss after the other, without the way there. You pick the first and last chapter and the difficulty in F6 > Gameplay > Boss Rush & Endless, or choose it "
      "under the last chapter on chapter select.\n"
      "- Every boss still leaves its chest.\n"
      "- One weapon only comes from here: the Yamato, from Ryukotsuki's chest on Legend, 0.5% per run, for Soma, Alucard and Sorin. Luck does not "
@@ -348,10 +359,10 @@ inline constexpr Topic kTopics[] = {
      "The original game's fight of players against each other: the last one standing wins. A match lasts 3 minutes. The mod's difficulties don't "
      "apply here.\n"
      "> topic:coop"},
-    {"options", "item:4:129", Section::kModes, "Options that change the numbers", "f6 host settings mastery xp gold luck infinite mana god mode slider",
-     "These are in F6 > Expansion. In a room the host's choice counts for everybody. What is set right now is listed at the end of this page.\n"
-     "- Mastery XP: how fast skills that level by use grow. Gold: how much you find.\n"
-     "- Bonus Luck: extra LCK for everybody, for enemies and chests.\n"
+    {"options", "item:4:129", Section::kModes, "Options that change the numbers", "f6 host settings gold luck infinite mana god mode slider",
+     "These are in F6 > Gameplay. In a room the host's choice counts for everybody. What is set right now is listed at the end of this page.\n"
+     "- Gold: how much you find.\n"
+     "- Bonus Luck: extra LCK for everybody, for enemies, chests and critical hits.\n"
      "- Charlotte's and Shanoa's absorbing: how easily they learn from enemies' magic, and how many copies at once.\n"
      "- Soma's soul bonus: works like more Soul Eaters.\n"
      "- Bonus MP Recovery, Infinite Mana, God Mode.\n"
@@ -378,12 +389,13 @@ inline constexpr Topic kTopics[] = {
      "- Gold (bosses): +1 LCK each.\n"
      "- Green (the small bosses of Chapters 10 and 11): MP comes back 1.25% faster each.\n"
      "- Blue (everybody else) count together:"},
-    {"extras", "item:4:116", Section::kModes, "Achievements, auras and colors", "achievement aura palette color color customization",
+    {"extras", "item:4:116", Section::kModes, "Achievements, auras and colors", "achievement aura palette color color customization player card lobby",
      "Only for looks and pride: none of it changes the game's numbers.\n"
-     "- Achievements: main menu > Achievements, or F6 > Achievements.\n"
+     "- Achievements: main menu > Achievements, or F6 > Collection > Achievements.\n"
      "- Auras: a glow round your character. Each is unlocked by one achievement, or all of them by collecting every enemy card.\n"
      "- Color palettes: recolor your character. Friends see it too.\n"
-     "Auras and colors are under Customization in the main menu.\n"
+     "- Player cards: a style for your card in the lobby. Each is unlocked by one achievement. Friends see it too.\n"
+     "Auras, colors and player cards are under Customization in the main menu.\n"
      "> topic:cards"},
     {"keys", "button:X", Section::kModes, "The mod's keys", "keyboard shortcut hotkey f1 f2 f3 f5 f6 f7 f8 f9 f10 f11 f12",
      "- F6: the mod's menu, with this database. It is also in the main menu, and in the menu with the compendiums (lobby and grimoires).\n"

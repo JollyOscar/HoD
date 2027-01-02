@@ -42,6 +42,12 @@ constexpr Found Mended(Found f) {
   return f;
 }
 
+// A Prestige takes the levels and leaves the cards, like every other skill.
+constexpr Found AfterPrestige(Found f) {
+  for (int& n : f.copies) n = std::min(n, 1);
+  return f;
+}
+
 // An enemy he helped to beat is counted. `luck` and `pick`: two numbers from 0 up to 1. The card he gets, or -1.
 // The certain card comes once, even if luck has given him one before; a card of no finished pair waits until it has one.
 constexpr int OnBeaten(Found& f, uint32_t enemy, double luck, double pick) {

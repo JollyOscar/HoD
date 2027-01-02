@@ -27,6 +27,9 @@
 #include "game_dialog_nav.h"
 #include "menu_modes.h"
 #include "mod_extras.h"
+#include "player_cards.h"
+#include "prestige_page.h"
+#include "prestige_rows.h"
 #include "stage_flow.h"
 
 extern "C" REX_FUNC(__imp__sub_8243EAD0);
@@ -51,7 +54,7 @@ rex::ui::WindowedAppContext* g_app = nullptr;
 float TextScale(float height) { return std::clamp(std::round(height / 540.0f), 1.0f, 4.0f); }
 
 const char* NameOf(Page page) {
-  return page == Page::kAchievements ? "Achievements" : page == Page::kLoadouts ? "Loadouts" : page == Page::kDatabase ? "Database" : "Customization";
+  return page == Page::kPrestige ? "Prestige" : page == Page::kAchievements ? "Achievements" : page == Page::kLoadouts ? "Loadouts" : page == Page::kDatabase ? "Database" : "Customization";
 }
 
 // The game's rows that do nothing useful on PC, and what they are now
@@ -60,7 +63,7 @@ struct RowOfOurs {
   Page page;
   const char* line;  // explains it
 };
-constexpr RowOfOurs kOurs[] = {{kStorageRow, Page::kCustomization, "Your aura and your colors."},
+constexpr RowOfOurs kOurs[] = {{kStorageRow, Page::kCustomization, "Your aura, your colors and your player card."},
                                {kDownloadsRow, Page::kDatabase, "Look up every character, item, skill, enemy and chapter."}};
 
 const RowOfOurs* OursAt(uint32_t row) {
@@ -80,7 +83,8 @@ class PageDialog final : public rex::ui::ImGuiDialog {
       menu_pages::Close();
       return;
     }
-    if (page_ == Page::kDatabase) return DrawDatabase(io.DisplaySize);
+    if (page_ == Page::kDatabase) return DrawBook(io.DisplaySize, database::DrawBook);
+    if (page_ == Page::kPrestige) return DrawBook(io.DisplaySize, prestige_page::DrawBook);
     const ImVec2 screen = io.DisplaySize;
     const float scale = TextScale(screen.y);
     const ImVec2 size(std::min(screen.x * 0.94f, screen.y * 1.35f), screen.y * 0.86f);
@@ -138,7 +142,7 @@ class PageDialog final : public rex::ui::ImGuiDialog {
     ImGui::EndChild();
   }
 
-  void DrawDatabase(ImVec2 screen) {
+  void DrawBook(ImVec2 screen, bool (*draw)()) {
     ImGui::SetNextWindowPos({0.0f, 0.0f});
     ImGui::SetNextWindowSize(screen);
     if (!shown_) ImGui::SetNextWindowFocus();
@@ -149,14 +153,14 @@ class PageDialog final : public rex::ui::ImGuiDialog {
     bool leave = false;
     if (ImGui::Begin("##hrmod_book", nullptr, kFlags)) {
       ImGui::GetWindowDrawList()->AddRectFilled({0.0f, 0.0f}, screen, IM_COL32(0, 0, 0, 255));
-      leave = database::DrawBook();
+      leave = draw();
     }
     ImGui::End();
     if (leave) menu_pages::Close();
   }
 
   void DrawCustomization(bool busy) {
-    constexpr int kTabs = 2;
+    constexpr int kTabs = 3;
     int go = g_tab.exchange(-1, std::memory_order_relaxed);
     if (!busy && ImGui::IsKeyPressed(ImGuiKey_GamepadL1, false)) go = (tab_ + kTabs - 1) % kTabs;
     if (!busy && ImGui::IsKeyPressed(ImGuiKey_GamepadR1, false)) go = (tab_ + 1) % kTabs;
@@ -169,6 +173,7 @@ class PageDialog final : public rex::ui::ImGuiDialog {
     };
     tab(0, "Auras", card_aura::DrawPanel);
     tab(1, "Color Palettes", extras::DrawPaletteEditor);
+    tab(2, "Player Cards", player_cards::DrawPanel);
     ImGui::EndTabBar();
   }
 
@@ -265,6 +270,7 @@ namespace pages = harmony::menu_pages;
 
 REX_HOOK_RAW(sub_8243EAD0) {
   const uint32_t menu = ctx.r3.u32;
+  harmony::prestige_rows::BeforeMainMenuTexts(base);
   __imp__sub_8243EAD0(ctx, base);
   for (const auto& row : pages::kOurs) {
     for (const uint32_t table : pages::kRowTexts) {
@@ -272,6 +278,7 @@ REX_HOOK_RAW(sub_8243EAD0) {
       harmony::menu_modes::SetText(ctx, base, REX_LOAD_U32(menu + 4u * which), pages::NameOf(row.page));
     }
   }
+  harmony::prestige_rows::OnMainMenuTexts(ctx, base, menu);
 }
 
 REX_HOOK_RAW(sub_8243EE30) {

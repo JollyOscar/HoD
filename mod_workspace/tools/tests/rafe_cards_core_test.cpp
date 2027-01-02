@@ -295,6 +295,12 @@ static void Files() {
     fine &= got == Mended(got) && Has(got.copies, CardOf(got.hand));
   }
   Check(fine, "20000 damaged files: always a hand he can play");
+  Found grown = Fresh();
+  grown.copies[static_cast<size_t>(CardOf(kFlame))] = 7;
+  grown.won = 5;
+  const Found after = AfterPrestige(grown);
+  Check(after.copies == Fresh().copies && after.won == 5 && after.hand == grown.hand, "a Prestige takes the levels of his cards and leaves the cards");
+  Check(AfterPrestige(Fresh()) == Fresh(), "a Prestige changes nothing for a player who never used him");
   fs::remove_all(dir);
 }
 

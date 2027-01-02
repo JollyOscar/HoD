@@ -1,6 +1,8 @@
 // harmonyrecomp - Stage Flow Control (Mid-Stage Restart, Return to Lobby, Post-Boss Quick Farm)
 
 #include "stage_flow.h"
+#include "prestige.h"
+#include "prestige_rows.h"
 #include "sorin_moves.h"
 #include "sorin_skills.h"
 #include "ui_layout.h"
@@ -29,6 +31,7 @@
 #include <rex/ui/windowed_app_context.h>
 
 #include "lobby_skip_core.h"
+#include "lobby_countdown.h"
 #include "menu_modes.h"
 #include "menu_pages.h"
 #include "menu_tiers.h"
@@ -91,6 +94,7 @@ enum PktType : uint8_t {
   // Guest -> host, only while a lobby skip is armed: this guest's Results has saved, the stage may start
   // (lobby_skip_core.h).
   kPktGuestResultsSaved = 6,
+  kPktLobbyStart = 7,  // host -> guests: the lobby countdown is over
 };
 
 #pragma pack(push, 1)
@@ -113,6 +117,7 @@ enum class FlowMode : uint8_t {
   kReturnToLobby = 1,
   kMidStageRestart = 2,
   kQuickFarmReplay = 3,
+  kLobbyCountdown = 4,  // from the lobby into its own chapter (lobby_countdown.h)
 };
 
 // Thread-local flag used strictly inside our hooked menu Update calls so sub_82445228(13)
@@ -541,7 +546,9 @@ HudSnapshot CaptureHudSnapshot() {
   snap.acked_guests = static_cast<int>(S().acked_guest_vips.size());
   snap.save_before_lobby = S().save_before_lobby;
 
-  if (S().mode != FlowMode::kIdle) {
+  if (S().mode == FlowMode::kLobbyCountdown) {
+    // its own banner
+  } else if (S().mode != FlowMode::kIdle) {
     snap.show_transition_banner = true;
   } else if (in_results && S().results_state == 0u && S().results_stage_result == 2u &&
              !S().stage_is_survival && S().show_post_boss_prompt && !S().results_dismissed) {
@@ -631,7 +638,7 @@ class StageFlowHudDialog final : public rex::ui::ImGuiDialog {
         }
 
         if (snap.is_host_or_solo) {
-          ImGui::TextDisabled("Open F6 > Expansion to cancel");
+          ImGui::TextDisabled("Open F6 > Gameplay to cancel");
         }
       } else if (snap.show_results_card) {
         ImGui::TextColored(ImVec4(0.98f, 0.84f, 0.38f, 1.0f),
@@ -645,7 +652,7 @@ class StageFlowHudDialog final : public rex::ui::ImGuiDialog {
                                "Quick Farm Replay: Press [F5]   |   Normal Lobby: Press [A]");
           }
           ImGui::TextDisabled(
-              "Auto-saves all boss chest loot, souls, gold & mastery before replaying  |  F6 > Expansion");
+              "Auto-saves all boss chest loot, souls, gold & mastery before replaying  |  F6 > Gameplay");
         } else {
           ImGui::TextColored(ImVec4(0.68f, 0.92f, 1.0f, 1.0f),
                              "Waiting on Host (normal Lobby return or Quick Farm Replay)");
@@ -736,7 +743,7 @@ void OnNetPacket(uint32_t src_vip, uint16_t /*src_port*/, const uint8_t* data, s
         toast = "Host cancelled automatic stage replay.";
       }
     } else if (pkt.type == kPktReturnToLobby || pkt.type == kPktMidStageRestart ||
-               pkt.type == kPktQuickFarmReplay) {
+               pkt.type == kPktQuickFarmReplay || pkt.type == kPktLobbyStart) {
       // Deduplicate re-broadcasts for the exact same (host, seq_id).
       if (pkt.seq_id == S().last_recv_seq_id && src_vip == S().last_recv_host_vip) {
         // The host gave up its lobby skip: don't keep our Results waiting for it.
@@ -773,7 +780,14 @@ void OnNetPacket(uint32_t src_vip, uint16_t /*src_port*/, const uint8_t* data, s
 
       const std::string ch_label = FormatChapterDifficulty(S().target_chapter, S().target_is_hard);
 
-      if (pkt.type == kPktReturnToLobby) {
+      if (pkt.type == kPktLobbyStart) {
+        S().mode = FlowMode::kLobbyCountdown;
+        S().auto_exit_results = false;
+        S().relaunch_after_lobby = true;
+        S().passed_results_or_lobby = true;
+        S().entered_guest_lobby_at = now;  // may have stood in the lobby for long: its time to get ready begins now
+        S().guest_lobby_frames = 0;
+      } else if (pkt.type == kPktReturnToLobby) {
         S().mode = FlowMode::kReturnToLobby;
         S().save_before_lobby = (pkt.flags & 1u) != 0u;
         S().relaunch_after_lobby = false;
@@ -790,7 +804,7 @@ void OnNetPacket(uint32_t src_vip, uint16_t /*src_port*/, const uint8_t* data, s
         toast = is_rush ? "Boss Rush: saving loot and moving on to " + ch_label + "..."
                         : "Host started Quick Farm! Auto-saving loot & replaying " + ch_label + "...";
       }
-      should_show_hud = true;
+      should_show_hud = S().mode != FlowMode::kLobbyCountdown;  // that one has its own banner
     }
   }
 
@@ -815,6 +829,8 @@ void MaybeRebroadcastHostCmd() {
       pt = kPktMidStageRestart;
     } else if (S().mode == FlowMode::kQuickFarmReplay) {
       pt = kPktQuickFarmReplay;
+    } else if (S().mode == FlowMode::kLobbyCountdown) {
+      pt = kPktLobbyStart;
     }
     pkt = MakeHostPacketLocked(S(), pt);
     send = true;
@@ -851,6 +867,7 @@ void StartNetSync() {
   }
   if (should_listen) {
     harmony::netplay::online::Listen(kStageFlowPort, &OnNetPacket);
+    harmony::lobby_countdown::StartNetSync();
     REXLOG_INFO("[stage_flow] Listening on virtual UDP port {}", kStageFlowPort);
   }
 }
@@ -1123,6 +1140,42 @@ bool RequestAdvanceToChapter(int next_chapter, bool is_hard, bool skip_lobby) {
   return true;
 }
 
+bool RequestLobbyStart() {
+  StageFlowPacket pkt{};
+  {
+    std::lock_guard lock(S().mutex);
+    const auto now = Clock::now();
+    if (!harmony::netplay::sessions::IsHosting() || IsFresh(S().last_stage_tick, now)) return false;
+    ResetTransitionLocked(S());
+    S().mode = FlowMode::kLobbyCountdown;
+    S().seq_id++;
+    S().relaunch_after_lobby = true;
+    S().passed_results_or_lobby = true;
+    S().stage_is_solo = false;
+    S().transition_started_at = now;
+    S().last_host_bcast = now;
+    S().entered_host_lobby_at = now;  // as in RequestAdvanceToChapter: the time to get ready begins now
+    S().host_lobby_frames = 0;
+    S().last_host_launch_try = {};
+    S().host_reready_count = 0;
+    pkt = MakeHostPacketLocked(S(), kPktLobbyStart);
+  }
+  BroadcastPacket(pkt);
+  return true;
+}
+
+bool LobbyStarting() {
+  std::lock_guard lock(S().mutex);
+  return S().mode == FlowMode::kLobbyCountdown;
+}
+
+void DropLobbyStart() {
+  std::lock_guard lock(S().mutex);
+  if (S().mode == FlowMode::kLobbyCountdown) ResetTransitionLocked(S());
+}
+
+void RepeatHostCommand() { MaybeRebroadcastHostCmd(); }
+
 bool IsInStage() {
   std::lock_guard lock(S().mutex);
   const auto now = Clock::now();
@@ -1241,7 +1294,7 @@ void QuickFarmHotkey() {
   }
 }
 
-// ---- F6 > Expansion UI Section -------------------------------------------------
+// ---- F6 > Gameplay UI Section -------------------------------------------------
 
 void DrawMenuSection() {
   const auto now = Clock::now();
@@ -1265,7 +1318,6 @@ void DrawMenuSection() {
   double confirm_restart_left = 0.0;
   double confirm_return_left = 0.0;
   bool save_on_return = true;
-  bool show_prompt = true;
   bool allow_y = true;
 
   {
@@ -1286,7 +1338,6 @@ void DrawMenuSection() {
     mode = S().mode;
     acked_guests = static_cast<int>(S().acked_guest_vips.size());
     save_on_return = S().save_pickups_on_return;
-    show_prompt = S().show_post_boss_prompt;
     allow_y = S().allow_controller_y_quick_farm;
 
     if (S().confirm_restart_until > now) {
@@ -1308,8 +1359,7 @@ void DrawMenuSection() {
       in_results && (results_state == 0u || results_state == 2u || results_state == 3u) &&
       results_stage_result == 2u && !is_survival && !is_guest && mode == FlowMode::kIdle;
 
-  if (!ImGui::CollapsingHeader("Stage Control & Quick Farm (Solo & Co-op)",
-                               ImGuiTreeNodeFlags_DefaultOpen)) {
+  if (!ImGui::CollapsingHeader("Stage Control & Quick Farm")) {
     return;
   }
 
@@ -1457,15 +1507,6 @@ void DrawMenuSection() {
         "When OFF, skips the Results screen immediately.");
   }
 
-  if (ImGui::Checkbox("Show Post-Boss Quick Farm prompt on Results##sf_prompt", &show_prompt)) {
-    SetShowPostBossPrompt(show_prompt);
-  }
-  if (ImGui::IsItemHovered()) {
-    ImGui::SetTooltip(
-        "Shows a compact top-center Quick Farm reminder banner on the Post-Boss Results screen.\n"
-        "Never steals keyboard, mouse, or controller focus.");
-  }
-
   if (ImGui::Checkbox("Allow [Y] button Quick Farm on Results screen##sf_ybtn", &allow_y)) {
     SetAllowControllerYQuickFarm(allow_y);
   }
@@ -1502,6 +1543,11 @@ REX_HOOK_RAW(sub_82445228) {
     ctx.r3.u64 = 1u;
     return;
   }
+  if (harmony::prestige_rows::HidesButtons()) {  // the Prestige page is open over the lobby
+    ctx.r3.u64 = 0u;
+    return;
+  }
+  if (harmony::lobby_countdown::OnButton(ctx)) return;  // the lobby countdown brings the player back
   if (harmony::sorin_moves::OnButtonPressed(ctx, base)) return;  // Sorin's skill buttons
   if (harmony::menu_modes::HidesPress(ctx.r3.u32)) {  // A on a daily challenge that can't be played here
     ctx.r3.u64 = 0u;
@@ -2017,14 +2063,16 @@ REX_HOOK_RAW(sub_824077B8) {
       } else if (hosted_members <= 1 && !allow_solo_online && S().host_lobby_frames >= 12) {
         REXLOG_INFO(
             "[stage_flow] Public Co-op room has only 1 player; pausing auto-replay cleanly in Lobby");
+        watchdog_toast = S().mode == FlowMode::kLobbyCountdown ? "The stage didn't start: a public room needs 2 players."
+                                                               : "Auto-replay paused in Lobby (Public rooms need 2+ players).";
         ResetTransitionLocked(S());
-        watchdog_toast = "Auto-replay paused in Lobby (Public rooms need 2+ players).";
       } else if (in_lobby_sec >= (harmony::testbot::Active() ? 45.0 : 15.0)) {
         // Test bed: several bot rooms share one PC's CPU, so the lobby can take longer.
         REXLOG_WARN("[stage_flow] Host Lobby auto-relaunch timed out after {:.0f}s; pausing in Lobby",
                     in_lobby_sec);
+        watchdog_toast = S().mode == FlowMode::kLobbyCountdown ? "The stage didn't start: not everybody got ready."
+                                                               : "Auto-replay paused in Lobby - press Start when all players are ready.";
         ResetTransitionLocked(S());
-        watchdog_toast = "Auto-replay paused in Lobby - press Start when all players are ready.";
       } else if (S().host_lobby_frames >= 12 && modal_state == 0u && !S().host_lobby_launched) {
         if (host_ready == 0u) {
           if (can_ready != 0u && S().host_lobby_ready_sent && S().host_reready_count < 2) {
@@ -2109,9 +2157,12 @@ REX_HOOK_RAW(sub_824077B8) {
   }
 
   {
+    const harmony::lobby_countdown::LobbyStep countdown(ctx, base, lobby, 12);
     ScopedFakePressA fake_a(synth_ready_a || synth_launch_a);
-    __imp__sub_824077B8(ctx, base);
+    const harmony::prestige_rows::Step prestige(ctx, base, lobby, harmony::prestige_rows::kHostLobby);
+    if (!prestige.skip) __imp__sub_824077B8(ctx, base);
   }
+  harmony::prestige::OnHostLobby(ctx, base, lobby);
   if (exiting == 0u && LeavesForStage(base, lobby + 110u, lobby + 132u)) {
     harmony::menu_modes::OnStart(ctx, base, 12, !synth_launch_a);
   }
@@ -2255,8 +2306,10 @@ REX_HOOK_RAW(sub_82405AD0) {
   }
 
   {
+    const harmony::lobby_countdown::LobbyStep countdown(ctx, base, lobby, 13);
     ScopedFakePressA fake_a(synth_ready_a);
-    __imp__sub_82405AD0(ctx, base);
+    const harmony::prestige_rows::Step prestige(ctx, base, lobby, harmony::prestige_rows::kGuestLobby);
+    if (!prestige.skip) __imp__sub_82405AD0(ctx, base);
   }
 
   // Only mark Guest Ready consumed once Page 13 actually flipped lobby+109 to 1.
@@ -2376,6 +2429,7 @@ REX_HOOK_RAW(sub_8243DEE8) {
   }
   harmony::practice::OnMenus(base);
   harmony::menu_modes::OnMainMenu();
-  if (harmony::menu_pages::OnMainMenu(ctx, base)) return;
+  const harmony::prestige_rows::Step prestige(ctx, base, ctx.r3.u32, harmony::prestige_rows::kMainMenu);
+  if (prestige.skip || harmony::menu_pages::OnMainMenu(ctx, base)) return;
   __imp__sub_8243DEE8(ctx, base);
 }

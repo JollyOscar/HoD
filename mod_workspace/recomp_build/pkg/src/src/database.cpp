@@ -81,10 +81,13 @@ std::vector<std::filesystem::path> DlcFolders(const std::filesystem::path& dlc) 
 }
 
 void FindRoots() {
+  static std::mutex mutex;
+  std::lock_guard lock(mutex);
   if (!g_roots.empty()) return;
   const std::vector<std::filesystem::path> dlc = DlcFolders(g_dlc);
-  g_roots = {g_game, g_game / "opd"};  // the game's own enemy pictures lie in opd, a DLC's don't
-  g_roots.insert(g_roots.end(), dlc.begin(), dlc.end());
+  std::vector<std::filesystem::path> roots = {g_game, g_game / "opd"};  // the game's own enemy pictures lie in opd, a DLC's don't
+  roots.insert(roots.end(), dlc.begin(), dlc.end());
+  g_roots = std::move(roots);
 }
 
 // A picture as the game sees it: with the icons the mod draws into the game's sheets as they are read.
@@ -141,7 +144,7 @@ std::vector<std::pair<std::string, std::string>> Options() {
   constexpr std::array<const char*, 3> kRando = {"Off", "Balanced", "Chaos"};
   return {
       {"Difficulty", mod_tiers::TierName(mod_tiers::EffectiveTier())},
-      {"Mastery XP", times(s.mastery_exp_mult)},
+      {"Mastery XP", times(mod_tiers::kMasteryExpMult)},
       {"Gold", times(s.gold_mult)},
       {"Bonus luck", plus(s.bonus_luck)},
       {"Charlotte absorbs", s.charlotte_absorb_guaranteed ? "Always" : times(s.charlotte_absorb_mult)},
@@ -198,6 +201,11 @@ book::Art* GameArt() {
   if (!g_drawer) return nullptr;
   FindRoots();
   return &g_art;
+}
+
+Bytes GameFile(const std::string& path) {
+  FindRoots();
+  return ReadPicture(path);
 }
 
 bool DrawBook() {

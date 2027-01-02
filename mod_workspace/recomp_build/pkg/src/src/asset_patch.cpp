@@ -14,6 +14,8 @@
 #include <rex/logging.h>
 
 #include "card_icon_art.h"
+#include "crits.h"
+#include "crits_core.h"
 #include "dlc.h"
 #include "icon_sheet_core.h"
 #include "sorin_skills_core.h"
@@ -104,6 +106,8 @@ File Identify(const std::string& guest_path) {
   if (path.ends_with("/gimmick/icon/icon00_weapon.dds")) return File::kIconSheet;
   if (path.ends_with("/gimmick/icon/icon00_sub.dds")) return File::kSubIconSheet;
   if (path.ends_with("/opd/common/c_com00.col")) return File::kSharedPalette;
+  if (path.ends_with("/opd/common/p_com00.opd")) return File::kCommonOpd;
+  if (path.ends_with(".csr") && path.find("/opd/common/f_com05") != std::string::npos) return File::kDigitSheet;
   if (path.ends_with("/player/player_default.def")) return File::kCharacters;
   if (const auto* sprite = yamato_look::FindSprite(path)) return FileOf(sprite->kind);
   return File::kNone;
@@ -133,6 +137,17 @@ void OnRead(File file, uint64_t offset, uint8_t* buf, uint32_t size) {
     const bool done = offset == 0u && yamato_look::AddWaveRows(buf, size);
     g_yamato_rows.store(done, std::memory_order_relaxed);
     if (!done) REXLOG_WARN("[mod] Yamato: no room in the shared palette, its wave keeps the game's colours");
+    const bool crits = offset == 0u && crits::AddColours(buf, size);
+    crits::SetColoursLoaded(crits);
+    if (!crits) REXLOG_WARN("[mod] crits: no room in the shared palette, their numbers look like any other");
+    return;
+  }
+  if (file == File::kCommonOpd || file == File::kDigitSheet) {
+    const bool sheet = file == File::kDigitSheet;
+    const bool mark = offset == 0u && (sheet ? crits::AddMarkGlyph(buf, size) : crits::PointFrameAtMark(buf, size));
+    crits::SetMarkLoaded(sheet, mark);
+    if (mark) REXLOG_INFO("[mod] crits: the \"!\" is in the {}", sheet ? "digits' sheet" : "common sprites");
+    else REXLOG_WARN("[mod] crits: {} not as expected (offset {}, {} bytes), numbers without \"!\"", sheet ? "digits' sheet" : "common sprites", offset, size);
     return;
   }
   const bool done = offset == 0u && RecolourSprite(file, buf, size);

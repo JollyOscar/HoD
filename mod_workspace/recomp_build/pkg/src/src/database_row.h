@@ -13,6 +13,10 @@ void BeforePage(uint8_t* base);                                    // before the
 void OnPage(PPCContext& ctx, uint8_t* base, uint32_t screen);      // the page is made: adds the row
 bool BeforeStep(PPCContext& ctx, uint8_t* base, uint32_t screen);  // true = the database has the player's attention, so the page must not take this step
 void AfterStep(PPCContext& ctx, uint8_t* base, uint32_t screen);
+void OnThere(uint8_t* base, uint32_t screen);  // every step of the page, also one that it doesn't take
+
+void OnFrame(uint8_t* base);            // game thread, every frame, menus and stages: hides the row of a page that is not there any more
+void OnTextDestroyed(uint32_t object);  // the game destroys this text object (special_items.cpp has the hook)
 
 bool HandOnRow();  // test driver
 

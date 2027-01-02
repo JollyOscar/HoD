@@ -40,6 +40,7 @@
 #include "netplay/sessions.h"
 #include "notice.h"
 #include "practice.h"
+#include "prestige.h"
 #include "rafe_cards.h"
 #include "rafe_menu_core.h"
 #include "rival.h"
@@ -550,7 +551,7 @@ bool Owns(uint32_t enemy_id) {
 int OwnedCount() { return g_count.load(std::memory_order_relaxed); }
 bool OwnsAll() { return OwnedCount() == static_cast<int>(std::size(kCards)); }
 
-int LuckBonusNow() { return g_luck.load(std::memory_order_relaxed); }
+int LuckBonusNow() { return g_luck.load(std::memory_order_relaxed) + harmony::prestige::LuckNow(); }
 
 namespace {
 
@@ -769,7 +770,13 @@ REX_HOOK_RAW(sub_82447D40) {
 REX_HOOK_RAW(sub_8245D9A0) {
   const uint32_t out = ctx.r4.u32;
   const bool in_stage = ctx.r3.s32 == 0;  // else a character in the menus, whose HP (+0) is shown full
+  const PPCContext asked = ctx;
   __imp__sub_8245D9A0(ctx, base);
+  if (harmony::prestige::MenuStats(out)) {
+    ctx = asked;
+    __imp__sub_8245D9A0(ctx, base);
+    harmony::prestige::MenuStatsDone();
+  }
   if (const int hp = harmony::card_rewards::MaxHpNow(); hp > 0 && out) {
     for (const uint32_t at : {out, out + 8u}) {
       if (at == out && in_stage) continue;

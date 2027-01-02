@@ -8,7 +8,7 @@
 //      to Co-op Lobby (or Solo Chapter Select) without closing the room or disconnecting peers,
 //      optionally running native Auto-Save so mid-stage pickups (gold/souls/chests) are kept.
 //   3. Post-Boss Quick Farm (Host / Solo): after clearing a boss, offers a 1-press Replay option
-//      (F5, controller [Y], or F6 > Expansion) that strictly runs HoD's full native Auto-Save
+//      (F5, controller [Y], or F6 > Gameplay) that strictly runs HoD's full native Auto-Save
 //      first so 100% of boss chest loot, gold, souls, mastery XP, and clear flags are saved to
 //      disk before automatically relaunching everyone into the exact same chapter.
 
@@ -43,6 +43,14 @@ bool RequestPostBossQuickFarm();
 // skip_lobby (host / solo, from Results or a stage): go from Results straight to the stage, the party too
 // (lobby_skip_core.h). A player it doesn't work out for (a guest that never answers) goes through the lobby pass.
 bool RequestAdvanceToChapter(int next_chapter, bool is_hard, bool skip_lobby = false);
+// Lobby countdown (lobby_countdown.h), host: everybody back to the lobby and ready, then the lobby's own chapter starts.
+bool RequestLobbyStart();
+// That start is on its way, on the host and on a guest that was told.
+bool LobbyStarting();
+// Guest: the host isn't starting after all.
+void DropLobbyStart();
+// Host: tells the guests again, from a page where no lobby step does.
+void RepeatHostCommand();
 // The lobby skip can happen for at least one kind of player in this build (F6 shows its setting only then).
 bool LobbySkipBuilt();
 void CancelPendingTransition();
@@ -79,7 +87,7 @@ void SetShowPostBossPrompt(bool enabled);
 bool AllowControllerYQuickFarm();
 void SetAllowControllerYQuickFarm(bool enabled);
 
-// Draw the "Stage Control & Quick Farm" section inside F6 > Expansion.
+// Draw the "Stage Control & Quick Farm" section inside F6 > Gameplay.
 void DrawMenuSection();
 
 }  // namespace harmony::stage_flow

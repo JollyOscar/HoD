@@ -29,6 +29,8 @@
 #include <rex/memory/utils.h>
 #include <rex/system/kernel_state.h>
 
+#include "database_row.h"
+#include "prestige_rows.h"
 #include "dead_loot.h"
 #include "mod_extras.h"
 #include "rafe_menu_core.h"
@@ -267,6 +269,8 @@ REX_HOOK_RAW(sub_826365A0) {
     std::lock_guard lock(g_names.mutex);
     Mark(ctx.r3.u32, false);
   }
+  harmony::database_row::OnTextDestroyed(ctx.r3.u32);
+  harmony::prestige_rows::OnTextDestroyed(ctx.r3.u32);
   __imp__sub_826365A0(ctx, base);
 }
 

@@ -36,6 +36,7 @@ namespace harmony::extras {
 uint32_t ExtrasNetMagic();
 uint8_t ExtrasNetWireVersion();
 void BroadcastExtrasPacket(const void* data, size_t len);
+void ClearLoadouts();  // Prestige: the gear of the saved loadouts is gone
 
 // Loads persisted v3 preferences (<user_data_root>/mod_extras.toml), loadout presets
 // (<user_data_root>/mod_loadouts.toml), and the build-time loot catalog
@@ -93,7 +94,8 @@ void OnStageLifecycleEvent(int event_type, int chapter, bool is_hard, int end_re
 
 class LootTab {
  public:
-  void Draw();
+  void Draw();          // drop tables, wishlist, loot history
+  void DrawBossRush();  // what only a Boss Rush gives
 };
 
 class BuildsTab {
@@ -101,10 +103,9 @@ class BuildsTab {
   void Draw();
 };
 
-class BossRushTab {
- public:
-  void Draw();
-};
+// F6 > Gameplay (mod_tiers.cpp): the insides of two of its sections.
+void DrawBossRushSection();  // route, difficulty, start / stop, Endless, bests
+void DrawBossWarpSection();  // under Practice
 
 // The colour palettes of every character: a tab of BuildsTab and of the main menu's Customization page.
 void DrawPaletteEditor();
@@ -136,7 +137,7 @@ void BeginRushFromMenu(bool endless, int first_ch, int start_ch, int end_ch, int
 void TestAdjustHp(float delta);
 void TestEat(uint32_t gid);  // the effect of a consumable (global item id) on the local player, through the game's own call
 void TestSetStatus(int id, float secs);  // the game's own status effect (poison, curse, stone, ...) on the local player
-// The wishlist of F6 > Loot (catalog type, id). Setting saves mod_extras.toml and returns how many are on the list.
+// The wishlist of F6 > Collection > Loot (catalog type, id). Setting saves mod_extras.toml and returns how many are on the list.
 size_t SetWished(int item_type, int item_id, bool on);
 bool IsWished(int item_type, int item_id);
 void TestRoster(int select_id);  // dev: log the game's roster; select_id > 0 also picks that character

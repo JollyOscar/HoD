@@ -25,6 +25,8 @@ uint32_t Next(std::string_view s, size_t& at) {
 
 // ---- Art
 
+constexpr const char* kButtonSheet = "menu/ranktex_0.dds";
+
 Texture Art::Make(const game_art::Picture& p, bool sharp) {
   Texture t;
   if (p.w == 0 || !make) return t;
@@ -57,6 +59,7 @@ const Texture& Art::Get(const std::string& path, bool sharp) {
     picture = game_art::ReadDds(read(path));
   }
   if (path.find("enemy/dictionary/") != std::string::npos) game_art::MendCuts(picture);
+  if (path == kButtonSheet) game_art::AsOnScreen(picture), game_art::Soften(picture);
   return textures_[path] = Make(picture, sharp);
 }
 
@@ -76,8 +79,8 @@ const Texture& Art::Sprite(const std::string& csr, const std::string& col, int r
   return textures_[key] = read ? Make(game_art::ReadSprite(read(csr), read(col), row, x, y, w, h), false) : Texture{};
 }
 
-const Art::Letters& Art::Font(Face face) {
-  const auto it = fonts_.find(face);
+const Art::Letters& Art::Font(Face face, int crisp) {
+  const auto it = fonts_.find({face, crisp});
   if (it != fonts_.end()) return it->second;
   if (!arc_read_ && read) arc_ = read("arc/font.arc");
   arc_read_ = true;
@@ -85,10 +88,12 @@ const Art::Letters& Art::Font(Face face) {
   const auto& files = kFiles[static_cast<size_t>(face)];
   Letters l;
   l.font = game_art::ReadFont(game_art::FromArc(arc_, files[0]), game_art::FromArc(arc_, files[1]));
+  game_art::Crisp(l.font, crisp);
   l.texture = Make(l.font.picture, false);
+  l.texture.w /= static_cast<float>(crisp), l.texture.h /= static_cast<float>(crisp);  // the letters' places stay those of the game's picture
   l.font.picture = {};
-  Letters& kept = fonts_[face] = std::move(l);
-  if (fonts_.size() == static_cast<size_t>(Face::kCount)) arc_ = {};
+  Letters& kept = fonts_[{face, crisp}] = std::move(l);
+  if (fonts_.size() >= static_cast<size_t>(Face::kCount)) arc_ = {}, arc_read_ = false;
   return kept;
 }
 
@@ -99,6 +104,12 @@ Canvas::Canvas(Art& art, ImDrawList* draw, ImVec2 screen, const Place& place) : 
   left_ = (screen.x - kWide * scale_) * 0.5f;
   top_ = (screen.y - kHigh * scale_) * 0.5f;
   first_ = draw->VtxBuffer.Size;
+}
+
+// About as fine as the screen shows them: finer ones would get rough edges.
+void Canvas::Crisp() {
+  crisp_ = std::clamp(static_cast<int>(std::ceil(scale_)), 1, 4);
+  edge_ = false;
 }
 
 // How much taller the book is at x: its middle is nearer than its edges.
@@ -158,7 +169,7 @@ void Canvas::Pages() {
 }
 
 float Canvas::Width(Face face, float size, std::string_view text) const {
-  const auto& l = art_.Font(face);
+  const auto& l = art_.Font(face, std::max(crisp_, 1));
   if (!l.texture) return ImGui::GetFont()->CalcTextSizeA(size * 0.7f, FLT_MAX, 0.0f, text.data(), text.data() + text.size()).x;
   const float k = size / static_cast<float>(l.font.line);
   float w = 0.0f;
@@ -174,7 +185,7 @@ float Canvas::Text(Face face, float size, float x, float y, std::string_view tex
 }
 
 void Canvas::Fitted(Face face, float size, float x, float y, float room, std::string_view text, ImU32 colour, float align) {
-  const auto& l = art_.Font(face);
+  const auto& l = art_.Font(face, std::max(crisp_, 1));
   const float width = Width(face, size, text), squeeze = width > room ? room / width : 1.0f;
   x += (room - width * squeeze) * align;
   if (!l.texture) {
@@ -285,7 +296,15 @@ void Canvas::Pen(float x, float y) {
   else draw_->AddTriangleFilled({x - 12.0f, y - 6.0f}, {x, y}, {x - 12.0f, y + 6.0f}, kRed);
 }
 
-float Canvas::Button(char button, float x, float y, float size) {
+float Canvas::Button(char button, float x, float y, float size, bool on) {
+  // Beside the game's own prompts: the coloured button they show, 48 x 48 in its sheet. Size and place measured on them.
+  if (const size_t which = std::string_view("ABXY").find(button); !edge_ && (on || crisp_ > 0) && which != std::string_view::npos) {
+    if (const Texture& sheet = art_.Get(kButtonSheet)) {
+      const float kx = size * 0.02300f, ky = size * 0.0221f;
+      Image(sheet, {x + size * 0.5f - 24.5f * kx, y + size * 0.5f - 23.5f * ky, 48.0f * kx, 46.0f * ky}, {48.0f * static_cast<float>(which), 33.0f, 48.0f, 46.0f}, on ? IM_COL32_WHITE : IM_COL32(120, 112, 104, 150));
+      return size;
+    }
+  }
   const auto& l = art_.Font(Face::kButtons);
   char code = button;
   ImU32 colour = IM_COL32(70, 60, 54, 255);
@@ -296,6 +315,7 @@ float Canvas::Button(char button, float x, float y, float size) {
   else if (button == 'L') code = 0x5F;
   else if (button == 'R') code = 0x60;
   else if (button == '+') code = '9';
+  if (!on) colour = IM_COL32(110, 104, 96, 255);
   if (!l.texture) return Text(Face::kText, size, x, y, std::string(1, button), colour);
   const game_art::Letter& g = l.font.letters[static_cast<uint8_t>(code)];
   const float k = size / static_cast<float>(std::max(1, g.h)), w = static_cast<float>(g.w) * k;

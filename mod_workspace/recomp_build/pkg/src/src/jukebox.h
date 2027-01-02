@@ -18,6 +18,8 @@
 #include <filesystem>
 #include <string>
 
+#include "jukebox_view.h"
+
 struct ImGuiIO;
 
 namespace harmony::jukebox {
@@ -57,10 +59,7 @@ class JukeboxTab {
   void Draw();
 
  private:
-  char custom_filter_[128] = {};
-  char builtin_filter_[128] = {};
-  char lobby_filter_[128] = {};
-  int sub_tab_ = 0;  // 0=Custom, 1=Built-in HoD/DLC, 2=Stage & Boss Overrides, 3=Lobby Songs
+  jukebox_view::TabState state_;
 };
 
 }  // namespace harmony::jukebox

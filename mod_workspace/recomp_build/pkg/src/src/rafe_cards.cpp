@@ -360,6 +360,14 @@ void Init(const std::filesystem::path& user_data_root) {
   }
 }
 
+void OnPrestige() {
+  std::lock_guard lock(g_mutex);
+  const Found after = AfterPrestige(g_found);
+  if (after == g_found) return;
+  g_found = after;
+  SaveLocked();
+}
+
 void OnStageChange() {
   std::lock_guard lock(g_mutex);
   if (g_unsaved) SaveLocked();

@@ -19,6 +19,7 @@ inline constexpr uint32_t kSorinCuts = 0x10002u;     // and its cuts before that
 // His perfect draw again (tools/gen_sorin_perfect.py): + 0..2 = its first, second and last cut hits; one of them misses.
 inline constexpr uint32_t kSorinCutHit = 0x10004u;
 inline constexpr uint32_t kSorinCutMiss = 0x10007u;
+inline constexpr uint32_t kCrit = 0x10008u;          // a critical hit (crits.cpp), anybody's
 // The rest of his sounds (sorin_sound.cpp says when), ours too: tools/gen_sorin_sounds.py.
 inline constexpr uint32_t kSorinReady = 0x10010u;    // the charge is full
 inline constexpr uint32_t kSorinSheathe = 0x10011u;

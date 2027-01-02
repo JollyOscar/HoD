@@ -60,8 +60,8 @@ class FpsCounterDialog final : public rex::ui::ImGuiDialog {
   std::vector<netplay::online::PeerInfo> peers_;  // refreshed with the FPS
 };
 
-// Settings window (F6) with modular, resizable, pop-out tabs (Graphics, Controls,
-// Online, Saves, Expansion, Loot, Character, Boss Rush, Jukebox, HUD) and a title-bar [X] close button.
+// Settings window (F6) with modular, resizable, pop-out tabs (Settings, HUD,
+// Gameplay, Character, Collection, Jukebox) and a title-bar [X] close button.
 class GraphicsMenuDialog final : public rex::ui::ImGuiDialog {
  public:
   using ToggleFps = std::function<void(bool)>;
@@ -80,6 +80,7 @@ class GraphicsMenuDialog final : public rex::ui::ImGuiDialog {
   void DrawGraphics();
   void DrawSaves();
   void DrawHud();
+  void DrawHudGeneral();
 
   std::filesystem::path config_path_;
   ToggleFps toggle_fps_;
@@ -97,10 +98,9 @@ class GraphicsMenuDialog final : public rex::ui::ImGuiDialog {
   std::string start_aspect_;
   ControlsTab controls_;
   OnlineTab online_;
-  mod_tiers::ModTierTab expansion_;
+  mod_tiers::ModTierTab gameplay_;
   extras::LootTab loot_;
   extras::BuildsTab builds_;
-  extras::BossRushTab boss_rush_;
   jukebox::JukeboxTab jukebox_;
 };
 

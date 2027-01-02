@@ -17,6 +17,7 @@ CALLS = {
     "OnLocalHit": ({"damage_meter.cpp": 1}, "if (!Plays() ||", "Plays() = this PC's player is a Rafe in a stage"),
     "Plays": ({"damage_meter.cpp": 1}, "return g_plays.load(", "one more reason to measure, never one less"),
     "OnKill": ({"cards.cpp": 1}, "if (!his) return;", "his cards only"),
+    "OnPrestige": ({"prestige.cpp": 1}, "if (after == g_found) return;", "only his own file, only when a card of his was above level 1"),
     "OnStageChange": ({"mod_extras.cpp": 1}, "if (g_unsaved) SaveLocked();", "only his own file, only after he found or chose a card"),
     "OnNetPacket": ({"mod_extras.cpp": 1}, "p.session_id != session || !Sane(p)", "keeps what to draw and hear, touches no game memory"),
     "Draw": ({"mod_extras.cpp": 1}, "(s.fx.empty() && !s.own.on)) return;", "nothing to draw without a Rafe"),

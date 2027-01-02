@@ -277,6 +277,7 @@ REX_HOOK_RAW(sub_823ED5A8) {
 
 REX_HOOK_RAW(sub_823EDAA8) {
   const uint32_t screen = ctx.r3.u32;
+  harmony::database_row::OnThere(base, screen);
   if (harmony::book_loadouts::OnStep(ctx, base) || harmony::database_row::BeforeStep(ctx, base, screen)) return;
   __imp__sub_823EDAA8(ctx, base);
   harmony::database_row::AfterStep(ctx, base, screen);

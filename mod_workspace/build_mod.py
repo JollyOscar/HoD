@@ -9,7 +9,7 @@ Builds ALL FOUR difficulty tiers side-by-side in a SINGLE unified game build:
   - Hard+   (*_set_hardplus.dat) : 2x Hard HP, 1.5x ATK, 1.2x DEF, 1.15x enemy speed + boosted chests + +1 gear
   - Legend  (*_set_legend.dat)   : 4x Hard HP, 2.25x ATK, 1.44x DEF, 1.3x enemy speed + elite remixes + +2 gear
 
-The modded harmonyrecomp.exe intercepts Hard stage loads live based on your active F6 > Expansion
+The modded harmonyrecomp.exe intercepts Hard stage loads live based on your active F6 > Gameplay
 tier (or host's live P2P tier in co-op) and tracks natural unlocks:
   Normal Ch6 -> Hard (native) -> Hard Ch6 -> Hard+ -> Hard+ Ch6/Ch11 -> Legend
 
@@ -346,6 +346,9 @@ def build_mod(cfg: dict) -> dict:
     # 6b2b. The sound of an unlocked achievement (src/achievements.cpp), our own too: tools/gen_achievement.py.
     shutil.copyfile(Path(__file__).resolve().parent / "mod_assets" / "achievement.wav", GAME_BASE / "hrmod" / "achievement.wav")
 
+    # 6b2c. The sound of a critical hit (src/crits.cpp): made by Frank with ElevenLabs.
+    shutil.copyfile(Path(__file__).resolve().parent / "mod_assets" / "crit.wav", GAME_BASE / "hrmod" / "crit.wav")
+
     # 6b3. Sorin's sounds (src/weapon_sound.cpp), our own too: tools/gen_sorin_perfect.py, gen_sorin_crush.py and
     #      gen_sorin_sounds.py. (His voice is made by the game as it starts, from the player's own files.)
     for src in sorted((Path(__file__).resolve().parent / "mod_assets").glob("sorin_*.wav")):
@@ -356,6 +359,16 @@ def build_mod(cfg: dict) -> dict:
 
     # 6b5. The pictures of Sorin's attack effects (src/sorin_fx_art.h), our own drawings: tools/build_sorin_fx.py.
     shutil.copyfile(Path(__file__).resolve().parent / "mod_assets" / "sorin_fx.bin", GAME_BASE / "hrmod" / "sorin_fx.bin")
+
+    # 6b6. The player cards (src/player_cards.cpp), our own pictures.
+    shutil.copytree(Path(__file__).resolve().parent / "mod_assets" / "player_cards", GAME_BASE / "hrmod" / "player_cards", dirs_exist_ok=True)
+
+    # 6b7. The lobby countdown (src/lobby_countdown.cpp): our own pictures, letters and sounds, and the licences of the typefaces.
+    shutil.copytree(Path(__file__).resolve().parent / "mod_assets" / "countdown", GAME_BASE / "hrmod" / "countdown", dirs_exist_ok=True,
+                    ignore=shutil.ignore_patterns("*.ttf"))
+
+    # 6b8. Prestige (src/prestige_page.cpp): our own orbs, seals, cards and words, and the licence of the typeface. No picture of the game's.
+    shutil.copytree(Path(__file__).resolve().parent / "mod_assets" / "prestige", GAME_BASE / "hrmod" / "prestige", dirs_exist_ok=True)
 
     # 6c. The Yamato's special attack sound (src/weapon_sound.cpp): third-party audio too, same rules.
     #     Without the file the special keeps the game's own sounds.
@@ -552,7 +565,7 @@ echo Creating isolated auto-updating launch_modded.bat ...
 echo.
 echo ============================================================================
 echo  SUCCESS^! Always launch the mod using: "%TARGET_DIR%\launch_modded.bat"
-echo  Press F6 in-game -^> Expansion tab to choose Hard / Hard+ / Legend^!
+echo  Pick Hard / Hard+ / Legend with LB / RB on chapter select^! F6 opens the mod menu.
 echo  Step-by-step help: INSTALL_GUIDE.txt in your modded folder.
 echo  Check P2P_SETUP_GUIDE.md for harmonyrecomp.toml multiplayer instructions.
 echo ============================================================================
@@ -781,7 +794,7 @@ def _render_p2p_guide(pack_hash_short: str, report: dict) -> str:
 
 ## 1. Natural 4-Tier Progression & Organized Host QoL Sliders (In-Game — No Restarts!)
 
-Open **F6 → Expansion** anytime (or press **F8** to toggle the HUD badge) to choose your Hard tier and tune organized Host QoL sliders:
+Open **F6 → Gameplay** anytime (or press **F8** to toggle the HUD badge) for the host rules, all in one place. Pick the difficulty (Normal, Hard, Hard+, Legend) with **LB / RB on chapter select**:
 
 | Tier | How to Unlock | Enemy Scaling | Exclusive Loot Pool |
 |---|---|---|---|
@@ -790,11 +803,11 @@ Open **F6 → Expansion** anytime (or press **F8** to toggle the HUD badge) to c
 | **Hard+** *(Tier 2)* | Clear **Ch6 Hard** *(auto-detected from save!)* | `1.60×–1.90×` Hard HP, `1.30×–1.35×` ATK | All Tier 1 drops + **{t1_cnt} Mid-Endgame `+1` Gear** (incl. Shanoa Glyphs, `Soul Eater Ring +1`, `Alucard Mail +1`; {t1_only_cnt} of them Hard+ only) |
 | **Legend** *(Tier 3)* | Clear **Ch6 Hard+** or **Ch11 Hard+** | `2.65×–3.40×` Hard HP, `1.70×–1.85×` ATK + **124 stage-native elite remixes** | All Tier 1–2 drops but the Hard+ only gear + **{t2_wep_cnt} Ultimate `+2` Weapons & {t2_grd_cnt} Mythic `+1` Items** (incl. `Astral Ring +1`) |
 
-### Organized Host QoL Sliders (**F6 → Expansion**, automatically synced to all Guests!)
+### Organized Host QoL Sliders (**F6 → Gameplay**, automatically synced to all Guests!)
 - **Progression & Economy (Host):**
-  - **Skill / Spell Mastery XP (`1×–10×`, default `5×`):** Jonathan, Julius, Richter, Simon, Maria, Yoko, Shanoa & Getsu Fuma.
+  - **Skill / Spell Mastery XP is a fixed `10×`** (no slider): Jonathan, Julius, Richter, Simon, Maria, Yoko, Shanoa & Getsu Fuma.
   - **Gold Earned Multiplier (`1×–10×`, default `2×`):** Multiplies in-stage coin/gold bag/chest gold drops (helps shop buys & `Miser Ring` 10M cap, 20M for the `+1`, without altering shop prices).
-  - **Bonus Luck (`+0` to `+50`, default `Off`):** Global flat Luck boost for all 11 characters (chests, enemy drops, absorb & crits).
+  - **Bonus Luck (`+0` to `+50`, default `Off`):** Global flat Luck boost for all 11 characters (chests, enemy drops, absorb & critical hits: 1% per 4 LCK, 25% at most).
 - **Spell, Glyph & Soul Farming (Host):**
   - **Charlotte Absorb Chance (`1×–10×`, default `5×` + `100%` toggle)** & **Charlotte Copies / Absorb (`+1..+9`, default `+1`)**.
   - **Shanoa Glyph Absorb (`1×–5×`, default `2×` + `100%` toggle):** Multiplies Shanoa's enemy glyph absorb rate on top of vanilla.
@@ -817,28 +830,28 @@ Open **F6 → Expansion** anytime (or press **F8** to toggle the HUD badge) to c
 | `F1` | Loot feed: switch between all players and each player |
 | `F3` | Warp to the boss (host / solo, inside a chapter) |
 | `F5` | Post-boss Quick Farm replay |
-| `F6` | Settings menu (Expansion, Loot, Character, Boss Rush, Jukebox tabs) |
+| `F6` | Mod menu (Settings, HUD, Gameplay, Character, Collection, Jukebox tabs) |
 | `F7` | Toggle the 30 FPS glitch limit |
 | `F8` | Toggle the tier HUD badge |
 | `F9` | Patch notes |
 | `F10` | Jukebox: next track |
 | `F11` | Fullscreen |
 
-### Extras (**F6 → Loot / Character / Boss Rush / Jukebox**)
-- **Loot feed + Loot History:** everyone's pickups pop up on screen; F6 → Loot keeps the whole session's list, and the lobby shows a Party Loot panel.
+### Extras (**F6 → Collection / Character / Gameplay / Jukebox**)
+- **Loot feed + Loot History:** everyone's pickups pop up on screen; F6 → Collection > Loot keeps the whole session's list, and the lobby shows a Party Loot panel.
 - **Loadout presets and Color Palettes** per character (palettes sync to the party). Saved loadouts can also be put on at a grimoire in the middle of a stage: press `X` on its first page, pick one and press `A`.
-- **Boss Rush / boss warp** and **Jukebox** (custom music, synced to the party). In Boss Rush and Endless the host (or a solo player) can tick **F6 → Boss Rush → Skip the lobby between bosses** (off by default): after each boss's Results screen the party goes straight into the next stage. If a skip can't happen, everyone passes through the lobby as before.
+- **Boss Rush / boss warp** and **Jukebox** (custom music, synced to the party). In Boss Rush and Endless the host (or a solo player) can tick **F6 → Gameplay > Boss Rush & Endless → Skip the lobby between bosses** (off by default): after each boss's Results screen the party goes straight into the next stage. If a skip can't happen, everyone passes through the lobby as before.
 - **Blue enemy cards give rewards:** the more blue cards you own (all characters together), the more steps you unlock: more max HP, more skill experience, better soul, spell and glyph chances, less damage taken and more damage dealt against regular enemies. Every step stays active. The empty page of the Monster Compendium lists the steps and your count.
 - **Voice language stays:** hold `RT` while you confirm your character to change it, or use **F6 → HUD → Voice language**. Online, everyone is heard in the language they picked.
 - **Achievements** (main menu or F6): with Sorin installed, he has three of his own under **SORIN VALCREST**.
 - **Sorin's Moves** (**F6 → Character**, only where Sorin is installed): every input of his with its cost, his focus rules, and what each sword changes about his draw.
-- **Typing with a controller:** move to a text box (player name, room code, palette and preset names, searches...) and press `A` or `Y`; an on-screen keyboard opens. D-pad picks a key, `A` types it, `X` deletes, `Y` adds a space, `Start` is Done, `B` closes it and keeps the text. Turn it off in **F6 → Controls → Controller**.
+- **Typing with a controller:** move to a text box (player name, room code, palette and preset names, searches...) and press `A` or `Y`; an on-screen keyboard opens. D-pad picks a key, `A` types it, `X` deletes, `Y` adds a space, `Start` is Done, `B` closes it and keeps the text. Turn it off in **F6 → Settings > Controls → Controller**.
 
 ---
 
 ## 2. Automatic Online / P2P Host-to-Guest Sync
 
-- The **Host** sets Difficulty Tier (`Hard`, `Hard+`, or `Legend`) and all **QoL Sliders** in **F6 → Expansion** (can adjust between chapters without restarting!).
+- The **Host** picks the difficulty (`Normal`, `Hard`, `Hard+`, or `Legend`) with **LB / RB on chapter select** and sets the host rules in **F6 → Gameplay** (can adjust between chapters without restarting!).
 - When friends join the lobby and load a chapter, their game automatically queries the host and syncs **both the Difficulty Tier and all Host QoL sliders** before loading — zero desyncs, zero manual toggling for guests!
 
 ---
@@ -863,16 +876,16 @@ Open **F6 → Expansion** anytime (or press **F8** to toggle the HUD badge) to c
 ### Option A — Built-in Online Room Codes (Recommended — Zero VPN / Port Forwarding!)
 HarmonyRecomp's built-in online server automatically isolates rooms by build tag (`2.04-ExMod{mod_ver}`), punches direct UDP connections, and falls back to relay if a router blocks direct traffic:
 1. Both you and your friends launch via **`launch_modded.bat`**.
-2. Press **F6 → Online**:
+2. Press **F6 → Settings > Online**:
    - Check **Online co-op**
    - Enter a unique **Player name**
    - Leave **Online server** at the default (`87.106.10.23`)
    - Click **Save** and restart the game once.
-3. **Host:** Go to the game's Multiplayer menu and create a room → open **F6 → Online** and click **Copy** next to your 6-letter **Room code**.
-4. **Friends:** Open **F6 → Online**, paste the Room code into **Join a room**, click **Join a room**, then search for a match in the game's Multiplayer menu!
+3. **Host:** Go to the game's Multiplayer menu and create a room → open **F6 → Settings > Online** and click **Copy** next to your 6-letter **Room code**.
+4. **Friends:** Open **F6 → Settings > Online**, paste the Room code into **Join a room**, click **Join a room**, then search for a match in the game's Multiplayer menu!
 
 ### Option B — LAN / Radmin VPN / ZeroTier / Tailscale (Offline / Direct Fallback)
-Clear **Online server** in **F6 → Online** (or edit `harmonyrecomp.toml`) and use your VPN IPs:
+Clear **Online server** in **F6 → Settings > Online** (or edit `harmonyrecomp.toml`) and use your VPN IPs:
 ```toml
 license_mask = 1
 netplay_enabled = true

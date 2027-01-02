@@ -27,6 +27,7 @@
 extern "C" REX_FUNC(__imp__sub_823C4C40);
 // GetStats(r3 character id, r4 out): every total the game shows and fights with, from the save's equipment
 extern "C" REX_FUNC(__imp__sub_8245D9A0);
+extern "C" REX_FUNC(sub_8245D9A0);
 // The book menu's own two calls (sub_823EBCC8): Equip(r3 loadout, r4 global item id, r5 slot), Unequip(r3 loadout, r4 slot)
 extern "C" REX_FUNC(__imp__sub_8245A400);
 extern "C" REX_FUNC(__imp__sub_8245A7D0);
@@ -80,6 +81,7 @@ std::atomic<double> g_game_time{0.0};
 struct StatsJob {
   int char_id, slot;
   uint32_t gid;
+  bool shown;  // with what the mod adds, as a menu shows it
 };
 std::mutex g_stats_mutex;
 std::vector<StatsJob> g_stats_jobs;
@@ -312,7 +314,8 @@ void RunStatsJob(PPCContext& ctx, uint8_t* base, const StatsJob& job) {
   std::memset(base + out, 0, kOutSize);
   ctx.r3.u64 = static_cast<uint32_t>(job.char_id);
   ctx.r4.u64 = out;
-  __imp__sub_8245D9A0(ctx, base);
+  if (job.shown) sub_8245D9A0(ctx, base);
+  else __imp__sub_8245D9A0(ctx, base);
   ctx = saved;
   std::memcpy(eq, worn, sizeof(worn));
   std::string words;
@@ -511,10 +514,10 @@ bool TestClearChapter(int chapter, bool hard) {
   return true;
 }
 
-bool TestGearStats(int char_id, int slot, uint32_t gid) {
+bool TestGearStats(int char_id, int slot, uint32_t gid, bool shown) {
   if (!harmony::testbot::Active() || char_id < 1 || char_id > 13 || slot < 0 || slot > 14 || gid >= 8331u) return false;
   std::lock_guard lock(g_stats_mutex);
-  g_stats_jobs.push_back({char_id, slot, gid});
+  g_stats_jobs.push_back({char_id, slot, gid, shown});
   g_stats_pending = true;
   return true;
 }

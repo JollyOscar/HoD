@@ -6,6 +6,7 @@
 #include "achievements.h"
 #include "balance_probe.h"
 #include "card_rewards.h"
+#include "crits.h"
 #include "crush_scale.h"
 #include "curses.h"
 #include "rival.h"
@@ -633,6 +634,11 @@ void Draw(ImGuiIO& io) {
 
 uint32_t AttackOwner(uint8_t* base, uint32_t attack_handle) { return ResolveAttack(base, attack_handle).p0; }
 
+uint32_t SoloAttackOwner(uint8_t* base, uint32_t attack_handle) {
+  const Attackers a = ResolveAttack(base, attack_handle);
+  return a.p1 == 0u ? a.p0 : 0u;
+}
+
 bool TestIsLocalAttack(uint8_t* base, uint32_t attack_handle) {
   const uint32_t me = S().local_player.load(std::memory_order_relaxed);
   if (!me) return false;
@@ -783,6 +789,7 @@ void RecordLocalHit(uint32_t enemy, int local_attack, bool measured, float hp_dr
 #define HRMOD_ENEMY_HIT_HOOK(fn, measured)                                              \
   REX_HOOK_RAW(fn) {                                                                    \
     const uint32_t enemy = ctx.r3.u32;                                                  \
+    const harmony::crits::HitScope crit_scope;                                          \
     const uint32_t prev_enemy = dm::t_hit_enemy;                                        \
     const int prev_local = dm::t_local_attack;                                          \
     const float prev_dmg = dm::t_attack_dmg;                                            \
@@ -847,7 +854,7 @@ REX_HOOK_RAW(sub_8245F3C8) {
 
 // sub_8245F478(f1 = damage, r4 = attack handle) -> the hit's final damage (the attacker's effect 43).
 // Every hit handler calls it right after the damage formula, and so does TakeDamage (sub_8244BF10, r31 = the player hit).
-// Blue card rewards come on top, for the local player only; then the curse Cruel Foes.
+// Blue card rewards come on top, for the local player only, then their critical hits (crits.cpp); then the curse Cruel Foes.
 REX_HOOK_RAW(sub_8245F478) {
   const uint32_t attack = ctx.r4.u32;
   const bool player_hit = ctx.lr == 0x8244C420u;
@@ -860,6 +867,8 @@ REX_HOOK_RAW(sub_8245F478) {
       const double damage = harmony::rival::DamageOnPlayer(ctx, base, player, attack, ctx.f1.f64);
       ctx.f1.f64 = harmony::curses::OnDamage(base, harmony::card_rewards::Taken(base, damage, player, attack));
     }
-  } else if (dm::t_hit_enemy != 0) ctx.f1.f64 = harmony::card_rewards::Dealt(base, ctx.f1.f64, dm::t_hit_enemy, attack);
+  } else if (dm::t_hit_enemy != 0) {
+    ctx.f1.f64 = harmony::crits::OnHit(ctx, base, harmony::card_rewards::Dealt(base, ctx.f1.f64, dm::t_hit_enemy, attack), attack);
+  }
   if (dm::t_hit_enemy != 0 && dm::t_local_attack != 0) dm::t_attack_dmg = static_cast<float>(ctx.f1.f64);
 }

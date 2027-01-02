@@ -127,7 +127,7 @@ static void TestFont() {
   CHECK(f.letters['A'].known && f.letters['g'].known && !f.letters['b'].known);
   const Letter& l = f.letters['g'];
   CHECK(l.w == 2 && l.h == 1 && l.x == -1 && l.y == 3 && l.step == 5);
-  CHECK(l.u == 0 && l.v == 1);  // one cell per row, so the second letter is below the first
+  CHECK(l.u == 1 && l.v == 2);  // one cell per row, so the second letter is below the first; a cell starts with an empty row and column
   CHECK(Is(f.picture, 1, 1, {255, 255, 255, 40}));
   kbf[13] = 3;  // a cell wider than the picture
   CHECK(ReadFont(kbf, dds).picture.w == 0);
@@ -136,7 +136,7 @@ static void TestFont() {
 
 static void TestSprite() {
   Bytes csr(560 + 8192), col(32 + 2 * 64);
-  csr[560 + 64 * 5 + 1] = 0x21;  // y 5: x 2 = colour 1, x 3 = colour 2
+  csr[560 + 64 * 5 + 1] = 0x12;  // y 5: x 2 = colour 1, x 3 = colour 2
   const uint8_t red[] = {0, 0, 63}, over[] = {255, 63, 0};  // B G R
   std::memcpy(&col[32 + 64 + 4], red, 3);
   std::memcpy(&col[32 + 64 + 8], over, 3);
@@ -152,7 +152,7 @@ static void TestSprite() {
 static void TestFigure() {
   // One sheet; picture 0 has one part, picture 1 two: the first on top, the second turned round and in other colours.
   Bytes csr(560 + 8192), col(32 + 2 * 64);
-  csr[560] = 0x21;  // the first two pixels: colours 1, 2
+  csr[560] = 0x12;  // the first two pixels: colours 1, 2
   col[32 + 4 + 2] = 63, col[32 + 8 + 1] = 63, col[32 + 64 + 4] = 63;  // row 0: red, green; row 1: blue, black
   constexpr size_t kSheets = 80, kPictures = kSheets + 16 + 38;
   Bytes opd(kPictures + 16 + 2 * 45 + 8 + 3 * 22);
@@ -177,6 +177,24 @@ static void TestFigure() {
   }
 }
 
+static void TestOnScreen() {
+  // Measured on the game's own prompts: the picture's colour and what is on the screen.
+  Picture p{3, 1, {32, 78, 145, 255, 131, 174, 197, 200, 0, 255, 172, 0}};
+  AsOnScreen(p);
+  constexpr int kSeen[] = {17, 65, 133, 255, 119, 166, 191, 200, 0, 255, 164, 0};
+  for (size_t i = 0; i < p.rgba.size(); ++i) CHECK(std::abs(static_cast<int>(p.rgba[i]) - kSeen[i]) <= 2);
+}
+
+static void TestSoften() {
+  Picture p{4, 1, {200, 0, 0, 255, 200, 0, 0, 255, 9, 9, 9, 0, 9, 9, 9, 0}};
+  Soften(p);
+  CHECK(Is(p, 0, 0, {200, 0, 0, 255}));  // even stays even, also at the edge of the picture
+  CHECK(p.rgba[7] == 191 && p.rgba[11] == 64 && p.rgba[15] == 0);  // a hard edge becomes a soft one,
+  CHECK(p.rgba[4] == 200 && p.rgba[8] == 200 && p.rgba[9] == 0);   // and what can't be seen doesn't colour it
+  Picture none;
+  Soften(none);
+}
+
 static void TestCuts() {
   Picture p{100, 80, std::vector<uint8_t>(100 * 80 * 4)};
   const auto set = [&](int x, int y, uint8_t r, uint8_t a) { p.rgba[static_cast<size_t>(y * 100 + x) * 4] = r, p.rgba[static_cast<size_t>(y * 100 + x) * 4 + 3] = a; };
@@ -197,6 +215,8 @@ static void TestCuts() {
 
 int main() {
   TestDds();
+  TestOnScreen();
+  TestSoften();
   TestCuts();
   TestArc();
   TestFont();

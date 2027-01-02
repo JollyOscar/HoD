@@ -11,6 +11,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstring>
+#include <deque>
 #include <fstream>
 #include <map>
 #include <mutex>
@@ -31,6 +32,7 @@
 
 #include "achievements.h"
 #include "card_aura_core.h"
+#include "card_aura_eyes.h"
 #include "cards.h"
 #include "cards_core.h"
 #include "guest_mem.h"
@@ -49,6 +51,9 @@ extern "C" REX_FUNC(__imp__sub_824699B8);
 extern "C" REX_FUNC(__imp__sub_82644C20);
 // Draws one picture of a 2D animation file: (OPD, picture, x, y, mirror bits: 1 = y, 2 = x, colour, 0)
 extern "C" REX_FUNC(__imp__sub_823D2648);
+// Moves a player's visibility (r3 = player) towards what it should be. Once they are fully there it starts the afterimage
+// of those who have one.
+extern "C" REX_FUNC(__imp__sub_82452F48);
 
 namespace harmony::card_aura {
 namespace {
@@ -123,9 +128,14 @@ struct Body {  // one player as the game drew them in one picture
   bool local = false, visible = false;
   Clock::time_point at{};
 };
+struct Seen {  // where an eye was in the stage
+  Clock::time_point at{};
+  double x = 0.0, y = 0.0;
+};
 struct Player {
   std::array<Body, kHistory> bodies;
   uint32_t last = 0;  // the newest one's place
+  std::deque<Seen> eyes;  // of the last half second, newest first
   art::Work work;
 };
 std::array<Player, kSlots> g_players;
@@ -300,6 +310,39 @@ uint32_t SlotOf(uint32_t player) {
   return slot;
 }
 
+// The eye and where it has been. Without a place for this picture (the face is hidden) it goes out.
+void FollowEye(Player& p, Body& b, uint32_t character, const Sprite& s, Clock::time_point now) {
+  constexpr double kStep = 1.0 / 60.0, kGap = 0.2, kWarp = 48.0;
+  const auto age = [&](const Seen& e) { return std::chrono::duration<double>(now - e.at).count(); };
+  Shape::Eye& eye = b.shape.eye;
+  eye.ok = false;
+  const uint32_t data = U32(s.opd + 12u), count = Ok(data) ? U32(data + 56u) : 0u;
+  const eyes::Place place = Ok(count) ? eyes::At(character, U16(count), s.frame) : eyes::Place{};
+  if (!place.ok) return;
+  const int x = place.x - S16(s.opd + 116u), y = place.y + S16(s.opd + 118u);
+  eye.ok = true;
+  eye.left = place.left != ((s.mirror & 2u) != 0u);
+  eye.x = s.x - b.x + ((s.mirror & 2u) ? -1 - x : x);
+  eye.y = s.y - b.y + ((s.mirror & 1u) ? -1 - y : y);
+  const Seen here{now, b.x + eye.x, b.y + eye.y};
+  if (!p.eyes.empty() && (age(p.eyes.front()) > kGap || std::hypot(p.eyes.front().x - here.x, p.eyes.front().y - here.y) > kWarp)) p.eyes.clear();
+  p.eyes.push_front(here);
+  while (age(p.eyes.back()) > kStep * (Shape::kTrail + 4)) p.eyes.pop_back();
+  size_t k = 0;
+  for (int i = 0; i < Shape::kTrail; ++i) {
+    const double want = i * kStep;
+    while (k + 1 < p.eyes.size() && age(p.eyes[k + 1]) <= want) ++k;
+    Seen at = p.eyes[k];
+    if (k + 1 < p.eyes.size()) {  // between two pictures
+      const Seen& older = p.eyes[k + 1];
+      const double a = age(at), u = std::clamp((want - a) / std::max(1e-6, age(older) - a), 0.0, 1.0);
+      at.x += (older.x - at.x) * u;
+      at.y += (older.y - at.y) * u;
+    }
+    eye.trail[static_cast<size_t>(i)] = {at.x - here.x, at.y - here.y};
+  }
+}
+
 uint64_t Hash(uint64_t h, uint64_t v) { return (h ^ v) * 1099511628211ull; }
 
 void OnPlayerDrawn(uint32_t player) {
@@ -346,6 +389,7 @@ void OnPlayerDrawn(uint32_t player) {
     b.shape.key = key;
     b.height = b.shape.MeasureHeight();
   }
+  FollowEye(p, b, U32(player + kPlayerCharacter), *body, now);
   // What sits over the head follows it smoothly (crouching, jumping).
   if (b.height > 0.0) b.shape.height = dt > 0.5 ? b.height : b.shape.height + (b.height - b.shape.height) * std::min(1.0, dt * 9.0);
 }
@@ -367,6 +411,61 @@ struct AuraPacket {
 #pragma pack(pop)
 
 constexpr double kResend = 2.0, kForget = 7.0;  // seconds
+
+Worn WornByLocked(uint32_t slot, bool local) {
+  if (local) return WornNowLocked();
+  const Mate& m = g_mates[slot];
+  return g_set.show_team && Clock::now() - m.at < std::chrono::duration<double>(kForget) ? m.worn : Worn{};
+}
+
+// The Afterimage aura: the game can draw a trail of pictures behind anybody, but does so only for characters with the mark
+// for it, a bit of the character's object. Soma, Alucard and Sorin have it; with the aura on the others get it too. Just before
+// the game looks: with the fade a hair above 0 it finds the player arriving at fully there again and starts the trail by its
+// own rules, so nothing else (death, possession, fading out) has to be handled here.
+constexpr uint32_t kObject = 2340u, kObjectMarks = 528u, kTrailMark = 2u, kFade = 108u, kEffects = 2528u, kTrailEffect = 1u;
+// The game starts the trail itself when the player has just finished fading in (0 = fully there). It won't while one of
+// these four says yes (possessed, gone and the like), so this waits for that.
+bool StartTrail(PPCContext& ctx, uint8_t* base, uint32_t player, uint32_t object, uint32_t slot) {
+  for (const uint32_t method : {156u, 160u, 168u, 948u}) {
+    const PPCContext saved = ctx;
+    ctx.r3.u64 = object;
+    REX_CALL_INDIRECT_FUNC(REX_LOAD_U32(REX_LOAD_U32(object) + method));
+    const bool yes = (ctx.r3.u32 & 0xFFu) != 0u;
+    ctx = saved;
+    if (yes) return false;
+  }
+  if (F32(player + kFade) == 0.0f) REX_STORE_U32(player + kFade, 0x3727C5ACu);  // 0.00001: done fading in the next moment
+  if (harmony::testbot::Active()) REXLOG_INFO("[test] afterimage place {} starts", slot);
+  return true;
+}
+
+void GiveAfterimage(PPCContext& ctx, uint8_t* base, uint32_t player) {
+  const uint32_t character = Ok(player) ? U32(player + kPlayerCharacter) : 0u, object = character ? U32(player + kObject) : 0u;
+  if (!Ok(object) || OwnAfterimage(character)) return;
+  const uint32_t slot = SlotOf(player), marks = U32(object + kObjectMarks);
+  bool want = false;
+  if (slot < kSlots && harmony::stage_flow::IsInStage()) {
+    std::lock_guard lock(g_mutex);
+    want = WornByLocked(slot, U32(player + kPlayerIsLocal) == 1u).id == static_cast<int>(Id::kEcho);
+  }
+  if (slot >= kSlots) return;
+  static std::atomic<bool> waiting[kSlots];
+  if (want == ((marks & kTrailMark) != 0u)) {
+    if (want && waiting[slot].load(std::memory_order_relaxed)) waiting[slot] = !StartTrail(ctx, base, player, object, slot);
+    return;
+  }
+  REX_STORE_U32(object + kObjectMarks, marks ^ kTrailMark);
+  waiting[slot] = want && !StartTrail(ctx, base, player, object, slot);
+  if (const uint32_t effects = U32(player + kEffects); !want && Ok(effects)) {
+    const PPCContext saved = ctx;
+    ctx.r3.u64 = effects;
+    ctx.r4.u64 = kTrailEffect;
+    ctx.r5.u64 = ctx.r6.u64 = ctx.r7.u64 = 0u;  // off
+    sub_82464870(ctx, base);
+    ctx = saved;
+  }
+  if (harmony::testbot::Active()) REXLOG_INFO("[test] afterimage place {} character {} {}", slot, character, want ? "on" : "off");
+}
 
 // One aura on the screen or in the preview. Returns the number of strips drawn.
 int Paint(ImDrawList* dl, const Worn& worn, const Shape& shape, art::Work* work, float left, float top, float px, float solid = 1.0f) {
@@ -489,7 +588,6 @@ void Draw(ImGuiIO& io) {
   const float fit = map.fit;
   const ImVec2 org(map.org_x, map.org_y);
   auto* dl = ImGui::GetBackgroundDrawList();  // over the game, under the mod's own windows
-  const auto now = Clock::now();
   g_last_draw.clear();
   dl->PushClipRect(org, ImVec2(org.x + v.w * fit, org.y + v.h * fit), true);
   for (int pass = 0; pass < 2; ++pass) {  // the player's own on top
@@ -498,9 +596,7 @@ void Draw(ImGuiIO& io) {
       if (!at) continue;
       const Body& b = *at;
       if (b.local != (pass == 1) || !b.visible || !StillThere(b.swap, shown)) continue;
-      Worn worn;
-      if (b.local) worn = WornNowLocked();
-      else if (g_set.show_team && now - g_mates[slot].at < std::chrono::duration<double>(kForget)) worn = g_mates[slot].worn;
+      const Worn worn = WornByLocked(slot, b.local);
       if (!worn.id) continue;
       const float px = v.zoom * fit, left = org.x + (static_cast<float>(b.x) * v.zoom + v.off_x) * fit,
                   top = org.y + (static_cast<float>(b.y) * v.zoom + v.off_y) * fit;
@@ -537,7 +633,8 @@ void DrawPreview(const Worn& worn, bool shown) {
   dl->AddRectFilled(ImVec2(p0.x, at.y), ImVec2(p0.x + size.x, p0.y + size.y), IM_COL32(34, 33, 40, 255), 4.0f);
   ImGui::Dummy(size);
   harmony::extras::StandingPicture pic;
-  if (!harmony::extras::GetStandingPicture(ImGui::GetTime(), &pic)) {
+  const bool known = harmony::extras::GetStandingPicture(ImGui::GetTime(), &pic);
+  if (!known) {
     // That character's files are missing: a plain figure
     pic.w = 16;
     pic.h = 44;
@@ -563,6 +660,21 @@ void DrawPreview(const Worn& worn, bool shown) {
     shape.height = shape.MeasureHeight();
   }
   dl->PushClipRect(p0, ImVec2(p0.x + size.x, p0.y + size.y), true);
+  if (shown && worn.id == static_cast<int>(Id::kEcho)) {  // as if they had just run in from the left
+    for (int k = 4; k > 0; --k) {
+      for (int y = 0; y < pic.h; ++y) {
+        for (int x = 0; x < pic.w;) {
+          const bool on = pic.rgb[static_cast<size_t>(y * pic.w + x)] != 0u;
+          int end = x + 1;
+          while (end < pic.w && (pic.rgb[static_cast<size_t>(y * pic.w + end)] != 0u) == on) ++end;
+          const float left = at.x + px * static_cast<float>(-pic.w / 2 - k * 9);
+          if (on) dl->AddRectFilled(ImVec2(left + px * static_cast<float>(x), at.y + px * static_cast<float>(y - pic.h)),
+                                    ImVec2(left + px * static_cast<float>(end), at.y + px * static_cast<float>(y + 1 - pic.h)), IM_COL32(40, 60, 255, 150 - k * 30));
+          x = end;
+        }
+      }
+    }
+  }
   for (int y = 0; y < pic.h; ++y) {
     for (int x = 0; x < pic.w;) {
       const uint32_t c = pic.rgb[static_cast<size_t>(y * pic.w + x)];
@@ -575,6 +687,13 @@ void DrawPreview(const Worn& worn, bool shown) {
       }
       x = end;
     }
+  }
+  shape.eye = {};
+  if (const eyes::Place eye = eyes::OfStanding(static_cast<uint32_t>(harmony::extras::ActiveCharId())); eye.ok && known) {
+    shape.eye.ok = true;
+    shape.eye.left = eye.left;
+    shape.eye.x = eye.x - pic.w / 2;
+    shape.eye.y = eye.y - pic.h;
   }
   if (shown) Paint(dl, worn, shape, &work, at.x, at.y, px);
   dl->PopClipRect();
@@ -626,6 +745,7 @@ void DrawPanel() {
   ImGui::Separator();
 
   static int viewed = 0;  // UI thread only: a locked aura can be looked at, but not worn
+  const uint32_t own_character = static_cast<uint32_t>(std::max(0, harmony::extras::ActiveCharId()));
   const Look* look = FindLook(viewed ? viewed : g_set.id);
   if (!look) look = &kLooks[0];
   const float list_w = std::max(170.0f, ImGui::GetFontSize() * 13.0f), list_h = std::max(220.0f, ImGui::GetContentRegionAvail().y - 6.0f);
@@ -640,7 +760,7 @@ void DrawPanel() {
       if (ImGui::Selectable(label.c_str(), l.id == look->id)) {
         viewed = id;
         look = &l;
-        if (open && g_set.id != id) {
+        if (open && g_set.id != id && !(l.id == Id::kEcho && OwnAfterimage(own_character))) {
           g_set.id = id;
           changed = true;
         }
@@ -658,6 +778,11 @@ void DrawPanel() {
   ImGui::SameLine(0.0f, 14.0f);
   if (ImGui::GetContentRegionAvail().x < 200.0f) ImGui::NewLine();
   DrawHowToGet(*look);
+  if (look->id == Id::kEcho) {
+    ImGui::TextWrapped("The trail Soma, Alucard and Sorin always have, for everybody else.");
+    if (OwnAfterimage(own_character)) ImGui::TextWrapped("%s already has one, so this aura does nothing for them.", harmony::extras::CharacterName(static_cast<int>(own_character)));
+  }
+  if (look->picks > 0) {
   if (worn.rainbow) ImGui::BeginDisabled();
   for (int i = 0; i < look->picks; ++i) {
     const auto k = static_cast<size_t>(i);
@@ -689,6 +814,7 @@ void DrawPanel() {
   }
   if (standard) ImGui::EndDisabled();
   ImGui::TextDisabled("Every aura keeps its own colours. Teammates see yours as you set it.");
+  }
   ImGui::EndGroup();
   if (unsaved && !ImGui::IsMouseDown(ImGuiMouseButton_Left)) changed = true;
   if (changed) {
@@ -725,6 +851,11 @@ REX_HOOK_RAW(sub_824476B8) {
   __imp__sub_824476B8(ctx, base);
   t_player = 0;
   if (Ok(player)) OnPlayerDrawn(player);
+}
+
+REX_HOOK_RAW(sub_82452F48) {
+  harmony::card_aura::GiveAfterimage(ctx, base, ctx.r3.u32);
+  __imp__sub_82452F48(ctx, base);
 }
 
 REX_HOOK_RAW(sub_82644C20) {

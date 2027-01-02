@@ -16,7 +16,7 @@
 #include "osk_core.h"
 
 REXCVAR_DEFINE_BOOL(onscreen_keyboard, true, "HarmonyRecomp",
-                    "Controller on-screen keyboard for text boxes (F6 > Controls > Controller)");
+                    "Controller on-screen keyboard for text boxes (F6 > Settings > Controls > Controller)");
 
 namespace harmony {
 namespace {

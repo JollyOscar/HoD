@@ -19,7 +19,7 @@ cross-checked against this repo's data dumps and recompiled code. Each claim is 
 - **Water of Life** revives a skeleton. It comes from **blue chests**, which only matter online; there are 3–6 per stage (Ch10 has 6). **[data]**
 - **No XP levels.** Characters grow through *mastery*: using subweapons, spells, souls and glyphs, or collecting
   copies of them, which raises stats. Characters differ in whether use or copies drive growth. **[community]**
-  The mod's `mastery_exp_mult` slider (default 5×) and Jonathan's 2× subweapon boost act on this system. **[code]**
+  The mod's fixed 10× skill XP (`kMasteryExpMult`) and Jonathan's 2× subweapon boost act on this system. **[code]**
 - **Drops are character-specific.** Gear, spells, souls and so on only drop for the character you're playing. **[community]**
 - The original Xbox 360 game runs its logic at a fixed **60 FPS**. **[code]** (`framerate_fixes.cpp`)
 
@@ -147,7 +147,7 @@ These make **distances** match 60 FPS, but they **don't widen either one-frame w
 made it worse: fix 1 shifts where the slide ends without making the timing easier.
 
 **Options, from simplest to best:**
-1. **Play tech runs at a 60 FPS limit** (F6 → Graphics). That's exact console behavior and needs no code.
+1. **Play tech runs at a 60 FPS limit** (F6 → Settings > Graphics). That's exact console behavior and needs no code.
 2. **A "60 Hz tech window" assist:** at the end of landing recovery, treat the floor-to-air transition and the jump press as
    simultaneous if they happen within 1/60 s of each other (or 1/30 s for 30 FPS feel). That restores the console's
    timing window at any FPS without changing distances. It needs locating the recovery-end and jump-input handling

@@ -22,6 +22,7 @@ using rafe::Arcana;
 using rafe::Suit;
 
 void Init(const std::filesystem::path& user_data_root);  // reads user_data/mod_rafe.toml
+void OnPrestige();                                       // his cards go back to level 1
 void OnStageChange();                                    // a stage begins or ends: writes what is not on disk yet
 
 // ---- For the menus, any thread. `card`: 0..6, rafe::CardOf().

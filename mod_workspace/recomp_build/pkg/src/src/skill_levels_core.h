@@ -24,14 +24,14 @@ constexpr bool AttackSoul(uint32_t id) {
   return id < kSouls;
 }
 
-// Whether this character's skill (id in its category) goes past level 9. Left out are the skills without an attack
-// (Magnes, Xuan Wu, Dark Metamorphosis) and the two that heal, Charlotte's Heal and Alucard's Soul Steal.
+// Whether this character's skill (id in its category) goes past level 9. Left out are two skills without an attack
+// (Magnes, Xuan Wu) and Charlotte's Heal. Alucard's spells all go on, the two that heal too (Frank's wish).
 constexpr bool Has(uint32_t character, uint32_t category, uint32_t id) {
   switch (category) {
     case kSubweapon:  // the first 17 are the whip users' (Jonathan, Julius, Richter, Simon), the rest Getsu Fuma's
       return id < 17 ? character == 3 || character == 4 || character == 5 || character == 10 : character == 11 && id < 20;
     case kSoul: return character == 1 && AttackSoul(id);
-    case kDarkMagic: return character == 2 && id >= 1 && id <= 3;
+    case kDarkMagic: return character == 2 && id < 5;
     case kSpell: return character == 7 && id < 26 && id != 2;
     case kGlyph: return character == 6 && id < 8 && id != 4;
     case kSpirit: return character == 8 ? id < 3 : character == 12 && id >= 40 && id < 46;  // 12: Sorin's own (sorin_skills_core.h)
@@ -111,6 +111,17 @@ constexpr Item SkillOf(uint32_t character, uint32_t kind, uint32_t id) {
 constexpr Item kSummonSpirit{kDarkMagic, 1}, kTetraSpirit{kDarkMagic, 3};
 
 constexpr int kGameMax = 9, kHardPlusMax = 12, kMax = 15;
+
+// Alucard's two healing spells. The game heals the same at every level (Soul Steal 1 HP for each soul that comes back, Dark
+// Metamorphosis what the blood he touches holds), so from level 10 on each level heals a sixth more: twice as much at 15.
+constexpr Item kDarkMetamorphosis{kDarkMagic, 0}, kSoulSteal{kDarkMagic, 4};
+constexpr double kSoulHeal = 1.0;
+// What a heal of `hp` becomes, in whole HP; `sixths` keeps what is left over for the next one.
+constexpr int Heal(int hp, int level, int* sixths) {
+  const int all = hp * (kMax - kGameMax + std::clamp(level - kGameMax, 0, kMax - kGameMax)) + *sixths;
+  *sixths = all % (kMax - kGameMax);
+  return all / (kMax - kGameMax);
+}
 
 // Experience at which each level begins. The game's own count stops at kGameMaxXp, exactly where level 9 begins, so
 // everybody goes on from the same point. The count stays in the game's save (a u32 per character and skill).
