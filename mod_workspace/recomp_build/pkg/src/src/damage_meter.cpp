@@ -156,6 +156,7 @@ thread_local uint32_t t_hit_enemy = 0;
 // Set by the sub_8245F3C8 hook while that handler runs: 1 = the local player's attack, 2 = a dual crush with them.
 thread_local int t_local_attack = 0;
 thread_local float t_attack_dmg = 0.0f;  // sub_8245F478's result (the hit's final damage)
+thread_local bool t_attack_is_player = false;  // the local player's object itself attacks, not a shot, weapon or crush
 // HP the hit handlers nested inside the running one took off that same enemy (so it isn't counted twice).
 thread_local float t_nested_hp = 0.0f;
 thread_local float t_nested_acc = 0.0f;
@@ -709,11 +710,11 @@ bool WithOthers(PPCContext& ctx, uint8_t* base) {
 // After a hit handler ran: remember how much HP the local player's attack took off this enemy.
 // The first three handlers write HP (+152) themselves right after sub_8245F3C8, so the drop is
 // measured exactly; sub_824F97A8 doesn't, so its next drop is credited once.
-void RecordLocalHit(uint32_t enemy, int local_attack, bool measured, float hp_drop, float acc_gain,
-                    float attack_dmg, bool lethal, bool with_others) {
+void RecordLocalHit(uint32_t enemy, int local_attack, bool by_player, bool measured, float hp_drop,
+                    float acc_gain, float attack_dmg, bool lethal, bool with_others) {
   if (local_attack == 0) return;
   harmony::sorin_moves::OnLocalHit(enemy, measured ? hp_drop : attack_dmg);
-  harmony::rafe_cards::OnLocalHit(enemy, measured ? hp_drop : attack_dmg);
+  harmony::rafe_cards::OnLocalHit(enemy, measured ? hp_drop : attack_dmg, by_player);
   harmony::balance_probe::OnLocalHit(enemy, measured ? hp_drop : attack_dmg, lethal);
   const bool dual = local_attack == 2;
   float amount = 0.0f;
@@ -793,9 +794,11 @@ void RecordLocalHit(uint32_t enemy, int local_attack, bool measured, float hp_dr
     const uint32_t prev_enemy = dm::t_hit_enemy;                                        \
     const int prev_local = dm::t_local_attack;                                          \
     const float prev_dmg = dm::t_attack_dmg;                                            \
+    const bool prev_by_player = dm::t_attack_is_player;                                 \
     dm::t_hit_enemy = enemy;                                                            \
     dm::t_local_attack = 0;                                                             \
     dm::t_attack_dmg = 0.0f;                                                            \
+    dm::t_attack_is_player = false;                                                     \
     const float prev_nested_hp = dm::t_nested_hp, prev_nested_acc = dm::t_nested_acc;   \
     dm::t_nested_hp = 0.0f;                                                             \
     dm::t_nested_acc = 0.0f;                                                            \
@@ -808,7 +811,8 @@ void RecordLocalHit(uint32_t enemy, int local_attack, bool measured, float hp_dr
       const float hp_after = dm::LoadHp(base, enemy);                                   \
       hp_drop = std::max(hp_before, 0.0f) - std::max(hp_after, 0.0f);                   \
       acc_gain = dm::LoadAcc(base, enemy) - acc_before;                                 \
-      dm::RecordLocalHit(enemy, dm::t_local_attack, measured, hp_drop - dm::t_nested_hp, \
+      dm::RecordLocalHit(enemy, dm::t_local_attack, dm::t_attack_is_player,              \
+                         measured, hp_drop - dm::t_nested_hp,                            \
                          acc_gain - dm::t_nested_acc, dm::t_attack_dmg,                 \
                          hp_before > 0.0f && hp_after <= 0.0f,                          \
                          dm::t_local_attack != 0 && dm::WithOthers(ctx, base));         \
@@ -816,6 +820,7 @@ void RecordLocalHit(uint32_t enemy, int local_attack, bool measured, float hp_dr
     dm::t_hit_enemy = prev_enemy;                                                       \
     dm::t_local_attack = prev_local;                                                    \
     dm::t_attack_dmg = prev_dmg;                                                        \
+    dm::t_attack_is_player = prev_by_player;                                            \
     dm::t_nested_hp = prev_nested_hp + (prev_enemy == enemy ? hp_drop : 0.0f);          \
     dm::t_nested_acc = prev_nested_acc + (prev_enemy == enemy ? acc_gain : 0.0f);       \
   }
@@ -838,6 +843,7 @@ REX_HOOK_RAW(sub_8245F3C8) {
   if (enemy != 0 && dm::Wanted()) {
     const uint32_t me = dm::S().local_player.load(std::memory_order_relaxed);
     if (me && (a.p0 == me || a.p1 == me)) dm::t_local_attack = (a.p0 && a.p1) ? 2 : 1;
+    dm::t_attack_is_player = me && dm::ObjectForHandle(base, ctx.r4.u32) == me;
     if (harmony::testbot::Active()) {
       static int logged = 0;
       if (logged < 20) {
