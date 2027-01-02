@@ -1,7 +1,8 @@
 {
   "mod_name": "Castlevania: Harmony of Despair - Custom Expansion Mod",
-  "mod_version": "3.3.13",
+  "mod_version": "3.3.14",
   "changelog": [
+    "BALANCE (v3.3.14): Demon's Mail +1 and Dracula's Tunic +1 now fit the same roles as their normal versions. Demon's Mail +1 is the sturdy one: more DEF (44), but less STR (11) and no INT or MND. Dracula's Tunic +1 is the all-round one: more STR, INT, CON and MND (13 each) and more MP (24).",
     "NEW (v3.3.13): Each Prestige level gives you 10% more gold, found or from selling. At level 10 you get twice as much.",
     "CHANGE (v3.3.13): The Prestige pages are sharper, with the game's own A and B buttons, and the list of what you keep also names Skills and Martial arts.",
     "FIX (v3.3.13): The red eye of the Crimson gaze aura stays on in many more poses, such as sword swings, whip attacks and jumps. It still goes out when the face is covered or turned away.",
