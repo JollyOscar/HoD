@@ -16,6 +16,7 @@
 #include "database_text.h"
 #include "rush_loot_core.h"
 #include "skill_levels_core.h"
+#include "rafe_movelist_core.h"
 #include "sorin_movelist_core.h"
 
 namespace harmony::database {
@@ -47,7 +48,7 @@ struct Entry {
 
 // What the page depends on besides the files.
 struct View {
-  int character = 0;  // 1..12, 0 = everybody
+  int character = 0;  // 1..13, 0 = everybody
   std::function<int(uint32_t gid)> owned;  // empty = unknown
   std::vector<std::pair<std::string, std::string>> options;  // the mod's options as they are set
   bool counter = true;                     // Sorin's counter is on
@@ -101,12 +102,13 @@ inline Section SectionOf(const Item& x) {
   return x.type == kWeapon || x.type == kArmour ? Section::kGear : x.type >= kSubweapon && x.type <= kMartialArt ? Section::kSkills : Section::kFood;
 }
 
-inline std::string Who(uint32_t mask, bool sorin) {
-  const uint32_t all = kEveryone | (sorin ? Bit(kSorin) : 0u);
+// `all`: the characters there are, the game's eleven and the mod's own this install has.
+inline std::string Who(uint32_t mask, uint32_t all = kEveryone) {
   if ((mask & all) == all) return "Everybody";
   std::string some, others;
   int out = 0;
-  for (int c = 1; c <= (sorin ? kCharacters : kCharacters - 1); ++c) {
+  for (int c = 1; c <= kCharacters; ++c) {
+    if ((all & Bit(c)) == 0u) continue;
     std::string& list = (mask & Bit(c)) != 0u ? some : others;
     if (&list == &others) ++out;
     list += (list.empty() ? "" : ", ") + std::string(kCharacterNames[static_cast<size_t>(c)]);
@@ -145,6 +147,8 @@ class Book {
  public:
   explicit Book(Data data) : data_(std::move(data)) {
     has_sorin_ = data_.characters[kSorin].id != 0;
+    has_rafe_ = data_.characters[kRafe].id != 0;
+    listed_ = kEveryone | (has_sorin_ ? Bit(kSorin) : 0u) | (has_rafe_ ? Bit(kRafe) : 0u);
     for (const ChestDrop& c : data_.chests) chests_of_[Gid(c.type, c.id)].push_back(&c);
     for (const Enemy& e : data_.enemies) {
       for (size_t i = 0; i < e.drops.size(); ++i) {
@@ -166,6 +170,14 @@ class Book {
       std::string words = "quickdraw perfect draw focus awakened form ultimate";
       for (const auto& m : sorin::movelist::Moves()) words += " " + m.name + " " + m.what;
       Add("moves:sorin", "Sorin's moves", "Sorin's moves", Section::kSkills, 0, Bit(kSorin), words);
+    }
+    if (has_rafe_) {
+      std::string words = "cards pairs arcana suit";
+      for (const auto& m : rafe::movelist::Moves()) words += " " + m.name + " " + m.what;
+      Add("moves:rafe", "Rafe's moves", "Rafe's cards", Section::kSkills, 0, Bit(kRafe), words);
+      for (int i = 0; i < rafe::kCards; ++i) {
+        Add("card:" + std::to_string(i), rafe::kInfo[i].name, "Rafe's cards", Section::kSkills, 0, Bit(kRafe), rafe::kInfo[i].text);
+      }
     }
     std::vector<const Item*> items;
     for (const Item& x : data_.items) items.push_back(&x);
@@ -215,7 +227,7 @@ class Book {
     return s;
   }
   const std::vector<Entry>& entries() const { return entries_; }
-  bool has_sorin() const { return has_sorin_; }
+  bool Listed(int character) const { return character >= 1 && character <= kCharacters && (listed_ & Bit(character)) != 0u; }
   const Entry* Find(std::string_view key) const {
     const auto it = at_.find(std::string(key));
     return it == at_.end() ? nullptr : &entries_[it->second];
@@ -252,6 +264,11 @@ class Book {
       }
     }
     if (k == "moves:sorin") return or_button("char:12");
+    if (k == "moves:rafe") return or_button("char:13");
+    if (k.rfind("card:", 0) == 0) {  // until the cards have pictures: the boss that gives it
+      const Enemy* boss = CardBoss(std::atoi(rest.c_str()));
+      return or_button(boss ? KeyOf(*boss) : std::string("char:13"));
+    }
     if (k.rfind("section:", 0) == 0) return or_button(kSectionPictures[std::min(static_cast<size_t>(std::atoi(rest.c_str())), kSectionPictures.size() - 1)]);
     for (const Topic& t : kTopics) {
       if (k.rfind("topic:", 0) == 0 && rest == t.key) return or_button(t.picture);
@@ -314,6 +331,8 @@ class Book {
     else if (k.rfind("chapter:", 0) == 0) ChapterPage(std::atoi(rest.c_str()), view, p);
     else if (k.rfind("crush:", 0) == 0) CrushPage(static_cast<size_t>(std::atoi(rest.c_str())), p);
     else if (k == "moves:sorin") SorinPage(view, p);
+    else if (k == "moves:rafe" && has_rafe_) RafePage(p);
+    else if (k.rfind("card:", 0) == 0 && has_rafe_) CardPage(std::atoi(rest.c_str()), p);
     else if (k.rfind("section:", 0) == 0) SectionPage(static_cast<size_t>(std::atoi(rest.c_str())), p);
     return p;
   }
@@ -395,7 +414,7 @@ class Book {
     if (owned >= 0) Fact(p, "You own", std::to_string(owned));
     Fact(p, "Kind", KindOf(x));
     if (x.rarity > 0) Fact(p, "Rarity", std::to_string(x.rarity) + (x.rarity == 1 ? " star" : " stars"));
-    Fact(p, "Who can use it", Who(x.mask, has_sorin_));
+    Fact(p, "Who can use it", Who(x.mask, listed_));
     if (x.type == kWeapon || x.type == kArmour || x.type == kConsumable) Fact(p, "Price", x.price > 0 ? std::to_string(x.price) + " gold" : "None: it can't be sold");
     if (x.type == kWeapon) Weapon(x, p);
     else if (x.type == kArmour) Armour(x, p);
@@ -412,7 +431,9 @@ class Book {
     Fact(p, "Can cause", Kinds(x.elements, kElements, kResists), "topic:status");
     if (x.def != 0) Fact(p, "Defense", Signed(x.def));
     Fact(p, "Bonuses", Stats(x.stats, x.hp, x.mp), "topic:stats");
-    if (const GroupText* g = WeaponGroup(x.group)) Bullet(p, g->how);
+    const bool rafes = x.type == kWeapon && x.mask == Bit(kRafe);
+    if (rafes) Bullet(p, "Long reach. His whips don't grow: his cards do that work, and a better whip makes them stronger, too.");
+    else if (const GroupText* g = WeaponGroup(x.group)) Bullet(p, g->how);
     if (grows) Bullet(p, "The first number is without skills, the second with all skills that count at level 9.");
     Bullets(p, kSpecialWeapons, BaseOf(x));
     if ((x.mask & Bit(kSorin)) != 0u && (x.mask & (Bit(1) | Bit(2))) != 0u && x.group != 0) {
@@ -427,7 +448,7 @@ class Book {
     if (who == 0u) return;
     Head(p, "Special attack");
     Fact(p, "How to do it", "Roll down, down-forward, forward, then attack", "topic:controls");
-    Fact(p, "Who can do it", Who(who, has_sorin_));
+    Fact(p, "Who can do it", Who(who, listed_));
     if (static_cast<size_t>(x.special) >= data_.specials.size()) {
       Unsure(p, "The game's table of specials has no numbers for this one, so its power, MP and hits are unknown.");
       return;
@@ -640,7 +661,7 @@ class Book {
       if (std::find(start.begin(), start.end(), x.gid()) != start.end()) Bullet(p, std::string(kCharacterNames[static_cast<size_t>(c)]) + " starts with it.");
     }
     const bool first = std::any_of(std::begin(kFirstSkills), std::end(kFirstSkills), [&](const FirstSkill& s) { return s.type == x.type && s.id == x.id; });
-    if (first) Bullet(p, Who(x.mask, has_sorin_) + " has it from the start.");
+    if (first) Bullet(p, Who(x.mask, listed_) + " has it from the start.");
     for (const Teacher& t : kTeachers) {
       if (t.type != x.type || t.id != x.id) continue;
       Block learn = Table({"Learn it from", "Where"});
@@ -673,7 +694,7 @@ class Book {
     ChestTable(x, view, p);
     if (p.size() == before) {
       if (x.type >= kSubweapon && x.type <= kMartialArt && !data_.chests.empty()) {
-        Bullet(p, Who(x.mask, has_sorin_) + (x.mask & (x.mask - 1) ? " have" : " has") + " it from the start. No chest, shop or enemy gives it.");
+        Bullet(p, Who(x.mask, listed_) + (x.mask & (x.mask - 1) ? " have" : " has") + " it from the start. No chest, shop or enemy gives it.");
       } else {
         Text(p, data_.chests.empty() ? "The list of chest drops could not be read, so this page can't say which chests have it."
                                      : "No chest, shop or enemy in the game's files gives this.");
@@ -814,7 +835,7 @@ class Book {
       if (!item || x.rate <= 0) continue;
       Cell c = ItemCell(x.type, x.id);
       c.text += kWhich[i];
-      d.rows.push_back({std::move(c), {Percent(x.rate / 10.0), "", 0}, {Who(item->mask, has_sorin_), "", 0}});
+      d.rows.push_back({std::move(c), {Percent(x.rate / 10.0), "", 0}, {Who(item->mask, listed_), "", 0}});
     }
     if (!d.rows.empty()) p.push_back(std::move(d));
     else if (boss == 0) Text(p, "Nothing.");
@@ -829,6 +850,16 @@ class Book {
       std::vector<Cell> row = {ItemCell(r.item_type, r.item_id)};
       for (int tier = 0; tier < static_cast<int>(kTiers); ++tier) row.push_back({tier < r.min_tier ? "-" : Percent(r.per_10000 / 100.0), "", 0});
       rush.rows.push_back(std::move(row));
+    }
+    if (has_rafe_) {
+      Page cards;
+      for (const rafe::BossCard& b : rafe::kBossCards) {
+        if (b.boss == e->id && rafe::Usable(b.card)) Link(cards, "card:" + std::to_string(b.card));
+      }
+      if (!cards.empty()) {
+        Head(p, "Rafe's cards");
+        for (Block& b : cards) p.push_back(std::move(b));
+      }
     }
     if (!rush.rows.empty()) {
       Head(p, "Also drops in Boss Rush");
@@ -913,7 +944,7 @@ class Book {
 
   // ---- Characters
   void CharacterPage(int id, Page& p) const {
-    if (id < 1 || id > kCharacters) return;
+    if (id < 1 || id > kCharacters || data_.characters[static_cast<size_t>(id)].id == 0) return;
     const Character& c = data_.characters[static_cast<size_t>(id)];
     const Guide& g = kGuides[static_cast<size_t>(id)];
     Text(p, std::string(g.title) + ".");
@@ -946,6 +977,11 @@ class Book {
       Head(p, "Moves");
       Link(p, "moves:sorin");
     }
+    if (id == kRafe) {
+      Head(p, "Moves and cards");
+      Link(p, "moves:rafe");
+      for (int i = 0; i < rafe::kCards; ++i) Link(p, "card:" + std::to_string(i));
+    }
     if (!skills.empty()) {
       Head(p, "Skills: " + std::to_string(skills.size()));
       for (const Item* x : skills) Link(p, KeyOf(*x));
@@ -958,6 +994,7 @@ class Book {
         for (const uint32_t gid : c.grows) LinkGid(gid, p);
         if (id == 3 || id == 4 || id == 5 || id == 6 || id == 7 || id == 9 || id == 10) Text(p, "The mod counts the character's other skills too, past the old maximum.");
       }
+      if (id == kRafe) Text(p, "For him this counts for the Vampire Killer only. His own whips stay as they are.");
       Link(p, "topic:growth");
     }
     Head(p, "Dual crushes");
@@ -982,11 +1019,11 @@ class Book {
     const Crush& c = data_.crushes[i];
     Text(p, c.desc);
     if (c.first != 0u) {
-      Fact(p, "One of these", Who(c.first, false));
-      Fact(p, "with one of these", Who(c.second, false));
+      Fact(p, "One of these", Who(c.first));
+      Fact(p, "with one of these", Who(c.second));
     } else {
       Fact(p, "Who can do it", "Every pair that has no attack of its own in this list");
-      Text(p, "Pairs with Simon or Fuma do this one, too. Every pair with Sorin does his own attack instead.");
+      Text(p, std::string(has_rafe_ ? "Pairs with Simon, Fuma or Rafe" : "Pairs with Simon or Fuma") + " do this one, too. Every pair with Sorin does his own attack instead.");
     }
     Fact(p, "MP", std::to_string(c.cost) + " from each of you", "topic:mp");
     Fact(p, "Power of each hit", std::to_string(c.power));
@@ -1011,6 +1048,51 @@ class Book {
     }
     p.push_back(std::move(w));
     Link(p, "char:12");
+  }
+
+  // ---- Rafe's cards: the same words as F6 > Character > Rafe's Cards
+  void RafePage(Page& p) const {
+    Block t = Table({"Button", "Move", "Cost", "What it does"});
+    for (const auto& m : rafe::movelist::Moves()) t.rows.push_back({{m.input, "", 0}, {m.name, "", 0}, {m.cost.empty() ? "-" : m.cost, "", 0}, {m.what, "", 0}});
+    p.push_back(std::move(t));
+    for (const std::string& s : rafe::movelist::Notes()) Bullet(p, s);
+    Head(p, "The cards");
+    for (int i = 0; i < rafe::kCards; ++i) Link(p, "card:" + std::to_string(i));
+    Link(p, "char:13");
+  }
+  const Enemy* CardBoss(int card) const {
+    for (const Enemy& e : data_.enemies) {
+      if (e.id == rafe::BossOf(card)) return &e;
+    }
+    return nullptr;
+  }
+  void CardPage(int card, Page& p) const {
+    if (card < 0 || card >= rafe::kCards) return;
+    const rafe::Arcana arcana = rafe::ArcanaOfCard(card);
+    const rafe::Suit suit = rafe::SuitOfCard(card);
+    Text(p, OneLine(rafe::kInfo[card].text));
+    Fact(p, "Kind", rafe::Is(arcana) ? "Arcana: says what the move is" : "Suit: gives the move its element");
+    Fact(p, "Who can use it", kCharacterNames[kRafe]);
+    Fact(p, "Button", rafe::Is(arcana) ? rafe::movelist::kInput[arcana] : "RB next, Y previous Suit");
+    if (rafe::Is(suit)) Fact(p, "Damage kind", Kinds(1u << rafe::ElementBit(suit)), "topic:elements");
+    Fact(p, "Levels", "One for each copy, up to " + std::to_string(rafe::kMostCopies) + ". Each past the first: " + rafe::movelist::Pct(rafe::kPowerPerCopy) + " more damage");
+    Head(p, "Its pairs");
+    Block t = Table({"With", "MP", "Damage", "What it does"});
+    for (int i = 0; i < (rafe::Is(arcana) ? static_cast<int>(rafe::kSuits) : static_cast<int>(rafe::kArcanas)); ++i) {
+      const rafe::Arcana a = rafe::Is(arcana) ? arcana : static_cast<rafe::Arcana>(i);
+      const rafe::Suit s = rafe::Is(suit) ? suit : static_cast<rafe::Suit>(i);
+      const int other = rafe::Is(arcana) ? rafe::CardOf(s) : rafe::CardOf(a);
+      const rafe::Pair& pair = rafe::kPairs[a][s];
+      const auto number = [&](std::string v) { return Cell{pair.ready ? std::move(v) : std::string("-"), "", 0}; };
+      t.rows.push_back({{rafe::kInfo[other].name, "card:" + std::to_string(other), 0}, number(Num(pair.mp)), number(rafe::movelist::Times(pair.power)),
+                        {rafe::movelist::PairText(a, s), "", 0}});
+    }
+    p.push_back(std::move(t));
+    Head(p, "Where to get it");
+    const Enemy* boss = CardBoss(card);
+    for (const std::string& s : rafe::movelist::SourcesOf(card, boss ? boss->name : "Its boss")) Bullet(p, s);
+    if (boss) Link(p, KeyOf(*boss));
+    Link(p, "moves:rafe");
   }
 
   // ---- What a section holds
@@ -1062,7 +1144,8 @@ class Book {
   }
 
   Data data_;
-  bool has_sorin_ = false;
+  bool has_sorin_ = false, has_rafe_ = false;
+  uint32_t listed_ = kEveryone;
   std::vector<Entry> entries_;
   std::map<std::string, size_t> at_;
   std::map<uint32_t, std::vector<const ChestDrop*>> chests_of_;

@@ -513,6 +513,6 @@ inline std::array<int, kRows> Whose(const std::array<bool, kRows>& up, const std
 }
 
 // The characters' names as short as on their cards, for the pictures in the menu.
-constexpr const char* kHeroes[] = {"", "Soma", "Alucard", "Jonathan", "Julius", "Richter", "Shanoa", "Charlotte", "Yoko", "Maria", "Simon", "Getsu Fuma", "Sorin"};
+constexpr const char* kHeroes[] = {"", "Soma", "Alucard", "Jonathan", "Julius", "Richter", "Shanoa", "Charlotte", "Yoko", "Maria", "Simon", "Getsu Fuma", "Sorin", "Rafe"};
 
 }  // namespace harmony::player_cards

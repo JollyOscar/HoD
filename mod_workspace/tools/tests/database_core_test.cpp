@@ -77,7 +77,7 @@ Bytes MakeTable(const char* magic, uint32_t count, uint32_t first, size_t size) 
   return b;
 }
 
-Data Sample() {
+Data Sample(bool rafe = false) {
   Package game, dlc;
   std::vector<std::vector<std::string>> t(15);
   t[0] = {"Test Sword", "Test Whip"};
@@ -136,6 +136,7 @@ Data Sample() {
   Bytes d(4 + 140 + 4);
   P32(d, 0, 1), P32(d, 4, 3), P16(d, 4 + 28, 300), P16(d, 4 + 30, 100), P32(d, 4 + 44, Gid(kWeapon, 1)), P32(d, 4 + 140, Gid(kSubweapon, 0));
   d[4 + 34] = 5, d[4 + 137] = 1;
+  if (rafe) P32(d, 4, 13);
   dlc.files.emplace_back("player_default.def", d);
   return Read({game, dlc}, "V\t3\t1\nC\t1\t0\tboss\t1\t1\t3\t0\t100\t250\t1\tL\nC\t1\t9\tboss\t1\t1\t3\t0\t100\t250\t1\tL\nC\tbroken\n");
 }
@@ -304,8 +305,24 @@ void Words() {
 
 }  // namespace
 
+// The mod's character 13: only where the install has him.
+void Rafe() {
+  const Book without(Sample()), with(Sample(true));
+  const View view;
+  for (const char* key : {"char:13", "moves:rafe", "card:0", "card:6"}) {
+    CHECK(!without.Find(key) && without.Make(key, view).empty());
+    CHECK(with.Find(key) && !with.Make(key, view).empty() && with.PictureOf(key) == "char:13");  // no bosses in here
+  }
+  CHECK(!without.Listed(13) && with.Listed(13) && !with.Listed(12) && with.Listed(1));
+  CHECK(without.data().Find(kWeapon, 1)->mask == 0x1Cu);  // the game's own mask, nothing added
+  CHECK(Shows(with.Make("char:13", view), "What raises the weapon's attack") && Shows(with.Make("char:13", view), "the Vampire Killer only"));
+  CHECK(Who(kEveryone) == "Everybody" && Who(kEveryone, kEveryone | Bit(kRafe)) == "Everybody but Rafe");
+  for (int card = 0; card < harmony::rafe::kCards; ++card) CHECK(Shows(with.Make("card:" + std::to_string(card), view), "Where to get it"));
+}
+
 int main() {
   Reading();
+  Rafe();
   Rules();
   Pages();
   Whole();

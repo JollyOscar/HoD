@@ -113,6 +113,13 @@ RULES = [
     Rule("sorin_crush.cpp sorin_crush.h", ("sorin_crush",)),
     Rule("sorin_movelist.*", look="F6 > Character > Sorin's Moves, playing him and not (`bot_test.py menu --keep-open`, one screenshot each)"),
     Rule("sorin_gear.cpp", ("sorin_gear",)),
+    Rule("rafe.cpp rafe.h rafe_core.h", ("rafe",)),
+    Rule("rafe_cards.cpp rafe_cards.h", ("rafe_cards_coop", "rafe_subweapon"), look="one clip of the four pairs",
+         note="the co-op run holds every solo check too; the rules alone: rafe_cards_core_test"),
+    Rule("rafe_menu.cpp rafe_menu.h", ("rafe_cards",),
+         look="Rafe's skill page (Preparations > equipment): five rows, A on RB turns the Suit, bars, texts; the same page of Jonathan and Sorin"),
+    Rule("rafe_movelist.*", look="F6 > Character > Rafe's Cards, playing him and not (`bot_test.py menu --keep-open`, one screenshot each)"),
+    Rule("player_moves.*", ("rafe_cards",)),
     Rule("sorin_slot.*", ("sorin",)),
     Rule("sorin_sound.* game_voice.* weapon_sound.*", look="listen once, solo (--sound record)"),
     Rule("yamato_wave.* weapon_special.*", ("sorin_yamato",)),
@@ -141,7 +148,7 @@ RULES = [
     Rule("osk.cpp osk.h", look="type a name with a real pad in F6 > Settings > Online (one screenshot with the keyboard up)",
          note="python mod_workspace/tools/imgui_checks/run_osk_harness.py first (seconds, no game)"),
     Rule("ui_pad*", ("ui_pad",), note="with a controller connected; without one it proves nothing"),
-    Rule("safe_file.h test_audio.h sorin_text.h *_core.h", note="its offline test is the whole check"),
+    Rule("safe_file.h test_audio.h sorin_text.h rafe_text.h *_core.h", note="its offline test is the whole check"),
     Rule("testbot.* balance_probe.* test_audio.cpp", note="test driver only: rerun the one scenario that uses what changed"),
     Rule("update_check.* crash_log.* main.cpp harmonyrecomp_app.h controller_remap.* saves.* dlc.*",
          note="smoke_test.ps1 (starts, loads, no error in the log)"),
@@ -159,6 +166,8 @@ RULES = [
     # ---- art
     Rule("mod_workspace/tools/sorin_art/* mod_workspace/tools/build_sorin_*.py",
          note="pictures: a gif from the tool; new hit boxes: check_sorin_boxes.py, then sorin_body"),
+    Rule("mod_workspace/tools/rafe_art/* mod_workspace/tools/build_rafe_menu.py", look="his page on character select and the HP bar face, HOD_RAFE=1",
+         note="pictures only: Sorin's must come out as before (build_sorin_menu.py)"),
     # ---- never needs the game
     Rule("*.md docs/* PATCH_NOTES.md .gitignore .gitattributes .github/* mod_workspace/tools/* *.bat *.ps1", note=NOTHING),
     Rule("mod_workspace/build_mod.py mod_workspace/hod_paths.py mod_workspace/installs.py "

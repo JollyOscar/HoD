@@ -486,7 +486,7 @@ struct Guide {
   const char* play;   // how they play, in lines like a topic's
 };
 
-inline constexpr std::array<Guide, 13> kGuides = {{
+inline constexpr std::array<Guide, 14> kGuides = {{
     {"", ""},
     {"Collects the souls of enemies",
      "Soma can take the soul of nearly every enemy he kills, and each soul is an ability. He also uses more weapons than anybody else.\n"
@@ -546,6 +546,13 @@ inline constexpr std::array<Guide, 13> kGuides = {{
      "- Hold X and let go the moment the sheath glints: a perfect draw. Everything else he does is built on it.\n"
      "- Perfect draws fill his focus. With five, B alone starts his awakened form.\n"
      "- He uses his own swords, and most swords and katanas of Soma and Alucard."},
+    {"The mod's own whip hunter",
+     "Rafe was made for this mod. He fights with a long whip and a hand of cards, and two cards together make one move.\n"
+     "- B and a direction plays an Arcana: what happens. The Suit in his hand, turned with RB and Y, is its element.\n"
+     "- The whip doesn't stop him: hold the direction he faces and he walks on while he lashes.\n"
+     "- Bosses give him new cards. A copy of a card is a level.\n"
+     "- Up + X throws his subweapon, one of those of the other whip users.\n"
+     "- He uses his own whips and Jonathan's armor."},
 }};
 
 struct GroupText {

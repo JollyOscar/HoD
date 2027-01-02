@@ -31,7 +31,7 @@ enum PacketType : uint8_t {
   kPktVoice = 15,               // voice_language.h kPktVoice
   kPktRival = 16,               // rival.cpp
   kPktCast = 17,                // rival.cpp (which characters a guest's game has)
-  // 18 is spoken for: the Rafe Harrow pull requests (kPktRafe)
+  kPktRafe = 18,                // rafe_cards.cpp
   kPktPlayerCard = 19,          // player_cards_core.h kPktPlayerCard
   kPktPrestige = 20,            // prestige_core.h kPktPrestige
 };

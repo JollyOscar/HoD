@@ -35,6 +35,7 @@
 #include "netplay/online.h"
 #include "netplay/sessions.h"
 #include "party_scale.h"
+#include "rafe_cards.h"
 #include "rival.h"
 #if __has_include("sorin_gear_core.h")
 #include "sorin_gear_core.h"
@@ -989,12 +990,12 @@ void Count(int Shared::*counter) {
 
 }  // namespace
 
-// Moves him sideways on the engine's next step, up to the first wall: +2520 is the displacement
+// Both also for Rafe (rafe.cpp). Moves him sideways on the engine's next step, up to the first wall: +2520 is the displacement
 // the engine adds to a player's position (a boss pushing him, a moving floor), and the two probes
 // give back the x where his body still fits. Small steps, so a thin wall is never skipped.
-static void Shove(PPCContext& ctx, uint8_t* base, uint32_t player, float dx) {
+float Reach(PPCContext& ctx, uint8_t* base, uint32_t player, float dx, float lift) {
   const float from = F32(player + kPosOff) + F32(player + kShoveOff);
-  const float y = F32(player + kPosOff + 4u);
+  const float y = F32(player + kPosOff + 4u) - lift;
   const float side = dx < 0.0f ? -1.0f : 1.0f;
   float x = from, left = std::fabs(dx);
   Guest(ctx, [&] {
@@ -1014,7 +1015,12 @@ static void Shove(PPCContext& ctx, uint8_t* base, uint32_t player, float dx) {
       if (gain < piece - 0.5f) break;
     }
   });
-  PutF32(player + kShoveOff, F32(player + kShoveOff) + (x - from));
+  return x - from;
+}
+
+void Shove(PPCContext& ctx, uint8_t* base, uint32_t player, float dx) {
+  const float go = Reach(ctx, base, player, dx, 0.0f);
+  PutF32(player + kShoveOff, F32(player + kShoveOff) + go);
 }
 
 // The directions held, as the game puts them into its list of recent inputs (sub_824495E8): the pad's cross, else the stick.
@@ -1112,6 +1118,10 @@ bool BookOpen() {
 }
 
 bool OnButtonPressed(PPCContext& ctx, uint8_t* base) {
+  if (const int his = harmony::rafe_cards::Answer(ctx.r3.u32, true); his >= 0) {
+    ctx.r3.u64 = static_cast<uint32_t>(his);
+    return true;
+  }
   InputRead* r = t_read;
   if (!r) return false;
   const uint32_t button = ctx.r3.u32;
@@ -2437,6 +2447,7 @@ REX_HOOK_RAW(sub_824495E8) {
     harmony::rival::EndInput(player);
     return;
   }
+  if (harmony::rafe_cards::ReadInput(ctx, base, player)) return;
   if (!player || !REX_KERNEL_MEMORY() || !IsLocal(player) || !IsSorin(player) ||
       !harmony::stage_flow::IsInStage()) {
     __imp__sub_824495E8(ctx, base);
@@ -2569,6 +2580,7 @@ REX_HOOK_RAW(sub_824451B0) {
   using namespace harmony::sorin_moves;
   const uint32_t button = ctx.r3.u32;
   __imp__sub_824451B0(ctx, base);
+  if (const int his = harmony::rafe_cards::Answer(button, false); his >= 0) ctx.r3.u64 = static_cast<uint32_t>(his);
   InputRead* r = t_read;
   if (!r) return;
   if (button == r->attack) {
