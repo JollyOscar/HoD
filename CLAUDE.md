@@ -311,7 +311,7 @@ PowerShell session. First full build (extract, codegen, compile; 10-30 min, ~10 
   Offline test `tools/tests/rafe_cards_core_test.cpp`; bot scenarios `rafe_cards`, `rafe_cards_coop` (need a `HOD_RAFE=1` sandbox); bot action `rafe`.
 - `rafe_menu.{h,cpp}` + `rafe_menu_core.h` — his cards on the game's own equipment page: B / Up / Side / Down + B show the four Arcana, RB the Suit in hand (A = next Suit). As with Sorin's skills the ids stand in his
   save slots only while one of the page's functions runs (`ShownCards`, beside every `ShownSlots` in `sorin_skills.cpp`). Name, text, MP, level bar (`sub_823E5050`) and icon (cells 112..118 of the subweapon sheet, stand-ins) are answered by
-  hooks. An empty hand gets Carter's Whip back (`OnMainLoopTick`). Offline test `tools/tests/rafe_menu_core_test.cpp`.
+  hooks. An empty hand gets Hunter's Whip back (`OnMainLoopTick`). Offline test `tools/tests/rafe_menu_core_test.cpp`.
 - `patchers/rafe_gear.py` + `rafe_text.h` — his stats, story, 3 whips and the +1 / +2 of the best (weapons 225..229, all with the Vampire Killer's pictures: keep them few and alike) and 5 clothes (armour 400..404), their drops: all numbers are proposals for Dennis. He also wears what Jonathan can wear (`rafe_can_use` = `rafe::CanUse`).
   **Nothing may change for the others:** after a change build once with `HOD_RAFE=0` and once with `1` and run `tools/check_new_character.py <without> <with> --id 13` (tables, equip masks, every chest roll); without him the build is byte-identical.
 - Rafe's painted portrait: `tools/rafe_art/portrait.png` (Alex's painting, cut out by `cut_portrait.py <painting>`: the whip's tip is taken off the handle there), put into the four menu

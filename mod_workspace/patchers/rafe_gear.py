@@ -36,6 +36,7 @@ JONATHAN_ID, JONATHAN_BIT = 3, 0x4
 assert SHARED_ARMOUR_MASK & JONATHAN_BIT
 
 BASE_WHIP = 123        # the Vampire Killer: his whips move, reach and look like it. No element: the Suit in his hand brings it
+VAMPIRE_KILLER_GFX = 0xD2  # the Vampire Killer in his hand; whip pictures: tools/build_rafe_art.py (WHIPS), given to the record by src/rafe.cpp
 FIRST_WEAPON, FIRST_GUARD = 225, 400
 
 # ---- the character record (patchers/rafe.py writes it into player_default.def) ---------------------------------------
@@ -71,16 +72,16 @@ WHIP_SLOT, SUIT_SLOT = 0, 12
 # Only a few whips of his own, and they look like the Vampire Killer, as every whip user's does (Alex, 2026-12-28): the pictures are its.
 
 RAFE_WEAPONS: List[dict] = [
-    {"id": 225, "name": "Carter's Whip", "rarity": 1, "atk": 14, "pool": None,
-     "desc": "It drove his father's wagon.\nThe horses never felt it once."},
-    {"id": 226, "name": "Crossroads", "rarity": 3, "atk": 40, "stats": {"str": 1, "int": 1, "mnd": 1}, "pool": 5,
+    {"id": 225, "gfx": 0xD2, "name": "Hunter's Whip", "rarity": 1, "atk": 14, "pool": None,
+     "desc": "A plain whip, no blessing on it.\nThe cards bring the rest."},
+    {"id": 226, "gfx": 0xD5, "name": "Crossroads", "rarity": 3, "atk": 40, "stats": {"str": 1, "int": 1, "mnd": 1}, "pool": 5,
      "desc": "Four cords, one from each road.\nIt always knows the way back."},
-    {"id": 227, "name": "Last Trump", "rarity": 5, "atk": 62, "stats": {"str": 2, "int": 2, "mnd": 2}, "pool": 0,
+    {"id": 227, "gfx": 0xD6, "name": "Last Trump", "rarity": 5, "atk": 62, "stats": {"str": 2, "int": 2, "mnd": 2}, "pool": 0,
      "desc": "The card a reader never shows.\nRafe wears it on his belt."},
-    {"id": 228, "name": "Last Trump +1", "rarity": 5, "atk": 76, "stats": {"str": 4, "int": 4, "mnd": 4}, "min_tier": 1,
+    {"id": 228, "gfx": 0xD6, "name": "Last Trump +1", "rarity": 5, "atk": 76, "stats": {"str": 4, "int": 4, "mnd": 4}, "min_tier": 1,
      "drops": [("stage00_08_set_hard", 32), ("stage00_10_set_hard", 32)],
      "desc": "Turned over a second time.\nIt was the same card."},
-    {"id": 229, "name": "Last Trump +2", "rarity": 5, "atk": 82, "stats": {"str": 6, "int": 6, "mnd": 6}, "min_tier": 2,
+    {"id": 229, "gfx": 0xD6, "name": "Last Trump +2", "rarity": 5, "atk": 82, "stats": {"str": 6, "int": 6, "mnd": 6}, "min_tier": 2,
      "drops": [("stage00_11_set_hard", 32)],
      "desc": "Nothing in the deck beats it.\nHe has looked."},
 ]
@@ -151,7 +152,7 @@ def build_whip(base_rec: bytes, spec: dict, tx_idx: int) -> bytes:
     struct.pack_into(">I", rec, 52, RAFE_BIT)
     struct.pack_into(">II", rec, 56, tx_idx, tx_idx)
     his, src = GFX_OFF + 4 * (RAFE_ID - 1), GFX_OFF + 4 * (JONATHAN_ID - 1)
-    rec[his: his + 4] = rec[src: src + 4]
+    rec[his: his + 4] = rec[src: src + 3] + bytes([spec["gfx"]])  # his own drawing of it
     struct.pack_into(">3H", rec, 144, spec["rarity"], 0, 0)  # stars, shop stock (never sold), sort place
     return bytes(rec)
 
