@@ -133,6 +133,17 @@ def write(out: Path, stem: str, base: opd.Opd, base_dir: Path, todo, anims, shee
     return dict(frames=len(frames), sheets=len(pk.sheets))
 
 
+def body_boxes(base, name: str, ticks: int) -> list[list]:
+    """Where he can be hit in a move of his own, for each tick: box 0 (never an attack box) of what the base character does then.
+    The running lash follows the swing it replaces tick by tick, every other move keeps one box."""
+    if name not in poses.BODY:
+        return [[]] * ticks
+    boxes = [base.frames[s.frame].hits[:1] for s in base.anims[poses.BODY[name]].steps for _ in range(s.time)]
+    if not boxes[0]:
+        raise SystemExit(f"[ERROR] {name}: base animation {poses.BODY[name]} starts without a body box")
+    return [boxes[i] if name == "whip_run" and i < len(boxes) and boxes[i] else boxes[0] for i in range(ticks)]
+
+
 def build(base_path: Path, out: Path) -> dict:
     base, art = opd.Opd.parse(base_path.read_bytes()), Pictures()
     places = art.places["pics"]
@@ -179,7 +190,8 @@ def build(base_path: Path, out: Path) -> dict:
     for name, loop, line in poses.MOVES:
         h = bytearray(opd.ANIM_HDR)
         h[0:28] = bytes([len(name)]) + name.encode()[:26].ljust(27, b"\0")
-        steps = runs([frame(p, [], hdr) for p, t in line for _ in range(t)], base.anims[0].steps[0].tail)
+        shown = [p for p, t in line for _ in range(t)]
+        steps = runs([frame(p, hits, hdr) for p, hits in zip(shown, body_boxes(base, name, len(shown)))], base.anims[0].steps[0].tail)
         listing.append(dict(anim=len(anims), name=name, loop=loop, ticks=sum(t for _, t in line)))
         anims.append(opd.Anim(steps, bytes(h)))
     boards = {p: art.board(places[p]) for p in {t[0] for t in todo}}

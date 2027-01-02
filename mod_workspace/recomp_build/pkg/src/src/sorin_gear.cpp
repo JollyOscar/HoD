@@ -45,7 +45,7 @@ constexpr uint32_t kWeaponTablePtr = 0x8291D970u;  // -> +4 record data, +12 tab
 constexpr uint32_t kWeaponRecordSize = 150u;
 constexpr uint32_t kRecordElements = 8u;
 constexpr uint32_t kRecordGraphics = 80u + 4u * (kCharId - 1u);
-constexpr uint32_t kPlayerDllOff = 2340u;
+constexpr uint32_t kPlayerDllOff = 2340u, kPlayerGearOff = 2504u;  // the second: -> the ids of what the player wears
 constexpr uint32_t kGetCharIdSlot = 576u;
 
 bool Ok(uint32_t p) { return harmony::guest::IsGuestPtr(p); }
@@ -54,13 +54,14 @@ using harmony::guest::raw::U32;
 
 // The player's own answer (the call the game makes for the same question): it is there before the
 // id field of the player is filled in.
-uint32_t HolderId(PPCContext& ctx, uint8_t* base, uint32_t handle) {
+uint32_t HolderId(PPCContext& ctx, uint8_t* base, uint32_t handle, uint32_t* holder = nullptr) {
   const uint32_t table = U32(kObjectTablePtr);
   const uint32_t list = Ok(table) ? U32(table + 172u) : 0u;
   if (!Ok(list)) return 0u;
   const uint32_t entry = list + ((handle & 0xFFFFu) << 4);
   if (U32(entry) != handle) return 0u;
   const uint32_t player = U32(entry + 4u);
+  if (holder) *holder = player;
   const uint32_t dll = Ok(player) ? U32(player + kPlayerDllOff) : 0u;
   const uint32_t vt = Ok(dll) ? U32(dll) : 0u;
   const uint32_t fn = Ok(vt) ? U32(vt + kGetCharIdSlot) : 0u;
@@ -114,8 +115,13 @@ REX_HOOK_RAW(sub_8246C3E8) {
 
 REX_HOOK_RAW(sub_8246E108) {
   const uint32_t id = U32(ctx.r3.u32 + 388u);
-  const uint32_t holder = HolderId(ctx, base, U32(ctx.r3.u32 + 392u));
-  if (holder == harmony::rafe::kCharId) harmony::rafe::SetWeaponPicture(WeaponRecord(ctx, base, id), id);
+  uint32_t player = 0;
+  const uint32_t holder = HolderId(ctx, base, U32(ctx.r3.u32 + 392u), &player);
+  if (holder == harmony::rafe::kCharId) {
+    // The object of each of his whips says it is the one they are made from (custom_gear_moves.cpp): the picture is that of the whip he wears.
+    const uint32_t gear = U32(player + kPlayerGearOff), gid = Ok(gear) ? U32(gear) : 0u;
+    harmony::rafe::SetWeaponPicture(WeaponRecord(ctx, base, id), harmony::rafe::ShownWhip(id, gid));
+  }
   if (holder == kCharId && IsBorrowedSword(id)) {
     if (const uint32_t rec = WeaponRecord(ctx, base, id)) {
       const uint32_t look = BorrowedLook(id, U32(rec + kRecordElements));
