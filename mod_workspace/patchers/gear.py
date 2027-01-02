@@ -318,7 +318,7 @@ CUSTOM_GUARDS: List[dict] = [
     {
         "id": 255, "base_id": 134, "min_tier": 2, "name": "Dracula's Tunic +1",
         "desc": "Sovereign dark lord's vestments\nwoven with vampire majesty.",
-        "stats": {"str": 11, "int": 11, "con": 10, "mnd": 10, "lck": 6, "hp": 36, "mp": 20, "def": 37},
+        "stats": {"str": 13, "int": 13, "con": 13, "mnd": 13, "lck": 6, "hp": 36, "mp": 24, "def": 37},
         "origin_tag": 406, "drops": [("stage00_08_set_hard", "boss", 32)],
     },
     {
@@ -614,7 +614,7 @@ LATE_GUARDS: List[dict] = [
     {
         "id": 311, "base_id": 136, "min_tier": 2, "name": "Demon's Mail +1",
         "desc": "Mail whose dark powers no\nlonger sleep.",
-        "stats": {"str": 17, "int": 5, "con": 13, "mnd": 5, "lck": 0, "hp": 60, "mp": 0, "def": 42},
+        "stats": {"str": 11, "int": 0, "con": 13, "mnd": 0, "lck": 0, "hp": 60, "mp": 0, "def": 44},
         "origin_tag": 409, "drops": [("stage00_09_set_hard", "purple", 15)],
     },
     # --- Hard+ ---
